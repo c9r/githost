@@ -28,7 +28,10 @@ export function readRegistration(sql: SqlStorage): Registration | null {
 }
 
 /** register.ts's stripped JavaScript, for the Loader's code callback; null if `bundle` isn't the current one. */
-export function readBundle(sql: SqlStorage, bundle: string): string | null {
+export function readBundle(
+  sql: SqlStorage,
+  bundle: string,
+): string | undefined {
   return (
     sql
       .exec<{
@@ -37,7 +40,7 @@ export function readBundle(sql: SqlStorage, bundle: string): string | null {
         "SELECT code FROM push_hook_registration WHERE id = 1 AND bundle = ?",
         bundle,
       )
-      .toArray()[0]?.code ?? null
+      .toArray()[0]?.code ?? undefined
   );
 }
 

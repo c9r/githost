@@ -3773,8 +3773,8 @@ export class Repo extends CountedDurableObject<Env> {
 
   // ---- push hooks (src/pushhooks/; program project/hooks) ----
 
-  /** register.ts's JavaScript, for the Loader on a cold isolate (one call); null: not the current bundle. */
-  pushHookBundle(bundle: string): string | null {
+  /** register.ts's JavaScript, for the Loader on a cold isolate (one call); undefined: not the current bundle. */
+  pushHookBundle(bundle: string): string | undefined {
     return ph.readBundle(this.sql, bundle);
   }
 
@@ -4188,7 +4188,7 @@ export class Repo extends CountedDurableObject<Env> {
           registering: async () => ph.admitRegistering(this.sql, Date.now()),
           bundleCode: (bundle) => {
             const code = ph.readBundle(this.sql, bundle);
-            return code === null
+            return code === undefined
               ? Promise.reject(new Error("the registration changed meanwhile"))
               : Promise.resolve(code);
           },
@@ -4610,7 +4610,7 @@ export class Repo extends CountedDurableObject<Env> {
           registering: async () => ph.admitRegistering(this.sql, Date.now()),
           bundleCode: (bundle) => {
             const code = ph.readBundle(this.sql, bundle);
-            return code === null
+            return code === undefined
               ? Promise.reject(new Error("the registration changed meanwhile"))
               : Promise.resolve(code);
           },
@@ -6491,9 +6491,9 @@ export class Repo extends CountedDurableObject<Env> {
     };
   }
 
-  /** Its storage key (r<id>), or null if no repository is here (deleted, or never made). */
-  storageKeyHere(): string | null {
-    return readMeta(this.sql) === undefined ? null : (this.meta("key") ?? null);
+  /** Its storage key (r<id>), or undefined if no repository is here (deleted, or never made). */
+  storageKeyHere(): string | undefined {
+    return readMeta(this.sql) === undefined ? undefined : this.meta("key");
   }
 
   /** In a fork: the base with storage key `baseKey` is gone; its pull requests stop following. */

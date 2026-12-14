@@ -689,9 +689,9 @@ export class Registry extends CountedDurableObject<Env> {
   /**
    * Release `owner/name` (lowercased): its row, its search facts and visibility (a recreated
    * repository's Repo DO counts from 1 again), its tenant row. Returns the handle it went by, or
-   * null if there was none. Bounded: four indexed statements.
+   * undefined if there was none. Bounded: four indexed statements.
    */
-  async deleteRepo(fullLc: string): Promise<Written<string | null>> {
+  async deleteRepo(fullLc: string): Promise<Written<string | undefined>> {
     const handle = this.ctx.storage.transactionSync(() => {
       const r = this.sql
         .exec<{ id: number; handle: string }>(
@@ -699,14 +699,14 @@ export class Registry extends CountedDurableObject<Env> {
           fullLc,
         )
         .toArray()[0];
-      if (r === undefined) return null;
+      if (r === undefined) return undefined;
       this.sql.exec("DELETE FROM repo_facts WHERE id = ?", r.id);
       this.sql.exec("DELETE FROM repo_tenants WHERE id = ?", r.id);
       this.sql.exec("DELETE FROM repo_vis WHERE id = ?", r.id);
       return r.handle;
     });
-    return handle === null
-      ? { value: null, bookmark: null }
+    return handle === undefined
+      ? { value: undefined, bookmark: null }
       : this.written(handle);
   }
 
