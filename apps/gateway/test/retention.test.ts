@@ -27,10 +27,17 @@ const rows = (sql: SqlStorage) =>
   sql.exec<Ev>("SELECT seq, sent, at FROM repo_events ORDER BY seq").toArray();
 
 /** `n` events at `at`, sent or not, written straight into the outbox. */
-function put(sql: SqlStorage, n: number, at: number, sent: 0 | 1) {
+function put(
+  sql: SqlStorage,
+  n: number,
+  at: number,
+  sent: 0 | 1,
+  type = "push",
+) {
   for (let i = 0; i < n; i++)
     sql.exec(
-      "INSERT INTO repo_events (type, actor, at, payload, sent) VALUES ('push', '{}', ?, '{}', ?)",
+      "INSERT INTO repo_events (type, actor, at, payload, sent) VALUES (?, '{}', ?, '{}', ?)",
+      type,
       at,
       sent,
     );
@@ -89,6 +96,34 @@ describe("outbox prune", () => {
       expect(left.length).toBe(REPO_EVENTS_MAX);
       expect(left.at(-1)!.seq).toBe(top);
       expect(prunedThrough(sql)).toBe(top - REPO_EVENTS_MAX);
+    });
+  });
+
+  it("the REPO_EVENTS_MAX kept are listed events: check runs and markers among them go after 7 days", async () => {
+    await runInDurableObject(repoStub(env, "ret/listed"), (_: Repo, state) => {
+      const sql = state.storage.sql;
+      const now = Date.now();
+      const old = now - OUTBOX_KEEP_MS - DAY;
+      // A busy CI: every push brings check runs, and a marker now and then.
+      for (let i = 0; i < REPO_EVENTS_MAX + 5; i++) {
+        put(sql, 1, old, 1);
+        put(sql, 3, old, 1, "check_run");
+        if (i % 50 === 0) put(sql, 1, old, 1, "githost.marker");
+      }
+      put(sql, 1, old, 1, "check_run"); // the newest: kept, it carries the seq
+      const top = rows(sql).at(-1)!.seq;
+      while (pruneOutbox(sql, now, REPO_EVENTS_MAX) === now);
+      const left = sql
+        .exec<{ seq: number; type: string }>(
+          "SELECT seq, type FROM repo_events ORDER BY seq",
+        )
+        .toArray();
+      expect(left.filter((r) => r.type === "push").length).toBe(
+        REPO_EVENTS_MAX,
+      );
+      expect(left.filter((r) => r.type !== "push").map((r) => r.seq)).toEqual([
+        top,
+      ]);
     });
   });
 
