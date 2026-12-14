@@ -7,51 +7,106 @@ import {
   classFor,
   counting,
   ENGINE_CLASSES,
+  ENGINE_DISK,
   engineClasses,
   grown,
   localSized,
   MAX_OBJECTS,
   NEEDS_OBJECTS,
   OBJECTS,
+  outgrown,
   Quiesce,
+  reserveFor,
   restartAfter,
   untilRead,
 } from "../src/engine-size";
 
 describe("engine size", () => {
-  it("an empty or unknown repository starts the largest class; others the smallest that holds them", () => {
+  it("an empty or unknown repository starts standard-2, or larger for its bytes; others the smallest that holds them", () => {
     const of = (objects?: number, bytes?: number) =>
       classFor({ objects, bytes }, ENGINE_CLASSES).instance;
     expect(of()).toBe("standard-2");
     expect(of(0)).toBe("standard-2");
     expect(of(0, 5)).toBe("standard-2");
+    expect(of(undefined, 4_000_000_000)).toBe("standard-3");
     expect(of(1)).toBe("basic");
     expect(of(2_000_000)).toBe("basic");
     expect(of(2_000_001)).toBe("standard-1");
     expect(of(12_000_001)).toBe("standard-2");
+    expect(of(18_000_001)).toBe("standard-3");
+    expect(of(24_000_001)).toBe("standard-4");
   });
 
   it("bytes past a class's disk move a repository of few objects up", () => {
     const of = (objects: number, bytes: number) =>
       classFor({ objects, bytes }, ENGINE_CLASSES).instance;
-    expect(of(50_000, 1_500_000_000)).toBe("basic");
-    expect(of(50_000, 1_500_000_001)).toBe("standard-1");
-    expect(of(50_000, 3_500_000_001)).toBe("standard-2");
+    expect(of(50_000, 1_100_000_000)).toBe("basic");
+    expect(of(50_000, 1_100_000_001)).toBe("standard-1");
+    expect(of(50_000, 2_300_000_001)).toBe("standard-2");
+    expect(of(50_000, 3_500_000_001)).toBe("standard-3");
+    expect(of(50_000, 5_000_000_001)).toBe("standard-4");
+    expect(of(50_000, 50_000_000_000)).toBe("standard-4");
     // Both limits hold: many objects in few bytes still need standard-1.
     expect(of(3_000_000, 1_000)).toBe("standard-1");
   });
 
-  it("ENGINE_CLASS_OBJECTS sets the two limits; anything malformed keeps the defaults", () => {
+  it("each byte limit leaves its disk room for the packs, a merge, a clone the engine writes, and the reserve", () => {
+    const rMax = 4 * 2 ** 30;
+    for (const c of ENGINE_CLASSES) {
+      if (c.maxBytes === null) continue;
+      const p = c.maxBytes;
+      const reserve = reserveFor(c);
+      // Packs, a merge's output (at most the packs, at most R_max), and a clone of them all.
+      const peak = p + Math.min(p, rMax) + p + reserve;
+      // With at least 250 MB to spare, for the code caches.
+      expect(peak + 250e6, c.instance).toBeLessThanOrEqual(
+        ENGINE_DISK[c.instance],
+      );
+    }
+  });
+
+  it("ENGINE_CLASS_OBJECTS and ENGINE_CLASS_BYTES set the first limits; anything malformed keeps the defaults", () => {
     expect(
       engineClasses({ ENGINE_CLASS_OBJECTS: "20,100" }).map(
         (c) => c.maxObjects,
       ),
-    ).toEqual([20, 100, null]);
+    ).toEqual([20, 100, 18_000_000, 24_000_000, null]);
     expect(
       engineClasses({ ENGINE_CLASS_OBJECTS: "20,100" }).map((c) => c.maxBytes),
     ).toEqual(ENGINE_CLASSES.map((c) => c.maxBytes));
-    for (const v of ["", "20", "100,20", "x,y", "-1,5", "0,5"])
+    expect(
+      engineClasses({
+        ENGINE_CLASS_OBJECTS: "20,100",
+        ENGINE_CLASS_BYTES: "1000,2000",
+      }).map((c) => [c.maxObjects, c.maxBytes]),
+    ).toEqual([
+      [20, 1000],
+      [100, 2000],
+      [18_000_000, 3_500_000_000],
+      [24_000_000, 5_000_000_000],
+      [null, null],
+    ]);
+    for (const v of ["", "20", "100,20", "x,y", "-1,5", "0,5", "1,2,3,4,5"]) {
       expect(engineClasses({ ENGINE_CLASS_OBJECTS: v })).toBe(ENGINE_CLASSES);
+      expect(engineClasses({ ENGINE_CLASS_BYTES: v })).toBe(ENGINE_CLASSES);
+    }
+  });
+
+  it("a running class is outgrown when a call says the repository's bytes or objects are past it, never the largest", () => {
+    const [basic, s1, , , s4] = ENGINE_CLASSES;
+    expect(outgrown(basic!, { objects: 10, bytes: 1_100_000_000 })).toBe(false);
+    expect(outgrown(basic!, { objects: 10, bytes: 1_100_000_001 })).toBe(true);
+    expect(outgrown(basic!, { objects: 2_000_001 })).toBe(true);
+    expect(outgrown(s1!, { objects: 10, bytes: 1_100_000_001 })).toBe(false);
+    expect(outgrown(s4!, { objects: 1e9, bytes: 1e12 })).toBe(false);
+    // The class a size picks is never outgrown by it.
+    for (const size of [
+      {},
+      { objects: 5 },
+      { bytes: 4e9 },
+      { objects: 3e6, bytes: 3e9 },
+    ])
+      expect(outgrown(classFor(size, ENGINE_CLASSES), size)).toBe(false);
   });
 
   it("a told size only grows; a malformed header says nothing", () => {
@@ -96,7 +151,7 @@ describe("engine size", () => {
     ).toBe(200);
     // basic's 20 for the first, standard-1's 100 for the retry.
     expect(sent).toEqual(["20", "100"]);
-    // A new repository (count 0) has no limit: the largest class.
+    // A new repository (count 0) starts standard-2: its limit.
     await localSized(
       env,
       `${repo}-new`,
@@ -104,7 +159,33 @@ describe("engine size", () => {
       { headers: { [OBJECTS]: "0" } },
       send,
     );
-    expect(sent.at(-1)).toBeNull();
+    expect(sent.at(-1)).toBe("18000000");
+  });
+
+  it("locally, bytes past a class move the next call to the class that holds them", async () => {
+    const env = {
+      ENGINE_CLASS_OBJECTS: "20,100",
+      ENGINE_CLASS_BYTES: "1000,2000",
+    };
+    const sent: (string | null)[] = [];
+    const send = async (_url: string, init: RequestInit): Promise<Response> => {
+      sent.push(new Headers(init.headers).get(MAX_OBJECTS));
+      return new Response("{}");
+    };
+    const repo = `b${Date.now()}`;
+    const call = (bytes: string) =>
+      localSized(
+        env,
+        repo,
+        "http://e/repos/x/receive-pack",
+        { headers: { [OBJECTS]: "6", [BYTES]: bytes } },
+        send,
+      );
+    await call("900");
+    await call("1500");
+    await call("100");
+    // basic, then standard-1 once 1500 bytes are past basic's 1000, and it stays.
+    expect(sent).toEqual(["20", "100", "100"]);
   });
 
   it("an engine restarts after half its memory in push bytes: 512 MiB on basic", () => {
@@ -112,6 +193,8 @@ describe("engine size", () => {
       2 ** 29,
       2 * 2 ** 30,
       3 * 2 ** 30,
+      4 * 2 ** 30,
+      6 * 2 ** 30,
     ]);
   });
 

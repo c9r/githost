@@ -95,8 +95,10 @@ export interface Env {
   PLANS?: string;
   /** The engine container's idle time in ms before it sleeps (src/container.ts; default 120000, 2 minutes). */
   ENGINE_IDLE_MS?: string;
-  /** The engine classes' object limits, "<basic>,<standard-1>" (engine-size.ts); tests make them tiny. */
+  /** The engine classes' object limits, "<basic>,<standard-1>[,…]" (engine-size.ts); tests make them tiny. */
   ENGINE_CLASS_OBJECTS?: string;
+  /** The engine classes' pack-byte limits, "<basic>,<standard-1>[,…]" (engine-size.ts); tests make them tiny. */
+  ENGINE_CLASS_BYTES?: string;
   /** The CI runner's idle tail in ms (default 300000). */
   RUNNER_IDLE_MS?: string;
   /** Tests only (tests/api/limits.ts, through GITHOST_RATE_LIMITS): JSON overrides of the rate limits. Never set in production. */

@@ -17,6 +17,7 @@ import {
 import { loopbackFetcher } from "./loopback";
 import {
   classFor,
+  outgrown,
   countOf,
   engineClasses,
   type EngineClass,
@@ -114,6 +115,9 @@ export class Engine extends CountedDurableObject<Env> {
     const size = grown(known, req.headers);
     if (size.objects !== known.objects || size.bytes !== known.bytes)
       this.ctx.storage.kv.put("size", size);
+    // Past the running class's limits (its disk, by bytes): stop it once no call is using it, and
+    // this call starts the class that holds the repository.
+    if (this.container().running && outgrown(this.running(), size)) this.stop();
     // A stop in progress (a restart): wait for it, and start the next container after it.
     while (this.stopping !== null) await this.stopping;
     if (!this.container().running) this.starting = null;

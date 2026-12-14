@@ -473,21 +473,28 @@ fn index_in(pack_dir: &Path, reader: &mut dyn std::io::BufRead) -> Res<gix_pack:
     Ok(outcome)
 }
 
-/// Download the pack stored under `key` from the gateway and index it into the cache.
+/// Download the pack stored under `key` from the gateway and index it into the cache, as it
+/// arrives: the indexer's file is the only copy (a failed download leaves none).
 fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str) -> Res<gix_pack::bundle::write::Outcome> {
-    let tmp = cfg.data.join("tmp");
-    std::fs::create_dir_all(&tmp)?;
-    let tmp_path = tmp.join(format!("{}-{}.pack", std::process::id(), key.replace('/', "_")));
-    let _cleanup = RemoveOnDrop(tmp_path.clone());
     let resp = ureq::get(format!("{}/internal/packs/{}", cfg.gateway, key))
         .header("x-githost-secret", &cfg.secret)
         .call()?;
-    {
-        let mut file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp_path)?);
-        std::io::copy(&mut resp.into_body().into_reader(), &mut file)?;
-        file.flush()?;
-    }
-    index_into(cfg, repo, &mut BufReader::with_capacity(1 << 20, std::fs::File::open(&tmp_path)?))
+    index_into(cfg, repo, &mut BufReader::with_capacity(1 << 20, resp.into_body().into_reader()))
+}
+
+/// Index the pack `write` produces into `pack_dir` as it is written, through a pipe to the
+/// indexer on another thread: no copy of the pack but the one the indexer writes.
+fn index_streamed(pack_dir: &Path, write: impl FnOnce(&mut dyn Write) -> Res<()>) -> Res<gix_pack::bundle::write::Outcome> {
+    let (reader, writer) = std::io::pipe()?;
+    let dir = pack_dir.to_path_buf();
+    let indexer = std::thread::spawn(move || index_in(&dir, &mut BufReader::with_capacity(1 << 20, reader)).map_err(|e| e.to_string()));
+    let mut out = std::io::BufWriter::with_capacity(1 << 20, writer);
+    let wrote = write(&mut out).and_then(|()| Ok(out.flush()?));
+    // Closing the pipe ends the indexer's input: on a failed write it fails on a short pack.
+    drop(out);
+    let indexed = indexer.join().map_err(|_| "repack: the indexer panicked")?;
+    wrote?;
+    Ok(indexed?)
 }
 
 /// Most bytes one request to the gateway carries (a single put, or one multipart part). Must
@@ -1741,23 +1748,34 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     }
     let db = odb(cfg, repo)?;
     let counts = count(&db, ids.into_iter().collect(), AsIs)?;
-    let tmp = cfg.data.join("tmp");
-    std::fs::create_dir_all(&tmp)?;
-    let path = tmp.join(format!("repack-{}.pack", r.key.replace('/', "_")));
-    let _cleanup = RemoveOnDrop(path.clone());
-    {
-        let mut file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&path)?);
-        write_counts(&db, counts, &mut file)?;
-        file.flush()?;
-    }
-    let bytes = std::fs::metadata(&path)?.len();
-    upload(cfg, &r.key, &path)?;
-    let o = index_into(cfg, repo, &mut BufReader::with_capacity(1 << 20, std::fs::File::open(&path)?))?;
-    record(cfg, repo, &r.key, &o)?;
+    let (o, bytes) = store_counts(cfg, repo, &r.key, &db, counts)?;
     let new_name = o.index.data_hash.to_string();
     let freed = drop_merged(cfg, repo, &r, Some(&new_name));
     eprintln!("repack {repo}: {} packs into {} objects, {bytes} bytes, in {:?}; {freed} cache bytes freed", r.merge.len(), o.index.num_objects, t.elapsed());
     Ok(serde_json::json!({"key": r.key, "objects": o.index.num_objects, "bytes": bytes}))
+}
+
+/// Write the pack of `counts` into the cache, store it in R2 under `key`, and mark it cached.
+/// The pack goes straight into the indexer, which writes the one copy on disk, so writing it
+/// needs room for it once (engine-size.ts sizes each class's disk by that). Stored before its
+/// marker (drop_merged's invariant); when the upload fails, the files are removed unless another
+/// key's marker names the same pack. → the index outcome and the pack's bytes.
+fn store_counts(cfg: &Cfg, repo: &str, key: &str, db: &gix::odb::Handle, counts: Vec<gix_pack::data::output::Count>) -> Res<(gix_pack::bundle::write::Outcome, u64)> {
+    let pack_dir = objects_dir(cfg, repo).join("pack");
+    let o = index_streamed(&pack_dir, |w| write_counts(db, counts, w))?;
+    let name = o.index.data_hash.to_string();
+    let pack = pack_dir.join(format!("pack-{name}.pack"));
+    let bytes = std::fs::metadata(&pack)?.len();
+    if let Err(e) = upload(cfg, key, &pack) {
+        let named = std::fs::read_dir(cfg.data.join(repo).join("keys")).into_iter().flatten().flatten().any(|m| std::fs::read_to_string(m.path()).is_ok_and(|n| n.trim() == name));
+        if !named {
+            std::fs::remove_file(pack_dir.join(format!("pack-{name}.idx"))).ok();
+            std::fs::remove_file(&pack).ok();
+        }
+        return Err(e);
+    }
+    record(cfg, repo, key, &o)?;
+    Ok((o, bytes))
 }
 
 /// Drop the merged packs from this repository's cache once the repack output holds their
