@@ -18,6 +18,8 @@ export const CEILINGS = {
   // Alarm ≤ 9: settle's one readersOf, then the push pass's PUSH_PER_TURN sends, one fetch each.
   // RPC ≤ 1: deliver settles inline (one readersOf) only with NOTIFY_SETTLE=0; else local storage.
   Inbox: 16,
+  // No binding calls yet: take, ack, state and report are local storage (src/runners).
+  RunnerQueue: 16,
   // No binding calls: it starts its container and forwards to it.
   Engine: 16,
   Runner: 16,

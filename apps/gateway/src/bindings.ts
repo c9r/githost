@@ -8,6 +8,7 @@ export const BINDINGS: Record<string, BindingKind> = {
   ACCOUNT: "durable-object",
   INBOX: "durable-object",
   TENANT: "durable-object",
+  RUNNER_QUEUE: "durable-object",
   ENGINE: "durable-object",
   RUNNER: "durable-object",
   // Global read copies (src/mirror.ts): one per statement run or batch.

@@ -6,6 +6,7 @@ import type { Tenant } from "./tenant";
 import type { NotifyMessage, QueueBody } from "./events/emit";
 import type { Engine } from "./container";
 import type { Runner } from "./ci/runner";
+import type { RunnerQueue } from "./runners/runner-queue";
 
 export interface Env {
   REGISTRY: DurableObjectNamespace<Registry>;
@@ -16,6 +17,8 @@ export interface Env {
   TENANT: DurableObjectNamespace<Tenant>;
   /** Per-account notification inboxes (src/events/inbox.ts), filled by `notify-deliver`. */
   INBOX: DurableObjectNamespace<Inbox>;
+  /** One per registered runner, by `idFromName(runner id)`: its jobs and sessions (src/runners). */
+  RUNNER_QUEUE: DurableObjectNamespace<RunnerQueue>;
   /** The global read copy (program reads.md; src/mirror.ts): the Registry's directory. */
   DB_ACCOUNTS: D1Database;
   /** Queues (MODEL.md §5, src/events/queue.ts). Repo DOs produce to EVENTS; the router to the rest. */
@@ -150,6 +153,11 @@ export function repoStub(env: Env, fullName: string) {
 /** A tenant's Durable Object, by the tenant's id (its root account's; the directory's tenants). */
 export function tenantStub(env: Env, tenant: number) {
   return env.TENANT.get(env.TENANT.idFromName(`t${tenant}`));
+}
+
+/** A registered runner's queue (src/runners/runner-queue.ts), by the runner's id. */
+export function runnerQueueStub(env: Env, runner: string) {
+  return env.RUNNER_QUEUE.get(env.RUNNER_QUEUE.idFromName(runner));
 }
 
 /** An account's Durable Object, by login (any case). */

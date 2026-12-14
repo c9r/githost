@@ -15,6 +15,7 @@ import { REGISTRY_MIGRATIONS } from "../src/registry";
 import { R2_LAYOUT, r2Layout } from "../src/layout";
 import { REPO_MIGRATIONS } from "../src/repo/schema";
 import { TENANT_MIGRATIONS } from "../src/tenant";
+import { migrations as RUNNER_QUEUE_MIGRATIONS } from "../src/runners/runner-queue-sql";
 import demo1 from "./fixtures/migrations/demo/0001-initial.sql";
 import demo2 from "./fixtures/migrations/demo/0002-note.sql";
 
@@ -114,6 +115,12 @@ describe("DO schema migrations", () => {
       name: "Tenant",
       list: TENANT_MIGRATIONS,
       stub: () => env.TENANT.get(env.TENANT.idFromName("migrate-old")),
+    },
+    {
+      name: "RunnerQueue",
+      list: RUNNER_QUEUE_MIGRATIONS,
+      stub: () =>
+        env.RUNNER_QUEUE.get(env.RUNNER_QUEUE.idFromName("migrate-old")),
     },
     {
       name: "Repo with a new aspect",

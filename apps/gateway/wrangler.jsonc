@@ -11,6 +11,7 @@
       { "name": "ACCOUNT", "class_name": "Account" },
       { "name": "INBOX", "class_name": "Inbox" },
       { "name": "TENANT", "class_name": "Tenant" },
+      { "name": "RUNNER_QUEUE", "class_name": "RunnerQueue" },
     ],
   },
   "migrations": [
@@ -32,6 +33,8 @@
     { "tag": "v9", "deleted_classes": ["Index"] },
     // v0.3.0: the Search DO, off every path since S4 (v0.2.0), and its data.
     { "tag": "v10", "deleted_classes": ["Search"] },
+    // One per registered runner: its jobs and its view of its sessions (src/runners).
+    { "tag": "v11", "new_sqlite_classes": ["RunnerQueue"] },
   ],
   // Events (MODEL.md §5, src/events/queue.ts): Repo DOs send to githost-events; the router fans
   // out to the downstream queues. max_batch_timeout 0: deliver as soon as anything is there.

@@ -42,7 +42,11 @@ import { tenantStub } from "../env";
 const MAX_NAME = 255;
 const MAX_BIO = 160;
 
-type Owner = { login: string; type: "User" | "Organization"; id?: number };
+export type Owner = {
+  login: string;
+  type: "User" | "Organization";
+  id?: number;
+};
 
 type Stats = {
   repos: number;
@@ -170,7 +174,7 @@ async function patchUser(c: V3Ctx): Promise<Response> {
 // ---- agents ----
 
 /** The owner a request's path names, and whether the caller may change its agents. */
-async function ownerOf(c: V3Ctx, write: boolean): Promise<Owner> {
+export async function ownerOf(c: V3Ctx, write: boolean): Promise<Owner> {
   const org = c.params.org;
   if (org === undefined) {
     const a = me(c);

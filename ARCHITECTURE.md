@@ -281,6 +281,7 @@ The budget is enforced where `SUBREQUEST_BUDGET` is `enforce`: in serve and in u
 | Registry | 32 | Alarm ≤ 16: `MIRROR_PAGES_PER_ALARM` 8 rounds of a drain batch and, once the outbox is empty, a prune query; + ≤ 9 once, for D1 migrations not yet applied. RPC: `sync` ≤ 25 (the same catch-up, then a flush of `MIRROR_PAGES_PER_FLUSH` 8, a seed page and another flush); each write ≤ 8. |
 | Tenant | 16 | Alarm ≤ 11: `DELIVER_HOMES` 8 receives, the facts query, `forgetFacts`, the reach page. RPC: local storage. |
 | Inbox | 16 | Alarm ≤ 9: the settle turn asks the Tenant once who may read (`readersOf`, for ≤ `SETTLE_TURN` slots of one tenant, `src/events/inbox.ts`), and the push pass sends at most `PUSH_PER_TURN` (8) Web Pushes, one fetch each (`src/events/channels.ts`). RPC ≤ 1: `deliver` is local storage only (the slot waits to settle), except with `NOTIFY_SETTLE=0`, where it settles inline with that one `readersOf`. |
+| RunnerQueue | 16 | No binding calls: take (a long-poll held in the DO), ack, state and report are local storage, each bounded by the queue's caps (`MAX_OPEN_JOBS` 1,000, `MAX_LIVE_SESSIONS` 200, a report ≤ 200 sessions and 500 folders; `src/runners`). |
 | Engine, Runner | 16 | No binding calls: each starts its container and forwards to it. |
 | EngineEgress, RunnerEgress | 16 | One `/internal` route each, bounded as the Worker's are. |
 
