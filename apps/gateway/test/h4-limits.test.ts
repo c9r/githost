@@ -25,6 +25,23 @@ async function agent(name: string): Promise<string> {
   return (await r.json<{ token: string }>()).token;
 }
 
+/**
+ * Wait, if need be, until the IP limiter's window has `needMs` left. The local limiter (miniflare's,
+ * as Cloudflare's) counts in fixed windows on the clock: a 60 s period's count is for
+ * floor(now / 60 s), and starts over at each minute. A test that spends the limit's 60 requests
+ * and expects the 61st refused sees no refusal if its loop crosses a minute (a loaded gate's slow
+ * requests made that likely: issues/h4-limits-window.md). So the loop starts with the window's
+ * time on its side, not by chance.
+ */
+async function freshWindow(needMs = 40_000): Promise<void> {
+  const left = 60_000 - (Date.now() % 60_000);
+  if (left < needMs)
+    await new Promise((resolve) => setTimeout(resolve, left + 250));
+}
+
+/** A test that waits out a window: the wait plus its requests. */
+const WINDOW_TEST_MS = 150_000;
+
 describe("H4: rate limits everywhere", () => {
   it("legacy /api/* and git are charged to the account, with GitHub's headers", async () => {
     const t = await agent("h4-acct");
@@ -48,43 +65,48 @@ describe("H4: rate limits everywhere", () => {
     await g.body?.cancel();
   });
 
-  it("anonymous git is limited per IP, refused in plain text git prints", async () => {
-    const u = await (
-      await SELF.fetch("http://h/api/users", {
+  it(
+    "anonymous git is limited per IP, refused in plain text git prints",
+    async () => {
+      const u = await (
+        await SELF.fetch("http://h/api/users", {
+          method: "POST",
+          headers: ADMIN,
+          body: JSON.stringify({ login: "h4-pat" }),
+        })
+      ).json<{ token: string }>();
+      const made = await SELF.fetch("http://h/api/repos", {
         method: "POST",
-        headers: ADMIN,
-        body: JSON.stringify({ login: "h4-pat" }),
-      })
-    ).json<{ token: string }>();
-    const made = await SELF.fetch("http://h/api/repos", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${u.token}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        owner: "h4-pat",
-        name: "pub",
-        visibility: "public",
-      }),
-    });
-    expect(made.status).toBe(201);
-    const ip = { "cf-connecting-ip": "203.0.113.41" };
-    let last: Response | null = null;
-    for (let i = 0; i < 61; i++) {
-      last = await SELF.fetch(
-        "http://h/h4-pat/pub.git/info/refs?service=git-upload-pack",
-        { headers: ip },
+        headers: {
+          authorization: `Bearer ${u.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          owner: "h4-pat",
+          name: "pub",
+          visibility: "public",
+        }),
+      });
+      expect(made.status).toBe(201);
+      const ip = { "cf-connecting-ip": "203.0.113.41" };
+      await freshWindow();
+      let last: Response | null = null;
+      for (let i = 0; i < 61; i++) {
+        last = await SELF.fetch(
+          "http://h/h4-pat/pub.git/info/refs?service=git-upload-pack",
+          { headers: ip },
+        );
+        if (last.status !== 200) break;
+        await last.body?.cancel();
+      }
+      expect(last!.status).toBe(403);
+      expect(last!.headers.get("content-type")).toMatch(/^text\/plain/);
+      expect(await last!.text()).toMatch(
+        /rate limit exceeded for your IP address/,
       );
-      if (last.status !== 200) break;
-      await last.body?.cancel();
-    }
-    expect(last!.status).toBe(403);
-    expect(last!.headers.get("content-type")).toMatch(/^text\/plain/);
-    expect(await last!.text()).toMatch(
-      /rate limit exceeded for your IP address/,
-    );
-  });
+    },
+    WINDOW_TEST_MS,
+  );
 
   it("git's credential probe isn't charged: every authenticated git command starts with it", async () => {
     const ip = { "cf-connecting-ip": "203.0.113.43" };
@@ -98,23 +120,28 @@ describe("H4: rate limits everywhere", () => {
     }
   });
 
-  it("credentials that don't verify count against the IP (4a), malformed or well-formed", async () => {
-    const ip = { "cf-connecting-ip": "203.0.113.42" };
-    const bad = `ghp_${"A".repeat(43)}h4-nobody`;
-    let status = 0;
-    for (let i = 0; i < 61; i++) {
-      const r = await SELF.fetch("http://h/api/repos/h4-repo", {
-        headers: {
-          ...ip,
-          authorization: `Bearer ${i % 2 === 1 ? bad : "not-a-token"}`,
-        },
-      });
-      status = r.status;
-      await r.body?.cancel();
-      if (status !== 401) break;
-    }
-    expect(status).toBe(403);
-  });
+  it(
+    "credentials that don't verify count against the IP (4a), malformed or well-formed",
+    async () => {
+      const ip = { "cf-connecting-ip": "203.0.113.42" };
+      const bad = `ghp_${"A".repeat(43)}h4-nobody`;
+      await freshWindow();
+      let status = 0;
+      for (let i = 0; i < 61; i++) {
+        const r = await SELF.fetch("http://h/api/repos/h4-repo", {
+          headers: {
+            ...ip,
+            authorization: `Bearer ${i % 2 === 1 ? bad : "not-a-token"}`,
+          },
+        });
+        status = r.status;
+        await r.body?.cancel();
+        if (status !== 401) break;
+      }
+      expect(status).toBe(403);
+    },
+    WINDOW_TEST_MS,
+  );
 
   it("a token naming a login no account could have is refused before any DO call (4b)", async () => {
     const auth = await authorize(
