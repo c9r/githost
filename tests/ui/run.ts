@@ -771,6 +771,12 @@ try {
                   baselines.push(
                     `${p.id} (${p.path}) ${view}: a table row: ${v.selector} (${v.text})`,
                   );
+              } catch (e) {
+                // One page that won't settle (a diagram still busy under load) is that page's failure,
+                // named with its view; the other pages are still measured.
+                overflows.push(
+                  `${p.id} (${p.path}) ${view}: ${message(e).split("\n")[0]}`,
+                );
               } finally {
                 await page.close();
               }
