@@ -370,7 +370,8 @@ export async function pullAction(
     case "edit-review": {
       // A submitted review's body, by its author: GitHub keeps no way to delete one.
       const text = formText(form, "markdown").trim();
-      if (text === "") throw new ApiError(422, "A review's comment needs some text.");
+      if (text === "")
+        throw new ApiError(422, "A review's comment needs some text.");
       const id = formText(form, "entry");
       await api.editReview(repo, n, id, text);
       return { done: "Review updated.", anchor: `pullrequestreview-${id}` };
