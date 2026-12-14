@@ -383,6 +383,11 @@ export interface PullReview {
   submitted_at: string;
   revision: number;
 }
+/** The viewer's pending review (…/pulls/:n/page `pending_review`): only they see it. */
+export interface PendingReview {
+  review: { id: number; body: string | null; commit_id: string | null };
+  comments: ReviewComment[];
+}
 export interface ReviewComment {
   id: number;
   pull_request_review_id: number | null;
@@ -641,6 +646,11 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
         pull: one<Pull>(b.pull),
         reviews: many<PullReview>(b.reviews),
         reviewComments: many<ReviewComment>(b.review_comments),
+        // The viewer's draft, or null (absent from an older gateway).
+        pending:
+          b.pending_review?.status === 200
+            ? (b.pending_review.body as PendingReview | null)
+            : null,
         overlaps,
         requiredChecks,
       };
@@ -675,6 +685,53 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
         undefined,
         b,
       ),
+    /** Start your pending review with its first line comment (POST …/reviews without event). */
+    startPending: (
+      r: string,
+      p: number | string,
+      b: { comments: Record<string, unknown>[]; commit_id?: string },
+    ) =>
+      call<{ id: number }>(
+        "POST",
+        `${repo(r)}/pulls/${n(p)}/reviews`,
+        undefined,
+        b,
+      ),
+    addPendingComment: (
+      r: string,
+      p: number | string,
+      id: number | string,
+      b: Record<string, unknown>,
+    ) =>
+      call<ReviewComment>(
+        "POST",
+        `${repo(r)}/pulls/${n(p)}/reviews/${n(id)}/comments`,
+        undefined,
+        b,
+      ),
+    submitPending: (
+      r: string,
+      p: number | string,
+      id: number | string,
+      b: { event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; body?: string },
+    ) =>
+      call<PullReview>(
+        "POST",
+        `${repo(r)}/pulls/${n(p)}/reviews/${n(id)}/events`,
+        undefined,
+        b,
+      ),
+    deletePending: (r: string, p: number | string, id: number | string) =>
+      call<unknown>("DELETE", `${repo(r)}/pulls/${n(p)}/reviews/${n(id)}`),
+    editReviewComment: (r: string, id: number | string, body: string) =>
+      call<ReviewComment>(
+        "PATCH",
+        `${repo(r)}/pulls/comments/${n(id)}`,
+        undefined,
+        { body },
+      ),
+    deleteReviewComment: (r: string, id: number | string) =>
+      call<unknown>("DELETE", `${repo(r)}/pulls/comments/${n(id)}`),
     reviewComments: (r: string, p: number | string) =>
       list<ReviewComment>(`${repo(r)}/pulls/${n(p)}/comments`, {
         per_page: 100,

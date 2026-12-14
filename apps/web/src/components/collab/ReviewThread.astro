@@ -5,6 +5,9 @@
  * change it proposes, an "Apply suggestion" button for whoever may apply it, and a reply box.
  * The reply box is a disclosure holding a plain form, so it works without JavaScript.
  *
+ * Comments of the viewer's pending review (`pending`, its id) are theirs alone until submitted:
+ * labeled Pending, with Edit and Delete instead of reactions, suggestions and replies.
+ *
  * @example <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context />
  */
 import type { Can } from "../../lib/collab";
@@ -36,8 +39,13 @@ interface Props {
   /** The card around the thread already names its first comment's author and time ("rhea commented
    *  on a line 2 d ago"): that comment doesn't say them again. */
   rootNamed?: boolean;
+  /** The viewer's pending review's id, when they have one. */
+  pending?: number | null | undefined;
 }
-const { thread: t, canReply, canApply, context = false, original, head, author, tokensAt, owners, rootNamed = false } = Astro.props;
+const { thread: t, canReply, canApply, context = false, original, head, author, tokensAt, owners, rootNamed = false, pending = null } = Astro.props;
+const isDraft = (c: { pull_request_review_id: number | null }) => pending !== null && c.pull_request_review_id === pending;
+// A thread that is all draft takes no replies yet: its first comment isn't posted.
+const draftThread = isDraft(t.root);
 const hunk = context && t.root.diff_hunk ? parsePatch(t.root.diff_hunk).filter((l) => l.t !== "meta").slice(-5) : [];
 const lines = original ?? anchoredLines(t.root);
 const tk = (side: "LEFT" | "RIGHT", n: number | null, text: string) => (tokensAt && n !== null ? tokensAt(side, n, text) : null);
@@ -71,8 +79,28 @@ const replyId = `reply-${t.id}`;
   <ol class="thread-comments">
     {t.comments.map((c, i) => (
       <li class="thread-comment" id={`discussion_r${c.id}`}>
-        {!(rootNamed && i === 0) && <p class="tc-head"><Who name={c.user.login} kind={kindOf(c.user)} showKind forWhom={owners?.get(c.user.login)} /> <a class="muted" href={`#discussion_r${c.id}`}><Time at={ms(c.created_at)} /></a>{author === c.user.login && <> <Label size="sm">Author</Label></>}</p>}
+        {!(rootNamed && i === 0) ? <p class="tc-head"><Who name={c.user.login} kind={kindOf(c.user)} showKind forWhom={owners?.get(c.user.login)} /> <a class="muted" href={`#discussion_r${c.id}`}><Time at={ms(c.created_at)} /></a>{author === c.user.login && <> <Label size="sm">Author</Label></>}{isDraft(c) && <> <Label size="sm" variant="attention">Pending</Label></>}</p> : isDraft(c) && <p class="tc-head"><Label size="sm" variant="attention">Pending</Label></p>}
         <Body text={c.body} original={lines} originalTokens={originalTokens} path={t.path} />
+        {isDraft(c) ? (
+          <div class="tc-draft">
+            <details class="tc-edit">
+              <summary>Edit</summary>
+              <form method="post" class="stack-sm">
+                <input type="hidden" name="action" value="pending-edit" />
+                <input type="hidden" name="comment" value={String(c.id)} />
+                <label for={`edit-${c.id}`} class="sr-only">Edit your pending comment on {t.path}{t.line ? ` line ${t.line}` : ""}</label>
+                <textarea id={`edit-${c.id}`} name="body" rows="3" required>{c.body}</textarea>
+                <div class="btn-group"><button type="submit" class="btn btn-sm">Save</button></div>
+              </form>
+            </details>
+            <form method="post">
+              <input type="hidden" name="action" value="pending-delete" />
+              <input type="hidden" name="comment" value={String(c.id)} />
+              <button type="submit" class="btn btn-sm btn-invisible">Delete</button>
+            </form>
+            <span class="hint">Only you see this until you finish your review.</span>
+          </div>
+        ) : <>
         {hasSuggestion(c.body) && (canApply.ok && !t.outdated ? (
           <form method="post" class="apply">
             <input type="hidden" name="action" value="apply" />
@@ -83,10 +111,11 @@ const replyId = `reply-${t.id}`;
           </form>
         ) : Astro.locals.me !== null && <p class="hint">{t.outdated ? "The suggestion is on an earlier head; it can't be applied." : canApply.why}</p>)}
         <Reactions reactions={c.reactions} target={`review-comment:${c.id}`} can={canReply.ok} anchor={`discussion_r${c.id}`} />
+        </>}
       </li>
     ))}
   </ol>
-  {canReply.ok ? (
+  {draftThread ? null : canReply.ok ? (
     <details class="thread-reply">
       <summary><Icon name="reply" /> Reply…</summary>
       <form method="post" class="stack-sm">
@@ -119,4 +148,9 @@ const replyId = `reply-${t.id}`;
   .thread-reply form { padding-top: var(--space-2); }
   .thread > .hint { margin: 0; padding: var(--space-2) var(--space-3); border-top: 1px solid var(--border-muted); }
   .thread-comment .hint { margin: 0; }
+  .tc-draft { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+  .tc-edit { flex-basis: 100%; }
+  .tc-edit:not([open]) { flex-basis: auto; }
+  .tc-edit summary { cursor: pointer; color: var(--fg-accent); font-size: var(--text-sm); min-height: 24px; display: inline-flex; align-items: center; }
+  .tc-edit form { padding-top: var(--space-2); }
 </style>

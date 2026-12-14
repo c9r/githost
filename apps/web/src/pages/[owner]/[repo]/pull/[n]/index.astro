@@ -55,7 +55,7 @@ const data = await load(Astro, () =>
   Promise.all([api.repo(name), api.pullPage(name, n), api.issuePage(name, n), api.triageLists(name, n)]),
 );
 if (data instanceof Response) return data;
-const [repo, { pull, reviews, reviewComments, overlaps, requiredChecks }, { issue, comments, events }, { labels, milestones, assignees: people }] = data;
+const [repo, { pull, reviews, reviewComments, overlaps, requiredChecks, pending }, { issue, comments, events }, { labels, milestones, assignees: people }] = data;
 const can = abilities(me, repo, pull, reviews.items);
 const note = flash(Astro.url);
 const head = pull.head.sha;
@@ -174,7 +174,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
         {me && <div class="gutter-item">
           <span class="gutter-mark"><IdentityMark name={me.name} kind={me.kind} size={32} /></span>
           <div class="stack">
-            <ReviewForm pull={pull} can={can} me={me?.name} decision={held} approved={mine !== undefined && mine.state === "APPROVED" && mine.commit_id === head ? { at: ms(mine.submitted_at), href: commitPath(name, head) } : undefined} />
+            <ReviewForm pull={pull} can={can} me={me?.name} decision={held} pending={pending === null ? null : { id: pending.review.id, comments: pending.comments.length }} approved={mine !== undefined && mine.state === "APPROVED" && mine.commit_id === head ? { at: ms(mine.submitted_at), href: commitPath(name, head) } : undefined} />
             <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} quiet={pull.state === "open" && !pull.merged} />
           </div>
         </div>}

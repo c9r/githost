@@ -185,7 +185,7 @@ export function mustIssue(sql: SqlStorage, n: number): IssueRow {
 }
 
 /** No reactions yet. */
-const noReactions = (): ReactionCounts => ({
+export const noReactions = (): ReactionCounts => ({
   total_count: 0,
   "+1": 0,
   "-1": 0,

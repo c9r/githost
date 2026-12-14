@@ -470,11 +470,34 @@ null.
 "state": "APPROVED"|"CHANGES_REQUESTED"|"COMMENTED"|"DISMISSED", "commit_id",
 "submitted_at", "html_url", "pull_request_url", "revision"}`. APPROVE and REQUEST_CHANGES
 need write access in the base's scope and never the author; COMMENT is open to readers.
-`commit_id`, if given, must be the current head. Pending (unsubmitted) reviews aren't
-supported: `event` is required. These are the reviews API's verdicts: APPROVE is `approve`,
+`commit_id`, if given, must be the current head. Without `event`, the review is pending (below).
+These are the reviews API's verdicts: APPROVE is `approve`,
 REQUEST_CHANGES `reject`. PUT edits the body (its author). At most 100 people approve or request
 changes on one pull request, so the merge check reads every one's latest verdict: a new one past
 them is `422` (COMMENT still works, and those who did may again).
+
+#### Pending reviews
+GitHub's draft review: a reviewer gathers line comments as they read, revises them, and sends
+them with a verdict as one review, with one notification. Only its author ever sees a pending
+review or its comments: everyone else gets 404 by id, and lists, counts, the timeline, events,
+notifications and search leave them out, because they live apart from submitted reviews until
+they're sent.
+- `POST …/reviews` without `event` (or with `"PENDING"`) starts yours: `{"body"?, "commit_id"?,
+  "comments"?}` → the review with `"state": "PENDING"` and no `submitted_at`. One per person per
+  pull request (a second is `422`); at most 100 comments in it.
+- `POST …/reviews/:id/comments` (ours; GitHub does this in GraphQL) `{"path", "line", "side"?,
+  "start_line"?, "start_side"?, "commit_id"?, "body"}` or `{"in_reply_to", "body"}` (a reply to
+  a submitted thread) → `201` its comment. `PATCH|DELETE /pulls/comments/:id` edit or delete one.
+- `GET …/reviews` lists yours last; `GET …/reviews/:id` and `…/reviews/:id/comments` show it.
+  `PUT …/reviews/:id` edits its body.
+- `POST …/reviews/:id/events` `{"event": "APPROVE"|"REQUEST_CHANGES"|"COMMENT", "body"?}`
+  submits it, exactly as a review made in one call: the same rules, one `pull_request_review`
+  event, one notification. The review and its comments **keep their ids**, and each comment keeps
+  the commit it was written on. An APPROVE or REQUEST_CHANGES is `422` once the head has moved
+  since the review was started: the verdict must be on the code you read (send it as COMMENT, or
+  start again). `DELETE …/reviews/:id` discards it (`422` for a submitted review).
+- The pull request page's own read (`…/pulls/:n/page`) carries the viewer's as `pending_review`:
+  `{review, comments}` or null.
 
 #### `PUT /api/repos/:repo/pulls/:number/reviews/:id/dismissals`
 `{"message"}` (write access) → the review, now `DISMISSED`; the state falls back to the
