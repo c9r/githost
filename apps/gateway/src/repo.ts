@@ -428,6 +428,13 @@ export type ReviewState =
 /** How a review reached its target: the engine's answer for the method asked for. */
 export type MergeMethod = pulls.MergeMethod;
 
+/** The event an access change appends (accessChange). */
+type AccessEvent = {
+  type: string;
+  action: string;
+  payload: Record<string, unknown>;
+};
+
 export type ReviewRow = {
   id: number;
   title: string;
@@ -1112,27 +1119,34 @@ export class Repo extends CountedDurableObject<Env> {
   private async accessChange<T>(
     by: Actor,
     fn: () => T,
-    ev: (out: T) => {
-      type: string;
-      action: string;
-      payload: Record<string, unknown>;
-    } | null,
+    ev: (out: T) => AccessEvent | null,
   ): Promise<T> {
-    const out = this.ctx.storage.transactionSync(() => {
+    return (await this.accessChangeAt(by, fn, ev)).out;
+  }
+
+  /** accessChange, with its event's seq (null when the change made none). */
+  private async accessChangeAt<T>(
+    by: Actor,
+    fn: () => T,
+    ev: (out: T) => AccessEvent | null,
+  ): Promise<{ out: T; seq: number | null }> {
+    const done = this.ctx.storage.transactionSync(() => {
       const out = fn();
       const e = ev(out);
-      if (e !== null)
-        this.emit(
-          { ...by, repo: this.meta("name") ?? by.repo },
-          e.type,
-          e.payload,
-          Date.now(),
-          { action: e.action === "" ? null : e.action },
-        );
-      return out;
+      const seq =
+        e === null
+          ? null
+          : this.emit(
+              { ...by, repo: this.meta("name") ?? by.repo },
+              e.type,
+              e.payload,
+              Date.now(),
+              { action: e.action === "" ? null : e.action },
+            );
+      return { out, seq };
     });
     await this.flush();
-    return out;
+    return done;
   }
 
   /** `restore`: an administrator's restore of a backup (PUT /api/admin/repos/:repo/grants/:login); its event says so. */
@@ -1206,8 +1220,16 @@ export class Repo extends CountedDurableObject<Env> {
     };
   }
 
-  removeCollaborator(login: string, by: Actor): Promise<Role | null> {
-    return this.accessChange(
+  /**
+   * Remove a direct collaborator: the role they held and the seq of the `member removed` event
+   * (events/tenant-reads.ts hideRemoved applies it to their home's index at once), or null when
+   * they weren't one.
+   */
+  async removeCollaborator(
+    login: string,
+    by: Actor,
+  ): Promise<{ role: Role; seq: number } | null> {
+    const { out, seq } = await this.accessChangeAt(
       by,
       () => removeCollaborator(this.sql, login),
       (prev) =>
@@ -1219,6 +1241,7 @@ export class Repo extends CountedDurableObject<Env> {
             }
           : null,
     );
+    return out === null || seq === null ? null : { role: out, seq };
   }
 
   /**
@@ -1604,7 +1627,7 @@ export class Repo extends CountedDurableObject<Env> {
     payload: Record<string, unknown>,
     at = Date.now(),
     extra: Partial<NewEvent> = {},
-  ): void {
+  ): number {
     // An actor without a repository (`repo: ""`) names none.
     if (a.repo !== "" && repoIdentity(this.sql) === undefined)
       setRepoIdentity(this.sql, {
@@ -1645,7 +1668,7 @@ export class Repo extends CountedDurableObject<Env> {
         },
       };
     }
-    emit(this.sql, {
+    return emit(this.sql, {
       type,
       action: (action as string | undefined) ?? null,
       actor: actorOf(a.name, a.kind, a.id ?? null),
