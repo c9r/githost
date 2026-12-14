@@ -391,8 +391,8 @@ GitHub's merge queue in GitHub's shapes.
 "max_entries_to_build", "max_entries_to_merge", "min_entries_to_merge",
 "min_entries_to_merge_wait_minutes", "merge_method": "MERGE"|"SQUASH"|"REBASE"}`. These are GitHub's
 ruleset rule parameters, all seven required (`PUT …/branches/{branch}/protection`). GitHub sets
-this in a ruleset; here it belongs to the branch's rule. `GET /rules/branches/{branch}` reports
-it as `{"type": "merge_queue", "parameters"}`.
+this in a ruleset; here it belongs to the branch's rule. `GET /rules/branches/{branch}` and the
+branch's ruleset (`GET …/rulesets/{id}`) report it as `{"type": "merge_queue", "parameters"}`.
 
 **Entering.** On such a branch, a direct merge is blocked for everyone except admins when admins
 aren't enforced. The blocker is `merge_queue`, scope `you`, so `mergeable_state` doesn't change.

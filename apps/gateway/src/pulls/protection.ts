@@ -560,20 +560,40 @@ export function protectionJson(
   };
 }
 
+/**
+ * A pattern's rule as a GitHub ruleset's id: a stable positive 31-bit hash of the normalized
+ * pattern (FNV-1a), so the id survives edits, needs no column, and a pattern made again is the
+ * same ruleset. Lookups compare patterns, so a collision can only make an id ambiguous, never
+ * show the wrong rule's settings under another pattern's name.
+ */
+export function rulesetId(pattern: string): number {
+  let h = 0x811c9dc5;
+  for (const ch of key(pattern)) {
+    h ^= ch.codePointAt(0) ?? 0;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  const id = h & 0x7fffffff;
+  return id === 0 ? 1 : id;
+}
+
 /** GitHub's `GET /rules/branches/{branch}`: the rules that apply to a branch, as rule objects. */
 export function branchRulesJson(c: Pick<CollabCtx, "repo">, s: StoredRule) {
-  const r = s.rule;
   const src = {
     ruleset_source_type: "Repository",
     ruleset_source: c.repo,
-    ruleset_id: 0,
+    ruleset_id: rulesetId(s.pattern),
     pattern: s.pattern,
   };
+  return ruleObjects(s.rule).map((o) => ({ ...o, ...src }));
+}
+
+/** A rule as GitHub's ruleset rule objects (`{type, parameters?}`). */
+function ruleObjects(r: Rule): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
-  if (r.lock) out.push({ type: "update", ...src });
-  if (!r.deletions) out.push({ type: "deletion", ...src });
-  if (!r.forcePushes) out.push({ type: "non_fast_forward", ...src });
-  if (r.linearHistory) out.push({ type: "required_linear_history", ...src });
+  if (r.lock) out.push({ type: "update" });
+  if (!r.deletions) out.push({ type: "deletion" });
+  if (!r.forcePushes) out.push({ type: "non_fast_forward" });
+  if (r.linearHistory) out.push({ type: "required_linear_history" });
   if (r.reviews !== null)
     out.push({
       type: "pull_request",
@@ -587,7 +607,6 @@ export function branchRulesJson(c: Pick<CollabCtx, "repo">, s: StoredRule) {
         bypass_actors: r.bypass,
         bypass_teams: r.bypassTeams.map((t) => t.slug),
       },
-      ...src,
     });
   if (r.checks !== null)
     out.push({
@@ -599,13 +618,11 @@ export function branchRulesJson(c: Pick<CollabCtx, "repo">, s: StoredRule) {
             app_id === null ? { context } : { context, integration_id: app_id },
         ),
       },
-      ...src,
     });
   if (r.mergeQueue !== null)
     out.push({
       type: "merge_queue",
       parameters: queueParams(r.mergeQueue),
-      ...src,
     });
   return out;
 }
@@ -822,6 +839,86 @@ function v3(handler: (c: PCtx) => Promise<Response>, suffix: string | null) {
   };
 }
 
+/**
+ * A branch's rule as GitHub's repository ruleset (`GET /repos/{o}/{r}/rulesets/{id}`): one per
+ * protected pattern, always active, on `refs/heads/<pattern>`. `whole` adds what a list leaves
+ * out (conditions and rules); `actors` adds bypass_actors (for those who may change the rule):
+ * the bypass teams, and admins (RepositoryRole 5) where the rule doesn't enforce them. Bypass
+ * users aren't ruleset actors on GitHub; they're in the pull_request rule's parameters.
+ */
+export function rulesetJson(
+  c: { origin: string; owner: string; name: string; apiBase: string },
+  s: StoredRule,
+  o: { whole: boolean; actors: boolean },
+) {
+  const id = rulesetId(s.pattern);
+  const at = s.updatedAt !== null ? iso(s.updatedAt) : null;
+  return {
+    id,
+    name: s.pattern,
+    target: "branch",
+    source_type: "Repository",
+    source: `${c.owner}/${c.name}`,
+    enforcement: "active",
+    ...(o.actors && {
+      bypass_actors: [
+        ...(s.rule.enforceAdmins
+          ? []
+          : [
+              {
+                actor_id: 5,
+                actor_type: "RepositoryRole",
+                bypass_mode: "always",
+              },
+            ]),
+        ...s.rule.bypassTeams.map((t) => ({
+          actor_id: t.id,
+          actor_type: "Team",
+          bypass_mode: "always",
+        })),
+      ],
+    }),
+    _links: {
+      self: { href: `${c.apiBase}/rulesets/${id}` },
+      html: {
+        href: `${c.origin}/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.name)}/rules/${id}`,
+      },
+    },
+    ...(o.whole && {
+      conditions: {
+        ref_name: { include: [refOf(s.pattern)], exclude: [] },
+      },
+      rules: ruleObjects(s.rule),
+    }),
+    created_at: at,
+    updated_at: at,
+  };
+}
+
+/** GitHub's `GET /rulesets` and `/rulesets/{id}`, over the stored rules (one Repo DO read). */
+function rulesets(one: boolean) {
+  return async (c: V3Ctx): Promise<Response> => {
+    const full = c.full!;
+    const ctx = {
+      origin: c.origin,
+      owner: full.owner,
+      name: full.name,
+      apiBase: `${c.origin}/api/v3/repos/${encodeURIComponent(full.owner)}/${encodeURIComponent(full.name)}`,
+    };
+    const actors = c.can("settings:write").ok;
+    const rules = await c.repo.protectionRules();
+    if (!one)
+      return reply(
+        rules.map((s) => rulesetJson(ctx, s, { whole: false, actors: false })),
+      );
+    const id = Number(param(c, "id"));
+    const s = rules.find((r) => rulesetId(r.pattern) === id);
+    return s !== undefined
+      ? reply(rulesetJson(ctx, s, { whole: true, actors }))
+      : ghError(404, "Not Found");
+  };
+}
+
 /** GitHub's paths; a branch may hold slashes, so each captures the run of segments up to `/protection` (or the rest). */
 export const v3Routes: V3Route[] = [
   {
@@ -847,5 +944,17 @@ export const v3Routes: V3Route[] = [
     pattern: "/repos/:owner/:repo/rules/branches/*rest",
     action: "contents:read",
     handler: v3(branchRules, null),
+  },
+  {
+    method: "GET",
+    pattern: "/repos/:owner/:repo/rulesets",
+    action: "contents:read",
+    handler: rulesets(false),
+  },
+  {
+    method: "GET",
+    pattern: "/repos/:owner/:repo/rulesets/:id",
+    action: "contents:read",
+    handler: rulesets(true),
   },
 ];

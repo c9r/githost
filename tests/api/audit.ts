@@ -34,7 +34,7 @@ export function routeOf(method: string, path: string): string | null {
     return `${method} /api/user/decisions`;
   else return null;
   if (
-    !/^\/(conversations|issues|pulls|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|protected|merge-queue|overlaps|commits\/[^/]+\/pulls$|watches)(\/|$)/.test(
+    !/^\/(conversations|issues|pulls|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|rulesets|protected|merge-queue|overlaps|commits\/[^/]+\/pulls$|watches)(\/|$)/.test(
       p,
     )
   )
@@ -289,6 +289,14 @@ export const CEILINGS: Record<string, number> = {
   "POST {v3}/pulls/comments/{n}/reactions": 7,
   "PUT {v3}/issues/{n}/labels": 5,
   "PUT {v3}/pulls/{n}/reviews/{n}": 5,
+  // Pending reviews (pulls/pending.ts): authorize, the pull request, one Repo DO write; a
+  // comment's diff hunk is one engine read; submitting is a review made in one call.
+  "POST {v3}/pulls/{n}/reviews/{n}/comments": 8,
+  "POST {v3}/pulls/{n}/reviews/{n}/events": 8,
+  "DELETE {v3}/pulls/{n}/reviews/{n}": 5,
+  // Rulesets (pulls/protection.ts): authorize and one Repo DO read.
+  "GET {v3}/rulesets": 4,
+  "GET {v3}/rulesets/{n}": 4,
 };
 export const QUEUE_CEILINGS: Record<string, number> = {
   // pull_request opened/reopened/synchronize: mergeability, size, code owners and paths in one
@@ -406,6 +414,11 @@ export const ROUTES = [
   "PUT /pulls/{n}/reviews/{n}",
   "GET /pulls/{n}/reviews/{n}/comments",
   "PUT /pulls/{n}/reviews/{n}/dismissals",
+  "POST /pulls/{n}/reviews/{n}/comments",
+  "POST /pulls/{n}/reviews/{n}/events",
+  "DELETE /pulls/{n}/reviews/{n}",
+  "GET /rulesets",
+  "GET /rulesets/{n}",
   "POST /pulls/{n}/suggestions",
   "GET /pulls/{n}/threads",
   "GET /pulls/{n}/threads/{n}",

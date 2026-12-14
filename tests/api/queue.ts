@@ -43,7 +43,17 @@ interface Protection {
 }
 interface Rule {
   type: string;
-  parameters?: { max_entries_to_build?: number };
+  parameters?: { max_entries_to_build?: number; merge_method?: string };
+  ruleset_id?: number;
+}
+interface Ruleset {
+  id: number;
+  name: string;
+  target: string;
+  enforcement: string;
+  conditions?: { ref_name: { include: string[]; exclude: string[] } };
+  rules?: Rule[];
+  bypass_actors?: unknown[];
 }
 interface LogEntry {
   agent: string;
@@ -235,6 +245,36 @@ export async function mergeQueue(t: Helpers) {
         },
       });
       eq(bad.status, 422, "merge_queue needs all seven parameters");
+
+      // GitHub configures a queue in a ruleset: the branch's rule reads as one.
+      const sets = await ok<Ruleset[]>("GET", v3("/rulesets"), {
+        auth: bearer(bob),
+      });
+      const main = sets.find((x) => x.name === "main");
+      eq(
+        [main?.target, main?.enforcement, main?.rules],
+        ["branch", "active", undefined],
+        "listed, without its rules",
+      );
+      const one = await ok<Ruleset>("GET", v3(`/rulesets/${main?.id}`), {
+        auth: bearer(bob),
+      });
+      eq(
+        [
+          one.conditions?.ref_name.include,
+          one.rules?.find((x) => x.type === "merge_queue")?.parameters
+            ?.merge_method,
+          one.bypass_actors,
+        ],
+        [["refs/heads/main"], "MERGE", undefined],
+        "the ruleset, with its merge_queue rule; bypass actors only for those who may change it",
+      );
+      eq(rules[0]?.ruleset_id, main?.id, "rules/branches names the ruleset");
+      eq(
+        (await call("GET", v3("/rulesets/1"), { auth: bearer(bob) })).status,
+        404,
+        "an unknown ruleset",
+      );
     },
   );
 
