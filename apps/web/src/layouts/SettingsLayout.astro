@@ -51,7 +51,7 @@ const here = links.find((l) => l.key === current);
             <>
               {g.title && <p class="settings-nav-group" aria-hidden="true">{g.title}</p>}
               <ul aria-label={g.title ?? undefined}>
-                {g.links.map((l) => <li><a href={l.href} aria-current={l.key === current ? "page" : undefined}><Icon name={l.icon} />{l.label}</a></li>)}
+                {g.links.map((l) => <li><a href={l.href} aria-current={l.key === current ? "page" : undefined}><Icon name={l.icon} />{l.label}{l.key === current && <Icon name="check" class="settings-pick-here" />}</a></li>)}
               </ul>
             </>
           ))}
@@ -218,9 +218,18 @@ const here = links.find((l) => l.key === current);
     .settings-pick a :global(.octicon) {
       color: var(--fg-muted);
     }
+    /* The summary already names the page, so the list reads as a picker: the current entry is
+       marked by a check at its end, as in a select menu, and not by a fill that would start left
+       of every icon above and below it. */
+    .settings-pick a:hover {
+      background: var(--bg-hover);
+    }
     .settings-pick a[aria-current="page"] {
-      background: var(--bg-selected);
       font-weight: var(--fw-medium);
+    }
+    .settings-pick a :global(.settings-pick-here) {
+      margin-left: auto;
+      color: var(--fg-default);
     }
   }
 </style>

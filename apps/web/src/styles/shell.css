@@ -843,7 +843,6 @@ main:focus {
 @media (forced-colors: active) {
   .nav-list a[aria-current="page"],
   .settings-nav a[aria-current="page"],
-  .settings-pick a[aria-current="page"],
   .menu-list a[aria-current="page"],
   .subnav a[aria-current="page"],
   .lstate a[aria-current="page"],
