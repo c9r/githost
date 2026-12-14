@@ -806,7 +806,7 @@ try {
     const cdp = env("PROGRAM_BROWSER");
     browser =
       cdp !== undefined && EXECUTABLE === ""
-        ? await chromium.connectOverCDP(cdp) // the platform's headless Chrome, outside the sandbox
+        ? await chromium.connectOverCDP(cdp, { timeout: 180_000 }) // the platform's headless Chrome, outside the sandbox: on a loaded machine it can take over 30 s to start, after a seed that took minutes
         : await chromium.launch(
             EXECUTABLE !== ""
               ? { executablePath: EXECUTABLE }

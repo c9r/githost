@@ -634,8 +634,10 @@ export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
   probe.remove();
   const HEADS =
     ".sec-head, .section-head, .set-head, .sec-sub, .set-sub, .lede, .ct-h, h2, h3";
+  // A list's state (ListState) counts by its box, chosen (a filled pill) or not: the first state
+  // starts on the inset either way, so choosing one never moves the row.
   const LEADS =
-    ".dot, .rf-choice, .set-icon, .mark, svg, img, input, select, button, .disc, .avatar";
+    ".dot, .rf-choice, .set-icon, .mark, svg, img, input, select, button, .disc, .avatar, .lstate a";
   // A mark is seen by its outermost painted box inside the row: a disc behind an icon, a pill
   // around a label, a callout around its text. A box as wide as the body (a band) is not a mark.
   const painted = (

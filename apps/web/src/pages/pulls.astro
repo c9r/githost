@@ -6,7 +6,7 @@
 import Blankslate from "../components/Blankslate.astro";
 import PageHeader from "../components/PageHeader.astro";
 import Pagination from "../components/Pagination.astro";
-import SubNav from "../components/SubNav.astro";
+import ListState from "../components/ListState.astro";
 import ListSheet from "../components/collab/ListSheet.astro";
 import PullRow from "../components/collab/PullRow.astro";
 import Layout from "../layouts/Layout.astro";
@@ -28,7 +28,7 @@ const caption = `${view === "all" ? "All" : view === "open" ? "Open" : "Closed"}
   <div class="stack-lg">
     <PageHeader title="Pull requests" description="Across the repositories you can read, most recently updated first." />
     <ListSheet caption={caption} empty={list.length === 0}>
-      <SubNav slot="tabs" label="Pull request state" items={[
+      <ListState slot="tabs" label="Pull request state" items={[
         { label: "Open", href: pullsPath(), icon: "git-pull-request", current: view === "open" },
         { label: "Closed", href: pullsPath("closed"), icon: "check", current: view === "closed" },
         { label: "All", href: pullsPath("all"), current: view === "all" },

@@ -18,7 +18,7 @@ import DocsHeader from "../components/docs/DocsHeader.astro";
 import AppHeader from "../components/AppHeader.astro";
 import Breadcrumbs, { type Crumb } from "../components/Breadcrumbs.astro";
 import RepoHeader, { type Props as RepoHeaderProps } from "../components/RepoHeader.astro";
-import SubNav from "../components/SubNav.astro";
+import UnderlineNav from "../components/UnderlineNav.astro";
 import Mermaid from "../components/Mermaid.astro";
 import { CODE_VIEWS, type SectionKey } from "../lib/nav";
 import { icon } from "../lib/icons";
@@ -88,7 +88,7 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
       {repo && <RepoHeader {...repo} />}
       <div class:list={["page", { narrow }]}>
         {crumbs.length > 0 && <Breadcrumbs items={crumbs} />}
-        {repo?.code && <SubNav label="Code" class="code-nav" items={CODE_VIEWS.filter((v) => v.enabled).map((v) => ({ label: v.label, href: v.href(repo.name), icon: v.icon, current: v.key === repo.code }))} />}
+        {repo?.code && <UnderlineNav label="Code" class="code-nav" items={CODE_VIEWS.filter((v) => v.enabled).map((v) => ({ label: v.label, href: v.href(repo.name), icon: v.icon, current: v.key === repo.code }))} />}
         <slot />
       </div>
     </main>
@@ -179,6 +179,9 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
         mark();
         nav.addEventListener("scroll", mark, { passive: true });
         addEventListener("resize", mark);
+        // The chevrons over the faded sides scroll the strip by most of its width.
+        for (const b of nav.parentElement?.querySelectorAll<HTMLButtonElement>(":scope > .tabstrip-more") ?? [])
+          b.addEventListener("click", () => nav.scrollBy({ left: (b.dataset.dir === "start" ? -0.7 : 0.7) * nav.clientWidth, behavior: "smooth" }));
       }
 
       // Rendered Markdown: a code block or table that scrolls sideways takes focus, so keyboard
