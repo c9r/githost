@@ -382,7 +382,9 @@ async function forkGone(
     return undefined;
   const rn = parseRepo(p.headRepo);
   const now =
-    rn === undefined ? null : await repoStub(c.env, rn.full).storageKeyHere();
+    rn === undefined
+      ? undefined
+      : await repoStub(c.env, rn.full).storageKeyHere();
   if (now === p.headKey) return undefined;
   return (await c.stub.forkHeadGone(n, p.headKey)) ?? cur;
 }
@@ -923,7 +925,7 @@ async function applySuggestions(
         registering: () => c.stub.pushHookRegistering(),
         bundleCode: async (bundle) => {
           const code = await c.stub.pushHookBundle(bundle);
-          if (code === null)
+          if (code === undefined)
             throw new Error("the registration changed meanwhile");
           return code;
         },

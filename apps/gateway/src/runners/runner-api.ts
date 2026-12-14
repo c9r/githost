@@ -265,7 +265,7 @@ async function handle(req: Request, env: Env, url: URL): Promise<Response> {
   if (parts[0] === "sessions" && parts[2] === "token" && parts.length === 3) {
     const session = parts[1] ?? "";
     const agentLogin = await queue.sessionAgent(session);
-    if (agentLogin === null)
+    if (agentLogin === undefined)
       return refuse(404, "no such session on this runner");
     const t = await accountStub(env, agentLogin).sessionToken(
       session,
@@ -310,7 +310,8 @@ async function transcript(
   const agentLogin = await runnerQueueStub(env, who.runner).sessionAgent(
     session,
   );
-  if (agentLogin === null) return refuse(404, "no such session on this runner");
+  if (agentLogin === undefined)
+    return refuse(404, "no such session on this runner");
   const agent = accountStub(env, agentLogin);
   const answer = (r: { have: number } | { refused: string }): Response =>
     "have" in r

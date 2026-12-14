@@ -622,7 +622,7 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
               registering: () => stub.pushHookRegistering(),
               bundleCode: async (bundle) => {
                 const code = await stub.pushHookBundle(bundle);
-                if (code === null)
+                if (code === undefined)
                   throw new Error("the registration changed meanwhile");
                 return code;
               },

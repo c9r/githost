@@ -20,7 +20,8 @@ import {
   user,
 } from "../issues/http";
 // Types only: api/v3.ts imports this module for its route table.
-import { routeRepo, type Route as V3Route, type V3Ctx } from "../api/v3";
+import { routeRepo } from "../api/route-repo";
+import type { Route as V3Route, V3Ctx } from "../api/v3";
 import { param } from "../api/param";
 import { accountStub } from "../env";
 

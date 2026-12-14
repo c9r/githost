@@ -743,7 +743,8 @@ export async function receivePack(
     registering: () => stub.pushHookRegistering(),
     bundleCode: async (bundle) => {
       const code = await stub.pushHookBundle(bundle);
-      if (code === null) throw new Error("the registration changed meanwhile");
+      if (code === undefined)
+        throw new Error("the registration changed meanwhile");
       return code;
     },
   });
