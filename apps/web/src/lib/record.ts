@@ -249,6 +249,10 @@ export type FileConversation = {
     project: string | null;
     branch: string | null;
     front: { [key: string]: string | string[] };
+    /** The date it's needed by (YYYY-MM-DD); null without one. */
+    due: string | null;
+    /** Open, and its date has passed. */
+    past_due: boolean;
   };
   /** The opening first (first page only), then comments in order. */
   entries: ConversationEntry[];
@@ -272,8 +276,12 @@ export type FileConversation = {
       state: "open" | "closed";
       column: string | null;
       assignees: string[];
+      /** Its date (YYYY-MM-DD); null without one. */
+      due: string | null;
     }[];
     more: boolean;
+    /** Open direct children due after this one, earliest first, ≤ 20. */
+    late: { id: string; title: string; due: string }[];
     stale: { count: number; paths: string[] };
   } | null;
   count: number;

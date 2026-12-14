@@ -39,6 +39,21 @@ export function longDate(ms: number): string {
   });
 }
 
+/** A calendar date (YYYY-MM-DD), short: "Dec 20", with the year when it isn't this one ("Dec 20,
+ * 2027"). Read in UTC, the day the API means; anything unreadable comes back as written. */
+export function shortDate(day: string, now = Date.now()): string {
+  const ms = Date.parse(`${day}T00:00:00Z`);
+  if (!Number.isFinite(ms)) return day;
+  const thisYear =
+    new Date(ms).getUTCFullYear() === new Date(now).getUTCFullYear();
+  return new Date(ms).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    ...(thisYear ? {} : { year: "numeric" }),
+    timeZone: "UTC",
+  });
+}
+
 /** The number and its unit never part at a line's end: a no-break space joins them ("5\u00a0d ago"). */
 const NBSP = "\u00a0";
 

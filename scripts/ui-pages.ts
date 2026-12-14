@@ -128,6 +128,12 @@ export function shots(s: Seed): Shot[] {
       path: "/acceptance/orbit/projects/board?by=assignees",
     },
     {
+      id: "board-due",
+      title:
+        "The board due by a date: only cards with one on or before it, and the way back to every issue",
+      path: "/acceptance/orbit/projects/board?due=2099-12-31",
+    },
+    {
       id: "issue-file",
       title:
         "An issue file's page: orbit's reverse geocoding GA, its children by state, its text and who it's for",

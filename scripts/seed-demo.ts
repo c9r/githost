@@ -1470,16 +1470,31 @@ async function recordAt(): Promise<number | null> {
   return r === null || r.pending ? null : r.computed_at;
 }
 const GA = "/issues/reverse-ga.md";
+/** The calendar date `d` days from the seed's now (YYYY-MM-DD, UTC), for `due:`. */
+const day = (d: number) =>
+  new Date(T0 + d * D * 60_000).toISOString().slice(0, 10);
 const geo = "projects/geocoding";
 const bill = "projects/billing";
 const ISSUES = {
   ga: issue(
-    { state: "doing", rank: 1, assignees: ["planner"], labels: ["launch"] },
+    {
+      state: "doing",
+      rank: 1,
+      assignees: ["planner"],
+      labels: ["launch"],
+      due: day(7),
+    },
     "Reverse geocoding GA",
     "Reverse lookups for every customer of the maps product, billed per thousand.\n\nDone when: reverse lookups serve production traffic at p95 < 120 ms and billing invoices them.",
   ),
   note: issue(
-    { state: "todo", rank: 2, labels: ["launch"] },
+    {
+      state: "todo",
+      rank: 2,
+      assignees: ["ines"],
+      labels: ["launch"],
+      due: day(-1),
+    },
     "Write the launch note",
     "What customers can do on the 20th, what it costs, and how to try it.\n\nDone when: the note is approved by ines and scheduled.",
   ),
@@ -1501,6 +1516,7 @@ const ISSUES = {
       assignees: ["builder-7"],
       labels: ["api"],
       parent: GA,
+      due: day(4),
     },
     "Radius search for reverse lookups",
     "The nearest named place within a radius, with its distance in meters. The code is atlas's pull request *Radius search for reverse lookups*.\n\nDone when: it's merged in atlas and deployed to staging.",
@@ -1523,6 +1539,7 @@ const ISSUES = {
       assignees: ["scout"],
       labels: ["latency"],
       parent: GA,
+      due: day(10),
     },
     "Warm the tile cache before peak",
     "The first lookup in a cold tile is the reverse p99. Warm the busiest 500 tiles at 07:00 in each region.\n\nDone when: the 08:00 p99 is under the budget three days running.",

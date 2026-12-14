@@ -1,0 +1,26 @@
+---
+/**
+ * The date an issue is needed by, quiet until it matters: "Due Dec 20" in the line's own muted
+ * text, the year only when it isn't this one. Past it and still open, it says so in words, in the
+ * danger tone: "Past due · Dec 20". Words, not a pill or a colored edge, so a board full of dates
+ * stays calm.
+ *
+ * @example <Due date={card.due} past={card.past_due} />
+ */
+import { shortDate } from "../../lib/format";
+
+interface Props {
+  /** YYYY-MM-DD. */
+  date: string;
+  /** Open, and the date has passed (the API's `past_due`). */
+  past?: boolean;
+  /** Only the date ("Dec 20"), where the line already says it's a due date. */
+  bare?: boolean;
+}
+const { date, past = false, bare = false } = Astro.props;
+---
+<span class:list={["due", { past }]}>{past ? "Past due · " : bare ? "" : "Due "}<time datetime={date}>{shortDate(date)}</time></span>
+<style>
+  .due { white-space: nowrap; }
+  .due.past { color: var(--fg-danger); }
+</style>
