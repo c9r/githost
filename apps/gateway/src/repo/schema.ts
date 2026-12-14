@@ -36,6 +36,7 @@ import watches0002 from "../../migrations/watches/0002-reorders.sql";
 import watches0003 from "../../migrations/watches/0003-blobs.sql";
 import pushhooks0001 from "../../migrations/pushhooks/0001-registration.sql";
 import pushhooks0002 from "../../migrations/pushhooks/0002-registering.sql";
+import pushhooks0003 from "../../migrations/pushhooks/0003-pushed.sql";
 import provenance0002 from "../../migrations/provenance/0002-chain.sql";
 import core0003 from "../../migrations/core/0003-author-chain.sql";
 import core0004 from "../../migrations/core/0004-merged-oid.sql";
@@ -278,4 +279,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
     sql: pushhooks0002,
   },
   { aspect: "record", version: 18, name: "activity-project", sql: record0018 },
+  { aspect: "pushhooks", version: 3, name: "pushed", sql: pushhooks0003 },
 ];

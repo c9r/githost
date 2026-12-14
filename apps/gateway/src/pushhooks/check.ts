@@ -3,7 +3,14 @@
 // so it can patch any builtin the runtime uses (Array.prototype.map, String.prototype.slice, …)
 // and answer anything at all. The runtime's caps and shapes are a courtesy to honest code; the
 // gateway holds them here, and nothing the sandbox answers is trusted further than this file says.
-import type { Outcome, RegisteredHook, Registration, Verdict } from "./types";
+import {
+  type Effect,
+  type Outcome,
+  PUSHED_CAPS,
+  type RegisteredHook,
+  type Registration,
+  type Verdict,
+} from "./types";
 
 /** As sandbox.ts holds them for honest code. */
 export const LOG_LINES = 20;
@@ -47,7 +54,8 @@ function hookProblem(h: unknown): string | null {
     RESERVED.has(h.name)
   )
     return `a hook's name is 1 to ${NAME_CHARS} characters, and not githost, keep-comments or register.ts`;
-  if (h.event !== "push") return `${h.name}: the event is "push"`;
+  if (h.event !== "push" && h.event !== "pushed")
+    return `${h.name}: the event is "push" or "pushed"`;
   const r =
     globs(h.ref, REF_GLOB_CHARS, `${h.name}: ref`) ??
     globs(h.paths, 1024, `${h.name}: paths`);
@@ -82,7 +90,7 @@ export function checkRegistered(
     names.add(x.name);
     out.push({
       name: x.name,
-      event: "push",
+      event: x.event,
       ref: x.ref === null ? null : [...x.ref],
       paths: x.paths === null ? null : [...x.paths],
       content: x.content,
@@ -198,4 +206,136 @@ export function checkRef(
       logs.push(clean(l.slice(0, LOG_CHARS).replace(/[\r\n]+/g, " ")));
   }
   return { verdict, runs, logs };
+}
+
+// ---- `pushed` reactions ----
+
+/** A login as githost names accounts and agents (an agent's `owner/name` too). */
+const LOGIN =
+  /^[A-Za-z0-9][A-Za-z0-9._-]{0,98}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,98})?$/;
+
+export interface CheckedReaction {
+  hook: string;
+  outcome: Outcome;
+  message: string | null;
+  ms: number;
+  effects: Effect[];
+}
+
+/** One effect checked against PUSHED_CAPS: the effect, or why not (the hook's run then fails). */
+function effectOf(v: unknown): Effect | string {
+  if (!isObject(v)) return "an effect isn't an object";
+  if (v.kind === "notify") {
+    const to = v.to;
+    if (!Array.isArray(to) || to.length === 0)
+      return "$.notify: to is a list of logins";
+    if (to.length > PUSHED_CAPS.recipients)
+      return `$.notify: at most ${PUSHED_CAPS.recipients} recipients a notice`;
+    if (!to.every((l) => typeof l === "string" && LOGIN.test(l)))
+      return "$.notify: a recipient isn't a login";
+    if (
+      typeof v.text !== "string" ||
+      v.text === "" ||
+      v.text.length > PUSHED_CAPS.textChars
+    )
+      return `$.notify: the text is 1 to ${PUSHED_CAPS.textChars} characters`;
+    if (
+      typeof v.key !== "string" ||
+      v.key === "" ||
+      v.key.length > PUSHED_CAPS.keyChars
+    )
+      return `$.notify: key is 1 to ${PUSHED_CAPS.keyChars} characters`;
+    return {
+      kind: "notify",
+      to: [...new Set(to as string[])],
+      text: clean(v.text.replace(/[\r\n]+/g, " ")),
+      key: clean(v.key),
+    };
+  }
+  if (v.kind === "comment") {
+    const on = v.on;
+    if (!isObject(on)) return "$.comment: on is {pull: n} or {issue: n}";
+    const n = on.pull ?? on.issue;
+    if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 1)
+      return "$.comment: on is {pull: n} or {issue: n}";
+    if (
+      typeof v.body !== "string" ||
+      v.body === "" ||
+      v.body.length > PUSHED_CAPS.commentChars
+    )
+      return `$.comment: the body is 1 to ${PUSHED_CAPS.commentChars} characters`;
+    return {
+      kind: "comment",
+      on: on.pull !== undefined ? { pull: n } : { issue: n },
+      body: clean(v.body),
+    };
+  }
+  return "an effect is a notice or a comment";
+}
+
+/**
+ * A `pushed` reaction's answer, checked: a run for each of `names` (the hooks that matched, in
+ * order), and only for them. A hook whose answer is missing or malformed, or whose effects break
+ * a cap, fails ("threw", naming why) and does nothing; nothing is cut.
+ */
+export function checkPushed(
+  got: unknown,
+  names: readonly string[],
+  maxMs: number,
+): { runs: CheckedReaction[]; logs: string[] } {
+  const r = isObject(got) ? got : {};
+  const answered = new Map<string, Record<string, unknown>>();
+  for (const x of Array.isArray(r.runs) ? (r.runs as unknown[]) : []) {
+    if (answered.size >= names.length) break;
+    if (!isObject(x) || typeof x.hook !== "string") continue;
+    if (names.includes(x.hook) && !answered.has(x.hook))
+      answered.set(x.hook, x);
+  }
+  const runs = names.map((hook): CheckedReaction => {
+    const x = answered.get(hook);
+    const failed = (why: string): CheckedReaction => ({
+      hook,
+      outcome: "threw",
+      message: why,
+      ms: 0,
+      effects: [],
+    });
+    if (x === undefined) return failed("the hooks gave no answer for it");
+    const ms =
+      typeof x.ms === "number" && Number.isFinite(x.ms)
+        ? Math.max(0, Math.min(maxMs, Math.round(x.ms)))
+        : 0;
+    if (x.outcome !== "pass")
+      return { ...failed(message(x.message) ?? "threw"), ms };
+    const list = Array.isArray(x.effects) ? (x.effects as unknown[]) : [];
+    const notices = list.filter((e) => isObject(e) && e.kind === "notify");
+    if (notices.length > PUSHED_CAPS.notices)
+      return {
+        ...failed(
+          `$.notify: at most ${PUSHED_CAPS.notices} notices a reaction`,
+        ),
+        ms,
+      };
+    if (list.length - notices.length > PUSHED_CAPS.comments)
+      return {
+        ...failed(
+          `$.comment: at most ${PUSHED_CAPS.comments} comments a reaction`,
+        ),
+        ms,
+      };
+    const effects: Effect[] = [];
+    for (const e of list) {
+      const c = effectOf(e);
+      if (typeof c === "string") return { ...failed(c), ms };
+      effects.push(c);
+    }
+    return { hook, outcome: "pass", message: null, ms, effects };
+  });
+  const logs: string[] = [];
+  for (const l of Array.isArray(r.logs) ? (r.logs as unknown[]) : []) {
+    if (logs.length >= LOG_LINES) break;
+    if (typeof l === "string")
+      logs.push(clean(l.slice(0, LOG_CHARS).replace(/[\r\n]+/g, " ")));
+  }
+  return { runs, logs };
 }

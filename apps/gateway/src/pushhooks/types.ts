@@ -2,9 +2,12 @@
 // run, sandboxed, inside a push and can refuse it. Named `pushhooks` apart from webhooks (src/hooks/).
 // The types every piece shares: the engine's answer, the stored registration, a run's record.
 
-/** The events a hook can register for. `push`: before the ref moves; pass or refuse. */
-export type HookEvent = "push";
-export const EVENTS: readonly HookEvent[] = ["push"];
+/**
+ * The events a hook can register for. `push`: before the ref moves; pass or refuse. `pushed`:
+ * after it moved, from the queue, at least once; act through `$` (notebooks/pushed.md).
+ */
+export type HookEvent = "push" | "pushed";
+export const EVENTS: readonly HookEvent[] = ["push", "pushed"];
 
 /** A registered hook's matcher and identity, as stored (register.ts runs once to collect them). */
 export interface RegisteredHook {
@@ -195,3 +198,67 @@ export type SandboxRegisterResult =
       hooks: Omit<RegisteredHook, "module">[];
     }
   | { error: string };
+
+// ---- `pushed` reactions (program project/hooks notebooks/pushed.md) ----
+
+/** What a `pushed` hook can ask githost to do, returned as data and checked in the gateway. */
+export type Effect =
+  | {
+      kind: "notify";
+      /** Logins to tell: at most PUSHED_CAPS.recipients. */
+      to: string[];
+      /** What the hook says (one line). */
+      text: string;
+      /** The hook's key for what it's about: repeated notices with one key replace each other. */
+      key: string;
+    }
+  | {
+      kind: "comment";
+      /** A pull request's or a database issue's number. */
+      on: { pull: number } | { issue: number };
+      body: string;
+    };
+
+/** The caps on a reaction's effects: past one, `$` throws naming it (nothing is cut). */
+export const PUSHED_CAPS = {
+  recipients: 50,
+  notices: 5,
+  comments: 3,
+  commentChars: 8192,
+  textChars: 500,
+  keyChars: 100,
+} as const;
+
+export interface PushedEvent {
+  event: "pushed";
+  ref: string;
+  old: string;
+  new: string;
+  pusher: { name: string; kind: string };
+  /** The ref log's sequence of the update: what retries of one reaction share. */
+  seq: number;
+  changes: HookChange[];
+  truncated: boolean;
+}
+
+export interface SandboxPushedInput {
+  pusher: { name: string; kind: string };
+  ref: string;
+  old: string;
+  new: string;
+  seq: number;
+  changes: EngineChange[];
+  /** Indices of the registered `pushed` hooks that matched. */
+  hooks: number[];
+}
+
+export interface SandboxPushedResult {
+  runs: {
+    hook: string;
+    outcome: Outcome;
+    message: string | null;
+    ms: number;
+    effects: Effect[];
+  }[];
+  logs: string[];
+}

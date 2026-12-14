@@ -3,10 +3,15 @@
 // function must be self-contained: no imports, nothing from outside its body (types are erased).
 // It never throws across the RPC boundary: every hook's throw is caught here and returned as a run.
 import type {
+  Effect,
+  EngineChange,
   HookChange,
   Outcome,
+  PushedEvent,
   PushEvent,
   SandboxInput,
+  SandboxPushedInput,
+  SandboxPushedResult,
   SandboxRefResult,
   SandboxRegisterResult,
   Verdict,
@@ -20,6 +25,10 @@ export interface ProgramModule {
 export interface Runtime {
   register(mod: ProgramModule): Promise<SandboxRegisterResult>;
   push(mod: ProgramModule, input: SandboxInput): Promise<SandboxRefResult[]>;
+  pushed(
+    mod: ProgramModule,
+    input: SandboxPushedInput,
+  ): Promise<SandboxPushedResult>;
 }
 
 export function sandboxRuntime(): Runtime {
@@ -35,9 +44,10 @@ export function sandboxRuntime(): Runtime {
     e: PushEvent,
     next: Next,
   ) => unknown;
+  type ReactFn = ($: Record<string, unknown>, e: PushedEvent) => unknown;
   interface Entry {
     name: string;
-    event: "push";
+    event: "push" | "pushed";
     ref: string[] | null;
     paths: string[] | null;
     content: boolean;
@@ -48,6 +58,16 @@ export function sandboxRuntime(): Runtime {
   const LOG_LINES = 20;
   const LOG_CHARS = 200;
   const MESSAGE_CHARS = 2000;
+  // As types.ts PUSHED_CAPS (this function ships as source, so it can't import them); the
+  // gateway holds them again (check.ts).
+  const CAPS = {
+    recipients: 50,
+    notices: 5,
+    comments: 3,
+    commentChars: 8192,
+    textChars: 500,
+    keyChars: 100,
+  };
 
   const strings = (v: unknown, what: string): string[] | null => {
     if (v === undefined) return null;
@@ -67,9 +87,9 @@ export function sandboxRuntime(): Runtime {
     const entries: Entry[] = [];
     const names = new Set<string>();
     const on = (event: unknown, a: unknown, b?: unknown) => {
-      if (event !== "push")
+      if (event !== "push" && event !== "pushed")
         throw new Error(
-          `on(${JSON.stringify(event)}): register.ts can use the event "push"`,
+          `on(${JSON.stringify(event)}): register.ts can use the events "push" and "pushed"`,
         );
       const fn = b === undefined ? a : b;
       const m = (b === undefined ? {} : (a ?? {})) as Record<string, unknown>;
@@ -89,13 +109,13 @@ export function sandboxRuntime(): Runtime {
           ? m.name
           : typeof fn.name === "string" && fn.name !== ""
             ? fn.name
-            : `push#${entries.length + 1}`;
+            : `${event}#${entries.length + 1}`;
       let name = given;
       for (let n = 2; names.has(name); n++) name = `${given}#${n}`;
       names.add(name);
       const entry: Entry = {
         name,
-        event: "push",
+        event,
         ref: strings(m.ref, "ref"),
         paths: strings(m.paths, "paths"),
         content: m.content === true,
@@ -127,6 +147,40 @@ export function sandboxRuntime(): Runtime {
             : JSON.stringify(e);
     return s.slice(0, MESSAGE_CHARS);
   };
+
+  /** What hook `h` (registered `i`th) sees of `changes`: its own, with text only if it asked. */
+  const changesFor = (
+    changes: EngineChange[],
+    i: number,
+    content: boolean,
+  ): HookChange[] =>
+    changes
+      .filter((c) => c.m.includes(i))
+      .map((c) => {
+        const v: HookChange = { path: c.path, status: c.status };
+        if (c.from !== undefined) v.from = c.from;
+        if (c.old_oid !== undefined) v.oldOid = c.old_oid;
+        if (c.new_oid !== undefined) v.newOid = c.new_oid;
+        if (content) {
+          if (c.old !== undefined) v.old = c.old;
+          if (c.new !== undefined) v.new = c.new;
+          if (c.binary === true) v.binary = true;
+          if (c.omitted !== undefined) v.omitted = c.omitted;
+        }
+        return v;
+      });
+
+  const logger =
+    (logs: string[], name: string) =>
+    (...parts: unknown[]) => {
+      if (logs.length < LOG_LINES)
+        logs.push(
+          `${name}: ${parts.map((p) => (typeof p === "string" ? p : JSON.stringify(p))).join(" ")}`.slice(
+            0,
+            LOG_CHARS,
+          ),
+        );
+    };
 
   const freeze = <T>(v: T): T => {
     if (v !== null && typeof v === "object") {
@@ -205,21 +259,7 @@ export function sandboxRuntime(): Runtime {
             new: r.new,
             pusher: { ...input.pusher },
             truncated: false,
-            changes: r.changes
-              .filter((c) => c.m.includes(i))
-              .map((c) => {
-                const v: HookChange = { path: c.path, status: c.status };
-                if (c.from !== undefined) v.from = c.from;
-                if (c.old_oid !== undefined) v.oldOid = c.old_oid;
-                if (c.new_oid !== undefined) v.newOid = c.new_oid;
-                if (h.content) {
-                  if (c.old !== undefined) v.old = c.old;
-                  if (c.new !== undefined) v.new = c.new;
-                  if (c.binary === true) v.binary = true;
-                  if (c.omitted !== undefined) v.omitted = c.omitted;
-                }
-                return v;
-              }),
+            changes: changesFor(r.changes, i, h.content),
           });
         // Layer k's `next` runs layer k-1; beneath the first, the built-ins' verdict.
         const reached = new Set<number>();
@@ -228,17 +268,7 @@ export function sandboxRuntime(): Runtime {
           if (layer === undefined) return r.builtin;
           reached.add(k);
           const { i, h } = layer;
-          const $ = {
-            log(...parts: unknown[]) {
-              if (logs.length < LOG_LINES)
-                logs.push(
-                  `${h.name}: ${parts.map((p) => (typeof p === "string" ? p : JSON.stringify(p))).join(" ")}`.slice(
-                    0,
-                    LOG_CHARS,
-                  ),
-                );
-            },
-          };
+          const $ = { log: logger(logs, h.name) };
           const e = view(i, h);
           let beneath: Verdict = null;
           const pending: { below: Promise<Verdict> | null } = { below: null };
@@ -294,6 +324,141 @@ export function sandboxRuntime(): Runtime {
       }
       return out;
     },
+
+    async pushed(mod, input) {
+      const logs: string[] = [];
+      const runs: SandboxPushedResult["runs"] = [];
+      let entries: Entry[];
+      try {
+        entries = await collect(mod);
+      } catch (e) {
+        const err = `register.ts threw: ${message(e)}`;
+        return {
+          runs: input.hooks.map((i) => ({
+            hook: `#${i}`,
+            outcome: "threw" as const,
+            message: err,
+            ms: 0,
+            effects: [],
+          })),
+          logs,
+        };
+      }
+      for (const i of input.hooks) {
+        const h = entries[i];
+        if (h === undefined || h.event !== "pushed") continue;
+        const effects: Effect[] = [];
+        let notices = 0;
+        let comments = 0;
+        const text = (v: unknown, what: string, max: number): string => {
+          if (typeof v !== "string" || v === "")
+            throw new Error(`${what} is a non-empty string`);
+          if (v.length > max)
+            throw new Error(`${what} is at most ${max} characters`);
+          return v;
+        };
+        const $ = {
+          log: logger(logs, h.name),
+          /** Tell people something: `$.notify(logins, text, {key?})`. */
+          notify(to: unknown, said: unknown, opts?: unknown) {
+            const list =
+              typeof to === "string" ? [to] : Array.isArray(to) ? to : null;
+            if (list === null || list.length === 0)
+              throw new Error(
+                "$.notify(to, text): to is a login or a list of logins",
+              );
+            if (list.length > CAPS.recipients)
+              throw new Error(
+                `$.notify: at most ${CAPS.recipients} recipients a notice (${list.length} given)`,
+              );
+            if (++notices > CAPS.notices)
+              throw new Error(
+                `$.notify: at most ${CAPS.notices} notices a reaction`,
+              );
+            const o = (opts ?? {}) as { key?: unknown };
+            effects.push({
+              kind: "notify",
+              to: list.map((l) => text(l, "$.notify: a login", 100)),
+              text: text(said, "$.notify: the text", CAPS.textChars),
+              key:
+                o.key === undefined
+                  ? input.ref
+                  : text(o.key, "$.notify: key", CAPS.keyChars),
+            });
+          },
+          /** Comment on a pull request or a database issue: `$.comment({pull: n} | {issue: n}, body)`. */
+          comment(on: unknown, body: unknown) {
+            if (++comments > CAPS.comments)
+              throw new Error(
+                `$.comment: at most ${CAPS.comments} comments a reaction`,
+              );
+            const o = (on ?? {}) as { pull?: unknown; issue?: unknown };
+            const n = o.pull ?? o.issue;
+            if (typeof n !== "number" || !Number.isInteger(n) || n < 1)
+              throw new Error(
+                "$.comment(on, body): on is {pull: n} or {issue: n}",
+              );
+            effects.push({
+              kind: "comment",
+              on: o.pull !== undefined ? { pull: n } : { issue: n },
+              body: text(body, "$.comment: the body", CAPS.commentChars),
+            });
+          },
+        };
+        const e: PushedEvent = freeze({
+          event: "pushed",
+          ref: input.ref,
+          old: input.old,
+          new: input.new,
+          pusher: { ...input.pusher },
+          seq: input.seq,
+          truncated: false,
+          changes: changesFor(input.changes, i, h.content),
+        });
+        const t = Date.now();
+        try {
+          await (h.fn as unknown as ReactFn)($, e);
+          runs.push({
+            hook: h.name,
+            outcome: "pass",
+            message: null,
+            ms: Date.now() - t,
+            effects,
+          });
+        } catch (err) {
+          // A reaction that throws does nothing (effects are all or none), unless its .catch
+          // handler answers, with what that handler asks for.
+          effects.length = 0;
+          notices = 0;
+          comments = 0;
+          let outcome: Outcome = "threw";
+          let said: string | null = `threw: ${message(err)}`;
+          if (h.onError !== null)
+            try {
+              await (
+                h.onError as unknown as (
+                  err: unknown,
+                  $: Record<string, unknown>,
+                  e: PushedEvent,
+                ) => unknown
+              )(err, $, e);
+              outcome = "pass";
+              said = null;
+            } catch (err2) {
+              effects.length = 0;
+              said = `threw: ${message(err2)}`;
+            }
+          runs.push({
+            hook: h.name,
+            outcome,
+            message: said,
+            ms: Date.now() - t,
+            effects: outcome === "pass" ? effects : [],
+          });
+        }
+      }
+      return { runs, logs };
+    },
   };
 }
 
@@ -322,6 +487,7 @@ const load = () => import("./register.js").catch(threw);
 export default class extends WorkerEntrypoint {
   async register() { return runtime.register(await load()); }
   async push(input) { return runtime.push(await load(), input); }
+  async pushed(input) { return runtime.pushed(await load(), input); }
 }
 `;
 }

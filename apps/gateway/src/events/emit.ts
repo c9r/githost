@@ -47,7 +47,10 @@ export type NotifySpec = {
       // own thread, keyed by `id`.
       | "Message"
       | "RepositoryInvitation"
-      | "OrganizationInvitation";
+      | "OrganizationInvitation"
+      // A push hook's notice (pushhooks/pushed.ts): its thread is keyed by `path`, the hook's name
+      // and its key, so a hook firing on every push holds one line per recipient and key.
+      | "Hook";
     number?: number | undefined;
     /** A File subject's path in the repository (issues/<slug>.md). */
     path?: string | undefined;
@@ -73,6 +76,9 @@ export type NotifySpec = {
       | "invitation"
       | "subscribed"
       | "watch"
+      // A rule the repository's people wrote (a `pushed` hook's $.notify), not a person: facet
+      // `said:<hook>`, what it said (events/slots.ts).
+      | "hook"
       // The record pass's (events/slots.ts): your card is now the top of your column, facet `top`
       // 0/1; and a goal you set was closed, for you to confirm, facet `state` open/closed.
       | "next"

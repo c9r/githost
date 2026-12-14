@@ -193,3 +193,48 @@ function registeredOn(sql: SqlStorage, day: number): number {
       .toArray()[0]?.count ?? 0
   );
 }
+
+// ---- `pushed` reactions applied (migrations/pushhooks/0003-pushed.sql) ----
+
+const PUSHED_KEPT_MS = 7 * 86_400_000;
+
+/** The hooks whose reaction to event `seq` was already applied. */
+export function pushedApplied(sql: SqlStorage, seq: number): Set<string> {
+  return new Set(
+    sql
+      .exec<{ hook: string }>(
+        "SELECT hook FROM push_hook_pushed WHERE seq = ?",
+        seq,
+      )
+      .toArray()
+      .map((r) => r.hook),
+  );
+}
+
+/**
+ * Take hook's reaction to event `seq` for applying, in the caller's transaction: true the first
+ * time, false for a retry (or an overlapping attempt) that comes after it.
+ */
+export function takePushed(
+  sql: SqlStorage,
+  seq: number,
+  hook: string,
+  now: number,
+): boolean {
+  const before = sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM push_hook_pushed WHERE seq = ? AND hook = ?",
+      seq,
+      hook,
+    )
+    .one().n;
+  if (before > 0) return false;
+  sql.exec(
+    "INSERT INTO push_hook_pushed (seq, hook, at) VALUES (?, ?, ?)",
+    seq,
+    hook,
+    now,
+  );
+  sql.exec("DELETE FROM push_hook_pushed WHERE at < ?", now - PUSHED_KEPT_MS);
+  return true;
+}

@@ -15,10 +15,12 @@ import {
   type EngineConfig,
   type EngineGithost,
   type EngineHooks,
+  type HookEvent,
   type Registration,
   type RegistrationWrite,
   type Run,
   type SandboxInput,
+  type SandboxPushedInput,
   type SandboxRefResult,
   type SandboxRef,
   type SandboxRegisterResult,
@@ -51,22 +53,39 @@ interface SpecMatcher {
   b?: true;
 }
 
-/** The engine's matchers for `reg`: its hooks in order, then keep-comments (paths only) if on. */
-export function matchers(reg: Registration): SpecMatcher[] {
+/**
+ * A path glob nothing matches: git paths never hold NUL. Hooks of the other event keep their index
+ * in the spec (the answer's `m` is registration order), at one glob step a path.
+ */
+const NEVER = "\u0000";
+
+/**
+ * The engine's matchers for `reg`'s hooks of `event`: every hook in registration order (another
+ * event's matching nothing), then, for `push`, keep-comments (paths only) if on.
+ */
+export function matchers(
+  reg: Registration,
+  event: HookEvent = "push",
+): SpecMatcher[] {
   // A registration that fails its checks (stored before them) sends none: judge() refuses for it,
   // and the engine still answers the .githost/ push that fixes it.
   if (registrationProblem(reg) !== null) return [];
-  const out: SpecMatcher[] = reg.hooks.map((h) => ({
-    p: h.paths ?? [],
-    c: h.content,
-  }));
+  const out: SpecMatcher[] = reg.hooks.map((h) =>
+    h.event === event
+      ? { p: h.paths ?? [], c: h.content }
+      : { p: [NEVER], c: false },
+  );
   const kept = reg.builtins[BUILTIN];
-  if (kept !== null) out.push({ p: kept, c: false, b: true });
+  if (event === "push" && kept !== null)
+    out.push({ p: kept, c: false, b: true });
   return out;
 }
 
-export function specHeader(reg: Registration): string {
-  return encodeURIComponent(JSON.stringify({ m: matchers(reg) }));
+export function specHeader(
+  reg: Registration,
+  event: HookEvent = "push",
+): string {
+  return encodeURIComponent(JSON.stringify({ m: matchers(reg, event) }));
 }
 
 // ---- refs ----
@@ -237,15 +256,16 @@ export function pastRegistering(a: Registering): string {
 // ---- the Loader ----
 
 /** The Dynamic Worker's entrypoint: the runtime's two methods (sandbox.ts mainModule). */
-interface HookWorker extends Rpc.WorkerEntrypointBranded {
+export interface HookWorker extends Rpc.WorkerEntrypointBranded {
   register(): Promise<SandboxRegisterResult>;
   push(input: SandboxInput): Promise<SandboxRefResult[]>;
+  pushed(input: SandboxPushedInput): Promise<unknown>;
 }
 
-class HooksTimedOut extends Error {}
+export class HooksTimedOut extends Error {}
 
 /** One call to `bundle`'s Dynamic Worker: no network, no bindings, CPU-capped; raced against HOOKS_WALL_MS. */
-async function callLoader<T>(
+export async function callLoader<T>(
   env: Env,
   repoKey: string,
   bundle: string,
@@ -440,6 +460,7 @@ export async function judge(x: JudgeInput): Promise<Judged> {
       );
     // The program's hooks that match: by ref, and by path (a hook without paths: every update).
     const matched = reg.hooks.flatMap((h, i) =>
+      h.event === "push" &&
       (h.ref === null ? true : h.ref.some((p) => refMatches(p, u.ref))) &&
       (h.paths === null || changes.some((c) => c.m.includes(i)) || cut.has(i))
         ? [i]

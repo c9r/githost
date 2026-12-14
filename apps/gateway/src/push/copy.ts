@@ -42,6 +42,12 @@ export function whyOf(
       return "You opened it";
     case "comment":
       return "You commented";
+    case "hook": {
+      const said = s.change.items.find((c) => c.kind === "said");
+      return said?.kind === "said"
+        ? `register.ts's hook ${said.hook}`
+        : "A hook in this repository";
+    }
     case "state_change":
       return "You closed or reopened it";
     case "delegated": {
@@ -127,6 +133,9 @@ export function changeOf(c: Change, reason: string): string | undefined {
       return c.to === "" ? "cleared" : c.to;
     case "message":
       return undefined;
+    case "said":
+      // The title is what the hook said; the line names the hook.
+      return reason === "hook" ? undefined : c.text;
     case "event":
       return c.reason.replace(/_/g, " ");
   }
