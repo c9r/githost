@@ -105,6 +105,16 @@ export function startFront({
       });
       res.end(text);
     };
+    // A client that hangs up stops the upstream request, whenever it hangs up: while its body is
+    // still arriving, while the gateway starts, or mid-response. Attached before any of those, so
+    // a response never pipes into a closed socket and holds its upstream connection open.
+    let up: http.ClientRequest | undefined;
+    let gone = false;
+    res.on("close", () => {
+      if (res.writableFinished) return;
+      gone = true;
+      up?.destroy();
+    });
     const path = ghLocalPath(req.url!);
     if (path === null) {
       refused(`${req.method} ${req.url}`);
@@ -130,8 +140,9 @@ export function startFront({
           if (err !== null) return fail(err.status ?? 400, err.message + "\n");
           if (!(await whenReady()))
             return (body!.done(), fail(503, "gateway not up yet\n"));
+          if (gone) return body!.done();
           if (hasBody) headers["content-length"] = String(body!.size);
-          const up = http.request(
+          const u = http.request(
             {
               host: "127.0.0.1",
               port: upstream(),
@@ -149,24 +160,24 @@ export function startFront({
               r.on("error", () => res.destroy());
             },
           );
-          up.on(
+          up = u;
+          u.on(
             "error",
             (e) => (
               body!.done(),
               fail(502, `gateway unavailable: ${e.message}\n`)
             ),
           );
-          up.on("close", body!.done);
-          res.on("close", () => (res.writableFinished ? null : up.destroy()));
+          u.on("close", body!.done);
           if (!hasBody) {
-            up.end();
+            u.end();
             return;
           }
           if (body!.file !== undefined)
             createReadStream(body!.file, { highWaterMark: 1 << 20 })
-              .on("error", () => up.destroy())
-              .pipe(up);
-          else up.end(body!.buf);
+              .on("error", () => u.destroy())
+              .pipe(u);
+          else u.end(body!.buf);
         })(),
     );
   });
