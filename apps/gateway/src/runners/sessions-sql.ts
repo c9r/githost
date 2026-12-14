@@ -16,6 +16,7 @@ import sessions0007 from "../../migrations/sessions/0007-listed-runner.sql";
 import sessions0008 from "../../migrations/sessions/0008-agents-by-creator.sql";
 import sessions0009 from "../../migrations/sessions/0009-guides.sql";
 import sessions0010 from "../../migrations/sessions/0010-resume.sql";
+import sessions0011 from "../../migrations/sessions/0011-pruned.sql";
 import type { Goal, KeptWork, SessionState } from "./runners";
 import type { SessionUsage } from "./usage-sql";
 
@@ -35,6 +36,7 @@ export const migrations: readonly Migration[] = [
   },
   { aspect: "sessions", version: 9, name: "guides", sql: sessions0009 },
   { aspect: "sessions", version: 10, name: "resume", sql: sessions0010 },
+  { aspect: "sessions", version: 11, name: "pruned", sql: sessions0011 },
 ];
 
 /** Sessions an agent keeps (newest); older ended ones go as new ones start. */
@@ -237,6 +239,16 @@ export function live(sql: SqlStorage): SessionRow | undefined {
   return r === undefined ? undefined : rowOf(r);
 }
 
+/**
+ * The newest start among the ended sessions retention has let go (KEEP_SESSIONS), or undefined
+ * when none has gone: a session that started at or before it may be missing from the list.
+ */
+export function prunedBefore(sql: SqlStorage): number | undefined {
+  return sql
+    .exec<{ before: number }>("SELECT before FROM sessions_pruned")
+    .toArray()[0]?.before;
+}
+
 /** Newest first, at most `limit` (≤ 100), before `before` (started_at) when given. */
 export function list(
   sql: SqlStorage,
@@ -280,11 +292,19 @@ export function insert(
     s.renews,
     s.resumes ?? null,
   );
-  // Keep the newest KEEP_SESSIONS: a few ended ones go each time one starts.
-  sql.exec(
-    "DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE state = 'ended' ORDER BY started_at DESC LIMIT 10 OFFSET ?)",
-    KEEP_SESSIONS,
-  );
+  // Keep the newest KEEP_SESSIONS: a few ended ones go each time one starts, and the list says
+  // from when (prunedBefore).
+  const gone = sql
+    .exec<{ started_at: number }>(
+      "DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE state = 'ended' ORDER BY started_at DESC LIMIT 10 OFFSET ?) RETURNING started_at",
+      KEEP_SESSIONS,
+    )
+    .toArray();
+  if (gone.length > 0)
+    sql.exec(
+      "INSERT INTO sessions_pruned (one, before) VALUES (1, ?) ON CONFLICT (one) DO UPDATE SET before = max(before, excluded.before)",
+      Math.max(...gone.map((g) => g.started_at)),
+    );
   sql.exec(
     "DELETE FROM session_guides WHERE session IN (SELECT g.session FROM session_guides g WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = g.session) LIMIT 10)",
   );

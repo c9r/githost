@@ -8,7 +8,8 @@ import {
   SELF,
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { accountStubByLogin, repoStub } from "../src/env";
+import { accountStubByLogin, repoStub, runnerQueueStub } from "../src/env";
+import * as SessionsSql from "../src/runners/sessions-sql";
 import * as TranscriptsSql from "../src/runners/transcripts-sql";
 
 const ADMIN = {
@@ -490,5 +491,93 @@ describe("a program's .githost/config says how its sessions' transcripts are kep
           days,
         );
       });
+  });
+});
+
+describe("retention says what it let go", () => {
+  it("the sessions list says from when ended sessions past KEEP_SESSIONS are gone", async () => {
+    const { person, agent } = await running("tr-pruned");
+    const listed = () =>
+      ok(
+        "GET",
+        `/api/v3/users/${agent}/sessions?per_page=1`,
+        undefined,
+        person,
+      );
+    expect((await listed()).pruned_before).toBeNull();
+    await runInDurableObject(accountStubByLogin(env, agent), (_, state) => {
+      const sql = state.storage.sql;
+      // KEEP_SESSIONS + 5 ended sessions, started at 1..205 s, older than the real one.
+      sql.exec("UPDATE sessions SET state = 'ended'");
+      for (let t = 1; t <= SessionsSql.KEEP_SESSIONS + 5; t++)
+        sql.exec(
+          "INSERT INTO sessions (id, runner, runner_owner, state, since, started_at, started_by) VALUES (?, 'r', 'o', 'ended', ?, ?, 'p')",
+          `old-${t}`,
+          t * 1000,
+          t * 1000,
+        );
+      // A start prunes: of 206 ended, the 6 oldest go.
+      SessionsSql.insert(sql, {
+        id: "new",
+        runner: "r",
+        runnerOwner: "o",
+        startedBy: "p",
+        goal: null,
+        message: null,
+        renews: null,
+        now: Date.now(),
+      });
+      expect(
+        sql
+          .exec("SELECT count(*) AS n FROM sessions WHERE id LIKE 'old-%'")
+          .one().n,
+      ).toBe(SessionsSql.KEEP_SESSIONS - 1);
+    });
+    expect((await listed()).pruned_before).toBe("1970-01-01T00:00:06Z");
+  });
+
+  it("the runner's page says from when done jobs past KEEP_DONE are gone", async () => {
+    const { person, agent, runner } = await running("tr-jpruned");
+    const listed = await ok("GET", "/api/v3/user/runners", undefined, person);
+    const id = String((listed.runners as J[])[0]!.id);
+    const page = () =>
+      ok("GET", `/api/v3/user/runners/${id}`, undefined, person);
+    expect((await page()).jobs_pruned_before).toBeNull();
+    await runInDurableObject(runnerQueueStub(env, id), (_, state) => {
+      // 205 done jobs, done at 1..205 s, older than the real one.
+      for (let t = 1; t <= 205; t++)
+        state.storage.sql.exec(
+          "INSERT INTO jobs (id, kind, agent, session, spec, state, created_at, done_at) VALUES (?, 'start', ?, 's', '{}', 'done', ?, ?)",
+          `old-${t}`,
+          agent,
+          t * 1000,
+          t * 1000,
+        );
+    });
+    // A job finishing prunes: stop the session, and the runner acks it.
+    const sessions = await ok(
+      "GET",
+      `/api/v3/users/${agent}/sessions?per_page=1`,
+      undefined,
+      person,
+    );
+    const live = (sessions.sessions as J[])[0]!;
+    await ok(
+      "POST",
+      `/api/v3/users/${agent}/sessions/${String(live.id)}/stop`,
+      {},
+      person,
+    );
+    const job = (await ok("POST", "/api/runner/jobs/take", { wait: 0 }, runner))
+      .job as J | null;
+    expect(job, "the stop's job").not.toBeNull();
+    await ok(
+      "POST",
+      `/api/runner/jobs/${String(job!.id)}/ack`,
+      { ok: true },
+      runner,
+    );
+    // Of 207 done (205 old, the start, the stop), the 7 oldest go.
+    expect((await page()).jobs_pruned_before).toBe("1970-01-01T00:00:07Z");
   });
 });

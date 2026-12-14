@@ -4378,6 +4378,8 @@ export class Account extends CountedDurableObject<Env> {
     sessions: SessionsSql.SessionRow[];
     /** The agent's reported usage across all its sessions, by model. */
     usage: UsageSql.ModelTokens[];
+    /** Sessions started at or before this (ms) may be gone: retention keeps KEEP_SESSIONS. */
+    prunedBefore: number | undefined;
   } | null {
     const a = this.info();
     if (a === undefined || a.type !== "Bot") return null;
@@ -4386,6 +4388,7 @@ export class Account extends CountedDurableObject<Env> {
     return {
       compact: SessionsSql.compact(this.sql),
       usage: UsageSql.agentTotals(this.sql),
+      prunedBefore: SessionsSql.prunedBefore(this.sql),
       sessions: SessionsSql.list(this.sql, limit, before).map((s) => {
         const t = TranscriptsSql.get(this.sql, s.id);
         return {

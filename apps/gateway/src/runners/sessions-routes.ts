@@ -347,6 +347,9 @@ async function list(c: V3Ctx): Promise<Response> {
     // Its reported usage across all its sessions, by model.
     reported_usage: modelsOut(out.usage),
     sessions: out.sessions.map((s) => sessionOut(login, s)),
+    // Sessions started at or before this may be gone (docs/selfhost/retention.md); null while
+    // none has.
+    pruned_before: iso(out.prunedBefore ?? null),
   });
 }
 

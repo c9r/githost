@@ -56,6 +56,8 @@ export class RunnerQueue extends CountedDurableObject<Env> {
     sessions: QueueSession[];
     folders: { agent: string; bytes: number; at: number }[];
     jobs: Q.StoredJob[];
+    /** Done jobs at or before this (ms) may be gone: retention keeps KEEP_DONE. */
+    jobsPrunedBefore: number | undefined;
   } | null {
     const runner = Q.runner(this.sql);
     if (runner === undefined) return null;
@@ -64,6 +66,7 @@ export class RunnerQueue extends CountedDurableObject<Env> {
       sessions: Q.liveSessions(this.sql),
       folders: Q.folders(this.sql),
       jobs: Q.recentJobs(this.sql, jobs),
+      jobsPrunedBefore: Q.jobsPrunedBefore(this.sql),
     };
   }
 

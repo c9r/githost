@@ -47,7 +47,7 @@ An organization's owners register the organization's runners the same way, at
 | Request | What it does |
 |---|---|
 | `GET …/runners` | The runners, by name: `{total_count, runners}`. |
-| `GET …/runners/<id>` | One runner, with when it last reported, its free disk, its live sessions, its folders and its 20 newest jobs (`"jobs_truncated": true` when it has more). |
+| `GET …/runners/<id>` | One runner, with when it last reported, its free disk, its live sessions, its folders and its 20 newest jobs (`"jobs_truncated": true` when it has more). `jobs_pruned_before` is null until retention has let a done job go (it keeps the newest 200); after that it's when the newest job let go finished. |
 | `PATCH …/runners/<id>` `{"capacity"}` | Change its capacity. |
 | `DELETE …/runners/<id>` | Remove it: its credential stops at once. → 204 |
 
@@ -121,7 +121,7 @@ work: each repository's ended branch (`{"repo", "ref", "sha"}`), or why its work
 
 | Request | What it does |
 |---|---|
-| `GET /api/v3/users/<agent>/sessions` | Its compact state (`state`, `since`, `session`) and its sessions, newest first. The agent may read its own. |
+| `GET /api/v3/users/<agent>/sessions` | Its compact state (`state`, `since`, `session`) and its sessions, newest first. `pruned_before` is null until retention has let an ended session go (it keeps the newest 200); after that it's the start time of the newest session let go, so sessions started at or before it may be missing. The agent may read its own. |
 | `POST /api/v3/users/<agent>/sessions` `{"runner"?, "goal"?, "message"?, "fresh"?}` | Start it, resuming its stopped session where its runner holds it ([above](#start-an-agent-on-a-runner)). → 201 the session, `starting`. 409 while it has a live session; 422 on a runner that isn't its owner's, or, with no `runner`, when its owner has none. |
 | `PATCH …/sessions/<id>` `{"goal", "message"?}` | Set a live session's goal (an issue, an issue file, or `null`) and the words that go with it, recorded as `goal_set_at` and `goal_set_by`, with `goal_version` one more (0 at start). An asleep session is woken to it (`"waking": true` in the answer); a running one hears it as a `goal` notification in its own channel (docs/api/mcp.md), within about 5 seconds, unless the agent set the goal itself. → the session |
 | `POST …/sessions/<id>/renew` `{"goal"?, "message"?}` | A fresh session in the same folder, on the same runner, replacing the live one (which goes to `stopping`). Left out, `goal` carries over; `null` clears it. → 201 the new session. |
