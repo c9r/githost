@@ -17,6 +17,7 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { BINDINGS } from "./bindings";
 import { countedEnv, isBudgetedClass } from "./budget";
+import { devAlarms } from "./devclock";
 
 export { budgetEntryPoints } from "./budget";
 
@@ -30,6 +31,7 @@ export class CountedDurableObject<E extends object> extends DurableObject<E> {
   constructor(ctx: DurableObjectState, env: E) {
     super(ctx, countedEnv(env, BINDINGS));
     if (!isBudgetedClass(new.target)) throw unbudgeted(new.target);
+    devAlarms(ctx.storage, this, env);
   }
 }
 

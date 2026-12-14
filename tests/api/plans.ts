@@ -320,6 +320,32 @@ async function main() {
     );
     return l.sizes.reduce((x, y) => x + y, 0);
   };
+  /**
+   * The bytes of the repository's live packs: R2 also holds a repack's merged packs through their
+   * grace (ARCHITECTURE.md "Repack"), which storage no longer counts.
+   */
+  const liveBytes = async (a: Account, repo: string) => {
+    const { packs } = await ok<{ packs: string[] }>(
+      "GET",
+      v3(`/repos/${a.name}/${repo}/forks/network`),
+    );
+    const id = (
+      await ok<RepoView>("GET", v3(`/repos/${a.name}/${repo}`), {
+        auth: bearer(a),
+      })
+    ).id;
+    const l = await ok<{ keys: string[]; sizes: number[] }>(
+      "GET",
+      `/api/dev/r2?prefix=${encodeURIComponent(`packs/r${id}/`)}`,
+    );
+    return l.keys.reduce(
+      (sum, k, i) =>
+        packs.includes(k.slice("packs/".length))
+          ? sum + (l.sizes[i] ?? 0)
+          : sum,
+      0,
+    );
+  };
 
   const adminPlan = (login: string) =>
     ok<AdminPlanView>("GET", v3(`/admin/accounts/${login}/plan`));
@@ -758,13 +784,17 @@ async function main() {
         4 * IDLE_MIN + 4,
         "each a warm engine: 1 minute",
       );
-      let sum = 0;
-      for (const r of names) sum += await packBytes(a, r);
-      eq(
-        (await plan(a)).storage.used_bytes,
-        sum,
-        "storage is every pack, once",
-      );
+      // Repacks run on their alarms meanwhile, swapping a repository's packs and its storage in
+      // one step each: read until a moment between them, up to 30 s.
+      let sum = -1;
+      let used = 0;
+      for (const end = Date.now() + 30_000; sum !== used && Date.now() < end;) {
+        if (sum !== -1) await sleep(250);
+        sum = 0;
+        for (const r of names) sum += await liveBytes(a, r);
+        used = (await plan(a)).storage.used_bytes;
+      }
+      eq(used, sum, "storage is every pack, once");
     },
   );
 
