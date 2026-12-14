@@ -637,7 +637,8 @@ async function main() {
         `git's words: ${r.stderr}`,
       );
       expect(
-        /largest: .*\/s /.test(r.stderr) && /\/settings\/billing/.test(r.stderr),
+        /largest: .*\/s /.test(r.stderr) &&
+          /\/settings\/billing/.test(r.stderr),
         `what to do: ${r.stderr}`,
       );
       eq((await plan(a)).storage.used_bytes, used1, "nothing kept");
