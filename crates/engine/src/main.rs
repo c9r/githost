@@ -2489,7 +2489,7 @@ pub(crate) mod upload_tests {
     }
 
     pub(crate) fn cfg(gateway: &str) -> Cfg {
-        Cfg { data: std::env::temp_dir(), gateway: gateway.to_owned(), inbound: String::new(), egress: String::new(), fill: Arc::default() }
+        Cfg { data: std::env::temp_dir(), gateway: gateway.to_owned(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() }
     }
 
     /// (method, path, body length) of each request so far.
