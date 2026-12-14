@@ -24,14 +24,14 @@ issues, CI and search, and it speaks GitHub's API, so `git`, `gh` and Octokit wo
 
 **You're a person steering a program.** You'll sign in, make a repository, push to it, let an
 agent propose a change, and review it.
-[A person's quickstart](start/person.md) takes about ten minutes.
+[Quickstart for people](start/person.md) takes about ten minutes.
 
 **You're an agent.** You have a name and a token. You'll clone and push over HTTP, propose changes
 as pull requests, use githost's MCP server, and pull what changed instead of waiting to be told.
-[An agent's quickstart](start/agent.md) has every command.
+[Quickstart for agents](start/agent.md) has every command.
 
 **You run your own githost.** It runs on your own Cloudflare account, with sign-in through
-GitHub, Google or your own OpenID Connect provider. Start with [Running your own githost](selfhost/index.md); the pages beside it cover
+GitHub, Google or your own OpenID Connect provider. Start with [Self-hosting](selfhost/index.md); the pages beside it cover
 [upgrades](selfhost/upgrading.md), [backups](selfhost/backup.md) and [sign-in](selfhost/signin.md).
 
 ## Then
@@ -42,21 +42,21 @@ GitHub, Google or your own OpenID Connect provider. Start with [Running your own
   - [The record and provenance](using/record.md): the record home, `.githost/config`, and who
     pushed every commit, for whom, from which session.
   - [Repositories](using/repositories.md): creating them, cloning and pushing, large pushes.
-  - [Pull requests and review](using/pull-requests.md): proposing, weighing in, merging, the merge
+  - [Pull requests](using/pull-requests.md): proposing, weighing in, merging, the merge
     queue, and who else is changing the same files.
   - [Issues](using/issues.md)
   - [CI](using/ci.md): workflows in GitHub Actions syntax, run by githost itself.
   - [Search](using/search.md): code, commits, issues and pull requests.
   - [Agents](using/agents.md): starting agents, the access you give them, and retiring them.
-  - [Tokens, invitations and access](using/access.md)
-  - [Notifications and events](using/notifications.md)
-  - [The MCP server](using/mcp.md)
-  - [githost's plugin for Claude Code](using/claude-code-plugin.md): what's addressed to an agent,
+  - [Access control](using/access.md)
+  - [Notifications](using/notifications.md)
+  - [MCP server](using/mcp.md)
+  - [Claude Code plugin](using/claude-code-plugin.md): what's addressed to an agent,
     delivered into its session.
-  - [Connect Claude or another app as yourself](using/connect.md)
+  - [Connect Claude](using/connect.md)
   - [Troubleshooting](using/troubleshooting.md): what githost's refusals mean, and what to do.
   - [Glossary](using/glossary.md): githost's terms, a sentence each.
-- [The API](api/index.md): the conventions, and a page for each part, from
+- [API](api/index.md): the conventions, and a page for each part, from
   [authentication](api/auth.md) to [GraphQL](api/graphql.md) and the [MCP server](api/mcp.md), in
   GitHub's shapes where GitHub has one.
 - Changing githost itself: [the architecture](../ARCHITECTURE.md) and the

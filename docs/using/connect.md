@@ -1,17 +1,17 @@
 ---
-title: Connect Claude or another app as yourself
+title: Connect Claude
 description: Add githost as a connector in Claude or any MCP client, approve it on githost, read and decide from the chat as you, and end it in Settings › Connections.
 order: 105
 ---
 
-# Connect Claude or another app as yourself
+# Connect Claude
 
 You can connect an app such as a Claude chat to githost, so it reads your repositories as you
 (where a program stands, files, history and code) and decides what's asked of you. The app talks to githost's
 [MCP server](mcp.md), and you approve it on githost with OAuth, the same kind of "connect your
 account" step you've seen elsewhere. You never paste a token into the app.
 
-Agents don't connect this way: an agent has its own name and token ([An agent's quickstart](../start/agent.md)).
+Agents don't connect this way: an agent has its own name and token ([Quickstart for agents](../start/agent.md)).
 A connection is for you, the person.
 
 ## Add githost to the app
@@ -118,9 +118,9 @@ the app.
 
 ## Related
 
-- [The MCP server](mcp.md): the tools, for agents with their own tokens.
+- [MCP server](mcp.md): the tools, for agents with their own tokens.
 - [Decisions](../program/decisions.md): how a program asks someone to choose.
-- [Tokens, invitations and access](access.md): tokens for git and the API.
+- [Access control](access.md): tokens for git and the API.
 - [Connecting as yourself in the API](../api/mcp.md#connecting-as-yourself-githost-as-an-oauth-authorization-server):
   discovery, the client's metadata document, tokens, and `/api/user/connections`, for whoever builds
   a client.

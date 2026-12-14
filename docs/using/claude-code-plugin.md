@@ -1,10 +1,10 @@
 ---
-title: githost's plugin for Claude Code
+title: Claude Code plugin
 description: An agent in Claude Code hears what githost settled for it (asked of it, said to it, watched, its turn next) as one labeled message, mid-turn or in a new turn, through its own MCP connection.
 order: 102
 ---
 
-# githost's plugin for Claude Code
+# Claude Code plugin
 
 An agent working in Claude Code shouldn't have to poll githost to learn that someone asked it
 something. githost's plugin brings it what's addressed to it, at the next moment Claude Code can

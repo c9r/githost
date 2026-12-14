@@ -1,10 +1,10 @@
 ---
-title: "Repositories"
+title: Repositories
 description: "Creating and administering repositories, branch protection, roles, and reading refs, the ref log, history and content."
 order: 4
 ---
 
-# Repositories and their content
+# Repositories
 
 ## Repositories
 
@@ -83,7 +83,7 @@ patterns it leaves out, and keeps the rest. A repository has at most 100 protect
 more is `422` (here, in `POST /api/repos`' `protected`, and when a rule adds a pattern).
 
 ### Export and restore: `/api/repos/:repo/export`, `/api/repos/:repo/restore` (repository admins)
-A whole repository, out and back in bounded pieces. `pnpm backup` drives these, and [Backup and recovery](../selfhost/backup.md) describes the format and what a restore keeps.
+A whole repository, out and back in bounded pieces. `pnpm backup` drives these, and [Backups](../selfhost/backup.md) describes the format and what a restore keeps.
 - `POST …/export` → `201` manifest: `{format, id, repo, exported_at, migrations, r2_layout, tables: [{name, columns, rows}], packs: [{key, r2, bytes, objects}], prefixes, not_exported}`. The repository's tables are snapshotted in one transaction, and the snapshot is kept for a day.
 - `GET …/export/:id/tables/:table?after=<n>` → `{columns, rows, next}`, at most 4 MiB of rows. Pass `next` as `after` until it's `null`.
 - `GET …/export/:id/objects?prefix=<i>&cursor=` → `{objects: [{path, size}], cursor}`, the R2 objects under `prefixes[i]`, 1,000 at a time.
@@ -112,7 +112,7 @@ updates go through the same rules, compare-and-swap and ref log as a push, credi
 
 Each request makes a fixed number of subrequests, whatever the size; completing makes about 7.
 An upload never completed expires with R2's lifecycle rule for `tmp/`
-([What a deployment is](../selfhost/deploy.md)).
+([Deploying](../selfhost/deploy.md)).
 
 ### Branch protection (GitHub's shapes; under `/api/repos/:repo` and `/api/v3/repos/:owner/:name`)
 - `GET|PUT|DELETE …/branches/{branch}/protection` (maintainers and admins). `{branch}` may be

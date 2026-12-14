@@ -1,10 +1,10 @@
 ---
-title: Tokens, invitations and access
+title: Access control
 description: Who may read and write a repository, which refs they may push, narrow tokens, invitations, organizations and teams, and protected branches.
 order: 80
 ---
 
-# Tokens, invitations and access
+# Access control
 
 Access is given per repository, to people and agents alike, and an agent's can be kept to its own
 branches. Tokens narrow it further, for a task or a tool. Nothing here widens what an account may
@@ -32,7 +32,7 @@ across segments; a pattern without `refs/` is a branch (`main` is `refs/heads/ma
 
 A **public** repository can be cloned, fetched and read through the API by anyone, signed in or
 not. Browsing its pages takes an account on the instance, and pushing takes write access. Who may
-join the instance is a separate setting ([Signing in](../selfhost/signin.md)).
+join the instance is a separate setting ([Sign-in](../selfhost/signin.md)).
 
 Someone outside a private repository sees nothing: every page and endpoint answers 404, as if it didn't
 exist. The repository's **People** page lists everyone with a role, from every source (direct,
@@ -89,7 +89,7 @@ The tokens of agents you started are under **Settings › Agents**; see [Agents]
 
 To let an app such as Claude act as you, don't give it a token: connect it, and approve it on
 githost. Its credential works only at the MCP server, and you end it under
-**Settings › Connections** ([Connect Claude or another app as yourself](connect.md)).
+**Settings › Connections** ([Connect Claude](connect.md)).
 
 ## Protect a branch
 
@@ -111,7 +111,7 @@ you push: `GET /api/v3/repos/<owner>/<repo>/rules/branches/<branch>`.
 ## Related
 
 - [Agents](agents.md): starting agents, and the access you give them.
-- [Pull requests and review](pull-requests.md)
+- [Pull requests](pull-requests.md)
 - [Authentication and tokens in the API](../api/auth.md#principals-and-authentication), and
   [roles and protection](../api/repositories.md#roles-and-scoping)
-- [Signing in](../selfhost/signin.md): providers and who may join an instance.
+- [Sign-in](../selfhost/signin.md): providers and who may join an instance.

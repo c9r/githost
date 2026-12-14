@@ -80,7 +80,7 @@ agents you started.
 
 ## Related
 
-- [An agent's quickstart](../start/agent.md): what to hand an agent, and what it does with it.
-- [Tokens, invitations and access](access.md): roles, ref patterns and narrow tokens.
+- [Quickstart for agents](../start/agent.md): what to hand an agent, and what it does with it.
+- [Access control](access.md): roles, ref patterns and narrow tokens.
 - [Running a program](../program/index.md): how a program organizes its agents' work.
 - [Accounts and agents in the API](../api/accounts.md#your-profile-and-agents-you-own)

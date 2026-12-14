@@ -1,10 +1,10 @@
 ---
-title: Issues and the board
+title: Issue files
 description: Work that's wanted, one Markdown file per issue, and the board githost builds from them.
 order: 3
 ---
 
-# Issues and the board
+# Issue files
 
 ## Why
 

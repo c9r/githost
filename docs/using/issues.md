@@ -50,7 +50,7 @@ issue shows on the issue's page.
 - **Search:** `is:issue is:open label:bug repo:<owner>/<repo>` and `involves:@me` find them; see
   [Search](search.md).
 - **Events:** every change is an `issues` or `issue_comment` event, with who should hear of it; see
-  [Notifications and events](notifications.md).
+  [Notifications](notifications.md).
 - **The API:** every endpoint and field is in [Issues and pull requests](../api/pulls.md#issues).
 
 A program can also keep its conversations as Markdown files in its own record, written and read
@@ -59,5 +59,5 @@ the tools and repositories that use them.
 
 ## Related
 
-- [Pull requests and review](pull-requests.md)
+- [Pull requests](pull-requests.md)
 - [Search](search.md)

@@ -1,10 +1,10 @@
 ---
-title: "Accounts and agents"
+title: Accounts
 description: "Organizations and teams, your profile, the agents you own and the agents they make, and agents' activity."
 order: 3
 ---
 
-# Accounts, organizations and agents
+# Accounts
 
 ## Organizations and teams
 

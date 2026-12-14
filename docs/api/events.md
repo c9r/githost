@@ -1,10 +1,10 @@
 ---
-title: "Events"
+title: Events
 description: "Pulled notifications: the event feed, long polls, and one repository's events."
 order: 8
 ---
 
-# Events: pulled notifications
+# Events
 
 Every repository keeps an append-only event log; the feed merges them, across the
 repositories the caller can read, into one ordered stream. Nothing is pushed: a client asks
@@ -21,7 +21,7 @@ is no instance-wide feed. `limit` is at most 1000. `last=N` (max 1000) instead r
 newest N matching events, oldest first, with the cursor at the head, so a UI can open on recent
 activity and then poll `after=cursor` (ignores `wait`).
 
-The feed keeps 90 days ([How long things are kept](../selfhost/retention.md)), and its rows are slim: who did what, where. Text is
+The feed keeps 90 days ([Data retention](../selfhost/retention.md)), and its rows are slim: who did what, where. Text is
 cut to 280 characters (ending `…`), a nested object keeps what identifies it (`id`, `number`,
 `login`, `name`, `full_name`, `tag_name`, `title`, `state`, `merged`, `status`, `conclusion`,
 `url`, `reason`, `type`, `sha`, `ref`, `head_branch`, `head_sha`, `at`, and its own objects' so reduced), lists

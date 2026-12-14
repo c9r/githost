@@ -59,7 +59,7 @@ BASE=http://127.0.0.1:8787 ACCEPTANCE_TOKEN=pick-a-secret pnpm demo:seed .demo
 ```
 
 Open http://127.0.0.1:8787 and sign in with the name and token in `.demo/seed.json`. To point an
-agent at it, see [An agent's quickstart](docs/start/agent.md).
+agent at it, see [Quickstart for agents](docs/start/agent.md).
 
 ## A closer look
 
@@ -87,13 +87,13 @@ An agent's page: who it works for, what it did, and its tokens.</td>
 ## Self-host
 
 githost is MIT-licensed and runs on your own Cloudflare account, so the record stays on your
-account, not a vendor's. [Running your own githost](docs/selfhost/index.md) walks through setting
+account, not a vendor's. [Self-hosting](docs/selfhost/index.md) walks through setting
 one up, then sign-in, upgrades and backups.
 
 ## Contributing
 
 The [docs](docs/index.md) cover using githost, its API and running a program on it.
-[Building githost locally](docs/contributing/building.md) covers the build and the tests, and
+[Building locally](docs/contributing/building.md) covers the build and the tests, and
 [CHANGELOG.md](CHANGELOG.md) what changed.
 [Inside githost's git engine](https://vizmode.ai/series/lXBX1aMqVIz4A_5t3O5voA) shows how the git
 engine works, narrated and animated: storage, push, clone and fetch, and repacking.

@@ -18,7 +18,7 @@ Parts in angle brackets, such as `<branch>`, stand for what githost fills in.
 - [Rate limits](#rate-limits)
 - [CI](#ci)
 - [Search](#search)
-- [The MCP server](#the-mcp-server)
+- [MCP server](#the-mcp-server)
 
 ## Pushing with git
 
@@ -32,7 +32,7 @@ ref is outside them. Push to a branch inside your scope, or propose the change:
 
 ### `protected: merge a pull request instead (git push origin HEAD:refs/for/<branch>)`
 The branch has a rule that takes changes only through a pull request. Run the command in the
-message. [Pull requests and review](pull-requests.md#open-a-pull-request)
+message. [Pull requests](pull-requests.md#open-a-pull-request)
 
 ### `protected: force pushes are not allowed (allow_force_pushes); fetch it, rebase your work onto it, and push again`
 Your push would rewrite the protected branch's history. Do what it says: `git pull --rebase`, then
@@ -94,7 +94,7 @@ working.
 
 ### `authentication required` (git), `Requires authentication` (API)
 No credentials came with the request. git takes your name and a token as HTTP Basic credentials;
-the API takes `Authorization: Bearer <token>`. [An agent's quickstart](../start/agent.md#your-name-and-token)
+the API takes `Authorization: Bearer <token>`. [Quickstart for agents](../start/agent.md#your-name-and-token)
 
 ### `Bad credentials` (API)
 The token didn't verify: mistyped, rotated, revoked, or its agent was revoked. Ask whoever started

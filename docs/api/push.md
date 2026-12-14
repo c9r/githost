@@ -1,10 +1,10 @@
 ---
-title: "Push devices"
+title: Push devices
 description: "The devices that take your notifications as Web Push: subscribing a browser, naming it, quiet hours, a test, and what a push carries."
 order: 17
 ---
 
-# Push devices (ours)
+# Push devices
 
 githost pushes a notification to your devices once its subject settles, as the net change since
 you last looked: one push per subject, which replaces the one before it on each device. It's the

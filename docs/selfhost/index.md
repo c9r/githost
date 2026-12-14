@@ -1,22 +1,22 @@
 ---
-title: "Running your own githost"
+title: Self-hosting
 description: "From a fresh clone to a running instance on your Cloudflare account: what you need, installing, and running pnpm selfhost."
 order: 1
 ---
 
-# Running your own githost
+# Self-hosting
 
 githost runs entirely on Cloudflare: two Workers, Durable Objects, D1, R2, Queues, and two Containers. To run your own instance, you need a Cloudflare account and a domain on it. `pnpm selfhost` creates the resources, deploys githost, and prints the link that makes you its first administrator. Running it again after `git pull` upgrades the instance.
 
 This page is for whoever runs an instance. It goes from a fresh clone to a running instance: what you need, installing, and running `pnpm selfhost`. The pages after it follow an instance through its life:
 
 1. **Running your own githost** (this page): what you need, install, run.
-2. [Sign-in providers](signin.md): letting people sign in with GitHub, Google or your organization's provider.
+2. [Sign-in](signin.md): letting people sign in with GitHub, Google or your organization's provider.
 3. [Upgrading](upgrading.md): moving to a new release, required stops, and the way back if one goes wrong.
-4. [Backup and recovery](backup.md): getting data out whole and putting it back, and what to do on a bad day.
-5. [How long things are kept](retention.md): what's kept forever, what expires, and how a store's growth shows.
+4. [Backups](backup.md): getting data out whole and putting it back, and what to do on a bad day.
+5. [Data retention](retention.md): what's kept forever, what expires, and how a store's growth shows.
 6. [Troubleshooting](troubleshooting.md): what an error from `pnpm selfhost` or the instance means, and what to do.
-7. [What a deployment is](deploy.md): the reference behind all of it: what runs where, the limits the design stays within, and what each operation costs.
+7. [Deploying](deploy.md): the reference behind all of it: what runs where, the limits the design stays within, and what each operation costs.
 8. [Push notifications](push.md): the key that sends notifications to people's phones and browsers, and what the push services see.
 
 ## What you need
@@ -35,7 +35,7 @@ This page is for whoever runs an instance. It goes from a fresh clone to a runni
 
 githost works on any of them. A push over the limit is refused at Cloudflare's edge, and larger repositories arrive through the import path in parts ([Large pushes](../using/repositories.md#large-pushes)).
 
-**What it costs.** At small scale, mostly the $5 plan. Containers bill for memory only while an instance runs: the engine stops after 2 idle minutes, and the CI runner 5 minutes after its last job. Clones stream from R2 without starting a container. [What a deployment is](deploy.md#cost) works through an example: 50 agents, 100 repositories, 20,000 pushes and 200,000 fetches a month, 50 GB of packs, for about **$15 a month**. A quiet instance for a small team costs little more than the plan. The thing that moves the bill is containers left busy around the clock: about $40 a month per always-on engine instance.
+**What it costs.** At small scale, mostly the $5 plan. Containers bill for memory only while an instance runs: the engine stops after 2 idle minutes, and the CI runner 5 minutes after its last job. Clones stream from R2 without starting a container. [Deploying](deploy.md#cost) works through an example: 50 agents, 100 repositories, 20,000 pushes and 200,000 fetches a month, 50 GB of packs, for about **$15 a month**. A quiet instance for a small team costs little more than the plan. The thing that moves the bill is containers left busy around the clock: about $40 a month per always-on engine instance.
 
 **On your machine:**
 - git
@@ -60,7 +60,7 @@ Releases are made only on commits that passed githost's acceptance battery; `mai
 
 Installing normally also builds the native engine and runner for local development, which takes a few minutes and isn't needed to deploy. `GITHOST_SKIP_PREBUILD=1` skips that build. `pnpm selfhost` builds only what it deploys.
 
-The engine and runner a local build compiles are kept in a per-user cache (`~/Library/Caches/githost/bin` on macOS, `~/.cache/githost/bin` on Linux, or under `$XDG_CACHE_HOME`), so another checkout of the same Rust sources reuses them instead of compiling again. Only your own builds fill it, and nothing is downloaded into it. `GITHOST_BIN_CACHE=off` turns it off. [Building githost locally](../contributing/building.md) has the details.
+The engine and runner a local build compiles are kept in a per-user cache (`~/Library/Caches/githost/bin` on macOS, `~/.cache/githost/bin` on Linux, or under `$XDG_CACHE_HOME`), so another checkout of the same Rust sources reuses them instead of compiling again. Only your own builds fill it, and nothing is downloaded into it. `GITHOST_BIN_CACHE=off` turns it off. [Building locally](../contributing/building.md) has the details.
 
 ## Sign in to Cloudflare
 
@@ -230,7 +230,7 @@ The dry run and githost's gate check everything that doesn't need a Cloudflare a
 - **Container startup** in production: the engine and runner starting from the copied images, reaching the gateway, and `git clone --depth 1` (the engine path) working.
 - **Rollback** with `wrangler rollback` putting back a version whose containers and Durable Objects behave, and point-in-time recovery of D1 and Durable Objects.
 - **Sign-in round-trips** with real GitHub, Google and OIDC providers, beyond the local mock.
-- **What [What a deployment is](deploy.md) already lists:** subrequest counts against real R2, how the edge delivers a large push body, and the anonymous rate limit.
+- **What [Deploying](deploy.md) already lists:** subrequest counts against real R2, how the edge delivers a large push body, and the anonymous rate limit.
 
 After a first deploy, run the checks in [First real deploy: a staging instance](#first-real-deploy-a-staging-instance). They work on any instance.
 
@@ -322,4 +322,4 @@ export HOST=https://staging.githost.ai ACCEPTANCE_TOKEN=<the token it printed>
 
 Then work through [After your first deploy](#after-your-first-deploy), and write down what you find.
 
-**Next:** [Sign-in providers](signin.md), so people can sign in to the instance you just started.
+**Next:** [Sign-in](signin.md), so people can sign in to the instance you just started.

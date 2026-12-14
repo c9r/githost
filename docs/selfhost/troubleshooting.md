@@ -33,4 +33,4 @@ This page is for whoever runs an instance, when `pnpm selfhost` stops with an er
 - **A push fails with 413**: the push is over your zone plan's request limit (100 MB on Free and Pro). See [Large pushes](../using/repositories.md#large-pushes).
 - **Something else**: rerun `pnpm selfhost`. It's safe, and it picks up where a failed run stopped. Worker logs are in the dashboard (observability is on), or stream them with `pnpm exec wrangler tail githost-gateway` in `apps/gateway`.
 
-**Next:** [What a deployment is](deploy.md): the reference behind it all, for when you need to know what runs where.
+**Next:** [Deploying](deploy.md): the reference behind it all, for when you need to know what runs where.

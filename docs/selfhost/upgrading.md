@@ -1,10 +1,10 @@
 ---
-title: "Upgrading"
+title: Upgrading
 description: "Moving an instance to a new release, required stops, the way back if one goes wrong, and how every store changes through versioned migrations."
 order: 3
 ---
 
-# Upgrading githost
+# Upgrading
 
 This page is for whoever runs an instance: how to move it to a new release, what a required stop is, and the way back if an upgrade goes wrong. Its second half, [How storage changes](#how-storage-changes), is for whoever changes githost's storage.
 
@@ -43,7 +43,7 @@ You don't need to keep track yourself. After each deploy, `pnpm selfhost` record
    ```
    (Use your prefix if it isn't `githost`.) Data written by the new version stays, and the previous version can read it, because a release only adds to what the one before it reads. The older code leaves the migrations it doesn't know about alone, and serves.
 2. **Check out the previous tag** so your clone matches what's running, and report the problem.
-3. **Last resort, if data itself was damaged:** restore from a point in time ([Backup and recovery](backup.md)).
+3. **Last resort, if data itself was damaged:** restore from a point in time ([Backups](backup.md)).
 
 Limits of rolling back:
 - **One release only:** back to the release you upgraded from. A release may remove what the release before it stopped reading, so code two releases back may not work with the data. To go further back, restore from backup or a point in time.
@@ -95,7 +95,7 @@ A new aspect in an existing class starts at version 1 with a plain `CREATE TABLE
 - **Bounded.** An entry runs inside one object's start, so it may only do work bounded by that object's own rows: an ALTER, an index, or a backfill of its own tables. Anything that reaches other objects, D1 or R2 runs in the object's alarm or through a queue, in pages, like any other growing work (`PLAN.md`, *Bounded subrequests*).
 - **No more try/catch ALTERs or `pragma_table_info` checks in constructors.** An entry runs exactly when it's needed, so it doesn't need to guard itself.
 - **Read every `RETURNING` cursor in a `run` entry.** An unread cursor inside `transactionSync` fails the object with an opaque "internal error".
-- **Exports follow the schema.** A per-repository export ([Backup and recovery](backup.md)) takes every Repo DO table not listed in `NOT_EXPORTED` (`src/repo/export.ts`), and a restore brings old exports up through your entries. A new table that holds momentary or instance-bound state belongs in that list, with the reason. Retention follows the rows: a window on an exported object (a CI log, an artifact) counts from a time in a row, never from the R2 object's upload time or an R2 lifecycle rule. Restore re-uploads objects, which would restart such a window.
+- **Exports follow the schema.** A per-repository export ([Backups](backup.md)) takes every Repo DO table not listed in `NOT_EXPORTED` (`src/repo/export.ts`), and a restore brings old exports up through your entries. A new table that holds momentary or instance-bound state belongs in that list, with the reason. Retention follows the rows: a window on an exported object (a CI log, an artifact) counts from a time in a row, never from the R2 object's upload time or an R2 lifecycle rule. Restore re-uploads objects, which would restart such a window.
 
 ### D1
 
@@ -145,4 +145,4 @@ The gate's `upgrade` suite (`tests/upgrade/run.ts`) checks the whole path, not o
 
 The first run in a checkout builds and seeds the baseline, which takes minutes. The result is cached under `target/upgrade/`, or under `GITHOST_UPGRADE_CACHE`. After that, the suite takes about 20 seconds. **When a release is tagged, re-pin:** put the tag's commit in `baseline.json`. The seed may only use what the baseline serves.
 
-**Next:** [Backup and recovery](backup.md): getting data out whole, and putting it back.
+**Next:** [Backups](backup.md): getting data out whole, and putting it back.

@@ -1,10 +1,10 @@
 ---
-title: "Tags, releases and forks"
+title: Releases and forks
 description: "Tags, releases and release assets, and forks, in GitHub's v3 shapes."
 order: 9
 ---
 
-# Tags, releases and forks
+# Releases and forks
 
 ## GitHub v3: tags and releases
 
