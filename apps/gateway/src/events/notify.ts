@@ -36,6 +36,7 @@ import { type FeedMessageIn, isFeedMessage } from "../repo/record-feed";
 import type { SlotState } from "./slots";
 import { CATCH_UP_TRIES, catchUpDelay } from "./catch-up";
 import { HOOK_ACTOR } from "../pushhooks/types";
+import { keyedQueue, sameShard } from "./shards";
 
 type Participant = NotifySpec["participants"][number];
 
@@ -111,7 +112,8 @@ export async function notifyConsumer(
   // Past the cap (a batch larger than configured): come back for the rest.
   for (const m of all.slice(NOTIFY_EVENTS)) m.retry();
   const first = all.slice(0, NOTIFY_EVENTS);
-  const deliver = env.NOTIFY_DELIVER;
+  // This shard's notify-deliver (events/shards.ts): its tenants' deliveries stay in their shard.
+  const deliver = sameShard(env, "NOTIFY_DELIVER", batch.queue);
   if (first.length === 0 || deliver === undefined) return;
   // Involvement (search/involve.ts): everyone the item involves, and the owners of the agents
   // among them (in the directory batch below), get the snapshot.
@@ -432,7 +434,7 @@ export async function notifyConsumer(
     );
   // Every event delivered in part goes on in one sendBatch (≤ 100 messages, ≤ MAX_BATCH_BYTES);
   // one that doesn't fit in it comes back whole, and the Inbox drops the deliveries it repeats.
-  const again = env.NOTIFY_QUEUE;
+  const again = sameShard(env, "NOTIFY_QUEUE", batch.queue);
   const next: NotifyBody[] = [];
   let bytes = 0;
   for (const r of resumes) {
@@ -539,11 +541,15 @@ export async function notifyAccount(
   event: string,
   at = Date.now(),
 ): Promise<void> {
-  const deliver = env.NOTIFY_DELIVER;
-  if (deliver === undefined || recipients.length === 0) return;
   const to = [...recipients]
     .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
     .slice(0, NOTICE_RECIPIENTS);
+  // The first recipient's shard: notices are rare, and any shard's consumer delivers any login.
+  const deliver =
+    to[0] === undefined
+      ? undefined
+      : keyedQueue(env, "NOTIFY_DELIVER", { login: to[0] });
+  if (deliver === undefined) return;
   const body = (login: string): Delivery => ({
     login,
     event,

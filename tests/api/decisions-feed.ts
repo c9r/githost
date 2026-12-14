@@ -279,7 +279,7 @@ export async function run(t: Helpers) {
       let most = 0;
       let seen = false;
       for (const m of readFileSync(log, "utf8").matchAll(
-        /audit queue githost-notify-deliver(?:-preview)? (\S+) (\d+)/g,
+        /audit queue githost-notify-deliver(?:-\d+)?(?:-preview)? (\S+) (\d+)/g,
       )) {
         const [, kinds = "", n = "0"] = m;
         if (!kinds.includes("githost.record_feed")) continue;

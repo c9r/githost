@@ -1,5 +1,5 @@
-// The event path's shards (src/events/shards.ts): which pair of `events` and `index` queues a
-// tenant's events take, the outbox's choice, the router's index, and the consumers by queue name.
+// The event path's shards (src/events/shards.ts): which copy of each queue a tenant's events take,
+// the outbox's choice, the router's routes, consumers' follow-ups, and the consumers by queue name.
 // test/batches.test.ts sends 100 tenants through two shards end to end.
 import { describe, expect, it } from "vitest";
 import { CONSUMERS, consumerFor } from "../src/index";
@@ -7,10 +7,14 @@ import type { QueueBody, RepoEvent } from "../src/events/emit";
 import { Q, router } from "../src/events/queue";
 import {
   eventsFor,
+  keyedQueue,
   keyOf,
+  repoKey,
+  sameShard,
   shardCount,
   shardOf,
   shardOfQueue,
+  shardQueue,
 } from "../src/events/shards";
 import { batchOf } from "./batch";
 import { envPlus, sink } from "./env-with";
@@ -72,21 +76,54 @@ describe("event shards", () => {
     expect(one({ tenant: 3, login: "x" })).toBe(a);
   });
 
-  it("shard i's router sends to shard i's index, and the other routes as before", async () => {
+  it("shard i's router sends to shard i's copy of every route, and to shard 0's where none is bound", async () => {
     const index0: QueueBody[] = [];
     const index1: QueueBody[] = [];
-    const ci: QueueBody[] = [];
+    const ci0: QueueBody[] = [];
+    const ci1: QueueBody[] = [];
+    const hooks0: QueueBody[] = [];
     const e = envPlus({
       INDEX_QUEUE: sink(index0),
       INDEX_QUEUE_1: sink(index1),
-      CI_QUEUE: sink(ci),
+      CI_QUEUE: sink(ci0),
+      CI_QUEUE_1: sink(ci1),
+      HOOKS_QUEUE: sink(hooks0),
+      // As a deployment that declares no shard 1 of hooks (the test pool's wrangler.jsonc does).
+      HOOKS_QUEUE_1: undefined,
     });
     const push = { ...ev(3), type: "push", action: null };
     await router(batchOf("githost-events-1", [push]), e);
     expect(index1).toEqual([push]);
     expect(index0).toEqual([]);
-    expect(ci).toEqual([push]);
+    expect(ci1).toEqual([push]);
+    expect(ci0).toEqual([]);
+    // No HOOKS_QUEUE_1 bound: shard 0's takes it, so nothing is lost.
+    expect(hooks0).toEqual([push]);
     await router(batchOf("githost-events", [ev(4)]), e);
     expect(index0).toEqual([ev(4)]);
+  });
+
+  it("a consumer's follow-ups go to its own shard; a send from outside, to its key's", () => {
+    const d0 = sink<unknown>([]);
+    const d1 = sink<unknown>([]);
+    const e = { EVENT_SHARDS: "2", NOTIFY_DELIVER: d0, NOTIFY_DELIVER_1: d1 };
+    expect(sameShard(e, "NOTIFY_DELIVER", "githost-notify")).toBe(d0);
+    expect(sameShard(e, "NOTIFY_DELIVER", "githost-notify-1")).toBe(d1);
+    expect(sameShard(e, "NOTIFY_DELIVER", "staging-notify-1-preview")).toBe(d1);
+    expect(keyedQueue(e, "NOTIFY_DELIVER", { tenant: 5, login: "x" })).toBe(d1);
+    expect(keyedQueue(e, "NOTIFY_DELIVER", { tenant: 6, login: "x" })).toBe(d0);
+    expect(
+      keyedQueue({ ...e, EVENT_SHARDS: "1" }, "NOTIFY_DELIVER", {
+        tenant: 5,
+        login: "x",
+      }),
+    ).toBe(d0);
+    // A copy the deployment didn't declare: shard 0's. Events and index have no such fallback.
+    expect(shardQueue({ HOOK_DELIVERIES: d0 }, "HOOK_DELIVERIES", 3)).toBe(d0);
+    expect(shardQueue({ EVENTS: d0 }, "EVENTS", 3)).toBeUndefined();
+    expect(repoKey({ tenant: 7, full_name: "own/r" })).toEqual({
+      tenant: 7,
+      login: "own",
+    });
   });
 });

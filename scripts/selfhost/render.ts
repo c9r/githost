@@ -78,7 +78,18 @@ export const renamer =
     name.replace(/^githost(?=-)/, prefix);
 
 /** The producers whose queues are sharded by tenant (apps/gateway/src/events/shards.ts). */
-export const SHARDED = ["EVENTS", "INDEX_QUEUE"];
+export const SHARDED = [
+  "EVENTS",
+  "INDEX_QUEUE",
+  "CI_QUEUE",
+  "COLLAB_QUEUE",
+  "NOTIFY_QUEUE",
+  "NOTIFY_DELIVER",
+  "HOOKS_QUEUE",
+  "HOOK_DELIVERIES",
+  "PUSHED_QUEUE",
+  "SEARCH_INDEX",
+];
 
 /**
  * The template with `n` event shards (apps/gateway/src/events/shards.ts): for each of SHARDED, shard
