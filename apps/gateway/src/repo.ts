@@ -2547,17 +2547,19 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   private nextSweep(): number | null {
-    return this.sql
+    const at = this.sql
       .exec<{ at: number | null }>(
         "SELECT min(at) AS at FROM (SELECT at FROM sweeps UNION ALL SELECT at FROM pack_releases)",
       )
       .one().at;
+    const code = rs.nextGarbage(this.sql);
+    return at === null ? code : code === null ? at : Math.min(at, code);
   }
 
   /**
    * One page of a deleted repository's R2 objects: list ≤1000 under the first due prefix and
    * delete them in one call (2 subrequests; 3 with a ledger release first), then come back while
-   * any remain.
+   * any remain. Then ≤ 1000 code search segments past their grace period, in one delete (1).
    */
   private async sweep(): Promise<void> {
     const now = Date.now();
@@ -2604,6 +2606,12 @@ export class Repo extends CountedDurableObject<Env> {
         await this.env.PACKS.delete(page.objects.map((o) => o.key));
       if (!page.truncated)
         this.sql.exec("DELETE FROM sweeps WHERE prefix = ?", due.prefix);
+    }
+    // Code search segments past their grace period (search/repo.ts): one batched delete.
+    const garbage = rs.dueGarbage(this.sql, now);
+    if (garbage.length > 0) {
+      await this.env.PACKS.delete(garbage);
+      rs.forgetGarbage(this.sql, garbage);
     }
     const next = this.nextSweep();
     if (next === null) return;
@@ -3259,7 +3267,7 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   /** Replace the code index's manifest if it is still at `expected` (rs.swapManifest). */
-  swapCodeManifest(
+  async swapCodeManifest(
     expected: string | null,
     next: {
       indexed: string;
@@ -3269,9 +3277,14 @@ export class Repo extends CountedDurableObject<Env> {
     drop: string[],
     fresh: string[],
   ) {
-    return this.ctx.storage.transactionSync(() =>
+    const r = this.ctx.storage.transactionSync(() =>
       rs.swapManifest(this.sql, Date.now(), expected, next, drop, fresh),
     );
+    // The garbage still in its grace period goes when it ends (sweep), whether or not another
+    // index run comes: a force-pushed file's text must not stay in R2 (search-keeps-pushed-away-text).
+    const at = rs.nextGarbage(this.sql);
+    if (at !== null) await this.alarmBy(at);
+    return r;
   }
 
   // ---- refs and packs ----

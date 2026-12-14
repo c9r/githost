@@ -650,7 +650,14 @@ export function swapManifest(
       k,
       now,
     );
-  const garbage = sql
+  const garbage = dueGarbage(sql, now);
+  forgetGarbage(sql, garbage);
+  return { swapped, indexed: swapped ? next.indexed : cur, garbage };
+}
+
+/** Up to DELETE_MAX superseded segments past their grace period, oldest first. */
+export function dueGarbage(sql: SqlStorage, now: number): string[] {
+  return sql
     .exec<{ key: string }>(
       "SELECT key FROM code_garbage WHERE at <= ? ORDER BY at LIMIT ?",
       now - GRACE_MS,
@@ -658,7 +665,21 @@ export function swapManifest(
     )
     .toArray()
     .map((r) => r.key);
-  for (const k of garbage)
-    sql.exec("DELETE FROM code_garbage WHERE key = ?", k);
-  return { swapped, indexed: swapped ? next.indexed : cur, garbage };
+}
+
+/** Segments deleted from R2: no longer garbage. */
+export function forgetGarbage(sql: SqlStorage, keys: string[]): void {
+  for (const k of keys) sql.exec("DELETE FROM code_garbage WHERE key = ?", k);
+}
+
+/**
+ * When the oldest superseded segment's grace period ends, or null when there are none. The Repo
+ * DO's alarm deletes them then (Repo.sweep), so a segment a force-push left behind leaves R2 even
+ * if no later index run comes to collect it.
+ */
+export function nextGarbage(sql: SqlStorage): number | null {
+  const at = sql
+    .exec<{ at: number | null }>("SELECT min(at) AS at FROM code_garbage")
+    .one().at;
+  return at === null ? null : at + GRACE_MS;
 }
