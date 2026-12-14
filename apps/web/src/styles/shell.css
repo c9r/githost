@@ -224,9 +224,6 @@ summary.btn,
 summary.avatar-btn {
   list-style: none;
 }
-summary::-webkit-details-marker {
-  display: none;
-}
 .icon-btn .caret,
 .btn .caret {
   width: 16px;

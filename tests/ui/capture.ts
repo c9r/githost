@@ -260,7 +260,7 @@ async function webkitShot(
   page: Page,
   { full, clip, above }: CaptureOptions,
 ): Promise<Buffer> {
-  await page.evaluate(() => window.scrollTo(0, 0));
+  if (full === true) await page.evaluate(() => window.scrollTo(0, 0));
   // As the screencast path does: the viewport made as tall as the page (twice at most, for a layout
   // that depends on the viewport's height), so lazy images load and 100vh is the page, as in Chrome's
   // shots; then every image decoded. The page's own size is put back after.

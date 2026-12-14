@@ -1101,7 +1101,47 @@ legend {
   margin: 0;
   flex-shrink: 0;
   align-self: center;
-  accent-color: var(--fg-accent);
+}
+/* ---- Disclosure. A details' summary is marked with the icon set's chevron, ours in every engine:
+   Safari's own triangle was heavier and nearer its words than Chrome's, and CSS can't size either.
+   The native marker goes; the chevron is as tall as the summary's x-height and centered on it,
+   muted, and turns down when the details is open. Zero specificity: a summary that is a control
+   (a button, a menu's trigger) or draws its own head says `content: none` below, or sets its own. */
+:where(summary) {
+  list-style: none;
+}
+:where(summary)::-webkit-details-marker {
+  display: none;
+}
+:where(summary)::before {
+  --chevron: calc(1ex * 16 / 9.6); /* the chevron spans 9.6 of the icon's 16 units: its height is 1ex */
+  content: "";
+  display: inline-block;
+  width: var(--chevron);
+  height: var(--chevron);
+  margin-inline: calc(var(--chevron) * -0.3) 0.25em; /* spacing: the icon's empty left third, then a quarter em to the words */
+  vertical-align: calc(0.5ex - var(--chevron) / 2); /* its middle on the x-height's */
+  background: var(--fg-muted);
+  mask: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"/></svg>') center / contain no-repeat;
+}
+:where(details[open] > summary)::before {
+  rotate: 90deg;
+}
+@media (forced-colors: active) {
+  :where(summary)::before {
+    background: CanvasText;
+  }
+}
+/* Summaries that are controls or carry their own head: no chevron. */
+:where(summary.btn, summary.icon-btn, summary.avatar-btn, summary.reaction, .menu > summary, .drawer > summary, .side-edit > summary, .docs-contents > summary, .board-col > summary, .thread-reply > summary, summary.rf-again-s)::before {
+  content: none;
+}
+/* ---- Radio. The platform's own, accessible and familiar, in our accent: the drawn checkbox's
+   checked fill, so a chosen radio and a ticked box are one color in both moods (the browser's blue
+   in Safari, Chrome's pale default at night, before). Zero specificity, so a component can still
+   size it. */
+:where(input[type="radio"]) {
+  accent-color: var(--bg-accent-emphasis);
 }
 
 /* ---- Checkbox. Drawn, not the platform's: at night the platform fills an unchecked box gray,
@@ -1164,6 +1204,20 @@ legend {
   /* A critter has no edge (its ground is a faint wash), so the gap alone read as none: a tenth of
      the mark more, 6px beside a 20px mark, against the 4px between the words that follow. */
   margin-inline-end: calc(var(--size) / 10); /* spacing: scales with the mark */
+}
+/* A critter is a picture, not a letter: set by its hidden letter it sat with its middle on the name's
+   x-height, 1.3–1.9px below the capitals (13 and 14px names, both engines). As an icon among words:
+   its bottom on the baseline, dropped so its middle is the name's cap height's (1cap is the name's:
+   the font size is inherited, the letter goes); its margin keeps it from making the line taller.
+   The gate measures it as a picture mark (tests/ui/rule.ts: middle on the cap height). */
+.who > .mark.critter {
+  font-size: inherit;
+  position: relative;
+  top: calc((var(--size) - 1cap) / 2);
+  margin-block: calc(1cap - var(--size)) 0;
+}
+.who > .mark.critter .critter-l {
+  display: none;
 }
 /* Long names: a linked name ends in an ellipsis where it runs out of room, in flow, so what
    follows comes right after it; a bare one (a heading) wraps. */
