@@ -55,7 +55,7 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
   <li class="ev" id={`event-${e.id}`}>
     <span class="ev-icon" aria-hidden="true"><Icon name={icon!} /></span>
     <p class="ev-text ink-links">
-      {e.actor ? <Who name={e.actor.login} kind={kindOf(e.actor)} size={16} /> : <span>Someone</span>}{" "}
+      {e.actor ? <Who name={e.actor.login} kind={kindOf(e.actor)} size={16} /> : <span>Someone</span>}{ev === "auto_merge_refused" ? "" : " "}
       {ev === "labeled" && <>added the <IssueLabel label={e.label!} /> label</>}
       {ev === "unlabeled" && <>removed the <IssueLabel label={e.label!} /> label</>}
       {ev === "assigned" && e.assignee && (self(e.assignee) ? (from !== undefined ? <>took this on</> : <>self-assigned this</>) : <>assigned <Who name={e.assignee.login} kind={kindOf(e.assignee)} size={16} /></>)}
@@ -78,7 +78,7 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
       {ev === "added_to_merge_queue" && <>added this to the merge queue</>}
       {ev === "auto_merge_disabled" && <>turned off auto-merge{from !== undefined && <> set by <Who name={from.login} kind={kindOf(from)} size={16} />, who was retired</>}</>}
       {from !== undefined && (ev === "assigned" || ev === "review_requested" ? <>, handed back from <Who name={from.login} kind={kindOf(from)} size={16} /></> : ev === "unassigned" || ev === "review_request_removed" ? <>, who was retired</> : "")}
-      {ev === "auto_merge_refused" && <>couldn't auto-merge this: a push hook refused it{e.reason && <span class="ev-why">{e.reason}</span>}</>}
+      {ev === "auto_merge_refused" && <>'s auto-merge was refused by a push hook{e.reason && <span class="ev-why">{e.reason}</span>}</>}
       {ev === "removed_from_merge_queue" && <>removed this from the merge queue{e.reason && removedWhy[e.reason] ? <>: {removedWhy[e.reason]}</> : ""}</>}
       {" "}<span class="muted"><Time at={ms(e.created_at)} /></span>
     </p>
