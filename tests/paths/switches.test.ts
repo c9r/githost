@@ -5,9 +5,11 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import {
   checkSwitches,
+  OPERATOR_SETTINGS,
   ships,
   switchesIn,
   switchRefusals,
+  testSide,
 } from "./switches.ts";
 
 void test("ships: an app's source and its wrangler config, not its tests or scripts", () => {
@@ -49,13 +51,39 @@ void test("switchRefusals: an unlisted read fails, and so does a listed one that
     remaining,
   );
   assert.equal(added.length, 1);
-  assert.match(added[0] ?? "", /apps\/a\/src\/y\.ts: reads DEV/);
+  assert.match(added[0] ?? "", /apps\/a\/src\/y\.ts: DEV_CLOCK, a test switch/);
   const gone = switchRefusals(new Map([["apps/a/src/x.ts", [D]]]), remaining);
   assert.equal(gone.length, 1);
   assert.match(
     gone[0] ?? "",
-    /no longer reads WEBHOOK.*remove it from REMAINING/,
+    /no longer uses WEBHOOK.*remove it from REMAINING/,
   );
+});
+
+void test("testSide: tests, tools and Vitest configs, not this check itself", () => {
+  assert.equal(testSide("tests/api/run.ts"), true);
+  assert.equal(testSide("scripts/serve.ts"), true);
+  assert.equal(testSide("apps/gateway/test/events.test.ts"), true);
+  assert.equal(testSide("apps/gateway/vitest.config.ts"), true);
+  assert.equal(testSide("apps/gateway/src/hooks/target.ts"), false);
+  assert.equal(testSide("tests/paths/switches.ts"), false);
+});
+
+void test("an operator setting is allowed in shipped code and named by its doc; a test turning it on is listed or refused", () => {
+  const W = "WEBHOOK" + "_PRIVATE_TARGETS";
+  assert.ok(W in OPERATOR_SETTINGS);
+  const tests = new Map([["tests/api/new.ts", [W]]]);
+  const refused = switchRefusals(
+    tests,
+    {},
+    {
+      why: "an operator setting turned on by a test",
+      list: "TESTS_REMAINING",
+    },
+  );
+  assert.deepEqual(refused, [
+    `tests/api/new.ts: ${W}, an operator setting turned on by a test`,
+  ]);
 });
 
 void test("the tree is clean: shipped code reads only the switches still listed", () => {
