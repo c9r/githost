@@ -2198,7 +2198,10 @@ try {
       const revoked = await b.post("/una", { action: "revoke" });
       expect(
         revoked.location?.startsWith("/una?") === true &&
-          said(revoked, "done").includes("revoked"),
+          (
+            new URL(revoked.location ?? "/", BASE).searchParams.get("done") ??
+            ""
+          ).includes("revoked"),
         `revoking at /una: ${revoked.status} ${revoked.location}`,
       );
       const audited: [path: string, html: string][] = [
