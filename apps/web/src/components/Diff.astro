@@ -3,6 +3,7 @@ import type { Comment, DiffFile } from "../lib/api";
 import { parsePatch } from "../lib/diff";
 import { plural } from "../lib/format";
 import FileTree from "./FileTree.astro";
+import Hl from "./Hl.astro";
 import Label from "./Label.astro";
 import Time from "./Time.astro";
 import Who from "./Who.astro";
@@ -56,7 +57,7 @@ const blocks = (f: DiffFile) => { const t = f.additions + f.deletions; if (!t) r
       {fileNotes(f.path).map((c) => <div class="panel-pad small"><Who name={c.author} kind={c.authorKind} /> <span class="muted"><Time at={c.at} /></span><p class="prose">{c.body}</p></div>)}
       <div class="body" {...(f.binary || f.patch === null ? {} : { tabindex: "0", role: "region", "aria-label": `Diff of ${f.path}, scrollable` })}>
         {f.binary ? <p class="panel-pad muted">Binary file, not shown.</p> : f.patch === null ? <p class="panel-pad muted">Diff too large to show.</p> : (
-          <table class:list={["code", f.hl && "hl"]}>
+          <table class:list={["code", f.hl && "hl", f.status === "added" && "only-new"]}>
             <caption class="sr-only">Changes to {f.path}</caption>
             <thead class="sr-only"><tr><th scope="col">Old line</th><th scope="col">New line</th><th scope="col">Change</th><th scope="col">Content</th></tr></thead>
             <tbody>
@@ -69,7 +70,7 @@ const blocks = (f: DiffFile) => { const t = f.additions + f.deletions; if (!t) r
                       <td class="ln">{l.old ?? ""}</td>
                       <td class="ln">{l.new ?? ""}</td>
                       <td class="mk">{l.t === "add" ? <><span aria-hidden="true">+</span><span class="sr-only">added</span></> : l.t === "del" ? <><span aria-hidden="true">−</span><span class="sr-only">removed</span></> : ""}</td>
-                      <td>{(() => { const t = tokens(f, k, l.text); return t ? t.map(([cls, text]) => cls ? <span class={cls}>{text}</span> : text) : l.text; })()}</td>
+                      <td><Hl tokens={tokens(f, k, l.text)} text={l.text} /></td>
                     </tr>
                     {notesFor(f.path, l.new).map((c) => (
                       <tr class="note" id={`c${c.id}`}><td colspan="4"><div><Who name={c.author} kind={c.authorKind} /> <span class="muted">on line {c.line}, <Time at={c.at} /></span><p class="prose">{c.body}</p></div></td></tr>

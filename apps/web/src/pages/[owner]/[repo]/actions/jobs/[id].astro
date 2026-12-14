@@ -103,6 +103,10 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
     padding-block: max(var(--space-2), calc((2.5rem - 1lh) / 2));
   }
   .job-log summary > :global(.state-icon) { align-self: center; } /* a box among words: centered on them */
+  /* A chevron says the row opens (GitHub's job view has one): right when closed, down when open. */
+  .job-log summary::before { content: ""; flex: none; align-self: center; width: 0.4rem; height: 0.4rem; margin: 0 var(--space-1) 0 2px; border-right: 1.5px solid var(--fg-muted); border-bottom: 1.5px solid var(--fg-muted); transform: rotate(-45deg); }
+  .job-log details[open] > summary::before { transform: rotate(45deg); }
+  .job-log summary::-webkit-details-marker { display: none; } /* Safari's own triangle: the chevron replaces it */
   .job-log summary:hover { background: color-mix(in oklab, var(--bg-subtle) 70%, transparent); }
   .job-log details[open] > summary { border-bottom: 1px solid var(--border-muted); background: var(--bg-subtle); }
   .job-log summary:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
@@ -119,6 +123,9 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
   .job-log .step:last-of-type > .step-body { border-radius: 0 0 calc(var(--radius-container) - 1px) calc(var(--radius-container) - 1px); }
   .job-log .step-body:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: -2px; }
   .job-log table.log td { white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* The lines keep off the sheet's right edge and its bottom, as its other rows do. */
+  .job-log table.log td:last-child { padding-right: var(--space-3); }
+  .job-log table.log tr:last-child td { padding-bottom: var(--space-2); }
   @media (max-width: 37.49rem) {
     .job-log table.log td { white-space: pre; overflow-wrap: normal; }
   }

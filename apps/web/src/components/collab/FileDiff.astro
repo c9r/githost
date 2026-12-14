@@ -62,7 +62,7 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
   )}
   <div class="body" {...(f.patch ? { tabindex: "0", role: "region", "aria-label": `Diff of ${f.filename}, scrollable` } : {})}>
     {!f.patch ? <p class="panel-pad muted">{f.changes === 0 ? "No content changes." : "Binary file, or a diff too large to show."}</p> : (
-      <table class:list={["code", f.hl && "hl"]}>
+      <table class:list={["code", f.hl && "hl", f.status === "added" && "only-new"]}>
         <caption class="sr-only">Changes to {f.filename}</caption>
         <thead class="sr-only"><tr><th scope="col">Old line</th><th scope="col">New line</th><th scope="col">Change</th><th scope="col">Content</th></tr></thead>
         <tbody>

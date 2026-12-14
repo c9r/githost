@@ -2,11 +2,20 @@
 /**
  * A line of code: its highlighting tokens as text in spans (class "t-<kind>"; the enclosing
  * table carries class "hl" for the colors), or the plain text when there are none. Never HTML.
+ * Each run of text offers a break after punctuation (<wbr>): a phone's diff soft-wraps
+ * (content.css), and without one a long expression split inside a name (".at(-1)!.t / rim()").
+ * A <wbr> adds nothing to copied text.
  *
  * @example <Hl tokens={tok.at(i)} text={l.text} />
  */
 import type { Tokens } from "../lib/diff";
 interface Props { tokens?: Tokens | null; text: string }
 const { tokens, text } = Astro.props;
+// After . , ( [ { / = and before none: where a reader would break a line of code by hand.
+const parts = (t: string) => t.split(/(?<=[.,([{/=])(?=\S)/);
 ---
-{tokens ? tokens.map(([cls, t]) => (cls ? <span class={cls}>{t}</span> : t)) : text}
+{(tokens ?? [["", text] as [string, string]]).map(([cls, t]) => {
+  const ps = parts(t);
+  const body = ps.map((p, i) => (i > 0 ? <><wbr />{p}</> : p));
+  return cls ? <span class={cls}>{body}</span> : body;
+})}

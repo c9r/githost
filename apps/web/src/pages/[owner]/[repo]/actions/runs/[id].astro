@@ -124,7 +124,8 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
         <div><dt>Triggered by</dt><dd><Who name={run.triggering_actor.login} kind={run.triggering_actor.type} /><span class="muted">on {run.event.replace(/_/g, " ")}</span></dd></div>
         {runTook === DIDNT_START ? <div><dt>Started</dt><dd>Canceled · {runTook}</dd></div> : <>
           {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
-          <div><dt>{live ? "Running for" : "Took"}</dt><dd class="num">{runTook || "not started"}</dd></div>
+          {/* A live run's time is as of this page: Reload beside it, not a loose line under the card. */}
+          <div><dt>{live ? "Running for" : "Took"}</dt><dd class="num">{runTook || "not started"}{live && <a href={here}>Reload</a>}</dd></div>
         </>}
         <div><dt>Branch</dt><dd><Ref name={run.head_branch} href={actionsPath(name, { branch: run.head_branch })} max={0} /></dd></div>
         <div><dt>Commit</dt><dd><Oid oid={run.head_sha} href={commitPath(name, run.head_sha)} /></dd></div>
@@ -136,7 +137,6 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
           No runner has taken this run yet (tried {run.waiting_for_runner.tries} {run.waiting_for_runner.tries === 1 ? "time" : "times"}{run.waiting_for_runner.last_error ? `; last answer: ${run.waiting_for_runner.last_error}` : ""}). githost keeps trying{run.waiting_for_runner.next_try_at ? `, next in ${duration(Math.max(0, Date.parse(run.waiting_for_runner.next_try_at) - Date.now())) || "a moment"}` : ""}; it runs as soon as one is up.
         </Flash>
       )}
-      {live && <p class="small muted">This run is in progress. <a href={here}>Reload</a> to update.</p>}
     </div>
     <section aria-labelledby="jobs-h" class="stack">
       <h2 id="jobs-h">Jobs</h2>
@@ -169,10 +169,10 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
       )}
     </section>
     <section aria-labelledby="agents-h" class="for-agents panel">
-      <h2 id="agents-h">Run ID and API</h2>
+      {/* The run's id is in the URL, the gh line and the API URL: a field holding one digit said it a fourth time. */}
+      <h2 id="agents-h">API</h2>
       <div class="stack-sm agent-ids" data-copy-scope>
-        <span class="input-group"><label for="run-id" class="small muted id-label">Run ID</label><input id="run-id" class="input mono" type="text" readonly value={String(run.id)} size={String(run.id).length + 2} /><button type="button" class="btn btn-sm" data-copy="run-id" hidden><Icon name="copy" /><span class="sr-only">Copy the run ID</span></button></span>
-        <span class="input-group"><label for="run-api" class="small muted id-label">API</label><input id="run-api" class="input mono run-api" type="text" readonly value={apiUrl} /><button type="button" class="btn btn-sm" data-copy="run-api" hidden><Icon name="copy" /><span class="sr-only">Copy the run's API URL</span></button></span>
+        <span class="input-group"><label for="run-api" class="sr-only">The run's API URL</label><input id="run-api" class="input mono run-api" type="text" readonly value={apiUrl} /><button type="button" class="btn btn-sm" data-copy="run-api" hidden><Icon name="copy" /><span class="sr-only">Copy the run's API URL</span></button></span>
         <span class="small muted">As <code>gh run view {run.id} -R {fullName}</code> takes it, or GET the URL with a token.{!live && <> <a href={`${ciApiPath(name)}/actions/runs/${run.id}/logs`} download>Download all logs (ZIP)</a>.</>}</span>
         <span class="sr-only" role="status"><span class="copy-status"></span></span>
       </div>
@@ -234,9 +234,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
     .stage + .stage::after { top: calc(-1 * var(--space-1) - 4px); left: calc(var(--space-4) - 3.5px); border: 4px solid transparent; border-top: 6px solid var(--border-default); }
   }
   .agent-ids .input-group { display: flex; align-items: center; gap: var(--space-2); max-width: 40rem; }
-  .id-label { min-width: 3.5rem; }
   .run-api { flex: 1 1 auto; min-width: 0; }
-  .agent-ids #run-id { flex: 0 0 auto; width: auto; }
   .stage-title { margin: 0 0 var(--space-2); font-weight: var(--fw-semibold); }
   .stage-jobs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
   .job-card {
