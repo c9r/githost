@@ -18,7 +18,7 @@ import { exceeds, parseGrant, repoIds } from "../accounts/grant";
 import type { AgentGrant, ChainLink } from "../auth/can";
 import { createAccount } from "../accounts/create";
 import { ACCEPTANCE_ORG, invalidLogin, validLogin } from "../accounts/names";
-import { accountStub, type Env } from "../env";
+import { accountStub, runnerQueueStub, type Env } from "../env";
 import { actorOf, type EventActor } from "../events/emit";
 import { ownValue } from "../own";
 import { csrf, HttpError } from "./http";
@@ -500,6 +500,17 @@ async function retireAgent(c: V3Ctx): Promise<Response> {
   const a = r.account;
   if (!r.already)
     await registryWrite(c.env, (x) => x.setRetired(a.login, a.retiredAt!));
+  // Its runner ends its session and deletes its folder, keeping its work first.
+  if (r.runnerJob !== undefined)
+    await runnerQueueStub(c.env, r.runnerJob.runner).enqueue(
+      {
+        kind: "retire",
+        agent: r.runnerJob.jobAgent,
+        session: r.runnerJob.session,
+        by: c.subject.login,
+      },
+      r.runnerJob.owner,
+    );
   const owner: Owner = {
     login: a.owner ?? "",
     type: a.ownerType === "Organization" ? "Organization" : "User",

@@ -24,6 +24,7 @@ import {
 import { MAX_PIECE } from "./transcripts-sql";
 import {
   type JobResult,
+  type KeptWork,
   type Report,
   REPORT_MAX_FOLDERS,
   REPORT_MAX_SESSIONS,
@@ -83,7 +84,7 @@ function resultOf(b: Record<string, unknown>): JobResult {
     native_id?: string;
     workdir?: string;
     error?: string;
-    kept?: { repo: string; ref: string; sha: string }[];
+    kept?: KeptWork[];
     swept?: { pid: number; command: string }[];
     reclaimed?: { bytes: number; path: string };
   } = { ok: b.ok };
@@ -98,11 +99,29 @@ function resultOf(b: Record<string, unknown>): JobResult {
       if (typeof k !== "object" || k === null) return [];
       const o = k as Record<string, unknown>;
       const repo = str(o.repo, 300);
+      if (repo === undefined) return [];
       const ref = str(o.ref, 300);
       const sha = str(o.sha, 64);
-      return repo !== undefined && ref !== undefined && sha !== undefined
-        ? [{ repo, ref, sha }]
+      const result =
+        o.result === "nothing" ||
+        o.result === "skipped" ||
+        o.result === "failed"
+          ? o.result
+          : undefined;
+      const notes = Array.isArray(o.notes)
+        ? o.notes
+            .slice(0, 3)
+            .flatMap((n: unknown) =>
+              typeof n === "string" ? [n.slice(0, 300)] : [],
+            )
         : [];
+      const kept: KeptWork = {
+        repo,
+        ...(ref !== undefined && sha !== undefined ? { ref, sha } : {}),
+        ...(result !== undefined ? { result } : {}),
+        ...(notes.length > 0 ? { notes } : {}),
+      };
+      return [kept];
     });
   if (Array.isArray(b.swept))
     r.swept = b.swept.slice(0, 50).flatMap((k: unknown) => {

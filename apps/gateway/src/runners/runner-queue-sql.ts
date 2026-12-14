@@ -372,7 +372,9 @@ export function enqueue(
   } else {
     const s = session(sql, spec.session);
     if (s === undefined || s.agent !== agent) return { refused: "no-session" };
-    if (s.state === "ended") return { refused: "ended" };
+    // A retire also deletes an ended session's folder.
+    if (s.state === "ended" && spec.kind !== "retire")
+      return { refused: "ended" };
     // A wake already waiting is the wake: many deliveries wake a session once.
     if (spec.kind === "wake") {
       const waiting = sql
@@ -532,7 +534,13 @@ function finish(
       moved.push(moveSession(sql, j.session, "ended", now, { why: "stopped" }));
       break;
     case "retire":
-      moved.push(moveSession(sql, j.session, "ended", now, { why: "retired" }));
+      moved.push(
+        moveSession(sql, j.session, "ended", now, {
+          why: result.ok
+            ? "retired"
+            : `retired; its folder was kept: ${result.error ?? "the runner couldn't keep its work"}`,
+        }),
+      );
       if (result.ok) sql.exec("DELETE FROM folders WHERE agent = ?", j.agent);
       break;
   }

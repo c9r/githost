@@ -116,6 +116,25 @@ const idParam = (c: V3Ctx): string => {
   return /^[0-9a-f]{20}$/.test(id) ? id : ghFail(404, "Not Found");
 };
 
+/** At most this many repositories cloned for a session. */
+const MAX_REPOS = 10;
+const REPO = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+){0,2}$/;
+
+/** `repos`: repositories by name (`owner/name`); undefined when left out. */
+function reposOf(v: unknown): string[] | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (
+    !Array.isArray(v) ||
+    v.length > MAX_REPOS ||
+    !v.every((r) => typeof r === "string" && REPO.test(r) && !r.includes(".."))
+  )
+    return ghFail(
+      422,
+      `repos is a list of at most ${MAX_REPOS} repositories, each "owner/name"`,
+    );
+  return [...new Set(v as string[])];
+}
+
 /** The agent's refusal, as an answer. Not allowed reads as no such agent, as elsewhere. */
 function agentRefused(r: SessionRefusal): never {
   switch (r) {
@@ -180,6 +199,8 @@ async function open(
   const message = messageOf(b.message);
   const agent = accountStub(c.env, login);
   const id = sessionId();
+  // The repositories the runner clones into the agent's folder: those named, else the goal's.
+  const named = reposOf(b.repos);
   // A renew stays on its session's runner: the agent's record says which (its refusal otherwise).
   const runner = o.runner ?? runnerOf(b.runner);
   const started = await agent.startSession({
@@ -191,11 +212,16 @@ async function open(
     renews: o.renews,
   });
   if ("refused" in started) return agentRefused(started.refused);
+  const repos = named ?? (started.goal !== null ? [started.goal.repo] : []);
   const queued = await runnerQueueStub(c.env, runner).enqueue(
     {
       kind: o.renews !== null ? "fresh" : "start",
       agent: started.jobAgent,
       session: id,
+      by: by.login,
+      ...(repos.length > 0
+        ? { repos: repos.map((r) => ({ url: `${c.origin}/${r}.git` })) }
+        : {}),
       ...(o.renews !== null ? { ends: o.renews } : {}),
       ...(started.goal !== null ? { goal: started.goal } : {}),
       ...(message !== null ? { message } : {}),
@@ -266,7 +292,7 @@ async function stop(c: V3Ctx): Promise<Response> {
   if ("refused" in s) return agentRefused(s.refused);
   if (s.state !== "stopping") {
     const queued = await runnerQueueStub(c.env, s.runner).enqueue(
-      { kind: "stop", agent: s.jobAgent, session: id },
+      { kind: "stop", agent: s.jobAgent, session: id, by: by.login },
       s.owner,
     );
     // The runner has no live session to stop (it ended there, or the runner is gone): it's over.
@@ -308,7 +334,7 @@ async function setGoal(c: V3Ctx): Promise<Response> {
     !(
       "refused" in
       (await runnerQueueStub(c.env, out.session.runner).enqueue(
-        { kind: "wake", agent: out.jobAgent, session: id },
+        { kind: "wake", agent: out.jobAgent, session: id, by: by.login },
         out.owner,
       ))
     );
@@ -321,7 +347,7 @@ async function wake(c: V3Ctx): Promise<Response> {
   const s = await accountStub(c.env, c.params.agent ?? "").wakeable(id, by);
   if ("refused" in s) return agentRefused(s.refused);
   const queued = await runnerQueueStub(c.env, s.runner).enqueue(
-    { kind: "wake", agent: s.jobAgent, session: id },
+    { kind: "wake", agent: s.jobAgent, session: id, by: by.login },
     s.owner,
   );
   if ("refused" in queued) {

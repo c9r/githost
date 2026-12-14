@@ -317,6 +317,14 @@ export interface Verified {
   session?: string | undefined;
 }
 
+/** A retired agent's runner job (api/agents.ts queues it). */
+export interface RetireJob {
+  runner: string;
+  owner: string;
+  session: string;
+  jobAgent: JobAgent;
+}
+
 /** What the token endpoint asks the owner's DO (oauth/token.ts). */
 export type ConnectorExchange =
   | {
@@ -1192,12 +1200,13 @@ export class Account extends CountedDurableObject<Env> {
    */
   verify(hash: string, meter?: Meter): Verified | null {
     const account = this.info();
-    if (
-      account === undefined ||
-      account.type === "Organization" ||
-      account.revokedAt !== null
-    )
-      return null;
+    if (account === undefined || account.type === "Organization") return null;
+    // A retired agent's session keeps its token while it stops, so its runner can push its work
+    // (ended/<login>/<time>) before deleting its folder; nothing else of a revoked account verifies.
+    if (account.revokedAt !== null)
+      return account.retiredAt !== null
+        ? this.verifySession(account, hash, Date.now(), meter, true)
+        : null;
     const t = this.sql
       .exec<TokenDbRow>("SELECT * FROM tokens WHERE hash = ?", hash)
       .toArray()[0];
@@ -1253,9 +1262,10 @@ export class Account extends CountedDurableObject<Env> {
     hash: string,
     now: number,
     meter?: Meter,
+    stopping = false,
   ): Verified | null {
     if (account.type !== "Bot") return null;
-    const session = SessionsSql.tokenSession(this.sql, hash, now);
+    const session = SessionsSql.tokenSession(this.sql, hash, now, stopping);
     if (session === undefined) return null;
     const tokenId = `session:${session}`;
     return {
@@ -1979,6 +1989,8 @@ export class Account extends CountedDurableObject<Env> {
         account: AccountInfo;
         already: boolean;
         cascade: ReturnType<typeof cascadeOf>;
+        /** The runner job that ends its session and deletes its folder, for the caller to queue. */
+        runnerJob?: RetireJob | undefined;
       }
   > {
     const a = this.info();
@@ -2037,7 +2049,34 @@ export class Account extends CountedDurableObject<Env> {
     await retainBy(this.ctx.storage, "tokens", now + ENDED_TOKEN_KEEP_MS);
     if (state.phase !== "done") await this.ctx.storage.setAlarm(now + 100);
     await this.outbox.flush();
-    return { account: this.info()!, already: false, cascade: cascadeOf(state) };
+    return {
+      account: this.info()!,
+      already: false,
+      cascade: cascadeOf(state),
+      runnerJob: this.retireJob(a, by.login, now),
+    };
+  }
+
+  /**
+   * Retiring: its live session stops (the owner's list hears when the runner answers), and the
+   * runner that holds its folder, the newest session's, gets a retire job. None if it never ran.
+   */
+  private retireJob(
+    a: AccountInfo,
+    by: string,
+    now: number,
+  ): RetireJob | undefined {
+    if (a.owner === null) return undefined;
+    const s = SessionsSql.live(this.sql) ?? SessionsSql.list(this.sql, 1)[0];
+    if (s === undefined) return undefined;
+    if (s.state !== "ended")
+      SessionsSql.move(this.sql, s.id, "stopping", now, { by });
+    return {
+      runner: s.runner,
+      owner: a.owner,
+      session: s.id,
+      jobAgent: this.jobAgent(a),
+    };
   }
 
   /**

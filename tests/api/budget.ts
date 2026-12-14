@@ -203,7 +203,7 @@ export const CEILINGS: Record<string, number> = {
   "POST /api/v3/user/tokens": 2,
   "POST /api/v3/users/{u}/tokens": 4,
   // V2-3 (api/agents.ts retireAgent): authentication + the agent's Account + Registry; an org's owner not in its chain: + the org's ownerView + the Account again.
-  "POST /api/v3/users/{u}/retire": 5,
+  "POST /api/v3/users/{u}/retire": 6, // + its runner's queue, for the retire job
   // V2-2 (api/agents.ts adoptAgent): authentication + the agent's Account (+ the org's ownerView) + reparent + Registry + the owner's list.
   "POST /api/v3/users/{u}/adopt": 6,
   // A push: Account 1 + Repo 2 (authorize with its start; the CAS) + engine 1 + (an R2 delete if
