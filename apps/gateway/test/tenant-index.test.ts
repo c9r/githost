@@ -848,3 +848,95 @@ describe("tenant index: a collaborator's login, however it's spelled", () => {
     });
   });
 });
+
+describe("tenant index: leaving the org ends team memberships, whatever order they arrive in", () => {
+  // Org events: u joins team ops (5), leaves the org (10), rejoins it (12). Rejoining restores no
+  // team: u reads the repository through ops only if the team membership came after rejoining.
+  const at0 = at;
+  const run = async (ORG: number, order: number[]) => {
+    const T = tenant(ORG);
+    const orgEv = (
+      s: number,
+      type: string,
+      action: string,
+      payload: JsonObject,
+    ): OrgEvent => ({
+      seq: s,
+      id: `org:${ORG}:${s}`,
+      repo: null,
+      organization: { id: ORG, login: `org${ORG}`, tenant: ORG },
+      type,
+      action,
+      actor: { id: 0, login: "o", type: "User" },
+      at: at0(),
+      payload,
+    });
+    const repoEv = (
+      s: number,
+      type: string,
+      action: string | null,
+      payload: JsonObject,
+    ): RepoEvent => ({
+      seq: s,
+      id: `${ORG}:${s}`,
+      repo: {
+        id: ORG,
+        full_name: `org${ORG}/proj`,
+        visibility: "private",
+        tenant: ORG,
+      },
+      type,
+      action,
+      actor: { id: 0, login: "o", type: "User" },
+      at: at0(),
+      payload,
+    });
+    const team = { id: 5, slug: "ops", name: "ops" };
+    const member = {
+      membership: { user: { login: "U" }, role: "member", state: "active" },
+    };
+    // Base role none (members read only through teams), the team, and its grant on the repository.
+    await T.ingest([
+      orgEv(1, "organization", "edited", {
+        default_repository_permission: "none",
+        changes: {},
+      }),
+      orgEv(2, "organization", "member_added", member),
+      orgEv(3, "team", "created", { team }),
+      repoEv(1, "repository", "created", { collaborators: [] }),
+      repoEv(2, "team", "added_to_repository", {
+        team: { id: 5, slug: "ops" },
+        permission: "pull",
+      }),
+    ]);
+    const late: Record<number, OrgEvent> = {
+      5: orgEv(5, "membership", "added", {
+        scope: "team",
+        member: { login: "u" },
+        team,
+      }),
+      10: orgEv(10, "organization", "member_removed", member),
+      12: orgEv(12, "organization", "member_added", member),
+      13: orgEv(13, "membership", "added", {
+        scope: "team",
+        member: { login: "u" },
+        team,
+      }),
+    };
+    for (const s of order) await T.ingest([late[s]!]);
+    return T.readers(`org${ORG}/proj`, ["u"]);
+  };
+
+  it("in order", async () => {
+    expect(await run(9081, [5, 10, 12])).toEqual([]);
+  });
+  it("removal and re-add first, the team membership from before them last", async () => {
+    expect(await run(9082, [10, 12, 5])).toEqual([]);
+  });
+  it("the re-add first, then the removal, then the team membership", async () => {
+    expect(await run(9083, [12, 10, 5])).toEqual([]);
+  });
+  it("a team membership after rejoining still counts, even when the removal comes late", async () => {
+    expect(await run(9084, [12, 13, 10, 5])).toEqual(["u"]);
+  });
+});
