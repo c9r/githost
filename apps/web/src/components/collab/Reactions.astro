@@ -8,6 +8,7 @@
  */
 import { REACTIONS, type Reactions } from "../../lib/collab";
 import Icon from "../Icon.astro";
+import Popover from "../Popover.astro";
 interface Props {
   reactions: Reactions | null | undefined;
   /** What the POST reacts to: `issue:<n>`, `comment:<id>` or `review-comment:<id>`. */
@@ -30,12 +31,10 @@ const shown = REACTIONS.filter((r) => count(r.content) > 0);
         <span aria-hidden="true">{r.emoji}</span><span class="n" aria-hidden="true">{count(r.content)}</span>
       </button>
     ))}
-    <details class="react-more">
-      <summary class="reaction add" aria-label="Add a reaction"><Icon name="smiley" /></summary>
-      <div class="react-panel">
-        {REACTIONS.map((r) => <button type="submit" name="content" value={r.content} class="reaction" aria-label={`React with ${r.name}`}><span aria-hidden="true">{r.emoji}</span></button>)}
-      </div>
-    </details>
+    <Popover class="react-more" label="Add a reaction" buttonClass="reaction add" panelClass="react-panel">
+      <Icon slot="button" name="smiley" />
+      {REACTIONS.map((r) => <button type="submit" name="content" value={r.content} class="reaction" aria-label={`React with ${r.name}`}><span aria-hidden="true">{r.emoji}</span></button>)}
+    </Popover>
   </form>
 ) : shown.length > 0 && (
   <p class="reactions">
@@ -44,18 +43,19 @@ const shown = REACTIONS.filter((r) => count(r.content) > 0);
 )}
 <style>
   .reactions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-1); margin: 0; }
-  .reaction {
+  .reaction, :global(.react-more > .reaction) {
     display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1);
     min-height: 1.75rem; min-width: 1.75rem; padding: 0 var(--space-2);
     border: 1px solid var(--border-default); border-radius: 0;
     background: var(--bg-canvas); color: var(--fg-default); font: inherit; font-size: var(--text-xs); cursor: pointer;
   }
   .reaction.has { background: var(--bg-accent-subtle); }
-  /* Adding a reaction is offered, not shown off: a quiet icon until hovered. */
-  .reaction.add { color: var(--fg-subtle); list-style: none; border-color: transparent; background: transparent; }
-  .reactions:not(:has(.reaction.has)) .reaction.add { margin-left: calc(-1 * var(--space-2)); }
-  .reaction.add:hover { color: var(--fg-default); background: var(--bg-hover); }
-  .reaction.add::-webkit-details-marker { display: none; }
+  /* Adding a reaction is offered, not shown off: a quiet icon until hovered. The picker is a
+     Popover, in the top layer: nothing clips it, and a tap elsewhere or Escape closes it. */
+  .reactions :global(.reaction.add) { color: var(--fg-subtle); border-color: transparent; background: transparent; }
+  .reactions:not(:has(.reaction.has)) :global(.reaction.add) { margin-left: calc(-1 * var(--space-2)); }
+  .reactions :global(.reaction.add:hover) { color: var(--fg-default); background: var(--bg-hover); }
+  .reactions :global(.react-more:has(> .pop-panel:popover-open) > .reaction.add) { color: var(--fg-default); background: var(--bg-selected); }
   /* One smiley under every comment repeats down the page. Where a pointer can hover, the add
      control appears with its comment's hover or focus (it stays in the tab order, so focusing it
      shows it), and always where the comment already has reactions or the picker is open. Opacity,
@@ -63,16 +63,15 @@ const shown = REACTIONS.filter((r) => count(r.content) > 0);
      corner, out of the flow, so a comment ends where its text does rather than with a blank strip.
      Touch screens keep it shown, in the flow. */
   @media (hover: hover) {
-    .react-more { transition: opacity 120ms ease; }
+    .reactions :global(.react-more) { transition: opacity 120ms ease; }
     :global(:is(.comment, .thread-comment)) { position: relative; }
     .reactions:not(:has(.reaction.has)) { position: absolute; right: var(--space-2); bottom: var(--space-1); z-index: var(--z-sticky); }
-    .reactions:not(:has(.reaction.has)) .reaction.add { margin-left: 0; }
-    .reactions:not(:has(.reaction.has)) .react-panel { position: absolute; right: 0; top: 100%; width: max-content; }
-    :global(:is(.comment, .thread-comment):not(:hover):not(:focus-within)) .reactions:not(:has(.reaction.has)) .react-more:not([open]) { opacity: 0; }
+    .reactions:not(:has(.reaction.has)) :global(.reaction.add) { margin-left: 0; }
+    :global(:is(.comment, .thread-comment):not(:hover):not(:focus-within)) .reactions:not(:has(.reaction.has)) :global(.react-more:not(:has(:popover-open))) { opacity: 0; }
   }
   span.reaction { cursor: default; }
   .n { font-weight: var(--fw-medium); }
-  .react-more { position: relative; }
-  .react-panel { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-1); margin-top: var(--space-1); border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-overlay); box-shadow: var(--shadow-overlay); max-width: 16rem; }
+  .reactions :global(.react-panel) { flex-wrap: wrap; gap: var(--space-1); width: max-content; max-width: 16rem; padding: var(--space-1); }
+  .reactions :global(.react-panel:is(:popover-open, :not([popover]))) { display: flex; }
   button.reaction:hover { background: var(--bg-hover); }
 </style>

@@ -7,6 +7,7 @@
  * @example <BoardAddColumn action="/acme/plans/projects/board" before="Done" />
  */
 import Icon from "../Icon.astro";
+import Popover from "../Popover.astro";
 
 interface Props {
   /** Where the form posts. */
@@ -18,8 +19,8 @@ interface Props {
 }
 const { action, before, open } = Astro.props;
 ---
-<details class="board-add" open={open !== undefined}>
-  <summary class="btn btn-sm btn-invisible"><Icon name="plus" /> Add column</summary>
+<Popover class="board-add" buttonClass="btn btn-sm btn-invisible board-add-b" align="end" open={open !== undefined}>
+  <Fragment slot="button"><Icon name="plus" /> Add column</Fragment>
   <form method="post" action={action} class="board-add-form stack-sm">
     <input type="hidden" name="op" value="add" />
     <label for="board-add-name">Column name</label>
@@ -28,15 +29,15 @@ const { action, before, open } = Astro.props;
     <p class="small muted" id="board-add-note">{before !== null ? `Goes before ${before}, ` : "Goes last, "}as a commit by you to the schema.</p>
     <p class="board-add-acts"><button type="submit" class="btn btn-sm btn-primary">Add column</button></p>
   </form>
-</details>
+</Popover>
 <style>
-  /* A button at the toolbar's end; its form drops below it, over the board, as a column's Rename does. */
-  .board-add { position: relative; margin-inline-start: auto; }
-  .board-add[open] { z-index: 4; }
-  .board-add > summary { list-style: none; color: var(--fg-muted); }
-  .board-add > summary::-webkit-details-marker { display: none; }
-  .board-add[open] > summary { color: var(--fg-default); background: var(--bg-hover); }
-  .board-add-form { position: absolute; right: 0; top: calc(100% + 4px); width: min(18rem, calc(100vw - 2 * var(--space-4))); padding: var(--space-3); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-container); box-shadow: var(--shadow-overlay, var(--shadow-card)); }
+  /* A button at the toolbar's end, opening a Popover with the form, as a column's Rename does.
+     Rendered open after a refused add, it stands under its button over the board. */
+  :global(.board-add) { margin-inline-start: auto; }
+  :global(.board-add:has(> .pop-panel:not([popover]))) { z-index: 4; }
+  :global(.board-add-b) { color: var(--fg-muted); }
+  :global(.board-add:has(> .pop-panel:is(:popover-open, :not([popover])))) > :global(.board-add-b) { color: var(--fg-default); }
+  .board-add-form { width: min(18rem, calc(100vw - 2 * var(--space-4))); padding: var(--space-3); }
   /* The stack spaces the form's parts; a paragraph adds none of its own below. */
   .board-add-form p { margin-bottom: 0; }
   .board-add-form label { font-weight: var(--fw-semibold); font-size: var(--text-sm); }

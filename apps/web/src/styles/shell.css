@@ -380,36 +380,36 @@ summary.avatar-btn {
   filter: brightness(1.1);
 }
 
-/* ---- Menus: Menu.astro and BranchPicker (a button and a popover panel). The navigation drawer
-   is a <dialog>, below. */
-.menu {
+/* ---- Popovers: Popover.astro (a button and a popover="auto" panel), and Menu and BranchPicker
+   built on it. The navigation drawer is a <dialog>, below. */
+.popover {
   position: relative;
 }
-.menu:has(> .menu-panel:is(:popover-open, :not([popover]))) > .menu-btn {
+.popover:has(> .pop-panel:is(:popover-open, :not([popover]))) > .pop-btn {
   background: var(--bg-selected);
 }
-.menu-panel {
-  position: absolute;
-  top: calc(100% + var(--space-1));
-  z-index: var(--z-overlay);
-  /* As wide as its longest item (a panel placed against a narrow trigger would otherwise shrink to
-     its minimum and wrap them), up to the cap. */
-  width: max-content;
-  min-width: 12rem;
-  max-width: min(20rem, calc(100vw - 2 * var(--space-4)));
-  padding: var(--space-2) 0;
-  background: var(--bg-overlay);
+/* The sheet every floating panel is: an overlay with its border, radius and shadow. Its padding
+   and width are its content's (a menu's, a form's). */
+.pop-panel {
   color: var(--fg-default);
+  background: var(--bg-overlay);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-container);
   box-shadow: var(--shadow-overlay);
   font-size: var(--text-sm);
   font-weight: var(--fw-normal);
 }
-.menu-panel.align-start {
+/* Rendered open by the server (no popover attribute: none renders a popover open), it stands under
+   its button, over what follows, as the popover would. */
+.pop-panel:not([popover]) {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  z-index: var(--z-overlay);
+}
+.pop-panel:not([popover]).align-start {
   left: 0;
 }
-.menu-panel.align-end {
+.pop-panel:not([popover]).align-end {
   right: 0;
 }
 /* A popover panel lives in the top layer, placed against its button (the implicit anchor, from
@@ -417,7 +417,7 @@ summary.avatar-btn {
    above or to the other edge when there's no room. The user agent's centered popover box goes.
    One too long for either side (a filter's hundred labels) stays under its button and scrolls
    within the room there, never past the screen's edge. */
-.menu-panel[popover] {
+.pop-panel[popover] {
   position: fixed;
   inset: auto;
   margin: var(--space-1) 0 0;
@@ -425,19 +425,29 @@ summary.avatar-btn {
   overflow-y: auto;
   overscroll-behavior: contain;
   position-anchor: auto;
-  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --menu-fit;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --pop-fit;
 }
-@position-try --menu-fit {
+@position-try --pop-fit {
   max-block-size: calc(100% - var(--space-2));
 }
-.menu-panel[popover].align-start {
+.pop-panel[popover].align-start {
   position-area: block-end span-inline-end;
 }
-.menu-panel[popover].align-end {
+.pop-panel[popover].align-end {
   position-area: block-end span-inline-start;
 }
-.menu-panel[popover]:not(:popover-open) {
+.pop-panel[popover]:not(:popover-open) {
   display: none;
+}
+
+/* ---- Menus: a Popover holding a list of links or actions. */
+.menu-panel {
+  /* As wide as its longest item (a panel placed against a narrow trigger would otherwise shrink to
+     its minimum and wrap them), up to the cap. */
+  width: max-content;
+  min-width: 12rem;
+  max-width: min(20rem, calc(100vw - 2 * var(--space-4)));
+  padding: var(--space-2) 0;
 }
 .menu-list {
   list-style: none;

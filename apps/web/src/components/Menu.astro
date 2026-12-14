@@ -1,17 +1,16 @@
 ---
 /**
- * A dropdown menu: a button and a panel that's a native popover (popover="auto"), so the browser
- * does the rest with no JavaScript. Enter or Space opens it, Tab moves from the button into it,
- * Escape or a tap anywhere else closes it and gives focus back to the button, and only one is
- * open at a time. The panel sits in the top layer, anchored to its button (anchor positioning,
- * flipping to stay on screen), so nothing that clips or scrolls can cut it off. Layout's script
- * also closes it when focus tabs out of it.
+ * A dropdown menu: a Popover (a button and a native popover panel) holding a list. The browser
+ * opens and closes it with no JavaScript: Enter or Space opens it, Escape or a tap anywhere else
+ * closes it and gives focus back to the button, one is open at a time, and the panel is anchored
+ * to its button, flipping to stay on screen. Layout's script adds arrow keys (Down and Up between
+ * items, Home and End) and closes it when focus leaves it.
  *
  * Put links in a `<ul class="menu-list">`, buttons as `.menu-item`, and an optional `.menu-head` /
  * `.menu-note`.
  *
  * `open` renders the panel in place, with no popover, for when the server wants it showing (the
- * component library does this): there's no attribute that renders a popover open.
+ * component library does this).
  *
  * @example
  * <Menu label="Create new…" icon="plus" caret>
@@ -20,6 +19,7 @@
  */
 import type { IconName } from "./icons";
 import Icon from "./Icon.astro";
+import Popover from "./Popover.astro";
 interface Props {
   /** The button's accessible name (and its visible text unless `icon` or a `summary` slot is given). */
   label: string;
@@ -33,25 +33,28 @@ interface Props {
   summaryClass?: string;
   /** Render the panel in place, showing (see above). */
   open?: boolean;
+  /** Put focus on the button when the page loads (after a post that came back to it). */
+  focus?: boolean;
+  /** More classes for the panel. */
+  panelClass?: string;
   class?: string;
 }
-const { label, icon, caret = false, align = "start", summaryClass, open = false, class: cls } = Astro.props;
+const { label, icon, caret = false, align = "start", summaryClass, open = false, focus = false, panelClass, class: cls } = Astro.props;
 const custom = Astro.slots.has("summary");
 const iconOnly = icon !== undefined || custom;
-const id = `menu-${crypto.randomUUID().slice(0, 8)}`;
 ---
-<div class:list={["menu", cls]}>
-  <button
-    type="button"
-    class:list={["menu-btn", summaryClass ?? (iconOnly ? "icon-btn" : "btn"), { "has-caret": caret }]}
-    popovertarget={open ? undefined : id}
-    aria-expanded={open ? "true" : undefined}
-    {...(iconOnly ? { "aria-label": label } : {})}
-  >
+<Popover
+  class:list={["menu", cls]}
+  buttonClass={["menu-btn", summaryClass ?? (iconOnly ? "icon-btn" : "btn"), caret ? "has-caret" : ""].filter((c) => c !== "").join(" ")}
+  panelClass={["menu-panel", panelClass ?? ""].filter((c) => c !== "").join(" ")}
+  align={align}
+  open={open}
+  focus={focus}
+  {...(iconOnly ? { label } : {})}
+>
+  <Fragment slot="button">
     {custom ? <slot name="summary" /> : icon !== undefined ? <Icon name={icon} /> : label}
     {caret && <Icon name="triangle-down" class="caret" />}
-  </button>
-  <div id={id} class:list={["menu-panel", `align-${align}`]} popover={open ? undefined : "auto"}>
-    <slot />
-  </div>
-</div>
+  </Fragment>
+  <slot />
+</Popover>
