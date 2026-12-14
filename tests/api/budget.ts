@@ -13,6 +13,7 @@ import { writeFileSync } from "node:fs";
 import { unthrottle } from "./unthrottle.ts";
 import { join } from "node:path";
 import { must, type CallOpts, type Helpers } from "./types.ts";
+import { USER_ENDPOINTS } from "../../apps/gateway/src/accounts/names.ts";
 
 /** A principal as the tests read it: its name and token. */
 interface Account {
@@ -177,7 +178,8 @@ export const CEILINGS: Record<string, number> = {
   "PATCH /api/v3/orgs/{org}/agents/{a}": 3,
   "PATCH /api/v3/admin/users/{u}/rate_limit": 2,
   "GET /api/v3/users/{u}/repos": 4,
-  "GET /api/v3/users/{u}/tokens": 2,
+  // An agent's, by its owner: the caller's credential, the agent's profile, its tokens.
+  "GET /api/v3/users/{u}/tokens": 3,
   // 4, plus a push's discovery prewarming the engine (src/prewarm.ts) the first time in a while.
   "GET {git}/info/refs": 4,
   "PATCH /api/orgs/{org}": 3,
@@ -349,6 +351,10 @@ export function routeOf(method: string, path: string): string | null {
   const v3 = /^\/api\/v3(\/.*)?$/.exec(p);
   if (v3 !== null) {
     let s = v3[1] ?? "/";
+    // An owned agent's literal /users/owner/name is its /users/{u} (api/v3.ts scopedUserPath).
+    const scoped = /^\/users\/[^/]+\/([^/]+)/.exec(s)?.[1];
+    if (scoped !== undefined && !USER_ENDPOINTS.has(scoped.toLowerCase()))
+      s = s.replace(/^\/users\/[^/]+\/[^/]+/, "/users/{u}");
     s = s
       .replace(/^\/repos\/[^/]+\/[^/]+/, "/repos/{o}/{r}")
       .replace(/^\/users\/[^/]+/, "/users/{u}")
