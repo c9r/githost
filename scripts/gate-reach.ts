@@ -104,11 +104,19 @@ const RULES: readonly Rule[] = [
     suites: ["cargo", ...SERVED],
   },
   { paths: ["apps/gateway/"], suites: SERVED },
-  // The web UI: its own tests, the pages, sign-in's pages, and the dist the selfhost dry run deploys.
+  // What makes the web UI's Worker and its config (dist/server/wrangler.json): the selfhost dry run
+  // renders its production config from that and deploys it.
   {
-    paths: ["apps/web/"],
+    paths: [
+      "apps/web/wrangler.jsonc",
+      "apps/web/astro.config.ts",
+      "apps/web/package.json",
+    ],
     suites: ["unit", "web", "ui", "signin", "selfhost"],
   },
+  // The web UI: its own tests, the pages, and sign-in's pages. Not selfhost: web and ui build and
+  // serve the UI already, and the dry run checks the Worker's production config, not its pages.
+  { paths: ["apps/web/"], suites: ["unit", "web", "ui", "signin"] },
   // Rendered by the web UI as its docs pages.
   { paths: ["docs/"], suites: ["web", "ui"] },
   { paths: ["plugins/githost/"], suites: ["plugin"] },

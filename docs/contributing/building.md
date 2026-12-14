@@ -34,7 +34,7 @@ A test suite that starts a serve (the api, web, gh, battery, signin, billing, se
 
 `node scripts/gate.ts` (`pnpm gate:quick`) runs the suites your change can make fail, and no others. It reads the files the change touches against its base (`GATE_BASE`, otherwise `origin/main`: the commits since then, plus staged, unstaged and untracked files) and maps each file to the suites it can reach (`scripts/gate-reach.ts`). The suites it skips pass as "skipped (the change doesn't reach it)", and its first line says which suites it chose. tsc, fmt, lint and the preflight scans run for every change.
 
-- A stylesheet or page reaches the web UI's suites: unit, web, ui, signin, and selfhost, which deploys the built UI. It doesn't reach the git battery, the API suites or the engine's cargo tests.
+- A stylesheet or page reaches the web UI's suites: unit, web, ui and signin. It doesn't reach the git battery, the API suites or the engine's cargo tests.
 - The gateway reaches everything served. The engine and wire crates reach that, plus cargo. A suite's own tests reach that suite.
 - Prose (`README.md`, `CHANGELOG.md`) and CI files reach no suite.
 - The shared machinery (`package.json`, the lockfile, `scripts/build.ts`, `scripts/serve.ts`, the gate itself) reaches every suite. So does any file no rule names: a new directory costs time until it gets a rule, but never a missed failure.
