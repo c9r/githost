@@ -754,9 +754,18 @@ async function repoRoutes(
     // may)? Every card, without any. Pure: no subrequest.
     const scopes =
       c.auth.policy !== null ? pathScopes(c.auth.subject, c.auth.policy) : [];
+    // May the viewer add and rename columns: push to the schema file's branch, unprotected, with
+    // path grants reaching the file (conversations/routes.ts changeColumns). Pure, as `movable`.
+    const { columns_file: file, ...board } = r;
+    const columnsEditable =
+      file !== null &&
+      c.auth.can("contents:write", file.ref).ok &&
+      !matchesAny(file.ref, c.auth.policy?.protected ?? []) &&
+      pathsAllowed(scopes, [file.path], file.toDefault).ok;
     return json({
-      ...r,
-      columns: r.columns.map((col) => ({
+      ...board,
+      columns_editable: columnsEditable,
+      columns: board.columns.map((col) => ({
         ...col,
         cards: col.cards.map((card) => ({
           ...card,

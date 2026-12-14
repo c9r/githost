@@ -2065,7 +2065,14 @@ export class Repo extends CountedDurableObject<Env> {
     project = "",
     /** Only cards due on or before this date (YYYY-MM-DD). */
     due?: string,
-  ): Promise<record.Board | null | "no-project" | "no-board"> {
+  ): Promise<
+    | (record.Board & {
+        columns_file: { path: string; ref: string; toDefault: boolean } | null;
+      })
+    | null
+    | "no-project"
+    | "no-board"
+  > {
     record.recordFirst(this.sql);
     if (record.recordStale(this.sql))
       await retainBy(
@@ -2073,7 +2080,33 @@ export class Repo extends CountedDurableObject<Env> {
         "record",
         Date.now() + record.RECORD_DELAY_MS,
       );
-    return record.readBoard(this.sql, project, due);
+    const board = record.readBoard(this.sql, project, due);
+    if (typeof board !== "object" || board === null) return board;
+    // The file a column added or renamed is written to, and on which branch (conversations/routes.ts
+    // changeColumns): the gateway says from it whether the viewer may change the columns.
+    const t = convRead.newIssueTarget(this.sql, project);
+    const plan =
+      t === null
+        ? null
+        : record.readColumnPlan(
+            this.sql,
+            project,
+            null,
+            t.ref === null ? null : t.ref.replace(/^refs\/heads\//, ""),
+          );
+    const s = this.stateFor(t?.ref === null || t === null ? [] : [t.ref]);
+    const ref = t?.ref ?? s.head;
+    return {
+      ...board,
+      columns_file:
+        plan === null || ref === null
+          ? null
+          : {
+              path: record.columnsFile(project, plan.folder, plan.schema),
+              ref,
+              toDefault: ref === s.head,
+            },
+    };
   }
 
   /** GET /api/repos/:repo/record/schema[?project=] (repo/record.ts readIssueSchema): DO SQL only. */
@@ -2206,6 +2239,7 @@ export class Repo extends CountedDurableObject<Env> {
       folder: string;
       issues: string[];
       more: boolean;
+      elsewhere: { count: number; branches: string[] };
     };
   } | null {
     const t = convRead.newIssueTarget(this.sql, project);

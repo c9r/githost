@@ -408,6 +408,7 @@ type Board = {
   schema: { source: string; warnings: string[] };   // where the columns come from (Issue schemas)
   closed: string | null;       // the closed column: the state's last value
   states: string[];            // the page's schema's state values: what its own cards move among
+  columns_editable: boolean;   // may the viewer add and rename columns: push to the schema file's branch, not protected, path grants reaching the file. The board page shows its column control only then
   due: string | null;          // the `due` filter it was read with
   pending: boolean;            // a push isn't in the index yet, or it's being rebuilt: the cards are its last complete build
   built_from: string | null;   // the default branch's commit the index was built from
@@ -442,7 +443,10 @@ last value closes an issue, and stays last): 201. `PATCH …/record/board/column
 with `{value}` renames a column. In the same commit, every issue file in it moves to the new name:
 the state key set in place, every other line as it was. Those issues are the ones this schema
 governs: the project's own, and those of projects below it without a schema file of their own.
-At most 50 of them; past that it's 422, and the rename is git's to do. Both answer
+At most 50 of them; past that it's 422, and the rename is git's to do. It's 422 as well when any of
+them in the column lives on another branch (a project's own, or the default branch when this one
+is a project's): one commit can't move those, and a rename here would split the column, so the
+answer says how many and on which branches, and the rename is done there too, or with git. Both answer
 `{project, schema, columns, moved, commit}`: the schema file written, the columns now, the issues
 moved and the commit. The file is the project's own: the one it reads, when that's in its issue
 folder. Otherwise it's a new `schema.yaml` there, written out from the schema that applies (the

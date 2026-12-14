@@ -3298,6 +3298,22 @@ const COLUMN_ROWS = 2000;
  * project's own schema file governs: its own issues, and those of projects below it without a
  * schema file of their own between. At most COLUMN_MOVES; `more` when there are others.
  */
+/**
+ * The schema file a project's columns are written to (conversations/routes.ts changeColumns): the
+ * file it reads when that's directly in its issue folder; else a new schema.yaml there.
+ */
+export function columnsFile(
+  project: string,
+  folder: string,
+  schema: Pick<IssueSchema, "source" | "write_to">,
+): string {
+  const own = `${project === "" ? folder : `${project}/${folder}`}/`;
+  return schema.source.startsWith(own) &&
+    !schema.source.slice(own.length).includes("/")
+    ? schema.source
+    : schema.write_to;
+}
+
 export function readColumnPlan(
   sql: SqlStorage,
   project: string,
@@ -3308,6 +3324,8 @@ export function readColumnPlan(
   folder: string;
   issues: string[];
   more: boolean;
+  /** The column's governed issues on other branches: how many, and which branches. */
+  elsewhere: { count: number; branches: string[] };
 } | null {
   const row = sql
     .exec<{ githost: number; config: string | null }>(
@@ -3319,7 +3337,14 @@ export function readColumnPlan(
   const folder = folderOf(parsed, "issues");
   const schema = schemaOf(sql, parsed, project);
   if (folder === null || schema === undefined) return null;
-  if (value === null) return { schema, folder, issues: [], more: false };
+  if (value === null)
+    return {
+      schema,
+      folder,
+      issues: [],
+      more: false,
+      elsewhere: { count: 0, branches: [] },
+    };
   const under = project === "" ? "" : `${project}/`;
   // An issue below goes by this schema when its own project's is the same: no file of its own
   // between (its source, by the same lookup, is this one's).
@@ -3354,7 +3379,30 @@ export function readColumnPlan(
     }
     issues.push(r.path);
   }
-  return { schema, folder, issues, more };
+  // The column's issues on other branches (a project's own, or the default when this is one's):
+  // a rename here would leave them in the old column, so it's refused, naming where they are.
+  const elsewhere = { count: 0, branches: [] as string[] };
+  for (const r of sql
+    .exec<{ project: string; branch: string | null; n: number }>(
+      `SELECT project, branch, COUNT(*) AS n FROM record_issues
+        WHERE kind = 'issue' AND branch IS NOT ? AND (project = ? OR substr(project, 1, length(?)) = ?)
+          AND json_extract(front, '$.' || json_quote(?)) = ?
+        GROUP BY project, branch LIMIT ?`,
+      branch,
+      project,
+      under,
+      under,
+      schema.state.key,
+      value,
+      COLUMN_ROWS,
+    )
+    .toArray()) {
+    if (!governed(r.project)) continue;
+    elsewhere.count += r.n;
+    const b = r.branch ?? "the default branch";
+    if (!elsewhere.branches.includes(b)) elsewhere.branches.push(b);
+  }
+  return { schema, folder, issues, more, elsewhere };
 }
 
 // ---- a commit githost made, noted at once (conversations/routes.ts; read-your-writes) ----

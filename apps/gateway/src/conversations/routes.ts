@@ -41,6 +41,7 @@ import {
 } from "./model";
 import { SIMILAR, similarWithin } from "./read";
 import { withStates } from "../repo/issue-schema";
+import { columnsFile } from "../repo/record";
 
 /** The subject a route names (one URL segment, percent-encoded), or 404. */
 export function subjectOf(c: CollabCtx): SubjectId {
@@ -461,7 +462,7 @@ async function changeColumns(
     if (c.isProtected(t.ref))
       fail(422, `${t.ref} is protected: change its schema with a pull request`);
     const tip = t.tip ?? fail(404, `no branch ${t.ref}`);
-    const { schema, folder, issues, more } = t.plan;
+    const { schema, folder, issues, more, elsewhere } = t.plan;
     const values = schema.state.values;
     let next: string[];
     if ("add" in change) {
@@ -479,6 +480,17 @@ async function changeColumns(
       if (!values.includes(change.from)) fail(404, `no column ${change.from}`);
       if (values.includes(change.to))
         fail(422, `${change.to} is already a column`);
+      if (elsewhere.count > 0) {
+        const shown = elsewhere.branches.slice(0, 3).join(", ");
+        const others =
+          elsewhere.branches.length > 3
+            ? ` and ${elsewhere.branches.length - 3} more`
+            : "";
+        fail(
+          422,
+          `${elsewhere.count} ${elsewhere.count === 1 ? "issue" : "issues"} in ${change.from} ${elsewhere.count === 1 ? "is" : "are"} on ${shown}${others}: a rename here would leave ${elsewhere.count === 1 ? "it" : "them"} in ${change.from}. Rename it there too, or with git`,
+        );
+      }
       if (more)
         fail(
           422,
@@ -488,12 +500,7 @@ async function changeColumns(
     }
     // The project's own file: the one it reads, when that's in its issue folder; else a new
     // schema.yaml there, from the schema that applies (the default, or a file above it).
-    const own = `${project === "" ? folder : `${project}/${folder}`}/`;
-    const path =
-      schema.source.startsWith(own) &&
-      !schema.source.slice(own.length).includes("/")
-        ? schema.source
-        : schema.write_to;
+    const path = columnsFile(project, folder, schema);
     const [file, ...moved] = await filesAt(c, t.packs, tip, [path, ...issues]);
     if (file === undefined) return fail(502, "engine error");
     const base =
