@@ -7,11 +7,18 @@ import type { NotifyMessage, QueueBody } from "./events/emit";
 import type { Engine } from "./container";
 import type { Runner } from "./ci/runner";
 import type { RunnerQueue } from "./runners/runner-queue";
+import type { AccountDomain } from "./account/account-domain";
 
 export interface Env {
   REGISTRY: DurableObjectNamespace<Registry>;
   REPO: DurableObjectNamespace<Repo>;
   ACCOUNT: DurableObjectNamespace<Account>;
+  /**
+   * The Account Domain (src/account/, program notebooks/account-domain.md), one per account by
+   * `getByName("a" + id)`: written fresh beside ACCOUNT's class and reached only behind the switch
+   * until the cutover.
+   */
+  AccountDomain: DurableObjectNamespace<AccountDomain>;
   PACKS: R2Bucket;
   /** One per tenant, a root project (src/tenant.ts): its index and its people's views, by `t<accountId>`. */
   TENANT: DurableObjectNamespace<Tenant>;
