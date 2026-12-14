@@ -910,7 +910,7 @@ const board: Tool = {
   name: "board",
   title: "A board",
   description:
-    "A project's board: its issue files (and those of the projects below it) in columns by state, ranked by number, at most 50 cards a column with each column's full count. The columns are the issue folder's schema's state values (see schema); issues with no state or an unlisted one are in a first \"No state\" column. Needs `issues:` in .githost/config. Move a card by committing its file's front matter with commit_files.",
+    "A project's board: its issue files (and those of the projects below it) in columns by state, ranked by number, at most 50 cards a column with each column's full count. The columns are the issue folder's schema's state values (see schema); a project below with a schema of its own places its cards by it (a card's `schema` names it), and a state of its own that the page lacks is a column before the closed one. Issues with no state or one their schema doesn't list are in a first \"No state\" column. Needs `issues:` in .githost/config. Move a card by committing its file's front matter with commit_files.",
   inputSchema: object(
     {
       repo: S.repo,
