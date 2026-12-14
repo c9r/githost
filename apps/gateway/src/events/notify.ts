@@ -351,7 +351,13 @@ export async function notifyConsumer(
     // actor's snapshot delivery when there is one, and is keyed by the event like every delivery,
     // so a redelivery is one look. None when the actor is told of its own change (ci_activity),
     // and none for an app (`githost` when the record pass can't tell who pushed): it has no Inbox.
-    if ("notify" in ev && ev.notify !== undefined && ev.actor.kind !== "app") {
+    // A part (events/emit.ts notifyParts) is more of an event whose own envelope carried the look.
+    if (
+      "notify" in ev &&
+      ev.notify !== undefined &&
+      ev.notify.part !== true &&
+      ev.actor.kind !== "app"
+    ) {
       const actor = ev.actor.login;
       const look = {
         look: true,

@@ -102,6 +102,8 @@ export const NOT_IN_FEED = new Set([
   "status",
   // A mergeability check's step (pulls/mergeable.ts): the host's own bookkeeping.
   "collab.mergeable",
+  // An event's further participants (events/emit.ts notifyParts): notify's alone.
+  "githost.notify_part",
 ]);
 
 /**
