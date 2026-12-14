@@ -1407,7 +1407,9 @@ export function editComment(
 ): void {
   const c = commentById(db.sql, id) ?? refuse(404, "comment not found");
   db.sql.exec(
-    "UPDATE comments SET body = ?, updated_at = ? WHERE id = ?",
+    // After it was written, though the clock isn't (turnAt may stamp a turn ahead of it): an
+    // edit always reads as one (updated_at > at).
+    "UPDATE comments SET body = ?, updated_at = MAX(?, at + 1) WHERE id = ?",
     body,
     now,
     id,
