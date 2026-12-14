@@ -1,14 +1,16 @@
 // Notifications (MODEL.md §5, `notify`).
 //
-// `notify` consumer (batch ≤ NOTIFY_BATCH events): recipients = `notify.participants` (≤ 50 per event),
-// then the members of `@org/team` mentions (expanded by the repository's tenant in the same call),
+// `notify` consumer (batch ≤ NOTIFY_BATCH events): recipients = `notify.participants`, then the
+// members of `@org/team` mentions (expanded by the repository's tenant in the same call), one page
+// of at most PER_EVENT people and TEAM_MEMBERS of each team, in login order, per event per invocation,
 // minus the actor, and, for involvement search (search/involve.ts), everyone the item's snapshot
 // involves and the owners of the agents among them, minus anyone who can't read the repository
 // (one directory batch for tenants, site admins and agents' owners, then one Tenant DO call per
 // tenant, ≤ NOTIFY_TENANTS, one per event of a batch), → one `notify-deliver` message
 // each (notification, snapshot or both), in sendBatches of ≤ 100 and ≤ 240 KB, at most MAX_SENDS an
-// invocation; an event that doesn't fit whole goes on after its last recipient delivered
-// (resume_after, 1 send): at most 1 + 6 + 4 + 1 = 12 subrequests.
+// invocation; an event with recipients past its page, or that doesn't fit whole, goes on after its
+// last recipient delivered (resume_after, every such event in 1 sendBatch): at most
+// 1 + 6 + 4 + 1 = 12 subrequests.
 // `notify-deliver` consumer (batch ≤ 10): one Inbox DO call per message, a delivery or one
 // repository's record feed entries for one login: decisions asked of them (repo/record-feed.ts).
 // Watches (watches/store.ts) arrive as events of ≤ 50 participants, each with its own thread;
@@ -28,14 +30,15 @@ import {
   type QueueBody,
   type RepoEvent,
 } from "./emit";
-import type { Readers } from "./feed";
+import { type Readers, teamKey } from "./feed";
 import { type Delivery, isDelivery } from "./inbox";
 import { type FeedMessageIn, isFeedMessage } from "../repo/record-feed";
 import type { SlotState } from "./slots";
 
 type Participant = NotifySpec["participants"][number];
 
-const PER_EVENT = 50;
+/** People one event's page names, at most (each mentioned team pages its own members too). */
+export const PER_EVENT = 50;
 const SEND = 100;
 /** Events per invocation in production (its max_batch_size): each in its own tenant at worst, so ≤ NOTIFY_TENANTS and none comes back. */
 export const NOTIFY_BATCH = 6;
@@ -191,17 +194,34 @@ export async function notifyConsumer(
       ...people,
       ...people.flatMap((l) => dir.agentOwners.get(l.toLowerCase()) ?? []),
     ];
+    // This invocation's page: people from where the last one left off, in login order, at most
+    // PER_EVENT; past them, the page ends at the last (`cut`, the page's last login).
+    const from = ev.resume_after;
+    const fromLogin = from?.split("\t")[0] ?? "";
+    const byLogin = new Map<string, string>();
+    for (const l of [...notified, ...involved])
+      if (l.toLowerCase() >= fromLogin && !byLogin.has(l.toLowerCase()))
+        byLogin.set(l.toLowerCase(), l);
+    const sorted = [...byLogin.keys()].sort();
+    const cut = sorted.length > PER_EVENT ? sorted[PER_EVENT - 1] : undefined;
     const want = {
       repo: handleOf(ev.repo.full_name),
       ...(ev.type !== INVOLVE && m.attempts < CATCH_UP_TRIES
         ? { seq: (ev as RepoEvent).seq }
         : {}),
-      logins: [...new Set([...notified, ...involved])].slice(0, PER_EVENT),
+      logins: sorted
+        .slice(0, PER_EVENT)
+        .map((l) => byLogin.get(l))
+        .filter((l) => l !== undefined),
       ...(teams.length > 0
-        ? { teams, actor: (ev as RepoEvent).actor.login }
+        ? {
+            teams,
+            actor: (ev as RepoEvent).actor.login,
+            ...(fromLogin !== "" ? { after: fromLogin } : {}),
+          }
         : {}),
     };
-    return { m, want };
+    return { m, want, cut };
   });
   const byTenant = new Map<number, (typeof plan)[number]["want"][]>();
   for (const { m, want } of plan) {
@@ -219,9 +239,12 @@ export async function notifyConsumer(
     ),
   );
   const readers: Readers = {};
+  const teamCuts: Record<string, Record<string, string>> = {};
   for (const r of parts) {
     for (const [k, v] of Object.entries(r))
-      if (k !== "behind" && k !== "teams") readers[k] = v as string[];
+      if (k !== "behind" && k !== "teams" && k !== "teamCuts")
+        readers[k] = v as string[];
+    Object.assign(teamCuts, r.teamCuts ?? {});
     if (r.behind !== undefined)
       readers.behind = [...(readers.behind ?? []), ...r.behind];
     if (r.teams !== undefined)
@@ -232,14 +255,20 @@ export async function notifyConsumer(
     {};
   const behind = new Set(readers.behind ?? []);
   let packed = new Packer();
-  /** The one event this invocation delivers in part: it goes on after its last recipient here. */
-  let resume: { m: Message<NotifyBody>; after: string } | undefined;
-  plan.forEach(({ m, want }) => {
+  /** Events this invocation delivers in part: each goes on after its last recipient here. */
+  const resumes: { m: Message<NotifyBody>; after: string }[] = [];
+  plan.forEach(({ m, want, cut: peopleCut }) => {
     if (want.seq !== undefined && behind.has(want.repo))
       return m.retry({ delaySeconds: 1 });
     const ev = m.body;
     const repo = handleOf(ev.repo.full_name);
     const ok = new Set(readers[repo] ?? []);
+    const tk = teamKey(repo, "after" in want ? want.after : undefined);
+    // Where this page ends: the first of the people's and each team's cuts (lowercased logins);
+    // everyone up to it is here, and an event with a cut goes on after it.
+    const end = [peopleCut, ...Object.values(teamCuts[tk] ?? {})]
+      .filter((c) => c !== undefined)
+      .sort()[0];
     const mine = new Map<string, Delivery>();
     const looks: Delivery[] = [];
     const subject =
@@ -266,7 +295,8 @@ export async function notifyConsumer(
           ...part,
           ...(d.reason !== undefined ? { reason: d.reason } : {}),
         });
-      if (mine.size < PER_EVENT) mine.set(k, { ...base, login, ...part });
+      // A page holds at most PER_EVENT people and TEAM_MEMBERS of each team (the plan's page).
+      mine.set(k, { ...base, login, ...part });
     };
     // Notifications: people first, with their own reasons; then each mentioned team's members who aren't yet.
     if ("notify" in ev && ev.notify !== undefined) {
@@ -291,7 +321,7 @@ export async function notifyConsumer(
       }
       for (const p of spec.participants)
         if (isTeam(p))
-          for (const login of teamsOf[repo]?.[p.login.toLowerCase()] ?? [])
+          for (const login of teamsOf[tk]?.[p.login.toLowerCase()] ?? [])
             if (login !== ev.actor.login.toLowerCase())
               add(login, {
                 reason: "team_mention",
@@ -334,27 +364,55 @@ export async function notifyConsumer(
     // In key order, past where a previous invocation left off.
     const from = ev.resume_after;
     const ds = [...mine.values(), ...looks]
-      .filter((d) => from === undefined || keyOf(d) > from)
+      .filter(
+        (d) =>
+          (from === undefined || keyOf(d) > from) &&
+          (end === undefined || d.login.toLowerCase() <= end),
+      )
       .sort((x, y) => (keyOf(x) < keyOf(y) ? -1 : 1));
     // Bounded sendBatches by construction: what fits goes, and an event that doesn't fit whole
-    // comes back later, or (the first such, when some of it fits) goes on after what fit.
+    // goes on after what fit, or (when none of it fits) comes back later. Past the page's end, it
+    // goes on after the end.
     const trial = packed.copy();
     const fit = ds.findIndex((d) => !trial.add(d));
     const last = fit > 0 ? ds[fit - 1] : undefined;
-    if (fit === -1) packed = trial;
-    else if (resume === undefined && last !== undefined) {
+    if (fit === -1) {
       packed = trial;
-      resume = { m, after: keyOf(last) };
+      if (end !== undefined) {
+        const k = ds.at(-1);
+        const after = k !== undefined && keyOf(k) > end ? keyOf(k) : end;
+        resumes.push({ m, after });
+      }
+    } else if (last !== undefined) {
+      packed = trial;
+      resumes.push({ m, after: keyOf(last) });
     } else m.retry({ delaySeconds: 1 });
   });
   for (const chunk of packed.chunks)
     await deliver.sendBatch(
       chunk.map((body) => ({ body, contentType: "json" as const })),
     );
+  // Every event delivered in part goes on in one sendBatch (≤ 100 messages, ≤ MAX_BATCH_BYTES);
+  // one that doesn't fit in it comes back whole, and the Inbox drops the deliveries it repeats.
   const again = env.NOTIFY_QUEUE;
-  if (resume !== undefined && again !== undefined)
-    await again.send({ ...resume.m.body, resume_after: resume.after });
-  else if (resume !== undefined) resume.m.retry({ delaySeconds: 1 });
+  const next: NotifyBody[] = [];
+  let bytes = 0;
+  for (const r of resumes) {
+    const body = { ...r.m.body, resume_after: r.after };
+    const n = byteSize(body);
+    if (
+      again !== undefined &&
+      next.length < SEND &&
+      bytes + n <= MAX_BATCH_BYTES
+    ) {
+      next.push(body);
+      bytes += n;
+    } else r.m.retry({ delaySeconds: 1 });
+  }
+  if (again !== undefined && next.length > 0)
+    await again.sendBatch(
+      next.map((body) => ({ body, contentType: "json" as const })),
+    );
 }
 
 /**

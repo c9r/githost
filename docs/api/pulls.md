@@ -132,8 +132,11 @@ edited, deleted), `label`, `milestone`, `reaction`. Each carries `number`, `titl
 action-specific fields, and `notify: {"subject": {"type": "Issue"|"PullRequest", "number",
 "title"}, "participants": [{"login", "reason"}]}` (reason: `author`, `assign`, `mention` for
 `@login` in a body, `team_mention` for `@org/team` (the participant's `login` is `org/team`;
-the notify consumer expands it), `comment`, `review_requested`, `state_change`; the actor is
-left out).
+the notify consumer expands it to every member who reads the repository), `comment`,
+`review_requested`, `state_change`; the actor is left out). Every participant and every member of
+a mentioned team is notified, however many: the consumer delivers them in pages of 50 people and
+50 of each team's members, in login order, each page a moment after the last. One text mentions at
+most 10 teams.
 
 ### Issues
 
