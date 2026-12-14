@@ -34,7 +34,7 @@ export const GRAPHQL_CEILINGS: Record<string, number> = {
   PullRequest_fields: 1,
   PullRequest_fields2: 1,
   PullRequestReviewAdd: 8,
-  PullRequestMerge: 8,
+  PullRequestMerge: 10,
   PullRequestAutoMerge: 7,
   PullRequestForRun: 4,
   PullRequestCommentEnds: 10, // + the pull's view 7: first 100 and last 100 comments in it

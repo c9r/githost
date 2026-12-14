@@ -532,5 +532,14 @@ async function autoMerge(env: Env, e: RepoEvent): Promise<void> {
     // engine failure (before addPack and merge) needs saying, so a later trigger may retry.
     if (out.status >= 500)
       await stub.autoMergeMissed(p.number, `${p.head}:${p.tip}`);
+    // A push hook's refusal (422, pulls/merge.ts): said on the pull request, never retried until
+    // something changes.
+    else if (out.hooks === true)
+      await stub.autoMergeRefused(
+        actor,
+        p.number,
+        `${p.head}:${p.tip}`,
+        out.message,
+      );
   }
 }

@@ -36,6 +36,14 @@ export function writeJudged(
   );
 }
 
+/** What a merge's engine call carries for the push hooks (crates/engine api.rs merge_hooks). */
+export interface MergeHooks {
+  reg: Registration | null;
+  ref: string;
+  spec?: string | undefined;
+  head?: [string] | [string, string] | undefined;
+}
+
 export interface WriteInput {
   env: Env;
   /** The repository's storage key: the engine's path, and the Loader's isolate id. */
@@ -58,8 +66,53 @@ export interface WriteVerdict {
   write: PushHooksWrite | undefined;
 }
 
-/** Judge one commit a write route is about to land, as receive-pack judges a pushed ref. */
-export async function judgeWrite(x: WriteInput): Promise<WriteVerdict> {
+/**
+ * Judge one commit a write route is about to land, as receive-pack judges a pushed ref. `given`:
+ * the engine's answer when the call that made the commit already carried it (a merge's); else one
+ * engine call here.
+ */
+export async function judgeWrite(
+  x: WriteInput,
+  given?: EngineHooks & { error?: string | undefined },
+): Promise<WriteVerdict> {
+  const { ref } = x.update;
+  if (given?.error !== undefined)
+    return {
+      refused: `githost refused ${ref}:\n  the hooks couldn't read this commit's changes (${given.error}); try again`,
+      write: undefined,
+    };
+  const engine = given ?? (await fetchAnswer(x));
+  if (typeof engine === "string")
+    return {
+      refused: `githost refused ${ref}:\n  the hooks couldn't read this commit's changes (${engine}); try again`,
+      write: undefined,
+    };
+  const hooked = await judge({
+    env: x.env,
+    repoKey: x.repoKey,
+    reg: x.reg,
+    engine,
+    updates: [x.update],
+    pusher: x.pusher,
+    admin: x.admin,
+    skip: false,
+    bundleCode: x.bundleCode,
+  });
+  return {
+    refused: hooked.refused.size > 0 ? hooked.lines.join("\n") : null,
+    write:
+      hooked.runs.length > 0 || hooked.registration !== undefined
+        ? {
+            agent: x.pusher.name,
+            runs: hooked.runs,
+            registration: hooked.registration,
+          }
+        : undefined,
+  };
+}
+
+/** The engine's push-hooks answer for `x.update`, or why there is none (fail closed). */
+async function fetchAnswer(x: WriteInput): Promise<EngineHooks | string> {
   const { ref } = x.update;
   const res = await engineFetch(
     x.env,
@@ -85,38 +138,10 @@ export async function judgeWrite(x: WriteInput): Promise<WriteVerdict> {
       }),
     },
   );
-  if (!res.ok) {
-    // Fail closed: the hooks can't judge what they can't see.
-    const why = await res
+  if (!res.ok)
+    return res
       .json<{ error?: string }>()
       .then((j) => j.error ?? String(res.status))
       .catch(() => String(res.status));
-    return {
-      refused: `githost refused ${ref}:\n  the hooks couldn't read this commit's changes (${why}); try again`,
-      write: undefined,
-    };
-  }
-  const engine = await res.json<EngineHooks>();
-  const hooked = await judge({
-    env: x.env,
-    repoKey: x.repoKey,
-    reg: x.reg,
-    engine,
-    updates: [x.update],
-    pusher: x.pusher,
-    admin: x.admin,
-    skip: false,
-    bundleCode: x.bundleCode,
-  });
-  return {
-    refused: hooked.refused.size > 0 ? hooked.lines.join("\n") : null,
-    write:
-      hooked.runs.length > 0 || hooked.registration !== undefined
-        ? {
-            agent: x.pusher.name,
-            runs: hooked.runs,
-            registration: hooked.registration,
-          }
-        : undefined,
-  };
+  return res.json<EngineHooks>();
 }
