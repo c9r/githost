@@ -5534,6 +5534,91 @@ export class Repo extends CountedDurableObject<Env> {
     return issues.milestone(this.sql, n);
   }
   /** `full`: this repository's owner/name, so cross-references from here come with their source as it is now. */
+  /**
+   * Issue or pull request `n`'s timeline (issues/store.ts timelineKeys), read in ranges of
+   * entries ([offset, limit] each), with each kind's rows read by id and the total. A page of
+   * GET …/issues/:n/timeline is one range; the conversation's page reads its head, the slice it
+   * was asked for and its tail in this one call. Null when there's no such issue. A fixed number
+   * of queries per range, whatever the conversation's length.
+   */
+  issueTimeline(
+    n: number,
+    ranges: readonly (readonly [offset: number, limit: number])[],
+    full: string | null = null,
+  ) {
+    if (issues.issueRow(this.sql, n) === undefined) return null;
+    const keyed = ranges
+      .slice(0, 4)
+      .map(([o, l]) => issues.timelineKeys(this.sql, n, o, Math.min(l, 100)));
+    const all = keyed.flat();
+    const of = (k: issues.TimelineKind) =>
+      all.filter((x) => x.kind === k).map((x) => x.id);
+    const comments = new Map(
+      issues.commentsById(this.sql, of("commented")).map((c) => [c.id, c]),
+    );
+    const events = issues.eventsById(this.sql, of("event"));
+    const byEvent = new Map(events.map((e) => [e.id, e]));
+    const reviews = new Map(
+      pulls.verdictsByIds(this.sql, n, of("reviewed")).map((v) => [v.id, v]),
+    );
+    type Entry =
+      | { kind: "commented"; comment: issues.CommentData }
+      | { kind: "reviewed"; review: pulls.VerdictRow }
+      | { kind: "event"; event: issues.IssueEventRow };
+    const entry = (k: issues.TimelineKey): Entry[] => {
+      if (k.kind === "commented") {
+        const c = comments.get(k.id);
+        return c === undefined ? [] : [{ kind: "commented", comment: c }];
+      }
+      if (k.kind === "reviewed") {
+        const v = reviews.get(k.id);
+        return v === undefined ? [] : [{ kind: "reviewed", review: v }];
+      }
+      const e = byEvent.get(k.id);
+      return e === undefined ? [] : [{ kind: "event", event: e }];
+    };
+    return {
+      ranges: keyed.map((ks) => ks.flatMap(entry)),
+      total: issues.timelineCount(this.sql, n),
+      sources: full === null ? [] : issues.crossSources(this.sql, events, full),
+      version: this.version(),
+    };
+  }
+  /**
+   * The conversation's window on issue or pull request `n`'s timeline, in one call: its first
+   * `head` entries, `slice` from `from` (Load more; null: none) and its last `tail`, never
+   * overlapping, with the total. The issue and pull request pages read it (…/issues/:n/page).
+   */
+  issueTimelineWindow(
+    n: number,
+    w: { head: number; slice: number; tail: number; from: number | null },
+    full: string | null = null,
+  ) {
+    if (issues.issueRow(this.sql, n) === undefined) return null;
+    const total = issues.timelineCount(this.sql, n);
+    const headEnd = Math.min(w.head, total);
+    const tailStart = Math.max(headEnd, total - w.tail);
+    const from =
+      w.from === null ? null : Math.min(Math.max(w.from, headEnd), tailStart);
+    const sliceEnd =
+      from === null ? headEnd : Math.min(from + w.slice, tailStart);
+    const r = this.issueTimeline(
+      n,
+      [
+        [0, headEnd],
+        [from ?? headEnd, from === null ? 0 : sliceEnd - from],
+        [tailStart, total - tailStart],
+      ],
+      full,
+    );
+    if (r === null) return null;
+    return {
+      ...r,
+      total,
+      /** Where each range starts: the head at 0, the slice, the tail. */
+      at: { slice: from, sliceEnd, tail: tailStart, headEnd },
+    };
+  }
   issueEvents(
     n: number,
     page: number,

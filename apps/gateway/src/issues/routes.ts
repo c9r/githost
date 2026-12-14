@@ -39,6 +39,9 @@ import {
   reactionJson,
 } from "./shape";
 import { viewer } from "../pulls/viewer";
+import { reviewJson } from "../pulls/shape";
+import type { CommentData, IssueEventRow } from "./store";
+import type { VerdictRow } from "../pulls/store";
 import { viaConversations } from "../conversations/routes";
 import { FILE_COMMENT_BASE } from "../repo/record";
 import type { Conversation } from "../conversations/model";
@@ -473,12 +476,54 @@ export const issueRoutes: Route[] = [
     action: "issues:read",
     async handler(c) {
       const n = encodeURIComponent(param(c, "number"));
-      const all = { per_page: "100" };
-      const pg = query(c.url, "page");
-      const parts = await pageBundle(c, n, all, pg);
-      // The issue's and its comments' Markdown as HTML, through the one renderer (../bodies.ts):
+      const num = int(c.params.number, "issue");
+      // The conversation's window on the timeline (one call): its first 50 entries, its last 50,
+      // and with `timeline_from` (ours: Load more) the 100 from there. The rest is a count.
+      const fromQ = query(c.url, "timeline_from");
+      const from =
+        fromQ !== undefined && /^\d{1,9}$/.test(fromQ) ? Number(fromQ) : null;
+      const [parts, w] = await Promise.all([
+        pageBundle(c, n),
+        c.stub.issueTimelineWindow(
+          num,
+          { head: 50, slice: 100, tail: 50, from },
+          fullOf(c.repo),
+        ),
+      ]);
+      const live = new Map((w?.sources ?? []).map((i) => [i.number, i]));
+      const entries = (i: number) =>
+        (w?.ranges[i] ?? []).map((e) => timelineJson(c, num, e, live));
+      // An issue file has no timeline of its own: its comments, as its comments route gives them.
+      const fileComments =
+        w === null
+          ? (
+              await bundleParts(c, [
+                {
+                  key: "comments",
+                  routes: issueRoutes,
+                  path: `/issues/${n}/comments`,
+                  query: { per_page: "100" },
+                },
+              ])
+            ).comments
+          : undefined;
+      const head = {
+        status: 200,
+        body:
+          fileComments?.status === 200 && Array.isArray(fileComments.body)
+            ? (fileComments.body as Record<string, unknown>[]).map((m) => ({
+                ...m,
+                event: "commented",
+                actor: m.user,
+              }))
+            : entries(0),
+        link: null,
+      };
+      const slice = { status: 200, body: entries(1), link: null };
+      const tail = { status: 200, body: entries(2), link: null };
+      // The issue's and its entries' Markdown as HTML, through the one renderer (../bodies.ts):
       // at most 3 more subrequests, whatever the page holds.
-      await withBodiesHtml(c, [parts.issue, parts.comments]);
+      await withBodiesHtml(c, [parts.issue, head, slice, tail]);
       // Presence (push/presence.ts): an issue's page tells the viewer's Inbox here; a pull
       // request's tabs all read …/pulls/:n/page, which tells it there, so this skips them.
       const issue = parts.issue;
@@ -489,7 +534,22 @@ export const issueRoutes: Route[] = [
         !("pull_request" in issue.body)
       )
         await viewing(c, "Issue", int(c.params.number, "issue"));
-      return reply(parts);
+      return reply({
+        ...parts,
+        // Ours: the conversation's window. `head` from 0, `slice` from `at.slice` (null: none),
+        // `tail` from `at.tail`; `total` entries in all, so what's between is a count.
+        timeline: {
+          status: 200,
+          body: {
+            head: head.body,
+            slice: slice.body,
+            tail: tail.body,
+            total: w?.total ?? head.body.length,
+            at: w?.at ?? null,
+          },
+          link: null,
+        },
+      });
     },
   },
   {
@@ -824,7 +884,37 @@ export const issueRoutes: Route[] = [
       return reply(null, 204);
     },
   },
-  ...(["events", "timeline"] as const).map((what): Route => ({
+  {
+    // GitHub's timeline: an issue's comments ("commented"), a pull request's reviews
+    // ("reviewed") and its events, in time order, paged with Link and a total (x-total-count),
+    // so a conversation reads its ends and loads its middle a page at a time. Events that repeat
+    // an entry (opened, a comment's created, a review's submitted) are left out.
+    method: "GET",
+    pattern: "/issues/:number/timeline",
+    action: "issues:read",
+    async handler(c) {
+      const n = int(c.params.number, "issue");
+      const p = paging(c.url);
+      const r = await c.stub.issueTimeline(
+        n,
+        [[(p.page - 1) * p.perPage, p.perPage]],
+        fullOf(c.repo),
+      );
+      if (r === null) {
+        // An issue file's (no issue row): none of its own; or a 404.
+        await issueOr404(c, n);
+        return page(c.url, [], 0, p);
+      }
+      const live = new Map(r.sources.map((i) => [i.number, i]));
+      return page(
+        c.url,
+        (r.ranges[0] ?? []).map((e) => timelineJson(c, n, e, live)),
+        r.total,
+        p,
+      );
+    },
+  },
+  ...(["events"] as const).map((what): Route => ({
     method: "GET",
     pattern: `/issues/:number/${what}`,
     action: "issues:read",
@@ -1059,28 +1149,9 @@ export const issueRoutes: Route[] = [
   },
 ];
 
-/** The issue page's three reads in one bundle (http.ts): the issue, a page of comments, its events. */
-const pageBundle = (
-  c: CollabCtx,
-  n: string,
-  all: Record<string, string>,
-  pg: string | undefined,
-) =>
-  bundleParts(c, [
-    { key: "issue", routes: issueRoutes, path: `/issues/${n}` },
-    {
-      key: "comments",
-      routes: issueRoutes,
-      path: `/issues/${n}/comments`,
-      query: pg === undefined ? all : { ...all, page: pg },
-    },
-    {
-      key: "events",
-      routes: issueRoutes,
-      path: `/issues/${n}/events`,
-      query: all,
-    },
-  ]);
+/** The issue page's issue, as its own GET would give it (http.ts bundle). */
+const pageBundle = (c: CollabCtx, n: string) =>
+  bundleParts(c, [{ key: "issue", routes: issueRoutes, path: `/issues/${n}` }]);
 
 /** The issue file numbered `n` (docs/api/record.md "Numbers for issue files"), or a 404. One DO read. */
 async function fileOr404(c: CollabCtx, n: number) {
@@ -1167,3 +1238,25 @@ const opening = (v: Conversation) => ({
   subject: v.subject,
   markdown: v.entries[0]?.markdown ?? "",
 });
+
+/**
+ * A timeline entry as GitHub's timeline gives it: a comment with `event: "commented"` and its
+ * author as `actor`, a review with `event: "reviewed"`, or an event.
+ */
+function timelineJson(
+  c: CollabCtx,
+  n: number,
+  e:
+    | { kind: "commented"; comment: CommentData }
+    | { kind: "reviewed"; review: VerdictRow }
+    | { kind: "event"; event: IssueEventRow },
+  live: Map<number, IssueData>,
+) {
+  if (e.kind === "commented") {
+    const j = commentJson(c, e.comment);
+    return { ...j, event: "commented", actor: j.user };
+  }
+  if (e.kind === "reviewed")
+    return { ...reviewJson(c, n, e.review), event: "reviewed" };
+  return issueEventJson(c, e.event, live);
+}

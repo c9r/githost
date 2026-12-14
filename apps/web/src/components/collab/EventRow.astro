@@ -19,8 +19,15 @@ import Oid from "../Oid.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 import IssueLabel from "./IssueLabel.astro";
-interface Props { repo: string; e: IssueEvent; milestones?: Map<number, string>; pull?: boolean }
-const { repo, e, milestones, pull = false } = Astro.props;
+interface Props {
+  repo: string;
+  e: IssueEvent;
+  milestones?: Map<number, string>;
+  pull?: boolean;
+  /** In a Load more slice (MoreRow): "first" carries the slice's anchor. */
+  chunk?: false | "first" | "rest";
+}
+const { repo, e, milestones, pull = false, chunk = false } = Astro.props;
 // Every kind of event githost records: its icon, or null for a kind not drawn as a row, with why.
 const KINDS: Record<string, IconName | null> = {
   labeled: "tag", unlabeled: "tag", assigned: "person", unassigned: "person", closed: "issue-closed", reopened: "issue-reopened",
@@ -66,7 +73,7 @@ const self = (u: { login: string } | undefined) => u !== undefined && e.actor !=
 const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_request ? (src.pull_request.merged_at ? "git-merge" : src.state === "closed" ? "git-pull-request-closed" : "git-pull-request") : "issue-opened") : ev === "closed" && e.state_reason === "not_planned" ? "skip" : (listed ? (KINDS[ev] ?? undefined) : "dot-fill");
 ---
 {known && (
-  <li class="ev" id={`event-${e.id}`}>
+  <li class="ev" id={chunk === "first" ? "timeline-chunk" : `event-${e.id}`} data-more-chunk={chunk ? "" : undefined} tabindex={chunk === "first" ? -1 : undefined}>
     <span class="ev-icon" aria-hidden="true"><Icon name={icon!} /></span>
     <p class="ev-text ink-links">
       {e.actor ? <Who name={e.actor.login} kind={kindOf(e.actor)} size={16} /> : <span>Someone</span>}{ev === "auto_merge_refused" ? "" : " "}

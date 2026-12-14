@@ -1803,6 +1803,85 @@ export function deleteMilestone(
 
 // ---- timeline ----
 
+/**
+ * Which timeline entry a key names: an issue comment, an event, or (a pull request's) review.
+ * In the order a tie at the same millisecond sorts.
+ */
+export type TimelineKind = "commented" | "event" | "reviewed";
+export type TimelineKey = { kind: TimelineKind; id: number };
+
+/**
+ * Events the timeline leaves out: each repeats an entry it already has (the description, a
+ * comment, a review), and the pages never showed them.
+ */
+const TIMELINE_SKIP = "('opened', 'created', 'submitted')";
+
+/** Every entry of issue or pull request ?1's timeline: its kind (0 comment, 1 event, 2 review), id and time. */
+const TIMELINE = `
+    SELECT 0 AS k, id, at FROM comments WHERE review = ?1 AND path IS NULL
+    UNION ALL
+    SELECT 1 AS k, id, at FROM issue_events WHERE issue = ?1 AND event NOT IN ${TIMELINE_SKIP}
+    UNION ALL
+    SELECT 2 AS k, v.id, v.at FROM verdicts v WHERE v.review = ?1
+      AND NOT (v.state = 'COMMENTED' AND v.body = ''
+        AND NOT EXISTS (SELECT 1 FROM comments rc WHERE rc.pull_review = v.id))`;
+
+/**
+ * `limit` entries of issue or pull request `n`'s timeline from `offset` (GET …/issues/:n/timeline):
+ * its comments, its events and, on a pull request, its submitted reviews, in time order with the
+ * kind then the id breaking ties. Keys only; the caller reads each kind's rows by id. One query,
+ * whatever the conversation's length. An empty COMMENTED review (no body, no inline comments) is
+ * left out, as the conversation never showed it.
+ */
+export function timelineKeys(
+  sql: SqlStorage,
+  n: number,
+  offset: number,
+  limit: number,
+): TimelineKey[] {
+  if (limit <= 0) return [];
+  const kinds: TimelineKind[] = ["commented", "event", "reviewed"];
+  return sql
+    .exec<{ k: number; id: number }>(
+      `SELECT k, id FROM (${TIMELINE}) ORDER BY at, k, id LIMIT ?2 OFFSET ?3`,
+      n,
+      limit,
+      Math.max(0, offset),
+    )
+    .toArray()
+    .map((r) => ({ kind: kinds[r.k] ?? "event", id: r.id }));
+}
+
+/** How many entries issue or pull request `n`'s timeline has (timelineKeys). One query. */
+export function timelineCount(sql: SqlStorage, n: number): number {
+  return sql
+    .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM (${TIMELINE})`, n)
+    .one().n;
+}
+
+/** Events by id (a timeline page's), in no particular order. */
+export function eventsById(sql: SqlStorage, ids: number[]): IssueEventRow[] {
+  if (ids.length === 0) return [];
+  return sql
+    .exec<IssueEventRow>(
+      "SELECT id, issue, event, actor, actor_kind AS actorKind, actor_id AS actorId, actor_owner AS actorOwner, actor_owner_type AS actorOwnerType, at, data FROM issue_events WHERE id IN (SELECT value FROM json_each(?))",
+      JSON.stringify(ids),
+    )
+    .toArray();
+}
+
+/** Issue comments by id (a timeline page's), with their reactions. */
+export function commentsById(sql: SqlStorage, ids: number[]): CommentData[] {
+  if (ids.length === 0) return [];
+  return commentRows(
+    sql,
+    "id IN (SELECT value FROM json_each(?))",
+    [JSON.stringify(ids)],
+    ids.length,
+    0,
+  );
+}
+
 export function issueEvents(
   sql: SqlStorage,
   n: number,
@@ -1836,7 +1915,7 @@ export function issueEvents(
  * shows GitHub's whole `source.issue`. At most one per event on the page: a fixed number of
  * queries (issueData), no subrequests. Another repository's source keeps what was recorded.
  */
-function crossSources(
+export function crossSources(
   sql: SqlStorage,
   rows: { event: string; data: string }[],
   full: string,
