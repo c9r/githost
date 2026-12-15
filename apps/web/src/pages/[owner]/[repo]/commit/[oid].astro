@@ -10,6 +10,7 @@ import Layout from "../../../../layouts/Layout.astro";
 import { bodyOf, commitPath, pullPath, short, subject, treePath, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 import { gap } from "../../../../lib/gaps";
+import { commitPulls } from "../../../../lib/repo/read";
 import { pageParam, withParam, type MoreWindow } from "../../../../lib/paging";
 
 const name = repoParam(Astro.params);
@@ -20,17 +21,17 @@ const code = await Astro.locals.services.code();
 // (lib/paging.ts moreWindow, keyed: the first page and the slice Load more asked for, checks_page)
 // with the host's roll-up of them all: at most two more calls, whatever the count.
 const checksAt = pageParam(Astro.url, "checks_page");
-const c = await load(Astro, () => code.commit(name, oid, { hl: 1 }));
-if (c instanceof Response) return c;
-// Until CI's checks and commit states are served, and pulls by commit, the commit shows without them.
+const loaded = await load(Astro, () => Promise.all([code.commit(name, oid, { hl: 1 }), commitPulls(Astro.locals.services, name, oid)]));
+if (loaded instanceof Response) return loaded;
+const [c, pulls] = loaded;
+// Until CI's checks and commit states are served, the commit shows without them.
 void checksAt;
 const checksWin = gap("commit-checks", null as MoreWindow<CheckRun> | null);
 const status = gap("commit-checks", null as { statuses: CommitStatus[] } | null);
-const pulls = gap("commit-pulls", [] as { number: number; merged_at: string | null }[]);
 const rollup = gap("commit-checks", null as CommitCheckState | null);
 const body = bodyOf(c.message);
 // The pull request this commit landed as (merge, squash or rebase), linked by the title.
-const mergedIn = pulls.find((p) => p.merged_at !== null)?.number;
+const mergedIn = pulls.find((p) => p.merged)?.number;
 // CommitWho leads with the author and adds "pushed by" only for someone else: the label says both then.
 const pusher = c.provenance?.pushed_by?.login ?? c.pushedBy?.agent;
 const pushedByOther = pusher !== undefined && pusher !== c.author.name;

@@ -460,6 +460,18 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("a commit links the pull request it landed in", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/commit/${"a1".repeat(20)}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(
+      page,
+      /Merged in <a href="\/acceptance\/atlas\/pull\/3"[^>]*>#3<\/a>/,
+    );
+  });
+
   void test("raw files and archives download next to the pages, as bytes that set no cookie", async () => {
     const cookie = `githost_session=${SESSION}`;
     const raw = await fetch(
