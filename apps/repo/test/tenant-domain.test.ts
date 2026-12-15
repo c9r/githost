@@ -3298,7 +3298,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     await bad.text();
   });
 
-  it("counts the owner's agents' events, pushes and grants, for the owner only", async () => {
+  it("counts the owner's agents' events, pushes and grants at any Tenant, for the owner only", async () => {
     const t = tenantName("person");
     await deliver(t, { kind: "repo", id: REPOS.personRepo }, [
       {
@@ -3307,7 +3307,7 @@ describe("the feed and reviews, as a reader sees them", () => {
         at: T0,
         repoId: REPOS.personRepo,
         actorId: A.agent,
-        actorHome: null,
+        actorHome: A.person,
         kind: "pulls.opened",
         payload: {},
         involved: [],
@@ -3335,7 +3335,7 @@ describe("the feed and reviews, as a reader sees them", () => {
         at: T0 + 5,
         repoId: REPOS.personRepo,
         actorId: A.agent,
-        actorHome: null,
+        actorHome: A.person,
         kind: "refs.pushed",
         payload: {},
         involved: [],
@@ -3360,6 +3360,22 @@ describe("the feed and reviews, as a reader sees them", () => {
           repos: 1,
         },
       ],
+    });
+    // A grant another Tenant told this home of counts too (received_grants, views' granted).
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_instance: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "INSERT INTO received_grants (account_id, repo_id, tenant_id, role) VALUES (?, ?, ?, ?)",
+          A.agent,
+          REPOS.orgRepo,
+          A.org,
+          "read",
+        );
+      },
+    );
+    expect(await ok(t, "GET", "/feed/agents", as("person"))).toMatchObject({
+      agents: [{ agentId: A.agent, repos: 2 }],
     });
     expect(
       (await call(t, "GET", "/feed/agents?ids=x", as("person"))).status,
