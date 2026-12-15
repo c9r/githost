@@ -915,6 +915,16 @@ describe("decisions over HTTP", () => {
     const n = String((opened.body as Pulls.Stored).issue.number);
     const long = (k: number) => "x".repeat(k);
     const tries: [string, string, string, unknown][] = [
+      [
+        "POST",
+        "/pulls",
+        "head.ref",
+        {
+          title: "Long",
+          head: { ref: long(1001), oid: B, repoId },
+          base: { ref: "main", oid: A, repoId },
+        },
+      ],
       ["PUT", "/labels/" + long(101), "name", { color: "ededed" }],
       ["PUT", "/labels/bug", "description", { description: long(101) }],
       ["POST", "/milestones", "title", { title: long(256) }],
