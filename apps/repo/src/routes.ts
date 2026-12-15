@@ -21,6 +21,7 @@ import { RECORD_ROUTES } from "./record/record-routes.ts";
 import { FORKS_ROUTES, FORKS_SERVICE_ROUTES } from "./forks/forks-routes.ts";
 import { MERGE_ROUTES } from "./merge/merge-routes.ts";
 import { NETWORK_ROUTES } from "./network/network-routes.ts";
+import { DEAD_CONSUMERS } from "./dead/dead-queue.ts";
 import { PACKS_CONSUMERS, PACKS_OBJECT_ROUTES } from "./packs/jobs-table.ts";
 import { MERGE_QUEUE_ROUTES } from "./merge-queue/merge-queue-routes.ts";
 import { PROTECTION_ROUTES } from "./protection/protection-routes.ts";
@@ -111,6 +112,7 @@ const BEACON_SUBREQUESTS = 2;
 const CONSUMERS: readonly Consumer[] = [
   ...PACKS_CONSUMERS,
   ...WEBHOOKS_CONSUMERS,
+  ...DEAD_CONSUMERS,
 ];
 
 /** The production subrequest limit every invocation stays comfortably within (charter). */
