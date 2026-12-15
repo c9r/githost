@@ -420,6 +420,69 @@ describe("the merged reads", () => {
     expect(long.status).toBe(400);
   });
 
+  it("merges open pull requests across sources the longest waiting first, a page at a time", async () => {
+    const pullAt = (
+      repoId: number,
+      number: number,
+      at: number,
+    ): Ingest.StreamEvent => ({
+      type: "review/upsert",
+      seq: number + 1,
+      at,
+      entry: {
+        repoId,
+        number,
+        kind: "pull",
+        state: "open",
+        title: "Pull " + String(number),
+        authorId: A.person,
+        involved: [],
+        updatedAt: at,
+        comments: 0,
+        pull: {
+          baseRef: "main",
+          draft: false,
+          reviewState: "none",
+          mergeable: "clean",
+          waitingOn: { kind: "reviewers", accounts: [A.member] },
+          additions: 1,
+          deletions: 0,
+          changedFiles: 1,
+          revision: 1,
+          verdicts: [],
+        },
+      },
+    });
+    await deliver(A.org, { kind: "repo", id: REPOS.orgRepo }, [
+      pullAt(REPOS.orgRepo, 1, 300),
+      pullAt(REPOS.orgRepo, 2, 100),
+    ]);
+    await addRepo(A.member, 601, "notes", "public");
+    await deliver(A.member, { kind: "repo", id: 601 }, [pullAt(601, 1, 200)]);
+    const seen: [number, number][] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 5; i++) {
+      const res = await service(
+        "GET",
+        "/reads/reviews?filter=all&sort=waiting&limit=1" +
+          (cursor === null ? "" : "&cursor=" + cursor),
+        await readsClaim("member"),
+      );
+      expect(res.status).toBe(200);
+      const a = await res.json<Reads.ReviewsAnswer>();
+      seen.push(
+        ...a.reviews.map((r): [number, number] => [r.repoId, r.number]),
+      );
+      cursor = a.cursor;
+      if (cursor === null) break;
+    }
+    expect(seen).toEqual([
+      [REPOS.orgRepo, 2],
+      [601, 1],
+      [REPOS.orgRepo, 1],
+    ]);
+  });
+
   it("pages events across sources newest first, then tails what arrives after", async () => {
     // seq follows delivery; `at` is the stream's own time, so a late arrival sits lower.
     const feed = (
