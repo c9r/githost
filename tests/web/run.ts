@@ -4483,7 +4483,7 @@ try {
       const blank = await wb.get("/acceptance/blank/projects");
       expect(
         blank.status === 200 && !blank.html.includes("Start project"),
-        "an empty repository offers a form that can't work",
+        `an empty repository offers a form that can't work: ${blank.status}, Start project ${blank.html.includes("Start project")}${blank.status !== 200 ? `, ${blank.html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 300)}` : ""}`,
       );
       // An issue in the new project needs no setup: New issue files it as an issue file, and the
       // project's issues/ folder comes in the same commit.
