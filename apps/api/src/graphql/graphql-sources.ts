@@ -47,6 +47,11 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S("checks", 1, "Repo GET /ci/commits/:oid/rollup"),
   S("mergeQueue", 2, "Repo GET /merge-queue?branch=, names"),
   S("forkRepo", 1, "a fork head's Repo GET / on the caller's seal"),
+  S(
+    "repoParent",
+    2,
+    "repo's merged readable by id on the caller's seal, the directory's names",
+  ),
   // Mutations.
   S(
     "createRepository",
@@ -158,6 +163,7 @@ const PROVIDES: ReadonlyMap<string, readonly string[]> = new Map([
 
 /** Fields that make their own call each time (per object and arguments). */
 const CALLS: ReadonlyMap<string, string> = new Map([
+  ["Repository.parent", "repoParent"],
   ["Repository.issue", "issue"],
   ["Repository.issueOrPullRequest", "issue"],
   ["Repository.pullRequest", "pull"],
