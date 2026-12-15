@@ -43,6 +43,12 @@ export const RELEASE_SCHEMA = `
 export const MAX_ASSETS = 1000;
 
 /** R2 key of an asset's bytes; `repo` is the storage key (`r<id>`, RepoRef.key). */
+/**
+ * How long a release asset's multipart upload may stay unfinished before its repository aborts it
+ * (repo/uploads.ts): a day, for a large asset over a slow link.
+ */
+export const RELEASE_UPLOAD_MS = 86_400_000;
+
 export const assetKey = (repo: string, release: number, asset: number) =>
   `assets/${repo}/${release}/${asset}`;
 
