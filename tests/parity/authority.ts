@@ -8061,7 +8061,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:302",
       check:
         "/mcp takes credentials only in Authorization (no session cookie reaches a tool); none is 401 with the RFC 9728 resource_metadata challenge.",
-      system: "apps/mcp/src/transport/transport-ops.ts:484",
+      system: "apps/mcp/src/transport/transport-ops.ts:488",
       anchor:
         'const credential = bearerOf(request.headers.get("authorization"));',
       status: "same",
@@ -8111,7 +8111,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:463",
       check:
         "tools/list answers only after the bearer verifies (401 otherwise); initialize/server/discover/ping need only an Authorization header.",
-      system: "apps/mcp/src/transport/transport-ops.ts:509",
+      system: "apps/mcp/src/transport/transport-ops.ts:513",
       anchor: "const who = await authenticate(env, credential, req);",
       status: "different",
       how: "Every method, initialize and ping included, is answered only after the credential verifies (401 'bad credentials', :501-502). Stronger.",
@@ -8136,7 +8136,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:553",
       check:
         "resources/list and resources/read (the views' pages) answer only a connector; others get method not found.",
-      system: "apps/mcp/src/transport/transport-ops.ts:401",
+      system: "apps/mcp/src/transport/transport-ops.ts:405",
       anchor: "if (!isConnector(call.caller.principal) || !drawsViews(call))",
       status: "different",
       how: "Only a connector whose client draws views (stricter).",
@@ -8148,7 +8148,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:218",
       check:
         "A 2025 client's view capability is remembered in Mcp-Session-Id sealed with AUTH_SECRET (purpose 'githost mcp-session v1', 30 days); a missing or bad id means no views, and an agent's token never gets one (mcp.ts:432).",
-      system: "apps/mcp/src/transport/transport-ops.ts:447",
+      system: "apps/mcp/src/transport/transport-ops.ts:451",
       anchor: "async function sessionOf(",
       status: "different",
       how: "A random 32-byte id in SessionDomain, read on the caller's seal; an id opened by another principal answers 404 (apps/mcp/src/session/session-domain.ts:302-303); agents get none (transport-ops.ts:198). As strong (bound to its principal, not just sealed).",
@@ -8186,7 +8186,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:211",
       check:
         "Every tool result over MAX_TEXT (90,000 chars) has its longest strings cut to fit (fitResult) and is refused only if its structure alone is over.",
-      system: "apps/mcp/src/tools/tool.ts:175",
+      system: "apps/mcp/src/tools/tool.ts:189",
       anchor: "if (text.length > MAX_TEXT) {",
       status: "same",
       how: "",
@@ -8675,9 +8675,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:3507",
       check:
         "view_decide refuses a binding not sealed by githost in the last 15 minutes, an option not among those shown, a binding of another connection's grant (not_yours, tools.ts:3526), and a file whose blob changed since it was shown (stale, tools.ts:3537).",
-      system: null,
-      status: "missing",
-      how: "View tools not ported: VIEW_TOOLS is empty (apps/mcp/src/tools/tools.ts:97).",
+      system: "apps/mcp/src/tools/view-tools.ts:247",
+      anchor: "if (read.oid !== b.oid)",
+      status: "same",
+      how: "view_decide acts only on a binding in the connection's own MCP session (program design/mcp.md, \"SessionDomain\": a row, where main sealed it under AUTH_SECRET), live for 15 minutes; a session is its principal's alone, so another connection's binding or an expired one isn't found (not_yours). An option not among those shown is refused, and a file whose blob changed since it was shown is refused (stale) before the commit, which is the caller's through POST /commits against the blob shown, labeled Via: view and the client's name with its control characters made spaces.",
       owner: "plat-record",
     },
     {

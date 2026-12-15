@@ -9,6 +9,7 @@ import {
   ALL_TOOLS,
   CONNECTOR_TOOLS,
   SUPERVISOR_TOOLS,
+  VIEW_TOOLS,
 } from "../src/tools/tools.ts";
 import type * as Account from "@githost/auth/account";
 import type * as Session from "@githost/auth/session";
@@ -89,6 +90,8 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     session: {},
     program_status: { repo: "mona/kiosk" },
     decision: { repo: "mona/kiosk", path: "decisions/ship.md" },
+    show_decision: { repo: "mona/kiosk", item: "decisions/ship.md" },
+    view_decide: { binding: "none", option: "yes" },
     ask_decision: {
       repo: "mona/kiosk",
       path: "decisions/new.md",
@@ -116,10 +119,11 @@ const DECISION_TEXT =
   "---\noptions:\n  - yes\n  - no\nrecommend: yes\n---\n# Ship it?\n\nWhy.\n";
 
 /** The record's read of a decision file; `hubot` asks hubot instead of the administrators. */
-function decisionConversation(hubot: boolean): unknown {
+function decisionConversation(path: string): unknown {
+  const hubot = path.includes("hubot");
   return {
     file: {
-      path: hubot ? "decisions/hubot.md" : "decisions/ship.md",
+      path,
       oid: "d".repeat(40),
       project: "",
       kind: "decision",
@@ -560,7 +564,10 @@ function repoAnswer(s: Sent): Answer {
   if (s.path.startsWith("/record/file?path=decisions"))
     return {
       status: 200,
-      body: decisionConversation(s.path.includes("hubot")),
+      body: decisionConversation(
+        new URLSearchParams(s.path.slice(s.path.indexOf("?"))).get("path") ??
+          "",
+      ),
     };
   if (s.path.startsWith("/record/board"))
     return {
@@ -767,7 +774,14 @@ function answerFor(s: Sent): Answer {
       ? {
           status: 200,
           body: new TextEncoder().encode(DECISION_TEXT),
-          headers: { "x-githost-oid": "d".repeat(40) },
+          // A file that moved on since it was shown: another blob.
+          headers: {
+            "x-githost-oid": String(at(s.body, "params", "path")).includes(
+              "moved",
+            )
+              ? "e".repeat(40)
+              : "d".repeat(40),
+          },
         }
       : codeAnswer(code);
   if (s.path.startsWith("/reads/repos"))
@@ -902,7 +916,8 @@ describe("the tool table", () => {
   });
 
   it("makes at most a tool's bound in client calls, each with S(mcp, its purpose) on the caller's seal", async () => {
-    for (const t of ALL_TOOLS) {
+    // The views' tools need a connection that draws views, and a session: "the view tools" below.
+    for (const t of ALL_TOOLS.filter((x) => !VIEW_TOOLS.includes(x))) {
       const w = fakeWorld({
         inbox: answerFor,
         reads: answerFor,
@@ -2195,6 +2210,134 @@ describe("the decision tools", () => {
       at(arrayAt(at(sent(w).at(-1)?.body, "edits"))[0], "content"),
     );
     expect(content).toContain("decided: no\nreported: true\n---");
+  });
+});
+
+describe("the view tools", () => {
+  /** A 2025 connector session whose client draws views: its id. */
+  async function viewSession(w: ReturnType<typeof fakeWorld>): Promise<string> {
+    const r = await rpc(w, {
+      token: w.accounts.connector.token,
+      method: "initialize",
+      modern: false,
+      params: {
+        protocolVersion: "2025-06-18",
+        clientInfo: { name: "claude\nai" },
+        capabilities: { "io.modelcontextprotocol/ui": {} },
+      },
+    });
+    return String(r.headers.get("mcp-session-id"));
+  }
+  const inSession = (sessionId: string) => ({ modern: false, sessionId });
+
+  it("show_decision binds what it drew for whom it asks; view_decide commits it, labeled, and binds the new blob", async () => {
+    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
+    const token = w.accounts.connector.token;
+    const id = await viewSession(w);
+    const shown = await callTool(
+      w,
+      token,
+      "show_decision",
+      { repo: "mona/kiosk", item: "decisions/ship.md" },
+      inSession(id),
+    );
+    const out = at(shown.body, "result", "structuredContent");
+    expect(at(out, "repo")).toBe("mona/kiosk");
+    const binding = String(at(out, "binding"));
+    expect(binding).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    const tapped = await callTool(
+      w,
+      token,
+      "view_decide",
+      { binding, option: "yes" },
+      inSession(id),
+    );
+    expect(at(tapped.body, "result", "isError")).toBeUndefined();
+    const commit = w.repoCalls().find((c) => c.path === "/commits");
+    expect(at(commit?.body, "message")).toBe(
+      "Decided: yes\n\nVia: view\nVia-Client: claude ai",
+    );
+    expect(at(arrayAt(at(commit?.body, "edits"))[0], "base")).toBe(
+      "d".repeat(40),
+    );
+    const again = String(
+      at(tapped.body, "result", "structuredContent", "binding"),
+    );
+    expect(again).not.toBe(binding);
+    // An option the view didn't show is refused before anything is read.
+    const off = await callTool(
+      w,
+      token,
+      "view_decide",
+      { binding: again, option: "maybe" },
+      inSession(id),
+    );
+    expect(at(off.body, "result", "isError")).toBe(true);
+  });
+
+  it("no binding for whom it doesn't ask; another connection's binding, an unknown one and a stale file are refused", async () => {
+    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
+    const token = w.accounts.connector.token;
+    const id = await viewSession(w);
+    const notAsked = await callTool(
+      w,
+      token,
+      "show_decision",
+      { repo: "mona/kiosk", item: "decisions/hubot.md" },
+      inSession(id),
+    );
+    expect(at(notAsked.body, "result", "structuredContent", "binding")).toBe(
+      "",
+    );
+    const shown = await callTool(
+      w,
+      token,
+      "show_decision",
+      { repo: "mona/kiosk", item: "decisions/ship.md" },
+      inSession(id),
+    );
+    const binding = String(
+      at(shown.body, "result", "structuredContent", "binding"),
+    );
+    const other = await viewSession(w);
+    for (const [b, session] of [
+      [binding, other],
+      ["unknown", id],
+    ] as const) {
+      const r = await callTool(
+        w,
+        token,
+        "view_decide",
+        { binding: b, option: "yes" },
+        inSession(session),
+      );
+      expect(at(r.body, "result", "structuredContent", "reason")).toBe(
+        "not_yours",
+      );
+    }
+    const moved = await callTool(
+      w,
+      token,
+      "show_decision",
+      { repo: "mona/kiosk", item: "decisions/moved.md" },
+      inSession(id),
+    );
+    const stale = await callTool(
+      w,
+      token,
+      "view_decide",
+      {
+        binding: String(
+          at(moved.body, "result", "structuredContent", "binding"),
+        ),
+        option: "yes",
+      },
+      inSession(id),
+    );
+    expect(at(stale.body, "result", "structuredContent", "reason")).toBe(
+      "stale",
+    );
+    expect(w.repoCalls().filter((c) => c.path === "/commits")).toEqual([]);
   });
 });
 
