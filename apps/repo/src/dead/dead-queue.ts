@@ -12,17 +12,6 @@
 // Cloudflare doesn't say which queue a message came from, so its shape tells. A consumer added to
 // any Worker whose queue ends here adds its shape to `describe`.
 import type { Message, MessageBatch } from "@cloudflare/workers-types";
-import type { Consumer } from "@githost/lib/route-table";
-
-const DEAD_CONSUMERS: readonly Consumer[] = [
-  {
-    queue: "githost-dead",
-    maxBatchSize: 100,
-    subrequestsPerMessage: 0,
-    summary:
-      "Dead letters: each message another queue's consumer failed on every attempt, logged by what it was and whose, and acked.",
-  },
-];
 
 const STORAGE_KEY = /^r[0-9]+$/;
 /** An id or name of ours, or a GitHub event's: nothing that could carry a sentence, a path or a URL. */
@@ -77,4 +66,4 @@ function processBatch(batch: MessageBatch<unknown>): void {
   for (const message of batch.messages) log(message);
 }
 
-export { DEAD_CONSUMERS, describe, processBatch };
+export { describe, processBatch };
