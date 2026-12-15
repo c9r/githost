@@ -6,6 +6,7 @@
     "./inbox": "./src/inbox/index.ts",
     "./packs": "./src/packs/packs.ts",
     "./reads": "./src/reads/index.ts",
+    "./repo": "./src/repo/repo.ts",
     "./runner-queue": "./src/runner-queue/index.ts",
     "./tenant": "./src/tenant/index.ts"
   },

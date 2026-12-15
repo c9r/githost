@@ -1,0 +1,36 @@
+// What every area's functions take (program design/api.md, `@githost/rest`): the typed clients'
+// access objects, each carrying the caller's seal for its Worker, the directory's read handle and
+// the origin. No request, no Env and no binding by name: api, web and mcp each build one per
+// request from their own bindings, and tests build one from fakes.
+
+import type { AccountAccess } from "@githost/auth/client";
+import type { Reads } from "@githost/directory/read";
+import type { Access as ReadsAccess } from "@githost/repo/reads";
+import type { Ref as RepoRef, View as RepoView } from "@githost/repo/repo";
+import type { DomainAccess as TenantAccess } from "@githost/repo/tenant";
+
+/** The Repo object's `GET /` (repo-domain.ts routeRoot), until Repo has a client file of its own. */
+export interface RepoPort {
+  get(ref: RepoRef): Promise<RepoView>;
+}
+
+/** Who is asking, as the front verified it; undefined for an anonymous caller. */
+export interface Viewer {
+  readonly accountId: number;
+  readonly siteAdmin: boolean;
+}
+
+export interface Deps {
+  /** The public origin every URL in an answer starts with (`https://host`). */
+  readonly origin: string;
+  /** The request's reads of the `directory` database. */
+  readonly directory: Reads;
+  /** Account objects (auth), with the caller's principal seal for auth. */
+  readonly auth: AccountAccess;
+  /** Tenant objects (repo), with the caller's principal seal for repo. */
+  readonly tenant: TenantAccess;
+  /** repo's merged reads (service scope), with the front's service claims on the caller's seal. */
+  readonly reads: ReadsAccess;
+  readonly repo: RepoPort;
+  readonly viewer: Viewer | undefined;
+}
