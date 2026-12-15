@@ -108,6 +108,8 @@ The settings that aren't credentials stay in `githost.config.jsonc`:
 
 OIDC needs its `issuer` as well as its credentials. `pnpm selfhost` generates `AUTH_SECRET` and `ADMIN_CLAIM` itself, and keeps them in `githost-gateway.prod.env`.
 
+**A second instance** (staging, say) keeps its own keys with `--env staging`, in `githost-gateway.staging.env`, and reads `githost-auth.staging.env`. It can share production's Google client instead, once that client lists the second instance's callback too: `--auth-env prod --sign-in google` reads `githost-auth.prod.env` and turns on Google alone, leaving production's GitHub app (one callback URL, production's) off.
+
 Without `pnpm selfhost`, set each secret with `wrangler secret put <NAME>`, and the vars in your `wrangler` config.
 
 ## Registering githost with each provider

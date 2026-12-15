@@ -67,10 +67,12 @@ The engine and runner a local build compiles are kept in a per-user cache (`~/Li
 ## Sign in to Cloudflare
 
 ```sh
-cd apps/gateway && pnpm exec cf auth login && cd ../..
+pnpm exec cf auth create githost
 ```
 
-`pnpm selfhost` drives Cloudflare with `cf`, Cloudflare's CLI. `cf auth login` opens a browser and signs you in with your own account; its default grant covers everything the command does (D1, R2, queues, containers and their registry, Workers and their secrets, custom domains). Nothing else is needed in the environment: the command finds the account from your login, and asks which one if you have several. On a machine without a browser, `cf auth login --no-browser` prints the link to open elsewhere. Or, to give the command no more than it needs, create an API token instead and `export CLOUDFLARE_API_TOKEN=...`.
+`pnpm selfhost` drives Cloudflare with `cf`, Cloudflare's CLI, through a sign-in profile of its own, `githost`: cf's default login is shared by everything on the machine, and may be another of your accounts. `cf auth create githost` opens a browser and signs the profile in, once; its default grant covers everything the command does (D1, R2, queues, containers and their registry, Workers and their secrets, custom domains). Run it again to sign the profile in to another account. Each run binds the profile to the checkout (`cf auth activate githost <checkout>`), so a `cf` you run by hand there uses it too. `CLOUDFLARE_AUTH_PROFILE` names another profile.
+
+The account is the one that holds your hostname's zone. A run whose profile can't reach that zone stops before it creates anything, and says so. On a machine without a browser, `cf auth create githost --no-browser` prints the link to open elsewhere. Or, to give the command no more than it needs, create an API token instead and `export CLOUDFLARE_API_TOKEN=...`.
 
 ### The API token
 
@@ -214,7 +216,7 @@ The engine (git packing, merges, repacks) and the CI runner run as Cloudflare Co
 
    The token goes only to GitHub's registry, to get a pull token for the two packages, and it's never written anywhere. `GITHOST_GHCR_USER` is the GitHub user the token belongs to; a token without it stops the run. Once the images are in your Cloudflare registry, they stay there: later runs need the token only when an image changed.
 
-**Until images are published publicly** (none are yet), `pnpm selfhost` without a token stops at this step with "no image", or with "a private package needs GITHOST_GHCR_TOKEN". Use a token as above, or `--images docker`, which needs Docker.
+**Without a token.** `pnpm selfhost` pulls the images anonymously, which works once the packages are public. When an image can't be read that way and Docker is running (Docker Desktop or OrbStack), it leaves that image to the deploy, which builds it from its Dockerfile for `linux/amd64`. That takes a while the first time, and on Apple silicon longer still, under emulation. With neither, it stops at this step and names both ways on.
 
 If you changed `crates/` yourself, either push your fork and let its Actions build (`--image-source ghcr.io/<you>`), or build on your machine with Docker (`--images docker`). The command warns you if your working tree's engine sources differ from what's committed.
 
@@ -246,7 +248,7 @@ pnpm selfhost --dry-run --host git.example.com
 The dry run and githost's gate check everything that doesn't need a Cloudflare account. These are the things only your own account can show, worth watching on your first deploy:
 
 - **`cf` against a real account:** creating D1 databases, the bucket, lifecycle rules and queues, and the error codes `pnpm selfhost` reads as "doesn't exist" (`[7404]`, `[10006]`, `[10007]`, `[11000]`) and "R2 isn't enabled" (`[10042]`).
-- **The API token permissions** [listed above](#the-api-token), if you deploy with a token rather than `cf auth login`, as the minimum that works: Cloudflare doesn't document what containers and the registry credentials need, nor whether a custom domain needs DNS Edit and Zone Read beyond Workers Routes Edit. To find out, a later token can leave those two rows out, and the next run shows whether anything fails.
+- **The API token permissions** [listed above](#the-api-token), if you deploy with a token rather than the `githost` profile, as the minimum that works: Cloudflare doesn't document what containers and the registry credentials need, nor whether a custom domain needs DNS Edit and Zone Read beyond Workers Routes Edit. To find out, a later token can leave those two rows out, and the next run shows whether anything fails.
 - **The image copy:** that GitHub's registry hands a pull token for a private package to a classic `read:packages` token sent as Basic credentials to its token endpoint (and serves public packages anonymously), and that Cloudflare's registry accepts the copy (monolithic blob uploads, the manifest type) and runs the result. Until the images are published publicly, a token is needed ([Container images](#container-images)).
 - **The images themselves,** if you build them in your own fork: the workflow and both Dockerfiles.
 - **Secrets through `cf deploy --secrets-file`** on the first deploy, and kept across later deploys that don't pass them.
@@ -272,51 +274,53 @@ A new account's first deploy is best a staging instance: the same code under its
 
 `pnpm selfhost` checks these too, before it builds or creates anything (step 3 below, **Preflight**), but finding out now saves a run. Before the first deploy, `dig +short staging.example.com` should print nothing, and `dig +short NS example.com` should print two `*.ns.cloudflare.com` names.
 
-- You're signed in with `cf auth login` ([Sign in to Cloudflare](#sign-in-to-cloudflare)), or `CLOUDFLARE_API_TOKEN` holds [the API token](#the-api-token), scoped to that account and the `example.com` zone.
-- The images: until they're published publicly, a GitHub token that can read them, in `GITHOST_GHCR_TOKEN`, and the GitHub user it belongs to, in `GITHOST_GHCR_USER` ([Container images](#container-images)). Add `--image-source ghcr.io/<owner>` if they're built in your own GitHub repository.
+- cf's `githost` profile is signed in to that account ([Sign in to Cloudflare](#sign-in-to-cloudflare)), or `CLOUDFLARE_API_TOKEN` holds [the API token](#the-api-token), scoped to that account and the `example.com` zone.
+- The images can be pulled without a token, or Docker is running ([Container images](#container-images)).
+- Sign-in: staging can use production's Google client, in `githost-auth.prod.env`, once that client lists `https://staging.example.com/signin/google/callback` as a second redirect URI. A GitHub app has a single callback URL, so staging leaves production's GitHub sign-in off.
 
-**1. A config file of its own.** Then production later keeps the default `githost.config.jsonc`. The rate limiter's namespace has to differ from production's (1001 by default) and from every other id in the account, or the two would share counters. Any number nothing else in the account uses will do; 2001 here:
+The run keeps staging's keys in `githost-gateway.staging.env` (`--env staging`), apart from production's. It saves its settings in a config file of its own, `githost.staging.jsonc` (files named `githost.*.jsonc` are gitignored), so production keeps the default `githost.config.jsonc`. The rate limiter's namespace has to differ from production's (1001 by default) and from every other id in the account, or the two would share counters; 2001 here.
+
+**1. The dry run.** This checks everything short of uploading, against a pretend account, with no Cloudflare login. It prints the names it would create, `githost-staging-gateway`, `githost-staging-web`, `githost-staging-packs`, `githost-staging-accounts` and so on, and ends with "Dry run complete".
 
 ```sh
-echo '{ "rateLimitNamespace": "2001" }' > githost.staging.jsonc
+pnpm selfhost --dry-run --config githost.staging.jsonc --host staging.example.com --prefix githost-staging --rate-limit-namespace 2001 --acceptance --env staging --auth-env prod --sign-in google
 ```
 
-Files named `githost.*.jsonc` are gitignored.
-
-**2. The dry run.** This checks everything short of uploading, against a pretend account, with no Cloudflare login. It prints the names it would create, `githost-staging-gateway`, `githost-staging-web`, `githost-staging-packs`, `githost-staging-accounts` and so on, and ends with "Dry run complete".
+**2. The deploy,** the same command without `--dry-run`:
 
 ```sh
-pnpm selfhost --dry-run --config githost.staging.jsonc --host staging.example.com --prefix githost-staging --acceptance
-```
-
-**3. The deploy.**
-
-```sh
-pnpm selfhost --config githost.staging.jsonc --host staging.example.com --prefix githost-staging --acceptance
+pnpm selfhost --config githost.staging.jsonc --host staging.example.com --prefix githost-staging --rate-limit-namespace 2001 --acceptance --env staging --auth-env prod --sign-in google
 ```
 
 It runs these steps in order, each under its own heading:
 
-- **Settings**, then **Cloudflare account**: the account it found, saved to `githost.staging.jsonc`. With several accounts, it asks which one, or takes `--account <id>`.
+- **Settings**, then **Cloudflare account**: the account holding `example.com`'s zone, through the profile, saved to `githost.staging.jsonc`.
 - **Version**: the release it deploys, "(a new instance)".
 - **Preflight**: the release, "R2 enabled", "staging.example.com has no DNS record of its own yet" and "example.com is on Cloudflare's nameservers". A ⚠ line is a warning and the run goes on; a ✗ stops it before anything is built, naming what to do. Fix that and rerun.
 - **Building**: the WebAssembly module and the web UI, a minute or two the first time.
 - **D1 databases**: `githost-staging-accounts`, with "(read replication auto)".
 - **R2**: the bucket `githost-staging-packs` and its three lifecycle rules.
 - **Queues**: eleven `githost-staging-*` queues.
-- **Container images**: "pulling from ghcr.io/… with GITHOST_GHCR_TOKEN", then the engine and runner copied into `registry.cloudflare.com/<account>/githost-staging-{engine,runner}` and pinned by digest. The first copy moves the whole images. Later runs copy only the layers that changed.
-- **Secrets**: "setting INTERNAL_SECRET, AUTH_SECRET, JOB_TOKEN_KEYS, VAPID_KEYS, SETUP_TOKEN, ADMIN_CLAIM, ACCEPTANCE_TOKEN", and "kept in" the secrets folder (`~/.config/githost/secrets/githost-gateway.prod.env`). Copy it to a password manager now.
+- **Container images**: the engine and runner copied into `registry.cloudflare.com/<account>/githost-staging-{engine,runner}` and pinned by digest. The first copy moves the whole images. Later runs copy only the layers that changed.
+- **Secrets**: "setting INTERNAL_SECRET, AUTH_SECRET, JOB_TOKEN_KEYS, VAPID_KEYS, SETUP_TOKEN, ADMIN_CLAIM, ACCEPTANCE_TOKEN", and "kept in" the secrets folder (`~/.config/githost/secrets/githost-gateway.staging.env`). Copy it to a password manager now.
 - **Instance**: `.cloudflare/selfhost/staging.example.com/instance.json`, then the web UI built for it.
 - **Deploy**: three `cf deploy` runs on the first deploy (the gateway without the web binding, the web UI, then the gateway again). The container deploys take the longest.
 - **Migrations**: it waits for `https://staging.example.com` to answer while the custom domain gets its DNS record and certificate, a minute or two and at most five. Then it syncs until "pending: 0".
-- **The summary**: the URL, the **claim link** (shown once), and where the new **`ACCEPTANCE_TOKEN`** is kept: `githost-gateway.prod.env` in the secrets folder.
+- **The summary**: the URL, the **claim link** (shown once), and where the new **`ACCEPTANCE_TOKEN`** is kept: `githost-gateway.staging.env` in the secrets folder.
+- **Checks**: the checks below that need no browser, run against the new instance, ending in a summary to paste anywhere: it holds no secrets.
 
 If a step fails, fix what it names and run the same command again. It picks up where it stopped and creates nothing twice.
 
-**4. The checks.** Set these first:
+**3. The checks.** The deploy ends with them; to run them again on their own:
 
 ```sh
-export HOST=https://staging.example.com ACCEPTANCE_TOKEN=<ACCEPTANCE_TOKEN from githost-gateway.prod.env>
+pnpm selfhost:check --host staging.example.com --env staging
+```
+
+It reads `ACCEPTANCE_TOKEN` from `githost-gateway.staging.env`, makes an agent and repositories of its own, and prints pass or fail for each check, with times, subrequest counts and any failure's output, never a secret. `--no-large` skips the 90 MB and 110 MB pushes; `--no-battery` skips the battery. What follows is what it checks, and how to check each by hand. For that, set these first:
+
+```sh
+export HOST=https://staging.example.com ACCEPTANCE_TOKEN=<ACCEPTANCE_TOKEN from githost-gateway.staging.env>
 ```
 
 - **Health:** `curl -sS $HOST/healthz` answers `ok`.
@@ -350,7 +354,7 @@ export HOST=https://staging.example.com ACCEPTANCE_TOKEN=<ACCEPTANCE_TOKEN from 
 
   The job log's first lines include `Sandbox:`, which says what isolates the job: bubblewrap, or the container itself where bubblewrap can't start ([CI and workflows](../using/ci.md), _Isolation_). With the container as the boundary, the job runs as its own user, so `id -u` prints 20000 or more. In either case `cat /proc/1/environ` and `ls /data` must both fail: a job can read neither the runner's environment nor its data. If either succeeds, CI isn't isolated, so turn it off and report it. If every run fails with "No sandbox on this runner", see [Troubleshooting](../using/troubleshooting.md#running-your-own-instance).
 
-- **Rerun:** `pnpm selfhost --config githost.staging.jsonc` again (it remembers the rest). This creates nothing and replaces only the setup token, which is what every upgrade looks like.
+- **Rerun:** the same command again (the config file remembers the host, prefix and namespace; `--env`, `--auth-env` and `--sign-in` are given each time). This creates nothing and replaces only the setup token, which is what every upgrade looks like.
 
 Then work through [After your first deploy](#after-your-first-deploy), and write down what you find.
 
