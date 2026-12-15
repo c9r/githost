@@ -142,6 +142,7 @@ async function repository(
         release: async () => {},
         move: async () => {},
         codeOwners: async () => ({ owner: null, ids: new Map() }),
+        logins: async () => new Map(),
       },
     };
   });

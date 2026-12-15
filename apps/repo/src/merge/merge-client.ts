@@ -20,6 +20,21 @@ async function readMergeBox(
   ).json<Merge.MergeBox>();
 }
 
+/**
+ * `PUT /pulls/:n/merge`: merge it now (MergePath). A refusal is thrown as its HttpError: 405 not
+ * mergeable (the merge box says why), 409 the head or base moved, 403 path grants or the plan.
+ */
+async function mergePull(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  req: Merge.Request,
+): Promise<Merge.Done> {
+  return (
+    await callRepo(access, repoId, "PUT", pullPath(number) + "/merge", req)
+  ).json<Merge.Done>();
+}
+
 /** `PUT /pulls/:n/auto-merge`. */
 async function enableAutoMerge(
   access: CollabAccess,
@@ -47,4 +62,4 @@ async function disableAutoMerge(
   await callRepo(access, repoId, "DELETE", pullPath(number) + "/auto-merge");
 }
 
-export { readMergeBox, enableAutoMerge, disableAutoMerge };
+export { readMergeBox, mergePull, enableAutoMerge, disableAutoMerge };

@@ -107,6 +107,7 @@ function fakes(
           calls.push(`release ${String(repoId)}`);
         },
         codeOwners: async () => ({ owner: null, ids: new Map() }),
+        logins: async () => new Map(),
         move: async () => {},
       },
     },

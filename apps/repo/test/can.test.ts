@@ -157,6 +157,7 @@ async function decide(c: Case): Promise<Outcome> {
           restore: async () => {},
           release: async () => {},
           codeOwners: async () => ({ owner: null, ids: new Map() }),
+          logins: async () => new Map(),
           move: async () => {},
         },
       };
@@ -590,6 +591,7 @@ describe("can: path grants", () => {
             restore: async () => {},
             release: async () => {},
             codeOwners: async () => ({ owner: null, ids: new Map() }),
+            logins: async () => new Map(),
             move: async () => {},
           },
         });
