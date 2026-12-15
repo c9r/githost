@@ -344,9 +344,9 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/reach/invitations",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 6,
     summary:
-      "The Tenant's open invitations (?kind=org|repo&repoId=): an org owner sees all, a repository admin the repository's, an invitee their own and a person their agents'.",
+      "The Tenant's open invitations (?kind=org|repo&repoId=): an org owner sees all, a repository admin the repository's, an invitee their own, a person their agents', an owner of an org its agents'; each `answerable` or not. Invited agents' owners from the directory (1, for those not held); each other owning org asked whether the viewer owns it (1 each, at most 4: `omitted` past it).",
   },
   {
     aspect: "reach",
@@ -362,18 +362,18 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/invitations/:inviteId",
     accepts: [principal],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Revoke an invitation, or decline it as the invitee or the person who owns the invited agent (a directory read when the Tenant doesn't hold the agent).",
+      "Revoke an invitation, or decline it as the invitee or whoever answers for the invited agent: its person, or an owner of its organization (a directory read when the Tenant doesn't hold the agent, 1; the owning org's Tenant asked, 1).",
   },
   {
     aspect: "reach",
     method: "POST",
     path: "/reach/invitations/:inviteId/accept",
     accepts: [principal],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Accept as the invitee, or for an agent as the person who owns it (a directory read when the Tenant doesn't hold the agent): the invitation goes and the membership or grant is the invitee's, written in one transaction.",
+      "Accept as the invitee, or for an agent as whoever answers for it: its person, or an owner of its organization (a directory read when the Tenant doesn't hold the agent, 1; the owning org's Tenant asked, 1). The invitation goes and the membership or grant is the invitee's, written in one transaction.",
   },
   // usage
   {

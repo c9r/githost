@@ -6,8 +6,15 @@
 import type { Principal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { reads } from "@githost/directory/d1";
-import { isAgentId, namedByIds, ownersOfAgents } from "@githost/directory/read";
+import {
+  isAgentId,
+  MAX_LOOKUP,
+  namedByIds,
+  ownersOfAgents,
+} from "@githost/directory/read";
+import { mintRepoSeal } from "../../repo/mint.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
+import * as TenantClient from "../tenant-client.ts";
 import * as TenantAuth from "../tenant-auth.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
@@ -21,6 +28,7 @@ import {
   MAX_ROLES_ACCOUNTS,
   MAX_ROLES_REPOS,
   MAX_WHICH,
+  MAX_OWNING_ORGS_ASKED,
   MAX_MENTION_TEAMS,
   MAX_TEAM_MENTION_MEMBERS,
   ROLES,
@@ -30,6 +38,7 @@ import {
   type Invitation,
   type InvitationCreate,
   type InvitationsAnswer,
+  type InvitationListed,
   type Member,
   type MemberRole,
   type PeopleAnswer,
@@ -1148,26 +1157,50 @@ function written(
 }
 
 /**
- * `GET /reach/invitations`: an owner sees all; a repository admin, theirs; an invitee, its own and
- * a person their agents'. The first INVITATIONS_LISTED by id, `more` when others follow. The rows
- * are filtered as they are read, a page at a time, so what a viewer may see is never cut by what
- * it may not; the reads stop at MAX_INVITATIONS rows, all a Tenant holds.
+ * `GET /reach/invitations`: an owner sees all; a repository admin, theirs; an invitee, its own; a
+ * person, their agents'; an owner of an org, the org's agents'. The first INVITATIONS_LISTED by id,
+ * `more` when others follow, each marked `answerable` when the viewer accepts or declines it. The
+ * rows are read whole first (at most MAX_INVITATIONS, all a Tenant holds), so what a viewer may see
+ * is never cut by what it may not. Invited agents' owners come from this Tenant's rows or the
+ * directory (1); each other org owning one is asked once (1 each, MAX_OWNING_ORGS_ASKED at most).
  */
-function invitations(
+async function invitations(
   access: Tenant.ContextAccess,
   q: InvitationsQuery,
   now: number,
-): InvitationsAnswer {
+): Promise<InvitationsAnswer> {
   const p = TenantAuth.principalOf(access);
   const sql = access.context.sql;
   const owner = TenantAuth.isOwner(access, p);
-  // The invitee sees its own here, and a person their agents' (they answer for them); a
-  // repository admin sees the repository's.
+  const rows: ReachSql.InvitationRow[] = [];
+  let after = 0;
+  while (rows.length < MAX_INVITATIONS) {
+    const page = ReachSql.listInvitations(
+      sql,
+      q.repoId ?? null,
+      q.kind ?? null,
+      now,
+      after,
+      INVITATIONS_LISTED,
+    );
+    rows.push(...page);
+    const last = page.at(-1);
+    if (last === undefined || page.length < INVITATIONS_LISTED) break;
+    after = last.inviteId;
+  }
+  const agents = [
+    ...new Set(
+      rows.map((r) => r.inviteeId).filter((id) => isAgentId(id) && id !== p.id),
+    ),
+  ];
+  const asked = agents.slice(0, MAX_LOOKUP);
+  const answered = await agentsAnswered(access, p, asked);
+  const answers = (inviteeId: number): boolean =>
+    inviteeId === p.id || answered.agents.has(inviteeId);
+  // A repository admin sees the repository's.
   const admin = new Map<number, boolean>();
   const sees = (r: ReachSql.InvitationRow): boolean => {
-    if (owner || r.inviteeId === p.id) return true;
-    const a = DirectorySql.selectAccount(sql, r.inviteeId);
-    if (a?.kind === "Bot" && a.ownerId === p.id) return true;
+    if (owner || answers(r.inviteeId)) return true;
     if (r.repoId === null) return false;
     let is = admin.get(r.repoId);
     if (is === undefined) {
@@ -1178,31 +1211,18 @@ function invitations(
     }
     return is;
   };
-  const out: Invitation[] = [];
-  let after = 0;
-  for (let read = 0; read < MAX_INVITATIONS;) {
-    const page = ReachSql.listInvitations(
-      sql,
-      q.repoId ?? null,
-      q.kind ?? null,
-      now,
-      after,
-      INVITATIONS_LISTED,
-    );
-    for (const r of page) {
-      after = r.inviteId;
-      if (!sees(r)) continue;
-      if (out.length === INVITATIONS_LISTED)
-        return { invitations: out, more: true };
-      out.push(toInvitation(r));
-    }
-    read += page.length;
-    if (page.length < INVITATIONS_LISTED) break;
+  const out: InvitationListed[] = [];
+  const omitted = answered.omitted || asked.length < agents.length;
+  for (const r of rows) {
+    if (!sees(r)) continue;
+    if (out.length === INVITATIONS_LISTED)
+      return { invitations: out, more: true, omitted };
+    out.push({ ...toInvitation(r), answerable: answers(r.inviteeId) });
   }
-  return { invitations: out, more: false };
+  return { invitations: out, more: false, omitted };
 }
 
-/** `DELETE /reach/invitations/:inviteId`: revoke (who could invite), or decline (the invitee). */
+/** `DELETE /reach/invitations/:inviteId`: revoke (who could invite), or decline (the invitee, or whoever answers for an invited agent). */
 async function removeInvitation(
   access: Tenant.ContextAccess,
   inviteId: number,
@@ -1211,10 +1231,7 @@ async function removeInvitation(
   const row = ReachSql.selectInvitation(context.sql, inviteId);
   if (row === undefined) return;
   const p = TenantAuth.principalOf(access);
-  if (
-    p.id !== row.inviteeId &&
-    !(await answersFor(context, p, row.inviteeId))
-  ) {
+  if (p.id !== row.inviteeId && !(await answersFor(access, p, row.inviteeId))) {
     if (row.kind === "org") TenantAuth.requireOwner(access);
     else TenantAuth.requireRepoAdmin(access, row.repoId ?? 0);
   }
@@ -1224,35 +1241,129 @@ async function removeInvitation(
   });
 }
 
+/** An invited agent's owner, and whether that owner is an organization. */
+type AgentOwner = { readonly ownerId: number; readonly org: boolean };
+
 /**
- * Whether `p` answers for the invitee: a person for an agent they own. This Tenant knows it from
- * the agent's account row when it holds one, and otherwise asks the directory (one read). An owner
- * of an org that owns the agent is known only at that org's Tenant, so not here.
+ * The owners of `ids` (agents, at most MAX_LOOKUP): from this Tenant's rows when it holds the agent
+ * and knows its owner's kind (or the owner is `p`, a person), otherwise from the directory (one
+ * read for all of them). A retired agent has none. An agent's home is noted while it's at hand, so
+ * an accepted grant reaches its views.
  */
-async function answersFor(
+async function agentOwners(
   context: Tenant.Context,
   p: Principal,
-  inviteeId: number,
-): Promise<boolean> {
-  if (p.kind !== "user" || p.id === inviteeId || !isAgentId(inviteeId))
-    return false;
-  const held = DirectorySql.selectAccount(context.sql, inviteeId);
-  if (held !== undefined) return held.kind === "Bot" && held.ownerId === p.id;
-  const named = await namedByIds(reads(context.env.directory), [inviteeId]);
-  const agent = named.agents.get(inviteeId);
-  // Its home, while it's at hand: so an accepted grant reaches the agent's views.
-  if (agent !== undefined)
-    ReachSql.putAgentHome(context.sql, inviteeId, agent.ownerId);
-  return (
-    agent !== undefined &&
-    agent.ownerId === p.id &&
-    agent.retiredAt === undefined
-  );
+  ids: readonly number[],
+): Promise<Map<number, AgentOwner>> {
+  const { sql } = context;
+  const out = new Map<number, AgentOwner>();
+  const ask: number[] = [];
+  for (const id of ids) {
+    const held = DirectorySql.selectAccount(sql, id);
+    const ownerId = held?.kind === "Bot" ? held.ownerId : null;
+    if (ownerId === null) {
+      ask.push(id);
+      continue;
+    }
+    const kind =
+      ownerId === p.id
+        ? "User"
+        : DirectorySql.selectAccount(sql, ownerId)?.kind;
+    if (kind === undefined) ask.push(id);
+    else out.set(id, { ownerId, org: kind === "Organization" });
+  }
+  if (ask.length === 0) return out;
+  const named = await namedByIds(reads(context.env.directory), ask);
+  for (const id of ask) {
+    const agent = named.agents.get(id);
+    if (agent === undefined || agent.retiredAt !== undefined) continue;
+    ReachSql.putAgentHome(sql, id, agent.ownerId);
+    out.set(id, {
+      ownerId: agent.ownerId,
+      org: agent.ownerType === "Organization",
+    });
+  }
+  return out;
 }
 
 /**
- * `POST /reach/invitations/:inviteId/accept`: the invitee, or the person who owns an invited agent
- * (for it); the invitation goes and the membership or grant is the invitee's, written in one
+ * Of `orgIds`, the organizations `p` owns: this Tenant's own owners are known here; each other org's
+ * Tenant is asked once (1 each), the first MAX_OWNING_ORGS_ASKED of them. `omitted` when some went
+ * unasked.
+ */
+async function ownedOrgs(
+  access: Tenant.ContextAccess,
+  p: Principal,
+  orgIds: readonly number[],
+): Promise<{ readonly owned: ReadonlySet<number>; readonly omitted: boolean }> {
+  const { context } = access;
+  const here = context.entity.tenantId;
+  const owned = new Set<number>();
+  if (orgIds.includes(here) && TenantAuth.isOwner(access, p)) owned.add(here);
+  const others = [...new Set(orgIds)].filter((id) => id !== here);
+  const asked = others.slice(0, MAX_OWNING_ORGS_ASKED);
+  const answers = await Promise.all(
+    asked.map(async (orgId) => {
+      const token = await mintRepoSeal(context.env.SERVICE_KEYS, {
+        sub: { kind: "service", purpose: "members", anonymous: true },
+        rid: crypto.randomUUID(),
+      });
+      const which = await TenantClient.membersWhich(
+        { TenantDomain: context.env.TenantDomain, token },
+        { tenantId: orgId },
+        { ids: [p.id] },
+      );
+      return which.owners.includes(p.id) ? orgId : null;
+    }),
+  );
+  for (const orgId of answers) if (orgId !== null) owned.add(orgId);
+  return { owned, omitted: asked.length < others.length };
+}
+
+/**
+ * The agents among `ids` (at most MAX_LOOKUP) that `p` answers for: a person's own, and an org's
+ * where `p` owns the org. Only a person answers for an agent.
+ */
+async function agentsAnswered(
+  access: Tenant.ContextAccess,
+  p: Principal,
+  ids: readonly number[],
+): Promise<{
+  readonly agents: ReadonlySet<number>;
+  readonly omitted: boolean;
+}> {
+  if (p.kind !== "user" || ids.length === 0)
+    return { agents: new Set(), omitted: false };
+  const owners = await agentOwners(access.context, p, ids);
+  const orgIds = [...owners.values()]
+    .filter((o) => o.org)
+    .map((o) => o.ownerId);
+  const { owned, omitted } =
+    orgIds.length === 0
+      ? { owned: new Set<number>(), omitted: false }
+      : await ownedOrgs(access, p, orgIds);
+  const agents = new Set<number>();
+  for (const [id, o] of owners)
+    if (o.ownerId === p.id || (o.org && owned.has(o.ownerId))) agents.add(id);
+  return { agents, omitted };
+}
+
+/**
+ * Whether `p` answers for the invitee: a person for an agent they own, or an owner of the org that
+ * owns it. The agent's owner from this Tenant's rows or the directory (1); another org asked (1).
+ */
+async function answersFor(
+  access: Tenant.ContextAccess,
+  p: Principal,
+  inviteeId: number,
+): Promise<boolean> {
+  if (p.id === inviteeId || !isAgentId(inviteeId)) return false;
+  return (await agentsAnswered(access, p, [inviteeId])).agents.has(inviteeId);
+}
+
+/**
+ * `POST /reach/invitations/:inviteId/accept`: the invitee, or whoever answers for an invited agent
+ * (its person, or an owner of its organization); the invitation goes and the membership or grant is the invitee's, written in one
  * transaction. 410 once expired.
  */
 async function accept(
@@ -1266,7 +1377,7 @@ async function accept(
   // directory); the row is read again inside it, so a change between is seen.
   const before = ReachSql.selectInvitation(context.sql, inviteId);
   const forAgent =
-    before !== undefined && (await answersFor(context, p, before.inviteeId));
+    before !== undefined && (await answersFor(access, p, before.inviteeId));
   return context.storage.transactionSync((): Member | null => {
     const row = ReachSql.selectInvitation(context.sql, inviteId);
     if (row === undefined)
@@ -1278,7 +1389,7 @@ async function accept(
       return refuse(
         403,
         "not-the-invitee",
-        "Only the invitee, or the person who owns an invited agent, may accept",
+        "Only the invitee, or whoever owns an invited agent (its person, or an owner of its organization), may accept",
       );
     if (row.kind === "org" && (row.inviteeId !== p.id || p.kind !== "user"))
       return refuse(
