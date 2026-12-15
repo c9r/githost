@@ -246,7 +246,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1792",
     check:
       "Expiring a repository's kept tips early (ending the restore window) is for administrators only (403), on a full credential, behind E-10.",
-    system: "apps/api/src/admin/admin-repos.ts:58",
+    system: "apps/api/src/admin/admin-repos.ts:103",
     anchor: "const who = await siteAdmin(call);",
     status: "different",
     how: "Stronger: a person on their own full credential whom auth says is a site administrator (agents, connectors and every token 403), before the body is read; repo's POST /refs/kept/expire takes only api's kept-expire seal. No repoCtx: a site administrator needs no role on the repository, and an unknown one is 404. apps/api/test/admin.test.ts",
@@ -258,7 +258,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1801",
     check:
       "The purge's `before` must be an ISO 8601 time (400) and is clamped to now, so no tip expires ahead of its time.",
-    system: "apps/api/src/admin/admin-repos.ts:48",
+    system: "apps/api/src/admin/admin-repos.ts:52",
     anchor: "return Math.min(at, now);",
     status: "same",
     how: "",
