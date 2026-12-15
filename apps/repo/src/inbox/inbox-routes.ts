@@ -128,6 +128,15 @@ const INBOX_ROUTES: readonly Route[] = [
       "The agent's take channel: a Hibernatable WebSocket upgrade. 'ready' frames carry takeable deliveries; taking stays leased in slots.",
   },
   {
+    aspect: "threads",
+    method: "POST",
+    path: "/marks/:thing",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Move a read marker (the home feed, a project's record) unless it's later already, answering where it stood; at 0 only reads.",
+  },
+  {
     aspect: "slots",
     method: "POST",
     path: "/deliveries/:deliveryId/ack",
@@ -241,7 +250,8 @@ const INBOX_ROUTES: readonly Route[] = [
     path: "/devices/:deviceId",
     accepts: [principal],
     subrequests: 1,
-    summary: "Register or replace a push device.",
+    summary:
+      "Register a push device, or renew one (renews keeps its name and quiet hours). 422 full past the cap.",
   },
   {
     aspect: "push",
@@ -249,7 +259,7 @@ const INBOX_ROUTES: readonly Route[] = [
     path: "/devices/:deviceId",
     accepts: [principal],
     subrequests: 1,
-    summary: "Rename, enable or disable a device.",
+    summary: "Rename a device, or set or clear its quiet hours.",
   },
   {
     aspect: "push",
