@@ -311,7 +311,7 @@ async function routeKept(
   return Response.json(restored);
 }
 
-/** `/refs`, `/refs/counts`, `/refs/kept…`. */
+/** `/refs` (and `DELETE /refs?ref=`), `/refs/counts`, `/refs/kept…`. */
 async function routeRefs(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -319,6 +319,10 @@ async function routeRefs(
 ): Promise<Response> {
   const [segment, rest] = nextPathSegment(routing.path);
   if (segment === "kept") return routeKept(access, routing, rest, opened);
+  if (segment === undefined && routing.request.method === "DELETE") {
+    const ref = routing.url.searchParams.get("ref") ?? "";
+    return Response.json(await RefsOps.deleteRef(access, ref, Date.now()));
+  }
   if (routing.request.method !== "GET") return notAllowed();
   if (segment === "counts" && isPathEnd(rest)) {
     await allows(access, "contents:read");

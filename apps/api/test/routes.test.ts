@@ -64,7 +64,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
     key,
   );
 
@@ -156,6 +156,7 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/archived-refs?ref=refs/heads/topic",
     undefined,
   ],
+  ["DELETE", R_ + "/git/refs/:ref", PIN_ + "/git/refs/heads/topic", undefined],
   [
     "POST",
     R_ + "/archived-refs/restore",
@@ -1020,6 +1021,8 @@ describe("each route's subrequest bound", () => {
         3 + Archived.BOUNDS.archivedRefs,
       "POST /api/v3/repos/:owner/:repo/archived-refs/restore":
         3 + Archived.BOUNDS.restoreArchived,
+      "DELETE /api/v3/repos/:owner/:repo/git/refs/:ref":
+        3 + Archived.BOUNDS.deleteGitRef,
       "POST /api/v3/repos/:owner/:repo/provenance/sessions":
         3 + ProvenanceRest.BOUNDS.attachSessions,
       "GET /api/v3/repos/:owner/:repo/commits/:ref":

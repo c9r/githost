@@ -465,16 +465,16 @@ function apply(
         ),
         "decision withdrawn",
       );
+    const write: Refs.Write = {
+      by: as.acting.actor,
+      kind: as.acting.actor.ownerId === null ? "user" : "agent",
+      reason: "merge",
+      session: null,
+      chain: [],
+      // The merger's login at merge time, so the ref log (and the acceptance log) names them.
+      login: made.login,
+    };
     if (made.oid !== tip) {
-      const write: Refs.Write = {
-        by: as.acting.actor,
-        kind: as.acting.actor.ownerId === null ? "user" : "agent",
-        reason: "merge",
-        session: null,
-        chain: [],
-        // The merger's login at merge time, so the ref log (and the acceptance log) names them.
-        login: made.login,
-      };
       const [result] = RefsOps.apply(
         access,
         [
@@ -546,6 +546,15 @@ function apply(
     };
     PullsOps.recordMerged(access, as.acting, number, merged);
     MergeOps.merged(access, number);
+    // delete_branch_on_merge: this repository's head only; a fork's isn't ours to delete.
+    if (!pre.fork) {
+      RefsOps.deleteMergedHead(
+        access,
+        write,
+        { ref: pull.headRef, oid: pre.head },
+        now,
+      );
+    }
     return { ok: true, oid: made.oid, method: made.method, merged: true };
   });
 }
