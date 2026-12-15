@@ -37,16 +37,29 @@ const AUTHOR_REASON: Partial<Readonly<Record<Events.Type, Inbox.Reason>>> = {
   "pulls.reopened": "state_change",
   "pulls.merged": "state_change",
   "pulls.ready_for_review": "state_change",
+  "pulls.converted_to_draft": "state_change",
+  "pulls.synchronized": "author",
+  "issues.edited": "author",
+  "pulls.edited": "author",
+  // A comment taken back before it's read is never heard of: its count nets to nothing (slots).
+  "issues.comment_deleted": "comment",
+  "pulls.review_comment_deleted": "comment",
   "issues.assigned": "author",
   "pulls.assigned": "author",
   "pulls.review_requested": "author",
 };
 
-/** What the account an event names is told. */
+/**
+ * What the account an event names is told. An assignment or a request taken back tells only its
+ * own account, so one undone before it's read is never heard of (notify-state.ts).
+ */
 const NAMED_REASON: Partial<Readonly<Record<Events.Type, Inbox.Reason>>> = {
   "issues.assigned": "assign",
   "pulls.assigned": "assign",
   "pulls.review_requested": "review_requested",
+  "issues.unassigned": "assign",
+  "pulls.unassigned": "assign",
+  "pulls.review_request_removed": "review_requested",
 };
 
 /**
@@ -65,7 +78,11 @@ const TELLS_BY_NAME: ReadonlySet<Events.Type> = new Set<Events.Type>([
 
 /** Does this event type notify anyone? */
 function notifies(type: Events.Type): boolean {
-  return AUTHOR_REASON[type] !== undefined || TELLS_BY_NAME.has(type);
+  return (
+    AUTHOR_REASON[type] !== undefined ||
+    NAMED_REASON[type] !== undefined ||
+    TELLS_BY_NAME.has(type)
+  );
 }
 
 function recipientsOf(input: RecipientsInput): Notify.Recipients {
@@ -78,11 +95,12 @@ function recipientsOf(input: RecipientsInput): Notify.Recipients {
     if (input.actorId !== null) out.delete(input.actorId);
     return out;
   }
-  if (authorReason === undefined) return out;
-  out.set(input.authorId, authorReason);
-  for (const a of input.assignees) out.set(a, "assign");
-  for (const m of input.mentions) out.set(m, "mention");
   const namedReason = NAMED_REASON[input.type];
+  if (authorReason !== undefined) {
+    out.set(input.authorId, authorReason);
+    for (const a of input.assignees) out.set(a, "assign");
+    for (const m of input.mentions) out.set(m, "mention");
+  }
   if (input.named !== null && namedReason !== undefined)
     out.set(input.named, namedReason);
   for (const m of input.teamMentions)

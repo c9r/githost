@@ -42,7 +42,8 @@
     "./search-query": "./src/search-query.ts",
     "./push": "./src/push.ts",
     "./agents": "./src/agents.ts",
-    "./plans": "./src/plans.ts"
+    "./plans": "./src/plans.ts",
+    "./limits": "./src/limits.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

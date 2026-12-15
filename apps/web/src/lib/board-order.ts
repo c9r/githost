@@ -498,11 +498,50 @@ export function assigneeNames(written: readonly string[]): AssigneeNames {
   };
 }
 
+/** An account a written name is: its whole login, which with its kind is what its mark is drawn from. */
+export interface Account {
+  login: string;
+  kind: "user" | "agent";
+}
+export type Named = (name: string) => Account | undefined;
+
+/** The account `name` (as `names` calls it) is: the login the page itself writes for it, else `named`'s. */
+export function accountOf(
+  name: string,
+  names: AssigneeNames,
+  named: Named,
+): Account | undefined {
+  const written = names.forms(name).find((f) => f.includes("/"));
+  return written !== undefined
+    ? { login: written, kind: "agent" }
+    : named(name);
+}
+
+/** What an assignee's mark is drawn from: its account, or its bare name, known to be nobody's. */
+export const markOf = (
+  name: string,
+  account: Account | undefined,
+): { name: string; kind: "user" | "agent" | "unknown" } => ({
+  name: account?.login ?? name,
+  kind: account?.kind ?? "unknown",
+});
+
+/** Every assignee a board's cards name, as written. */
+export const assigneesOf = (board: {
+  columns: { cards: { assignees: string[] }[] }[];
+}): string[] =>
+  board.columns.flatMap((c) => c.cards.flatMap((k) => k.assignees));
+
 /** The board with each card's assignees by `names` (one account once), for drawing and grouping. */
 export function namedAssignees<
   C extends Card & { assignees: string[] },
   B extends { columns: { cards: C[] }[] },
->(board: B, names: AssigneeNames): B {
+>(
+  board: B,
+  names: AssigneeNames,
+  /** The account each name is, for its mark. */
+  named: Named = () => undefined,
+): B {
   return {
     ...board,
     columns: board.columns.map((c) => ({
@@ -510,6 +549,12 @@ export function namedAssignees<
       cards: c.cards.map((k) => ({
         ...k,
         assignees: [...new Set(k.assignees.map((a) => names.name(a)))],
+        assignee_accounts: Object.fromEntries(
+          k.assignees.map((a) => [
+            names.name(a),
+            accountOf(names.name(a), names, named),
+          ]),
+        ),
       })),
     })),
   };

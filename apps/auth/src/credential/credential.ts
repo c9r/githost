@@ -91,6 +91,8 @@ interface TokenLimits {
 
 /** What defines a token. Its id is minted with it, so Def extends Ref. */
 interface TokenDef extends TokenRef, TokenLimits {
+  /** The organization whose agents it manages ("agents: write"); null: none. Never a full token's. */
+  readonly agentsOrg: number | null;
   readonly kind: StoredTokenKind;
   readonly name: string;
   /** SHA-256 of the token, hex. */
@@ -124,6 +126,7 @@ type TokenRow = {
   readonly revokedAt: number | null;
   readonly createdAt: number;
   readonly openedBy: string | null;
+  readonly agentsOrg: number | null;
 };
 
 /** A stored row that doesn't decode: the row is damaged, never the caller's error. */
@@ -347,8 +350,8 @@ interface CredentialSessionOpened {
 
 /**
  * When a new token stops working: auth's default (DEFAULT_TOKEN_MS, 90 days), a time within a
- * year (MAX_TOKEN_MS), or never, which only an agent's token may be (main's: an agent supervisor
- * runs for months on one token; a person's always ends).
+ * year (MAX_TOKEN_MS), or never, which an agent's token may be (an agent supervisor runs for months
+ * on one token) and a person's fine-grained one (as GitHub's), but never a person's full token.
  */
 type TokenExpiry =
   | { readonly kind: "default" }
@@ -363,6 +366,12 @@ interface CredentialTokenCreateBody {
   readonly repositories: "all" | readonly number[];
   readonly refs: readonly string[] | null;
   readonly paths: readonly string[] | null;
+  /**
+   * The organization whose agents it manages ("agents: write"); null: none. A person's
+   * fine-grained token only (422 otherwise); whether they own the organization is checked live at
+   * each use, not here.
+   */
+  readonly agentsOrg: number | null;
   readonly expires: TokenExpiry;
 }
 
@@ -370,6 +379,23 @@ interface CredentialTokenCreateBody {
 interface CredentialFullTokenBody {
   readonly name: string;
   readonly expires: TokenExpiry;
+}
+
+/** An agent a token made or issued a token for, and when it first did. A type, so it is a row. */
+type CredentialTokenAgent = {
+  readonly agentId: number;
+  readonly at: number;
+};
+
+/** GET /tokens/:tokenId/agents: a page by agent id; `next` is the `after` of the next, null: last. */
+interface CredentialTokenAgents {
+  readonly agents: readonly CredentialTokenAgent[];
+  readonly next: number | null;
+}
+
+/** POST /tokens/:tokenId/agents: the agent the token made or issued a token for. */
+interface CredentialTokenAgentBody {
+  readonly agentId: number;
 }
 
 /** POST /tokens' answer: the token's text, shown once, and the token. */
@@ -428,6 +454,9 @@ export type {
   CredentialSessionOpened as SessionOpened,
   CredentialFullTokenBody as FullTokenBody,
   CredentialTokenCreateBody as TokenCreateBody,
+  CredentialTokenAgent as TokenAgent,
+  CredentialTokenAgents as TokenAgents,
+  CredentialTokenAgentBody as TokenAgentBody,
   TokenExpiry as Expiry,
   CredentialTokenCreated as TokenCreated,
   CredentialTokenRotated as TokenRotated,

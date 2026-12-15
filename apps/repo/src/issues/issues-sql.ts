@@ -767,7 +767,10 @@ function selectLinkFacts(
   return {
     issues: sql
       .exec<{ number: number; isPull: number }>(
-        "SELECT number, is_pull AS isPull FROM issues WHERE number IN (SELECT value FROM json_each(?)) ORDER BY number",
+        "SELECT number, is_pull AS isPull FROM issues WHERE number IN (SELECT value FROM json_each(?1)) " +
+          // An issue file's number links too: its page goes on to the file.
+          "UNION ALL SELECT number, 0 FROM issue_numbers WHERE kind = 'file' AND path IS NOT NULL AND number IN (SELECT value FROM json_each(?1)) " +
+          "ORDER BY number",
         JSON.stringify(wanted),
       )
       .toArray()
@@ -1215,20 +1218,21 @@ function deleteAssignee(
     .toArray();
 }
 
-/** Remember that an issue mentioned these accounts (the `mentioned` filter). */
+/** Remember that an issue mentioned these accounts (the `mentioned` filter); those it hadn't before. */
 function insertMentions(
   sql: SqlStorage,
   number: number,
   accounts: readonly Repo.AccountId[],
-): void {
-  if (accounts.length === 0) return;
-  sql
-    .exec(
-      "INSERT OR IGNORE INTO issue_mentions (number, account_id) SELECT ?, value FROM json_each(?) RETURNING number",
+): Repo.AccountId[] {
+  if (accounts.length === 0) return [];
+  return sql
+    .exec<{ accountId: number }>(
+      "INSERT OR IGNORE INTO issue_mentions (number, account_id) SELECT ?, value FROM json_each(?) RETURNING account_id AS accountId",
       number,
       JSON.stringify(accounts),
     )
-    .toArray();
+    .toArray()
+    .map((r) => r.accountId);
 }
 
 // ---- comments ----
@@ -2292,6 +2296,8 @@ export {
   selectNextSweepDue,
   VERSIONS_TABLE,
   decodeCursor,
+  encodeCursor,
+  noReactions,
   allocateNumber,
   selectFileNumber,
   selectFilePath,

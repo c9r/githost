@@ -32,7 +32,12 @@ import { parseCreate } from "./repo-messages.ts";
 import { validName } from "./repo-ops.ts";
 import type * as Repo from "./repo.ts";
 import type * as Tenant from "./tenant-port.ts";
-import { creatorUnder, requireCreateRepository } from "./creator.ts";
+import {
+  OWN_MAKING,
+  makingUnder,
+  requireCreateRepository,
+  type Making,
+} from "./creator.ts";
 
 /** A front creating for its caller, on the caller's seal: under the caller's own account. */
 const CREATE = { iss: ["api", "mcp", "web"], purpose: "create" } as const;
@@ -61,20 +66,17 @@ async function routeReposService(
 }
 
 /**
- * Who creates under `ownerId`: undefined for the acceptance administrator (anyone) and for a caller
- * under its own account; otherwise the caller, whom the owner's Tenant checks as it reserves the
- * slot (an org's member creating in it), in the same call.
+ * How the caller makes a repository under `ownerId` (creator.ts): the acceptance administrator may
+ * under anyone; whom or what the owner's Tenant checks, it checks as it reserves the slot, in the
+ * same call.
  */
-function creatorOf(
-  opened: OpenedClaims | undefined,
-  ownerId: number,
-): number | undefined {
+function makingOf(opened: OpenedClaims | undefined, ownerId: number): Making {
   if (
     opened?.claims.kind === "service" &&
     opened.claims.purpose === ACCEPTANCE.purpose
   ) {
     requireService(opened, ACCEPTANCE);
-    return undefined;
+    return OWN_MAKING;
   }
   const claims = requireService(opened, CREATE);
   const acting = claims.acting;
@@ -88,7 +90,7 @@ function creatorOf(
       message: "A repository is created by a person or an agent",
     });
   requireCreateRepository(acting.claims.token);
-  return creatorUnder(acting.claims, ownerId);
+  return makingUnder(acting.claims, ownerId);
 }
 
 async function postRepos(
@@ -103,7 +105,7 @@ async function postRepos(
   const opened = await getAuthClaims(request, { keys, self: "repo" });
   const body: unknown = await readJson(request);
   const create = parseCreate(body);
-  const creator = creatorOf(opened, create.ownerId);
+  const making = makingOf(opened, create.ownerId);
   if (!validName(create.name))
     throw new HttpError({
       status: 422,
@@ -115,7 +117,7 @@ async function postRepos(
   const claim = await claimAndReserve(env, tenant, {
     ownerId: create.ownerId,
     name: create.name,
-    creator,
+    making,
   });
   if (claim instanceof Response) return claim;
   const { repoId, tenantId, reservationId, writer: w } = claim;
@@ -130,6 +132,7 @@ async function postRepos(
     visibility: create.visibility,
     description: create.description,
     reservationId,
+    makers: making.makers,
   });
   await settleRepo(w, repoId);
   const created: Repo.Created = {
@@ -148,11 +151,11 @@ interface Claimed {
   readonly writer: Writer;
 }
 
-/** Who claims what: the owner, the name, and the creator the owner's Tenant checks (creatorOf). */
+/** Who claims what: the owner, the name, and how it's made (makingOf). */
 interface ClaimRequest {
   readonly ownerId: number;
   readonly name: string;
-  readonly creator: number | undefined;
+  readonly making: Making;
 }
 
 /**
@@ -198,7 +201,8 @@ async function claimAndReserve(
       bytes: 0,
       use: "push",
       repo: true,
-      creator: create.creator,
+      creator: create.making.creator,
+      agent: create.making.agent,
     });
   } catch (error) {
     await releaseRepo(w, repoId);

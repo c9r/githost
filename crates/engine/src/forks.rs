@@ -108,6 +108,9 @@ pub fn adopt(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Value> {
     }
     upload(cfg, &r.key, &path)?;
     let o = index_into(cfg, repo, &mut BufReader::with_capacity(1 << 20, std::fs::File::open(&path)?))?;
+    if let Some(i) = &o.index_path {
+        crate::ranged::store_index(cfg, &r.key, i);
+    }
     record(cfg, repo, &r.key, &o)?;
     let idx = gix_pack::index::File::at(o.index_path.as_ref().ok_or("no index path")?, gix::hash::Kind::Sha1)?;
     let target = odb(cfg, repo)?;

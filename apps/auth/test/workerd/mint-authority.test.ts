@@ -13,6 +13,7 @@ const FULL = {
   repositories: "all",
   refs: null,
   paths: null,
+  agentsOrg: null,
   expires: { kind: "default" },
 };
 

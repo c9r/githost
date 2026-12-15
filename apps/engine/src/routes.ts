@@ -56,8 +56,9 @@ const SERVICE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/packs/delete",
     accepts: [packs],
-    subrequests: 1,
-    summary: "One batched R2 delete of at most MAX_DELETE keys.",
+    subrequests: 2,
+    summary:
+      "At most MAX_DELETE keys, each pack's index with it: one batched R2 delete, or two past R2's 1,000 keys a call.",
   },
   {
     aspect: "packs",

@@ -661,6 +661,27 @@ void describe("server rendering", () => {
     assert.equal(res.headers.get("location"), "/signin?next=%2Frepos");
   });
 
+  void test("a repository's front pages list who is added directly, with their limits", async (t) => {
+    if (await skipPending(t, "/acceptance/atlas")) return;
+    for (const path of ["/acceptance/atlas", "/acceptance/atlas/tree"]) {
+      const res = await fetch(`${base}${path}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+      assert.equal(res.status, 200, path);
+      const panel =
+        (await res.text()).split('id="access-h"')[1]?.split("</section>")[0] ??
+        "";
+      const text = panel.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+      assert.match(
+        text,
+        /scout.*writer.*limited to branches under feature\/.*changing only docs\//,
+        path,
+      );
+      // ada and grace reach it through the org: they're on People, not here.
+      assert.doesNotMatch(text, /\b(grace|ada)\b/, path);
+    }
+  });
+
   void test("signed out, a profile shows what's public, and one with nothing public is not found", async (t) => {
     if (await skipPending(t, "/grace")) return;
     const get = (path: string) =>
@@ -1419,13 +1440,27 @@ void describe("server rendering", () => {
     assert.equal((await get("/acceptance/atlas/actions/runs/99")).status, 404);
   });
 
-  void test("a repository's search says what isn't searchable yet", async () => {
-    const page = await (
-      await fetch(`${base}/acceptance/atlas/search?q=parse&type=commits`, {
-        headers: { cookie: `githost_session=${SESSION}` },
-      })
-    ).text();
-    assert.match(page, /Searching commits isn(?:'|&#39;)t available yet/);
+  void test("a repository's Commits search shows the commits that match, and says why a query can't be read", async () => {
+    const search = async (q: string) => {
+      const res = await fetch(
+        `${base}/acceptance/atlas/search?${new URLSearchParams({ q, type: "commits" })}`,
+        { headers: { cookie: `githost_session=${SESSION}` } },
+      );
+      assert.equal(res.status, 200, q);
+      return res.text();
+    };
+    const page = await search("parse");
+    // The commit's subject, linked to it, and who committed it.
+    assert.match(
+      page,
+      /href="\/acceptance\/atlas\/commit\/[0-9a-f]{40}"[^>]*>Add parse\(\)<\/a>/,
+    );
+    assert.match(page, /Ada Lovelace committed/);
+    assert.doesNotMatch(await search("zzqqxx"), /Add parse\(\)/);
+    assert.match(
+      await search("merge:maybe"),
+      /can(?:'|&#39;)t read merge:maybe as a commit search qualifier/,
+    );
   });
 
   void test("a repository's Code search shows its index's matches, and says why a query can't be read", async () => {

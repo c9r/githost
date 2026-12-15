@@ -7,9 +7,9 @@
  * projects, latest changes and notes. Code's front page is /tree; a root asked for at a ref
  * (`?ref=`, an older link) goes there.
  *
- * Subrequests, at most 13: the repository (2); then side by side the refs (2, and their totals 1
+ * Subrequests, at most 14: the repository (2); then side by side the refs (2, and their totals 1
  * when a page of them is capped), the ref log (1), the
- * open pull requests (1), the README (1) and the root's record summary (1), the last two not in an
+ * open pull requests (1), who is added directly (1), the README (1) and the root's record summary (1), the last two not in an
  * empty repository; the people they name (1); then, where the record holds a project, together its
  * status rendered (1), the viewer's read marker (1) and their watches here (1).
  */
@@ -61,7 +61,7 @@ const url = cloneUrl(repo.url, Astro.url.origin);
 // Nothing pushed yet: no branch.
 const noBranch = empty || !data.refs.some((r) => r.name.startsWith("refs/heads/"));
 const ref = repo.defaultBranch ?? "";
-const side = { name, repo, refs: data.refs, capped: data.capped, log: data.log, openPulls: data.openPulls, description: repo.description ?? null, url: noBranch ? undefined : url, pulls: false };
+const side = { name, repo, refs: data.refs, capped: data.capped, log: data.log, openPulls: data.openPulls, added: data.added, description: repo.description ?? null, url: noBranch ? undefined : url, pulls: false };
 // "Compare & pull request" for the viewer's own recent pushes, as on Code.
 const pushes = viewerCan(repo, "contents:write") ? recentPushes(Astro.locals.me?.name, data.log, proposedTips(data.refs, data.log), data.openPulls.items.map((p) => p.head.ref), repo.defaultBranch) : { shown: [], more: 0 };
 // Just after a push the status and projects may still be being read: the rest of the page doesn't wait.

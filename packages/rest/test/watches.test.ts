@@ -63,6 +63,27 @@ void describe("a repository's subscription", () => {
       );
     within(del.counts, BOUNDS.deleteRepoSubscription, 3);
   });
+  void it("refuses, 403, where the token or grant leaves a public repository out: nothing reaches the Inbox", async () => {
+    const { deps, inboxCalls } = world(mona);
+    const as = {
+      ...deps,
+      repo: {
+        get: async (ref: { readonly repoId: number }) => ({
+          ...(await deps.repo.get(ref)),
+          visitor: true as const,
+        }),
+      },
+    };
+    await assert.rejects(
+      setRepoSubscription(as, "hubber", "web", true),
+      status(403, "forbidden"),
+    );
+    await assert.rejects(
+      deleteRepoSubscription(as, "hubber", "web"),
+      status(403, "forbidden"),
+    );
+    assert.deepEqual(inboxCalls, []);
+  });
   void it("passes the Repo's not-found through for one the caller can't read", async () => {
     const { deps, counts } = world(stranger);
     await assert.rejects(

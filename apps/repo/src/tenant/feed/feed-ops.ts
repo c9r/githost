@@ -74,8 +74,9 @@ function events(
       message:
         "That page of the feed is older than its window; start again from the newest.",
     });
-  const rank = DirectoryOps.readerRank(reader);
-  const granted = DirectoryOps.readerGrants(reader, now);
+  const as = DirectoryOps.readerOn(context, reader, q.repoId, now);
+  const rank = DirectoryOps.readerRank(as);
+  const granted = DirectoryOps.readerGrants(as, now);
   const out: Feed.Item[] = [];
   let scanned = 0;
   while (out.length < q.limit && scanned < MAX_SCAN) {
@@ -122,8 +123,9 @@ function tail(
       message:
         "Events after that position were pruned from the feed; start again from the newest.",
     });
-  const rank = DirectoryOps.readerRank(reader);
-  const granted = DirectoryOps.readerGrants(reader, now);
+  const as = DirectoryOps.readerOn(context, reader, q.repoId, now);
+  const rank = DirectoryOps.readerRank(as);
+  const granted = DirectoryOps.readerGrants(as, now);
   const out: Feed.Item[] = [];
   let head = q.after;
   let scanned = 0;

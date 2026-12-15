@@ -36,8 +36,10 @@ pub(crate) struct Cut {
 
 /// The pack's cut, or None when it isn't one. `in_pack` answers whether the pack holds an
 /// object; `db` reads the pack and the live store; `refs` is every object the pack's objects
-/// reference (main.rs `references`); `commits`, the pack's commits.
-pub(crate) fn cut<D: Find + FindHeader>(db: &D, in_pack: impl Fn(&gix::oid) -> bool, refs: &[ObjectId], commits: &[ObjectId]) -> Res<Option<Cut>> {
+/// reference (main.rs `references`), each stored; `links`, those a parent or a tag names, which
+/// alone may be commits: only they are read for their kind, so a tree's thousand unchanged entries
+/// cost no reads; `commits`, the pack's commits.
+pub(crate) fn cut<D: Find + FindHeader>(db: &D, in_pack: impl Fn(&gix::oid) -> bool, refs: &[ObjectId], links: &HashSet<ObjectId>, commits: &[ObjectId]) -> Res<Option<Cut>> {
     if commits.len() > MAX_COMMITS {
         return Ok(None);
     }
@@ -48,6 +50,10 @@ pub(crate) fn cut<D: Find + FindHeader>(db: &D, in_pack: impl Fn(&gix::oid) -> b
     let mut need: HashSet<ObjectId> = HashSet::new();
     for id in refs {
         if in_pack(id) || bottom.contains(id) || need.contains(id) {
+            continue;
+        }
+        if !links.contains(id) {
+            need.insert(*id);
             continue;
         }
         match db.try_header(id)? {

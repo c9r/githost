@@ -55,7 +55,7 @@ const invalidChild = (): HttpError =>
   new HttpError({
     status: 422,
     type: "invalid",
-    message: "childId: an account id",
+    message: "childId: an account id; tokenId: the token that made it, or null",
   });
 
 /** POST /tree/children: record a child. */
@@ -65,13 +65,15 @@ async function postChild(
 ): Promise<Response> {
   const body = await AccountOps.readJson(request);
   const childId = AccountOps.isRecord(body) ? body["childId"] : undefined;
+  const tokenId = AccountOps.isRecord(body) ? body["tokenId"] : undefined;
   if (
     typeof childId !== "number" ||
     !Number.isSafeInteger(childId) ||
-    childId <= 0
+    childId <= 0 ||
+    (tokenId !== null && typeof tokenId !== "string")
   )
     throw invalidChild();
-  TreeOps.addChild(access, childId, Date.now());
+  TreeOps.addChild(access, { childId, tokenId }, Date.now());
   return new Response(null, { status: 204 });
 }
 

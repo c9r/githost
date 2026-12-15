@@ -13,13 +13,23 @@ import type { ListPage, Purpose } from "./engine.ts";
 import { readFramed } from "./engine-domain.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
 import { storeLog } from "./logs.ts";
-import { ROOT_LINE, packKey, readEntries, validRootsKey } from "./packstore.ts";
+import {
+  ROOT_LINE,
+  indexKey,
+  packKey,
+  packOfIndex,
+  readEntries,
+  validRootsKey,
+} from "./packstore.ts";
 import { MAX_CONCAT } from "./routes.ts";
 
 /** Most packs a streamed clone concatenates (the route table's, src/routes.ts). */
 export { MAX_CONCAT };
 /** Most keys one delete takes (R2's own limit for a batched delete). */
 export const MAX_DELETE = 1000;
+
+/** Most keys one R2 delete takes. */
+const R2_DELETE = 1000;
 /** Most bytes one put stores: a server-side commit's pack (git's own push cap). */
 export const MAX_PUT = 100 * 1024 * 1024;
 /** Objects a page of the orphan sweep lists. */
@@ -169,7 +179,7 @@ function writePrefix(v: Verified): string {
   return v.claim.write;
 }
 
-/** POST /packs/delete: collection, of keys under the grant's write prefix only, in one call. */
+/** POST /packs/delete: collection, of keys under the grant's write prefix only, each pack's index with it, in one or two calls. */
 async function deleteKeys(
   packs: R2Bucket,
   v: Verified,
@@ -187,8 +197,13 @@ async function deleteKeys(
     )
       throw outside(`${k} isn't one of this repository's packs or segments`);
   // A segment's R2 key is its own (egress.ts); a pack's sits under packs/ (packKey).
-  if (keys.length > 0)
-    await packs.delete(keys.map((k) => (segment(k) ? k : packKey(k))));
+  const stored = keys.flatMap((k) => {
+    if (segment(k)) return [k];
+    const index = indexKey(k);
+    return index === undefined ? [packKey(k)] : [packKey(k), packKey(index)];
+  });
+  for (let i = 0; i < stored.length; i += R2_DELETE)
+    await packs.delete(stored.slice(i, i + R2_DELETE));
   return { deleted: keys.length };
 }
 
@@ -261,7 +276,9 @@ const STORED = "packs/";
 
 /**
  * POST /packs/list: one page of the repository's stored packs, or of its code search segments
- * (`area: "search"`, keys whole), for the orphan sweep and the purge.
+ * (`area: "search"`, keys whole), for the orphan sweep and the purge. A pack's index is listed as its
+ * pack: left out when the page has the pack, else under the pack's key, so one left without its pack
+ * is collected as an orphan pack is.
  */
 async function list(
   packs: R2Bucket,
@@ -281,9 +298,15 @@ async function list(
     limit: LIST_PAGE,
     ...(cursor === null ? {} : { cursor }),
   });
+  const keys = new Set(page.objects.map((o) => o.key));
+  const listed = page.objects.flatMap((o) => {
+    const pack = packOfIndex(o.key);
+    if (pack === undefined) return [{ o, key: o.key }];
+    return keys.has(pack) ? [] : [{ o, key: pack }];
+  });
   return {
-    objects: page.objects.map((o) => ({
-      key: o.key.slice(strip.length),
+    objects: listed.map(({ o, key }) => ({
+      key: key.slice(strip.length),
       uploaded: o.uploaded.getTime(),
       size: o.size,
     })),

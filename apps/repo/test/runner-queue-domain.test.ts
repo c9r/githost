@@ -69,6 +69,7 @@ const user = (id: number): Principal => ({
   owner: null,
   chain: [],
   token: null,
+  credential: { kind: "signed-in" },
   session: null,
   grantVersion: null,
 });
@@ -86,6 +87,7 @@ const agentClaims = (
     owner,
     chain: [],
     token: null,
+    credential: { kind: "token", id: "t-agent" },
     session: null,
     grantVersion,
   },

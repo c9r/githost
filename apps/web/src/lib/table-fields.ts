@@ -56,7 +56,6 @@ export const FIELDS: readonly Field[] = [
   {
     key: "progress",
     label: "Progress",
-    numeric: true,
     sort: (k) =>
       k.children !== null && k.children.total > 0
         ? k.children.closed / k.children.total
