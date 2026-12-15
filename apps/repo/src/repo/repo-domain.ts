@@ -275,10 +275,11 @@ class RepoDomain extends DurableObject<Env> {
       requireService(opened, CONSTRUCT);
       applyAspectMigrations(this.ctx.storage, MIGRATIONS);
       const body = await readJson(routing.request);
-      const def = Messages.parseConstruct(body);
+      const { def, reservationId } = Messages.parseConstruct(body);
       const made = RepoOps.constructRepo(
         { storage: this.ctx.storage, sql: this.ctx.storage.sql },
         def,
+        reservationId,
         now,
       );
       this.initContext();
