@@ -475,6 +475,32 @@ function selectJob(
   return found?.kind === "job" ? found : undefined;
 }
 
+/**
+ * Is job `job` of run `run`, attempt `attempt` still running, for its GITHUB_TOKEN (can())? Its
+ * run's current attempt, and neither it nor the run completed: a token dies with its job, as
+ * GitHub's does (main's jobLive). One indexed read.
+ */
+function jobLive(
+  sql: SqlStorage,
+  run: number,
+  job: number,
+  attempt: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM ci_checks c JOIN ci_runs r ON r.run_id = c.run_id " +
+          "WHERE c.check_id = ? AND c.kind = 'job' AND c.run_id = ? AND c.attempt = ? " +
+          "AND r.attempt = ? AND c.status != 'completed' AND r.status != 'completed'",
+        job,
+        run,
+        attempt,
+        attempt,
+      )
+      .toArray().length > 0
+  );
+}
+
 /** What a runner's report sets on a job: its state, its steps, and when it started and ended. */
 interface JobUpdate {
   readonly status: Ci.Status;
@@ -655,6 +681,7 @@ export {
   selectJobs,
   countJobs,
   selectJob,
+  jobLive,
   updateJob,
   selectJobPerms,
   selectJobStates,

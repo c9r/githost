@@ -26,7 +26,7 @@ import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
-import type { Answer as CanAnswer } from "../src/repo/can.ts";
+import { allows, type Answer as CanAnswer } from "../src/repo/can.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
 import { handleRepoService } from "../src/service.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
@@ -847,6 +847,25 @@ describe("a job's reports", () => {
       status: "in_progress",
       conclusion: null,
     });
+    // Its token writes here while the job runs, and nothing once it completes (rev-authority C1).
+    const jobClaims = opened.claims;
+    const tokenWrites = (): Promise<true | number> =>
+      runInDurableObject(w.stub, async (instance: RepoDomain) => {
+        instance.context = undefined;
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("no repository");
+        try {
+          await allows(
+            { context, claims: jobClaims, iss: "repo" },
+            "contents:write",
+          );
+          return true;
+        } catch (e) {
+          if (e instanceof HttpError) return e.status;
+          throw e;
+        }
+      });
+    expect(await tokenWrites()).toBe(true);
     // A job asking nothing gets the default: contents and metadata read.
     const second = await (
       await report(w, r.id, r.test, { status: "in_progress" }, r.seal)
@@ -880,6 +899,7 @@ describe("a job's reports", () => {
       r.seal,
     );
     expect(await done.json()).toEqual({ cancel: false });
+    expect(await tokenWrites()).toBe(404);
     const job = await runInDurableObject(
       w.stub,
       (_i: RepoDomain, state: DurableObjectState) =>
