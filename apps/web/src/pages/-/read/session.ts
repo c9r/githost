@@ -7,7 +7,7 @@
 // An agent or session the viewer can't read answers 404 as auth does; signed out, 401 (the
 // middleware).
 //
-// Bounds, in subrequests: 6 (directory 1, the session 1, its budget 1, the agent's events 3).
+// Bounds, in subrequests: 7 (directory 1, the session 1, its budget 1, the agent's activity 4).
 import { HttpError } from "@githost/lib/http-error";
 import type { APIRoute } from "astro";
 import { sessionTick } from "../../../lib/account/sessions";

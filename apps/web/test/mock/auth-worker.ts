@@ -162,11 +162,10 @@ function tokens(): {
  * ada's laptop runner (r1) on atlas's issue 3, renewing s1, which ended; s2's transcript is
  * empty so far. Its budget is auth's fixture's.
  */
-function sessions(): {
-  readonly account: string;
-  readonly byId: Record<string, Session.Detail>;
-  readonly budget: unknown;
-} {
+function sessions(): Record<
+  string,
+  { readonly byId: Record<string, Session.Detail>; readonly budget: unknown }
+> {
   const base = SESSION_FIXTURES.sessionById.answer;
   const at = Date.UTC(2026, 11, 9, 10, 0, 0);
   const s1: Session.Detail = {
@@ -210,10 +209,36 @@ function sessions(): {
       ],
     },
   };
+  // Waiting on someone: asleep until a message, unreachable (nothing takes its deliveries), and
+  // out of budget until funded.
+  const waiting = (
+    id: string,
+    extra: Partial<Session.Detail>,
+  ): Session.Detail => ({
+    ...s2,
+    id,
+    renews: null,
+    usage: null,
+    goal: { repo: "acceptance/atlas", number: Number(id.slice(1)) + 10 },
+    ...extra,
+  });
+  const s3 = waiting("s3", { state: "asleep", since: at - 1_800_000 });
+  const s4 = waiting("s4", { unheardAt: at - 900_000 });
+  const s5 = waiting("s5", {});
+  const budget = SESSION_FIXTURES.budgetView.answer.state;
   return {
-    account: `a${String(AGENT + 1)}`,
-    byId: { s1, s2 },
-    budget: SESSION_FIXTURES.budgetView.answer,
+    [`a${String(AGENT + 1)}`]: {
+      byId: { s1, s2, s3, s4 },
+      budget: SESSION_FIXTURES.budgetView.answer,
+    },
+    // scout's one session waits for budget: its $5 spent.
+    [`a${String(AGENT + 2)}`]: {
+      byId: { s5 },
+      budget: {
+        ...SESSION_FIXTURES.budgetView.answer,
+        state: { ...budget, spent: 5_000_000, exhaustedAt: at - 600_000 },
+      },
+    },
   };
 }
 
