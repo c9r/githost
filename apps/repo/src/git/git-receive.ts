@@ -366,7 +366,7 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
       PacksActor.enqueueSettle(context, receive, 0);
     }
     // Other work on the paths this push changed, for the pusher now (local SQL, ≤ 5 lines).
-    const messages = OverlapOps.pushLines(context, applied, actor);
+    const told = OverlapOps.pushLines(context, applied, actor);
     return {
       unpack: "ok",
       refs: [
@@ -376,7 +376,8 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
           r.ok ? { ref: r.name, ok: true } : { ref: r.name, error: r.reason },
         ),
       ],
-      ...(messages.length === 0 ? {} : { messages }),
+      ...(told.lines.length === 0 ? {} : { messages: told.lines }),
+      ...(told.link === null ? {} : { link: told.link }),
     };
   });
 }

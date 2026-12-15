@@ -294,6 +294,7 @@ function inOrder(commands: readonly Command[], report: Report): Report {
     unpack: report.unpack,
     refs: [...report.refs].sort((a, b) => rank(a.ref) - rank(b.ref)),
     ...(report.messages === undefined ? {} : { messages: report.messages }),
+    ...(report.link === undefined ? {} : { link: report.link }),
   };
 }
 

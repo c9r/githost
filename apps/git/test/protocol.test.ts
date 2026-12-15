@@ -318,6 +318,7 @@ describe("receive", () => {
       renderReceive(new Framed(answer(receiveOk.response, raw)), {
         max: 65515,
         quiet: false,
+        site: "https://githost.example/acme/kiosk",
       }),
     );
     const lines = pkts(out, true);
@@ -346,17 +347,24 @@ describe("receive", () => {
                   unpack: "ok",
                   refs: [{ ref: "refs/heads/geo", ok: true }],
                   messages: ["overlap: src/map.ts also changing on maps"],
+                  link: {
+                    text: "overlap: see pull request #12",
+                    path: "/pull/12/files",
+                  },
                 },
               },
             ],
             raw,
           ),
         ),
-        { max: 65515, quiet: true },
+        { max: 65515, quiet: true, site: "https://githost.example/acme/kiosk" },
       ),
     );
     const lines = pkts(out, true);
-    expect(lines[0]).toBe("2|overlap: src/map.ts also changing on maps\n");
+    expect(lines[0]).toBe(
+      "2|overlap: src/map.ts also changing on maps\n" +
+        "overlap: see pull request #12: https://githost.example/acme/kiosk/pull/12/files\n",
+    );
     expect(lines.slice(1).every((l) => !l.startsWith("2|"))).toBe(true);
   });
 });

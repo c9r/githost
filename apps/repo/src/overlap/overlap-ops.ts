@@ -651,19 +651,24 @@ const cut = (s: string): string =>
 
 /**
  * What a push tells its pusher at once (git-receive's report, band 2): for its updated branches,
- * the other open work already changing the paths it changed, one line per other ref, then where
- * to read them all. Not their own other branches, nor one line of work. ≤ PUSH_LINES lines of
- * ≤ LINE_CHARS; local SQL only, bounded by LOOKUP_ROWS rows per updated ref (≤ PUSH_LINES of them).
+ * the other open work already changing the paths it changed, one line per other ref, then a link
+ * to the newest of them as a person reads it (its pull request's files, else the branch compared
+ * with the default), which git completes with the repository's own URL. Not the pusher's own other
+ * branches, nor one line of work. ≤ PUSH_LINES lines of ≤ LINE_CHARS with the link; local SQL
+ * only, ≤ LOOKUP_ROWS rows per updated ref (≤ PUSH_LINES of them).
  */
 function pushLines(
   context: Context,
   commands: readonly Refs.Command[],
   actor: Repo.Actor | null,
-): string[] {
+): {
+  readonly lines: string[];
+  readonly link: { readonly text: string; readonly path: string } | null;
+} {
   const { sql, entity } = context;
   const lines: string[] = [];
-  let more = 0;
-  const pointers: string[] = [];
+  const others = new Set<string>();
+  let newest: { ref: string; at: number } | null = null;
   for (const c of commands.slice(0, PUSH_LINES)) {
     if (c.new === ZERO_OID || !indexed(context, c.name)) continue;
     const changed = c.changed ?? null;
@@ -677,16 +682,15 @@ function pushLines(
     const byRef = new Map<string, OverlapSql.PathRow[]>();
     for (const r of OverlapSql.selectOthersOn(sql, c.name, paths, LOOKUP_ROWS))
       byRef.set(r.ref, [...(byRef.get(r.ref) ?? []), r]);
-    let any = false;
     for (const [other, rows] of byRef) {
-      if (sameLine(other) || !live(context, other)) continue;
+      if (others.has(other) || sameLine(other) || !live(context, other))
+        continue;
       if (actor !== null && rows.every((r) => r.agentId === actor.accountId))
         continue;
-      any = true;
-      if (lines.length >= PUSH_LINES - 1) {
-        more += 1;
-        continue;
-      }
+      others.add(other);
+      const at = Math.max(...rows.map((r) => r.pushedAt));
+      if (newest === null || at > newest.at) newest = { ref: other, at };
+      if (lines.length >= PUSH_LINES - 1) continue;
       const names = [...new Set(rows.map((r) => r.path))].toSorted();
       lines.push(
         cut(
@@ -700,20 +704,26 @@ function pushLines(
         ),
       );
     }
-    if (any) pointers.push(overlapsUrl(entity.repoId, c.name));
   }
-  const first = pointers[0];
-  if (first !== undefined)
-    lines.push(
-      cut(
-        "overlap: " +
-          (more > 0 ? "and " + String(more) + " more; " : "") +
-          "see GET " +
-          first +
-          " (overlaps MCP tool, the pull request page)",
-      ),
-    );
-  return lines;
+  if (newest === null) return { lines, link: null };
+  const pr = pullOfRef(newest.ref) ?? prOf(context, newest.ref);
+  const branch = shortRef(newest.ref);
+  const [what, path] =
+    pr !== null
+      ? ["pull request #" + String(pr), "/pull/" + String(pr) + "/files"]
+      : [
+          branch + " compared with " + entity.defaultBranch,
+          "/compare?" +
+            new URLSearchParams({ base: entity.defaultBranch, head: branch }).toString(),
+        ];
+  const text =
+    others.size > 1
+      ? "overlap: " +
+        String(others.size) +
+        " other branches change them; the newest is " +
+        what
+      : "overlap: see " + what;
+  return { lines, link: { text: cut(text), path } };
 }
 
 // --- reads ---

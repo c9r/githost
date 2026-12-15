@@ -372,7 +372,12 @@ export async function readReceive(
 /** /git/receive's answer (NDJSON) as the client reads it: progress on band 2, then report-status. */
 export function renderReceive(
   answer: Framed,
-  call: { max: number; quiet: boolean },
+  call: {
+    max: number;
+    quiet: boolean;
+    /** The repository's page, `<origin>/<owner>/<name>`, as the client pushed to it: a report's link goes under it. */
+    site: string;
+  },
 ): ReadableStream<Uint8Array> {
   return new ReadableStream<Uint8Array>(
     {
@@ -402,7 +407,11 @@ export function renderReceive(
         }
         // The push's own messages (other work on its paths), on band 2 before the report: shown
         // even to a quiet client, which asked only not to see progress.
-        const messages = line.report.messages ?? [];
+        const { link } = line.report;
+        const messages = [
+          ...(line.report.messages ?? []),
+          ...(link === undefined ? [] : [link.text + ": " + call.site + link.path]),
+        ];
         if (messages.length > 0 && call.max > 0)
           c.enqueue(
             sideband(
@@ -644,6 +653,11 @@ export function isReceiveLine(v: unknown): v is ReceiveLine {
   if (!("report" in v) || !isRecord(v.report)) return false;
   const r = v.report;
   return (
+    (r.link === undefined ||
+      (isRecord(r.link) &&
+        typeof r.link.text === "string" &&
+        typeof r.link.path === "string" &&
+        r.link.path.startsWith("/"))) &&
     (r.messages === undefined ||
       (Array.isArray(r.messages) &&
         r.messages.every((m) => typeof m === "string"))) &&
