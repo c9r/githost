@@ -317,3 +317,59 @@ export function sameSession(url: string, page: string): boolean {
   const p = pathOf(url);
   return p !== "" && p === pathOf(page);
 }
+
+export interface TranscriptPage {
+  text: string;
+  /** Where the next read starts; null when this page reached the end of what's stored. */
+  next: number | null;
+  /** How long the transcript is so far, in bytes. */
+  bytes: number;
+  /** This read reaches the end of a closed transcript. */
+  complete: boolean;
+}
+
+/** Where a page with more after it ends: after its last line, or else before its last character. */
+export function pageEnd(body: Uint8Array): number {
+  const nl = body.lastIndexOf(0x0a);
+  if (nl >= 0) return nl + 1;
+  // One line longer than a page: cut before the last character's first byte, never inside it.
+  let i = body.length - 1;
+  while (i > 0 && (body[i]! & 0xc0) === 0x80) i--;
+  return i > 0 ? i : body.length;
+}
+
+/**
+ * The page's facts from its bytes and headers (shared with the island). A page with more after it
+ * ends at a line's end, and `next` starts the following page there, so no line or character is
+ * split between two pages.
+ */
+export function pageOf(
+  body: Uint8Array,
+  headers: Headers,
+  offset: number,
+): TranscriptPage {
+  const link = headers.get("link") ?? "";
+  const m = /<[^>]*[?&]offset=(\d+)[^>]*>;\s*rel="next"/.exec(link);
+  // The API's next, less what this page leaves for the next one (counted from the end: a part
+  // R2 lost reads as nothing, so the body can be shorter than the range it stands for).
+  const end = m !== null ? pageEnd(body) : body.length;
+  const bytes = Number(
+    headers.get("x-githost-transcript-bytes") ?? offset + body.length,
+  );
+  return {
+    text: new TextDecoder().decode(body.subarray(0, end)),
+    next: m !== null ? Number(m[1]) - (body.length - end) : null,
+    bytes,
+    complete: headers.get("x-githost-transcript-complete") === "true",
+  };
+}
+
+/**
+ * Most of the transcript one page holds, read on from its offset: past it the island stops reading
+ * and links to the page that starts where it stopped, so no page grows with the transcript.
+ */
+export const HOLD_BYTES = 4 << 20;
+
+/** Whether a page from `offset` may read on from byte `at`. */
+export const holds = (offset: number, at: number): boolean =>
+  at - offset < HOLD_BYTES;

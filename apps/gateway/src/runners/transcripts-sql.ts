@@ -47,6 +47,8 @@ export const MAX_PARTS = 20_000;
 export const OPEN_AFTER_END_MS = 24 * 3600_000;
 /** Parts one read returns at most: a page, and where to read on. */
 export const PAGE_PARTS = 8;
+/** Bytes one read returns at most, whatever `limit` asks: a page is bounded, never the whole. */
+export const PAGE_BYTES = 1 << 20;
 /** Keys one retention pass deletes from R2 (one batched delete takes ≤ 1,000). */
 export const GONE_PER_PASS = 1000;
 /** A gone part's key outlives it this long, for reads that listed it. */

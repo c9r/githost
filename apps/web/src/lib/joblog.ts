@@ -269,3 +269,42 @@ export function sections(all: LogLine[], steps: CiStep[]): LogSection[] {
     out.shift();
   return out;
 }
+
+/**
+ * The most of a finished log the job page reads: past it, the page shows the log's end and links
+ * the raw log, so the page never grows with the log (a log can be 64 MiB).
+ */
+export const LOG_PAGE_BYTES = 2 << 20;
+
+/** The end of a log read from byte `from`: a cut log starts at its first whole line. */
+export function tailText(text: string, from: number): string {
+  if (from === 0) return text;
+  const nl = text.indexOf("\n");
+  return nl >= 0 ? text.slice(nl + 1) : "";
+}
+
+/**
+ * The most lines the live log holds: past it the oldest go, but never a step's heading, so each
+ * line still sits under its step. The page says how many went.
+ */
+export const LOG_HOLD_LINES = 20_000;
+
+/** `all`, less its oldest lines past `max` (step headings kept), and how many went. */
+export function holdLines(
+  all: LogLine[],
+  max = LOG_HOLD_LINES,
+): { lines: LogLine[]; dropped: number } {
+  let over = all.length - max;
+  if (over <= 0) return { lines: all, dropped: 0 };
+  const lines: LogLine[] = [];
+  let dropped = 0;
+  for (const l of all) {
+    if (over > 0 && !(l.group === true && l.text.startsWith("Run "))) {
+      over--;
+      dropped++;
+      continue;
+    }
+    lines.push(l);
+  }
+  return { lines, dropped };
+}

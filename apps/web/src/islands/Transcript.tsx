@@ -9,8 +9,17 @@ import { ICONS } from "../components/icons";
 import { lookOf } from "../components/states";
 import type { EventPage } from "../lib/api";
 import { SHOWN_TYPES } from "../lib/api";
-import { budgetOf, pageOf, sessionOf, shownState } from "../lib/sessions";
-import { type Act, anchor, into, parse, type Row } from "../lib/transcript";
+import { budgetOf, sessionOf, shownState } from "../lib/sessions";
+import {
+  type Act,
+  anchor,
+  HOLD_BYTES,
+  holds,
+  into,
+  pageOf,
+  parse,
+  type Row,
+} from "../lib/transcript";
 import { sessionActs } from "../lib/acts";
 
 type ActRow = Act & { key: string };
@@ -26,14 +35,15 @@ interface Props {
   start: number;
   end: number | null;
   state: string;
-  /** The first page, rendered on the server. */
+  /** The byte the page starts at (`?offset=`), and its first page, rendered on the server. */
+  offset: number;
   text: string;
   next: number | null;
   bytes: number;
   complete: boolean;
   acts: ActRow[];
-  /** Turns the runner has reported for it: with none of its transcript here, that's said plainly. */
-  turns: number;
+  /** It used Claude: with none of its transcript here, that's said plainly. */
+  reported: boolean;
 }
 
 const POLL_MS = 3000;
@@ -219,6 +229,8 @@ export default function Transcript(p: Props) {
   const [complete, setComplete] = useState(p.complete);
   const [hydrated, setHydrated] = useState(false);
   const [away, setAway] = useState(false);
+  /** Where the island stopped reading, once it holds HOLD_BYTES; null while it reads on. */
+  const [stoppedAt, setStoppedAt] = useState<number | null>(null);
   const rest = useRef(first.current.rest);
   const line = useRef(first.current.next);
   const next = useRef<number | null>(p.next);
@@ -279,21 +291,32 @@ export default function Transcript(p: Props) {
         headers: { accept: "application/x-ndjson" },
       });
       if (!res.ok) return false;
-      const pg = pageOf(await res.text(), res.headers, offset);
+      const pg = pageOf(
+        new Uint8Array(await res.arrayBuffer()),
+        res.headers,
+        offset,
+      );
       if (pg.text !== "") add(pg.text);
       bytes.current = pg.bytes;
       next.current = pg.next;
       if (pg.complete && pg.next === null) setComplete(true);
       return pg;
     };
+    // Where the next read starts, and whether the page holds all it may.
+    const at = () => next.current ?? bytes.current;
+    const full = () => {
+      if (holds(p.offset, at())) return false;
+      setStoppedAt(at());
+      return true;
+    };
     const poll = async () => {
       try {
-        // Catch up a page at a time, then ask from the end for what's new.
-        while (!stop && next.current !== null)
+        // Catch up a page at a time, then ask from the end for what's new, up to HOLD_BYTES.
+        while (!stop && next.current !== null && !full())
           if ((await read(next.current)) === false) break;
         let ended = !live;
         if (!stop && live) {
-          await read(bytes.current);
+          if (next.current === null && !full()) await read(bytes.current);
           if (tick++ % STATE_EVERY === 0) {
             const sr = await fetch(
               `/api/v3/users/${encodeURIComponent(p.agent)}/sessions`,
@@ -350,7 +373,7 @@ export default function Transcript(p: Props) {
         }
         if (ended && next.current === null) {
           // One more read for the lines written as it ended, then rest.
-          if (live) await read(bytes.current);
+          if (live && !full()) await read(bytes.current);
           stop = true;
         }
       } catch {
@@ -406,6 +429,11 @@ export default function Transcript(p: Props) {
   let last = -1;
   return (
     <div className="tx" ref={root}>
+      {p.offset > 0 && (
+        <p className="tx-more-page">
+          <a href="?">From the start of the transcript</a>
+        </p>
+      )}
       <p className={status === "" ? "sr-only" : "tx-bar"}>
         {status !== "" && (
           <span className={`tx-dot tx-dot-${look.v}`} aria-hidden="true">
@@ -418,8 +446,8 @@ export default function Transcript(p: Props) {
       </p>
       {rows.length === 0 ? (
         <p className="tx-empty">
-          {p.turns > 0
-            ? `${p.turns} ${p.turns === 1 ? "turn" : "turns"} reported, no transcript received.`
+          {p.reported
+            ? "It worked, and no transcript was received."
             : live
               ? "Nothing in the transcript yet: the runner sends it at each turn's end."
               : "This session left no transcript."}
@@ -443,6 +471,12 @@ export default function Transcript(p: Props) {
             ];
           })}
         </ol>
+      )}
+      {stoppedAt !== null && (
+        <p className="tx-more-page">
+          This page holds {HOLD_BYTES >> 20} MiB of the transcript.{" "}
+          <a href={`?offset=${stoppedAt}`}>Later lines</a>
+        </p>
       )}
       {next.current !== null && !hydrated && (
         <p className="tx-more-page">
