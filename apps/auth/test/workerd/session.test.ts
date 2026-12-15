@@ -26,7 +26,7 @@ import * as LedgerSql from "../../src/budget/ledger-sql.ts";
 import * as Money from "./money.ts";
 import type { Env } from "../../src/cloudflare.ts";
 import type { Caller } from "../../src/route-guard.ts";
-import { ACCOUNT_ROUTES } from "../../src/routes.ts";
+import { ACCOUNT_ROUTES, CONSUMERS } from "../../src/routes.ts";
 import * as RunnerSql from "../../src/runner/runner-sql.ts";
 import * as Session from "../../src/session/session.ts";
 import * as SessionOps from "../../src/session/session-ops.ts";
@@ -46,6 +46,7 @@ import {
   stubOf,
   storeRunner,
 } from "./replay.ts";
+import type { Sent } from "./worker.ts";
 
 /** Matchers, typed (vitest types them `any`). */
 const anyNumber: unknown = expect.any(Number);
@@ -1498,6 +1499,61 @@ function batchOf(
 
 const workerEnv = (): Env => env;
 
+/** A peer: the person's agent too, made under another root (as an organization's agents are). */
+async function makePeer(): Promise<number> {
+  const peer = AGENT + 7;
+  await runInDurableObject(
+    env.AccountDomain.getByName(Account.objectName({ accountId: peer })),
+    async (instance, state) => {
+      await state.storage.deleteAll();
+      if (instance instanceof AccountDomain) instance.context = undefined;
+    },
+  );
+  const made = await call(
+    peer,
+    await serviceSeal("auth", "create", { for: peer }),
+    "POST",
+    "/",
+    {
+      accountId: peer,
+      login: "mona/peer",
+      type: "Bot",
+      name: "peer",
+      ownerId: ACCOUNTS.person,
+      grant: null,
+      creatorId: ACCOUNTS.admin,
+      chain: [ACCOUNTS.admin],
+    } satisfies Account.CreateBody,
+  );
+  expect(made.status, JSON.stringify(made.body)).toBe(201);
+  return peer;
+}
+
+/** The repository a wake's writers asked in, on the person's Tenant. */
+const WAKE_REPO = 4242;
+
+/** The person's Tenant's role reads (GET /reach/role), in order. */
+async function roleReads(): Promise<Sent[]> {
+  return (await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))).filter(
+    (s) => s.method === "GET" && s.path.startsWith("/reach/role?"),
+  );
+}
+
+/** The agent's own role in WAKE_REPO, as the person's Tenant answers it (none: what it was sent forgotten). */
+async function agentRole(role: string | null): Promise<void> {
+  await runInDurableObject(
+    env.TenantDomain.getByName("t" + String(ACCOUNTS.person)),
+    async (_instance, state) => {
+      const key = "role:" + String(WAKE_REPO) + ":" + String(AGENT);
+      if (role === null) {
+        await state.storage.delete(["sent", key]);
+        return;
+      }
+      await state.storage.put(key, role);
+    },
+  );
+}
+
 describe("the queue consumers", () => {
   it("githost-wake: wakes an asleep session on its runner, hears a took, acks the unreadable", async () => {
     await world();
@@ -1526,7 +1582,7 @@ describe("the queue consumers", () => {
     });
   });
 
-  it("githost-wake: asks an unknown author's tree once, and a teammate among the writers wakes it", async () => {
+  it("githost-wake: asks an unknown author's tree once; a writer without a repository is any author", async () => {
     await world();
     const id = await started();
     await move(moveOf(id, 1, "asleep"));
@@ -1537,6 +1593,7 @@ describe("the queue consumers", () => {
       reasons: ["mention"],
       at: Date.now(),
     };
+    await agentRole(null);
     expect(await SessionQueue.wakeOne(workerEnv(), base)).toEqual({
       skipped: "not-trusted",
     });
@@ -1545,39 +1602,76 @@ describe("the queue consumers", () => {
         ...base,
         writers: [ACCOUNTS.stranger],
       }),
+    ).toEqual({ skipped: "not-trusted" });
+    expect(await roleReads()).toEqual([]);
+  });
+
+  it("githost-wake: a writer wakes it where the agent writes too, and not where it only reads", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "asleep"));
+    const repo: Inbound.WakeRepo = {
+      repoId: WAKE_REPO,
+      tenantId: ACCOUNTS.person,
+    };
+    const wake: Inbound.WakeMessage = {
+      kind: "wake",
+      agentId: AGENT,
+      authors: [ACCOUNTS.stranger],
+      reasons: ["mention"],
+      writers: [ACCOUNTS.stranger],
+      repo,
+      at: Date.now(),
+    };
+    // The agent only reads there: the writer is any author, its tree asked about, and refused.
+    await agentRole(null);
+    await agentRole("read");
+    expect(await SessionQueue.wakeOne(workerEnv(), wake)).toEqual({
+      skipped: "not-trusted",
+    });
+    // The agent writes there: the writer wakes it.
+    await agentRole("write");
+    expect(
+      await SessionQueue.wakeOne(workerEnv(), { ...wake, at: Date.now() }),
     ).toMatchObject({ woke: id });
+    // Each asked the repo's Tenant once, for the agent's own role, acting for the agent.
+    const reads = await roleReads();
+    expect(reads).toHaveLength(2);
+    for (const r of reads) {
+      const q = new URL("https://tenant.local" + r.path).searchParams;
+      expect(q.get("repoId")).toBe(String(WAKE_REPO));
+      expect(q.get("accountId")).toBe(String(AGENT));
+      expect(q.get("homeId")).toBe(String(ACCOUNTS.person));
+      const opened = await open(
+        (r.authorization ?? "").replace(/^Bearer /, ""),
+        "repo",
+      );
+      expect(opened).toMatchObject({
+        iss: "auth",
+        claims: {
+          kind: "service",
+          purpose: "wake",
+          acting: { kind: "for", id: AGENT },
+        },
+      });
+    }
+    // A wake the tree settles asks no Tenant, writer or not.
+    await move(moveOf(id, 2, "asleep"));
+    expect(
+      await SessionQueue.wakeOne(workerEnv(), {
+        ...wake,
+        authors: [ACCOUNTS.person],
+        at: Date.now(),
+      }),
+    ).toMatchObject({ woke: id });
+    expect(await roleReads()).toHaveLength(2);
   });
 
   it("githost-wake: a message from an agent of the same owner wakes it, whatever member made that agent", async () => {
     await world();
     const id = await started();
     await move(moveOf(id, 1, "asleep"));
-    // A peer: the person's agent too, made under another root (as an organization's agents are).
-    const peer = AGENT + 7;
-    await runInDurableObject(
-      env.AccountDomain.getByName(Account.objectName({ accountId: peer })),
-      async (instance, state) => {
-        await state.storage.deleteAll();
-        if (instance instanceof AccountDomain) instance.context = undefined;
-      },
-    );
-    const made = await call(
-      peer,
-      await serviceSeal("auth", "create", { for: peer }),
-      "POST",
-      "/",
-      {
-        accountId: peer,
-        login: "mona/peer",
-        type: "Bot",
-        name: "peer",
-        ownerId: ACCOUNTS.person,
-        grant: null,
-        creatorId: ACCOUNTS.admin,
-        chain: [ACCOUNTS.admin],
-      } satisfies Account.CreateBody,
-    );
-    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const peer = await makePeer();
     const base: Inbound.WakeMessage = {
       kind: "wake",
       agentId: AGENT,
@@ -1654,6 +1748,44 @@ describe("the queue consumers", () => {
     ]);
     expect(await newest()).toMatchObject({ state: "running" });
   });
+
+  it("githost-wake: a message's calls at worst, within its consumer row", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "asleep"));
+    const peer = await makePeer();
+    await agentRole(null);
+    await agentRole("read");
+    const calls: string[] = [];
+    const countedEnv: Env = {
+      ...workerEnv(),
+      AccountDomain: counting(env.AccountDomain, calls),
+      TenantDomain: counting(env.TenantDomain, calls),
+      RunnerQueueDomain: counting(env.RunnerQueueDomain, calls),
+    };
+    // A writer where the agent only reads, then a peer's message under its owner: every call made.
+    expect(
+      await SessionQueue.wakeOne(countedEnv, {
+        kind: "wake",
+        agentId: AGENT,
+        authors: [peer],
+        reasons: ["message"],
+        writers: [ACCOUNTS.stranger],
+        repo: { repoId: WAKE_REPO, tenantId: ACCOUNTS.person },
+        at: Date.now(),
+      }),
+    ).toMatchObject({ woke: id });
+    const self = Account.objectName({ accountId: AGENT });
+    expect(calls).toEqual([
+      self,
+      "t" + String(ACCOUNTS.person),
+      Account.objectName({ accountId: peer }),
+      self,
+      "rr1",
+    ]);
+    const row = CONSUMERS.find((c) => c.queue === "githost-wake");
+    expect(calls.length).toBe(row?.subrequestsPerMessage);
+  });
 });
 
 // ---- Each route's calls, counted at the bindings, against its row's `subrequests`.
@@ -1693,7 +1825,7 @@ function counting(
 }
 
 /** A bearer's seal, opened as the edge opens it. */
-async function open(bearer: string) {
+async function open(bearer: string, self: "auth" | "repo" = "auth") {
   const keys = await importIssuerKeys(
     env.PRINCIPAL_PUBLIC_KEYS,
     env.SERVICE_PUBLIC_KEYS,
@@ -1702,7 +1834,7 @@ async function open(bearer: string) {
     new Request("https://x/", {
       headers: { Authorization: "Bearer " + bearer },
     }),
-    { keys, self: "auth" },
+    { keys, self },
   );
   if (opened === undefined) throw new Error("the seal didn't open");
   return opened;

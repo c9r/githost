@@ -1269,8 +1269,9 @@ function trustedAuthors(
  * POST /session/wake-check (the wake consumer, auth `inbox/wake` for this agent): may these authors
  * wake it, and where does its session run? Only a running or asleep session, an agent with budget
  * left, and an author (not the agent) inside its tree (V7): its chain, its owner, a teammate the
- * producer judged (`writer`), or one the consumer asked about whose chain puts it below the agent
- * (or, for a message, under its root or its owner's). An author not judged here comes back as `ask`, once.
+ * consumer found writing beside it (`writer`), or one the consumer asked about whose chain puts it
+ * below the agent (or, for a message, under its root or its owner's). An author not judged here
+ * comes back as `ask`, once, with the agent's chain and owner for the consumer's Tenant check.
  * Running: nothing takes its deliveries, so it's marked unheard (unless a take came since), never
  * woken. The budget it spends from says how it stands (1 call, and 1 for each it's passed on to).
  */
@@ -1305,6 +1306,7 @@ async function wakeCheck(
     runner: live.runner,
     session: live.id,
     ownerId: agent.ownerId,
+    chain,
     agent: jobAgentOf(agent, context.env.PUBLIC_ORIGIN),
   };
   if (!others.some((a) => trusted.has(a))) {

@@ -506,7 +506,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "inbox/wake")],
     subrequests: 6,
     summary:
-      "The wake consumer asks whether these authors may wake the agent, and where its session runs; or which author's chain and owner it must ask for first (GET /tree there), and asks again with them. A message wakes it from an author under its root or an agent of its owner.",
+      "The wake consumer asks whether these authors may wake the agent, and where its session runs; or which author's chain and owner it must ask for first (GET /tree there), and asks again with them, or again with a writer once the agent's chain and owner, answered here, got the agent's write role in the writer's repository from its Tenant. A message wakes it from an author under its root or an agent of its owner.",
   },
   {
     aspect: "session",
@@ -704,9 +704,9 @@ const CONSUMERS: readonly Consumer[] = [
   {
     queue: "githost-wake",
     maxBatchSize: 3,
-    subrequestsPerMessage: 4,
+    subrequestsPerMessage: 5,
     summary:
-      "A wake: the agent's Account judges, at most one author's Account is asked, then RunnerQueue gets the wake. A took: the agent's Account, once.",
+      "A wake: the agent's Account judges; where its tree doesn't settle it, a writer's repository's Tenant says the agent's own role there (once, only with a writer), or one author's Account is asked, and the agent judges again; then RunnerQueue gets the wake. A took: the agent's Account, once.",
   },
   {
     queue: "githost-session-moved",

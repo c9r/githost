@@ -215,7 +215,10 @@ interface SessionWakeCheckBody {
   readonly at: number;
   /** The wake's reasons: with "message", an author under the agent's root may wake it. */
   readonly reasons: readonly string[];
-  /** A teammate the producer judged (the wake's writers): it wakes the agent as its tree does. */
+  /**
+   * A teammate (one of the wake's writers) the consumer found the agent writes beside, in the wake's
+   * repository: it wakes the agent as its tree does. Null on the first check.
+   */
   readonly writer: number | null;
   /** The author the last answer asked about, with its chain; null on the first check. */
   readonly asked: SessionWakeAsked | null;
@@ -228,22 +231,30 @@ interface SessionJobAgent {
   readonly email: string;
 }
 
+/** POST /session/wake-check's answer when it may wake the agent. */
+interface SessionWakeGo {
+  readonly wake: true;
+  readonly runner: string;
+  readonly session: string;
+  /**
+   * The author whose standing the consumer still has to ask (its chain, GET /tree at its own
+   * object), and then check again with it as `asked`; null: wake it now.
+   */
+  readonly ask: number | null;
+  /** The agent's owner, whom its runner's queue checks the job against: its home Tenant too. */
+  readonly ownerId: number;
+  /**
+   * The agent's chain, creator first, as its tree holds it: with `ownerId`, what the consumer
+   * asks a writer's repository's Tenant for the agent's own role there (GET /reach/role).
+   */
+  readonly chain: readonly number[];
+  /** The agent as its runner's job names it: its login and git identity. */
+  readonly agent: SessionJobAgent;
+}
+
 /** POST /session/wake-check's answer. */
 type SessionWakeCheck =
-  | {
-      readonly wake: true;
-      readonly runner: string;
-      readonly session: string;
-      /**
-       * The author whose standing the consumer still has to ask (its chain, GET /tree at its own
-       * object), and then check again with it as `asked`; null: wake it now.
-       */
-      readonly ask: number | null;
-      /** The agent's owner, whom its runner's queue checks the job against. */
-      readonly ownerId: number;
-      /** The agent as its runner's job names it: its login and git identity. */
-      readonly agent: SessionJobAgent;
-    }
+  | SessionWakeGo
   | {
       readonly wake: false;
       /** `running`: nothing takes its deliveries, so it's marked unheard; never woken twice. */
@@ -719,6 +730,7 @@ export type {
   SessionMovedBody as MovedBody,
   SessionWakeCheckBody as WakeCheckBody,
   SessionWakeCheck as WakeCheck,
+  SessionWakeGo as WakeGo,
   SessionHeardBody as HeardBody,
   SessionListedBody as ListedBody,
   SessionOwnerListed as OwnerListed,

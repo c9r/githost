@@ -92,6 +92,25 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         owners: asked.filter((id) => owners.includes(Number(id))),
       });
     }
+    // The Tenant's role read (GET /reach/role), as it answers it: the role a test set for the pair
+    // (`role:<repoId>:<accountId>`), else none.
+    if (request.method === "GET" && url.pathname === "/reach/role") {
+      const role = await this.ctx.storage.get<string>(
+        "role:" +
+          (url.searchParams.get("repoId") ?? "") +
+          ":" +
+          (url.searchParams.get("accountId") ?? ""),
+      );
+      return Response.json({
+        role: role ?? null,
+        epoch: 1,
+        refs: [],
+        paths: [],
+        grantVersion: null,
+        grant: null,
+        teams: [],
+      });
+    }
     // RunnerQueue's enqueue: a job id, or the refusal a test set (`refuse`, a refusal's type; or
     // `status`, any status), once.
     if (request.method === "POST" && url.pathname === "/jobs") {
