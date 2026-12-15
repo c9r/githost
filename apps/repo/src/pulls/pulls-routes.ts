@@ -1,7 +1,7 @@
 // The pulls aspect's routes, within the repository's object `r<repoId>` (a draft for plat-actors'
 // review, before the handlers). A pull request's title, body, labels, state and conversation are
-// its issue part, served by the issues routes with its number. Merging, auto-merge and the queue
-// are the merge aspect's routes (next stage).
+// its issue part, served by the issues routes with its number. The merge box and auto-merge are the
+// merge aspect's routes (merge-routes.ts), under the same /pulls/:number; the queue comes next.
 //
 // Path parameters written `:name(\d+)` match digits only (route-guard.ts), so `/pulls/versions` and
 // `/pulls/comments/…` can't fall into `/pulls/:number`.
@@ -57,7 +57,7 @@ const PULLS_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 3,
     summary:
-      "A pull request, its issue part, sessions, and (once merge lands) auto-merge and queue entry.",
+      "A pull request (Pulls.Val): its issue part, sessions, its auto-merge, and whether its base merges through a queue (its entry once the queue lands). An agent's auto-merge or place in a merge queue, once it's stopped, is put down first (its home asked, ≤2).",
   },
   {
     aspect: "pulls",

@@ -35,6 +35,7 @@ import { handleRepoService } from "../src/service.ts";
 import { addRepo } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import { noEngine } from "./fixtures/engine-fake.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -126,7 +127,9 @@ async function repository(
           refused: [],
         }),
         unlist: async () => {},
+        teamIds: async () => [],
       },
+      engine: noEngine,
       inbox: {
         deliver: async (_a, b) => ({
           acked: b.events.at(-1)?.seq ?? 0,
@@ -138,6 +141,7 @@ async function repository(
         markDeleted: async () => {},
         release: async () => {},
         move: async () => {},
+        codeOwners: async () => ({ owner: null, ids: new Map() }),
       },
     };
   });
@@ -306,7 +310,7 @@ async function push(
       body: await new Response(body).arrayBuffer(),
     }),
     env,
-    engine,
+    { engine },
   );
   expect(res.status).toBe(200);
   const lines = new TextDecoder()

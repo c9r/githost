@@ -477,6 +477,82 @@ describe("budget", () => {
     ]);
   });
 
+  it("takes back what it gave a child, once; its other children stay allotted", async () => {
+    await world();
+    await funded(5_000_000);
+    const c1 = ACCOUNTS.agent + 102;
+    const c2 = ACCOUNTS.agent + 103;
+    for (const c of [c1, c2]) {
+      await child(c, ACCOUNTS.agent);
+      const allot = await call(
+        ACCOUNTS.agent,
+        await seal("agent"),
+        "PUT",
+        "/budget/children/" + String(c),
+        { amount: 1_000_000 },
+      );
+      expect(allot.status).toBe(200);
+    }
+    // c1's person funds it too, and it spends past what its creator gave: 1.2 of its 1.5 dollars.
+    const extra = await call(c1, await seal("person"), "POST", "/budget/fund", {
+      amount: 500_000,
+    });
+    expect(extra.status).toBe(200);
+        ACCOUNTS.person,
+        Date.now(),
+    await spendMicros(c1, 1_200_000);
+    await retires(c1);
+    const creator = {
+      budget: 5_000_000,
+      spent: 700_000,
+      allotted: 1_000_000,
+    };
+    // Of the dollar it gave c1, 0.3 came back unspent and 0.7 was spent; c2's dollar stays allotted.
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject(creator);
+    // The same return again, as a retry sends it: nothing moves.
+    const again = await call(
+      ACCOUNTS.agent,
+      await serviceSeal("auth", "budget", { for: c1 }),
+      "POST",
+      "/budget/land",
+      {
+        entry: Ledger.moneyEntry({
+          id: "close:" + String(c1),
+          kind: "close",
+          at: Date.now(),
+          microUsd: 300_000,
+          agentId: c1,
+          otherId: c1,
+        }),
+      },
+    );
+    expect(again.status).toBe(200);
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject(creator);
+  });
+
+  it("goes below nothing when a child comes back with less than it was given, and stops", async () => {
+    await world();
+    await funded(1_000_000);
+    const childId = ACCOUNTS.agent + 104;
+    await child(childId, ACCOUNTS.agent);
+    await call(
+      ACCOUNTS.agent,
+      await seal("agent"),
+      "PUT",
+      "/budget/children/" + String(childId),
+      { amount: 400_000 },
+    );
+    // Its last call ran past what was left: $1.20 of its $0.40.
+    await spendMicros(childId, 1_200_000);
+    await retires(childId);
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject({
+      budget: 1_000_000,
+      spent: 1_200_000,
+      allotted: 0,
+      exhaustedAt: anyNumber,
+    });
+  });
+
   it("with no budget of its own, hands on from the one it spends from", async () => {
     const MID = 1_099_511_700_003;
     const LEAF = 1_099_511_700_004;

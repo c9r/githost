@@ -16,6 +16,8 @@ import * as IssuesSql from "../../src/issues/issues-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as StoredSql from "../../src/stored/stored-sql.ts";
 import * as PullsSql from "../../src/pulls/pulls-sql.ts";
+import * as MergeSql from "../../src/merge/merge-sql.ts";
+import * as ProtectionSql from "../../src/protection/protection-sql.ts";
 import * as RefsSql from "../../src/refs/refs-sql.ts";
 import * as ReplicationSql from "../../src/replication/replication-sql.ts";
 import * as RepoSql from "../../src/repo/repo-sql.ts";
@@ -23,6 +25,7 @@ import type { Role } from "../../src/repo/actions.ts";
 import type { RepoDomain } from "../../src/repo/repo-domain.ts";
 import type * as Repo from "../../src/repo/repo.ts";
 import { repo } from "./repo-values.ts";
+import { noEngine } from "./engine-fake.ts";
 
 const T0 = Date.UTC(2026, 11, 14, 12);
 const OWNER = 11;
@@ -62,9 +65,11 @@ const ports: Repo.Ports = {
     role: () => Promise.reject(new Error("collab ops never ask the Tenant")),
     reserve: () => Promise.reject(new Error("collab ops never reserve")),
     settle: () => Promise.reject(new Error("collab ops never settle")),
+    teamIds: () => Promise.resolve([]),
     deliver: () => Promise.reject(new Error("collab ops never deliver")),
     unlist: () => Promise.reject(new Error("collab ops never unlist")),
   },
+  engine: noEngine,
   inbox: {
     deliver: () => Promise.reject(new Error("collab ops never deliver")),
   },
@@ -72,6 +77,7 @@ const ports: Repo.Ports = {
     markDeleted: () => Promise.reject(new Error("unused")),
     restore: () => Promise.reject(new Error("unused")),
     release: () => Promise.reject(new Error("unused")),
+    codeOwners: () => Promise.resolve({ owner: null, ids: new Map() }),
     move: () => Promise.reject(new Error("unused")),
   },
 };
@@ -98,6 +104,8 @@ async function withCollab<T>(
         ...RefsSql.migrations,
         ...RepoSql.migrations,
         ...ReplicationSql.migrations,
+        ...MergeSql.migrations,
+        ...ProtectionSql.migrations,
       ]);
       // The repository's row, as construction leaves it: replication reads it when collab records.
       RepoSql.insert(state.storage.sql, repo, repo.createdAt);

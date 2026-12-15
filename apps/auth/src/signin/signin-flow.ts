@@ -7,15 +7,21 @@
 //   GET  /signin/:provider/callback   the provider's answer: the state checked against the cookie,
 //                                     the code exchanged, then a session, a link, or /join
 //   POST /signin/join                 a new person's chosen login: the account made, then a session
+//   GET  /signin/link?code=…          an administrator's one-time sign-in link: the code sealed into
+//                                     a cookie, and the browser on to web's /join/link
 //   POST /signin/out                  the session ended, and its cookie
 //
-// Intents: "signin"; "link" (a signed-in person adds an identity, from /settings/sign-in); and
+// Intents: "signin"; "link" (a signed-in person adds an identity, from /settings/sign-in);
 // "claim" (the first administrator, with the setup's code: a sealed claim cookie lets someone new
-// past the join policy, and POST /signin/claim, signed in, takes it).
-// Subrequests are fixed: a start ≤ 2 (OIDC discovery; the session, to link), a callback ≤ 6 (the
-// provider ≤ 4, then the identity in signin and the account's session, or the link's session and
-// identity), a join ≤ 5 (signin's admission, the directory's claim, the identity, the account's
-// POST /, its session), a sign-out 1.
+// past the join policy, and POST /signin/claim, signed in, takes it); and "account" (an existing
+// person, with a sign-in link: the identity is linked to their account, whatever the join policy).
+// Only "link" ever runs for someone signed in: any other start, answer or join that reaches a
+// signed-in browser goes to /signin, which says who they are and offers Settings → Sign-in methods.
+// Subrequests are fixed: a start ≤ 2 (the session, when there's a cookie; OIDC discovery), a
+// callback ≤ 7 (the session, when there's a cookie; the provider ≤ 4; then the identity, or the
+// link, in signin; and the account's session), a join ≤ 7 (the session, when there's a cookie;
+// signin's admission, the directory's claim and its takeover, the identity, the account's POST /,
+// its session), a link's GET 2 (signin, the directory), a sign-out 1.
 import * as AccountClient from "../account/account-client.ts";
 import type * as Account from "../account/account.ts";
 import { validLogin } from "../account/names.ts";
@@ -40,6 +46,9 @@ const SESSION_COOKIE = "githost_session";
 /** A claim in progress: the code's hash, proven at the start, until the claim. */
 const CLAIM_COOKIE = "githost_claim";
 const CLAIM_MS = 30 * 60_000;
+/** A sign-in link being followed: its code's hash, out of the URL, until the provider answers. */
+const LINK_COOKIE = "githost_link";
+const LINK_MS = 30 * 60_000;
 /** A sign-in at the provider must finish within this. */
 const FLOW_MS = 10 * 60_000;
 /** Choosing a login must finish within this. */
@@ -49,7 +58,7 @@ const MAX_FORM = 10_000;
 /** The most a provider's code may be. */
 const MAX_CODE = 2000;
 
-type Intent = "signin" | "link" | "claim";
+type Intent = "signin" | "link" | "claim" | "account";
 
 /** A sign-in between its start and its callback, as sealed. */
 interface Flow {
@@ -60,6 +69,8 @@ interface Flow {
   readonly intent: Intent;
   /** link: the signed-in person the identity is for; null otherwise. */
   readonly accountId: number | null;
+  /** account: the sign-in link's code hash; null otherwise. */
+  readonly link: string | null;
   readonly next: string;
 }
 
@@ -122,7 +133,11 @@ function redirect(to: string, cookies: readonly string[] = []): Response {
 
 /** Where each intent's errors are shown. */
 const errorPage = (intent: Intent, code: Service.SignInError): string =>
-  (intent === "link" ? "/settings/sign-in" : "/signin") +
+  (intent === "link"
+    ? "/settings/sign-in"
+    : intent === "account"
+      ? "/join/link"
+      : "/signin") +
   "?error=" +
   encodeURIComponent(code);
 
@@ -267,19 +282,33 @@ async function openSession(
 // ---- seals
 
 function parseFlow(value: Readonly<Record<string, unknown>>): Flow | undefined {
-  const { provider, state, nonce, verifier, intent, accountId, next } = value;
+  const { provider, state, nonce, verifier, intent, accountId, link, next } =
+    value;
   const id = Providers.PROVIDERS.find((p) => p === provider);
   if (
     id === undefined ||
     typeof state !== "string" ||
     typeof nonce !== "string" ||
     typeof verifier !== "string" ||
-    (intent !== "signin" && intent !== "link" && intent !== "claim") ||
+    (intent !== "signin" &&
+      intent !== "link" &&
+      intent !== "claim" &&
+      intent !== "account") ||
     (accountId !== null && typeof accountId !== "number") ||
+    (link !== null && typeof link !== "string") ||
     typeof next !== "string"
   )
     return undefined;
-  return { provider: id, state, nonce, verifier, intent, accountId, next };
+  return {
+    provider: id,
+    state,
+    nonce,
+    verifier,
+    intent,
+    accountId,
+    link,
+    next,
+  };
 }
 
 const strings = (value: unknown): string[] | undefined => {
@@ -403,7 +432,65 @@ async function claimInProgress(
     : undefined;
 }
 
+/** The sign-in link cookie's code hash, or null (the link itself is checked when it's used). */
+async function linkInProgress(
+  access: FlowAccess,
+  request: Request,
+): Promise<string | null> {
+  const sealed = await unseal(
+    access.env.AUTH_SEAL_KEYS,
+    "link",
+    readCookie(request, LINK_COOKIE, originOf(access.env)),
+    access.now,
+  );
+  const hash = sealed?.["hash"];
+  return typeof hash === "string" && hash !== "" ? hash : null;
+}
+
 // ---- the routes
+
+/**
+ * GET /signin/link?code=…: an administrator's one-time sign-in link (POST /service/signin/links).
+ * As with the claim, the code leaves the URL at once: its hash is sealed into a short-lived cookie,
+ * and the browser goes on to web's /join/link, which names the account and offers the providers
+ * (each starts with intent=account), or says the link is no good. The link is checked here (signin,
+ * 1) and its person named (the directory, 1); it's used up only when a provider answers.
+ */
+async function followLink(
+  access: FlowAccess,
+  request: Request,
+): Promise<Response> {
+  const { env, now } = access;
+  const origin = originOf(env);
+  const code = (new URL(request.url).searchParams.get("code") ?? "").slice(
+    0,
+    200,
+  );
+  const hash = code === "" ? "" : await sha256b64url(code);
+  const link =
+    hash === ""
+      ? undefined
+      : await SignInOps.liveLink(reads(env.signin), hash, now);
+  const accounts =
+    link === undefined
+      ? undefined
+      : await accountsByIds(reads(env.directory), [link.account_id]);
+  const person =
+    link === undefined ? undefined : accounts?.get(link.account_id);
+  if (link === undefined || person === undefined)
+    return redirect(errorPage("account", "link"), [
+      clearCookie(LINK_COOKIE, origin),
+    ]);
+  const ms = Math.min(LINK_MS, link.expires_at - now);
+  return redirect("/join/link?for=" + encodeURIComponent(person.login), [
+    setCookie(
+      LINK_COOKIE,
+      await seal(env.AUTH_SEAL_KEYS, "link", { hash }, ms, now),
+      origin,
+      ms / 1000,
+    ),
+  ]);
+}
 
 /** POST /signin/:provider: start a sign-in, or a link. */
 async function start(
@@ -416,11 +503,24 @@ async function start(
   const fields = await form(request);
   const asked = fields.get("intent");
   const intent: Intent =
-    asked === "link" ? "link" : asked === "claim" ? "claim" : "signin";
+    asked === "link" || asked === "claim" || asked === "account"
+      ? asked
+      : "signin";
   const next =
     intent === "claim" ? "/join/claim" : safeNext(fields.get("next"));
-  if (!sameOrigin(request, origin))
-    return redirect(errorPage(intent, "cross_site"));
+  if (!sameOrigin(request, origin)) {
+    // Started at another address of this instance (127.0.0.1 for localhost, say): the provider
+    // answers at the public origin, where this browser has no flow cookie, so it would fail as
+    // "state". Say so at the instance's own address instead.
+    const from = request.headers.get("Origin") ?? "";
+    return from !== "" && from === new URL(request.url).origin
+      ? redirect(origin + errorPage(intent, "host"))
+      : redirect(errorPage(intent, "cross_site"));
+  }
+  // Signed in already: there's nothing to sign in to. Connecting another provider is Settings →
+  // Sign-in methods (intent link) and nothing else; /signin says who they are and offers it.
+  if (intent !== "link" && (await sessionPerson(access, request)) !== undefined)
+    return redirect("/signin");
   const cookies: string[] = [];
   if (intent === "claim") {
     const hash = await sha256b64url((fields.get("code") ?? "").trim());
@@ -433,6 +533,12 @@ async function start(
         CLAIM_MS / 1000,
       ),
     );
+  }
+  // The sign-in link's code hash, from its cookie: used (and used up) when the provider answers.
+  let link: string | null = null;
+  if (intent === "account") {
+    link = await linkInProgress(access, request);
+    if (link === null) return redirect(errorPage("account", "link"));
   }
   let accountId: number | null = null;
   if (intent === "link") {
@@ -450,6 +556,7 @@ async function start(
     verifier: randomToken(),
     intent,
     accountId,
+    link,
     next,
   };
   let to: string;
@@ -504,6 +611,11 @@ async function callback(
   )
     return redirect(errorPage("signin", "state"), [done]);
   const { intent } = flow;
+  // Only a link from Settings connects an identity to someone signed in. Any other flow that comes
+  // back to a signed-in browser (started in another tab before signing in, say) changes nothing:
+  // no second sign-in, no link, and a sign-in link stays unused.
+  if (intent !== "link" && (await sessionPerson(access, request)) !== undefined)
+    return redirect("/signin", [done]);
   const error = q.get("error") ?? "";
   if (error !== "")
     return redirect(
@@ -545,6 +657,28 @@ async function callback(
         ? "/settings/sign-in?linked=" + provider.provider
         : errorPage("link", refused),
       [done],
+    );
+  }
+
+  if (intent === "account") {
+    const used = await SignInOps.useLink(
+      signin,
+      flow.link ?? "",
+      external,
+      now,
+    );
+    if ("refused" in used)
+      return redirect(errorPage("account", used.refused), [done]);
+    const opened = await openSession(access, { accountId: used.accountId });
+    if (opened === undefined)
+      return redirect(errorPage("account", "account"), [done]);
+    return redirect(
+      used.linked ? "/settings/sign-in?linked=" + provider.provider : flow.next,
+      [
+        done,
+        sessionCookie(opened, origin, now),
+        clearCookie(LINK_COOKIE, origin),
+      ],
     );
   }
 
@@ -630,6 +764,9 @@ async function join(access: FlowAccess, request: Request): Promise<Response> {
   if (pending === undefined) return redirect(errorPage("signin", "expired"));
   if (!sameOrigin(request, origin))
     return redirect(errorPage("signin", "cross_site"));
+  // Signed in since (in another tab): no second account, and no second sign-in.
+  if ((await sessionPerson(access, request)) !== undefined)
+    return redirect("/signin", [clearCookie(JOIN_COOKIE, origin)]);
   const { external } = pending;
   const fields = await form(request);
   const login = (fields.get("login") ?? "").trim();
@@ -792,7 +929,9 @@ export type { FlowAccess };
 export {
   CLAIM_COOKIE,
   FLOW_COOKIE,
+  LINK_COOKIE,
   claim,
+  followLink,
   JOIN_COOKIE,
   SESSION_COOKIE,
   callback,
