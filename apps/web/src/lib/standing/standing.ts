@@ -105,6 +105,11 @@ export interface Standing<C extends BoardCard> {
   readonly also: readonly Elsewhere<C>[];
   /** Agents counted here that have left no status at all. */
   readonly quiet: readonly AgentNow[];
+  /** Revoked agents that open cards are still assigned to: nobody is working on those for them. */
+  readonly revoked: readonly {
+    readonly agentId: number;
+    readonly cards: readonly C[];
+  }[];
   readonly assuming: readonly Assumption<C>[];
   /** Null without a first card: there is nothing to count against. */
   readonly count: Count | null;
@@ -150,13 +155,15 @@ export interface StandingInput<C extends BoardCard> {
   readonly firstAt: number | null;
   /** Whether `assignee`, as an issue file writes it, is this agent. */
   readonly isAgent: (assignee: string, agentId: number) => boolean;
+  /** Whether an agent's credentials are revoked: it can't be working, whatever it last said. */
+  readonly isRevoked: (agentId: number) => boolean;
   readonly now: number;
 }
 
 export function standingOf<C extends BoardCard>(
   input: StandingInput<C>,
 ): Standing<C> {
-  const { repoId, open, firstAt, isAgent, now } = input;
+  const { repoId, open, firstAt, isAgent, isRevoked, now } = input;
   const order = inRankOrder(open);
   const place = new Map(order.map((c, i) => [c.path, i]));
   const byPath = new Map(open.map((c) => [c.path, c]));
@@ -193,6 +200,7 @@ export function standingOf<C extends BoardCard>(
 
   const here = input.agents.filter((a) => {
     const { status } = a;
+    if (isRevoked(a.agentId)) return false;
     if (status?.issue?.repoId === repoId) return true;
     // Assigned here and saying it's on work elsewhere: perhaps this card's code lives there.
     if (open.some((c) => c.assignees.some((name) => isAgent(name, a.agentId))))
@@ -250,6 +258,13 @@ export function standingOf<C extends BoardCard>(
     rows,
     also: said.filter((x) => rankedOf(x.card) === null),
     quiet: here.filter((a) => a.status === null),
+    revoked: input.agents.flatMap(({ agentId }) => {
+      if (!isRevoked(agentId)) return [];
+      const cards = open.filter((c) =>
+        c.assignees.some((name) => isAgent(name, agentId)),
+      );
+      return cards.length === 0 ? [] : [{ agentId, cards }];
+    }),
     assuming,
     count: first === null ? null : countOf(first),
   };

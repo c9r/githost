@@ -63,6 +63,7 @@ const stand = (
   open: BoardCard[],
   agents: AgentNow[],
   firstAt: number | null = null,
+  revoked: readonly number[] = [],
 ) =>
   standingOf({
     repoId: HERE,
@@ -70,6 +71,7 @@ const stand = (
     agents,
     firstAt,
     isAgent: (name, id) => name === `a${id}`,
+    isRevoked: (id) => revoked.includes(id),
     now: NOW,
   });
 
@@ -176,6 +178,31 @@ void test("who is counted here: a status here, a card here, or something done he
   );
   // Assigned by the file, and its own status names something else: said as the file's word.
   assert.deepEqual(s.rows[1]?.assigned, ["a3"]);
+});
+
+void test("a revoked agent isn't counted or heard, and the open cards it still holds are named", () => {
+  const held = card("held", { rank: "3", assignees: ["a1"] });
+  const s = stand(
+    [move, held],
+    [
+      agent(1, { issue: at("move"), assuming: ["still true"] }),
+      agent(2, { issue: at("move") }),
+      agent(3, null, NOW),
+    ],
+    null,
+    [1, 3],
+  );
+  assert.equal(s.count?.total, 1);
+  assert.deepEqual(
+    s.rows[0]?.on.map((o) => o.agentId),
+    [2],
+  );
+  assert.deepEqual([s.assuming.length, s.quiet.length], [0, 0]);
+  // a3 holds nothing, so there's nothing to say about it.
+  assert.deepEqual(
+    s.revoked.map((r) => [r.agentId, r.cards.map((c) => c.path)]),
+    [[1, ["held"]]],
+  );
 });
 
 void test("a number names a card here, and the same number elsewhere doesn't", () => {

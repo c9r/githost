@@ -149,7 +149,7 @@ export async function readStanding(
     top === undefined || history === null ? null : putFirst(top.rank, history);
   const pulls = reviews.reviews.filter((e) => isReady(e, s.viewerId));
   const asked = summary?.decisions?.forYou ?? [];
-  const { who, named } = await peopleAndNames(
+  const { who, named, revoked } = await peopleAndNames(
     s,
     [
       ...said.agents.map((a) => a.agentId),
@@ -168,6 +168,7 @@ export async function readStanding(
     firstAt: put?.at ?? null,
     isAgent: (name, id) =>
       named(name)?.login.toLowerCase() === who(id).login.toLowerCase(),
+    isRevoked: revoked,
     now: Date.now(),
   });
   const reads = new Set(readable?.found.map((f) => f.repo.repoId) ?? []);
