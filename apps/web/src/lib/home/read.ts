@@ -3,7 +3,8 @@
 // repositories both name, from the directory in one batch each; and the conflicting paths of the
 // first few pull requests that conflict, from each one's merge box.
 //
-// Bounds, in subrequests: 5 (reviews, events, the marker; people, repositories), plus at most
+// Bounds, in subrequests: 6 (reviews, events, the marker, the decisions asked; people,
+// repositories), plus at most
 // CONFLICTS_LISTED merge boxes, plus 2 on a first run (the viewer's repositories and agents), asked
 // only when nothing waits on them.
 
@@ -11,7 +12,14 @@ import { HttpError } from "@githost/lib/http-error";
 import type * as Merge from "@githost/repo/merge";
 import * as MergeClient from "@githost/repo/merge-client";
 import * as ReadsClient from "@githost/repo/reads";
-import type { GitEvent, Kind, Mergeable, Review, ReviewState } from "../api";
+import type {
+  AskedDecisions,
+  GitEvent,
+  Kind,
+  Mergeable,
+  Review,
+  ReviewState,
+} from "../api";
 import { listOwned } from "../account/agents";
 import {
   eventIds,
@@ -21,12 +29,21 @@ import {
   type EventsAsk,
 } from "../events/read";
 import { gap } from "../gaps";
-import { feedSeen } from "../inbox/read";
-import { onRepo, people } from "../repo/collab";
+import {
+  cardOf,
+  decisionsAsked,
+  feedSeen,
+  type DecisionCard,
+  type DecisionEntry,
+} from "../inbox/read";
+import { issuePath, pullPath, runPath } from "../format";
+import { decisionPath } from "../record";
+import { onRepo, people, type People } from "../repo/collab";
 import {
   readReviews,
   repoNames,
   reviewIds,
+  type RepoNames,
   reviewRows,
   type ReviewRow,
 } from "../reviews/read";
@@ -85,6 +102,8 @@ export interface Home {
   readonly oldest: number | null;
   /** Owners' repositories the merged reads left out (past their 16 sources), in either read. */
   readonly omitted: number;
+  /** The decisions asked of the viewer, oldest asked first, and how many are open. */
+  readonly asked: AskedDecisions;
 }
 
 const STATE: Record<
@@ -155,7 +174,7 @@ export async function readHome(s: Services): Promise<Home> {
     // Main read 500 since the marker (200 without one); the merged reads page 100 at most.
     limit: gap("feed-depth", HOME_EVENTS),
   };
-  const [reviews, feed, seen] = await Promise.all([
+  const [reviews, feed, seen, decisions] = await Promise.all([
     readReviews(s, {
       filter: "all",
       state: "open",
@@ -168,13 +187,29 @@ export async function readHome(s: Services): Promise<Home> {
     }),
     readEvents(s, ask),
     feedSeen(s),
+    decisionsAsked(s),
   ]);
   const kept = shownEvents(feed, ask);
+  const held = decisions.decisions.map((entry) => ({
+    entry,
+    card: cardOf(entry),
+  }));
   const [who, repo] = await Promise.all([
-    people(s, [...reviewIds(reviews.reviews), ...eventIds(kept)]),
+    people(s, [
+      ...reviewIds(reviews.reviews),
+      ...eventIds(kept),
+      // A held decision names its asker by id alone.
+      ...held.flatMap(({ card }) => {
+        const by = card === null ? null : card.askedBy;
+        return by !== null && by.accountId !== null && by.login === null
+          ? [by.accountId]
+          : [];
+      }),
+    ]),
     repoNames(s, [
       ...reviews.reviews.map((e) => e.repoId),
       ...kept.map((e) => e.repoId),
+      ...decisions.decisions.map((d) => d.repoId),
     ]),
   ]);
   const rows = reviewRows(reviews.reviews, who, repo).flatMap((r) => {
@@ -190,6 +225,7 @@ export async function readHome(s: Services): Promise<Home> {
       null,
     ),
     omitted: Math.max(reviews.omitted ?? 0, feed.omitted ?? 0),
+    asked: askedOf(held, who, repo, decisions.total),
     events: eventRows(kept, who, repo),
     seen,
   };
@@ -252,4 +288,57 @@ export async function firstRunOf(
       (r) => r.role === "write" || r.role === "maintain" || r.role === "admin",
     ) && agents.items.length === 0
   );
+}
+
+/** Where a decision is decided: a file's page, or the pull request, issue or run it's about. */
+function decisionHref(
+  repo: string,
+  path: string,
+  subject: DecisionCard["subject"],
+): string {
+  if (subject === null) return decisionPath(repo, path);
+  if (subject.kind === "pull") return pullPath(repo, subject.number);
+  if (subject.kind === "issue") return issuePath(repo, subject.number);
+  return runPath(repo, subject.number);
+}
+
+/** The decisions asked of the viewer as Home's cards; those it can't show aren't counted. */
+function askedOf(
+  held: readonly { entry: DecisionEntry; card: DecisionCard | null }[],
+  who: People,
+  repo: RepoNames,
+  total: number,
+): AskedDecisions {
+  const items = held.flatMap(({ entry, card }) => {
+    const where = repo(entry.repoId);
+    if (card === null || where === undefined) return [];
+    const by = card.askedBy;
+    const named =
+      by === null
+        ? null
+        : by.login !== null
+          ? { login: by.login, name: by.login }
+          : by.accountId !== null
+            ? { login: who(by.accountId).login, name: who(by.accountId).login }
+            : { login: null, name: by.name ?? "" };
+    const asked = new Date(entry.askedAt).toISOString();
+    return [
+      {
+        repo: where,
+        path: entry.path,
+        page: decisionHref(where, entry.path, card.subject),
+        project: card.project,
+        title: card.title,
+        for: [],
+        asked_by:
+          named === null || named.name === ""
+            ? null
+            : { ...named, at: asked, pushed_by: null },
+        recommend: card.recommend,
+        options: [...card.options],
+        updated: new Date(card.updatedAt ?? entry.askedAt).toISOString(),
+      },
+    ];
+  });
+  return { items, total: total - (held.length - items.length) };
 }

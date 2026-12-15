@@ -3,6 +3,7 @@
 import { queryString as query } from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Issues from "../issues/issues.ts";
+import type * as ViewsFile from "./record-views-file.ts";
 import type * as Record_ from "./record.ts";
 
 /** `GET /record`: the root's page, or `project`'s. */
@@ -96,6 +97,8 @@ async function readBoard(
   filter: {
     readonly project?: string | undefined;
     readonly due?: string | undefined;
+    /** A view's written query (@githost/lib/view-query). */
+    readonly q?: string | undefined;
   } = {},
 ): Promise<Record_.Board> {
   return (
@@ -104,9 +107,43 @@ async function readBoard(
       repoId,
       "GET",
       "/record/board" +
-        query({ project: filter.project ?? null, due: filter.due ?? null }),
+        query({
+          project: filter.project ?? null,
+          due: filter.due ?? null,
+          q: filter.q ?? null,
+        }),
     )
   ).json<Record_.Board>();
+}
+
+/** `GET /record/board?layout=list`: a roadmap's list, a page at a time (`after` a page's `next`). */
+async function readBoardList(
+  access: CollabAccess,
+  repoId: number,
+  filter: {
+    readonly project?: string | undefined;
+    /** A view's written query (@githost/lib/view-query). */
+    readonly q?: string | undefined;
+    /** Add the open cards with neither date, after the dated ones. */
+    readonly undated?: boolean | undefined;
+    readonly after?: string | undefined;
+  } = {},
+): Promise<Record_.BoardList> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/record/board" +
+        query({
+          layout: "list",
+          project: filter.project ?? null,
+          q: filter.q ?? null,
+          include: filter.undated === true ? "undated" : null,
+          after: filter.after ?? null,
+        }),
+    )
+  ).json<Record_.BoardList>();
 }
 
 /** `GET /record/similar?title=`. */
@@ -123,7 +160,7 @@ async function similarIssues(
 /** A comment's reach as the wire carries it: account id to "now" or "send". */
 type WireReach = { readonly [accountId: string]: Issues.ReachChoice };
 
-/** `POST /record/issues`: state, assignees and labels optional. */
+/** `POST /record/issues`: state, parent, assignees and labels optional. */
 async function openIssueFile(
   access: CollabAccess,
   repoId: number,
@@ -187,6 +224,35 @@ async function renameBoardColumn(
   ).json<Record_.ColumnsWritten>();
 }
 
+/** `GET /record/views?project=`: the views the project's page shows. */
+async function readViews(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+): Promise<Record_.Views> {
+  return (
+    await callRepo(access, repoId, "GET", "/record/views" + query({ project }))
+  ).json<Record_.Views>();
+}
+
+/** `POST /record/views?project=`: one change to the project's views, one commit. */
+async function changeViews(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+  change: ViewsFile.ViewOp,
+): Promise<Record_.ViewsWritten> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      "/record/views" + query({ project }),
+      change,
+    )
+  ).json<Record_.ViewsWritten>();
+}
+
 /** `POST /record/promote`: a checklist item made a child issue; `title` defaults to the item. */
 async function promoteItem(
   access: CollabAccess,
@@ -242,9 +308,12 @@ export {
   commentOnFile,
   editIssueFile,
   promoteItem,
+  readViews,
+  changeViews,
   addBoardColumn,
   renameBoardColumn,
   deleteCommentFile,
   readBoard,
+  readBoardList,
   similarIssues,
 };

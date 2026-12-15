@@ -135,6 +135,20 @@ async function depsFor(call: RestCall, caller: RestCaller): Promise<Deps> {
     reads: { RepoService: env.RepoService, token: readsToken },
     repo: { get: async (ref) => await RepoClient.get(repo, ref.repoId) },
     collab: repo,
+    code: async () => ({
+      RepoService: env.RepoService,
+      claim: await serviceClaim(
+        env.SERVICE_KEYS,
+        {
+          callee: "repo",
+          purpose: "code",
+          acting:
+            seal === undefined ? { kind: "anonymous" } : { kind: "on", seal },
+          rid: caller.rid,
+        },
+        caller.now,
+      ),
+    }),
     inbox: { InboxDomain: env.InboxDomain, token: seal },
     viewer:
       caller.principal === undefined

@@ -1817,6 +1817,45 @@ export class InboxDomain {
       /^\/mutes\/(repo|thread|subject)\/[^/]+$/.test(path)
     )
       return new Response(null, { status: 204 });
+    // The decisions asked of ada: a decision file, and a merge the Decisions aspect holds for her.
+    if (request.method === "GET" && path === "/decisions")
+      return json({
+        decisions: [
+          {
+            repoId: 7,
+            path: "decisions/csv-dialect.md",
+            v: 2,
+            open: true,
+            askedAt: now - 5 * 60 * 60 * 1000,
+            card: {
+              kind: "file",
+              title: "Which CSV dialect do we parse?",
+              project: "parser",
+              options: ["RFC 4180", "Excel"],
+              recommend: "RFC 4180",
+              askedBy: { accountId: null, name: "Grace Hopper" },
+              updatedAt: now - 4 * 60 * 60 * 1000,
+            },
+          },
+          {
+            repoId: 7,
+            path: "decision/41",
+            v: 1,
+            open: true,
+            askedAt: now - 60 * 60 * 1000,
+            card: {
+              kind: "merge",
+              title: "Merge Parse quoted fields",
+              question: "Merge it into main?",
+              subject: { kind: "pull", number: 3 },
+              askedBy: { accountId: 2 ** 40 + 1, name: null },
+              handedBy: null,
+              updatedAt: now - 60 * 60 * 1000,
+            },
+          },
+        ],
+        total: 2,
+      });
     if (path === "/messages") return json({ messageId: "m2" });
     if (
       request.method === "POST" &&

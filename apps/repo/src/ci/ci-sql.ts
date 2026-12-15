@@ -9,6 +9,7 @@ import migration0002 from "../../migrations/ci/0002-runs.sql";
 import migration0003 from "../../migrations/ci/0003-dispatches.sql";
 import migration0004 from "../../migrations/ci/0004-registrations.sql";
 import migration0005 from "../../migrations/ci/0005-job-perms.sql";
+import migration0006 from "../../migrations/ci/0006-reruns.sql";
 import type * as Merge from "../merge/merge.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
@@ -19,6 +20,7 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 3, name: "dispatches", sql: migration0003 },
   { aspect: "ci", version: 4, name: "registrations", sql: migration0004 },
   { aspect: "ci", version: 5, name: "job-perms", sql: migration0005 },
+  { aspect: "ci", version: 6, name: "reruns", sql: migration0006 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */

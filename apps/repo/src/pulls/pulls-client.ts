@@ -144,12 +144,26 @@ async function listReviews(
   ).json<Repo.Page<Pulls.ReviewVal>>();
 }
 
+/** Reach as the wire carries it: account id to "now" or "send" (issues-reach.ts parseReach). */
+type WireReach = { readonly [accountId: string]: Issues.ReachChoice };
+
+/** A line comment as sent: its `reach` on the wire. */
+type WireLineComment = Omit<Pulls.ReviewCommentCreate, "reach"> & {
+  readonly reach?: WireReach | undefined;
+};
+
+/** A review as sent: its and its comments' `reach` on the wire. */
+type WireReview = Omit<Pulls.ReviewCreate, "reach" | "comments"> & {
+  readonly reach?: WireReach | undefined;
+  readonly comments?: readonly WireLineComment[] | undefined;
+};
+
 /** `POST /pulls/:n/reviews`: submitted with an event, else the caller's pending review. */
 async function submitReview(
   access: CollabAccess,
   repoId: number,
   number: number,
-  review: Pulls.ReviewCreate,
+  review: WireReview,
 ): Promise<Pulls.ReviewVal> {
   return (
     await callRepo(
@@ -173,12 +187,12 @@ async function pendingReview(
   ).json<Pulls.PendingReviewVal>();
 }
 
-/** `POST /pulls/:n/reviews/pending/comments`. */
+/** `POST /pulls/:n/reviews/pending/comments`. Mentions and reach are asked at submit. */
 async function addPendingComment(
   access: CollabAccess,
   repoId: number,
   number: number,
-  comment: Pulls.ReviewCommentCreate,
+  comment: Omit<Pulls.ReviewCommentCreate, "mentions" | "reach">,
 ): Promise<Pulls.PendingReviewVal> {
   return (
     await callRepo(
@@ -191,12 +205,70 @@ async function addPendingComment(
   ).json<Pulls.PendingReviewVal>();
 }
 
+/** `PATCH /pulls/:n/reviews/pending/comments/:id`: a draft comment's new body. */
+async function editPendingComment(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  commentId: number,
+  body: string,
+): Promise<Pulls.PendingReviewVal> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "PATCH",
+      pullPath(number) + "/reviews/pending/comments/" + String(commentId),
+      { body },
+    )
+  ).json<Pulls.PendingReviewVal>();
+}
+
+/** `DELETE /pulls/:n/reviews/pending/comments/:id`: remove a draft comment. */
+async function deletePendingComment(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  commentId: number,
+): Promise<Pulls.PendingReviewVal> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "DELETE",
+      pullPath(number) + "/reviews/pending/comments/" + String(commentId),
+    )
+  ).json<Pulls.PendingReviewVal>();
+}
+
+/** `POST /pulls/:n/suggestions`: apply review comments' suggestions as one commit on the head branch. */
+async function applySuggestions(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  comments: readonly number[],
+  commitMessage?: string,
+): Promise<{ sha: string; applied: number[]; revision: number }> {
+  return (
+    await callRepo(access, repoId, "POST", pullPath(number) + "/suggestions", {
+      comments,
+      ...(commitMessage === undefined ? {} : { commit_message: commitMessage }),
+    })
+  ).json<{ sha: string; applied: number[]; revision: number }>();
+}
+
 /** `POST /pulls/:n/reviews/pending/events`: submit the pending review. */
 async function submitPending(
   access: CollabAccess,
   repoId: number,
   number: number,
-  submit: { readonly event: Pulls.ReviewVerdict; readonly body?: string },
+  submit: {
+    readonly event: Pulls.ReviewVerdict;
+    readonly body?: string;
+    /** Whom the whole review mentions, and how they hear it. */
+    readonly mentions?: readonly number[];
+    readonly reach?: WireReach;
+  },
 ): Promise<Pulls.ReviewVal> {
   return (
     await callRepo(
@@ -287,7 +359,7 @@ async function commentOnLine(
   access: CollabAccess,
   repoId: number,
   number: number,
-  comment: Pulls.ReviewCommentCreate,
+  comment: WireLineComment,
 ): Promise<Pulls.ReviewCommentVal> {
   return (
     await callRepo(
@@ -458,6 +530,7 @@ async function restoreVersion(
   await callRepo(access, repoId, "POST", "/pulls/versions/restore", restore);
 }
 
+export type { WireReach, WireLineComment, WireReview };
 export {
   listPulls as list,
   openPull as open,
@@ -469,6 +542,9 @@ export {
   submitReview,
   pendingReview,
   addPendingComment,
+  applySuggestions,
+  editPendingComment,
+  deletePendingComment,
   submitPending,
   discardPending,
   editReview,
