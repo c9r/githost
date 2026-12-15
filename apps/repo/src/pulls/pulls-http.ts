@@ -449,6 +449,16 @@ async function routePulls(
       const pull =
         PullsSql.selectRow(sql, number()) ??
         notFound("pull request " + String(number()) + " not found");
+      // A proposal (refs/for) has no branch to commit to: its author pushes the change instead.
+      if (pull.topic !== null)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message:
+            "this pull request has no head branch: apply the suggestion locally and push to refs/for/" +
+            pull.baseRef +
+            " again",
+        });
       // Whoever may push to the head branch may apply suggestions to it.
       const answer = await can(access, "contents:write", {
         ref: "refs/heads/" + pull.headRef,

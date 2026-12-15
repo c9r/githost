@@ -187,6 +187,11 @@ export type ReceiveLine =
          * `<text>: <origin>/<owner>/<name><path>`, the name as the client pushed to it).
          */
         link?: { text: string; path: string };
+        /**
+         * The pull requests a push to refs/for opened or updated, one line each after the messages
+         * and before the link, written as `link` is (≤ MAX_PROPOSALS of them).
+         */
+        links?: { text: string; path: string }[];
       };
     };
 

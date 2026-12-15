@@ -517,6 +517,7 @@ describe("ci/dispatch", () => {
             maintainerCanModify: true,
             waitingOn: { kind: "reviewers", accounts: [] },
             authorChain: [],
+            topic: null,
           });
           return number;
         };
@@ -1868,6 +1869,7 @@ describe("a fork's runs", () => {
             maintainerCanModify: false,
             waitingOn: { kind: "reviewers", accounts: [] },
             authorChain: chain,
+            topic: null,
           });
           RecordEvent.event(
             context,

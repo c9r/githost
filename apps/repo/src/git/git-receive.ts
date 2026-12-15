@@ -13,8 +13,9 @@
 //   ref (or all, atomic) with their compare-and-swap, the pack recorded, `refs.pushed` events, and
 //   the usage settle enqueued. A push that applied nothing leaves its pack to collection.
 //
-// Not yet here, each refused or skipped plainly: refs/for/* reviews (the pulls aspect's), push hooks
-// (no registration yet: no HookSpec, no hooks call), and `-o session=` provenance.
+// refs/for/<branch>: each opens or updates a pull request in commit's transaction (git-propose.ts),
+// at most Pulls.MAX_PROPOSALS a push; the ref itself is never stored. Not yet here, skipped
+// plainly: push hooks (no registration yet: no HookSpec, no hooks call).
 //
 // Interleaving: start awaits the Tenant twice. Requests run meanwhile; nothing here is read across
 // those awaits except the live packs and HEAD, read after the last one.
@@ -46,6 +47,9 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "../refs/refs.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
+import * as Pulls from "../pulls/pulls.ts";
+import { pusherOf } from "../repo/acting.ts";
+import * as GitPropose from "./git-propose.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -63,9 +67,16 @@ import {
   refusalOf,
 } from "./git.ts";
 
-/** refs/for/<branch> opens a pull request: the pulls aspect's, which hasn't joined the push yet. */
+/** An import's refs/for refs: an import brings history, and opens no pull request (G-89). */
 const REVIEWS_NOT_YET =
   "refs/for/* reviews aren't served by this host yet; push a branch and open a pull request";
+
+const FOR = "refs/for/";
+/** Main's words for a refs/for ref that names no branch, and for deleting one. */
+const BAD_PROPOSAL = "bad pull request ref; push to refs/for/<branch>";
+const NOTHING_TO_DELETE = "nothing to delete: refs/for/* is not stored";
+const NOT_A_COMMIT = "a pull request must point to a commit";
+const TOO_MANY_PROPOSALS = `this host accepts at most ${String(Pulls.MAX_PROPOSALS)} refs/for refs in one push`;
 
 const PUSH_AGAIN = "push again";
 /** A push past its upload window: what happened and the limit, and nothing more. */
@@ -203,6 +214,13 @@ async function startReceive(
         TOO_MANY_UPDATES,
       ),
     };
+  // Each refs/for ref opens or updates a pull request in commit's one transaction: past the
+  // bound, the whole push is refused before any is checked.
+  if (
+    req.commands.filter((c) => c.ref.startsWith(FOR)).length >
+    Pulls.MAX_PROPOSALS
+  )
+    return { report: refusedAll(req.commands, [], TOO_MANY_PROPOSALS) };
   const refused: RefReport[] = [];
   const allowed: EngineCommand[] = [];
   const bypass: string[] = [];
@@ -212,9 +230,11 @@ async function startReceive(
       ? { error: "funny refname" }
       : seen.has(c.ref)
         ? { error: "duplicate ref" }
-        : c.ref.startsWith("refs/for/")
-          ? { error: REVIEWS_NOT_YET }
-          : await refCheck(once, c);
+        : c.ref.startsWith(FOR) && Pulls.proposalTarget(c.ref) === null
+          ? { error: BAD_PROPOSAL }
+          : c.ref.startsWith(FOR) && c.new === ZERO_OID
+            ? { error: NOTHING_TO_DELETE }
+            : await refCheck(once, c);
     seen.add(c.ref);
     if ("error" in checked) refused.push({ ref: c.ref, error: checked.error });
     else {
@@ -453,7 +473,14 @@ function applyReceive(
     const refusals: RefReport[] = [];
     const going: Refs.Command[] = [];
     const bypass = new Set(req.bypass);
+    // refs/for refs become pull requests, never refs: protection and path grants are a branch's.
+    const proposing: Command[] = [];
     for (const c of req.commands) {
+      if (c.ref.startsWith(FOR)) {
+        if (facts.tips.get(c.new)?.kind === "commit") proposing.push(c);
+        else refusals.push({ ref: c.ref, error: NOT_A_COMMIT });
+        continue;
+      }
       const error = updateRefusal(
         c,
         facts,
@@ -474,7 +501,10 @@ function applyReceive(
           changed: changed.get(c.ref) ?? null,
         });
     }
-    if (going.length === 0 || (req.atomic && refusals.length > 0))
+    if (
+      going.length + proposing.length === 0 ||
+      (req.atomic && refusals.length > 0)
+    )
       return end("push refused", "atomic push failed", "ok", refusals);
 
     const claims = decidingClaims(access.claims);
@@ -496,8 +526,21 @@ function applyReceive(
       chain: subject.chain,
       login: subject.login,
     };
-    const results = RefsOps.apply(access, going, write, now, req.atomic);
+    const results =
+      going.length === 0
+        ? []
+        : RefsOps.apply(access, going, write, now, req.atomic);
     const applied = going.filter((_, i) => results[i]?.ok === true);
+    // An atomic push whose update failed applies nothing, its proposals included (main's).
+    const proposed = proposeAll(
+      access,
+      req,
+      proposing,
+      facts,
+      write,
+      req.atomic && results.some((r) => !r.ok),
+      now,
+    );
     // Provenance: the pack's commits are this push's (pushed_by), each first one kept, in the
     // transaction that moved the refs naming them, with the ref that carried each (provenance-ops).
     // A push that moved nothing attributes nothing.
@@ -571,7 +614,7 @@ function applyReceive(
             actor.accountId,
             now,
           );
-    if (applied.length > 0 && o.stored) {
+    if ((applied.length > 0 || proposed.opened > 0) && o.stored) {
       PacksSql.insert(
         sql,
         {
@@ -606,13 +649,98 @@ function applyReceive(
         ...results.map((r): RefReport =>
           r.ok ? { ref: r.name, ok: true } : { ref: r.name, error: r.reason },
         ),
+        ...proposed.refs,
       ],
       ...(told.lines.length + fanout.lines.length === 0
         ? {}
         : { messages: [...fanout.lines, ...told.lines] }),
       ...(told.link === null ? {} : { link: told.link }),
+      ...(proposed.links.length === 0 ? {} : { links: proposed.links }),
     };
   });
+}
+
+/** What a push's refs/for refs did: each ref's report, a link per pull, and how many took. */
+interface ProposedAll {
+  readonly refs: readonly RefReport[];
+  readonly links: { text: string; path: string }[];
+  readonly opened: number;
+}
+
+/**
+ * The push's refs/for refs, each opening or updating its pull request (git-propose.ts) in its own
+ * savepoint inside the push's transaction, so one refused (a base that isn't a branch, nothing to
+ * merge, a title too long) refuses only its ref. `refuseAll`: an atomic push that applied nothing.
+ * A signed-out push never gets here (start's can()).
+ */
+function proposeAll(
+  access: Repo.ContextAccess,
+  req: ReceiveCommit,
+  proposing: readonly Command[],
+  facts: PushFacts,
+  write: Refs.Write,
+  refuseAll: boolean,
+  now: number,
+): ProposedAll {
+  const acting = pusherOf(access, write);
+  if (proposing.length === 0) return { refs: [], links: [], opened: 0 };
+  if (refuseAll || acting === null)
+    return {
+      refs: proposing.map((c) => ({ ref: c.ref, error: "atomic push failed" })),
+      links: [],
+      opened: 0,
+    };
+  const refs: RefReport[] = [];
+  const links: { text: string; path: string }[] = [];
+  for (const c of proposing) {
+    const target = Pulls.proposalTarget(c.ref);
+    if (target === null) {
+      refs.push({ ref: c.ref, error: BAD_PROPOSAL });
+      continue;
+    }
+    const base = target.base;
+    try {
+      const done = access.context.storage.transactionSync(() =>
+        GitPropose.propose(
+          access,
+          acting,
+          {
+            base,
+            topic: target.topic ?? req.propose.topic ?? "",
+            head: c.new,
+            title:
+              req.propose.title ??
+              facts.tips.get(c.new)?.subject ??
+              "Pull request for " + base,
+            description: req.propose.description,
+            pastPaths:
+              pathRefusal(req.scopes, facts.outside.get(c.ref), (oid) =>
+                RefsSql.wasTip(sql, oid),
+              ) !== null,
+          },
+          now,
+        ),
+      );
+      refs.push({ ref: c.ref, ok: true });
+      links.push({
+        text:
+          (done.created ? "Opened" : "Updated") +
+          " pull request #" +
+          String(done.number) +
+          " (" +
+          c.ref +
+          ")",
+        path: "/pull/" + String(done.number),
+      });
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status >= 500) throw error;
+      refs.push({
+        ref: c.ref,
+        error: "pull request failed: " + error.message,
+      });
+    }
+  }
+  return { refs, links, opened: links.length };
 }
 
 /** The receive a commit is for (RepoService sets it): lets the commit present its start's claim. */

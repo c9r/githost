@@ -606,6 +606,8 @@ function mayReopen(access: Repo.ContextAccess, row: IssuesSql.IssueRow): void {
   if (pull === undefined) return;
   if (pull.mergedAt !== null)
     invalid("a merged pull request cannot be reopened");
+  // A proposal heads no branch, so no push moves it with others.
+  if (pull.topic !== null) return;
   const heads = PullsSql.selectOpenPullsWithHead(
     sql,
     pull.headRepoId,
@@ -614,9 +616,7 @@ function mayReopen(access: Repo.ContextAccess, row: IssuesSql.IssueRow): void {
   );
   if (heads.length >= MAX_TRACKING)
     invalid(
-      "a branch heads at most " +
-        String(MAX_TRACKING) +
-        " open pull requests",
+      "a branch heads at most " + String(MAX_TRACKING) + " open pull requests",
     );
 }
 
@@ -653,7 +653,8 @@ function applyIssueEdit(
       !triage
     )
       forbidden("labels, assignees and milestones need triage access");
-    if (patch.state === "open" && row.state === "closed") mayReopen(access, row);
+    if (patch.state === "open" && row.state === "closed")
+      mayReopen(access, row);
     const changes: { [key: string]: Events.Json } = {};
     if (title !== undefined && title !== row.title) {
       keep(

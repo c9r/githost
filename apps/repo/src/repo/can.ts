@@ -570,6 +570,13 @@ function checkRef(
     if (ref.startsWith("refs/for/")) return null;
     if (ref.startsWith("refs/reviews/"))
       refuse(403, "forbidden", "refs/reviews/* is managed by the server");
+    // Advertised from the pulls (git-sql.ts): a stored one would show twice.
+    if (ref.startsWith("refs/pull/"))
+      refuse(
+        403,
+        "forbidden",
+        "refs/pull/* is the pull requests': push to refs/for/<branch> to propose a change",
+      );
   }
   // Main held every Bot to this, a CI job's token among them: a job has no ended work of its own.
   const ended =

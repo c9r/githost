@@ -169,7 +169,8 @@ const isTip = (v: unknown): v is TipInfo =>
   typeof v.oid === "string" &&
   typeof v.kind === "string" &&
   isNullableString(v.peeled) &&
-  (v.workflows === undefined || typeof v.workflows === "boolean");
+  (v.workflows === undefined || typeof v.workflows === "boolean") &&
+  (v.subject === undefined || typeof v.subject === "string");
 const isCut = (v: unknown): v is { bottom: string[]; heads: string[] } =>
   isRecord(v) && isStrings(v.bottom) && isStrings(v.heads);
 const isProtect = (v: unknown): v is ProtectCheck =>

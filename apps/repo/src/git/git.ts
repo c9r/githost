@@ -155,6 +155,18 @@ interface ReceiveCommit {
   readonly outcome: ReceiveOutcome;
   /** The push's `-o session=`, validated and normalized by RepoService; null without one. */
   readonly session: string | null;
+  /** The push's `-o title=`, `-o description=` and `-o topic=`, for its refs/for refs. */
+  readonly propose: ProposeOptions;
+}
+
+/**
+ * What a push's options say of the pull requests its refs/for refs open or update (main's): each
+ * the last one given, null without. An empty title is none (the commit's subject names the pull).
+ */
+interface ProposeOptions {
+  readonly title: string | null;
+  readonly description: string | null;
+  readonly topic: string | null;
 }
 
 /**
@@ -192,6 +204,7 @@ export type {
   ReceiveCommit,
   ReceiveOutcome,
   PushChanged,
+  ProposeOptions,
   ReceiveStart,
   ReceiveStarted,
   RefReport,

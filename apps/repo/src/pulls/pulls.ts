@@ -21,6 +21,46 @@ const MAX_TRACKING = 100;
 const MAX_REVIEW_COMMENTS = 100;
 
 /**
+ * The most refs/for refs one push carries: each opens or updates a pull request in the push's one
+ * transaction, so the bound keeps its work fixed (main's MAX_REVIEW_REFS). Past it the whole push
+ * is refused before anything is checked.
+ */
+const MAX_PROPOSALS = 20;
+
+/** The ref a proposal's head is fetched at, and named by in the API (it has no branch). */
+function proposalRef(number: number): string {
+  return "pull/" + String(number) + "/head";
+}
+
+/** Where a push to refs/for/<branch>[%topic=<t>] proposes to: the base branch and the ref's topic. */
+interface ProposalTarget {
+  /** The base branch's short name. */
+  readonly base: string;
+  /** `%topic=` in the ref, or null for none (the push's `-o topic=` then, else ''). */
+  readonly topic: string | null;
+}
+
+/**
+ * refs/for/<branch>[%topic=<t>,...] → its base and topic (main's reviewTarget); null for a ref
+ * that isn't one, or names no branch. A base under refs/ must be a branch: a pull's base is one.
+ */
+function proposalTarget(ref: string): ProposalTarget | null {
+  const FOR = "refs/for/";
+  if (!ref.startsWith(FOR)) return null;
+  let rest = ref.slice(FOR.length);
+  let topic: string | null = null;
+  const pct = rest.indexOf("%");
+  if (pct >= 0) {
+    for (const kv of rest.slice(pct + 1).split(","))
+      if (kv.startsWith("topic=")) topic = kv.slice("topic=".length);
+    rest = rest.slice(0, pct);
+  }
+  if (rest.startsWith("refs/heads/")) rest = rest.slice("refs/heads/".length);
+  if (rest === "" || rest.startsWith("refs/")) return null;
+  return { base: rest, topic };
+}
+
+/**
  * One side of a pull: a branch and the commit it pointed at when last read. The repository is an
  * id: the front resolves its owner and name in its one directory read, so a fork renamed never
  * rewrites a pull's rows.
@@ -447,8 +487,12 @@ export type {
   PullPageRead as PageRead,
   PullView as View,
   PullVerdicts as Verdicts,
+  ProposalTarget,
 };
 export {
+  MAX_PROPOSALS,
+  proposalRef,
+  proposalTarget,
   MAX_TRACKING,
   VIEW_PAGE,
   MAX_REVIEW_COMMENTS,
