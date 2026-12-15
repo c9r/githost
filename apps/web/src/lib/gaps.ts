@@ -56,9 +56,9 @@ export const GAPS = {
   },
   "recent-pushes": {
     missing:
-      "the repository's newest ref updates (the log reads oldest-first after a seq)",
+      "the repository's newest ref updates: GET /log serves them newest first, but refs-client has only logAfter",
     meanwhile: 'no "Compare & pull request" for the viewer\'s recent pushes',
-    closes: "plat-actors (GET /log newest first, or `before`)",
+    closes: "plat-actors (refs-client: a newest-first log read, GET /log?before=&limit=)",
   },
   "issue-files": {
     missing: "the record's issue files, listed with the database's issues",
