@@ -11,6 +11,8 @@
     "./commits-client": "./src/commits/commits-client.ts",
     "./decisions": "./src/decisions/decisions.ts",
     "./decisions-client": "./src/decisions/decisions-client.ts",
+    "./forks": "./src/forks/forks.ts",
+    "./forks-client": "./src/forks/forks-client.ts",
     "./inbox": "./src/inbox/index.ts",
     "./issues": "./src/issues/issues.ts",
     "./issues-client": "./src/issues/issues-client.ts",

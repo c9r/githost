@@ -1,6 +1,7 @@
 // The stored aspect: aspects add bytes inside their own transactions, and the payer's Tenant hears
 // them coalesced, as one idempotent settle per drain, resent unchanged after a failure.
 import { runInDurableObject } from "cloudflare:test";
+import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
@@ -28,6 +29,7 @@ async function repo(failures = 0): Promise<{
   const settles: Usage.SettleBody[] = [];
   let left = failures;
   const ports: Repo.Ports = {
+    forks: unusedForks,
     runner: NO_RUNNER,
     tenant: {
       role: async () => ({

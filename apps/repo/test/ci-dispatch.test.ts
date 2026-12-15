@@ -4,6 +4,7 @@ import type * as Repo from "../src/repo/repo.ts";
 import * as ActsSql from "../src/acts/acts-sql.ts";
 import { actBy, actOf, byOf } from "./fixtures/acts.ts";
 import { runInDurableObject } from "cloudflare:test";
+import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
@@ -93,6 +94,7 @@ async function world(): Promise<World> {
   };
   await runInDurableObject(stub, (instance: RepoDomain) => {
     instance.ports = {
+      forks: unusedForks,
       tenant: {
         role: (_t, q) =>
           w.roles.has(q.accountId)

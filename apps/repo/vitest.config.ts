@@ -42,6 +42,7 @@ export default defineConfig({
             useSQLite: true,
           },
           InboxDomain: { className: "InboxDomain", useSQLite: true },
+          NetworkDomain: { className: "NetworkDomain", useSQLite: true },
         },
         // The directory, which RepoService resolves names in (test/directory.ts applies its schema).
         d1Databases: ["directory"],

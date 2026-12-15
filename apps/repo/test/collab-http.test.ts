@@ -3,6 +3,7 @@
 import * as Acts from "../src/acts/acts.ts";
 import { actOf } from "./fixtures/acts.ts";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
@@ -28,6 +29,7 @@ import { PROTECTION_FIXTURES } from "./fixtures/protection.ts";
 import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
 import { COMMITS_FIXTURES } from "./fixtures/commits.ts";
 import { WATCHES_FIXTURES } from "./fixtures/watches.ts";
+import { FORKS_FIXTURES } from "./fixtures/forks.ts";
 import { OVERLAP_FIXTURES } from "./fixtures/overlap.ts";
 import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
@@ -59,6 +61,7 @@ function fakes(
     calls,
     told,
     ports: {
+      forks: unusedForks,
       runner: NO_RUNNER,
       tenant: {
         role: async (_t, q) => {
@@ -825,6 +828,7 @@ describe("the collab fixtures, replayed against the Domain", () => {
     ...Object.values(COMMITS_FIXTURES),
     ...Object.values(WATCHES_FIXTURES),
     ...Object.values(OVERLAP_FIXTURES),
+    ...Object.values(FORKS_FIXTURES),
   ]) {
     it(f.name, async () => {
       const stub = await world();

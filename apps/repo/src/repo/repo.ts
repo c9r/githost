@@ -8,6 +8,7 @@
 // These are Repo's own shapes. GitHub's REST and webhook shapes are built from them by
 // @githost/github-shapes, in the fronts and in the webhook delivery consumer, never here.
 
+import type * as ForksPort from "../forks/forks-port.ts";
 import type {
   DurableObjectNamespace,
   DurableObjectState,
@@ -241,6 +242,7 @@ interface RepoPorts {
   readonly inbox: Inbox.Port;
   readonly engine: Engine.Port;
   readonly runner: Runner.Port;
+  readonly forks: ForksPort.Port;
 }
 
 /** For ops inside the Domain: the context, and who is asking (undefined: anonymous, or queued work). */
