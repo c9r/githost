@@ -1,7 +1,12 @@
 // Billing beyond its fixtures: a person buys "team" through Checkout, Stripe's signed event moves
 // the plan once the queue re-reads the subscription, a repeat is a duplicate, and an event that
 // isn't the account's is refused. Stripe is test/fake-stripe.ts.
-import { SELF, env, runDurableObjectAlarm } from "cloudflare:test";
+import {
+  SELF,
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as BillingSignature from "../../src/billing/billing-signature.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
@@ -242,6 +247,17 @@ describe("billing", () => {
       ),
     ).toBe("/settings/billing");
     expect((await call("person", "agent", "GET", "/notice")).status).toBe(403);
+    // Each notice reached the person's Inbox as its own AccountNotice thread.
+    await runDurableObjectAlarm(stubOf("person"));
+    const delivered = (
+      await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person))
+    )
+      .filter((d) => d.path === "/deliver")
+      .map((d) => [field(d.body, "subject", "type"), field(d.body, "reason")]);
+    expect(delivered).toEqual([
+      ["AccountNotice", "account"],
+      ["AccountNotice", "account"],
+    ]);
   });
 
   it("refuses an event that isn't the account's, a bad signature, and others' reads", async () => {
@@ -328,5 +344,51 @@ describe("billing", () => {
       status: 201,
       body: { url: "https://billing.stripe.test/cus_" + String(ACCOUNTS.org) },
     });
+  });
+
+  it("delivers an organization's notice to every owner, a page at a time", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    expect((await construct("org")).status).toBe(201);
+    // Nine more owners than the person: two pages.
+    const others = Array.from({ length: 9 }, (_, i) => 9000 + i);
+    await runInDurableObject(
+      env.TenantDomain.getByName("t" + String(ACCOUNTS.org)),
+      async (_instance, state) => {
+        const owners = (await state.storage.get<number[]>("owners")) ?? [];
+        await state.storage.put("owners", [...owners, ...others]);
+      },
+    );
+    // A failed payment at the org: its notice goes to every owner.
+    await call("org", "person", "POST", "/billing/checkout", {
+      plan: "team",
+      successUrl: "http://127.0.0.1/a",
+      cancelUrl: "http://127.0.0.1/b",
+    });
+    const failed = await deliver({
+      id: "evt_org",
+      type: "invoice.payment_failed",
+      data: {
+        object: {
+          customer: "cus_" + String(ACCOUNTS.org),
+          parent: {
+            subscription_details: {
+              subscription: "sub_past_due_" + String(ACCOUNTS.org),
+              metadata: { githost_account_id: String(ACCOUNTS.org) },
+            },
+          },
+        },
+      },
+    });
+    expect(field(failed.body, "outcome")).toBe("queued");
+    // The event, then the notice's two pages (each alarm drains what is due).
+    for (let i = 0; i < 4; i++) await runDurableObjectAlarm(stubOf("org"));
+    for (const id of [ACCOUNTS.person, ...others]) {
+      const sent = (await sentTo(env.InboxDomain, "i" + String(id))).filter(
+        (d) => d.path === "/deliver",
+      );
+      expect(sent.map((d) => field(d.body, "event"))).toEqual([
+        "notice:" + String(ACCOUNTS.org) + ":billing:evt_org",
+      ]);
+    }
   });
 });
