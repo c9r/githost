@@ -100,7 +100,8 @@ export type DecidedBy = {
   sha: string;
   at: string;
   author: Who;
-  pusher: { login: string; kind: string; at: string } | null;
+  /** `at`: when it was pushed, where that's known (null from repo, which keeps who, not when). */
+  pusher: { login: string; kind: string; at: string | null } | null;
 };
 /** A commit's author as the record reads it: the claimed login (null when the email claims none), and who pushed it when that was someone else. */
 export type DecisionAuthor = {
