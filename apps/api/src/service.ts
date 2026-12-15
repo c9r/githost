@@ -841,6 +841,23 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
       ? await RecordOps.getIssueSchema(call, owner, name)
       : await RecordOps.getValueCounts(call, owner, name);
   }
+  // Issue files opened, one or several in one commit (the gateway's POST /conversations), in the
+  // owner form or as the web names a repository (/api/repos/:owner%2Fname/conversations).
+  if (routing.request.method === "POST") {
+    if (
+      s.length === 3 &&
+      owner !== undefined &&
+      name !== undefined &&
+      area === "conversations"
+    )
+      return await RecordOps.postConversations(call, owner, name);
+    if (s.length === 2 && full.length === 2 && name === "conversations")
+      return await RecordOps.postConversations(
+        call,
+        full[0] ?? "",
+        full[1] ?? "",
+      );
+  }
   if (
     s.length === 3 &&
     owner !== undefined &&
