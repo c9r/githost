@@ -269,7 +269,11 @@ export interface ArchivedRef {
   archived_at: string;
   expires_at: string;
   /** Who made the update that replaced it, from its ref log row. */
-  archived_by?: { login: string; type: "User" | "Bot"; agent_owner?: { login: string } | null } | null;
+  archived_by?: {
+    login: string;
+    type: "User" | "Bot";
+    agent_owner?: { login: string } | null;
+  } | null;
   reason?: "force_push" | "deletion" | "restore";
 }
 /** A page of kept tips, and the `before` cursor of the next page (from the Link header), or null. */
@@ -1680,7 +1684,10 @@ export function api(
     /** Whether a branch exists (`GET …/branches/{branch}`: 404 says no). One call. */
     branchExists: async (r: string, branch: string): Promise<boolean> => {
       try {
-        await call<unknown>("GET", `${v3(r)}/branches/${branch.split("/").map(seg).join("/")}`);
+        await call<unknown>(
+          "GET",
+          `${v3(r)}/branches/${branch.split("/").map(seg).join("/")}`,
+        );
         return true;
       } catch (e) {
         if (e instanceof ApiError && e.status === 404) return false;

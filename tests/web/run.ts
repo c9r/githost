@@ -2834,10 +2834,17 @@ try {
     "kept tips: a branch's history offers Restore…, a taken new-branch name is refused beside its field, a deleted branch comes back from Branches; axe-clean",
     async () => {
       // keep: builder force-pushes tips and deletes gone (docs/api/archived-refs.md).
-      const { url: keepUrl } = await api<{ url: string }>("POST", "/acceptance/repos", {
-        body: { name: "keep", writers: ["builder"], readers: [] },
-      });
-      const kr = keepUrl.replace("://", `://builder:${encodeURIComponent(builder.token)}@`);
+      const { url: keepUrl } = await api<{ url: string }>(
+        "POST",
+        "/acceptance/repos",
+        {
+          body: { name: "keep", writers: ["builder"], readers: [] },
+        },
+      );
+      const kr = keepUrl.replace(
+        "://",
+        `://builder:${encodeURIComponent(builder.token)}@`,
+      );
       const kw = join(tmp, "keep");
       await git(tmp, "init", "-q", "-b", "main", kw);
       writeFileSync(join(kw, "a.txt"), "one\n");
@@ -2852,33 +2859,90 @@ try {
       await git(kw, "commit", "-qam", "Three");
       await git(kw, "push", "-q", "-f", kr, "HEAD:tips");
       await git(kw, "push", "-q", kr, ":gone");
-      const kept = await api<{ name: string; ref: string; sha: string }[]>("GET", "/api/v3/repos/acceptance/keep/archived-refs");
-      const tip = must(kept.find((k) => k.ref === "refs/heads/tips"), "tips's kept tip");
-      const gone = must(kept.find((k) => k.ref === "refs/heads/gone"), "gone's kept tip");
+      const kept = await api<{ name: string; ref: string; sha: string }[]>(
+        "GET",
+        "/api/v3/repos/acceptance/keep/archived-refs",
+      );
+      const tip = must(
+        kept.find((k) => k.ref === "refs/heads/tips"),
+        "tips's kept tip",
+      );
+      const gone = must(
+        kept.find((k) => k.ref === "refs/heads/gone"),
+        "gone's kept tip",
+      );
 
       const history = "/acceptance/keep/log?ref=refs%2Fheads%2Ftips";
       const h = await b.get(history);
-      expect(h.status === 200 && h.html.includes("Restore…") && h.html.includes("force push") && h.html.includes("Kept until"), "the history offers Restore…");
+      expect(
+        h.status === 200 &&
+          h.html.includes("Restore…") &&
+          h.html.includes("force push") &&
+          h.html.includes("Kept until"),
+        "the history offers Restore…",
+      );
       await audit(history, h.html);
       const ask = `${history}&confirm=restore&archive=${encodeURIComponent(tip.name)}`;
       const c = await b.get(ask);
-      expect(c.html.includes(`Restore tips to ${tip.sha.slice(0, 8)}?`), "the confirmation names the tip");
+      expect(
+        c.html.includes(`Restore tips to ${tip.sha.slice(0, 8)}?`),
+        "the confirmation names the tip",
+      );
       await audit(ask, c.html);
 
-      const taken = await b.post(history, { action: "restore", archive: tip.name, sha: tip.sha, to: "new", branch: "main" });
-      expect(taken.status === 200 && taken.html.includes("main already exists") && taken.html.includes('id="restore-name-error"') && taken.html.includes(`tips-restored-${tip.sha.slice(0, 7)}`), `a taken name: ${taken.status}`);
+      const taken = await b.post(history, {
+        action: "restore",
+        archive: tip.name,
+        sha: tip.sha,
+        to: "new",
+        branch: "main",
+      });
+      expect(
+        taken.status === 200 &&
+          taken.html.includes("main already exists") &&
+          taken.html.includes('id="restore-name-error"') &&
+          taken.html.includes(`tips-restored-${tip.sha.slice(0, 7)}`),
+        `a taken name: ${taken.status}`,
+      );
 
-      const back = await b.post(history, { action: "restore", archive: tip.name, sha: tip.sha, to: "here" });
-      expect(said(back, "done").startsWith(`Restored. tips points at ${tip.sha.slice(0, 8)} again.`), `restore reads "${said(back, "done")}"`);
+      const back = await b.post(history, {
+        action: "restore",
+        archive: tip.name,
+        sha: tip.sha,
+        to: "here",
+      });
+      expect(
+        said(back, "done").startsWith(
+          `Restored. tips points at ${tip.sha.slice(0, 8)} again.`,
+        ),
+        `restore reads "${said(back, "done")}"`,
+      );
 
       const branches = "/acceptance/keep/branches";
       const listed = await b.get(branches);
-      expect(listed.html.includes("Deleted branches") && listed.html.includes(">gone<"), "Branches lists the deleted branch");
+      expect(
+        listed.html.includes("Deleted branches") &&
+          listed.html.includes(">gone<"),
+        "Branches lists the deleted branch",
+      );
       await audit(branches, listed.html);
-      const revived = await b.post(branches, { action: "restore", archive: gone.name, sha: gone.sha, to: "here", deleted: "1" });
-      expect(said(revived, "done") === `Restored. gone is back, at ${gone.sha.slice(0, 8)}.`, `deleted restore reads "${said(revived, "done")}"`);
+      const revived = await b.post(branches, {
+        action: "restore",
+        archive: gone.name,
+        sha: gone.sha,
+        to: "here",
+        deleted: "1",
+      });
+      expect(
+        said(revived, "done") ===
+          `Restored. gone is back, at ${gone.sha.slice(0, 8)}.`,
+        `deleted restore reads "${said(revived, "done")}"`,
+      );
       const after = await b.get(branches);
-      expect(after.html.includes("No branches deleted in the last 90 days"), "nothing left deleted");
+      expect(
+        after.html.includes("No branches deleted in the last 90 days"),
+        "nothing left deleted",
+      );
     },
   );
 
