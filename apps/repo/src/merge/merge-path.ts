@@ -459,6 +459,7 @@ function apply(
           { ...write, login: made.login },
           RefsSql.lastLogSeq(sql),
           now,
+          fullRef(pre.baseRef),
         );
       else if (made.method !== "fast-forward")
         ProvenanceSql.recordCommits(
@@ -467,6 +468,8 @@ function apply(
           { ...write, login: made.login },
           RefsSql.lastLogSeq(sql),
           now,
+          "push",
+          fullRef(pre.baseRef),
         );
     }
     if (made.pack === null) {

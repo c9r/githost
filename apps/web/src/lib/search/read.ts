@@ -118,8 +118,13 @@ export async function searchIssues(
     repoId: only,
     q: q.words,
     narrow: {
-      authorId: named.authorId,
-      involvedId: named.assigneeId,
+      authorId: named.ids.author,
+      involvedId: named.ids.assignee,
+      noAssignee: q.noAssignee ? true : undefined,
+      requestedId: named.ids.requested,
+      mentionedId: named.ids.mentions,
+      commenterId: named.ids.commenter,
+      involvesId: named.ids.involves,
       merged: q.merged,
       draft: q.draft,
       comments: q.comments,
@@ -174,53 +179,63 @@ export async function searchIssues(
   };
 }
 
+/** The qualifiers that name a person (a login, or @me for the viewer), as typed and as narrowed. */
+const PEOPLE = [
+  ["author", "author"],
+  ["assignee", "assignee"],
+  ["requested", "review-requested"],
+  ["mentions", "mentions"],
+  ["commenter", "commenter"],
+  ["involves", "involves"],
+] as const;
+
+type PersonKey = (typeof PEOPLE)[number][0];
+
 /**
- * The ids a query's author:, assignee: and repo: name (assignee:@me is the viewer), in one
- * directory batch, or none when it names nothing; what the directory doesn't know, as typed.
+ * The ids a query's people qualifiers and repo: name (@me is the viewer), in one directory batch,
+ * or none when it names nothing; what the directory doesn't know, as typed.
  */
 async function namesOf(
   s: Services,
   q: IssueQuery,
 ): Promise<{
-  readonly authorId: number | undefined;
-  readonly assigneeId: number | undefined;
+  readonly ids: Readonly<Record<PersonKey, number | undefined>>;
   readonly repoId: number | null;
   readonly unknown: readonly string[];
 }> {
-  const me = q.assignee?.toLowerCase() === "@me";
-  const logins = [q.author, me ? null : q.assignee].filter(
-    (l): l is string => l !== null,
+  const me = (login: string | null): boolean => login?.toLowerCase() === "@me";
+  const logins = PEOPLE.map(([k]) => q[k]).filter(
+    (l): l is string => l !== null && !me(l),
   );
-  if (logins.length === 0 && q.repo === null)
-    return {
-      authorId: undefined,
-      assigneeId: me ? (s.viewerId ?? 0) : undefined,
-      repoId: null,
-      unknown: [],
-    };
-  const [owner = "", name = ""] = (q.repo ?? "/").split("/");
-  s.budget.spend("directory search names");
-  const found = await repoAndLogins(await s.directory(), owner, name, logins);
+  let found: Awaited<ReturnType<typeof repoAndLogins>> | null = null;
+  if (logins.length > 0 || q.repo !== null) {
+    const [owner = "", name = ""] = (q.repo ?? "/").split("/");
+    s.budget.spend("directory search names");
+    found = await repoAndLogins(await s.directory(), owner, name, logins);
+  }
   const idOf = (login: string | null): number | undefined =>
     login === null
       ? undefined
-      : (found.accounts.get(login.toLowerCase())?.id ??
-        found.agents.get(login.toLowerCase())?.id);
-  const authorId = idOf(q.author);
-  const assigneeId = me ? (s.viewerId ?? 0) : idOf(q.assignee);
-  const unknown = [
-    ...(q.author !== null && authorId === undefined
-      ? ["author:" + q.author]
-      : []),
-    ...(q.assignee !== null && assigneeId === undefined
-      ? ["assignee:" + q.assignee]
-      : []),
-    ...(q.repo !== null && found.repo === undefined ? ["repo:" + q.repo] : []),
-  ];
-  return {
-    authorId,
-    assigneeId,
-    repoId: found.repo?.id ?? null,
-    unknown,
+      : me(login)
+        ? (s.viewerId ?? 0)
+        : (found?.accounts.get(login.toLowerCase())?.id ??
+          found?.agents.get(login.toLowerCase())?.id);
+  const ids = {
+    author: idOf(q.author),
+    assignee: idOf(q.assignee),
+    requested: idOf(q.requested),
+    mentions: idOf(q.mentions),
+    commenter: idOf(q.commenter),
+    involves: idOf(q.involves),
   };
+  const unknown = [
+    ...PEOPLE.flatMap(([k, typed]) => {
+      const login = q[k];
+      return login !== null && ids[k] === undefined
+        ? [typed + ":" + login]
+        : [];
+    }),
+    ...(q.repo !== null && found?.repo === undefined ? ["repo:" + q.repo] : []),
+  ];
+  return { ids, repoId: found?.repo?.id ?? null, unknown };
 }

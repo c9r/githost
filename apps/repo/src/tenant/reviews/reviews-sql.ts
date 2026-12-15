@@ -6,6 +6,7 @@ import migration0003 from "../../../migrations/reviews/0003-search.sql";
 import migration0004 from "../../../migrations/reviews/0004-text.sql";
 import migration0005 from "../../../migrations/reviews/0005-verdicts.sql";
 import migration0006 from "../../../migrations/reviews/0006-waiting.sql";
+import migration0007 from "../../../migrations/reviews/0007-people.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Reviews from "./reviews.ts";
@@ -17,7 +18,52 @@ const reviewsMigrations: readonly Migration[] = [
   { aspect: "reviews", version: 4, name: "text", sql: migration0004 },
   { aspect: "reviews", version: 5, name: "verdicts", sql: migration0005 },
   { aspect: "reviews", version: 6, name: "waiting", sql: migration0006 },
+  { aspect: "reviews", version: 7, name: "people", sql: migration0007 },
 ];
+
+/** review_people's roles: the bits of `roles`. */
+const ASSIGNED = 1;
+const REQUESTED = 2;
+const MENTIONED = 4;
+const COMMENTED = 8;
+
+/** Add `role` to each of `ids` on the entry, while it's held (each once, by the key). */
+function addPeople(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+  ids: readonly number[],
+  role: number,
+): void {
+  if (ids.length === 0) return;
+  sql.exec(
+    "INSERT INTO review_people (repo_id, number, account_id, roles) " +
+      "SELECT ?, ?, value, ? FROM json_each(?) " +
+      "WHERE EXISTS (SELECT 1 FROM reviews WHERE repo_id = ? AND number = ?) " +
+      "ON CONFLICT (repo_id, number, account_id) DO UPDATE SET roles = roles | excluded.roles",
+    repoId,
+    number,
+    role,
+    JSON.stringify([...new Set(ids)]),
+    repoId,
+    number,
+  );
+}
+
+/**
+ * Who an event adds to an entry: its mentions and a comment's author. These only grow, so they're
+ * added whatever the delivery's order (a late one adds what it adds, and a repeat nothing).
+ */
+function addedPeople(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+  added: Reviews.PeopleAdded,
+): void {
+  addPeople(sql, repoId, number, added.mentioned, MENTIONED);
+  if (added.commenter !== null)
+    addPeople(sql, repoId, number, [added.commenter], COMMENTED);
+}
 
 /**
  * Write an entry unless a newer one is already here (deliveries may arrive late), and index its
@@ -58,6 +104,20 @@ function upsertReview(
     .toArray()[0]?.rowid;
   // The index entry follows the row it indexes (an older delivery wrote nothing).
   if (row === undefined) return;
+  // Its assignees and requested reviewers are its whole lists: what this entry says, replaced.
+  sql.exec(
+    "UPDATE review_people SET roles = roles & ? WHERE repo_id = ? AND number = ?",
+    ~(ASSIGNED | REQUESTED),
+    e.repoId,
+    e.number,
+  );
+  addPeople(sql, e.repoId, e.number, e.assignees, ASSIGNED);
+  addPeople(sql, e.repoId, e.number, e.requested, REQUESTED);
+  sql.exec(
+    "DELETE FROM review_people WHERE repo_id = ? AND number = ? AND roles = 0",
+    e.repoId,
+    e.number,
+  );
   sql.exec("DELETE FROM reviews_fts WHERE rowid = ?", row);
   sql.exec(
     "INSERT INTO reviews_fts (rowid, title, text) VALUES (?, ?, ?)",
@@ -80,6 +140,11 @@ function upsertReview(
 
 function removeReview(sql: SqlStorage, repoId: number, number: number): void {
   sql.exec(
+    "DELETE FROM review_people WHERE repo_id = ? AND number = ?",
+    repoId,
+    number,
+  );
+  sql.exec(
     "DELETE FROM review_verdicts WHERE repo_id = ? AND number = ?",
     repoId,
     number,
@@ -100,6 +165,7 @@ function removeReview(sql: SqlStorage, repoId: number, number: number): void {
 }
 
 function removeRepoReviews(sql: SqlStorage, repoId: number): void {
+  sql.exec("DELETE FROM review_people WHERE repo_id = ?", repoId);
   sql.exec("DELETE FROM review_verdicts WHERE repo_id = ?", repoId);
   sql.exec(
     "DELETE FROM reviews_fts WHERE rowid IN (SELECT rowid FROM reviews WHERE repo_id = ?)",
@@ -157,6 +223,11 @@ interface ReviewFilters {
 }
 
 /** A list's filters as SQL conditions on `reviews AS v`, and their arguments in order. */
+/** An account in an entry's people with any of a mask's roles: binds the account, then the mask. */
+const PERSON =
+  "EXISTS (SELECT 1 FROM review_people p WHERE p.repo_id = v.repo_id AND p.number = v.number " +
+  "AND p.account_id = ? AND p.roles & ? != 0)";
+
 function reviewsWhere(q: ReviewFilters): {
   readonly where: string[];
   readonly args: (number | string)[];
@@ -182,8 +253,8 @@ function reviewsWhere(q: ReviewFilters): {
     args.push(q.authorId);
   }
   if (q.involvedId !== null) {
-    where.push("EXISTS (SELECT 1 FROM json_each(v.involved) WHERE value = ?)");
-    args.push(q.involvedId);
+    where.push(PERSON);
+    args.push(q.involvedId, ASSIGNED | REQUESTED);
   }
   const n = q.narrow;
   if (n.authorId !== undefined) {
@@ -191,8 +262,34 @@ function reviewsWhere(q: ReviewFilters): {
     args.push(n.authorId);
   }
   if (n.involvedId !== undefined) {
-    where.push("EXISTS (SELECT 1 FROM json_each(v.involved) WHERE value = ?)");
-    args.push(n.involvedId);
+    where.push(PERSON);
+    args.push(n.involvedId, ASSIGNED);
+  }
+  if (n.noAssignee === true)
+    where.push(
+      "NOT EXISTS (SELECT 1 FROM review_people p WHERE p.repo_id = v.repo_id AND p.number = v.number AND p.roles & " +
+        String(ASSIGNED) +
+        " != 0)",
+    );
+  if (n.requestedId !== undefined) {
+    where.push(PERSON);
+    args.push(n.requestedId, REQUESTED);
+  }
+  if (n.mentionedId !== undefined) {
+    where.push(PERSON);
+    args.push(n.mentionedId, MENTIONED);
+  }
+  if (n.commenterId !== undefined) {
+    where.push(PERSON);
+    args.push(n.commenterId, COMMENTED);
+  }
+  if (n.involvesId !== undefined) {
+    where.push("(v.author_id = ? OR " + PERSON + ")");
+    args.push(
+      n.involvesId,
+      n.involvesId,
+      ASSIGNED | REQUESTED | MENTIONED | COMMENTED,
+    );
   }
   if (n.merged === true) where.push("v.state = 'merged'");
   if (n.merged === false) where.push("v.kind = 'pull' AND v.state = 'closed'");
@@ -327,13 +424,16 @@ function pruneClosed(sql: SqlStorage, cutoff: number, limit: number): number {
     cutoff,
     limit,
   );
-  sql.exec(
-    "DELETE FROM review_verdicts WHERE (repo_id, number) IN (SELECT repo_id, number FROM reviews WHERE rowid IN (" +
-      chosen +
-      "))",
-    cutoff,
-    limit,
-  );
+  for (const table of ["review_verdicts", "review_people"])
+    sql.exec(
+      "DELETE FROM " +
+        table +
+        " WHERE (repo_id, number) IN (SELECT repo_id, number FROM reviews WHERE rowid IN (" +
+        chosen +
+        "))",
+      cutoff,
+      limit,
+    );
   return sql
     .exec(
       "DELETE FROM reviews WHERE rowid IN (" + chosen + ") RETURNING number",
@@ -354,6 +454,7 @@ function anyClosed(sql: SqlStorage): boolean {
 
 export type { ReviewFilters, ReviewKeyset, ReviewOrder, ReviewRow };
 export {
+  addedPeople,
   reviewsMigrations as migrations,
   anyClosed,
   matchOf,

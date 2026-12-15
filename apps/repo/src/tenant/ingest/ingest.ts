@@ -215,6 +215,8 @@ interface FeedSubject {
 interface ReviewUpsertEvent extends StreamEventBase {
   readonly type: "review/upsert";
   readonly entry: Reviews.Entry;
+  /** Who this event adds to the entry's mentioned and commenters. */
+  readonly added: Reviews.PeopleAdded;
   /**
    * What search finds words in besides the title: the body, then the comments, oldest first, at
    * most SEARCH_TEXT characters. Absent from an older sender: the title alone is indexed.

@@ -429,7 +429,7 @@ describe("RepoService /code", () => {
           author: { name: "A", email: "a@example.com", at: 1 },
           committer: { name: "A", email: "a@example.com", at: 1 },
           message: "m",
-          pushedBy: { agent: "acme/scout", at: 5_000, seq: 7 },
+          pushedBy: { agent: "acme/scout", at: 5_000, seq: 7, ref: null },
           provenance: {
             pushed_by: {
               login: "acme/scout",

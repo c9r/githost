@@ -669,8 +669,9 @@ describe("RepoService POST /git/receive", () => {
           session: string | null;
           session_via: string | null;
           seq: number;
+          ref: string | null;
         }>(
-          "SELECT oid, agent_id, kind, session, session_via, seq FROM commit_pushes ORDER BY oid",
+          "SELECT c.oid, c.agent_id, a.login, c.session, c.session_via, c.seq, c.ref FROM commit_pushes c JOIN acts a ON a.id = c.act ORDER BY c.oid",
         )
         .toArray()
         .map((x) => ({ ...x })),
@@ -683,6 +684,7 @@ describe("RepoService POST /git/receive", () => {
         session: S1,
         session_via: "push",
         seq: 1,
+        ref: "refs/heads/main",
       },
       {
         oid: B,
@@ -691,6 +693,7 @@ describe("RepoService POST /git/receive", () => {
         session: S2,
         session_via: "push",
         seq: 2,
+        ref: "refs/heads/main",
       },
       {
         oid: X,
@@ -699,7 +702,39 @@ describe("RepoService POST /git/receive", () => {
         session: S1,
         session_via: "push",
         seq: 1,
+        ref: "refs/heads/main",
       },
+    ]);
+  });
+
+  it("names the ref that carried each commit: all of a one-ref push's, and each update's own tip of one that moves several", async () => {
+    const r = await repository("private");
+    const X = "e".repeat(40);
+    const { engine } = fakeEngine((h) => stored(h, { commits: [A, B, X] }));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [
+        { ref: "refs/heads/topic", old: ZERO_OID, new: A },
+        { ref: "refs/heads/main", old: ZERO_OID, new: A },
+        { ref: "refs/heads/later", old: ZERO_OID, new: B },
+      ],
+      engine,
+    );
+    const refs = await sql(r.repoId, (s) =>
+      s
+        .exec<{ oid: string; ref: string | null }>(
+          "SELECT oid, ref FROM commit_pushes ORDER BY oid",
+        )
+        .toArray()
+        .map((x) => ({ ...x })),
+    );
+    // A: both main and topic point at it, and the default branch comes first. X: an update's
+    // history, not its tip, which only the engine's walk can name, so none rather than a guess.
+    expect(refs).toEqual([
+      { oid: A, ref: "refs/heads/main" },
+      { oid: B, ref: "refs/heads/later" },
+      { oid: X, ref: null },
     ]);
   });
 

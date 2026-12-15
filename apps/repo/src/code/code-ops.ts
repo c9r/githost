@@ -274,7 +274,7 @@ function joinCommit<T extends CodeEngineCommit>(
     pushedBy:
       row === undefined || row.act.login === null
         ? null
-        : { agent: row.login, at: row.at, seq: row.seq },
+        : { agent: row.act.login, at: row.at, seq: row.seq, ref: row.ref },
     provenance: provenanceOf(sessions, row),
   };
 }
@@ -756,7 +756,12 @@ async function planStream(
         ? { head: intParam(p, "head", 0, Number.MAX_SAFE_INTEGER) }
         : {}),
     };
-    const granted = await codeGrant(call.context, call.forId, "code", call.pull);
+    const granted = await codeGrant(
+      call.context,
+      call.forId,
+      "code",
+      call.pull,
+    );
     return {
       ok: true,
       plan: { ...granted, action, params },
@@ -775,5 +780,4 @@ async function planStream(
 }
 
 export type { CodeCall };
-export { MAX_TIPS, codeGrant,
-  grantWith, planStream, readAction };
+export { MAX_TIPS, codeGrant, grantWith, planStream, readAction };
