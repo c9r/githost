@@ -950,6 +950,15 @@ const SERVICE_ROUTES: readonly Route[] = [
   },
   {
     aspect: "signin",
+    method: "GET",
+    path: "/service/site-admin",
+    accepts: [service(["web", "api"], "admin")],
+    subrequests: 1,
+    summary:
+      "Whether the account the claim acts for is a site administrator: 204, or 403 (1). A front asks it before an administrator's route that another Worker serves.",
+  },
+  {
+    aspect: "signin",
     method: "POST",
     path: "/service/signin/links",
     accepts: [service(["web", "api"], "admin")],

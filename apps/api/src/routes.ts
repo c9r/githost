@@ -50,6 +50,24 @@ const ACCEPTANCE_ROUTES: readonly Route[] = [
 const ADMIN_ROUTES: readonly Route[] = [
   {
     aspect: "admin",
+    method: "GET",
+    path: "/api/admin/repos",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?limit (≤500)&after (an id): every ready repository on the instance, by id, from the directory's primary (1), after the caller and auth's GET /service/site-admin (1). 200 [{name, full_name, id, createdAt}], a full page linking the next.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
+    path: "/api/admin/export/accounts",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?limit (≤500)&after (a login): every person and organization, by login, from the directory's primary (1), after the caller and auth's site-admin (1). 200 [{name, id, type, revoked, createdAt}], a full page linking the next.",
+  },
+  {
+    aspect: "admin",
     method: "POST",
     path: "/api/admin/signin/links",
     accepts: [raw],

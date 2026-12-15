@@ -358,6 +358,15 @@ const SERVICE_CASES: Readonly<Record<keyof typeof ServiceF, Case>> = {
         sent,
       ),
   },
+  siteAdmin: {
+    f: ServiceF.siteAdmin,
+    call: (sent) => CALLS["GET /service/site-admin"](ServiceF.siteAdmin, sent),
+  },
+  siteAdminRefused: {
+    f: ServiceF.siteAdminRefused,
+    call: (sent) =>
+      CALLS["GET /service/site-admin"](ServiceF.siteAdminRefused, sent),
+  },
   identities: {
     f: ServiceF.identities,
     call: (sent) =>
