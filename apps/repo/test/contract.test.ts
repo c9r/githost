@@ -14,9 +14,9 @@ import { TENANT_FIXTURES } from "./fixtures/tenant";
 const OBJECT_FIXTURES: Readonly<
   Record<string, readonly Fixture<unknown, unknown>[]>
 > = {
-  TenantDomain: TENANT_FIXTURES,
-  InboxDomain: INBOX_FIXTURES,
-  RunnerQueueDomain: RUNNER_QUEUE_FIXTURES,
+  TenantDomain: Object.values(TENANT_FIXTURES),
+  InboxDomain: Object.values(INBOX_FIXTURES),
+  RunnerQueueDomain: Object.values(RUNNER_QUEUE_FIXTURES),
 };
 
 function pattern(route: string): RegExp {

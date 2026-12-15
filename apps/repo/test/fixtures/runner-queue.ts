@@ -44,19 +44,8 @@ const job: RunnerQueue.Job = {
   lease_until: 120_000,
 };
 
-const RUNNER_QUEUE_FIXTURES: readonly (
-  | Fixture<RunnerQueue.Def, RunnerQueue.Val>
-  | Fixture<null, RunnerQueue.ViewAnswer>
-  | Fixture<null, null>
-  | Fixture<RunnerQueue.CapacityBody, RunnerQueue.Val>
-  | Fixture<RunnerQueue.EnqueueBody, RunnerQueue.EnqueueAnswer>
-  | Fixture<null, RunnerQueue.TakeAnswer>
-  | Fixture<RunnerQueue.JobResult, RunnerQueue.AckAnswer>
-  | Fixture<RunnerQueue.StateBody, null>
-  | Fixture<null, RunnerQueue.SessionAgentAnswer>
-  | Fixture<RunnerQueue.Report, RunnerQueue.ReportAnswer>
-)[] = [
-  {
+const RUNNER_QUEUE_FIXTURES = {
+  theOwnerRegistersARunner: {
     name: "the owner registers a runner",
     method: "POST",
     route: "/",
@@ -74,8 +63,8 @@ const RUNNER_QUEUE_FIXTURES: readonly (
     status: 201,
     answer: { ...runnerVal, runnerId: "rn2", name: "laptop", capacity: 4 },
     match: ["runnerId", "ownerId", "name", "capacity", "revokedAt"],
-  },
-  {
+  } satisfies Fixture<RunnerQueue.Def, RunnerQueue.Val>,
+  theRunnerReadsItsView: {
     name: "the runner reads its view",
     method: "GET",
     route: "/",
@@ -101,8 +90,8 @@ const RUNNER_QUEUE_FIXTURES: readonly (
       jobsPrunedBefore: null,
     },
     match: ["sessions", "jobsPrunedBefore"],
-  },
-  {
+  } satisfies Fixture<null, RunnerQueue.ViewAnswer>,
+  theOwnerSetsCapacity: {
     name: "the owner sets capacity",
     method: "PUT",
     route: "/capacity",
@@ -113,8 +102,8 @@ const RUNNER_QUEUE_FIXTURES: readonly (
     status: 200,
     answer: { ...runnerVal, capacity: 3 },
     match: ["capacity"],
-  },
-  {
+  } satisfies Fixture<RunnerQueue.CapacityBody, RunnerQueue.Val>,
+  theWakeConsumerEnqueuesAWake: {
     name: "the wake consumer enqueues a wake",
     method: "POST",
     route: "/jobs",
@@ -125,8 +114,8 @@ const RUNNER_QUEUE_FIXTURES: readonly (
     status: 201,
     answer: { jobId: "j-1" },
     match: [],
-  },
-  {
+  } satisfies Fixture<RunnerQueue.EnqueueBody, RunnerQueue.EnqueueAnswer>,
+  anAgentOfAnotherOwnerIs: {
     name: "an agent of another owner is refused",
     method: "POST",
     route: "/jobs",
@@ -144,8 +133,8 @@ const RUNNER_QUEUE_FIXTURES: readonly (
       message: "This runner isn't the agent's owner's.",
     },
     match: ["type"],
-  },
-  {
+  } satisfies Fixture<RunnerQueue.EnqueueBody, RunnerQueue.EnqueueAnswer>,
+  theRunnerTakesTheNextJob: {
     name: "the runner takes the next job",
     method: "POST",
     route: "/jobs/take",
@@ -156,8 +145,8 @@ const RUNNER_QUEUE_FIXTURES: readonly (
     status: 200,
     answer: { job },
     match: [],
-  },
-  {
+  } satisfies Fixture<null, RunnerQueue.TakeAnswer>,
+  theRunnerAcksAJob: {
     name: "the runner acks a job",
     method: "POST",
     route: "/jobs/:jobId/ack",
@@ -181,8 +170,8 @@ const RUNNER_QUEUE_FIXTURES: readonly (
       },
     },
     match: ["job"],
-  },
-  {
+  } satisfies Fixture<RunnerQueue.JobResult, RunnerQueue.AckAnswer>,
+  theRunnerSaysASessionIs: {
     name: "the runner says a session is asleep",
     method: "PUT",
     route: "/sessions/:sessionId/state",
@@ -193,8 +182,8 @@ const RUNNER_QUEUE_FIXTURES: readonly (
     status: 204,
     answer: null,
     match: [],
-  },
-  {
+  } satisfies Fixture<RunnerQueue.StateBody, null>,
+  theRunnerAsksWhoseSessionIt: {
     name: "the runner asks whose session it is",
     method: "GET",
     route: "/sessions/:sessionId/agent",
@@ -205,8 +194,8 @@ const RUNNER_QUEUE_FIXTURES: readonly (
     status: 200,
     answer: { agentId: ACCOUNTS.agent },
     match: ["agentId"],
-  },
-  {
+  } satisfies Fixture<null, RunnerQueue.SessionAgentAnswer>,
+  theRunnerReconciles: {
     name: "the runner reconciles",
     method: "POST",
     route: "/report",
@@ -223,8 +212,8 @@ const RUNNER_QUEUE_FIXTURES: readonly (
     status: 200,
     answer: { stop: [], unknown: ["s-x"] },
     match: ["stop", "unknown"],
-  },
-  {
+  } satisfies Fixture<RunnerQueue.Report, RunnerQueue.ReportAnswer>,
+  theOwnerRevokesTheRunner: {
     name: "the owner revokes the runner",
     method: "POST",
     route: "/revoke",
@@ -235,7 +224,7 @@ const RUNNER_QUEUE_FIXTURES: readonly (
     status: 204,
     answer: null,
     match: [],
-  },
-];
+  } satisfies Fixture<null, null>,
+};
 
 export { RUNNER_QUEUE_FIXTURES };

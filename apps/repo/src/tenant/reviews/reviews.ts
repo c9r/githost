@@ -20,4 +20,9 @@ interface ReviewsQuery {
   readonly limit: number;
 }
 
-export type { ReviewEntry as Entry, ReviewsQuery as Query };
+interface ReviewsAnswer {
+  readonly reviews: readonly ReviewEntry[];
+  readonly cursor: string | null;
+}
+
+export type { ReviewsAnswer, ReviewEntry as Entry, ReviewsQuery as Query };

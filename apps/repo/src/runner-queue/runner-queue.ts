@@ -7,6 +7,8 @@
 // snake_case included, because crates/runner speaks it and changing it is runner-server's call.
 // githost's own side (the row, enqueue, the session view, the moves) is keyed by account ids.
 
+import type { DomainStub } from "../lib/domain-fetch";
+
 /** The address of a RunnerQueue: its runner's id. */
 interface RunnerQueueRef {
   readonly runnerId: string;
@@ -247,7 +249,15 @@ interface SessionMovedMessage {
   readonly kept: readonly KeptWork[] | null;
 }
 
+/** What a client needs to call a RunnerQueue (backend-client): the namespace, and the caller's seal (the owner's, the runner's, or a service's for this call). */
+interface RunnerQueueDomainAccess {
+  /** The namespace binding, as far as the client uses it (env.RunnerQueueDomain satisfies it). */
+  readonly RunnerQueueDomain: { getByName(name: string): DomainStub };
+  readonly token: string | undefined;
+}
+
 export type {
+  RunnerQueueDomainAccess as DomainAccess,
   RunnerQueueRef as Ref,
   RunnerQueueDef as Def,
   RunnerQueueVal as Val,

@@ -1,0 +1,172 @@
+// The RunnerQueue Domain's typed client (backend-client): one function per route in
+// runner-queue-routes.ts, each one DO subrequest, but `GET /channel`, which api forwards as a
+// WebSocket upgrade. Callers: api's runner registration routes as the owner (create, view, revoke,
+// setCapacity); repo's ci dispatch, Account's sessions and the wake consumer (enqueue); api's
+// runner routes, forwarding the runner's seal (take, ack, state, agent, report).
+
+import { pathSegment as seg } from "../client-url";
+import { fetchDomain, formatAuthorization } from "../lib/domain-fetch";
+import { fromHttpErrorResponse } from "../lib/http-error";
+import type * as RunnerQueue from "./runner-queue";
+import { objectName } from "./runner-queue";
+
+type Method = "GET" | "POST" | "PUT";
+
+/** One call to the RunnerQueue at `ref`; a non-2xx answer is thrown as the HttpError it carries. */
+async function callRunnerQueue(
+  access: RunnerQueue.DomainAccess,
+  ref: RunnerQueue.Ref,
+  method: Method,
+  path: string,
+  body?: unknown,
+): Promise<Response> {
+  const stub = access.RunnerQueueDomain.getByName(objectName(ref));
+  const response = await fetchDomain(
+    stub,
+    "https://runner-queue.local" + path,
+    {
+      method,
+      headers: {
+        ...formatAuthorization(access.token),
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    },
+  );
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return response;
+}
+
+/** `POST /` (the owner). 409 `constructed` once it exists. */
+async function createRunnerQueue(
+  access: RunnerQueue.DomainAccess,
+  def: RunnerQueue.Def,
+): Promise<RunnerQueue.Val> {
+  return (
+    await callRunnerQueue(access, def, "POST", "/", def)
+  ).json<RunnerQueue.Val>();
+}
+
+/** `GET /` (the owner or the runner). */
+async function viewRunnerQueue(
+  access: RunnerQueue.DomainAccess,
+  ref: RunnerQueue.Ref,
+): Promise<RunnerQueue.ViewAnswer> {
+  return (
+    await callRunnerQueue(access, ref, "GET", "/")
+  ).json<RunnerQueue.ViewAnswer>();
+}
+
+/** `POST /revoke` (the owner). Idempotent. */
+async function revokeRunnerQueue(
+  access: RunnerQueue.DomainAccess,
+  ref: RunnerQueue.Ref,
+): Promise<void> {
+  await callRunnerQueue(access, ref, "POST", "/revoke");
+}
+
+/** `PUT /capacity` (the owner). */
+async function setRunnerQueueCapacity(
+  access: RunnerQueue.DomainAccess,
+  ref: RunnerQueue.Ref,
+  body: RunnerQueue.CapacityBody,
+): Promise<RunnerQueue.Val> {
+  return (
+    await callRunnerQueue(access, ref, "PUT", "/capacity", body)
+  ).json<RunnerQueue.Val>();
+}
+
+/** `POST /jobs` (the owner, repo `dispatch`, auth `session` or `wake`). 409 with an EnqueueRefusal. */
+async function enqueueRunnerJob(
+  access: RunnerQueue.DomainAccess,
+  ref: RunnerQueue.Ref,
+  body: RunnerQueue.EnqueueBody,
+): Promise<RunnerQueue.EnqueueAnswer> {
+  return (
+    await callRunnerQueue(access, ref, "POST", "/jobs", body)
+  ).json<RunnerQueue.EnqueueAnswer>();
+}
+
+/** `POST /jobs/take` (the runner). */
+async function takeRunnerJob(
+  access: RunnerQueue.DomainAccess,
+  ref: RunnerQueue.Ref,
+): Promise<RunnerQueue.TakeAnswer> {
+  return (
+    await callRunnerQueue(access, ref, "POST", "/jobs/take")
+  ).json<RunnerQueue.TakeAnswer>();
+}
+
+/** `POST /jobs/:jobId/ack` (the runner). 404 unless the job is this runner's. */
+async function ackRunnerJob(
+  access: RunnerQueue.DomainAccess,
+  ref: RunnerQueue.Ref,
+  jobId: string,
+  result: RunnerQueue.JobResult,
+): Promise<RunnerQueue.AckAnswer> {
+  return (
+    await callRunnerQueue(
+      access,
+      ref,
+      "POST",
+      "/jobs/" + seg(jobId) + "/ack",
+      result,
+    )
+  ).json<RunnerQueue.AckAnswer>();
+}
+
+/** `PUT /sessions/:sessionId/state` (the runner). */
+async function setRunnerSessionState(
+  access: RunnerQueue.DomainAccess,
+  ref: RunnerQueue.Ref,
+  sessionId: string,
+  body: RunnerQueue.StateBody,
+): Promise<void> {
+  await callRunnerQueue(
+    access,
+    ref,
+    "PUT",
+    "/sessions/" + seg(sessionId) + "/state",
+    body,
+  );
+}
+
+/** `GET /sessions/:sessionId/agent` (the runner). */
+async function runnerSessionAgent(
+  access: RunnerQueue.DomainAccess,
+  ref: RunnerQueue.Ref,
+  sessionId: string,
+): Promise<RunnerQueue.SessionAgentAnswer> {
+  return (
+    await callRunnerQueue(
+      access,
+      ref,
+      "GET",
+      "/sessions/" + seg(sessionId) + "/agent",
+    )
+  ).json<RunnerQueue.SessionAgentAnswer>();
+}
+
+/** `POST /report` (the runner). 413 past the report caps. */
+async function reportRunner(
+  access: RunnerQueue.DomainAccess,
+  ref: RunnerQueue.Ref,
+  report: RunnerQueue.Report,
+): Promise<RunnerQueue.ReportAnswer> {
+  return (
+    await callRunnerQueue(access, ref, "POST", "/report", report)
+  ).json<RunnerQueue.ReportAnswer>();
+}
+
+export {
+  ackRunnerJob as ack,
+  createRunnerQueue as create,
+  enqueueRunnerJob as enqueue,
+  reportRunner as report,
+  revokeRunnerQueue as revoke,
+  runnerSessionAgent as agent,
+  setRunnerQueueCapacity as setCapacity,
+  setRunnerSessionState as state,
+  takeRunnerJob as take,
+  viewRunnerQueue as view,
+};

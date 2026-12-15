@@ -59,7 +59,19 @@ interface SearchAnswer {
   readonly cursor: string | null;
 }
 
+/** `POST /directory/accounts/which`: at most 100 account ids. */
+interface AccountsBody {
+  readonly ids: readonly number[];
+}
+
+/** The ids known here; an unknown id is left out. */
+interface AccountsAnswer {
+  readonly accounts: readonly AccountEntry[];
+}
+
 export type {
+  AccountsBody,
+  AccountsAnswer,
   Visibility,
   AccountKind,
   RepoEntry,

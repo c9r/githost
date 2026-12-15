@@ -1,0 +1,653 @@
+// The Tenant Domain's typed client (backend-client): one function per route in tenant-routes.ts,
+// each one DO subrequest. The caller mints the seal for the route's purpose (tenant-routes.ts names
+// it) and passes it as `access.token`; a principal's route takes the principal's seal.
+
+import { pathSegment as seg, queryString as query } from "../client-url";
+import { fetchDomain, formatAuthorization } from "../lib/domain-fetch";
+import { fromHttpErrorResponse } from "../lib/http-error";
+import type * as Directory from "./directory/directory";
+import type * as Feed from "./feed/feed";
+import type * as Ingest from "./ingest/ingest";
+import type * as Reach from "./reach/reach";
+import type * as Reviews from "./reviews/reviews";
+import type * as Tenant from "./tenant";
+import { objectName } from "./tenant";
+import type * as Usage from "./usage/usage";
+import type * as Views from "./views/views";
+
+type Method = "GET" | "POST" | "PUT" | "DELETE";
+
+/** One call to the Tenant at `ref`; a non-2xx answer is thrown as the HttpError it carries. */
+async function callTenant(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  method: Method,
+  path: string,
+  body?: unknown,
+): Promise<Response> {
+  const stub = access.TenantDomain.getByName(objectName(ref));
+  const response = await fetchDomain(stub, "https://tenant.local" + path, {
+    method,
+    headers: {
+      ...formatAuthorization(access.token),
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return response;
+}
+
+// tenant
+
+/** `POST /` (auth `construct`). 409 `constructed` once it exists. */
+async function createTenant(
+  access: Tenant.DomainAccess,
+  def: Tenant.Def,
+): Promise<Tenant.Val> {
+  return (await callTenant(access, def, "POST", "/", def)).json<Tenant.Val>();
+}
+
+/** `GET /` (a principal, or auth or repo `tenant`). */
+async function getTenant(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Tenant.Val> {
+  return (await callTenant(access, ref, "GET", "/")).json<Tenant.Val>();
+}
+
+/** `DELETE /` (auth `delete`). Idempotent. */
+async function deleteTenant(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<void> {
+  await callTenant(access, ref, "DELETE", "/");
+}
+
+// ingest
+
+/** `POST /replication/deliver` (auth or repo `replication`): ≤ MAX_DELIVER_EVENTS from one stream. */
+async function deliverToTenant(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Ingest.DeliverBody,
+): Promise<Ingest.DeliverAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/replication/deliver", body)
+  ).json<Ingest.DeliverAnswer>();
+}
+
+// directory
+
+/** `GET /directory/repos` (a principal, or auth `list`). */
+async function listTenantRepos(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Directory.ListReposQuery,
+): Promise<Directory.ListReposAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/directory/repos" + query({ after: q.after, limit: q.limit }),
+    )
+  ).json<Directory.ListReposAnswer>();
+}
+
+/** `POST /directory/repos/by-name` (a principal, or repo `resolve`). */
+async function tenantReposByName(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Directory.ByNameBody,
+): Promise<Directory.ByNameAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/directory/repos/by-name", body)
+  ).json<Directory.ByNameAnswer>();
+}
+
+/** `GET /directory/search` (a principal). */
+async function searchTenantRepos(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Directory.SearchQuery,
+): Promise<Directory.SearchAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/directory/search" + query({ q: q.q, cursor: q.cursor, limit: q.limit }),
+    )
+  ).json<Directory.SearchAnswer>();
+}
+
+/** `DELETE /directory/repos/:repoId` (repo `unlist`). 204 also when already gone. */
+async function unlistTenantRepo(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repoId: number,
+): Promise<void> {
+  await callTenant(access, ref, "DELETE", "/directory/repos/" + seg(repoId));
+}
+
+/** `POST /directory/accounts/which` (a principal, or repo `accounts`). */
+async function tenantAccountsWhich(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Directory.AccountsBody,
+): Promise<Directory.AccountsAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/directory/accounts/which", body)
+  ).json<Directory.AccountsAnswer>();
+}
+
+// reach
+
+/** `GET /reach/role` (repo `authorize`). 400 `chain-too-long` past MAX_CHAIN. */
+async function tenantRole(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Reach.RoleQuery,
+): Promise<Reach.RoleAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/role" +
+        query({
+          repoId: q.repoId,
+          accountId: q.accountId,
+          chain: q.chain.join(","),
+        }),
+    )
+  ).json<Reach.RoleAnswer>();
+}
+
+/** `POST /reach/members/which` (auth `members`, or a principal). 422 `too-many-ids` past MAX_WHICH. */
+async function tenantMembersWhich(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Reach.WhichBody,
+): Promise<Reach.WhichAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/reach/members/which", body)
+  ).json<Reach.WhichAnswer>();
+}
+
+/** `GET /reach/members` (a principal). */
+async function listTenantMembers(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Reach.PageQuery,
+): Promise<Reach.MembersAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/members" + query({ after: q.after, limit: q.limit }),
+    )
+  ).json<Reach.MembersAnswer>();
+}
+
+/** `PUT /reach/members/:accountId` (an org owner). 409 `last-owner`, 422 `not-a-user`. */
+async function putTenantMember(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+  body: Reach.MemberPut,
+): Promise<Reach.Member> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "PUT",
+      "/reach/members/" + seg(accountId),
+      body,
+    )
+  ).json<Reach.Member>();
+}
+
+/** `DELETE /reach/members/:accountId` (an org owner, or the member leaving). 409 `last-owner`. */
+async function deleteTenantMember(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+): Promise<void> {
+  await callTenant(access, ref, "DELETE", "/reach/members/" + seg(accountId));
+}
+
+/** `PUT /reach/base` (an org owner). */
+async function putTenantBase(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Reach.BasePut,
+): Promise<void> {
+  await callTenant(access, ref, "PUT", "/reach/base", body);
+}
+
+/** `GET /reach/teams` (a principal). */
+async function listTenantTeams(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Reach.PageQuery,
+): Promise<Reach.TeamsAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/teams" + query({ after: q.after, limit: q.limit }),
+    )
+  ).json<Reach.TeamsAnswer>();
+}
+
+/** `PUT /reach/teams/:teamId` (an org owner). */
+async function putTenantTeam(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  teamId: number,
+  body: Reach.TeamPut,
+): Promise<Reach.Team> {
+  return (
+    await callTenant(access, ref, "PUT", "/reach/teams/" + seg(teamId), body)
+  ).json<Reach.Team>();
+}
+
+/** `DELETE /reach/teams/:teamId` (an org owner). */
+async function deleteTenantTeam(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  teamId: number,
+): Promise<void> {
+  await callTenant(access, ref, "DELETE", "/reach/teams/" + seg(teamId));
+}
+
+/** `PUT /reach/teams/:teamId/members/:accountId`. 422 `not-a-member`. */
+async function putTenantTeamMember(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  teamId: number,
+  accountId: number,
+): Promise<void> {
+  await callTenant(
+    access,
+    ref,
+    "PUT",
+    "/reach/teams/" + seg(teamId) + "/members/" + seg(accountId),
+  );
+}
+
+/** `DELETE /reach/teams/:teamId/members/:accountId`. */
+async function deleteTenantTeamMember(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  teamId: number,
+  accountId: number,
+): Promise<void> {
+  await callTenant(
+    access,
+    ref,
+    "DELETE",
+    "/reach/teams/" + seg(teamId) + "/members/" + seg(accountId),
+  );
+}
+
+/** `PUT /reach/teams/:teamId/grants/:repoId` (a repository admin). */
+async function putTenantTeamGrant(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  teamId: number,
+  repoId: number,
+  body: Reach.GrantPut,
+): Promise<void> {
+  await callTenant(
+    access,
+    ref,
+    "PUT",
+    "/reach/teams/" + seg(teamId) + "/grants/" + seg(repoId),
+    body,
+  );
+}
+
+/** `DELETE /reach/teams/:teamId/grants/:repoId`. */
+async function deleteTenantTeamGrant(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  teamId: number,
+  repoId: number,
+): Promise<void> {
+  await callTenant(
+    access,
+    ref,
+    "DELETE",
+    "/reach/teams/" + seg(teamId) + "/grants/" + seg(repoId),
+  );
+}
+
+/** `PUT /reach/access/:repoId/:accountId` (a repository admin): a direct grant. */
+async function putTenantAccess(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repoId: number,
+  accountId: number,
+  body: Reach.GrantPut,
+): Promise<void> {
+  await callTenant(
+    access,
+    ref,
+    "PUT",
+    "/reach/access/" + seg(repoId) + "/" + seg(accountId),
+    body,
+  );
+}
+
+/** `DELETE /reach/access/:repoId/:accountId`. */
+async function deleteTenantAccess(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repoId: number,
+  accountId: number,
+): Promise<void> {
+  await callTenant(
+    access,
+    ref,
+    "DELETE",
+    "/reach/access/" + seg(repoId) + "/" + seg(accountId),
+  );
+}
+
+/** `GET /reach/people` (a principal): who reaches a repository, and how. */
+async function tenantPeople(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Reach.PeopleQuery,
+): Promise<Reach.PeopleAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/people" +
+        query({ repoId: q.repoId, after: q.after, limit: q.limit }),
+    )
+  ).json<Reach.PeopleAnswer>();
+}
+
+/** `GET /reach/invitations` (a principal). */
+async function listTenantInvitations(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Reach.InvitationsAnswer> {
+  return (
+    await callTenant(access, ref, "GET", "/reach/invitations")
+  ).json<Reach.InvitationsAnswer>();
+}
+
+/** `POST /reach/invitations` (an org owner, or a repository admin). */
+async function createTenantInvitation(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Reach.InvitationCreate,
+): Promise<Reach.Invitation> {
+  return (
+    await callTenant(access, ref, "POST", "/reach/invitations", body)
+  ).json<Reach.Invitation>();
+}
+
+/** `DELETE /reach/invitations/:inviteId`: revoke, or decline as the invitee. */
+async function deleteTenantInvitation(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  inviteId: number,
+): Promise<void> {
+  await callTenant(
+    access,
+    ref,
+    "DELETE",
+    "/reach/invitations/" + seg(inviteId),
+  );
+}
+
+/** `POST /reach/invitations/:inviteId/accept` (the invitee). 403 `not-the-invitee`, 410 `invitation-expired`. */
+async function acceptTenantInvitation(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  inviteId: number,
+): Promise<Reach.Member | null> {
+  const response = await callTenant(
+    access,
+    ref,
+    "POST",
+    "/reach/invitations/" + seg(inviteId) + "/accept",
+  );
+  return response.status === 204 ? null : response.json<Reach.Member>();
+}
+
+// usage
+
+/** `POST /usage/reserve` (repo `admit`). 403 `over-limit` with a readable message. */
+async function reserveTenantUsage(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Usage.ReserveBody,
+): Promise<Usage.ReserveAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/usage/reserve", body)
+  ).json<Usage.ReserveAnswer>();
+}
+
+/** `POST /usage/settle` (repo `usage`). Idempotent by id. */
+async function settleTenantUsage(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Usage.SettleBody,
+): Promise<void> {
+  await callTenant(access, ref, "POST", "/usage/settle", body);
+}
+
+/** `POST /usage/ci/admit` (repo `admit`). */
+async function admitTenantCi(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Usage.CiAdmitBody,
+): Promise<Usage.CiAdmitAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/usage/ci/admit", body)
+  ).json<Usage.CiAdmitAnswer>();
+}
+
+/** `POST /usage/ci/charge` (repo `usage`). Once per charge key per period. */
+async function chargeTenantCi(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Usage.CiChargeBody,
+): Promise<void> {
+  await callTenant(access, ref, "POST", "/usage/ci/charge", body);
+}
+
+/** `POST /usage/engine` (repo `usage`). */
+async function recordTenantEngine(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Usage.EngineBody,
+): Promise<void> {
+  await callTenant(access, ref, "POST", "/usage/engine", body);
+}
+
+/** `GET /usage` (auth `usage`, or a principal). */
+async function getTenantUsage(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Usage.UsageAnswer> {
+  return (
+    await callTenant(access, ref, "GET", "/usage")
+  ).json<Usage.UsageAnswer>();
+}
+
+// feed
+
+/** `GET /feed/pull` (a principal): one source's page for the merge. */
+async function pullTenantFeed(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Feed.PullQuery,
+): Promise<Feed.PullAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/feed/pull" + query({ kind: q.kind, cursor: q.cursor, limit: q.limit }),
+    )
+  ).json<Feed.PullAnswer>();
+}
+
+/** `GET /feed/head` (a principal, or repo `head`). */
+async function tenantFeedHead(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Feed.Head> {
+  return (await callTenant(access, ref, "GET", "/feed/head")).json<Feed.Head>();
+}
+
+/** `GET /feed/events` (a principal). 410 `cursor-gone` outside the window. */
+async function tenantFeedEvents(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Feed.EventsQuery,
+): Promise<Feed.EventsAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/feed/events" + query({ cursor: q.cursor, limit: q.limit }),
+    )
+  ).json<Feed.EventsAnswer>();
+}
+
+/** `GET /feed/agents` (a principal). */
+async function tenantFeedAgents(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Feed.AgentsAnswer> {
+  return (
+    await callTenant(access, ref, "GET", "/feed/agents")
+  ).json<Feed.AgentsAnswer>();
+}
+
+// reviews
+
+/** `GET /reviews` (a principal). */
+async function tenantReviews(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Reviews.Query,
+): Promise<Reviews.ReviewsAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reviews" +
+        query({
+          filter: q.filter,
+          state: q.state,
+          cursor: q.cursor,
+          limit: q.limit,
+        }),
+    )
+  ).json<Reviews.ReviewsAnswer>();
+}
+
+// views
+
+/** `POST /views/receive` (repo `views`): another Tenant's outbox items, in order, once. */
+async function receiveTenantViews(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Views.ReceiveBody,
+): Promise<Views.ReceiveAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/views/receive", body)
+  ).json<Views.ReceiveAnswer>();
+}
+
+/** `POST /views/hide` (a principal, at their own home). */
+async function hideTenantView(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Views.HideBody,
+): Promise<void> {
+  await callTenant(access, ref, "POST", "/views/hide", body);
+}
+
+/** `GET /views/sources` (a principal). */
+async function tenantViewSources(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Views.SourcesAnswer> {
+  return (
+    await callTenant(access, ref, "GET", "/views/sources")
+  ).json<Views.SourcesAnswer>();
+}
+
+/** `PUT /views/sources/:sourceId` (a principal). */
+async function putTenantViewSource(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  sourceId: number,
+  body: Views.SourcePut,
+): Promise<void> {
+  await callTenant(access, ref, "PUT", "/views/sources/" + seg(sourceId), body);
+}
+
+export {
+  acceptTenantInvitation as acceptInvitation,
+  admitTenantCi as admitCi,
+  chargeTenantCi as chargeCi,
+  createTenant as create,
+  createTenantInvitation as createInvitation,
+  deleteTenant as delete,
+  deleteTenantAccess as deleteAccess,
+  deleteTenantInvitation as deleteInvitation,
+  deleteTenantMember as deleteMember,
+  deleteTenantTeam as deleteTeam,
+  deleteTenantTeamGrant as deleteTeamGrant,
+  deleteTenantTeamMember as deleteTeamMember,
+  deliverToTenant as deliver,
+  getTenant as get,
+  getTenantUsage as usage,
+  hideTenantView as hideView,
+  listTenantInvitations as invitations,
+  listTenantMembers as members,
+  listTenantRepos as listRepos,
+  listTenantTeams as teams,
+  pullTenantFeed as pull,
+  putTenantAccess as putAccess,
+  putTenantBase as putBase,
+  putTenantMember as putMember,
+  putTenantTeam as putTeam,
+  putTenantTeamGrant as putTeamGrant,
+  putTenantTeamMember as putTeamMember,
+  putTenantViewSource as putViewSource,
+  receiveTenantViews as receiveViews,
+  recordTenantEngine as recordEngine,
+  reserveTenantUsage as reserve,
+  searchTenantRepos as search,
+  settleTenantUsage as settle,
+  tenantAccountsWhich as accountsWhich,
+  tenantFeedAgents as feedAgents,
+  tenantFeedEvents as feedEvents,
+  tenantFeedHead as head,
+  tenantMembersWhich as membersWhich,
+  tenantPeople as people,
+  tenantReposByName as reposByName,
+  tenantReviews as reviews,
+  tenantRole as role,
+  tenantViewSources as viewSources,
+  unlistTenantRepo as unlist,
+};

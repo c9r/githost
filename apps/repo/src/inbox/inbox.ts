@@ -4,6 +4,8 @@
 // gateway's (apps/gateway/src/events/inbox.ts, slots.ts, emit.ts), keyed by account and
 // repository ids instead of logins. A front shows names by resolving the ids in one directory read.
 
+import type { DomainStub } from "../lib/domain-fetch";
+
 /** The address of an Inbox: its principal's account id (a person or an agent). */
 interface InboxRef {
   readonly accountId: number;
@@ -337,7 +339,62 @@ type WakeMessage =
     }
   | { readonly kind: "took"; readonly agentId: number; readonly at: number };
 
+/** What a client needs to call an Inbox (backend-client): the namespace, and the caller's seal for this call. */
+interface InboxDomainAccess {
+  /** The namespace binding, as far as the client uses it (env.InboxDomain satisfies it). */
+  readonly InboxDomain: { getByName(name: string): DomainStub };
+  readonly token: string | undefined;
+}
+
+/** A page by opaque cursor. */
+interface PageQuery {
+  readonly cursor: string | null;
+  /** 1–100. */
+  readonly limit: number;
+}
+
+interface DecisionsQuery extends PageQuery {
+  /** Only these repositories; empty: all. */
+  readonly repoIds: readonly number[];
+}
+
+interface WatchesAnswer {
+  readonly watches: readonly Watch[];
+  readonly next: string | null;
+}
+
+interface MutesAnswer {
+  readonly mutes: readonly Mute[];
+  readonly next: string | null;
+}
+
+interface MutePut {
+  readonly until: number | null;
+}
+
+interface DevicesAnswer {
+  readonly devices: readonly Device[];
+}
+
+interface DevicePatch {
+  readonly name?: string | undefined;
+  readonly enabled?: boolean | undefined;
+}
+
+interface StatsAnswer {
+  readonly hours: readonly StatsHour[];
+}
+
 export type {
+  InboxDomainAccess as DomainAccess,
+  PageQuery,
+  DecisionsQuery,
+  WatchesAnswer,
+  MutesAnswer,
+  MutePut,
+  DevicesAnswer,
+  DevicePatch,
+  StatsAnswer,
   InboxRef as Ref,
   InboxVal as Val,
   RepoRef,
