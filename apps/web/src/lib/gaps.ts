@@ -100,13 +100,6 @@ export const GAPS = {
       "a running job's page shows its steps as they stand; reload for more",
     closes: "plat-actors (the live log tail on repo's CI client)",
   },
-  "invitation-agent-owner": {
-    missing:
-      "an owner of the org that owns an agent answering the agent's invitations (only the org's Tenant knows its owners)",
-    meanwhile:
-      "an org's agents' invitations aren't listed to its owners; the agent's person owner answers for it",
-    closes: "plat-git (the inviting Tenant, from auth's chain on the seal)",
-  },
   "person-repos": {
     missing:
       "a person's direct grants at other Tenants, for a viewer other than the person: the home doesn't know whether that viewer reads those repositories",
