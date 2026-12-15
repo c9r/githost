@@ -11,6 +11,7 @@ import type { Caller, Fixture } from "./fixtures/fixture.ts";
 import { CI_FIXTURES } from "./fixtures/ci.ts";
 import { CI_RUN_FIXTURES } from "./fixtures/ci-runs.ts";
 import { PROTECTION_FIXTURES } from "./fixtures/protection.ts";
+import { RELEASES_FIXTURES } from "./fixtures/releases.ts";
 import { COMMITS_FIXTURES } from "./fixtures/commits.ts";
 import { WATCHES_FIXTURES } from "./fixtures/watches.ts";
 import { FORKS_FIXTURES, FORKS_SERVICE_FIXTURES } from "./fixtures/forks.ts";
@@ -33,6 +34,7 @@ const OBJECT_FIXTURES: Readonly<
     ...Object.values(CI_RUN_FIXTURES),
     ...Object.values(PROTECTION_FIXTURES),
     ...Object.values(COMMITS_FIXTURES),
+    ...Object.values(RELEASES_FIXTURES),
     ...Object.values(WATCHES_FIXTURES),
     ...Object.values(OVERLAP_FIXTURES),
     ...Object.values(FORKS_FIXTURES),
