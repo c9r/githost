@@ -1460,13 +1460,24 @@ async function importPhase(S: State, tmp: string) {
     },
   );
   const clone = path.join(tmp, "imported-clone");
-  await check("import: clone the imported repo and fsck it", async () => {
-    await gitOk(["clone", "-q", authUrl(repo!.url, w.name, w.token), clone], {
-      timeout: LONG,
-    });
-    await gitOk(["fsck", "--full"], { cwd: clone, timeout: LONG });
-    expectEq(await rev(clone, "origin/main"), gen.head, "commit");
-  });
+  await check(
+    `import: full clone of the imported ${gen.mb.toFixed(0)} MB repo (timed), fsck, same commit and tree`,
+    async () => {
+      const t0 = performance.now();
+      await gitOk(["clone", "-q", authUrl(repo!.url, w.name, w.token), clone], {
+        timeout: LONG,
+      });
+      const s = (performance.now() - t0) / 1000;
+      info(`large clone: ${s.toFixed(1)} s, ${(gen.mb / s).toFixed(1)} MB/s`);
+      await gitOk(["fsck", "--full"], { cwd: clone, timeout: LONG });
+      expectEq(await rev(clone, "origin/main"), gen.head, "commit");
+      expectEq(
+        await rev(clone, "origin/main^{tree}"),
+        await rev(src, "HEAD^{tree}"),
+        "tree",
+      );
+    },
+  );
 }
 
 async function largePhase(S: State, tmp: string) {

@@ -8,7 +8,9 @@ import { dashboardPath, reposPath } from "../lib/format";
 import { COPY } from "../lib/brand-copy";
 Astro.response.status = 404;
 const signedIn = Astro.locals.me !== null;
-const back = `/signin?${new URLSearchParams({ next: Astro.originPathname + Astro.url.search })}`;
+// Back to the address asked for (the middleware keeps it across the rewrite here); none for /404 itself.
+const asked = Astro.locals.asked ?? Astro.originPathname + Astro.url.search;
+const back = asked.startsWith("/404") ? "/signin" : `/signin?${new URLSearchParams({ next: asked })}`;
 ---
 <Layout title="Not found">
   <ErrorState status={404} title={COPY.notFound.title} icon="alert">

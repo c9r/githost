@@ -7,6 +7,8 @@ interface ImportMetaEnv {
 
 declare namespace App {
   interface Locals {
+    /** The path and query the browser asked for, before any rewrite (middleware.ts). */
+    asked?: string;
     /** A /docs address with no page, for pages/-/docs-missing.astro. */
     docsMissing?: string;
     session: string | null;

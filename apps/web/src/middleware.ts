@@ -95,6 +95,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     ctx.cookies.get(SESSION_COOKIE)?.value ??
     null;
   ctx.locals.session = session;
+  // The address the browser asked for, kept from the request's first pass through here: a page
+  // that rewrites (to /404, say) runs this again for the page it rewrites to, and a page that says
+  // "sign in to see it" must come back here, not to /404.
+  ctx.locals.asked ??= ctx.url.pathname + ctx.url.search;
   // Charter: a small, fixed number of subrequests per invocation. Every page's API calls count
   // here, and past the budget the page fails (in every mode: no UI page needs more).
   const budget = new Budget(BUDGET, true);
