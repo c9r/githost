@@ -1884,6 +1884,18 @@ function fakePulls(s: Sent): Answer | undefined {
       status: 200,
       body: { ...pull, autoMerge: null, queue: null, queueRequired: false },
     };
+  // The merge box: an unprotected base, nothing in the way.
+  if (s.method === "GET" && /^\/pulls\/\d+\/merge$/.test(path))
+    return {
+      status: 200,
+      body: {
+        gate: { mergeableState: "clean", blockers: [], bypassed: [] },
+        allowed: ["merge", "squash", "rebase"],
+        autoMerge: null,
+        canMerge: true,
+        canAutoMerge: true,
+      },
+    };
   if (s.method === "PUT" && /^\/pulls\/\d+\/merge$/.test(path))
     return {
       status: 200,
@@ -2087,8 +2099,7 @@ function fakeIssues(s: Sent): Answer | undefined {
     return { status: 200, body: { ...issue, labels: [label] } };
   if (/^\/issues\/\d+\/assignees$/.test(s.path))
     return { status: 200, body: issue };
-  if (/^\/issues\/\d+\/lock$/.test(s.path))
-    return { status: 204, body: null };
+  if (/^\/issues\/\d+\/lock$/.test(s.path)) return { status: 204, body: null };
   if (s.method === "GET" && /^\/issues\/\d+\/events(\?|$)/.test(s.path))
     return { status: 200, body: { items: [event], next: null } };
   if (s.method === "GET" && /^\/issues\/\d+\/timeline(\?|$)/.test(s.path))

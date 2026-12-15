@@ -46,6 +46,7 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S("reviewsPage", 2, "Repo GET /pulls/:n/reviews, names"),
   S("checks", 1, "Repo GET /ci/commits/:oid/rollup"),
   S("mergeQueue", 2, "Repo GET /merge-queue?branch=, names"),
+  S("mergeBox", 1, "Repo GET /pulls/:n/merge (the merge gate, for the caller)"),
   S("forkRepo", 1, "a fork head's Repo GET / on the caller's seal"),
   S(
     "repoParent",
@@ -163,7 +164,7 @@ const NEEDS: ReadonlyMap<string, string> = new Map([
   ...fields("PullRequest", SHARED + " comments", "issue"),
   ...fields(
     "PullRequest",
-    "merged mergedAt mergedBy isDraft maintainerCanModify baseRefName headRefName headRefOid baseRefOid isCrossRepository headRepository headRepositoryOwner mergeable mergeStateStatus additions deletions changedFiles reviewRequests",
+    "merged mergedAt mergedBy isDraft maintainerCanModify baseRefName headRefName headRefOid baseRefOid isCrossRepository headRepository headRepositoryOwner mergeable additions deletions changedFiles reviewRequests",
     "pullBase",
   ),
   ...fields(
@@ -223,6 +224,8 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["Issue.comments", "comments"],
   ["PullRequest.comments", "comments"],
   ["Commit.statusCheckRollup", "checks"],
+  // GitHub's mergeStateStatus is protection's verdict, which only the merge gate reads.
+  ["PullRequest.mergeStateStatus", "mergeBox"],
   ["Mutation.createRepository", "createRepository"],
   ["Mutation.createIssue", "createIssue"],
   ["Mutation.addComment", "addComment"],
