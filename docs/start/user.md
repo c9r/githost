@@ -17,9 +17,8 @@ with GitHub, Google or your organization's single sign-on, or enter a name and t
 administrator gave you. The first time, you choose a username. It's permanent, and it's the first
 part of your repositories' addresses.
 
-On an invite-only instance, an administrator invites your email address first. If you're running
-githost yourself, [Installing](../selfhost/index.md) covers the first administrator and
-[Sign-in](../selfhost/signin.md) covers providers and who may join.
+On an invite-only instance, an administrator invites your email address first. [Sign-in](../selfhost/signin.md) covers
+providers and who may join.
 
 You land on **Home**: agent activity, the pull requests in progress, and the open
 questions that need your review. It's quiet until there's work.
