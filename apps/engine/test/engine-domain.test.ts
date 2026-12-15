@@ -14,14 +14,13 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { readBuildOutput } from "@cloudflare/build-output-utils";
 import { build as bundle } from "esbuild";
 import { Miniflare } from "miniflare";
 import type { Packs } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { makeKeys } from "../../../config/keys.ts";
-import { buildWasm } from "../../../scripts/build.ts";
 import { workerOptions } from "../../../scripts/workers.ts";
+import { builtWorker } from "./built-worker.ts";
 import {
   engineInbound,
   engineProxyKey,
@@ -164,11 +163,7 @@ function indexPack(pack: Uint8Array): string {
 }
 
 before(async () => {
-  await buildWasm();
-  execFileSync("npx", ["cf", "build", "--quiet", "--mode", "local"], {
-    cwd: DIR,
-    stdio: "pipe",
-  });
+  const built = await builtWorker(DIR);
   execFileSync("cargo", ["build", "-q", "-p", "githost-engine", "--offline"], {
     cwd: ROOT,
     stdio: "pipe",
@@ -178,7 +173,6 @@ before(async () => {
   egressUrl = `http://127.0.0.1:${egressPort}`;
   const engineRing = keys.service.engine;
   assert.ok(engineRing !== undefined);
-  const built = (await readBuildOutput(DIR)).workers.default;
   const o = workerOptions(built, {
     SERVICE_KEYS: engineRing,
     SERVICE_PUBLIC_KEYS: keys.servicePublic,

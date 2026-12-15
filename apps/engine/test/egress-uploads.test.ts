@@ -5,15 +5,13 @@
 // whether R2 still has each open, after a served, a failed and an abandoned upload, and after the
 // sweep that aborts what's past its deadline.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { readBuildOutput } from "@cloudflare/build-output-utils";
 import { Miniflare } from "miniflare";
 import { makeKeys } from "../../../config/keys.ts";
-import { buildWasm } from "../../../scripts/build.ts";
 import { workerOptions } from "../../../scripts/workers.ts";
+import { builtWorker } from "./built-worker.ts";
 import {
   EGRESS_TOKEN_MS,
   type EngineSecrets,
@@ -69,17 +67,12 @@ async function body(res: Response): Promise<object> {
 }
 
 before(async () => {
-  await buildWasm();
-  execFileSync("npx", ["cf", "build", "--quiet", "--mode", "local"], {
-    cwd: DIR,
-    stdio: "pipe",
-  });
+  const built = await builtWorker(DIR);
   const egressPort = await freePort();
   egressUrl = `http://127.0.0.1:${String(egressPort)}`;
   const engineRing = keys.service.engine;
   assert.ok(engineRing !== undefined);
   secrets = secretsOf(engineRing);
-  const built = (await readBuildOutput(DIR)).workers.default;
   const o = workerOptions(built, {
     SERVICE_KEYS: engineRing,
     SERVICE_PUBLIC_KEYS: keys.servicePublic,
