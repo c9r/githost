@@ -999,6 +999,35 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       },
     };
   }
+  // An artifact's upload on its dispatch's claims (start, part, complete, abort), and its ZIP.
+  const artifact =
+    /^\/ci\/\d+\/dispatches\/[^/]+\/jobs\/\d+\/artifacts(?:\/(\d+)\/(parts\/\d+|complete|abort))?$/.exec(
+      s.path,
+    );
+  if (artifact !== null) {
+    if (artifact[1] === undefined)
+      return {
+        status: 201,
+        body: {
+          artifactId: 12,
+          uploadId: "u-12",
+          partSize: 64 * 2 ** 20,
+          url: "",
+          expiresAt: "",
+        },
+      };
+    if (artifact[2] === "abort") return { status: 204, body: null };
+    if (artifact[2] === "complete")
+      return { status: 200, body: { id: 12, size: 4 } };
+    return { status: 200, body: { partNumber: 1, etag: "e1" } };
+  }
+  if (
+    s.method === "PUT" &&
+    /^\/ci\/\d+\/dispatches\/[^/]+\/jobs\/\d+\/summary$/.test(s.path)
+  )
+    return { status: 201, body: null };
+  if (s.method === "GET" && /^\/ci\/\d+\/artifacts\/\d+\/zip$/.test(s.path))
+    return { status: 200, body: null, text: "PK artifact" };
   // A running job's live part, on its dispatch's claims: counted and stored, 204.
   if (
     s.method === "POST" &&
@@ -1843,6 +1872,28 @@ function fakeCi(s: Sent): Answer | undefined {
         updatedAt: 0,
       },
     };
+  // Artifacts: one ready artifact, 12, of run 8.
+  if (s.path.startsWith("/ci/artifacts")) {
+    const one = {
+      repoId: 501,
+      artifactId: 12,
+      runId: 8,
+      attempt: 1,
+      jobId: 7,
+      name: "dist",
+      bytes: 4,
+      digest: null,
+      state: "ready",
+      createdAt: 0,
+      updatedAt: 0,
+      expiresAt: 0,
+      headOid: "a".repeat(40),
+      headBranch: "main",
+    };
+    if (s.method === "DELETE") return { status: 204, body: null };
+    if (s.path === "/ci/artifacts/12") return { status: 200, body: one };
+    return { status: 200, body: { total: 1, artifacts: [one] } };
+  }
   // The CI log retention: 30 days set; a PUT answers the days asked, as the Repo would.
   if (s.path === "/ci/retention")
     return {

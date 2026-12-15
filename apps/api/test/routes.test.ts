@@ -310,6 +310,31 @@ const RELEASE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
 ];
 
 const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
+  ["GET", R_ + "/actions/artifacts", PIN_ + "/actions/artifacts", undefined],
+  [
+    "GET",
+    R_ + "/actions/runs/:run_id/artifacts",
+    PIN_ + "/actions/runs/8/artifacts",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/actions/artifacts/:artifact_id",
+    PIN_ + "/actions/artifacts/12",
+    undefined,
+  ],
+  [
+    "DELETE",
+    R_ + "/actions/artifacts/:artifact_id",
+    PIN_ + "/actions/artifacts/12",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/actions/artifacts/:artifact_id/:archive_format",
+    PIN_ + "/actions/artifacts/12/zip",
+    undefined,
+  ],
   [
     "GET",
     R_ + "/actions/jobs/:job_id/logs",
@@ -1222,6 +1247,44 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  ...(
+    [
+      ["POST", "", "{}"],
+      ["PUT", "/:artifactId/parts/:n", "PK\u0003\u0004"],
+      ["POST", "/:artifactId/complete", "{}"],
+      ["POST", "/:artifactId/abort", "{}"],
+      ["PUT", "/../summary", "# done\n"],
+    ] as const
+  ).map(([method, rest, raw]): Case => ({
+    method,
+    route:
+      rest === "/../summary"
+        ? "/api/runner/ci/dispatches/:id/jobs/:jobId/summary"
+        : "/api/runner/ci/dispatches/:id/jobs/:jobId/artifacts" + rest,
+    name: "a runner's artifact upload call, on its dispatch's claims",
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(
+        w,
+        method,
+        rest === "/../summary"
+          ? "/api/runner/ci/dispatches/d-1/jobs/7/summary"
+          : "/api/runner/ci/dispatches/d-1/jobs/7/artifacts" +
+              rest.replace(":artifactId", "12").replace(":n", "1"),
+        {
+          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+          headers: {
+            "content-length": String(raw.length),
+            "x-githost-upload-id": "u-12",
+          },
+          raw,
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+      return w;
+    },
+  })),
   {
     method: "POST",
     route: "/api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq",
@@ -1445,6 +1508,11 @@ describe("each route's subrequest bound", () => {
       "GET /actions/runs/:run_id/logs": 3 + 2,
       "GET /actions/runs/:run_id/attempts/:attempt_number/logs": 3 + 2,
       "GET /actions/permissions/artifact-and-log-retention": 3 + 2,
+      "GET /actions/artifacts": 3 + Ci.BOUNDS.listArtifacts,
+      "GET /actions/runs/:run_id/artifacts": 3 + Ci.BOUNDS.listArtifacts,
+      "GET /actions/artifacts/:artifact_id": 3 + Ci.BOUNDS.getArtifact,
+      "DELETE /actions/artifacts/:artifact_id": 3 + Ci.BOUNDS.deleteArtifact,
+      "GET /actions/artifacts/:artifact_id/:archive_format": 3 + 2,
       "PUT /actions/permissions/artifact-and-log-retention": 3 + 2,
       "GET /commits/:ref/check-runs": 3 + Ci.BOUNDS.listCheckRuns,
       "POST /check-runs": 3 + Ci.BOUNDS.createCheckRun,
@@ -1697,6 +1765,11 @@ describe("each route's subrequest bound", () => {
         3 + RecordRest.BOUNDS.changeColumns,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq": 1,
+      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/artifacts": 1,
+      "PUT /api/runner/ci/dispatches/:id/jobs/:jobId/summary": 1,
+      "PUT /api/runner/ci/dispatches/:id/jobs/:jobId/artifacts/:artifactId/parts/:n": 1,
+      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/artifacts/:artifactId/complete": 1,
+      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/artifacts/:artifactId/abort": 1,
       "POST /api/graphql": 10,
       ...Object.fromEntries(
         ["/api/repos/:owner/:repo/imports", "/api/repos/:repo/imports"].flatMap(

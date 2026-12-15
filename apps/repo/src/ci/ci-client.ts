@@ -623,7 +623,231 @@ interface JobListParams extends Repo.PageParams {
 }
 
 export type { CheckListParams, CheckPage, JobListParams, RerunWhich };
+// artifacts
+
+function artifactPath(
+  dispatchId: string,
+  jobId: number,
+  artifactId?: number,
+): string {
+  return (
+    "/ci/dispatches/" +
+    seg(dispatchId) +
+    "/jobs/" +
+    String(jobId) +
+    "/artifacts" +
+    (artifactId === undefined ? "" : "/" + String(artifactId))
+  );
+}
+
+/** `POST /ci/dispatches/:id/jobs/:jobId/artifacts`: an artifact reserved, every check passed. */
+async function startArtifact(
+  access: CollabAccess,
+  repoId: number,
+  dispatchId: string,
+  jobId: number,
+  start: Ci.ArtifactStart,
+): Promise<Ci.ArtifactStarted> {
+  return (
+    await callRepo(access, repoId, "POST", artifactPath(dispatchId, jobId), {
+      name: start.name,
+      size: start.bytes,
+      digest: start.digest,
+      retentionDays: start.retentionDays,
+      overwrite: start.overwrite,
+    })
+  ).json<Ci.ArtifactStarted>();
+}
+
+/** `POST …/artifacts/:artifactId/upload`: the multipart upload RepoService started, noted. */
+async function artifactUploadStarted(
+  access: CollabAccess,
+  repoId: number,
+  dispatchId: string,
+  jobId: number,
+  artifactId: number,
+  uploadId: string,
+): Promise<Ci.ArtifactUpload> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      artifactPath(dispatchId, jobId, artifactId) + "/upload",
+      { uploadId },
+    )
+  ).json<Ci.ArtifactUpload>();
+}
+
+/** `GET …/artifacts/:artifactId/upload?uploadId=`: the artifact's open upload, its own id checked. */
+async function artifactUpload(
+  access: CollabAccess,
+  repoId: number,
+  dispatchId: string,
+  jobId: number,
+  artifactId: number,
+  uploadId: string,
+): Promise<Ci.ArtifactUpload> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      artifactPath(dispatchId, jobId, artifactId) +
+        "/upload" +
+        query({ uploadId }),
+    )
+  ).json<Ci.ArtifactUpload>();
+}
+
+/** `POST …/artifacts/:artifactId/complete`: the upload completed at `size` bytes. */
+async function completeArtifact(
+  access: CollabAccess,
+  repoId: number,
+  dispatchId: string,
+  jobId: number,
+  artifactId: number,
+  done: { readonly uploadId: string; readonly size: number },
+): Promise<{ readonly id: number; readonly size: number }> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      artifactPath(dispatchId, jobId, artifactId) + "/complete",
+      done,
+    )
+  ).json<{ readonly id: number; readonly size: number }>();
+}
+
+/** `POST …/artifacts/:artifactId/abort`: the upload aborted. */
+async function abortArtifact(
+  access: CollabAccess,
+  repoId: number,
+  dispatchId: string,
+  jobId: number,
+  artifactId: number,
+  uploadId: string,
+): Promise<void> {
+  await callRepo(
+    access,
+    repoId,
+    "POST",
+    artifactPath(dispatchId, jobId, artifactId) + "/abort",
+    { uploadId },
+  );
+}
+
+/** `GET /ci/artifacts`: a page of ready and expired artifacts, the repository's or a run's. */
+async function listArtifacts(
+  access: CollabAccess,
+  repoId: number,
+  f: {
+    readonly runId?: number | undefined;
+    readonly name?: string | undefined;
+    readonly perPage: number;
+    readonly page: number;
+  },
+): Promise<{ readonly total: number; readonly artifacts: Ci.ArtifactVal[] }> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/artifacts" +
+        query({
+          run: f.runId ?? null,
+          name: f.name ?? null,
+          per_page: f.perPage,
+          page: f.page,
+        }),
+    )
+  ).json<{ readonly total: number; readonly artifacts: Ci.ArtifactVal[] }>();
+}
+
+/** `GET /ci/artifacts/:id`: one artifact, ready or expired. */
+async function getArtifact(
+  access: CollabAccess,
+  repoId: number,
+  artifactId: number,
+): Promise<Ci.ArtifactVal> {
+  return (
+    await callRepo(access, repoId, "GET", "/ci/artifacts/" + String(artifactId))
+  ).json<Ci.ArtifactVal>();
+}
+
+/** `GET /ci/artifacts/:id/zip`: where a ready artifact's bytes are. */
+async function artifactZip(
+  access: CollabAccess,
+  repoId: number,
+  artifactId: number,
+): Promise<{
+  readonly key: string;
+  readonly name: string;
+  readonly size: number;
+}> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/artifacts/" + String(artifactId) + "/zip",
+    )
+  ).json<{
+    readonly key: string;
+    readonly name: string;
+    readonly size: number;
+  }>();
+}
+
+/** `DELETE /ci/artifacts/:id`. */
+async function deleteArtifact(
+  access: CollabAccess,
+  repoId: number,
+  artifactId: number,
+): Promise<void> {
+  await callRepo(
+    access,
+    repoId,
+    "DELETE",
+    "/ci/artifacts/" + String(artifactId),
+  );
+}
+
+/** `POST /ci/dispatches/:id/jobs/:jobId/summary`: a step summary of `bytes` noted; its key. */
+async function summaryPut(
+  access: CollabAccess,
+  repoId: number,
+  dispatchId: string,
+  jobId: number,
+  bytes: number,
+): Promise<{ readonly key: string }> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      "/ci/dispatches/" +
+        seg(dispatchId) +
+        "/jobs/" +
+        String(jobId) +
+        "/summary",
+      { bytes },
+    )
+  ).json<{ readonly key: string }>();
+}
+
 export {
+  summaryPut,
+  abortArtifact,
+  artifactUpload,
+  artifactUploadStarted,
+  artifactZip,
+  completeArtifact,
+  deleteArtifact,
+  getArtifact,
+  listArtifacts,
+  startArtifact,
   commitSuites,
   getSuite,
   getRetention,

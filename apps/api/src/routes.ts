@@ -660,6 +660,51 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/artifacts",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's artifacts list, ready and expired, newest first (?name=, ?per_page= at most 100, ?page=): the repository (1), the Repo's GET /ci/artifacts (actions:read) (1) (rest listArtifacts). {total_count, artifacts}.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/runs/:run_id/artifacts",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One run's artifacts, as the repository's list: the repository (1), the Repo's GET /ci/artifacts?run= (actions:read; 404 for no such run) (1) (rest listArtifacts).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/artifacts/:artifact_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's artifact, ready or expired: the repository (1), the Repo's GET /ci/artifacts/:id (actions:read) (1) (rest getArtifact).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/actions/artifacts/:artifact_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Delete an artifact: the repository (1), the Repo's DELETE /ci/artifacts/:id (actions:write) (1) (rest deleteArtifact), its bytes deleted in the Repo's queue. 204.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/artifacts/:artifact_id/:archive_format",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "An artifact's ZIP (zip the only format, else 404), streamed with its Content-Length, at most 4 GiB less a part: the repository (1), RepoService's GET /ci/:repoId/artifacts/:id/zip (1), which checks actions:read at the Repo and gets it from R2 in one call (its own 2). 410 once expired.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/actions/jobs/:job_id",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
@@ -2089,6 +2134,51 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Live part `seq` (0, 1, …) of a running job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log/parts/:seq (1), which counts it at the Repo and stores it through the engine (its own 2). 204; 413 past a MiB, 409 once the whole log is stored, 422 past 1000 parts. No runner sends parts yet: githost's runner uploads the whole log when the job ends.",
+  },
+  {
+    aspect: "runner",
+    method: "PUT",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/summary",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "A job's step summary, markdown with its Content-Length (411 without; past 1 MiB 413, before any call), streamed on to RepoService (1), which notes it at the Repo (the job of its run's current attempt) and puts it to R2 (its own 2). 201.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/artifacts",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "Start an artifact upload for the dispatch's job: {name, size, digest?, retentionDays?, overwrite?}, passed on to RepoService (1), which reserves it at the Repo with every check (name, size 1..4 GiB less a part, retention, the owner's storage plan 403, 500 a run 409, a name's clash 409) and starts R2's multipart upload (its own 3). 201 {artifactId, uploadId, partSize, url, expiresAt}.",
+  },
+  {
+    aspect: "runner",
+    method: "PUT",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/artifacts/:artifactId/parts/:n",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "One part of an artifact's upload (x-githost-upload-id; Content-Length, else 411; past 64 MiB 413, before any call), streamed on to RepoService (1), which checks the upload at the Repo and puts the part to R2 (its own 2). {partNumber, etag}.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/artifacts/:artifactId/complete",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "Complete an artifact's upload: {uploadId, parts}, passed on to RepoService (1), which completes R2's upload and readies the artifact at the size R2 stored (its own 3; 400 for another size than declared). {id, size}.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/artifacts/:artifactId/abort",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "Abandon an artifact's upload: {uploadId}, passed on to RepoService (1), which aborts R2's upload and fails the artifact (its own 3). 204.",
   },
 ];
 
