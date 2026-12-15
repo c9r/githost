@@ -689,6 +689,23 @@ void describe("engine clients", () => {
       String(elsewhere.status),
     );
     await bucket.delete(`packs/${rootsKey}`);
+
+    // A job the engine fails is collected by a poll like any (jobs.rs), and reported as failed.
+    const badRoots = `${REPO}/1700000000005-bad.roots`;
+    await bucket.put(`packs/${badRoots}`, "not an object id\n");
+    const bad = await client("startJob", {
+      grant: job,
+      scope,
+      objects: 0,
+      bytes: 0,
+      job_id: "scan-bad",
+      job: { kind: "scan", rootsKey: badRoots },
+    });
+    assert.equal(bad.status, 200, await bad.clone().text());
+    const failed = record((await report("scan-bad")).result);
+    assert.equal(failed.ok, false, JSON.stringify(failed));
+    assert.equal(typeof failed.error, "string");
+    await bucket.delete(`packs/${badRoots}`);
   });
 
   void it("builds a code index as a job, searches it under a code grant, and collects its segments", async () => {
