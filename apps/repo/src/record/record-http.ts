@@ -57,6 +57,16 @@ async function routeRecord(
       );
     case "GET /record/files":
       return json(RecordOps.files(access, parseFiles(url)));
+    case "GET /record/projects": {
+      const q = url.searchParams;
+      return json(
+        RecordOps.projects(
+          access,
+          (q.get("under") ?? "").replace(/^\/+|\/+$/g, ""),
+          q.get("after"),
+        ),
+      );
+    }
     case "GET /record/file": {
       const path = url.searchParams.get("path");
       if (path === null || path === "")
