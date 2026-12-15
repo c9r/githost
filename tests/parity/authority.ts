@@ -6405,7 +6405,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:166",
       check:
         "Every conversation, column and project commit runs the caller's path check over all edited paths: path grants (a token's, a grant's or an ancestor's paths) and, on the default branch, .githost/register.ts only for an admin (auth/can.ts:441).",
-      system: "apps/repo/src/commits/commits-ops.ts:213",
+      system: "apps/repo/src/commits/commits-ops.ts:221",
       anchor: 'if (!paths.ok) fail(403, "forbidden", paths.reason);',
       status: "different",
       how: "commitFiles runs answer.paths.check on every edit (path-gate.ts:97). The scope check is the same. The hooks rule (path-gate.ts:103) also lets a writer whose own Tenant grant names the hooks through. Main's own refusal text names that case ('or a grant naming .githost/'), and only an admin can give such a grant. Path-limited callers are checked exactly as in main.",
@@ -6587,7 +6587,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:5437",
       check:
         "Every conversation, column and project commit (conversationCommit to commitFiles) has at most 100 edited files and at most 1 MiB of content (repo.ts:5443).",
-      system: "apps/repo/src/commits/commits-ops.ts:91",
+      system: "apps/repo/src/commits/commits-ops.ts:99",
       anchor: "if (req.edits.length > Commits.MAX_EDITS)",
       status: "same",
       how: "",
@@ -6599,10 +6599,11 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:5458",
       check:
         "Conversation, column and project commits are judged by the repository's push hooks (writeJudged/judgeWrite) as a push of that commit would be, and refused when a hook refuses.",
-      system: null,
-      status: "missing",
-      how: "The Repo has no push-hook registration at all yet, so git pushes (git-receive.ts) and merges (merge-path.ts) skip hooks the same way record writes do: no registered hook is bypassed today. Record, schema, column and project commits all go through CommitsOps.commitFiles (commits-ops.ts), the one place to judge them once registration lands; protection already applies there through can()'s checkRef. Whoever builds hook registration closes this with A-473's merge half.",
-      owner: "collab-port",
+      system: "apps/repo/src/commits/commits-ops.ts:326",
+      anchor: "const judged = await PushHooksWrite.judgeWrite",
+      status: "same",
+      how: "Same since rev-git's hooks-wire: record, schema, column and project commits all go through CommitsOps.commitFiles, which judges each as a push of it by the caller (PushHooksWrite.judgeWrite, main's judgeWrite), refusing with a 422 and the hooks' lines when a hook refuses; the runs and any registration land in the ref's transaction (commitWrite). Merges are judged in merge-path.ts (A-473).",
+      owner: "rev-git",
     },
     {
       id: "A-546",
