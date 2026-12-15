@@ -11,9 +11,9 @@ handing a decision you hold to someone else.
 
 ## Decision files (ours; GitHub has none)
 
-### Decisions: `GET /api/repos/:repo/decisions/<path>`
-Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
-most). A decision is a Markdown file in a project's `decisions/` folder, or the folder
+### Decisions in files
+A project's decisions come with its page (`GET /api/repos/:owner/:repo/record`), and one is read whole
+with MCP's `decision` tool or on its page. A decision is a Markdown file in a project's `decisions/` folder, or the folder
 `.githost/config` names instead:
 
 ```yaml
@@ -75,7 +75,7 @@ type Decisions = {   // on a project's page
   decided_more: boolean;                   // more were decided than `decided` lists
   description: Description | null;         // the page's decision folder's README (see the board)
 };
-// GET /api/repos/:repo/decisions/<path>: 404 when the index has no decision at <path>.
+// One decision, read whole.
 type DecisionPage = Decision & {
   oid: string;                    // the file's blob: `base` for the /files commit that decides
   body: string; body_truncated: boolean;   // after the front matter, ≤ 16 KiB
@@ -163,4 +163,4 @@ Wherever githost puts a decision to someone (a merge, a review, a fork run's app
 
 Errors: 403 (not yours to make, the author rule, a missing role), 409 (already decided), 422 (a cycle, a 4th hop, an unknown or revoked delegate). "+1 in the DO": naming someone new (a delegate, an addressee) makes one Account DO call inside the Repo DO, reported in `x-githost-do-subrequests`.
 
-**Events:** `decision` with `action` `asked`, `delegated`, `decided`, `taken_back`, and `decision`, `actor_id`, `on_behalf_of` (the first delegator), `chain` and `note`. They reach the index feed (`/api/repos/:r/events?types=decision`), webhooks (event `decision`), notifications (the new holder with reason `delegated`; delegators when it is decided), and the issue or pull request timeline (`decision_asked`, `decision_delegated`, `decision_decided`, `decision_taken_back`).
+**Events:** `decision` with `action` `asked`, `delegated`, `decided`, `taken_back`, and `decision`, `actor_id`, `on_behalf_of` (the first delegator), `chain` and `note`. They reach the index feed (`/api/repos/:r/events?types=decision`), notifications (the new holder with reason `delegated`; delegators when it is decided), and the issue or pull request timeline (`decision_asked`, `decision_delegated`, `decision_decided`, `decision_taken_back`).

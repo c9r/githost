@@ -100,7 +100,7 @@ linked to its page.
 - the decision page and the Overview tab's For you list, above;
 - a project's page in the API lists its open decisions, the ones asking you, and those
   decided lately, and each decision has its own entry
-  ([Decisions](../api/decisions.md#decisions-get-apireposrepodecisionspath));
+  ([Decisions](../api/decisions.md#decisions-in-files));
 - the MCP server's `decision`, `ask_decision`, `decide` and `record_reported_decision` tools read,
   ask, answer and record them ([MCP](../api/mcp.md#decisions)). The link each returns opens the
   decision's page.

@@ -72,13 +72,13 @@ verified record of who pushed).
 Merge commits are left out of `last` and `authors` (the work is the merged commits'), but are
 activity, with `"merge": true`.
 
-## `GET /api/repos/:repo/projects[?under=<path>][&after=<path>]`
+## `GET /api/repos/:owner/:repo/projects[?under=<path>][&after=<path>]`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most), whatever the repository's size. The projects at and below `under` (all of them without it,
 the root first), in path order, at most 100: `{projects: Project[], next: string | null, truncated,
 pending}`. Pass `next` as `after` for the next page. 404 when `under` names no project.
 
-## `GET /api/repos/:repo/projects?path=<path>`
+## `GET /api/repos/:owner/:repo/projects?path=<path>`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most), whatever the repository's size. One project's page: `path` is its directory
 (`projects/platform`), and `path=` (empty) is the root's, which every repository has. Without
@@ -89,7 +89,7 @@ Every list in it is capped, so its size is bounded whatever the project: sub-pro
 …/projects?under=` pages the rest), activity 30, notes 20, "For you" 50, decisions and issues by
 their own caps (below).
 
-## `POST /api/repos/:repo/projects`
+## `POST /api/repos/:owner/:repo/projects`
 Writers of the default branch. `{"name": "Web", "parent": "projects"}` makes a project: the folder
 `<parent>/<slug of name>/` with its status file (`STATUS.md`, or the first `status:` name), reading
 `# Web` and "Just started.", in one commit as the caller on the default branch. `parent` is any
@@ -98,12 +98,10 @@ after the push's pass, a second or two later. 409 when the folder already holds 
 403 without write or where a path grant doesn't reach the file, 422 on a protected default branch,
 or where `status: []` turns status files off. Subrequests: `authorize`, one Repo DO read, one commit.
 
-## The old routes, until v0.9.0
-`GET /api/repos/:repo/record[?project=<path>]` answers the `Record` below (a `ProjectPage` with the
-root's branches), now for every repository; `GET …/projects?path=` and `GET …/branches` replace
-it. `record/board`, `record/schema` and `record/counts` are `…/board`, `…/issues/schema` and
-`…/issues/counts`, and `record/conversation?path=` is `…/conversations/file:<path>`. Each old route
-answers as before, at the same cost, until v0.9.0.
+## `GET /api/repos/:owner/:repo/record[?project=<path>][&brief=true]`
+Readers of the repository. The `Record` below: a `ProjectPage` with the root's branches. `project`
+asks for a project's page instead of the root's, and `brief=true` for the top of it
+([what `brief` keeps](mcp.md#protocol)). 404 when `project` names no project.
 
 ```ts
 type Who = { login: string | null; name: string; email: string; kind: "agent" | "user" | "unknown"; owner: string | null };

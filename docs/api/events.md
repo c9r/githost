@@ -15,7 +15,7 @@ for what happened after its cursor when it is ready.
 pass the returned `cursor` next time (it is opaque, and returned even when `events` is
 empty). With `wait` (max 30), if there is nothing new the request is held until an event
 arrives or `wait` seconds pass (at most 3 probes of the feed). `repo` and `types` filter.
-Without `repo=`, `/api/events` and `/api/pulls` cover what the caller holds
+Without `repo=`, `/api/events` covers what the caller holds
 a role on, across their orgs; with `repo=`, any public repository's are readable by anyone. There
 is no instance-wide feed. `limit` is at most 1000. `last=N` (max 1000) instead returns the
 newest N matching events, oldest first, with the cursor at the head, so a UI can open on recent
