@@ -354,6 +354,33 @@ export function codeReads(d: CodeReadDeps) {
           hl: q.hl === 1 ? true : undefined,
         }),
       ),
+    /**
+     * A pull request's commits, oldest first: compare's from its base to its head (by commit, so a
+     * merged one still lists what it brought), 100 a page, each with the account its author's email
+     * names (the directory, one batch). 2 subrequests.
+     */
+    pullCommits: async (
+      r: string,
+      q: { base: string; head: string; page: number },
+    ) => {
+      const out = await json(
+        d,
+        r,
+        "compare",
+        given({ base: q.base, head: q.head, page: q.page, perPage: 100 }),
+      );
+      const person = await d.joins.people(
+        out.commits.map((c) => c.author.email),
+      );
+      return {
+        total: out.totalCommits,
+        page: out.page,
+        commits: out.commits.map((c) => ({
+          ...c,
+          account: person(c.author.email),
+        })),
+      };
+    },
     /** Blame, each commit with the account its author's email names (the directory, one batch). */
     blame: async (
       r: string,
