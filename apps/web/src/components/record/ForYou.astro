@@ -88,7 +88,8 @@ const file = (p: string) => p.split("/").pop() ?? p;
   .fy-head { padding-inline: var(--head-inset); }
   .fy-head h2 { margin: 0; }
   .lede { margin: var(--space-1) 0 0; }
-  .fy-list { list-style: none; margin: 0; padding: 0; }
+  /* No top margin set: the stack keeps the air between the head and its list. */
+  .fy-list { list-style: none; margin-inline: 0; margin-bottom: 0; padding: 0; }
   .fy { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--space-3); align-items: start; }
   /* Outranks the one-line row's centered lead (components.css): the icon hangs on the title's line. */
   li.fy.box-row > :global(.octicon:first-child) { align-self: start; margin-block-start: calc((1lh - 16px) / 2); color: var(--fg-muted); }
