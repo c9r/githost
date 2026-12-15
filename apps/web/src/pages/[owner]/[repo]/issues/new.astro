@@ -57,7 +57,7 @@ if (Astro.request.method === "POST") {
     const assignees = [...new Map(values.assignees.map((l) => [l.toLowerCase(), l])).values()];
     try {
       const written = await onRepo(s, "repo record issue", (a) => RecordClient.openIssueFile(a, found.repoId, { project: values.project, title: values.title, body: values.body, assignees, labels }));
-      return Astro.redirect(`${issueFilePath(name, written.path)}?${new URLSearchParams({ done: `Opened ${written.path}.` })}`, 303);
+      return Astro.redirect(`${issueFilePath(name, written.path)}?${new URLSearchParams({ done: `Opened “${values.title}”.` })}`, 303);
     } catch (e) {
       error = failure(e);
     }
