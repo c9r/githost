@@ -39,6 +39,7 @@ import { repo } from "./fixtures/repo-values.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
+import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
 
 /** One delivery either port was sent: whose (a Tenant or an Inbox), and the batch. */
 interface Sent {
@@ -94,6 +95,7 @@ async function withRepo<T>(
         activeStream: undefined,
         ports: {
           beacon: NO_BEACON,
+          crossRefs: NO_CROSS_REFS,
           forks: unusedForks,
           runner: NO_RUNNER,
           tenant: {

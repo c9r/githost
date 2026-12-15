@@ -1819,6 +1819,13 @@ void describe("server rendering", () => {
       page,
       />builder-1<\/a>[^<]*(?:<[^>]*>[^<]*){0,4}?<span[^>]*people-for/,
     );
+    // A mention from a repository the reader reads is named, with its title; one from a
+    // repository they can't read is left out (cross-repo-titles).
+    assert.match(
+      page,
+      /mentioned this in issue <a href="\/ada\/notes\/issues\/3"[^>]*><span[^>]*>Notes link to parse<\/span> <span[^>]*>ada\/notes#3<\/span>/,
+    );
+    assert.doesNotMatch(page, /A hidden mention/);
     // The timeline draws the assignment, and the header counts the open pull requests.
     assert.match(page, /assigned/);
     assert.match(

@@ -143,13 +143,17 @@ interface SearchAnswer {
   readonly omitted?: number;
 }
 
-/** At most this many names in one readable read (the directory's lookup). */
+/** At most this many names and ids in one readable read (the directory's lookup). */
 const MAX_READABLE = 100;
 
-/** `POST /reads/readable`: which of these `owner/name`s the reader reads. */
+/**
+ * `POST /reads/readable`: which of these `owner/name`s and repository ids the reader reads. At most
+ * MAX_READABLE names and ids in all.
+ */
 interface ReadableBody {
-  /** At most MAX_READABLE. */
   readonly names: readonly { readonly owner: string; readonly name: string }[];
+  /** Repositories by id: a page naming others it holds only the ids of (cross-references). */
+  readonly ids?: readonly number[] | undefined;
 }
 
 /**
@@ -158,7 +162,7 @@ interface ReadableBody {
  */
 interface ReadableAnswer {
   readonly found: readonly {
-    /** The name as asked, `owner/name`. */
+    /** The name as asked, `owner/name`; for an id, the repository's current `owner/name`. */
     readonly asked: string;
     readonly repo: Directory.RepoEntry;
   }[];

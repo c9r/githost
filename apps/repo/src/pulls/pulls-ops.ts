@@ -19,6 +19,7 @@ import * as StoredSql from "../stored/stored-sql.ts";
 import type * as Events from "../events/events.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
+import * as IssuesXref from "../issues/issues-xref.ts";
 import { MENTIONS_MAX } from "../issues/issues-parse.ts";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -375,6 +376,7 @@ function openPull(
       createdAt: now,
     });
     IssuesSql.insertMentions(sql, number, open.mentions);
+    IssuesXref.outgoing(context, { number, title, isPull: true }, body, now);
     const draft = create.draft ?? false;
     PullsSql.insert(sql, {
       number,

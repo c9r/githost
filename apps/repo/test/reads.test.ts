@@ -915,7 +915,7 @@ describe("the merged reads", () => {
     expect(stranger.status).toBe(404);
   });
 
-  it("tells which names the reader reads, a hidden repository absent exactly as a missing one", async () => {
+  it("tells which names and ids the reader reads, a hidden repository absent exactly as a missing one", async () => {
     for (const r of [
       {
         ownerId: A.org,
@@ -940,8 +940,11 @@ describe("the merged reads", () => {
       { owner: "mona", name: "kiosk" },
       { owner: "mona", name: "nothing-here" },
     ];
-    const asked = async (token: string): Promise<Reads.ReadableAnswer> => {
-      const res = await service("POST", "/reads/readable", token, { names });
+    const asked = async (
+      token: string,
+      body: Reads.ReadableBody = { names },
+    ): Promise<Reads.ReadableAnswer> => {
+      const res = await service("POST", "/reads/readable", token, body);
       expect(res.status).toBe(200);
       return res.json<Reads.ReadableAnswer>();
     };
@@ -953,22 +956,46 @@ describe("the merged reads", () => {
       ["mona/kiosk", REPOS.personRepo, "kiosk"],
     ]);
     // Not a member: the private ledger is as absent as a name that isn't there.
-    const stranger = await asked(
-      await testSeal({
-        iss: "api",
-        key: TEST_KEYS.apiPrivate,
-        sub: {
-          kind: "service",
-          purpose: "reads",
-          on: await testSeal({
-            iss: "auth",
-            key: TEST_KEYS.authPrivate,
-            sub: { ...user("member"), id: A.stranger, login: "hubot" },
-          }),
-        },
-      }),
-    );
+    const strangerClaim = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: {
+        kind: "service",
+        purpose: "reads",
+        on: await testSeal({
+          iss: "auth",
+          key: TEST_KEYS.authPrivate,
+          sub: { ...user("member"), id: A.stranger, login: "hubot" },
+        }),
+      },
+    });
+    const stranger = await asked(strangerClaim);
     expect(stranger.found.map((f) => f.asked)).toEqual(["mona/kiosk"]);
+    // By id, in the same read: each answered by its current name, and hidden alike.
+    const ids = { names: [], ids: [REPOS.orgRepo, REPOS.personRepo, 999_999] };
+    expect(
+      (await asked(await readsClaim("member"), ids)).found.map((f) => [
+        f.asked,
+        f.repo.repoId,
+      ]),
+    ).toEqual([
+      ["kiosk-co/ledger", REPOS.orgRepo],
+      ["mona/kiosk", REPOS.personRepo],
+    ]);
+    expect((await asked(strangerClaim, ids)).found.map((f) => f.asked)).toEqual(
+      ["mona/kiosk"],
+    );
+    const tooManyBoth = await service(
+      "POST",
+      "/reads/readable",
+      await readsClaim("member"),
+      {
+        names: Array.from({ length: 60 }, () => names[0]),
+        ids: Array.from({ length: 41 }, (_, i) => i + 1),
+      },
+    );
+    expect(tooManyBoth.status).toBe(400);
+    await tooManyBoth.text();
     const tooMany = await service(
       "POST",
       "/reads/readable",

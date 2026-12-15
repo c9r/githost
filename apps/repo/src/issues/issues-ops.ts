@@ -29,6 +29,7 @@ import { rank, type Role } from "../repo/actions.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesSql from "./issues-sql.ts";
+import * as IssuesXref from "./issues-xref.ts";
 import * as IssuesReach from "./issues-reach.ts";
 
 /** Rows a sweep step purges per table: a bounded page. */
@@ -533,6 +534,7 @@ function openIssue(
       createdAt: now,
     });
     IssuesSql.insertMentions(context.sql, number, open.mentions);
+    IssuesXref.outgoing(context, { number, title, isPull: false }, body, now);
     emit(
       access,
       acting,
@@ -657,6 +659,16 @@ function applyIssueEdit(
         updatedAt: now,
       });
       IssuesSql.insertMentions(context.sql, row.number, edit.mentions);
+      IssuesXref.outgoing(
+        context,
+        {
+          number: row.number,
+          title: title ?? row.title,
+          isPull: row.isPull !== 0,
+        },
+        body,
+        now,
+      );
       changes.body = { from: row.body };
     }
     if (Object.keys(changes).length > 0)
@@ -867,6 +879,12 @@ function commentOn(
       },
     );
     IssuesSql.insertMentions(context.sql, post.number, post.mentions);
+    IssuesXref.outgoing(
+      context,
+      { number: row.number, title: row.title, isPull: row.isPull !== 0 },
+      body,
+      now,
+    );
     IssuesSql.update(context.sql, { number: post.number, updatedAt: now });
     const told = IssuesReach.payloadReach(reach);
     emit(
@@ -936,6 +954,18 @@ function editComment(
         Math.max(now, row.createdAt + 1),
       );
       IssuesSql.insertMentions(context.sql, row.number, edit.mentions);
+      const issue = IssuesSql.selectRow(context.sql, row.number);
+      if (issue !== undefined)
+        IssuesXref.outgoing(
+          context,
+          {
+            number: issue.number,
+            title: issue.title,
+            isPull: issue.isPull !== 0,
+          },
+          body,
+          now,
+        );
       IssuesSql.update(context.sql, { number: row.number, updatedAt: now });
       emit(
         access,
