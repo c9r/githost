@@ -33,6 +33,8 @@ const CEILING: readonly string[] = [
   "parity-authority",
   "parity-git",
   "parity-engine",
+  // plat-record's backup area, asked for by platform-lead (2026-12-15).
+  "parity-backup",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
