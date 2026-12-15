@@ -3830,7 +3830,7 @@ describe("retention", () => {
       },
       {
         type: "review/upsert",
-        added: { mentioned: [], commenter: null },
+        added: { mentioned: [A.member], commenter: null },
         seq: 4,
         at: old,
         entry: {
@@ -3840,8 +3840,8 @@ describe("retention", () => {
           state: "closed",
           title: "old and closed",
           authorId: A.person,
-          involved: [],
-          assignees: [],
+          involved: [A.person],
+          assignees: [A.person],
           requested: [],
           updatedAt: old,
           comments: 0,
@@ -3884,6 +3884,11 @@ describe("retention", () => {
         .exec<{ title: string }>("SELECT title FROM reviews_fts")
         .toArray()
         .map((r) => r.title),
+      // And so do the people of what was pruned.
+      people: sql
+        .exec<{ number: number }>("SELECT number FROM review_people")
+        .toArray()
+        .map((r) => r.number),
       queued: sql
         .exec<{ type: string }>(
           "SELECT type FROM actor_queue WHERE type LIKE 'retention/%'",
@@ -3895,6 +3900,7 @@ describe("retention", () => {
       events: ["issues.closed"],
       reviews: ["old and open"],
       indexed: ["old and open"],
+      people: [],
       // Something's still held: the next prune is a day away.
       queued: ["retention/prune"],
     });
