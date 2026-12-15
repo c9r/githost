@@ -177,7 +177,8 @@ wakes an asleep one. `send` waits for its next pause and never wakes it. The ser
 choice when the comment is made. Only the first 5 logins the body mentions count, and any other
 login in `reach` is ignored. A `now` stands only from someone who can write to the repository,
 and anyone else's is sent. A mentioned login with no choice gets the default for the agent's
-state, which notify applies. A `reach` that isn't an object of login to `now` or `send` is a 422.
+state: a working one hears it at its next step, and only its own tree wakes an asleep one
+([Waking](runners.md#waking)). Naming an agent (`@owner/name`) doesn't mention its owner. A `reach` that isn't an object of login to `now` or `send` is a 422.
 Each mention participant of the `issue_comment` event carries its choice as `reach` (absent when
 none was made). The comment and its every read (`GET …/comments`, `…/comments/:id`, the
 timeline, `…/conversations`) carry `reach: [{"agent", "act": "now"}]` for the agents its

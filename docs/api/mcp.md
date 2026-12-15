@@ -242,7 +242,8 @@ delivery, `{"delivery": {"id", "lease_s", "lines", "more"}}`, or `{"delivery": n
 ran out. Each line is a pointer, not the content: `thread`, `reason` (why it's yours), `subject`
 (`type`: `issue`, `pull_request`, `watch`; `repo`, `number` or an issue file's `path`, `title`,
 `url`), `change` (the net
-change since you last read it, such as "3 comments by ana, bo") and, for a watch, `range`
+change since you last read it, such as "3 comments by ana, bo"), `reach` when a comment chose how
+you hear it (`now`: look now; `send`: at your next pause) and, for a watch, `range`
 (`seen`, `now`, `paths`) to read with git. A delivery has at most 20 lines; `more` counts the
 rest. Its lines are leased for two minutes: the plugin calls `ack_delivery` once the session has
 the message, and a lease that runs out offers them again, with whatever changed since. The id is

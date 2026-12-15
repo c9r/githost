@@ -190,6 +190,7 @@ export interface LineFacts extends ThreadFacts {
   readonly change:
     | (NonNullable<ThreadFacts["change"]> & { readonly text: string })
     | null;
+  readonly reach: "now" | "send" | null;
 }
 
 /** A leased delivery as the Inbox answers it (Inbox.Taken). */
@@ -254,6 +255,8 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
       words === ""
         ? t.reason.replace(/_/g, " ")
         : words + (by.length === 0 ? "" : " by " + by.join(", ")),
+    /** How its commenter asked to be heard: `now`, or `send`, at the agent's next pause. */
+    ...(t.reach === null ? {} : { reach: t.reach }),
     ...(t.watch === null
       ? {}
       : {

@@ -13,9 +13,11 @@ import {
 import {
   actor,
   person,
+  reachShape,
   repoApiUrl,
   repoPageUrl,
   type ActorFacts,
+  type ReachFacts,
   type RepoNaming,
   type Shaping,
 } from "./people.ts";
@@ -179,6 +181,7 @@ export interface ReviewFacts {
   readonly body: string;
   readonly commitOid: string;
   readonly submittedAt: number | null;
+  readonly reach?: readonly ReachFacts[] | undefined;
 }
 
 export type DiffSide = "LEFT" | "RIGHT";
@@ -204,6 +207,7 @@ export interface ReviewCommentFacts {
   readonly reactions: ReactionCountsFacts;
   readonly createdAt: number;
   readonly updatedAt: number | null;
+  readonly reach?: readonly ReachFacts[] | undefined;
 }
 
 /** Pulls.ReviewThreadVal. */
@@ -521,6 +525,7 @@ export function reviewShape(s: Shaping, v: ReviewFacts) {
     // A pending review hasn't been submitted (GitHub leaves submitted_at out).
     ...(v.state === "PENDING" ? {} : { submitted_at: iso(v.submittedAt) }),
     commit_id: v.commitOid,
+    ...reachShape(s, v.reach),
   };
 }
 
@@ -569,6 +574,7 @@ export function reviewCommentShape(
     // Ours: the thread this comment is in (its root's id), and whether it's resolved.
     thread_id: m.inReplyTo ?? m.commentId,
     ...(resolved === undefined ? {} : { thread_resolved: resolved }),
+    ...reachShape(s, m.reach),
   };
 }
 

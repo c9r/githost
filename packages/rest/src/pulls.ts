@@ -48,7 +48,14 @@ import { readable as readReadable } from "@githost/repo/reads";
 import { HttpError } from "@githost/lib/http-error";
 import type { Deps } from "./deps.ts";
 import { count, flag, invalid, oneOf, text, type Body } from "./body.ts";
-import { namesOf, notFound, repoAndMentions, type Names } from "./names.ts";
+import {
+  namesOf,
+  notFound,
+  reachAsked,
+  repoAndMentions,
+  type Names,
+  type ReachAsked,
+} from "./names.ts";
 import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
@@ -376,6 +383,14 @@ const forkIdsOf = (d: DirectoryRepo, p: Pulls.Stored): number[] =>
 const actorIds = (a: Pulls.ReviewVal["author"]): number[] =>
   a.ownerId === null ? [a.accountId] : [a.accountId, a.ownerId];
 
+/** A review's or line comment's author, and the agents it asked to look now. */
+const saidIds = (
+  v: Pick<Pulls.ReviewVal | Pulls.ReviewCommentVal, "author" | "reach">,
+): number[] => [
+  ...actorIds(v.author),
+  ...(v.reach ?? []).map((m) => m.accountId),
+];
+
 /** The repository by name, or 404. 1 call. */
 async function repoNamed(
   deps: Deps,
@@ -663,8 +678,9 @@ function lineCommentOf(c: unknown, field: string): WireLineComment {
 }
 
 /**
- * `POST /repos/:owner/:repo/pulls/:number/reviews {event?, body?, commit_id?, comments?}`: a review,
- * submitted with an event, else left pending. 3 calls.
+ * `POST /repos/:owner/:repo/pulls/:number/reviews {event?, body?, commit_id?, comments?, reach?}`: a
+ * review, submitted with an event, else left pending. `reach` is ours, one ask for the body and
+ * every comment. 3 calls.
  */
 export async function createReview(
   deps: Deps,
@@ -680,6 +696,7 @@ export async function createReview(
     lineCommentOf(c, "comments[" + String(i) + "]"),
   );
   const body = text(b, "body");
+  const reach = reachAsked(b["reach"]);
   const { repo: d, mentionsIn } = await repoAndMentions(deps, owner, name, [
     body,
     ...comments.map((c) => c.body),
@@ -695,11 +712,11 @@ export async function createReview(
     comments:
       comments.length === 0
         ? undefined
-        : comments.map((c) => ({ ...c, ...mentionsIn(c.body) })),
-    ...mentionsIn(body),
+        : comments.map((c) => ({ ...c, ...mentionsIn(c.body, reach) })),
+    ...mentionsIn(body, reach),
   };
   const v = await submitReview(deps.collab, d.id, number, review);
-  const names = await namesOf(deps, [], actorIds(v.author));
+  const names = await namesOf(deps, [], saidIds(v));
   return reviewShape(shapingOf(deps, d, names), v);
 }
 
@@ -721,7 +738,7 @@ export async function listReviews(
   const names = await namesOf(
     deps,
     [],
-    page.items.flatMap((v) => actorIds(v.author)),
+    page.items.flatMap((v) => saidIds(v)),
   );
   const s = shapingOf(deps, d, names);
   return {
@@ -748,7 +765,7 @@ export async function listReviewComments(
   const names = await namesOf(
     deps,
     [],
-    page.items.flatMap((m) => actorIds(m.author)),
+    page.items.flatMap((m) => saidIds(m)),
   );
   const s = shapingOf(deps, d, names);
   return {
@@ -771,7 +788,14 @@ export async function createReviewComment(
   const reply = count(b, "in_reply_to");
   const comment =
     reply === undefined ? lineCommentOf(b, "comment") : replyOf(b, reply);
-  return await commentAs(deps, owner, name, number, comment);
+  return await commentAs(
+    deps,
+    owner,
+    name,
+    number,
+    comment,
+    reachAsked(b["reach"]),
+  );
 }
 
 /** A reply: its body, and the comment it answers; Repo puts it on that comment's line. */
@@ -793,7 +817,14 @@ export async function createReply(
   commentId: number,
   b: Body,
 ) {
-  return await commentAs(deps, owner, name, number, replyOf(b, commentId));
+  return await commentAs(
+    deps,
+    owner,
+    name,
+    number,
+    replyOf(b, commentId),
+    reachAsked(b["reach"]),
+  );
 }
 
 async function commentAs(
@@ -802,15 +833,16 @@ async function commentAs(
   name: string,
   number: number,
   comment: WireLineComment,
+  reach: ReachAsked | undefined,
 ) {
   const { repo: d, mentionsIn } = await repoAndMentions(deps, owner, name, [
     comment.body,
   ]);
   const m = await commentOnLine(deps.collab, d.id, number, {
     ...comment,
-    ...mentionsIn(comment.body),
+    ...mentionsIn(comment.body, reach),
   });
-  const names = await namesOf(deps, [], actorIds(m.author));
+  const names = await namesOf(deps, [], saidIds(m));
   return reviewCommentShape(shapingOf(deps, d, names), m);
 }
 
@@ -824,7 +856,7 @@ export async function getReview(
 ) {
   const d = await repoNamed(deps, owner, name);
   const v = await getStoredReview(deps.collab, d.id, number, reviewId);
-  const names = await namesOf(deps, [], actorIds(v.author));
+  const names = await namesOf(deps, [], saidIds(v));
   return reviewShape(shapingOf(deps, d, names), v);
 }
 
@@ -840,7 +872,7 @@ async function commentPage(
   const names = await namesOf(
     deps,
     [],
-    page.items.flatMap((m) => actorIds(m.author)),
+    page.items.flatMap((m) => saidIds(m)),
   );
   const s = shapingOf(deps, d, names);
   return {
@@ -897,7 +929,7 @@ export async function getReviewComment(
 ) {
   const d = await repoNamed(deps, owner, name);
   const m = await getLineComment(deps.collab, d.id, commentId);
-  const names = await namesOf(deps, [], actorIds(m.author));
+  const names = await namesOf(deps, [], saidIds(m));
   return reviewCommentShape(shapingOf(deps, d, names), m);
 }
 
@@ -912,7 +944,7 @@ export async function getThread(
   const d = await repoNamed(deps, owner, name);
   const t = await getStoredThread(deps.collab, d.id, number, threadId);
   const ids = [
-    ...t.comments.flatMap((m) => actorIds(m.author)),
+    ...t.comments.flatMap((m) => saidIds(m)),
     ...(t.resolved === null ? [] : actorIds(t.resolved.by)),
   ];
   const names = await namesOf(deps, [], ids);

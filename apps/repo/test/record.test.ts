@@ -612,12 +612,28 @@ describe("record: whom a diff tells", () => {
           "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
         )
         .toArray()
-        .map((r) => JSON.parse(r.payload) as { path: string; tell: unknown })
-        .map((p) => [p.path, p.tell]);
+        .map(
+          (r) =>
+            JSON.parse(r.payload) as {
+              path: string;
+              tell: unknown;
+              own: unknown;
+            },
+        )
+        .map((p) => [p.path, p.tell, p.own]);
     });
+    // a leads a column before and after (doing's now), so whose turn it is changed only for b.
     expect(out.slice(-2)).toEqual([
-      ["issues/b.md", [{ accountId: 12, reason: "next" }]],
-      ["issues/a.md", [{ accountId: 14, reason: "next" }]],
+      [
+        "issues/b.md",
+        [{ accountId: 12, reason: "next" }],
+        { 12: { was: { top: "0" }, now: { top: "1" } } },
+      ],
+      [
+        "issues/a.md",
+        [{ accountId: 14, reason: "next" }],
+        { 14: { was: { top: "1" }, now: { top: "1" } } },
+      ],
     ]);
   });
 
@@ -931,6 +947,94 @@ describe("record: whom a diff tells", () => {
     ]);
   });
 
+  it("says what a file's change was, as facets: an assignment taken back, a comment deleted, the next card, a goal closed", async () => {
+    const shas = ["b", "c", "d", "e", "f", "1"].map((c) => c.repeat(40));
+    const CAROL = "12+carol@noreply.127.0.0.1";
+    const wrap = (
+      sha: string,
+      state: string,
+      assignees: string[],
+    ): CodeRecordFile =>
+      issue("issues/wrap.md", {
+        front: { state, assignees },
+        ...(sha === B ? { added_by: commit(B, SECOND) } : {}),
+        changed_by: commit(sha, SECOND, sha === B ? undefined : CAROL),
+      });
+    const reply = (sha: string): CodeRecordFile => ({
+      path: "issues/wrap/reply.md",
+      project: "",
+      kind: "comment",
+      issue: "issues/wrap.md",
+      title: "",
+      front: {},
+      body: "On it.",
+      body_truncated: false,
+      oid: "c".repeat(40),
+      added_by: commit(sha, SECOND, CAROL),
+      changed_by: commit(sha, SECOND, CAROL),
+    });
+    const steps: ((sha: string) => CodeRecordFile)[] = [
+      (sha) => wrap(sha, "todo", []),
+      (sha) => wrap(sha, "todo", ["dave"]),
+      reply,
+      () => ({
+        path: "issues/wrap/reply.md",
+        project: "",
+        kind: "comment",
+        deleted: true,
+      }),
+      (sha) => wrap(sha, "todo", []),
+      (sha) => wrap(sha, "done", []),
+    ];
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            ...shas.map((sha, i) =>
+              full(sha, index(sha, [steps[i]!(sha)], "diff")),
+            ),
+          ],
+          [],
+        ),
+        directory,
+      );
+      push(access, ZERO, A, T0);
+      for (let i = 0; i <= steps.length; i += 1)
+        await RecordOps.compute(access, T0 + i);
+      return access.context.sql
+        .exec<{ dest: string; event: string }>(
+          "SELECT dest, event FROM replication_out WHERE event LIKE '%inbox/delivery%' ORDER BY seq",
+        )
+        .toArray()
+        .map((r) => {
+          const { delivery: d } = JSON.parse(r.event) as {
+            delivery: Inbox.Delivery;
+          };
+          return [
+            /^inbox:(\d+)/.exec(r.dest)?.[1],
+            d.look ? "look" : d.reason,
+            d.state?.was,
+            d.state?.now,
+          ];
+        });
+    });
+    expect(out.filter(([id]) => id === "13")).toEqual([
+      // Assigned, and the only card in its column.
+      ["13", "assign", { assigned: "0" }, { assigned: "1" }],
+      ["13", "comment", { comments: "0" }, { comments: "1" }],
+      ["13", "comment", { comments: "1" }, { comments: "0" }],
+      ["13", "assign", { assigned: "1" }, { assigned: "0" }],
+    ]);
+    // Its filer: the same comment and its undoing, then the goal, closed with nobody on it.
+    expect(out.filter(([id]) => id === "7")).toEqual([
+      ["7", "comment", { comments: "0" }, { comments: "1" }],
+      ["7", "comment", { comments: "1" }, { comments: "0" }],
+      ["7", "goal_closed", { state: "open" }, { state: "closed" }],
+    ]);
+  });
+
   it("tells whom an issue file newly names (an edit only whom it adds), its new assignees, and a comment's issue's people", async () => {
     const out = await withCollab(async (plain) => {
       const wrap = (body: string, at: number, sha: string): CodeRecordFile =>
@@ -1037,15 +1141,18 @@ describe("record: whom a diff tells", () => {
         { accountId: 12, reason: "mention" },
         { accountId: 13, reason: "assign" },
       ],
-      // The edit adds @erin only.
-      [{ accountId: 14, reason: "mention" }],
+      // The edit adds @erin only, and tells Dave, whose work the description is.
+      [
+        { accountId: 14, reason: "mention" },
+        { accountId: 13, reason: "assign" },
+      ],
       // Carol's comment: the issue's assignee and its filer, never Carol herself.
       [
         { accountId: 13, reason: "comment" },
         { accountId: 7, reason: "comment" },
       ],
     ]);
-    expect(out.delivered.length).toBe(6);
+    expect(out.delivered.length).toBe(7);
     expect(out.delivered[0]).toEqual([
       expect.stringContaining("90"),
       "mention",
