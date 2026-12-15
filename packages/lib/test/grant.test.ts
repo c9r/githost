@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { excessOf, type Limits } from "../src/grant.ts";
+
+const held: Limits = {
+  scopes: { contents: "write", issues: "read" },
+  repos: [7, 9],
+  refs: ["refs/heads/main"],
+  paths: ["docs/"],
+  expiresAt: 1_000,
+};
+
+void describe("what a grant allows beyond another", () => {
+  void it("is nothing for the same grant or a narrower one", () => {
+    assert.deepEqual(excessOf(held, held), []);
+    assert.deepEqual(
+      excessOf(held, {
+        ...held,
+        scopes: { contents: "read" },
+        repos: [7],
+        expiresAt: 999,
+      }),
+      [],
+    );
+  });
+
+  void it("names each field that's wider", () => {
+    assert.deepEqual(
+      excessOf(held, {
+        scopes: { issues: "write", secrets: "read" },
+        repos: [7, 8],
+        refs: ["refs/heads/dev"],
+        paths: ["src/"],
+        expiresAt: 1_001,
+      }),
+      [
+        "issues: write",
+        "secrets: read",
+        "repos: 8",
+        "refs: refs/heads/dev",
+        "paths: src/",
+        "expiresAt: later",
+      ],
+    );
+  });
+
+  void it("fits a path inside a folder held, and no ref pattern but one held", () => {
+    const inside = { ...held, paths: ["src/api/"], refs: held.refs };
+    assert.deepEqual(excessOf({ ...held, paths: ["src/"] }, inside), []);
+    assert.deepEqual(
+      excessOf({ ...held, paths: ["src"] }, { ...held, paths: ["src-old/"] }),
+      ["paths: src-old/"],
+    );
+  });
+
+  void it("counts every repository, every ref, every path and no end as wider than a list or a time", () => {
+    assert.deepEqual(
+      excessOf(held, {
+        scopes: {},
+        repos: "all",
+        refs: null,
+        paths: null,
+        expiresAt: null,
+      }),
+      ["repos: all", "refs: every", "paths: every", "expiresAt: later"],
+    );
+  });
+
+  void it("is only permissions where nothing else is limited", () => {
+    const open: Limits = {
+      scopes: { contents: "read" },
+      repos: "all",
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    };
+    assert.deepEqual(excessOf(open, held), ["contents: write", "issues: read"]);
+  });
+});

@@ -2,7 +2,11 @@
 // caller checks every aspect's routes share. A check reads who is asking from the opened claims,
 // never from a field of the request; authority (an administrator, an owner) is read from rows: this
 // Account's, or the caller's own Account's, asked by auth.
-import { MAX_CLAIMS_CHAIN, type Principal } from "@githost/lib/claims";
+import {
+  MAX_CLAIMS_CHAIN,
+  type Principal,
+  type Token as ClaimsToken,
+} from "@githost/lib/claims";
 import { reads } from "@githost/directory/d1";
 import { setSiteAdmin } from "@githost/directory/accounts";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
@@ -244,6 +248,49 @@ function requireFullCredential(access: Account.ContextAccess): void {
 }
 
 /**
+ * A session the person signed in to themselves: what a person's personal token is made from, so
+ * revoking a leaked token ends every credential it could have made in their name. Never a token, a
+ * session a token opened, or a connector. 403 otherwise.
+ */
+function requireSignedIn(access: Account.ContextAccess): void {
+  const principal = principalOf(access);
+  if (
+    principal === undefined ||
+    principal.kind !== "user" ||
+    principal.credential.kind !== "signed-in"
+  )
+    throw new HttpError({
+      status: 403,
+      type: "sign-in-required",
+      message:
+        "A personal token is made by its person, signed in: go to Settings → Tokens. A token can't make another",
+    });
+}
+
+/**
+ * The caller's fine-grained token for managing `orgId`'s agents (its "agents: write"), or undefined
+ * for a full credential, whose own checks follow. Any other fine-grained token is 403: no other
+ * permission manages an agent. A person's only: an agent or a connector never uses it, whatever its
+ * seal says. That the person still owns the organization is the caller's to check, live.
+ */
+function agentsTokenOf(
+  access: Account.ContextAccess,
+  orgId: number,
+): ClaimsToken | undefined {
+  const principal = principalOf(access);
+  if (principal === undefined || principal.token === null) return undefined;
+  if (principal.kind !== "user" || principal.token.agentsOrg === null)
+    requireFullCredential(access);
+  if (principal.token.agentsOrg !== orgId)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "This token manages another organization's agents",
+    });
+  return principal.token;
+}
+
+/**
  * Self, its person owner, an owner of the organization that owns it (1), or a site administrator
  * (1): 403 otherwise.
  */
@@ -310,6 +357,12 @@ function parseStartingBudget(value: unknown): number | null {
   )
     return value;
   throw invalid("budget: micro-dollars, more than 0, or null");
+}
+
+/** Whose budget an agent's maker spends from; absent: a person made it. */
+function parseBudgetId(value: unknown): number | undefined {
+  if (value === undefined || isId(value)) return value;
+  throw invalid("budgetId: the agent whose budget its maker spends from");
 }
 
 /** An agent's creator and chain: the creator first in a chain of distinct ids, within the seal's cap. */
@@ -643,6 +696,8 @@ export {
   readJson,
   requireProfileEditor,
   requireSelf,
+  requireSignedIn,
+  agentsTokenOf,
   requireSelfOwnerOrAdmin,
   setProfile,
   parseSiteAdminBody,

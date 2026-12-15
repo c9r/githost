@@ -230,6 +230,7 @@ describe("an agent makes an agent", () => {
       {
         name: "ci",
         full: false,
+        agentsOrg: null,
         permissions: { contents: "read" },
         repositories: "all",
         refs: null,
@@ -343,6 +344,26 @@ describe("narrowing an agent that made agents", () => {
     expect((await grantOf(worker.id))?.version).toBe(1);
   });
 
+  it("keeps the narrower of two folders, whichever has it", async () => {
+    await world();
+    const maker = await lead({ ...GRANT, paths: ["src/", "docs/"] });
+    const worker = madeOf(
+      await makes(
+        maker,
+        body("worker", { ...GRANT, paths: ["src/", "docs/api/"] }),
+      ),
+    );
+    expect(
+      (await narrowTo(maker.id, { ...GRANT, paths: ["src/web/", "docs/"] }))
+        .status,
+    ).toBe(200);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect((await grantOf(worker.id))?.grant?.paths?.toSorted()).toEqual([
+      "docs/api/",
+      "src/web/",
+    ]);
+  });
+
   it("leaves no access, never every path, when no path is left", async () => {
     await world();
     const both = { ...GRANT, paths: ["src/", "docs/"] };
@@ -375,7 +396,7 @@ describe("narrowing an agent that made agents", () => {
           await serviceSeal("auth", "tree", { for: maker.id }),
           "POST",
           "/tree/children",
-          { childId: worker.id, grantVersion },
+          { childId: worker.id, tokenId: null, grantVersion },
         )
       ).status;
     expect(await told(1)).toBe(204);

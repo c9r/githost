@@ -1,0 +1,672 @@
+// "Agents: write": a person's fine-grained token that manages one organization's agents. Every
+// credential here is made by auth's own routes and goes through the real POST /verify, so what the
+// seal says about it is what's tested. The organization's owners are its fake Tenant's (worker.ts).
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+import * as Account from "../../src/account/account.ts";
+import * as AgentsSql from "../../src/agents/agents-sql.ts";
+import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
+import {
+  ACCOUNTS,
+  type Account as FixtureAccount,
+} from "../fixtures/fixture.ts";
+import {
+  construct,
+  makeWorld,
+  principalSeal,
+  serviceSeal,
+  setMembers,
+} from "./replay.ts";
+
+/** A grant or a token's limits: contents and issues write, in repositories 7 and 8. */
+const LIMITS = {
+  permissions: { contents: "write", issues: "write" },
+  repositories: [7, 8],
+};
+
+const GRANT = {
+  scopes: { contents: "write" },
+  repos: [7],
+  refs: null,
+  paths: null,
+  expiresAt: null,
+};
+
+const FULL = {
+  name: "minted",
+  full: true,
+  permissions: {},
+  repositories: "all",
+  refs: null,
+  paths: null,
+  agentsOrg: null,
+  expires: { kind: "default" },
+};
+
+const FINE = {
+  ...FULL,
+  ...LIMITS,
+  name: "enroll",
+  full: false,
+  expires: { kind: "never" },
+};
+
+interface Answer {
+  readonly status: number;
+  readonly body: unknown;
+}
+
+function field(value: unknown, ...path: string[]): unknown {
+  let at: unknown = value;
+  for (const key of path)
+    at =
+      typeof at === "object" && at !== null ? Reflect.get(at, key) : undefined;
+  return at;
+}
+
+function text(value: unknown, ...path: string[]): string {
+  const at = field(value, ...path);
+  if (typeof at !== "string") throw new Error("no " + path.join("."));
+  return at;
+}
+
+const stubOfId = (id: number) =>
+  env.AccountDomain.getByName(Account.objectName({ accountId: id }));
+
+async function call(
+  id: number,
+  bearer: string,
+  method: string,
+  path: string,
+  body: unknown = null,
+): Promise<Answer> {
+  const response = await stubOfId(id).fetch("https://auth" + path, {
+    method,
+    headers: {
+      Authorization: "Bearer " + bearer,
+      ...(body === null ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === null ? {} : { body: JSON.stringify(body) }),
+  });
+  const raw = await response.text();
+  return {
+    status: response.status,
+    body: raw === "" ? null : JSON.parse(raw),
+  };
+}
+
+const verify = (id: number, credential: string): Promise<Answer> =>
+  call(id, credential, "POST", "/verify", {
+    aud: ["api", "auth", "repo"],
+    rid: "test",
+    meter: null,
+  });
+
+/** The seal a front acts on for `credential`. */
+async function sealFor(id: number, credential: string): Promise<string> {
+  const { status, body } = await verify(id, credential);
+  expect(status).toBe(200);
+  return text(body, "seal");
+}
+
+/** A session `as` signed in to with an identity provider: its text. */
+async function sessionOf(as: "person" | "stranger"): Promise<string> {
+  const id = ACCOUNTS[as];
+  const opened = await call(
+    id,
+    await serviceSeal("auth", "sign-in", { for: id }),
+    "POST",
+    "/sessions/oidc",
+  );
+  expect(opened.status).toBe(201);
+  return text(opened.body, "session");
+}
+
+const signedIn = async (as: "person" | "stranger"): Promise<string> =>
+  await sealFor(ACCOUNTS[as], await sessionOf(as));
+
+/** The person's full token, made as they make one: its text and its id. */
+async function fullToken(): Promise<{ token: string; tokenId: string }> {
+  const made = await call(
+    ACCOUNTS.person,
+    await sessionOf("person"),
+    "POST",
+    "/tokens/full",
+    { name: "full", expires: { kind: "default" } },
+  );
+  expect(made.status).toBe(201);
+  return {
+    token: text(made.body, "token"),
+    tokenId: text(made.body, "view", "tokenId"),
+  };
+}
+
+/** A token `as` makes signed in: its text, its id and its seal. */
+async function makeToken(
+  as: "person" | "stranger",
+  change: Readonly<Record<string, unknown>> = {},
+): Promise<{ token: string; tokenId: string; seal: string }> {
+  const made = await call(ACCOUNTS[as], await signedIn(as), "POST", "/tokens", {
+    ...FINE,
+    agentsOrg: ACCOUNTS.org,
+    ...change,
+  });
+  expect(made.status).toBe(201);
+  const token = text(made.body, "token");
+  return {
+    token,
+    tokenId: text(made.body, "view", "tokenId"),
+    seal: await sealFor(ACCOUNTS[as], token),
+  };
+}
+
+const agentBody = (name: string, grant: unknown = GRANT) => ({
+  name,
+  displayName: null,
+  budget: null,
+  grant,
+});
+
+/** An agent of the organization, made on `seal`. */
+async function makeAgent(
+  seal: string,
+  name: string,
+  grant: unknown = GRANT,
+): Promise<{ id: number; token: string }> {
+  const made = await call(
+    ACCOUNTS.org,
+    seal,
+    "POST",
+    "/agents",
+    agentBody(name, grant),
+  );
+  expect(made.status).toBe(201);
+  const id = field(made.body, "agent", "accountId");
+  if (typeof id !== "number") throw new Error("no agent");
+  return { id, token: text(made.body, "token", "token") };
+}
+
+const live = async (id: number, token: string): Promise<boolean> =>
+  (await verify(id, token)).status === 200;
+
+/** The agents recorded under the person's token `tokenId`. */
+async function recorded(tokenId: string): Promise<unknown[]> {
+  const page = await call(
+    ACCOUNTS.person,
+    await signedIn("person"),
+    "GET",
+    "/tokens/" + tokenId + "/agents",
+  );
+  expect(page.status).toBe(200);
+  const agents = field(page.body, "agents");
+  return Array.isArray(agents)
+    ? agents.map((a: unknown) => field(a, "agentId"))
+    : [];
+}
+
+beforeEach(async () => {
+  await makeWorld(AGENTS_FIXTURES.create);
+  for (const account of ["org", "stranger"] as const)
+    expect((await construct(account)).status).toBe(201);
+});
+
+describe("a person's token", () => {
+  it("is made from a session they signed in to, and from nothing a token is or opened", async () => {
+    const person = ACCOUNTS.person;
+    const session = await signedIn("person");
+    const { token: full } = await fullToken();
+    const opened = await call(person, full, "POST", "/sessions");
+    expect(opened.status).toBe(201);
+    const fine = await makeToken("person");
+
+    for (const [kind, seal] of [
+      ["a full token", await sealFor(person, full)],
+      ["a fine-grained token", fine.seal],
+      [
+        "a session a token opened",
+        await sealFor(person, text(opened.body, "session")),
+      ],
+      ["a connector", await principalSeal("person", "session", true)],
+    ] as const) {
+      for (const body of [FULL, FINE])
+        expect(
+          (await call(person, seal, "POST", "/tokens", body)).status,
+          kind,
+        ).toBe(403);
+      expect(
+        (
+          await call(
+            person,
+            seal,
+            "POST",
+            "/tokens/" + fine.tokenId + "/rotate",
+          )
+        ).status,
+        kind,
+      ).toBe(403);
+    }
+    // The refusal says where to go.
+    expect(
+      (await call(person, await sealFor(person, full), "POST", "/tokens", FINE))
+        .body,
+    ).toMatchObject({
+      type: "sign-in-required",
+      message: expect.stringContaining("Settings → Tokens") as unknown,
+    });
+    // Signed in, they rotate it, and its limits carry over.
+    const rotated = await call(
+      person,
+      session,
+      "POST",
+      "/tokens/" + fine.tokenId + "/rotate",
+    );
+    expect(rotated.status).toBe(201);
+    expect(field(rotated.body, "view")).toMatchObject({
+      agentsOrg: ACCOUNTS.org,
+      expiresAt: null,
+    });
+  });
+
+  it("may never end when it's fine-grained, and always ends when it's full", async () => {
+    const session = await signedIn("person");
+    const never = { expires: { kind: "never" } };
+    const fine = await call(ACCOUNTS.person, session, "POST", "/tokens", {
+      ...FINE,
+      ...never,
+    });
+    expect(fine.status).toBe(201);
+    expect(field(fine.body, "view", "expiresAt")).toBeNull();
+    expect(
+      (
+        await call(
+          ACCOUNTS.person,
+          await sessionOf("person"),
+          "POST",
+          "/tokens/full",
+          { name: "full", ...never },
+        )
+      ).status,
+    ).toBe(422);
+  });
+
+  it("names an organization only when it's a person's fine-grained one", async () => {
+    const session = await signedIn("person");
+    const full = await call(ACCOUNTS.person, session, "POST", "/tokens", {
+      ...FULL,
+      agentsOrg: ACCOUNTS.org,
+    });
+    expect(full.status).toBe(422);
+    expect((await construct("agent")).status).toBe(201);
+    const agents = await call(ACCOUNTS.agent, session, "POST", "/tokens", {
+      ...FINE,
+      agentsOrg: ACCOUNTS.org,
+    });
+    expect(agents.status).toBe(422);
+  });
+});
+
+describe("making an organization's agent on agents: write", () => {
+  it("makes one whose grant fits, its maker its person, and records it under the token", async () => {
+    const { seal, tokenId } = await makeToken("person");
+    const { id, token } = await makeAgent(seal, "deployer");
+    expect(await live(id, token)).toBe(true);
+    const tree = await runInDurableObject(stubOfId(id), (_instance, state) =>
+      AgentsSql.selectTree(state.storage.sql, id),
+    );
+    expect(tree?.creatorId).toBe(ACCOUNTS.person);
+    expect(await recorded(tokenId)).toEqual([id]);
+  });
+
+  it("refuses a missing grant, and one wider in any way", async () => {
+    const at = Date.now() + 24 * 60 * 60_000;
+    const { seal } = await makeToken("person", {
+      refs: ["main"],
+      paths: ["docs/"],
+      expires: { kind: "at", at },
+    });
+    const fits = {
+      ...GRANT,
+      refs: ["main"],
+      paths: ["docs/"],
+      expiresAt: at,
+    };
+    for (const grant of [
+      null,
+      { ...fits, scopes: { contents: "write", actions: "read" } },
+      { ...fits, repos: [7, 9] },
+      { ...fits, repos: "all" },
+      { ...fits, refs: ["main", "release"] },
+      { ...fits, refs: null },
+      { ...fits, paths: null },
+      { ...fits, expiresAt: null },
+      { ...fits, expiresAt: at + 1 },
+    ])
+      expect(
+        (
+          await call(
+            ACCOUNTS.org,
+            seal,
+            "POST",
+            "/agents",
+            agentBody("wide", grant),
+          )
+        ).status,
+        JSON.stringify(grant),
+      ).toBe(422);
+    await makeAgent(seal, "fits", fits);
+  });
+
+  it("is refused without the permission, for another organization, and for the person's own agents", async () => {
+    const plain = await makeToken("person", { agentsOrg: null });
+    const elsewhere = await makeToken("person", {
+      agentsOrg: ACCOUNTS.stranger,
+    });
+    // A token naming the person themselves still makes none of their own agents.
+    const own = await makeToken("person", { agentsOrg: ACCOUNTS.person });
+    const org = await makeToken("person");
+    for (const [owner, seal] of [
+      [ACCOUNTS.org, plain.seal],
+      [ACCOUNTS.org, elsewhere.seal],
+      [ACCOUNTS.org, own.seal],
+      [ACCOUNTS.person, own.seal],
+      [ACCOUNTS.person, org.seal],
+    ] as const)
+      expect(
+        (await call(owner, seal, "POST", "/agents", agentBody("no"))).status,
+      ).toBe(403);
+  });
+
+  it("works only while its person owns the organization, asked each time", async () => {
+    const { seal } = await makeToken("person");
+    const { id } = await makeAgent(seal, "deployer");
+    await setMembers("org", ["stranger"], ["person"]);
+    expect(
+      (await call(ACCOUNTS.org, seal, "POST", "/agents", agentBody("late")))
+        .status,
+    ).toBe(403);
+    expect((await call(id, seal, "POST", "/tokens/replace")).status).toBe(403);
+    expect((await call(id, seal, "POST", "/revoke")).status).toBe(403);
+    // A member who never owned it makes one that does nothing.
+    await setMembers("org", ["person"], ["stranger"]);
+    const member = await makeToken("stranger");
+    expect(
+      (
+        await call(
+          ACCOUNTS.org,
+          member.seal,
+          "POST",
+          "/agents",
+          agentBody("no"),
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (await call(id, member.seal, "POST", "/tokens/replace")).status,
+    ).toBe(403);
+  });
+
+  it("doesn't finish a half-made agent whose first attempt gave it another grant", async () => {
+    const { seal } = await makeToken("person");
+    const { id } = await makeAgent(seal, "half");
+    // As an attempt that stopped before its list row was marked made, with a grant of its own.
+    await runInDurableObject(stubOfId(ACCOUNTS.org), (_instance, state) => {
+      state.storage.sql
+        .exec(
+          "UPDATE OwnedAgent SET made = 0 WHERE accountId = ? RETURNING accountId",
+          id,
+        )
+        .one();
+    });
+    const wider = { ...GRANT, repos: "all" };
+    await runInDurableObject(stubOfId(id), (_instance, state) => {
+      state.storage.sql
+        .exec(
+          "UPDATE AgentGrant SET limits = ? WHERE accountId = ? RETURNING accountId",
+          JSON.stringify(wider),
+          id,
+        )
+        .one();
+    });
+    expect(
+      (await call(ACCOUNTS.org, seal, "POST", "/agents", agentBody("half")))
+        .status,
+    ).toBe(422);
+  });
+});
+
+describe("replacing an agent's token", () => {
+  it("ends the old tokens and the sessions they opened, and keeps the agent, its grant and its children", async () => {
+    const { seal, tokenId } = await makeToken("person");
+    const { id, token } = await makeAgent(seal, "deployer");
+    const opened = await call(id, token, "POST", "/sessions");
+    expect(opened.status).toBe(201);
+    const session = text(opened.body, "session");
+    const second = await call(
+      id,
+      await sealFor(id, token),
+      "POST",
+      "/tokens",
+      FINE,
+    );
+    expect(second.status).toBe(201);
+    const version = async (): Promise<number | undefined> =>
+      await runInDurableObject(
+        stubOfId(id),
+        (_instance, state) =>
+          AgentsSql.selectGrant(state.storage.sql, id)?.version,
+      );
+    const before = (await version()) ?? 0;
+
+    const replaced = await call(id, seal, "POST", "/tokens/replace");
+    expect(replaced.status).toBe(201);
+    expect(field(replaced.body, "agent")).toMatchObject({
+      accountId: id,
+      name: "deployer",
+      revoked: false,
+    });
+    expect(field(replaced.body, "token", "view")).toMatchObject({
+      full: true,
+      expiresAt: null,
+    });
+    expect(await live(id, token)).toBe(false);
+    expect(await live(id, session)).toBe(false);
+    expect(await live(id, text(second.body, "token"))).toBe(false);
+    expect(await live(id, text(replaced.body, "token", "token"))).toBe(true);
+    expect(await version()).toBe(before + 1);
+    expect(await recorded(tokenId)).toEqual([id]);
+  });
+
+  it("is refused for an agent with no grant or a wider one, and to anyone but its owner", async () => {
+    const { seal } = await makeToken("person");
+    const session = await signedIn("person");
+    const unlimited = await makeAgent(session, "unlimited", null);
+    const wider = await makeAgent(session, "wider", { ...GRANT, repos: [9] });
+    const within = await makeAgent(session, "within");
+    for (const { id, token } of [unlimited, wider]) {
+      const refused = await call(id, seal, "POST", "/tokens/replace");
+      expect(refused).toMatchObject({
+        status: 403,
+        body: { type: "agent-out-of-reach" },
+      });
+      expect(await live(id, token)).toBe(true);
+    }
+    // The agent itself never does, nor a connector, nor another person.
+    for (const other of [
+      await sealFor(within.id, within.token),
+      await principalSeal("person", "session", true),
+      await signedIn("stranger"),
+    ])
+      expect(
+        (await call(within.id, other, "POST", "/tokens/replace")).status,
+      ).toBe(403);
+    expect(await live(within.id, within.token)).toBe(true);
+    // An owner signed in replaces any of them, with no token to record it under.
+    expect(
+      (await call(unlimited.id, session, "POST", "/tokens/replace")).status,
+    ).toBe(201);
+  });
+
+  it("never restores: a revoked or a retired agent is 409", async () => {
+    const { seal } = await makeToken("person");
+    const { id } = await makeAgent(seal, "deployer");
+    expect((await call(id, seal, "POST", "/revoke")).status).toBe(200);
+    expect((await call(id, seal, "POST", "/tokens/replace")).status).toBe(409);
+    expect((await call(id, seal, "POST", "/restore")).status).toBe(403);
+    const session = await signedIn("person");
+    const gone = await makeAgent(session, "gone");
+    expect(
+      (await call(gone.id, seal, "POST", "/retire", { reason: null })).status,
+    ).toBe(403);
+    expect(
+      (await call(gone.id, session, "POST", "/retire", { reason: null }))
+        .status,
+    ).toBe(202);
+    expect((await call(gone.id, seal, "POST", "/tokens/replace")).status).toBe(
+      409,
+    );
+  });
+});
+
+describe("revoking on agents: write", () => {
+  it("stops an agent in reach and the agents it made, and none out of reach", async () => {
+    const { seal } = await makeToken("person");
+    const session = await signedIn("person");
+    const { id, token } = await makeAgent(seal, "lead");
+    const child = await makeAgent(session, "child", null);
+    // `lead` made `child`, as its Account records it.
+    const added = await call(
+      id,
+      await serviceSeal("auth", "tree", { for: id }),
+      "POST",
+      "/tree/children",
+      { childId: child.id, tokenId: null },
+    );
+    expect(added.status).toBe(204);
+    await runInDurableObject(stubOfId(child.id), (_instance, state) => {
+      AgentsSql.rechain(state.storage.sql, child.id, ACCOUNTS.person, {
+        creatorId: id,
+        chain: [id, ACCOUNTS.person],
+      });
+    });
+    const outside = await makeAgent(session, "outside", null);
+
+    expect((await call(outside.id, seal, "POST", "/revoke")).status).toBe(403);
+    expect((await call(id, seal, "POST", "/revoke")).status).toBe(200);
+    expect(await live(id, token)).toBe(false);
+    for (let i = 0; i < 5; i++) await runDurableObjectAlarm(stubOfId(id));
+    // The child has no grant, so the token couldn't reach it alone; the cascade takes it.
+    expect(await live(child.id, child.token)).toBe(false);
+    expect(await live(outside.id, outside.token)).toBe(true);
+  });
+
+  it("of the token leaves the agents it made working, and still lists them", async () => {
+    const { seal, tokenId, token } = await makeToken("person");
+    const made = await makeAgent(seal, "deployer");
+    const session = await signedIn("person");
+    expect(
+      (await call(ACCOUNTS.person, session, "DELETE", "/tokens/" + tokenId))
+        .status,
+    ).toBe(204);
+    expect(await live(ACCOUNTS.person, token)).toBe(false);
+    expect(await live(made.id, made.token)).toBe(true);
+    expect(await recorded(tokenId)).toEqual([made.id]);
+  });
+});
+
+describe("the agents a token made or issued a token for", () => {
+  it("are recorded for a full token and the sessions it opened too, and paged by id", async () => {
+    const person = ACCOUNTS.person;
+    const session = await signedIn("person");
+    const { token, tokenId } = await fullToken();
+    const opened = await call(person, token, "POST", "/sessions");
+    const byToken = await sealFor(person, token);
+    const bySession = await sealFor(person, text(opened.body, "session"));
+
+    const ids = [
+      (await makeAgent(byToken, "one")).id,
+      (await makeAgent(bySession, "two")).id,
+    ];
+    // One made signed in, whose token this one later replaces; another it restores.
+    const three = await makeAgent(session, "three");
+    const four = await makeAgent(session, "four");
+    const five = await makeAgent(session, "five");
+    expect(
+      (await call(three.id, byToken, "POST", "/tokens/replace")).status,
+    ).toBe(201);
+    expect((await call(four.id, byToken, "POST", "/revoke")).status).toBe(200);
+    expect((await call(four.id, byToken, "POST", "/restore")).status).toBe(200);
+    ids.push(three.id, four.id);
+    // The person's own agent, made at their own Account.
+    const mine = await call(
+      person,
+      byToken,
+      "POST",
+      "/agents",
+      agentBody("mine", null),
+    );
+    expect(mine.status).toBe(201);
+    ids.push(Number(field(mine.body, "agent", "accountId")));
+    ids.sort((a, b) => a - b);
+
+    const seen: unknown[] = [];
+    let after = 0;
+    for (;;) {
+      const page = await call(
+        person,
+        byToken,
+        "GET",
+        "/tokens/" + tokenId + "/agents?limit=2&after=" + String(after),
+      );
+      expect(page.status).toBe(200);
+      const agents = field(page.body, "agents");
+      if (!Array.isArray(agents)) throw new Error("no page");
+      expect(agents.length).toBeLessThanOrEqual(2);
+      seen.push(...agents.map((a: unknown) => field(a, "agentId")));
+      const next = field(page.body, "next");
+      if (typeof next !== "number") break;
+      after = next;
+    }
+    expect(seen).toEqual(ids);
+    expect(seen).not.toContain(five.id);
+  });
+
+  it("are shown to their person's full credential only, and recorded by auth only", async () => {
+    const { seal, tokenId } = await makeToken("person");
+    const path = "/tokens/" + tokenId + "/agents";
+    const person = ACCOUNTS.person;
+    const admin = await principalSeal("admin", "session");
+    for (const other of [seal, await signedIn("stranger"), admin])
+      expect((await call(person, other, "GET", path)).status).toBe(403);
+    for (const limit of ["0", "101", "x"])
+      expect(
+        (
+          await call(
+            person,
+            await signedIn("person"),
+            "GET",
+            path + "?limit=" + limit,
+          )
+        ).status,
+      ).toBe(422);
+    const body = { agentId: ACCOUNTS.agent };
+    const other: FixtureAccount = "stranger";
+    expect(
+      (
+        await call(
+          person,
+          await serviceSeal("auth", "tree", { for: ACCOUNTS[other] }),
+          "POST",
+          path,
+          body,
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (await call(person, await signedIn("person"), "POST", path, body)).status,
+    ).toBe(403);
+  });
+});

@@ -69,6 +69,7 @@ function principal(as: Account): Principal {
     owner,
     chain: [],
     token: null,
+    credential: { kind: "signed-in" },
     session: null,
     grantVersion: owner === null ? null : AGENT_GRANT,
   };
@@ -259,6 +260,8 @@ async function tokenSeal(repos: readonly number[] | "all"): Promise<string> {
         repos,
         refs: null,
         paths: null,
+        expiresAt: null,
+        agentsOrg: null,
       },
     },
   });
@@ -1799,7 +1802,15 @@ describe("taking without the channel, and a narrowed token", () => {
       key: TEST_KEYS.authPrivate,
       sub: {
         ...principal("person"),
-        token: { id: "tok-1", scopes: {}, repos, refs: null, paths: null },
+        token: {
+          id: "tok-1",
+          scopes: {},
+          repos,
+          refs: null,
+          paths: null,
+          expiresAt: null,
+          agentsOrg: null,
+        },
       },
     });
     return stubOf(name).fetch("https://inbox.local" + path, {

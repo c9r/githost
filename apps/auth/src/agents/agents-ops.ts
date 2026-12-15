@@ -2,7 +2,12 @@
 // at version 0 and only ever narrowed after, each change delivered whole to the agent's home Tenant
 // on the Account stream before it answers (system-design.md, claims). Every narrowing bumps the
 // version, so a seal minted before it is refused at repo (401 grant-stale).
-import { MAX_CLAIMS_CHAIN, checkGrantVersion } from "@githost/lib/claims";
+import {
+  MAX_CLAIMS_CHAIN,
+  checkGrantVersion,
+  type Token as ClaimsToken,
+} from "@githost/lib/claims";
+import { excessOf, liesIn } from "@githost/lib/grant";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
@@ -21,8 +26,10 @@ import {
 } from "../account/names.ts";
 import * as BudgetClient from "../budget/budget-client.ts";
 import * as BudgetOps from "../budget/budget-ops.ts";
+import * as CredentialOps from "../credential/credential-ops.ts";
 import * as CredentialClient from "../credential/credential-client.ts";
 import type * as Credential from "../credential/credential.ts";
+import * as CredentialSql from "../credential/credential-sql.ts";
 import { signService } from "../sign.ts";
 import * as Session from "../session/session.ts";
 import * as SessionSql from "../session/session-sql.ts";
@@ -54,55 +61,26 @@ function parseGrantBody(body: unknown, now: number): Agents.GrantBody {
   return { grant: parseGrant(body.grant, now) };
 }
 
-/** The grant's lists that narrow by entry; null in them is "every". */
-const NARROWED_LISTS: readonly ("refs" | "paths")[] = ["refs", "paths"];
-
-/** What `next` allows beyond `current`, each as `field: value`; empty when it narrows. */
-function excessOf(current: Agents.Grant | null, next: Agents.Grant): string[] {
-  if (current === null) return [];
-  const excess: string[] = [];
-  for (const [name, level] of Object.entries(next.scopes)) {
-    const held = current.scopes[name];
-    if (held === undefined || (held === "read" && level === "write"))
-      excess.push(name + ": " + level);
-  }
-  if (current.repos !== "all") {
-    const held = new Set(current.repos);
-    if (next.repos === "all") excess.push("repos: all");
-    else
-      for (const id of next.repos)
-        if (!held.has(id)) excess.push("repos: " + String(id));
-  }
-  for (const field of NARROWED_LISTS) {
-    const held = current[field];
-    if (held === null) continue;
-    const given = next[field];
-    if (given === null) excess.push(field + ": every");
-    else
-      for (const entry of given)
-        if (!held.includes(entry)) excess.push(field + ": " + entry);
-  }
-  if (
-    current.expiresAt !== null &&
-    (next.expiresAt === null || next.expiresAt > current.expiresAt)
-  )
-    excess.push("expiresAt: later");
-  return excess;
-}
-
 /** The two allow the same, whatever the order of their lists. */
 function sameGrant(a: Agents.Grant | null, b: Agents.Grant | null): boolean {
   if (a === null || b === null) return a === b;
   return excessOf(a, b).length === 0 && excessOf(b, a).length === 0;
 }
 
-/** The entries two lists share, null in either being "every". */
+/** What two lists share, null in either being "every": each entry of one that lies in the other. */
 function shared(
+  field: "refs" | "paths",
   a: readonly string[] | null,
   b: readonly string[] | null,
 ): readonly string[] | null {
   if (a === null) return b;
-  return b === null ? a : a.filter((entry) => b.includes(entry));
+  if (b === null) return a;
+  return [
+    ...new Set([
+      ...a.filter((entry) => liesIn(field, entry, b)),
+      ...b.filter((entry) => liesIn(field, entry, a)),
+    ]),
+  ];
 }
 
 /**
@@ -121,7 +99,7 @@ function withinGrant(
     if (most !== undefined) scopes[name] = most === "read" ? "read" : level;
   }
   const aboveRepos = above.repos;
-  const paths = shared(own.paths, above.paths);
+  const paths = shared("paths", own.paths, above.paths);
   if (paths?.length === 0) return Agents.EMPTY_GRANT;
   return {
     scopes,
@@ -131,7 +109,7 @@ function withinGrant(
         : aboveRepos === "all"
           ? own.repos
           : own.repos.filter((id) => aboveRepos.includes(id)),
-    refs: shared(own.refs, above.refs),
+    refs: shared("refs", own.refs, above.refs),
     paths,
     expiresAt:
       own.expiresAt === null || above.expiresAt === null
@@ -157,6 +135,31 @@ function constructGrant(
     now,
   );
 }
+
+/**
+ * This agent is in reach of the token managing its organization's agents: it has a grant, and that
+ * fits inside the token's. 403 otherwise: replacing a token hands over all the agent may do, and an
+ * agent with no grant may do all its roles allow. Synchronous, and called in the stretch that makes
+ * the change, so it judges the grant the change meets.
+ */
+function requireInReach(context: Account.Context, token: ClaimsToken): void {
+  const view = AgentsSql.selectGrant(context.sql, context.entity.accountId);
+  if (view === undefined) throw notAnAgent();
+  if (view.grant === null)
+    throw outOfReach("this agent has no grant, so it isn't limited at all");
+  const excess = excessOf(token, view.grant);
+  if (excess.length > 0)
+    throw outOfReach(
+      "this agent's grant is wider than the token (" + excess.join(", ") + ")",
+    );
+}
+
+const outOfReach = (why: string): HttpError =>
+  new HttpError({
+    status: 403,
+    type: "agent-out-of-reach",
+    message: "This token can't manage the agent: " + why,
+  });
 
 /** Whether the caller is S(`iss`, `purpose`): a service claim from that issuer for that purpose. */
 function isServiceClaim(
@@ -218,7 +221,8 @@ async function setGrant(
   const { sql, entity } = context;
   const current = AgentsSql.selectGrant(sql, entity.accountId);
   if (current === undefined) throw notAnAgent();
-  const excess = excessOf(current.grant, body.grant);
+  const excess =
+    current.grant === null ? [] : excessOf(current.grant, body.grant);
   if (excess.length > 0)
     throw invalid("grant: wider than the agent's (" + excess.join(", ") + ")");
   return await writeGrant(access, current.version, body.grant, now);
@@ -260,7 +264,8 @@ async function setRestoredGrant(
       },
       { accountId: creatorId },
     );
-    const excess = excessOf(parent.grant, body.grant);
+    const excess =
+      parent.grant === null ? [] : excessOf(parent.grant, body.grant);
     if (excess.length > 0)
       throw invalid("grant: exceeds its creator's (" + excess.join(", ") + ")");
   }
@@ -483,6 +488,7 @@ const FIRST_TOKEN: Credential.TokenCreateBody = {
   repositories: "all",
   refs: null,
   paths: null,
+  agentsOrg: null,
   // An agent's token lasts until it's revoked, as main's did.
   expires: { kind: "never" },
 };
@@ -510,16 +516,20 @@ function parseAgentCreateBody(body: unknown, now: number): Agents.CreateBody {
 
 /**
  * Who makes an agent of this owner, as its creator. A person makes their own; an organization's are
- * made by its owners (its Tenant says, 1), each the creator of what they make. An agent makes one for
- * its own owner, whoever that is, on its full token or a session's: a lead on a runner starts its
- * workers. What it may hand down is its own Account's to say (tree-ops startMaking).
+ * made by its owners (its Tenant says, 1), each the creator of what they make, on a full credential
+ * or their token that manages its agents: then the agent needs a grant that fits inside the token.
+ * An agent makes one for its own owner, whoever that is, on its full token or a session's: a lead on
+ * a runner starts its workers. What it may hand down is its own Account's to say (startMaking).
  */
-async function requireCreator(access: Account.ContextAccess): Promise<number> {
+async function requireCreator(
+  access: Account.ContextAccess,
+  grant: Agents.Grant | null,
+): Promise<number> {
   const { context } = access;
   const { entity } = context;
-  AccountOps.requireFullCredential(access);
   const principal = AccountOps.principalOf(access);
   if (principal?.kind === "agent") {
+    AccountOps.requireFullCredential(access);
     if (entity.type === "Bot" || principal.owner !== entity.accountId)
       throw new HttpError({
         status: 403,
@@ -527,6 +537,18 @@ async function requireCreator(access: Account.ContextAccess): Promise<number> {
         message: "An agent makes agents for its own owner only",
       });
     return principal.id;
+  }
+  const within = AccountOps.agentsTokenOf(access, entity.accountId);
+  if (within !== undefined) {
+    // An organization's agents only: a person's own take their full credential.
+    if (entity.type !== "Organization") throw forbidden();
+    if (grant === null)
+      throw invalid(
+        "grant: required, since a token makes an agent no wider than itself",
+      );
+    const excess = excessOf(within, grant);
+    if (excess.length > 0)
+      throw invalid("grant: wider than the token (" + excess.join(", ") + ")");
   }
   if (entity.type === "User") {
     if (!AccountOps.isSelf(access)) throw forbidden();
@@ -558,6 +580,15 @@ async function requireCreator(access: Account.ContextAccess): Promise<number> {
       message: "Only an organization's owners make its agents",
     });
   return principal.id;
+}
+
+/**
+ * The personal token the caller's credential is or came from, which what it makes is recorded
+ * under; null for a session the person signed in to.
+ */
+function tokenUsed(access: Account.ContextAccess): string | null {
+  const credential = AccountOps.principalOf(access)?.credential;
+  return credential?.kind === "token" ? credential.id : null;
 }
 
 function keyOf(owner: Account.Val, agent: AgentsSql.Owned): Agents.Key {
@@ -600,7 +631,7 @@ async function createAgent(
   body: Agents.CreateBody,
   now: number,
 ): Promise<Agents.Created> {
-  const creatorId = await requireCreator(access);
+  const creatorId = await requireCreator(access, body.grant);
   const maker = creatorId >= AGENT_IDS;
   if (maker && body.grant === null)
     throw invalid(
@@ -610,7 +641,12 @@ async function createAgent(
     await makeOwned(
       access,
       body,
-      { creatorId, chain: [creatorId] },
+      // An agent's own token isn't one that manages agents: only a person's is recorded.
+      {
+        creatorId,
+        chain: [creatorId],
+        tokenId: maker ? null : tokenUsed(access),
+      },
       now,
       true,
       maker ? "agent" : "person",
@@ -661,7 +697,7 @@ async function createAcceptanceAgent(
     await makeOwned(
       access,
       body,
-      { creatorId: holder, chain: [holder] },
+      { creatorId: holder, chain: [holder], tokenId: null },
       now,
       true,
     ),
@@ -711,6 +747,11 @@ interface Lineage {
 
 /** Who asks for an agent: its creator, an agent or a person; or auth, for a restore or the acceptance interface. */
 type MadeBy = "agent" | "person" | "auth";
+/** Who makes an agent now: its lineage, and the token that does, recorded with it. */
+interface Maker extends Lineage {
+  /** The creator's personal token making it; null: none did. */
+  readonly tokenId: string | null;
+}
 
 /** An owned agent made, with its first token when one was asked for. */
 interface Made {
@@ -823,13 +864,104 @@ const isRefusal = (error: unknown): boolean =>
   error instanceof HttpError && error.status >= 400 && error.status < 500;
 
 /**
+ * POST /tokens/replace: one new full token, shown once, in place of every credential the agent signed
+ * in with; its children, roles, grant and sessions stay. Its person owner or an owner of its
+ * organization (its Tenant says, 1), on a full credential or the token that manages the
+ * organization's agents, when the agent is in its reach. Never a session's token, nor the agent
+ * itself. A revoked or retired agent is 409: this never restores one. The agent is recorded under
+ * the caller's token (their Account, 1) before anything changes, and its new grant version goes to
+ * its home (1); undelivered, the new token is still answered, and the agent waits for it.
+ */
+async function replaceTokens(
+  access: Account.ContextAccess,
+  now: number,
+): Promise<Agents.Replaced> {
+  const { context, rid } = access;
+  const agent = context.entity;
+  if (agent.type !== "Bot") throw notAnAgent();
+  AccountOps.requireNotSession(access);
+  const within = AccountOps.agentsTokenOf(access, agent.ownerId);
+  const principal = AccountOps.principalOf(access);
+  if (
+    principal === undefined ||
+    principal.kind !== "user" ||
+    // The token manages an organization's agents, never its person's own.
+    ((within !== undefined || !AccountOps.isPersonOwner(access)) &&
+      !(await AccountOps.isOrgOwner(access)))
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Only an agent's owner replaces its token",
+    });
+  const check = (): void => {
+    if (within !== undefined) requireInReach(context, within);
+  };
+  check();
+  const tokenId = tokenUsed(access);
+  if (tokenId !== null)
+    await recordTokenAgent(access, principal.id, tokenId, agent.accountId);
+  const { created, bumped } = await CredentialOps.replaceTokens(
+    context,
+    principal.id,
+    now,
+    check,
+  );
+  if (bumped)
+    await deliverGrantChange(access, "The token is replaced").catch(
+      (error: unknown) => {
+        // The new token is shown either way: a 503 would lose it, and the old ones are over.
+        console.error("token replaced; its grant change is queued", rid, error);
+      },
+    );
+  return { agent: selfKey(agent), token: created };
+}
+
+/** This agent as its owner's list names it. */
+function selfKey(agent: Account.BotDef & Account.ValFields): Agents.Key {
+  const slash = agent.login.indexOf("/");
+  return {
+    accountId: agent.accountId,
+    ownerId: agent.ownerId,
+    name: slash < 0 ? agent.login : agent.login.slice(slash + 1),
+    login: agent.login,
+    revoked: agent.revokedAt !== null,
+  };
+}
+
+/** Record at `personId`'s Account (1) that their token issues `agentId` a token. */
+async function recordTokenAgent(
+  access: Account.ContextAccess,
+  personId: number,
+  tokenId: string,
+  agentId: number,
+): Promise<void> {
+  const { context, rid } = access;
+  await CredentialClient.addTokenAgent(
+    {
+      AccountDomain: context.env.AccountDomain,
+      token: await signService({
+        keys: context.env.SERVICE_KEYS,
+        purpose: "tree",
+        aud: ["auth"],
+        acting: { for: personId },
+        rid,
+      }),
+    },
+    { accountId: personId },
+    tokenId,
+    { agentId },
+  );
+}
+
+/**
  * Make an owned agent, or finish one the same creator's earlier attempt left half made. One an agent
  * makes is judged by that agent's own Account, which gives its chain (startMaking).
  */
 async function makeOwned(
   access: Account.ContextAccess,
   body: Agents.CreateBody,
-  lineage: Lineage,
+  lineage: Maker,
   now: number,
   firstToken: boolean,
   by: MadeBy = "auth",
@@ -961,13 +1093,20 @@ async function makeOwned(
     await AgentsClient.addChild(
       await makerAccess(access, creatorId),
       { accountId: creatorId },
-      { childId: held.accountId, grantVersion },
+      { childId: held.accountId, tokenId: lineage.tokenId, grantVersion },
     );
   // Made: it counts among the owner's agents.
   const made = context.storage.transactionSync(() => {
     const marked = AgentsSql.markMade(context.sql, held.accountId);
     if (creatorId === owner.accountId)
       TreeSql.insertChild(context.sql, held.accountId, now);
+    if (creatorId === owner.accountId && lineage.tokenId !== null)
+      CredentialSql.insertTokenAgent(
+        context.sql,
+        lineage.tokenId,
+        held.accountId,
+        now,
+      );
     return marked;
   });
   return { agent: keyOf(context.entity, made ?? held), chain, token };
@@ -1087,7 +1226,8 @@ async function restoreOwned(
       budget: null,
       grant: grant === "none" ? null : Agents.EMPTY_GRANT,
     },
-    lineage,
+    // A site administrator's restore, which api asked auth about: no token of the creator's made it.
+    { ...lineage, tokenId: null },
     now,
     body.token,
   );
@@ -1268,6 +1408,11 @@ async function markListed(
 }
 
 export {
+  recordTokenAgent,
+  replaceTokens,
+  requireInReach,
+  selfKey,
+  tokenUsed,
   bumpGrantVersion,
   requireFreshSeal,
   constructGrant,
@@ -1283,7 +1428,6 @@ export {
   parseAcceptanceAgentBody,
   parseAgentCreateBody,
   resolveAgent,
-  excessOf,
   getGrant,
   getTree,
   parseGrant,

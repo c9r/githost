@@ -146,6 +146,10 @@ describe("POST /tree/making", () => {
       ]);
     }
     expect((await state()).children).toEqual([]);
+    // A folder inside one of its own is within it.
+    expect((await making({ ...NARROWER, paths: ["src/api/"] })).status).toBe(
+      200,
+    );
   });
 
   it("bounds nothing for a maker with no grant, and refuses one whose grant has ended", async () => {

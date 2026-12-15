@@ -788,4 +788,4 @@ async function ownUsage(call: RestCall, id: string): Promise<Response> {
   return await usage(call, undefined, sessionIdOf(id));
 }
 
-export { budgetRoute, ownUsage, sessionsRoute };
+export { budgetOut, budgetRoute, ownUsage, sessionsRoute };

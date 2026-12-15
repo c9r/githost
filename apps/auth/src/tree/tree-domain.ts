@@ -65,7 +65,7 @@ const invalidChild = (): HttpError =>
   new HttpError({
     status: 422,
     type: "invalid",
-    message: "childId: an account id",
+    message: "childId: an account id; tokenId: the token that made it, or null",
   });
 
 /** POST /tree/children: record a child. */

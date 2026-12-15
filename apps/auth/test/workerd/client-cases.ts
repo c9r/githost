@@ -260,6 +260,22 @@ const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
     call: (sent) =>
       CALLS["POST /tokens/full"](CredentialF.aFullTokenMakesNoFullToken, sent),
   },
+  theAgentsATokenMade: {
+    f: CredentialF.theAgentsATokenMade,
+    call: (sent) =>
+      CALLS["GET /tokens/:tokenId/agents"](
+        CredentialF.theAgentsATokenMade,
+        sent,
+      ),
+  },
+  authRecordsAnAgentUnderAToken: {
+    f: CredentialF.authRecordsAnAgentUnderAToken,
+    call: (sent) =>
+      CALLS["POST /tokens/:tokenId/agents"](
+        CredentialF.authRecordsAnAgentUnderAToken,
+        sent,
+      ),
+  },
   anAgentSPersonOwnerRevokesTheAgentSToken: {
     f: CredentialF.anAgentSPersonOwnerRevokesTheAgentSToken,
     call: (sent) =>
@@ -550,6 +566,10 @@ const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
   retire: {
     f: AgentsF.retire,
     call: (sent) => CALLS["POST /retire"](AgentsF.retire, sent),
+  },
+  replaceTokens: {
+    f: AgentsF.replaceTokens,
+    call: (sent) => CALLS["POST /tokens/replace"](AgentsF.replaceTokens, sent),
   },
   child: {
     f: AgentsF.child,

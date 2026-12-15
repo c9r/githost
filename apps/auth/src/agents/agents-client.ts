@@ -147,6 +147,21 @@ async function restoreAgent(
   return response.json<Agents.Restored>();
 }
 
+/** `POST /tokens/replace`: one new token in place of every one the agent had, shown once. */
+async function replaceAgentTokens(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Agents.Replaced> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/tokens/replace",
+    null,
+  );
+  return response.json<Agents.Replaced>();
+}
+
 /** `POST /retire`: retire an agent; the hand-back runs after. */
 async function retireAgent(
   access: Client.AccountAccess,
@@ -288,6 +303,7 @@ export {
   markAgentListed,
   narrowAgent,
   rechainAgent,
+  replaceAgentTokens,
   restoreAgent,
   retireAgent,
   setCreator,

@@ -91,6 +91,7 @@ function user(id: number, login: string): Principal {
     owner: null,
     chain: [],
     token: null,
+    credential: { kind: "signed-in" },
     session: null,
     grantVersion: null,
   };
@@ -571,7 +572,9 @@ describe("RepoService POST /git/receive", () => {
         { ref: "refs/heads/topic", ok: true },
       ]),
     );
-    expect(got.report.messages).toContain("warning: deleting a non-existent ref");
+    expect(got.report.messages).toContain(
+      "warning: deleting a non-existent ref",
+    );
     // Alone, too: the push isn't refused for having nothing else to do.
     const alone = (await push(
       await pushClaim(OWNER),
@@ -581,7 +584,10 @@ describe("RepoService POST /git/receive", () => {
     )) as { report: { refs: unknown[] } };
     expect(alone.report.refs).toEqual([{ ref: "refs/heads/gone", ok: true }]);
     const log = await sql(r.repoId, (q) =>
-      q.exec<{ ref: string }>("SELECT ref FROM ref_log").toArray().map((x) => x.ref),
+      q
+        .exec<{ ref: string }>("SELECT ref FROM ref_log")
+        .toArray()
+        .map((x) => x.ref),
     );
     expect(log).toEqual(["refs/heads/topic"]);
     // A ref that is there is still checked: zero to zero against main is stale.
@@ -2195,8 +2201,12 @@ describe("push hooks on a push", () => {
   function fakeLeaf(answers: {
     register?: unknown;
     push?: (input: { refs: { ref: string; hooks: number[] }[] }) => unknown;
-  }): { leaf: HooksService; calls: { path: string; body: { code: string; input?: unknown } }[] } {
-    const calls: { path: string; body: { code: string; input?: unknown } }[] = [];
+  }): {
+    leaf: HooksService;
+    calls: { path: string; body: { code: string; input?: unknown } }[];
+  } {
+    const calls: { path: string; body: { code: string; input?: unknown } }[] =
+      [];
     return {
       calls,
       leaf: {
@@ -2210,12 +2220,19 @@ describe("push hooks on a push", () => {
           const result =
             path === "/register"
               ? answers.register
-              : path === "/push" && answers.push !== undefined && body.input !== undefined
+              : path === "/push" &&
+                  answers.push !== undefined &&
+                  body.input !== undefined
                 ? answers.push(body.input)
                 : undefined;
           const answer =
             result === "timeout"
-              ? { ran: false, why: "timeout", message: "timed out after 5 s", ms: 5000 }
+              ? {
+                  ran: false,
+                  why: "timeout",
+                  message: "timed out after 5 s",
+                  ms: 5000,
+                }
               : { ran: true, result, ms: 7 };
           return { ok: true, status: 200, json: async () => answer };
         },
@@ -2231,7 +2248,10 @@ describe("push hooks on a push", () => {
           ref: MAIN,
           tree: GITHOST_TREE,
           outside,
-          register: { oid: REGISTER, source: "export default (h: unknown) => h;" },
+          register: {
+            oid: REGISTER,
+            source: "export default (h: unknown) => h;",
+          },
         },
       },
     });
@@ -2297,7 +2317,14 @@ describe("push hooks on a push", () => {
         input.refs.map((x) => ({
           ref: x.ref,
           verdict: { refuse: "a secret in x.env", by: "no-secrets" },
-          runs: [{ hook: "no-secrets", outcome: "refuse", message: "a secret in x.env", ms: 3 }],
+          runs: [
+            {
+              hook: "no-secrets",
+              outcome: "refuse",
+              message: "a secret in x.env",
+              ms: 3,
+            },
+          ],
           logs: ["looked at 1 file"],
         })),
     });
@@ -2323,7 +2350,9 @@ describe("push hooks on a push", () => {
       2048,
       leaf,
     )) as { report: { refs: unknown[]; messages?: string[] } };
-    expect(fe.calls[0]?.head.hooks).toEqual({ m: [{ p: ["**"], c: false, b: false }] });
+    expect(fe.calls[0]?.head.hooks).toEqual({
+      m: [{ p: ["**"], c: false, b: false }],
+    });
     expect(calls.map((c) => c.path)).toEqual(["/push"]);
     expect(got.report.refs).toEqual([
       { ref: "refs/heads/topic", error: "refused by hook no-secrets" },
@@ -2350,7 +2379,12 @@ describe("push hooks on a push", () => {
     const fe = fakeEngine((h) =>
       stored(h, {
         hooks: {
-          refs: [{ ref: "refs/heads/topic", changes: [{ path: "a", status: "A", m: [0] }] }],
+          refs: [
+            {
+              ref: "refs/heads/topic",
+              changes: [{ path: "a", status: "A", m: [0] }],
+            },
+          ],
         },
       }),
     );
@@ -2377,14 +2411,28 @@ describe("push hooks on a push", () => {
     const fe = fakeEngine((h) =>
       stored(h, {
         hooks: {
-          refs: [{ ref: "refs/heads/topic", changes: [{ path: "a", status: "A", m: [0] }] }],
+          refs: [
+            {
+              ref: "refs/heads/topic",
+              changes: [{ path: "a", status: "A", m: [0] }],
+            },
+          ],
         },
       }),
     );
     const topic = [{ ref: "refs/heads/topic", old: ZERO_OID, new: B }];
     const as = async (who: Principal, options: string[]) =>
       JSON.stringify(
-        await push(await pushClaim(who), r.name, topic, fe.engine, false, options, 2048, leaf),
+        await push(
+          await pushClaim(who),
+          r.name,
+          topic,
+          fe.engine,
+          false,
+          options,
+          2048,
+          leaf,
+        ),
       );
     expect(await as(OTHER, ["githost.hooks=skip"])).toContain(
       "only a repository admin can push without the hooks",
@@ -2397,9 +2445,13 @@ describe("push hooks on a push", () => {
     r.tenant.role = "admin";
     const got = await as(OWNER, ["githost.hooks=skip"]);
     expect(got).toContain('"ok":true');
-    expect(got).toContain("hooks skipped for refs/heads/topic: -o githost.hooks=skip by an admin");
+    expect(got).toContain(
+      "hooks skipped for refs/heads/topic: -o githost.hooks=skip by an admin",
+    );
     expect(calls).toHaveLength(0);
-    const runs = await sql(r.repoId, (s) => PushHooksSql.selectRuns(s, 10, null));
+    const runs = await sql(r.repoId, (s) =>
+      PushHooksSql.selectRuns(s, 10, null),
+    );
     expect(runs[0]?.outcome).toBe("skipped");
   });
 
@@ -2434,7 +2486,9 @@ describe("push hooks on a push", () => {
         leaf,
       ),
     );
-    expect(writer).toContain('"error":"refused: only an admin can change the hooks"');
+    expect(writer).toContain(
+      '"error":"refused: only an admin can change the hooks"',
+    );
     expect(writer).toContain("builtins: in .githost/config");
     // A registration stored broken (two hooks of one name) refuses every judged update ...
     await sql(r.repoId, (s) =>
@@ -2458,7 +2512,9 @@ describe("push hooks on a push", () => {
         leaf,
       ),
     );
-    expect(topic).toContain("the registered hooks are invalid (two hooks are named no-secrets)");
+    expect(topic).toContain(
+      "the registered hooks are invalid (two hooks are named no-secrets)",
+    );
     // ... but an admin's push that changes only .githost/ on main, which fixes it.
     r.tenant.role = "admin";
     const fixed = JSON.stringify(
@@ -2492,12 +2548,23 @@ describe("push hooks on a push", () => {
 
   it("asks for the push again when another push changed the registration while the engine held this one", async () => {
     const r = await registered();
-    const { leaf } = fakeLeaf({ push: () => [{ ref: "refs/heads/topic", verdict: null, runs: [], logs: [] }] });
+    const { leaf } = fakeLeaf({
+      push: () => [
+        { ref: "refs/heads/topic", verdict: null, runs: [], logs: [] },
+      ],
+    });
     const fe = fakeEngine(async (h) => {
-      await sql(r.repoId, (s) => s.exec("UPDATE push_hook_registration SET tree = ?", TREE));
+      await sql(r.repoId, (s) =>
+        s.exec("UPDATE push_hook_registration SET tree = ?", TREE),
+      );
       return stored(h, {
         hooks: {
-          refs: [{ ref: "refs/heads/topic", changes: [{ path: "a", status: "A", m: [0] }] }],
+          refs: [
+            {
+              ref: "refs/heads/topic",
+              changes: [{ path: "a", status: "A", m: [0] }],
+            },
+          ],
         },
       });
     });
@@ -2514,7 +2581,9 @@ describe("push hooks on a push", () => {
       ),
     );
     expect(got).toContain("push hooks changed during this push; push again");
-    const ref = await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/topic"));
+    const ref = await sql(r.repoId, (s) =>
+      RefsSql.select(s, "refs/heads/topic"),
+    );
     expect(ref).toBeUndefined();
   });
 
@@ -2522,7 +2591,8 @@ describe("push hooks on a push", () => {
     const r = await repository("private");
     r.tenant.role = "admin";
     await sql(r.repoId, (s) => {
-      for (let i = 0; i < 100; i++) PushHooksSql.countRegistering(s, Date.now());
+      for (let i = 0; i < 100; i++)
+        PushHooksSql.countRegistering(s, Date.now());
     });
     const { leaf, calls } = fakeLeaf({ register: { hooks: [HOOK] } });
     const got = JSON.stringify(
@@ -2537,7 +2607,9 @@ describe("push hooks on a push", () => {
         leaf,
       ),
     );
-    expect(got).toContain("registered 100 new register.ts today, the most a day (100)");
+    expect(got).toContain(
+      "registered 100 new register.ts today, the most a day (100)",
+    );
     expect(calls).toHaveLength(0);
   });
 });
@@ -2557,14 +2629,19 @@ describe("pushed reactions", () => {
   it("runs a ref's pushed hooks off the write: notices to readers only, a comment it can't make recorded, each hook once", async () => {
     const r = await repository("private");
     r.tenant.role = "admin";
-    const pushedCalls: { pusher: { name: string }; ref: string; hooks: number[] }[] = [];
+    const pushedCalls: {
+      pusher: { name: string };
+      ref: string;
+      hooks: number[];
+    }[] = [];
     const leaf: HooksService = {
       fetch: async (url, init) => {
         const path = new URL(url).pathname;
         const body = JSON.parse(init.body) as {
           input?: { pusher: { name: string }; ref: string; hooks: number[] };
         };
-        if (path === "/pushed" && body.input !== undefined) pushedCalls.push(body.input);
+        if (path === "/pushed" && body.input !== undefined)
+          pushedCalls.push(body.input);
         const result =
           path === "/register"
             ? { hooks: [PUSHED] }
@@ -2576,7 +2653,12 @@ describe("pushed reactions", () => {
                       outcome: "pass",
                       ms: 4,
                       effects: [
-                        { kind: "notify", to: ["other", "stranger", "acme"], text: "main moved", key: "k" },
+                        {
+                          kind: "notify",
+                          to: ["other", "stranger", "acme"],
+                          text: "main moved",
+                          key: "k",
+                        },
                         { kind: "comment", on: { issue: 99 }, body: "hello" },
                       ],
                     },
@@ -2584,7 +2666,11 @@ describe("pushed reactions", () => {
                   logs: [],
                 }
               : [];
-        return { ok: true, status: 200, json: async () => ({ ran: true, result, ms: 7 }) };
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ran: true, result, ms: 7 }),
+        };
       },
     };
     const { engine } = fakeEngine((h) =>
@@ -2594,12 +2680,18 @@ describe("pushed reactions", () => {
             ref: MAIN,
             tree: "f".repeat(40),
             outside: false,
-            register: { oid: "e".repeat(40), source: "export default (h: unknown) => h;" },
+            register: {
+              oid: "e".repeat(40),
+              source: "export default (h: unknown) => h;",
+            },
           },
         },
       }),
     );
-    const delivered: { dest: string; delivery: { subject: { type: string; path: string }; reason: string } }[] = [];
+    const delivered: {
+      dest: string;
+      delivery: { subject: { type: string; path: string }; reason: string };
+    }[] = [];
     await runInDurableObject(domain(r.repoId), (instance: RepoDomain) => {
       const ports = instance.portsOf();
       instance.ports = {
@@ -2610,7 +2702,11 @@ describe("pushed reactions", () => {
           ids: async (logins) =>
             new Map<string, number>(
               [...logins].flatMap((l): [string, number][] =>
-                l === "other" ? [["other", OTHER_ID]] : l === "stranger" ? [["stranger", 9999]] : [],
+                l === "other"
+                  ? [["other", OTHER_ID]]
+                  : l === "stranger"
+                    ? [["stranger", 9999]]
+                    : [],
               ),
             ),
         },
@@ -2619,21 +2715,37 @@ describe("pushed reactions", () => {
           roles: async (_t, q) => ({
             roles: q.accounts
               .filter((a) => a === OTHER_ID)
-              .map((accountId) => ({ repoId: r.repoId, accountId, role: "read" as const })),
+              .map((accountId) => ({
+                repoId: r.repoId,
+                accountId,
+                role: "read" as const,
+              })),
           }),
         } as typeof ports.tenant,
         inbox: {
           deliver: async (a, b) => {
             for (const e of b.events)
-              delivered.push({ dest: String(a), delivery: (e as unknown as { delivery: never }).delivery });
+              delivered.push({
+                dest: String(a),
+                delivery: (e as unknown as { delivery: never }).delivery,
+              });
             return { acked: b.events.at(-1)?.seq ?? 0, refused: [] };
           },
         },
-      }      // The context, built at construction, carries the ports it was built with: build it again.
+      }; // The context, built at construction, carries the ports it was built with: build it again.
       instance.context = undefined;
     });
     const got = JSON.stringify(
-      await push(await pushClaim(OWNER), r.name, [{ ref: MAIN, old: ZERO_OID, new: A }], engine, false, [], 2048, leaf),
+      await push(
+        await pushClaim(OWNER),
+        r.name,
+        [{ ref: MAIN, old: ZERO_OID, new: A }],
+        engine,
+        false,
+        [],
+        2048,
+        leaf,
+      ),
     );
     expect(got).toContain('"ok":true');
     await drain(r.repoId);
@@ -2642,22 +2754,46 @@ describe("pushed reactions", () => {
     const next = fakeEngine((h) => stored(h));
     expect(
       JSON.stringify(
-        await push(await pushClaim(OWNER), r.name, [{ ref: MAIN, old: A, new: B }], next.engine, false, [], 2048, leaf),
+        await push(
+          await pushClaim(OWNER),
+          r.name,
+          [{ ref: MAIN, old: A, new: B }],
+          next.engine,
+          false,
+          [],
+          2048,
+          leaf,
+        ),
       ),
     ).toContain('"ok":true');
     await drain(r.repoId);
     expect(pushedCalls).toEqual([
-      expect.objectContaining({ pusher: expect.objectContaining({ name: "acme" }), ref: MAIN, hooks: [0] }),
+      expect.objectContaining({
+        pusher: expect.objectContaining({ name: "acme" }),
+        ref: MAIN,
+        hooks: [0],
+      }),
     ]);
     // Only `other` reads the repository; the pusher is never told of their own push.
-    expect(delivered.map((d) => [d.delivery.subject.type, d.delivery.subject.path, d.delivery.reason])).toEqual([
-      ["Hook", "tell|k", "hook"],
-    ]);
+    expect(
+      delivered.map((d) => [
+        d.delivery.subject.type,
+        d.delivery.subject.path,
+        d.delivery.reason,
+      ]),
+    ).toEqual([["Hook", "tell|k", "hook"]]);
     const after = await sql(r.repoId, (s) => ({
       runs: PushHooksSql.selectRuns(s, 10, null),
-      applied: [...PushHooksSql.selectPushedApplied(s, `${String(RefsSql.lastLogSeq(s))}:${MAIN}`)],
+      applied: [
+        ...PushHooksSql.selectPushedApplied(
+          s,
+          `${String(RefsSql.lastLogSeq(s))}:${MAIN}`,
+        ),
+      ],
     }));
-    expect(after.runs.map((x) => [x.hook, x.event, x.outcome])).toEqual([["tell", "pushed", "threw"]]);
+    expect(after.runs.map((x) => [x.hook, x.event, x.outcome])).toEqual([
+      ["tell", "pushed", "threw"],
+    ]);
     expect(after.runs[0]?.message).toContain("#99");
     expect(after.applied).toEqual(["tell"]);
     // Again (a retry of the same update): the hook already applied, so it doesn't run.
@@ -2670,7 +2806,12 @@ describe("pushed reactions", () => {
           ref: MAIN,
           old: A,
           new: B,
-          pusher: { name: "acme", kind: "user", accountId: OWNER_ID, ownerId: null },
+          pusher: {
+            name: "acme",
+            kind: "user",
+            accountId: OWNER_ID,
+            ownerId: null,
+          },
           attempt: 1,
         },
         { priority: 0, scheduled: 0 },

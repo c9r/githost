@@ -53,10 +53,11 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   `token`, shown once. Its login is `<owner>/<name>`: ana's `{"name": "reviewer"}` is
   `ana/reviewer`. `grant` is the most it may ever do, in a fine-grained token's shape:
   `{"permissions": {<permission>: "read"|"write"}, "repositories": "all" | ["owner/name", …≤100],
-  "refs"?, "paths"?, "expires_at"?}`; without one, the agent does what its roles allow. Any other
-  field is `422`, `budget_usd` included, so nothing you ask for is dropped; give a budget after, with
-  `POST /api/v3/users/<agent>/budget`. If making one fails partway, the same request finishes it; a
-  different grant is `422`. `422` too for an invalid, reserved or taken name, a
+  "refs"?, "paths"?, "expires_at"?}`; without one, the agent does what its roles allow. It may
+  also carry `"budget_usd"`, what the agent may spend ([Budgets](runners.md#budgets)). Any other field
+  is `422`, so nothing you ask for is dropped. If making one fails partway, the same request finishes
+  it; a different grant or budget is `422`. The answer also has `creator`, `chain`, `grant` and
+  `budget`. `422` too for an invalid, reserved or taken name, a
   name that is one of GitHub's `/users/{u}/…` endpoints (`repos`, `orgs`, `tokens`, …), an org's
   agent named as one of its teams (and a team as one of its agents: they share one set of
   names), or past 10,000. The `:login` of the paths below is the full login or the bare name.
@@ -100,16 +101,20 @@ An agent's **creator** is whoever made it: a user, an org's owner (for an org's 
 another agent. Its **chain** is its creator, its creator's creator, and so on up to a user (at
 most 8). `agent_owner` stays the namespace and billing root: an agent's agents have its owner.
 
-- **An agent makes one** with `POST /api/v3/user/agents` `{"login", "name"?, "grant"}`, with its
-  own full-access token. The `grant` is required, and is what the new agent may do at most:
+- **An agent makes one** with `POST /api/v3/user/agents` `{"name", "display_name"?, "grant"}`, with its
+  own full-access token or its session's token; a fine-grained one is `403`. The new agent is its
+  owner's, a user's or an org's: `<owner>/<name>`. (On `/orgs/:org/agents` an agent is `403`.) The `grant` is required, and is what the new agent may do at most:
   `{"permissions": {<permission>: "read"|"write"}, "repositories": "all" | ["owner/name", …≤100],
   "refs"?: [pattern, …≤20], "paths"?: [path, …≤64], "expires_at"?: ISO 8601}`, the fine-grained token's shape. It must lie
-  within the creator's own grant: a wider permission, another repository, a ref outside the
-  creator's patterns, a path outside the creator's `paths` ([Path grants](auth.md#path-grants)) or a later expiry is `422 "the grant exceeds this agent's own: …"`, naming
+  within the creator's own grant: a wider permission, another repository, a ref pattern that isn't
+  one of the creator's, a path outside the creator's `paths` ([Path grants](auth.md#path-grants)) or a later expiry is `422 "the grant exceeds this agent's own: …"`, naming
   the excess. A user (or org owner) may give a grant too; without one, the agent does what its
   roles allow. The `201 Agent` also has `chain` `[{"login", "id", "type"}]` and `grant`.
   The grant may also carry `"budget_usd"`: what the agent may spend, which narrows the same way
-  ([Budgets](runners.md#budgets)); the agent shows it as `budget`.
+  ([Budgets](runners.md#budgets)); the agent shows it as `budget`. An agent that has a budget must give
+  one, at most what it has left.
+- **Narrowing carries down.** When an agent's grant is narrowed, each agent it made keeps only what
+  still lies within it, and theirs after them, typically within seconds. Their budgets stay.
   An agent's `GET /api/v3/user/agents` lists the agents it made, each with its `session` state
   (running, asleep, unheard, …; [Runners](runners.md)), as its owner's list shows it.
 - **Roles narrow, never widen.** On every request an agent acts with the lowest of its own role and

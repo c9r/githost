@@ -7061,7 +7061,7 @@ try {
         wasPlan.status === 301 && wasPlan.location === "/settings/billing?x=1",
         `/settings/plan, where Billing was: ${wasPlan.status} ${wasPlan.location}`,
       );
-      const made = await b.post("/settings/tokens", {
+      const asked = {
         action: "create",
         name: "e2e-reader",
         expires: "30",
@@ -7069,7 +7069,17 @@ try {
         repos: "acceptance/atlas",
         "perm-contents": "read",
         "perm-metadata": "read",
-      });
+      };
+      // `b` signed in with a token, which makes no other; ada signed in through the provider does.
+      const byToken = await b.post("/settings/tokens", asked);
+      expect(
+        !/id="new-token"/.test(byToken.html),
+        "a session a token opened made a token",
+      );
+      const made = await browser(adaClaimed.session).post(
+        "/settings/tokens",
+        asked,
+      );
       expect(
         made.status === 200,
         `create: ${made.status} ${made.location ?? ""}`,
@@ -7231,6 +7241,166 @@ try {
       expect(
         (await as(full, "/api/v3/user")).status === 401,
         "the revoked full-access token still works",
+      );
+    },
+  );
+
+  await check(
+    "agents: write: a fine-grained token from a signed-in session makes an org's agent inside itself, gives it a role, replaces its token and revokes it; nothing wider, no person, no restore; revoking the token leaves its agent working and listed",
+    async () => {
+      const as = async (
+        token: string,
+        method: string,
+        path: string,
+        body?: unknown,
+      ): Promise<{ status: number; body: Record<string, unknown> }> => {
+        const r = await fetch(BASE + path, {
+          method,
+          headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+        const text = await r.text();
+        const json: unknown =
+          text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : {};
+        return { status: r.status, body: { ...Object(json) } };
+      };
+      const is = (
+        what: string,
+        got: { status: number; body: unknown },
+        status: number,
+      ): void =>
+        expect(
+          got.status === status,
+          `${what}: ${got.status}, not ${status}: ${JSON.stringify(got.body)}`,
+        );
+      const org = "e2e-enroll";
+      const { token: full, session } = adaClaimed;
+      is(
+        "the org",
+        await as(full, "POST", "/api/orgs", { login: org, owners: ["ada"] }),
+        201,
+      );
+      for (const name of ["plans", "other"])
+        is(
+          name,
+          await as(full, "POST", `/api/v3/orgs/${org}/repos`, {
+            name,
+            private: true,
+          }),
+          201,
+        );
+      is(
+        "a person",
+        await as(full, "POST", "/api/v3/admin/users", { login: "e2e-person" }),
+        201,
+      );
+      const limits = {
+        permissions: {
+          contents: "write",
+          issues: "write",
+          pull_requests: "write",
+          metadata: "read",
+          checks: "read",
+          actions: "read",
+        },
+        repositories: [`${org}/plans`],
+      };
+      const asked = {
+        name: "enroll",
+        ...limits,
+        organization: { login: org, permissions: { agents: "write" } },
+        expires_at: null,
+      };
+      const tokens = "/api/v3/user/tokens";
+      is("made by a token", await as(full, "POST", tokens, asked), 403);
+      const made = await as(session, "POST", tokens, asked);
+      is("made signed in", made, 201);
+      const enroll = String(made.body["token"]);
+      expect(made.body["expires_at"] === null, "it ends");
+
+      const agents = `/api/v3/orgs/${org}/agents`;
+      is("no grant", await as(enroll, "POST", agents, { name: "worker" }), 422);
+      is(
+        "a wider grant",
+        await as(enroll, "POST", agents, {
+          name: "worker",
+          grant: { ...limits, repositories: [`${org}/plans`, `${org}/other`] },
+        }),
+        422,
+      );
+      const worker = await as(enroll, "POST", agents, {
+        name: "worker",
+        grant: limits,
+      });
+      is("the agent", worker, 201);
+      const first = String(worker.body["token"]);
+
+      const plans = `/api/v3/repos/${org}/plans`;
+      const seat = `${plans}/collaborators/${org}%2Fworker`;
+      is("before a role", await as(first, "GET", plans), 404);
+      is("admin", await as(enroll, "PUT", seat, { permission: "admin" }), 403);
+      is(
+        "a role for a person",
+        await as(enroll, "PUT", `${plans}/collaborators/e2e-person`, {
+          permission: "pull",
+        }),
+        403,
+      );
+      const role = await as(enroll, "PUT", seat, { permission: "maintain" });
+      expect(role.status < 300, `the role: ${role.status}`);
+      is("with it", await as(first, "GET", plans), 200);
+      is(
+        "outside its grant",
+        await as(first, "GET", `/api/v3/repos/${org}/other`),
+        404,
+      );
+
+      const at = `/api/v3/agents/${org}/worker`;
+      const replaced = await as(enroll, "POST", `${at}/token`);
+      is("replaced", replaced, 201);
+      const second = String(replaced.body["token"]);
+      is("the old token", await as(first, "GET", plans), 401);
+      is("the new token", await as(second, "GET", plans), 200);
+
+      // An agent with no grant is out of its reach, whoever made it.
+      is(
+        "made by the owner",
+        await as(full, "POST", agents, { name: "unlimited" }),
+        201,
+      );
+      const unlimited = `/api/v3/agents/${org}/unlimited`;
+      is("not its token", await as(enroll, "POST", `${unlimited}/token`), 403);
+      is("nor its end", await as(enroll, "POST", `${unlimited}/revoke`), 403);
+
+      is("revoked", await as(enroll, "POST", `${at}/revoke`), 200);
+      is("it's out", await as(second, "GET", plans), 401);
+      is("no new token", await as(enroll, "POST", `${at}/token`), 409);
+      is("no restore", await as(enroll, "POST", `${at}/restore`), 403);
+      const kept = await as(enroll, "POST", agents, {
+        name: "kept",
+        grant: limits,
+      });
+      is("another", kept, 201);
+
+      const id = String(made.body["id"]);
+      is("its end", await as(full, "DELETE", `${tokens}/${id}`), 204);
+      is("ended", await as(enroll, "POST", agents, { name: "late" }), 401);
+      is(
+        "its agent goes on",
+        await as(String(kept.body["token"]), "GET", "/api/v3/user"),
+        200,
+      );
+      const listed = await as(full, "GET", `${tokens}/${id}/agents`);
+      is("its agents", listed, 200);
+      const logins = JSON.stringify(listed.body);
+      expect(
+        logins.includes(`"${org}/worker"`) &&
+          logins.includes(`"${org}/kept"`) &&
+          !logins.includes(`"${org}/unlimited"`),
+        `its agents: ${logins}`,
       );
     },
   );
