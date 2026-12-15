@@ -574,6 +574,27 @@ void describe("server rendering", () => {
     assert.match(none, /No results/);
   });
 
+  void test("/pulls lists pull requests across repositories, an agent for its owner", async () => {
+    const res = await fetch(`${base}/pulls`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(page, /href="\/acceptance\/atlas\/pull\/3"/);
+    assert.match(page, /Parse quoted fields/);
+    assert.match(page, /builder-1[^/]*?for[\s\S]*?ada/);
+    assert.doesNotMatch(page, /Read headers/);
+    // identify, the unread count, the merged reviews, their people and their repositories.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "5");
+    const closed = await (
+      await fetch(`${base}/pulls?state=closed`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(closed, /Read headers/);
+    assert.doesNotMatch(closed, /Parse quoted fields/);
+  });
+
   void test("a repository's search says what isn't searchable yet", async () => {
     const page = await (
       await fetch(`${base}/acceptance/atlas/search?q=parse&type=commits`, {

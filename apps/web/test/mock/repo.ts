@@ -327,6 +327,54 @@ const atlasEntry = {
   role: "admin",
 };
 
+/** atlas's pull requests as the merged reviews list them: builder-1's open #3, ada's merged #2. */
+const reviewEntries = [
+  {
+    repoId: 7,
+    number: 3,
+    kind: "pull",
+    state: "open",
+    title: "Parse quoted fields",
+    authorId: 2 ** 40 + 1,
+    involved: [101],
+    updatedAt: now - 3 * H,
+    comments: 2,
+    role: "admin",
+    pull: {
+      baseRef: "refs/heads/main",
+      draft: false,
+      reviewState: "approved",
+      mergeable: "clean",
+      waitingOn: { kind: "merger", accounts: [101] },
+      additions: 40,
+      deletions: 3,
+      changedFiles: 2,
+    },
+  },
+  {
+    repoId: 7,
+    number: 2,
+    kind: "pull",
+    state: "merged",
+    title: "Read headers",
+    authorId: 101,
+    involved: [],
+    updatedAt: now - 30 * H,
+    comments: 0,
+    role: "admin",
+    pull: {
+      baseRef: "refs/heads/main",
+      draft: false,
+      reviewState: "none",
+      mergeable: "unknown",
+      waitingOn: { kind: "nobody", accounts: [] },
+      additions: 12,
+      deletions: 0,
+      changedFiles: 1,
+    },
+  },
+];
+
 export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
@@ -337,6 +385,22 @@ export default {
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
       return json({
         repos: q !== "" && "atlas".includes(q) ? [atlasEntry] : [],
+        cursor: null,
+      });
+    }
+    if (request.method === "GET" && url.pathname === "/reads/reviews") {
+      const state = url.searchParams.get("state");
+      const kind = url.searchParams.get("kind");
+      return json({
+        reviews: reviewEntries.filter(
+          (e) =>
+            (kind === null || kind === "" || e.kind === kind) &&
+            (state === "open"
+              ? e.state === "open"
+              : state === "closed"
+                ? e.state !== "open"
+                : true),
+        ),
         cursor: null,
       });
     }
