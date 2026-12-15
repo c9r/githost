@@ -323,6 +323,11 @@ async function retire(
     if (already === null) {
       AccountOps.endAccountIn(context, { retiredAt }, now);
       bumped = AgentsOps.bumpGrantVersion(context, now);
+      StreamOps.record(
+        context,
+        { type: "account/retired", accountId: context.entity.accountId },
+        now,
+      );
       TreeSql.markListed(context.sql, now);
     }
     TreeSql.startRetire(context.sql);

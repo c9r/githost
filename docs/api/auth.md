@@ -11,36 +11,41 @@ order: 2
 A **principal** is a user, an agent, or the administrator. Users and agents share one
 namespace of names, so a name in a log is never ambiguous.
 
-| Credential | Header | Principal |
-|---|---|---|
-| User or agent token | `Authorization: Bearer <token>` or `Authorization: token <token>` | that user or agent |
-| Agent name + token (same as git) | `Authorization: Basic base64(name:token)` | that user or agent |
-| An owned agent's token (`ana/reviewer`), as git or gh send it | `Authorization: Basic base64(<any name>:token)` | that agent: the token alone names it ([accounts.md](accounts.md#your-profile-and-agents-you-own)) |
-| Session token (from `POST /api/session`) | `Authorization: Bearer <session>` or cookie `githost_session=<session>` | the user who signed in |
-| `$ACCEPTANCE_TOKEN` | `Authorization: Bearer <token>` | `admin` (kind `admin`) |
+| Credential                                                    | Header                                                                  | Principal                                                                                         |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| User or agent token                                           | `Authorization: Bearer <token>` or `Authorization: token <token>`       | that user or agent                                                                                |
+| Agent name + token (same as git)                              | `Authorization: Basic base64(name:token)`                               | that user or agent                                                                                |
+| An owned agent's token (`ana/reviewer`), as git or gh send it | `Authorization: Basic base64(<any name>:token)`                         | that agent: the token alone names it ([accounts.md](accounts.md#your-profile-and-agents-you-own)) |
+| Session token (from `POST /api/session`)                      | `Authorization: Bearer <session>` or cookie `githost_session=<session>` | the user who signed in                                                                            |
+| `$ACCEPTANCE_TOKEN`                                           | `Authorization: Bearer <token>`                                         | `admin` (kind `admin`)                                                                            |
 
 Users with `admin: true` can do everything `admin` can. Cookie-authenticated requests that
 change state must send `content-type: application/json` and, if they send `Origin`, it must
 match the host (CSRF protection); bearer/basic requests are not subject to this.
 
 ### `POST /api/session`
+
 `{"name", "token"}` → `201 {"session", "expiresAt", "me"}` and `Set-Cookie: githost_session=…;
 HttpOnly; SameSite=Lax; Path=/`. Sessions last 7 days. Exchange a long-lived user (or agent)
 token for a session so the long-lived token never sits in a browser.
 
 ### `DELETE /api/session`
+
 Ends the current session. `204`.
 
 ### `GET /api/me`
+
 `{"name", "login", "id", "type": "User"|"Bot", "kind": "agent"|"user"|"admin", "admin": bool, "git": {"name", "email"}}`. `id` is null for a caller without an account (the site administrator's token), never 0. An agent also gets `owner` (`{"login", "id", "type"}`, null for one without; `type` is null for an agent made before githost kept it), `creator` (`{"login", "id"}` of whoever made it, or null) and `chain` (`[{"login", "id", "type"}]`, its creator first, up to a person): who it answers to. Compare by `id`: a name may one day be reused.
 
 `git` is how to commit as this account: set git's `user.name` and `user.email` to it. The name is the login and the email is `<id>+<login>@noreply.<host>` (a scoped agent's `/` is `.` there), the address githost writes for the account's merges, squashes and file commits and reads back as the account. An agent's MCP connection says the same in its instructions, and CI steps commit as the run's actor (`<login>@noreply.<host>`).
 
 ### `GET /api/me/orgs`
+
 `[{"org", "role": "member"|"owner"}]`: the organizations the caller belongs to, by login:
 `?limit=` of them (500 when not given, at most 500) `after` the login `?after=`.
 
 ### `POST /api/principals` (admin)
+
 `{"name", "kind": "agent"|"user", "admin"?: bool, "owner"?: login}` → `201 {"name", "kind",
 "type", "id", "owner", "token"}`. Creates an agent (a `Bot`, owned by `owner`, default the
 built-in org `acceptance`) or a user (a `User`). An agent's token is shown once and has full
@@ -61,19 +66,23 @@ An agent owned by a user has that user as its creator and chain ([Agents that ma
 `{"grant": {"permissions", "repositories": "all" | ["owner/name", …], "refs"?, "expires_at"?}}` → `200 {"login", "grant"}`: sets a restored agent's grant, once its repositories are back. Only while the agent still has the restore's empty grant (no access): once it's set it's the owner's to change ([below](#managing-an-organizations-agents)), and this is `409` `grant-set`. The grant is required (`422` for `null`), every repository must exist here and it must lie within its creator's, or it's `422` naming why, and nothing changes. Full credentials only.
 
 ### `GET /api/admin/accounts?after=<login>&limit=500` (admin)
+
 Every account (users, agents, organizations) by login: `[{"name", "id", "type", "owner",
 "siteAdmin", "revoked", "createdAt"}]`, with `Link: rel="next"` when the page is full.
 
 ### `GET /api/admin/repos?after=<name>&limit=500` (admin)
+
 Every repository on the instance, by name, from the directory (what `pnpm backup` pages through):
 rows shaped as `GET /api/repos`'s, with `role` `admin`, `updatedAt` the last push, and `refs`,
 `openReviews` and `lastPush` empty (each org's or user's own list has them), and `Link:
 rel="next"` when the page is full. One D1 query.
 
 ### `GET /api/admin/export/accounts?after=<login>&limit=500` (admin)
+
 The same list, read from the D1 primary, for the accounts backup. One query a page.
 
 ### `GET /api/admin/accounts/:login` (admin)
+
 One account's profile, for the accounts backup: `{"login", "id", "type", "name", "bio", "owner",
 "siteAdmin", "baseRole" (organizations), "rateLimit" (users and agents), "revoked",
 "createdAt", "identities"}`. `identities`: a user's linked sign-in identities, `[{"provider",
@@ -81,6 +90,7 @@ One account's profile, for the accounts backup: `{"login", "id", "type", "name",
 Never a token, session or secret.
 
 ### `POST /api/admin/accounts/:login/identities` (admin)
+
 `{"provider", "issuer", "subject", "email"?, "createdAt"?, "lastUsedAt"?}` → `201 {"status":
 "linked"}`, or `200 {"status": "already"}`. Links a sign-in identity to a user as a backup
 recorded it, with its times (milliseconds), so they sign in through their provider as before.
@@ -88,22 +98,27 @@ recorded it, with its times (milliseconds), so they sign in through their provid
 already has as many identities as allowed.
 
 ### `PUT /api/admin/orgs/:org/members/:login` (admin)
+
 `{"role": "member"|"owner"}` → `{"login", "role", "restore": true}`. Restores an organization's
-member as a backup recorded them: added at once, where the owners' `PUT /api/orgs/:org/members/:login`
+member as a backup recorded them: added at once, where the owners' `PUT /api/v3/orgs/:org/memberships/:username`
 invites anyone who isn't the org's or the inviter's own agent (organization invitations, below).
-The `member_added` event carries `"restore": true`. `404` for an unknown org or account.
+The `member_added` event carries `"restore": true`. An agent is restored
+as `member` only, and a person's agent after its person (422). `404` for an unknown org or account.
 
 ### `PUT /api/admin/repos/:repo/grants/:login` (admin)
+
 `{"role", "refs"?, "paths"?}` → `{"name", "role", "permission", "refs", "paths", "restore": true}`. Restores a
 repository's collaborator the same way, where `PUT /api/v3/repos/:owner/:repo/collaborators/:username` would invite
 them; the `member` event carries `"restore": true`. `pnpm backup restore-all` uses both ([Backups](../selfhost/backup.md)).
 
 ### `GET /api/admin/repos/:repo/tree-mirror` (admin)
+
 `{"ref", "built_from", "target", "rows", "bytes_dirs"}`: the Repo DO's tree mirror (the default
 branch's directories, kept for `POST …/files`): which commit it describes, and a rebuild in
 progress. A repository has one from its first server-side commit.
 
 ### `POST /api/admin/pitr` (admin)
+
 `{"object": "repo"|"account", "name", "at"?: ISO 8601 | "bookmark"?}` → `{"object",
 "name", "bookmark", "undo"}`, plus `"packs"` and `"missing_packs"` for a repository. Point-in-time
 recovery of one Durable Object to a moment in the last 30 days, or to a bookmark (an earlier
@@ -112,9 +127,11 @@ answer's `undo` reverses it). `"registry"` is a `400`: the directory is D1, whic
 always, since workerd keeps no history. [On a bad day](../selfhost/backup.md#on-a-bad-day).
 
 ### `POST /api/users` (admin)
+
 `{"login", "admin"?: bool}`: the same as `POST /api/principals` with `kind: "user"`.
 
 ### `POST /api/admin/mirror/sync` (admin)
+
 → `200 {"pending", "accounts": {"pending", "pruning", "done_at"}}` (v0.1.0 also had `index`, its backfill of the tenants). The call to make after every
 deploy ([Deploying](../selfhost/deploy.md)): it wakes each D1 writer, applies its migrations and copies one bounded
 batch of its rows to the read copy (or, when a whole table is being re-sent, the next page of its
@@ -147,7 +164,7 @@ Creating one is refused and says why, in the caller's spelling:
 **Tokens** look like GitHub's: `ghp_` + 43 characters + the account's login (sessions:
 `gho_…`). The login on the end routes the token to its account with no lookup. A job's
 `GITHUB_TOKEN` is `ghs_…` ([CI and workflows](../using/ci.md)): signed rather than stored, it acts as `github-actions`
-with the write role on its own repository only, capped by the job's `permissions:`. Its calls are rate-limited per job, 1,000 an hour (*Rate limits*). It is
+with the write role on its own repository only, capped by the job's `permissions:`. Its calls are rate-limited per job, 1,000 an hour (_Rate limits_). It is
 accepted as Bearer, `token`, or Basic with any username, and refused (401) once the job has
 finished. On account endpoints such as `/user` it is refused.
 
@@ -157,15 +174,18 @@ An agent's **session token** is `gha_…`: its runner mints it for an hour for o
 up, and it can't make or rotate tokens (403), since they would outlive the session.
 
 ### `POST /api/principals/:name/token` (admin, or the principal itself)
+
 Rotate: → `201 {"name", "token"}`. The old token stops working at once and the principal's
 sessions end. Also restores a revoked principal.
 
 ### `DELETE /api/principals/:name/token` (admin)
+
 Revoke: `204`. No token works for `:name` and its sessions end; its name, grants and history
 stay (the log still attributes its past updates). `GET /api/agents` shows `"revoked": true`.
 The agents it made, and theirs, are revoked too, as with `DELETE /api/v3/user/agents/:login`.
 
 ### Signing in with a provider ([Sign-in](../selfhost/signin.md))
+
 Users sign in with GitHub, Google or the instance's OIDC provider through browser redirects
 (`POST /signin/<github|google|oidc>`, `GET /signin/<provider>/callback`, `POST /signin/join`),
 which end in the same `githost_session` cookie as `POST /api/session`. The API around them:
@@ -282,7 +302,7 @@ Three things carry `paths`, and a write must lie inside every one that applies:
 `paths` **narrows writes only**. Reads are never narrowed: git can't serve part of a tree
 honestly, and a writer needs the whole repository to build and test.
 
-**What a push is judged on.** A push to a branch is judged on what it *introduces*: the files
+**What a push is judged on.** A push to a branch is judged on what it _introduces_: the files
 where its new tip differs from the branch's old tip, from the default branch's tip, and from
 their merge base. So merging the default branch in, which brings everyone else's files, never
 refuses. A push to the default branch itself is judged on its old tip → new tip. A deletion is a

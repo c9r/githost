@@ -109,11 +109,16 @@ function say(
   });
 }
 
-/** Whether the caller is the Tenant's owner; 403 for a person's token that can't read any status. */
+/**
+ * Whether the caller is the Tenant's owner; 403 for a token narrowed to some repositories, a
+ * person's or an agent's. The token is what's judged, not an agent's grant: one whose grant is
+ * narrow still reads its own statuses and its agents'.
+ */
 function readsAll(access: Tenant.ContextAccess): boolean {
   const p = TenantAuth.principalOf(access);
-  const narrowed = TenantAuth.reposWithin(access, p) !== null;
-  if (p.kind !== "agent" && narrowed)
+  // An expired grant is 401 here, as everywhere the agent acts.
+  TenantAuth.reposWithin(access, p);
+  if (p.token !== null && p.token.repos !== "all")
     throw new HttpError({
       status: 403,
       type: "forbidden",

@@ -8,6 +8,7 @@ import migration0004 from "../../../migrations/directory/0004-counts.sql";
 import migration0005 from "../../../migrations/directory/0005-row-facts.sql";
 import migration0006 from "../../../migrations/directory/0006-chains.sql";
 import migration0007 from "../../../migrations/directory/0007-creator.sql";
+import migration0008 from "../../../migrations/directory/0008-retired.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Directory from "./directory.ts";
@@ -20,6 +21,7 @@ const directoryMigrations: readonly Migration[] = [
   { aspect: "directory", version: 5, name: "row-facts", sql: migration0005 },
   { aspect: "directory", version: 6, name: "chains", sql: migration0006 },
   { aspect: "directory", version: 7, name: "creator", sql: migration0007 },
+  { aspect: "directory", version: 8, name: "retired", sql: migration0008 },
 ];
 
 /** A repository as stored: the entry without its owner's login, which accounts or the reader resolves. */
@@ -301,6 +303,15 @@ function renameAccount(
     .toArray()[0];
 }
 
+/** The agent retired at `at`, for good: the first time stands. */
+function retireAccount(sql: SqlStorage, accountId: number, at: number): void {
+  sql.exec(
+    "UPDATE accounts SET retired_at = ? WHERE account_id = ? AND retired_at IS NULL",
+    at,
+    accountId,
+  );
+}
+
 /** An agent's chain from auth's tree (null: none, or unreadable), as account/chain carries it. */
 function setChain(
   sql: SqlStorage,
@@ -420,21 +431,25 @@ function selectAgentsOf(
     .toArray();
 }
 
-/** An owner's agents by id, past one: accounts_owner's range. */
-const AGENTS_OF =
-  "SELECT account_id AS id FROM accounts WHERE kind = 'Bot' AND owner_id = ? " +
-  "AND account_id > ? ORDER BY account_id LIMIT ?";
 /**
- * The agents one account made (the first link of an agent's chain) by id, past one:
- * accounts_creator's range. `+owner_id` keeps SQLite off accounts_owner, whose range is every agent
- * the owner has.
+ * An owner's agents that haven't retired, by id, past one: accounts_working's range, named because
+ * SQLite would take accounts_owner's, which holds the retired too.
+ */
+const AGENTS_OF =
+  "SELECT account_id AS id FROM accounts INDEXED BY accounts_working " +
+  "WHERE kind = 'Bot' AND retired_at IS NULL " +
+  "AND owner_id = ? AND account_id > ? ORDER BY account_id LIMIT ?";
+/**
+ * The agents one account made (the first link of an agent's chain) that haven't retired, by id, past
+ * one: accounts_creator's range. `+owner_id` keeps SQLite off the indexes on the owner, whose ranges
+ * are every agent the owner has.
  */
 const AGENTS_MADE_BY =
-  "SELECT account_id AS id FROM accounts WHERE chain IS NOT NULL " +
+  "SELECT account_id AS id FROM accounts WHERE chain IS NOT NULL AND retired_at IS NULL " +
   "AND json_extract(chain, '$[0]') = ? AND kind = 'Bot' AND +owner_id = ? " +
   "AND account_id > ? ORDER BY account_id LIMIT ?";
 
-/** The ids of the agents `ownerId` owns here, or of those `creatorId` made, past `after`. */
+/** The ids of the agents `ownerId` has here, or of those `creatorId` made, past `after`: none retired. */
 function selectAgentIds(
   sql: SqlStorage,
   ownerId: number,
@@ -465,6 +480,8 @@ export type {
 };
 export {
   AGENTS_MADE_BY,
+  AGENTS_OF,
+  retireAccount,
   selectRepoFull,
   setChain,
   selectChain,

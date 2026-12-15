@@ -177,6 +177,13 @@ async function createUnder(
     "team_id",
   ])
     if (b[k] !== undefined) throw invalid(k + " isn't supported yet");
+  // Never dropped: whoever asked would think those people had access.
+  for (const k of ["admins", "writers", "readers", "collaborators"])
+    if (b[k] !== undefined)
+      throw invalid(
+        k +
+          " isn't taken here: once it's made, add each with PUT /repos/{owner}/{repo}/collaborators/{username}",
+      );
   const visibility = visibilityOf(b);
   const created = await create({
     owner: { id: ownerId },

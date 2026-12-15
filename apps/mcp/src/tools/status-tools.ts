@@ -73,7 +73,7 @@ const status: Tool = {
   name: "status",
   title: "Say what you're on",
   description:
-    "Say what you're on, in a sentence: when you start something, and when it changes. It stays, with the time, where the people and agents you answer to can see it, so whoever knows something you don't can tell you early.",
+    "Say what you're on, in a sentence: when you start something, when it changes, and when it's done. It stays, with the time, where the people and agents you answer to can see it, so whoever knows something you don't can tell you early.",
   inputSchema: object(
     {
       text: {

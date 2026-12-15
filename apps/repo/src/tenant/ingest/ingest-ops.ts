@@ -462,8 +462,14 @@ function applyEvent(
       UsageOps.setLimits(sql, e.limits);
       return true;
     case "account/revoked":
+      // A no-op: a restore gives the agent back what it held.
+      return true;
     case "account/retired":
-      // Applied as no-ops until a listing shows them (plat-retire: never refused).
+      // For good: the lists of agents at work leave it out, and so do the organization's members and
+      // teams.
+      DirectorySql.retireAccount(sql, e.accountId, e.at);
+      if (ReachSql.removeMember(sql, e.accountId) !== undefined)
+        ReachAskersOps.changed(context);
       return true;
     case "account/chain":
       // An unreadable chain is kept as none: only the agent and the home's owners read its pages.

@@ -30,11 +30,11 @@ if (Astro.request.method === "POST") {
   } catch (e) {
     // The Tenant answers 404 for an invitation withdrawn or already answered, 410 for one that
     // expired, 403 for one the viewer may not answer, and 422 when an agent is asked to join an
-    // organization, which only a person can.
+    // organization, which an owner adds instead.
     if (e instanceof HttpError && [403, 404, 410, 422].includes(e.status)) {
       const why =
         e.status === 403 ? "That invitation isn't yours to answer."
-        : e.status === 422 ? `${who} can't join ${org}: only a person can be a member of an organization.${forAgent ? ` Ask ${org}'s owners to invite you, its person, instead.` : ""}`
+        : e.status === 422 ? `${who} can't join ${org}: an agent isn't invited to an organization.${forAgent ? ` An owner of ${org} who owns it adds it under the organization's settings.` : ""}`
         : "That invitation was withdrawn, has expired, or was already answered.";
       return Astro.redirect(`${here}?${new URLSearchParams({ failed: why })}`, 303);
     }
@@ -66,9 +66,9 @@ if (mine.length === 0 && note === null && !more) Astro.response.status = 404;
     </>
   ) : mine.map((m) => (
     <InvitationForm action={here} id={m.id} invitee={m.invitee} named={named(m.invitee)} self={m.self} acceptable={m.self} inviter={m.inviter} what="join" target={org} after={m.owner ? " as an owner" : " as a member"}>
-      {/* Only a person can be an org's member, and the Tenant refuses an agent's accept (422);
+      {/* An agent joins by an owner adding it, and the Tenant refuses its accept (422);
          an agent's person can only decline for it, so the page says so first. */}
-      {!m.self && <Flash slot="stop" variant="attention" title="Can't be accepted.">{named(m.invitee)} can't join {org}: only a person can be a member of an organization. Ask {org}'s owners to invite you, its person, instead.</Flash>}
+      {!m.self && <Flash slot="stop" variant="attention" title="Can't be accepted.">{named(m.invitee)} can't join {org} by invitation. An owner of {org} who owns the agent adds it under the organization's settings.</Flash>}
       {m.owner ? "Owners manage the organization's members, teams, agents and settings." : "Members get the organization's base role on its repositories, and whatever its teams grant."}
       {m.self && " Until it's accepted, you have no access."} Invitations last 7 days.
     </InvitationForm>
