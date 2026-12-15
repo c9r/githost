@@ -6,8 +6,12 @@ import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/issues/0001-issues.sql";
 import migration0002 from "../../migrations/issues/0002-sweep.sql";
 import migration0003 from "../../migrations/issues/0003-reactions-order.sql";
+import migration0004 from "../../migrations/issues/0004-timeline-order.sql";
+import migration0005 from "../../migrations/issues/0005-reach.sql";
+import migration0006 from "../../migrations/issues/0006-closing.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
+import * as IssuesReach from "./issues-reach.ts";
 
 const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 1, name: "issues", sql: migration0001 },
@@ -18,6 +22,14 @@ const issuesMigrations: readonly Migration[] = [
     name: "reactions-order",
     sql: migration0003,
   },
+  {
+    aspect: "issues",
+    version: 4,
+    name: "timeline-order",
+    sql: migration0004,
+  },
+  { aspect: "issues", version: 5, name: "reach", sql: migration0005 },
+  { aspect: "issues", version: 6, name: "closing", sql: migration0006 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -103,12 +115,13 @@ type CommentRow = {
   readonly updatedAt: number | null;
   readonly deletedAt: number | null;
   readonly version: number;
+  readonly reach: string | null;
 };
 
 const COMMENT_COLUMNS =
   "comment_id AS commentId, number, author_id AS authorId, author_owner_id AS authorOwnerId, " +
   "author_relation AS authorRelation, body, created_at AS createdAt, updated_at AS updatedAt, " +
-  "deleted_at AS deletedAt, version";
+  "deleted_at AS deletedAt, version, reach";
 
 const EVENT_COLUMNS =
   "event_id AS eventId, number, actor_id AS actorId, actor_owner_id AS actorOwnerId, at, data";
@@ -229,7 +242,16 @@ function fromCommentRow(
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     version: String(row.version),
+    ...reachField(row.reach),
   };
+}
+
+/** A comment's `reach`: present only when it asked an agent to look now. */
+function reachField(stored: string | null): {
+  readonly reach?: readonly Issues.ReachMark[];
+} {
+  const reach = IssuesReach.marksOf(stored);
+  return reach.length > 0 ? { reach } : {};
 }
 
 /** A stored event, with a cross-reference's source read beside it. */
@@ -1162,6 +1184,8 @@ function selectCommentBodies(
 type CommentInsert = Issues.CommentDef & {
   readonly authorRelation: Issues.AuthorRelation;
   readonly createdAt: Repo.Millis;
+  /** The judged reach choices (issues-reach.ts); none when absent. */
+  readonly reach?: Issues.ReachChoices;
 };
 
 function insertComment(
@@ -1171,8 +1195,8 @@ function insertComment(
 ): Issues.CommentVal {
   const row = sql
     .exec<CommentRow>(
-      "INSERT INTO issue_comments (number, author_id, author_owner_id, author_relation, body, created_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?) RETURNING " +
+      "INSERT INTO issue_comments (number, author_id, author_owner_id, author_relation, body, created_at, reach) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING " +
         COMMENT_COLUMNS,
       comment.issue,
       comment.author.accountId,
@@ -1180,6 +1204,7 @@ function insertComment(
       comment.authorRelation,
       comment.body,
       comment.createdAt,
+      IssuesReach.storedReach(comment.reach ?? new Map()),
     )
     .one();
   return fromCommentRow(repoId, row, noReactions());
@@ -1554,48 +1579,199 @@ function selectEvents(
 
 // ---- the timeline window ----
 
-/** The live comments and events of an issue as (kind, id), in time order: one timeline. */
-const TIMELINE_KEYS =
-  "SELECT 'comment' AS kind, comment_id AS id, created_at AS at FROM issue_comments " +
-  "WHERE number = ?1 AND deleted_at IS NULL " +
-  "UNION ALL SELECT 'event' AS kind, event_id AS id, at FROM issue_events WHERE number = ?1";
+/** A timeline item's place in the order (at, kind, id): its time, its kind and its id. */
+type TimelineKey = {
+  readonly at: number;
+  readonly kind: "comment" | "event";
+  readonly id: number;
+};
 
+const KEY_COLUMNS =
+  "SELECT 'comment' AS kind, comment_id AS id, created_at AS at FROM issue_comments WHERE number = ?1 AND deleted_at IS NULL";
+const EVENT_KEY_COLUMNS =
+  "SELECT 'event' AS kind, event_id AS id, at FROM issue_events WHERE number = ?1";
+
+/**
+ * The first `limit` items of an issue's timeline from one end (oldest first, or newest first when
+ * `newest`), skipping `skip`: each kind is one walk of its timeline index (migration 4) for at most
+ * skip + limit rows, and only those are merged in time order (at, kind, id). The head and the tail
+ * read about 2 × limit rows however long the timeline is; `skip` is only the older offset slice's.
+ */
+function timelineKeys(
+  sql: SqlStorage,
+  number: number,
+  skip: number,
+  limit: number,
+  newest: boolean,
+): TimelineKey[] {
+  if (limit <= 0) return [];
+  const d = newest ? " DESC" : "";
+  return sql
+    .exec<TimelineKey>(
+      "SELECT kind, id, at FROM (" +
+        `SELECT * FROM (${KEY_COLUMNS} ORDER BY created_at${d}, comment_id${d} LIMIT ?2) ` +
+        `UNION ALL SELECT * FROM (${EVENT_KEY_COLUMNS} ORDER BY at${d}, event_id${d} LIMIT ?2)` +
+        `) ORDER BY at${d}, kind${d}, id${d} LIMIT ?3 OFFSET ?4`,
+      number,
+      skip + limit,
+      limit,
+      skip,
+    )
+    .toArray();
+}
+
+/**
+ * The first `limit` items after `after` (null: from the start), oldest first: each kind seeks its
+ * timeline index to the key and walks at most `limit` rows, so a page reads about 2 × limit rows
+ * wherever it is. 'comment' sorts before 'event' at one time, so after a comment the events at its
+ * time all follow, and after an event no comment at its time does.
+ */
+function timelineKeysAfter(
+  sql: SqlStorage,
+  number: number,
+  after: TimelineKey | null,
+  limit: number,
+): TimelineKey[] {
+  if (limit <= 0) return [];
+  const at = after?.at ?? -1;
+  const commentId =
+    after === null
+      ? -1
+      : after.kind === "comment"
+        ? after.id
+        : Number.MAX_SAFE_INTEGER;
+  const eventId = after === null ? -1 : after.kind === "event" ? after.id : -1;
+  return sql
+    .exec<TimelineKey>(
+      "SELECT kind, id, at FROM (" +
+        `SELECT * FROM (${KEY_COLUMNS} AND (created_at, comment_id) > (?2, ?3) ORDER BY created_at, comment_id LIMIT ?5) ` +
+        `UNION ALL SELECT * FROM (${EVENT_KEY_COLUMNS} AND (at, event_id) > (?2, ?4) ORDER BY at, event_id LIMIT ?5)` +
+        ") ORDER BY at, kind, id LIMIT ?5",
+      number,
+      at,
+      commentId,
+      eventId,
+      limit,
+    )
+    .toArray();
+}
+
+/** Before every item: (0, comment, 0) sorts ahead of any comment or event written since 1970. */
+const START: TimelineKey = { at: 0, kind: "comment", id: 0 };
+
+/** Whether key `a` comes before key `b` in the timeline's order. */
+function before(a: TimelineKey, b: TimelineKey): boolean {
+  if (a.at !== b.at) return a.at < b.at;
+  if (a.kind !== b.kind) return a.kind < b.kind;
+  return a.id < b.id;
+}
+
+/** How many live comments and events an issue's timeline holds: two counts over its indexes. */
 function countTimeline(sql: SqlStorage, number: number): number {
   return sql
     .exec<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM (" + TIMELINE_KEYS + ")",
+      "SELECT (SELECT COUNT(*) FROM issue_comments WHERE number = ?1 AND deleted_at IS NULL) + " +
+        "(SELECT COUNT(*) FROM issue_events WHERE number = ?1) AS n",
       number,
     )
     .one().n;
 }
 
-/** Items [offset, offset + limit) of an issue's timeline. */
+/** The wire form of a cursor: `<at>.<c|e>.<id>.<offset>`. */
+function timelineCursor(key: TimelineKey, offset: number): string {
+  return (
+    String(key.at) +
+    "." +
+    (key.kind === "comment" ? "c" : "e") +
+    "." +
+    String(key.id) +
+    "." +
+    String(offset)
+  );
+}
+
+/** An item's weight against a read's byte budget: a comment's body, an event's facts. */
+function timelineSize(item: Issues.TimelineItem): number {
+  return item.kind === "comment"
+    ? item.comment.body.length
+    : JSON.stringify(item.event.data).length;
+}
+
+/** A timeline item read by its key; undefined when it isn't there. */
+function timelineItem(
+  sql: SqlStorage,
+  repoId: number,
+  key: TimelineKey,
+): Issues.TimelineItem | undefined {
+  if (key.kind === "comment") {
+    const comment = selectComment(sql, repoId, key.id);
+    return comment === undefined ? undefined : { kind: "comment", comment };
+  }
+  const event = selectEvent(sql, repoId, key.id);
+  return event === undefined ? undefined : { kind: "event", event };
+}
+
+/** An item read, with its key. */
+type Keyed = {
+  readonly key: TimelineKey;
+  readonly item: Issues.TimelineItem;
+};
+
+/**
+ * Items read in key order while they fit `budget` (the first always does when `first`): what fit,
+ * with their keys. A read stops at the first that doesn't, so what it returns is contiguous.
+ */
+function readWithin(
+  sql: SqlStorage,
+  repoId: number,
+  keys: readonly TimelineKey[],
+  budget: { left: number },
+  first: boolean,
+): Keyed[] {
+  const out: Keyed[] = [];
+  for (const key of keys) {
+    const item = timelineItem(sql, repoId, key);
+    if (item === undefined) continue;
+    const size = timelineSize(item);
+    if (size > budget.left && !(first && out.length === 0)) break;
+    budget.left -= size;
+    out.push({ key, item });
+  }
+  return out;
+}
+
+const itemsOf = (read: readonly Keyed[]): Issues.TimelineItem[] =>
+  read.map((r) => r.item);
+
+/**
+ * GET /issues/:n/timeline's page: items after `after` (null: from the start), at most `limit`,
+ * while they fit `maxBytes` (the first always does). About 2 × limit rows wherever the page is;
+ * `next` is a cursor after the last item returned.
+ */
 function selectTimeline(
   sql: SqlStorage,
   repoId: number,
   number: number,
-  offset: number,
+  after: Issues.TimelineCursor | null,
   limit: number,
-): Issues.TimelineItem[] {
-  if (limit <= 0) return [];
-  const keys = sql
-    .exec<{ kind: string; id: number }>(
-      "SELECT kind, id FROM (" +
-        TIMELINE_KEYS +
-        ") ORDER BY at, kind, id LIMIT ?2 OFFSET ?3",
-      number,
-      limit,
-      offset,
-    )
-    .toArray();
-  return keys.flatMap((key): Issues.TimelineItem[] => {
-    if (key.kind === "comment") {
-      const comment = selectComment(sql, repoId, key.id);
-      return comment === undefined ? [] : [{ kind: "comment", comment }];
-    }
-    const event = selectEvent(sql, repoId, key.id);
-    return event === undefined ? [] : [{ kind: "event", event }];
-  });
+  maxBytes: number = Issues.TIMELINE_BYTES,
+): Repo.Page<Issues.TimelineItem> {
+  const keys = timelineKeysAfter(sql, number, after, limit + 1);
+  const read = readWithin(
+    sql,
+    repoId,
+    keys.slice(0, limit),
+    { left: maxBytes },
+    true,
+  );
+  const last = read.at(-1);
+  return {
+    items: itemsOf(read),
+    next:
+      keys.length > read.length && last !== undefined
+        ? timelineCursor(last.key, (after?.offset ?? 0) + read.length)
+        : null,
+  };
 }
 
 function selectEvent(
@@ -1612,34 +1788,92 @@ function selectEvent(
   return row === undefined ? undefined : fromEventRow(sql, repoId, row);
 }
 
+/** Where a window's slice starts: after a cursor (`timelineAfter`), or at an offset (`timelineFrom`). */
+type SliceFrom =
+  | { readonly after: Issues.TimelineCursor }
+  | { readonly offset: number };
+
 /**
- * An issue's timeline window: the head, the tail, and a middle slice from `from` when asked. The
- * slice is clamped to lie between the head and the tail; an empty one is still a slice.
+ * An issue's timeline window: the head, the tail, and a middle slice when asked. The slice lies
+ * between the head and the tail; an empty one is still a slice.
+ *
+ * Bounded twice: at most TIMELINE_HEAD + TIMELINE_TAIL + TIMELINE_SLICE items, and their bodies
+ * within `maxBytes` (TIMELINE_BYTES). The budget goes to the tail first (the newest, what a reader
+ * came for), then the head, then the slice; each part that runs out ends early, so the tail starts
+ * later (`tailFrom`), the head is shorter, or the slice is, and the gap between them is what a page
+ * loads next (`headNext`, the slice's `next`). The tail always holds its newest item, and a slice
+ * its first. Rows: the two ends and a slice after a cursor each read about twice their length,
+ * wherever they are; only the total counts the whole (two index counts), and an offset slice
+ * (`timelineFrom`) walks its offset.
  */
 function selectTimelineWindow(
   sql: SqlStorage,
   repoId: number,
   number: number,
-  from: number | undefined,
+  slice: SliceFrom | undefined,
+  maxBytes: number = Issues.TIMELINE_BYTES,
 ): Issues.TimelineWindow {
   const total = countTimeline(sql, number);
   const headCount = Math.min(total, Issues.TIMELINE_HEAD);
-  const tailFrom = Math.max(headCount, total - Issues.TIMELINE_TAIL);
+  const nominalTail = Math.max(headCount, total - Issues.TIMELINE_TAIL);
+  const budget = { left: maxBytes };
+  // Newest first, so a cut keeps the newest; then back in time order.
+  const tail = readWithin(
+    sql,
+    repoId,
+    timelineKeys(sql, number, 0, total - nominalTail, true),
+    budget,
+    true,
+  ).reverse();
+  const tailFrom = total - tail.length;
+  const tailKey = tail[0]?.key;
+  const head = readWithin(
+    sql,
+    repoId,
+    timelineKeysAfter(sql, number, null, Math.min(headCount, tailFrom)),
+    budget,
+    false,
+  );
+  // The head's last key, or the start of the timeline (before any item) when the head is empty.
+  const headEnd = head.at(-1)?.key ?? START;
+  /** A cursor after `last`, `end` items in; null when that's the tail's start. */
+  const gapAfter = (last: TimelineKey, end: number): string | null =>
+    end >= tailFrom ? null : timelineCursor(last, end);
   let middle: Issues.TimelineWindow["middle"] = null;
-  if (from !== undefined) {
-    const start = Math.min(Math.max(from, headCount), tailFrom);
-    const end = Math.min(start + Issues.TIMELINE_SLICE, tailFrom);
+  if (slice !== undefined) {
+    let start: number;
+    let from: TimelineKey;
+    let keys: TimelineKey[];
+    if ("after" in slice) {
+      // Never before the head's end: a cursor from an older read can't repeat what the head shows.
+      const a = slice.after;
+      const atHead = a.offset < head.length || !before(headEnd, a);
+      from = atHead ? headEnd : a;
+      start = atHead ? head.length : Math.min(a.offset, tailFrom);
+      keys = timelineKeysAfter(sql, number, from, Issues.TIMELINE_SLICE).filter(
+        (k) => tailKey === undefined || before(k, tailKey),
+      );
+    } else {
+      start = Math.min(Math.max(slice.offset, head.length), tailFrom);
+      const end = Math.min(start + Issues.TIMELINE_SLICE, tailFrom);
+      keys = timelineKeys(sql, number, start, end - start, false);
+      from = headEnd;
+    }
+    // A slice asked for always makes progress, however much the tail and head took.
+    const read = readWithin(sql, repoId, keys, budget, true);
     middle = {
       from: start,
-      items: selectTimeline(sql, repoId, number, start, end - start),
+      items: itemsOf(read),
+      next: gapAfter(read.at(-1)?.key ?? from, start + read.length),
     };
   }
   return {
     total,
-    head: selectTimeline(sql, repoId, number, 0, headCount),
+    head: itemsOf(head),
+    headNext: gapAfter(headEnd, head.length),
     middle,
     tailFrom,
-    tail: selectTimeline(sql, repoId, number, tailFrom, total - tailFrom),
+    tail: itemsOf(tail),
   };
 }
 
@@ -1732,6 +1966,8 @@ function selectNextSweepDue(sql: SqlStorage): number | null {
 }
 
 export type {
+  SliceFrom,
+  ClosingRow,
   IssueRow,
   IssueInsert as Insert,
   IssueUpdate as Update,
@@ -1740,7 +1976,141 @@ export type {
   CommentRow,
   CommentInsert,
 };
+// ---- closing ranges (issues-closing.ts) ----
+
+type ClosingRow = {
+  readonly id: number;
+  readonly actorId: number | null;
+  readonly actorOwnerId: number | null;
+  readonly old: string;
+  readonly new: string;
+  readonly started: number;
+  readonly start: string | null;
+  readonly done: number;
+  readonly attempts: number;
+  readonly failingSince: number | null;
+};
+
+const CLOSING_COLUMNS =
+  "id, actor_id AS actorId, actor_owner_id AS actorOwnerId, old, new, started, start, done, " +
+  "attempts, failing_since AS failingSince";
+
+/**
+ * A range for `by` (null: no one) moving the branch from `old` to `new`. When the newest range is
+ * this pusher's and no step has begun reading it, it's widened to `new` (its id returned, nothing
+ * to enqueue): widening one being read would lose what it gained, and widening past another
+ * pusher's would credit their commits to this one. Else a new range (`created`).
+ */
+function putClosing(
+  sql: SqlStorage,
+  by: Repo.Actor | null,
+  old: string,
+  next: string,
+): { readonly id: number; readonly created: boolean } {
+  const newest = sql
+    .exec<{ id: number; actorId: number | null; started: number }>(
+      "SELECT id, actor_id AS actorId, started FROM issue_closing ORDER BY id DESC LIMIT 1",
+    )
+    .toArray()[0];
+  if (
+    newest !== undefined &&
+    newest.started === 0 &&
+    newest.actorId === (by?.accountId ?? null)
+  ) {
+    sql.exec("UPDATE issue_closing SET new = ? WHERE id = ?", next, newest.id);
+    return { id: newest.id, created: false };
+  }
+  const by = Acts.actorOf(act);
+  const id = sql
+    .exec<{ id: number }>(
+      "INSERT INTO issue_closing (actor_id, actor_owner_id, old, new) VALUES (?, ?, ?, ?) RETURNING id",
+      by?.accountId ?? null,
+      by?.ownerId ?? null,
+      old,
+      next,
+    )
+    .one().id;
+  return { id, created: true };
+}
+
+function selectClosing(sql: SqlStorage, id: number): ClosingRow | undefined {
+  return sql
+    .exec<ClosingRow>(
+      "SELECT " + CLOSING_COLUMNS + " FROM issue_closing WHERE id = ?",
+      id,
+    )
+    .toArray()[0];
+}
+
+/** A step begins reading the range: it's no longer widened. */
+function startClosing(sql: SqlStorage, id: number): void {
+  sql.exec("UPDATE issue_closing SET started = 1 WHERE id = ?", id);
+}
+
+/** The next page walks from `start` (JSON commit ids); a read succeeded. */
+function pageClosing(sql: SqlStorage, id: number, start: string): void {
+  sql.exec(
+    "UPDATE issue_closing SET start = ?, done = 0, attempts = 0, failing_since = NULL WHERE id = ?",
+    start,
+    id,
+  );
+}
+
+/** The current page handled through its `done` oldest commits; a read succeeded. */
+function partClosing(sql: SqlStorage, id: number, done: number): void {
+  sql.exec(
+    "UPDATE issue_closing SET done = ?, attempts = 0, failing_since = NULL WHERE id = ?",
+    done,
+    id,
+  );
+}
+
+/** A failed read counted: the attempts in a row, and when the first of them was. */
+function failClosing(
+  sql: SqlStorage,
+  id: number,
+  now: number,
+): { readonly attempts: number; readonly failingSince: number } {
+  return sql
+    .exec<{ attempts: number; failingSince: number }>(
+      "UPDATE issue_closing SET attempts = attempts + 1, failing_since = COALESCE(failing_since, ?) " +
+        "WHERE id = ? RETURNING attempts, failing_since AS failingSince",
+      now,
+      id,
+    )
+    .one();
+}
+
+/** Whether `commit` has already closed issue `number` (a page read again closes nothing twice). */
+function closedByCommit(
+  sql: SqlStorage,
+  number: number,
+  commit: string,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM issue_events WHERE number = ? AND event = 'closed' AND json_extract(data, '$.commitOid') = ? LIMIT 1",
+        number,
+        commit,
+      )
+      .toArray().length > 0
+  );
+}
+
+function deleteClosing(sql: SqlStorage, id: number): void {
+  sql.exec("DELETE FROM issue_closing WHERE id = ?", id);
+}
+
 export {
+  putClosing,
+  selectClosing,
+  startClosing,
+  pageClosing,
+  partClosing,
+  failClosing,
+  deleteClosing,
+  closedByCommit,
   issuesMigrations as migrations,
   armSweep,
   setSweepDue,

@@ -82,6 +82,8 @@ export interface PullFacts {
         readonly attachedAt: number;
       }[]
     | null;
+  /** How many sessions the pull has been given, all told; `sessions` lists the newest. */
+  readonly sessionsTotal: number | null;
 }
 
 /** A fork a pull's head is in: its names, and its owner's account id. */
@@ -303,6 +305,7 @@ export function pullShape(s: PullShaping, p: PullFacts) {
       ? {}
       : {
           provenance: {
+            // The newest sessions; `total` all the pull was given, `truncated` when some aren't listed.
             sessions: p.sessions.map((x) => {
               const a = s.people(x.agentId);
               return {
@@ -311,6 +314,8 @@ export function pullShape(s: PullShaping, p: PullFacts) {
                 attached_at: iso(x.attachedAt),
               };
             }),
+            total: Math.max(p.sessionsTotal ?? 0, p.sessions.length),
+            truncated: (p.sessionsTotal ?? 0) > p.sessions.length,
           },
         }),
     auto_merge:

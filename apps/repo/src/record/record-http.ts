@@ -3,12 +3,14 @@ import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { json, openedOf, readBody } from "../issues/issues-http.ts";
+import * as IssuesReach from "../issues/issues-reach.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as Record_ from "./record.ts";
 import * as RecordOps from "./record-ops.ts";
+import * as RecordWrites from "./record-writes.ts";
 import * as RecordProjects from "./record-projects.ts";
 import { RECORD_ROUTES } from "./record-routes.ts";
 
@@ -36,6 +38,50 @@ function parseFiles(url: URL): Record_.FilesQuery {
       Record_.PAGE_FILES,
       Math.max(1, Parse.queryInt(url, "per_page") ?? 30),
     ),
+  };
+}
+
+const OID = /^[0-9a-f]{40}$/;
+
+/** A column's value: a word or a few, on one line, as a front-matter value reads back the same. */
+function columnValue(v: unknown, field: string): string {
+  const s = Parse.str(v, field).trim();
+  if (s.length > 64 || !/^[\p{L}\p{N}][\p{L}\p{N} _.-]*$/u.test(s))
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message:
+        field +
+        " must be at most 64 characters, starting with a letter or digit, then letters, digits, spaces, _ . or -",
+    });
+  return s;
+}
+
+function oid(v: unknown, field: string): string {
+  const s = Parse.str(v, field);
+  if (!OID.test(s))
+    throw new HttpError({
+      status: 400,
+      type: "validation",
+      message: `${field}: a blob id`,
+    });
+  return s;
+}
+
+/** A list of names, or null (removes the key), or absent. */
+function names(v: unknown, field: string): string[] | null | undefined {
+  return v === null ? null : Parse.optStrs(v, field);
+}
+
+function parseIssueEdit(body: unknown): Record_.IssueEdit {
+  const b = Parse.record(body);
+  return {
+    path: Parse.str(b["path"], "path"),
+    base: oid(b["base"], "base"),
+    state: Parse.nullableStr(b["state"], "state"),
+    assignees: names(b["assignees"], "assignees"),
+    labels: names(b["labels"], "labels"),
+    body: Parse.optStr(b["body"], "body"),
   };
 }
 
@@ -72,7 +118,7 @@ async function routeRecord(
   const { request, url } = routing;
   const { route } = matchRoute(RECORD_ROUTES, request.method, url.pathname);
   requireAccepted(route, openedOf(access));
-  if (route.method === "POST") {
+  if (route.method === "POST" && route.path === "/record/projects") {
     // Making a project is a push: can()'s contents:write on the default branch, before the body.
     const answer = await can(access, "contents:write", {
       ref: "refs/heads/" + access.context.entity.defaultBranch,
@@ -80,6 +126,8 @@ async function routeRecord(
     const req = parseNewProject(await readBody(request));
     return json(await RecordProjects.createProject(access, answer, req), 201);
   }
+  if (route.method !== "GET")
+    return routeWrite(access, routing, route.method + " " + route.path);
   const allowed = await can(access, "contents:read");
   switch (route.method + " " + route.path) {
     case "GET /record":
@@ -92,6 +140,30 @@ async function routeRecord(
       );
     case "GET /record/files":
       return json(RecordOps.files(access, parseFiles(url)));
+    case "GET /record/board": {
+      const due = url.searchParams.get("due");
+      if (due !== null && due !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(due))
+        throw new HttpError({
+          status: 400,
+          type: "validation",
+          message: "due: a date, YYYY-MM-DD",
+        });
+      return json(
+        RecordOps.board(
+          access,
+          projectParam(url),
+          due === null || due === "" ? null : due,
+          Date.now(),
+        ),
+      );
+    }
+    case "GET /record/similar":
+      return json(
+        RecordOps.similar(
+          access,
+          (url.searchParams.get("title") ?? "").slice(0, 256),
+        ),
+      );
     case "GET /record/projects": {
       const q = url.searchParams;
       return json(
@@ -112,6 +184,144 @@ async function routeRecord(
         });
       return json(RecordOps.conversation(access, path));
     }
+  }
+  throw new HttpError({
+    status: 404,
+    type: "not-found",
+    message: "no such route",
+  });
+}
+
+/** The writes: can()'s contents:write on the default branch, then one commit (record-writes.ts). */
+async function routeWrite(
+  access: Repo.ContextAccess,
+  routing: Routing<Env>,
+  key: string,
+): Promise<Response> {
+  const { request, url } = routing;
+  const answer = await can(access, "contents:write", {
+    ref: "refs/heads/" + access.context.entity.defaultBranch,
+  });
+  const now = Date.now();
+  switch (key) {
+    case "POST /record/issues": {
+      const b = Parse.record(await readBody(request));
+      return json(
+        await RecordWrites.openIssue(
+          access,
+          answer,
+          {
+            project: (Parse.optStr(b["project"], "project") ?? "").replace(
+              /^\/+|\/+$/g,
+              "",
+            ),
+            title: Parse.str(b["title"], "title"),
+            body: Parse.optStr(b["body"], "body") ?? "",
+            state: Parse.nullableStr(b["state"], "state") ?? null,
+            assignees: Parse.optStrs(b["assignees"], "assignees") ?? [],
+            labels: Parse.optStrs(b["labels"], "labels") ?? [],
+          },
+          now,
+        ),
+        201,
+      );
+    }
+    case "POST /record/comments": {
+      const b = Parse.record(await readBody(request));
+      return json(
+        await RecordWrites.comment(
+          access,
+          answer,
+          {
+            issue: Parse.str(b["issue"], "issue"),
+            body: Parse.str(b["body"], "body"),
+            mentions: Parse.optIds(b["mentions"], "mentions") ?? [],
+            reach: IssuesReach.parseReach(b["reach"]),
+          },
+          now,
+        ),
+        201,
+      );
+    }
+    case "POST /record/board/columns": {
+      const b = Parse.record(await readBody(request));
+      const before = Parse.nullableStr(b["before"], "before") ?? null;
+      return json(
+        await RecordWrites.changeColumns(
+          access,
+          answer,
+          projectParam(url),
+          { add: columnValue(b["value"], "value"), before },
+          now,
+        ),
+        201,
+      );
+    }
+    case "PATCH /record/board/columns": {
+      const b = Parse.record(await readBody(request));
+      return json(
+        await RecordWrites.changeColumns(
+          access,
+          answer,
+          projectParam(url),
+          {
+            from: Parse.str(b["from"], "from"),
+            to: columnValue(b["to"], "to"),
+          },
+          now,
+        ),
+      );
+    }
+    case "POST /record/promote": {
+      const b = Parse.record(await readBody(request));
+      const item = Parse.str(b["item"], "item").trim();
+      if (item === "" || item.length > 1024)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: "item is 1 to 1,024 characters",
+        });
+      const title = (Parse.optStr(b["title"], "title") ?? item).trim();
+      if (title === "" || title.length > 256)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: "title is 1 to 256 characters",
+        });
+      return json(
+        await RecordWrites.promote(
+          access,
+          answer,
+          {
+            path: Parse.str(b["path"], "path"),
+            item,
+            title,
+            body: Parse.optStr(b["body"], "body") ?? "",
+          },
+          now,
+        ),
+        201,
+      );
+    }
+    case "PATCH /record/file":
+      return json(
+        await RecordWrites.editIssue(
+          access,
+          answer,
+          parseIssueEdit(await readBody(request)),
+          now,
+        ),
+      );
+    case "DELETE /record/file":
+      return json(
+        await RecordWrites.deleteComment(
+          access,
+          answer,
+          url.searchParams.get("path") ?? "",
+          oid(url.searchParams.get("base"), "base"),
+          now,
+        ),
+      );
   }
   throw new HttpError({
     status: 404,

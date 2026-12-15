@@ -1,7 +1,9 @@
 ---
 // A job: its state, its run, and its log step by step. A finished job's whole log renders on
 // the server; a running job's first live page does, and the JobLog island tails the rest (without
-// JavaScript, reload for more). Three API calls: the job, then its run and its log together.
+// JavaScript, reload for more). On repo's CI client (lib/ci/read.ts): the repository (2), the job,
+// then its run (2), and the people the run names (1). Its log isn't served there yet (ci-logs,
+// ci-live): the steps show without their lines.
 import Oid from "../../../../../components/Oid.astro";
 import PageHeader from "../../../../../components/PageHeader.astro";
 import Ref from "../../../../../components/Ref.astro";
@@ -11,36 +13,35 @@ import JobLog from "../../../../../islands/JobLog";
 import Layout from "../../../../../layouts/Layout.astro";
 import { ciApiPath, ciState, ciWord, commitPath, ms, runPath, settledSteps, took as tookOf, DIDNT_START, repoParam } from "../../../../../lib/format";
 import { load } from "../../../../../lib/page";
+import { gap } from "../../../../../lib/gaps";
+import { jobPage } from "../../../../../lib/ci/read";
+import { repoPage } from "../../../../../lib/repo/page";
 
 const name = repoParam(Astro.params);
 const id = Astro.params.id!;
-const { api } = Astro.locals;
-const job = await load(Astro, () => api.ci.job(name, id));
-if (job instanceof Response) return job;
-const jobTook = tookOf(job.started_at, job.completed_at, job.status === "completed", job.conclusion);
-const data = await load(Astro, () =>
-  Promise.all([
-    api.ci.run(name, job.run_id),
-    job.log.expired_at
-      ? Promise.resolve({ text: "", complete: true, next: 0 })
-      : job.log.complete
-      ? api.ci.log(name, id).then((l) => ({ text: l.text, complete: l.complete, next: job.log.parts }))
-      : api.ci.live(name, id, 0).then((p) => ({ text: p.text, complete: p.complete, next: p.next })),
-  ]),
-);
+const jobId = /^\d+$/.test(id) ? Number(id) : null;
+if (jobId === null) return Astro.rewrite("/404");
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const data = await load(Astro, () => jobPage(Astro.locals.services, found.repoId, jobId));
 if (data instanceof Response) return data;
-const [run, log] = data;
+const { job, run } = data;
+// A check that isn't a workflow job has no job page.
+if (run === null) return Astro.rewrite("/404");
+const jobTook = tookOf(job.started_at, job.completed_at, job.status === "completed", job.conclusion);
+// No log reads yet: the steps without their lines, and no live tail.
+const log = gap("ci-logs", { text: "", complete: true, next: 0 });
 const st = ciState(job.status, job.conclusion);
 const started = ms(job.started_at);
 // A finished job is finished, even when its log isn't: githost ends a job whose runner went quiet
 // (its log stops where the runner did, and its open step ends with it).
 const done = job.status === "completed";
-const live = !done && !log.complete;
+// A running job's log isn't tailed yet: its steps show as they stand, reload for more.
+const live = !done && !log.complete && gap("ci-live", false);
 const cut = done && !log.complete && !job.log.expired_at;
 const steps = settledSteps(job);
-const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
 ---
-<Layout title={`${job.name} · ${run.name} #${run.run_number} · ${name}`} repo={{ name, tab: "actions" }}>
+<Layout title={`${job.name} · ${run.name} #${run.run_number} · ${name}`} repo={{ name, tab: "actions", detail: found.detail, openPulls: found.openPulls }}>
   <div class="stack-lg">
     <div class="stack">
       <nav aria-label="Run" class="small back"><a href={runPath(name, run.id, job.run_attempt !== run.run_attempt ? job.run_attempt : undefined)}>← {run.name} #{run.run_number}{job.run_attempt > 1 ? `, attempt ${job.run_attempt}` : ""}</a></nav>
@@ -53,7 +54,7 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
         {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
         <div><dt>Commit</dt><dd class="row"><Oid oid={job.head_sha} href={commitPath(name, job.head_sha)} />{job.head_branch && <Ref name={job.head_branch} />}</dd></div>
         {job.needs.length > 0 && <div><dt>After</dt><dd>{job.needs.join(", ")}</dd></div>}
-        <div><dt>Log</dt><dd>{job.log.expired_at ? <span class="muted">expired <Time at={ms(job.log.expired_at)!} /></span> : live ? <span class="muted">still being written</span> : <a class="link" href={raw}>View the raw log</a>}</dd></div>
+        <div><dt>Log</dt><dd>{job.log.expired_at ? <span class="muted">expired <Time at={ms(job.log.expired_at)!} /></span> : live ? <span class="muted">still being written</span> : <span class="muted">{gap("ci-logs", "not available yet")}</span>}</dd></div>
       </dl>
     </div>
     <section aria-labelledby="log-h" class="stack">
@@ -63,7 +64,7 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
           <JobLog client:load api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={false} next={log.next} />
         </>
       ) : (
-        <JobLog api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={true} next={log.next} endNote={cut ? "The log ends early: the runner stopped reporting, and githost ended the job." : undefined} />
+        <JobLog api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={true} next={log.next} endNote={cut ? "The log ends early: the runner stopped reporting, and githost ended the job." : gap("ci-logs", "Each step's log isn't available here yet.")} emptyNote={gap("ci-logs", "Its log isn't available yet.")} />
       )}
     </section>
   </div>

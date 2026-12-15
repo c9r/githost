@@ -3,6 +3,7 @@
 // transaction re-reads the kept tip and the ref and moves it with RefsSql.apply. What the restore
 // replaces is kept in turn, so a restore is undone the same way. It records refs.pushed as a push
 // does, so the feed, notify, webhooks and CI see the branch come back.
+import * as IssuesClosing from "../issues/issues-closing.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as RecordEvent from "../events/record.ts";
 import * as RecordOps from "../record/record-ops.ts";
@@ -49,11 +50,21 @@ function applyRefs(
     )
   )
     RecordOps.refsMoved(access, now);
+  const defaultRef = HEADS + access.context.entity.defaultBranch;
   // And the open pulls it heads follow it (MergeQueueOps.pushedHead): a new revision each, as the
   // ref's author. Each branch heads at most PullsOps.MAX_TRACKING open pulls.
   const by = pusherOf(access, write);
   for (const r of results) {
     const c = byName.get(r.name);
+    // The default branch moved (not created or deleted): what it gained may close issues.
+    if (
+      r.ok &&
+      c !== undefined &&
+      r.name === defaultRef &&
+      c.old !== ZERO_OID &&
+      c.new !== ZERO_OID
+    )
+      IssuesClosing.armClosing(access, write.by, c.old, c.new, now);
     if (
       r.ok &&
       c !== undefined &&

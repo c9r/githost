@@ -31,10 +31,14 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { codeGrant } from "../code/code-ops.ts";
 import * as RecordEvent from "../events/record.ts";
 import type * as Inbox from "../inbox/inbox.ts";
+import type * as Issues from "../issues/issues.ts";
+import * as IssuesReach from "../issues/issues-reach.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as RecordBoard from "./record-board.ts";
 import { configOf } from "./record-config.ts";
 import * as RecordPeople from "./record-people.ts";
+import * as RecordSchema from "./record-schema.ts";
 import * as RecordSql from "./record-sql.ts";
 import * as Record_ from "./record.ts";
 
@@ -482,6 +486,27 @@ function assigneesOf(front: Record_.Front | undefined): string[] {
   ].slice(0, MAX_NAMED);
 }
 
+/** Whom a decision file asks: its `for:` names, `@` optional. */
+function forOf(front: Record_.Front | undefined): string[] {
+  const v = front?.["for"];
+  const list = v === undefined ? [] : typeof v === "string" ? v.split(",") : v;
+  return [
+    ...new Set(
+      list
+        .map((n) => n.trim().replace(/^@/, "").toLowerCase())
+        .filter((n) => n !== ""),
+    ),
+  ].slice(0, MAX_NAMED);
+}
+
+/** Whether a decision file says it's decided (`decided: <value>`). */
+function decidedOf(front: Record_.Front | undefined): boolean {
+  const v = front?.["decided"];
+  return typeof v === "string"
+    ? v.trim() !== ""
+    : v !== undefined && v.length > 0;
+}
+
 function frontOf(json: string | undefined): Record_.Front | undefined {
   return json === undefined ? undefined : (JSON.parse(json) as Record_.Front);
 }
@@ -491,6 +516,8 @@ function namesOf(sql: SqlStorage, i: CodeRecordIssues | null): string[] {
   if (i === null || i.mode !== "diff") return [];
   const out = new Set<string>();
   for (const f of i.files) {
+    if (!("deleted" in f) && f.kind === "decision")
+      for (const n of forOf(f.front)) out.add(n);
     if ("deleted" in f || (f.kind !== "issue" && f.kind !== "comment"))
       continue;
     for (const n of mentionsOf(f.body)) out.add(n);
@@ -508,6 +535,8 @@ function namesOf(sql: SqlStorage, i: CodeRecordIssues | null): string[] {
 interface Told {
   readonly accountId: Repo.AccountId;
   readonly reason: Inbox.Reason;
+  /** How a mentioned agent hears it, when a comment githost wrote chose (issues-reach.ts). */
+  readonly reach?: Issues.ReachChoice;
 }
 
 /** The most accounts one file's event tells (notify reads no more of a `tell`). */
@@ -527,16 +556,54 @@ function tellsOf(
 ): Map<string, { actor: Repo.AccountId | null; tell: Told[] }> {
   const out = new Map<
     string,
-    { actor: Repo.AccountId | null; tell: Map<number, Inbox.Reason> }
+    {
+      actor: Repo.AccountId | null;
+      tell: Map<number, Inbox.Reason>;
+      reach: Map<number, Issues.ReachChoice>;
+    }
   >();
   const live = (path: string) =>
     RecordSql.selectFileRow(sql, "record_files", path);
+  // What a file was before this change: githost's own commit put its row in at once (noted), so
+  // the row it replaced is what the change is compared with.
+  const prior = (path: string) => {
+    const noted = RecordSql.selectNotedWas(sql, path);
+    return noted === undefined ? live(path) : (noted ?? undefined);
+  };
   const accounts = (names: readonly string[]) =>
     names.flatMap((n) => {
       const a = people.account(n);
       return a === null ? [] : [a];
     });
   for (const f of files) {
+    if (!("deleted" in f) && f.kind === "decision") {
+      // A decision file: whom `for:` newly names (decision), and its asker when it's decided or
+      // someone else's feedback grew (never the one who did it).
+      const was = prior(f.path);
+      const by = f.changed_by ?? f.asked_by ?? null;
+      const tell = new Map<number, Inbox.Reason>();
+      const had = new Set(forOf(frontOf(was?.front)));
+      for (const id of accounts(forOf(f.front).filter((n) => !had.has(n))))
+        if (!tell.has(id)) tell.set(id, "decision");
+      const asker =
+        (f.asked_by === undefined || f.asked_by === null
+          ? parseWho(was?.added_by ?? null)
+          : people.who(f.asked_by.author)
+        )?.accountId ?? null;
+      if (asker !== null && !tell.has(asker)) {
+        // Decided by the file itself (`decided:`), not by whether the walk found the commit: one
+        // it didn't (known: false) and finds later isn't a new decision.
+        if (decidedOf(f.front) && !decidedOf(frontOf(was?.front)))
+          tell.set(asker, "state_change");
+        else if (f.feedback_added === true) tell.set(asker, "comment");
+      }
+      out.set(f.path, {
+        actor: by === null ? null : people.who(by.author).accountId,
+        tell,
+        reach: new Map(),
+      });
+      continue;
+    }
     if ("deleted" in f || (f.kind !== "issue" && f.kind !== "comment"))
       continue;
     const subject = f.kind === "issue" ? f.path : f.issue;
@@ -547,13 +614,13 @@ function tellsOf(
         : people.who(f.changed_by.author).accountId;
     let entry = out.get(subject);
     if (entry === undefined) {
-      entry = { actor, tell: new Map() };
+      entry = { actor, tell: new Map(), reach: new Map() };
       out.set(subject, entry);
     }
     const tell = (ids: readonly number[], reason: Inbox.Reason) => {
       for (const id of ids) if (!entry.tell.has(id)) entry.tell.set(id, reason);
     };
-    const was = live(f.path);
+    const was = prior(f.path);
     const before = new Set(mentionsOf(was?.body ?? ""));
     tell(accounts(mentionsOf(f.body).filter((n) => !before.has(n))), "mention");
     const issueRow = f.kind === "issue" ? was : live(subject);
@@ -566,8 +633,14 @@ function tellsOf(
       const state = f.front["state"];
       if (was !== undefined && typeof state === "string" && was.state !== state)
         tell([...holders, ...(filer === null ? [] : [filer])], "state_change");
-    } else if (was === undefined)
+    } else if (was === undefined) {
       tell([...holders, ...(filer === null ? [] : [filer])], "comment");
+      // A comment githost wrote: how each agent it mentions hears it, as judged then.
+      for (const [id, c] of IssuesReach.choicesOf(
+        RecordSql.selectCommentReach(sql, f.path),
+      ))
+        entry.reach.set(id, c);
+    }
   }
   const result = new Map<
     string,
@@ -575,9 +648,12 @@ function tellsOf(
   >();
   for (const [path, e] of out) {
     if (e.actor !== null) e.tell.delete(e.actor);
-    const tell = [...e.tell]
-      .slice(0, TELL_MAX)
-      .map(([accountId, reason]) => ({ accountId, reason }));
+    const tell = [...e.tell].slice(0, TELL_MAX).map(([accountId, reason]) => {
+      const reach = e.reach.get(accountId);
+      return reach === undefined
+        ? { accountId, reason }
+        : { accountId, reason, reach };
+    });
     if (tell.length > 0) result.set(path, { actor: e.actor, tell });
   }
   return result;
@@ -646,6 +722,7 @@ function applyIssues(
             tell: t.tell.map((x) => ({
               accountId: x.accountId,
               reason: x.reason,
+              ...(x.reach === undefined ? {} : { reach: x.reach }),
             })),
           },
         },
@@ -653,6 +730,10 @@ function applyIssues(
         { act: Acts.NOBODY },
       );
     }
+    RecordSql.clearNoted(
+      sql,
+      i.files.map((f) => f.path),
+    );
     finishIndex(sql, i);
     return;
   }
@@ -688,6 +769,7 @@ function applyIssues(
   // A rebuild the engine cut short leaves files out that still exist: their history stays.
   if (RecordSql.metaGet(sql, "issues_build_truncated") === undefined)
     RecordSql.pruneHistory(sql);
+  RecordSql.clearNoted(sql, "all");
   finishIndex(sql, i);
 }
 
@@ -840,7 +922,15 @@ function fileOf(r: RecordSql.ListedRow): Record_.File {
       r.added_sha !== null &&
       r.changed_sha !== null &&
       r.added_sha !== r.changed_sha,
+    ...reachOf(r.comment_reach),
   };
+}
+
+function reachOf(stored: string | null): {
+  readonly reach?: readonly Issues.ReachMark[];
+} {
+  const reach = IssuesReach.marksOf(stored);
+  return reach.length > 0 ? { reach } : {};
 }
 
 /** A decision file's facts, as the summary and the file read both give them. */
@@ -1119,7 +1209,46 @@ function conversation(
   };
 }
 
+/** The stored summary's issue folder; null without a pass or with issues turned off. */
+function issuesFolderOf(sql: SqlStorage): string | null {
+  const row = RecordSql.selectSummary(sql);
+  if (row === undefined || row.githost === 0) return null;
+  return (JSON.parse(row.body) as Record_.Stored).config.issues;
+}
+
+/** GET /record/board: 404 for a project the record doesn't have. */
+function board(
+  access: Repo.ContextAccess,
+  project: string,
+  due: string | null,
+  now: number,
+): Record_.Board {
+  const { sql } = access.context;
+  if (project !== "" && RecordSql.selectProject(sql, project) === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: `no project at ${project}`,
+    });
+  return RecordBoard.readBoard(sql, project, due, issuesFolderOf(sql), now);
+}
+
+/** GET /record/similar: open issue files with titles like `title` (closed by the root's schema). */
+function similar(access: Repo.ContextAccess, title: string): Record_.Similar {
+  const { sql } = access.context;
+  const folder = issuesFolderOf(sql);
+  const state =
+    folder === null
+      ? { key: "state", closed: null }
+      : RecordSchema.effectiveSchema(sql, "", folder).state;
+  return { items: RecordBoard.similar(sql, title, state).map(fileOf) };
+}
+
 export {
+  put,
+  issuesFolderOf,
+  board,
+  similar,
   refsMoved,
   compute,
   summary,
