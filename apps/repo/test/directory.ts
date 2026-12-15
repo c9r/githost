@@ -5,6 +5,7 @@ import {
   FACTS_MIGRATIONS,
 } from "@githost/directory/schema";
 import f0001 from "../../../packages/directory/migrations/facts/0001-facts.sql";
+import f0002 from "../../../packages/directory/migrations/facts/0002-ranking.sql";
 import m0001 from "../../../packages/directory/migrations/directory/0001-directory.sql";
 import m0002 from "../../../packages/directory/migrations/directory/0002-agents.sql";
 import m0003 from "../../../packages/directory/migrations/directory/0003-join-keys.sql";
@@ -73,7 +74,7 @@ async function applyFacts(db: D1Database): Promise<void> {
     .first();
   if (there !== null) return;
   await db.batch([
-    ...statements([f0001].join(";\n")).map((s) => db.prepare(s)),
+    ...statements([f0001, f0002].join(";\n")).map((s) => db.prepare(s)),
     db.prepare(
       "CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)",
     ),
