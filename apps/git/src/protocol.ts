@@ -24,7 +24,6 @@ import {
   sideband,
   uploadRequest,
   v2Request,
-  validRefName,
   WireError,
 } from "./wire/wire.ts";
 
@@ -343,9 +342,12 @@ export async function readReceive(
 ): Promise<ReceiveCall> {
   const parsed = await body.until(MAX_RECEIVE_HEAD, receiveCommands);
   if (parsed === null)
-    throw new WireError(`command list over ${MAX_RECEIVE_HEAD} bytes`);
-  for (const c of parsed.commands)
-    if (!validRefName(c.ref)) throw new WireError(`bad ref name ${c.ref}`);
+    throw new ListTooLong(
+      `command list over ${String(MAX_RECEIVE_HEAD)} bytes`,
+      firstLineCapabilities(body.peek()),
+    );
+  // A ref name git wouldn't accept is refused by repo, that ref alone ("funny refname"), as git's
+  // own receive-pack does: the rest of the push goes on.
   const caps = parsed.capabilities;
   const agent = caps.find((c) => c.startsWith("agent=")) ?? null;
   const commands: Command[] = parsed.commands.map((c) => ({
@@ -370,6 +372,33 @@ export async function readReceive(
     quiet: caps.includes("quiet"),
     pack: deletesOnly ? (await body.cancel("no pack"), null) : body.rest(),
   };
+}
+
+/**
+ * A command list past MAX_RECEIVE_HEAD, and the capabilities its first line asked for: with
+ * report-status, the refusal is answered in it, so git prints why.
+ */
+export class ListTooLong extends WireError {
+  constructor(
+    message: string,
+    readonly capabilities: readonly string[],
+  ) {
+    super(message);
+  }
+}
+
+/** The capabilities after the NUL of a receive-pack request's first pkt-line; none when unreadable. */
+function firstLineCapabilities(buf: Uint8Array): string[] {
+  const length = Number.parseInt(decoder.decode(buf.subarray(0, 4)), 16);
+  if (!Number.isInteger(length) || length < 4) return [];
+  const line = buf.subarray(4, Math.min(length, buf.length));
+  const nul = line.indexOf(0);
+  if (nul < 0) return [];
+  return decoder
+    .decode(line.subarray(nul + 1))
+    .trim()
+    .split(" ")
+    .filter((c) => c !== "");
 }
 
 /** `s` with each control character (C0, DEL and C1, whose U+009B some terminals take as CSI) as "?": safe on a terminal. */
@@ -570,6 +599,11 @@ export class Framed {
       if (this.buf.length > limit) return null;
       if (!(await this.more())) throw new WireError("request ended early");
     }
+  }
+
+  /** What's read and not yet taken, left in place. */
+  peek(): Uint8Array {
+    return this.buf;
   }
 
   /** What's left, as a stream. */
