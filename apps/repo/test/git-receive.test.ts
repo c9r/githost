@@ -2603,6 +2603,7 @@ describe("pushed reactions", () => {
         hooks: leaf,
         directory: {
           ...ports.directory,
+          logins: async () => new Map([[OWNER_ID, "acme"]]),
           ids: async (logins) =>
             new Map<string, number>(
               [...logins].flatMap((l): [string, number][] =>
@@ -2674,6 +2675,24 @@ describe("pushed reactions", () => {
     );
     await drain(r.repoId);
     expect(pushedCalls).toHaveLength(1);
+    // A write with no login at hand (the merge queue's): the directory names its pusher.
+    await sql(r.repoId, (s) =>
+      QueueSql.enqueue(
+        s,
+        {
+          type: "pushhooks/pushed",
+          event: `999:${MAIN}`,
+          ref: MAIN,
+          old: A,
+          new: B,
+          pusher: { name: null, kind: "user", accountId: OWNER_ID, ownerId: null },
+          attempt: 1,
+        },
+        { priority: 0, scheduled: 0 },
+      ),
+    );
+    await drain(r.repoId);
+    expect(pushedCalls[1]?.pusher.name).toBe("acme");
   });
 });
 
