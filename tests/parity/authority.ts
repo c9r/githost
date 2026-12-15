@@ -8664,9 +8664,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:3459",
       check:
         "show_decision issues a view binding (sealed with AUTH_SECRET, purpose 'githost view-decide v1', 15 minutes, bound to the connection's grant id, the repo, path, blob and options) only when viewer.can_decide is true; show_for_you seals one per decision row (tools.ts:3825).",
-      system: null,
-      status: "missing",
-      how: "View tools not ported: VIEW_TOOLS is empty (apps/mcp/src/tools/tools.ts:97).",
+      system: "apps/mcp/src/tools/view-tools.ts:266",
+      anchor: 'viewer["can_decide"] === true &&',
+      status: "different",
+      how: "show_decision keeps a binding in the connection's own MCP session (program design/mcp.md, \"SessionDomain\") only when decision's viewer.can_decide is true, for the repo, path, blob and options shown, live 15 minutes; where main sealed a token under AUTH_SECRET, a row in a session that is its principal's alone is not_yours to anyone else by construction. show_for_you keeps one binding per page of rows, not one per row: each row's options are bound with no blob, so view_decide refuses it (stale) unless the file is still open and asks the same options, read at the tap rather than at the show.",
       owner: "plat-record",
     },
     {
@@ -8675,8 +8676,9 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:3507",
       check:
         "view_decide refuses a binding not sealed by githost in the last 15 minutes, an option not among those shown, a binding of another connection's grant (not_yours, tools.ts:3526), and a file whose blob changed since it was shown (stale, tools.ts:3537).",
-      system: "apps/mcp/src/tools/view-tools.ts:290",
-      anchor: "if (read.oid !== b.oid)",
+      system: "apps/mcp/src/tools/view-tools.ts:338",
+      anchor:
+        "b.oid === null ? !openWith(read.text, b.options) : read.oid !== b.oid",
       status: "same",
       how: "view_decide acts only on a binding in the connection's own MCP session (program design/mcp.md, \"SessionDomain\": a row, where main sealed it under AUTH_SECRET), live for 15 minutes; a session is its principal's alone, so another connection's binding or an expired one isn't found (not_yours). An option not among those shown is refused, and a file whose blob changed since it was shown is refused (stale) before the commit, which is the caller's through POST /commits against the blob shown, labeled Via: view and the client's name with its control characters made spaces.",
       owner: "plat-record",
@@ -8687,7 +8689,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:4206",
       check:
         "view_mark_seen refuses a binding not sealed by githost in the last 15 minutes or sealed for another connection's grant (tools.ts:4227-4235), and moves the mark no further than the newest change the view showed.",
-      system: "apps/mcp/src/tools/view-tools.ts:534",
+      system: "apps/mcp/src/tools/view-tools.ts:582",
       anchor: "seenBindingOf(payload)",
       status: "same",
       how: "view_mark_seen acts only on a binding in the connection's own MCP session (a row, live 15 minutes, where main sealed one under AUTH_SECRET): another connection's or an expired one isn't found (not_yours). It moves the caller's own marker (the Inbox's POST /marks/:thing for the principal, S(mcp, inbox)) to the newest change show_project showed, which the binding holds, and the Inbox never moves a marker back.",

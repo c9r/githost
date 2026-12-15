@@ -63,6 +63,7 @@ import {
 } from "./decision-tools.ts";
 import {
   showDecision,
+  showForYou,
   showProject,
   viewDecide,
   viewMarkSeen,
@@ -136,6 +137,7 @@ const CONNECTOR_TOOLS: readonly Tool[] = [repos, programStatus, project, board];
 const VIEW_TOOLS: readonly Tool[] = [
   showDecision,
   viewDecide,
+  showForYou,
   showProject,
   viewMarkSeen,
 ];
