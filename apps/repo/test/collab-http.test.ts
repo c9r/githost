@@ -905,7 +905,14 @@ describe("the record over HTTP", () => {
     expect(page.status).toBe(200);
     expect(page.body).toMatchObject({ pending: true, projects: [] });
     const files = await call(pub.stub, null, "GET", "/record/files");
-    expect(files.body).toEqual({ items: [], next: null });
+    expect(files.body).toEqual({
+      items: [],
+      next: null,
+      counts: { open: 0, closed: 0 },
+    });
+    expect(
+      (await call(pub.stub, null, "GET", "/record/files?is=done")).status,
+    ).toBe(400);
     expect(
       (await call(pub.stub, null, "GET", "/record/file?path=issues%2Fx.md"))
         .status,

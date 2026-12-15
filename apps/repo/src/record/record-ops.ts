@@ -1784,14 +1784,17 @@ function files(
   access: Repo.ContextAccess,
   q: Record_.FilesQuery,
 ): Record_.FilesPage {
-  const rows = RecordSql.selectFiles(access.context.sql, {
-    ...q,
-    limit: q.limit + 1,
-  });
+  const sql = access.context.sql;
+  const rows = RecordSql.selectFiles(
+    sql,
+    { ...q, limit: q.limit + 1 },
+    Record_.CLOSED_STATE,
+  );
   const items = rows.slice(0, q.limit).map(fileOf);
   return {
     items,
     next: rows.length > q.limit ? (items.at(-1)?.path ?? null) : null,
+    counts: RecordSql.countFiles(sql, q.kind, q.project, Record_.CLOSED_STATE),
   };
 }
 

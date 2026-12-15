@@ -58,6 +58,7 @@ async function listRecordFiles(
     readonly kind?: "issue" | "decision" | undefined;
     readonly project?: string | undefined;
     readonly state?: string | undefined;
+    readonly is?: "open" | "closed" | undefined;
     readonly after?: string | undefined;
     readonly perPage?: number | undefined;
   } = {},
@@ -72,6 +73,7 @@ async function listRecordFiles(
           kind: filter.kind ?? null,
           project: filter.project ?? null,
           state: filter.state ?? null,
+          is: filter.is ?? null,
           after: filter.after ?? null,
           per_page: filter.perPage ?? null,
         }),
