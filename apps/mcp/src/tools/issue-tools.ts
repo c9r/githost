@@ -482,8 +482,8 @@ const updateIssue: Tool = {
 };
 
 /**
- * An answer in a line comment's thread, then the thread settled if asked. The answer stands when
- * settling is refused, so that's said rather than failing a comment that was made.
+ * An answer in a line comment's thread, then the thread settled if asked; or, with no text, only
+ * settled. An answer that was made stands however settling goes: an error would have it made again.
  */
 async function answerLine(
   ctx: ToolContext,
@@ -492,14 +492,36 @@ async function answerLine(
   answer: {
     readonly inReplyTo: number;
     readonly resolve: boolean;
-    readonly body: string;
+    readonly body: string | undefined;
   } & ReturnType<typeof mentionsAmong>,
 ): Promise<ToolResult> {
-  const { resolve: settle, ...said } = answer;
+  const { resolve: settle, body, ...said } = answer;
+  const settled = () =>
+    ctx.call("repo", (token) =>
+      PullsClient.resolveThread(
+        collab(ctx, token),
+        repoId,
+        answer.inReplyTo,
+        true,
+      ),
+    );
+  if (body === undefined) {
+    // An answer is refused by the Repo on another pull request; with none, that's asked here.
+    const on = await ctx.call("repo", (token) =>
+      PullsClient.getLineComment(collab(ctx, token), repoId, answer.inReplyTo),
+    );
+    if (on.pull !== number)
+      return badArguments(
+        `comment ${String(answer.inReplyTo)} is on #${String(on.pull)}, not #${String(number)}`,
+      );
+    await settled();
+    return toolResult(false, { number, resolved: true }, "settled");
+  }
   const made = await ctx.call("repo", (token) =>
     // A reply sits where the comment it answers does, whatever these say.
     PullsClient.commentOnLine(collab(ctx, token), repoId, number, {
       ...said,
+      body,
       path: "",
       line: 1,
     }),
@@ -507,17 +529,13 @@ async function answerLine(
   let refused: string | undefined;
   if (settle)
     try {
-      await ctx.call("repo", (token) =>
-        PullsClient.resolveThread(
-          collab(ctx, token),
-          repoId,
-          answer.inReplyTo,
-          true,
-        ),
-      );
+      await settled();
     } catch (error) {
-      if (!(error instanceof HttpError) || error.status >= 500) throw error;
-      refused = error.message;
+      console.error("mcp: an answered thread wasn't settled:", error);
+      refused =
+        error instanceof HttpError && error.status < 500
+          ? error.message
+          : "githost couldn't settle it just now: call comment again with the same in_reply_to and resolve, and no text";
     }
   return toolResult(
     false,
@@ -556,11 +574,13 @@ const comment: Tool = {
       },
       resolve: {
         type: "boolean",
-        description: "With in_reply_to: settle the thread too.",
+        description:
+          "With in_reply_to: settle the thread too. Without text, only settle it.",
       },
       reach: S.reach,
     },
-    ["repo", "number", "markdown"],
+    // Text too, unless it only settles a thread.
+    ["repo", "number"],
   ),
   annotations: { title: "Comment on an issue", ...WRITE_ONCE },
   purpose: COLLAB_PURPOSE,
@@ -573,7 +593,6 @@ const comment: Tool = {
     const number = positive(a, "number");
     if (typeof number === "string") return badArguments(number);
     const body = str(a, "markdown");
-    if (body === undefined) return badArguments("markdown is required");
     const inReplyTo =
       a["in_reply_to"] == null ? undefined : positive(a, "in_reply_to");
     if (typeof inReplyTo === "string") return badArguments(inReplyTo);
@@ -581,6 +600,8 @@ const comment: Tool = {
       return badArguments(
         "resolve goes with in_reply_to: the thread it settles",
       );
+    if (body === undefined && a["resolve"] !== true)
+      return badArguments("markdown is required");
     const reach = reachAsked(a.reach);
     const full = r.owner + "/" + r.name;
     const names = await resolve(
@@ -598,6 +619,7 @@ const comment: Tool = {
         body,
         ...mentionsAmong(names, body, full, reach),
       });
+    if (body === undefined) return badArguments("markdown is required");
     const made = await ctx.call("repo", (token) =>
       IssuesClient.commentOn(collab(ctx, token), repoId, number, {
         body,

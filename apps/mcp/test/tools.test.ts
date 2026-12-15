@@ -810,6 +810,10 @@ function repoAnswer(s: Sent): Answer {
     };
   if (s.path === "/pulls/comments/11/resolution")
     return { status: 204, body: null };
+  if (s.method === "GET" && s.path === "/pulls/comments/11")
+    return { status: 200, body: { commentId: 11, pull: 7 } };
+  if (s.path === "/pulls/comments/14/resolution")
+    return { status: 503, body: { type: "unavailable", message: "later" } };
   if (s.path === "/pulls/comments/13/resolution")
     return {
       status: 403,
@@ -1959,6 +1963,43 @@ describe("comments on a pull request's lines", () => {
       resolved: false,
       not_resolved: "this conversation is locked",
     });
+    const later = await say({ in_reply_to: 14, resolve: true });
+    expect(at(later.body, "result", "isError")).toBeUndefined();
+    const answer = at(later.body, "result", "structuredContent");
+    expect(answer).toMatchObject({ id: 12, resolved: false });
+    expect(String(at(answer, "not_resolved"))).toContain("no text");
+    // As it says: without text, only the thread is settled.
+    const before = w.repoCalls().filter((s) => s.to === "repo").length;
+    const only = await callTool(w, w.accounts.person.token, "comment", {
+      ...at7,
+      in_reply_to: 11,
+      resolve: true,
+    });
+    expect(at(only.body, "result", "structuredContent")).toEqual({
+      number: 7,
+      resolved: true,
+    });
+    expect(
+      w
+        .repoCalls()
+        .filter((s) => s.to === "repo")
+        .slice(before)
+        .map((s) => s.path),
+    ).toEqual(["/pulls/comments/11", "/pulls/comments/11/resolution"]);
+    const other = await callTool(w, w.accounts.person.token, "comment", {
+      repo: "mona/kiosk",
+      number: 8,
+      in_reply_to: 11,
+      resolve: true,
+    });
+    expect(at(other.body, "result", "structuredContent", "error")).toBe(
+      "comment 11 is on #7, not #8",
+    );
+    const silent = await callTool(w, w.accounts.person.token, "comment", {
+      ...at7,
+      in_reply_to: 11,
+    });
+    expect(at(silent.body, "result", "isError")).toBe(true);
     const alone = await say({ resolve: true });
     expect(at(alone.body, "result", "isError")).toBe(true);
   });
