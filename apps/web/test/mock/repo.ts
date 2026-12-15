@@ -387,6 +387,66 @@ const legacy = [
   legacyCommit(0xc2, "Add Tuesday's high tide", "2026-10-13T10:30:00Z"),
   legacyCommit(0xc1, "Start the almanac", "2026-10-06T09:00:00Z"),
 ];
+/** What each of legacy's commits changed: one file each, added or a line more. */
+const legacyFile = (
+  path: string,
+  status: "added" | "modified",
+  lines: readonly string[],
+  context: readonly string[] = [],
+) => ({
+  path,
+  oldPath: null,
+  status,
+  additions: lines.length,
+  deletions: 0,
+  changes: lines.length,
+  binary: false,
+  patch: `@@ -${context.length === 0 ? "0,0" : `1,${context.length}`} +1,${context.length + lines.length} @@\n${[...context.map((l) => ` ${l}`), ...lines.map((l) => `+${l}`)].join("\n")}\n`,
+  sha: oid(0xd5),
+});
+const LEGACY_DIFFS: Record<string, unknown[]> = {
+  [oid(0xc5)]: [
+    legacyFile("notes/eclipses.md", "added", [
+      "# Eclipses",
+      "",
+      "None visible here this year.",
+    ]),
+  ],
+  [oid(0xc4)]: [
+    legacyFile(
+      "tides.md",
+      "modified",
+      ["| Wed | 07:41 |"],
+      ["| Mon | 06:12 |", "| Tue | 06:58 |"],
+    ),
+  ],
+  [oid(0xc3)]: [
+    legacyFile("moons.md", "added", ["# Moons", "", "Full moon: November 5."]),
+  ],
+  [oid(0xc2)]: [
+    legacyFile(
+      "tides.md",
+      "modified",
+      ["| Tue | 06:58 |"],
+      ["| Mon | 06:12 |"],
+    ),
+  ],
+  [oid(0xc1)]: [
+    legacyFile("README.md", "added", [
+      "# almanac",
+      "",
+      "Tides, moons and eclipses.",
+    ]),
+    legacyFile("tides.md", "added", [
+      "# Tides",
+      "",
+      "| Day | High |",
+      "| --- | --- |",
+      "| Mon | 06:12 |",
+    ]),
+  ],
+};
+
 /** The commit that last changed each of legacy's files. */
 const legacyLast: Record<string, (typeof legacy)[number]> = {
   "README.md": legacy[4]!,
@@ -425,9 +485,9 @@ function legacyCode(action: string, p: Record<string, unknown>): Response {
         : answered({
             ...c,
             stats: { additions: 3, deletions: 0, total: 3 },
-            files: [],
+            files: LEGACY_DIFFS[c.oid] ?? [],
             filesTruncated: false,
-            totalFiles: 0,
+            totalFiles: (LEGACY_DIFFS[c.oid] ?? []).length,
           });
     }
     case "tree":
