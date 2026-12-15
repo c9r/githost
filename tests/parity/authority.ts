@@ -5174,7 +5174,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1926",
       check:
         "PUT /pulls/:n/reviews/:id/dismissals requires pulls:triage (route) and can(pulls:review, target): write role, pull_requests:write, and the target inside the caller's ref scope.",
-      system: "apps/repo/src/pulls/pulls-http.ts:557",
+      system: "apps/repo/src/pulls/pulls-http.ts:570",
       anchor:
         'await can(access, "pulls:review", { ref: "refs/heads/" + base }),',
       status: "same",
@@ -5211,7 +5211,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1018",
       check:
         "Pending reviews and their comments are visible and changeable only by their author: GET/PUT/DELETE /pulls/:n/reviews/:id, GET …/reviews/:id/comments, GET/PATCH/DELETE /pulls/comments/:id resolve pending items by the caller's login; a submitted review cannot be deleted (422).",
-      system: "apps/repo/src/pulls/pulls-http.ts:374",
+      system: "apps/repo/src/pulls/pulls-http.ts:386",
       anchor: 'await allows(access, "pulls:read");',
       status: "same",
       how: "",
@@ -5442,7 +5442,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:863",
       check:
         "POST /pulls/:n/suggestions: for a branch pull, can(contents:write, headRef); for a refs/for pull, its author or can(pulls:review, target).",
-      system: "apps/repo/src/pulls/pulls-http.ts:751",
+      system: "apps/repo/src/pulls/pulls-http.ts:765",
       anchor: "async function proposalApplier(",
       status: "same",
       how: "A branch pull is as main: can(contents:write) on its head ref (pulls-http). A refs/for pull: its author, or can(pulls:review) on its base ref (proposalApplier); the commit becomes the pull's next revision as another refs/for push would (CommitsOps.commitFiles with a proposal's Onto, GitPropose.moveProposal), writing no ref, so no push hooks or path grants judge it, as none judge a refs/for push.",
@@ -5607,7 +5607,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1000",
       check:
         "GET /pulls/comments, GET /pulls/comments/:id, GET /pulls/:n/merge, GET /pulls/:n/reviews/:id, GET /pulls/:n/reviews/:id/comments, GET /pulls/:n/threads/:id, GET /pulls/:n/requested_reviewers are served under pulls:read.",
-      system: "apps/repo/src/pulls/pulls-http.ts:619",
+      system: "apps/repo/src/pulls/pulls-http.ts:633",
       anchor: 'case "GET /pulls/comments": {',
       status: "different",
       how: "Each of the seven is served under pulls:read (Repo's allows or can, at most 1): GET /pulls/comments and /pulls/comments/:id, /pulls/:n/reviews/:id (a submitted review, or the caller's own pending one; another's pending is 404) and its /comments, /pulls/:n/threads/:id (ours, as main's), /pulls/:n/requested_reviewers (from the pull GET /pulls/:n reads) and GET /pulls/:n/merge (204 merged, else 404). Narrower than main in one place: a pending review's draft comments aren't read through /pulls/comments/:id or /reviews/:id/comments (main gave them to their author there); the same read refuses the same callers.",
