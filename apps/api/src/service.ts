@@ -24,6 +24,7 @@ import { exportRoute } from "./rest/export-ops.ts";
 import { importsRoute } from "./rest/imports-ops.ts";
 import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
+import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import {
@@ -359,6 +360,17 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await post(() => ReposOps.postRestoreArchived(call, b, c));
     if (tail.length === 1 && tail[0] === "collaborators")
       return await get(() => ReposOps.getCollaborators(call, b, c));
+    // A collaborator's permission: …/collaborators/:username/permission, an agent's `owner/name`
+    // in one segment or two. A GET ending in `permission` is always this read.
+    if (
+      routing.request.method === "GET" &&
+      (tail.length === 3 || tail.length === 4) &&
+      tail[0] === "collaborators" &&
+      tail.at(-1) === "permission"
+    ) {
+      const who = tail.slice(1, -1).join("/");
+      return await CollaboratorOps.getCollaboratorPermission(call, b, c, who);
+    }
     // An agent's `owner/name` is one segment (%2F) or two, as GitHub's clients send it either way.
     if (
       (tail.length === 2 || tail.length === 3) &&
@@ -370,6 +382,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         return await ReposOps.putCollaborator(call, b, c, who);
       if (routing.request.method === "DELETE")
         return await ReposOps.deleteCollaborator(call, b, c, who);
+      if (routing.request.method === "GET")
+        return await CollaboratorOps.getCollaborator(call, b, c, who);
       return notAllowed();
     }
     if (

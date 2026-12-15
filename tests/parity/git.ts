@@ -1246,7 +1246,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1166",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1170",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -4041,7 +4041,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-orgs.ts:625",
     check: "POST /orgs/:org/repos: org owners only (members 403, others 404)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1163",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1169",
     anchor:
       "* at MAX_ASSIGNABLE_IDS kept or MAX_ASSIGNABLE_SCANNED ranked, with candidates left. The reader must",
     status: "same",
@@ -4053,7 +4053,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-accounts.ts:159",
     check: "Create in an org as site admin (standing = owner for siteAdmin)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1160",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1166",
     anchor:
       "* `GET /reach/assignable`: who an issue or pull request here may be assigned to, as GitHub has it:",
     status: "different",
@@ -4224,7 +4224,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:391",
     check: 'GET collaborators: public-only reader 403 "Must have push access".',
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:779",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:784",
     anchor: "ViewsOps.standingChanged(context, accountId, now);",
     status: "same",
     how: "[G-rest-78] Ranked within token and grant.",
@@ -4236,7 +4236,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:397",
     check:
       "GET collaborators: outsider of owning org without write sees direct grants only; `affiliation=outside` 403; site admins exempt.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:831",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:837",
     anchor: "const PEOPLE_WINDOW = 1_000;",
     status: "different",
     how: "[G-rest-79] Stricter: site admins aren't exempt, so a site admin's GET ?affiliation=outside on an org repository they aren't in gets 403 where main answered 200.",
@@ -4259,7 +4259,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:409",
     check:
       "GET collaborators: offset paging cap (skip+per_page > 400, or 5000 for direct -> 422)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:767",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:773",
     anchor: "home: number | null,",
     status: "different",
     how: "[G-rest-81] Moot and as strong: collaborators page by keyset cursor within a PEOPLE_WINDOW of 1,000, so there is no offset to cap.",
@@ -4271,9 +4271,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:938",
     check:
       "GET collaborators/:username (204/404 by every source of role; invalid login 404)",
-    system: null,
-    status: "missing",
-    how: "[G-rest-82] Route not served; the check must come with it: 405. Fail-closed.",
+    system: "apps/api/src/rest/collaborator-ops.ts:152",
+    anchor: "status: 204",
+    status: "different",
+    how: "[G-rest-82] Served: 204 when the login has a role by any grant (team, organization, chain capped), 404 otherwise or for an unknown login. Asking about another account needs push access, as on GitHub; main let any metadata:read caller ask.",
     owner: "plat-fetch",
   },
   {
@@ -4282,9 +4283,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:956",
     check:
       "GET collaborators/:username/permission (metadata:read; role incl. chain cap)",
-    system: null,
-    status: "missing",
-    how: "[G-rest-83] Route not served; the check must come with it: 405. Fail-closed.",
+    system: "apps/api/src/rest/collaborator-ops.ts:133",
+    anchor: "Must have push access",
+    status: "different",
+    how: "[G-rest-83] Served with GitHub's shape (permission, role_name, user.permissions); an agent's role is the minimum over its chain. A reader may ask only about themselves; another account needs push access (403), as on GitHub, where main needed only metadata:read.",
     owner: "plat-fetch",
   },
   {
@@ -4292,7 +4294,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:945",
     check: "PUT collaborators/:username requires members:admin.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:632",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:638",
     anchor: "context.entity = {",
     status: "same",
     how: "[G-rest-84] Within token (administration:write) and chain.",
@@ -4351,7 +4353,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-invitations.ts:103",
     check:
       "PUT collaborator (H6): an agent is granted at once only when owned by the inviter or the repo's owner.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:702",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:708",
     anchor: "readonly role: Role;",
     status: "same",
     how: "[G-rest-89] Direct-grant restriction held.",
@@ -4376,7 +4378,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-invitations.ts:69",
     check:
       "PUT collaborator: an ownerless (site) agent is added at once only by a site admin.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:702",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:708",
     anchor: "readonly role: Role;",
     status: "different",
     how: "[G-rest-91] Stricter: an ownerless agent is refused for everyone (owner === null), site admins included, where main let a site admin add it.",
@@ -4411,7 +4413,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:951",
     check:
       "DELETE collaborators/:username requires members:admin; removes grant and hides it from the index at once.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:816",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:822",
     anchor: "TenantAuth.requireRepoAdmin(access, repoId);",
     status: "same",
     how: "[G-rest-94] Same since rest-parity-2 (77dc78c99): DELETE collaborators/:username is served; the owner's Tenant withdraws the grant only for a repository admin within the token (removeAccess) and delivers the grantee's home before answering (main's hideRemoved). An unknown login answers 422 (404 to a stranger) where main answered 204.",
