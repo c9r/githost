@@ -1430,7 +1430,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1736",
       check:
         "Repository maintenance routes (tree-mirror, reclaim, check with id validation, kept/expire, pitr) are site-admin only.",
-      system: "apps/api/src/admin/admin-repos.ts:103",
+      system: "apps/api/src/admin/admin-repos.ts:111",
       anchor: "const who = await siteAdmin(call);",
       status: "different",
       how: "Every maintenance route the system serves is site-admin only, through siteAdmin: kept/expire (admin-repos.ts:103), reclaim (:125) and pitr (admin-pitr.ts:115). tree-mirror, main's aid for API tests and measurements, isn't served, so it has nothing to guard. The repository check is rev-engine's E-16..E-18, the connectivity check as a bounded engine job, and it comes behind the same siteAdmin.",
@@ -1517,7 +1517,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/api.ts:221",
       check:
         "A sign-in link lasts 1 to 168 hours, and only for an existing person (404 otherwise).",
-      system: "apps/auth/src/signin/signin-ops.ts:468",
+      system: "apps/auth/src/signin/signin-ops.ts:482",
       anchor: 'typeof hours !== "number" ||',
       status: "same",
       how: "",
@@ -1529,7 +1529,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/api.ts:86",
       check:
         "Linked identities (GET/DELETE /api/me/identities) are only a person's; unlinking the last identity is refused (409).",
-      system: "apps/auth/src/signin/signin-ops.ts:601",
+      system: "apps/auth/src/signin/signin-ops.ts:656",
       anchor: 'type: "last",',
       status: "same",
       how: "",
@@ -7496,7 +7496,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:909",
+      system: "apps/api/src/service.ts:931",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7545,7 +7545,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:836",
+      system: "apps/api/src/service.ts:858",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",

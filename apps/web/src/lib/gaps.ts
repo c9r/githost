@@ -59,12 +59,6 @@ export const GAPS = {
     meanwhile: "the switch waits",
     closes: "rev-git (the inventory), each missing row's owner (its check)",
   },
-  "parity-engine": {
-    missing:
-      "main's checks in the engine, packs, storage and the administrators' repository routes, not all located (tests/parity/engine.ts)",
-    meanwhile: "the switch waits",
-    closes: "rev-engine (the inventory), each missing row's owner (its check)",
-  },
   "parity-backup": {
     missing:
       "the routes scripts/backup.ts calls that the system doesn't serve: a repository's export and restore, and the accounts half (tests/parity/backup.ts)",

@@ -482,8 +482,10 @@ export {
   markReclaim,
   noteReclaim,
   reclaim,
+  ROOT_LINE,
   ROOT_QUERIES,
   refused,
+  rootsBody,
   swapRewrite,
   swapScan,
 };

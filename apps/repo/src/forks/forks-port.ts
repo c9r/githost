@@ -68,13 +68,14 @@ interface ForksPort {
     body: Forks.Synchronized,
   ): Promise<Forks.SynchronizedAnswer | "gone">;
   /**
-   * Of `readers` (≤ MAX_READERS), those who read head repository `headRepoId` now (its
-   * `forks/readers`); "gone" once it isn't live.
+   * Of `readers` (≤ MAX_READERS), those who read head repository `headRepoId` now, and
+   * `branch`'s tip there now (its `forks/readers`); "gone" once it isn't live.
    */
   readers(
     headRepoId: number,
     readers: readonly Repo.Actor[],
-  ): Promise<readonly Repo.AccountId[] | "gone">;
+    branch: string,
+  ): Promise<Forks.ReadersAnswer | "gone">;
   /** `holder` borrows `keys` (≤ MAX_LEDGER_KEYS) in network `networkId`. */
   borrow(
     networkId: number,

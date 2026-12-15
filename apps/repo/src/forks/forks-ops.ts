@@ -594,7 +594,9 @@ interface ForksFollowMessage extends Forks.Synchronized {
  * forks/follow, in a base: the open pulls headed at `m.ref` in `m.head` follow its push
  * (MergeQueueOps.pushedHead, as a push here does, as whoever pushed), each only while its author
  * reads the head now (the head's forks/readers, ≤ 2 calls: MAX_TRACKING authors, MAX_READERS a
- * call). Someone who opened a pull from a repository they could read then, and can't now, gets
+ * call), and only while the head's branch is still at `m.after`: a step retried after a later
+ * push, or run after it, would move the pulls back to an older head (main's syncForkPulls skipped
+ * a sync once the branch had moved again). The later push's own step carries them. Someone who opened a pull from a repository they could read then, and can't now, gets
  * none of its later commits (hardening M1). A failed call throws, and the queue retries the step.
  */
 async function followStep(
@@ -625,10 +627,13 @@ async function followStep(
     const answer = await context.ports.forks.readers(
       m.head,
       asked.slice(i, i + Forks.MAX_READERS),
+      m.ref,
     );
     // A head deleted since: its head-gone marks the pulls.
     if (answer === "gone") return;
-    for (const id of answer) reading.add(id);
+    // Moved again since this push: the later push's step carries the pulls.
+    if (answer.tip !== m.after) return;
+    for (const id of answer.readers) reading.add(id);
   }
   const follows = new Set(
     numbers.filter((n) => {
@@ -661,10 +666,12 @@ async function followStep(
 /**
  * POST /forks/readers, in a head: of `readers`, those who read this repository now. Everyone for
  * a public one; the owner and the owner's agents; else whoever the Tenant answers a role for (1).
+ * With `branch`, its tip here now too (null when it's gone).
  */
 async function readersOf(
   context: Repo.Context,
   readers: readonly Repo.Actor[],
+  branch?: string,
 ): Promise<Forks.ReadersAnswer> {
   const repo = context.entity;
   if (repo.state !== "live")
@@ -673,8 +680,14 @@ async function readersOf(
       type: "not-found",
       message: "Not Found",
     });
+  const tip =
+    branch === undefined
+      ? {}
+      : {
+          tip: RefsSql.select(context.sql, "refs/heads/" + branch)?.oid ?? null,
+        };
   if (repo.visibility === "public")
-    return { readers: readers.map((r) => r.accountId) };
+    return { readers: readers.map((r) => r.accountId), ...tip };
   const owned = (r: Repo.Actor): boolean =>
     r.accountId === repo.ownerId || r.ownerId === repo.ownerId;
   const rest = readers.filter((r) => !owned(r)).map((r) => r.accountId);
@@ -694,6 +707,7 @@ async function readersOf(
     readers: readers
       .filter((r) => owned(r) || roled.has(r.accountId))
       .map((r) => r.accountId),
+    ...tip,
   };
 }
 

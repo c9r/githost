@@ -240,6 +240,53 @@ async function deleteLink(
   return new Response(null, { status: 204 });
 }
 
+/**
+ * POST /service/signin/accounts/:login/identities: a site administrator restores a person's
+ * identity from a backup (scripts/backup.ts), as it was linked: they sign in through their
+ * provider as before, with no token or session carried over. 404 for no such person; 409 when the
+ * identity signs in as someone else here, or the person has as many as they may. Administrators
+ * (1), the person in the directory (1), signin (1).
+ */
+async function postAccountIdentity(
+  access: SignInAccess,
+  login: string,
+  request: Request,
+): Promise<Response> {
+  await requireSiteAdmin(access);
+  const body = SignInOps.parseIdentityRestoreBody(
+    await AccountOps.readJson(request),
+  );
+  const person = await personByLogin(access, login);
+  const now = Date.now();
+  const refused = await SignInOps.linkAs(reads(access.env.signin), {
+    provider: body.provider,
+    issuer: body.issuer,
+    subject: body.subject,
+    accountId: person.id,
+    email: body.email,
+    createdAt: body.createdAt ?? now,
+    lastUsedAt: body.lastUsedAt ?? null,
+  });
+  if (refused === "linked_other")
+    throw new HttpError({
+      status: 409,
+      type: "linked_other",
+      message: "That identity signs in as another account here",
+    });
+  if (refused === "linked_full")
+    throw new HttpError({
+      status: 409,
+      type: "linked_full",
+      message: "That person has as many linked identities as they may",
+    });
+  const answer: Service.IdentityRestored = {
+    provider: body.provider,
+    subject: body.subject,
+    status: refused === null ? "linked" : "already",
+  };
+  return AccountOps.json(answer, refused === null ? 201 : 200);
+}
+
 /** GET /service/signin/identities: the person's linked identities. */
 async function getIdentities(access: SignInAccess): Promise<Response> {
   const accountId = forOf(access.caller);
@@ -282,6 +329,7 @@ async function deleteIdentity(
 export type { SignInAccess };
 export {
   deleteIdentity,
+  postAccountIdentity,
   deleteInvite,
   deleteLink,
   getSiteAdmin,
