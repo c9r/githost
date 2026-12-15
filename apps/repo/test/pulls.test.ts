@@ -218,15 +218,18 @@ describe("pulls: reviews", () => {
         dismissed,
         verdictsBefore,
         verdictsAfter,
+        revisionAfter: PullsSql.selectRevision(access.context.sql, n),
       };
     });
-    // What the Tenant's review list carries: each reviewer's latest, and whether it's current.
+    // What the Tenant's review list carries: each reviewer's latest, at the revision it was given;
+    // the head's move makes the pull's revision 2, so the dismissal is plainly not current.
     expect(out.verdictsBefore).toEqual([
-      { authorId: OWNER, state: "APPROVED", current: 1 },
+      { authorId: OWNER, state: "APPROVED", revision: 1 },
     ]);
     expect(out.verdictsAfter).toEqual([
-      { authorId: OWNER, state: "DISMISSED", current: 0 },
+      { authorId: OWNER, state: "DISMISSED", revision: 1 },
     ]);
+    expect(out.revisionAfter).toBe(2);
     expect(out.ownApproval).toBe(422);
     expect(out.approved?.reviewState).toBe("approved");
     expect(out.approved?.waitingOn).toEqual({

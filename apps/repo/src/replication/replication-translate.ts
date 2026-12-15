@@ -57,23 +57,28 @@ function pullOf(
   };
 }
 
-/** A pull's latest verdicts as the Tenant's entry carries them: one more read says whether there are more. */
+/**
+ * A pull's revision and the verdicts that changed most recently, as the Tenant's entry carries
+ * them: the Tenant keeps each by reviewer, so one that changed earlier is already there.
+ */
 function verdictsOf(
   sql: SqlStorage,
   number: number,
-): Pick<Reviews.Pull, "verdicts" | "verdictsMore"> {
-  const rows = PullsSql.selectLatestVerdicts(sql, number, MAX_VERDICTS + 1);
-  const verdicts: Reviews.Verdict[] = [];
-  for (const r of rows.slice(0, MAX_VERDICTS)) {
-    const state =
-      r.state === "APPROVED"
-        ? "approved"
-        : r.state === "CHANGES_REQUESTED"
-          ? "changes_requested"
-          : "dismissed";
-    verdicts.push({ accountId: r.authorId, state, current: r.current !== 0 });
-  }
-  return { verdicts, verdictsMore: rows.length > MAX_VERDICTS };
+): Pick<Reviews.Pull, "revision" | "verdicts"> {
+  const rows = PullsSql.selectLatestVerdicts(sql, number, MAX_VERDICTS);
+  return {
+    revision: PullsSql.selectRevision(sql, number),
+    verdicts: rows.map((r) => ({
+      accountId: r.authorId,
+      state:
+        r.state === "APPROVED"
+          ? "approved"
+          : r.state === "CHANGES_REQUESTED"
+            ? "changes_requested"
+            : "dismissed",
+      revision: r.revision,
+    })),
+  };
 }
 
 /** Comments one item's search text reads at most; the text stops sooner at SEARCH_TEXT characters. */
