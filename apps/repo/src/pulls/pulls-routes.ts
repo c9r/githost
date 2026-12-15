@@ -43,6 +43,15 @@ const PULLS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "pulls",
+    method: "GET",
+    path: "/pulls/heads",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "The open pull requests from this repository's branches named in `refs` (comma-separated, at most 100), by branch then number, at most 100 in all: the branches page's one read. {items: Pulls.Stored[]}.",
+  },
+  {
+    aspect: "pulls",
     method: "POST",
     path: "/pulls",
     accepts: write,

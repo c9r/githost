@@ -1,0 +1,99 @@
+// The merge-queue aspect's types: a base's queue of pull requests, each landing on its own group
+// (its head merged onto the group ahead of it) once that group's required checks pass. Ported from
+// the gateway's pulls/queue.ts; GitHub's merge queue is the contract (ALLGREEN grouping).
+import type * as Acts from "../acts/acts.ts";
+import type * as Issues from "../issues/issues.ts";
+import type * as Repo from "../repo/repo.ts";
+
+type EntryState =
+  | "queued"
+  | "building"
+  | "awaiting_checks"
+  | "mergeable"
+  | "failed"
+  | "locked";
+
+/** A queued pull request, as stored. */
+interface Entry {
+  readonly number: number;
+  readonly base: string;
+  readonly seq: number;
+  readonly head: Repo.Oid;
+  readonly state: EntryState;
+  readonly enqueuer: Repo.Actor;
+  readonly jump: boolean;
+  readonly enqueuedAt: Repo.Millis;
+  readonly gen: number;
+  readonly attempts: number;
+  readonly groupBase: Repo.Oid | null;
+  readonly groupHead: Repo.Oid | null;
+  readonly groupRef: string | null;
+  readonly checksAt: Repo.Millis | null;
+  readonly stepAt: Repo.Millis | null;
+}
+
+/** An entry as the API shows it: its place and its group. */
+interface EntryVal {
+  readonly number: number;
+  readonly base: string;
+  readonly position: number;
+  /** GitHub's MergeQueueEntryState. */
+  readonly state:
+    | "QUEUED"
+    | "AWAITING_CHECKS"
+    | "MERGEABLE"
+    | "UNMERGEABLE"
+    | "LOCKED";
+  readonly enqueuer: Repo.Actor;
+  readonly jump: boolean;
+  readonly enqueuedAt: Repo.Millis;
+  readonly head: Repo.Oid;
+  readonly group: {
+    readonly base: Repo.Oid;
+    readonly head: Repo.Oid;
+    readonly ref: string;
+  } | null;
+}
+
+/** GET /merge-queue: a base's queue, with its configuration. */
+interface QueueVal {
+  readonly base: string;
+  /** The rule's merge queue configuration, or null when the base has none. */
+  readonly configuration: {
+    readonly timeout: number;
+    readonly grouping: "ALLGREEN" | "HEADGREEN";
+    readonly maxBuild: number;
+    readonly maxMerge: number;
+    readonly minMerge: number;
+    readonly minWait: number;
+    readonly method: "MERGE" | "SQUASH" | "REBASE";
+    readonly requiredChecks: readonly string[];
+  } | null;
+  readonly entries: readonly EntryVal[];
+}
+
+/** PUT /pulls/:n/queue. */
+interface Enqueue {
+  /** The head the caller means: 409 when the pull's head has moved. */
+  readonly expectedHead?: Repo.Oid | undefined;
+  /** To the front (only someone who may bypass the base's rule). */
+  readonly jump?: boolean | undefined;
+}
+
+type Removal = Issues.QueueRemoval;
+
+/** A step that may change a base's queue, carried by merge-queue/build and merge-queue/land. */
+interface StepRef {
+  readonly number: number;
+  readonly gen: number;
+}
+
+export type {
+  EntryState,
+  Entry,
+  EntryVal,
+  QueueVal,
+  Enqueue,
+  Removal,
+  StepRef,
+};

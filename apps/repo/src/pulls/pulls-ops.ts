@@ -736,6 +736,60 @@ function requestReviewers(
   });
 }
 
+/**
+ * A review decision changed hands (the decisions aspect, in its transaction): the request moves
+ * from `from` to `to`, each kept in the timeline as the request's removal and its new request.
+ */
+function swapReviewer(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  number: number,
+  from: Repo.AccountId,
+  to: Repo.AccountId,
+  now: number,
+): void {
+  const { sql } = access.context;
+  const before = PullsSql.selectReviewers(sql, number);
+  const removed = PullsSql.deleteReviewer(sql, number, "account", from);
+  const added = PullsSql.insertReviewer(
+    sql,
+    number,
+    "account",
+    to,
+    acting.actor.accountId,
+    now,
+  );
+  if (removed)
+    happened(
+      access,
+      acting,
+      number,
+      { event: "review_request_removed", reviewer: from, team: null },
+      "pulls.review_request_removed",
+      now,
+    );
+  if (added)
+    happened(
+      access,
+      acting,
+      number,
+      { event: "review_requested", reviewer: to, team: null },
+      "pulls.review_requested",
+      now,
+    );
+  if (removed || added) {
+    keep(
+      access,
+      acting,
+      "pull/" + String(number) + "/reviewers",
+      before,
+      "reviewers",
+      now,
+    );
+    refreshWaiting(access, number);
+  }
+}
+
 // ---- reviews ----
 
 function stateOfVerdict(
@@ -833,6 +887,7 @@ function settleReview(
   commitOid: Repo.Oid,
   teams: readonly number[],
   now: number,
+  delegatedBy: readonly Repo.AccountId[] = [],
 ): void {
   const { sql } = access.context;
   PullsSql.insertReview(sql, {
@@ -846,6 +901,8 @@ function settleReview(
     revision: commitOid === row.headOid ? row.revision : 0,
     commitOid,
     teams,
+    chain: acting.chain ?? [],
+    delegatedBy,
     at: now,
   });
   // Reviewing answers the request, as on GitHub.
@@ -882,6 +939,8 @@ function submitReview(
   number: number,
   create: Pulls.ReviewCreate,
   clock: number,
+  /** Given through a decision: the accounts that handed it on (the decisions aspect). */
+  delegatedBy: readonly Repo.AccountId[] = [],
 ): Pulls.ReviewVal {
   const comments = create.comments ?? [];
   if (comments.length > Pulls.MAX_REVIEW_COMMENTS)
@@ -947,6 +1006,7 @@ function submitReview(
       commitOid,
       create.teams ?? [],
       now,
+      delegatedBy,
     );
     return mustReview(access, number, reviewId);
   });
@@ -985,6 +1045,7 @@ function pendingVal(
     body: p.body,
     commitOid: p.commitOid,
     submittedAt: null,
+    delegatedBy: [],
     version: String(p.updatedAt),
   };
 }
@@ -2052,6 +2113,7 @@ export {
   markHeadGone,
   recordMerged,
   requestReviewers,
+  swapReviewer,
   submitReview,
   pendingReview,
   addPendingComment,

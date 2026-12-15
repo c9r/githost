@@ -1,11 +1,12 @@
 // The ci aspect's check and status writes. Each runs in one transactionSync, with no await between
 // its checks and its write: it records its event and, when what counts at a head changed, tells the
-// merge aspect (checksChanged), in the same transaction.
+// merge aspects (MergeQueueOps.checksChanged, which calls MergeOps'), in the same transaction.
 import * as ActsSql from "../acts/acts-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as RecordEvent from "../events/record.ts";
 import type * as Issues from "../issues/issues.ts";
-import * as MergeOps from "../merge/merge-ops.ts";
+import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
+import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import * as CiSql from "./ci-sql.ts";
@@ -130,7 +131,12 @@ function createCheck(
       },
       now,
     );
-    MergeOps.checksChanged(access, headOid, now);
+    MergeQueueOps.checksChanged(
+      access,
+      MergeQueuePath.domainPath,
+      headOid,
+      now,
+    );
     return made;
   });
 }
@@ -204,7 +210,12 @@ function updateCheck(
       CiSql.checkRank(after.status, after.conclusion) !==
       CiSql.checkRank(before.status, before.conclusion)
     )
-      MergeOps.checksChanged(access, after.headOid, now);
+      MergeQueueOps.checksChanged(
+        access,
+        MergeQueuePath.domainPath,
+        after.headOid,
+        now,
+      );
     return after;
   });
 }
@@ -265,7 +276,7 @@ function createStatus(
       },
       now,
     );
-    MergeOps.checksChanged(access, at, now);
+    MergeQueueOps.checksChanged(access, MergeQueuePath.domainPath, at, now);
     return made;
   });
 }

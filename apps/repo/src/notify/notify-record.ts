@@ -32,6 +32,36 @@ function namedOf(event: Events.Val): number | null {
   return typeof n === "number" ? n : null;
 }
 
+const TOLD_REASONS: readonly Inbox.Reason[] = [
+  "delegated",
+  "review_requested",
+  "mention",
+  "state_change",
+];
+
+/** Whom an event tells by name: its payload's `tell`, `[{accountId, reason}]`, as far as it reads. */
+/** The most accounts one event's `tell` reaches; the rest are dropped. */
+const TELL_MAX = 20;
+
+function toldOf(
+  event: Events.Val,
+): { readonly accountId: number; readonly reason: Inbox.Reason }[] {
+  const tell = event.payload.tell;
+  if (!Array.isArray(tell)) return [];
+  // Bounded so a payload can't fan out without limit: a decision names a handful of accounts.
+  const items: readonly unknown[] = tell.slice(0, TELL_MAX);
+  const out: { accountId: number; reason: Inbox.Reason }[] = [];
+  for (const t of items) {
+    if (typeof t !== "object" || t === null) continue;
+    const accountId: unknown = Reflect.get(t, "accountId");
+    const given: unknown = Reflect.get(t, "reason");
+    const reason = TOLD_REASONS.find((r) => r === given);
+    if (typeof accountId === "number" && reason !== undefined)
+      out.push({ accountId, reason });
+  }
+  return out;
+}
+
 /** Notify each recipient of `event` through `outbox`; nothing for a type that notifies no one. */
 function record(
   context: Pick<Repo.Context, "sql" | "entity">,
@@ -51,6 +81,7 @@ function record(
     assignees: IssuesSql.selectAssignees(sql, number),
     mentions: event.mentions ?? [],
     named: namedOf(event),
+    told: toldOf(event),
   });
   const isPull = row.isPull !== 0;
   const base: Inbox.Delivery = {

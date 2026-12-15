@@ -390,6 +390,41 @@ async function pickLabels(
   ).json<Issues.Picker<Issues.LabelVal>>();
 }
 
+/** `GET /milestones?q=`: open milestones whose title contains `q`, with the total. */
+async function pickMilestones(
+  access: CollabAccess,
+  repoId: number,
+  q: string,
+  limit?: number,
+): Promise<Issues.Picker<Issues.MilestoneVal>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/milestones" + query({ q, limit: limit ?? null }),
+    )
+  ).json<Issues.Picker<Issues.MilestoneVal>>();
+}
+
+/** `GET /issues/:n/lists`: the triage pickers narrowed by `q`, and the issue's picks. */
+async function readLists(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  q: string,
+  limit?: number,
+): Promise<Issues.Lists> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/issues/" + seg(number) + "/lists" + query({ q, limit: limit ?? null }),
+    )
+  ).json<Issues.Lists>();
+}
+
 /** `PUT /labels/:name`: create, or edit (rename with `newName`). */
 async function saveLabel(
   access: CollabAccess,
@@ -532,6 +567,8 @@ export {
   unreact,
   listLabels,
   pickLabels,
+  pickMilestones,
+  readLists,
   saveLabel,
   deleteLabel,
   listMilestones,
