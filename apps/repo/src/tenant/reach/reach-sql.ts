@@ -86,19 +86,16 @@ type Fact = "owner" | "member" | "direct" | "public";
 
 const TERMS: Readonly<Record<Fact, ReachTerm>> = {
   owner: {
-    // The owner itself; the person whose agent owns the repository; or an agent of the owner (as
-    // the gateway's can() gives the owner's agents admin), so a chain the owner's agents make
-    // stays admin on the owner's repositories.
+    // The owner itself, or the person whose agent owns the repository, as main's can() has it. An
+    // owner's agent holds no role from ownership: it holds what it's granted (rev-authority's A-339;
+    // docs/using/agents.md).
     sql:
       "(CASE WHEN r.owner_id = ? THEN 5" +
       " WHEN EXISTS (SELECT 1 FROM accounts bo" +
       " JOIN accounts bu ON bu.account_id = bo.owner_id AND bu.kind = 'User'" +
       " WHERE bo.account_id = r.owner_id AND bo.kind = 'Bot' AND bo.owner_id = ?)" +
-      " THEN 5" +
-      " WHEN EXISTS (SELECT 1 FROM accounts ag" +
-      " WHERE ag.account_id = ? AND ag.kind = 'Bot' AND ag.owner_id = r.owner_id)" +
       " THEN 5 ELSE 0 END)",
-    binds: 3,
+    binds: 2,
   },
   member: {
     // For a repository the organization owns: an owner is admin, a member holds the base role,

@@ -243,15 +243,10 @@ async function factsOf(
     subject,
     read ? base.grantVersion : undefined,
   );
-  // An owner's agent holds admin from its owner; with a chain (V2) the Tenant's answer is already the
-  // lowest over the agent and every link, and caps it.
-  const role: Role | null = owned
-    ? subject.chain.length === 0
-      ? "admin"
-      : reach.role
-    : rank(reach.role) > rank(floor)
-      ? reach.role
-      : floor;
+  // An owner's agent holds no role from ownership, as on main: the Tenant's answer, what it was
+  // granted (rev-authority's A-339), or the visibility's floor.
+  const role: Role | null =
+    rank(reach.role) > rank(floor) ? reach.role : floor;
   return {
     ...base,
     role,
