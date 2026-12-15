@@ -55,6 +55,8 @@ const CEILING: readonly string[] = [
   "watch-purge",
   "deleted-by",
   "agent-repos",
+  // platform-lead approved (2026-12-15), owner plat-git: what person-repos-1 leaves out.
+  "person-repos",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");

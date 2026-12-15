@@ -81,9 +81,11 @@ const groups: { id: string; title: string; list: Principal[]; icon: IconName; no
 ];
 /** "Writes atlas, ledger · Reads notes": access grouped by what it allows, strongest first. */
 const VERB: [string, string][] = [["admin", "Administers"], ["writer", "Writes"], ["reader", "Reads"]];
-const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.repos ?? []).filter((r) => r.role === role) })).filter((g) => g.repos.length > 0);
-/** What a role on every repository reads as ("Writes every repository"). */
+const access = (p: Principal) => VERB.map(([role, verb]) => ({ role, verb, repos: (p.repos ?? []).filter((r) => r.role === role) })).filter((g) => g.repos.length > 0);
+/** What a role on every repository reads as ("Writes every repository in acme"; design-head). */
 const everyVerb = (p: Principal): string | null => VERB.find(([role]) => role === p.every)?.[1] ?? null;
+/** A higher role beside it, as design-head has it: "· admin on orbit". */
+const ROLE_WORD: Record<string, string> = { admin: "admin", writer: "write", reader: "read" };
 ---
 <Layout title="Agents" section="agents">
   <PageHeader title="Users and agents">
@@ -119,7 +121,8 @@ const everyVerb = (p: Principal): string | null => VERB.find(([role]) => role ==
                       : p.revoked ? <span>No token works until it's restored</span>
                       : p.repos === undefined ? <span>{p.reposCount === 0 ? "In no repositories" : `In ${p.reposCount} ${p.reposCount === 1 ? "repository" : "repositories"}`}</span>
                       : access(p).length === 0 && everyVerb(p) === null ? <span>No repository you can see</span>
-                      : <>{everyVerb(p) !== null && <span>{everyVerb(p)} every repository</span>}{access(p).map((a, i) => <span class:list={{ "ag-dot": i > 0 || everyVerb(p) !== null }}>{a.verb} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</span>)}</>}
+                      : everyVerb(p) !== null ? <><span>{everyVerb(p)} every repository in {owner.login}</span>{access(p).map((a) => <span class="ag-dot">{ROLE_WORD[a.role] ?? a.verb} on {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</span>)}</>
+                      : access(p).map((a, i) => <span class:list={{ "ag-dot": i > 0 }}>{a.verb} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</span>)}
                     {p.repos !== undefined && p.reposMore === true && !p.admin && !p.revoked && <span class="ag-dot"><a href={`${accountPath(p.name, p.kind)}?tab=repositories`}>and more</a></span>}
                   </p>}
                 </div>

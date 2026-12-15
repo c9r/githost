@@ -260,6 +260,13 @@ export const GAPS = {
     closes:
       "plat-actors (markDeleted takes the deleter; deletedRepos returns it)",
   },
+  "person-repos": {
+    missing:
+      "a person's direct grants at other Tenants, for a viewer other than the person: the home doesn't know whether that viewer reads those repositories",
+    meanwhile:
+      "a person's Repositories tab lists their grants elsewhere only to them and their agents; others see the ones at the person's own Tenant",
+    closes: "plat-git (person-repos)",
+  },
   "agent-repos": {
     missing:
       "an agent's repositories with its role in each, across the Tenants it's granted on",
