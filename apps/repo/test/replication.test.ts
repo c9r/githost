@@ -101,7 +101,8 @@ async function withRepo<T>(
             },
           },
           directory: {
-            markDeleting: () => Promise.reject(new Error("unused")),
+            restore: async () => {},
+            markDeleted: () => Promise.reject(new Error("unused")),
             release: () => Promise.reject(new Error("unused")),
             move: () => Promise.reject(new Error("unused")),
           },

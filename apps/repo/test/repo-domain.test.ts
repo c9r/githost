@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import type { Principal } from "@githost/lib/claims";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -22,7 +23,9 @@ const MEMBER = 33;
 interface Fakes {
   readonly calls: string[];
   /** Whether the Tenant takes deliveries; while false, each one fails as unreachable. */
-  readonly tenant: { up: boolean };
+  readonly tenant: { up: boolean; full: boolean };
+  /** Every event the Tenant took, in order. */
+  readonly sent: { readonly type: string; readonly createdAt?: number }[];
   readonly ports: Repo.Ports;
 }
 
@@ -30,10 +33,12 @@ function fakes(
   roles: ReadonlyMap<number, Reach.RoleAnswer["role"]> = new Map(),
 ): Fakes {
   const calls: string[] = [];
-  const tenant = { up: true };
+  const tenant = { up: true, full: false };
+  const sent: { readonly type: string; readonly createdAt?: number }[] = [];
   return {
     calls,
     tenant,
+    sent,
     ports: {
       tenant: {
         role: async (_t, q) => {
@@ -48,12 +53,25 @@ function fakes(
             teams: [],
           };
         },
-        reserve: async () => ({ ok: true, reservationId: "res-1" }),
+        reserve: async (_t, r) => {
+          calls.push(`reserve ${String(r.repoId)}`);
+          return tenant.full
+            ? {
+                ok: false,
+                reason: "over-limit",
+                message: "the plan's repositories are used",
+              }
+            : { ok: true, reservationId: "res-1" };
+        },
         settle: async (_t, s) => {
           calls.push(`settle ${s.id}`);
         },
         deliver: async (_t, b) => {
           if (!tenant.up) throw new Error("tenant unreachable");
+          for (const e of b.events)
+            sent.push(
+              e as { readonly type: string; readonly createdAt?: number },
+            );
           return { acked: b.events.at(-1)?.seq ?? 0, refused: [] };
         },
         unlist: async (_t, repoId) => {
@@ -67,8 +85,11 @@ function fakes(
         }),
       },
       directory: {
-        markDeleting: async (repoId) => {
-          calls.push(`markDeleting ${String(repoId)}`);
+        restore: async (repoId) => {
+          calls.push(`restore ${String(repoId)}`);
+        },
+        markDeleted: async (repoId) => {
+          calls.push(`markDeleted ${String(repoId)}`);
         },
         release: async (repoId) => {
           calls.push(`release ${String(repoId)}`);
@@ -127,6 +148,26 @@ async function repo(
   });
   expect(made.status).toBe(201);
   return { stub, name, repoId };
+}
+
+/** Run the alarm until nothing due is left (or the object is wiped): each scheduled step made due. */
+async function drain(stub: DurableObjectStub<RepoDomain>): Promise<void> {
+  for (let i = 0; i < 6; i += 1)
+    await runInDurableObject(
+      stub,
+      async (instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        const live = sql
+          .exec("SELECT name FROM sqlite_master WHERE name = 'actor_queue'")
+          .toArray();
+        if (live.length === 0) return;
+        // Everything due now, but the window's end: that's the test's to move.
+        sql.exec(
+          "UPDATE actor_queue SET scheduled = 0, heldUntil = NULL WHERE type != 'repo/purge'",
+        );
+        await instance.alarm();
+      },
+    );
 }
 
 async function as(id: number | null): Promise<Record<string, string>> {
@@ -231,10 +272,11 @@ describe("Repo shell", () => {
     await wrong.text();
   });
 
-  it("deletes: 204 at once, not-found after, and the saga waits for the stream's ack", async () => {
+  it("deletes into the window: 204 at once, not-found after, the name held, nothing wiped", async () => {
     const f = fakes();
     const { stub, repoId } = await repo("private", f);
     f.tenant.up = false;
+    const before = Date.now();
     const del = await stub.fetch("https://repo/", {
       method: "DELETE",
       headers: await as(OWNER),
@@ -244,37 +286,153 @@ describe("Repo shell", () => {
       (await stub.fetch("https://repo/", { headers: await as(OWNER) })).status,
     ).toBe(404);
     // The saga marks the directory first, then waits: the Tenant hasn't acked the deleted event.
-    await runInDurableObject(stub, async (instance: RepoDomain) => {
-      await instance.alarm();
-    });
-    expect(f.calls).toEqual([`markDeleting ${String(repoId)}`]);
-    // The stream acks through the deleted event: the rest runs, and the object is wiped.
+    await drain(stub);
+    expect(f.calls).toEqual([`markDeleted ${String(repoId)}`]);
+    f.tenant.up = true;
+    await drain(stub);
+    expect(f.calls).toEqual([
+      `markDeleted ${String(repoId)}`,
+      expect.stringMatching(new RegExp(`^settle delete:${String(repoId)}:`)),
+    ]);
     await runInDurableObject(
       stub,
-      async (instance: RepoDomain, state: DurableObjectState) => {
-        f.tenant.up = true;
-        // The delivery's retry and the saga's next look are both due; whichever runs first, the
-        // saga finishes within two drains.
-        for (let i = 0; i < 2; i += 1) {
-          state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
-          await instance.alarm();
-          const left = state.storage.sql
-            .exec("SELECT name FROM sqlite_master WHERE name = 'repo'")
-            .toArray();
-          if (left.length === 0) break;
-        }
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
         expect(
-          state.storage.sql
-            .exec("SELECT name FROM sqlite_master WHERE name = 'repo'")
-            .toArray(),
-        ).toEqual([]);
+          sql.exec<{ state: string }>("SELECT state FROM repo").one().state,
+        ).toBe("deleted");
+        const purge = sql
+          .exec<{ scheduled: number }>(
+            "SELECT scheduled FROM actor_queue WHERE type = 'repo/purge'",
+          )
+          .one();
+        expect(purge.scheduled).toBeGreaterThanOrEqual(
+          before + RESTORE_WINDOW_MS,
+        );
+        // What the Tenant was told: out of the listing, not removed.
+        const sent = f.sent.map((e) => e.type);
+        expect(sent).toContain("repo/deleted");
+        expect(sent).not.toContain("repo/removed");
       },
     );
-    expect(f.calls).toEqual([
-      `markDeleting ${String(repoId)}`,
-      `settle delete:${String(repoId)}`,
-      `unlist ${String(repoId)}`,
-      `release ${String(repoId)}`,
+  });
+
+  it("restores within the window, as itself: the payer reserves, the directory row comes back", async () => {
+    const f = fakes();
+    const { stub, repoId } = await repo("private", f);
+    const restore = async (id: number | null): Promise<Response> =>
+      stub.fetch("https://repo/restore", {
+        method: "POST",
+        headers: await as(id),
+      });
+    expect((await restore(OWNER)).status).toBe(409);
+    await stub.fetch("https://repo/", {
+      method: "DELETE",
+      headers: await as(OWNER),
+    });
+    // Still settling: the window's parts haven't run.
+    expect((await restore(OWNER)).status).toBe(409);
+    await drain(stub);
+    expect((await restore(OTHER)).status).toBe(404);
+    f.tenant.full = true;
+    const refused = await restore(OWNER);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ type: "over-limit" });
+    f.tenant.full = false;
+    const back = await restore(OWNER);
+    expect(back.status).toBe(200);
+    expect(await back.json<Repo.Val>()).toMatchObject({
+      repoId,
+      state: "live",
+    });
+    await drain(stub);
+    expect(f.calls.slice(-2)).toEqual([
+      `restore ${String(repoId)}`,
+      "settle restore:res-1",
     ]);
+    expect(
+      (await stub.fetch("https://repo/", { headers: await as(OWNER) })).status,
+    ).toBe(200);
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        const created = f.sent.findLast((e) => e.type === "repo/created");
+        const row = sql
+          .exec<{ createdAt: number }>(
+            "SELECT created_at AS createdAt FROM repo",
+          )
+          .one();
+        expect(created?.createdAt).toBe(row.createdAt);
+        // The old window's purge finds the deletion gone and does nothing.
+        sql.exec("UPDATE actor_queue SET scheduled = 0");
+      },
+    );
+    await drain(stub);
+    expect(
+      (await stub.fetch("https://repo/", { headers: await as(OWNER) })).status,
+    ).toBe(200);
+  });
+
+  it("purges by an admin, or at the window's end, freeing the name and wiping the object", async () => {
+    for (const how of ["admin", "window", "site"] as const) {
+      const f = fakes();
+      const { stub, repoId } = await repo("private", f);
+      const purge = (headers: Record<string, string>): Promise<Response> =>
+        stub.fetch("https://repo/purge", { method: "POST", headers });
+      expect((await purge(await as(OWNER))).status).toBe(409);
+      await stub.fetch("https://repo/", {
+        method: "DELETE",
+        headers: await as(OWNER),
+      });
+      await drain(stub);
+      if (how === "admin") {
+        expect((await purge(await as(OTHER))).status).toBe(404);
+        expect((await purge(await as(OWNER))).status).toBe(202);
+      } else if (how === "site") {
+        const seal = await testSeal({
+          iss: "api",
+          key: TEST_KEYS.apiPrivate,
+          sub: { kind: "service", purpose: "purge", for: 1 },
+        });
+        expect((await purge({ Authorization: "Bearer " + seal })).status).toBe(
+          202,
+        );
+      } else
+        await runInDurableObject(
+          stub,
+          (_instance: RepoDomain, state: DurableObjectState) => {
+            state.storage.sql.exec(
+              "UPDATE repo_deletion SET restorable_until = 0",
+            );
+            state.storage.sql.exec(
+              "UPDATE actor_queue SET scheduled = 0 WHERE type = 'repo/purge'",
+            );
+          },
+        );
+      await drain(stub);
+      expect(f.calls.slice(-2), how).toEqual([
+        `unlist ${String(repoId)}`,
+        `release ${String(repoId)}`,
+      ]);
+      await runInDurableObject(
+        stub,
+        (_instance: RepoDomain, state: DurableObjectState) => {
+          expect(
+            state.storage.sql
+              .exec("SELECT name FROM sqlite_master WHERE name = 'repo'")
+              .toArray(),
+          ).toEqual([]);
+        },
+      );
+      expect(
+        (
+          await stub.fetch("https://repo/restore", {
+            method: "POST",
+            headers: await as(OWNER),
+          })
+        ).status,
+      ).toBe(404);
+    }
   });
 });

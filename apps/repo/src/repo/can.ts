@@ -31,6 +31,8 @@ interface CanParams {
   readonly delete?: boolean | undefined;
   /** The ref doesn't exist yet (a push's old id is zero): what `refs/heads/ended/*` takes. */
   readonly create?: boolean | undefined;
+  /** A deleted repository's own routes (restore, purge): its `deleted` state passes the gate. */
+  readonly deleted?: boolean | undefined;
   /** The write replaces the ref's tip with one that doesn't contain it (allow_force_pushes). */
   readonly force?: boolean | undefined;
 }
@@ -510,7 +512,11 @@ async function can(
   if (rule === undefined)
     return refuse(403, "forbidden", `unknown action ${action}`);
   const repo = access.context.entity;
-  if (repo.state !== "live") return notFound();
+  if (
+    repo.state !== "live" &&
+    !(repo.state === "deleted" && params.deleted === true)
+  )
+    return notFound();
   const subject = subjectOf(access);
   const f = await factsOf(access, subject);
   checkGrantVersion(f);

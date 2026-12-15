@@ -65,8 +65,11 @@ function fakes(
         }),
       },
       directory: {
-        markDeleting: async (repoId) => {
-          calls.push(`markDeleting ${String(repoId)}`);
+        restore: async (repoId) => {
+          calls.push(`restore ${String(repoId)}`);
+        },
+        markDeleted: async (repoId) => {
+          calls.push(`markDeleted ${String(repoId)}`);
         },
         release: async (repoId) => {
           calls.push(`release ${String(repoId)}`);
