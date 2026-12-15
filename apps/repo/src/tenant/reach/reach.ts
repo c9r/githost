@@ -100,6 +100,16 @@ interface WhichBody {
 
 const MAX_WHICH = 100;
 
+/** `POST /reach/teams/which`: at most MAX_WHICH team slugs (more is 422, never truncated). */
+interface TeamsWhichBody {
+  readonly slugs: readonly string[];
+}
+
+/** The teams among the slugs this org has, slug to id; an unknown slug is left out. */
+interface TeamsWhichAnswer {
+  readonly teams: readonly { readonly slug: string; readonly teamId: number }[];
+}
+
 interface WhichAnswer {
   readonly members: readonly number[];
   readonly owners: readonly number[];
@@ -185,7 +195,8 @@ type Refusal =
   | "not-the-invitee"
   | "invitation-expired"
   | "chain-too-long"
-  | "too-many-ids";
+  | "too-many-ids"
+  | "too-many-slugs";
 
 /** `GET /reach/members` and `GET /reach/people`: a page after an account id. */
 interface PageQuery {
@@ -260,6 +271,8 @@ export type {
   RoleGrant,
   WhichBody,
   WhichAnswer,
+  TeamsWhichBody,
+  TeamsWhichAnswer,
   MemberPut,
   Member,
   BasePut,
