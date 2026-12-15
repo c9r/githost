@@ -1,27 +1,31 @@
 ---
 // One of your runners: online or not, capacity (changeable), free disk, its sessions, folders and
-// recent jobs, and Remove (`?confirm=remove`). One call: the runner.
+// recent jobs, and Remove (`?confirm=remove`). The runner from auth and its RunnerQueue
+// (lib/account/runners.ts).
 import Flash from "../../../components/Flash.astro";
 import PageHeader from "../../../components/PageHeader.astro";
 import RunnerView from "../../../components/runners/RunnerView.astro";
 import SettingsLayout from "../../../layouts/SettingsLayout.astro";
-import { ApiError } from "../../../lib/api";
+import { HttpError } from "@githost/lib/http-error";
 import { runnersPath } from "../../../lib/format";
 import { flash } from "../../../lib/page";
-import { loadRunner, runnersPost } from "../../../lib/sessions";
+import { loadRunner, runnersPost } from "../../../lib/account/runners";
+import { viewerRef } from "../../../lib/account/read";
 
-const { api } = Astro.locals;
+const { services, me } = Astro.locals;
 const id = Astro.params.id!;
+// Your own: your account's id; the login only labels the rows' owner.
+const owner = { id: viewerRef(services).accountId, login: me?.name ?? "" };
 const here = runnersPath(null, id);
 if (Astro.request.method === "POST") {
-  const r = await runnersPost(api, null, await Astro.request.formData());
+  const r = await runnersPost(services, owner, runnersPath(), await Astro.request.formData());
   if ("redirect" in r) return Astro.redirect(r.redirect, 303);
 }
 let runner;
 try {
-  runner = await loadRunner(api, null, id);
+  runner = await loadRunner(services, owner, id);
 } catch (e) {
-  if (e instanceof ApiError && (e.status === 404 || e.status === 403)) return Astro.rewrite("/404");
+  if (e instanceof HttpError && (e.status === 404 || e.status === 403)) return Astro.rewrite("/404");
   throw e;
 }
 const note = flash(Astro.url);
