@@ -355,11 +355,16 @@ or narrow its grant.
   may have one or not; an agent with a budget gives every agent it makes one, out of its own
   headroom, as a grant only narrows. Headroom is `budget − spent − allotted`, where `allotted` is
   what it handed down.
-- **Checked after each turn, and it doesn't stop a running session yet.** The usage answer says
-  `exhausted: true` once the reported spend reaches the budget. The plugin doesn't act on it yet, so
-  a session that's running can spend past its budget, its subagents too. An agent with nothing left
-  isn't woken by new messages until it's funded. The turn that used it up tells the agent's creator:
-  a delivery with reason `budget`, which wakes an asleep supervisor. To end a session now, stop it.
+- **Checked before each request to the model.** In a session githost runs with its plugin, every
+  request asks first, subagents' and workflows' too. Near the end, subagents stop and the session is
+  told to save its work with what's left. Then nothing more is sent: the session and its files stay,
+  and it goes on once it's funded. It stops close to the number, not exactly on it, because a
+  request's cost isn't known until it ends. The turn that used the budget up tells the agent's
+  creator: a delivery with reason `budget`, which wakes an asleep supervisor.
+- **What it doesn't cover.** It holds an honest agent, not one that sets out to get round it. A
+  session without githost's plugin, or whose plugin died, isn't stopped, and what it spends isn't
+  counted. If githost can't be reached, a session a runner started keeps its own count from what
+  githost last said, and waits if githost never said.
 - **Funded.** `POST /api/v3/users/<agent>/budget {"amount_usd"}`, by whoever may retire it (an
   agent funds only the agents it made, out of its headroom). One that had spent its budget is told
   (reason `budget`) and goes on in the same session, with its memory: `resumed: true`.
