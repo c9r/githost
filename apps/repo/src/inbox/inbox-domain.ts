@@ -66,6 +66,8 @@ import * as PushSql from "./push/push-sql.ts";
 import * as RetentionSql from "./retention/retention-sql.ts";
 import * as SlotsOps from "./slots/slots-ops.ts";
 import * as SlotsSql from "./slots/slots-sql.ts";
+import * as StreamOps from "./stream/stream-ops.ts";
+import * as StreamSql from "./stream/stream-sql.ts";
 import * as ThreadsOps from "./threads/threads-ops.ts";
 import * as ThreadsSql from "./threads/threads-sql.ts";
 import * as WakeOps from "./wake/wake-ops.ts";
@@ -85,6 +87,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...MutesSql.migrations,
   ...PushSql.migrations,
   ...RetentionSql.migrations,
+  ...StreamSql.migrations,
 ];
 
 /** The alarm's subrequests, by declared cost: settle 1, judge 1, drain 8. */
@@ -426,6 +429,8 @@ class InboxDomain extends DurableObject<Env> {
         return json(context.entity);
       case "threads":
         return this.threads(access, key, url, params, request, principal);
+      case "stream":
+        return json(StreamOps.deliver(context, await readObject(request)));
       case "decisions":
         return this.decisions(context, key, url, request);
       case "channel":
