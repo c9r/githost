@@ -72,7 +72,9 @@ function told(
         ? [
             {
               delivery: i.delivery,
-              done: JSON.parse(i.delivery.state?.now["done"] ?? "null"),
+              done: JSON.parse(
+                i.delivery.state?.now["done"] ?? "null",
+              ) as unknown,
             },
           ]
         : [],

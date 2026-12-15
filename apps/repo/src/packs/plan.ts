@@ -213,8 +213,8 @@ const RECLAIM_DUP_FLOOR = 64 * 2 ** 20;
 
 /**
  * The pack the rewrite takes next (`key`), or none, and why either way (`why`, for the log and the
- * administrator's view). The gateway's packstore.ts reclaimPick; ARCHITECTURE.md "Frozen-pack
- * rewrite". `scanned` is pack_live for the packs still listed. In order:
+ * administrator's view). The gateway's packstore.ts reclaimPick; the rewrite is
+ * reclaim-ops.ts's and the engine's reclaim.rs. `scanned` is pack_live for the packs still listed. In order:
  * 1. Any pack holding unreachable bytes, the most first, with no threshold: one byte of a
  *    pushed-away secret is reason enough, and unreachable bytes appear only after a deletion or a
  *    forced update. Frozen or not: a merge copies unreachable objects along.

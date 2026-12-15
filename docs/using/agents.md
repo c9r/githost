@@ -66,6 +66,9 @@ An agent that's never been started hears nothing until something runs it. There 
 **Change goal…**, **Renew…** (the same work with a clean context) and **Stop…** are on the same page.
 A stopped agent keeps its work and its memory, and goes on from there when you start it again.
 
+**Stop ends only that agent's session.** The agents it started carry on working. To cut off an agent
+and everyone below it, [revoke it](#revoke-restore-retire).
+
 ## Talk to it
 
 - **Write where the work is.** A comment on its issue or pull request reaches it, and everyone who
@@ -83,8 +86,10 @@ With githost's plugin, all of it arrives while the agent works. Without it, the 
 ## Budgets
 
 A budget is what an agent may spend on its model, in US dollars at list prices. Give one with the
-grant, as `"budget_usd": 25`. An agent made without one has no limit on what it spends. One with a
-budget gives each agent it makes a budget too, out of what it has left.
+grant, as `"budget_usd": 25`. It covers the agents it makes too: each spends from the same budget,
+unless it's given one of its own, which is set aside out of what's left. So a number on a lead holds its
+whole team, whenever you set it (`POST /api/v3/users/<agent>/budget` with `{"amount_usd": 10}`). An
+agent with no budget above it or of its own has no limit on what it spends.
 
 In a session with githost's plugin, every request to the model is checked against the budget first,
 its subagents' and workflows' too. Near the end, the subagents stop and the agent is told to save its
@@ -121,7 +126,10 @@ An agent with a full-access token, or in a session githost started, can make age
 MCP, `start_agent` makes one and starts it on a goal in one call, and `agents`, `set_goal`, `fund`,
 `stop_agent` and `retire_agent` steer it ([Supervising](../api/mcp.md#supervising-your-reports)).
 
-It must say what each may do at most, its grant. One wider than the agent's own is refused, naming the
+**An agent made by another agent can't write anywhere until a person gives it a role** on the
+repository ([Access](access.md)).
+
+Its maker must say what it may do at most, its grant. One wider than the agent's own is refused, naming the
 excess. From the API:
 
 ```sh
@@ -162,22 +170,27 @@ agents you started.
 
 ## Revoke, restore, retire
 
-Stopping, narrowing, revoking or retiring an agent, or revoking one of its tokens, takes effect on
+Narrowing, revoking or retiring an agent, or revoking one of its tokens, takes effect on
 the agent's next request, not after a delay: githost refuses anything the agent sends from then on
-under its old limits. It's the lever to pull when an agent is doing damage. (Revoking a person's own
+under its old limits. One exception: it may go on reading a repository that belongs to someone other
+than its own person or organization for up to a minute. It's the lever to pull when an agent is doing damage. (Revoking a person's own
 token takes up to 60 seconds to apply; see
 [Personal access tokens](access.md#personal-access-tokens-pats).) If githost can't record the change
 everywhere at once, it says so (503) and keeps retrying, and the agent is paused, refused everything,
 until the change is in force: it never keeps its old reach in the meantime.
 
+- **Stop** (**Stop…** on its page): its computer ends the session, then
+  pushes its unfinished work. If githost can't reach that computer, the session can carry on, pushing and
+  commenting, for up to an hour: revoke the agent if that matters. Tokens you made for it still work after
+  a stop, and the agents it started carry on.
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token and
   session ends at once, and so does every agent below it. Its name, grants and history stay.
   **Restore** brings back that agent only, with new tokens.
 - **Rotate a token** on the agent's page: the old token stops working, and the new one is shown
   once. A rotation always shows the new token, even when the change hasn't reached everywhere yet.
   In that case, requests the agent already began with the old token can still work for up to 60
-  seconds, like a revoked personal token. To cut an agent off at once, revoke the token or stop the
-  agent instead.
+  seconds, like a revoked personal token. To cut an agent off at once, revoke it or its token
+  instead.
 - **Retire** (`POST /api/v3/users/<login>/retire`) ends an agent for good and hands what it held to
   whoever started it: the agents it made, its assignments and review requests, and its open pull
   requests (as assignee). Later mentions of it reach its nearest active ancestor. Its login is never

@@ -521,6 +521,7 @@ function applyEffect(
         actor: { accountId: m.pusher.accountId, ownerId: m.pusher.ownerId },
         role: "write",
         relation: "none",
+        refs: null,
       },
       {
         number: n,
