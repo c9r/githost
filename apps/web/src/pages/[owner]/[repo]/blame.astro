@@ -10,6 +10,7 @@ import IdentityMark from "../../../components/IdentityMark.astro";
 import Session from "../../../components/Session.astro";
 import Layout from "../../../layouts/Layout.astro";
 import RefBar from "../../../components/RefBar.astro";
+import { tagsPath } from "../../../lib/format";
 import { blamePath, branchesPath, commitPath, commitsPath, identityHue, plural, rawPath, refName, subject, treePath, repoParam } from "../../../lib/format";
 import { ApiError, overCap, type Blame } from "../../../lib/api";
 import { load } from "../../../lib/page";
@@ -33,7 +34,7 @@ const data = await load(Astro, () =>
   ]),
 );
 if (data instanceof Response) return data;
-const [refs, blob, blameOr] = data;
+const [{ refs, capped }, blob, blameOr] = data;
 // Over the engine's caps (a long history): the page's own words and the ways on, not the API's.
 const timedOut = overCap(blameOr);
 const blame: Blame = blameOr instanceof ApiError ? { ref, commit: "", path, lines: 0, ranges: [], commits: {} } : blameOr;
@@ -78,7 +79,7 @@ const seen = new Set<string>();
 ---
 <Layout title={`Blame ${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo }}>
   <div class="stack">
-    <RefBar repo={name} current={refs.find((r) => r.name === shownRef || refName(r.name) === shownRef)?.name ?? shownRef} ref={shownRef} branches={refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name))} tags={refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name))} defaultBranch={repo.defaultBranch} href={(r) => blamePath(name, r, path)} all={branchesPath(name)} path={path} title />
+    <RefBar repo={name} current={refs.find((r) => r.name === shownRef || refName(r.name) === shownRef)?.name ?? shownRef} ref={shownRef} branches={refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name))} tags={refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name))} defaultBranch={repo.defaultBranch} href={(r) => blamePath(name, r, path)} all={branchesPath(name)} allTags={tagsPath(name)} capped={capped} path={path} title />
     <section class="file" aria-label={`Blame of ${path}`}>
         <FileHead repo={name} ref={shownRef} path={path} view="blame" history meta={timedOut ? undefined : [plural(blame.lines, "line"), `${plural(Object.keys(blame.commits).length, "commit")} by ${plural(authors, "author")}`, hl?.language].filter(Boolean).join(" · ")} />
       {timedOut ? (
