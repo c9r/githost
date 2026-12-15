@@ -27,6 +27,8 @@ export interface CascadeState {
    * keeps the rewound cursor, whatever id joined (program issues/do-revoke-cascade-cursor.md).
    */
   gen?: number;
+  /** A site administrator started it: each account it revokes is restored only by one. */
+  admin?: boolean;
 }
 
 /** What the agent's page and GET /users/:agent show while one runs here. */

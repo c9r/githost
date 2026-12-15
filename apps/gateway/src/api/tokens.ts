@@ -161,13 +161,22 @@ export async function tokenRoutes(
     let ok =
       owner !== null &&
       owner.toLowerCase() === auth.subject.login.toLowerCase();
-    // V2: so do its ancestors (an agent that made it, and up), by id: a lead mints its worker's token.
-    if (!ok && target.type === "Bot")
-      ok = target.chain.some((l) => l.id === auth.subject.id);
-    if (!ok && owner !== null)
-      ok =
+    // V2: so do its ancestors (an agent that made it, and up), by id: a lead mints its worker's
+    // token. A person among them only while still a member of the owning org, asked in the same
+    // call as its ownership: one removed mints nothing for the agents they made there.
+    const link =
+      target.type === "Bot"
+        ? target.chain.find((l) => l.id === auth.subject.id)
+        : undefined;
+    if (!ok && link?.type === "Bot") ok = true;
+    if (!ok && owner !== null) {
+      const membership =
         (await accountStubByLogin(env, owner).ownerView(auth.subject.login))
-          ?.membership?.role === "owner";
+          ?.membership ?? null;
+      ok =
+        membership?.role === "owner" ||
+        (link !== undefined && membership !== null);
+    }
     if (!ok) fail(404, "not found");
   }
   const m = req.method;
