@@ -119,8 +119,9 @@ const [people, teamList, owners, plan, billing] = await Promise.all([
   settingsPeople(services, o, { membersAfter: num(atMembers.after), teamId, teamAfter: num(atTeam.after) }),
   orgTeams(services, o, num(atTeams.after)),
   ownerCount(services, o),
-  on.plans ? planOf(services, o.id, o.login) : Promise.resolve(null),
-  on.billing ? billingOf(services, o.id) : Promise.resolve(null),
+  // A team's page (`?team=`) is about the team: the plan and billing stay on the main view.
+  on.plans && team === null ? planOf(services, o.id, o.login) : Promise.resolve(null),
+  on.billing && team === null ? billingOf(services, o.id) : Promise.resolve(null),
 ]);
 const { members: memberList, team: teamMemberList, invites } = people;
 const membersLinks = keyLinks(Astro.url, atMembers, memberList.next === null ? null : String(memberList.next), "m");
