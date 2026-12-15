@@ -281,6 +281,15 @@ interface CredentialPrincipal {
 }
 
 /**
+ * What a web page shows of its viewer, read from the row verify already holds, at no subrequest.
+ * Display-only: it decides whether a link shows and grants nothing. It isn't in the seal, no front
+ * acts on it, and every administrator's route still asks the caller's Account per call.
+ */
+interface CredentialViewer {
+  readonly siteAdmin: boolean;
+}
+
+/**
  * POST /verify's answer. `seal` is null when the rate limit refused (`rate.refused` says which).
  * `limits` is a fine-grained personal token's narrowing, `scopes` a connector token's; both null
  * otherwise. The seal carries the same to the Workers it's for.
@@ -294,6 +303,8 @@ interface CredentialVerified {
   /** When the credential stops working; null: never (a token with no expiry). */
   readonly expiresAt: number | null;
   readonly rate: Rate.State | null;
+  /** A web session's display hints; null for every other kind. */
+  readonly viewer: CredentialViewer | null;
 }
 
 /** POST /sessions and POST /sessions/oidc: a new web session. Its text is shown once. */
@@ -330,6 +341,7 @@ export type {
   TokenView as View,
   CredentialVerifyBody as VerifyBody,
   CredentialPrincipal as Principal,
+  CredentialViewer as Viewer,
   CredentialVerified as Verified,
   CredentialSessionOpened as SessionOpened,
   CredentialTokenCreateBody as TokenCreateBody,
