@@ -807,10 +807,30 @@ const feedEvent = (
 // Newest first, as a page answers.
 const feedEvents = [
   feedEvent(
+    7,
+    101,
+    "pulls.merged",
+    {
+      event: "merged",
+      commitOid: "d".repeat(40),
+      method: "squash",
+      baseRef: "refs/heads/main",
+    },
+    { kind: "pull", id: "2" },
+    "Trim trailing spaces",
+  ),
+  feedEvent(
     6,
     101,
     "issues.comment_created",
-    { issue: 5, isPull: false },
+    {
+      issue: 5,
+      isPull: false,
+      excerpt: {
+        text: "The second row splits at the newline inside the quotes",
+        truncated: true,
+      },
+    },
     { kind: "issue-comment", id: "61" },
     null,
   ),
@@ -818,7 +838,12 @@ const feedEvents = [
     5,
     101,
     "pulls.review_submitted",
-    { pull: 3, state: "APPROVED", commitOid: "c".repeat(40) },
+    {
+      pull: 3,
+      state: "APPROVED",
+      commitOid: "c".repeat(40),
+      excerpt: { text: "Reads right to me.", truncated: false },
+    },
     { kind: "review", id: "51" },
     null,
   ),
