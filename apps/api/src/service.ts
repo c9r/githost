@@ -11,6 +11,7 @@ import * as AcceptanceOps from "./acceptance/acceptance-ops.ts";
 import * as AdminOps from "./admin/admin-ops.ts";
 import * as PrincipalsOps from "./rest/principals-ops.ts";
 import * as IssuesOps from "./rest/issues-ops.ts";
+import * as PullsOps from "./rest/pulls-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
 
@@ -194,18 +195,62 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await get(() => RestOps.getRepoById(call, b));
   if (s.length === 3 && a === "repos" && b !== undefined && c !== undefined)
     return await get(() => RestOps.getRepo(call, b, c));
-  if (
-    s.length === 4 &&
-    a === "repos" &&
-    b !== undefined &&
-    c !== undefined &&
-    s[3] === "pulls"
-  )
-    return routing.request.method === "POST"
-      ? await RestOps.postPull(call, b, c)
-      : notAllowed();
-  if (a === "repos" && b !== undefined && c !== undefined)
-    return await routeIssues(call, routing.request.method, b, c, s.slice(3));
+  if (a === "repos" && b !== undefined && c !== undefined) {
+    const tail = s.slice(3);
+    if (tail[0] === "pulls" || tail[0] === "merge-queue")
+      return await routePulls(call, routing.request.method, b, c, tail);
+    return await routeIssues(call, routing.request.method, b, c, tail);
+  }
+  return notFound();
+}
+
+/**
+ * @route /api/v3/repos/:owner/:repo/{pulls,merge-queue}
+ */
+async function routePulls(
+  call: RestOps.RestCall,
+  method: string,
+  owner: string,
+  name: string,
+  s: readonly string[],
+): Promise<Response> {
+  const [a, n, c, id, e] = s;
+  const only = async (
+    m: string,
+    answer: () => Promise<Response>,
+  ): Promise<Response> => (method === m ? await answer() : notAllowed());
+  if (s.length === 1 && a === "merge-queue")
+    return await only("GET", () => PullsOps.getMergeQueue(call, owner, name));
+  if (a !== "pulls") return notFound();
+  if (s.length === 1) {
+    if (method === "GET") return await PullsOps.listPulls(call, owner, name);
+    if (method === "POST") return await RestOps.postPull(call, owner, name);
+    return notAllowed();
+  }
+  if (n === undefined) return notFound();
+  if (s.length === 2) {
+    if (method === "GET") return await PullsOps.getPull(call, owner, name, n);
+    if (method === "PATCH")
+      return await PullsOps.patchPull(call, owner, name, n);
+    return notAllowed();
+  }
+  if (s.length === 3 && c === "merge")
+    return await only("PUT", () => PullsOps.putMerge(call, owner, name, n));
+  if (s.length === 3 && c === "queue")
+    return await only("PUT", () => PullsOps.putQueue(call, owner, name, n));
+  if (s.length === 3 && c === "reviews")
+    return await only("POST", () => PullsOps.postReview(call, owner, name, n));
+  if (s.length === 3 && c === "comments") {
+    if (method === "GET")
+      return await PullsOps.listComments(call, owner, name, n);
+    if (method === "POST")
+      return await PullsOps.postComment(call, owner, name, n);
+    return notAllowed();
+  }
+  if (s.length === 5 && c === "comments" && id !== undefined && e === "replies")
+    return await only("POST", () =>
+      PullsOps.postReply(call, owner, name, n, id),
+    );
   return notFound();
 }
 

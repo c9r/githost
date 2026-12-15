@@ -1,0 +1,75 @@
+// REST v3's pull requests through api: the routing, the caller's seal on the Repo call, and what
+// only api adds (paging, 401 before any Domain, status codes and Location, 404 for a number that
+// isn't one, 405). What each call answers is @githost/rest's, tested there.
+import { describe, expect, it } from "vitest";
+import { fakeWorld } from "./fakes.ts";
+import { call } from "./http.ts";
+
+const PIN = "/api/v3/repos/acceptance/pin";
+
+describe("REST v3 pulls", () => {
+  it("lists pull requests for a stranger, filters passed on to Repo", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", PIN + "/pulls?state=all&per_page=10");
+    expect(r.status).toBe(200);
+    expect(Array.isArray(r.body)).toBe(true);
+    const [list] = w.sent.filter((s) => s.to === "repo" && s.method === "GET");
+    expect(list?.path).toMatch(/^\/pulls\?/);
+    expect(list?.path).toContain("state=all");
+    expect(list?.authorization).toBeNull();
+    expect((await call(w, "GET", PIN + "/pulls?state=merged")).status).toBe(
+      422,
+    );
+  });
+
+  it("reads, edits, merges, reviews, comments, replies and enqueues on the caller's seal", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const asked: readonly (readonly [string, string, unknown, number])[] = [
+      ["GET", "/pulls/5", undefined, 200],
+      ["PATCH", "/pulls/5", { body: "Shorter." }, 200],
+      ["PUT", "/pulls/5/merge", { merge_method: "squash" }, 200],
+      ["POST", "/pulls/5/reviews", { event: "APPROVE" }, 200],
+      ["GET", "/pulls/5/comments", undefined, 200],
+      ["POST", "/pulls/5/comments", { body: "b", path: "a", line: 1 }, 201],
+      ["POST", "/pulls/5/comments/7/replies", { body: "Because." }, 201],
+      ["PUT", "/pulls/5/queue", {}, 201],
+      ["GET", "/merge-queue?branch=main", undefined, 200],
+    ];
+    const statuses: number[] = [];
+    for (const [method, path, body] of asked) {
+      const r = await call(w, method, PIN + path, {
+        auth,
+        ...(body === undefined ? {} : { body }),
+      });
+      statuses.push(r.status);
+    }
+    expect(statuses).toEqual(asked.map((a) => a[3]));
+    const repo = w.sent.filter((s) => s.to === "repo");
+    expect(repo.every((s) => s.authorization !== null)).toBe(true);
+    expect(
+      repo.find((s) => s.path === "/pulls/5/comments" && s.method === "POST")
+        ?.body,
+    ).toEqual({ path: "a", line: 1, body: "b" });
+    expect(
+      repo
+        .filter((s) => s.path === "/pulls/5/comments" && s.method === "POST")
+        .at(-1)?.body,
+    ).toEqual({ path: "", line: 1, body: "Because.", inReplyTo: 7 });
+  });
+
+  it("refuses a stranger's write 401 before any Domain, a non-number 404, and other methods 405", async () => {
+    const w = fakeWorld();
+    const merge = await call(w, "PUT", PIN + "/pulls/5/merge", { body: {} });
+    expect(merge.status).toBe(401);
+    expect(w.sent.filter((s) => s.to === "repo")).toEqual([]);
+    const auth = "Bearer " + w.accounts.person.token;
+    expect((await call(w, "GET", PIN + "/pulls/x", { auth })).status).toBe(404);
+    expect((await call(w, "DELETE", PIN + "/pulls/5", { auth })).status).toBe(
+      405,
+    );
+    expect(
+      (await call(w, "POST", PIN + "/merge-queue", { auth, body: {} })).status,
+    ).toBe(405);
+  });
+});

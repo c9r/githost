@@ -524,9 +524,85 @@ async function fakeRepo(
     return { status: 200, body: REPO_VIEW };
   if (s.method === "POST" && s.path === "/pulls")
     return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
+  const pulls = fakePulls(s);
+  if (pulls !== undefined) return pulls;
   const issues = fakeIssues(s);
   if (issues !== undefined) return issues;
   return await fakeLog(s, log);
+}
+
+/** A Repo's pulls, reviews, line comments and merge queue, as the collab fixtures answer. */
+function fakePulls(s: Sent): Answer | undefined {
+  const pull = COLLAB_FIXTURES.anAgentOpensAPull.answer;
+  const path = s.path.split("?")[0] ?? "";
+  const person = { accountId: 101, ownerId: null };
+  if (s.method === "GET" && path === "/pulls")
+    return {
+      status: 200,
+      body: { items: [pull], next: null, counts: { open: 1, closed: 0 } },
+    };
+  if (/^\/pulls\/\d+$/.test(path))
+    return {
+      status: 200,
+      body: { ...pull, autoMerge: null, queue: null, queueRequired: false },
+    };
+  if (s.method === "PUT" && /^\/pulls\/\d+\/merge$/.test(path))
+    return {
+      status: 200,
+      body: { ok: true, oid: "f".repeat(40), method: "squash", merged: true },
+    };
+  if (s.method === "POST" && /^\/pulls\/\d+\/reviews$/.test(path))
+    return {
+      status: 201,
+      body: { ...COLLAB_FIXTURES.theOwnerApproves.answer, author: person },
+    };
+  const line = {
+    repoId: 501,
+    commentId: 7,
+    pull: 5,
+    reviewId: null,
+    author: person,
+    authorRelation: "owner",
+    body: "Why?",
+    path: "a",
+    line: 1,
+    side: "RIGHT",
+    startLine: null,
+    startSide: null,
+    commitOid: "e".repeat(40),
+    originalCommitOid: "e".repeat(40),
+    originalLine: 1,
+    originalStartLine: null,
+    diffHunk: "",
+    inReplyTo: null,
+    reactions: COLLAB_FIXTURES.anAgentComments.answer.reactions,
+    createdAt: 0,
+    updatedAt: null,
+    version: "1",
+  };
+  if (/^\/pulls\/\d+\/comments$/.test(path))
+    return s.method === "GET"
+      ? { status: 200, body: { items: [line], next: null } }
+      : { status: 201, body: { ...line, commentId: 8 } };
+  const entry = {
+    number: 5,
+    base: "refs/heads/main",
+    position: 1,
+    state: "QUEUED",
+    enqueuer: person,
+    jump: false,
+    enqueuedAt: 0,
+    head: "e".repeat(40),
+    group: null,
+  };
+  if (s.method === "PUT" && /^\/pulls\/\d+\/queue$/.test(path))
+    return { status: 201, body: entry };
+  if (s.method === "GET" && path === "/merge-queue")
+    return {
+      status: 200,
+      body: { base: "refs/heads/main", configuration: null, entries: [entry] },
+    };
+  return undefined;
 }
 
 /** A Repo's issues, comments, reactions, labels and milestones, as the collab fixtures answer. */
