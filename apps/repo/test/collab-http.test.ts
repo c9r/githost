@@ -735,6 +735,10 @@ describe("the record over HTTP", () => {
     expect(
       (await call(pub.stub, null, "GET", "/record/files?kind=pulls")).status,
     ).toBe(400);
+    // An anonymous reader gets the list layout: being unable to move cards doesn't refuse it.
+    const list = await call(pub.stub, null, "GET", "/record/board?layout=list");
+    expect(list.status).toBe(200);
+    expect(list.body).toMatchObject({ layout: "list", cards: [], next: null });
     const priv = await repo("private", fakes());
     expect((await call(priv.stub, null, "GET", "/record")).status).toBe(404);
   });

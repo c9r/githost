@@ -35,6 +35,7 @@ import * as IssuesReach from "../issues/issues-reach.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RecordBoard from "./record-board.ts";
+import * as RecordList from "./record-list.ts";
 import * as RecordPeople from "./record-people.ts";
 import * as RecordSchema from "./record-schema.ts";
 import * as RecordSql from "./record-sql.ts";
@@ -1068,6 +1069,23 @@ function board(
   );
 }
 
+/** GET /record/board?layout=list: a roadmap's list of the project's cards (record-list.ts). */
+function list(
+  access: Repo.ContextAccess,
+  project: string,
+  now: number,
+  ask: RecordList.ListAsk,
+): Record_.BoardList {
+  const { sql } = access.context;
+  if (project !== "" && RecordSql.selectProject(sql, project) === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: `no project at ${project}`,
+    });
+  return RecordList.readList(sql, project, issuesFolderOf(sql), now, ask);
+}
+
 /** GET /record/similar: open issue files with titles like `title` (closed by the root's schema). */
 function similar(access: Repo.ContextAccess, title: string): Record_.Similar {
   const { sql } = access.context;
@@ -1083,6 +1101,7 @@ export {
   put,
   issuesFolderOf,
   board,
+  list,
   similar,
   refsMoved,
   compute,
