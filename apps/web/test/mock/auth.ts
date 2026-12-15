@@ -49,6 +49,18 @@ const OAUTH_REQUEST = {
   resource: "http://127.0.0.1/mcp",
 };
 
+/** The one connection the person has: c1, ended by DELETE. */
+const CONNECTION = {
+  id: "c1",
+  clientId: "https://app.example/oauth/client.json",
+  clientName: "Notes app",
+  redirectUri: "https://app.example/callback",
+  scopes: ["mcp"],
+  createdAt: Date.UTC(2026, 11, 1),
+  lastUsedAt: null,
+  endsAt: Date.UTC(2026, 11, 31),
+};
+
 /** auth's service routes: sign-in info (joining closed), and OAuth consent's request and answer. */
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -66,6 +78,10 @@ export default {
             { status: 410, headers: { "content-type": "application/json" } },
           )
         : json(JSON.stringify(OAUTH_REQUEST));
+    if (request.method === "GET" && path === "/service/connections")
+      return json(JSON.stringify({ connections: [CONNECTION] }));
+    if (request.method === "DELETE" && path === "/service/connections/c1")
+      return new Response(null, { status: 204 });
     if (request.method === "POST" && path === "/service/oauth/consent") {
       const body = (await request.json()) as { approve: boolean };
       return json(
