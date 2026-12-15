@@ -171,7 +171,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 0,
     summary:
-      "The agents a personal token (or a session it opened) made or issued a token for, by id (?after=&limit=, ≤100 a page), live or revoked token: the account itself, on a full credential.",
+      "The agents a personal token (or a session it opened) made, issued a token for or changed the grant of, by id (?after=&limit=, ≤100 a page), live or revoked token: the account itself, on a full credential.",
   },
   {
     aspect: "credential",
@@ -427,9 +427,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/grant",
     accepts: [principal, service(["api"], "admin")],
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "Set the agent's grant, wider or narrower, on the version read (409 once it has changed): its person owner, or an owner of its organization (its Tenant, 1), on a full credential or their token with agents: write for it, which the old grant and the new both fit inside. Never the agent, a session's token or a connector. Within its creator's when that's an agent (its GET /grant, 1). Or S(api, admin), a site administrator's restore: set once while it has the restore's empty grant (409 after). The new version reaches its home Tenant (1) before this answers.",
+      "Set the agent's grant, wider or narrower, on the version read (409 once it has changed): its person owner, or an owner of its organization (its Tenant, 1), on a full credential or their token with agents: write for it, which the old grant and the new both fit inside. Never the agent, a session's token or a connector. Within its creator's when that's an agent (its GET /grant, 1), and recorded under the caller's token (their Account, 1). Or S(api, admin), a site administrator's restore: set once while it has the restore's empty grant (409 after). The new version reaches its home Tenant (1) before this answers.",
   },
   {
     aspect: "agents",

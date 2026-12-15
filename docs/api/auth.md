@@ -222,7 +222,7 @@ Tokens**. An agent makes its own with its full token, and its owner may make the
   `paths` narrows them to folders and files ([Path grants](#path-grants)).
 - `DELETE /api/v3/user/tokens/:id` → `204`; the token stops working on the next request. A revoked or expired token stays in the list for 90 days after it ended, then it's deleted ([Data retention](../selfhost/retention.md)).
 - `GET /api/v3/user/tokens/:id/agents?after=&limit=` → `{"agents": [{"login", "id", "at"}], "next"}`:
-  the agents this token, or a session it opened, made or issued a token for, 100 at most a page.
+  the agents this token, or a session it opened, made, issued a token for or changed the grant of, 100 at most a page.
   It answers for a revoked token too. A person's own session or full-access token reads it.
 - `GET/POST /api/v3/users/:agent/tokens`, `DELETE …/:id`: the same for an agent, by its owner
   (or the owners of the org that owns it, or an administrator).

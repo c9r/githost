@@ -727,6 +727,21 @@ describe("setting an organization's agent's grant", () => {
     }
   });
 
+  it("is recorded under the token that sets it, and only when it changes", async () => {
+    const owner = await signedIn("person");
+    const { id } = await makeAgent(owner, "deployer");
+    const full = await fullToken();
+    const fine = await makeToken("person");
+    const bearer = await sealFor(ACCOUNTS.person, full.token);
+    expect((await set(id, bearer, GRANT)).status).toBe(200);
+    expect((await set(id, bearer, WIDER, 7)).status).toBe(409);
+    expect(await recorded(full.tokenId)).toEqual([]);
+    expect((await set(id, fine.seal, WIDER)).status).toBe(200);
+    expect(await recorded(fine.tokenId)).toEqual([id]);
+    expect((await set(id, bearer, null, 1)).status).toBe(200);
+    expect(await recorded(full.tokenId)).toEqual([id]);
+  });
+
   it("is refused to the agent, its sessions, connectors, other tokens and anyone who isn't an owner", async () => {
     const owner = await signedIn("person");
     const { id, token } = await makeAgent(owner, "deployer");

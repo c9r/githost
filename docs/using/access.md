@@ -112,7 +112,8 @@ repositories, it can:
 
 It can't restore a revoked agent, and it can't touch an agent whose grant is wider than the token or
 that has none. It works only while you own the organization. Revoking the token leaves its agents
-working; `GET /api/v3/user/tokens/<id>/agents` lists them, so you can decide about each.
+working, with the grants it gave them. `GET /api/v3/user/tokens/<id>/agents` lists every agent it made,
+issued a token for or changed the grant of, so you can decide about each.
 
 The tokens of agents you started are under **Settings › Agents**; see [Agents](agents.md).
 
@@ -132,9 +133,10 @@ rest. Remove whatever you don't recognize.
    methods**, then revoke tokens you didn't make under **Settings › Tokens**.
 3. **Connected apps.** End any you didn't approve under **Settings › Connections**. An app keeps its
    access when the token is revoked.
-4. **Agents.** A full-access token can make agents, replace their tokens, and restore ones you revoked.
-   They go on working once it's revoked. `GET /api/v3/user/tokens/<id>/agents` lists the ones it made
-   or issued a token for. Look too under
+4. **Agents.** A full-access token can make agents, change their grants, replace their tokens, and
+   restore ones you revoked.
+   They go on working once it's revoked. `GET /api/v3/user/tokens/<id>/agents` lists the ones it made,
+   issued a token for or changed the grant of: check each one's grant. Look too under
    **Settings › Agents**, and each organization's **Agents** page if you own one. Revoking an agent
    revokes the agents it made too. Check the tokens of the agents you keep.
 5. **Runners.** Remove any you didn't register under **Settings › Runners**, and in the settings of

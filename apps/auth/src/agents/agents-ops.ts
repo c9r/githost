@@ -296,7 +296,8 @@ const grantChanged = (message: string): HttpError =>
  * organization's agents: then the grant it has and the one it's given both fit inside the token, so
  * neither is null. Never the agent itself, a session's token or a connector. When an agent made it,
  * the grant fits inside that agent's (1). `version` is the one the caller read, 409 once it's
- * changed, so nobody's change is lost under another's.
+ * changed, so nobody's change is lost under another's. The agent is recorded under the caller's token
+ * (their Account, 1) before its grant changes: what a token leaves behind is there to find.
  *
  * The version goes up, the fact is recorded with the row, and the home Tenant is delivered it (1)
  * before this answers. When that call fails, the change stands and its delivery is queued. Until it
@@ -330,30 +331,38 @@ async function setGrant(
       type: "forbidden",
       message: "Only an agent's owner sets its grant",
     });
-  if (body.version === null)
-    throw invalid("version: the grant's version you read");
+  const { version } = body;
+  if (version === null) throw invalid("version: the grant's version you read");
   if (within !== undefined) requireWithinToken(within, body.grant);
   const creator = await creatorGrant(access);
-  // Nothing is awaited from here to the write.
-  if (context.entity.retiredAt !== null)
-    throw new HttpError({
-      status: 409,
-      type: "retired",
-      message: "This agent is retired for good: make a new one",
-    });
-  const current = AgentsSql.selectGrant(sql, entity.accountId);
-  if (current === undefined) throw notAnAgent();
-  if (current.version !== body.version)
-    throw grantChanged(
-      "This agent's grant changed since you read it (version " +
-        String(current.version) +
-        " now, not " +
-        String(body.version) +
-        "): read it again",
-    );
-  if (within !== undefined) requireInReach(context, within);
-  requireWithinCreator(context, creator, body.grant);
-  if (sameGrant(current.grant, body.grant)) return current;
+  const judge = (): Agents.GrantView => {
+    if (context.entity.retiredAt !== null)
+      throw new HttpError({
+        status: 409,
+        type: "retired",
+        message: "This agent is retired for good: make a new one",
+      });
+    const held = AgentsSql.selectGrant(sql, entity.accountId);
+    if (held === undefined) throw notAnAgent();
+    if (held.version !== version)
+      throw grantChanged(
+        "This agent's grant changed since you read it (version " +
+          String(held.version) +
+          " now, not " +
+          String(version) +
+          "): read it again",
+      );
+    if (within !== undefined) requireInReach(context, within);
+    requireWithinCreator(context, creator, body.grant);
+    return held;
+  };
+  const read = judge();
+  if (sameGrant(read.grant, body.grant)) return read;
+  const tokenId = tokenUsed(access);
+  if (tokenId !== null)
+    await recordTokenAgent(access, principal.id, tokenId, entity.accountId);
+  // Judged again after that call, and nothing is awaited from here to the write.
+  const current = judge();
   return await writeGrant(access, current.version, body.grant, now);
 }
 
