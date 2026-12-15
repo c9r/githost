@@ -34,9 +34,9 @@ export const EVENTS: readonly HookEvent[] = [
   ...ISSUE_ACTIONS.map((a) => `issues.${a}` as const),
 ];
 
-/** Whether `h` reacts to an issue's `action`. */
-export const reactsToIssue = (h: RegisteredHook, action: string): boolean =>
-  h.event === "issues" || h.event === `issues.${action}`;
+/** Whether `h` reacts to `event`: `issues.labeled`, and so `issues`. */
+export const reactsTo = (h: RegisteredHook, event: string): boolean =>
+  h.event === event || h.event === event.split(".")[0];
 
 /** A registered hook's matcher and identity, as stored (register.ts runs once to collect them). */
 export interface RegisteredHook {
@@ -319,7 +319,7 @@ export interface SandboxPushedInput {
 }
 
 /** What an `issues` hook reacts to: GitHub's `issues` webhook payload, as githost's webhooks send it. */
-export interface SandboxIssueInput {
+export interface SandboxEventInput {
   /** The event with its action: `issues.labeled`. */
   event: string;
   /** The issue's number: a notice's key when the hook gives none. */

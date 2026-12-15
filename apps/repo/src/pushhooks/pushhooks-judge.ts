@@ -592,7 +592,7 @@ async function judge(x: JudgeInput): Promise<Verdict> {
   return verdict();
 }
 
-export type { JudgeInput, Leaf, Update };
+export type { JudgeInput, Leaf, Registered, Update };
 export {
   engineHooksOf,
   judge,
@@ -600,5 +600,6 @@ export {
   keepComments,
   matchers,
   refMatches,
+  register,
   specOf,
 };

@@ -7,12 +7,13 @@ import * as PushHooksSql from "./pushhooks-sql.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { webhookEvents } from "@githost/github-shapes/webhooks";
-import { reactsToIssue } from "@githost/hooks/types";
+import { reactsTo } from "@githost/hooks/types";
 import type * as Events from "../events/events.ts";
-import type * as PushHooksIssues from "./pushhooks-issues.ts";
+import type * as PushHooksEvents from "./pushhooks-events.ts";
 import {
   SKIP_OPTION,
   type Landing,
+  type RegistrationWrite,
   type Start,
   type Verdict,
 } from "./pushhooks.ts";
@@ -72,10 +73,7 @@ function recordVerdict(
   if (v.registered) PushHooksSql.countRegistering(sql, now);
 }
 
-/**
- * Write the verdict's registration if its ref's update applied, in that update's transaction, with
- * who landed it.
- */
+/** Write the verdict's registration if `landing` is its ref's update, in that update's transaction. */
 function registerIfApplied(
   sql: SqlStorage,
   v: Verdict,
@@ -84,7 +82,17 @@ function registerIfApplied(
 ): void {
   if (v.registration?.ref === landing.ref)
     register(sql, v.registration, landing, now);
+}
+
+/**
+ * Write a registration with who landed it.
+ */
+function register(
+  sql: SqlStorage,
+  write: RegistrationWrite,
   landing: Landing,
+  now: number,
+): void {
   PushHooksSql.writeRegistration(sql, write, landing, now);
   PushHooksSchedule.plan(sql, write.registration, now);
 }
@@ -106,10 +114,10 @@ function recorded(
   const action = issueActionOf(event);
   if (action === null) return;
   const reg = PushHooksSql.selectRegistration(sql)?.registration ?? null;
-  if (reg === null || !reg.hooks.some((h) => reactsToIssue(h, action))) return;
-  QueueSql.enqueue<PushHooksIssues.IssueMessage>(
+  if (reg === null || !reg.hooks.some((h) => reactsTo(h, `issues.${action}`))) return;
+  QueueSql.enqueue<PushHooksEvents.EventMessage>(
     sql,
-    { type: "pushhooks/issue", seq, attempt: 1 },
+    { type: "pushhooks/event", seq, attempt: 1 },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
   );
 }
@@ -140,6 +148,7 @@ export {
   optionRefusal,
   recorded,
   recordVerdict,
+  register,
   registerIfApplied,
   startOf,
 };

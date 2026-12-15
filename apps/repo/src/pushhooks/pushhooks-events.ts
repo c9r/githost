@@ -4,19 +4,18 @@
 // act through `$` as a `pushed` hook does, but as whoever landed register.ts
 // (pushhooks-landing.ts): the act that set them off is someone else's, who didn't write the code.
 //
-// `pushhooks/issue`, one event: whether whoever did it can write here (can() 1), its payload's names
-// (directory 1), the leaf's /issue (1), then the notices' logins and readers (≤ 5), and, when a
-// hook comments, whoever landed the file (can() ≤ 1).
-// Each schedules itself again when a call fails that may pass, up to TRIES; the last
-// records its runs as failed.
+// work; the work itself is the overlap index's, local SQL), the leaf's /event (1). A draft release's
+// asks whether whoever landed the file may see it (1). Each hook's run is recorded once however often this runs, and what it
+// It schedules itself again when a call fails that may pass, up to TRIES; the last try records its
+// runs as failed.
 //
 // What sets nothing off: what someone who can't write here did, unless the hook says
 // `from: "anyone"`; what no account did (pushhooks-ops.ts recorded); and nothing a hook does is an
 // `issues` event, since a comment isn't one.
-import { hooksService, reactToIssue } from "@githost/hooks/client";
+import { hooksService, reactToEvent } from "@githost/hooks/client";
 import { HOOKS_WALL_MS } from "@githost/hooks/contract";
 import {
-  reactsToIssue,
+  reactsTo,
   type HookEvent,
   type Registration,
   type RunCause,
@@ -38,17 +37,33 @@ import type { Landing } from "./pushhooks.ts";
 /** Tries of one message when a call it makes doesn't answer. */
 const TRIES = 11;
 
-interface IssueMessage {
-  readonly type: "pushhooks/issue";
+interface EventMessage {
+  readonly type: "pushhooks/event";
   /** The event, in the repository's log. */
   readonly seq: number;
   /** This try, from 1. */
   readonly attempt: number;
 }
 
+/** Queue `m`'s next try: a minute on, doubling, at most half an hour. */
+function again(context: Repo.Context, m: EventMessage): void {
+  context.storage.transactionSync(() =>
+    QueueSql.enqueue<EventMessage>(
+      context.sql,
+      { ...m, attempt: m.attempt + 1 },
+      {
+        priority: Queue.PRIORITY_BACKGROUND,
+        scheduled:
+          Date.now() + Math.min(30 * 60_000, 60_000 * 2 ** (m.attempt - 1)),
+      },
+    ),
+  );
+}
+
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
+/** An issue's event, and what it's called. */
 interface IssueEvent {
   readonly ev: Events.Val;
   /** `labeled`. */
@@ -96,7 +111,7 @@ async function react(
   payload: Record<string, unknown>,
 ): Promise<CheckedReaction[]> {
   const names = hooks.map((i) => reg.hooks[i]?.name ?? `#${String(i)}`);
-  const answer = await reactToIssue(
+  const answer = await reactToEvent(
     context.ports.hooks ?? hooksService(context.env.HooksService),
     {
       key: storageKey(context.entity.repoId),
@@ -144,10 +159,10 @@ async function writerOf(
       };
 }
 
-/** pushhooks/issue: never lets a throw out. */
-async function receiveIssue(
+/** pushhooks/event: never lets a throw out. */
+async function receiveEvent(
   access: Repo.ContextAccess,
-  m: IssueMessage,
+  m: EventMessage,
 ): Promise<void> {
   const { context } = access;
   const { sql } = context;
@@ -160,7 +175,7 @@ async function receiveIssue(
   const key = `event:${String(m.seq)}`;
   const done = PushHooksSql.selectPushedApplied(sql, key);
   const matched = reg.hooks.flatMap((h, i) =>
-    reactsToIssue(h, e.action) && !done.has(h.name) ? [i] : [],
+    reactsTo(h, e.name) && !done.has(h.name) ? [i] : [],
   );
   if (matched.length === 0) return;
   const landed = PushHooksSql.selectLanding(sql);
@@ -260,14 +275,12 @@ const DID: Readonly<Record<string, string>> = {
   demilestoned: "took the milestone off",
 };
 
-const issuePolicies: Queue.Policies<IssueMessage> = {
-  "pushhooks/issue": {
+const eventPolicies: Queue.Policies<EventMessage> = {
+  "pushhooks/event": {
     kind: "must-not-be-lost",
-    why: "An `issues` hook's reaction to one event, off the write that made it: who did it, the payload's names, the leaf's /issue, the notices' readers and who a comment is written as, then its effects applied once per hook. Records a failure on the hook's runs and schedules its own retry; never throws.",
-    // Who did it 1, names 1, the leaf 1, readers 1 + 4, whoever landed it 1.
-    cost: 9,
+    // whoever landed the file 1.
+    cost: 6,
   },
 };
 
-export type { IssueMessage };
-export { issuePolicies as policies, receiveIssue };
+export type { EventMessage };

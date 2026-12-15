@@ -5,7 +5,7 @@ import type { Fetcher } from "@cloudflare/workers-types";
 import {
   ROUTES,
   type HooksAnswer,
-  type IssueRequest,
+  type EventRequest,
   type PushedRequest,
   type PushRequest,
   type RegisterRequest,
@@ -52,7 +52,7 @@ function isAnswer(v: unknown): v is HooksAnswer {
 async function post(
   hooks: HooksService,
   path: string,
-  body: RegisterRequest | PushRequest | PushedRequest | IssueRequest,
+  body: RegisterRequest | PushRequest | PushedRequest | EventRequest,
 ): Promise<HooksAnswer> {
   const t = Date.now();
   try {
@@ -103,10 +103,10 @@ export function react(
   return post(hooks, ROUTES.pushed, req);
 }
 
-/** React to something that happened to an issue. */
-export function reactToIssue(
+/** React to something that happened in the repository. */
+export function reactToEvent(
   hooks: HooksService,
-  req: IssueRequest,
+  req: EventRequest,
 ): Promise<HooksAnswer> {
-  return post(hooks, ROUTES.issue, req);
+  return post(hooks, ROUTES.event, req);
 }

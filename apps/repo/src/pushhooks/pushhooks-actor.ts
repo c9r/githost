@@ -33,7 +33,7 @@ import * as RecordWrites from "../record/record-writes.ts";
 import type * as Repo from "../repo/repo.ts";
 import { type CheckedReaction, checkPushed } from "./pushhooks-check.ts";
 import * as PushHooksEffects from "./pushhooks-effects.ts";
-import * as PushHooksIssues from "./pushhooks-issues.ts";
+import * as PushHooksEvents from "./pushhooks-events.ts";
 import * as PushHooksLanding from "./pushhooks-landing.ts";
 import * as PushHooksJudge from "./pushhooks-judge.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
@@ -70,6 +70,7 @@ type NamedUpdate = PushedMessage & {
 type PushHooksMessage =
   | PushedMessage
   | PushHooksEffects.CommentFileMessage
+  | PushHooksEvents.EventMessage;
 
 /** The `pushed` hooks of `reg` that react to an update of `ref`, by index. */
 function pushedHooks(reg: Registration, ref: string): number[] {
@@ -417,11 +418,13 @@ function receivePushHooksMessage(
   };
   switch (message.type) {
     case "pushhooks/comment-file":
+    case "pushhooks/event":
+      return PushHooksEvents.receiveEvent(access, message);
   }
 }
 
 const pushHooksPolicies: Queue.Policies<PushHooksMessage> = {
-  ...PushHooksIssues.policies,
+  ...PushHooksEvents.policies,
   "pushhooks/pushed": {
     kind: "must-not-be-lost",
     why: "A `pushed` hook's reaction to one ref update, off the write that moved it: the engine's change lists, the leaf's /pushed, the notices' readers, then its effects applied once per hook. Records a failure on the hook's runs and schedules its own retry; never throws.",

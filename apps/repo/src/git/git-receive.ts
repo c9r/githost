@@ -508,7 +508,7 @@ function applyReceive(
           "githost: the repository's push hooks changed during this push; push again",
         ],
       );
-    const hookLines = PushHooksOps.messagesOf(hooked);
+    const hookLines = [...PushHooksOps.messagesOf(hooked)];
     const hookRefused = new Map(hooked?.refused ?? []);
     // Every run the leaf made is recorded, and a new register.ts counted, whatever then applies.
     if (hooked !== null)
@@ -616,6 +616,14 @@ function applyReceive(
       const registered = applied.find(
         (u) => u.name === hooked.registration?.ref,
       );
+      const note =
+        registered === undefined
+          ? null
+          : PushHooksLanding.landingNote(
+              hooked.registration?.registration ?? null,
+              carried,
+            );
+      if (note !== null) hookLines.push(note);
       PushHooksOps.registerIfApplied(
         sql,
         hooked,

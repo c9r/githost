@@ -2190,6 +2190,7 @@ describe("push hooks on a push", () => {
     event: "push",
     ref: null,
     paths: ["**"],
+    from: null,
     content: false,
     partial: false,
     catches: false,

@@ -103,25 +103,19 @@ interface Carried {
   readonly scopes: Readonly<Record<string, "read" | "write">> | null;
   /** It writes only some branches or paths. */
   readonly narrowed: boolean;
+  /** An agent's makers, each of whom caps what it may do; [] for a person. */
+  readonly chain: readonly Repo.AccountId[];
 }
 
 /** How the registered register.ts got onto the default branch. */
 interface Landing {
-  readonly by: Repo.Actor | null;
-  readonly login: string | null;
-  readonly chain: readonly Repo.AccountId[];
-  /** Null: not recorded. */
-  readonly carried: Carried | null;
+  /** The act that landed it: whom its hooks act for. */
+  readonly act: Acts.Def;
   readonly ref: string;
   readonly old: string;
   readonly new: string;
-  /** The pull request it merged through. */
-  readonly pull: {
-    readonly number: number;
-    /** Its head as merged: its own commits, before a squash or a rebase rewrote them. */
-    readonly head: string;
-    readonly fork: boolean;
-  } | null;
+  /** The pull request it merged through, by number. */
+  readonly pull: number | null;
 }
 
 /** One stored run, as GET /push-hooks lists it. */
@@ -135,6 +129,7 @@ interface RunRow extends Run {
 interface Landed {
   readonly by: string | null;
   readonly pull: number | null;
+  /** Why its hooks on events can't comment, as far as how it landed decides it. */
   readonly problem: string | null;
 }
 

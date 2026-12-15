@@ -1,4 +1,4 @@
-// `issues` hooks in the Workers runtime (pushhooks-issues.ts, pushhooks-landing.ts): the Repo object
+// `issues` hooks in the Workers runtime (pushhooks-events.ts, pushhooks-landing.ts): the Repo object
 // with fake ports, and a hooks leaf that runs the real sandbox runtime on a register() written here,
 // so a hook sees what githost sends and its effects go through every check. Covers: a comment by
 // whoever landed the file, once however often the message runs; who sets a hook off (a stranger, a
@@ -14,20 +14,25 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
+import type { HookChanges } from "@githost/engine/contract";
 import type { HooksService } from "@githost/hooks/client";
 import { sandboxRuntime } from "@githost/hooks/sandbox";
-import type { SandboxIssueInput } from "@githost/hooks/types";
+import type { SandboxEventInput } from "@githost/hooks/types";
 import { EVENTS, ISSUE_ACTIONS } from "@githost/hooks/types";
 import type { Account } from "@githost/github-shapes/users";
 import { webhookEvents } from "@githost/github-shapes/webhooks";
 import type { Sub } from "@githost/lib/claims";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import type * as Issues from "../src/issues/issues.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
 import { checkRegistered } from "../src/pushhooks/pushhooks-check.ts";
-import * as PushHooksIssues from "../src/pushhooks/pushhooks-issues.ts";
+import * as PushHooksEvents from "../src/pushhooks/pushhooks-events.ts";
 import * as PushHooksLanding from "../src/pushhooks/pushhooks-landing.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import type { Landing } from "../src/pushhooks/pushhooks.ts";
+import * as PushHooksWrite from "../src/pushhooks/pushhooks-write.ts";
+import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as RefsSql from "../src/refs/refs-sql.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import { RepoDomain } from "../src/repo/repo-domain.ts";
 import type { Role } from "../src/repo/actions.ts";
@@ -88,6 +93,8 @@ interface World {
   /** Make the leaf fail to answer. */
   readonly names: { down: boolean };
   readonly asked: Readonly<Record<string, unknown>>[];
+  /** What a branch holds in `.githost/`, as the engine's push-hooks answers it. */
+  readonly githost: { here: HookChanges["githost"] };
 }
 
 let nextRepo = 8_100;
@@ -134,13 +141,24 @@ async function inWorld<T>(
       const log: string[] = [];
       const names = { down: false };
       const asked: Readonly<Record<string, unknown>>[] = [];
+      const githost: World["githost"] = { here: undefined };
       const hooks: HooksService = {
-        fetch: async (_url, init) => {
+        fetch: async (url, init) => {
           log.push("leaf");
+          if (url.endsWith("/register"))
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                ran: true,
+                ms: 1,
+                result: await sandboxRuntime().register({ register }),
+              }),
+            };
           const body = JSON.parse(init.body) as {
-            readonly input: SandboxIssueInput;
+            readonly input: SandboxEventInput;
           };
-          const result = await sandboxRuntime().issue({ register }, body.input);
+          const result = await sandboxRuntime().event({ register }, body.input);
           return {
             ok: true,
             status: 200,
@@ -208,6 +226,11 @@ async function inWorld<T>(
             ) => {
               log.push("engine " + action);
               asked.push(params);
+              if (action === "push-hooks")
+                return {
+                  ok: true as const,
+                  value: { refs: [], githost: githost.here } as A,
+                };
               return { ok: false as const, status: 503, message: "down" };
             },
           },
@@ -219,6 +242,7 @@ async function inWorld<T>(
         log,
         names,
         asked,
+        githost,
       });
     },
   );
@@ -237,13 +261,14 @@ const withRole = (by: Issues.Acting, role: Role): Issues.Acting => ({
   act: { ...by.act, role },
 });
 
-/** ada landed it, signed in. */
-const LANDED: Landing = {
-  by: { accountId: ADMIN, ownerId: null },
-  login: "ada",
-  chain: [],
-  carried: { kind: "signed-in", id: null, scopes: null, narrowed: false },
-};
+/** `by`, with a credential that can't write contents. */
+const cantPush = (by: Issues.Acting): Issues.Acting => ({
+  ...by,
+  act: {
+    ...by.act,
+    credential: { ...by.act.credential, scopes: { issues: "write" } },
+  },
+});
 
 /** `who` landed it, signed in, or as `over` says. */
 const landedBy = (who: number, over: Partial<Acts.Def> = {}): Landing => ({
@@ -298,22 +323,22 @@ function bug(w: World, who: number): void {
   );
 }
 
-const queued = (w: World, type: string): PushHooksIssues.IssueMessage[] =>
+const queued = (w: World, type: string): PushHooksEvents.EventMessage[] =>
   w.access.context.sql
     .exec<{ payload: string }>(
       "SELECT payload FROM actor_queue WHERE type = ? ORDER BY messageId",
       type,
     )
     .toArray()
-    .map((r) => JSON.parse(r.payload) as PushHooksIssues.IssueMessage);
+    .map((r) => JSON.parse(r.payload) as PushHooksEvents.EventMessage);
 
 /** Run every reaction queued so far. */
 async function react(w: World): Promise<void> {
-  const all = queued(w, "pushhooks/issue");
+  const all = queued(w, "pushhooks/event");
   w.access.context.sql.exec(
-    "DELETE FROM actor_queue WHERE type = 'pushhooks/issue'",
+    "DELETE FROM actor_queue WHERE type = 'pushhooks/event'",
   );
-  for (const m of all) await PushHooksIssues.receiveIssue(w.access, m);
+  for (const m of all) await PushHooksEvents.receiveEvent(w.access, m);
 }
 
 const comments = (w: World): { by: number | null; body: string }[] =>
@@ -337,11 +362,11 @@ describe("a hook on an issue", () => {
     const got = await inWorld(onBug, async (w) => {
       await land(w, onBug);
       bug(w, WRITER);
-      const [m] = queued(w, "pushhooks/issue");
+      const [m] = queued(w, "pushhooks/event");
       await react(w);
       const calls = w.log.splice(0);
       if (m === undefined) throw new Error("nothing queued");
-      await PushHooksIssues.receiveIssue(w.access, m);
+      await PushHooksEvents.receiveEvent(w.access, m);
       return { comments: comments(w), runs: runs(w), calls, again: w.log };
     });
     expect(got.comments).toEqual([
@@ -428,9 +453,9 @@ describe("a hook on an issue", () => {
     const got = await inWorld(any, async (w) => {
       await land(w, any);
       bug(w, -1);
-      const before = queued(w, "pushhooks/issue").length;
+      const before = queued(w, "pushhooks/event").length;
       bug(w, STRANGER);
-      return [before, queued(w, "pushhooks/issue").length];
+      return [before, queued(w, "pushhooks/event").length];
     });
     expect(got).toEqual([0, 2]);
   });
@@ -440,7 +465,7 @@ describe("a hook on an issue", () => {
       await land(w, onBug);
       bug(w, WRITER);
       await react(w);
-      return [comments(w).length, queued(w, "pushhooks/issue").length];
+      return [comments(w).length, queued(w, "pushhooks/event").length];
     });
     expect(got).toEqual([1, 0]);
   });
@@ -451,10 +476,10 @@ describe("a hook on an issue", () => {
       w.names.down = true;
       bug(w, WRITER);
       await react(w);
-      const [next] = queued(w, "pushhooks/issue");
+      const [next] = queued(w, "pushhooks/event");
       const early = runs(w);
       if (next === undefined) throw new Error("not tried again");
-      await PushHooksIssues.receiveIssue(w.access, { ...next, attempt: 11 });
+      await PushHooksEvents.receiveEvent(w.access, { ...next, attempt: 11 });
       return { attempt: next.attempt, early, runs: runs(w) };
     });
     expect(got.attempt).toBe(2);
@@ -487,12 +512,10 @@ describe("what register.ts may write", () => {
         commented: comments(w).length > 0,
       };
     });
-  const token = (
-    scopes: Readonly<Record<string, "read" | "write">>,
-  ): Landing => ({
-    ...LANDED,
-    carried: { kind: "token", id: "t-1", scopes, narrowed: false },
-  });
+  const token = (scopes: Readonly<Record<string, "read" | "write">>): Landing =>
+    landedBy(ADMIN, {
+      credential: { kind: "token", id: "t-1", scopes, refs: [], paths: [] },
+    });
 
   it("is what whoever landed it could do now", async () => {
     const ok = await attempt(LANDED);
@@ -515,6 +538,34 @@ describe("what register.ts may write", () => {
     // Landed by no one githost can name.
     const unknown = await attempt({ ...LANDED, act: Acts.nobody });
     expect(unknown.commented).toBe(false);
+  });
+
+  it("is said to whoever lands it with a credential that can't comment", async () => {
+    const { act } = token({ contents: "write" });
+    const notes = await Promise.all(
+      [onBug, ((on) => on("push", function p() {})) satisfies Register].map(
+        async (register) => {
+          const hooks = checkRegistered(
+            await sandboxRuntime().register({ register }),
+          );
+          if ("error" in hooks) throw new Error(hooks.error);
+          const reg = {
+            tree: "c".repeat(40),
+            bundle: BUNDLE,
+            hooks: hooks.map((h) => ({ ...h, module: "register.ts" })),
+            builtins: { "keep-comments": null },
+          };
+          return [
+            PushHooksLanding.landingNote(reg, carried),
+            PushHooksLanding.landingNote(reg, LANDED.carried),
+          ];
+        },
+      ),
+    );
+    expect(notes).toEqual([
+      [expect.stringContaining("without issues: write"), null],
+      [null, null],
+    ]);
   });
 });
 
@@ -541,6 +592,103 @@ describe("a landing", () => {
       return [write(BUNDLE, null), write("d".repeat(40), "new")];
     });
     expect(got).toEqual(["ada", "wren"]);
+  });
+});
+
+describe("making another branch the default", () => {
+  const TREE = "d".repeat(40);
+  /** ada, with the branch `next` at NEW and main at OLD. */
+  const ready = (w: World): Repo.ContextAccess => {
+    const { sql } = w.access.context;
+    for (const [name, oid] of [
+      ["refs/heads/main", OLD],
+      ["refs/heads/next", NEW],
+    ] as const)
+      RefsSql.apply(
+        sql,
+        [{ name, old: ZERO_OID, new: oid }],
+        { by: null, kind: "user", reason: "push", session: null, chain: [] },
+        1,
+        false,
+      );
+    return {
+      ...w.access,
+      iss: "auth",
+      claims: {
+        kind: "user",
+        id: ADMIN,
+        login: "ada",
+        token: null,
+        owner: null,
+        chain: [],
+        grantVersion: null,
+        credential: { kind: "signed-in" },
+        session: null,
+      },
+    };
+  };
+
+  it("registers its register.ts, landed by whoever switched it", async () => {
+    const got = await inWorld(onBug, async (w) => {
+      await land(w, onBug, landedBy(WRITER));
+      const access = ready(w);
+      w.githost.here = {
+        ref: "refs/heads/next",
+        tree: TREE,
+        outside: true,
+        register: {
+          oid: "e".repeat(40),
+          source: "export function register() {}",
+        },
+      };
+      const s = await PushHooksWrite.judgeSwitch(access, "next", 5);
+      if ("refused" in s) throw new Error(s.refused);
+      PushHooksWrite.commitSwitch(access, s, LANDED.act, 5);
+      const { sql } = access.context;
+      return {
+        asked: w.asked[0],
+        tree: PushHooksSql.selectRegistration(sql)?.registration.tree,
+        landed: PushHooksSql.selectLanding(sql),
+      };
+    });
+    expect(got.asked).toEqual({
+      commands: [["refs/heads/next", ZERO_OID, NEW]],
+      head: ["refs/heads/next"],
+    });
+    expect(got.tree).toBe(TREE);
+    expect(got.landed).toMatchObject({
+      act: { accountId: ADMIN, login: "ada" },
+      ref: "refs/heads/next",
+      old: OLD,
+      new: NEW,
+    });
+  });
+
+  it("leaves no hooks when it has none, and is refused when they don't load", async () => {
+    const got = await inWorld(onBug, async (w) => {
+      await land(w, onBug);
+      const access = ready(w);
+      w.githost.here = {
+        ref: "refs/heads/next",
+        tree: TREE,
+        outside: true,
+        register: { oid: "e".repeat(40), source: "export const = 1" },
+      };
+      const broken = await PushHooksWrite.judgeSwitch(access, "next", 5);
+      w.githost.here = undefined;
+      const s = await PushHooksWrite.judgeSwitch(access, "next", 5);
+      if ("refused" in s) throw new Error(s.refused);
+      PushHooksWrite.commitSwitch(access, s, LANDED.act, 5);
+      return [broken, PushHooksSql.selectRegistration(access.context.sql)];
+    });
+    expect(got).toEqual([
+      {
+        refused: expect.stringContaining(
+          "next's hooks can't be registered",
+        ) as unknown,
+      },
+      null,
+    ]);
   });
 });
 

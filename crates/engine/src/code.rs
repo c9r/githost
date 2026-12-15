@@ -1596,6 +1596,37 @@ mod tests {
         assert_eq!(rows["y.txt"], logged_y.trim());
     }
 
+    /// `hide`: a landing's own commits, through a merge, without what the branch already had; and no
+    /// answer rather than a part of one when there are more than the walk's cap.
+    #[test]
+    fn history_hides_what_the_old_tip_reaches() {
+        let r = crate::merge::tests::Repo::new("history-hide");
+        r.commit("x.txt", "0", "base");
+        let old = r.commit("x.txt", "1", "main x");
+        r.git(&["checkout", "-q", "-b", "side", "HEAD~1"]);
+        r.commit("y.txt", "side", "side y");
+        let side_x = r.commit("x.txt", "1", "side x, the same");
+        let side_x2 = r.commit("x.txt", "2", "side x again");
+        r.git(&["checkout", "-q", "main"]);
+        r.git(&["merge", "-q", "--no-ff", "--no-edit", "side"]);
+        let new = r.head();
+        let g = r.open();
+        let ask = |more: Value| {
+            let mut o = json!({"start": [new.to_string()], "path": "x.txt"});
+            o.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let v = history(&g, &o).unwrap();
+            let oids: Vec<String> = v["commits"].as_array().unwrap().iter().map(|c| c["oid"].as_str().unwrap().to_owned()).collect();
+            (oids, v["next"].clone())
+        };
+        let hide = json!([old.to_string()]);
+        let (got, next) = ask(json!({"hide": hide}));
+        assert_eq!((got, next), (vec![side_x2.to_string(), side_x.to_string()], Value::Null));
+        let (all, _) = ask(json!({}));
+        assert!(all.len() > 2, "{all:?}");
+        let (none, next) = ask(json!({"hide": hide, "maxScan": 2}));
+        assert_eq!((none.len(), next), (0, json!("")));
+    }
+
     #[test]
     fn tree_commits_stops_at_its_cap_and_says_what_it_reached() {
         let r = crate::merge::tests::Repo::new("tree-commits-cap");

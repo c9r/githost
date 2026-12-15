@@ -7,6 +7,7 @@ import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import { PUSH_HOOKS_ROUTES } from "./pushhooks-routes.ts";
+import * as PushHooksLanding from "./pushhooks-landing.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
 import type { Landed, Landing, Listing } from "./pushhooks.ts";
 
@@ -31,17 +32,15 @@ function pageOf(url: URL): { limit: number; before: number | null } {
   return { limit, before };
 }
 
-/** Who answers for the registration, as its readers see it: names, never a credential. */
-function landedOf(
-  kept: ReturnType<typeof PushHooksSql.selectLanding>,
-): Landed | null {
-  if (kept === null || kept.landing === null) return null;
-  const { landing } = kept;
-  return {
-    by: landing.login,
-    pull: landing.pull?.number ?? null,
-    problem: PushHooksLanding.cannotComment(landing),
-  };
+/** How the registration landed, as its readers see it: names, never a credential. */
+function landedOf(landing: Landing | null): Landed | null {
+  return landing === null || landing.act.accountId === null
+    ? null
+    : {
+        by: landing.act.login,
+        pull: landing.pull,
+        problem: PushHooksLanding.cannotComment(landing.act),
+      };
 }
 
 async function routePushHooks(

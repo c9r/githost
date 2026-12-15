@@ -30,6 +30,7 @@ import {
   HOOKS_ADMIN_ONLY,
   type Carried,
   type Landing,
+  type RegistrationWrite,
   type Verdict,
 } from "./pushhooks.ts";
 
@@ -171,16 +172,94 @@ async function judgeWrite(
   return { refused: [...verdict.lines, ...why].join("\n") };
 }
 
-/** The update a judged write made, and who made it. */
-interface Landed {
-  readonly write: Pick<Refs.Write, "by" | "login" | "chain">;
+/** What making another branch the default one registers, found before the caller's transaction. */
+interface Switch {
   readonly ref: string;
-  readonly old: string;
-  readonly new: string;
-  /** The pull request it merged. */
-  readonly pull?: Landing["pull"];
-  /** What its credential carried, for a write made later than it was asked for; else the caller's. */
-  readonly carried?: Carried | null;
+  /** The tips it was read at: the old default branch's, or ZERO_OID; and the new one's. */
+  readonly from: string;
+  readonly to: string;
+  readonly judgedBy: Registration | null;
+  readonly write: RegistrationWrite;
+  readonly loaded: boolean;
+}
+
+/**
+ * The default branch is about to be `branch`, whose register.ts then counts: registered here as a
+ * push of it would be, and refused as one when it doesn't load. Only an admin switches it, who may
+ * change the hooks. Engine 1, the hooks leaf ≤ 1.
+ */
+async function judgeSwitch(
+  access: Repo.ContextAccess,
+  branch: string,
+  now: number,
+): Promise<Switch | { readonly refused: string }> {
+  const { context } = access;
+  const { sql } = context;
+  const ref = "refs/heads/" + branch;
+  const to = RefsSql.select(sql, ref)?.oid ?? ZERO_OID;
+  const from =
+    RefsSql.select(sql, "refs/heads/" + context.entity.defaultBranch)?.oid ??
+    ZERO_OID;
+  const reg = PushHooksSql.selectRegistration(sql)?.registration ?? null;
+  const got = await context.ports.engine.code<HookChanges>(
+    await grantWith(context, null, "code", []),
+    "push-hooks",
+    // As a branch just made, so the answer is its `.githost/` whole, whatever is registered.
+    { commands: [[ref, ZERO_OID, to]], head: [ref] },
+  );
+  if (!got.ok)
+    return {
+      refused: `the hooks on ${branch} couldn't be read (${got.message}); try again`,
+    };
+  const g = PushHooksJudge.engineHooksOf(got.value)?.githost;
+  const made =
+    g === undefined
+      ? {
+          write: { ref, registration: null, code: null },
+          loaded: false,
+        }
+      : await PushHooksJudge.register(
+          {
+            hooks: leafOf(context),
+            key: storageKey(context.entity.repoId),
+            now,
+          },
+          g,
+          reg,
+          PushHooksSql.selectRegistering(sql, now),
+        );
+  if (typeof made === "string")
+    return { refused: `${branch}'s hooks can't be registered: ${made}` };
+  const { write, loaded } = made;
+  return { ref, from, to, judgedBy: reg, write, loaded };
+}
+
+/** The switch's registration, inside the caller's transaction; whoever switched, by `act`, landed it. */
+function commitSwitch(
+  access: Repo.ContextAccess,
+  s: Switch,
+  act: Acts.Def,
+  now: number,
+): void {
+  const { sql } = access.context;
+  const reg = PushHooksSql.selectRegistration(sql)?.registration ?? null;
+  if (
+    (RefsSql.select(sql, s.ref)?.oid ?? ZERO_OID) !== s.to ||
+    reg?.tree !== s.judgedBy?.tree ||
+    reg?.bundle !== s.judgedBy?.bundle
+  )
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message: "the branch or the push hooks changed meanwhile; try again",
+    });
+  if (s.loaded) PushHooksSql.countRegistering(sql, now);
+  PushHooksOps.register(
+    sql,
+    s.write,
+    subject.login ?? "anonymous",
+    now,
+  );
 }
 
 /**
@@ -211,5 +290,5 @@ function commitWrite(
   PushHooksOps.registerIfApplied(sql, verdict, landing, now);
 }
 
-export type { Landed, Write, WriteJudged };
-export { commitWrite, judgeWrite, writeJudged };
+export type { Switch, Write, WriteJudged };
+export { commitSwitch, commitWrite, judgeSwitch, judgeWrite, writeJudged };

@@ -7,7 +7,7 @@
 // renamed or retyped, and a reader ignores what it doesn't know.
 import type {
   SandboxInput,
-  SandboxIssueInput,
+  SandboxEventInput,
   SandboxPushedInput,
 } from "./types.ts";
 
@@ -31,8 +31,8 @@ export interface PushedRequest extends HooksBundle {
   readonly input: SandboxPushedInput;
 }
 
-export interface IssueRequest extends HooksBundle {
-  readonly input: SandboxIssueInput;
+export interface EventRequest extends HooksBundle {
+  readonly input: SandboxEventInput;
 }
 
 /** Why a call didn't run: the wall clock, or the Loader or runtime failing. */
@@ -59,7 +59,7 @@ export const ROUTES = {
   register: "/register",
   push: "/push",
   pushed: "/pushed",
-  issue: "/issue",
+  event: "/event",
 } as const;
 
 /** The wall clock a call gets, Loader start included, before it's answered as timed out. */

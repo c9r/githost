@@ -816,7 +816,7 @@ async function queueGroup(
       judged.verdict,
       // Never a change to the hooks: judged above as no admin's, so this registers nothing.
       {
-        write: { by: null, login: null, chain: [] },
+        act: Acts.nobody,
         ref: baseRef,
         old: ask.onto,
         new: out.oid,

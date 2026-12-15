@@ -11,7 +11,7 @@ import type {
   PushedEvent,
   PushEvent,
   SandboxInput,
-  SandboxIssueInput,
+  SandboxEventInput,
   SandboxPushedInput,
   SandboxPushedResult,
   SandboxRefResult,
@@ -31,9 +31,9 @@ export interface Runtime {
     mod: ProgramModule,
     input: SandboxPushedInput,
   ): Promise<SandboxPushedResult>;
-  issue(
+  event(
     mod: ProgramModule,
-    input: SandboxIssueInput,
+    input: SandboxEventInput,
   ): Promise<SandboxPushedResult>;
 }
 
@@ -511,9 +511,9 @@ export function sandboxRuntime(): Runtime {
       );
     },
 
-    async issue(mod, input) {
+    async event(mod, input) {
       return reactions(mod, input.hooks, `#${input.number}`, (_, h) =>
-        h.event !== "issues" && h.event !== input.event
+        h.event !== input.event.split(".")[0] && h.event !== input.event
           ? null
           : // Each hook gets its own copy: freezing one must not reach the next.
             { ...structuredClone(input.payload), event: input.event },
@@ -526,7 +526,7 @@ export const RUNTIME_SOURCE = sandboxRuntime.toString();
 
 /**
  * The Dynamic Worker's main module: the runtime, then a fetch handler over register.ts with four
- * JSON routes, POST /register, /push, /pushed and /issue (program design/hooks-runtime.md: JSON,
+ * JSON routes, POST /register, /push, /pushed and /event (program design/hooks-runtime.md: JSON,
  * not RPC, between the hooks Worker and what it loads). Each answers the runtime's result as JSON; the
  * runtime never throws across it (a hook's throw is a run), so a non-2xx is the module failing.
  *
@@ -548,7 +548,7 @@ export default {
     const mod = await load();
     if (path === "/register") return Response.json(await runtime.register(mod));
     if (path === "/push") return Response.json(await runtime.push(mod, await request.json()));
-    if (path === "/issue") return Response.json(await runtime.issue(mod, await request.json()));
+    if (path === "/event") return Response.json(await runtime.event(mod, await request.json()));
     if (path === "/pushed") return Response.json(await runtime.pushed(mod, await request.json()));
     return new Response(null, { status: 404 });
   },

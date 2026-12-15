@@ -1,5 +1,5 @@
 // What a reaction's effects do, whatever set it off: a ref that moved (pushhooks-actor.ts) or an
-// issue (pushhooks-issues.ts). One set of rules: each hook's effects apply at most once for what set
+// issue (pushhooks-events.ts). One set of rules: each hook's effects apply at most once for what set
 // them off (push_hook_pushed), in one transaction with the record of its run.
 //
 // A notice goes to each named reader's Inbox (subject Hook, reason `hook`). A comment on a pull
