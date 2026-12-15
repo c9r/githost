@@ -14,6 +14,7 @@ import migration0007 from "../../migrations/record/0007-parent.sql";
 import migration0008 from "../../migrations/record/0008-renames.sql";
 import migration0009 from "../../migrations/record/0009-assigned-by.sql";
 import migration0010 from "../../migrations/record/0010-parent-from-top.sql";
+import migration0011 from "../../migrations/record/0011-changed-keys.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
@@ -32,6 +33,7 @@ const migrations: readonly Migration[] = [
     name: "parent-from-top",
     sql: migration0010,
   },
+  { aspect: "record", version: 11, name: "changed-keys", sql: migration0011 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
@@ -69,6 +71,8 @@ type FileRow = {
   /** A value that resolves two ways: the link from the file and the path from the top; else null. */
   readonly parent_rel: string | null;
   readonly parent_top: string | null;
+  /** The values its last indexed change touched (JSON; "#title", "#body"), or null: none to compare. */
+  readonly changed_keys: string | null;
 };
 
 type Table = "record_files" | "record_files_next";
@@ -77,7 +81,7 @@ const FILE_COLUMNS =
   "path, project, kind, issue, title, front, state, body, body_truncated, branch, diverged, oid, " +
   "added_sha, added_at, added_by, changed_sha, changed_at, changed_by, decided_sha, decided_at, " +
   "decided_by, known, feedback_sha, feedback_at, feedback_by, built_from, parent, " +
-  "parent_written, parent_rel, parent_top";
+  "parent_written, parent_rel, parent_top, changed_keys";
 
 // ---- meta ----
 
@@ -309,7 +313,7 @@ function putFile(sql: SqlStorage, table: Table, f: FileInput): void {
       table +
       " (" +
       FILE_COLUMNS +
-      ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     f.path,
     f.project,
     f.kind,
@@ -340,6 +344,7 @@ function putFile(sql: SqlStorage, table: Table, f: FileInput): void {
     f.parent_written,
     f.parent_rel,
     f.parent_top,
+    f.changed_keys,
   );
 }
 
@@ -386,6 +391,19 @@ function clearNext(sql: SqlStorage): void {
 }
 
 /** A rebuild's last page: the staged files replace the live ones. */
+/** The issue files among `paths` on the default branch, with what their last change touched. One read. */
+function selectIssueChanges(
+  sql: SqlStorage,
+  paths: readonly string[],
+): { path: string; project: string; changed_keys: string | null }[] {
+  return sql
+    .exec<{ path: string; project: string; changed_keys: string | null }>(
+      "SELECT path, project, changed_keys FROM record_files WHERE kind = 'issue' AND branch IS NULL AND path IN (SELECT value FROM json_each(?))",
+      JSON.stringify(paths),
+    )
+    .toArray();
+}
+
 function swapNext(sql: SqlStorage): void {
   sql.exec("DELETE FROM record_files");
   sql.exec(
@@ -1054,6 +1072,7 @@ function pruneAssignedBy(sql: SqlStorage): void {
 }
 
 export {
+  selectIssueChanges,
   settleParents,
   countComments,
   selectAssignedBy,
