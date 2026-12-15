@@ -432,7 +432,7 @@ const ACCOUNT_ROUTES: readonly AuthRoute[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "The agent reports its turns' usage; its owner's listing is told (one Queue send).",
+      "The agent reports its turns' usage; its owner's Account updates its listing.",
   },
   {
     aspect: "transcript",
