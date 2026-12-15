@@ -5212,7 +5212,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:4041",
     check:
       "/search/code repo: each named repository must be readable: Repo.search decides contents:read (issues:read/pulls:read for issue search) with fresh re-ask on refusal.",
-    system: "packages/rest/src/search.ts:194",
+    system: "packages/rest/src/search.ts:373",
     anchor: 'if ("refused" in r) {',
     status: "same",
     how: "[G-rest-165] Each named repository is asked through its own code read on the caller's claim (rest searchCode, one call a repository), and the Repo object decides the read; a refusal refuses the whole search (GitHub's 422, 404 to a stranger), as packages/rest/test/search.test.ts and apps/api/test/search.test.ts check.",
@@ -5293,7 +5293,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/v3.ts:449",
     check:
       "git/trees recursive: engine caps at 100,000 entries then `truncated`, streamed unparsed to bound Worker memory; `recursive` parsed 0/false.",
-    system: "apps/repo/src/code/code-ops.ts:810",
+    system: "apps/repo/src/code/code-ops.ts:846",
     anchor: 'return engine<CodeGitTree>(call, "object", {',
     status: "different",
     how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. git/trees: recursive for any value but 0 and false; the engine stops at GitHub's limits, 100,000 entries and 7,000,000 bytes of them, and says truncated: true. Main streamed that body through the Worker unparsed to bound its memory; here the capped answer, at most about 7 MB, is read whole and passed on: the cap, not streaming, bounds it.",
@@ -5327,7 +5327,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/v3.ts:267",
     check:
       "commits list per_page/page positive integers (422), per_page capped 100.",
-    system: "apps/api/src/rest/code-ops.ts:246",
+    system: "apps/api/src/rest/code-ops.ts:263",
     anchor: "const perPage = Math.min(",
     status: "same",
     how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. commits list: per_page and page must be positive integers (countOf, 422); per_page is capped at 100, default 30.",
@@ -5431,7 +5431,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/v3.ts:409",
     check:
       "README HTML rendering capped at 512 KiB, flagged x-githost-truncated.",
-    system: "apps/api/src/rest/code-ops.ts:147",
+    system: "apps/api/src/rest/code-ops.ts:164",
     anchor: '...(out.truncated ? { "x-githost-truncated": "512 KiB" } : {}),',
     status: "same",
     how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. readme as html: the engine renders the first 512 KiB of the source and says truncated, sent as x-githost-truncated.",
@@ -5522,7 +5522,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/search/scoped.ts:52",
     check: "Search: at most MAX_REPO_QUALIFIERS=5 repo: per query (422)",
-    system: "packages/rest/src/search.ts:111",
+    system: "packages/rest/src/search.ts:140",
     anchor: "if (names.length > MAX_REPO_QUALIFIERS)",
     status: "same",
     how: "[G-rest-193] At most MAX_REPO_QUALIFIERS = 5 distinct repo: (422), before any call; packages/rest/test/search.test.ts.",
@@ -5534,7 +5534,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/search/api.ts:83",
     check:
       "Search code: page/per_page positive (422), per_page <=100, only first 1000 results.",
-    system: "packages/rest/src/search.ts:91",
+    system: "packages/rest/src/search.ts:116",
     anchor: "if (page === null || perPage === null)",
     status: "same",
     how: "[G-rest-194] page and per_page positive (422), per_page capped at 100, only the first 1,000 results (422); with several repositories only the first 100 merged results (422), since each is asked for the merged page's end. packages/rest/test/search.test.ts.",
@@ -5546,7 +5546,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/search/api.ts:86",
     check:
       "Search code: q required, a term besides qualifiers required, repo: scope required.",
-    system: "packages/rest/src/search.ts:104",
+    system: "packages/rest/src/search.ts:131",
     anchor: "if (repos.length === 0)",
     status: "same",
     how: "[G-rest-195] q required, a term besides qualifiers required, a repo: scope required, each 422 with its reason and no call; packages/rest/test/search.test.ts.",
@@ -5558,7 +5558,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/search/scoped.ts:56",
     check:
       "Search: bad credential 401; stranger naming a private repo gets 404, signed-in caller 422 (no existence leak)",
-    system: "packages/rest/src/search.ts:117",
+    system: "packages/rest/src/search.ts:146",
     anchor: "if (deps.viewer === undefined)",
     status: "same",
     how: "[G-rest-196] A credential that doesn't open is 401 (the caller's, and the code read's auth refusal); a stranger naming a repository it can't read is 404, a signed-in caller GitHub's 422 CANNOT, the same for a missing one, so neither learns it exists. packages/rest/test/search.test.ts.",
@@ -5616,7 +5616,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:417",
+    system: "apps/api/src/service.ts:421",
     anchor: 'if (tail.length === 1 && tail[0] === "collaborators")',
     status: "different",
     how: "[G-rest-201] Stricter: the branch is one path segment, so PUT /branches/release/v1/protection gets 404 unless the client encodes `/`; a slash pattern can't be protected, read or unprotected by a client that doesn't. Fails closed.",
