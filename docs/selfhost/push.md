@@ -33,7 +33,7 @@ own origin).
 **Don't change the key** unless its private half leaked (`pnpm selfhost --rotate VAPID_KEYS`). Every device subscribed with the old public key stops receiving pushes
 and has to subscribe again from Settings › Notifications.
 
-`pnpm acceptance:serve` makes a key in its state directory on first start, or takes
+`pnpm serve:system` makes a key in its state directory on first start, or takes
 `GITHOST_VAPID_KEYS`.
 
 ## What leaves the instance

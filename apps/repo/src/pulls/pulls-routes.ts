@@ -11,7 +11,8 @@
 // with their real bounds. GET /pulls/:number/files and GET /pulls/:number/commits are code reads,
 // the engine's through plat-pack's code aspect; they join the table when that aspect serves them.
 //
-// Bounds, as issues-routes.ts: can() once (at most 1), then one transaction here. The front
+// Bounds, as issues-routes.ts: can() once (at most 1), then one transaction here. Asking for reviews
+// also asks the Tenant whether each reviewer may be asked (1). The front
 // resolves branches to oids before POST /pulls and PATCH's base: from this repository's refs in the
 // same object, read by the handler (0), or for a fork's head, by the front's call to the fork's
 // object, counted on the front's route. A new line comment's diff hunk is the engine's, asked here
@@ -100,7 +101,7 @@ const PULLS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/pulls/:number(\\d+)/requested_reviewers",
     accepts: write,
-    subrequests: 1,
+    subrequests: 2,
     summary:
       "Request reviews from accounts and teams (the author or triage; at most 15 at once; never the author).",
   },

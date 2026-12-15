@@ -4035,11 +4035,12 @@ const TENANTS: Record<
         next: null,
       });
     // A repository admin's direct grants and invitations; nothing is kept.
-    if (
-      (method === "PUT" || method === "DELETE") &&
-      /^\/reach\/access\/7\/\d+$/.test(url.pathname)
-    )
-      return new Response(null, { status: 204 });
+    if (/^\/reach\/access\/7\/\d+$/.test(url.pathname)) {
+      if (method === "DELETE") return new Response(null, { status: 204 });
+      // The grant as it stands now, as the Tenant answers a change.
+      if (method === "PUT")
+        return json({ role: "write", refs: null, paths: null });
+    }
     if (method === "POST" && url.pathname === "/reach/invitations")
       return json({
         inviteId: 20,
