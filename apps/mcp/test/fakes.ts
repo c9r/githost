@@ -482,6 +482,8 @@ interface FakeWorld {
 interface FakeOptions {
   /** What an Account's POST /rate/charge says: refused, by which limit, or not (null, the default). */
   readonly rateRefused?: RateState["refused"] | undefined;
+  /** Whether the agent's grant changed since its seal was cached: the charge answers 401 grant-stale. */
+  readonly grantMoved?: boolean | undefined;
   readonly inbox?: Responder | undefined;
   readonly reads?: Responder | undefined;
   readonly repo?: Responder | undefined;
@@ -532,7 +534,12 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
         getByName: (name: string) =>
           fakeStub("account", name, sent, (s) =>
             s.method === "POST" && s.path === "/rate/charge"
-              ? { status: 200, body: rateState(options.rateRefused ?? null) }
+              ? options.grantMoved === true
+                ? {
+                    status: 401,
+                    body: { type: "grant-stale", message: "stale" },
+                  }
+                : { status: 200, body: rateState(options.rateRefused ?? null) }
               : account(s),
           ),
       },
