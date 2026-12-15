@@ -262,6 +262,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "POST",
+    path: "/api/v3/admin/users/:username/authorizations",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{scopes?, note?}: an impersonation token, a person's full token made at their Account object on the caller's seal (auth admits the person, an owner or a site administrator): the directory (1), Account POST /tokens (1). 201 with the token, once; 404 for no such login, 422 for an organization or an agent.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
     path: "/api/v3/admin/organizations",
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
