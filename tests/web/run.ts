@@ -5783,7 +5783,7 @@ try {
       const r = await b.get(page);
       expect(r.status === 200, `the roadmap: ${r.status}`);
       expect(/<section class="rm rm-z-month"/.test(r.html) || /class="rm rm-z-month[^"]*"/.test(r.html), "the timeline is drawn");
-      expect(r.html.includes("Roadmap</a>"), "Roadmap is in the layout switch");
+      expect(/<nav[^>]*aria-label="Layout"[\s\S]*?>Roadmap<\/span>/.test(r.html), "Roadmap is in the layout switch");
       expect(/class="rm-gname"[^>]*>Ship the release</.test(r.html), "grouped by goal: the parent heads its group");
       expect(/class="rm-mile-t"[^>]*>Ship the release<span class="rm-mile-d"[^>]*> · [A-Z][a-z]{2} \d{1,2}(, \d{4})? · 1 late/.test(r.html), `the goal's date is a milestone on the ruler, with its late child: ${/class="rm-mile-t"[\s\S]{0,200}/.exec(r.html)?.[0]}`);
       expect(/aria-label="Write the docs: [^"]*ends after Ship the release/.test(r.html), "a child that ends after its goal says so");
