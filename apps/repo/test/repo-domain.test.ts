@@ -376,6 +376,20 @@ describe("Repo shell", () => {
     expect(
       (await stub.fetch("https://repo/", { headers: await as(OWNER) })).status,
     ).toBe(200);
+    // The purge's parts never ran, before the restore or after the old window's end: the name was
+    // never released nor the listing dropped, and part 5, which releases the packs, starts only
+    // once a purge does (purgedAt), so a restorable repository's packs are never listed to delete.
+    expect(f.calls.filter((c) => /^(release|unlist) /.test(c))).toEqual([]);
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        expect(sql.exec("SELECT * FROM repo_deletion").toArray()).toEqual([]);
+        expect(
+          sql.exec<{ state: string }>("SELECT state FROM repo").one().state,
+        ).toBe("live");
+      },
+    );
   });
 
   it("purges by an admin, or at the window's end, freeing the name and wiping the object", async () => {
