@@ -7,6 +7,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import type { Registration, Run } from "@githost/hooks/types";
 import migration0001 from "../../migrations/pushhooks/0001-pushhooks.sql";
+import migration0002 from "../../migrations/pushhooks/0002-pushed.sql";
 import {
   REGISTERING_PER_DAY,
   RUNS_MAX,
@@ -18,6 +19,7 @@ import {
 
 const pushhooksMigrations: readonly Migration[] = [
   { aspect: "pushhooks", version: 1, name: "pushhooks", sql: migration0001 },
+  { aspect: "pushhooks", version: 2, name: "pushed", sql: migration0002 },
 ];
 
 const DAY_MS = 86_400_000;
@@ -181,8 +183,53 @@ function countRegistering(sql: SqlStorage, now: number): void {
   sql.exec("DELETE FROM push_hook_registering WHERE day < ?", day - 7);
 }
 
+const PUSHED_KEPT_MS = 7 * DAY_MS;
+
+/** The hooks whose reaction to update `event` was already applied. */
+function selectPushedApplied(sql: SqlStorage, event: string): Set<string> {
+  return new Set(
+    sql
+      .exec<{ hook: string }>(
+        "SELECT hook FROM push_hook_pushed WHERE event = ?",
+        event,
+      )
+      .toArray()
+      .map((r) => r.hook),
+  );
+}
+
+/**
+ * Take `hook`'s reaction to `event` for applying, in the caller's transaction: true the first time,
+ * false for a retry that comes after it. Drops what's past a week.
+ */
+function takePushed(
+  sql: SqlStorage,
+  event: string,
+  hook: string,
+  now: number,
+): boolean {
+  const taken = sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM push_hook_pushed WHERE event = ? AND hook = ?",
+      event,
+      hook,
+    )
+    .one().n;
+  if (taken > 0) return false;
+  sql.exec(
+    "INSERT INTO push_hook_pushed (event, hook, at) VALUES (?, ?, ?)",
+    event,
+    hook,
+    now,
+  );
+  sql.exec("DELETE FROM push_hook_pushed WHERE at < ?", now - PUSHED_KEPT_MS);
+  return true;
+}
+
 export {
   countRegistering,
+  selectPushedApplied,
+  takePushed,
   insertRuns,
   pushhooksMigrations as migrations,
   RUNS_PAGE_MAX,
