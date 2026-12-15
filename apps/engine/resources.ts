@@ -35,6 +35,9 @@ export const resources: ResourcesOf = (mode) => ({
     ...VERIFY_VARS,
     ENGINE_URL:
       mode === "production" ? "http://engine" : "http://127.0.0.1:8788",
+    ENGINE_IDLE_MS: "",
+    ENGINE_CLASS_OBJECTS: "",
+    ENGINE_CLASS_BYTES: "",
     RUNNER_URL: "",
   },
 });
