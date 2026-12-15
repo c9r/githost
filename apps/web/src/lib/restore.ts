@@ -3,6 +3,7 @@
 // history of tips) and the branches page (its deleted branches) offer the restore; this is what
 // they share: the window, the post, and each refusal as a sentence with the next step.
 import { formText } from "./form.ts";
+import type * as Refs from "@githost/repo/refs";
 import { longDate, refName, short } from "./format.ts";
 
 /** How long a replaced tip is kept: the gateway's RESTORE_WINDOW_DAYS (apps/gateway/src/repo.ts),
@@ -23,6 +24,32 @@ export function keptTip(
   const n = (i: number) => Number(m[i]);
   const at = Date.UTC(n(2), n(3) - 1, n(4), n(5), n(6), n(7));
   return { ref: `refs/${m[1]}`, at, until: at + RESTORE_WINDOW_DAYS * DAY_MS };
+}
+
+const two = (n: number): string => String(n).padStart(2, "0");
+
+/**
+ * A kept tip's name from repo's row (lib/repo/kept.ts): its ref, when it was replaced, and repo's
+ * seq as the suffix, which a restore names it by.
+ */
+export function keptName(k: Refs.KeptVal): string {
+  const d = new Date(k.at);
+  const stamp =
+    String(d.getUTCFullYear()) +
+    two(d.getUTCMonth() + 1) +
+    two(d.getUTCDate()) +
+    "T" +
+    two(d.getUTCHours()) +
+    two(d.getUTCMinutes()) +
+    two(d.getUTCSeconds()) +
+    "Z";
+  return `refs/archive/${k.ref.replace(/^refs\//, "")}/${stamp}-${String(k.seq)}`;
+}
+
+/** The seq a kept name carries, or null for a name this module didn't make. */
+export function seqOf(name: string): number | null {
+  const m = /^refs\/archive\/.+\/\d{8}T\d{6}Z-(\d+)$/.exec(name);
+  return m === null ? null : Number(m[1]);
 }
 
 /** A name for a tip restored beside its branch: `<branch>-restored-<sha>`. */
