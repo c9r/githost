@@ -8,6 +8,8 @@ import {
   ackDelivery,
   notifications,
   readNotification,
+  send,
+  takeDelivery,
   watches,
 } from "./inbox-tools.ts";
 import {
@@ -45,7 +47,9 @@ const AGENT_TOOLS: readonly Tool[] = [
   watches,
   notifications,
   readNotification,
+  takeDelivery,
   ackDelivery,
+  send,
 ];
 
 /** A supervisor's tools (the gateway's supervise.ts): none until auth's client for them lands. */

@@ -7,7 +7,11 @@ import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/refs/0001-refs.sql";
 import migration0002 from "../../migrations/refs/0002-ref-log-provenance.sql";
+import migration0003 from "../../migrations/refs/0003-kept-tips.sql";
 import type { Migration } from "@githost/lib/migrate";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
 import { ZERO_OID } from "./refs.ts";
@@ -20,7 +24,33 @@ const refsMigrations: readonly Migration[] = [
     name: "ref-log-provenance",
     sql: migration0002,
   },
+  { aspect: "refs", version: 3, name: "kept-tips", sql: migration0003 },
 ];
+
+/** The merge queue's own branches: rebuilt as the queue moves, never anyone's work to restore. */
+const QUEUE_REFS = "refs/heads/gh-readonly-queue/";
+
+/** Whether an update keeps the tip it replaces: a deletion or a non-fast-forward, of a real tip. */
+const keeps = (c: Refs.Command): boolean =>
+  c.old !== ZERO_OID &&
+  (c.new === ZERO_OID || c.forced !== false) &&
+  !c.name.startsWith(QUEUE_REFS);
+
+/**
+ * Arm kept-tip expiry if it isn't armed: one refs/expire-kept, scheduled when the oldest kept tip
+ * (this one, if none was kept) leaves the window. kept_expiry is the mark that it's queued.
+ */
+function armKeptExpiry(sql: SqlStorage, now: number): void {
+  if (sql.exec("SELECT 1 FROM kept_expiry WHERE id = 1").toArray().length > 0)
+    return;
+  const due = now + RESTORE_WINDOW_MS;
+  sql.exec("INSERT INTO kept_expiry (id, due) VALUES (1, ?)", due);
+  QueueSql.enqueue(
+    sql,
+    { type: "refs/expire-kept" },
+    { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
+  );
+}
 
 type RefRow = {
   readonly name: string;
@@ -101,6 +131,7 @@ function applyRefCommands(
     refusals.size < commands.length ? ActsSql.put(sql, write.act) : Acts.NOBODY;
   for (const c of commands) {
     if (refusals.has(c.name)) continue;
+    const peeled = keeps(c) ? (selectRef(sql, c.name)?.peeled ?? null) : null;
     if (c.new === ZERO_OID) sql.exec("DELETE FROM refs WHERE name = ?", c.name);
     else
       sql.exec(
@@ -109,20 +140,33 @@ function applyRefCommands(
         c.new,
         c.peeled ?? null,
       );
-    sql.exec(
-      "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, kind, reason, session, chain, at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      c.name,
-      c.old,
-      c.new,
-      write.by?.accountId ?? null,
-      write.by?.ownerId ?? null,
-      write.kind,
-      c.reason ?? write.reason,
-      write.session,
-      write.chain.length === 0 ? null : JSON.stringify(write.chain),
-      now,
-    );
+    const { seq } = sql
+      .exec<{ seq: number }>(
+        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, kind, reason, session, chain, at) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+        c.name,
+        c.old,
+        c.new,
+        by?.accountId ?? null,
+        by?.ownerId ?? null,
+        act,
+        c.reason ?? write.reason,
+        write.session,
+        write.chain.length === 0 ? null : JSON.stringify(write.chain),
+        now,
+      )
+      .one();
+    if (keeps(c)) {
+      sql.exec(
+        "INSERT INTO kept_tips (seq, ref, oid, peeled, at) VALUES (?, ?, ?, ?, ?)",
+        seq,
+        c.name,
+        c.old,
+        peeled,
+        now,
+      );
+      armKeptExpiry(sql, now);
+    }
   }
   return commands.map((c) => {
     const reason = refusals.get(c.name);
@@ -144,10 +188,17 @@ type RefLogRow = {
   readonly reason: Repo.RefReason;
   readonly session: string | null;
   readonly at: number;
+  /** 1 when the tip this update replaced is still kept. */
+  readonly kept: number;
 };
 
 const LOG_COLUMNS =
-  "seq, ref, old, new, agent_id AS agentId, agent_owner_id AS agentOwnerId, kind, reason, session, chain, at";
+  "l.seq AS seq, l.ref AS ref, l.old AS old, l.new AS new, l.agent_id AS agentId, " +
+  "l.agent_owner_id AS agentOwnerId, l.kind AS kind, l.reason AS reason, l.session AS session, " +
+  "l.chain AS chain, l.at AS at, k.seq IS NOT NULL AS kept";
+
+/** The log joined to what it kept: one primary-key probe of kept_tips per row. */
+const LOG_FROM = "ref_log l LEFT JOIN kept_tips k ON k.seq = l.seq";
 
 function fromRefLogRow(
   r: RefLogRow,
@@ -168,27 +219,177 @@ function fromRefLogRow(
     session: r.session,
     chain: act.chain,
     at: r.at,
+    kept: r.kept !== 0,
   };
 }
 
 /** A page of the ref log: oldest first after `after`, or newest first before `before`. */
 function selectRefLog(sql: SqlStorage, q: Refs.LogQuery): Repo.RefUpdate[] {
+  const before = "after" in q ? 0 : (q.before ?? Number.MAX_SAFE_INTEGER);
   const rows =
     "after" in q
       ? sql.exec<RefLogRow>(
-          `SELECT ${LOG_COLUMNS} FROM ref_log WHERE seq > ? ORDER BY seq LIMIT ?`,
+          `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.seq > ? ORDER BY l.seq LIMIT ?`,
           q.after,
           q.limit,
         )
-      : sql.exec<RefLogRow>(
-          `SELECT ${LOG_COLUMNS} FROM ref_log WHERE seq < ? ORDER BY seq DESC LIMIT ?`,
-          q.before ?? Number.MAX_SAFE_INTEGER,
-          q.limit,
-        );
-  return rows.toArray().map(fromRefLogRow);
+      : q.ref === undefined
+        ? sql.exec<RefLogRow>(
+            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.seq < ? ORDER BY l.seq DESC LIMIT ?`,
+            before,
+            q.limit,
+          )
+        : sql.exec<RefLogRow>(
+            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.ref = ? AND l.seq < ? ORDER BY l.seq DESC LIMIT ?`,
+            q.ref,
+            before,
+            q.limit,
+          );
+  const page = rows.toArray();
+  const acts = ActsSql.selectMany(
+    sql,
+    page.map((r) => r.act),
+  );
+  return page.map((r) => fromRefLogRow(r, acts));
 }
 
-export type { RefRow as Row, RefLogRow as LogRow };
+type KeptRow = {
+  readonly seq: number;
+  readonly ref: string;
+  readonly oid: string;
+  readonly peeled: string | null;
+  readonly at: number;
+  readonly new: string;
+  readonly logReason: Repo.RefReason;
+  readonly agentId: number | null;
+  readonly agentOwnerId: number | null;
+  readonly act: number;
+};
+
+const KEPT_COLUMNS =
+  "k.seq AS seq, k.ref AS ref, k.oid AS oid, k.peeled AS peeled, k.at AS at, l.new AS new, " +
+  "l.reason AS logReason, l.agent_id AS agentId, l.agent_owner_id AS agentOwnerId, l.act AS act";
+
+/** Kept tips with the log row that replaced them (same seq: one primary-key probe each). */
+const KEPT_FROM = "kept_tips k JOIN ref_log l ON l.seq = k.seq";
+
+function fromKeptRow(sql: SqlStorage, r: KeptRow): Refs.KeptVal {
+  return {
+    seq: r.seq,
+    ref: r.ref,
+    oid: r.oid,
+    peeled: r.peeled,
+    at: r.at,
+    expiresAt: r.at + RESTORE_WINDOW_MS,
+    reason:
+      r.new === ZERO_OID
+        ? "deletion"
+        : r.logReason === "restore"
+          ? "restore"
+          : "force_push",
+    by:
+      r.agentId === null
+        ? null
+        : { accountId: r.agentId, ownerId: r.agentOwnerId },
+    kind: Acts.kindOf(ActsSql.select(sql, r.act)),
+  };
+}
+
+/** One kept tip, by the seq of the update that replaced it. */
+function selectKept(sql: SqlStorage, seq: number): Refs.KeptVal | undefined {
+  const row = sql
+    .exec<KeptRow>(
+      `SELECT ${KEPT_COLUMNS} FROM ${KEPT_FROM} WHERE k.seq = ?`,
+      seq,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromKeptRow(sql, row);
+}
+
+/** A page of kept tips, newest first: one ref's (kept_tips_ref), or every ref's (the primary key). */
+function selectKeptMany(sql: SqlStorage, q: Refs.KeptQuery): Refs.KeptVal[] {
+  const before = q.before ?? Number.MAX_SAFE_INTEGER;
+  const rows =
+    q.ref === null
+      ? sql.exec<KeptRow>(
+          `SELECT ${KEPT_COLUMNS} FROM ${KEPT_FROM} WHERE k.seq < ? ORDER BY k.seq DESC LIMIT ?`,
+          before,
+          q.limit,
+        )
+      : sql.exec<KeptRow>(
+          `SELECT ${KEPT_COLUMNS} FROM ${KEPT_FROM} WHERE k.ref = ? AND k.seq < ? ORDER BY k.seq DESC LIMIT ?`,
+          q.ref,
+          before,
+          q.limit,
+        );
+  return rows.toArray().map((r) => fromKeptRow(sql, r));
+}
+
+/** How many kept tips one deleted-refs page reads at most, whatever it finds. */
+const DELETED_SCAN = 500;
+
+/**
+ * Deleted refs, newest deletion first: kept tips whose update was a deletion and whose ref doesn't
+ * exist now. Reads at most DELETED_SCAN kept tips, so a page can come back short (or empty) with a
+ * `next`: the bound is on work, not on what's found. A ref deleted twice shows once per page.
+ */
+function selectKeptDeleted(
+  sql: SqlStorage,
+  before: number | null,
+  limit: number,
+): Refs.KeptDeletedPage {
+  const rows = sql
+    .exec<KeptRow & { readonly live: number }>(
+      `SELECT ${KEPT_COLUMNS}, EXISTS (SELECT 1 FROM refs r WHERE r.name = k.ref) AS live ` +
+        `FROM ${KEPT_FROM} WHERE k.seq < ? ORDER BY k.seq DESC LIMIT ?`,
+      before ?? Number.MAX_SAFE_INTEGER,
+      DELETED_SCAN,
+    )
+    .toArray();
+  const items: Refs.KeptVal[] = [];
+  const seen = new Set<string>();
+  let next: number | null = null;
+  for (const r of rows) {
+    if (items.length === limit) {
+      next = items.at(-1)?.seq ?? null;
+      break;
+    }
+    if (r.new === ZERO_OID && r.live === 0 && !seen.has(r.ref)) {
+      seen.add(r.ref);
+      items.push(fromKeptRow(sql, r));
+    }
+    next = rows.length === DELETED_SCAN ? r.seq : null;
+  }
+  return { items, next };
+}
+
+/** How many kept tips one expiry pass deletes at most. */
+const EXPIRE_PAGE = 500;
+
+/**
+ * Forget kept tips past the window (kept_tips_at), a page at a time. Returns when to look again:
+ * now when a full page went (more may be due), the oldest left's expiry, or null when none are left,
+ * which also disarms (deletes the kept_expiry mark), so the next kept tip arms it again.
+ */
+function expireKept(sql: SqlStorage, now: number): number | null {
+  sql.exec(
+    "DELETE FROM kept_tips WHERE seq IN (SELECT seq FROM kept_tips WHERE at <= ? ORDER BY at LIMIT ?)",
+    now - RESTORE_WINDOW_MS,
+    EXPIRE_PAGE,
+  );
+  const oldest = sql
+    .exec<{ at: number }>("SELECT at FROM kept_tips ORDER BY at LIMIT 1")
+    .toArray()[0];
+  if (oldest === undefined) {
+    sql.exec("DELETE FROM kept_expiry WHERE id = 1");
+    return null;
+  }
+  const due = Math.max(now, oldest.at + RESTORE_WINDOW_MS);
+  sql.exec("UPDATE kept_expiry SET due = ? WHERE id = 1", due);
+  return due;
+}
+
+export type { RefRow as Row, RefLogRow as LogRow, KeptRow };
 export {
   refsMigrations as migrations,
   selectRef as select,
@@ -197,4 +398,8 @@ export {
   countRefs as count,
   applyRefCommands as apply,
   selectRefLog as selectLog,
+  selectKept,
+  selectKeptMany,
+  selectKeptDeleted,
+  expireKept,
 };
