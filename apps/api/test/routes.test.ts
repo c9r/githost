@@ -524,6 +524,20 @@ const CASES: readonly Case[] = [
     }),
   ),
   {
+    method: "POST",
+    route: "/api/admin/pitr",
+    name: "a site administrator not yet verified recovers a repository",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/admin/pitr", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { object: "repo", name: "acceptance/pin", bookmark: "b" },
+      });
+      return w;
+    },
+  },
+  {
     method: "PUT",
     route: "/api/admin/repos/:repo/grants/:login",
     name: "a site administrator not yet verified restores an agent's grant",
@@ -865,7 +879,7 @@ describe("each route's subrequest bound", () => {
     });
   });
 
-  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5, kept expiry 6, a restored grant 7; api's limit is the most", () => {
+  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5, kept expiry 6, a restored grant 7, a recovery 7; api's limit is the most", () => {
     expect(
       Object.fromEntries(
         API_ROUTES.filter((r) => !r.path.startsWith("/api/v3/")).map((r) => [
@@ -881,6 +895,7 @@ describe("each route's subrequest bound", () => {
       "GET /api/admin/export/accounts": 5,
       "POST /api/admin/repos/:repo/kept/expire": 6,
       "PUT /api/admin/repos/:repo/grants/:login": 7,
+      "POST /api/admin/pitr": 7,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
       "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,

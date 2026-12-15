@@ -1,5 +1,6 @@
 // The account aspect's contract fixtures: construction, the profile and the site-administrator mark.
 
+import type { PitrAnswer, PitrTarget } from "@githost/lib/pitr";
 import type * as Account from "../../src/account/account.ts";
 import { ACCOUNTS, type Fixture } from "./fixture.ts";
 
@@ -282,6 +283,33 @@ const ACCOUNT_FIXTURES = {
     answer: { ...personVal, siteAdmin: true },
     match: ["siteAdmin"],
   } satisfies Fixture<{ readonly siteAdmin: boolean }, Account.Val>,
+  aRecoveryWorkerdCanTMakeIsRefused: {
+    name: "a site administrator's recovery the storage can't make is refused with its reason",
+    method: "POST",
+    route: "/pitr",
+    path: "/pitr",
+    account: "person",
+    caller: { kind: "service", iss: "api", purpose: "admin", for: "admin" },
+    body: { bookmark: "nonsense" },
+    status: 422,
+    answer: {
+      type: "pitr-refused",
+      message: "point-in-time recovery refused: no history here",
+    },
+    match: ["type"],
+  } satisfies Fixture<PitrTarget, PitrAnswer>,
+  aRecoveryIsApisAdministratorsAlone: {
+    name: "a recovery is api's administrator seal's alone",
+    method: "POST",
+    route: "/pitr",
+    path: "/pitr",
+    account: "person",
+    caller: { kind: "seal", as: "admin", token: "session" },
+    body: { at: 1 },
+    status: 401,
+    answer: { type: "unauthenticated", message: "Requires a service claim" },
+    match: ["type"],
+  } satisfies Fixture<PitrTarget, PitrAnswer>,
   anAdministratorOnAFineGrainedTokenCanT: {
     name: "an administrator on a fine-grained token can't",
     method: "PUT",

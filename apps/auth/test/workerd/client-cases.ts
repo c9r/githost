@@ -25,6 +25,16 @@ const ACCOUNT_CASES: Readonly<Record<keyof typeof AccountF, Case>> = {
         sent,
       ),
   },
+  aRecoveryWorkerdCanTMakeIsRefused: {
+    f: AccountF.aRecoveryWorkerdCanTMakeIsRefused,
+    call: (sent) =>
+      CALLS["POST /pitr"](AccountF.aRecoveryWorkerdCanTMakeIsRefused, sent),
+  },
+  aRecoveryIsApisAdministratorsAlone: {
+    f: AccountF.aRecoveryIsApisAdministratorsAlone,
+    call: (sent) =>
+      CALLS["POST /pitr"](AccountF.aRecoveryIsApisAdministratorsAlone, sent),
+  },
   anAgentAsksWhoItIsItsAccountSessionAndBudget: {
     f: AccountF.anAgentAsksWhoItIsItsAccountSessionAndBudget,
     call: (sent) =>

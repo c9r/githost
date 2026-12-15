@@ -15,6 +15,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import { importIssuerKeys } from "@githost/lib/claims";
+import { postPitr, postPitrRestart } from "@githost/lib/pitr";
 import { HttpError } from "@githost/lib/http-error";
 import { errorResponse } from "../error-response.ts";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
@@ -182,6 +183,10 @@ class AccountDomain extends DurableObject<Env> {
     requireAccepted(route, caller);
     const key = route.method + " " + route.path;
     if (key === "POST /") return await this.construct(request, rid);
+    // Point-in-time recovery (S(api, admin)): before the object reads its own state, which may be
+    // what went wrong.
+    if (key === "POST /pitr") return await postPitr(this.ctx, request);
+    if (key === "POST /pitr/restart") return postPitrRestart(this.ctx);
     const context = this.initContext();
     if (context === undefined) throw notFound();
     const access: Account.ContextAccess = { context, caller, rid };

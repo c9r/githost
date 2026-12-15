@@ -14,6 +14,7 @@ import type * as Credential from "../../src/credential/credential.ts";
 import * as CredentialClient from "../../src/credential/credential-client.ts";
 import type * as Plan from "../../src/plan/plan.ts";
 import * as PlanClient from "../../src/plan/plan-client.ts";
+import type { PitrTarget } from "@githost/lib/pitr";
 import type * as Rate from "@githost/lib/ratelimit";
 import * as RateClient from "../../src/ratelimit/ratelimit-client.ts";
 import type * as Runner from "../../src/runner/runner.ts";
@@ -70,6 +71,16 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return AccountClient.setSiteAdmin(access, ref, f.body);
+  },
+  "POST /pitr": (f: Fixture<PitrTarget, unknown>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AccountClient.pitrAccount(access, ref, f.body);
+  },
+  "POST /pitr/restart": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AccountClient.restartAccount(access, ref);
   },
   "POST /verify": (
     f: Fixture<Credential.VerifyBody, unknown>,
