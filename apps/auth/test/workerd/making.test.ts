@@ -214,8 +214,9 @@ describe("POST /tree/making", () => {
       making(NARROWER, 3_000_000, CHILD + 1),
     ]);
     expect(both.map((r) => r.status).sort((a, b) => a - b)).toEqual([200, 422]);
-    expect(both.map(message)).toContain(
-      "budget: more than this agent has left ($2.00)",
+    const [short] = both.filter((r) => r.status === 422);
+    expect(message({ body: short?.body })).toBe(
+      "budget: at most $2.00 now: it comes out of the budget mona/scout spends from, which has no more left",
     );
     // Which refusal it is, for a program to act on: more budget, or less asked.
     expect(Reflect.get(Object(short?.body), "code")).toBe("budget_limit");
