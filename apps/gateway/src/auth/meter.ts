@@ -97,6 +97,8 @@ export class RateLimited extends Error {
 
 /** Anonymous git's own limit's period, seconds (GitLimiter's `period`): a refusal's longest wait. */
 export const GIT_PERIOD_S = 10;
+/** Anonymous git's requests a period from one address (GitLimiter's `limit`, wrangler.jsonc). */
+export const GIT_LIMIT = 200;
 
 /**
  * Anonymous git past its own per-address limit (auth/client.ts withinGitLimit): 429 with
@@ -108,7 +110,7 @@ export class GitLimited extends Error {
     const s = Math.floor(now / 1000);
     const retryAfter = Math.max(1, GIT_PERIOD_S - (s % GIT_PERIOD_S));
     super(
-      `Too many anonymous git requests from your address. Try again in ${retryAfter} s, or sign in: authenticated git has a limit of its own.`,
+      `This host serves at most ${GIT_LIMIT} anonymous git requests in ${GIT_PERIOD_S} s from one address.`,
     );
     this.retryAfter = retryAfter;
   }
