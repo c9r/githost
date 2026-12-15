@@ -22,6 +22,8 @@ import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import { storedGrant } from "./reach-grant.ts";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import * as ReachLoginsOps from "./reach-logins-ops.ts";
 import * as ReachSql from "./reach-sql.ts";
 import {
@@ -471,6 +473,12 @@ function removeMember(
     if (current.role === "owner" && ReachSql.countOwners(context.sql) <= 1)
       refuse(409, "last-owner", "An organization needs an owner");
     ReachSql.removeMember(context.sql, accountId);
+    // auth hears it: the tokens this person made for the organization's agents end (A2b).
+    QueueSql.enqueue(
+      context.sql,
+      { type: "reach/member-left", memberId: accountId, at: now },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
+    );
     context.entity = {
       ...context.entity,
       epoch: TenantSql.bumpEpoch(context.sql),

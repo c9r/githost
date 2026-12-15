@@ -6,7 +6,8 @@
 // and Repo's streams, the base role, and an invitation accepted. Nothing is written behind its back
 // except in the cross-test, which writes the rule's rows directly to reach worlds no route builds
 // in a few calls.
-import { runInDurableObject } from "cloudflare:test";
+import * as Acts from "../src/acts/acts.ts";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
@@ -854,6 +855,26 @@ describe("membership", () => {
         as("person"),
       ),
     ).toEqual({ accountIds: [], next: null });
+  });
+
+  it("tells auth a member left, so the tokens the member made for the org's agents end", async () => {
+    const leftQueued = () =>
+      runInDurableObject(
+        env.TenantDomain.getByName(t()),
+        (_i: unknown, state: DurableObjectState) =>
+          state.storage.sql
+            .exec<{ payload: string }>(
+              "SELECT payload FROM actor_queue WHERE type = 'reach/member-left'",
+            )
+            .toArray()
+            .map((row): unknown => JSON.parse(row.payload)),
+      );
+    expect(await leftQueued()).toEqual([]);
+    await ok(t(), "DELETE", "/reach/members/" + String(A.member), as("member"));
+    expect(await leftQueued()).toMatchObject([{ memberId: A.member }]);
+    for (let i = 0; i < 4; i++)
+      await runDurableObjectAlarm(env.TenantDomain.getByName(t()));
+    expect(await leftQueued()).toEqual([]);
   });
 
   it("refuses removing or demoting the last owner, and allows it once another owner exists", async () => {

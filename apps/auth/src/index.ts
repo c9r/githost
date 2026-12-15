@@ -1,6 +1,11 @@
 // The auth Worker (system-design.md): the Account Domain, and its service scope. Requests under
 // /service/ are the service scope's (service.ts); the rest are the apex routes (public.ts, routes.ts
-// PUBLIC_ROUTES: sign-in, OAuth, billing). Its cron runs the sweep of abandoned joins.
+// PUBLIC_ROUTES: sign-in, OAuth, billing). Its cron runs the sweep of abandoned joins; its queue
+// handler takes what repo tells Account (lib's Inbound), each queue to its consumer.
+import * as Inbound from "@githost/lib/inbound";
+import type { MessageBatch } from "@cloudflare/workers-types";
+import { consumeMemberLeft } from "./agents/agents-queue.ts";
+import { consumeSessionMoves, consumeWakes } from "./session/session-queue.ts";
 import { AccountDomain } from "./account/account-domain.ts";
 import type { ExportedHandler } from "@cloudflare/workers-types";
 import type { Env } from "./cloudflare.ts";
@@ -15,6 +20,23 @@ export default {
     if (new URL(request.url).pathname.startsWith("/service/"))
       return await fetchService(request, env);
     return await fetchPublic(request, env);
+  },
+  // resources.ts `queues.consumers`: each batch to its queue's consumer.
+  async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+    switch (batch.queue) {
+      case Inbound.WAKE_QUEUE:
+        return await consumeWakes(env, batch);
+      case Inbound.SESSION_MOVED_QUEUE:
+        return await consumeSessionMoves(env, batch);
+      case Inbound.MEMBER_LEFT_QUEUE:
+        return await consumeMemberLeft(env, batch);
+      default:
+        // A queue auth doesn't consume: retried, so nothing is lost, and dead-lettered past the limit.
+        console.error(
+          "auth: a batch from a queue it doesn't consume: " + batch.queue,
+        );
+        batch.retryAll();
+    }
   },
   // resources.ts `crons`: the sweep of abandoned joins.
   async scheduled(_controller, env): Promise<void> {

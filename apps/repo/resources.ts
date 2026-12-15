@@ -34,6 +34,7 @@ const PRODUCED: readonly QueueProducer[] = [
   { binding: "SEARCH_INDEX", queue: "githost-search" },
   { binding: "WakeQueue", queue: "githost-wake" },
   { binding: "SessionMovedQueue", queue: "githost-session-moved" },
+  { binding: "MemberLeftQueue", queue: "githost-member-left" },
 ];
 
 export const resources: ResourcesOf = (mode) => {

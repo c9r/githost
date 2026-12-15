@@ -2,7 +2,9 @@
 // owner's, its agents.
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
+import { HttpError } from "@githost/lib/http-error";
 import * as AgentsOps from "./agents-ops.ts";
+import * as AgentsLeftOps from "./agents-left-ops.ts";
 
 /** GET /grant: the agent itself or its owner. */
 function getGrant(access: Account.ContextAccess): Response {
@@ -76,7 +78,34 @@ async function putListed(
   return AccountOps.json(await AgentsOps.markListed(access, mark));
 }
 
+/** POST /agents/member-left `{memberId, at}`: a member left this organization (agents-left-ops.ts). */
+async function postMemberLeft(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = await AccountOps.readJson(request);
+  const memberId: unknown = AccountOps.isRecord(body)
+    ? body["memberId"]
+    : undefined;
+  const at: unknown = AccountOps.isRecord(body) ? body["at"] : undefined;
+  if (
+    typeof memberId !== "number" ||
+    !Number.isSafeInteger(memberId) ||
+    memberId <= 0 ||
+    typeof at !== "number" ||
+    !Number.isSafeInteger(at)
+  )
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "memberId and at: an account id and a time",
+    });
+  AgentsLeftOps.memberLeft(access.context, memberId, at, Date.now());
+  return new Response(null, { status: 204 });
+}
+
 export {
+  postMemberLeft,
   getAgent,
   getAgents,
   getGrant,

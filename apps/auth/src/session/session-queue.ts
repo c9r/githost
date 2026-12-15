@@ -16,9 +16,7 @@
 // logged. Anything else (a 408 or 429 among them) is retried after 2, 10, then 30 s, and past the queue's max_retries goes to
 // githost-dead (resources.ts), which logs it.
 //
-// TODO(plat-retire): wire both into the auth Worker's queue() switch on batch.queue (src/index.ts),
-// which plat-retire is adding: Inbound.WAKE_QUEUE → consumeWakes, Inbound.SESSION_MOVED_QUEUE →
-// consumeSessionMoves.
+// The auth Worker's queue() (src/index.ts) routes each batch here by its queue.
 import type { MessageBatch } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as Inbound from "@githost/lib/inbound";
@@ -218,4 +216,11 @@ async function consumeSessionMoves(
 }
 
 export type { WakeOutcome };
-export { consumeSessionMoves, consumeWakes, moveOne, retryDelay, wakeOne };
+export {
+  consume,
+  consumeSessionMoves,
+  consumeWakes,
+  moveOne,
+  retryDelay,
+  wakeOne,
+};

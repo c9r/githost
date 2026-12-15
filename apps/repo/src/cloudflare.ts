@@ -43,6 +43,7 @@ interface RepoEnv {
   readonly SessionMovedQueue: Queue;
   /** The Inbox's wakes and "took"s, consumed in auth (design/inbox.md). */
   readonly WakeQueue: Queue;
+  readonly MemberLeftQueue: Queue;
 
   /** repo's own Ed25519 ring (secrets.md): service claims, grants, job tokens. */
   readonly SERVICE_KEYS: string;
