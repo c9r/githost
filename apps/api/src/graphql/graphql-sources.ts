@@ -46,6 +46,7 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S("reviewsPage", 2, "Repo GET /pulls/:n/reviews, names"),
   S("checks", 1, "Repo GET /ci/commits/:oid/rollup"),
   S("mergeQueue", 2, "Repo GET /merge-queue?branch=, names"),
+  S("forkRepo", 1, "a fork head's Repo GET / on the caller's seal"),
   // Mutations.
   S(
     "createRepository",
@@ -84,7 +85,19 @@ const LEVEL_SOURCE: ReadonlyMap<string, string> = new Map([
   ["pullBase", "pull"],
   ["pull", "pull"],
   ["mergeQueue", "mergeQueue"],
+  ["repoView", "forkRepo"],
 ]);
+
+/**
+ * A fork head's Repository fields the directory's names can't answer: its own Repo `GET /` gives
+ * them (the `forkRepo` source). Every other Repository is opened before execution, so these are
+ * free there; graphql-resolvers.ts reads the fork's view exactly when one of them is selected.
+ */
+const FORK_VIEW_FIELDS: ReadonlySet<string> = new Set(
+  "isPrivate visibility isArchived hasIssuesEnabled hasWikiEnabled hasProjectsEnabled mergeCommitAllowed rebaseMergeAllowed squashMergeAllowed viewerPermission description defaultBranchRef updatedAt pushedAt".split(
+    " ",
+  ),
+);
 
 const fields = (
   type: string,
@@ -114,10 +127,17 @@ const NEEDS: ReadonlyMap<string, string> = new Map([
     "pull",
   ),
   ...fields("MergeQueue", "configuration entries", "mergeQueue"),
+  ...fields("Repository", [...FORK_VIEW_FIELDS].join(" "), "repoView"),
+]);
+
+/** A level needed only on objects carrying a marker: a Repository's view, only on a fork head. */
+const LEVEL_WITHIN: ReadonlyMap<string, string> = new Map([
+  ["repoView", "forkHead"],
 ]);
 
 /** Levels a field's object(s) carry. */
 const PROVIDES: ReadonlyMap<string, readonly string[]> = new Map([
+  ["PullRequest.headRepository", ["forkHead"]],
   ["Repository.issue", ["issue"]],
   ["Repository.issueOrPullRequest", ["issue"]],
   ["Repository.pullRequest", ["issue", "pullBase", "pull", "prView"]],
@@ -195,6 +215,7 @@ const LEVEL_IMPLIES: ReadonlyMap<string, readonly string[]> = new Map([
   ["pullBase", ["issue", "pullBase", "pull"]],
   ["issue", ["issue"]],
   ["mergeQueue", ["mergeQueue"]],
+  ["repoView", ["repoView"]],
 ]);
 
 /** A source by name: the table defines every one CALLS and the levels name, so a missing one is a bug. */
@@ -215,8 +236,10 @@ export {
   CALLS,
   CALLS_AFTER,
   CALLS_LAST,
+  FORK_VIEW_FIELDS,
   FREE_WITH,
   LEVEL_IMPLIES,
+  LEVEL_WITHIN,
   NEEDS,
   PROVIDES,
   SOURCE_LIST,

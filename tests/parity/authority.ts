@@ -7942,7 +7942,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:426",
       check:
         "GraphQL query depth is at most MAX_DEPTH 12 (MAX_DEPTH_EXCEEDED).",
-      system: "apps/api/src/graphql/graphql-plan.ts:496",
+      system: "apps/api/src/graphql/graphql-plan.ts:502",
       anchor: "\"MAX_DEPTH_EXCEEDED\"",
       status: "same",
       how: "",
@@ -7954,7 +7954,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:433",
       check:
         "GraphQL queries are refused past MAX_NODES 100,000 possible nodes (MAX_NODE_LIMIT_EXCEEDED).",
-      system: "apps/api/src/graphql/graphql-plan.ts:507",
+      system: "apps/api/src/graphql/graphql-plan.ts:513",
       anchor: "\"MAX_NODE_LIMIT_EXCEEDED\"",
       status: "same",
       how: "",
@@ -7966,7 +7966,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:356",
       check:
         "Every GraphQL connection needs first or last (MISSING_PAGINATION_BOUNDARIES), each 0..100 (EXCESSIVE_PAGINATION, plan.ts:368).",
-      system: "apps/api/src/graphql/graphql-plan.ts:394",
+      system: "apps/api/src/graphql/graphql-plan.ts:400",
       anchor: "\"MISSING_PAGINATION_BOUNDARIES\",",
       status: "same",
       how: "",
@@ -7978,7 +7978,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:440",
       check:
         "A GraphQL request may touch at most MAX_REPOS 3 repositories, counting every repository named anywhere in arguments, node ids included (scanIds, plan.ts:161-168).",
-      system: "apps/api/src/graphql/graphql-plan.ts:510",
+      system: "apps/api/src/graphql/graphql-plan.ts:516",
       anchor: "if (repos.length > MAX_REPOS)",
       status: "same",
       how: "",
@@ -7990,7 +7990,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:449",
       check:
         "A GraphQL plan whose worst-case subrequests exceed MAX_PLAN 10 is refused; an unbatched source under a list is refused (plan.ts:254), and every `contexts` must share one cursor (plan.ts:300).",
-      system: "apps/api/src/graphql/graphql-plan.ts:522",
+      system: "apps/api/src/graphql/graphql-plan.ts:528",
       anchor: "if (subrequests > MAX_PLAN)",
       status: "same",
       how: "",
@@ -8014,7 +8014,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/dispatch.ts:152",
       check:
         "GraphQL's account-level writes (createRepository) apply the v3 router's fineGrainedWrite rule to the user route they call.",
-      system: "apps/api/src/graphql/graphql-data.ts:515",
+      system: "apps/api/src/graphql/graphql-data.ts:531",
       anchor: "async createRepository(",
       status: "different",
       how: "createRepository is REST's createUserRepo on the caller's seal with an S(create) claim, as POST /user/repos makes it: repo's service and the Tenant decide who may create, the token's limits included.",

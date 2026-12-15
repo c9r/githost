@@ -41,6 +41,7 @@ import {
   CALLS_LAST,
   FREE_WITH,
   LEVEL_IMPLIES,
+  LEVEL_WITHIN,
   NEEDS,
   PROVIDES,
   STICKY,
@@ -351,7 +352,12 @@ function planOf(
           );
       }
       const need = NEEDS.get(key);
-      if (need !== undefined && !w.have.has(need)) {
+      const within = need === undefined ? undefined : LEVEL_WITHIN.get(need);
+      if (
+        need !== undefined &&
+        !w.have.has(need) &&
+        (within === undefined || w.have.has(within))
+      ) {
         const src = levelSource(owner, need);
         if (src !== undefined) {
           charge(src, "");
