@@ -3,7 +3,7 @@
   "description": "Principal claims signed by repo, which may not state them",
   "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6InJlcG8iLCJraWQiOiJrMSIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImdyYW50VmVyc2lvbiI6bnVsbCwiaWQiOjEsImtpbmQiOiJ1c2VyIiwibG9naW4iOiJyb290Iiwib3duZXIiOm51bGwsInNlc3Npb24iOm51bGwsInRva2VuIjpudWxsfSwidiI6Mn0.L-e2JaSQ3-BAjEC75Z0ATGCmEeUlzFmjqJyZifUyYBu0fuQ3eAtXiP68jL4I8ed_FdRWzL45NLyht_9MwHOSCw"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6InJlcG8iLCJraWQiOiJrMSIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImNyZWRlbnRpYWwiOnsia2luZCI6InNpZ25lZC1pbiJ9LCJncmFudFZlcnNpb24iOm51bGwsImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.dnyWB5sKvdRXrwdgbXDOsGzfqlLPOr2bN4BAuXK_T9jdpNqU2O7hD8Du50llwDGz4lkBS4r8YmsorbGzhixgAA"
   },
   "expect": {
     "outcome": "refused",

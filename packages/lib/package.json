@@ -22,6 +22,7 @@
     "./queue-sql": "./src/queue-sql.ts",
     "./queue-ops": "./src/queue-ops.ts",
     "./claims": "./src/claims.ts",
+    "./grant": "./src/grant.ts",
     "./claims-sign": "./src/claims-sign.ts",
     "./claims-cache": "./src/claims-cache.ts",
     "./ratelimit": "./src/ratelimit.ts",

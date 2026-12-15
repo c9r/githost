@@ -2,7 +2,8 @@
 // API for these, so the paths are ours:
 //
 //   GET    /api/v3/user/tokens               the caller's tokens (never the secrets)
-//   POST   /api/v3/user/tokens               mint one: {name, permissions, repositories, refs?, paths?, expires_at?}
+//   POST   /api/v3/user/tokens               mint one: {name, permissions, repositories, organization?, refs?,
+//                                            paths?, expires_at?}; a person's only from a session they signed in to
 //   DELETE /api/v3/user/tokens/:id           revoke it; the next request's verify sees it
 //   …      /api/v3/users/:login/tokens[/:id] the same for another account: an agent by its owner,
 //                                            its chain, or an owner of the org that owns it
@@ -15,12 +16,13 @@
 // listing names them from the directory (one batch).
 //
 // Subrequests, past the caller's (CALLER_CALLS): the account by login (1, none for the caller's
-// own); then list 2 (auth's list, the repositories' names), create 2 (the names, auth's create),
-// revoke 1.
+// own); then list 3 (auth's list, the repositories' and the organizations' names), create 3 (the
+// repositories, the organization, auth's create), revoke 1.
 import type * as Credential from "@githost/auth/credential";
 import * as CredentialClient from "@githost/auth/credential-client";
 import {
   accountByLogin,
+  accountsByIds,
   agentsByLogins,
   reads,
   reposByIds,
@@ -98,6 +100,7 @@ const access = (call: RestCall, r: Resolved) => ({
 function tokenOut(
   t: Credential.View,
   names: readonly string[] | "all",
+  org: string | null,
   secret: string | undefined,
 ) {
   return {
@@ -106,6 +109,8 @@ function tokenOut(
     full_access: t.full,
     permissions: t.permissions,
     repositories: names,
+    organization:
+      org === null ? null : { login: org, permissions: { agents: "write" } },
     refs: t.refs,
     paths: t.paths,
     expires_at: iso(t.expiresAt),
@@ -129,7 +134,14 @@ async function list(call: RestCall, holder: Holder): Promise<Response> {
     ),
   ];
   // A deleted repository the directory no longer names drops out of the list.
-  const named = await reposByIds(reads(call.env.directory), ids);
+  const directory = reads(call.env.directory);
+  const orgIds = page.tokens.flatMap((t) =>
+    t.agentsOrg === null ? [] : [t.agentsOrg],
+  );
+  const [named, orgs] = await Promise.all([
+    reposByIds(directory, ids),
+    accountsByIds(directory, orgIds),
+  ]);
   const response = json(
     page.tokens.map((t) =>
       tokenOut(
@@ -140,6 +152,7 @@ async function list(call: RestCall, holder: Holder): Promise<Response> {
               const repo = named.get(id);
               return repo === undefined ? [] : [`${repo.owner}/${repo.name}`];
             }),
+        t.agentsOrg === null ? null : (orgs.get(t.agentsOrg)?.login ?? "ghost"),
         undefined,
       ),
     ),
@@ -147,6 +160,30 @@ async function list(call: RestCall, holder: Holder): Promise<Response> {
   // Every live token is listed; ended ones past auth's page are cut, and the header says so.
   if (page.more) response.headers.set("x-githost-truncated", "true");
   return response;
+}
+
+/**
+ * `organization`: `{login, permissions: {agents: "write"}}`, the one organization whose agents the
+ * token manages; null when left out.
+ */
+function organizationOf(v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  const login: unknown = typeof v === "object" ? Reflect.get(v, "login") : null;
+  const permissions: unknown =
+    typeof v === "object" ? Reflect.get(v, "permissions") : null;
+  if (
+    typeof login !== "string" ||
+    login === "" ||
+    typeof permissions !== "object" ||
+    permissions === null ||
+    Object.keys(permissions).length !== 1 ||
+    Reflect.get(permissions, "agents") !== "write"
+  )
+    throw fail(
+      422,
+      'organization must be {"login", "permissions": {"agents": "write"}}',
+    );
+  return login;
 }
 
 async function create(call: RestCall, holder: Holder): Promise<Response> {
@@ -161,9 +198,16 @@ async function create(call: RestCall, holder: Holder): Promise<Response> {
     paths,
     expiresAt,
   } = parseLimits(b, now);
+  const login = organizationOf(b["organization"]);
   const r = await resolve(call, holder, true);
   const repositories =
     names === "all" ? "all" : await idsOf(call, r.caller, names);
+  const org =
+    login === null
+      ? undefined
+      : await accountByLogin(reads(call.env.directory), login);
+  if (login !== null && org?.type !== "Organization")
+    throw fail(422, `No organization named ${login}`);
   const made = await CredentialClient.createToken(
     access(call, r),
     { accountId: r.accountId },
@@ -174,16 +218,16 @@ async function create(call: RestCall, holder: Holder): Promise<Response> {
       repositories,
       refs,
       paths,
+      agentsOrg: org?.id ?? null,
       expires:
-        // Null as left out: never for an agent's, and auth's default for a person's.
-        expiresAt !== undefined && expiresAt !== null
-          ? { kind: "at", at: expiresAt }
-          : r.agent
+        expiresAt === undefined
+          ? { kind: r.agent ? "never" : "default" }
+          : expiresAt === null
             ? { kind: "never" }
-            : { kind: "default" },
+            : { kind: "at", at: expiresAt },
     },
   );
-  return json(tokenOut(made.view, names, made.token), 201);
+  return json(tokenOut(made.view, names, org?.login ?? null, made.token), 201);
 }
 
 async function revoke(

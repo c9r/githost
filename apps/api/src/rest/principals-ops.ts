@@ -18,6 +18,7 @@
 // Subrequests: the caller (CALLER_CALLS), then at most 3 (routes.ts has each).
 import {
   createAgent,
+  replaceAgentTokens,
   resolveAgent,
   restoreAgent,
   retireAgent,
@@ -264,12 +265,14 @@ async function postAgent(
 /**
  * @route POST /api/v3/agents/:owner/:name/revoke
  * @route POST /api/v3/agents/:owner/:name/restore
+ * @route POST /api/v3/agents/:owner/:name/token
+ * `token`: one new token in place of every one the agent had, its children, roles and grant kept.
  */
 async function postAgentState(
   call: RestCall,
   owner: string,
   name: string,
-  act: "revoke" | "restore",
+  act: "revoke" | "restore" | "token",
 ): Promise<Response> {
   const caller = await signedIn(call);
   const o = await accountByLogin(reads(call.env.directory), owner);
@@ -280,6 +283,10 @@ async function postAgentState(
   if (act === "revoke") {
     await revokeAccount(access, ref);
     return json(agentAnswer(call, { ...key, revoked: true }, undefined));
+  }
+  if (act === "token") {
+    const replaced = await replaceAgentTokens(access, ref);
+    return json(agentAnswer(call, replaced.agent, replaced.token.token), 201);
   }
   const restored = await restoreAgent(access, ref);
   return json(

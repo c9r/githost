@@ -1216,6 +1216,11 @@ const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
     "/api/v3/agents/acceptance/w/restore",
     undefined,
   ],
+  [
+    "/api/v3/agents/:owner/:name/token",
+    "/api/v3/agents/acceptance/w/token",
+    undefined,
+  ],
   ["/api/v3/users/:agent/retire", "/api/v3/users/acceptance/w/retire", {}],
 ];
 

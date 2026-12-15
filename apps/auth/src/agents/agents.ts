@@ -231,6 +231,8 @@ interface TreeAdopted {
 /** POST /tree/children, at the creator's object. */
 interface TreeChildBody {
   readonly childId: number;
+  /** The creator's personal token that made it, recorded with it; null: none did (or it moved). */
+  readonly tokenId: string | null;
 }
 
 /**
@@ -252,6 +254,12 @@ interface TreeListedMarked {
 
 /** POST /restore's answer: the agent, and its new token, shown once. */
 interface TreeRestored {
+  readonly agent: AgentsKey;
+  readonly token: Credential.TokenCreated;
+}
+
+/** POST /tokens/replace's answer: the agent, and the one token it now has, shown once. */
+interface AgentsReplaced {
   readonly agent: AgentsKey;
   readonly token: Credential.TokenCreated;
 }
@@ -443,6 +451,7 @@ export type {
   TreeChildBody as ChildBody,
   TreeRevoked as Revoked,
   TreeRestored as Restored,
+  AgentsReplaced as Replaced,
   TreeListedMark as ListedMark,
   TreeRechainBody as RechainBody,
   TreeListedMarked as ListedMarked,

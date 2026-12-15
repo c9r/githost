@@ -349,6 +349,7 @@ async function postPrincipal(call: RestCall): Promise<Response> {
             repositories: "all",
             refs: null,
             paths: null,
+            agentsOrg: null,
             expires: { kind: "default" },
           })
         ).token

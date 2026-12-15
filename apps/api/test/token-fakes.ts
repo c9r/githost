@@ -14,6 +14,7 @@ const TOKEN_VIEW = {
   repositories: [501],
   refs: null,
   paths: null,
+  agentsOrg: null,
   expiresAt: 2_000_000_000_000,
   lastUsedAt: null,
   revokedAt: null,
@@ -26,7 +27,22 @@ function tokenAccount(s: Sent): Answer | undefined {
   if (s.path === "/tokens" && s.method === "POST")
     return {
       status: 201,
-      body: { token: "ghp_secret", view: { ...TOKEN_VIEW, name: "new" } },
+      body: {
+        token: "ghp_secret",
+        // As it was asked: the organization whose agents it manages, and when it ends.
+        view: {
+          ...TOKEN_VIEW,
+          name: "new",
+          agentsOrg: Reflect.get(Object(s.body), "agentsOrg") ?? null,
+          expiresAt:
+            Reflect.get(
+              Object(Reflect.get(Object(s.body), "expires")),
+              "kind",
+            ) === "never"
+              ? null
+              : TOKEN_VIEW.expiresAt,
+        },
+      },
     };
   if (s.path === "/tokens/" + TOKEN_ID && s.method === "DELETE")
     return { status: 204, body: null };

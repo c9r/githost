@@ -436,7 +436,7 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     a === "agents" &&
     b !== undefined &&
     c !== undefined &&
-    (act === "revoke" || act === "restore")
+    (act === "revoke" || act === "restore" || act === "token")
   )
     return await post(() => PrincipalsOps.postAgentState(call, b, c, act));
   if (s.length === 2 && a === "users" && b !== undefined)
