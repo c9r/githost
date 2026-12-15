@@ -683,7 +683,10 @@ async function list(
         : i.comments;
   const sign = filter.descending ? -1 : 1;
   const all = [...issues.items, ...(await issuesOf(context, files.rows))].sort(
-    (a, b) => sign * (keyOf(a) - keyOf(b) || a.number - b.number),
+    (a, b) => {
+      const [x, y] = [keyOf(a), keyOf(b)];
+      return sign * (x === y ? a.number - b.number : x - y);
+    },
   );
   const items = all.slice(0, limit);
   const last = items.at(-1);
