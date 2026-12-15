@@ -10,6 +10,7 @@
  * Pure (types only), so node --test runs it (test/views-page.test.ts).
  */
 import type { SavedView } from "../../../gateway/src/repo/views-file";
+import type { Query, Token } from "../../../gateway/src/repo/view-query";
 /**
  * The part of the board page's arrangement a view saves, written out here rather than imported
  * so this module and its tests stay clear of the app's runtime (board-page.ts's `Arrangement`
@@ -140,4 +141,24 @@ export function viewSaid(s: string | null): string | null {
     case "Move": return `Moved ${rest}${dir ?? ""}`;
     default: return `Deleted the view ${rest}`;
   }
+}
+
+/**
+ * The query as it applied: its text without the tokens it ignored (`is:opne`), so "No issue
+ * matches" quotes only what filtered.
+ */
+export function appliedText(q: Query): string {
+  let out = q.text;
+  for (const e of [...q.errors].sort((a, b) => b.start - a.start)) out = out.slice(0, e.start) + out.slice(e.end);
+  return out.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * The query with one strange key replaced by the key it was likely meant to be (`lable:bug` →
+ * `label:bug`, `has:lable` → `has:label`): the one click "Did you mean label?" applies.
+ */
+export function withKeyFixed(text: string, token: Token, key: string, suggest: string): string {
+  const esc = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const raw = token.raw.replace(new RegExp(`(^-?|[:,])${esc}(?=[:,]|$)`, "i"), `$1${suggest}`);
+  return text.slice(0, token.start) + raw + text.slice(token.end);
 }

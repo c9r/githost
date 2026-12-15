@@ -6,8 +6,8 @@
  *
  * - **The count** sits inside the field's end, and is said in words through its description.
  * - **What's wrong** is a line under the field, tied to it by `aria-describedby`: a malformed token
- *   ("`is:` takes open, closed or past-due") in danger, and a key nothing here has ("Did you mean
- *   `label`?") quietly. The rest of the query still applies; a typo never blanks the page.
+ *   ("`is:` takes open, closed or past-due") in danger, and a key nothing here has quietly, with
+ *   "Did you mean `label`?" as a link that applies the fix. The rest of the query still applies; a typo never blanks the page.
  * - **With JavaScript:** qualifiers are tinted as GitHub tints them (the key muted, the value in
  *   accent) by a mirror layer behind a field whose own text goes transparent, and a listbox under
  *   the field suggests keys, then that key's values from the cards in hand (the ARIA combobox
@@ -15,6 +15,7 @@
  */
 import Icon from "../Icon.astro";
 import { strangeKeys, tokenize, type Query } from "../../../../gateway/src/repo/view-query";
+import { withKeyFixed } from "../../lib/views-page";
 
 interface Props {
   query: Query;
@@ -35,6 +36,8 @@ const errors = query.errors;
 const hints = strangeKeys(query, keys);
 const help = errors.length > 0 || hints.length > 0;
 const ignoring = errors.map((e) => e.token);
+/** "Did you mean label?" applies the fix: this address, with the one key corrected. */
+const fixHref = (h: (typeof hints)[number]) => `?${new URLSearchParams([...keep, ["q", withKeyFixed(query.text, h.token, h.key, h.suggest!)]])}`;
 /** The query's text as spans: each qualifier's key and value, words as they are. */
 const parts = (() => {
   const out: { text: string; cls: string }[] = [];
@@ -84,7 +87,7 @@ const suggest = JSON.stringify({ keys: ["is", "assignee", "label", "state", "pro
   {help && (
     <p id="pj-q-help" class="qb-help small">
       {errors.map((e) => <span class="qb-err"><Icon name="x-circle" /> Ignoring <code>{e.token}</code>: {e.message.replace(/`/g, "")}</span>)}
-      {hints.map((h) => <span class="qb-hint">No issue here has <code>{h.key}</code>.{h.suggest !== undefined && <> Did you mean <code>{h.suggest}</code>?</>}</span>)}
+      {hints.map((h) => <span class="qb-hint">No issue here has <code>{h.key}</code>.{h.suggest !== undefined && <> <a href={fixHref(h)}>Did you mean <code>{h.suggest}</code>?</a></>}</span>)}
     </p>
   )}
 </form>
