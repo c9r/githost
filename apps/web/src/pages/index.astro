@@ -19,7 +19,6 @@ import Session from "../components/Session.astro";
 import IdentityMark from "../components/IdentityMark.astro";
 import Layout from "../layouts/Layout.astro";
 import type { AskedDecisions, GitEvent, Kind } from "../lib/api";
-import { gap } from "../lib/gaps";
 import { HOME_PULLS, firstRunOf, readHome, type HomeRow } from "../lib/home/read";
 import { accountPath, commitPath, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
 import { queueRef, tally } from "../lib/feed";
@@ -67,7 +66,7 @@ const motion = conflicting.length + onAuthor.length + drafts.length;
 // and a laptop share one place; a marker never set is undefined. The feed is the newest page, those
 // after the marker shown; with no marker, all of it.
 // Decisions asked of the viewer, in every repository they read, oldest asked first.
-const asked: AskedDecisions = gap("decisions-feed", { items: [], total: 0 });
+const asked: AskedDecisions = home.asked;
 const seen = home.seen;
 const recent = { events: [...home.events] };
 const feed = { events: seen !== undefined ? recent.events.filter((e) => e.at > seen) : recent.events };

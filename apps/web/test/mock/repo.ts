@@ -1472,6 +1472,37 @@ export class InboxDomain {
         until: null,
       });
     if (path.startsWith("/marks/")) return json({ previous: null });
+    // The decisions asked of ada: a decision file, and a merge whose card names no subject yet.
+    if (request.method === "GET" && path === "/decisions")
+      return json({
+        decisions: [
+          {
+            repoId: 7,
+            path: "decisions/csv-dialect.md",
+            v: 2,
+            open: true,
+            askedAt: now - 5 * 60 * 60 * 1000,
+            card: {
+              kind: "file",
+              title: "Which CSV dialect do we parse?",
+              project: "parser",
+              options: ["RFC 4180", "Excel"],
+              recommend: "RFC 4180",
+              askedBy: { accountId: null, name: "Grace Hopper" },
+              updatedAt: now - 4 * 60 * 60 * 1000,
+            },
+          },
+          {
+            repoId: 7,
+            path: "merge/3",
+            v: 1,
+            open: true,
+            askedAt: now - 60 * 60 * 1000,
+            card: { kind: "merge", title: "Merge Parse quoted fields" },
+          },
+        ],
+        total: 2,
+      });
     if (path === "/messages") return json({ messageId: "m2" });
     if (
       request.method === "POST" &&
