@@ -19,6 +19,7 @@ import type {
 } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare";
 import * as EventsSql from "../events/events-sql";
+import * as RefsSql from "../refs/refs-sql";
 import {
   getAuthClaims,
   importIssuerKeys,
@@ -30,6 +31,7 @@ import { applyAspectMigrations, type Migration } from "../lib/migrate";
 import * as QueueOps from "../lib/queue-ops";
 import * as QueueSql from "../lib/queue-sql";
 import { isPathEnd, nextPathSegment, type Routing } from "../lib/routing";
+import { can } from "./can";
 import { portsFromEnv } from "./ports";
 import * as RepoActor from "./repo-actor";
 import * as Messages from "./repo-messages";
@@ -42,6 +44,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...QueueSql.migrations,
   ...RepoSql.migrations,
   ...EventsSql.migrations,
+  ...RefsSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */
@@ -190,6 +193,8 @@ class RepoDomain extends DurableObject<Env> {
         return this.routeTransfer(access, next, opened);
       case "events":
         return this.routeEvents(access, next);
+      case "log":
+        return this.routeLog(access, next, opened);
     }
     const aspect = Object.hasOwn(ASPECT_ROUTES, segment) ? ASPECT_ROUTES[segment] : undefined;
     if (aspect === undefined) return notFound();
@@ -246,6 +251,25 @@ class RepoDomain extends DurableObject<Env> {
     else requireService(opened, { iss: ["api", "mcp", "web"], purpose: "transfer" });
     const bytes = 0;
     return json(await RepoOps.transferRepo(access, t, bytes, Date.now()));
+  }
+
+  /** `/log?after=&limit=`: every ref update with its agent (acceptance's log). Admins, or api's acceptance. */
+  async routeLog(
+    access: Repo.ContextAccess,
+    routing: Routing<Env>,
+    opened: OpenedClaims | undefined,
+  ): Promise<Response> {
+    if (!isPathEnd(routing.path)) return notFound();
+    if (routing.request.method !== "GET") return methodNotAllowed();
+    if (opened?.claims.kind === "service") requireService(opened, { iss: ["api"], purpose: "acceptance" });
+    else await can(access, "members:admin");
+    const after = Number(routing.url.searchParams.get("after") ?? "0");
+    const limit = Math.min(100, Number(routing.url.searchParams.get("limit") ?? "100"));
+    if (!Number.isSafeInteger(after) || !Number.isSafeInteger(limit) || limit < 1)
+      throw new HttpError({ status: 400, type: "contract", message: "Bad after or limit" });
+    const items = RefsSql.selectLog(access.context.sql, after, limit);
+    const last = items.at(-1);
+    return json({ items, next: items.length === limit && last !== undefined ? String(last.seq) : null });
   }
 
   /** `/events?after=&limit=`: the repository's recent events. */

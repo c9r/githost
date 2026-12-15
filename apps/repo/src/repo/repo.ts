@@ -138,7 +138,8 @@ interface RepoRefUpdate {
   /** The zero id for a created ref, and for a deleted one, `new` is the zero id. */
   readonly old: Oid;
   readonly new: Oid;
-  readonly by: RepoActor;
+  /** null for an update made for no one (a scheduled job's). */
+  readonly by: RepoActor | null;
   readonly at: Millis;
 }
 
