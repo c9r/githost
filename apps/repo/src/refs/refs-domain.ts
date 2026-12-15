@@ -30,8 +30,13 @@ import * as RefsSql from "./refs-sql.ts";
 
 const ACCEPTANCE = { iss: ["api"], purpose: "acceptance" } as const;
 
-/** The built-in acceptance org (the directory's account 1): its agents are named bare. */
+/** The built-in acceptance org (the directory's account 1): agents it owns are named bare. */
 const ACCEPTANCE_ORG_ID = 1;
+/**
+ * The person auth holds the acceptance agents under (auth's names.ts ACCEPTANCE_AGENTS): a reserved
+ * login only that holder takes, so an update by `acceptance-agents/<name>` is an acceptance agent's.
+ */
+const ACCEPTANCE_HOLDER = "acceptance-agents/";
 /** Rows read and written per pull of the acceptance stream. */
 const ACCEPTANCE_PAGE = 1000;
 
@@ -39,9 +44,10 @@ const ACCEPTANCE_PAGE = 1000;
 function acceptanceAgent(row: RefsSql.AcceptanceLogRow): string {
   if (row.login === null) return "";
   const slash = row.login.indexOf("/");
-  return row.agentOwnerId === ACCEPTANCE_ORG_ID && slash !== -1
-    ? row.login.slice(slash + 1)
-    : row.login;
+  const acceptance =
+    row.agentOwnerId === ACCEPTANCE_ORG_ID ||
+    row.login.toLowerCase().startsWith(ACCEPTANCE_HOLDER);
+  return acceptance && slash !== -1 ? row.login.slice(slash + 1) : row.login;
 }
 
 /**

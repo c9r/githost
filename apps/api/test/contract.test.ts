@@ -54,32 +54,16 @@ describe("repo's fixtures, replayed through api", () => {
 
   it(REPO_FIXTURES.acceptanceReadsTheRefLog.name, async () => {
     const f = REPO_FIXTURES.acceptanceReadsTheRefLog;
-    const answer = f.answer;
-    if (!("items" in answer)) throw new Error("not a page");
-    // The fixture's page, then nothing more (its next is the page's last seq).
-    const w = fakeWorld({
-      log: answer.items.map((u) => ({
-        ...u,
-        by: { accountId: WRITER_ID, ownerId: 1 },
-      })),
-    });
+    const w = fakeWorld({ log: f.answer });
     const r = await call(w, "GET", "/acceptance/repos/pin/log", {
       auth: ADMIN_AUTH,
     });
-    expect(r.status).toBe(200);
-    const [first] = w.sent.filter((s) => s.to === "repo");
-    if (first === undefined) throw new Error("no log call");
-    expect(first.method).toBe(f.method);
-    // The fixture asks one update at a time; api asks repo's most.
-    expect(first.path).toBe(f.path.replace("limit=1", "limit=1000"));
-    expect(await claimAt(first, "repo")).toEqual(callerOf(f));
-    expect(r.body).toEqual(
-      answer.items.map((u) => ({
-        agent: "w",
-        ref: u.ref,
-        old: u.old,
-        new: u.new,
-      })),
-    );
+    expect(r.status).toBe(f.status);
+    const [sent] = w.sent.filter((s) => s.to === "repo");
+    if (sent === undefined) throw new Error("no log call");
+    expect([sent.method, sent.path]).toEqual([f.method, f.path]);
+    expect(await claimAt(sent, "repo")).toEqual(callerOf(f));
+    // Repo's answer is the interface's, streamed through unchanged.
+    expect(r.body).toEqual(f.answer);
   });
 });

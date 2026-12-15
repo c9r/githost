@@ -5,31 +5,23 @@
 // - agents: auth's `POST /service/acceptance/agents` (1).
 // - repos: the writers and readers by login in one directory query (≤1), repo's `POST /repos` (1),
 //   then their grants in one Tenant call (≤1). An unknown name is refused before anything is made.
-// - log: the repository by name (1), the ref log in pages of LOG_LIMIT_MAX (≤LOG_PAGES), and the
-//   agents' names in one directory batch (≤1).
+// - log: the repository by name (1), then repo's whole acceptance log, streamed through (1): repo
+//   names each update's agent, so the log's length costs no calls here.
 import { createAcceptanceAgent } from "@githost/auth/service-client";
 import {
   ACCEPTANCE_AGENTS,
   invalidLogin,
   validAcceptanceLogin,
 } from "@githost/auth/names";
-import {
-  agentsByLogins,
-  namedByIds,
-  reads,
-  repoByName,
-  TooMany,
-  type Named,
-} from "@githost/directory/read";
+import { agentsByLogins, reads, repoByName } from "@githost/directory/read";
 import { statusOf } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
-import { LOG_LIMIT_MAX } from "@githost/repo/refs";
-import type * as Repo from "@githost/repo/repo";
+import { acceptanceLog } from "@githost/repo/refs-client";
+import { createRepo } from "@githost/repo/repo-service-client";
 import * as TenantClient from "@githost/repo/tenant";
 import { serviceClaim } from "../claims/service-claims.ts";
 import type { Bindings } from "../cloudflare.ts";
 import * as Acceptance from "./acceptance.ts";
-import { createRepo, logAfter } from "./acceptance-client.ts";
 
 /** What an acceptance call needs: the bindings and the request's id and clock. */
 interface AcceptanceCall {
@@ -224,75 +216,34 @@ async function postRepos(call: AcceptanceCall): Promise<Response> {
   return Acceptance.json(answer, 201);
 }
 
-/** Who made an update, as the interface names them: an acceptance agent by its bare name. */
-function agentOf(named: Named, by: Repo.RefUpdate["by"]): string {
-  if (by === null) return "";
-  const agent = named.agents.get(by.accountId);
-  if (agent !== undefined)
-    return agent.owner.toLowerCase() === ACCEPTANCE_AGENTS
-      ? agent.name
-      : agent.login;
-  return named.accounts.get(by.accountId)?.login ?? "";
-}
-
 /**
  * @route GET /acceptance/repos/:name/log
  */
 async function getLog(call: AcceptanceCall, name: string): Promise<Response> {
   const { env } = call;
-  const r = reads(env.directory);
-  const repo = await repoByName(r, Acceptance.ACCEPTANCE_OWNER, name);
+  const repo = await repoByName(
+    reads(env.directory),
+    Acceptance.ACCEPTANCE_OWNER,
+    name,
+  );
   if (repo === undefined) return Acceptance.refuse(404, "not found");
-  const access = {
-    RepoDomain: env.RepoDomain,
-    token: await acceptanceClaim(call, "repo"),
-  };
-  const updates: Repo.RefUpdate[] = [];
-  let after = 0;
-  let more = true;
-  for (let page = 0; more && page < Acceptance.LOG_PAGES; page++) {
-    let got: Repo.Page<Repo.RefUpdate>;
-    try {
-      got = await logAfter(access, repo.id, after, LOG_LIMIT_MAX);
-    } catch (error) {
-      if (statusOf(error) === 404) return Acceptance.refuse(404, "not found");
-      throw error;
-    }
-    updates.push(...got.items);
-    const last = got.items.at(-1);
-    more = got.next !== null && last !== undefined;
-    if (last !== undefined) after = last.seq;
-  }
-  // More than one request reads: refused whole, never cut short (the interface is every update).
-  if (more)
-    return Acceptance.refuse(
-      500,
-      "the log has more than " +
-        String(Acceptance.LOG_PAGES * LOG_LIMIT_MAX) +
-        " updates, more than api reads in one request",
-    );
-  const ids = [
-    ...new Set(updates.flatMap((u) => (u.by === null ? [] : [u.by.accountId]))),
-  ];
-  let named: Named;
+  let body: ReadableStream<Uint8Array>;
   try {
-    named = await namedByIds(r, ids);
+    body = await acceptanceLog(
+      {
+        RepoDomain: env.RepoDomain,
+        token: await acceptanceClaim(call, "repo"),
+      },
+      repo.id,
+    );
   } catch (error) {
-    // More than MAX_LOOKUP of one kind (people or agents): the directory refuses, never cuts.
-    if (error instanceof TooMany)
-      return Acceptance.refuse(
-        500,
-        "the log names more accounts than api names in one request",
-      );
+    if (statusOf(error) === 404) return Acceptance.refuse(404, "not found");
     throw error;
   }
-  const log: Acceptance.LogEntry[] = updates.map((u) => ({
-    agent: agentOf(named, u.by),
-    ref: u.ref,
-    old: u.old,
-    new: u.new,
-  }));
-  return Acceptance.json(log, 200);
+  return new Response(body, {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
 }
 
 export type { AcceptanceCall };

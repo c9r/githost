@@ -11,6 +11,7 @@ import type {
 } from "@cloudflare/workers-types";
 import type { D1Like } from "@githost/directory/read";
 import type { DomainStub } from "@githost/lib/domain-fetch";
+import type { StreamAccess } from "@githost/repo/refs-client";
 
 interface ApiEnv {
   /** auth (api → auth): `/service/*` (verify, acceptance agents, sign-in links), and its Accounts. */
@@ -61,7 +62,8 @@ interface ApiLimiter {
 interface ApiBindings {
   readonly AuthService: DomainStub;
   readonly RepoService: DomainStub;
-  readonly RepoDomain: { getByName(name: string): DomainStub };
+  /** A real Response from its stubs: the acceptance log's body is piped through (StreamAccess). */
+  readonly RepoDomain: StreamAccess["RepoDomain"];
   readonly TenantDomain: { getByName(name: string): DomainStub };
   /** The directory's D1, read only (a D1Database satisfies D1Like). */
   readonly directory: D1Like;
