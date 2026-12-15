@@ -1437,6 +1437,11 @@ void describe("server rendering", () => {
     assert.match(page, /Backslash escapes/);
     assert.match(page, /1 of 2 done/);
     assert.match(page, /Started on the field splitter\./);
+    // The opening's unticked box, in its label, with its Convert to issue form after it.
+    assert.match(
+      page,
+      /Doubled quotes<\/label><form[^>]*class="convert"[\s\S]*?value="Doubled quotes"/,
+    );
     assert.match(page, new RegExp(`name="base" value="${"c1".repeat(20)}"`));
     // Repo's history is oldest first; two commits in one second read in the order they were made.
     assert.match(
