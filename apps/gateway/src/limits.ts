@@ -1,7 +1,8 @@
 // Body caps (charter; PLAN.md "Bounded bodies"). Production enforces them at Cloudflare's edge
 // and runtime; local development doesn't, so the gateway enforces them itself, always: local
-// serve refuses what production refuses. In production it matters too: the edge cuts a chunked
-// push past 100 MiB with nothing git can show, so the gateway counts it and answers 413 first.
+// serve refuses what production refuses. In production the edge answers first: it takes a whole
+// chunked push of over 100 MB and refuses it with its own 413 before the Worker reads any of it
+// (measured on githost.ai, 2026-12-15).
 
 /** Incoming Worker request bodies (Free and Pro zone plans). */
 export const MAX_REQUEST_BODY = 100_000_000;
