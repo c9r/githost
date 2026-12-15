@@ -134,6 +134,42 @@ async function commentOnFile(
   ).json<Record_.Written>();
 }
 
+/** `POST /record/board/columns?project=`: a column added, before `before` or the closing one. */
+async function addBoardColumn(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+  input: { readonly value: string; readonly before?: string | null },
+): Promise<Record_.ColumnsWritten> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      "/record/board/columns?project=" + encodeURIComponent(project),
+      input,
+    )
+  ).json<Record_.ColumnsWritten>();
+}
+
+/** `PATCH /record/board/columns?project=`: a column renamed, its issues moved with it. */
+async function renameBoardColumn(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+  input: { readonly from: string; readonly to: string },
+): Promise<Record_.ColumnsWritten> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "PATCH",
+      "/record/board/columns?project=" + encodeURIComponent(project),
+      input,
+    )
+  ).json<Record_.ColumnsWritten>();
+}
+
 /** `POST /record/promote`: a checklist item made a child issue; `title` defaults to the item. */
 async function promoteItem(
   access: CollabAccess,
@@ -185,6 +221,8 @@ export {
   commentOnFile,
   editIssueFile,
   promoteItem,
+  addBoardColumn,
+  renameBoardColumn,
   deleteCommentFile,
   readRecord,
   listRecordFiles,

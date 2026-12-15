@@ -42,6 +42,20 @@ function parseFiles(url: URL): Record_.FilesQuery {
 
 const OID = /^[0-9a-f]{40}$/;
 
+/** A column's value: a word or a few, on one line, as a front-matter value reads back the same. */
+function columnValue(v: unknown, field: string): string {
+  const s = Parse.str(v, field).trim();
+  if (s.length > 64 || !/^[\p{L}\p{N}][\p{L}\p{N} _.-]*$/u.test(s))
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message:
+        field +
+        " must be at most 64 characters, starting with a letter or digit, then letters, digits, spaces, _ . or -",
+    });
+  return s;
+}
+
 function oid(v: unknown, field: string): string {
   const s = Parse.str(v, field);
   if (!OID.test(s))
@@ -189,6 +203,35 @@ async function routeWrite(
           now,
         ),
         201,
+      );
+    }
+    case "POST /record/board/columns": {
+      const b = Parse.record(await readBody(request));
+      const before = Parse.nullableStr(b["before"], "before") ?? null;
+      return json(
+        await RecordWrites.changeColumns(
+          access,
+          answer,
+          projectParam(url),
+          { add: columnValue(b["value"], "value"), before },
+          now,
+        ),
+        201,
+      );
+    }
+    case "PATCH /record/board/columns": {
+      const b = Parse.record(await readBody(request));
+      return json(
+        await RecordWrites.changeColumns(
+          access,
+          answer,
+          projectParam(url),
+          {
+            from: Parse.str(b["from"], "from"),
+            to: columnValue(b["to"], "to"),
+          },
+          now,
+        ),
       );
     }
     case "POST /record/promote": {
