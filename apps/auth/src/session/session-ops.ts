@@ -15,6 +15,12 @@
 // a write rests on is read again, and the writes run in one synchronous transaction. A start is
 // recorded before its enqueue and undone here when the enqueue fails (POST /session/undo is the
 // same undo, for a start whose request didn't live to do it).
+//
+// A goal or role set anew by someone else is a line in the agent's Inbox (the gateway's, reason
+// `goal`), so a running agent hears it in its channel and an asleep one may be woken by it. It's
+// queued in the change's transaction (session/line) and sent from the agent's queue after the
+// request, so the request's calls stay as its row says.
+import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as Queue from "@githost/lib/queue";
@@ -25,6 +31,7 @@ import type * as RunnerQueue from "@githost/repo/runner-queue";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
+import { agentPage } from "../account/names.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as BudgetOps from "../budget/budget-ops.ts";
@@ -782,14 +789,25 @@ async function setGoal(
   const agent = refreshAgent(context);
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   if (live === undefined) throw noSession();
-  const after = context.storage.transactionSync(() =>
-    SessionSql.setGoal(context.sql, live, {
+  const after = context.storage.transactionSync(() => {
+    const set = SessionSql.setGoal(context.sql, live, {
       goal: body.goal,
       message: body.message,
       by: by.id,
       now,
-    }),
-  );
+    });
+    if (set !== undefined && by.id !== agent.accountId)
+      enqueueLine(context, {
+        kind: "goal",
+        session: set.id,
+        version: set.goalVersion,
+        now: Session.goalKey(set.goal),
+        was: Session.goalKey(live.goal),
+        by: by.id,
+        at: now,
+      });
+    return set;
+  });
   if (after === undefined) throw noSession();
   await wakeIfAsleep(access, after, by);
   return Session.viewOf(after);
@@ -810,14 +828,88 @@ async function setRole(
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   if (live === undefined) throw noSession();
   const role = body.role;
-  context.storage.transactionSync(() => {
+  const after = context.storage.transactionSync(() => {
     if (role === null) SessionSql.clearGuide(context.sql, live);
     else writeGuide(context, live, guideFor(role, live) ?? role, by.id, now);
+    const set = SessionSql.select(context.sql, live);
+    if (set !== undefined && by.id !== agent.accountId)
+      enqueueLine(context, {
+        kind: "role",
+        session: set.id,
+        role: set.guide?.role ?? null,
+        now: set.guide === null ? "" : set.guide.role + "@" + set.guide.commit,
+        was: live.guide?.role ?? "",
+        by: by.id,
+        at: set.guide?.setAt ?? now,
+      });
+    return set;
   });
-  const after = SessionSql.select(context.sql, live);
   if (after === undefined) throw noSession();
   await wakeIfAsleep(access, after, by);
   return Session.viewOf(after);
+}
+
+/** Queue the agent's line for its Inbox (session/line). Call it in the transaction of the change. */
+function enqueueLine(context: Account.Context, line: Session.Line): void {
+  QueueSql.enqueue(
+    context.sql,
+    { type: "session/line", line },
+    { priority: Queue.PRIORITY_BACKGROUND },
+  );
+}
+
+/**
+ * The line as the agent's Inbox takes it: the gateway's goal and role deliveries (events/goal.ts,
+ * sessions-routes.ts setRole), reason `goal`, its subject the session, settled on facet `goal` or
+ * `role`. The goal's event is per goal version, the role's per its setAt, so a repeat lands once.
+ */
+function lineDelivery(
+  agent: Account.BotDef,
+  line: Session.Line,
+): InboxClient.Delivery {
+  const page = agentPage(agent.login);
+  const byAgent = isAgentId(line.by);
+  const actor: InboxClient.ActorRef = {
+    accountId: line.by,
+    kind: byAgent ? "Bot" : "User",
+    ownerId: byAgent ? agent.ownerId : null,
+  };
+  const common = {
+    repo: null,
+    reason: "goal" as const,
+    involved: null,
+    actor,
+    retiredMentionId: null,
+    watch: null,
+    look: false,
+    admin: false,
+    at: line.at,
+  };
+  if (line.kind === "goal")
+    return {
+      ...common,
+      event: "goal:" + line.session + ":" + String(line.version),
+      subject: {
+        type: "Session",
+        title: line.now === "" ? "Goal cleared" : "Goal: " + line.now,
+        url: page,
+      },
+      state: {
+        v: line.version,
+        now: { goal: line.now },
+        was: { goal: line.was },
+      },
+    };
+  return {
+    ...common,
+    event: "role:" + line.session + ":" + String(line.at),
+    subject: {
+      type: "Session",
+      title: line.role === null ? "Role cleared" : "Role: " + line.role,
+      url: page + "#role",
+    },
+    state: { v: line.at, now: { role: line.now }, was: { role: line.was } },
+  };
 }
 
 /** POST /session/wake: wake its asleep (or running) session now (1). */
@@ -1204,6 +1296,55 @@ async function tellListed(
   });
 }
 
+/**
+ * The session/line message, at the agent: deliver its line to its own Inbox (1). Must not be lost:
+ * a send that may pass later (no answer, a 5xx, 408 or 429) queues its own successor with backoff;
+ * one refused for good (any other 4xx) is logged and let go. Never throws. `attempt` counts the
+ * failures before it.
+ */
+async function tellLine(
+  context: Account.Context,
+  line: Session.Line,
+  attempt: number,
+): Promise<void> {
+  const agent = context.entity;
+  if (agent.type !== "Bot") return;
+  let done: boolean;
+  try {
+    const token = await signService({
+      keys: context.env.SERVICE_KEYS,
+      purpose: "deliver",
+      aud: ["repo"],
+      acting: { for: agent.accountId },
+      rid: crypto.randomUUID(),
+    });
+    await InboxClient.deliver(
+      { InboxDomain: context.env.InboxDomain, token },
+      { accountId: agent.accountId },
+      lineDelivery(agent, line),
+    );
+    done = true;
+  } catch (error) {
+    done = isFinalRefusal(error);
+    console.error(
+      done ? "session/line: refused" : "session/line: failed",
+      error,
+    );
+  }
+  if (done) return;
+  const now = Date.now();
+  context.storage.transactionSync(() => {
+    QueueSql.enqueue(
+      context.sql,
+      { type: "session/line", line, attempt: attempt + 1 },
+      {
+        priority: Queue.PRIORITY_BACKGROUND,
+        scheduled: now + Session.listedRetryMs(attempt),
+      },
+    );
+  });
+}
+
 // ---- At the owner
 
 /**
@@ -1257,6 +1398,7 @@ export {
   setRole,
   startSession,
   stopSession,
+  tellLine,
   tellListed,
   undoStart,
   wakeCheck,

@@ -47,6 +47,9 @@ import {
   storeRunner,
 } from "./replay.ts";
 
+/** Matchers, typed (vitest types them `any`). */
+const anyNumber: unknown = expect.any(Number);
+const matching = (pattern: RegExp): unknown => expect.stringMatching(pattern);
 const AGENT = ACCOUNTS.agent;
 
 /** The world: the agent, its person owner (with runner r1), and an administrator; r1's queue empty. */
@@ -677,7 +680,190 @@ describe("goal and role", () => {
     });
     expect(await jobs()).toHaveLength(count);
   });
+
+  it("a goal or role set by another is a line in the agent's Inbox, sent from its queue after the request", async () => {
+    await world();
+    const id = await started();
+    const inbox = "i" + String(AGENT);
+    const lines = async (): Promise<unknown[]> =>
+      (await sentTo(env.InboxDomain, inbox))
+        .filter(
+          (s) =>
+            s.method === "POST" &&
+            s.path === "/deliver" &&
+            text(s.body, "event").includes(id),
+        )
+        .map((s) => s.body);
+    const actor = { accountId: ACCOUNTS.person, kind: "User", ownerId: null };
+    const set = await call(
+      AGENT,
+      await seal("person"),
+      "PUT",
+      "/session/goal",
+      { goal: { repo: "mona/site", path: "issues/next.md" }, message: null },
+    );
+    expect(set.status).toBe(200);
+    // Not in the request: queued, and sent when the agent's queue runs.
+    expect(await lines()).toEqual([]);
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect(await lines()).toEqual([
+      {
+        event: "goal:" + id + ":1",
+        repo: null,
+        subject: {
+          type: "Session",
+          title: "Goal: mona/site:issues/next.md",
+          url: "/agents/mona/scout",
+        },
+        reason: "goal",
+        involved: null,
+        actor,
+        retiredMentionId: null,
+        watch: null,
+        state: {
+          v: 1,
+          now: { goal: "mona/site:issues/next.md" },
+          was: { goal: "mona/site#7" },
+        },
+        look: false,
+        admin: false,
+        at: anyNumber,
+      },
+    ]);
+    // A role set, then cleared: each a line, settled on `role`.
+    for (const role of [{ role: "lead", program: "mona/program" }, null]) {
+      const answer = await call(
+        AGENT,
+        await seal("person"),
+        "PUT",
+        "/session/role",
+        { role },
+      );
+      expect(answer.status).toBe(200);
+      await runDurableObjectAlarm(stubOf("agent"));
+    }
+    const roles = (await lines()).slice(1);
+    expect(roles).toMatchObject([
+      {
+        event: matching(new RegExp("^role:" + id + ":\\d+$")),
+        subject: {
+          type: "Session",
+          title: "Role: lead",
+          url: "/agents/mona/scout#role",
+        },
+        reason: "goal",
+        actor,
+        state: { now: { role: matching(/^lead@/) }, was: { role: "" } },
+      },
+      {
+        subject: { title: "Role cleared", url: "/agents/mona/scout#role" },
+        state: { now: { role: "" }, was: { role: "lead" } },
+      },
+    ]);
+    expect(field(roles[0], "event")).not.toBe(field(roles[1], "event"));
+  });
+
+  it("a line that fails is tried again with backoff, a throttle or a timeout too; one refused for good is let go", async () => {
+    await world();
+    const id = await started();
+    const line: Session.Line = {
+      kind: "goal",
+      session: id,
+      version: 1,
+      now: "",
+      was: "mona/site#7",
+      by: ACCOUNTS.person,
+      at: Date.now(),
+    };
+    const queuedLines = (context: Account.Context): unknown[] =>
+      context.sql
+        .exec<{ scheduled: number; payload: string }>(
+          "SELECT scheduled, payload FROM actor_queue WHERE type = 'session/line' ORDER BY messageId",
+        )
+        .toArray()
+        .map((r) => ({
+          scheduled: r.scheduled,
+          payload: JSON.parse(r.payload) as unknown,
+        }));
+    await inAccount(AGENT, async (c) => {
+      for (const [status, retried] of [
+        [503, true],
+        [429, true],
+        [408, true],
+        [403, false],
+        [404, false],
+      ] as const) {
+        c.sql
+          .exec(
+            "DELETE FROM actor_queue WHERE type = 'session/line' RETURNING messageId",
+          )
+          .toArray();
+        const before = Date.now();
+        await SessionOps.tellLine(
+          {
+            ...c,
+            env: {
+              ...c.env,
+              InboxDomain: answering(c.env.InboxDomain, status),
+            },
+          },
+          line,
+          2,
+        );
+        const queued = queuedLines(c);
+        if (!retried) {
+          expect(queued, String(status)).toEqual([]);
+          continue;
+        }
+        expect(queued, String(status)).toEqual([
+          {
+            scheduled: anyNumber,
+            payload: { type: "session/line", line, attempt: 3 },
+          },
+        ]);
+        expect(field(queued[0], "scheduled")).toBeGreaterThanOrEqual(
+          before + Session.listedRetryMs(2),
+        );
+      }
+      c.sql
+        .exec(
+          "DELETE FROM actor_queue WHERE type = 'session/line' RETURNING messageId",
+        )
+        .toArray();
+    });
+  });
 });
+
+/** A namespace whose objects answer every fetch with `status`. */
+function answering(
+  namespace: DurableObjectNamespace,
+  status: number,
+): DurableObjectNamespace {
+  return new Proxy(namespace, {
+    get(target, prop): unknown {
+      if (prop !== "getByName") {
+        const value: unknown = Reflect.get(target, prop);
+        return value;
+      }
+      return (name: string) =>
+        new Proxy(target.getByName(name), {
+          get(stub, key): unknown {
+            if (key !== "fetch") {
+              const value: unknown = Reflect.get(stub, key);
+              return value;
+            }
+            return () =>
+              Promise.resolve(
+                Response.json(
+                  { type: "status-" + String(status), message: "No" },
+                  { status },
+                ),
+              );
+          },
+        });
+    },
+  });
+}
 
 describe("moves", () => {
   it("apply in seq order, from the session's runner only; asleep tells the agent's Inbox", async () => {
