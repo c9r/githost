@@ -253,6 +253,10 @@ function changes(v: unknown): PushChanged[] {
       ref: str(c.ref, at + ".ref"),
       changed: {
         paths,
+        reverted:
+          ch.reverted === undefined
+            ? []
+            : strings(ch.reverted, at + ".changed.reverted"),
         oids,
         truncated: bool(ch.truncated, at + ".changed.truncated"),
       },

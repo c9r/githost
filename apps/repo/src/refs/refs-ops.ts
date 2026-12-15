@@ -11,6 +11,7 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
 import { isRefName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
+import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as WatchesOps from "../watches/watches-ops.ts";
 
 const HEADS = "refs/heads/";
@@ -49,7 +50,11 @@ function applyRefs(
   for (const r of results) {
     const c = byName.get(r.name);
     // A moved branch may ring its watchers (watches/ring, armed here; matching is the step's).
-    if (r.ok && c !== undefined) WatchesOps.refMoved(access, write, c, now);
+    if (r.ok && c !== undefined) {
+      WatchesOps.refMoved(access, write, c, now);
+      // A moved branch joins the overlap index (overlap/fold, armed here; a deleted one leaves it).
+      OverlapOps.refMoved(access, write, c, now);
+    }
     if (
       r.ok &&
       c !== undefined &&

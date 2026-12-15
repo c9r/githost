@@ -22,6 +22,7 @@ import { INBOX_ROUTES } from "./inbox/inbox-routes.ts";
 import { RUNNER_QUEUE_ROUTES } from "./runner-queue/runner-queue-routes.ts";
 import { TENANT_ROUTES } from "./tenant/tenant-routes.ts";
 import { WATCHES_ROUTES } from "./watches/watches-routes.ts";
+import { OVERLAP_ROUTES } from "./overlap/overlap-routes.ts";
 
 /** Each Domain's object routes, by the class that serves them. */
 const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
@@ -40,6 +41,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...PROTECTION_ROUTES,
     ...COMMITS_ROUTES,
     ...WATCHES_ROUTES,
+    ...OVERLAP_ROUTES,
   ],
   TenantDomain: TENANT_ROUTES,
   InboxDomain: INBOX_ROUTES,
