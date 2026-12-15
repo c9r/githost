@@ -112,7 +112,7 @@ const everyVerb = (p: Principal): string | null => VERB.find(([role]) => role ==
                     <a class="ag-name" href={accountPath(p.name, p.kind)}>{p.kind === "agent" && forOf(p.name) !== undefined ? shortName(p.name) : p.name}</a>{p.kind === "agent" && <span class="sr-only"> (agent)</span>}
                     {p.kind === "agent" && forOf(p.name) !== undefined && <span class="ag-for">for <a href={profilePath(forOf(p.name)!)}>{forOf(p.name)}</a></span>}
                     {p.admin && <Label size="sm">administrator</Label>}
-                    {p.revoked && <Label size="sm" variant="danger">revoked</Label>}
+                    {p.revoked && <Label size="sm" variant="danger">Revoked</Label>}
                     {(() => { const c = sessionOfAgent.get(p.name); return c && c.state !== "none" ? <a class="ag-state" href={c.session ? sessionPath(p.name, c.session) : sessionsPath(p.name)}><StateLabel kind="session" state={c.state} size="sm" /></a> : null; })()}
                   </p>
                   {(p.admin === true || p.revoked === true || p.repos !== undefined || p.reposCount !== undefined) && <p class="ag-access">
