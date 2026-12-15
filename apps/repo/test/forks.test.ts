@@ -711,6 +711,104 @@ describe("forks", () => {
     ).toBe(201);
   });
 
+  it("syncs a private fork by carrying what the parent's branch reaches, listing none of the parent's packs (G-fork-23)", async () => {
+    const SYNCER = 4411;
+    await addAccount(env.directory, { id: SYNCER, login: "syncer" });
+    const who = user(SYNCER, "syncer");
+    const claim = await createClaim(who);
+    const made = await service("/repos", claim, {
+      owner: { id: SYNCER },
+      name: "closed",
+      visibility: "private",
+    });
+    const parentId = (made.body as { repoId: number }).repoId;
+    await seed(parentId, 1, `r${String(parentId)}/p1.pack`);
+    const forked = await service("/forks", claim, {
+      parent: { id: parentId },
+      owner: { id: SYNCER },
+      name: "closed-fork",
+    });
+    expect(forked.status).toBe(202);
+    const forkId = (forked.body as Forks.Created).repoId;
+    const before = (await seen(forkId)).packs;
+    // The parent moves on, with a pack holding its new main and, say, an unmerged branch's objects.
+    const ahead = oid(0xa21);
+    const later = `r${String(parentId)}/p2.pack`;
+    await runInDurableObject(
+      domain(parentId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [{ name: "refs/heads/main", old: oid(9999), new: ahead }],
+          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          Date.now(),
+          false,
+        );
+        addPack(state.storage.sql, later);
+      },
+    );
+    const asked: unknown[] = [];
+    await runInDurableObject(domain(forkId), (instance: RepoDomain) => {
+      const ports = instance.portsOf();
+      instance.ports = {
+        ...ports,
+        tenant: {
+          ...ports.tenant,
+          reserve: async () => ({
+            ok: true,
+            reservationId: "res-closed",
+            warnings: [],
+          }),
+          settle: async () => {},
+        },
+        engine: {
+          ...ports.engine,
+          code: async <T>(_g: unknown, action: string, params: unknown) => {
+            const { carry, theirs } = params as Record<string, unknown>;
+            asked.push({ action, carry, theirs });
+            // The carrying fast-forward stores what the fork lacks in its own pack.
+            return {
+              ok: true as const,
+              value: {
+                method: "fast-forward",
+                oid: ahead,
+                pack: { objects: 3, bytes: 300 },
+                conflicts: [],
+                conflictsTotal: 0,
+                rewritten: [],
+              } as T,
+            };
+          },
+        },
+      };
+      instance.context = undefined;
+    });
+    const synced = await domain(forkId).fetch(
+      "https://repo/forks/merge-upstream",
+      {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + (await seal(who)),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ branch: "main" }),
+      },
+    );
+    expect(synced.status).toBe(200);
+    expect(asked).toEqual([{ action: "merge", carry: true, theirs: ahead }]);
+    const after = await seen(forkId);
+    // None of the parent's packs is listed: only the merge's own pack is new.
+    expect(after.packs).not.toContain(later);
+    expect(after.packs.filter((k) => !before.includes(k))).toHaveLength(1);
+    expect(await borrows(parentId)).not.toContain(`${later}@${String(forkId)}`);
+    const main = await runInDurableObject(
+      domain(forkId),
+      (_: RepoDomain, state: DurableObjectState) =>
+        RefsSql.select(state.storage.sql, "refs/heads/main")?.oid,
+    );
+    expect(main).toBe(ahead);
+  });
+
   it("makes a fork with its parent's visibility, which it keeps, and lends nothing to a wider audience", async () => {
     await addAccount(env.directory, { id: 4302, login: "quiet" });
     const who = user(4302, "quiet");
