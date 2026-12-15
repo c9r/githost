@@ -6,17 +6,16 @@
 // Subrequests, fixed: the engine's blobs at most SUGGEST_REVISIONS + 1 times (the head, and each
 // older revision a comment is on, to check its file is unchanged since), the directory once for
 // the suggesters' logins, then commitFiles' own (the Tenant's reserve, the applier's login, and per
-// try the dirs and putPack). The pull then follows its head (MergeQueueOps.headMoved), in the Domain.
+// try the dirs and putPack). The commit moves the head through RefsOps.apply, so the pull follows
+// it as it follows any push (MergeQueueOps.pushedHead): a new revision, approvals as the branch's
+// rule says, and the comments the changed lines outdate.
 import type { CodeActions } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import { codeGrant } from "../code/code-ops.ts";
 import * as CommitsOps from "../commits/commits-ops.ts";
 import type * as Commits from "../commits/commits.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
-import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
-import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
-import { actingOf } from "../repo/acting.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as PullsSql from "./pulls-sql.ts";
@@ -24,6 +23,8 @@ import * as PullsSql from "./pulls-sql.ts";
 /** Comments one apply takes, at most; older revisions they may be on, besides the head. */
 const SUGGEST_MAX = 50;
 const SUGGEST_REVISIONS = 3;
+/** A commit message's length, at most, in characters. */
+const SUGGEST_MESSAGE_MAX = 10_000;
 
 /** What an apply made: the head's new commit, the comments applied, and the pull's revision. */
 interface Applied {
@@ -36,8 +37,11 @@ function fail(status: number, type: string, message: string): never {
   throw new HttpError({ status, type, message });
 }
 
-/** A comment's suggestion block (```suggestion … ```), or null when it has none. */
-function suggestionOf(body: string): string | null {
+/**
+ * A comment's suggestion block (```suggestion … ```) as its lines, or null when it has none. An empty
+ * block is no lines: it deletes the lines the comment is on.
+ */
+function suggestionOf(body: string): readonly string[] | null {
   const lines = body.replace(/\r\n/g, "\n").split("\n");
   const open = lines.findIndex((l) =>
     /^\s*(`{3,}|~{3,})suggestion\s*$/.test(l),
@@ -53,28 +57,30 @@ function suggestionOf(body: string): string | null {
       /^[`~]+$/.test(l.trim()),
   );
   if (close < 0) return null;
-  return lines.slice(open + 1, close).join("\n");
+  return lines.slice(open + 1, close);
 }
 
-/** One suggestion on a file: lines `start` to `end` (1-based, inclusive) become `text`. */
+/** One suggestion on a file: lines `start` to `end` (1-based, inclusive) become `lines`. */
 interface Splice {
   readonly id: number;
   readonly start: number;
   readonly end: number;
-  readonly text: string;
+  readonly lines: readonly string[];
 }
 
 /**
  * A file's text with its splices made, last first so earlier line numbers hold. Ranges that overlap
- * or run past the file are refused. The file keeps its final newline, or its lack of one.
+ * or run past the file are refused. The file keeps its line ending (CRLF when it has one) and its
+ * final newline, or its lack of one.
  */
 function spliced(
   path: string,
   text: string,
   splices: readonly Splice[],
 ): string {
-  const final = text.endsWith("\n");
-  const lines = (final ? text.slice(0, -1) : text).split("\n");
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const final = text.endsWith(eol);
+  const lines = (final ? text.slice(0, -eol.length) : text).split(eol);
   const sorted = [...splices].sort((a, b) => b.start - a.start);
   let floor = Number.POSITIVE_INFINITY;
   for (const s of sorted) {
@@ -90,10 +96,10 @@ function spliced(
         "validation",
         `comment ${String(s.id)}'s lines overlap another suggestion's: apply them one at a time`,
       );
-    lines.splice(s.start - 1, s.end - s.start + 1, ...s.text.split("\n"));
+    lines.splice(s.start - 1, s.end - s.start + 1, ...s.lines);
     floor = s.start;
   }
-  return lines.join("\n") + (final ? "\n" : "");
+  return lines.join(eol) + (final ? eol : "");
 }
 
 /**
@@ -114,6 +120,13 @@ async function applySuggestions(
   const { context } = access;
   const { sql, entity } = context;
   const ids = [...new Set(asked.ids)];
+  const written = asked.message?.trim() ?? "";
+  if (written.length > SUGGEST_MESSAGE_MAX)
+    fail(
+      422,
+      "validation",
+      `commit_message: at most ${String(SUGGEST_MESSAGE_MAX)} characters`,
+    );
   if (ids.length === 0 || ids.length > SUGGEST_MAX)
     fail(
       422,
@@ -149,13 +162,13 @@ async function applySuggestions(
         "validation",
         `comment ${String(id)} is outdated: its lines have changed since`,
       );
-    if (c.side !== "RIGHT")
+    if (c.side !== "RIGHT" || (c.startSide !== null && c.startSide !== "RIGHT"))
       fail(
         422,
         "validation",
         `comment ${String(id)} is on the old side of the diff; suggestions apply to the new side`,
       );
-    const text =
+    const lines =
       suggestionOf(c.body) ??
       fail(422, "validation", `comment ${String(id)} has no suggestion block`);
     return {
@@ -163,7 +176,7 @@ async function applySuggestions(
       path: c.path,
       start: c.startLine ?? c.line,
       end: c.line,
-      text,
+      lines,
       at: c.commitOid,
       author: c.author.accountId,
     };
@@ -216,7 +229,8 @@ async function applySuggestions(
           comments.filter((c) => c.path === path),
         ),
       ),
-      base: f.oid,
+      // No base: the commit is checked against `expect` on every try, so it lands only on the head
+      // these files were read at (an unmoved head means unmoved files).
     };
   });
   // The suggesters, other than the applier, as co-authors: one directory read.
@@ -251,7 +265,6 @@ async function applySuggestions(
             ">",
         ];
   });
-  const written = asked.message?.trim() ?? "";
   const subject =
     written !== ""
       ? written
@@ -265,23 +278,7 @@ async function applySuggestions(
       trailers.length === 0 ? subject : subject + "\n\n" + trailers.join("\n"),
     edits,
   });
-  // The pull follows its head to the new commit: a new revision, its comments on these files
-  // outdated and approvals of the old head dismissed, as a push to the head would (the gateway's
-  // applySuggestions did the same).
-  MergeQueueOps.headMoved(
-    access,
-    MergeQueuePath.domainPath,
-    actingOf(access, answer),
-    {
-      number,
-      head: committed.commit,
-      base: pull.baseOid,
-      forced: false,
-      changedPaths: paths,
-      keepApprovals: false,
-    },
-    Date.now(),
-  );
+  // RefsOps.apply moved the pull with its head (pushedHead), in the commit's own transaction.
   return {
     sha: committed.commit,
     applied: ids,
@@ -293,6 +290,7 @@ export type { Applied };
 export {
   SUGGEST_MAX,
   SUGGEST_REVISIONS,
+  SUGGEST_MESSAGE_MAX,
   applySuggestions,
   spliced,
   suggestionOf,
