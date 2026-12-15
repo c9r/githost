@@ -117,6 +117,22 @@ const DEVICE_ID = /^[A-Za-z0-9._~-]{1,128}$/;
 /** A read marker's name. */
 const THING = /^[A-Za-z0-9._:-]{1,128}$/;
 
+/**
+ * The account's own writes that take its full credential (a session, or a full-access token),
+ * never a fine-grained one, as main's fineGrainedWrite refused every user-level write: a message,
+ * a mute, a mark, and a push device.
+ */
+const FULL_CREDENTIAL: ReadonlySet<string> = new Set([
+  "POST /messages",
+  "POST /marks/:thing",
+  "PUT /mutes/:kind/:key",
+  "DELETE /mutes/:kind/:key",
+  "PUT /devices/:deviceId",
+  "PATCH /devices/:deviceId",
+  "DELETE /devices/:deviceId",
+  "POST /devices/:deviceId/test",
+]);
+
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
     status,
@@ -405,6 +421,17 @@ class InboxDomain extends DurableObject<Env> {
       principal.id !== context.entity.accountId
     )
       return notFound();
+    if (
+      principal !== undefined &&
+      principal.token !== null &&
+      FULL_CREDENTIAL.has(key)
+    )
+      throw new HttpError({
+        status: 403,
+        type: "forbidden",
+        message:
+          "This takes your own full credential, not a fine-grained token",
+      });
     // A token narrowed to some repositories sees only their notifications (design/inbox.md).
     const scope: Inbox.RepoScope =
       principal === undefined ||
@@ -429,7 +456,7 @@ class InboxDomain extends DurableObject<Env> {
         return json(ChainSql.select(context.sql) ?? { ...c, version });
       }
       case "decisions":
-        return this.decisions(context, key, url, request);
+        return this.decisions(context, key, url, request, scope);
       case "channel":
         return this.channel(context, request, scope);
       case "slots": {
@@ -463,11 +490,11 @@ class InboxDomain extends DurableObject<Env> {
         return noContent();
       }
       case "watches":
-        return this.watches(context, key, url);
+        return this.watches(context, key, url, scope);
       case "involved":
         return this.involved(context, key, url);
       case "mutes":
-        return this.mutes(context, key, url, params, request);
+        return this.mutes(context, key, url, params, request, scope);
       case "push":
         return this.push(context, key, params, request, scope);
       default:
@@ -624,6 +651,7 @@ class InboxDomain extends DurableObject<Env> {
       case "POST /messages": {
         if (principal === undefined) return notFound();
         const body = ThreadsOps.messageOf(await readObject(request));
+        await ThreadsOps.requireMessageable(context, principal);
         return json(ThreadsOps.message(context, principal, body), 201);
       }
       case "POST /marks/:thing": {
@@ -646,6 +674,7 @@ class InboxDomain extends DurableObject<Env> {
     key: string,
     url: URL,
     request: Request,
+    scope: Inbox.RepoScope,
   ): Promise<Response> {
     const sql = context.sql;
     switch (key) {
@@ -657,15 +686,24 @@ class InboxDomain extends DurableObject<Env> {
         );
         return noContent();
       }
-      case "GET /decisions":
+      case "GET /decisions": {
+        // Within a narrowed token's repositories (an empty ask is every repository, so a scope
+        // that leaves none answers none).
+        const asked = idsParam(url, "repoIds");
+        const ids =
+          scope === null
+            ? asked
+            : asked.length === 0
+              ? scope
+              : asked.filter((id) => scope.includes(id));
+        if (scope !== null && ids.length === 0) {
+          const none: Inbox.DecisionsAnswer = { decisions: [], total: 0 };
+          return json(none);
+        }
         return json(
-          DecisionsSql.list(
-            sql,
-            idsParam(url, "repoIds"),
-            offsetCursor(url),
-            limitParam(url, PAGE),
-          ),
+          DecisionsSql.list(sql, ids, offsetCursor(url), limitParam(url, PAGE)),
         );
+      }
       case "GET /decisions/repos":
         return json(DecisionsSql.repos(sql, limitParam(url, PAGE)));
       default:
@@ -706,7 +744,12 @@ class InboxDomain extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  watches(context: Ctx.Context, key: string, url: URL): Response {
+  watches(
+    context: Ctx.Context,
+    key: string,
+    url: URL,
+    scope: Inbox.RepoScope,
+  ): Response {
     const sql = context.sql;
     switch (key) {
       case "GET /watches": {
@@ -720,7 +763,11 @@ class InboxDomain extends DurableObject<Env> {
         const watches = WatchesSql.list(sql, after, limit);
         const last = watches.at(-1);
         const answer: Inbox.WatchesAnswer = {
-          watches,
+          // A narrowed token lists only its repositories' watches; a page may come out short.
+          watches:
+            scope === null
+              ? watches
+              : watches.filter((w) => scope.includes(w.repoId)),
           next:
             watches.length === limit && last !== undefined
               ? WatchesSql.cursorAfter(last)
@@ -789,6 +836,7 @@ class InboxDomain extends DurableObject<Env> {
     url: URL,
     params: Readonly<Record<string, string>>,
     request: Request,
+    scope: Inbox.RepoScope,
   ): Promise<Response> {
     const now = context.ports.now();
     switch (key) {
@@ -799,7 +847,13 @@ class InboxDomain extends DurableObject<Env> {
           MutesSql.list(context.sql, offset, limit, now),
         );
         const answer: Inbox.MutesAnswer = {
-          mutes,
+          // A narrowed token lists only its repositories' mutes; a page may come out short.
+          mutes:
+            scope === null
+              ? mutes
+              : mutes.filter(
+                  (m) => m.repoId !== null && scope.includes(m.repoId),
+                ),
           next: nextOffset(offset, mutes.length, limit),
         };
         return json(answer);
