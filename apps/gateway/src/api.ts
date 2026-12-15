@@ -720,11 +720,20 @@ async function repoRoutes(
     need(c, "contents:read");
     // Empty and missing mean the same: from the newest.
     const before = q.get("before") ?? "";
+    // One ref's history (?ref=refs/heads/x): a pull request's head is stored as refs/reviews/<n>.
+    const ref = q.get("ref");
+    if (ref !== null && !ref.startsWith("refs/"))
+      throw new HttpError(
+        422,
+        "ref must be a full ref name: refs/heads/<branch>",
+      );
+    const pull = ref === null ? null : /^refs\/pull\/(\d+)\/head$/.exec(ref);
     return json(
       (
         await c.stub.history(
           intParam(q.get("limit"), 50, 1000),
           before !== "" ? intParam(before, 0, Number.MAX_SAFE_INTEGER) : null,
+          pull != null ? `refs/reviews/${pull[1]}` : ref,
         )
       ).map(shownLogRow),
     );
@@ -1171,7 +1180,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     (parts[0] === "me" && parts[1] === "identities") ||
     (parts[0] === "admin" && (parts[1] === "signin" || parts[1] === "instance"))
   ) {
-    const r = await signInRoutes(req, env, parts, auth);
+    const r = await signInRoutes(req, env, parts, auth, url);
     if (r !== null) return r;
   }
   if (

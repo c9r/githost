@@ -8,6 +8,7 @@ import type {
   DurableObjectStorage,
   SqlStorage,
 } from "@cloudflare/workers-types";
+import { alarmBy } from "../../retention";
 import type * as Queue from "./queue";
 import { DRAIN_BATCH } from "./queue";
 import * as QueueSql from "./queue-sql";
@@ -21,8 +22,7 @@ export interface QueueAccess {
 async function scheduleNextAlarm(access: QueueAccess): Promise<void> {
   const next = QueueSql.nextScheduled(access.sql);
   if (next === null) return;
-  const current = await access.storage.getAlarm();
-  if (current === null || current > next) await access.storage.setAlarm(next);
+  await alarmBy(access.storage, next);
 }
 
 /**

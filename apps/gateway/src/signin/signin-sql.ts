@@ -3,6 +3,7 @@
 
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/signin/0001-initial.sql";
+import migration0002 from "../../migrations/signin/0002-links.sql";
 import type { Migration } from "../migrate";
 import type * as SignIn from "./signin";
 
@@ -10,10 +11,18 @@ import type * as SignIn from "./signin";
 const signInMigrations: readonly Migration[] = [
   { aspect: "signin", version: 1, name: "initial", sql: migration0001 },
 ];
+/** Sign-in links (one-time, for an existing person): appended at the end of REGISTRY_MIGRATIONS. */
+const linkMigration: Migration = {
+  aspect: "signin",
+  version: 2,
+  name: "links",
+  sql: migration0002,
+};
 
 const IDENTITY_COLUMNS =
   "provider, issuer, subject, login, email, createdAt, lastUsedAt";
 const INVITE_COLUMNS = "email, invitedBy, createdAt, usedBy, usedAt";
+const LINK_COLUMNS = "hash, login, createdBy, createdAt, expiresAt";
 
 /** Most identities one person may link, and most invites listed. */
 const MAX_IDENTITIES = 10;
@@ -216,8 +225,62 @@ function deleteInvite(
     .next().value as SignIn.InviteVal | undefined;
 }
 
+/** A person's sign-in link, replacing any they had (at most one per account). */
+function upsertLink(sql: SqlStorage, p: SignIn.LinkDef): SignIn.LinkVal {
+  sql.exec("DELETE FROM SignInLink WHERE loginLc = ?", p.login.toLowerCase());
+  return sql
+    .exec(
+      "INSERT INTO SignInLink (hash, login, loginLc, createdBy, createdAt, expiresAt) VALUES (?, ?, ?, ?, ?, ?) RETURNING " +
+        LINK_COLUMNS,
+      p.hash,
+      p.login,
+      p.login.toLowerCase(),
+      p.createdBy,
+      Date.now(),
+      p.expiresAt,
+    )
+    .one() as SignIn.LinkVal;
+}
+
+function selectLink(
+  sql: SqlStorage,
+  ref: SignIn.LinkRef,
+): SignIn.LinkVal | undefined {
+  return sql
+    .exec(
+      "SELECT " + LINK_COLUMNS + " FROM SignInLink WHERE hash = ?",
+      ref.hash,
+    )
+    .next().value as SignIn.LinkVal | undefined;
+}
+
+function deleteLink(
+  sql: SqlStorage,
+  ref: SignIn.LinkRef,
+): SignIn.LinkVal | undefined {
+  return sql
+    .exec(
+      "DELETE FROM SignInLink WHERE hash = ? RETURNING " + LINK_COLUMNS,
+      ref.hash,
+    )
+    .next().value as SignIn.LinkVal | undefined;
+}
+
+/** Revoke a person's link, if they have one. */
+function deleteLinkOf(sql: SqlStorage, login: string): boolean {
+  return (
+    sql.exec("DELETE FROM SignInLink WHERE loginLc = ?", login.toLowerCase())
+      .rowsWritten > 0
+  );
+}
+
 export {
   signInMigrations as migrations,
+  linkMigration,
+  upsertLink,
+  selectLink,
+  deleteLink,
+  deleteLinkOf,
   MAX_INVITES,
   MAX_IDENTITIES,
   selectIdentity,
