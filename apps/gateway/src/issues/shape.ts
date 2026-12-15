@@ -14,6 +14,7 @@ import type {
   ReactionRow,
 } from "./store";
 import { noReactions } from "./store";
+import { choicesOf, reachField } from "./reach";
 
 type C = Pick<CollabCtx, "origin" | "apiBase" | "htmlBase" | "node">;
 
@@ -130,6 +131,8 @@ export function commentJson(c: C, m: CommentData) {
     updated_at: iso(m.updatedAt ?? m.at),
     author_association: "COLLABORATOR",
     reactions: reactionsJson(c, url, m.reactions),
+    // Ours: the agents its commenter asked to look now (issues/reach.ts); absent when none.
+    ...reachField(choicesOf(m.reach)),
   };
 }
 
@@ -413,5 +416,6 @@ export function fileCommentJson(
     author_association: "COLLABORATOR",
     reactions: reactionsJson(c, url, noReactions()),
     githost: { path: e.id },
+    ...(e.reach !== undefined ? { reach: e.reach } : {}),
   };
 }

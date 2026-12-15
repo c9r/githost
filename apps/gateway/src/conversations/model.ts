@@ -3,6 +3,8 @@
 // are what githost saw, derived and never stored as entries. Subjects today are issue files (shape
 // C, from the record index) and database issues (issues/store.ts). Pull requests keep their own reads.
 
+import type { ReachMark } from "../issues/reach";
+
 /** A subject's id: `file:<path>` for an issue file, `issue:<n>` for a database issue. */
 export type SubjectId =
   | { kind: "file"; path: string }
@@ -81,6 +83,11 @@ export type Entry = {
    * a database comment's body_html; absent when the renderer couldn't (show the text).
    */
   body_html?: string | undefined;
+  /**
+   * The agents its commenter asked to look now (issues/reach.ts): "asked builder-7 to look now".
+   * Absent when none (a plain send is an ordinary comment).
+   */
+  reach?: ReachMark[] | undefined;
 };
 
 export type Event = {

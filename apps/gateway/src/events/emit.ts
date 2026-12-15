@@ -105,6 +105,12 @@ export type NotifySpec = {
     watch?: WatchMatch | undefined;
     /** This participant's own state in the subject (events/slots.ts): {assigned: "1"} for an assignee. */
     state?: FacetChange | undefined;
+    /**
+     * How a mentioned agent hears this, as its commenter chose and collab judged (issues/reach.ts):
+     * `now` interrupts a working agent or wakes an asleep one; `send` is read at its next pause and
+     * never wakes it. Absent: no choice was made, and the default for the agent's state applies.
+     */
+    reach?: "now" | "send" | undefined;
   }[];
   /** The subject's state for everyone told (events/slots.ts): a comment count, the issue's fields' digest. */
   state?: FacetChange | undefined;
