@@ -1,11 +1,12 @@
 // The auth Worker's environment, named so it can't collide with another Worker's (backend-domain,
 // "Worker entrypoint files"). Its bindings are config/workers.ts's auth entry (it defines
-// AccountDomain and binds repo's Domains) and resources.ts (D1, R2, queues, limiters, secrets and
-// vars): binding names PascalCase for DOs, services, queues and limiters, lowercase for D1 and R2,
+// AccountDomain and binds RepoService and repo's Domains) and resources.ts (D1, R2, queues,
+// limiters, secrets and vars): binding names PascalCase for DOs, services, queues and limiters, lowercase for D1 and R2,
 // SCREAMING_SNAKE for secrets and vars.
 import type {
   D1Database,
   DurableObjectNamespace,
+  Fetcher,
   R2Bucket,
   RateLimit,
 } from "@cloudflare/workers-types";
@@ -18,6 +19,8 @@ interface AuthEnv {
   readonly TenantDomain: DurableObjectNamespace;
   readonly InboxDomain: DurableObjectNamespace;
   readonly RunnerQueueDomain: DurableObjectNamespace;
+  /** repo's service scope (auth → repo): a session's files, read on its agent's seal (`/code/blobs`). */
+  readonly RepoService: Fetcher;
   /** D1: sign-in's identities, settings and invites (auth's own), and the directory (accounts' writer). */
   readonly signin: D1Database;
   readonly directory: D1Database;

@@ -1,7 +1,8 @@
 // auth's workerd suite (test/workerd/), in vitest's Workers pool: the Account Domain runs as itself,
 // with fresh claims keys made here in Node (config/keys.ts, as serve makes them) and no network.
 // Its entry (test/workerd/worker.ts) is auth's own beside fakes of the repo Domains auth calls,
-// which answer as their contracts do and keep what they were sent. Everything else in auth runs
+// which answer as their contracts do and keep what they were sent; RepoService is a fake too
+// (test/fake-repo-service.ts), answering a session's file reads. Everything else in auth runs
 // under node --test.
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
@@ -9,6 +10,7 @@ import { makeKeys } from "../../config/keys.ts";
 import { COMPATIBILITY_DATE } from "../../config/worker-config.ts";
 import { fakeClient } from "./test/fake-client.ts";
 import { fakeGitHub } from "./test/fake-github.ts";
+import { fakeRepoService } from "./test/fake-repo-service.ts";
 
 const keys = makeKeys();
 
@@ -55,6 +57,8 @@ export default defineConfig({
             useSQLite: true,
           },
         },
+        // repo's service scope: a session's file reads (/code/blobs), answered from fixtures.
+        serviceBindings: { RepoService: fakeRepoService },
         d1Databases: ["signin", "directory"],
         r2Buckets: ["transcripts"],
         // Sign-in's GitHub and OAuth's client document are fakes (test/fake-github.ts,
