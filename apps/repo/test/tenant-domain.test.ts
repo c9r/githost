@@ -12,6 +12,7 @@ import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { IssuerName, Principal } from "@githost/lib/claims";
+import { addAccount } from "./directory.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
@@ -1353,6 +1354,72 @@ describe("lists", () => {
       await ok(o, "GET", "/reach/members?role=member", as("member")),
     ).toMatchObject({ members: [{ accountId: A.member, role: "member" }] });
     const bad = await call(o, "GET", "/reach/members?role=admin", as("member"));
+    expect(bad.status).toBe(400);
+    await bad.text();
+  });
+
+  it("pages members by login across the whole list, with a login cursor, from logins the directory gives", async () => {
+    const o = tenantName("org");
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await addAccount(env.directory, { id: A.member, login: "Lisa" });
+    // reach/logins fills each member's login in a queued step: run what's queued.
+    await runInDurableObject(
+      env.TenantDomain.getByName(o),
+      async (instance: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        await instance.alarm();
+      },
+    );
+    const page = async (
+      q: string,
+    ): Promise<{ ids: number[]; cursor: unknown }> => {
+      const v: unknown = await ok(
+        o,
+        "GET",
+        "/reach/members?sort=login&" + q,
+        as("member"),
+      );
+      const members: unknown = Reflect.get(Object(v), "members");
+      if (!Array.isArray(members)) throw new Error("not a members answer");
+      return {
+        ids: members.map((m): number =>
+          Number(Reflect.get(Object(m), "accountId")),
+        ),
+        cursor: Reflect.get(Object(v), "cursor"),
+      };
+    };
+    // Lisa before mona, whatever their ids or case.
+    expect((await page("limit=10")).ids).toEqual([A.member, A.person]);
+    const first = await page("limit=1");
+    expect(first.ids).toEqual([A.member]);
+    expect(typeof first.cursor).toBe("string");
+    const second = await page(
+      "limit=1&cursor=" + encodeURIComponent(String(first.cursor)),
+    );
+    expect(second.ids).toEqual([A.person]);
+    const end = await page(
+      "limit=1&cursor=" + encodeURIComponent(String(second.cursor)),
+    );
+    expect(end).toEqual({ ids: [], cursor: null });
+    expect((await page("role=owner")).ids).toEqual([A.person]);
+    // The step left the next sweep a day on, not a busy loop.
+    const due = await runInDurableObject(
+      env.TenantDomain.getByName(o),
+      (_i: unknown, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM actor_queue WHERE type = 'reach/logins' AND scheduled > ?",
+            Date.now() + 3600_000,
+          )
+          .one().n,
+    );
+    expect(due).toBe(1);
+    const bad = await call(
+      o,
+      "GET",
+      "/reach/members?sort=login&cursor=nope",
+      as("member"),
+    );
     expect(bad.status).toBe(400);
     await bad.text();
   });
