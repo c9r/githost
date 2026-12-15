@@ -336,6 +336,24 @@ const CI_ROUTES: readonly Route[] = [
   },
   {
     aspect: "ci",
+    method: "GET",
+    path: "/ci/retention",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "The repository's CI log retention (members:admin, as GitHub's admin-only read): Ci.LogRetention {days, maxDays}, DEFAULT_RETENTION_DAYS until set.",
+  },
+  {
+    aspect: "ci",
+    method: "PUT",
+    path: "/ci/retention",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Set the CI log retention (members:admin): {days}, 1 to MAX_RETENTION_DAYS, else 422. Applies to logs and logs ZIPs already stored; a shortened one arms ci/prune at once, which deletes the expired ones a batch a step (one EngineService /logs/delete each, in the queue, not here). Ci.LogRetention.",
+  },
+  {
+    aspect: "ci",
     method: "POST",
     path: "/ci/jobs/:id(\\d+)/rerun",
     accepts: write,

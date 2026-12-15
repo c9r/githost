@@ -542,6 +542,24 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/permissions/artifact-and-log-retention",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's {days, maximum_allowed_days}: how many days the repository keeps CI logs and logs ZIPs (90 until set, at most 90): directory repoByName (1), the Repo's GET /ci/retention, which decides who reads it (an admin: members:admin) (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/actions/permissions/artifact-and-log-retention",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{days}: set the CI log retention, 1 to 90 (422 otherwise), applied to the logs already kept; the expired ones' bytes are deleted by the Repo's ci/prune in the background, never in this request. 204: directory repoByName (1), the Repo's PUT /ci/retention, an admin's (members:admin) (1).",
+  },
+  {
+    aspect: "rest",
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/check-runs",
     accepts: [raw],

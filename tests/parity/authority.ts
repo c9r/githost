@@ -2953,7 +2953,7 @@ export const area: Area = {
       check:
         "POST /decisions asked_of and delegate `to` are refused when the named account is revoked.",
       system: "apps/repo/src/decisions/decisions-http.ts:133",
-      anchor: "await mustBeLive(access, \"askedOf\", ask.askedOf);",
+      anchor: 'await mustBeLive(access, "askedOf", ask.askedOf);',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -4871,7 +4871,8 @@ export const area: Area = {
       check:
         "strList: assignees and labels lists in collab bodies (issues, PATCH /conversations/:subject, new issue files) are at most 100 entries of at most 100 characters each, checked before any lookup.",
       system: "apps/repo/src/record/record-http.ts:197",
-      anchor: "return v === null ? null : Parse.names(Parse.optStrs(v, field), field);",
+      anchor:
+        "return v === null ? null : Parse.names(Parse.optStrs(v, field), field);",
       status: "same",
       how: "",
       owner: "collab-port",
@@ -4883,7 +4884,7 @@ export const area: Area = {
       check:
         "POST /labels and PATCH /labels/:name: name/new_name at most 100 characters, color at most 7, description at most 100.",
       system: "apps/repo/src/issues/issues-parse.ts:353",
-      anchor: "name: within(name, \"name\", MAX_NAME),",
+      anchor: 'name: within(name, "name", MAX_NAME),',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -4907,7 +4908,7 @@ export const area: Area = {
       check:
         "POST/PATCH /milestones: title at most 255 characters, description at most 65,536, due_on at most 40 characters and ISO 8601.",
       system: "apps/repo/src/issues/issues-parse.ts:373",
-      anchor: "title: within(optStr(b[\"title\"], \"title\"), \"title\", 255),",
+      anchor: 'title: within(optStr(b["title"], "title"), "title", 255),',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -6428,7 +6429,8 @@ export const area: Area = {
       check:
         "A new issue's title (POST /conversations) is at most 256 characters.",
       system: "apps/repo/src/record/record-http.ts:381",
-      anchor: "title: Parse.within(Parse.str(b[\"title\"], \"title\"), \"title\", 256),",
+      anchor:
+        'title: Parse.within(Parse.str(b["title"], "title"), "title", 256),',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -6699,7 +6701,7 @@ export const area: Area = {
       check:
         "A decision's asked_of and a delegate's to must be an existing user or agent account: not an organization (repo.ts:7277) and not revoked (repo.ts:7279).",
       system: "apps/repo/src/decisions/decisions-http.ts:133",
-      anchor: "await mustBeLive(access, \"askedOf\", ask.askedOf);",
+      anchor: 'await mustBeLive(access, "askedOf", ask.askedOf);',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -7468,7 +7470,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:723",
+      system: "apps/api/src/service.ts:733",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7517,7 +7519,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:655",
+      system: "apps/api/src/service.ts:666",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",
@@ -7895,7 +7897,7 @@ export const area: Area = {
       check:
         "A GraphQL body over 64 KiB is refused 413 before parsing, and the parser stops at 20,000 tokens (index.ts:164).",
       system: "apps/api/src/graphql/graphql-ops.ts:138",
-      anchor: "\"Query is too large\"",
+      anchor: '"Query is too large"',
       status: "same",
       how: "",
       owner: "plat-gql",
@@ -7919,7 +7921,8 @@ export const area: Area = {
       check:
         "GraphQL refuses an anonymous caller 401 and a credential that doesn't verify 401 (index.ts:205).",
       system: "apps/api/src/graphql/graphql-ops.ts:188",
-      anchor: "if (bearerOf(request.headers.get(\"authorization\")) === undefined)",
+      anchor:
+        'if (bearerOf(request.headers.get("authorization")) === undefined)',
       status: "same",
       how: "",
       owner: "plat-gql",
@@ -7931,7 +7934,8 @@ export const area: Area = {
       check:
         "A GraphQL mutation on a session cookie is refused 403 unless JSON and same-origin (crossSite).",
       system: "apps/api/src/graphql/graphql-ops.ts:188",
-      anchor: "if (bearerOf(request.headers.get(\"authorization\")) === undefined)",
+      anchor:
+        'if (bearerOf(request.headers.get("authorization")) === undefined)',
       status: "different",
       how: "api reads only a bearer credential: a session cookie is never a credential on /api/graphql, so no request rides one and there is no cookie mutation to refuse.",
       owner: "plat-gql",
@@ -7943,7 +7947,7 @@ export const area: Area = {
       check:
         "GraphQL query depth is at most MAX_DEPTH 12 (MAX_DEPTH_EXCEEDED).",
       system: "apps/api/src/graphql/graphql-plan.ts:496",
-      anchor: "\"MAX_DEPTH_EXCEEDED\"",
+      anchor: '"MAX_DEPTH_EXCEEDED"',
       status: "same",
       how: "",
       owner: "plat-gql",
@@ -7955,7 +7959,7 @@ export const area: Area = {
       check:
         "GraphQL queries are refused past MAX_NODES 100,000 possible nodes (MAX_NODE_LIMIT_EXCEEDED).",
       system: "apps/api/src/graphql/graphql-plan.ts:507",
-      anchor: "\"MAX_NODE_LIMIT_EXCEEDED\"",
+      anchor: '"MAX_NODE_LIMIT_EXCEEDED"',
       status: "same",
       how: "",
       owner: "plat-gql",
@@ -7967,7 +7971,7 @@ export const area: Area = {
       check:
         "Every GraphQL connection needs first or last (MISSING_PAGINATION_BOUNDARIES), each 0..100 (EXCESSIVE_PAGINATION, plan.ts:368).",
       system: "apps/api/src/graphql/graphql-plan.ts:394",
-      anchor: "\"MISSING_PAGINATION_BOUNDARIES\",",
+      anchor: '"MISSING_PAGINATION_BOUNDARIES",',
       status: "same",
       how: "",
       owner: "plat-gql",
@@ -8003,7 +8007,8 @@ export const area: Area = {
       check:
         "Every GraphQL resolver reaches data only through the v3 route handlers, each checked with can(route.action) on the repository authorized up front (authorizeAll, index.ts:192), and only repositories the plan named (resolvers.ts:121-126: metadata:read or NOT_FOUND).",
       system: "apps/api/src/graphql/graphql-data.ts:162",
-      anchor: "async open(asked: readonly GraphqlRepoAsk[]): Promise<GraphqlScopes> {",
+      anchor:
+        "async open(asked: readonly GraphqlRepoAsk[]): Promise<GraphqlScopes> {",
       status: "different",
       how: "api authorizes nothing itself: the repositories the plan named are opened on the caller's seal (each one's Repo GET /; one it refuses answers NOT_FOUND), a repository the plan didn't name is out of scope (NOT_FOUND), and every read and write is one Domain call on the seal, so each Domain decides as it does for REST.",
       owner: "plat-gql",

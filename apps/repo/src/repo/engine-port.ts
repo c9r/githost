@@ -1,7 +1,8 @@
 // What the Repo Domain needs of its engine, as one interface, so tests fake it with no namespace:
 // one JSON code action against this repository's own packs, one DO subrequest to EngineDomain; and
 // collection's list and delete, one EngineService subrequest each; a server-side pack's put; and a
-// pack job's start, one EngineDomain subrequest; and a CI log's range, one EngineService subrequest.
+// pack job's start, one EngineDomain subrequest; and a CI log's range, and expired CI logs' delete,
+// one EngineService subrequest each.
 // The caller mints the pack grant from the Domain's own packs (the code aspect's codeGrant), and the
 // real port calls EngineDomainClient.code with it (ports.ts). merge/compute asks `mergeability`;
 // the /code path every read action; MergePath `mergeability` and `merge`, under a push grant.
@@ -104,6 +105,12 @@ interface EnginePort {
     from: number,
     length: number,
   ): Promise<LogRange>;
+  /**
+   * Delete expired CI logs and logs ZIPs, `keys` (1 to 1000), under a `log` grant that writes this
+   * repository and names exactly them (ci-retention-ops.ts): EngineService /logs/delete, one batched
+   * R2 delete. A key already gone is no error. One subrequest.
+   */
+  deleteLogs(granted: Granted, keys: readonly string[]): Promise<number>;
 }
 
 /**
