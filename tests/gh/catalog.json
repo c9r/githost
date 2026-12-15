@@ -349,7 +349,8 @@
       "operation": "PullRequestProjectItems",
       "sha256": "4d5eec607e8780dd",
       "commands": [
-        "gh pr view"
+        "gh pr view",
+        "gh pr edit"
       ],
       "query": "query PullRequestProjectItems($endCursor:String$name:String!$number:Int!$owner:String!){repository(owner: $owner, name: $name){pullRequest(number: $number){projectItems(first: 100, after: $endCursor){totalCount,nodes{id,project{id,title},status:fieldValueByName(name: \"Status\"){... on ProjectV2ItemFieldSingleSelectValue{optionId,name}}},pageInfo{hasNextPage,endCursor}}}}}",
       "variables": {
@@ -563,7 +564,8 @@
       "sha256": "8e83cd4fc3916a8e",
       "commands": [
         "gh issue create",
-        "gh issue edit"
+        "gh issue edit",
+        "gh pr create"
       ],
       "query": "query RepositoryLabelList($endCursor:String$name:String!$owner:String!){repository(owner: $owner, name: $name){labels(first: 100, orderBy: {field: NAME, direction: ASC}, after: $endCursor){nodes{id,name},pageInfo{hasNextPage,endCursor}}}}",
       "variables": {
@@ -577,7 +579,8 @@
       "sha256": "15597b61916c159b",
       "commands": [
         "gh issue create",
-        "gh issue edit"
+        "gh issue edit",
+        "gh pr create"
       ],
       "query": "mutation ReplaceActorsForAssignable($input:ReplaceActorsForAssignableInput!){replaceActorsForAssignable(input: $input){__typename}}",
       "variables": {
@@ -679,7 +682,8 @@
       "operation": "CommentUpdate",
       "sha256": "07dd73b1200a3b5e",
       "commands": [
-        "gh issue comment"
+        "gh issue comment",
+        "gh pr comment"
       ],
       "query": "mutation CommentUpdate($input:UpdateIssueCommentInput!){updateIssueComment(input: $input){issueComment{url}}}",
       "variables": {
@@ -713,6 +717,161 @@
         "input": {
           "id": "IC_MTphY2NlcHRhbmNlL2lzc3VlLWdobXhvdmhxa3o6MQ"
         }
+      }
+    },
+    {
+      "operation": "PullRequestCreateMetadata",
+      "sha256": "a6b9428302309cba",
+      "commands": [
+        "gh pr create"
+      ],
+      "query": "mutation PullRequestCreateMetadata($input: UpdatePullRequestInput!) {\n      updatePullRequest(input: $input) { clientMutationId }\n    }",
+      "variables": {
+        "input": {
+          "labelIds": [
+            "LA_MTphY2NlcHRhbmNlL3ByLWdobXhvdndzYW06YnVn"
+          ],
+          "pullRequestId": "PR_MTphY2NlcHRhbmNlL3ByLWdobXhvdndzYW06NA"
+        }
+      }
+    },
+    {
+      "operation": "RequestReviewsByLogin",
+      "sha256": "29cfacb8c2ceb98a",
+      "commands": [
+        "gh pr create"
+      ],
+      "query": "mutation RequestReviewsByLogin($input:RequestReviewsByLoginInput!){requestReviewsByLogin(input: $input){clientMutationId}}",
+      "variables": {
+        "input": {
+          "pullRequestId": "PR_MTphY2NlcHRhbmNlL3ByLWdobXhvdndzYW06NA",
+          "userLogins": [],
+          "botLogins": [],
+          "teamSlugs": [
+            "acceptance-agents/pwill-ghmxovwsam"
+          ],
+          "union": true
+        }
+      }
+    },
+    {
+      "operation": "PullRequestByNumber",
+      "sha256": "542ac58aa2cf6802",
+      "commands": [
+        "gh pr edit"
+      ],
+      "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      pullRequest(number: $pr_number) {id,author{login,...on User{id,name}},url,title,body,baseRefName,reviewRequests(first: 100) {nodes {requestedReviewer {__typename,...on User{login,name},...on Bot{login},...on Team{organization{login}name,slug}}}},labels(first:100){nodes{id,name,description,color},totalCount},milestone{number,title,description,dueOn},assignedActors(first: 10) {nodes {...on User {id,login,name,__typename}...on Bot {id,login,__typename}},totalCount},number}\n    }\n  }",
+      "variables": {
+        "owner": "acceptance",
+        "pr_number": 4,
+        "repo": "pr-ghmxovwsam"
+      }
+    },
+    {
+      "operation": "PullRequestUpdate",
+      "sha256": "10187ea105168db8",
+      "commands": [
+        "gh pr edit"
+      ],
+      "query": "mutation PullRequestUpdate($input:UpdatePullRequestInput!){updatePullRequest(input: $input){__typename}}",
+      "variables": {
+        "input": {
+          "pullRequestId": "PR_MTphY2NlcHRhbmNlL3ByLWdobXhvdndzYW06NA",
+          "baseRefName": "main",
+          "title": "Meta2",
+          "body": "b2"
+        }
+      }
+    },
+    {
+      "operation": "PullRequestByNumber",
+      "sha256": "f50a7ee0f12e80d7",
+      "commands": [
+        "gh pr ready"
+      ],
+      "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      pullRequest(number: $pr_number) {id,number,state,isDraft}\n    }\n  }",
+      "variables": {
+        "owner": "acceptance",
+        "pr_number": 4,
+        "repo": "pr-ghmxovwsam"
+      }
+    },
+    {
+      "operation": "ConvertPullRequestToDraft",
+      "sha256": "bcd9f9a870e9805e",
+      "commands": [
+        "gh pr ready"
+      ],
+      "query": "mutation ConvertPullRequestToDraft($input:ConvertPullRequestToDraftInput!){convertPullRequestToDraft(input: $input){pullRequest{id}}}",
+      "variables": {
+        "input": {
+          "pullRequestId": "PR_MTphY2NlcHRhbmNlL3ByLWdobXhvdndzYW06NA"
+        }
+      }
+    },
+    {
+      "operation": "PullRequestReadyForReview",
+      "sha256": "10b37483d0cb3a92",
+      "commands": [
+        "gh pr ready"
+      ],
+      "query": "mutation PullRequestReadyForReview($input:MarkPullRequestReadyForReviewInput!){markPullRequestReadyForReview(input: $input){pullRequest{id}}}",
+      "variables": {
+        "input": {
+          "pullRequestId": "PR_MTphY2NlcHRhbmNlL3ByLWdobXhvdndzYW06NA"
+        }
+      }
+    },
+    {
+      "operation": "PullRequestByNumber",
+      "sha256": "0489e20bb95310c7",
+      "commands": [
+        "gh pr reopen"
+      ],
+      "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      pullRequest(number: $pr_number) {id,number,state,title}\n    }\n  }",
+      "variables": {
+        "owner": "acceptance",
+        "pr_number": 4,
+        "repo": "pr-ghmxovwsam"
+      }
+    },
+    {
+      "operation": "PullRequestReopen",
+      "sha256": "6fe19904eb53cb13",
+      "commands": [
+        "gh pr reopen"
+      ],
+      "query": "mutation PullRequestReopen($input:ReopenPullRequestInput!){reopenPullRequest(input: $input){pullRequest{id}}}",
+      "variables": {
+        "input": {
+          "pullRequestId": "PR_MTphY2NlcHRhbmNlL3ByLWdobXhvdndzYW06NA"
+        }
+      }
+    },
+    {
+      "operation": "PullRequestByNumber",
+      "sha256": "af43a18698ee06ce",
+      "commands": [
+        "gh pr comment"
+      ],
+      "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      pullRequest(number: $pr_number) {id,url,comments(first: 100) {nodes {id,author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}},url,viewerDidAuthor},pageInfo{hasNextPage,endCursor},totalCount},number}\n    }\n  }",
+      "variables": {
+        "owner": "acceptance",
+        "pr_number": 4,
+        "repo": "pr-ghmxovwsam"
+      }
+    },
+    {
+      "operation": "PullRequestByNumber",
+      "sha256": "5199cebceaef5234",
+      "commands": [
+        "gh pr view"
+      ],
+      "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      pullRequest(number: $pr_number) {comments(first: 100) {nodes {id,author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}},url,viewerDidAuthor},pageInfo{hasNextPage,endCursor},totalCount},id,number}\n    }\n  }",
+      "variables": {
+        "owner": "acceptance",
+        "pr_number": 4,
+        "repo": "pr-ghmxovwsam"
       }
     }
   ],
@@ -838,7 +997,8 @@
         "gh pr checks",
         "gh pr merge",
         "gh issue create",
-        "gh issue edit"
+        "gh issue edit",
+        "gh pr create"
       ]
     },
     {
@@ -943,6 +1103,13 @@
     {
       "method": "POST",
       "path": "/repos/acceptance/issue-{R}/milestones",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/repos/acceptance/pr-{R}/labels",
       "commands": [
         "gh api"
       ]

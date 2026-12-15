@@ -83,6 +83,21 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
     4,
     "Repo GET /issues/:n and its names, then PATCH /issues/:n (the labels left) and its names",
   ),
+  S("reopenPullRequest", 2, "Repo PATCH /pulls/:n, names"),
+  S("convertPullRequestToDraft", 2, "Repo PATCH /pulls/:n, names"),
+  S("markPullRequestReadyForReview", 2, "Repo PATCH /pulls/:n, names"),
+  // Each part only when its fields are given; one names batch for the answer.
+  S(
+    "updatePullRequest",
+    4,
+    "Repo GET /pulls/:n (baseRefName, checked unchanged), PATCH /issues/:n (title, body, labels, assignees, milestone), PATCH /pulls/:n (state, maintainerCanModify), names",
+  ),
+  // union: false replaces the requested set: read it, withdraw what goes, request what's new.
+  S(
+    "requestReviewsByLogin",
+    5,
+    "the directory's accounts the logins name, Repo GET /pulls/:n, DELETE and POST /pulls/:n/requested_reviewers, names",
+  ),
   S(
     "replaceActorsForAssignable",
     3,
@@ -186,6 +201,11 @@ const PROVIDES: ReadonlyMap<string, readonly string[]> = new Map([
   ["AddLabelsToLabelablePayload.labelable", ["issue"]],
   ["RemoveLabelsFromLabelablePayload.labelable", ["issue"]],
   ["ReplaceActorsForAssignablePayload.assignable", ["issue"]],
+  ["ReopenPullRequestPayload.pullRequest", ["issue", "pullBase"]],
+  ["ConvertPullRequestToDraftPayload.pullRequest", ["issue", "pullBase"]],
+  ["MarkPullRequestReadyForReviewPayload.pullRequest", ["issue", "pullBase"]],
+  ["UpdatePullRequestPayload.pullRequest", ["issue"]],
+  ["RequestReviewsByLoginPayload.pullRequest", ["issue", "pullBase"]],
   ["ClosePullRequestPayload.pullRequest", ["issue", "pullBase"]],
   ["MergeQueueEntry.pullRequest", []],
 ]);
@@ -215,6 +235,11 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["Mutation.addLabelsToLabelable", "addLabelsToLabelable"],
   ["Mutation.removeLabelsFromLabelable", "removeLabelsFromLabelable"],
   ["Mutation.replaceActorsForAssignable", "replaceActorsForAssignable"],
+  ["Mutation.reopenPullRequest", "reopenPullRequest"],
+  ["Mutation.convertPullRequestToDraft", "convertPullRequestToDraft"],
+  ["Mutation.markPullRequestReadyForReview", "markPullRequestReadyForReview"],
+  ["Mutation.updatePullRequest", "updatePullRequest"],
+  ["Mutation.requestReviewsByLogin", "requestReviewsByLogin"],
   ["Mutation.createPullRequest", "createPullRequest"],
   ["Mutation.addPullRequestReview", "addPullRequestReview"],
   ["Mutation.mergePullRequest", "mergePullRequest"],
