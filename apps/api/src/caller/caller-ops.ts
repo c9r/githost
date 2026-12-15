@@ -9,6 +9,7 @@
 // The cache holds identity only. A revoked credential still works until its seal goes, within the
 // seal's 60 s, as system-design.md accepts.
 import type { Verified } from "@githost/auth/credential";
+import { endedAgentMessage } from "@githost/auth/credential";
 import { verifyCredential } from "@githost/auth/service-client";
 import {
   createCache,
@@ -54,7 +55,8 @@ interface CallerRequest {
   readonly now: number;
 }
 
-const REFUSED: CallerOutcome = { kind: "refused" };
+const BAD_CREDENTIALS = "Bad credentials";
+const REFUSED: CallerOutcome = { kind: "refused", message: BAD_CREDENTIALS };
 
 /** `seal`'s principal, opened at api (its aud names api); undefined when it doesn't open as one. */
 async function principalOf(
@@ -112,7 +114,11 @@ async function verify(
     );
   } catch (error) {
     const status = statusOf(error);
-    if (status === 401) return REFUSED;
+    if (status === 401)
+      return {
+        kind: "refused",
+        message: endedAgentMessage(error) ?? BAD_CREDENTIALS,
+      };
     if (status === 429) return { kind: "limited", retryAfter: ANON_PERIOD_S };
     throw error;
   }

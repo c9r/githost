@@ -109,7 +109,8 @@ everywhere at once, it says so (503) and keeps retrying, and the agent is paused
 until the change is in force: it never keeps its old reach in the meantime.
 
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token and
-  session ends at once, and so does every agent below it. Its name, grants and history stay.
+  session ends at once. Every agent below it is revoked too, typically within a second. An agent
+  still using its token is told it was revoked, and when. Its name, grants and history stay.
   **Restore** brings back that agent only, with new tokens.
 - **Rotate a token** on the agent's page: the old token stops working, and the new one is shown
   once. A rotation always shows the new token, even when the change hasn't reached everywhere yet.

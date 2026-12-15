@@ -331,6 +331,22 @@ describe("who's asked for credentials", () => {
   });
 });
 
+describe("a token of an agent that ended", () => {
+  it("is challenged as a wrong one is, in text git prints, saying so", async () => {
+    const message = "This agent was revoked at 2026-12-15T22:40:04Z";
+    const { deps } = world({ verify: () => ({ refused: "ended", message }) });
+    const res = await serveGit(
+      new Request(URL_REFS, { headers: { authorization: basic("u", "gone") } }),
+      deps,
+      "r",
+    );
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toContain("Basic");
+    expect(res.headers.get("content-type")).toContain("text/plain");
+    expect(await res.text()).toBe(message + "\n");
+  });
+});
+
 describe("shedding (platform-lead: only a credential that verifies earns its own bucket)", () => {
   it("a fresh random password per request is charged to the IP's verify key every time, and shed there", async () => {
     const { deps, asked } = world({

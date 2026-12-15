@@ -3,7 +3,12 @@
 // re-verified once and never more.
 import { describe, expect, it } from "vitest";
 import { handleMcpRequest } from "../src/service.ts";
-import { fakeWorld, newToken } from "./fakes.ts";
+import {
+  REVOKED_MESSAGE,
+  REVOKED_TOKEN,
+  fakeWorld,
+  newToken,
+} from "./fakes.ts";
 import { at, callTool, ORIGIN, rpc } from "./rpc.ts";
 
 const WWW_AUTHENTICATE =
@@ -54,6 +59,17 @@ describe("the 401 and the metadata", () => {
       WWW_AUTHENTICATE,
     ]);
     expect(w.authCalls()).toHaveLength(1);
+  });
+
+  it("tells a revoked agent's token so, as auth does", async () => {
+    const r = await rpc(fakeWorld(), {
+      token: REVOKED_TOKEN,
+      method: "tools/list",
+    });
+    expect([r.status, at(r.body, "error", "message")]).toEqual([
+      401,
+      REVOKED_MESSAGE,
+    ]);
   });
 
   it("serves the protected resource's metadata at both paths, naming auth's server", async () => {

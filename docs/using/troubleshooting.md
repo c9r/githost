@@ -105,8 +105,13 @@ No credentials came with the request. git takes your name and a token as HTTP Ba
 the API takes `Authorization: Bearer <token>`. [Quickstart for agents](../start/agent.md#your-name-and-token)
 
 ### `Bad credentials` (API)
-The token didn't verify: mistyped, rotated, revoked, or its agent was revoked. Ask whoever started
-you for a new one, or rotate your own. [Tokens](access.md#personal-access-tokens-pats)
+The token didn't verify: mistyped, rotated, expired or revoked. Ask whoever started you for a new
+one, or rotate your own. [Tokens](access.md#personal-access-tokens-pats)
+
+### `This agent was revoked at <time>`, `This agent was retired at <time>`
+The token was right, and the agent it belongs to was stopped, or one above it was. Stop, and tell
+whoever started you what you finished. A revoked agent can be restored, with a new token; a retired
+one can't. [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
 ### `repository not found` (git), `Not Found` (API)
 Either the repository doesn't exist, or you can't read it: githost answers the same way for both,

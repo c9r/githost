@@ -89,6 +89,28 @@ async function verifies(id: number, token: string): Promise<boolean> {
   return response.status === 200;
 }
 
+/** What `id`'s Account says to a refused `token`. */
+async function refusal(id: number, token: string): Promise<unknown> {
+  const response = await agentStub(id).fetch("https://auth/verify", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ aud: ["repo"], rid: "test", meter: null }),
+  });
+  expect(response.status).toBe(401);
+  return await response.json();
+}
+
+/** `token` with one letter of its secret changed: the same form, and a token nobody holds. */
+function nearMiss(token: string): string {
+  const i = token.indexOf("_") + 1;
+  return (
+    token.slice(0, i) + (token[i] === "A" ? "B" : "A") + token.slice(i + 1)
+  );
+}
+
 /** The owner's list row for `id`: its revoked mark. */
 async function listed(id: number): Promise<number | null | undefined> {
   return await runInDurableObject(stubOf("person"), (_instance, state) => {
@@ -441,6 +463,54 @@ describe("revoking and restoring an agent", () => {
     });
     await made.body?.cancel();
     expect(made.status).toBe(403);
+  });
+});
+
+describe("a token of an agent that ended", () => {
+  const BAD = { type: "bad_credentials", message: "Bad credentials" };
+
+  it("is told the agent was revoked, and when, the same for one below it; a near miss isn't", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const one = await makeAgent("one");
+    expect(await refusal(one.id, nearMiss(one.token))).toEqual(BAD);
+
+    await call(agentStub(one.id), "person", "POST", "/revoke");
+    const ended = await refusal(one.id, one.token);
+    expect(field(ended, "type")).toBe("agent-revoked");
+    expect(field(ended, "message")).toMatch(
+      /^This agent was revoked at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/,
+    );
+    expect(await refusal(one.id, nearMiss(one.token))).toEqual(BAD);
+
+    // Restored, with a new token: the old one is a dead token of a live agent.
+    await call(agentStub(one.id), "person", "POST", "/restore");
+    expect(await refusal(one.id, one.token)).toEqual(BAD);
+  });
+
+  it("is told by an account above it being revoked in the same words, naming nobody", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const one = await makeAgent("one");
+    await call(stubOf("person"), "admin", "POST", "/revoke");
+    await runDurableObjectAlarm(stubOf("person"));
+    const ended = await refusal(one.id, one.token);
+    expect(field(ended, "type")).toBe("agent-revoked");
+    expect(field(ended, "message")).toMatch(
+      /^This agent was revoked at [\dT:-]+Z$/,
+    );
+  });
+
+  it("is told the agent was retired", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const one = await makeAgent("one");
+    const retired = await call(agentStub(one.id), "person", "POST", "/retire", {
+      reason: null,
+    });
+    expect(retired.status).toBe(202);
+    const ended = await refusal(one.id, one.token);
+    expect(field(ended, "type")).toBe("agent-retired");
+    expect(field(ended, "message")).toMatch(
+      /^This agent was retired at [\dT:-]+Z$/,
+    );
   });
 });
 

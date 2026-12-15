@@ -226,6 +226,18 @@ describe("git's verify", () => {
     expect(await none.verify("ghp_y", "r5")).toEqual({ refused: "credential" });
   });
 
+  it("passes on what auth says to a token of an agent that ended", async () => {
+    const message = "This agent was revoked at 2026-12-15T22:40:04Z";
+    const deps = gitDeps(
+      env(fakeAuth([], 401, { type: "agent-revoked", message })),
+      NO_PACKS,
+    );
+    expect(await deps.verify("ghp_z", "r7")).toEqual({
+      refused: "ended",
+      message,
+    });
+  });
+
   it("refuses a seal it can't read an expiry from", async () => {
     const deps = gitDeps(
       env(fakeAuth([], 200, verified("not-a-seal", null))),
