@@ -2,5 +2,8 @@
 // d1_migrations (migrations/<database>/). The schema guard (d1.ts `write`) compares the count; a
 // test keeps these lists equal to the folders.
 
-export const DIRECTORY_MIGRATIONS = ["0001-directory.sql"] as const;
+export const DIRECTORY_MIGRATIONS = [
+  "0001-directory.sql",
+  "0002-agents.sql",
+] as const;
 export const FACTS_MIGRATIONS = ["0001-facts.sql"] as const;
