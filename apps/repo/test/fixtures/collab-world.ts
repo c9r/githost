@@ -16,6 +16,7 @@ import * as IssuesSql from "../../src/issues/issues-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as StoredSql from "../../src/stored/stored-sql.ts";
 import * as PullsSql from "../../src/pulls/pulls-sql.ts";
+import * as RefsSql from "../../src/refs/refs-sql.ts";
 import * as ReplicationSql from "../../src/replication/replication-sql.ts";
 import * as RepoSql from "../../src/repo/repo-sql.ts";
 import type { Role } from "../../src/repo/actions.ts";
@@ -90,6 +91,7 @@ async function withCollab<T>(
         ...IssuesSql.migrations,
         ...PullsSql.migrations,
         ...StoredSql.migrations,
+        ...RefsSql.migrations,
         ...RepoSql.migrations,
         ...ReplicationSql.migrations,
       ]);
