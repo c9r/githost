@@ -17,6 +17,10 @@ import { PACKS_CONSUMERS, PACKS_OBJECT_ROUTES } from "./packs/jobs-table.ts";
 import { MERGE_QUEUE_ROUTES } from "./merge-queue/merge-queue-routes.ts";
 import { PROTECTION_ROUTES } from "./protection/protection-routes.ts";
 import { PULLS_ROUTES } from "./pulls/pulls-routes.ts";
+import {
+  RELEASES_ROUTES,
+  RELEASES_SERVICE_ROUTES,
+} from "./releases/releases-routes.ts";
 import { READS_ROUTES } from "./reads/reads-routes.ts";
 import { REPO_ROUTES, REPO_SERVICE_ROUTES } from "./repo/repo-routes.ts";
 import { INBOX_ROUTES } from "./inbox/inbox-routes.ts";
@@ -39,6 +43,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...PACKS_OBJECT_ROUTES,
     ...PROTECTION_ROUTES,
     ...COMMITS_ROUTES,
+    ...RELEASES_ROUTES,
   ],
   TenantDomain: TENANT_ROUTES,
   InboxDomain: INBOX_ROUTES,
@@ -49,6 +54,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
 const SERVICE_ROUTES: readonly Route[] = [
   ...READS_ROUTES,
   ...REPO_SERVICE_ROUTES,
+  ...RELEASES_SERVICE_ROUTES,
   ...GIT_SERVICE_ROUTES,
   ...CODE_SERVICE_ROUTES,
 ];
