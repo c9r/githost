@@ -951,55 +951,56 @@ await check(
 );
 
 await check(
-  "staging: --env staging keeps its keys apart from prod's; --auth-env prod --sign-in google takes only Google from prod's auth file; a profile on another account is refused before anything is made",
+  "staging: --env staging reads githost-auth.staging.env and keeps its keys in githost-gateway.staging.env, with its host; another environment's files for a host are refused; a profile on another account is refused before anything is made",
   () => {
     const state = join(dir, "staging-state.json");
     const folder = secretsFolder(state);
-    const google = `${fake()}.apps.googleusercontent.com`;
     writeAuth(folder, {
-      GOOGLE_CLIENT_ID: google,
-      GOOGLE_CLIENT_SECRET: fake(),
       GITHUB_CLIENT_ID: "Iv1.prod",
       GITHUB_CLIENT_SECRET: fake(),
     });
+    const google = `${fake()}.apps.googleusercontent.com`;
+    writeFileSync(
+      join(folder, "githost-auth.staging.env"),
+      `GOOGLE_CLIENT_ID=${google}\nGOOGLE_CLIENT_SECRET=${fake()}\n`,
+      { mode: 0o600 },
+    );
     const prodAuth = readFileSync(
       join(folder, "githost-auth.prod.env"),
       "utf8",
     );
-    const args = (extra: string[], st = state) => [
+    const args = (
+      extra: string[],
+      { st = state, host = "staging.example.com", env = "staging" } = {},
+    ) => [
       "--host",
-      "staging.example.com",
+      host,
       "--prefix",
       "stg",
       "--acceptance",
       "--env",
-      "staging",
-      "--auth-env",
-      "prod",
+      env,
       "--config",
       join(dir, "staging.jsonc"),
       "--state",
       st,
       ...extra,
     ];
-    const r = selfhost("staging", args(["--sign-in", "google"]));
+    const r = selfhost("staging", args([]));
     assert(
       r.put.includes("AUTH_GOOGLE_CLIENT_ID") &&
-        r.put.includes("AUTH_GOOGLE_CLIENT_SECRET") &&
         !r.put.some((k) => k.startsWith("AUTH_GITHUB_")),
-      `staging's sign-in isn't Google only: ${r.put.join(", ")}`,
-    );
-    assert(
-      /github in githost-auth\.prod\.env left off/.test(r.stdout),
-      "the run didn't say GitHub was left off",
+      `staging's sign-in isn't its own file's (Google only): ${r.put.join(", ")}`,
     );
     const kept = readFileSync(
       join(folder, "githost-gateway.staging.env"),
       "utf8",
     );
     assert(
-      /^ACCEPTANCE_TOKEN=/m.test(kept) && /^AUTH_SECRET=/m.test(kept),
-      "staging's keys aren't in githost-gateway.staging.env",
+      /^HOST=staging\.example\.com$/m.test(kept) &&
+        /^ACCEPTANCE_TOKEN=/m.test(kept) &&
+        /^AUTH_SECRET=/m.test(kept),
+      "staging's keys and host aren't in githost-gateway.staging.env",
     );
     assert(
       !existsSync(join(folder, "githost-gateway.prod.env")) &&
@@ -1018,7 +1019,11 @@ await check(
         ),
       "the run doesn't name its profile, or doesn't end with the checks",
     );
-    const refused = (name: string, a: string[], st?: object) => {
+    const refused = (
+      name: string,
+      opts: { host?: string; env?: string },
+      st?: object,
+    ) => {
       const f = join(dir, `${name}-state.json`);
       if (st !== undefined)
         writeFileSync(
@@ -1036,22 +1041,31 @@ await check(
           }),
         );
       try {
-        selfhost(name, args(a, f));
+        selfhost(name, args(["--secrets-dir", folder], { st: f, ...opts }));
         return "";
       } catch (e) {
         return (e as Error).message;
       }
     };
-    const noOidc = refused("staging-oidc", ["--sign-in", "oidc"]);
+    const asProd = refused("staging-as-prod", { env: "prod" });
     assert(
-      /--sign-in oidc: .*githost-auth\.prod\.env has no OIDC_CLIENT_ID and OIDC_CLIENT_SECRET/.test(
-        noOidc,
+      /staging\.example\.com's files are githost-\*\.staging\.env .*expects githost-auth\.prod\.env: pass --env staging/.test(
+        asProd,
       ),
-      `--sign-in a provider the file lacks: ${noOidc}`,
+      `staging's host with prod's files: ${asProd}`,
     );
-    const foreign = refused("staging-foreign", [], {
-      otherZones: ["example.com"],
-    });
+    const other = refused("staging-other-host", { host: "www.example.com" });
+    assert(
+      /githost-auth\.staging\.env and githost-gateway\.staging\.env are staging\.example\.com's .*not www\.example\.com's/.test(
+        other,
+      ),
+      `another host with staging's files: ${other}`,
+    );
+    const foreign = refused(
+      "staging-foreign",
+      {},
+      { otherZones: ["example.com"] },
+    );
     assert(
       /cf's profile githost reaches no zone for staging\.example\.com/.test(
         foreign,

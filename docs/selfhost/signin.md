@@ -108,7 +108,7 @@ The settings that aren't credentials stay in `githost.config.jsonc`:
 
 OIDC needs its `issuer` as well as its credentials. `pnpm selfhost` generates `AUTH_SECRET` and `ADMIN_CLAIM` itself, and keeps them in `githost-gateway.prod.env`.
 
-**A second instance** (staging, say) keeps its own keys with `--env staging`, in `githost-gateway.staging.env`, and reads `githost-auth.staging.env`. It can share production's Google client instead, once that client lists the second instance's callback too: `--auth-env prod --sign-in google` reads `githost-auth.prod.env` and turns on Google alone, leaving production's GitHub app (one callback URL, production's) off.
+**A second instance** (staging, say) keeps its own keys with `--env staging`, in `githost-gateway.staging.env`, and reads `githost-auth.staging.env`. Its OAuth apps are its own, never another environment's: a Google client and a GitHub app registered with its own callbacks. The gateway file records the hostname its environment belongs to, and a run that would use one environment's files for another's host stops, naming the file it expected.
 
 Without `pnpm selfhost`, set each secret with `wrangler secret put <NAME>`, and the vars in your `wrangler` config.
 
@@ -120,7 +120,7 @@ Without `pnpm selfhost`, set each secret with `wrangler secret put <NAME>`, and 
 2. **Homepage URL**: your `PUBLIC_ORIGIN`. **Authorization callback URL**: `…/signin/github/callback`.
 3. Generate a client secret. Put the client ID and secret in `githost-auth.prod.env` as `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`.
 
-An OAuth App has exactly one callback URL, so each instance (staging and production, say) needs an app of its own. A Google client can list several redirect URIs.
+Each instance (staging and production, say) has apps of its own, for GitHub and Google alike: credentials are never shared across environments.
 
 githost asks for the `read:user` and `user:email` scopes: the profile and the verified email addresses, nothing else. It uses the token once, during sign-in, and doesn't keep it. It uses an OAuth App, not a GitHub App, because sign-in needs nothing else.
 
