@@ -96,6 +96,16 @@ export const resources: ResourcesOf = (mode) => ({
         DEAD,
         perMessage("githost-member-left"),
       ),
+      // A payer's plan limit crossed: retried as the others are; a lost one is a warning never given.
+      consumer(
+        mode,
+        "githost-usage-notice",
+        batch("githost-usage-notice"),
+        batch("githost-usage-notice"),
+        10,
+        DEAD,
+        perMessage("githost-usage-notice"),
+      ),
     ],
   },
   // Its apex paths are public (config/workers.ts), so it sheds for itself, as every public Worker

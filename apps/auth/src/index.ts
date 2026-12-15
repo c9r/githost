@@ -5,6 +5,7 @@
 import * as Inbound from "@githost/lib/inbound";
 import type { MessageBatch } from "@cloudflare/workers-types";
 import { consumeMemberLeft } from "./agents/agents-queue.ts";
+import { consumeUsageNotice } from "./notice/notice-queue.ts";
 import { consumeSessionMoves, consumeWakes } from "./session/session-queue.ts";
 import { AccountDomain } from "./account/account-domain.ts";
 import type { ExportedHandler } from "@cloudflare/workers-types";
@@ -30,6 +31,8 @@ export default {
         return await consumeSessionMoves(env, batch);
       case Inbound.MEMBER_LEFT_QUEUE:
         return await consumeMemberLeft(env, batch);
+      case Inbound.USAGE_NOTICE_QUEUE:
+        return await consumeUsageNotice(env, batch);
       default:
         // A queue auth doesn't consume: retried, so nothing is lost, and dead-lettered past the limit.
         console.error(
