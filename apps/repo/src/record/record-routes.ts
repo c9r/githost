@@ -100,6 +100,24 @@ const RECORD_ROUTES: readonly Route[] = [
   },
   {
     aspect: "record",
+    method: "GET",
+    path: "/record/views",
+    accepts: read,
+    subrequests: 2,
+    summary:
+      "A project's saved views (contents:read), ?project=<path>: the nearest <issues>/views.yaml up the project tree, read whole (one engine read). {project, source, own, views, warnings}.",
+  },
+  {
+    aspect: "record",
+    method: "POST",
+    path: "/record/views",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Change a project's saved views (contents:write), ?project=<path>, {op: save|add|rename|move|delete, …}: one commit to the project's own views.yaml (started from the views it inherits), against the blob read. A save whose view changed since `was` is a 409; others' changes to other views merge. 201 with {path, commit, slug}.",
+  },
+  {
+    aspect: "record",
     method: "POST",
     path: "/record/board/columns",
     accepts: write,
