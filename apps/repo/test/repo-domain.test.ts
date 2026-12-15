@@ -14,7 +14,8 @@ import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
-import { noEngine } from "./fixtures/engine-fake.ts";
+import * as PacksActor from "../src/packs/packs-actor.ts";
+import { enginePacks, noEngine } from "./fixtures/engine-fake.ts";
 
 const OWNER = 11;
 const OTHER = 22;
@@ -235,9 +236,19 @@ describe("Repo shell", () => {
     await wrong.text();
   });
 
-  it("deletes: 204 at once, not-found after, and the saga waits for the stream's ack", async () => {
-    const f = fakes();
+  it("deletes: 204 at once, not-found after, the saga waits for the stream's ack, then the packs go", async () => {
+    // The engine's R2: three of this repository's packs, listed two at a time, and another's.
+    const stored = new Set<string>();
+    const packCalls: string[] = [];
+    const base = fakes();
+    const f: Fakes = {
+      ...base,
+      ports: { ...base.ports, engine: enginePacks(stored, packCalls, 2) },
+    };
     const { stub, repoId } = await repo("private", f);
+    const mine = `r${String(repoId)}`;
+    for (const k of ["a", "b", "c"]) stored.add(`${mine}/${k}.pack`);
+    stored.add("r999999/other.pack");
     f.tenant.up = false;
     const del = await stub.fetch("https://repo/", {
       method: "DELETE",
@@ -252,28 +263,44 @@ describe("Repo shell", () => {
       await instance.alarm();
     });
     expect(f.calls).toEqual([`markDeleting ${String(repoId)}`]);
-    // The stream acks through the deleted event: the rest runs, and the object is wiped.
+    const wiped = (state: DurableObjectState): boolean =>
+      state.storage.sql
+        .exec("SELECT name FROM sqlite_master WHERE name = 'repo'")
+        .toArray().length === 0;
+    // The stream acks through the deleted event: the rest runs up to the packs, which wait out
+    // the grace (a fetch planned just before the delete may still be reading them).
     await runInDurableObject(
       stub,
       async (instance: RepoDomain, state: DurableObjectState) => {
         f.tenant.up = true;
-        // The delivery's retry and the saga's next look are both due; whichever runs first, the
-        // saga finishes within two drains.
         for (let i = 0; i < 2; i += 1) {
+          // Every message due now: the saga's next look finds the grace still running.
           state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
           await instance.alarm();
-          const left = state.storage.sql
-            .exec("SELECT name FROM sqlite_master WHERE name = 'repo'")
-            .toArray();
-          if (left.length === 0) break;
         }
-        expect(
-          state.storage.sql
-            .exec("SELECT name FROM sqlite_master WHERE name = 'repo'")
-            .toArray(),
-        ).toEqual([]);
+        expect(wiped(state)).toBe(false);
+        expect(packCalls).toEqual([]);
+        expect(stored.size).toBe(4);
       },
     );
+    // Past the grace, a page a step: list then delete, until a list comes back empty; then the
+    // object is wiped. Another repository's packs stay.
+    await runInDurableObject(
+      stub,
+      async (instance: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE repo_deletion SET started_at = started_at - ?",
+          PacksActor.PURGE_GRACE_MS,
+        );
+        for (let i = 0; i < 6 && !wiped(state); i += 1) {
+          state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+          await instance.alarm();
+        }
+        expect(wiped(state)).toBe(true);
+      },
+    );
+    expect([...stored]).toEqual(["r999999/other.pack"]);
+    expect(packCalls).toEqual(["list", "delete", "list", "delete", "list"]);
     expect(f.calls).toEqual([
       `markDeleting ${String(repoId)}`,
       `settle delete:${String(repoId)}`,
