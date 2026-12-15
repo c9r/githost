@@ -37,6 +37,7 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RecordBoard from "./record-board.ts";
 import { configOf } from "./record-config.ts";
+import * as RecordFeed from "./record-feed.ts";
 import * as RecordList from "./record-list.ts";
 import * as RecordPeople from "./record-people.ts";
 import * as RecordSchema from "./record-schema.ts";
@@ -926,6 +927,7 @@ function applyIssues(
   if (i === null) {
     RecordSql.clearFiles(sql);
     clearIndexMeta(sql);
+    RecordFeed.markedAll(sql, false, now);
     return;
   }
   if (i.mode === "diff") {
@@ -934,10 +936,22 @@ function applyIssues(
     const next = before ?? nextBefore(sql, i, schemaOf);
     // Who is told, read before the rows change: what each file names that it didn't.
     const tells = tellsOf(sql, i.files, people, schemaOf);
+    // The decision feed's marks: each decision file the diff added, changed or deleted.
+    const decisions: string[] = [];
     for (const f of i.files) {
-      if ("deleted" in f) RecordSql.deleteFile(sql, f.path);
-      else put(sql, "record_files", f, i.built_from, who, now);
+      if ("deleted" in f) {
+        if (
+          RecordSql.selectFileRow(sql, "record_files", f.path)?.kind ===
+          "decision"
+        )
+          decisions.push(f.path);
+        RecordSql.deleteFile(sql, f.path);
+      } else {
+        if (f.kind === "decision") decisions.push(f.path);
+        put(sql, "record_files", f, i.built_from, who, now);
+      }
     }
+    RecordFeed.marked(sql, decisions, now);
     // `next`: each board the diff can move, its tops before and after (one query a board).
     nextTells(
       sql,
@@ -1020,6 +1034,8 @@ function applyIssues(
     return;
   }
   RecordSql.swapNext(sql);
+  // The index is new whole: the feed compares every decision with what it told.
+  RecordFeed.markedAll(sql, true, now);
   // A rebuild the engine cut short leaves files out that still exist: their history stays.
   if (RecordSql.metaGet(sql, "issues_build_truncated") === undefined)
     RecordSql.pruneHistory(sql);
@@ -1113,6 +1129,7 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
       RecordSql.metaSet(sql, "places", undefined);
       RecordSql.clearFiles(sql);
       clearIndexMeta(sql);
+      RecordFeed.markedAll(sql, false, now);
       RecordSql.metaSet(sql, "build_tips", undefined);
       // Read at pinned tips that are no longer the branches (the default branch renamed during a
       // rebuild), or the refs moved: look again at the branches as they are.

@@ -27,12 +27,22 @@ interface NotifyWatchDelete {
 
 type NotifyItem = NotifyDelivery | NotifyWatchPut | NotifyWatchDelete;
 
+/** A decision asked of one principal, or no longer (record-feed.ts), on its way to their Inbox. */
+interface DecisionItem {
+  readonly type: "inbox/decision";
+  readonly at: number;
+  readonly decision: Inbox.DecisionEntry;
+}
+
+/** What an Inbox's stream carries. */
+type OutboxItem = NotifyItem | DecisionItem;
+
 /**
  * The outbox as the recorder writes it: `dest` is `inbox:<accountId>`. Piece A's writer appends
  * to `replication_out` in the caller's transaction; tests give a fake.
  */
 interface NotifyOutbox {
-  put(dest: string, item: NotifyItem): void;
+  put(dest: string, item: OutboxItem): void;
 }
 
 /** The Inbox destination of an account. */
@@ -44,9 +54,11 @@ function inboxDest(accountId: number): string {
 type Recipients = ReadonlyMap<number, Inbox.Reason>;
 
 export type {
+  DecisionItem,
   NotifyItem as Item,
   NotifyDelivery as DeliveryItem,
   NotifyOutbox as Outbox,
+  OutboxItem,
   Recipients,
 };
 export { inboxDest };

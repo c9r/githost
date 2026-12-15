@@ -37,6 +37,7 @@ function recordAll(
     const puts: Put[] = [];
     NotifyRecord.record(access.context, event, {
       put: (dest, item) => {
+        // Deliveries only: a decision card (record-feed) isn't a notification.
         if (item.type === "inbox/delivery") puts.push({ dest, item });
       },
     });
