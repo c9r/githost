@@ -951,6 +951,8 @@ interface CommentPost {
   readonly reach?: Issues.ReachChoices;
   /** The members of the teams the comment mentions (NotifyTeams.expand). */
   readonly teamMentions?: readonly Repo.AccountId[] | undefined;
+  /** An account told what the comment says another way (answers-ops.ts): not told of the comment. */
+  readonly heard?: Repo.AccountId | undefined;
 }
 
 /** POST /issues/:n/comments. A locked conversation takes comments only from write access up. */
@@ -1004,6 +1006,7 @@ function commentOn(
         excerpt: excerptOf(body),
         // How each mentioned agent hears it, for notify: {"<account id>": "now" | "send"}.
         ...(told === undefined ? {} : { reach: told }),
+        ...(post.heard === undefined ? {} : { heard: post.heard }),
       },
       now,
       post.mentions,

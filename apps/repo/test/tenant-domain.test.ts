@@ -4552,6 +4552,125 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(await earlier()).toBe("On a file");
   });
 
+  it("marks a guess someone answered, on the words said again too, until the agent has moved on", async () => {
+    const home = tenantName("person");
+    const issue = { repoId: REPOS.personRepo, repo: "person/r", number: 7 };
+    const say = async (...assuming: string[]): Promise<number> =>
+      Number(
+        Reflect.get(
+          Object(
+            await ok(home, "POST", "/statuses", as("agent"), {
+              text: "On it",
+              issue,
+              assuming,
+            }),
+          ),
+          "id",
+        ),
+      );
+    const read = (id: number): Promise<unknown> =>
+      ok(home, "GET", "/statuses/" + String(id), as("person"));
+    const earlier = async (): Promise<unknown> => {
+      const page: unknown = await ok(
+        home,
+        "GET",
+        "/statuses/latest",
+        as("person"),
+      );
+      const agents: unknown = Reflect.get(Object(page), "agents");
+      return Reflect.get(
+        Object(Array.isArray(agents) ? agents[0] : undefined),
+        "earlier",
+      );
+    };
+    const answer = { at: Date.now() - 1000, path: "decisions/a.md", byId: 3 };
+    const put = async (
+      id: number,
+      n: number,
+      over: Record<string, unknown> = {},
+    ): Promise<number> => {
+      const r = await call(
+        home,
+        "PUT",
+        `/statuses/${String(id)}/answered`,
+        repoSvc("status"),
+        { repoId: issue.repoId, agentId: A.agent, n, answer, ...over },
+      );
+      await r.text();
+      return r.status;
+    };
+    const first = await say("A year is enough.", "Nobody calls v1.");
+    const again = await say("a year is enough.");
+    // A commit in any repository can name any agent's guess: only the one the status named, or the
+    // owner's own, is taken at its word, and only about that agent.
+    expect(await put(first, 1, { repoId: 999_999 })).toBe(404);
+    expect(await put(first, 1, { agentId: A.person })).toBe(404);
+    expect(await put(first, 9)).toBe(204);
+    expect(await read(first)).toMatchObject({ answered: [] });
+    expect(
+      (
+        await call(
+          home,
+          "PUT",
+          `/statuses/${String(first)}/answered`,
+          as("person"),
+          {},
+        )
+      ).status,
+    ).toBeGreaterThanOrEqual(400);
+
+    expect(await put(first, 1)).toBe(204);
+    const marked = {
+      n: 1,
+      belief: { status: first, n: 1 },
+      repoId: issue.repoId,
+      ...answer,
+    };
+    expect(await read(first)).toMatchObject({ answered: [marked] });
+    expect(await read(again)).toMatchObject({ answered: [marked] });
+    // Said once more, after the answer: the same mark, with the answer's own time.
+    const third = await say("Nobody calls v1.", "A year is enough.");
+    expect(await read(third)).toMatchObject({
+      answered: [{ ...marked, n: 2 }],
+    });
+    // One guess is still open, so it isn't settled when the agent speaks again.
+    await say();
+    expect(await earlier()).toMatchObject({ id: third });
+    expect(await put(third, 1)).toBe(204);
+    expect(await earlier()).toBeNull();
+    // Answered afresh since it spoke: it comes back until the agent has spoken again.
+    const later = { ...answer, at: Date.now() + 60_000 };
+    expect(await put(third, 1, { answer: later })).toBe(204);
+    expect(await earlier()).toMatchObject({ id: third });
+    // Taken back, by the repository that said so.
+    expect(await put(first, 1, { answer: null })).toBe(204);
+    expect(await read(first)).toMatchObject({ answered: [] });
+    expect(await read(third)).toMatchObject({ answered: [{ n: 1 }] });
+  });
+
+  it("doesn't say where an answer is, or whose, when it's not in the repository the status named", async () => {
+    const home = tenantName("person");
+    const said: unknown = await ok(home, "POST", "/statuses", as("agent"), {
+      text: "On it",
+      issue: null,
+      assuming: ["A year is enough."],
+    });
+    const id = String(Reflect.get(Object(said), "id"));
+    await ok(home, "PUT", `/statuses/${id}/answered`, repoSvc("status"), {
+      repoId: REPOS.personRepo,
+      agentId: A.agent,
+      n: 1,
+      answer: { at: 5, path: "decisions/a-year-isnt.md", byId: 3 },
+    });
+    expect(
+      await ok(home, "GET", "/statuses/" + id, as("person")),
+    ).toMatchObject({
+      answered: [
+        { n: 1, at: 5, repoId: REPOS.personRepo, path: null, byId: null },
+      ],
+    });
+  });
+
   it("reads the latest with whoever spoke last first across pages, and the silent after them", async () => {
     const home = tenantName("person");
     const made = [31, 32, 33].map((n) => 2 ** 40 + n);

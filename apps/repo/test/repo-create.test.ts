@@ -82,6 +82,7 @@ function fakeTenant(): FakeTenant {
         refused: [],
       }),
       removeStatus: () => Promise.resolve(),
+      markAnswered: () => Promise.resolve(),
       unlist: async () => {},
       usage: () =>
         Promise.resolve({

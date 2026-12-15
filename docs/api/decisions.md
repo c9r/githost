@@ -26,7 +26,10 @@ options: [friday, monday]   # at most 20 kept
 recommend: friday           # optional: the asker's recommendation
 for: [ana]                  # optional: whom it asks (logins); nobody named: the repository's administrators
 decided: friday             # the answer, written by whoever decides (a /files commit from its page)
+because: The fair is Monday.  # optional: why, in their words; one line, at most 500 characters
 reported: true              # optional: the answer was given in words and recorded by someone else
+assumed_by: ana/scribe      # only where the file answers something an agent was assuming: the agent
+status: 41.2                # and where it said so: its status's id, and which belief, from 1
 ---
 # Ship on Friday?
 
@@ -34,9 +37,13 @@ reported: true              # optional: the answer was given in words and record
 What choosing it means.
 ```
 
+With `assumed_by`, the heading is what the agent was assuming and `decided` what someone said to it:
+the answer goes to that agent, not to whoever wrote the file.
+
 A file without `decided` is open. Who decided and when are never front-matter keys: they are the
-commit that set `decided` (the commit whose file says it while none of its parents' does, so a
-merge that only carries the answer in isn't it), and who pushed that commit as githost saw it: the push, or a `/files` commit's caller (`pusher`, null where githost has no record of it, as
+commit that set `decided` and `because` as they stand (the commit whose file says both while none of
+its parents' does, so a merge that only carries the answer in isn't it, and nobody's later words are
+shown as the first decider's), and who pushed that commit as githost saw it: the push, or a `/files` commit's caller (`pusher`, null where githost has no record of it, as
 for history from before). Removing `decided` reopens a decision. The engine finds that commit in
 each push's range, else in history from the tip, walking at most 500 and 2000 commits; when
 neither reaches it, `decided_by` is null and `known` false. Decision files go into the issue

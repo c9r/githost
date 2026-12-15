@@ -51,6 +51,11 @@ function parseOf(url: URL): Said.Of {
   return newest ? { kind: "newest" } : { kind: "all" };
 }
 
+const refOf = (params: Readonly<Record<string, string>>): Said.Ref => ({
+  homeId: Parse.numberParam(params, "homeId"),
+  statusId: Parse.numberParam(params, "statusId"),
+});
+
 async function routeSaid(
   access: Repo.ContextAccess,
   { request, url }: Routing<Env>,
@@ -73,6 +78,8 @@ async function routeSaid(
     }
     case "GET": {
       await allows(access, "issues:read");
+      if (params["statusId"] !== undefined)
+        return json(SaidOps.get(access, refOf(params)));
       const before = url.searchParams.get("before");
       return json(
         SaidSql.list(access.context.sql, {
@@ -82,11 +89,23 @@ async function routeSaid(
         }),
       );
     }
+    case "PUT": {
+      const b = Parse.record(await readBody(request));
+      const at = b["at"] === null ? null : Parse.id(b["at"], "at");
+      SaidOps.answered(
+        access.context,
+        refOf(params),
+        {
+          agentId: Parse.id(b["agentId"], "agentId"),
+          n: Parse.id(b["n"], "n"),
+        },
+        at === null ? null : { at, path: null, byId: null },
+        true,
+      );
+      return noContent();
+    }
     case "DELETE": {
-      const ref: Said.Ref = {
-        homeId: Parse.numberParam(params, "homeId"),
-        statusId: Parse.numberParam(params, "statusId"),
-      };
+      const ref = refOf(params);
       // The agent's home, which judged the removal and empties its own after this.
       if (opened?.iss === "repo") {
         const q = url.searchParams;

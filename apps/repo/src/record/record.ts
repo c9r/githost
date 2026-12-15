@@ -3,6 +3,7 @@
 // git by the engine's record pass and kept in this Domain's SQL. The files are the truth; the
 // index is derived and rebuilt from git when it's lost. Principals are account ids: a commit's
 // author is the account its email names on this host, or null (its name is still shown).
+import type * as Answers from "../answers/answers.ts";
 import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as ViewsFile from "./record-views-file.ts";
@@ -295,7 +296,7 @@ interface Decided extends Signed {
   readonly pushedBy: Repo.Actor | null;
 }
 
-/** A decision file's own facts: who decided (the commit that set `decided:`), asked, gave feedback. */
+/** A decision file's own facts: who decided (the commit that gave the answer), asked, gave feedback. */
 interface DecisionFacts {
   readonly oid: string | null;
   readonly decided: Decided | null;
@@ -409,6 +410,8 @@ interface IssueKeys {
 interface Conversation {
   readonly file: RecordFileFull;
   readonly decision: DecisionFacts | null;
+  /** Who has been told a decision's answer, and what they said back; null while it's open. */
+  readonly after: Answers.After | null;
   readonly comments: readonly RecordFileFull[];
   readonly commentsMore: boolean;
   /** Every comment the index holds on the issue, not only the page's; 0 for other files. */

@@ -382,10 +382,39 @@ export type DecisionPage = Decision & {
   body: string;
   body_truncated: boolean;
   built_from: string | null;
+  /** The agent whose assumption this answers (`owner/name`); null for a question someone asked. */
+  assumed_by: string | null;
+  /** Why, in the words of whoever decided; null when they gave none, or it's open. */
+  because: string | null;
+  /** Everyone the answer has reached, and what they said back; empty while it's open. */
+  heard: Heard[];
   viewer: {
     can_decide: boolean;
     reason: "not_asked" | "no_write" | null;
   };
+};
+/** One account a decision's answer concerns: what they were told about, and what they said back. */
+export type Heard = {
+  login: string;
+  kind: "agent" | "user";
+  told: {
+    at: number;
+    /** Their pull request or issue; null for whoever asked, and for work that isn't one. */
+    work: {
+      number: number;
+      title: string;
+      isPull: boolean;
+      state: "open" | "closed" | "merged";
+    } | null;
+    /** Their pull request or issue, when it's in another repository; null otherwise. */
+    elsewhere: { repo: string; number: number } | null;
+    /** Who passed it on, and why, in their words; null when githost told them. */
+    by: { login: string; kind: "agent" | "user" } | null;
+    why: string | null;
+    /** False: a retired agent, with nobody there to tell. */
+    reached: boolean;
+  }[];
+  replies: { at: number; text: string }[];
 };
 /** A decision's page: /<owner>/<repo>/decisions/<path>. */
 export const decisionPath = (repo: string, path: string) =>

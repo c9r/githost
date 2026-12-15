@@ -139,6 +139,19 @@ function tenantPort(env: Env): Tenant.Port {
         if (!(error instanceof HttpError && error.status === 404)) throw error;
       }
     },
+    async markAnswered(homeId, statusId, from) {
+      const ref = { tenantId: homeId };
+      try {
+        await TenantClient.markStatusAnswered(
+          await tenantAccess(env, ref, "status"),
+          ref,
+          statusId,
+          from,
+        );
+      } catch (error) {
+        if (!(error instanceof HttpError && error.status === 404)) throw error;
+      }
+    },
     async unlist(tenantId, repoId) {
       const ref = { tenantId };
       await TenantClient.unlist(

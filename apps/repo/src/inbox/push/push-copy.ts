@@ -51,6 +51,8 @@ function whyOf(s: Settled): string {
     }
     case "decision":
       return "Decision needed";
+    case "answer":
+      return "An answer for you";
     case "next":
       return "You're next";
     case "goal_closed":
@@ -106,6 +108,17 @@ function phraseOf(c: Inbox.Change, reason: string): string | undefined {
       return c.on ? "decision asked of you" : "no longer asked of you";
     case "feedback":
       return "new feedback";
+    case "answered":
+      return c.choice === null
+        ? "the answer was taken back"
+        : "answered: " + c.choice;
+    case "told":
+      return (
+        "may reach " +
+        (c.number === null ? "your work" : "#" + String(c.number)) +
+        ": " +
+        c.choice
+      );
     case "head":
       return c.commits === undefined
         ? "new commits"
