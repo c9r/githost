@@ -121,7 +121,7 @@ async function addRepo(
   tenantId: number,
   repoId: number,
   name: string,
-  visibility: "public" | "private",
+  visibility: "public" | "private" | "internal",
 ): Promise<void> {
   await placeRepo(env.directory, repoId, tenantId);
   await deliver(tenantId, { kind: "repo", id: repoId }, [
@@ -602,6 +602,17 @@ describe("the merged reads", () => {
       1,
     ]);
     expect(numbers(await read(await stranger(), ledger))).toEqual([]);
+    // An internal repository reads as a private one to everyone outside its account: reach gives
+    // only `public` a rank of its own, so member (outside person's account) and a stranger read
+    // nothing, and person reads it.
+    await addRepo(A.person, 602, "drafts", "internal");
+    await deliver(A.person, { kind: "repo", id: 602 }, [issue(602, 1, 400)]);
+    const drafts = "state=all&repoId=602";
+    expect(numbers(await read(await readsClaim("person"), drafts))).toEqual([
+      1,
+    ]);
+    expect(numbers(await read(await readsClaim("member"), drafts))).toEqual([]);
+    expect(numbers(await read(await stranger(), drafts))).toEqual([]);
     // A repository the directory doesn't know: nothing.
     expect(await read(await stranger(), "repoId=999999")).toEqual({
       reviews: [],
