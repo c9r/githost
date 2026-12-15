@@ -39,8 +39,8 @@ async function freshWindow(needMs = 40_000): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, left + 250));
 }
 
-/** Anonymous git's limit per IP per 10 s (GitLimiter in wrangler.jsonc). */
-const GIT_LIMIT = 200;
+/** Anonymous git's conversations begun (GET info/refs) per IP per 10 s (GitStartLimiter in wrangler.jsonc). */
+const GIT_STARTS = 100;
 
 /** freshWindow for GitLimiter's 10 s window: start with at least 8 s of it left. */
 async function freshGitWindow(): Promise<void> {
@@ -116,7 +116,7 @@ describe("H4: rate limits everywhere", () => {
       await freshGitWindow();
       let last: Response | null = null;
       let served = 0;
-      for (let i = 0; i < GIT_LIMIT + 1; i++) {
+      for (let i = 0; i < GIT_STARTS + 1; i++) {
         last = await SELF.fetch(
           "http://h/h4-pat/pub.git/info/refs?service=git-upload-pack",
           { headers: ip },
@@ -127,16 +127,32 @@ describe("H4: rate limits everywhere", () => {
         expect(last.headers.get("x-ratelimit-limit")).toBeNull();
         await last.body?.cancel();
       }
-      expect(served).toBe(GIT_LIMIT);
+      expect(served).toBe(GIT_STARTS);
       expect(last!.status).toBe(429);
       const wait = Number(last!.headers.get("retry-after"));
       expect(wait).toBeGreaterThanOrEqual(1);
       expect(wait).toBeLessThanOrEqual(10);
       expect(last!.headers.get("content-type")).toMatch(/^text\/plain/);
       expect(last!.headers.get("x-ratelimit-limit")).toBeNull();
+      // Refused on the GET that begins a conversation, whose body git prints ("remote: …").
       expect(await last!.text()).toMatch(
-        /^This host serves at most 200 anonymous git requests in 10 s from one address\./,
+        /^This host begins at most 100 anonymous git clones, fetches or ls-remotes in 10 s from one address\. Try again in \d+ s, or sign in\./,
       );
+      // The POSTs that follow a begun conversation have a bucket of their own, so one begun just
+      // before the limit isn't cut off halfway.
+      const pkt = (line: string): string =>
+        (line.length + 4).toString(16).padStart(4, "0") + line;
+      const post = await SELF.fetch("http://h/h4-pat/pub.git/git-upload-pack", {
+        method: "POST",
+        headers: {
+          ...ip,
+          "content-type": "application/x-git-upload-pack-request",
+          "git-protocol": "version=2",
+        },
+        body: pkt("command=ls-refs\n") + "0000",
+      });
+      await post.body?.cancel();
+      expect(post.status).toBe(200);
     },
     WINDOW_TEST_MS,
   );

@@ -184,10 +184,22 @@ export function resources(mode: Mode): GatewayResources {
       : [],
     services: [{ binding: "WebService", service: "githost-web" }],
     // Anonymous /api/v3 and /api/graphql callers, per IP (src/auth/authorize.ts): 60 a minute.
-    // Anonymous git, per IP, its own: 200 in 10 s (src/auth/client.ts withinGitLimit).
+    // Anonymous git, per IP, its own, in two buckets so a refusal comes where git prints it
+    // (src/auth/client.ts): GitStartLimiter counts conversations begun (each GET info/refs: a clone,
+    // fetch or ls-remote), 100 in 10 s, and git prints a refused GET's body; GitLimiter counts the
+    // POSTs that follow, 300 in 10 s, three a conversation. git doesn't print a refused POST's
+    // body, so an ordinary client meets the first limit first, and the second stops only a client
+    // that POSTs without beginning. Past either: 429 and Retry-After, which git's http.maxRetries
+    // honors.
     ratelimits: [
       { binding: "AnonLimiter", namespaceId: "1001", limit: 60, period: 60 },
-      { binding: "GitLimiter", namespaceId: "1003", limit: 200, period: 10 },
+      {
+        binding: "GitStartLimiter",
+        namespaceId: "1002",
+        limit: 100,
+        period: 10,
+      },
+      { binding: "GitLimiter", namespaceId: "1003", limit: 300, period: 10 },
     ],
     secrets: SECRETS,
   };

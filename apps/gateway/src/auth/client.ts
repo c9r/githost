@@ -46,10 +46,10 @@ export function withinAnonLimit(
 }
 
 /**
- * Anonymous git's own per-address limit (the GitLimiter binding, one call), apart from the API's:
- * git clones and fetches come in bursts (a clone is about 3 requests, and CI boxes and NATs share
- * an address), so it's far looser than AnonLimiter, and spending it never spends the API's. The
- * same failure rules as withinAnonLimit.
+ * Anonymous git's own per-address limit on its POSTs (the GitLimiter binding, one call), apart
+ * from the API's: git clones and fetches come in bursts (a clone is about 3 requests, and CI boxes
+ * and NATs share an address), so it's far looser than AnonLimiter, and spending it never spends
+ * the API's. The same failure rules as withinAnonLimit.
  */
 export function withinGitLimit(
   env: { GitLimiter?: RateLimit | undefined },
@@ -58,10 +58,19 @@ export function withinGitLimit(
   return within(env.GitLimiter, key);
 }
 
-function within(
-  limiter: RateLimit | undefined,
+/**
+ * Anonymous git's conversations begun (GET info/refs) per address (the GitStartLimiter binding,
+ * one call): tighter than withinGitLimit by the POSTs a conversation makes, so an ordinary client
+ * is refused here, where git prints the refusal's words, and not on a POST, where it doesn't.
+ */
+export function withinGitStartLimit(
+  env: { GitStartLimiter?: RateLimit | undefined },
   key: string,
 ): Promise<boolean> {
+  return within(env.GitStartLimiter, key);
+}
+
+function within(limiter: RateLimit | undefined, key: string): Promise<boolean> {
   if (limiter === undefined) return Promise.resolve(false);
   return limiter.limit({ key }).then(
     (r) => r.success,
