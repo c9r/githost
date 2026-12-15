@@ -850,7 +850,8 @@ export function decisionOf(d: Decisions.Read, who: People): Decision {
             delegate: v.delegate.allowed
               ? {
                   allowed: true,
-                  asker: v.delegate.asker === null ? null : who(v.delegate.asker),
+                  asker:
+                    v.delegate.asker === null ? null : who(v.delegate.asker),
                   suggested: v.delegate.suggested.map(who),
                 }
               : { allowed: false },
@@ -863,7 +864,10 @@ export function decisionOf(d: Decisions.Read, who: People): Decision {
 export function decisionIds(d: Decisions.Read): number[] {
   const v = d.viewer;
   if (v === null || !v.delegate.allowed) return [];
-  return [...(v.delegate.asker === null ? [] : [v.delegate.asker]), ...v.delegate.suggested];
+  return [
+    ...(v.delegate.asker === null ? [] : [v.delegate.asker]),
+    ...v.delegate.suggested,
+  ];
 }
 
 /**

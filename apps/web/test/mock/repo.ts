@@ -701,8 +701,22 @@ export class RepoDomain {
     const merging = /^\/pulls\/(\d+)\/merge$/.exec(url.pathname)?.[1];
     if (merging !== undefined && request.method === "PUT") {
       if (Number(merging) === 3)
-        return json({ ok: false, status: 405, type: "conflict", message: "The merge has conflicts", conflicts: ["src/parse.ts"] }, 405);
-      return json({ ok: true, oid: "c".repeat(40), method: "merge", merged: true });
+        return json(
+          {
+            ok: false,
+            status: 405,
+            type: "conflict",
+            message: "The merge has conflicts",
+            conflicts: ["src/parse.ts"],
+          },
+          405,
+        );
+      return json({
+        ok: true,
+        oid: "c".repeat(40),
+        method: "merge",
+        merged: true,
+      });
     }
     // A pull's merge box: #3 conflicts (a blocker for everyone), the others merge clean.
     const boxed = /^\/pulls\/(\d+)\/merge$/.exec(url.pathname)?.[1];
@@ -711,7 +725,11 @@ export class RepoDomain {
       if (p === undefined)
         return json({ type: "not-found", message: "Not Found" }, 404);
       const conflict = p.mergeable === "conflicting";
-      const clean = { state: conflict ? "conflict" : "clean", reason: null, conflicts: conflict ? ["src/parse.ts"] : [] };
+      const clean = {
+        state: conflict ? "conflict" : "clean",
+        reason: null,
+        conflicts: conflict ? ["src/parse.ts"] : [],
+      };
       return json({
         gate: {
           number: p.number,
@@ -724,7 +742,14 @@ export class RepoDomain {
           tip: p.base.oid,
           bypassed: [],
           blockers: conflict
-            ? [{ rule: "conflict", reason: "conflicts with main", hint: "Rebase onto main.", scope: "pull" }]
+            ? [
+                {
+                  rule: "conflict",
+                  reason: "conflicts with main",
+                  hint: "Rebase onto main.",
+                  scope: "pull",
+                },
+              ]
             : [],
           failing: [],
           mergeableState: conflict ? "dirty" : "clean",
@@ -743,9 +768,28 @@ export class RepoDomain {
         return json({ base: branch, configuration: null, entries: [] });
       return json({
         base: "main",
-        configuration: { timeout: 60, grouping: "ALLGREEN", maxBuild: 5, maxMerge: 5, minMerge: 1, minWait: 0, method: "SQUASH", requiredChecks: ["test"] },
+        configuration: {
+          timeout: 60,
+          grouping: "ALLGREEN",
+          maxBuild: 5,
+          maxMerge: 5,
+          minMerge: 1,
+          minWait: 0,
+          method: "SQUASH",
+          requiredChecks: ["test"],
+        },
         entries: [
-          { number: 2, base: "main", position: 1, state: "QUEUED", enqueuer: { accountId: ADA, ownerId: null }, jump: false, enqueuedAt: now - H, head: oid(0xa2), group: null },
+          {
+            number: 2,
+            base: "main",
+            position: 1,
+            state: "QUEUED",
+            enqueuer: { accountId: ADA, ownerId: null },
+            jump: false,
+            enqueuedAt: now - H,
+            head: oid(0xa2),
+            group: null,
+          },
         ],
       });
     }
@@ -753,23 +797,65 @@ export class RepoDomain {
     if (url.pathname === "/record/file") {
       const path = url.searchParams.get("path") ?? "";
       if (path !== "decisions/release.md")
-        return json({ type: "not-found", message: `no record file at ${path}` }, 404);
-      const signed = { sha: oid(0xd1), at: now - 2 * H, author: { accountId: ADA, name: "Ada" } };
+        return json(
+          { type: "not-found", message: `no record file at ${path}` },
+          404,
+        );
+      const signed = {
+        sha: oid(0xd1),
+        at: now - 2 * H,
+        author: { accountId: ADA, name: "Ada" },
+      };
       return json({
         file: {
-          path, project: "", kind: "decision", number: null, id: null, issue: null,
+          path,
+          project: "",
+          kind: "decision",
+          number: null,
+          id: null,
+          issue: null,
           title: "Ship 0.2 this week?",
           front: { options: ["Ship", "Wait"], recommend: "Ship" },
-          state: null, branch: null, diverged: false, added: signed, changed: signed, edited: false,
-          body: "", bodyTruncated: false,
+          state: null,
+          branch: null,
+          diverged: false,
+          added: signed,
+          changed: signed,
+          edited: false,
+          body: "",
+          bodyTruncated: false,
         },
-        decision: { oid: oid(0xb1), decided: null, known: true, feedback: null },
-        comments: [], commentsMore: false, history: [],
+        decision: {
+          oid: oid(0xb1),
+          decided: null,
+          known: true,
+          feedback: null,
+        },
+        comments: [],
+        commentsMore: false,
+        history: [],
       });
     }
     // The viewer's open decisions on a subject: none.
     if (url.pathname === "/decisions")
       return json({ items: [], total: 0, version: "1" });
+    // A review submitted on a pull: review 62, the viewer's.
+    if (
+      request.method === "POST" &&
+      /^\/pulls\/\d+\/reviews$/.test(url.pathname)
+    )
+      return json(
+        {
+          reviewId: 62,
+          number: Number(url.pathname.split("/")[2]),
+          author: { accountId: ADA, ownerId: null },
+          state: "APPROVED",
+          body: null,
+          commitOid: null,
+          submittedAt: now,
+        },
+        201,
+      );
     // A line comment posted on a pull: comment 72.
     if (
       request.method === "POST" &&

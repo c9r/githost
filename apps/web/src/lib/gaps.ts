@@ -28,7 +28,8 @@ export const GAPS = {
     closes: "plat-actors (plans on Repo.View for admins)",
   },
   "commit-checks": {
-    missing: "each commit's checks, rolled up, and a pull request head's check runs and required checks",
+    missing:
+      "each commit's checks, rolled up, and a pull request head's check runs and required checks",
     meanwhile:
       "no check marks beside commits, and no checks in a pull request's merge box or Files changed",
     closes: "plat-actors (CI's commit states)",
@@ -138,7 +139,8 @@ export const GAPS = {
       "plat-actors (an index of open pulls' changed paths, kept as heads move, answered with a cap and a count)",
   },
   "queue-pulls": {
-    missing: "each queued pull request's title and author on its merge-queue entry",
+    missing:
+      "each queued pull request's title and author on its merge-queue entry",
     meanwhile:
       'a merge queue lists each entry as "Pull request #n", with no author',
     closes: "collab-port (title and author on MergeQueue.EntryVal)",

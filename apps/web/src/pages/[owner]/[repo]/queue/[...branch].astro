@@ -39,7 +39,7 @@ if (queue.configuration === null) return Astro.rewrite("/404");
 // Each queued pull's title and author aren't on its entry yet (queue-pulls); its group's checks
 // are CI's (commit-checks).
 const pullOf = gap<(n: number) => { title: string | null; user: User | null }>("queue-pulls", () => ({ title: null, user: null }));
-const groupChecks = gap<QueueEntry["checks"]>("commit-checks", null);
+const groupChecks = gap<Exclude<QueueEntry["checks"], undefined>>("commit-checks", null);
 const q = {
   branch: queue.base.replace(/^refs\/heads\//, ""),
   configuration: { merge_method: queue.configuration.method, required_checks: [...queue.configuration.requiredChecks] },
