@@ -21,6 +21,8 @@ import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as PullsClient from "@githost/repo/pulls-client";
 import type * as Pulls from "@githost/repo/pulls";
+import type * as Merge from "@githost/repo/merge";
+import type * as Decisions from "@githost/repo/decisions";
 import type * as Repo from "@githost/repo/repo";
 import type {
   Ability,
@@ -33,6 +35,7 @@ import type {
   PendingReview,
   Pull,
   PullFile,
+  PullProvenance,
   PullReview,
   Reactions,
   ReviewComment,
@@ -40,7 +43,8 @@ import type {
   Viewer,
   WaitingOn,
 } from "../collab";
-import type { DiffFile } from "../api";
+import type { Decision, DiffFile } from "../api";
+import { sessionPath } from "../format";
 import type { Commented, TimelineEntry, TimelineWindow } from "../timeline";
 import type { Subject } from "../conversations-model";
 import { gap } from "../gaps";
@@ -763,5 +767,131 @@ export function pullFileOf(f: DiffFile): PullFile {
       ? {}
       : { previous_filename: f.oldPath }),
     ...(f.hl === undefined ? {} : { hl: f.hl }),
+  };
+}
+
+/**
+ * The pull with what its merge box says (GET /pulls/:n/merge): what blocks its merge, how each
+ * method would go, auto-merge, and whether the viewer may merge. A base whose rule asks for a
+ * merge queue says so as a blocker.
+ */
+export function withMergeBox(
+  pull: Pull,
+  box: Merge.MergeBox,
+  who: People,
+): Pull {
+  const g = box.gate;
+  const m = g.methods;
+  const method = (x: Merge.MethodState) => ({
+    state: x.state,
+    conflicts: x.conflicts.length === 0 ? null : [...x.conflicts],
+  });
+  const conflicted =
+    m === null
+      ? undefined
+      : [m.merge, m.squash, m.rebase].find((x) => x.state === "conflict");
+  const viewer = pull.viewer ?? {};
+  const reasons = viewer.reasons ?? {};
+  const mine = g.blockers.find((b) => b.scope === "you") ?? g.blockers[0];
+  if (!box.canMerge && mine !== undefined)
+    reasons.can_merge = { reason: mine.reason, hint: mine.hint };
+  return {
+    ...pull,
+    merge_blockers: g.blockers.map((b) => ({
+      rule: b.rule,
+      reason: b.reason,
+      hint: b.hint,
+      scope: b.scope,
+    })),
+    ...(m === null
+      ? {}
+      : {
+          mergeability: {
+            merge: method(m.merge),
+            squash: method(m.squash),
+            rebase: method(m.rebase),
+          },
+        }),
+    conflicts: conflicted === undefined ? null : [...conflicted.conflicts],
+    merge_queue_required: g.blockers.some((b) => b.rule === "merge_queue"),
+    auto_merge:
+      box.autoMerge === null
+        ? null
+        : {
+            enabled_by: who(box.autoMerge.enabledBy.accountId),
+            merge_method: box.autoMerge.method,
+          },
+    viewer: {
+      ...viewer,
+      can_merge: box.canMerge,
+      can_enqueue: box.canAutoMerge,
+      can_dequeue: box.canAutoMerge,
+      reasons,
+    },
+  };
+}
+
+/** A decision the viewer holds, as the review form reads it (lib/api.ts Decision). */
+export function decisionOf(d: Decisions.Read, who: People): Decision {
+  const v = d.viewer;
+  return {
+    id: d.id,
+    kind: d.kind === "ask" ? "merge" : d.kind,
+    state: d.state,
+    subject: { type: "pull_request", number: d.subject },
+    ...(v === null
+      ? {}
+      : {
+          viewer: {
+            approve: v.approve.allowed
+              ? { allowed: true, counts: v.approve.counts }
+              : { allowed: false },
+            feedback: { allowed: v.feedback.allowed },
+            delegate: v.delegate.allowed
+              ? {
+                  allowed: true,
+                  asker: v.delegate.asker === null ? null : who(v.delegate.asker),
+                  suggested: v.delegate.suggested.map(who),
+                }
+              : { allowed: false },
+          },
+        }),
+  };
+}
+
+/** The people a decision's viewer names (its asker and suggestions). */
+export function decisionIds(d: Decisions.Read): number[] {
+  const v = d.viewer;
+  if (v === null || !v.delegate.allowed) return [];
+  return [...(v.delegate.asker === null ? [] : [v.delegate.asker]), ...v.delegate.suggested];
+}
+
+/**
+ * A pull's provenance from its sessions (GET /pulls/:n): each session linked on its agent's page,
+ * and the agents that pushed, with whom each acts for.
+ */
+export function provenanceOf(
+  sessions: readonly Pulls.Session[],
+  who: People,
+): PullProvenance {
+  const agents = [...new Set(sessions.map((x) => x.agentId))].map((id) => {
+    const u = who(id);
+    return {
+      login: u.login,
+      id,
+      on_behalf_of:
+        u.agent_owner === undefined || u.agent_owner === null
+          ? null
+          : { login: u.agent_owner.login, id: null },
+    };
+  });
+  return {
+    // Repo keeps no way a session was attached: "trailer" draws none.
+    sessions: sessions.map((x) => ({
+      url: sessionPath(who(x.agentId).login, x.sessionId),
+      via: "trailer",
+    })),
+    agents,
+    truncated: false,
   };
 }

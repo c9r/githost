@@ -621,15 +621,18 @@ export async function pullAction(
 
 /** A refused merge, in words: conflicts listed, the base moving, the head moving. */
 export function mergeFailure(e: unknown): string {
-  if (
-    e instanceof ApiError &&
-    Array.isArray(e.body.conflicts) &&
-    e.body.conflicts.length > 0
-  )
-    return `The merge has conflicts in ${(e.body.conflicts as string[]).join(", ")}; the branch needs a rebase onto the base branch.`;
-  if (e instanceof ApiError && e.status === 409 && /head/i.test(e.message))
+  const conflicts =
+    e instanceof ApiError && Array.isArray(e.body.conflicts)
+      ? e.body.conflicts.map(String)
+      : e instanceof HttpError && "conflicts" in e && Array.isArray(e.conflicts)
+        ? e.conflicts.map(String)
+        : [];
+  if (conflicts.length > 0)
+    return `The merge has conflicts in ${conflicts.join(", ")}; the branch needs a rebase onto the base branch.`;
+  const refused = e instanceof ApiError || e instanceof HttpError ? e : null;
+  if (refused !== null && refused.status === 409 && /head/i.test(refused.message))
     return "A new revision was pushed while you were looking. Review the new head, then merge.";
-  if (e instanceof ApiError && e.status === 409)
+  if (refused !== null && refused.status === 409)
     return "The base branch moved while merging. Try again.";
   return failure(e);
 }
