@@ -26,15 +26,32 @@ type RefResult =
   | { readonly name: string; readonly ok: true }
   | { readonly name: string; readonly ok: false; readonly reason: string };
 
-/** GET /log's page: every update, in order, with its agent. */
-interface RefLogQuery extends Repo.PageParams {
-  readonly after?: number | undefined;
+/** Who moves the refs and why: recorded on each command's ref_log row. */
+interface RefWrite {
+  readonly by: Repo.Actor | null;
+  readonly kind: "user" | "agent";
+  readonly reason: Repo.RefReason;
+  readonly session: string | null;
+  readonly chain: readonly Repo.AccountId[];
 }
+
+/**
+ * GET /log's page. `after`: oldest first from there (acceptance's complete record); otherwise
+ * newest first, before `before` (the API's and web's history).
+ */
+type RefLogQuery =
+  | { readonly after: number; readonly limit: number }
+  | { readonly before: number | null; readonly limit: number };
+
+/** GET /log's limit: the gateway's (1 to 1,000, 50 by default). */
+const LOG_LIMIT_DEFAULT = 50;
+const LOG_LIMIT_MAX = 1000;
 
 export type {
   RefVal as Val,
   RefCommand as Command,
   RefResult as Result,
   RefLogQuery as LogQuery,
+  RefWrite as Write,
 };
-export { ZERO_OID };
+export { ZERO_OID, LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX };

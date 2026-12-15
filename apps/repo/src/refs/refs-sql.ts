@@ -2,8 +2,11 @@
 // transactionSync that also lists the pack (or writes the merge), so a ref never names an object the
 // repository doesn't hold. All-or-nothing, as git's atomic push: one stale `old` refuses every
 // command, and nothing moves.
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/refs/0001-refs.sql";
+import migration0002 from "../../migrations/refs/0002-ref-log-provenance.sql";
 import type { Migration } from "../lib/migrate.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
@@ -11,6 +14,12 @@ import { ZERO_OID } from "./refs.ts";
 
 const refsMigrations: readonly Migration[] = [
   { aspect: "refs", version: 1, name: "refs", sql: migration0001 },
+  {
+    aspect: "refs",
+    version: 2,
+    name: "ref-log-provenance",
+    sql: migration0002,
+  },
 ];
 
 type RefRow = {
@@ -43,7 +52,7 @@ function selectRefs(sql: SqlStorage, after: string, limit: number): Refs.Val[] {
 function applyRefCommands(
   sql: SqlStorage,
   commands: readonly Refs.Command[],
-  by: Repo.Actor | null,
+  write: Refs.Write,
   now: number,
 ): Refs.Result[] {
   const refusals = new Map<string, string>();
@@ -60,6 +69,9 @@ function applyRefCommands(
         ? { name: c.name, ok: false, reason: "atomic push failed" }
         : { name: c.name, ok: false, reason };
     });
+  const by = Acts.actorOf(write.act);
+  const act =
+    refusals.size < commands.length ? ActsSql.put(sql, write.act) : Acts.NOBODY;
   for (const c of commands) {
     if (c.new === ZERO_OID) sql.exec("DELETE FROM refs WHERE name = ?", c.name);
     else
@@ -70,12 +82,17 @@ function applyRefCommands(
         c.peeled ?? null,
       );
     sql.exec(
-      "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, at) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, kind, reason, session, chain, at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       c.name,
       c.old,
       c.new,
-      by?.accountId ?? null,
-      by?.ownerId ?? null,
+      write.by?.accountId ?? null,
+      write.by?.ownerId ?? null,
+      write.kind,
+      write.reason,
+      write.session,
+      write.chain.length === 0 ? null : JSON.stringify(write.chain),
       now,
     );
   }
@@ -89,34 +106,53 @@ type RefLogRow = {
   readonly new: string;
   readonly agentId: number | null;
   readonly agentOwnerId: number | null;
+  /** Written only by applyRefCommands, from a typed Write. */
+  readonly kind: "user" | "agent";
+  readonly reason: Repo.RefReason;
+  readonly session: string | null;
+  readonly chain: string | null;
   readonly at: number;
 };
 
-/** The ref log after `after`, oldest first. */
-function selectRefLog(
-  sql: SqlStorage,
-  after: number,
-  limit: number,
-): Repo.RefUpdate[] {
-  return sql
-    .exec<RefLogRow>(
-      "SELECT seq, ref, old, new, agent_id AS agentId, agent_owner_id AS agentOwnerId, at FROM ref_log " +
-        "WHERE seq > ? ORDER BY seq LIMIT ?",
-      after,
-      limit,
-    )
-    .toArray()
-    .map((r) => ({
-      seq: r.seq,
-      ref: r.ref,
-      old: r.old,
-      new: r.new,
-      by:
-        r.agentId === null
-          ? null
-          : { accountId: r.agentId, ownerId: r.agentOwnerId },
-      at: r.at,
-    }));
+const LOG_COLUMNS =
+  "seq, ref, old, new, agent_id AS agentId, agent_owner_id AS agentOwnerId, kind, reason, session, chain, at";
+
+function fromRefLogRow(r: RefLogRow): Repo.RefUpdate {
+  const chain: unknown = r.chain === null ? [] : JSON.parse(r.chain);
+  return {
+    seq: r.seq,
+    ref: r.ref,
+    old: r.old,
+    new: r.new,
+    by:
+      r.agentId === null
+        ? null
+        : { accountId: r.agentId, ownerId: r.agentOwnerId },
+    kind: r.kind,
+    reason: r.reason,
+    session: r.session,
+    chain: Array.isArray(chain)
+      ? chain.filter((id): id is number => typeof id === "number")
+      : [],
+    at: r.at,
+  };
+}
+
+/** A page of the ref log: oldest first after `after`, or newest first before `before`. */
+function selectRefLog(sql: SqlStorage, q: Refs.LogQuery): Repo.RefUpdate[] {
+  const rows =
+    "after" in q
+      ? sql.exec<RefLogRow>(
+          `SELECT ${LOG_COLUMNS} FROM ref_log WHERE seq > ? ORDER BY seq LIMIT ?`,
+          q.after,
+          q.limit,
+        )
+      : sql.exec<RefLogRow>(
+          `SELECT ${LOG_COLUMNS} FROM ref_log WHERE seq < ? ORDER BY seq DESC LIMIT ?`,
+          q.before ?? Number.MAX_SAFE_INTEGER,
+          q.limit,
+        );
+  return rows.toArray().map(fromRefLogRow);
 }
 
 export type { RefRow as Row, RefLogRow as LogRow };
