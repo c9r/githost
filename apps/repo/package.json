@@ -3,7 +3,11 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./packs": "./src/packs/packs.ts"
+    "./inbox": "./src/inbox/index.ts",
+    "./packs": "./src/packs/packs.ts",
+    "./reads": "./src/reads/index.ts",
+    "./runner-queue": "./src/runner-queue/index.ts",
+    "./tenant": "./src/tenant/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

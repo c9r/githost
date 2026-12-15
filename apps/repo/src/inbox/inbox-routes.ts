@@ -251,7 +251,7 @@ const INBOX_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "Register a push device, or renew one (renews keeps its name and quiet hours). 422 full past the cap.",
+      "Register a push device, or renew one (renews names the old deviceId, and keeps its name and quiet hours). 422 full past MAX_DEVICES; 422 push-service for an endpoint not at a known push service.",
   },
   {
     aspect: "push",
@@ -275,7 +275,8 @@ const INBOX_ROUTES: readonly Route[] = [
     path: "/devices/:deviceId/test",
     accepts: [principal],
     subrequests: 2,
-    summary: "Send a test push (the one request route with an outside call).",
+    summary:
+      "Send a test push (the one request route with an outside call): {result} sent, gone, retry or refused.",
   },
   {
     aspect: "push",

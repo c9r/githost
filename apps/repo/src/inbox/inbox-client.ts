@@ -386,13 +386,15 @@ async function deleteInboxDevice(
   await callInbox(access, ref, "DELETE", "/devices/" + seg(deviceId));
 }
 
-/** `POST /devices/:deviceId/test` (the owner): one push, the one outside call. */
+/** `POST /devices/:deviceId/test` (the owner): one push, the one outside call, and its result. */
 async function testInboxDevice(
   access: Inbox.DomainAccess,
   ref: Inbox.Ref,
   deviceId: string,
-): Promise<void> {
-  await callInbox(access, ref, "POST", "/devices/" + seg(deviceId) + "/test");
+): Promise<Inbox.DeviceTestAnswer> {
+  return (
+    await callInbox(access, ref, "POST", "/devices/" + seg(deviceId) + "/test")
+  ).json<Inbox.DeviceTestAnswer>();
 }
 
 /** `POST /viewing` (the owner). */
