@@ -29,7 +29,8 @@ const json = (status: number, body: unknown): Response =>
 
 export const GET: APIRoute = async ({ url, locals }) => {
   const s = locals.services;
-  if (s.viewerId === null) return json(401, { message: "Sign in to follow activity." });
+  if (locals.me === null || s.viewerId === null)
+    return json(401, { message: "Sign in to follow activity." });
   const after = url.searchParams.get("after") ?? "";
   const asked = Number(url.searchParams.get("wait") ?? "0");
   const wait = Number.isInteger(asked)
@@ -41,9 +42,17 @@ export const GET: APIRoute = async ({ url, locals }) => {
       .tail ?? "";
   if (!TAIL.test(after)) return json(410, { cursor: await head() });
   try {
-    const page = await eventsPage(s, { cursor: null, after, wait, limit: TAIL_LISTED });
+    const page = await eventsPage(s, {
+      cursor: null,
+      after,
+      wait,
+      limit: TAIL_LISTED,
+    });
     // A source that didn't answer leaves the tail where it was: the next poll asks again.
-    const answer: EventPage = { events: page.events, cursor: page.tail ?? after };
+    const answer: EventPage = {
+      events: page.events,
+      cursor: page.tail ?? after,
+    };
     return json(200, answer);
   } catch (e) {
     if (e instanceof HttpError && e.status === 400)

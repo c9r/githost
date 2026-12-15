@@ -454,11 +454,52 @@ const feedEvent = (
 });
 // Newest first, as a page answers.
 const feedEvents = [
-  feedEvent(6, 101, "issues.comment_created", { issue: 5, isPull: false }, { kind: "issue-comment", id: "61" }, null),
-  feedEvent(5, 101, "pulls.review_submitted", { pull: 3, state: "APPROVED", commitOid: "c".repeat(40) }, { kind: "review", id: "51" }, null),
-  feedEvent(4, 2 ** 40 + 1, "pulls.opened", { title: "Stream large files", draft: false, head: "stream", base: "main" }, { kind: "pull", id: "4" }, "Stream large files"),
-  feedEvent(3, 101, "issues.labeled", { label: "bug" }, { kind: "issue", id: "5" }, "Quoted newlines split rows"),
-  feedEvent(2, 2 ** 40 + 1, "refs.pushed", { ref: "refs/heads/stream", old: "0".repeat(40), new: "b".repeat(40), forced: null, session: null }, { kind: "ref", id: "refs/heads/stream" }, null),
+  feedEvent(
+    6,
+    101,
+    "issues.comment_created",
+    { issue: 5, isPull: false },
+    { kind: "issue-comment", id: "61" },
+    null,
+  ),
+  feedEvent(
+    5,
+    101,
+    "pulls.review_submitted",
+    { pull: 3, state: "APPROVED", commitOid: "c".repeat(40) },
+    { kind: "review", id: "51" },
+    null,
+  ),
+  feedEvent(
+    4,
+    2 ** 40 + 1,
+    "pulls.opened",
+    { title: "Stream large files", draft: false, head: "stream", base: "main" },
+    { kind: "pull", id: "4" },
+    "Stream large files",
+  ),
+  feedEvent(
+    3,
+    101,
+    "issues.labeled",
+    { label: "bug" },
+    { kind: "issue", id: "5" },
+    "Quoted newlines split rows",
+  ),
+  feedEvent(
+    2,
+    2 ** 40 + 1,
+    "refs.pushed",
+    {
+      ref: "refs/heads/stream",
+      old: "0".repeat(40),
+      new: "b".repeat(40),
+      forced: null,
+      session: null,
+    },
+    { kind: "ref", id: "refs/heads/stream" },
+    null,
+  ),
 ];
 
 export default {
@@ -501,7 +542,10 @@ export default {
     if (request.method === "GET" && url.pathname === "/reads/events") {
       const after = url.searchParams.get("after");
       if (after !== null && after !== "" && after !== FEED_TAIL)
-        return json({ type: "contract", message: "cursor is not one this read gave" }, 400);
+        return json(
+          { type: "contract", message: "cursor is not one this read gave" },
+          400,
+        );
       return json({
         events: after === null || after === "" ? feedEvents : [],
         cursor: null,

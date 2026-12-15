@@ -333,7 +333,10 @@ void describe("server rendering", () => {
       section("blocked-h"),
       /Stream large files[\s\S]*src\/read\.ts, src\/stream\.ts and 100 more[\s\S]*Ask to rebase/,
     );
-    assert.match(section("since-h"), />ada\/builder-1<[\s\S]{0,400}?for[\s\S]{0,300}?>ada</);
+    assert.match(
+      section("since-h"),
+      />ada\/builder-1<[\s\S]{0,400}?for[\s\S]{0,300}?>ada</,
+    );
     assert.match(section("since-h"), /1 push, 1 pull request opened/);
   });
 
@@ -718,9 +721,9 @@ void describe("server rendering", () => {
     });
     assert.equal(res.status, 200);
     const page = await res.text();
-    assert.match(page, /opened[\s\S]{0,300}?pull request #4/);
-    assert.match(page, /approved[\s\S]{0,300}?pull request #3/);
-    assert.match(page, /commented on[\s\S]{0,300}?issue #5/);
+    assert.match(page, /opened[\s\S]{0,300}?Stream large files/);
+    assert.match(page, /approved[\s\S]{0,300}?href="\/acceptance\/atlas\/pull\/3"/);
+    assert.match(page, /commented on[\s\S]{0,300}?href="\/acceptance\/atlas\/issues\/5"/);
     assert.match(page, />ada\/builder-1<[\s\S]{0,400}?for[\s\S]{0,300}?>ada</);
     assert.match(page, /stream/);
     // A label isn't something Activity says.
@@ -732,13 +735,19 @@ void describe("server rendering", () => {
       headers: { cookie: `githost_session=${SESSION}` },
     });
     assert.equal(odd.status, 200);
-    assert.match(await odd.text(), /pull request #4/);
+    assert.match(await odd.text(), /Stream large files/);
 
-    const tail = await fetch(`${base}/-/read/events?after=c1.W1sxLCI5Il1d&wait=0`, {
-      headers: { cookie: `githost_session=${SESSION}` },
-    });
+    const tail = await fetch(
+      `${base}/-/read/events?after=c1.W1sxLCI5Il1d&wait=0`,
+      {
+        headers: { cookie: `githost_session=${SESSION}` },
+      },
+    );
     assert.equal(tail.status, 200);
-    assert.deepEqual(await tail.json(), { events: [], cursor: "c1.W1sxLCI5Il1d" });
+    assert.deepEqual(await tail.json(), {
+      events: [],
+      cursor: "c1.W1sxLCI5Il1d",
+    });
     const stale = await fetch(`${base}/-/read/events?after=c1.bm9wZQ&wait=0`, {
       headers: { cookie: `githost_session=${SESSION}` },
     });
@@ -1758,7 +1767,8 @@ void describe("in a browser", () => {
     const ctx = await signedIn("light");
     const page = await ctx.newPage();
     const polled = page.waitForRequest(
-      (r) => r.url().includes("/-/read/events?") && r.url().includes("after=c1."),
+      (r) =>
+        r.url().includes("/-/read/events?") && r.url().includes("after=c1."),
     );
     await page.goto(`${base}/activity`);
     await polled;

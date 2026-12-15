@@ -145,9 +145,7 @@ export function gitEvent(
       new: now,
       // Why it moved isn't in the payload: a pull request's own ref is its bookkeeping, the rest
       // reads as a push (a merge's branch move too, until the payload says so).
-      reason: PULL_REF.test(ref)
-        ? "review"
-        : gap("feed-payloads", "push"),
+      reason: PULL_REF.test(ref) ? "review" : gap("feed-payloads", "push"),
       on_behalf_of:
         actor.forWhom === undefined ? null : { login: actor.forWhom },
       session: str(p.session),
