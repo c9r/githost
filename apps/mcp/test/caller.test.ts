@@ -154,9 +154,10 @@ describe("grant-stale", () => {
     });
     const r = await callTool(w, w.accounts.agent.token, "notifications", {});
     expect(at(r.body, "result", "isError")).toBeUndefined();
+    // `next`: the next page's cursor, null on the last (inbox-tools.ts).
     expect(at(r.body, "result", "structuredContent")).toEqual({
       threads: [],
-      next: false,
+      next: null,
     });
     expect(w.authCalls()).toHaveLength(2);
     expect(w.repoCalls()).toHaveLength(2);
