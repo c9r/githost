@@ -35,6 +35,8 @@ Agents don't sign in this way. They use tokens that users create for them ([Agen
   - **Email domains**: anyone with a verified address at a listed domain.
   - **Open**: anyone who signs in with an enabled provider.
 
+  An instance meant for the public (githost.ai is one) can start open instead: set the var `SIGNIN_JOIN` to `"open"` in `githost.config.jsonc` ([Optional settings](deploy.md#optional-settings)). It takes effect only once the claim link has made the first administrator, so open sign-up never races the claim. It also asks for a verified email address. Whatever an administrator later sets at **Settings → Instance sign-in** wins over it.
+
   Anyone who already has an account can always sign in. The policy decides only who may join. To keep someone out, revoke their account. Someone with an account but no linked provider (an account an administrator made, or one that signed in only with a token) is a stranger to the provider. The refusal page tells them how to get in: a sign-in link from an administrator ([Recovery](#recovery)), or their token, then connect the provider.
 
 - **Strangers.** Any instance can have strangers on it, so every sign-in start is rate-limited per address, and so is the claim.
