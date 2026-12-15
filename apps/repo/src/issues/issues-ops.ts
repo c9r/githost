@@ -29,6 +29,8 @@ import { rank, type Role } from "../repo/actions.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesSql from "./issues-sql.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
+import { MAX_TRACKING } from "../pulls/pulls.ts";
 import * as IssuesXref from "./issues-xref.ts";
 import * as IssuesReach from "./issues-reach.ts";
 
@@ -587,6 +589,30 @@ function editIssue(
 }
 
 /**
+ * Reopening a pull request, by any route (PATCH /issues/:n or /pulls/:n): never a merged one, and
+ * not past MAX_TRACKING open pulls on its head branch (a push moves each, all in that push).
+ */
+function mayReopen(access: Repo.ContextAccess, row: IssuesSql.IssueRow): void {
+  const { sql } = access.context;
+  const pull = PullsSql.selectRow(sql, row.number);
+  if (pull === undefined) return;
+  if (pull.mergedAt !== null)
+    invalid("a merged pull request cannot be reopened");
+  const heads = PullsSql.selectOpenPullsWithHead(
+    sql,
+    pull.headRepoId,
+    pull.headRef,
+    MAX_TRACKING,
+  );
+  if (heads.length >= MAX_TRACKING)
+    invalid(
+      "a branch heads at most " +
+        String(MAX_TRACKING) +
+        " open pull requests",
+    );
+}
+
+/**
  * editIssue's work, inside the caller's transaction: the pulls aspect edits a pull request's
  * issue part with it, in the same transaction as the pull's own fields.
  */
@@ -619,6 +645,7 @@ function applyIssueEdit(
       !triage
     )
       forbidden("labels, assignees and milestones need triage access");
+    if (patch.state === "open" && row.state === "closed") mayReopen(access, row);
     const changes: { [key: string]: Events.Json } = {};
     if (title !== undefined && title !== row.title) {
       keep(

@@ -1154,7 +1154,17 @@ function pullEdited(
     MergeOps.closed(access, number, now);
     return;
   }
-  if (change.draft === true) leave("it was converted to a draft", false);
+  if (change.draft === true) {
+    leave("it was converted to a draft", false);
+    // Queued or not: a draft's auto-merge is off, re-armed once it's ready (main's rule).
+    MergeOps.disableAutoMerge(
+      access,
+      null,
+      number,
+      "the pull request was converted to a draft",
+      now,
+    );
+  }
   if (change.baseChanged) leave("its base changed", true);
   if (change.state === "open" || change.baseChanged)
     MergeOps.opened(access, number, baseRef, now);
