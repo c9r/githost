@@ -424,7 +424,7 @@ fn collect(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<serde_json
     let moved: Vec<String> = r.roots.iter().filter(|x| !walked.contains(x.as_str())).cloned().collect();
     if !moved.is_empty() {
         let t = std::time::Instant::now();
-        let mut reach: HashSet<ObjectId> = std::fs::read(with_ext(base, "reach"))?.chunks_exact(20).map(ObjectId::from_bytes_or_panic).collect();
+        let mut reach: HashSet<ObjectId> = std::fs::read(with_ext(base, "reach"))?.as_chunks::<20>().0.iter().map(|c| ObjectId::from_bytes_or_panic(c)).collect();
         let _using = ensure_packs(cfg, repo, &r.packs)?;
         let db = odb(cfg, repo)?;
         let added = beyond(&db, &parse_oids(&moved), &reach)?;
