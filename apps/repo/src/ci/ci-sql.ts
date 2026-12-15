@@ -18,6 +18,7 @@ import migration0011 from "../../migrations/ci/0011-log-retention.sql";
 import migration0012 from "../../migrations/ci/0012-annotations.sql";
 import migration0013 from "../../migrations/ci/0013-log-parts.sql";
 import migration0014 from "../../migrations/ci/0014-secrets.sql";
+import migration0015 from "../../migrations/ci/0015-caches.sql";
 import type * as Merge from "../merge/merge.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
@@ -42,6 +43,7 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 12, name: "annotations", sql: migration0012 },
   { aspect: "ci", version: 13, name: "log-parts", sql: migration0013 },
   { aspect: "ci", version: 14, name: "secrets", sql: migration0014 },
+  { aspect: "ci", version: 15, name: "caches", sql: migration0015 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */

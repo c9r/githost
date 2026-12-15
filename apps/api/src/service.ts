@@ -16,6 +16,7 @@ import * as AdminSignIn from "./admin/admin-signin.ts";
 import * as AdminRepos from "./admin/admin-repos.ts";
 import * as AdminOps from "./admin/admin-ops.ts";
 import * as PrincipalsOps from "./rest/principals-ops.ts";
+import * as CachesOps from "./rest/ci-caches-ops.ts";
 import * as SecretsOps from "./rest/ci-secrets-ops.ts";
 import * as CiOps from "./rest/ci-ops.ts";
 import * as IssuesOps from "./rest/issues-ops.ts";
@@ -589,6 +590,13 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       const attempt = tail.length === 6 ? (tail[4] ?? "") : undefined;
       return await get(() => CiOps.getRunLogs(call, b, c, runId, attempt));
     }
+    // Caches: …/actions/caches[/:cache_id], …/actions/cache/{usage,usage-policy}.
+    if (
+      tail[0] === "actions" &&
+      (tail[1] === "caches" || tail[1] === "cache") &&
+      (tail.length === 2 || tail.length === 3)
+    )
+      return await routeCaches(call, routing.request.method, b, c, tail);
     // Secrets and variables: …/actions/secrets[/public-key|/:name], …/actions/variables[/:name].
     if (
       tail[0] === "actions" &&
@@ -615,6 +623,42 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     )
       return await routeCi(call, routing.request.method, b, c, tail);
     return await routeIssues(call, routing.request.method, b, c, tail);
+  }
+  return notFound();
+}
+
+/**
+ * @route /api/v3/repos/:owner/:repo/actions/{caches,cache}
+ */
+async function routeCaches(
+  call: RestOps.RestCall,
+  method: string,
+  owner: string,
+  name: string,
+  s: readonly string[],
+): Promise<Response> {
+  const [, area, one] = s;
+  if (area === "caches") {
+    if (one === undefined) {
+      if (method === "GET") return await CachesOps.getCaches(call, owner, name);
+      if (method === "DELETE")
+        return await CachesOps.deleteCachesByKey(call, owner, name);
+      return notAllowed();
+    }
+    return method === "DELETE"
+      ? await CachesOps.deleteCacheById(call, owner, name, one)
+      : notAllowed();
+  }
+  if (one === "usage")
+    return method === "GET"
+      ? await CachesOps.getCacheUsage(call, owner, name)
+      : notAllowed();
+  if (one === "usage-policy") {
+    if (method === "GET")
+      return await CachesOps.getCachePolicy(call, owner, name);
+    if (method === "PATCH")
+      return await CachesOps.patchCachePolicy(call, owner, name);
+    return notAllowed();
   }
   return notFound();
 }
@@ -1085,6 +1129,17 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
     return routing.request.method === "POST"
       ? await RunnerOps.postJobLog(routing, id, jobId)
       : notAllowed();
+  if (
+    s.length >= 6 &&
+    s.length <= 9 &&
+    ci === "ci" &&
+    dispatches === "dispatches" &&
+    id !== undefined &&
+    jobs === "jobs" &&
+    jobId !== undefined &&
+    log === "caches"
+  )
+    return await RunnerOps.cacheCall(routing, id, jobId, s.slice(6));
   return notFound();
 }
 

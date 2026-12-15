@@ -999,6 +999,31 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       },
     };
   }
+  // A job's cache calls, on its dispatch's claims: RepoService's cache door, as it answers them.
+  const cache = /^\/ci\/\d+\/dispatches\/[^/]+\/jobs\/\d+\/caches(\/.*)?$/.exec(
+    s.path,
+  );
+  if (cache !== null) {
+    const rest = cache[1] ?? "";
+    if (rest === "" && s.method === "POST")
+      return {
+        status: 201,
+        body: {
+          cacheId: 3,
+          scope: "refs/heads/main",
+          uploadId: "u",
+          partSize: 67108864,
+        },
+      };
+    if (rest === "/lookup") return { status: 200, body: { hit: null } };
+    if (rest === "/3" && s.method === "GET")
+      return { status: 200, body: null, text: "data" };
+    if (rest === "/3/parts/1")
+      return { status: 200, body: { partNumber: 1, etag: "e" } };
+    if (rest === "/3/complete")
+      return { status: 200, body: { id: 3, size: 4 } };
+    if (rest === "/3/abort") return { status: 204, body: null };
+  }
   // A running job's live part, on its dispatch's claims: counted and stored, 204.
   if (
     s.method === "POST" &&
@@ -1843,6 +1868,31 @@ function fakeCi(s: Sent): Answer | undefined {
         updatedAt: 0,
       },
     };
+  // Actions caches, as the Repo answers them: one entry, 3, keyed npm-linux.
+  if (s.path.startsWith("/ci/caches")) {
+    const entry = {
+      id: 3,
+      ref: "refs/heads/main",
+      key: "npm-linux",
+      version: "v1",
+      sizeInBytes: 4,
+      createdAt: 0,
+      lastAccessedAt: 1000,
+    };
+    if (s.path === "/ci/caches/usage")
+      return {
+        status: 200,
+        body: { activeCachesSizeInBytes: 4, activeCachesCount: 1 },
+      };
+    if (s.path === "/ci/caches/policy")
+      return {
+        status: 200,
+        body: { maxBytes: s.method === "PUT" ? 5 * 1024 ** 3 : 10 * 1024 ** 3 },
+      };
+    if (s.method === "DELETE")
+      return { status: 200, body: { deleted: [entry], remaining: 0 } };
+    return { status: 200, body: { totalCount: 1, caches: [entry] } };
+  }
   // Actions secrets and variables, as the Repo answers them: TOKEN exists, a PUT of NEW makes one.
   if (s.path.startsWith("/ci/secrets")) {
     if (s.path === "/ci/secrets/public-key")
@@ -2142,8 +2192,7 @@ function fakeIssues(s: Sent): Answer | undefined {
     return { status: 200, body: { ...issue, labels: [label] } };
   if (/^\/issues\/\d+\/assignees$/.test(s.path))
     return { status: 200, body: issue };
-  if (/^\/issues\/\d+\/lock$/.test(s.path))
-    return { status: 204, body: null };
+  if (/^\/issues\/\d+\/lock$/.test(s.path)) return { status: 204, body: null };
   if (s.method === "GET" && /^\/issues\/\d+\/events(\?|$)/.test(s.path))
     return { status: 200, body: { items: [event], next: null } };
   if (s.method === "GET" && /^\/issues\/\d+\/timeline(\?|$)/.test(s.path))
