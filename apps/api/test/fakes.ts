@@ -555,6 +555,29 @@ function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
         : [];
     });
   }
+  if (
+    sql.includes("FROM repos r JOIN accounts a") &&
+    sql.includes("json_each")
+  ) {
+    const ids = jsonParam(params);
+    return DIRECTORY.repos.flatMap((r) => {
+      const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
+      return o !== undefined && ids.includes(r.id)
+        ? [
+            {
+              id: r.id,
+              owner_id: r.owner_id,
+              owner: o.login,
+              owner_type: o.type,
+              name: r.name,
+              created_at: 1,
+              login_v: 0,
+              redirected: 0,
+            },
+          ]
+        : [];
+    });
+  }
   if (sql.includes("FROM json_each(?) p"))
     return jsonParam(params).flatMap((pair) => {
       if (!Array.isArray(pair)) return [];

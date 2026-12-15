@@ -77,6 +77,17 @@ describe("GET /api/v3/repos/:owner/:repo", () => {
   });
 });
 
+describe("GET /api/v3/repositories/:id", () => {
+  it("answers the repository by id with its ETag; 404 for an id that isn't a number", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", "/api/v3/repositories/501");
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ id: 501, full_name: "acceptance/pin" });
+    expect(r.headers.get("etag")).toBe('"' + REPO_VIEW.repo.version + '"');
+    expect((await call(w, "GET", "/api/v3/repositories/x1")).status).toBe(404);
+  });
+});
+
 describe("POST /api/v3/repos/:owner/:repo/pulls", () => {
   it("opens the pull on the caller's seal: 201 with GitHub's pull request and its Location", async () => {
     const w = fakeWorld();

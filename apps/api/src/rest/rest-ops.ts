@@ -241,6 +241,21 @@ async function postPull(
   return json(pull, 201, { Location: pull.url });
 }
 
+/** @route GET /api/v3/repositories/:id */
+async function getRepoById(call: RestCall, id: string): Promise<Response> {
+  const n = Number(id);
+  if (!/^[1-9]\d{0,15}$/.test(id) || !Number.isSafeInteger(n))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  const found = await Repos.getRepoById(await depsOf(call), n);
+  const etag = etagOf(found.version);
+  if (notModified(call.request, etag)) return notModifiedResponse(etag);
+  return json(found.repository, 200, { ETag: etag });
+}
+
 export type { RestCall };
 export {
   getOrg,
@@ -248,6 +263,7 @@ export {
   getOrgRepos,
   getOrgTeams,
   getRepo,
+  getRepoById,
   getUser,
   getUserRepos,
   getViewerOrgs,
