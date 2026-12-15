@@ -24,6 +24,7 @@ import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
 import * as Search from "@githost/rest/search";
 import * as Users from "@githost/rest/users";
+import * as Watches from "@githost/rest/watches";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
 import { nodeId } from "@githost/github-shapes/ids";
@@ -1055,6 +1056,20 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(["GET", "PUT", "DELETE"] as const).map((method) => ({
+    method,
+    route: "/api/v3/repos/:owner/:repo/subscription",
+    name: "the caller's mute of a repository, the repository read first",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, PIN_ + "/subscription", {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(method === "PUT" ? { body: { ignored: true } } : {}),
+      });
+      return w;
+    },
+  })),
   ...(
     [
       "/api/v3/repos/:owner/:repo/collaborators/:username",
@@ -1238,6 +1253,8 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repos/:owner/:repo/collaborators/:username/permission":
         3 + Collaborator.BOUNDS.getCollaboratorPermission,
       "/api/v3/repos/:owner/:repo/teams": 3 + Collaborator.BOUNDS.getRepoTeams,
+      "/api/v3/repos/:owner/:repo/subscription":
+        3 + Watches.BOUNDS.getRepoSubscription,
       "/api/v3/users/:username/repos": 3 + Users.BOUNDS.userRepos,
       "/api/v3/user/repos": 3 + Users.BOUNDS.accountRepos,
       "/api/v3/user/orgs": 3 + Orgs.BOUNDS.userOrgs,
