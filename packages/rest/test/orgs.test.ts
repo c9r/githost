@@ -38,15 +38,17 @@ void describe("getOrg", () => {
       "default_repository_permission" in o
         ? o.default_repository_permission
         : undefined,
-      "none",
+      "read",
     );
-    within(counts, BOUNDS.getOrg, 3);
+    within(counts, BOUNDS.getOrg, 4);
   });
   void it("shows a non-member the public view", async () => {
     const { deps, counts } = world(stranger);
     const o = await getOrg(deps, "octo-org");
+    // The base role is members' to see, though it was read alongside.
     assert.equal("viewer_role" in o, false);
-    within(counts, BOUNDS.getOrg, 3);
+    assert.equal("default_repository_permission" in o, false);
+    within(counts, BOUNDS.getOrg, 4);
   });
   void it("asks the Tenant nothing for an anonymous caller", async () => {
     const anon = world();
@@ -57,7 +59,7 @@ void describe("getOrg", () => {
     const site = world(admin);
     const o = await getOrg(site.deps, "octo-org");
     assert.equal("viewer_role" in o, false);
-    within(site.counts, BOUNDS.getOrg, 3);
+    within(site.counts, BOUNDS.getOrg, 4);
   });
   void it("is 404 for a person's login and a missing one", async () => {
     const { deps, counts } = world(mona);
@@ -74,6 +76,17 @@ void describe("orgRepos", () => {
     assert.deepEqual(
       p.items.map((r) => r.id),
       [DOCS],
+    );
+    // The listing's role and creation, shaped as GitHub's permissions and created_at.
+    const docs = p.items.find((r) => r.id === DOCS);
+    assert.ok(docs !== undefined);
+    assert.equal(docs.role_name, "admin");
+    assert.equal(docs.permissions.admin, true);
+    assert.equal(
+      docs.created_at,
+      new Date(Date.UTC(2026, 0, (DOCS % 28) + 1))
+        .toISOString()
+        .replace(".000Z", "Z"),
     );
     assert.equal(p.next, null);
     within(counts, BOUNDS.orgRepos, 2);
@@ -137,8 +150,8 @@ void describe("orgTeams", () => {
     const { deps, counts } = world(mona);
     const p = await orgTeams(deps, "octo-org", { limit: 1 });
     assert.deepEqual(
-      p.items.map((t) => [t.id, t.slug]),
-      [[ORG * 1_000_000 + 1, "core"]],
+      p.items.map((t) => [t.id, t.slug, t.members_count]),
+      [[ORG * 1_000_000 + 1, "core", 2]],
     );
     assert.notEqual(p.next, null);
     within(counts, BOUNDS.orgTeams, 3);

@@ -11,8 +11,26 @@ import {
   orgTeams,
   userOrgs,
 } from "../src/orgs.ts";
+import {
+  deleteThreadSubscription,
+  getThread,
+  listNotifications,
+  markAllRead,
+  markRepoRead,
+  markThreadDone,
+  markThreadRead,
+  repoNotifications,
+  setThreadSubscription,
+} from "../src/notifications.ts";
 import { getRepo } from "../src/repos.ts";
 import { accountRepos, getUser, userRepos } from "../src/users.ts";
+import {
+  deleteMute,
+  deleteRepoSubscription,
+  listMutes,
+  listWatches,
+  setRepoSubscription,
+} from "../src/watches.ts";
 import { MONA, world } from "./fakes.ts";
 
 class ReadPastId extends Error {
@@ -48,6 +66,35 @@ void describe("the viewer", () => {
         ["orgTeams", (w) => orgTeams(w.deps, "octo-org", {})],
         ["userOrgs", (w) => userOrgs(w.deps, {})],
         ["getRepo", (w) => getRepo(w.deps, "hubber", "web")],
+        ["listNotifications", (w) => listNotifications(w.deps, {})],
+        [
+          "repoNotifications",
+          (w) => repoNotifications(w.deps, "hubber", "web", {}),
+        ],
+        ["getThread", (w) => getThread(w.deps, 1)],
+        ["markThreadRead", (w) => markThreadRead(w.deps, 1)],
+        ["markThreadDone", (w) => markThreadDone(w.deps, 1)],
+        ["markAllRead", (w) => markAllRead(w.deps, {})],
+        ["markRepoRead", (w) => markRepoRead(w.deps, "hubber", "web", {})],
+        [
+          "setThreadSubscription",
+          (w) => setThreadSubscription(w.deps, 1, true),
+        ],
+        [
+          "deleteThreadSubscription",
+          (w) => deleteThreadSubscription(w.deps, 1),
+        ],
+        [
+          "setRepoSubscription",
+          (w) => setRepoSubscription(w.deps, "hubber", "web", true),
+        ],
+        [
+          "deleteRepoSubscription",
+          (w) => deleteRepoSubscription(w.deps, "hubber", "web"),
+        ],
+        ["listMutes", (w) => listMutes(w.deps, {})],
+        ["deleteMute", (w) => deleteMute(w.deps, "repo", "1")],
+        ["listWatches", (w) => listWatches(w.deps, {})],
       ];
     for (const [name, call] of calls) {
       try {

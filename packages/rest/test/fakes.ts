@@ -1,5 +1,6 @@
 // rest's test world: the directory on node:sqlite with its migrations applied, and fakes of the
-// Account and Tenant namespaces, repo's merged reads and the Repo port, answering from fixtures.
+// Account, Tenant and Inbox namespaces, repo's merged reads and the Repo port, answering from
+// fixtures.
 // Every fake counts what it's asked, so each test holds a function to its declared bound.
 
 import assert from "node:assert/strict";
@@ -12,8 +13,16 @@ import { reads, type D1Like } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import type { View as RepoView } from "@githost/repo/repo";
-import type { Directory, Reach, Views } from "@githost/repo/tenant";
+import type {
+  Answer as TenantAnswer,
+  Directory,
+  Reach,
+  Views,
+} from "@githost/repo/tenant";
 import type { ReposAnswer } from "@githost/repo/reads";
+import type * as Inbox from "@githost/repo/inbox";
+import { INBOX_FIXTURES } from "../../../apps/repo/test/fixtures/inbox.ts";
+import { REPOS as INBOX_REPOS } from "../../../apps/repo/test/fixtures/fixture.ts";
 import { repo as repoFixture } from "../../../apps/repo/test/fixtures/repo-values.ts";
 import { SqliteD1 } from "../../directory/test/sqlite-d1.ts";
 import type { Deps, Viewer } from "../src/deps.ts";
@@ -45,6 +54,10 @@ export const INVITEE = 106;
 export const WEB = repoFixture.repoId;
 export const SECRET = 1003;
 export const DOCS = 1004;
+/** The Inbox fixtures' repository: Mona's, public. */
+export const KIOSK = INBOX_REPOS.personRepo;
+/** A repository the directory no longer has (a deletion in flight). */
+export const GONE = 1999;
 
 /** Subrequests each fake saw. */
 export interface Counts {
@@ -53,10 +66,11 @@ export interface Counts {
   tenant: number;
   reads: number;
   repo: number;
+  inbox: number;
 }
 
 export const total = (c: Counts): number =>
-  c.d1 + c.auth + c.tenant + c.reads + c.repo;
+  c.d1 + c.auth + c.tenant + c.reads + c.repo + c.inbox;
 
 /** Within the function's declared bound, and exactly the calls this case makes. */
 export function within(c: Counts, bound: number, made: number): void {
@@ -119,7 +133,8 @@ function seedDirectory(d1: SqliteD1): void {
       "INSERT INTO repos (id, owner_id, name, name_lc, created_at, state, at) VALUES " +
       `(${String(WEB)}, ${String(HUBBER)}, 'web', 'web', 1, 'ready', 1), ` +
       `(${String(SECRET)}, ${String(HUBBER)}, 'secret', 'secret', 1, 'ready', 1), ` +
-      `(${String(DOCS)}, ${String(ORG)}, 'docs', 'docs', 1, 'ready', 1);` +
+      `(${String(DOCS)}, ${String(ORG)}, 'docs', 'docs', 1, 'ready', 1), ` +
+      `(${String(KIOSK)}, ${String(MONA)}, 'kiosk', 'kiosk', 1, 'ready', 1);` +
       "INSERT INTO repo_redirects (owner_id, name_lc, repo_id, at) VALUES " +
       `(${String(HUBBER)}, 'website', ${String(WEB)}, 1);`,
   );
@@ -213,14 +228,15 @@ const entry = (
   ownerId: number,
   ownerLogin: string,
   visibility: Directory.Visibility,
+  role: Directory.RepoEntry["role"] = null,
 ): Directory.RepoEntry => ({
   repoId,
   name,
   ownerId,
   ownerLogin,
   visibility,
-  createdAt: 0,
-  role: null,
+  createdAt: Date.UTC(2026, 0, (repoId % 28) + 1),
+  role,
 });
 
 const tenantRepos = new Map<number, readonly Directory.RepoEntry[]>([
@@ -231,7 +247,8 @@ const tenantRepos = new Map<number, readonly Directory.RepoEntry[]>([
       entry(SECRET, "secret", HUBBER, "hubber", "private"),
     ],
   ],
-  [ORG, [entry(DOCS, "docs", ORG, "octo-org", "private")]],
+  // The Tenant ranks its reader: Mona owns the org, so she's admin on its repositories.
+  [ORG, [entry(DOCS, "docs", ORG, "octo-org", "private", "admin")]],
 ]);
 const orgMembers: readonly Reach.Member[] = [
   { accountId: MONA, role: "owner", state: "active" },
@@ -262,6 +279,14 @@ function tenantHandler(
 ): unknown {
   const id = Number(object.slice(1));
   const path = method + " " + url.pathname;
+  // The org's Tenant, with a base role of read; a person's has none.
+  if (path === "GET /")
+    return {
+      tenantId: id,
+      kind: id === ORG ? "Organization" : "User",
+      createdAt: 0,
+      base: id === ORG ? "read" : null,
+    } satisfies TenantAnswer;
   if (path === "GET /directory/repos") {
     // The Tenant's order by name, case-insensitive; the fake's cursor is the last name.
     const owner = url.searchParams.get("ownerId");
@@ -303,7 +328,13 @@ function tenantHandler(
     } satisfies Reach.WhichAnswer;
   }
   if (path === "GET /reach/members" && id === ORG) {
-    const p = idPage(orgMembers, (m) => m.accountId, url);
+    // The role filter is the Tenant's, in its read, so a page stays full.
+    const role = url.searchParams.get("role");
+    const p = idPage(
+      orgMembers.filter((m) => role === null || m.role === role),
+      (m) => m.accountId,
+      url,
+    );
     return { members: p.items, next: p.next } satisfies Reach.MembersAnswer;
   }
   if (path === "GET /reach/teams" && id === ORG) {
@@ -342,14 +373,191 @@ const repoViews = new Map<number, RepoView>([
   [WEB, { repo: repoFixture, permission: "write" }],
 ]);
 
+// The Inbox: Mona's, from repo's Inbox fixtures, and threads besides them for what the fixtures
+// don't show (an agent's thread from a watch in WEB, a thread in a repository that's gone).
+const FIXTURE_THREAD =
+  INBOX_FIXTURES.theOwnerListsUnreadThreads.answer.threads[0];
+if (FIXTURE_THREAD === undefined)
+  throw new Error("the Inbox fixtures lost their thread");
+export const THREAD = FIXTURE_THREAD;
+export const WATCH_THREAD: Inbox.Thread = {
+  ...THREAD,
+  threadId: 2,
+  repo: {
+    repoId: WEB,
+    tenantId: HUBBER,
+    visibility: "public",
+    ownerType: "User",
+  },
+  subject: {
+    type: "File",
+    path: "src/a.ts",
+    title: "src/a.ts",
+    url: "/hubber/web/blob/main/src/a.ts",
+  },
+  reason: "watch",
+  actor: { accountId: AGENT, kind: "Bot", ownerId: MONA },
+  retiredMentionId: STRANGER,
+  watch: {
+    watchId: "w-1",
+    ref: "refs/heads/main",
+    before: "a",
+    after: "b",
+    paths: ["src/a.ts"],
+    total: 1,
+  },
+  change: {
+    by: [HUBBER],
+    items: [{ kind: "head", from: "a", to: "b" }],
+    text: "new commits",
+  },
+};
+export const GONE_THREAD: Inbox.Thread = {
+  ...THREAD,
+  threadId: 3,
+  repo: {
+    repoId: GONE,
+    tenantId: HUBBER,
+    visibility: "public",
+    ownerType: "User",
+  },
+};
+const inboxThreads: readonly Inbox.Thread[] = [
+  THREAD,
+  WATCH_THREAD,
+  GONE_THREAD,
+];
+/** The next-page cursor the fake Inbox gives a full first page. */
+export const INBOX_NEXT = "1700000000000.1";
+
+export const REPO_MUTE = INBOX_FIXTURES.theOwnerMutesARepository.answer;
+const inboxMutes: readonly Inbox.Mute[] = [
+  REPO_MUTE,
+  {
+    kind: "subject",
+    label: "Your plan",
+    key: "0|AccountNotice|plan",
+    repoId: null,
+    until: null,
+    createdAt: 0,
+  },
+  { ...REPO_MUTE, key: String(GONE), repoId: GONE, label: "hubber/gone" },
+];
+export const WATCH = INBOX_FIXTURES.theOwnerWatchesAPath.answer;
+const inboxWatches: readonly Inbox.Watch[] = [
+  WATCH,
+  { ...WATCH, watchId: "w-2", repoId: GONE },
+];
+
+/** One call the fake Inbox saw. */
+export interface InboxCall {
+  readonly object: string;
+  readonly method: string;
+  readonly path: string;
+  readonly body: unknown;
+}
+
+/** A page of `xs` as the Inbox gives one: the next cursor when the page is full, none after it. */
+function inboxPage<T>(xs: readonly T[], url: URL, next: string) {
+  if (url.searchParams.has("cursor")) return { items: [], next: null };
+  const limit = Number(url.searchParams.get("limit") ?? "30");
+  const items = xs.slice(0, limit);
+  return { items, next: items.length === limit ? next : null };
+}
+
+function inboxHandler(calls: InboxCall[]): Handler {
+  return (object, method, url, body) => {
+    calls.push({ object, method, path: url.pathname + url.search, body });
+    if (object !== "i" + String(MONA)) throw notFound();
+    const p = url.pathname.split("/").slice(1).map(decodeURIComponent);
+    const thread = (id: string | undefined): Inbox.Thread =>
+      inboxThreads.find((t) => String(t.threadId) === id) ?? throwNotFound();
+    const key = method + " /" + (p[0] ?? "");
+    if (key === "GET /threads" && p.length === 1) {
+      const repoId = url.searchParams.get("repoId");
+      const page = inboxPage(
+        inboxThreads.filter(
+          (t) => repoId === null || String(t.repo?.repoId) === repoId,
+        ),
+        url,
+        INBOX_NEXT,
+      );
+      return {
+        threads: page.items,
+        next: page.next,
+      } satisfies Inbox.ThreadsAnswer;
+    }
+    if (key === "GET /threads" && p.length === 2) return thread(p[1]);
+    if (key === "POST /threads" && p[1] === "read") return null;
+    if (key === "POST /threads" && p.length === 3) {
+      thread(p[1]);
+      return null;
+    }
+    if (key === "GET /mutes") {
+      const page = inboxPage(inboxMutes, url, "3");
+      return { mutes: page.items, next: page.next } satisfies Inbox.MutesAnswer;
+    }
+    if (key === "PUT /mutes" && p[1] !== undefined && p[2] !== undefined) {
+      const kind = p[1] === "repo" || p[1] === "thread" ? p[1] : "subject";
+      if (kind === "thread") thread(p[2]);
+      const put =
+        typeof body === "object" &&
+        body !== null &&
+        "label" in body &&
+        typeof body.label === "string"
+          ? body.label
+          : "";
+      return {
+        kind,
+        key: p[2],
+        label: put,
+        repoId:
+          kind === "repo"
+            ? Number(p[2])
+            : kind === "thread"
+              ? (THREAD.repo?.repoId ?? null)
+              : null,
+        until: null,
+        createdAt: MUTED_AT,
+      } satisfies Inbox.Mute;
+    }
+    if (key === "DELETE /mutes") return null;
+    if (key === "GET /watches") {
+      const page = inboxPage(inboxWatches, url, "w-2");
+      return {
+        watches: page.items,
+        next: page.next,
+      } satisfies Inbox.WatchesAnswer;
+    }
+    throw notFound();
+  };
+}
+
+/** When the fake Inbox says a mute was made. */
+export const MUTED_AT = Date.UTC(2026, 0, 2);
+
+const throwNotFound = (): never => {
+  throw notFound();
+};
+
 export interface World {
   readonly deps: Deps;
   readonly counts: Counts;
+  /** What the Inbox was asked, in order. */
+  readonly inboxCalls: readonly InboxCall[];
 }
 
 /** A fresh world for one test, as `viewer` (undefined: anonymous). */
 export function world(viewer?: Viewer): World {
-  const counts: Counts = { d1: 0, auth: 0, tenant: 0, reads: 0, repo: 0 };
+  const counts: Counts = {
+    d1: 0,
+    auth: 0,
+    tenant: 0,
+    reads: 0,
+    repo: 0,
+    inbox: 0,
+  };
+  const inboxCalls: InboxCall[] = [];
   const d1 = new SqliteD1();
   d1.migrate(MIGRATIONS);
   seedDirectory(d1);
@@ -394,9 +602,18 @@ export function world(viewer?: Viewer): World {
           : Promise.resolve(v);
       },
     },
+    inbox: {
+      InboxDomain: {
+        getByName: (name) =>
+          stub(name, inboxHandler(inboxCalls), () => {
+            counts.inbox++;
+          }),
+      },
+      token: "seal-repo",
+    },
     viewer,
   };
-  return { deps, counts };
+  return { deps, counts, inboxCalls };
 }
 
 export const mona: Viewer = { accountId: MONA };
