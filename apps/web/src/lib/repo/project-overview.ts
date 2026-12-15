@@ -1,7 +1,7 @@
 // A project's overview (/projects/<path>/overview) from repo: its record summary (RecordClient
 // .readRecord), its status and plan rendered, the viewer's read marker for the page (the Inbox), their
-// watches here, and on a project with issues its board. The Overview at a repository's root still
-// reads the gateway (lib/record-views.ts projectView) until its own port.
+// watches here, and on a project with issues its board. The Overview at a repository's root rolls
+// up the root's the same way (rootRecord, for pages/[owner]/[repo]/index.astro).
 
 import type { AstroGlobal } from "astro";
 import { HttpError } from "@githost/lib/http-error";
@@ -9,11 +9,12 @@ import * as RecordClient from "@githost/repo/record-client";
 import type * as Record_ from "@githost/repo/record";
 import * as WatchesClient from "@githost/repo/watches-client";
 import { markSeen } from "../inbox/read";
+import type { Services } from "../services/request";
 import { load } from "../page";
 import { shortRef, type Card } from "../record";
 import { boardOf } from "./board";
-import { onRepo, people } from "./collab";
-import { repoPage } from "./page";
+import { onRepo, people, type People } from "./collab";
+import { repoPage, type FoundRepo } from "./page";
 import { recordOf, recordPeople } from "./record-summary";
 
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -134,4 +135,70 @@ export async function projectOverview(
   if (data instanceof Response) return data;
   if (data === null) return Astro.rewrite("/404");
   return { repo, openPulls: found.openPulls, ...data };
+}
+
+/**
+ * The repository root's record summary (one call), or null where repo has none to give. The
+ * Overview reads it beside its other reads, then names its people in the page's one batch.
+ */
+export async function readRootRecord(
+  s: Services,
+  found: FoundRepo,
+): Promise<Record_.Summary | null> {
+  return onRepo(s, "repo record", (a) =>
+    RecordClient.readRecord(a, found.repoId, ""),
+  ).catch((e: unknown) => notFound<Record_.Summary>(e));
+}
+
+/**
+ * The Overview's roll-up of the root's record (RecordHome): the record, its status rendered, the
+ * viewer's read marker for the page and their watches here. No plan or board: those are a
+ * project's. Calls, together: the status (1, where there is one), the read marker (1, signed in,
+ * with activity) and the watches (1, signed in). At most 3.
+ */
+export async function rootRecord(
+  Astro: AstroGlobal,
+  name: string,
+  found: FoundRepo,
+  summary: Record_.Summary,
+  who: People,
+) {
+  const s = Astro.locals.services;
+  const signedIn = Astro.locals.me !== null;
+  const code = await s.code();
+  const ref = shortRef(
+    summary.status?.branch ??
+      summary.ref ??
+      found.detail.defaultBranch ??
+      "main",
+  );
+  const newest = Math.max(0, ...summary.activity.map((a) => a.at));
+  const [statusHtml, seenAt, watches] = await Promise.all([
+    summary.status === null
+      ? null
+      : code
+          .readme(name, { ref, path: summary.status.path })
+          .catch(without("record status readme")),
+    signedIn && newest > 0
+      ? markSeen(s, `record:${found.repoId}/`, newest).catch(
+          without("record mark"),
+        )
+      : null,
+    signedIn
+      ? onRepo(s, "repo watches", (a) =>
+          WatchesClient.listWatches(a, found.repoId),
+        ).then(
+          (w) => w.watches,
+          () => [],
+        )
+      : [],
+  ]);
+  return {
+    record: recordOf(summary, "", who, (i) => i.forYou.map(forYouCard)),
+    statusHtml,
+    planHtml: null,
+    seenAt,
+    watches,
+    board: null,
+  };
 }

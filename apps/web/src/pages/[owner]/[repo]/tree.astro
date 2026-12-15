@@ -4,6 +4,11 @@
  * the branch picker, the path, Watch and Clone), then the folder's entries under its latest commit
  * and History (FileList). At the top it's Code's front page (CodeHome), README and all: the
  * repository's root is its Overview.
+ *
+ * Subrequests, at most: the repository (2), then at the top Code's front page's 8 (lib/code-home.ts:
+ * refs 2, ref log 1, open pulls 1, tree 1, latest commit 1, README 1, people 1), 10 in all; in a
+ * folder, side by side, the refs (2), the tree (1), the folder's latest commit (1, history) and,
+ * signed in on a branch, the viewer's watches here (1), 7 in all.
  */
 import CodeHome from "../../../components/CodeHome.astro";
 import { codeHomeData } from "../../../lib/code-home";
@@ -13,43 +18,53 @@ import Flash from "../../../components/Flash.astro";
 import RefBar from "../../../components/RefBar.astro";
 import WatchButton from "../../../components/WatchButton.astro";
 import Layout from "../../../layouts/Layout.astro";
-import type { Commit, Tree, TreeCommits, Watch } from "../../../lib/api";
+import * as WatchesClient from "@githost/repo/watches-client";
+import type { Commit, Tree } from "../../../lib/api";
+import { ApiError } from "../../../lib/api-error";
 import { findWatch, folderGlob, watchable, watchRef } from "../../../lib/watch";
-import { ApiError } from "../../../lib/api";
-import { archivePath, blobPath, branchesPath, cloneUrl, refName, treeApiPath, treePath, repoParam } from "../../../lib/format";
+import { archivePath, blobPath, branchesPath, cloneUrl, refName, tagsPath, treeApiPath, treePath, repoParam } from "../../../lib/format";
+import { gap } from "../../../lib/gaps";
 import { load } from "../../../lib/page";
+import { onRepo } from "../../../lib/repo/collab";
+import { repoPage } from "../../../lib/repo/page";
+import { readRefs } from "../../../lib/repo/read";
 
 /** Most entries the page lists of a directory (as GitHub's contents API); the rest: API or clone. */
 const PAGE_MAX = 1000;
 const name = repoParam(Astro.params);
 const path = (Astro.url.searchParams.get("path") ?? "").replace(/^\/+|\/+$/g, "");
-const { api } = Astro.locals;
-const loaded = await load(Astro, () => Promise.all([api.repo(name), api.refs(name)]));
-if (loaded instanceof Response) return loaded;
-const [repo, refs] = loaded;
-const home = path === "" ? await codeHomeData(Astro, name, Astro.url.searchParams.get("ref") || undefined, repo, refs) : undefined;
+const asked = Astro.url.searchParams.get("ref") || undefined;
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+const home = path === "" ? await codeHomeData(Astro, name, asked, found) : undefined;
 if (home instanceof Response) return home;
 const ref = home !== undefined ? "" : (Astro.url.searchParams.get("ref") ?? repo.defaultBranch ?? "");
+const s = Astro.locals.services;
 // The viewer's watches here, beside the tree: Watch on this folder shows whether they already do.
 const canWatch = Astro.locals.me !== null && ref !== "" && watchable(ref);
-const watches = canWatch ? api.watches(name).catch((): Watch[] => []) : Promise.resolve<Watch[]>([]);
-// Each entry's last commit (one bounded engine walk), and from it the folder's latest, which heads
-// the list: the newest commit that changed any entry is the newest that changed the folder. A
-// failed read leaves both out (the list shows sizes; History still finds the commits).
-const entryCommits: Promise<TreeCommits | null> = ref === "" ? Promise.resolve(null) : api.treeCommits(name, { ref, path: path || undefined }).catch(() => null);
-const latest: Promise<Commit | null> = entryCommits.then((t) =>
-  t === null ? null : Object.values(t.commits).reduce<Commit | null>((a, c) => (a === null || c.committer.at > a.committer.at ? c : a), null),
+const code = home === undefined ? await s.code() : null;
+const data = home !== undefined ? null : await load(Astro, () =>
+  Promise.all([
+    readRefs(s, found),
+    // The folder at the ref; a path that isn't a folder is a file (below), a ref with no such path the 404.
+    ref === "" ? Promise.resolve(null) : code!.tree(name, { ref, path: path || undefined, limit: PAGE_MAX }).catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 404) return "missing" as const;
+      throw e;
+    }),
+    // The folder's latest commit, which heads the list (one history call); without it the list still shows.
+    ref === "" ? Promise.resolve(null) : code!.history(name, { ref, path, limit: 1 }).then((h): Commit | null => h.commits[0] ?? null, (): Commit | null => null),
+    canWatch ? onRepo(s, "repo watches", (a) => WatchesClient.listWatches(a, found.repoId)).then((w) => w.watches, () => []) : Promise.resolve([]),
+  ]),
 );
-let tree: Tree | null = null;
-if (ref) {
-  try {
-    tree = await api.tree(name, { ref, path: path || undefined, limit: PAGE_MAX });
-  } catch (e) {
-    if (!(e instanceof ApiError && e.status === 404)) throw e;
-    if (path) return Astro.redirect(blobPath(name, ref, path), 303);
-    return Astro.rewrite("/404");
-  }
+if (data instanceof Response) return data;
+const [refsRead, read, head, watches] = data ?? [null, null, null, []];
+if (read === "missing") {
+  if (path) return Astro.redirect(blobPath(name, ref, path), 303);
+  return Astro.rewrite("/404");
 }
+const tree: Tree | null = read;
+const refs = refsRead?.refs ?? [];
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name));
 const tags = refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name));
 const current = refs.find((r) => r.name === ref || refName(r.name) === ref)?.name ?? ref;
@@ -58,14 +73,15 @@ const n = (x: number) => x.toLocaleString("en");
 const glob = folderGlob(path);
 const on = watchRef(ref, repo.defaultBranch);
 const base = repo.defaultBranch ?? "main";
-const watching = findWatch(await watches, glob, on, base) !== undefined;
-const head = await latest;
+const watching = findWatch(watches, glob, on, base) !== undefined;
+// Each entry's last commit: repo's /code doesn't serve the engine's tree-commits yet, so the rows show sizes.
+const entryCommits = gap("tree-commits", null);
 ---
-{home !== undefined ? <CodeHome name={name} asked={Astro.url.searchParams.get("ref") || undefined} {...home} /> : (
-<Layout title={`${path || "Files"} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo, primary: true }}>
+{home !== undefined ? <CodeHome name={name} asked={asked} {...home} /> : (
+<Layout title={`${path || "Files"} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo, openPulls: found.openPulls, primary: true }}>
   {!tree ? <p class="empty">This repository is empty.</p> : (
     <div class="stack">
-      <RefBar repo={name} current={current} ref={ref} branches={branches} tags={tags} defaultBranch={repo.defaultBranch} href={(r) => treePath(name, r, path)} all={branchesPath(name)} path={path}>
+      <RefBar repo={name} current={current} ref={ref} branches={branches} tags={tags} defaultBranch={repo.defaultBranch} href={(r) => treePath(name, r, path)} all={branchesPath(name)} allTags={tagsPath(name)} capped={refsRead?.capped} path={path}>
         {canWatch && <WatchButton repo={name} glob={glob} ref={on} base={base} watching={watching} what={path !== "" ? path : "everything here"} />}
         <CloneMenu url={cloneUrl(repo.url, Astro.url.origin)} tarGz={archivePath(name, ref, "tar.gz")} zip={archivePath(name, ref, "zip")} />
       </RefBar>
@@ -76,7 +92,7 @@ const head = await latest;
           (up to 10,000), v3 <code>git/trees</code> (up to 100,000), or a clone.
         </Flash>
       )}
-      <FileList repo={name} ref={ref} path={path} entries={tree.entries} latest={head} commits={await entryCommits} />
+      <FileList repo={name} ref={ref} path={path} entries={tree.entries} latest={head} commits={entryCommits} />
       {more > 0 && <p class="muted small">{n(more)} more {more === 1 ? "entry" : "entries"} not listed; see above.</p>}
     </div>
   )}
