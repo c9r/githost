@@ -364,7 +364,7 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
   `deployments`, ...) grant nothing here; no job token can reach secrets, webhooks or
   administration.
 - A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).
-- With them it opens, edits and labels issues and pull requests, comments, requests reviews,
+- Within those permissions it opens, edits and labels issues and pull requests, comments, requests reviews,
   makes releases and their assets, commits files, reports checks and statuses, and re-runs or
   cancels runs, through `gh`, `/api/v3` or `/api/graphql`.
 - It is no account, so it does nothing that takes one: it gets GitHub's 403, "Resource not
