@@ -117,6 +117,12 @@ interface ForkSynchronizedAnswer {
   readonly open: number;
 }
 
+/** POST /forks/head-gone's answer: pulls marked now; `more` when the base has others to mark. */
+interface ForkHeadGoneAnswer {
+  readonly marked: number;
+  readonly more: boolean;
+}
+
 /** One of a repository's direct forks, as its list answers. */
 interface ForkVal {
   readonly repoId: number;
@@ -154,6 +160,7 @@ export type {
   ForkCreateBody as CreateBody,
   ForkCreated as Created,
   ForkInit as Init,
+  ForkHeadGoneAnswer as HeadGoneAnswer,
   ForkLent as Lent,
   ForkLoan as Loan,
   ForkMergedUpstream as MergedUpstream,

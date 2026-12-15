@@ -342,4 +342,35 @@ describe("pack jobs", () => {
     await repository(9104, 3, started);
     expect(await inRepo(9104, (c) => queued(c, "packs/repack"))).toBe(0);
   });
+
+  it("plans over its own packs only: a fork's borrowed ones stay its parent's", async () => {
+    const started: JobRequest[] = [];
+    await repository(9105, 2, started);
+    await inRepo(9105, async (c) => {
+      c.storage.transactionSync(() => {
+        for (let i = 0; i < 9; i++) {
+          PacksSql.insert(
+            c.sql,
+            {
+              key: `r9100/${String(1700000000000 + i)}-lent${String(i)}.pack`,
+              objects: 10,
+              bytes: 1000,
+              duplicates: 0,
+              agent: "fork",
+              cut: null,
+              merged: null,
+            },
+            null,
+            1,
+          );
+          JobsOps.noteInsert(c.sql, 1);
+        }
+      });
+      // Eleven packs listed, two its own: nothing due, and a forced start plans nothing.
+      expect(queued(c, "packs/repack")).toBe(0);
+      PacksSql.markWork(c.sql, "repack", 2);
+      await JobsOps.repack(c);
+    });
+    expect(started).toHaveLength(0);
+  });
 });
