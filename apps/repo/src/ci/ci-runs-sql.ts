@@ -105,6 +105,19 @@ function selectWorkflows(
     .map((r) => fromWorkflowRow(repoId, r));
 }
 
+/** The most workflows a repository's count walks. */
+const MAX_COUNTED_WORKFLOWS = 5000;
+
+/** How many workflows the repository has, up to MAX_COUNTED_WORKFLOWS. */
+function countWorkflows(sql: SqlStorage): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM ci_workflows LIMIT ?)",
+      MAX_COUNTED_WORKFLOWS,
+    )
+    .one().n;
+}
+
 type RunRow = {
   readonly runId: number;
   readonly workflowId: number;
@@ -720,6 +733,7 @@ export {
   MAX_JOBS_PAGE,
   registerWorkflow,
   selectWorkflow,
+  countWorkflows,
   selectWorkflows,
   insertRun,
   selectRun,
