@@ -1709,6 +1709,24 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/requested_reviewers",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{reviewers: logins (an agent as owner/name), ≤15}: ask them to review; 201 with the pull request. The Repo decides who may ask and be asked (422 a non-collaborator, the author). team_reviewers is 422: teams aren't served yet. rest requestReviewers (≤4).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/requested_reviewers",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{reviewers}: withdraw those requests; 200 with the pull request. rest requestReviewers (≤4).",
+  },
+  {
+    aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews/:review_id",
     accepts: [raw, anonymous],

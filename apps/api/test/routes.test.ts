@@ -819,6 +819,18 @@ const PULL_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     undefined,
   ],
   [
+    "POST",
+    R_ + "/pulls/:number/requested_reviewers",
+    PIN_ + "/pulls/5/requested_reviewers",
+    { reviewers: ["hubot"] },
+  ],
+  [
+    "DELETE",
+    R_ + "/pulls/:number/requested_reviewers",
+    PIN_ + "/pulls/5/requested_reviewers",
+    { reviewers: ["hubot"] },
+  ],
+  [
     "GET",
     R_ + "/pulls/:number/reviews/:review_id",
     PIN_ + "/pulls/5/reviews/3",
@@ -2572,6 +2584,10 @@ describe("each route's subrequest bound", () => {
       "GET /pulls/comments/:comment_id": 3 + Pulls.BOUNDS.getReviewComment,
       "GET /pulls/:number/merge": 3 + Pulls.BOUNDS.isMerged,
       "GET /pulls/:number/requested_reviewers": 3 + Pulls.BOUNDS.getPull,
+      "POST /pulls/:number/requested_reviewers":
+        3 + Pulls.BOUNDS.requestReviewers,
+      "DELETE /pulls/:number/requested_reviewers":
+        3 + Pulls.BOUNDS.requestReviewers,
       "GET /pulls/:number/reviews/:review_id": 3 + Pulls.BOUNDS.getReview,
       "GET /pulls/:number/reviews/:review_id/comments":
         3 + Pulls.BOUNDS.listReviewCommentsOf,

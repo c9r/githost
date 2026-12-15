@@ -3,7 +3,11 @@
 // caller's seal and decides who may (its not-found covers a repository the caller can't read);
 // rest resolves the names and shapes GitHub's answers.
 
-import { repoByName, type DirectoryRepo } from "@githost/directory/read";
+import {
+  repoAndLogins,
+  repoByName,
+  type DirectoryRepo,
+} from "@githost/directory/read";
 import { actor, type Shaping } from "@githost/github-shapes/people";
 import {
   pullShape,
@@ -30,6 +34,7 @@ import {
   listReviewLineComments,
   listReviews as listStoredReviews,
   open as openPull,
+  requestReviewers as requestStored,
   submitReview,
   type WireLineComment,
   type WireReview,
@@ -48,6 +53,7 @@ export const BOUNDS = {
   listPulls: 5,
   getPull: 4,
   editPull: 4,
+  requestReviewers: 4,
   mergePull: 2,
   createReview: 3,
   listReviews: 3,
@@ -408,6 +414,67 @@ export async function editPull(
   const p = await editStored(deps.collab, d.id, number, patch);
   const seen = await seenOf(deps, d, [p]);
   return pullOf(deps, d, seen, p);
+}
+
+/** The most reviewers one request names: GitHub's limit, and the Repo's. */
+const MAX_REVIEWERS = 15;
+
+/**
+ * `POST /repos/:owner/:repo/pulls/:number/requested_reviewers {reviewers?, team_reviewers?}`
+ * (`mode` add) or `DELETE` (remove): the pull request, as GitHub answers both. `reviewers` are
+ * logins: people's, and agents' as `owner/name`. Teams aren't served yet (the Tenant names them
+ * only to repo), so `team_reviewers` other than empty is 422. The Repo decides who may ask and
+ * who may be asked (collaborators, never the author). 4 calls: the repository and logins in one
+ * batch, the request, the names.
+ */
+export async function requestReviewers(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+  mode: "add" | "remove",
+) {
+  const logins = loginList(b["reviewers"], "reviewers");
+  if (loginList(b["team_reviewers"], "team_reviewers").length > 0)
+    throw invalid(
+      "team_reviewers isn't served yet; name each reviewer in reviewers (an agent as owner/name)",
+    );
+  if (logins.length > MAX_REVIEWERS)
+    throw invalid("at most " + MAX_REVIEWERS + " reviewers at once");
+  const named = await repoAndLogins(deps.directory, owner, name, logins);
+  const d = named.repo;
+  if (d === undefined) throw notFound();
+  const ids = logins.map((l) => {
+    const k = l.toLowerCase();
+    const id = named.accounts.get(k)?.id ?? named.agents.get(k)?.id;
+    if (id === undefined)
+      throw invalid(
+        "Reviews may only be requested from collaborators. One or more of the users or teams you specified is not a collaborator of the " +
+          d.owner +
+          "/" +
+          d.name +
+          " repository.",
+      );
+    return id;
+  });
+  const p = await requestStored(
+    deps.collab,
+    d.id,
+    number,
+    { reviewers: [...new Set(ids)] },
+    mode,
+  );
+  const seen = await seenOf(deps, d, [p]);
+  return pullOf(deps, d, seen, p);
+}
+
+/** A list of logins in a body, [] when absent; 422 for anything else. */
+function loginList(v: unknown, field: string): readonly string[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || !v.every((x) => typeof x === "string" && x !== ""))
+    throw invalid(field + " must be a list of logins");
+  return v as string[];
 }
 
 /**

@@ -1169,10 +1169,19 @@ async function routePulls(
     if (method === "PUT") return await PullsOps.putMerge(call, owner, name, n);
     return notAllowed();
   }
-  if (s.length === 3 && c === "requested_reviewers")
-    return await only("GET", () =>
-      PullsOps.getRequestedReviewers(call, owner, name, n),
-    );
+  if (s.length === 3 && c === "requested_reviewers") {
+    if (method === "GET")
+      return await PullsOps.getRequestedReviewers(call, owner, name, n);
+    if (method === "POST" || method === "DELETE")
+      return await PullsOps.changeRequestedReviewers(
+        call,
+        owner,
+        name,
+        n,
+        method === "POST" ? "add" : "remove",
+      );
+    return notAllowed();
+  }
   if (s.length === 4 && c === "reviews" && id !== undefined)
     return await only("GET", () =>
       PullsOps.getReview(call, owner, name, n, id),
