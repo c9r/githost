@@ -18,13 +18,15 @@ interface Props {
   chosen?: boolean;
   /** Still open: plain answers; once decided, the others read "Choose ‹option› instead". */
   open?: boolean;
+  /** One line, the answer then what it means: for the options after the first among many. */
+  compact?: boolean;
 }
-const { option, detail, recommended = false, chosen = false, open = true } = Astro.props;
+const { option, detail, recommended = false, chosen = false, open = true, compact = false } = Astro.props;
 ---
 {chosen ? (
-  <p class="dc-choice chosen"><span class="dc-choice-t"><Icon name="check" /> {option}</span><span class="dc-choice-rec small">chosen</span>{detail !== undefined && <span class="dc-choice-d small">{detail}</span>}</p>
+  <p class:list={["dc-choice", "chosen", { compact }]}><span class="dc-choice-t"><Icon name="check" /> {option}</span><span class="dc-choice-rec small">chosen</span>{detail !== undefined && <span class="dc-choice-d small">{detail}</span>}</p>
 ) : (
-  <button type="submit" name="answer" value={option} class:list={["dc-choice", "btn", { rec: recommended }]}>
+  <button type="submit" name="answer" value={option} class:list={["dc-choice", "btn", { rec: recommended, compact }]}>
     <span class="dc-choice-t">{open ? option : `Choose ${option} instead`}</span>{recommended && <span class="dc-choice-rec small">Recommended</span>}{detail !== undefined && <span class="dc-choice-d small">{detail}</span>}
   </button>
 )}
@@ -36,6 +38,9 @@ const { option, detail, recommended = false, chosen = false, open = true } = Ast
   /* Recommended: the primary border all round at 2px (its padding 1px less, so nothing shifts), never a thicker side. */
   .dc-choice.rec { border: 2px solid var(--bg-primary); padding: calc(var(--space-3) - 1px) calc(var(--sheet-inset) - 1px); }
   .dc-choice.rec .dc-choice-rec { color: var(--fg-default); }
+  /* Compact: a line each, the answer then what it means, so many options fit in view. */
+  .dc-choice.compact { grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); min-height: 40px; padding-block: var(--space-2); font-size: var(--text-base); }
+  .dc-choice.compact .dc-choice-d { grid-column: auto; }
   .dc-choice.chosen { margin: 0; border: 1px solid var(--border-default); border-radius: var(--radius-control, 6px); }
   .dc-choice.chosen .dc-choice-t { font-weight: var(--fw-semibold); }
 </style>
