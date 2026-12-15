@@ -2,6 +2,7 @@
 // fakes, makes no more calls than the table says (resources.ts declares the table's most).
 import { describe, expect, it } from "vitest";
 import * as Orgs from "@githost/rest/orgs";
+import * as Archived from "@githost/rest/archived";
 import * as Ci from "@githost/rest/ci";
 import * as Collaborators from "@githost/rest/collaborators";
 import * as Issues from "@githost/rest/issues";
@@ -43,7 +44,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/user\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|PUT \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username)$/.test(
+  /^(POST \/api\/v3\/user\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|PUT \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?)$/.test(
     key,
   );
 
@@ -74,6 +75,18 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     R_ + "/collaborators/:username",
     PIN_ + "/collaborators/mona",
     { permission: "pull" },
+  ],
+  [
+    "GET",
+    R_ + "/archived-refs",
+    PIN_ + "/archived-refs?ref=refs/heads/topic",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/archived-refs/restore",
+    PIN_ + "/archived-refs/restore",
+    { archive: "refs/archive/heads/topic/19700101T000000Z-41" },
   ],
 ];
 
@@ -506,6 +519,10 @@ describe("each route's subrequest bound", () => {
         3 + Users.BOUNDS.putSiteAdmin,
       "PUT /api/v3/repos/:owner/:repo/collaborators/:username":
         3 + Collaborators.BOUNDS.putCollaborator,
+      "GET /api/v3/repos/:owner/:repo/archived-refs":
+        3 + Archived.BOUNDS.archivedRefs,
+      "POST /api/v3/repos/:owner/:repo/archived-refs/restore":
+        3 + Archived.BOUNDS.restoreArchived,
     });
     expect(
       Object.fromEntries(
