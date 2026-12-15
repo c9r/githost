@@ -180,6 +180,7 @@ const newIssue = (state: string | null) => `${repoPath(repo)}/issues/new?${new U
             <BoardColumnMenu
               id={id}
               value={v}
+              stateKey={board.column}
               count={c.total ?? c.count}
               details={{ color: c.color, description: c.description, limit: c.limit }}
               edit={editable && edit !== undefined ? { action: edit.action, rename: renameNote(c, v), remove: removeNote(c, v), open: edit.open } : undefined}
