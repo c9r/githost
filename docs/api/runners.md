@@ -44,6 +44,12 @@ default 4) is a hard limit on the sessions the runner runs at once; githost neve
 An organization's owners register the organization's runners the same way, at
 `/api/v3/orgs/<org>/runners`.
 
+`githostd register --host $GITHOST --name <name> [--capacity n]` does this from the machine
+itself and writes the runner's `config.json` in its home (`--home`, default `~/.githostd`).
+Its `claude` field names the Claude Code program the runner starts sessions with: a bare name
+found on `PATH` (the default, `claude`) or an absolute path. A relative path doesn't work,
+because githostd starts the program from inside each agent's own folder.
+
 | Request | What it does |
 |---|---|
 | `GET …/runners` | The runners, by name: `{total_count, runners}`. |

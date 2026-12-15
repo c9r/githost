@@ -1150,6 +1150,9 @@ async function listSessions(
   return {
     sessions: page.map((row) => detailOf(context, row)),
     next: rows.length > limit ? (page.at(-1)?.startedAt ?? null) : null,
+    prunedBefore:
+      SessionSql.selectState(context.sql, context.entity.accountId)
+        ?.prunedBefore ?? null,
   };
 }
 

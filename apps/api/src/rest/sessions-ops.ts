@@ -1,0 +1,676 @@
+// An agent's sessions over REST (the gateway's runners/sessions-routes.ts; docs/api/runners.md):
+//
+//   GET   /api/v3/users/:agent/sessions                 its state and sessions, newest first
+//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, fresh?}
+//   PATCH /api/v3/users/:agent/sessions/:id             {goal, message?} or {role, program?}
+//   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?}
+//   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping
+//   POST  /api/v3/users/:agent/sessions/:id/wake        202
+//   GET   /api/v3/users/:agent/sessions/:id/transcript  ?offset=N[&limit=B]: a page of its transcript
+//   POST  /api/v3/users/:agent/sessions/:id/usage       {turns}: the agent's own report
+//   POST  /api/v3/user/sessions/:id/usage               the same, for the caller itself
+//
+// Thin routes over auth's session aspect at the agent's Account, on the caller's seal, as MCP's
+// supervisor tools are (apps/mcp/src/tools/supervisor-tools.ts): the Account decides who may (its
+// person, its chain, an administrator; the agent reads its own), checks the bodies, and queues the
+// runner's job itself. api checks the shapes main's REST took, so a bad body is refused before any
+// call, and answers main's shapes, with people by login.
+//
+// auth acts on the agent's live session. A route naming a session checks it is that one first (one
+// read), so a stale id is 404 "no such live session", as main's was, and never acts on another.
+//
+// Subrequests, past the caller's (CALLER_CALLS): the agent by login (1); then list 2 (the page, the
+// names), start 2 (the start, the names), PATCH 3 (the live session, the set, the names), renew 3,
+// stop 2, wake 2, transcript 1, usage 1.
+import type * as Budget from "@githost/auth/budget";
+import type * as Session from "@githost/auth/session";
+import * as SessionClient from "@githost/auth/session-client";
+import {
+  agentsByLogins,
+  namedByIds,
+  reads,
+  type Named,
+} from "@githost/directory/read";
+import { HttpError } from "@githost/lib/http-error";
+import { json } from "./rest-http.ts";
+import {
+  READ_METER,
+  WRITE_METER,
+  bodyOf,
+  callerOf,
+  type RestCall,
+} from "./rest-ops.ts";
+
+/** Most a starter's words may be (main's MAX_MESSAGE, auth's too). */
+const MAX_MESSAGE = 10_000;
+/** A list page: main's default, and the most auth answers. */
+const PAGE = 30;
+const MAX_PAGE = 100;
+/** A session's id, as auth mints them. */
+const SESSION_ID = /^[0-9a-f]{20}$/;
+/** A runner's id. */
+const RUNNER_ID = /^[0-9a-f]{16}$/;
+/** A repository, `owner/name`. */
+const REPO = /^[^/\s]+\/[^/\s]+$/;
+/** A role: the file roles/<role>.md in its program. */
+const ROLE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+
+const fail = (status: number, message: string): HttpError =>
+  new HttpError({
+    status,
+    type: status === 404 ? "not-found" : "invalid",
+    message,
+  });
+
+const notFound = (): HttpError => fail(404, "Not Found");
+
+const iso = (ms: number | null): string | null =>
+  ms === null ? null : new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+/** The caller's seal, and the agent the path names. */
+interface Resolved {
+  readonly seal: string;
+  readonly callerId: number;
+  readonly callerLogin: string;
+  readonly agentId: number;
+  readonly agent: string;
+}
+
+/** The caller (401 for a stranger), then the agent by its `owner/name` (404 when there's none). */
+async function resolve(
+  call: RestCall,
+  login: string,
+  write: boolean,
+): Promise<Resolved> {
+  const caller = await callerOf(call, write ? WRITE_METER : READ_METER);
+  if (caller.seal === undefined || caller.principal === undefined)
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "Requires authentication",
+    });
+  const found = [
+    ...(await agentsByLogins(reads(call.env.directory), [login])).values(),
+  ][0];
+  if (found === undefined) throw notFound();
+  return {
+    seal: caller.seal,
+    callerId: caller.principal.id,
+    callerLogin: caller.principal.login,
+    agentId: found.id,
+    agent: found.login,
+  };
+}
+
+const access = (call: RestCall, r: Resolved) => ({
+  AccountDomain: call.env.AccountDomain,
+  token: r.seal,
+});
+const ref = (r: Resolved) => ({ accountId: r.agentId });
+
+// ---- shapes ----
+
+/** The people a session names, by id. */
+const idsOf = (s: Session.View): number[] => [
+  s.startedBy,
+  s.goalSetBy,
+  ...(s.endedBy === null ? [] : [s.endedBy]),
+  ...(s.guide === null ? [] : [s.guide.setBy]),
+];
+
+/** Logins by id, from the directory: one batch. */
+async function namesOf(
+  call: RestCall,
+  sessions: readonly Session.View[],
+): Promise<(id: number | null) => string | null> {
+  const ids = [...new Set(sessions.flatMap(idsOf))];
+  const named: Named = await namedByIds(reads(call.env.directory), ids);
+  return (id) =>
+    id === null
+      ? null
+      : (named.agents.get(id)?.login ?? named.accounts.get(id)?.login ?? null);
+}
+
+const tokensOut = (t: Session.ModelTokens) => ({
+  model: t.model,
+  requests: t.requests,
+  input_tokens: t.input,
+  output_tokens: t.output,
+  cache_creation_input_tokens: t.cacheCreation,
+  cache_read_input_tokens: t.cacheRead,
+});
+
+/** A session in main's shape (sessions-routes.ts sessionOut), its people by login. */
+function sessionOut(
+  agent: string,
+  s: Session.View | Session.Detail,
+  login: (id: number | null) => string | null,
+) {
+  return {
+    id: s.id,
+    agent,
+    runner: s.runner,
+    harness: s.harness,
+    state: s.state,
+    since: iso(s.since),
+    started_at: iso(s.startedAt),
+    started_by: login(s.startedBy),
+    goal: s.goal,
+    message: s.message,
+    goal_set_at: iso(s.goalSetAt),
+    goal_set_by: login(s.goalSetBy),
+    goal_version: s.goalVersion,
+    ended_by: login(s.endedBy),
+    kept: s.kept,
+    ...("usage" in s
+      ? {
+          reported_usage:
+            s.usage === null
+              ? null
+              : {
+                  activity: s.usage.activity,
+                  activity_since: iso(s.usage.activitySince),
+                  reported_at: iso(s.usage.activityAt),
+                  models: s.usage.models.map(tokensOut),
+                },
+          renewed_by:
+            s.renewedBy === null
+              ? null
+              : {
+                  id: s.renewedBy.id,
+                  started_at: iso(s.renewedBy.startedAt),
+                  started_by: login(s.renewedBy.startedBy),
+                },
+        }
+      : {}),
+    renews: s.renews,
+    resumes: s.resumes,
+    resumed: s.resumed,
+    fresh_why: s.freshWhy,
+    native_id: s.nativeId,
+    workdir: s.workdir,
+    ended_at: iso(s.endedAt),
+    ended_why: s.endedWhy,
+    unheard_since: iso(s.unheardAt),
+    role: s.guide?.role ?? null,
+    guide:
+      s.guide === null
+        ? null
+        : {
+            role: s.guide.role,
+            program: s.guide.program,
+            commit: s.guide.commit,
+            files: s.guide.files,
+            cut: s.guide.cut,
+            text: s.guide.text,
+            set_at:
+              s.guide.setAt === s.startedAt
+                ? iso(s.guide.setAt)
+                : new Date(s.guide.setAt).toISOString(),
+            set_by: login(s.guide.setBy),
+          },
+  };
+}
+
+const usd = (micro: number): number => micro / 1_000_000;
+
+/** An agent's budget in main's shape (budget-sql.ts budgetOut). */
+function budgetOut(b: Budget.State) {
+  const headroom =
+    b.budget === null ? null : Math.max(0, b.budget - b.spent - b.allotted);
+  return {
+    budget_usd: b.budget === null ? null : usd(b.budget),
+    spent_usd: usd(b.spent),
+    allotted_usd: usd(b.allotted),
+    headroom_usd: headroom === null ? null : usd(headroom),
+    exhausted: b.exhaustedAt !== null,
+    exhausted_at: b.exhaustedAt === null ? null : iso(b.exhaustedAt),
+    basis: "reported" as const,
+    unpriced_models: b.unpriced,
+  };
+}
+
+// ---- bodies ----
+
+/** `goal`: undefined when left out, null to clear, else an issue or an issue file (422). */
+function goalOf(b: Record<string, unknown>): Session.Goal | null | undefined {
+  if (!("goal" in b)) return undefined;
+  const v = b["goal"];
+  if (v === null) return null;
+  if (typeof v === "object" && !Array.isArray(v)) {
+    const repo: unknown = Reflect.get(v, "repo");
+    const number: unknown = Reflect.get(v, "number");
+    const path: unknown = Reflect.get(v, "path");
+    if (typeof repo === "string" && REPO.test(repo)) {
+      if (
+        typeof number === "number" &&
+        Number.isInteger(number) &&
+        number >= 1 &&
+        path === undefined
+      )
+        return { repo, number };
+      if (
+        typeof path === "string" &&
+        path !== "" &&
+        path.length <= 500 &&
+        number === undefined
+      )
+        return { repo, path };
+    }
+  }
+  throw fail(
+    422,
+    'goal is an issue: {"repo": "owner/name", "number"} or an issue file {"repo", "path"}',
+  );
+}
+
+function messageOf(b: Record<string, unknown>): string | null {
+  const v = b["message"];
+  if (v === undefined || v === null) return null;
+  if (typeof v === "string" && v.length <= MAX_MESSAGE) return v;
+  throw fail(422, `message is text, at most ${String(MAX_MESSAGE)} characters`);
+}
+
+function runnerOf(b: Record<string, unknown>): string | null {
+  const v = b["runner"];
+  if (v === undefined || v === null) return null;
+  if (typeof v === "string" && RUNNER_ID.test(v)) return v;
+  throw fail(422, "runner is a runner's id");
+}
+
+/**
+ * `role` with its `program` (else `fallback`, else the goal's repository): undefined when no role
+ * is given, null to clear it.
+ */
+function roleOf(
+  b: Record<string, unknown>,
+  goal: Session.Goal | null | undefined,
+  fallback: string | undefined,
+): Session.StartBody["role"] | undefined {
+  const role = b["role"];
+  const program = b["program"];
+  if (program !== undefined && program !== null) {
+    if (typeof program !== "string" || !REPO.test(program))
+      throw fail(422, 'program is a repository, "owner/name"');
+  }
+  if (role === undefined) {
+    if (program !== undefined && program !== null)
+      throw fail(422, "program goes with a role");
+    return undefined;
+  }
+  if (role === null) return null;
+  if (typeof role !== "string" || !ROLE.test(role))
+    throw fail(
+      422,
+      "role is a role's name: the file roles/<role>.md in its program",
+    );
+  const repo = typeof program === "string" ? program : (fallback ?? goal?.repo);
+  if (repo === undefined)
+    throw fail(
+      422,
+      "a role is read from its program's repository: give program (owner/name), or a goal there",
+    );
+  return { program: repo, role };
+}
+
+function freshOf(b: Record<string, unknown>): boolean {
+  const v = b["fresh"];
+  if (v === undefined || v === null) return false;
+  if (typeof v === "boolean") return v;
+  throw fail(422, "fresh is true or false");
+}
+
+/** A session id the path names, else 404 before any call. */
+function sessionIdOf(id: string): string {
+  if (!SESSION_ID.test(id)) throw notFound();
+  return id;
+}
+
+/** The agent's live session, which must be `id`: 404 "no such live session" otherwise. */
+async function liveSession(
+  call: RestCall,
+  r: Resolved,
+  id: string,
+): Promise<Session.View> {
+  const s = await SessionClient.getSession(access(call, r), ref(r)).catch(
+    (e: unknown) => {
+      if (e instanceof HttpError && e.status === 404) return undefined;
+      throw e;
+    },
+  );
+  if (s === undefined || s.id !== id || s.state === "ended")
+    throw fail(404, "no such live session");
+  return s;
+}
+
+// ---- handlers ----
+
+async function list(call: RestCall, login: string): Promise<Response> {
+  const q = call.url.searchParams;
+  const perText = q.get("per_page");
+  const per = perText === null ? PAGE : Number(perText);
+  const limit =
+    Number.isInteger(per) && per > 0 ? Math.min(per, MAX_PAGE) : PAGE;
+  const beforeText = q.get("before");
+  const before = beforeText === null ? null : Number(beforeText);
+  if (before !== null && (!Number.isSafeInteger(before) || before < 0))
+    throw fail(422, "before is a session's start time, from a Link");
+  const r = await resolve(call, login, false);
+  const page = await SessionClient.listSessions(access(call, r), ref(r), {
+    before,
+    limit,
+  });
+  const name = await namesOf(call, page.sessions);
+  // Its compact state, from its newest session: the live one, or none.
+  const newest = page.sessions[0];
+  const live =
+    before === null && newest !== undefined && newest.state !== "ended"
+      ? newest
+      : undefined;
+  const headers: Record<string, string> = {};
+  if (page.next !== null) {
+    const next = new URL(call.url);
+    next.searchParams.set("before", String(page.next));
+    next.searchParams.set("per_page", String(limit));
+    headers["link"] = `<${next.href}>; rel="next"`;
+  }
+  const body = {
+    state:
+      live === undefined
+        ? "none"
+        : live.unheardAt !== null && live.state === "running"
+          ? "unheard"
+          : live.state,
+    since: iso(live?.since ?? null),
+    session: live?.id ?? null,
+    sessions: page.sessions.map((s) => sessionOut(r.agent, s, name)),
+    pruned_before: iso(page.prunedBefore),
+  };
+  const response = json(body);
+  for (const [k, v] of Object.entries(headers)) response.headers.set(k, v);
+  return response;
+}
+
+async function start(call: RestCall, login: string): Promise<Response> {
+  const b = await bodyOf(call.request);
+  const goal = goalOf(b);
+  const message = messageOf(b);
+  const runner = runnerOf(b);
+  const fresh = freshOf(b);
+  const role = roleOf(b, goal, undefined);
+  const r = await resolve(call, login, true);
+  const s = await SessionClient.startSession(access(call, r), ref(r), {
+    runner,
+    goal: goal ?? null,
+    message,
+    role: role ?? null,
+    fresh: false,
+    resume: !fresh,
+  });
+  const name = await namesOf(call, [s]);
+  return json(sessionOut(r.agent, s, name), 201);
+}
+
+async function renew(
+  call: RestCall,
+  login: string,
+  id: string,
+): Promise<Response> {
+  const b = await bodyOf(call.request);
+  const goal = goalOf(b);
+  if (goal === null)
+    throw fail(
+      422,
+      "a renewed session keeps its goal unless given one: set it to none with PATCH first",
+    );
+  const message = messageOf(b);
+  const runner = runnerOf(b);
+  const r = await resolve(call, login, true);
+  const old = await liveSession(call, r, id);
+  const role = roleOf(b, goal, old.guide?.program);
+  // auth carries the old session's goal and role over unless given them.
+  const s = await SessionClient.startSession(access(call, r), ref(r), {
+    runner,
+    goal: goal ?? null,
+    message,
+    role: role ?? null,
+    fresh: true,
+    resume: false,
+  });
+  const name = await namesOf(call, [s]);
+  return json(sessionOut(r.agent, s, name), 201);
+}
+
+async function patch(
+  call: RestCall,
+  login: string,
+  id: string,
+): Promise<Response> {
+  const b = await bodyOf(call.request);
+  if (!("goal" in b) && !("role" in b))
+    throw fail(422, "goal or role is required (null clears it)");
+  const goal = goalOf(b);
+  const message = messageOf(b);
+  const r = await resolve(call, login, true);
+  const live = await liveSession(call, r, id);
+  if (goal !== undefined) {
+    const s = await SessionClient.setSessionGoal(access(call, r), ref(r), {
+      goal,
+      message,
+    });
+    const name = await namesOf(call, [s]);
+    // An asleep session is woken to hear it (auth queues the wake).
+    return json({
+      ...sessionOut(r.agent, s, name),
+      waking: live.state === "asleep",
+    });
+  }
+  const role = roleOf(b, live.goal, live.guide?.program) ?? null;
+  const s = await SessionClient.setSessionRole(access(call, r), ref(r), {
+    role,
+  });
+  const name = await namesOf(call, [s]);
+  return json(sessionOut(r.agent, s, name));
+}
+
+async function stop(
+  call: RestCall,
+  login: string,
+  id: string,
+): Promise<Response> {
+  const r = await resolve(call, login, true);
+  await liveSession(call, r, id);
+  await SessionClient.stopSession(access(call, r), ref(r));
+  return json({ id, state: "stopping" }, 202);
+}
+
+async function wake(
+  call: RestCall,
+  login: string,
+  id: string,
+): Promise<Response> {
+  const r = await resolve(call, login, true);
+  await liveSession(call, r, id);
+  await SessionClient.wakeSession(access(call, r), ref(r));
+  return json({ id, waking: true }, 202);
+}
+
+/** A whole number from text of at most `digits` digits, else undefined. */
+function wholeOf(text: string, digits: number): number | undefined {
+  return new RegExp(`^\\d{1,${String(digits)}}$`).test(text)
+    ? Number(text)
+    : undefined;
+}
+
+/**
+ * A page of the session's transcript from byte `offset` (newline-delimited JSON, as its harness
+ * wrote it), and `Link: <…?offset=N>; rel="next"` while there's more stored. auth bounds the page
+ * (transcript-ops.ts).
+ */
+async function transcript(
+  call: RestCall,
+  login: string,
+  id: string,
+): Promise<Response> {
+  const q = call.url.searchParams;
+  const from = wholeOf(q.get("offset") ?? "0", 15);
+  if (from === undefined) throw fail(422, "offset is a byte in the transcript");
+  const limitText = q.get("limit");
+  const limit = limitText === null ? undefined : wholeOf(limitText, 8);
+  if (limit === 0 || (limitText !== null && limit === undefined))
+    throw fail(422, "limit is a number of bytes, at least 1");
+  const r = await resolve(call, login, false);
+  const page = await SessionClient.getTranscript(access(call, r), ref(r), id, {
+    from,
+    limit,
+  });
+  const headers = new Headers({
+    "content-type": "application/x-ndjson",
+    // The transcript's, not the page's: closed, it takes no more. `Link` says whether pages remain.
+    "x-githost-transcript-complete": String(page.final),
+  });
+  if (page.next !== null) {
+    const more = new URL(call.url);
+    more.searchParams.set("offset", String(page.next));
+    headers.set("link", `<${more.href}>; rel="next"`);
+  }
+  return new Response(page.text, { headers });
+}
+
+/** A count main's report took, 0 when left out. */
+function countOf(m: object, k: string): number {
+  const v: unknown = Reflect.get(m, k);
+  if (v === undefined || v === null) return 0;
+  if (typeof v === "number" && Number.isSafeInteger(v) && v >= 0) return v;
+  throw fail(422, `${k} is a count, 0 or more`);
+}
+
+/** One turn of main's report, in auth's terms; auth checks the bounds (usage-ops.ts). */
+function turnOf(v: unknown): Session.Turn {
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    throw fail(422, "each turn is an object");
+  const turn: unknown = Reflect.get(v, "turn");
+  const state: unknown = Reflect.get(v, "state");
+  const at: unknown = Reflect.get(v, "at");
+  const usage: unknown = Reflect.get(v, "usage") ?? [];
+  if (typeof turn !== "string")
+    throw fail(422, "turn is the turn's id, at most 200 characters");
+  if (state !== "working" && state !== "idle")
+    throw fail(422, 'state is "working" or "idle"');
+  const when = typeof at === "string" ? Date.parse(at) : Number.NaN;
+  if (Number.isNaN(when))
+    throw fail(422, "at is when the turn ended, ISO 8601");
+  if (!Array.isArray(usage)) throw fail(422, "usage is a list of models");
+  return {
+    turn,
+    state,
+    at: when,
+    usage: usage.map((u: unknown): Session.ModelTokens => {
+      if (typeof u !== "object" || u === null || Array.isArray(u))
+        throw fail(422, "each usage is an object");
+      const model: unknown = Reflect.get(u, "model");
+      if (typeof model !== "string") throw fail(422, "model is the model's id");
+      return {
+        model,
+        input: countOf(u, "input_tokens"),
+        output: countOf(u, "output_tokens"),
+        cacheCreation: countOf(u, "cache_creation_input_tokens"),
+        cacheRead: countOf(u, "cache_read_input_tokens"),
+      };
+    }),
+  };
+}
+
+/**
+ * The agent's own report of what its harness used: only the agent itself, and with a session token
+ * only that session's (auth's usage-ops.ts requireReporter). `login` undefined: the caller's own.
+ */
+async function usage(
+  call: RestCall,
+  login: string | undefined,
+  id: string,
+): Promise<Response> {
+  const b = await bodyOf(call.request);
+  const turns = b["turns"];
+  if (!Array.isArray(turns))
+    throw fail(422, "turns is a list of the session's turns");
+  const parsed = turns.map(turnOf);
+  let r: Resolved;
+  if (login === undefined) {
+    const caller = await callerOf(call, WRITE_METER);
+    if (caller.seal === undefined || caller.principal === undefined)
+      throw new HttpError({
+        status: 401,
+        type: "unauthenticated",
+        message: "Requires authentication",
+      });
+    r = {
+      seal: caller.seal,
+      callerId: caller.principal.id,
+      callerLogin: caller.principal.login,
+      agentId: caller.principal.id,
+      agent: caller.principal.login,
+    };
+  } else r = await resolve(call, login, true);
+  const out = await SessionClient.reportUsage(access(call, r), ref(r), {
+    session: id,
+    turns: parsed,
+  });
+  return json({
+    exhausted: out.budget.exhaustedAt !== null,
+    budget: budgetOut(out.budget),
+  });
+}
+
+const notAllowed = (): HttpError =>
+  new HttpError({ status: 405, type: "method", message: "Method Not Allowed" });
+
+/**
+ * `rest`: the path past `/sessions`, as segments.
+ *
+ * @route GET /api/v3/users/:agent/sessions
+ * @route POST /api/v3/users/:agent/sessions
+ * @route PATCH /api/v3/users/:agent/sessions/:session_id
+ * @route POST /api/v3/users/:agent/sessions/:session_id/renew
+ * @route POST /api/v3/users/:agent/sessions/:session_id/stop
+ * @route POST /api/v3/users/:agent/sessions/:session_id/wake
+ * @route GET /api/v3/users/:agent/sessions/:session_id/transcript
+ * @route POST /api/v3/users/:agent/sessions/:session_id/usage
+ */
+async function sessionsRoute(
+  call: RestCall,
+  agent: string,
+  rest: readonly string[],
+): Promise<Response> {
+  const m = call.request.method;
+  const [idText, act, ...more] = rest;
+  if (idText === undefined) {
+    if (m === "GET") return await list(call, agent);
+    if (m === "POST") return await start(call, agent);
+    throw notAllowed();
+  }
+  if (more.length > 0) throw notFound();
+  const id = sessionIdOf(idText);
+  if (act === undefined) {
+    if (m === "PATCH") return await patch(call, agent, id);
+    throw notAllowed();
+  }
+  if (act === "transcript") {
+    if (m === "GET") return await transcript(call, agent, id);
+    throw notAllowed();
+  }
+  if (m !== "POST") throw notAllowed();
+  if (act === "renew") return await renew(call, agent, id);
+  if (act === "stop") return await stop(call, agent, id);
+  if (act === "wake") return await wake(call, agent, id);
+  if (act === "usage") return await usage(call, agent, id);
+  throw notFound();
+}
+
+/** @route POST /api/v3/user/sessions/:session_id/usage */
+async function ownUsage(call: RestCall, id: string): Promise<Response> {
+  if (call.request.method !== "POST") throw notAllowed();
+  return await usage(call, undefined, sessionIdOf(id));
+}
+
+export { ownUsage, sessionsRoute };
