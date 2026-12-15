@@ -144,7 +144,7 @@ function index(
 function full(
   builtFrom: string,
   issues: CodeRecordIssues | null,
-): CodeRecordAnswer {
+): Extract<CodeRecordAnswer, { projects: unknown[] }> {
   return {
     githost: true,
     config: { tree: null, parsed: { keys: {}, warnings: [] } },
