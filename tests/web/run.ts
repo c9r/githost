@@ -1438,12 +1438,47 @@ try {
           { auth: `Bearer ${ada.token}`, body: { permission: "push" } },
         );
         const assigned = heard("Warm the cache");
-        await api("POST", `/api/v3/repos/${repo.full_name}/issues`, {
+        const issues = `/api/v3/repos/${repo.full_name}/issues`;
+        const asked = Date.now();
+        const warm = await api<{ number: number }>("POST", issues, {
           auth: `Bearer ${ada.token}`,
           body: { title: "Warm the cache", assignees: [agent.login] },
         });
         const line = await assigned;
+        const took = Date.now() - asked;
         expect(line.includes("assigned to you"), `no reason: ${line}`);
+        // An agent with nothing else to do is waiting for this.
+        expect(took < 10_000, `the assignment took ${String(took)} ms`);
+        console.log(
+          `INFO an assignment reached the session in ${String(took)} ms`,
+        );
+        // Read, then commented on with no mention: the line says so, and how many.
+        const opened = await s.client.callTool({
+          name: "issue",
+          arguments: { repo: repo.full_name, number: warm.number },
+        });
+        expect(
+          opened.isError !== true,
+          `issue: ${JSON.stringify(opened.content)}`,
+        );
+        const comments = heard("Warm the cache");
+        for (const body of ["Start with the index.", "Then the packs."])
+          await api("POST", `${issues}/${String(warm.number)}/comments`, {
+            auth: `Bearer ${ada.token}`,
+            body: { body },
+          });
+        const talk = await comments;
+        expect(talk.includes("2 comments"), `not what changed: ${talk}`);
+        // Taken back before it settled: never heard of.
+        const mistake = await api<{ number: number }>("POST", issues, {
+          auth: `Bearer ${ada.token}`,
+          body: { title: "Wrong one", assignees: [agent.login] },
+        });
+        await api("PATCH", `${issues}/${String(mistake.number)}`, {
+          auth: `Bearer ${ada.token}`,
+          body: { assignees: [] },
+        });
+        await new Promise((done) => setTimeout(done, 5_000));
         // Acknowledged: nothing is left to offer.
         const left = await s.client.callTool({
           name: "take_delivery",
