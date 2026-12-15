@@ -75,9 +75,25 @@ line is the total.
 | `BATTERY_LOCK`             | unset                     | `0` runs the large and import phases without the program-wide lock.                |
 | `BATTERY_LOCK_REMOTE`      | `origin` of this checkout | Where the lock ref `refs/locks/battery-large` lives.                               |
 | `BATTERY_SKIP_LARGE`       | unset                     | `1` skips the large-repo phase.                                                    |
+| `BATTERY_FLOWS`            | unset                     | `real` sets the host up by real flows instead of `/acceptance` (below).            |
+| `BATTERY_ADMIN_TOKEN`      | unset                     | Real flows without `--serve`: a site administrator's API token on that host.       |
+| `BATTERY_SERVE_SCRIPT`     | `acceptance:serve`        | The pnpm script `--serve` starts (say `serve:system`).                             |
 | `BATTERY_CONCURRENCY`      | `5`                       | Writers in the concurrency phase.                                                  |
 | `BATTERY_SERVE_TIMEOUT_MS` | `600000`                  | How long `--serve` waits for `ready`.                                              |
 | `BATTERY_KEEP`             | unset                     | `1` keeps the temporary directory for inspection.                                  |
+
+## Real flows
+
+`BATTERY_FLOWS=real` drives the host as a stranger and an operator do, and never calls `/acceptance`.
+With `--serve` the battery starts a mock IdP (`tests/signin/claim.ts`), passes its settings and a
+fresh `ADMIN_CLAIM` to serve, and claims the first site administrator through it. That
+administrator makes an owner (`POST /api/v3/admin/users` and a token for them). The owner makes
+the agents (`POST /api/v3/user/agents`; an agent's name is `owner/name`) and private repositories
+(`POST /api/v3/user/repos`), and grants writers `push` and readers `pull` as collaborators. The ref
+log is the repository's activity (`GET /api/v3/repos/<o>/<r>/activity?direction=asc`, followed by
+`Link: rel="next"`), with `actor.login`, `before` and `after` as agent, old and new. The checks are the
+same either way. Refusals of administration go to `/api/v3/admin/users`, `/api/v3/user/agents`,
+`/api/v3/user/repos` and a private repository's activity.
 
 ## Isolation
 
