@@ -23,12 +23,11 @@ export interface Config {
   signin?: SigninConfig;
   /** Web Push (docs/selfhost/push.md): the contact push services may reach the operator at. */
   push?: { subject?: string };
-  rateLimitNamespace?: string | number;
   /**
-   * The event shards an instance had until 2026-12: their queues drain, then this goes
-   * (scripts/selfhost/render.ts drainShards, docs/selfhost/upgrading.md). Nothing is sharded now.
+   * Rate limiter namespaces by binding (AnonLimiter, CredentialLimiter), when the account's own
+   * limiters need other ids than the Workers' resources.ts give them.
    */
-  eventShards?: number;
+  rateLimitNamespaces?: Record<string, string | number>;
   /**
    * The gateway's optional settings, as Worker vars (docs/selfhost/deploy.md, "Optional
    * settings"): PLANS, CI_MAX_INFLIGHT_DISPATCHES, ENGINE_IDLE_MS and the like. Never a secret.

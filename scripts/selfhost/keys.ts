@@ -80,7 +80,11 @@ export function rotateRing(kind: SecretKind, ring: string): string {
   const n = Math.max(
     0,
     ...old.map((e) =>
-      e.kid.startsWith(prefix) ? Number(e.kid.slice(prefix.length)) || 0 : 0,
+      e.kid.startsWith(prefix)
+        ? /^\d+$/.test(e.kid.slice(prefix.length))
+          ? Number(e.kid.slice(prefix.length))
+          : 0
+        : 0,
     ),
   );
   return JSON.stringify([kind.make(`${prefix}${n + 1}`), ...old]);

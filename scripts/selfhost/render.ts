@@ -7,7 +7,10 @@
 // the secrets each Worker declares. Nothing here names a Worker, a database or a queue: they're
 // read from the data, so a Worker or a resource added there is provisioned on the next run.
 import { RESOURCES } from "../../config/all-resources.ts";
-import type { WorkerInstance, WorkerResources } from "../../config/resources.ts";
+import type {
+  WorkerInstance,
+  WorkerResources,
+} from "../../config/resources.ts";
 import { WORKERS, type Role } from "../../config/workers.ts";
 import type { SigninConfig } from "./config.ts";
 
@@ -25,7 +28,7 @@ export interface Provision {
   r2: string[];
   kv: string[];
   queues: string[];
-  images: { className: string; key: string; dockerfile: string }[];
+  images: { role: Role; className: string; key: string; dockerfile: string }[];
 }
 
 export function provisionOf(res: Record<Role, WorkerResources>): Provision {
@@ -48,7 +51,12 @@ export function provisionOf(res: Record<Role, WorkerResources>): Provision {
       if (c.deadLetterQueue !== undefined) queues.add(c.deadLetterQueue);
     }
     for (const c of r.containers)
-      p.images.push({ className: c.className, key: c.key, dockerfile: c.dockerfile });
+      p.images.push({
+        role: w.role,
+        className: c.className,
+        key: c.key,
+        dockerfile: c.dockerfile,
+      });
   }
   p.queues = [...queues];
   return p;
@@ -135,7 +143,10 @@ export function resolveWorkers(
         r2: r.r2.map((b) => ({ ...b, name: rn(b.name) })),
         kv: r.kv.map((k) => ({ ...k, name: rn(k.name), id: id(rn(k.name)) })),
         queues: {
-          producers: r.queues.producers.map((p) => ({ ...p, queue: rn(p.queue) })),
+          producers: r.queues.producers.map((p) => ({
+            ...p,
+            queue: rn(p.queue),
+          })),
           consumers: r.queues.consumers.map((c) => ({
             ...c,
             queue: rn(c.queue),
@@ -146,7 +157,11 @@ export function resolveWorkers(
         },
         containers: r.containers.map((c) => {
           const ref = o.images[`${c.className}/${c.key}`] ?? "";
-          return { ...c, name: rn(c.name), ...(ref !== "" ? { image: ref } : {}) };
+          return {
+            ...c,
+            name: rn(c.name),
+            ...(ref !== "" ? { image: ref } : {}),
+          };
         }),
         ratelimits: r.ratelimits.map((l) => {
           const ns = o.rateLimitNamespaces?.[l.binding] ?? "";

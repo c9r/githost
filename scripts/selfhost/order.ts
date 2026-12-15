@@ -39,7 +39,9 @@ export function deployOrder<T extends string>(
   for (const [from, tos] of edges)
     for (const to of tos)
       if (!edges.has(to))
-        throw new Error(`${from} binds ${to}, which this instance doesn't deploy`);
+        throw new Error(
+          `${from} binds ${to}, which this instance doesn't deploy`,
+        );
   const order: T[] = [];
   const state = new Map<T, "visiting" | "done">();
   const visit = (n: T, path: T[]) => {

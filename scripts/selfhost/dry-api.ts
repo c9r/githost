@@ -48,6 +48,8 @@ export interface DryState {
     }
   >;
   queues: string[];
+  /** KV namespaces, by title. */
+  kv?: string[];
   workers: Record<string, { secrets: string[]; deploys?: number }>;
   /** R2 isn't enabled on the account: every R2 call fails as Cloudflare's does (10042). Tests set it. */
   r2Disabled?: boolean;
@@ -393,6 +395,31 @@ export async function startDryApi({
         state.queues = state.queues.filter((x) => x !== q);
         save();
         return { result: null };
+      }
+    }
+
+    // KV namespaces
+    if (seg[0] === "storage" && seg[1] === "kv" && seg[2] === "namespaces") {
+      const kv = (state.kv ??= []);
+      if (seg[3] === undefined && method === "GET") {
+        rec("read");
+        return {
+          result: kv.map((title) => ({ id: queueId(`kv:${title}`), title })),
+          info: page(kv.length),
+        };
+      }
+      if (seg[3] === undefined && method === "POST") {
+        rec("create");
+        const { title } = json<{ title: string }>();
+        if (kv.includes(title))
+          throw new ApiError(
+            400,
+            10014,
+            "A namespace with this account ID and title already exists.",
+          );
+        kv.push(title);
+        save();
+        return { result: { id: queueId(`kv:${title}`), title } };
       }
     }
 

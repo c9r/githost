@@ -13,6 +13,9 @@
 //
 // Every step finds what exists before creating anything, so rerunning is safe, and rerunning after
 // `git pull` is the upgrade. It talks to Cloudflare only through `cf` (scripts/selfhost/cf.ts).
+// It names no Worker and no resource: the Workers are config/workers.ts's, and what each owns is
+// its own resources.ts (scripts/selfhost/render.ts reads both), so a Worker, a database or a
+// binding added there is provisioned, built and deployed, in the right order, on the next run.
 // In order:
 //   1. the instance's settings (githost.config.jsonc: asked for once, then read)
 //   2. the Cloudflare account (cf auth whoami), and the version the instance runs: refuses to go
@@ -20,25 +23,25 @@
 //      logins this release reserves (scripts/selfhost/reserved.ts); then the preflight, read-only
 //      (scripts/selfhost/preflight.ts): refuses uncommitted changes to tracked files, an account
 //      without R2, and a first deploy onto a hostname that already has a DNS record; warns off a
-//      release tag, or when the hostname's zone isn't on Cloudflare's nameservers
-//   3. build what the gateway bundles: wire.wasm and the MCP views
-//   4. D1 databases, the R2 bucket and its lifecycle rules, queues (all read from
-//      apps/gateway/resources.ts, so a resource added there is created next run)
-//   5. container images: CI's prebuilt image for this checkout, copied into the account's registry
+//      release tag, or when a hostname's zone isn't on Cloudflare's nameservers
+//   3. build what the Workers bundle: wire.wasm and the MCP views
+//   4. D1 databases, R2 buckets and their lifecycle rules, KV namespaces, queues
+//   5. container images: CI's prebuilt images for this checkout, copied into the account's registry
 //      and pinned by digest (or built with Docker, --images docker)
-//   6. resolve the instance (scripts/selfhost/instance.ts: what both Workers' cloudflare.config.ts
-//      read); generate the secrets that don't exist yet; build the web UI for it
-//   7. apply D1 migrations, then `cf deploy` the gateway and the web UI (Durable Objects and
-//      containers deploy with the gateway)
-//   8. migrate: ask the deployed gateway to bring every store's schema up to date
-//   9. record the version it deployed (in the instance's bucket), print the URL, the first-admin
-//      claim link, and what to register with sign-in providers
+//   6. each Worker's secrets (scripts/selfhost/keys.ts makes them; the secrets folder keeps them),
+//      the vars derived from them (the public keys), and the instance file every Worker's
+//      cloudflare.config.ts reads (scripts/selfhost/instance.ts)
+//   7. build every Worker for the instance; the order they deploy in is read from what each build
+//      binds, leaves first (scripts/selfhost/order.ts: a cycle is refused); apply D1 migrations;
+//      `cf deploy` each Worker in that order
+//   8. record the version it deployed (in the instance's packs bucket), print the URL, the
+//      first-admin claim link, and what to register with sign-in providers
 //
 // --dry-run runs all of it with the real `cf` against a stand-in for Cloudflare's API on loopback
 // (scripts/selfhost/dry-api.ts) and a local stand-in registry, and deploys with `cf deploy
-// --dry-run`, which builds and checks each Worker: everything short of uploading. Its pretend
-// account persists in .cloudflare/selfhost-dry-run.json, so a second dry run shows what a rerun
-// would do (nothing new).
+// --dry-run`, which checks each built Worker: everything short of uploading. Its pretend account
+// persists in .cloudflare/selfhost-dry-run.json, so a second dry run shows what a rerun would do
+// (nothing new).
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -51,10 +54,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import {
-  resources as gatewayResources,
-  type GatewayResources,
-} from "../apps/gateway/resources.ts";
+import { WORKERS, edgesIn, workerSpec, type Role } from "../config/workers.ts";
 import { parseArgs } from "node:util";
 import {
   DEFAULTS,
@@ -69,7 +69,8 @@ import {
   type Config,
   type SigninConfig,
 } from "./selfhost/config.ts";
-import { vapidKeysSync } from "./vapid-keys.ts";
+import { KINDS, makeSecret, publicKeys, rotateRing } from "./selfhost/keys.ts";
+import { BUILT, builtEdges, deployOrder } from "./selfhost/order.ts";
 import { startRegistry } from "./selfhost/dry-registry.ts";
 import {
   copyImage,
@@ -79,26 +80,23 @@ import {
   root,
 } from "./selfhost/images.ts";
 import {
-  GATEWAY,
-  WEB,
-  drainShards,
+  hostOf,
+  productionResources,
+  provisionOf,
   renamer,
-  resolveInstance,
-  resourcesOf,
+  resolveWorkers,
+  signinVars,
   varsRefusal,
 } from "./selfhost/render.ts";
 import type { Instance } from "./selfhost/instance.ts";
 import type { LifecycleRule } from "./selfhost/dry-api.ts";
 import { INSTANCE_ENV } from "./selfhost/instance.ts";
 import {
-  NOT_KEPT,
   defaultSecretsDir,
   inside,
   keepSecrets,
   loadSecrets,
 } from "./selfhost/secrets.ts";
-import { startSyncStandIn } from "./selfhost/dry-sync.ts";
-import { StillFilling, migrate } from "./selfhost/migrate.ts";
 import {
   unused,
   usedBefore,
@@ -137,7 +135,6 @@ import {
   realCf,
   said,
   type CfResult,
-  type Deploy,
   type RunOptions,
 } from "./selfhost/cf.ts";
 
@@ -145,30 +142,36 @@ type Registry = Awaited<ReturnType<typeof startRegistry>>;
 
 const CF_REGISTRY = "registry.cloudflare.com";
 
-/** R2 lifecycle rules for the packs bucket (docs/selfhost/deploy.md, "Packs" and "CI logs"). */
-const LIFECYCLE = [
-  // Temporary fetch packs a failed response left behind.
-  { name: "expire-fetch-tmp", prefix: "tmp/", days: 1 },
-  // Live CI log parts, which nothing deletes by request (whole logs stay).
-  { name: "expire-ci-live", prefix: "ci/live/", days: 7 },
-];
+/** The bucket the deploy record lives in (the engine's packs: every instance has it). */
+const RECORD_BUCKET = "githost-packs";
 
-/** Secrets the command makes itself. Each is generated only when the Worker doesn't have it yet. */
-const GENERATED: Record<string, () => string> = {
-  INTERNAL_SECRET: () => randomBytes(32).toString("hex"),
-  AUTH_SECRET: () => randomBytes(32).toString("base64"),
-  JOB_TOKEN_KEYS: () =>
-    JSON.stringify([{ kid: "k1", key: randomBytes(32).toString("base64") }]),
-  // Web Push's key pair (docs/selfhost/push.md): made once, kept forever; a new one unsubscribes every device.
-  VAPID_KEYS: () => JSON.stringify(vapidKeysSync()),
+/** The D1 database whose accounts table holds the logins this release may reserve. */
+const ACCOUNTS_DB = "directory";
+
+/** R2 lifecycle rules, by bucket (docs/selfhost/deploy.md, "Packs" and "CI logs"). */
+const LIFECYCLE: Record<
+  string,
+  { name: string; prefix: string; days: number }[]
+> = {
+  "githost-packs": [
+    // Temporary fetch packs a failed response left behind.
+    { name: "expire-fetch-tmp", prefix: "tmp/", days: 1 },
+    // Live CI log parts, which nothing deletes by request (whole logs stay).
+    { name: "expire-ci-live", prefix: "ci/live/", days: 7 },
+  ],
 };
 
-/** What --rotate can replace: the generated secrets, the claim and the acceptance token. */
+/** What --rotate can replace: the keys that rotate in one deploy, the claim and the acceptance token. */
 const ROTATABLE = [
-  ...Object.keys(GENERATED),
+  ...Object.entries(KINDS)
+    .filter(([, k]) => k.noRotate === undefined)
+    .map(([n]) => n),
   "ADMIN_CLAIM",
   "ACCEPTANCE_TOKEN",
 ];
+
+/** Secrets the operator gives, when they use what needs them; never asked for (Stripe's). */
+const OPTIONAL_GIVEN = ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"];
 
 /** Sign-in providers: the config block, its client secret's name, its callback path. */
 const PROVIDERS: {
@@ -207,8 +210,6 @@ const { values: flags } = parseArgs({
     "new-claim": { type: "boolean", default: false },
     rotate: { type: "string", multiple: true, default: [] },
     config: { type: "string", default: join(root, "githost.config.jsonc") },
-    // The gateway's resources as JSON, in place of apps/gateway/resources.ts's (tests).
-    resources: { type: "string" },
     state: {
       type: "string",
       default: join(root, ".cloudflare/selfhost-dry-run.json"),
@@ -226,7 +227,7 @@ const { values: flags } = parseArgs({
 });
 
 const dryRun = flags["dry-run"];
-// The selfhost suite's quick runs (a dry run only): no web build and no `cf deploy --dry-run`,
+// The selfhost suite's quick runs (a dry run only): no Worker builds and no `cf deploy --dry-run`,
 // each deploy recorded as if checked. Its first runs check both in full.
 const quickDryRun =
   dryRun && process.env.GITHOST_SELFHOST_DEPLOY_CHECK === "skip";
@@ -296,11 +297,14 @@ if (!validPrefix(cfg.prefix))
   );
 if (!["prebuilt", "docker"].includes(cfg.images.from))
   fail(`images.from must be "prebuilt" or "docker", not "${cfg.images.from}".`);
-for (const k of flags.rotate)
+for (const k of flags.rotate) {
+  const why = KINDS[k]?.noRotate;
+  if (why !== undefined) fail(`--rotate ${k}: ${why}.`);
   if (!ROTATABLE.includes(k))
     fail(
       `--rotate ${k}: only ${ROTATABLE.join(", ")} (a provider's client secret comes from the provider: docs/selfhost/index.md, "Rotating secrets").`,
     );
+}
 if (flags.rotate.includes("ACCEPTANCE_TOKEN") && !cfg.acceptance)
   fail(
     "--rotate ACCEPTANCE_TOKEN: the acceptance interface is off (--acceptance turns it on).",
@@ -312,14 +316,19 @@ if (pushSubject !== "" && !validPushSubject(pushSubject))
   );
 if (cfg.hooks !== undefined && typeof cfg.hooks !== "boolean")
   fail(`hooks must be true or false, not ${JSON.stringify(cfg.hooks)}.`);
-const varsWrong = varsRefusal(cfg.vars);
+const prod = productionResources();
+const varsWrong = varsRefusal(
+  cfg.vars,
+  new Set(Object.values(prod).flatMap((r) => r.secrets)),
+);
 if (varsWrong !== undefined) fail(varsWrong);
 const rotate = new Set(flags.rotate);
 if (rotate.has("VAPID_KEYS"))
   say(
     "  --rotate VAPID_KEYS: every device subscribed to push stops getting notifications until its owner turns them on again (Settings › Notifications).",
   );
-const origin = `https://${cfg.host}`;
+const host: string = cfg.host;
+const origin = `https://${host}`;
 const rn = renamer(cfg.prefix);
 say(
   `  ${origin}, resources named ${cfg.prefix}-*, images ${cfg.images.from === "prebuilt" ? `from ${cfg.images.source}` : "built with Docker"}`,
@@ -409,28 +418,10 @@ process.on("exit", () => {
 });
 
 try {
-  // An instance with eventShards from before one queue each: its shard queues drain through
-  // consumers of their own, kept like the template's queues until eventShards goes.
-  const resourcesFlag = given(flags.resources);
-  const { resources: template, draining } = drainShards(
-    resourcesFlag !== undefined
-      ? (JSON.parse(readFileSync(resourcesFlag, "utf8")) as GatewayResources)
-      : gatewayResources("production"),
-    cfg.eventShards,
-  );
-  const templateName =
-    resourcesFlag !== undefined
-      ? relative(root, resourcesFlag)
-      : "apps/gateway/resources.ts";
-  if (draining.length > 0)
-    say(
-      `\n  ⚠ eventShards is set: githost no longer shards its queues, so nothing sends to ${draining
-        .map(rn)
-        .join(
-          ", ",
-        )}.\n    Their consumers stay while they drain. Once each shows no backlog (dashboard › Queues),\n    remove eventShards from ${flags.config} and run again: their consumers go, and the queues are listed as unused (--prune deletes them).`,
-    );
-  const res = resourcesOf(template);
+  const prov = provisionOf(prod);
+  const roles = WORKERS.map((w) => w.role);
+  const nameOf = (role: Role) => rn(`githost-${role}`);
+  const dirOf = (role: Role) => join(root, workerSpec(role).dir);
   const created: string[] = [];
   const failed = (args: string[], r: CfResult): never =>
     fail(`cf ${args.join(" ")} failed:\n${said(r)}`);
@@ -444,6 +435,7 @@ try {
     "put",
     "delete",
     "update",
+    "apply",
   ]);
   const prefetch = (args: string[]) => {
     if (!ahead.has(args.join("\0"))) ahead.set(args.join("\0"), cf.run(args));
@@ -487,14 +479,11 @@ try {
     fail(
       "this isn't a git checkout of githost: the version it deploys comes from git.",
     );
-  const [r2] = res.r2;
-  if (r2 === undefined)
+  if (!prov.r2.includes(RECORD_BUCKET))
     fail(
-      `${templateName} declares no R2 bucket: the deploy record lives in one.`,
+      `no Worker declares the R2 bucket ${RECORD_BUCKET}: the deploy record lives in it.`,
     );
-  const bucket = rn(r2);
-  const gatewayName = rn(GATEWAY);
-  const webName = rn(WEB);
+  const bucket = rn(RECORD_BUCKET);
   const recordPath = `${bucket}/${RECORD_KEY}`;
   const recordArgs = [
     "r2",
@@ -513,25 +502,26 @@ try {
     worker,
   ];
   const d1ListArgs = (name: string) => ["d1", "list", "--name", name];
-  const queuesArgs = (page: number) => [
-    "queues",
-    "list",
+  const pageArgs = (cmd: string[], page: number) => [
+    ...cmd,
     "--page",
     String(page),
     "--per-page",
     "100",
   ];
+  const QUEUES_LIST = ["queues", "list"];
+  const KV_LIST = ["kv", "namespaces", "list"];
   for (const args of [
     ["r2", "buckets", "list"],
     recordArgs,
-    secretsArgs(gatewayName),
-    secretsArgs(webName),
-    ...res.d1.map((d) => d1ListArgs(rn(d.name))),
-    ...res.r2.flatMap((b) => [
+    ...roles.map((r) => secretsArgs(nameOf(r))),
+    ...prov.d1.map((d) => d1ListArgs(rn(d.name))),
+    ...prov.r2.flatMap((b) => [
       ["r2", "buckets", "get", rn(b)],
       ["r2", "buckets", "lifecycle", "get", rn(b)],
     ]),
-    queuesArgs(1),
+    pageArgs(QUEUES_LIST, 1),
+    pageArgs(KV_LIST, 1),
   ])
     prefetch(args);
   // Read-only, and first: without R2 every R2 call fails, the record's read below included (2c says so).
@@ -565,15 +555,19 @@ try {
     } else if (!isNotFound(r))
       fail(`cf r2 objects get ${recordPath} failed:\n${said(r)}`);
   }
-  /** The gateway's secrets' names, or undefined when it doesn't exist yet. */
-  const secretsOf = async (
-    worker: string,
-  ): Promise<Set<string> | undefined> => {
-    const list = await found<{ name: string }[]>(secretsArgs(worker));
-    return list === undefined ? undefined : new Set(list.map((x) => x.name));
-  };
-  const gwSecretsBefore = await secretsOf(gatewayName);
-  const instanceExists = deployed !== null || gwSecretsBefore !== undefined;
+  /** Each Worker's secrets' names, or undefined for a Worker that doesn't exist yet. */
+  const before = new Map<Role, Set<string> | undefined>();
+  for (const role of roles) {
+    const list = await found<{ name: string }[]>(secretsArgs(nameOf(role)));
+    before.set(
+      role,
+      list === undefined ? undefined : new Set(list.map((x) => x.name)),
+    );
+  }
+  const has = (role: Role, secret: string) =>
+    before.get(role)?.has(secret) === true;
+  const instanceExists =
+    deployed !== null || [...before.values()].some((s) => s !== undefined);
   // Tests name their own stops (a dry run only), since this repository's tags are what they are.
   const stopsEnv = given(process.env.GITHOST_SELFHOST_STOPS);
   const stops: (string | Stop)[] =
@@ -589,8 +583,8 @@ try {
   });
   for (const n of verdict.notes ?? []) say(`  ${n}`);
   if (!verdict.ok) fail(verdict.message);
-  // Accounts that hold a login this release reserves: one D1 query on the accounts read copy.
-  const accountsDb = res.d1.find((d) => d.binding === "accounts");
+  // Accounts that hold a login this release reserves: one D1 query on the accounts database.
+  const accountsDb = prov.d1.find((d) => d.binding === ACCOUNTS_DB);
   const accountsDbId =
     instanceExists && accountsDb !== undefined
       ? (await d1ByName(rn(accountsDb.name)))?.uuid
@@ -604,7 +598,7 @@ try {
         fail(refusal);
       if (refusal !== undefined)
         say(`  ⚠ --accept-reserved: ${refusal.split("\n")[0]}`);
-      // Its writer Durable Object creates the table on first use: none yet holds no logins.
+      // No accounts table yet holds no logins.
     } else if (!isNotFound(q) && !/no such table: accounts\b/.test(said(q)))
       fail(
         `cf d1 query ${rn(accountsDb.name)} (accounts holding reserved logins) failed:\n${said(q)}`,
@@ -618,11 +612,18 @@ try {
   // ---- 2c. Preflight: what would stop the run partway, or shouldn't deploy, said before anything is built ----
 
   step("Preflight");
+  // Every public Worker's hostname: the instance's own, and those under it (api.<host>).
+  const hosts = WORKERS.flatMap((w) =>
+    w.host !== undefined ? [hostOf(w.host, host)] : [],
+  );
   const findings = [
     ...checkCheckout(git, { dryRun }),
     checkR2(r2List, `${accountName} (${cfg.accountId})`),
-    ...(await checkHostname(cfg.host, lookup, { first: !instanceExists })),
   ];
+  for (const h of hosts)
+    findings.push(
+      ...(await checkHostname(h, lookup, { first: !instanceExists })),
+    );
   for (const l of findingLines(findings)) say(`  ${l}`);
   const refusals = findings.filter((f) => f.level === "refuse");
   if (refusals.length > 0)
@@ -633,7 +634,7 @@ try {
   // ---- 3. Build ----
 
   if (!flags["no-build"]) {
-    step("Building wire.wasm and the MCP views (the gateway bundles both)");
+    step("Building wire.wasm and the MCP views (the Workers bundle both)");
     const { buildWasm, buildViews, lock, all } = await import("./build.ts");
     const unlock = await lock();
     try {
@@ -646,43 +647,41 @@ try {
   // ---- 4. Resources ----
 
   step("D1 databases");
-  const d1Ids: Record<string, string> = {};
-  if (res.d1.length > 0) {
-    for (const d of res.d1) {
-      const name = rn(d.name);
-      let id = (await d1ByName(name))?.uuid;
-      if (id === undefined) {
-        id = (
-          await mustJson<{ uuid: string }>(["d1", "create", "--name", name])
-        ).uuid;
-        created.push(`D1 ${name}`);
-      }
-      d1Ids[name] = id;
-      // Read replication spreads reads over regions (docs/selfhost/deploy.md). Without it every
-      // read goes to the primary, which is correct, so a failure only warns.
-      const info = await mustJson<{ read_replication?: { mode?: string } }>([
-        "d1",
-        "get",
-        id,
-      ]);
-      let repl = info.read_replication?.mode ?? "disabled";
-      if (repl !== "auto") {
-        const args = ["d1", "edit", id, "--read-replication-mode", "auto"];
-        const r = await run(args);
-        if (r.code === 0) {
-          created.push(`D1 ${name} read replication`);
-          repl = "auto";
-        } else
-          say(
-            `  ⚠ ${name}: couldn't turn on read replication (${said(r).split("\n")[0] ?? ""}); reads all go to the primary. The database's Settings in the dashboard can turn it on.`,
-          );
-      }
-      say(`  ${name} ${id} (read replication ${repl})`);
+  const ids: Record<string, string> = {};
+  for (const d of prov.d1) {
+    const name = rn(d.name);
+    let id = (await d1ByName(name))?.uuid;
+    if (id === undefined) {
+      id = (await mustJson<{ uuid: string }>(["d1", "create", "--name", name]))
+        .uuid;
+      created.push(`D1 ${name}`);
     }
-  } else say("  none in this release");
+    ids[name] = id;
+    // Read replication spreads reads over regions (docs/selfhost/deploy.md). Without it every
+    // read goes to the primary, which is correct, so a failure only warns.
+    const info = await mustJson<{ read_replication?: { mode?: string } }>([
+      "d1",
+      "get",
+      id,
+    ]);
+    let repl = info.read_replication?.mode ?? "disabled";
+    if (repl !== "auto") {
+      const args = ["d1", "edit", id, "--read-replication-mode", "auto"];
+      const r = await run(args);
+      if (r.code === 0) {
+        created.push(`D1 ${name} read replication`);
+        repl = "auto";
+      } else
+        say(
+          `  ⚠ ${name}: couldn't turn on read replication (${said(r).split("\n")[0] ?? ""}); reads all go to the primary. The database's Settings in the dashboard can turn it on.`,
+        );
+    }
+    say(`  ${name} ${id} (read replication ${repl}, ${d.role}'s)`);
+  }
+  if (prov.d1.length === 0) say("  none in this release");
 
   step("R2");
-  for (const b of res.r2) {
+  for (const b of prov.r2) {
     const name = rn(b);
     const info = await found<{ name: string }>(["r2", "buckets", "get", name]);
     if (info === undefined) {
@@ -698,7 +697,8 @@ try {
       "get",
       name,
     ]);
-    const want: LifecycleRule[] = LIFECYCLE.map((r) => ({
+    const own = LIFECYCLE[b] ?? [];
+    const want: LifecycleRule[] = own.map((r) => ({
       id: r.name,
       enabled: true,
       conditions: { prefix: r.prefix },
@@ -737,30 +737,60 @@ try {
         JSON.stringify(next),
         "--force",
       ]);
-      for (const w of changed) created.push(`R2 lifecycle ${w.id}`);
+      for (const w of changed) created.push(`R2 lifecycle ${name} ${w.id}`);
     }
-    for (const r of LIFECYCLE)
+    for (const r of own)
       say(
-        `  lifecycle ${r.name}: ${r.prefix} after ${r.days} day${r.days > 1 ? "s" : ""}`,
+        `    lifecycle ${r.name}: ${r.prefix} after ${r.days} day${r.days > 1 ? "s" : ""}`,
       );
-    say("  lifecycle: incomplete multipart uploads aborted after 7 days");
+    say("    lifecycle: incomplete multipart uploads aborted after 7 days");
   }
 
-  step("Queues");
-  /** Every queue in the account, by name, with its id. */
-  const queues = async (): Promise<Map<string, string>> => {
+  /** Every item a paged list holds, by name, with its id. */
+  const listAll = async <T>(
+    cmd: string[],
+    key: (x: T) => [string, string],
+  ): Promise<Map<string, string>> => {
     const all = new Map<string, string>();
-    const perPage = 100;
     for (let page = 1; ; page++) {
-      const batch = await mustJson<{ queue_id: string; queue_name: string }[]>(
-        queuesArgs(page),
-      );
-      for (const q of batch) all.set(q.queue_name, q.queue_id);
-      if (batch.length < perPage) return all;
+      const batch = await mustJson<T[]>(pageArgs(cmd, page));
+      for (const x of batch) all.set(...key(x));
+      if (batch.length < 100) return all;
     }
   };
-  const haveQueues = await queues();
-  for (const q of res.queues) {
+
+  step("KV namespaces");
+  const haveKv = await listAll<{ id: string; title: string }>(KV_LIST, (n) => [
+    n.title,
+    n.id,
+  ]);
+  for (const k of prov.kv) {
+    const name = rn(k);
+    let id = haveKv.get(name);
+    if (id === undefined) {
+      id = (
+        await mustJson<{ id: string }>([
+          "kv",
+          "namespaces",
+          "create",
+          "--title",
+          name,
+        ])
+      ).id;
+      haveKv.set(name, id);
+      created.push(`KV ${name}`);
+    }
+    ids[name] = id;
+    say(`  ${name} ${id}`);
+  }
+  if (prov.kv.length === 0) say("  none in this release");
+
+  step("Queues");
+  const haveQueues = await listAll<{ queue_id: string; queue_name: string }>(
+    QUEUES_LIST,
+    (q) => [q.queue_name, q.queue_id],
+  );
+  for (const q of prov.queues) {
     const name = rn(q);
     if (!haveQueues.has(name)) {
       const made = await mustJson<{ queue_id: string }>([
@@ -773,13 +803,16 @@ try {
       created.push(`queue ${name}`);
     }
   }
-  say(`  ${res.queues.map(rn).join(", ")}`);
+  say(
+    `  ${prov.queues.length > 0 ? prov.queues.map(rn).join(", ") : "none in this release"}`,
+  );
 
   // ---- 5. Images ----
 
   step("Container images");
   const images: Record<string, string> = {};
-  if (cfg.images.from === "prebuilt") {
+  if (prov.images.length === 0) say("  none in this release");
+  else if (cfg.images.from === "prebuilt") {
     // Push and pull, for as long as a run takes.
     const creds = await mustJson<{ username?: string; password: string }>([
       "containers",
@@ -830,11 +863,9 @@ try {
     const to = registry(dstBase, {
       auth: { basic: `${creds.username ?? "v1"}:${creds.password}` },
     });
-    for (const img of res.images) {
-      const dockerfile = relative(
-        root,
-        join(root, "apps/gateway", img.dockerfile),
-      );
+    for (const img of prov.images) {
+      // The Dockerfile's path is its Worker's: relative to that Worker's package.
+      const dockerfile = relative(root, join(dirOf(img.role), img.dockerfile));
       const tag = imageTag(dockerfile);
       const dirty = dirtyInputs(dockerfile);
       if (dirty.length > 0)
@@ -879,7 +910,7 @@ try {
       "  built by cf deploy from the Dockerfiles (needs Docker running, for --dry-run too)",
     );
 
-  // ---- 6. The instance, its secrets, and the web UI built for it ----
+  // ---- 6. Each Worker's secrets, the vars derived from them, and the instance ----
 
   step("Secrets");
   // Every value made or given here is kept in the secrets folder (scripts/selfhost/secrets.ts)
@@ -892,180 +923,336 @@ try {
       `--secrets-dir ${secretsDir} is inside the checkout: secrets are kept outside it, so no commit or copy of the checkout carries them.`,
     );
   const kept = loadSecrets(secretsDir);
-  const gwSecrets = gwSecretsBefore ?? new Set<string>();
-  const webSecrets = await secretsOf(webName);
-  const put: Record<string, string> = {};
-  for (const [k, gen] of Object.entries(GENERATED))
-    if (rotate.has(k)) put[k] = gen();
-    // A value kept by a run that stopped before its deploy: the same one, not a new one.
-    else if (!gwSecrets.has(k)) put[k] = kept[k] ?? gen();
-  // A fresh one every run, so nothing long-lived can call the setup route; it answers only to it.
-  // Good for 30 minutes (the route checks the prefix), enough for the deploy and the wait for a new
-  // domain's certificate; a run that takes longer is rerun, which makes a new one.
-  put.SETUP_TOKEN = `${Date.now() + 30 * 60_000}.${randomBytes(32).toString("hex")}`;
+  const keptOf = (role: Role, s: string): string | undefined => kept[role]?.[s];
+  /** What this run gives each Worker, by role. */
+  const put: Record<string, Record<string, string>> = {};
+  const give = (role: Role, s: string, v: string) => {
+    (put[role] ??= {})[s] = v;
+  };
+  const holders = (s: string) =>
+    roles.filter((r) => prod[r].secrets.includes(s));
+  const declaring = [...new Set(roles.flatMap((r) => prod[r].secrets))];
   let claim: string | undefined;
-  if (
-    !gwSecrets.has("ADMIN_CLAIM") ||
-    flags["new-claim"] ||
-    rotate.has("ADMIN_CLAIM")
-  )
-    claim = put.ADMIN_CLAIM = randomBytes(24).toString("base64url");
   let acceptanceToken: string | undefined;
-  if (
-    cfg.acceptance &&
-    (!gwSecrets.has("ACCEPTANCE_TOKEN") || rotate.has("ACCEPTANCE_TOKEN"))
-  )
-    acceptanceToken = put.ACCEPTANCE_TOKEN = randomBytes(32).toString("hex");
-  for (const p of PROVIDERS) {
-    if (!p.configured(cfg.signin) || gwSecrets.has(p.secret)) continue;
-    const secret = given(process.env[`GITHOST_${p.secret}`]) ?? kept[p.secret];
-    if (secret !== undefined) put[p.secret] = secret;
-    else if (dryRun) put[p.secret] = "dry-run-client-secret";
-    else if (interactive())
-      put[p.secret] = await askHidden(
-        `${p.secret} (the client secret from ${p.id}'s app registration):`,
-      );
-    else
-      fail(
-        `${p.id} sign-in is configured but ${p.secret} isn't set: pass it as the environment variable GITHOST_${p.secret}.`,
-      );
+  const lost: string[] = [];
+  for (const s of declaring) {
+    const kind = KINDS[s];
+    const hs = holders(s);
+    if (kind !== undefined && kind.perWorker === true) {
+      // Each Worker its own: a new one where it has none, the next kid prepended on --rotate.
+      for (const role of hs) {
+        const old = keptOf(role, s);
+        if (rotate.has(s)) {
+          if (old === undefined)
+            fail(
+              `--rotate ${s}: the secrets folder has no ${s} for ${nameOf(role)}, so the old keys can't stay in its ring. Restore the folder first.`,
+            );
+          give(
+            role,
+            s,
+            kind.ring === true ? rotateRing(kind, old) : makeSecret(kind),
+          );
+        } else if (!has(role, s)) give(role, s, old ?? makeSecret(kind));
+      }
+    } else if (kind !== undefined) {
+      // One value for the instance, the same in every Worker that declares it.
+      const old = hs.map((r) => keptOf(r, s)).find((v) => v !== undefined);
+      const missing = hs.filter((r) => !has(r, s));
+      let value: string | undefined;
+      if (rotate.has(s)) {
+        if (old === undefined && kind.ring === true)
+          fail(
+            `--rotate ${s}: the secrets folder doesn't have it, so the old keys can't stay in its ring. Restore the folder first.`,
+          );
+        value =
+          kind.ring === true && old !== undefined
+            ? rotateRing(kind, old)
+            : makeSecret(kind);
+        for (const r of hs) give(r, s, value);
+      } else if (missing.length > 0) {
+        if (old === undefined && missing.length < hs.length)
+          fail(
+            `${s} is on ${hs
+              .filter((r) => has(r, s))
+              .map(nameOf)
+              .join(
+                ", ",
+              )} but not in the secrets folder, so ${missing.map(nameOf).join(", ")} can't be given the same value. Restore the folder, or rotate it where that's safe.`,
+          );
+        value = old ?? makeSecret(kind);
+        for (const r of missing) give(r, s, value);
+      }
+    } else if (s === "ADMIN_CLAIM") {
+      for (const role of hs)
+        if (!has(role, s) || flags["new-claim"] || rotate.has(s)) {
+          claim ??= randomBytes(24).toString("base64url");
+          give(role, s, claim);
+        }
+    } else if (s === "ACCEPTANCE_TOKEN") {
+      if (!cfg.acceptance) {
+        for (const role of hs)
+          if (has(role, s))
+            say(
+              `  ⚠ ACCEPTANCE_TOKEN is set but acceptance is off: remove it with \`pnpm exec cf workers secrets delete ACCEPTANCE_TOKEN --worker ${nameOf(role)}\`.`,
+            );
+        continue;
+      }
+      for (const role of hs)
+        if (!has(role, s) || rotate.has(s)) {
+          acceptanceToken ??= randomBytes(32).toString("hex");
+          give(role, s, acceptanceToken);
+        }
+    } else {
+      // The operator's: a provider's client secret when its sign-in is configured, Stripe's when given.
+      const provider = PROVIDERS.find((p) => p.secret === s);
+      if (provider !== undefined && !provider.configured(cfg.signin)) continue;
+      for (const role of hs) {
+        if (has(role, s)) continue;
+        const v =
+          given(process.env[`GITHOST_${s}`]) ??
+          hs.map((r) => keptOf(r, s)).find((x) => x !== undefined);
+        if (v !== undefined) give(role, s, v);
+        else if (provider === undefined) continue;
+        else if (dryRun) give(role, s, "dry-run-client-secret");
+        else if (interactive())
+          give(
+            role,
+            s,
+            await askHidden(
+              `${s} (the client secret from ${provider.id}'s app registration):`,
+            ),
+          );
+        else
+          fail(
+            `${provider.id} sign-in is configured but ${s} isn't set: pass it as the environment variable GITHOST_${s}.`,
+          );
+      }
+    }
   }
-  if (!cfg.acceptance && gwSecrets.has("ACCEPTANCE_TOKEN"))
-    say(
-      `  ⚠ ACCEPTANCE_TOKEN is set but acceptance is off: remove it with \`pnpm exec cf workers secrets delete ACCEPTANCE_TOKEN --worker ${gatewayName}\`.`,
+  for (const s of OPTIONAL_GIVEN)
+    if (
+      given(process.env[`GITHOST_${s}`]) !== undefined &&
+      holders(s).length === 0
+    )
+      say(`  ⚠ GITHOST_${s} is set, but no Worker in this release reads ${s}.`);
+  /** The value a Worker will hold: this run's, or the folder's. */
+  const valueOf = (role: Role, s: string): string | undefined =>
+    put[role]?.[s] ?? keptOf(role, s);
+  for (const role of roles) {
+    const given = Object.keys(put[role] ?? {});
+    const keeping = [...(before.get(role) ?? [])].filter(
+      (k) => !given.includes(k),
     );
-  const keep = [...gwSecrets].filter((k) => !(k in put));
-  for (const k of rotate) if (gwSecrets.has(k)) say(`  rotating ${k}`);
-  say(
-    `  setting ${Object.keys(put).join(", ")}${keep.length > 0 ? `; keeping ${keep.join(", ")}` : ""}`,
-  );
-  // What the Worker has that the folder can't give back: an instance from before the folder.
-  const lost = keep.filter(
-    (k) => k in GENERATED && !(k in kept) && !NOT_KEPT.has(k),
-  );
+    if (given.length + keeping.length === 0) continue;
+    say(
+      `  ${nameOf(role)}: ${given.length > 0 ? `setting ${given.join(", ")}` : "nothing new"}${keeping.length > 0 ? `; keeping ${keeping.join(", ")}` : ""}`,
+    );
+    for (const k of keeping)
+      if (KINDS[k] !== undefined && keptOf(role, k) === undefined)
+        lost.push(`${k} (${nameOf(role)})`);
+  }
+  for (const k of rotate) say(`  rotating ${k}`);
   if (lost.length > 0)
     say(
       `  ⚠ not in the secrets folder (set before it kept them): ${lost.join(", ")}. Cloudflare can't hand them back; \`--rotate\` replaces one where that's safe.`,
     );
   keepSecrets(secretsDir, cfg.host, put);
   say(`  kept in ${dryRun ? relative(root, secretsDir) : secretsDir}`);
-  // This run's uploads reach cf in a file only this user can read, removed as soon as the deploy ends.
+  // This run's uploads reach cf in files only this user can read, removed as soon as the deploys end.
   const uploadDir = mkdtempSync(join(tmpdir(), "githost-selfhost-"));
   const rmUpload = () => rmSync(uploadDir, { recursive: true, force: true });
   rmUpload.sync = true;
   cleanup.push(rmUpload);
-  const secretsFile = join(uploadDir, "secrets.json");
-  writeFileSync(secretsFile, JSON.stringify(put), { mode: 0o600 });
-  chmodSync(secretsFile, 0o600);
+  const secretsFiles = new Map<Role, string>();
+  for (const role of roles) {
+    const values = put[role];
+    if (values === undefined) continue;
+    const f = join(uploadDir, `${role}.json`);
+    writeFileSync(f, JSON.stringify(values), { mode: 0o600 });
+    chmodSync(f, 0o600);
+    secretsFiles.set(role, f);
+  }
 
   step("Instance");
-  // What both Workers' cloudflare.config.ts read (scripts/selfhost/instance.ts). The gateway
-  // declares exactly the secrets it will have: those it has and those this run puts. cf refuses
-  // a declared secret the Worker neither has nor is given, and keeps every secret it isn't given.
+  // The public halves of the keys, as vars, for the Workers that verify with them. Derived from
+  // the folder, so a Worker holding keys the folder lacks can't have its public keys published.
+  const derived: Record<string, string> = { PUBLIC_ORIGIN: origin };
+  if (pushSubject !== "") derived.VAPID_SUBJECT = pushSubject;
+  const needs = (v: string) => roles.some((r) => v in prod[r].vars);
+  const ringOf = (role: Role, s: string): string => {
+    const v = valueOf(role, s);
+    if (v === undefined)
+      fail(
+        `${nameOf(role)} has ${s}, but the secrets folder (${secretsDir}) doesn't: its public keys can't be derived. Restore the folder.`,
+      );
+    return v;
+  };
+  if (needs("PRINCIPAL_PUBLIC_KEYS")) {
+    const [holder] = holders("PRINCIPAL_KEYS");
+    if (holder !== undefined)
+      derived.PRINCIPAL_PUBLIC_KEYS = JSON.stringify(
+        publicKeys(ringOf(holder, "PRINCIPAL_KEYS")),
+      );
+  }
+  if (needs("SERVICE_PUBLIC_KEYS"))
+    derived.SERVICE_PUBLIC_KEYS = JSON.stringify(
+      Object.fromEntries(
+        holders("SERVICE_KEYS").map((r) => [
+          r,
+          publicKeys(ringOf(r, "SERVICE_KEYS")),
+        ]),
+      ),
+    );
+  if (needs("VAPID_PUBLIC_KEY")) {
+    const [holder] = holders("VAPID_KEYS");
+    if (holder !== undefined)
+      derived.VAPID_PUBLIC_KEY = (
+        JSON.parse(ringOf(holder, "VAPID_KEYS")) as { publicKey: string }
+      ).publicKey;
+  }
+  const { workers, undeclared } = resolveWorkers(prod, {
+    prefix: cfg.prefix,
+    host: cfg.host,
+    ids,
+    images,
+    // A Worker declares exactly what it will have: what it has, and what this run gives it. cf
+    // refuses a declared secret the Worker neither has nor is given, and keeps every one it isn't.
+    secrets: Object.fromEntries(
+      roles.map((r) => [
+        r,
+        [...(before.get(r) ?? []), ...Object.keys(put[r] ?? {})],
+      ]),
+    ),
+    vars: { ...cfg.vars, ...signinVars(cfg.signin), ...derived },
+    rateLimitNamespaces: Object.fromEntries(
+      Object.entries(cfg.rateLimitNamespaces ?? {}).map(([k, v]) => [
+        k,
+        String(v),
+      ]),
+    ),
+  });
+  for (const v of undeclared)
+    say(`  ⚠ ${v}: no Worker in this release reads it, so it isn't set.`);
   const instanceDir = join(
     root,
     ".cloudflare",
     dryRun ? "selfhost-dry-run" : "selfhost",
   );
   mkdirSync(instanceDir, { recursive: true });
-  const writeInstance = (name: string, i: Instance): string => {
-    const f = join(instanceDir, name);
-    writeFileSync(f, JSON.stringify(i, null, 2) + "\n");
-    return f;
+  const instance: Instance = {
+    host: cfg.host,
+    ...(cfg.hooks === false ? { hooks: false } : {}),
+    workers,
   };
-  const declared = [...new Set([...gwSecrets, ...Object.keys(put)])];
-  const instance = resolveInstance(template, {
-    cfg,
-    d1Ids,
-    images,
-    secrets: declared,
-  });
-  const instanceFile = writeInstance("instance.json", instance);
-  // The first deploy, before the web Worker exists: the gateway without WebService.
-  const firstFile = writeInstance(
-    "instance-first.json",
-    resolveInstance(template, {
-      cfg,
-      d1Ids,
-      images,
-      secrets: declared,
-      withWeb: false,
-    }),
-  );
+  const instanceFile = join(instanceDir, "instance.json");
+  writeFileSync(instanceFile, JSON.stringify(instance, null, 2) + "\n");
   say(`  ${relative(root, instanceFile)}`);
 
-  // The web UI's Build Output names this instance's Workers, so it's built for it.
-  const webDir = join(root, "apps/web");
-  const builtFor = webBuildName(webDir);
-  if (flags["no-build"] && builtFor === instance.web)
-    say(`  web UI: built for ${instance.web} already (--no-build)`);
-  else if (quickDryRun)
-    say("  web UI: not built (GITHOST_SELFHOST_DEPLOY_CHECK=skip)");
-  else {
-    step(`Building the web UI for ${instance.web}`);
-    const r = await cf.run(["build", "--mode", "production"], {
-      cwd: webDir,
-      env: { [INSTANCE_ENV]: instanceFile },
-      show: !dryRun,
-    });
-    if (r.code !== 0) fail(`cf build (apps/web) failed:\n${said(r)}`);
-    if (webBuildName(webDir) !== instance.web)
-      fail(
-        `apps/web's Build Output names ${webBuildName(webDir) ?? "no Worker"}, not ${instance.web}: its cloudflare.config.ts didn't read the instance (${INSTANCE_ENV}).`,
+  // ---- 7. Build, order, migrate, deploy ----
+
+  /** Each Worker's deployed name -> the Workers it binds, by role. */
+  const edges = new Map<Role, Role[]>();
+  const byName = new Map(roles.map((r) => [workers[r].name, r]));
+  if (quickDryRun) {
+    // No builds: the edges config/workers.ts gives each Worker in production, which its build binds.
+    say("\n  Workers: not built (GITHOST_SELFHOST_DEPLOY_CHECK=skip)");
+    for (const w of WORKERS)
+      edges.set(w.role, [
+        ...new Set(edgesIn(w, "production").map((e) => e.to)),
+      ]);
+  } else {
+    step(`Building ${roles.length} Workers for the instance`);
+    // Three at a time: each is a full bundle, and nine at once only contend for the machine.
+    const built: { role: Role; r: CfResult }[] = [];
+    const queue = [...roles];
+    await Promise.all(
+      [1, 2, 3].map(async () => {
+        for (let role = queue.shift(); role !== undefined; role = queue.shift())
+          built.push({
+            role,
+            r: await cf.run(["build", "--mode", "production"], {
+              cwd: dirOf(role),
+              env: { [INSTANCE_ENV]: instanceFile },
+            }),
+          });
+      }),
+    );
+    built.sort((a, b) => roles.indexOf(a.role) - roles.indexOf(b.role));
+    for (const { role, r } of built) {
+      if (r.code !== 0)
+        fail(`cf build (${workerSpec(role).dir}) failed:\n${said(r)}`);
+      const b = builtEdges(dirOf(role));
+      if (b.name !== workers[role].name)
+        fail(
+          `${join(workerSpec(role).dir, BUILT)} names ${b.name !== "" ? b.name : "no Worker"}, not ${workers[role].name}: its cloudflare.config.ts didn't read the instance (${INSTANCE_ENV}).`,
+        );
+      const to: Role[] = [];
+      for (const n of b.binds) {
+        const t = byName.get(n);
+        if (t === undefined)
+          fail(
+            `${workers[role].name} binds ${n}, which this instance doesn't deploy.`,
+          );
+        to.push(t);
+      }
+      edges.set(role, to);
+      say(
+        `  ${workers[role].name}${to.length > 0 ? ` binds ${to.map((t) => workers[t].name).join(", ")}` : ""}`,
       );
+    }
+  }
+  let order: Role[];
+  try {
+    order = deployOrder(edges);
+  } catch (e) {
+    fail(`${(e as Error).message}. Nothing was deployed.`);
   }
 
-  // ---- 7. Deploy ----
+  step("D1 migrations");
+  for (const d of prov.d1) {
+    const name = rn(d.name);
+    const dir = join(dirOf(d.role), d.migrationsDir);
+    if (!existsSync(dir)) {
+      say(`  ${name}: none (${relative(root, dir)} doesn't exist)`);
+      continue;
+    }
+    const r = await must([
+      "d1",
+      "migrations",
+      "apply",
+      ids[name] ?? "",
+      "--dir",
+      dir,
+    ]);
+    const last = said(r).trim().split("\n").at(-1) ?? "";
+    say(`  ${name}: ${last !== "" ? last : "up to date"}`);
+  }
+  if (prov.d1.length === 0) say("  none in this release");
 
   step(
-    dryRun
-      ? "Deploy (cf deploy --dry-run: built and checked, not uploaded)"
-      : "Deploy",
+    dryRun ? "Deploy (cf deploy --dry-run: checked, not uploaded)" : "Deploy",
   );
-  // D1's schema: its writer Durable Objects apply each database's migrations on first use
-  // (apps/gateway/src/d1migrate.ts), so nothing is applied here.
-  const gatewayDir = join(root, "apps/gateway");
-  const deploy = async (
-    what: string,
-    d: Omit<Deploy, "worker"> & { worker: string },
-  ) => {
-    say(`  cf deploy ${what}`);
-    const r = await cf.deploy(d);
-    if (r.code !== 0) fail(`cf deploy (${what}) failed:\n${said(r)}`);
-  };
-  const gateway = (instanceFile: string, withSecrets: boolean) =>
-    deploy(`the gateway (${gatewayName})`, {
-      dir: gatewayDir,
-      worker: gatewayName,
+  say(
+    `  in the order their bindings need: ${order.map((r) => workers[r].name).join(" → ")}`,
+  );
+  for (const role of order) {
+    const w = workers[role];
+    say(`  cf deploy ${w.name}${w.host !== undefined ? ` (${w.host})` : ""}`);
+    const r = await cf.deploy({
+      dir: dirOf(role),
+      worker: w.name,
       instance: instanceFile,
-      domain: cfg.host,
-      ...(withSecrets ? { secretsFile } : {}),
+      prebuilt: !quickDryRun,
+      secretsFile: secretsFiles.get(role),
+      domain: w.host,
     });
-  const web = () =>
-    deploy(`the web UI (${webName}, prebuilt)`, {
-      dir: webDir,
-      worker: webName,
-      instance: instanceFile,
-      prebuilt: true,
-    });
-  // The gateway binds the web Worker (WebService) and the web Worker binds the gateway's UiApi
-  // entrypoint. The first time, neither exists: deploy the gateway without WEB, then the web UI,
-  // then the gateway again. After that, the gateway first (the web UI may call what it adds), then
-  // the web UI.
-  if (webSecrets === undefined) {
-    await gateway(firstFile, true);
-    await web();
-    await gateway(instanceFile, false);
-  } else {
-    await gateway(instanceFile, true);
-    await web();
+    if (r.code !== 0) fail(`cf deploy (${w.name}) failed:\n${said(r)}`);
   }
   rmUpload();
 
   // What the release no longer uses: listed every run until pruned (scripts/selfhost/prune.ts).
-  const usedNow = usedBy(template, rn);
-  const before = usedBefore(deployed, { git, rn });
-  const candidates = unused(before, usedNow, deployed?.unused);
+  const usedNow = usedBy(prov, rn);
+  const candidates = unused(usedBefore(deployed), usedNow, deployed?.unused);
   const d1Unused: { name: string; uuid: string }[] = [];
   for (const n of candidates.d1) {
     const d = await d1ByName(n);
@@ -1079,8 +1266,8 @@ try {
     ...leftover.d1.map((n) => `${n} (D1)`),
     ...leftover.queues.map((n) => `${n} (queue)`),
   ];
-  // What this instance runs, for the next run's checks: written as soon as the deploy succeeds
-  // (that's what runs now, even if the sync below stops early), and again after a prune.
+  // What this instance runs, for the next run's checks: written as soon as the deploys succeed,
+  // and again after a prune.
   const writeRecord = async () => {
     const recordDir = mkdtempSync(join(tmpdir(), "githost-selfhost-version-"));
     try {
@@ -1113,51 +1300,7 @@ try {
   };
   await writeRecord();
 
-  // ---- 8. Migrate ----
-
-  /** What only this run can show, for a run that stops before its summary. */
-  const printOnce = () => {
-    if (claim !== undefined)
-      say(
-        `\n  Claim the first administrator account (one use; anyone with this link can claim it):\n  ${origin}/signin/claim?code=${claim}`,
-      );
-    if (acceptanceToken !== undefined)
-      say(
-        `\n  ACCEPTANCE_TOKEN (shown once; /acceptance/* answers to it): ${acceptanceToken}`,
-      );
-  };
-  step("Migrations");
-  {
-    // The dry run drives the same loop against a stand-in for the route (scripts/selfhost/dry-sync.ts).
-    let base = origin;
-    if (dryRun) {
-      const sync = await startSyncStandIn(
-        put.SETUP_TOKEN,
-        process.env.GITHOST_SELFHOST_DRY_SYNC,
-      );
-      cleanup.push(sync.close);
-      base = sync.base;
-      say(`  POST ${origin}/-/setup/migrate (a stand-in: ${sync.describe})`);
-    }
-    try {
-      const migrated = await migrate(base, put.SETUP_TOKEN, {
-        expiresAt: Number(put.SETUP_TOKEN.split(".")[0]),
-        say,
-        ...(dryRun ? { sleep: async () => {} } : {}),
-      });
-      say(
-        `  every store migrated and filled: ${migrated.length > 0 ? migrated.map(([k]) => k).join(", ") : "none"}`,
-      );
-    } catch (e) {
-      if (!(e instanceof StillFilling)) fail((e as Error).message);
-      // Not done, and not reported as done: exit 1 (the record says what's deployed). What this run made and only
-      // it can show (the claim link, the acceptance token) is printed now, since the rerun can't.
-      printOnce();
-      fail(e.message);
-    }
-  }
-
-  // ---- 9. Done ----
+  // ---- 8. Done ----
 
   if (named.length > 0 && flags.prune) {
     step("Prune");
@@ -1179,16 +1322,10 @@ try {
   if (created.length > 0) say(`  created: ${created.join(", ")}`);
   else say("  nothing new to create: every resource already existed");
   say(`\n  githost: ${origin}`);
+  for (const h of hosts) if (h !== cfg.host) say(`           https://${h}`);
   let claimed = null;
   if (!dryRun) claimed = await signinStatus(origin);
-  if (claim !== undefined && !dryRun && claimed === null) {
-    say(
-      "\n  This release has no claim page yet (GET /api/signin doesn't answer). Rerun with --new-claim after upgrading to one;",
-    );
-    say(
-      "  until then, `pnpm selfhost --acceptance` prints an administrator token for the API.",
-    );
-  } else if (claim !== undefined) {
+  if (claim !== undefined) {
     say(
       `\n  Claim the first administrator account (one use; anyone with this link can claim it):`,
     );
@@ -1199,10 +1336,12 @@ try {
     );
   else if (claimed?.claim === false)
     say("\n  The first administrator has claimed this instance.");
-  if (acceptanceToken !== undefined)
+  if (acceptanceToken !== undefined) {
+    const api = workers[holders("ACCEPTANCE_TOKEN")[0] ?? roles[0]!];
     say(
-      `\n  ACCEPTANCE_TOKEN (shown once; /acceptance/* answers to it): ${acceptanceToken}`,
+      `\n  ACCEPTANCE_TOKEN (shown once; https://${api.host ?? cfg.host}/acceptance/* answers to it): ${acceptanceToken}`,
     );
+  }
   const configured = PROVIDERS.filter((p) => p.configured(cfg.signin));
   say(`\n  Sign-in providers register these callback URLs:`);
   for (const p of PROVIDERS)
@@ -1215,7 +1354,7 @@ try {
     if (leftover.d1.length > 0)
       say(
         // cf has no D1 export command yet; wrangler's needs no configuration, only the name.
-        `  Back up what you want first (\`pnpm exec wrangler d1 export ${leftover.d1[0]} --remote --output ${leftover.d1[0]}.sql\` in apps/gateway),`,
+        `  Back up what you want first (\`pnpm exec wrangler d1 export ${leftover.d1[0]} --remote --output ${leftover.d1[0]}.sql\`),`,
       );
     say("  then rerun with --prune to delete them.");
   } else if (flags.prune && named.length === 0)
@@ -1230,7 +1369,17 @@ try {
       writeFileSync(
         logFile,
         JSON.stringify(
-          { log: dry.log, created, put: Object.keys(put) },
+          {
+            log: dry.log,
+            created,
+            order: order.map((r) => workers[r].name),
+            put: Object.fromEntries(
+              Object.entries(put).map(([r, v]) => [
+                nameOf(r as Role),
+                Object.keys(v),
+              ]),
+            ),
+          },
           null,
           2,
         ),
@@ -1240,11 +1389,6 @@ try {
   await finish();
 }
 
-/**
- * POST /-/setup/migrate (the D1 sync: each writer DO migrates its database and copies one bounded
- * batch) until it reports `pending: 0`. Until then reads may see a partial copy, so the deploy isn't
- * done. Retries while a new domain comes up. Returns each writer's last status.
- */
 /** GET /api/signin's `claim`: true while unclaimed with a claim code set. Null if it can't tell. */
 async function signinStatus(
   origin: string,
@@ -1255,14 +1399,4 @@ async function signinStatus(
   } catch {
     return null;
   }
-}
-
-/** The Worker name in apps/web's Build Output, or undefined when there's none. */
-function webBuildName(webDir: string): string | undefined {
-  const f = join(
-    webDir,
-    ".cloudflare/output/v1/workers/default/worker.config.json",
-  );
-  if (!existsSync(f)) return undefined;
-  return (JSON.parse(readFileSync(f, "utf8")) as { name?: string }).name;
 }
