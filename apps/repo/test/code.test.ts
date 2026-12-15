@@ -179,6 +179,7 @@ function serviceEngine(calls: CodeRequest[]): EnginePort {
     domain: {
       receivePack: unused,
       uploadPack: unused,
+      importPack: unused,
       code: (_, req): Promise<CodeResult> => {
         calls.push(req);
         if (req.params.path === "missing.txt")
