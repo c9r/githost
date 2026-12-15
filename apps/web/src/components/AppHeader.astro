@@ -63,8 +63,8 @@ const unread = Astro.locals.unread ?? 0;
 const signingIn = path === "/signin" || path.startsWith("/signin/");
 const canJoin =
   !full && !fallback && !signingIn
-    ? await Astro.locals.api.signInInfo().then(
-        (i) => i.providers.length > 0 && i.join !== undefined && i.join !== "invite",
+    ? await Astro.locals.services.signInInfo().then(
+        (i) => i.providers.length > 0 && i.join !== "invite",
         () => false,
       )
     : false;

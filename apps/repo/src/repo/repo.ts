@@ -17,6 +17,7 @@ import type {
 import type { Env } from "../cloudflare.ts";
 import type { Claims, IssuerName } from "@githost/lib/claims";
 import type * as Directory from "./directory-port.ts";
+import type * as Engine from "./engine-port.ts";
 import type * as Inbox from "./inbox-port.ts";
 import type * as Tenant from "./tenant-port.ts";
 
@@ -237,6 +238,7 @@ interface RepoPorts {
   readonly tenant: Tenant.Port;
   readonly directory: Directory.Port;
   readonly inbox: Inbox.Port;
+  readonly engine: Engine.Port;
 }
 
 /** For ops inside the Domain: the context, and who is asking (undefined: anonymous, or queued work). */

@@ -1,5 +1,6 @@
 // The directory D1 in the test pool: its schema, applied once per test file, and rows a test adds.
 import type { D1Database } from "@cloudflare/workers-types";
+import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import m0001 from "../../../packages/directory/migrations/directory/0001-directory.sql";
 import m0002 from "../../../packages/directory/migrations/directory/0002-agents.sql";
 import m0003 from "../../../packages/directory/migrations/directory/0003-join-keys.sql";
@@ -20,12 +21,34 @@ function statements(sql: string): string[] {
     .filter((s) => s !== "");
 }
 
-/** Apply the directory's schema to `db`, once. */
+/** Apply the directory's schema to `db`, once, recording each file in d1_migrations as wrangler does (a write's guard counts them). */
 function applyDirectory(db: D1Database): Promise<void> {
   applied ??= (async () => {
-    await db.batch(statements(schema).map((s) => db.prepare(s)));
+    await db.batch([
+      ...statements(schema).map((s) => db.prepare(s)),
+      db.prepare(
+        "CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)",
+      ),
+      ...DIRECTORY_MIGRATIONS.map((name) =>
+        db.prepare("INSERT INTO d1_migrations (name) VALUES (?)").bind(name),
+      ),
+    ]);
   })();
   return applied;
+}
+
+/** A person's account, as auth would have written it. */
+async function addAccount(
+  db: D1Database,
+  a: { readonly id: number; readonly login: string },
+): Promise<void> {
+  await applyDirectory(db);
+  await db
+    .prepare(
+      "INSERT OR IGNORE INTO accounts (id, login, login_lc, type, created_at) VALUES (?, ?, ?, 'User', 1)",
+    )
+    .bind(a.id, a.login, a.login.toLowerCase())
+    .run();
 }
 
 /** An account and its ready repository, as auth and repo would have written them. */
@@ -53,4 +76,4 @@ async function addRepo(
   ]);
 }
 
-export { addRepo, applyDirectory };
+export { addAccount, addRepo, applyDirectory };

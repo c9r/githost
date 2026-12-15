@@ -1,7 +1,22 @@
 // What the Repo Domain writes in D1's directory (program design/directory.md): repo is the single
 // writer of `directory.repos`. One interface, so the shell codes against it while the directory
 // module moves from the gateway (apps/gateway/src/directory/repos-d1.ts). Each call is one D1
-// subrequest, and each is idempotent: a second call changes nothing and doesn't error.
+// subrequest, and each is idempotent: a second call changes nothing and doesn't error. One read,
+// for merge/compute: CODEOWNERS' names to ids (@githost/directory/read, plat-fetch).
+
+/** The most names one `codeOwners` call takes (the directory's MAX_LOOKUP). */
+const MAX_OWNER_NAMES = 100;
+
+/** What `codeOwners` found: the repository owner, and each name found, lowercased, to its id. */
+interface DirectoryCodeOwners {
+  /** The repository's owner by id: its login (to tell its `org/team` names) and whether it's an org. */
+  readonly owner: {
+    readonly login: string;
+    readonly organization: boolean;
+  } | null;
+  /** `login` names to accounts, `owner/name` names to owned agents. Retired agents are left out. */
+  readonly ids: ReadonlyMap<string, number>;
+}
 
 interface DirectoryPort {
   /**
@@ -15,6 +30,16 @@ interface DirectoryPort {
   release(repoId: number): Promise<void>;
   /** A transfer: the row's owner and payer. */
   move(repoId: number, ownerId: number, tenantId: number): Promise<void>;
+  /**
+   * CODEOWNERS' names (at most MAX_OWNER_NAMES) and the repository's owner, in one D1 batch:
+   * accounts by login (a renamed login follows its redirect), agents by `owner/name`, and the
+   * owner by id. A name not found is left out, so its owner set stays unmet (fail closed).
+   */
+  codeOwners(
+    ownerId: number,
+    names: readonly string[],
+  ): Promise<DirectoryCodeOwners>;
 }
 
-export type { DirectoryPort as Port };
+export type { DirectoryPort as Port, DirectoryCodeOwners as CodeOwners };
+export { MAX_OWNER_NAMES };

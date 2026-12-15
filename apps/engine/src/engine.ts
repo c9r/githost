@@ -125,7 +125,7 @@ export interface TipInfo {
 
 /**
  * POST /receive-pack's answer: today's ReceiveRes (crates/engine/src/main.rs), and Forgotten; or a
- * push the engine's class can't hold (409): EngineDomain has already kept `needsObjects`, so its
+ * push the engine's class can't hold (the engine's 400 with x-githost-needs-objects): EngineDomain has already kept `needsObjects`, so its
  * next start is a class up, and repo asks the client to push again (engine-size.ts).
  */
 export type ReceiveAnswer =
@@ -631,6 +631,86 @@ export interface CodeActions {
     params: { page?: number; perPage?: number };
     answer: CodeBranches;
   };
+  /**
+   * A dry run of each merge method of `theirs` into `ours` (oids), writing nothing; with `owners`
+   * the code owners of the change (CODEOWNERS at `ours`), with `paths: N` the change's paths, with
+   * `size` its sums. 422 when the merge base is too far (compare's answer). The merge aspect's
+   * merge/compute calls it (api.rs mergeability).
+   */
+  mergeability: {
+    params: {
+      ours: string;
+      theirs: string;
+      methods?: ("merge" | "squash" | "rebase")[];
+      owners?: boolean;
+      paths?: number;
+      size?: boolean;
+    };
+    answer: {
+      merge?: CodeMergeMethodState;
+      squash?: CodeMergeMethodState;
+      rebase?: CodeMergeMethodState;
+      owners?: CodeOwners;
+      paths?: { paths: string[]; truncated: boolean };
+      size?: { files: number; additions: number; deletions: number };
+    };
+  };
+  /**
+   * Merge `theirs` into `ours` by `method`, writing the result's pack to R2 under `key` (a push
+   * grant's write prefix). MergePath calls it, then moves the ref in one transaction.
+   */
+  merge: {
+    params: {
+      key: string;
+      ours: string;
+      theirs: string;
+      method?: "merge" | "squash" | "rebase";
+      fastForward?: boolean;
+      dryRun: boolean;
+      message: string;
+      name: string;
+      email: string;
+      author?: { name: string; email: string };
+      now?: number;
+    };
+    answer: {
+      method: "up-to-date" | "fast-forward" | "merge" | "squash" | "rebase";
+      oid: string;
+      conflicts: string[];
+      conflictCommit?: string;
+      commits?: number;
+      pack?: { key: string; objects: number; bytes: number };
+    };
+  };
+}
+
+/** How one merge method would go (api.rs mergeability). */
+export interface CodeMergeMethodState {
+  /** "unavailable": rebase only, past the engine's rebase limit. */
+  state: "up-to-date" | "fast-forward" | "clean" | "conflict" | "unavailable";
+  conflicts: string[];
+  conflictCommit?: string;
+  reason?: string;
+}
+
+/** A change's code owners (owners.rs): owners as CODEOWNERS names them, `login` or `org/team`. */
+export interface CodeOwners {
+  /** The CODEOWNERS file used, or null when the base has none. */
+  file: string | null;
+  sets: {
+    pattern: string;
+    owners: string[];
+    paths?: number;
+    sample?: string[];
+  }[];
+  unowned?: number;
+  unowned_sample?: string[];
+  /** Changed paths looked at. */
+  paths: number;
+  /** More than 50 sets: the rest aren't listed. */
+  truncated: boolean;
+  /** Why the file was found but not read (over 3 MB). */
+  error?: string;
 }
 
 /**

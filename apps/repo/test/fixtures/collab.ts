@@ -3,6 +3,7 @@
 // Its replay seeds issue 1 (person's, labeled bug) and pull 2 (agent's, wrap-header into main).
 import type { VersionSummary } from "@githost/lib/versions";
 import type * as Issues from "../../src/issues/issues.ts";
+import type * as Merge from "../../src/merge/merge.ts";
 import type * as Pulls from "../../src/pulls/pulls.ts";
 import type * as Repo from "../../src/repo/repo.ts";
 import { ACCOUNTS, REPOS, type Fixture } from "./fixture.ts";
@@ -352,6 +353,66 @@ const COLLAB_FIXTURES = {
     // The pull's times and versions are the Domain's: checked by shape.
     match: [],
   } satisfies Fixture<null, { items: readonly Pulls.Stored[] }>,
+  anyoneReadsTheMergeBox: {
+    name: "anyone reads a pull's merge box: the gate, with nothing they may do",
+    method: "GET",
+    route: "/pulls/:number(\\d+)/merge",
+    path: "/pulls/2/merge",
+    object: personRepo,
+    caller: { kind: "anonymous" },
+    body: null,
+    status: 200,
+    answer: {
+      gate: {
+        number: 2,
+        pattern: null,
+        approvals: [],
+        required: 0,
+        strict: false,
+        checked: false,
+        head: HEAD,
+        tip: null,
+        bypassed: [],
+        blockers: [],
+        failing: [],
+        mergeableState: "unknown",
+        methods: null,
+      },
+      allowed: ["merge", "squash", "rebase"],
+      autoMerge: null,
+      canMerge: false,
+      canAutoMerge: false,
+    },
+    // The gate is the world's (its approvals, its tip): checked by shape.
+    match: ["allowed", "autoMerge", "canMerge", "canAutoMerge"],
+  } satisfies Fixture<null, Merge.MergeBox>,
+  autoMergeIsOffHere: {
+    name: "auto-merge can't be turned on where the repository doesn't allow it",
+    method: "PUT",
+    route: "/pulls/:number(\\d+)/auto-merge",
+    path: "/pulls/2/auto-merge",
+    object: personRepo,
+    caller: { kind: "seal", as: "person" },
+    body: { method: "squash" },
+    status: 422,
+    answer: {
+      type: "validation",
+      message: "auto-merge is turned off for this repository",
+    },
+    match: ["type", "message"],
+  } satisfies Fixture<Merge.AutoMergeEnable, Pulls.AutoMerge>,
+  theOwnerTurnsOffAutoMerge: {
+    name: "turning auto-merge off when it's off is a no-op",
+    method: "DELETE",
+    route: "/pulls/:number(\\d+)/auto-merge",
+    path: "/pulls/2/auto-merge",
+    object: personRepo,
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 204,
+    answer: null,
+    match: [],
+  } satisfies Fixture<null, null>,
 };
 
 export { COLLAB_FIXTURES };

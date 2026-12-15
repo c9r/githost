@@ -1494,3 +1494,59 @@ describe("an ownerless organization", () => {
     expect(res.status).toBe(422);
   });
 });
+
+describe("acceptance's grants in bulk", () => {
+  beforeEach(buildWorld);
+
+  const api: Caller = {
+    kind: "service",
+    iss: "api",
+    purpose: "acceptance",
+    for: null,
+  };
+  const path = "/reach/access/" + String(REPOS.orgRepo);
+
+  it("grants writers and readers at once, and again changes nothing", async () => {
+    const t = tenantName("org");
+    const body = {
+      grants: [
+        { id: A.member, role: "write" },
+        { id: A.stranger, role: "read" },
+      ],
+    };
+    await ok(t, "POST", path, api, body);
+    await ok(t, "POST", path, api, body);
+    expect(
+      await ok(t, "POST", "/reach/roles", repoSvc("authorize"), {
+        repos: [REPOS.orgRepo],
+        accounts: [A.member, A.stranger],
+      }),
+    ).toEqual({
+      roles: [
+        { repoId: REPOS.orgRepo, accountId: A.member, role: "write" },
+        { repoId: REPOS.orgRepo, accountId: A.stranger, role: "read" },
+      ],
+    });
+  });
+
+  it("refuses more than 100, a role other than write or read, and any other caller", async () => {
+    const t = tenantName("org");
+    const many = Array.from({ length: 101 }, (_, i) => ({
+      id: 2 ** 40 + 100 + i,
+      role: "read",
+    }));
+    expect((await call(t, "POST", path, api, { grants: many })).status).toBe(
+      422,
+    );
+    expect(
+      (
+        await call(t, "POST", path, api, {
+          grants: [{ id: A.stranger, role: "admin" }],
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await call(t, "POST", path, auth("acceptance"), { grants: [] })).status,
+    ).toBe(401);
+  });
+});
