@@ -6,6 +6,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as AccountOps from "../account/account-ops.ts";
 import type * as Client from "../client.ts";
 import * as ConnectorClient from "../connector/connector-client.ts";
+import { personActedFor } from "../route-guard.ts";
 import type * as Service from "../service/service.ts";
 import { signService } from "../sign.ts";
 import { unseal } from "../signin/seal.ts";
@@ -26,18 +27,14 @@ const expired = (): HttpError =>
 
 /** The person a service claim acts for: 403 when it names none. */
 function forOf(access: SignInAccess): number {
-  const { caller } = access;
-  if (
-    caller.kind !== "claims" ||
-    caller.opened.claims.kind !== "service" ||
-    caller.opened.claims.acting.kind !== "for"
-  )
+  const id = personActedFor(access.caller);
+  if (id === undefined)
     throw new HttpError({
       status: 403,
       type: "forbidden",
       message: "Forbidden",
     });
-  return caller.opened.claims.acting.id;
+  return id;
 }
 
 const strings = (value: unknown): string[] | undefined => {

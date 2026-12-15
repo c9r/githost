@@ -850,7 +850,7 @@ void describe("server rendering", () => {
     assert.match(
       page,
       new RegExp(
-        `As the host recorded:</span> pushed by[\\s\\S]*?builder-1[\\s\\S]*?datetime="${pushed}"[\\s\\S]*?verified`,
+        `As the host recorded:</span> pushed by[\\s\\S]*?builder-1[\\s\\S]*? to main on [\\s\\S]*?datetime="${pushed}"[\\s\\S]*?verified`,
       ),
     );
   });
@@ -2139,7 +2139,14 @@ void describe("server rendering", () => {
     // repository they can't read is left out (cross-repo-titles).
     assert.match(
       page,
-      /mentioned this in issue <a href="\/ada\/notes\/issues\/3"[^>]*><span[^>]*>Notes link to parse<\/span> <span[^>]*>ada\/notes#3<\/span>/,
+      /Mentioned in issue <a href="\/ada\/notes\/issues\/3"[^>]*><span[^>]*>Notes link to parse<\/span> <span[^>]*>ada\/notes#3<\/span>/,
+    );
+    // Its actor unknown, the cross-reference has no subject: never "Someone mentioned this".
+    assert.doesNotMatch(page, /Someone<\/span>\s*mentioned/);
+    // The sidebar's Assignees reads the agent by its own name too; the link keeps the full login.
+    assert.match(
+      /id="side-assignees"[\s\S]*?<\/ul>/.exec(page)?.[0] ?? "",
+      /title="ada\/builder-1"[^>]*>builder-1<\/a>/,
     );
     assert.doesNotMatch(page, /A hidden mention/);
     // The timeline draws the assignment, and the header counts the open pull requests.
@@ -2532,14 +2539,25 @@ void describe("server rendering", () => {
     assert.equal(renamed.get("renamed"), "todo");
     assert.equal(renamed.get("n"), "2");
     // The column menu's other writes: a limit, the details, and a delete, each through repo.
-    const limited = moved(await send({ op: "limit", from: "doing", limit: "3" }));
+    const limited = moved(
+      await send({ op: "limit", from: "doing", limit: "3" }),
+    );
     assert.equal(limited.get("edited"), "doing");
     assert.equal(limited.get("limit"), "3");
     const detailed = moved(
-      await send({ op: "details", from: "doing", value: "doing", color: "green", description: "In hand" }),
+      await send({
+        op: "details",
+        from: "doing",
+        value: "doing",
+        color: "green",
+        description: "In hand",
+      }),
     );
     assert.equal(detailed.get("edited"), "doing");
-    assert.equal(moved(await send({ op: "delete", from: "review" })).get("deleted"), "review");
+    assert.equal(
+      moved(await send({ op: "delete", from: "review" })).get("deleted"),
+      "review",
+    );
     const started = await fetch(`${base}/acceptance/atlas/projects`, {
       method: "POST",
       body: new URLSearchParams({ op: "start", name: "parsers", parent: "" }),
