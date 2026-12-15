@@ -397,9 +397,16 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
 }
 
 /** A Tenant's `POST /reach/access/:repoId`: S(api, acceptance). */
-async function fakeTenant(s: Sent): Promise<Answer> {
+async function fakeTenant(
+  s: Sent,
+  failures: { left: number },
+): Promise<Answer> {
   const opened = await claimsOr(s, "repo", ACCEPTANCE);
   if (isAnswer(opened)) return opened;
+  if (failures.left > 0) {
+    failures.left -= 1;
+    return { status: 503, body: { type: "unavailable", message: "try again" } };
+  }
   return { status: 204, body: null };
 }
 
@@ -593,6 +600,8 @@ interface FakeOptions {
   /** ACCEPTANCE_TOKEN; the pool's by default. */
   readonly acceptanceToken?: string | undefined;
   readonly anonAllow?: number | undefined;
+  /** How many grant calls the Tenant fails (503) before it answers. */
+  readonly grantFailures?: number | undefined;
 }
 
 function fakeWorld(options: FakeOptions = {}): FakeWorld {
@@ -602,13 +611,15 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
   const accounts = newAccounts();
   const known = Object.values(accounts);
   const log = options.log ?? [];
+  const grantFailures = { left: options.grantFailures ?? 0 };
   return {
     accounts,
     bindings: {
       AuthService: fakeStub("auth", "", sent, (s) => fakeAuth(s, known)),
       RepoService: fakeStub("repo-service", "", sent, fakeRepoService),
       TenantDomain: {
-        getByName: (name: string) => fakeStub("tenant", name, sent, fakeTenant),
+        getByName: (name: string) =>
+          fakeStub("tenant", name, sent, (s) => fakeTenant(s, grantFailures)),
       },
       RepoDomain: {
         getByName: (name: string) =>
