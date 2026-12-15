@@ -146,7 +146,9 @@ const lower = (causedBy: (string | undefined)[]): string[] => [
 
 /**
  * What waits unacknowledged in the agent's channel (events/slots.ts: fired, not delivered at that
- * token, its thread unread), leased or not: its authors and reasons. DO-local.
+ * token, its thread unread), leased or not: its authors and reasons. A line its commenter only
+ * sent (reach `send`) isn't among them: it waits for the agent's next pause and never wakes it,
+ * so it never spends the owner's budget by itself. DO-local.
  */
 export function waiting(sql: SqlStorage): {
   authors: string[];
@@ -156,7 +158,7 @@ export function waiting(sql: SqlStorage): {
     .exec<{ actor: string | null; by: string; reason: string }>(
       `SELECT th.actor, s.by, th.reason FROM slots s JOIN threads th ON th.key = s.key
        WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired)
-         AND th.unread = 1 AND th.done = 0
+         AND th.unread = 1 AND th.done = 0 AND (s.reach IS NULL OR s.reach != 'send')
        ORDER BY th.updated_at LIMIT ?`,
       CAUSE_ROWS,
     )
