@@ -589,8 +589,10 @@ function isRefused(v: Json): boolean {
     (v.refused === "auth" ||
       v.refused === "not-found" ||
       v.refused === "forbidden" ||
-      v.refused === "grant-stale") &&
-    typeof v.message === "string"
+      v.refused === "grant-stale" ||
+      v.refused === "grant-pending") &&
+    typeof v.message === "string" &&
+    (v.retryAfter === undefined || typeof v.retryAfter === "number")
   );
 }
 

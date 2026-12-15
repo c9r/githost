@@ -4,8 +4,8 @@
 // rides to repo in git's own service claim. git holds no storage, and one secret: SERVICE_KEYS.
 //
 // Subrequests per request, by construction: at most one to auth (verify, when the seal isn't
-// cached), one rate-limit call, and one to RepoService (the refs, the fetch or the push); on
-// grant-stale, one more verify and one more call: 5 at most (routes.ts).
+// cached), one rate-limit call, and one to RepoService (the refs, the fetch or the push); then at
+// most two more calls (grant-pending's waits) and one more verify (grant-stale): 6 (routes.ts).
 import type { ExportedHandler } from "@cloudflare/workers-types";
 import { packsClient } from "@githost/repo/packs-client";
 import { gitDeps } from "./deps.ts";

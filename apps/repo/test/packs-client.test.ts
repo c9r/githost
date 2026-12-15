@@ -24,6 +24,7 @@ import receiveForbidden from "./fixtures/packs/receive-refused-forbidden.json" w
 import receiveRefused from "./fixtures/packs/receive-refused.json" with { type: "json" };
 import refsAnonymousPrivate from "./fixtures/packs/refs-anonymous-private.json" with { type: "json" };
 import refsForbiddenPush from "./fixtures/packs/refs-forbidden-push.json" with { type: "json" };
+import refsGrantPending from "./fixtures/packs/refs-grant-pending.json" with { type: "json" };
 import refsGrantStale from "./fixtures/packs/refs-grant-stale.json" with { type: "json" };
 import refsNotFound from "./fixtures/packs/refs-not-found.json" with { type: "json" };
 import refsReceiveV0 from "./fixtures/packs/refs-receive-v0.json" with { type: "json" };
@@ -180,6 +181,7 @@ const REFS: readonly RefsFixture[] = [
   refsAnonymousPrivate,
   refsForbiddenPush,
   refsGrantStale,
+  refsGrantPending,
 ].map((f): RefsFixture => ({ ...f, request: refsRequest(f.request) }));
 
 describe("the packs client's refs", () => {

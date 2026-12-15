@@ -119,6 +119,7 @@ export function gitDeps(env: GitEnv, packs: PacksClient): GitDeps {
     async dropSeal(credential) {
       await forget(seals, credential);
     },
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   };
 }
 
