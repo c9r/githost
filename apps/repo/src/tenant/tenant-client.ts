@@ -40,12 +40,15 @@ async function callTenant(
 
 // tenant
 
-/** `POST /` (auth `construct`). 409 `constructed` once it exists. */
+/**
+ * `POST /` (auth `construct`). 409 `constructed` once it exists; 400 `wrong-tenant` when the body
+ * names another object; 422 `first-owner` when an org has no first owner or a person has one.
+ */
 async function createTenant(
   access: Tenant.DomainAccess,
-  def: Tenant.Def,
+  body: Tenant.Construct,
 ): Promise<Tenant.Val> {
-  return (await callTenant(access, def, "POST", "/", def)).json<Tenant.Val>();
+  return (await callTenant(access, body, "POST", "/", body)).json<Tenant.Val>();
 }
 
 /** `GET /` (a principal, or auth or repo `tenant`). */
