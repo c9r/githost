@@ -31,10 +31,26 @@ const isJobKind = (v: unknown): v is JobKind =>
 const isRunnerKind = (v: unknown): v is RunnerKind =>
   typeof v === "string" && (RUNNER_KINDS as readonly string[]).includes(v);
 
+/**
+ * Every string on the runner's wire is at most MAX_TEXT characters, as main's runner checks bounded
+ * them: a body's own cap bounds the whole, and this keeps any one field from taking all of it into
+ * a row. An id, a size or a pid is a non-negative integer.
+ */
+const MAX_TEXT = 4096;
+const isText = (v: unknown): v is string => isStr(v) && v.length <= MAX_TEXT;
+const isCount = (v: unknown): v is number => isInt(v) && v >= 0;
+
 function optStr(body: Json, field: string): string | undefined {
   const v = body[field];
   if (v === undefined) return undefined;
-  return isStr(v) ? v : contract(field + " must be a string");
+  return isText(v)
+    ? v
+    : contract(
+        field +
+          " must be a string of at most " +
+          String(MAX_TEXT) +
+          " characters",
+      );
 }
 
 function capacityOf(v: unknown): number {
@@ -45,12 +61,12 @@ function capacityOf(v: unknown): number {
 
 /** `POST /`: the runner as its owner registers it. */
 function parseDef(body: Json): Def {
-  if (!isStr(body.runnerId) || body.runnerId === "")
+  if (!isText(body.runnerId) || body.runnerId === "")
     return contract("runnerId must be a string");
   if (!isInt(body.ownerId)) return contract("ownerId must be an id");
   if (body.ownerType !== "User" && body.ownerType !== "Organization")
     return contract("ownerType must be User or Organization");
-  if (!isStr(body.name) || body.name.trim() === "" || body.name.length > 100)
+  if (!isText(body.name) || body.name.trim() === "" || body.name.length > 100)
     return contract("name must be 1 to 100 characters");
   if (!isRunnerKind(body.kind))
     return contract("kind must be one of " + RUNNER_KINDS.join(", "));
@@ -70,9 +86,9 @@ function parseCapacity(body: Json): number {
 
 function goalOf(v: unknown): Goal | undefined {
   if (v === undefined) return undefined;
-  if (!isObject(v) || !isStr(v.repo)) return contract("goal must name a repo");
+  if (!isObject(v) || !isText(v.repo)) return contract("goal must name a repo");
   if (isInt(v.number)) return { repo: v.repo, number: v.number };
-  if (isStr(v.path)) return { repo: v.repo, path: v.path };
+  if (isText(v.path)) return { repo: v.repo, path: v.path };
   return contract("goal must carry a number or a path");
 }
 
@@ -85,7 +101,7 @@ function reposOf(
   if (!Array.isArray(v) || v.length > 50)
     return contract("repos must be at most 50");
   return v.map((r: unknown) => {
-    if (!isObject(r) || !isStr(r.url))
+    if (!isObject(r) || !isText(r.url))
       return contract("each repo must have a url");
     return { url: r.url, dir: optStr(r, "dir") };
   });
@@ -96,9 +112,9 @@ function specOf(v: unknown): JobSpec {
   if (!isJobKind(v.kind))
     return contract("spec.kind must be one of " + JOB_KINDS.join(", "));
   const a = v.agent;
-  if (!isObject(a) || !isStr(a.login) || !isStr(a.name) || !isStr(a.email))
+  if (!isObject(a) || !isText(a.login) || !isText(a.name) || !isText(a.email))
     return contract("spec.agent must be {login, name, email}");
-  if (!isStr(v.session) || v.session === "")
+  if (!isText(v.session) || v.session === "")
     return contract("spec.session must be a string");
   if (v.transcripts !== undefined && v.transcripts !== false)
     return contract("spec.transcripts may only be false");
@@ -133,7 +149,7 @@ function keptOf(v: unknown): readonly KeptWork[] | undefined {
   if (!Array.isArray(v) || v.length > 100)
     return contract("kept must be at most 100");
   return v.map((k: unknown) => {
-    if (!isObject(k) || !isStr(k.repo))
+    if (!isObject(k) || !isText(k.repo))
       return contract("each kept entry must name its repo");
     const result = k.result;
     if (
@@ -144,14 +160,17 @@ function keptOf(v: unknown): readonly KeptWork[] | undefined {
     )
       return contract("kept.result must be nothing, skipped or failed");
     const notes = k.notes;
-    if (notes !== undefined && (!Array.isArray(notes) || !notes.every(isStr)))
-      return contract("kept.notes must be strings");
+    if (
+      notes !== undefined &&
+      (!Array.isArray(notes) || notes.length > 20 || !notes.every(isText))
+    )
+      return contract("kept.notes must be at most 20 strings");
     return {
       repo: k.repo,
       ref: optStr(k, "ref"),
       sha: optStr(k, "sha"),
       result,
-      notes: notes === undefined ? undefined : notes.filter(isStr),
+      notes: notes === undefined ? undefined : notes.filter(isText),
     };
   });
 }
@@ -167,14 +186,14 @@ function parseResult(body: Json): JobResult {
     (!Array.isArray(swept) ||
       swept.length > 100 ||
       !swept.every(
-        (s: unknown) => isObject(s) && isInt(s.pid) && isStr(s.command),
+        (s: unknown) => isObject(s) && isCount(s.pid) && isText(s.command),
       ))
   )
     return contract("swept must be at most 100 {pid, command}");
   const reclaimed = body.reclaimed;
   if (
     reclaimed !== undefined &&
-    !(isObject(reclaimed) && isInt(reclaimed.bytes) && isStr(reclaimed.path))
+    !(isObject(reclaimed) && isCount(reclaimed.bytes) && isText(reclaimed.path))
   )
     return contract("reclaimed must be {bytes, path}");
   return {
@@ -189,15 +208,15 @@ function parseResult(body: Json): JobResult {
       swept === undefined
         ? undefined
         : swept.flatMap((s: unknown) =>
-            isObject(s) && isInt(s.pid) && isStr(s.command)
+            isObject(s) && isCount(s.pid) && isText(s.command)
               ? [{ pid: s.pid, command: s.command }]
               : [],
           ),
     reclaimed:
       reclaimed !== undefined &&
       isObject(reclaimed) &&
-      isInt(reclaimed.bytes) &&
-      isStr(reclaimed.path)
+      isCount(reclaimed.bytes) &&
+      isText(reclaimed.path)
         ? { bytes: reclaimed.bytes, path: reclaimed.path }
         : undefined,
   };
@@ -228,11 +247,11 @@ function parseReport(body: Json): Report {
         String(REPORT_MAX_FOLDERS) +
         " folders",
     });
-  if (body.disk_free !== undefined && !isInt(body.disk_free))
-    return contract("disk_free must be an integer");
+  if (body.disk_free !== undefined && !isCount(body.disk_free))
+    return contract("disk_free must be a non-negative integer");
   return {
     sessions: sessions.map((s: unknown) => {
-      if (!isObject(s) || !isStr(s.session) || !isStr(s.agent))
+      if (!isObject(s) || !isText(s.session) || !isText(s.agent))
         return contract("each session must carry session and agent");
       if (s.state !== "running" && s.state !== "asleep" && s.state !== "ended")
         return contract("a session's state must be running, asleep or ended");
@@ -245,11 +264,11 @@ function parseReport(body: Json): Report {
       };
     }),
     folders: folders.map((f: unknown) => {
-      if (!isObject(f) || !isStr(f.agent) || !isInt(f.bytes))
-        return contract("each folder must carry agent and bytes");
+      if (!isObject(f) || !isText(f.agent) || !isCount(f.bytes))
+        return contract("each folder must carry agent and non-negative bytes");
       return { agent: f.agent, bytes: f.bytes };
     }),
-    disk_free: isInt(body.disk_free) ? body.disk_free : undefined,
+    disk_free: isCount(body.disk_free) ? body.disk_free : undefined,
   };
 }
 
