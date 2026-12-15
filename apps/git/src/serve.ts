@@ -59,6 +59,8 @@ export interface GitDeps {
   ): Promise<string>;
   /** The per-IP limiter for what hasn't verified: false when it sheds. */
   admitAnonymous(ip: string | null): Promise<boolean>;
+  /** The per-IP limiter for checking a credential, apart from anonymous probes: false when it sheds. */
+  admitVerify(ip: string | null): Promise<boolean>;
   /** A verified (seal-cached) credential's own bucket: false when it sheds. */
   admitCredential(credential: string): Promise<boolean>;
   /** The seal cached for a credential, if still good. */
@@ -348,7 +350,7 @@ async function identify(
     return (await deps.admitCredential(credential))
       ? { kind: "credential", credential, seal: cached }
       : tooMany(CREDENTIAL_PERIOD_S);
-  if (!(await deps.admitAnonymous(ip))) return tooMany(ANON_PERIOD_S);
+  if (!(await deps.admitVerify(ip))) return tooMany(ANON_PERIOD_S);
   const v = await deps.verify(credential, rid);
   if ("seal" in v) {
     await deps.cacheSeal(credential, v.seal, v.exp);
