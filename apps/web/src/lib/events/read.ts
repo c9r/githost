@@ -3,9 +3,9 @@
 // feed draws (lib/feed.ts, lib/feedrows.ts, islands/ActivityFeed.tsx). Each event's actor and
 // repository are named from the directory; an agent's push says whom it acts for, from its owner.
 //
-// What the feed's payloads don't carry is gapped (feed-payloads): comment and review bodies, a
-// merge's base and method, and why a ref moved. A push reads as a push, a pull request's own ref
-// as its bookkeeping.
+// A comment's or review's opening words come as its payload's excerpt, a merge's method and base
+// as its own fields. Why a ref moved isn't carried (feed-payloads): a push reads as a push, a pull
+// request's own ref as its bookkeeping, and a merge's move of its base as the merge's (eventRows).
 //
 // Bounds, in subrequests: eventsPage 3 (the merged reads' root, the people it names, the
 // repositories), 1 when the page is empty.
@@ -82,12 +82,30 @@ export function eventRows(
   who: People,
   repo: RepoNames,
 ): GitEvent[] {
-  return events.flatMap((e) => {
+  const rows = events.flatMap((e) => {
     const r = repo(e.repoId);
     if (r === undefined || e.actorId === null) return [];
     const shown = gitEvent(e, r, who, e.actorId);
     return shown === null ? [] : [shown];
   });
+  // A merge moves its base to the merge's commit: that push is the merge's (lib/feedrows.ts folds
+  // it into the merged row), when both are in the rows read together.
+  const merges = new Set(
+    rows.flatMap((e) =>
+      e.type === "pull_request" &&
+      e.merged === true &&
+      e.merge_commit_sha !== undefined
+        ? [`${e.repo}@${e.merge_commit_sha}`]
+        : [],
+    ),
+  );
+  return rows.map((e) =>
+    e.type === "ref.updated" &&
+    e.reason === "push" &&
+    merges.has(`${e.repo}@${e.new}`)
+      ? { ...e, reason: "merge" }
+      : e,
+  );
 }
 
 /** Merged events as the feed draws them, oldest first. */
@@ -116,6 +134,25 @@ export async function eventsPage(
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const num = (v: unknown): number | null =>
   typeof v === "number" && Number.isSafeInteger(v) ? v : null;
+
+/**
+ * A comment's or review's opening words, as repo's payload carries them (`excerpt: {text,
+ * truncated}`, at most 280 characters): an ellipsis says the body went on. None: null.
+ */
+function bodyOf(v: unknown): string | null {
+  if (typeof v !== "object" || v === null || !("text" in v)) return null;
+  const text = str(v.text);
+  if (text === null || text === "") return null;
+  if (!("truncated" in v) || v.truncated !== true) return text;
+  // Cut mid-way: a code fence or emphasis left open is closed, so the quote's formatting (lib/
+  // feedrows.ts excerpt) ends where the cut did and the ellipsis still shows.
+  const fence = "```";
+  const fences = text.split(fence).length - 1;
+  const fenced = fences % 2 === 1 ? `${text}\n${fence}` : text;
+  const bold = fenced.split("**").length - 1;
+  const closed = bold % 2 === 1 ? `${fenced}**` : fenced;
+  return `${closed}…`;
+}
 
 /** A pull request's own ref, as the feed folds it into opening or revising the pull. */
 const PULL_REF = /^refs\/(?:reviews\/\d+|pull\/\d+\/head)$/;
@@ -183,6 +220,8 @@ export function gitEvent(
       return { ...base, ...about, type: "pull_request", action: "reopened" };
     case "pulls.merged": {
       const oid = str(p.commitOid);
+      const method = str(p.method);
+      const baseRef = str(p.baseRef);
       return {
         ...base,
         ...about,
@@ -190,8 +229,10 @@ export function gitEvent(
         action: "closed",
         merged: true,
         ...(oid === null ? {} : { merge_commit_sha: oid }),
-        // The method and the base branch aren't in the payload.
-        ...gap("feed-payloads", {}),
+        ...(method === null ? {} : { merge_method: method }),
+        ...(baseRef === null
+          ? {}
+          : { pull_request: { base: { ref: baseRef } } }),
       };
     }
     case "pulls.review_submitted": {
@@ -208,7 +249,7 @@ export function gitEvent(
         type: "pull_request_review",
         action: "submitted",
         state,
-        body: gap("feed-payloads", null),
+        body: bodyOf(p.excerpt),
       };
     }
     case "pulls.review_comment_created":
@@ -219,7 +260,7 @@ export function gitEvent(
         action: "created",
         path: str(p.path),
         line: num(p.line),
-        body: gap("feed-payloads", null),
+        body: bodyOf(p.excerpt),
       };
     case "issues.comment_created":
       return {
@@ -228,7 +269,7 @@ export function gitEvent(
         pull: p.isPull === true,
         type: "issue_comment",
         action: "created",
-        body: gap("feed-payloads", null),
+        body: bodyOf(p.excerpt),
       };
     default:
       return null;

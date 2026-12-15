@@ -843,11 +843,47 @@ const feedEvent = (
 });
 // Newest first, as a page answers.
 const feedEvents = [
+  // The merge of #2 moves main to its squash: one row with the merge, not a push beside it.
+  feedEvent(
+    8,
+    101,
+    "refs.pushed",
+    {
+      ref: "refs/heads/main",
+      old: "a".repeat(40),
+      new: "d".repeat(40),
+      forced: null,
+      session: null,
+    },
+    { kind: "ref", id: "refs/heads/main" },
+    null,
+  ),
+  feedEvent(
+    7,
+    101,
+    "pulls.merged",
+    {
+      event: "merged",
+      commitOid: "d".repeat(40),
+      method: "squash",
+      baseRef: "refs/heads/main",
+    },
+    { kind: "pull", id: "2" },
+    "Trim trailing spaces",
+  ),
   feedEvent(
     6,
     101,
     "issues.comment_created",
-    { issue: 5, isPull: false },
+    {
+      issue: 5,
+      isPull: false,
+      excerpt: {
+        // Cut inside a code fence: the quote still ends in an ellipsis.
+        text: 'The second row splits at the newline inside the quotes: ```csv\na,"b',
+        truncated: true,
+      },
+    },
     { kind: "issue-comment", id: "61" },
     null,
   ),
@@ -855,7 +891,12 @@ const feedEvents = [
     5,
     101,
     "pulls.review_submitted",
-    { pull: 3, state: "APPROVED", commitOid: "c".repeat(40) },
+    {
+      pull: 3,
+      state: "APPROVED",
+      commitOid: "c".repeat(40),
+      excerpt: { text: "Reads right to me.", truncated: false },
+    },
     { kind: "review", id: "51" },
     null,
   ),
