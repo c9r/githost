@@ -583,6 +583,64 @@ describe("a Repo's stream of notifications", () => {
     });
   });
 
+  it("keeps the person's watch copies by (repository, id), refusing odd ids and other repositories'", async () => {
+    const name = await fresh("person");
+    const at = 1_700_000_000_000;
+    const put = (seq: number, watch: unknown) => ({
+      seq,
+      at,
+      type: "inbox/watch-put",
+      watch,
+    });
+    const w = (watchId: string, repoId: number = REPOS.personRepo) => ({
+      repoId,
+      watchId,
+      ref: null,
+      paths: ["AGENTS.md"],
+    });
+    expect(
+      await send(name, [
+        put(1, w("agents")),
+        put(2, w("../odd")),
+        put(3, w("agents", REPOS.personRepo + 1)),
+        put(4, w("plans")),
+        {
+          seq: 5,
+          at,
+          type: "inbox/watch-delete",
+          watch: { repoId: REPOS.personRepo, watchId: "plans" },
+        },
+      ]),
+    ).toEqual({ acked: 5, refused: [2, 3] });
+    const list = (await ok(
+      name,
+      "GET",
+      "/watches?limit=1",
+      as("person"),
+    )) as Inbox.WatchesAnswer;
+    expect(list.watches.map((x) => [x.repoId, x.watchId])).toEqual([
+      [REPOS.personRepo, "agents"],
+    ]);
+    expect(list.next).toBe(String(REPOS.personRepo) + ":agents");
+    const next = (await ok(
+      name,
+      "GET",
+      "/watches?limit=1&cursor=" + String(list.next),
+      as("person"),
+    )) as Inbox.WatchesAnswer;
+    expect(next.watches).toEqual([]);
+    for (const bad of ["abc", "x:y", "12:"]) {
+      const res = await call(
+        name,
+        "GET",
+        "/watches?cursor=" + bad,
+        as("person"),
+      );
+      expect(res.status, bad).toBe(400);
+      await res.text();
+    }
+  });
+
   it("refuses the stream route to anyone but repo's replication seal", async () => {
     const name = await fresh("person");
     const res = await call(
