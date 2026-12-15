@@ -69,6 +69,7 @@ import {
   squareRule,
   centerRule,
   seatRule,
+  trailRule,
   h1Rule,
   rowRule,
   widthRule,
@@ -681,6 +682,11 @@ try {
                         `${p.id} (${p.path}) ${view}: a pill out of its line: ${v.selector} ${v.text}`,
                       );
                   if (RULE !== "overflow")
+                    for (const v of await page.evaluate(trailRule, {}))
+                      baselines.push(
+                        `${p.id} (${p.path}) ${view}: ${v.offset > 0 ? "+" : ""}${v.offset}px a head's last control off its content's edge: ${v.selector} ${v.text}`,
+                      );
+                  if (RULE !== "overflow")
                     for (const v of await page.evaluate(h1Rule))
                       baselines.push(
                         `${p.id} (${p.path}) ${view}: one h1 per page, not ${v.selector}: ${v.text}`,
@@ -788,6 +794,10 @@ try {
                 for (const v of await page.evaluate(seatRule, {}))
                   baselines.push(
                     `${p.id} (${p.path}) ${view}: a pill out of its line: ${v.selector} ${v.text}`,
+                  );
+                for (const v of await page.evaluate(trailRule, {}))
+                  baselines.push(
+                    `${p.id} (${p.path}) ${view}: ${v.offset > 0 ? "+" : ""}${v.offset}px a head's last control off its content's edge: ${v.selector} ${v.text}`,
                   );
                 for (const v of await page.evaluate(h1Rule))
                   baselines.push(
