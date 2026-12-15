@@ -1,23 +1,12 @@
-// What the Repo Domain needs of its payer's Tenant (program design/tenant.md, "Routes"), as one
-// interface, so the shell codes against it while plat-git's tenant-client.ts is written. Every call
-// is one DO subrequest to `t<tenantId>`, inside the repo Worker, with service claims minted by repo.
-// When tenant-client lands, `tenantPort` delegates to it and this file keeps only the interface.
+// What the Repo Domain needs of its payer's Tenant, as one interface, so the shell's tests fake it
+// with no namespace. Each call is one DO subrequest to `t<tenantId>` inside the repo Worker, made
+// through plat-git's tenant-client with service claims repo mints (ports.ts). The shapes are the
+// Tenant's own (tenant/reach, tenant/usage), so nothing is translated.
+import type * as Reach from "../tenant/reach/reach.ts";
+import type * as Usage from "../tenant/usage/usage.ts";
 import type * as Repo from "./repo.ts";
 
-/** GET /reach/role: the principal's role on this repository by the Tenant's facts. */
-interface TenantRole {
-  readonly role: Repo.Permission | null;
-  readonly epoch: number;
-}
-
-/** POST /usage/reserve. */
-interface TenantReserve {
-  readonly repoId: number;
-  /** Bytes to hold, or a repository's slot when `repo` is set. */
-  readonly bytes: number;
-  readonly repo?: boolean | undefined;
-}
-
+/** `POST /usage/reserve`'s answer, with its 403 `over-limit` as a value: a refusal the caller shows. */
 type TenantReserved =
   | { readonly ok: true; readonly reservationId: string }
   | {
@@ -26,33 +15,17 @@ type TenantReserved =
       readonly message: string;
     };
 
-/** POST /usage/settle: a reservation's actual bytes, or a counter change, idempotent by id. */
-interface TenantSettle {
-  readonly repoId: number;
-  /** The reservation or event id that makes a repeat a no-op. */
-  readonly id: string;
-  readonly reservationId?: string | undefined;
-  /** Bytes now counted for this change (negative: an uncount). */
-  readonly bytes: number;
-  /** -1: the repository's slot is released (a delete or a transfer out). */
-  readonly repos?: -1 | 0 | 1 | undefined;
-}
-
 interface TenantPort {
-  role(
+  /** `GET /reach/role`: the principal's role here, capped by every link of its chain. */
+  role(tenantId: Repo.AccountId, q: Reach.RoleQuery): Promise<Reach.RoleAnswer>;
+  reserve(
     tenantId: Repo.AccountId,
-    repoId: number,
-    accountId: Repo.AccountId,
-  ): Promise<TenantRole>;
-  reserve(tenantId: Repo.AccountId, r: TenantReserve): Promise<TenantReserved>;
-  settle(tenantId: Repo.AccountId, s: TenantSettle): Promise<void>;
+    r: Usage.ReserveBody,
+  ): Promise<TenantReserved>;
+  /** Idempotent by `s.id`. */
+  settle(tenantId: Repo.AccountId, s: Usage.SettleBody): Promise<void>;
+  /** `DELETE /directory/repos/:repoId`. 204 also when already gone. */
   unlist(tenantId: Repo.AccountId, repoId: number): Promise<void>;
 }
 
-export type {
-  TenantRole as Role,
-  TenantReserve as Reserve,
-  TenantReserved as Reserved,
-  TenantSettle as Settle,
-  TenantPort as Port,
-};
+export type { TenantReserved as Reserved, TenantPort as Port };
