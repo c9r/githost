@@ -3675,8 +3675,8 @@ export const area: Area = {
       check:
         "Repository visibility is only public or private (PATCH repo, /api/repos/:repo PATCH, create); private repos are read only by holders of a role (can.ts:222 public floor only).",
       system: null,
-      status: "missing",
-      how: "The system adds 'internal' (repo-messages.ts:346 accepts it), which gives read to every signed-in account, any agent of anyone included. Main had no visibility between private and public; an admin setting internal exposes code to all accounts on the instance. (System side: apps/repo/src/repo/can.ts:202.)",
+      status: "declined",
+      how: "internal is GitHub's third visibility and part of the system's design (tenant.md's directory schema): every signed-in account on the instance reads it, as an enterprise's members do on GitHub, and only an admin chooses it. An agent reads it no wider than its own grant or its owner (can.ts homeGrantOf). plat-actors.",
       owner: "plat-actors",
     },
     {
@@ -3717,9 +3717,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:257",
       check:
         "PATCH repo: default_branch must be an existing branch (not empty, not refs/...).",
-      system: null,
-      status: "missing",
-      how: "Only the web front checks the branch exists; the Repo domain's editRepo refuses just an empty name (repo-ops.ts:167), so any other caller of PATCH / (api, mcp) can point the default branch at a nonexistent ref. (System side: apps/web/src/lib/repo/settings.ts:64.)",
+      system: "apps/repo/src/repo/repo-ops.ts:184",
+      status: "same",
+      how: "",
       owner: "plat-actors",
     },
     {
@@ -3728,9 +3728,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:274",
       check:
         "DELETE repo: acceptance-org repositories can't be deleted (also api.ts:553).",
-      system: null,
-      status: "missing",
-      how: "removeRepo (repo-ops.ts:238) checks only members:admin; an acceptance org admin can delete the battery's repositories.",
+      system: "apps/repo/src/repo/repo-ops.ts:257",
+      status: "same",
+      how: "",
       owner: "plat-actors",
     },
     {
@@ -5412,9 +5412,9 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1840",
       check:
         "An auto-merge turned on by a merge decision merges only while that decision holds for this head, checked inside the transaction that moves the base.",
-      system: null,
-      status: "missing",
-      how: "The system checks DecisionsOps.autoMergeHolds once at the start of merge/auto (merge-actor.ts:111), then awaits the compute, Tenant reserve and engine merge before MergePath's apply transaction, which doesn't re-check it: a decision taken back or reopened during those awaits still merges.",
+      system: "apps/repo/src/merge/merge-path.ts:434",
+      status: "same",
+      how: "",
       owner: "plat-actors",
     },
     {
@@ -5803,8 +5803,8 @@ export const area: Area = {
       check:
         "Conversation writes (routes.ts:148), board-column changes (routes.ts:533) and POST /projects (projects/routes.ts:73) are refused with 422 for every caller, admins included, when the target branch matches any protected pattern (isProtected).",
       system: null,
-      status: "missing",
-      how: "Weaker. The system relies on can(contents:write, ref) protection (can.ts:522), which refuses only when the matching rule requires pull requests and the caller isn't a bypass actor. Accounts or teams on the rule's bypass list, and admins when enforce_admins is off (can.ts:513), can commit issue, comment, schema and status files straight to a protected default branch, and so can anyone where the rule doesn't require pull requests. Main refused all of them.",
+      status: "declined",
+      how: "A record write (a conversation, a board column, a project) is a commit by its caller, held to exactly what a push of it would be: can(contents:write) on the branch, with protection's lock, pull request rule, bypass list and enforce_admins, as GitHub's contents API holds branch protection. Main's blanket refusal would stop through githost what the same caller may push with git. plat-actors.",
       owner: "plat-actors",
     },
     {
