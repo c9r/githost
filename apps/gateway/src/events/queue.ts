@@ -213,9 +213,11 @@ export async function router(
   batch: MessageBatch<QueueBody>,
   env: SearchEnv,
 ): Promise<void> {
-  const routes = ROUTES.flatMap((r) => {
+  // A binding missing is a misconfigured host: fail the batch so it retries, never drop it.
+  const routes = ROUTES.map((r) => {
     const q: Queue<QueueBody> | undefined = env[r.binding];
-    return q === undefined ? [] : [{ r, q, sends: new Sends() }];
+    if (q === undefined) throw new Error("no queue bound to " + r.binding);
+    return { r, q, sends: new Sends() };
   });
   // Org events (membership, teams, base role) are the index's alone.
   const wants = (r: Route, b: QueueBody) =>

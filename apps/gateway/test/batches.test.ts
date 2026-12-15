@@ -121,4 +121,16 @@ describe("batches: each consumer takes its configured batch whole", () => {
     // Three participants' notifications and the actor's look (events/slots.ts) an event.
     expect(new Set(out.map((d) => `${d.event} ${d.login}`)).size).toBe(N * 4);
   });
+
+  it("a queue the router produces to and isn't bound fails the batch, so it retries: never dropped", async () => {
+    const routed: Record<string, QueueBody[]> = {};
+    const fakes = Object.fromEntries(
+      ROUTES.map((r) => [r.binding, sink((routed[r.binding] = []))]),
+    );
+    const { SEARCH_INDEX: _gone, ...rest } = { ...env, ...fakes };
+    const r = delivered(Q.events, [ev(0)], BATCHES[Q.events]!);
+    for (const b of r.batches)
+      await expect(router(b, rest)).rejects.toThrow("SEARCH_INDEX");
+    expect(Object.values(routed).flat()).toEqual([]);
+  });
 });

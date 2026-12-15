@@ -731,8 +731,8 @@ export interface OutboxState {
 
 export interface OutboxHost {
   sql: SqlStorage;
-  /** The `events` queue, or undefined without queues. */
-  queue: Queue | undefined;
+  /** The `events` queue. */
+  queue: Queue;
   storage: DurableObjectStorage;
   /** Sent events kept past the 7 days, newest first (a repository: REPO_EVENTS_MAX; pruneOutbox). */
   keepNewest?: number | undefined;
@@ -798,7 +798,7 @@ export class Outbox {
     const { sql } = this.h;
     const src = sourceOf(sql);
     const queue = this.h.queue;
-    if (src === undefined || queue === undefined) return false;
+    if (src === undefined) return false;
     const rows = sql
       .exec<Row>(
         "SELECT seq, type, action, actor, at, payload, notify FROM repo_events WHERE sent = 0 ORDER BY seq LIMIT ?",
