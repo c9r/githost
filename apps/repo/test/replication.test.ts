@@ -34,7 +34,7 @@ import type * as Stream from "../src/inbox/stream/stream.ts";
 import { parseEvent } from "../src/tenant/ingest/ingest-ops.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import { isInt, isObject, isStr } from "../src/tenant/tenant-parse.ts";
-import { acting, OWNER, PERSON, T0 } from "./fixtures/collab-world.ts";
+import { acting, AGENT, OWNER, PERSON, T0 } from "./fixtures/collab-world.ts";
 import { repo } from "./fixtures/repo-values.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
@@ -166,9 +166,10 @@ describe("replication: recording", () => {
         },
         T0 + 1,
       );
+      // The owner's agent comments: its home (its owner's Tenant) goes with its act.
       IssuesOps.commentOn(
         access,
-        acting(OWNER, "admin"),
+        acting(AGENT, "admin", OWNER),
         { number: 1, body: "Only on Safari", mentions: [] },
         T0 + 2,
       );
@@ -183,6 +184,7 @@ describe("replication: recording", () => {
         facts: events[1],
         feed: events[2],
         review: events[3],
+        agentFeed: events[4],
         commented: events.findLast(
           (e) => isObject(e) && e.type === "review/upsert",
         ),
@@ -205,9 +207,16 @@ describe("replication: recording", () => {
     // The feed row names what it's about, with the title as it stands at the event.
     expect(out.feed).toMatchObject({
       type: "feed/event",
+      actorId: OWNER,
+      actorHome: null,
       kind: "issues.opened",
       subject: { kind: "issue", id: "1" },
       title: "Broken",
+    });
+    expect(out.agentFeed).toMatchObject({
+      type: "feed/event",
+      actorId: AGENT,
+      actorHome: OWNER,
     });
     expect(out.review).toMatchObject({
       type: "review/upsert",

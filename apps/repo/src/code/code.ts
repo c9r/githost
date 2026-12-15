@@ -52,6 +52,8 @@ interface CodeBody {
   readonly repo: RepoName;
   /** The action's params (CodeActions' or CodeStreams'), checked by the Repo DO. */
   readonly params: Readonly<Record<string, unknown>>;
+  /** The pull request the read is for: its head may be a fork's, whose packs the grant borrows. */
+  readonly pull?: number | undefined;
 }
 
 /** A JSON action's answer, from RepoDomain through RepoService unchanged. */

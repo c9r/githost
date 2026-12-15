@@ -734,6 +734,46 @@ const TENANT_FIXTURES = {
     answer: { sources: [], total: 0 },
     match: ["sources", "total"],
   } satisfies Fixture<null, Views.SourcesAnswer>,
+  aPersonListsTheirAgentsRepositories: {
+    name: "a person lists their agent's repositories at its home: theirs, with the role it acts with",
+    method: "GET",
+    route: "/views/repos",
+    path:
+      "/views/repos?accountId=" +
+      String(ACCOUNTS.agent) +
+      "&chain=" +
+      String(ACCOUNTS.person) +
+      "&limit=100",
+    object: tenant("person"),
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 200,
+    answer: {
+      repos: [
+        {
+          repoId: REPOS.personRepo,
+          tenantId: ACCOUNTS.person,
+          role: "admin",
+          effective: true,
+        },
+      ],
+      next: null,
+    },
+    match: ["repos", "next"],
+  } satisfies Fixture<null, Views.AgentReposAnswer>,
+  aPersonReadsTheirAgentsActivity: {
+    name: "a person reads their agent's activity at its home: newest first, from what's kept (none yet)",
+    method: "GET",
+    route: "/views/activity",
+    path: "/views/activity?accountId=" + String(ACCOUNTS.agent) + "&limit=100",
+    object: tenant("person"),
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 200,
+    // retainedSince is the time of the read less 90 days: not matched.
+    answer: { events: [], cursor: null, retainedSince: 0 },
+    match: ["events", "cursor"],
+  } satisfies Fixture<null, Views.ActivityAnswer>,
   theMergeSignsASourceItDoesntHold: {
     name: "the merge can't sign a source the reader doesn't read",
     method: "PUT",

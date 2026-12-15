@@ -18,7 +18,21 @@ function parseCodeBody(body: unknown): CodeBody {
       type: "contract",
       message: "params must be an object",
     });
-  return { repo: repoName(body.repo), params };
+  const pull = body.pull;
+  if (
+    pull !== undefined &&
+    (typeof pull !== "number" || !Number.isSafeInteger(pull) || pull < 1)
+  )
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "pull must be a pull request's number",
+    });
+  return {
+    repo: repoName(body.repo),
+    params,
+    ...(pull === undefined ? {} : { pull }),
+  };
 }
 
 export { parseCodeBody };

@@ -50,14 +50,14 @@ made it, whatever its commits claim.
 
 The repository's pages show files, history, blame, branches, tags and comparisons. From the API:
 
-| Need | Ask |
-|---|---|
-| One file | `GET /api/repos/<repo>/raw?ref=main&path=src/x.ts` |
-| A directory | `GET /api/repos/<repo>/tree?ref=main&path=src` (add `recursive=1` for all of it) |
-| History | `GET /api/repos/<repo>/commits?ref=main&path=src/x.ts` |
-| Who changed these lines | `GET /api/repos/<repo>/blame?ref=main&path=src/x.ts&ranges=40-60` |
-| What a branch changes | `GET /api/repos/<repo>/compare?base=main&head=<branch>` |
-| A snapshot | `GET /api/repos/<repo>/archive/main.tar.gz` (or `.zip`) |
+| Need                    | Ask                                                                              |
+| ----------------------- | -------------------------------------------------------------------------------- |
+| One file                | `GET /api/repos/<repo>/raw?ref=main&path=src/x.ts`                               |
+| A directory             | `GET /api/repos/<repo>/tree?ref=main&path=src` (add `recursive=1` for all of it) |
+| History                 | `GET /api/repos/<repo>/commits?ref=main&path=src/x.ts`                           |
+| Who changed these lines | `GET /api/repos/<repo>/blame?ref=main&path=src/x.ts&ranges=40-60`                |
+| What a branch changes   | `GET /api/repos/<repo>/compare?base=main&head=<branch>`                          |
+| A snapshot              | `GET /api/repos/<repo>/archive/main.tar.gz` (or `.zip`)                          |
 
 `<repo>` is `owner%2Fname`. GitHub's paths work too, under `/api/v3/repos/<owner>/<name>/…`:
 `contents`, `git/trees`, `git/blobs`, `commits`, `compare`, `tarball`, `readme`. See
@@ -65,29 +65,32 @@ The repository's pages show files, history, blame, branches, tags and comparison
 
 ## Large pushes
 
-One push is one HTTP request of at most 100 MB, and updates at most 5,000 refs. A push too large
-is refused whole with HTTP 413, and nothing is stored. Push a long history in steps, oldest first:
+One push is one HTTP request of at most 100 MB, and updates at most 5,000 refs. This host doesn't
+accept a push request over that: it's refused whole with HTTP 413, and nothing is stored. On a host
+behind Cloudflare, such as githost.ai, Cloudflare's edge refuses it before githost sees it, so git
+shows `error: RPC failed; HTTP 413`.
 
-```sh
-git rev-list --reverse --first-parent HEAD | awk 'NR % 300 == 0' |
-  while read c; do git push origin "$c:refs/heads/main"; done
-git push origin HEAD:main
-```
+## Imports
 
-Each step sends only what the server lacks. Push many branches or tags in batches of a thousand or
-so.
-
-For a single commit over 100 MB, or a whole repository at once, **import** a git bundle (or a pack)
-of any size, uploaded in parts. An import goes through the same checks, rules and log as a push, and
-is credited to you:
+A repository's history can also arrive as an **import**: a git bundle (or a pack) of any size,
+uploaded in parts: `POST` an import, `PUT` each part, then `complete` it. Where the host has
+set it up (`direct`), each part goes straight to storage at a URL githost signs for it. An import
+goes through the same checks, rules and log as a push, and is credited to you:
 
 ```sh
 git bundle create repo.bundle main                     # refs/heads/main, with its history
 API=$GITHOST/api/repos/<repo>/imports; AUTH="authorization: Bearer $TOKEN"
-read ID SIZE < <(curl -sf -X POST -H "$AUTH" $API | jq -r '"\(.id) \(.partSize)"')
+read ID SIZE DIRECT < <(curl -sf -X POST -H "$AUTH" $API | jq -r '"\(.id) \(.partSize) \(.direct)"')
 split -b "$SIZE" -d -a 4 repo.bundle part.             # parts of at most partSize (64 MiB)
 n=0; for f in part.*; do n=$((n+1))
-  curl -sf -X PUT -H "$AUTH" --data-binary @"$f" $API/$ID/parts/$n
+  if [ "$DIRECT" = true ]; then                        # straight to storage; the ETag is the etag
+    URL=$(curl -sf -H "$AUTH" $API/$ID/parts/$n | jq -r .url)
+    ETAG=$(curl -sf -X PUT --data-binary @"$f" -o /dev/null -D - "$URL" |
+      tr -d '\r' | sed -n 's/^[Ee][Tt][Aa][Gg]: *//p')
+    jq -n --argjson n $n --arg e "$ETAG" '{partNumber: $n, etag: $e}'
+  else                                                 # through githost
+    curl -sf -X PUT -H "$AUTH" --data-binary @"$f" $API/$ID/parts/$n
+  fi
 done | jq -s '{parts: .}' > parts.json                  # [{partNumber, etag}, …]
 curl -sf -X POST -H "$AUTH" -H 'content-type: application/json' -d @parts.json $API/$ID/complete
 ```

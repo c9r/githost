@@ -1,5 +1,6 @@
 // RepoService's ci route, as a typed client (backend-client): a job's log, streamed in. Server-only
 // (it streams a body, so it types with Workers' own Request): api's runner route calls it.
+import type { ReadableStream } from "@cloudflare/workers-types";
 import { formatAuthorization } from "@githost/lib/domain-fetch";
 import {
   type DomainStreamStub,
@@ -65,7 +66,8 @@ async function downloadJobLog(
   repoId: number,
   jobId: number,
 ): Promise<{
-  readonly body: ReadableStream<Uint8Array>;
+  /** Workers' own stream (imported, so a DOM build such as web's types it the same): its bytes. */
+  readonly body: ReadableStream;
   readonly size: number;
 }> {
   const response = await fetchDomainStream(

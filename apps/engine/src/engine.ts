@@ -919,13 +919,16 @@ export interface CodeActions {
   /**
    * A dry run of each merge method of `theirs` into `ours` (oids), writing nothing; with `owners`
    * the code owners of the change (CODEOWNERS at `ours`), with `paths: N` the change's paths, with
-   * `size` its sums. 422 when the merge base is too far (compare's answer). The merge aspect's
-   * merge/compute calls it (api.rs mergeability).
+   * `size` its sums. 422 when the merge base is too far (compare's answer). With `carry` (a
+   * fork's pull, as the merge would carry it), 422 CodeCarryRefusal past the class's object
+   * limit, as the merge would answer. The merge aspect's merge/compute calls it (api.rs
+   * mergeability).
    */
   mergeability: {
     params: {
       ours: string;
       theirs: string;
+      carry?: boolean | undefined;
       methods?: ("merge" | "squash" | "rebase")[];
       owners?: boolean;
       paths?: number;

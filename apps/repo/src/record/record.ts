@@ -397,6 +397,8 @@ interface Conversation {
   readonly decision: DecisionFacts | null;
   readonly comments: readonly RecordFileFull[];
   readonly commentsMore: boolean;
+  /** Every comment the index holds on the issue, not only the page's; 0 for other files. */
+  readonly commentsTotal: number;
   readonly history: readonly HistoryEntry[];
   /** An issue's parent, as its `parent:` names it; null without one, and for other files. */
   readonly parent: ParentRef | null;

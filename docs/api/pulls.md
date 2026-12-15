@@ -23,8 +23,8 @@ request's title defaults to the head commit's subject. Updating one records a ne
 **revision** and returns it to review (earlier reviews stay in history with state
 `DISMISSED`, unless the base's protection rule keeps them). A push never updates a closed or
 merged pull request: it opens a new one. One push may carry at most **20** `refs/for` refs; a
-push with more is refused whole, before anything changes (`too many refs/for refs: N, at most
-20 per push`): push them in batches. A push's pull requests open together or not at all.
+push with more is refused whole, before anything changes (`this host accepts at most 20 refs/for
+refs in one push`). A push's pull requests open together or not at all.
 
 **`waiting_on`** (on a pull, and `waitingOn` on `/api/pulls` rows) says who must act next, by
 turn-taking: whoever spoke last waits for the other side. The author speaks by pushing or

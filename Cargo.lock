@@ -516,6 +516,7 @@ name = "githost-engine"
 version = "0.1.0"
 dependencies = [
  "ammonia",
+ "crc32fast",
  "githost-wire",
  "gix",
  "gix-archive",

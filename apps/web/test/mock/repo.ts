@@ -265,7 +265,20 @@ function code(action: string, p: Record<string, unknown>): Response {
             total: entries.length,
           });
     }
+    // An issue file rendered: its title, text and checklist, as the engine renders Markdown.
     case "readme":
+      if (path === "issues/csv/quoting.md")
+        return answered({
+          ref,
+          commit: oid(0xa0),
+          path,
+          name: "quoting.md",
+          oid: oid(0xc1),
+          size: 120,
+          markup: "markdown",
+          html: '<h1>Quote-aware fields</h1>\n<p>Commas inside quotes stay in their field.</p>\n<ul class="contains-task-list">\n<li class="task-list-item"><input type="checkbox" disabled> Doubled quotes</li>\n</ul>\n',
+          truncated: false,
+        });
       return answered({
         ref,
         commit: oid(0xa0),
@@ -333,6 +346,305 @@ function code(action: string, p: Record<string, unknown>): Response {
       });
   }
   return failed(400, `no action ${action}`);
+}
+
+// acceptance/legacy (13): an almanac whose whole history, written over seven weeks, arrived in one
+// push on Dec 8 (design-head's dates, 2026-12-15): its pages date each commit by its committer
+// date, so old work reads old; the push is provenance, on a commit's own page. "Moon phases" was
+// written Oct 20 and committed (rebased) Oct 27, so its page says both.
+const LEGACY_PUSH = Date.UTC(2026, 11, 8, 10, 0, 0);
+const legacyAt = (iso: string) => Date.parse(iso);
+const legacySig = (at: string) => ({
+  name: "Rhea Moon",
+  email: "rhea@example.com",
+  at: legacyAt(at),
+});
+const LEGACY_TIDES =
+  "# Tides\n\n| Day | High |\n| --- | --- |\n| Mon | 06:12 |\n| Tue | 06:58 |\n| Wed | 07:41 |\n";
+const legacyCommit = (
+  n: number,
+  message: string,
+  authored: string,
+  committed = authored,
+) => ({
+  oid: oid(n),
+  parents: n === 0xc1 ? [] : [oid(n - 1)],
+  author: legacySig(authored),
+  committer: legacySig(committed),
+  message,
+  pushedBy: { agent: "builder-1", at: LEGACY_PUSH, seq: 1 },
+  provenance: provenance("builder-1"),
+});
+const legacy = [
+  legacyCommit(0xc5, "Notes on eclipses", "2026-11-24T11:00:00Z"),
+  legacyCommit(0xc4, "Fix the equinox entry", "2026-11-10T16:45:00Z"),
+  legacyCommit(
+    0xc3,
+    "Moon phases for November",
+    "2026-10-20T14:00:00Z",
+    "2026-10-27T08:15:00Z",
+  ),
+  legacyCommit(0xc2, "Add Tuesday's high tide", "2026-10-13T10:30:00Z"),
+  legacyCommit(0xc1, "Start the almanac", "2026-10-06T09:00:00Z"),
+];
+/** What each of legacy's commits changed: one file each, added or a line more. */
+const legacyFile = (
+  path: string,
+  status: "added" | "modified",
+  lines: readonly string[],
+  context: readonly string[] = [],
+) => ({
+  path,
+  oldPath: null,
+  status,
+  additions: lines.length,
+  deletions: 0,
+  changes: lines.length,
+  binary: false,
+  patch: `@@ -${context.length === 0 ? "0,0" : `1,${context.length}`} +1,${context.length + lines.length} @@\n${[...context.map((l) => ` ${l}`), ...lines.map((l) => `+${l}`)].join("\n")}\n`,
+  sha: oid(0xd5),
+});
+const LEGACY_DIFFS: Record<string, unknown[]> = {
+  [oid(0xc5)]: [
+    legacyFile("notes/eclipses.md", "added", [
+      "# Eclipses",
+      "",
+      "None visible here this year.",
+    ]),
+  ],
+  [oid(0xc4)]: [
+    legacyFile(
+      "tides.md",
+      "modified",
+      ["| Wed | 07:41 |"],
+      ["| Mon | 06:12 |", "| Tue | 06:58 |"],
+    ),
+  ],
+  [oid(0xc3)]: [
+    legacyFile("moons.md", "added", ["# Moons", "", "Full moon: November 5."]),
+  ],
+  [oid(0xc2)]: [
+    legacyFile(
+      "tides.md",
+      "modified",
+      ["| Tue | 06:58 |"],
+      ["| Mon | 06:12 |"],
+    ),
+  ],
+  [oid(0xc1)]: [
+    legacyFile("README.md", "added", [
+      "# almanac",
+      "",
+      "Tides, moons and eclipses.",
+    ]),
+    legacyFile("tides.md", "added", [
+      "# Tides",
+      "",
+      "| Day | High |",
+      "| --- | --- |",
+      "| Mon | 06:12 |",
+    ]),
+  ],
+};
+
+/** The commit that last changed each of legacy's files. */
+const legacyLast: Record<string, (typeof legacy)[number]> = {
+  "README.md": legacy[4]!,
+  "tides.md": legacy[1]!,
+  "moons.md": legacy[2]!,
+  "notes/eclipses.md": legacy[0]!,
+};
+const legacyEntry = (path: string, size: number, n: number) => ({
+  name: path.split("/").at(-1)!,
+  path,
+  type: "blob",
+  mode: "100644",
+  oid: oid(n),
+  size,
+});
+
+/** legacy's /code reads: its log, a file's history, a commit, its tree, a blob's blame. */
+function legacyCode(action: string, p: Record<string, unknown>): Response {
+  const ref = typeof p.ref === "string" ? p.ref : "refs/heads/main";
+  const path = typeof p.path === "string" ? p.path : "";
+  switch (action) {
+    case "log":
+      return answered(legacy);
+    case "history": {
+      const c = legacyLast[path];
+      return answered({
+        commits: c === undefined ? legacy.slice(0, 1) : [c],
+        next: null,
+        scanned: legacy.length,
+      });
+    }
+    case "commit": {
+      const c = legacy.find((x) => x.oid === p.oid);
+      return c === undefined
+        ? failed(404, "commit not found")
+        : answered({
+            ...c,
+            stats: { additions: 3, deletions: 0, total: 3 },
+            files: LEGACY_DIFFS[c.oid] ?? [],
+            filesTruncated: false,
+            totalFiles: (LEGACY_DIFFS[c.oid] ?? []).length,
+          });
+    }
+    case "tree":
+      return path === ""
+        ? answered({
+            ref,
+            commit: legacy[0]!.oid,
+            path,
+            entries: [
+              {
+                name: "notes",
+                path: "notes",
+                type: "tree",
+                mode: "040000",
+                oid: oid(0xd0),
+                size: null,
+              },
+              legacyEntry("README.md", 40, 0xd1),
+              legacyEntry("moons.md", 34, 0xd2),
+              legacyEntry("tides.md", LEGACY_TIDES.length, 0xd3),
+            ],
+            truncated: false,
+            total: 4,
+          })
+        : path === "notes"
+          ? answered({
+              ref,
+              commit: legacy[0]!.oid,
+              path,
+              entries: [legacyEntry("notes/eclipses.md", 44, 0xd4)],
+              truncated: false,
+              total: 1,
+            })
+          : failed(404, "directory not found");
+    case "highlight":
+      return answered({
+        ref,
+        commit: legacy[0]!.oid,
+        oid: oid(0xd3),
+        language: null,
+        lines: null,
+      });
+    case "markdown":
+      return code(action, p);
+    case "blame": {
+      // tides.md's rows: the table's first lines from the start, Tuesday's, then Wednesday's.
+      const shown = [legacy[4]!, legacy[3]!, legacy[1]!];
+      return answered({
+        ref,
+        commit: legacy[0]!.oid,
+        path,
+        lines: 7,
+        ranges: [
+          {
+            start: 1,
+            lines: 5,
+            commit: shown[0]!.oid,
+            origStart: 1,
+            origPath: path,
+          },
+          {
+            start: 6,
+            lines: 1,
+            commit: shown[1]!.oid,
+            origStart: 6,
+            origPath: path,
+          },
+          {
+            start: 7,
+            lines: 1,
+            commit: shown[2]!.oid,
+            origStart: 7,
+            origPath: path,
+          },
+        ],
+        commits: Object.fromEntries(
+          shown.map((c) => [
+            c.oid,
+            {
+              oid: c.oid,
+              parents: c.parents,
+              author: c.author,
+              committer: c.committer,
+              message: c.message,
+              provenance: c.provenance,
+            },
+          ]),
+        ),
+        stats: { commitsTraversed: 5, blobsDiffed: 3, ms: 2 },
+        cached: false,
+      });
+    }
+  }
+  return failed(400, `no action ${action}`);
+}
+
+/** legacy's files' bytes. */
+function legacyBlob(p: Record<string, unknown>): Response {
+  const text =
+    p.path === "tides.md"
+      ? LEGACY_TIDES
+      : p.path === "README.md"
+        ? "# almanac\n\nTides, moons and eclipses.\n"
+        : null;
+  if (text === null) return failed(404, "file not found");
+  const bytes = new TextEncoder().encode(text);
+  return new Response(bytes, {
+    headers: {
+      "content-type": "application/octet-stream",
+      "x-githost-oid": oid(0xd3),
+      "x-githost-size": String(bytes.length),
+      "x-githost-ref": "refs/heads/main",
+    },
+  });
+}
+
+/** legacy's object: its view and its one branch, to anyone signed in; no issues or pulls. */
+function legacyRepo(request: Request): Response {
+  if (request.headers.get("authorization") === null)
+    return json({ type: "not-found", message: "Not Found" }, 404);
+  const url = new URL(request.url);
+  if (url.pathname === "/")
+    return json({
+      repo: {
+        repoId: 13,
+        ownerId: 1,
+        tenantId: 1,
+        name: "legacy",
+        description: "An almanac, its history pushed in one go.",
+        homepage: null,
+        visibility: "private",
+        defaultBranch: "main",
+        state: "live",
+        generation: 0,
+        parentId: null,
+        settings: {},
+        version: "1",
+        createdAt: LEGACY_PUSH,
+        updatedAt: LEGACY_PUSH,
+        pushedAt: LEGACY_PUSH,
+      },
+      permission: "read",
+      empty: false,
+      protectedRefs: [],
+      openPulls: 0,
+    });
+  if (url.pathname === "/refs") {
+    const prefix = url.searchParams.get("prefix") ?? "";
+    const main = { name: "refs/heads/main", oid: legacy[0]!.oid, peeled: null };
+    return json({
+      items: main.name.startsWith(prefix) ? [main] : [],
+      next: null,
+    });
+  }
+  if (url.pathname === "/issues" || url.pathname === "/pulls")
+    return json({ items: [], next: null, counts: { open: 0, closed: 0 } });
+  return json({ items: [], next: null });
 }
 
 /** A streamed action's bytes: the blob, its oid and size in the headers. */
@@ -545,6 +857,21 @@ const feedEvents = [
 export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    // A job's whole log, streamed with its length: atlas is private, so a caller with no seal is
+    // refused it as repo refuses a stranger (404).
+    const ciLog = /^\/ci\/7\/jobs\/(\d+)\/log$/.exec(url.pathname);
+    if (request.method === "GET" && ciLog !== null) {
+      if (request.headers.get("authorization") === null || ciLog[1] !== "22")
+        return json({ type: "not-found", message: "Not Found" }, 404);
+      return new Response(CI_TEST_LOG, {
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          "content-length": String(
+            new TextEncoder().encode(CI_TEST_LOG).length,
+          ),
+        },
+      });
+    }
     // The merged reads: atlas is the one repository the viewer reads; search matches its name.
     // Past `c1.more` two sources (accounts) are left out past the reads' 16: with atlas after
     // `c1.some`, and on an empty page after `c1.more`.
@@ -649,6 +976,10 @@ export default {
       repo: { owner: string; name: string };
       params: Record<string, unknown>;
     };
+    if (body.repo.owner === "acceptance" && body.repo.name === "legacy")
+      return action === "blob"
+        ? legacyBlob(body.params)
+        : legacyCode(action, body.params);
     if (body.repo.owner !== "acceptance" || body.repo.name !== "atlas")
       return json({ refused: "not-found", message: "repository not found" });
     if (action === "archive") return archive(body.params);
@@ -1199,12 +1530,15 @@ export class RepoDomain {
   readonly empty: boolean;
   readonly hidden: boolean;
   readonly notes: boolean;
+  /** `r13` is legacy, its history pushed in one go. */
+  readonly legacy: boolean;
   /** `r11` is ada's deleted old-notes, `r12` the org's deleted retired. */
   readonly deleted: string | null;
   constructor(ctx: { id: { name?: string | undefined } }) {
     this.empty = ctx.id.name === "r8";
     this.hidden = ctx.id.name === "r9";
     this.notes = ctx.id.name === "r10";
+    this.legacy = ctx.id.name === "r13";
     this.deleted =
       ctx.id.name === "r11" || ctx.id.name === "r12" ? ctx.id.name : null;
   }
@@ -1213,6 +1547,7 @@ export class RepoDomain {
       return json({ type: "not-found", message: "Not Found" }, 404);
     if (this.empty) return emptyRepo(request);
     if (this.notes) return notesRepo(request);
+    if (this.legacy) return legacyRepo(request);
     // A deleted repository answers only its restore: old-notes comes back; retired's delete is
     // still settling.
     if (this.deleted !== null)
@@ -1484,6 +1819,178 @@ export class RepoDomain {
         ],
       });
     }
+    // The record's writes: a comment, an issue's or comment's edit (409 when the blob it read has
+    // changed), a comment's removal and a checklist line promoted, each one commit.
+    const written = (path: string) =>
+      json({ path, commit: oid(0xe1), number: null }, 201);
+    if (request.method === "POST" && url.pathname === "/record/comments")
+      return written("issues/csv/quoting/2.md");
+    if (request.method === "POST" && url.pathname === "/record/promote")
+      return written("issues/csv/escapes.md");
+    if (
+      (request.method === "PATCH" || request.method === "DELETE") &&
+      url.pathname === "/record/file"
+    ) {
+      const b: unknown =
+        request.method === "PATCH" ? await request.json() : null;
+      const base =
+        request.method === "DELETE"
+          ? url.searchParams.get("base")
+          : typeof b === "object" && b !== null && "base" in b
+            ? b.base
+            : null;
+      return base === oid(0xc1) || base === oid(0xc2)
+        ? written(url.searchParams.get("path") ?? "issues/csv/quoting.md")
+        : json(
+            {
+              type: "conflict",
+              message: "issues/csv/quoting.md changed since it was read",
+            },
+            409,
+          );
+    }
+    // The record: an issue file, open in "doing", with a comment, a parent and two children.
+    if (
+      url.pathname === "/record/file" &&
+      url.searchParams.get("path") === "issues/csv/quoting.md"
+    ) {
+      const by = (who: number, name: string, at: number) => ({
+        sha: oid(0xd2),
+        at,
+        author: { accountId: who, name },
+      });
+      const file = (
+        path: string,
+        kind: string,
+        title: string,
+        body: string,
+        added: ReturnType<typeof by>,
+        blob: string,
+      ) => ({
+        path,
+        project: "csv",
+        kind,
+        number: kind === "issue" ? 12 : null,
+        id: kind === "comment" ? 1 : null,
+        issue: kind === "comment" ? "issues/csv/quoting.md" : null,
+        title,
+        front:
+          kind === "issue"
+            ? {
+                state: "doing",
+                assignees: ["builder-1"],
+                labels: ["parser"],
+                due: "2026-12-20",
+                parent: "../csv.md",
+              }
+            : {},
+        state: kind === "issue" ? "doing" : null,
+        branch: null,
+        diverged: false,
+        oid: blob,
+        added,
+        changed: added,
+        edited: false,
+        body,
+        bodyTruncated: false,
+      });
+      return json({
+        file: file(
+          "issues/csv/quoting.md",
+          "issue",
+          "Quote-aware fields",
+          "Commas inside quotes stay in their field.\n\n- [ ] Doubled quotes\n",
+          by(ADA, "Ada", now - 4 * H),
+          oid(0xc1),
+        ),
+        decision: null,
+        comments: [
+          file(
+            "issues/csv/quoting/1.md",
+            "comment",
+            "",
+            "Started on the field splitter.",
+            by(BUILDER, "Builder One", now - 2 * H),
+            oid(0xc2),
+          ),
+        ],
+        commentsMore: false,
+        // Oldest first, as repo's history is; two commits in one second, moved then labeled.
+        history: [
+          {
+            sha: oid(0xd2),
+            at: now - 4 * H,
+            author: { accountId: ADA, name: "Ada" },
+            changed: {},
+            body: true,
+            comments: [],
+            created: true,
+          },
+          {
+            sha: oid(0xd3),
+            at: now - 3 * H,
+            author: { accountId: BUILDER, name: "Builder One" },
+            changed: { state: { old: "todo", new: "doing" } },
+            body: false,
+            comments: [],
+            created: false,
+          },
+          {
+            sha: oid(0xd5),
+            at: now - 3 * H,
+            author: { accountId: BUILDER, name: "Builder One" },
+            changed: { labels: { old: [], new: ["parser"] } },
+            body: false,
+            comments: [],
+            created: false,
+          },
+        ],
+        parent: {
+          path: "issues/csv.md",
+          found: true,
+          title: "CSV 1.0",
+          state: "open",
+          movedTo: null,
+        },
+        children: {
+          total: 2,
+          incomplete: false,
+          counts: { done: 1, todo: 1 },
+          closed: 1,
+          items: [
+            {
+              path: "issues/csv/quoting/escapes.md",
+              number: 13,
+              title: "Backslash escapes",
+              state: "open",
+              column: "todo",
+              assignees: [],
+              due: null,
+            },
+            {
+              path: "issues/csv/quoting/bom.md",
+              number: 14,
+              title: "Skip a BOM",
+              state: "closed",
+              column: "done",
+              assignees: ["builder-1"],
+              due: null,
+            },
+          ],
+          more: false,
+          late: [],
+          lateMore: false,
+          stale: { count: 0, paths: [] },
+        },
+        schema: {
+          state: { key: "state", open: "todo", closed: "done" },
+          due: "due",
+          parent: "parent",
+          rank: "rank",
+        },
+        viewer: { write: true, comment: true, triage: true },
+      });
+    }
     // The record: one decision file, open, asked of no one (so of the administrators), from ada.
     if (url.pathname === "/record/file") {
       const path = url.searchParams.get("path") ?? "";
@@ -1513,6 +2020,7 @@ export class RepoDomain {
           added: signed,
           changed: signed,
           edited: false,
+          oid: oid(0xb1),
           body: "# Ship 0.2 this week?\n\nThe parser fix is in; the docs aren't.\n\n## Ship\n\nRelease what's on main now. The docs follow in 0.2.1.\n\n## Wait\n\nHold until the docs are done, about a week.\n",
           bodyTruncated: false,
         },
@@ -1525,6 +2033,10 @@ export class RepoDomain {
         comments: [],
         commentsMore: false,
         history: [],
+        parent: null,
+        children: null,
+        schema: null,
+        viewer: { write: true, comment: true, triage: true },
       });
     }
     // The viewer's open decisions on a subject: none.

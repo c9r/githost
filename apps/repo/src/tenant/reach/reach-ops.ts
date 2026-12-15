@@ -283,6 +283,7 @@ function bulkAccess(
         paths: null,
       });
       ViewsOps.standingChanged(context, g.id, now);
+      ViewsOps.grantChanged(context, repoId, g.id, g.role, now);
     }
     // Their logins, for the people list's order.
     if (grants.length > 0) ReachLoginsOps.joined(context, now);
@@ -606,7 +607,7 @@ function removeTeamGrant(
  * Changing a person's existing grant, granting an org member, and granting an agent (which accepts
  * nothing, and acts with at most its chain's roles anyway) stay direct.
  */
-function putAccess(
+async function putAccess(
   access: Tenant.ContextAccess,
   repoId: number,
   accountId: number,
@@ -615,7 +616,7 @@ function putAccess(
     readonly refs: readonly string[] | null;
     readonly paths: readonly string[] | null;
   },
-): void {
+): Promise<void> {
   const context = access.context;
   const { sql } = context;
   requireRepo(context, repoId);
@@ -633,15 +634,40 @@ function putAccess(
       "invite-them",
       "A person gains access to a repository by accepting an invitation: invite them",
     );
+  const home = await agentHomeToLearn(context, accountId);
+  const now = Date.now();
   context.storage.transactionSync(() => {
+    if (home !== null) ReachSql.putAgentHome(sql, accountId, home);
     ReachSql.putAccess(sql, repoId, accountId, grant);
     context.entity = {
       ...context.entity,
       epoch: TenantSql.bumpEpoch(context.sql),
     };
-    ViewsOps.standingChanged(context, accountId, Date.now());
-    ReachLoginsOps.joined(context, Date.now());
+    ViewsOps.standingChanged(context, accountId, now);
+    ViewsOps.grantChanged(context, repoId, accountId, grant.role, now);
+    ReachLoginsOps.joined(context, now);
   });
+}
+
+/**
+ * The home of another owner's agent this Tenant knows nothing of yet, from the directory's id
+ * blocks (one read), so its grants here reach its home's views; null when it's known already, when
+ * it isn't an agent, or when the directory has no block for it.
+ */
+async function agentHomeToLearn(
+  context: Tenant.Context,
+  accountId: number,
+): Promise<number | null> {
+  if (
+    !isAgentId(accountId) ||
+    DirectorySql.selectAccount(context.sql, accountId) !== undefined ||
+    ReachSql.selectAgentHome(context.sql, accountId) !== null
+  )
+    return null;
+  const owners = await ownersOfAgents(reads(context.env.directory), [
+    accountId,
+  ]);
+  return owners.get(accountId) ?? null;
 }
 
 function removeAccess(
@@ -658,7 +684,9 @@ function removeAccess(
       ...context.entity,
       epoch: TenantSql.bumpEpoch(context.sql),
     };
-    ViewsOps.standingChanged(context, accountId, Date.now());
+    const now = Date.now();
+    ViewsOps.grantChanged(context, repoId, accountId, null, now);
+    ViewsOps.standingChanged(context, accountId, now);
   });
 }
 
@@ -847,9 +875,10 @@ async function ownersOf(
   const owners = new Map<number, number>();
   const asked: number[] = [];
   for (const id of agents) {
-    const held = DirectorySql.selectAccount(context.sql, id);
-    if (held?.ownerId !== null && held?.ownerId !== undefined)
-      owners.set(id, held.ownerId);
+    const held =
+      DirectorySql.selectAccount(context.sql, id)?.ownerId ??
+      ReachSql.selectAgentHome(context.sql, id);
+    if (held !== null) owners.set(id, held);
     else asked.push(id);
   }
   if (asked.length === 0) return owners;
@@ -1113,6 +1142,9 @@ async function answersFor(
   if (held !== undefined) return held.kind === "Bot" && held.ownerId === p.id;
   const named = await namedByIds(reads(context.env.directory), [inviteeId]);
   const agent = named.agents.get(inviteeId);
+  // Its home, while it's at hand: so an accepted grant reaches the agent's views.
+  if (agent !== undefined)
+    ReachSql.putAgentHome(context.sql, inviteeId, agent.ownerId);
   return (
     agent !== undefined &&
     agent.ownerId === p.id &&
@@ -1180,6 +1212,7 @@ async function accept(
         paths: ReachSql.patterns(row.paths),
       });
       ViewsOps.standingChanged(context, row.inviteeId, now);
+      ViewsOps.grantChanged(context, row.repoId, row.inviteeId, row.role, now);
       ReachLoginsOps.joined(context, now);
     }
     return null;

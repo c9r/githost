@@ -35,6 +35,9 @@ interface Entry {
 /** An entry as the API shows it: its place and its group. */
 interface EntryVal {
   readonly number: number;
+  /** The pull's title and who opened it, as the queue page lists them; null when its row is gone. */
+  readonly title: string | null;
+  readonly author: Repo.Actor | null;
   readonly base: string;
   readonly position: number;
   /** GitHub's MergeQueueEntryState. */
