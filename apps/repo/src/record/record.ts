@@ -332,6 +332,23 @@ interface Promotion {
   readonly body: string;
 }
 
+/** POST and PATCH /record/board/columns: a column added (before `before`, else before the last), or renamed. */
+type ColumnChange =
+  | { readonly add: string; readonly before: string | null }
+  | { readonly from: string; readonly to: string };
+
+/** A columns change's answer: the schema file written, the columns now, and the issues moved. */
+interface ColumnsWritten {
+  readonly project: string;
+  readonly schema: string;
+  readonly columns: readonly string[];
+  readonly moved: number;
+  readonly commit: string;
+}
+
+/** Issues one column rename moves, at most: one commit, one engine read with the schema file. */
+const COLUMN_MOVES = 50;
+
 /** A write's answer: the file, the commit, and an issue file's number (null for others). */
 interface Written {
   readonly path: string;
@@ -389,9 +406,12 @@ export type {
   NewComment,
   IssueEdit,
   Promotion,
+  ColumnChange,
+  ColumnsWritten,
   Written,
 };
 export {
+  COLUMN_MOVES,
   PAGE_CARDS,
   OUTSIDE_COLUMNS,
   SIMILAR_SCAN,
