@@ -33,6 +33,8 @@ export const BUILDER_ID = 2 ** 40 + 1;
 export const AGENT_SEAL = "v2.seal.builder-1";
 /** A session as ada's agent builder-1, for what an agent viewer sees. */
 export const AGENT_SESSION = mint("s", BUILDER_ID);
+/** A session past its rate limit (a104's Account verifies it with no seal): every page is 429. */
+export const LIMITED_SESSION = mint("s", 104);
 /** ada's personal token: the stand-in opens SESSION for it at POST /sessions. */
 export const TOKEN = mint("p", 101);
 
@@ -346,6 +348,10 @@ export function mockAuth(signIn: Service.SignInInfo): WorkerOptions {
       compatibilityDate: "2026-12-01",
       env: {
         VERIFIED: { type: "text", value: JSON.stringify(verified()) },
+        VERIFIED_LIMITED: {
+          type: "text",
+          value: JSON.stringify({ ...verified(), seal: null, rate: null }),
+        },
         VERIFIED_AGENT: {
           type: "text",
           value: JSON.stringify(verifiedAgent()),

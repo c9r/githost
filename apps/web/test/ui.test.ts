@@ -21,7 +21,13 @@ import type * as Service from "@githost/auth/service";
 import { makeKeys } from "../../../config/keys.ts";
 import { MOVED, docsHref, movedTo } from "../src/lib/docs/sections.ts";
 import { startWorkers } from "../../../scripts/workers.ts";
-import { AGENT_SESSION, SESSION, TOKEN, mockAuth } from "./mock/auth-worker.ts";
+import {
+  AGENT_SESSION,
+  LIMITED_SESSION,
+  SESSION,
+  TOKEN,
+  mockAuth,
+} from "./mock/auth-worker.ts";
 import { mockRepo, seedDirectory } from "./mock/repo-worker.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -1661,6 +1667,18 @@ void describe("server rendering", () => {
     );
     assert.equal(file.status, 303);
     assert.match(file.headers.get("location") ?? "", /\/blob\?/);
+  });
+
+  void test("a session past its limit gets the 429 page, its header drawn, asking auth nothing more", async () => {
+    const res = await fetch(`${base}/acceptance/atlas`, {
+      headers: { cookie: `githost_session=${LIMITED_SESSION}` },
+    });
+    assert.equal(res.status, 429);
+    const page = await res.text();
+    assert.match(page, /Too many requests/);
+    assert.match(page, /class="[^"]*app-header|<header/);
+    // The verify, and nothing after it: no sign-in info for a header's Get started.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "1");
   });
 
   void test("the ref log and compare are served, not pending", async () => {
