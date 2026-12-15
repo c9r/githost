@@ -244,13 +244,15 @@ export const engineDomain: Pick<
         body: await streamOf(res),
         forgotten,
       } satisfies UploadPackResult & Forgotten;
-    const band = Number(res.headers.get("x-githost-sideband") ?? 0);
+    // The engine names the side-band by its payload size (git's 65515 or 995), not as 0/1/2.
+    const max = Number(res.headers.get("x-githost-sideband") ?? 0);
+    const band = max === 65515 ? 2 : max === 995 ? 1 : 0;
     return {
       kind: "tmp",
       lines: new Uint8Array(await res.arrayBuffer()),
       key,
       bytes: count(Number(res.headers.get("x-githost-pack-bytes"))),
-      sideband: band === 1 || band === 2 ? band : 0,
+      sideband: band,
       forgotten,
     };
   },

@@ -230,18 +230,18 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/revoke",
     accepts: [principal, service(["auth"], "cascade")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Revoke this account and the agents it made: an agent's grant version reaches its home Tenant (1) before this answers; the `tree/revoke` saga carries the cascade, one child per run.",
+      "Revoke this account and the agents it made: an agent's person owner or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. Its credentials end at once; an agent's grant version reaches its home Tenant (1) before this answers. The `tree/step` saga tells the listing (the owner's, or the directory's for a person) and revokes the children, 8 a run.",
   },
   {
     aspect: "tree",
     method: "POST",
     path: "/restore",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 2,
     summary:
-      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its creator's chain or an administrator.",
+      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its chain or a site administrator (1). Its grant version reaches its home Tenant (1) before this answers; the `tree/step` saga tells its owner's list.",
   },
   {
     aspect: "tree",
@@ -259,6 +259,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary: "Adopt an agent: its owner, or an org owner (whichMembers).",
+  },
+  {
+    aspect: "agents",
+    method: "PUT",
+    path: "/agents/revoked",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 0,
+    summary:
+      "At the owner: the agent auth acts for marks itself revoked or live in the owner's list, as of its own clock; an older mark changes nothing (the agent's `tree/step` saga).",
   },
   {
     aspect: "tree",

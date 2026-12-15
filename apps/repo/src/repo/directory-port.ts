@@ -31,6 +31,11 @@ interface DirectoryPort {
   /** A transfer: the row's owner and payer. */
   move(repoId: number, ownerId: number, tenantId: number): Promise<void>;
   /**
+   * A rename: the row's name, and a redirect from the old one (packages/directory renameRepo).
+   * "taken" when the owner has another repository by that name; a repeated call changes nothing.
+   */
+  rename(repoId: number, name: string): Promise<"renamed" | "taken">;
+  /**
    * CODEOWNERS' names (at most MAX_OWNER_NAMES) and the repository's owner, in one D1 batch:
    * accounts by login (a renamed login follows its redirect), agents by `owner/name`, and the
    * owner by id. A name not found is left out, so its owner set stays unmet (fail closed).
