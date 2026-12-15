@@ -165,7 +165,7 @@ export async function run(t: Helpers) {
       eq(k[0]?.reason, "deletion", "reason");
       // The branches page's "deleted branches": one call, the ref's latest kept tip.
       const gone = await ok<Kept[]>("GET", v3("/archived-refs?deleted=1"), {
-        auth: bearer(rdr),
+        auth: bearer(wri),
       });
       eq(
         gone.map((x) => [x.ref, x.sha, x.reason, x.archived_by?.login]),

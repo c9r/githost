@@ -36,13 +36,12 @@ import {
 import { viewAt, viewResources, VIEW_MIME, VIEW_META } from "../ui/ui.ts";
 import {
   CAPS_META,
-  CONNECTOR_INSTRUCTIONS,
   DRAWS_VIEWS,
-  INSTRUCTIONS,
   LEGACY,
   SERVER_INFO_META,
   SUPPORTED,
   advertisesUi,
+  instructionsFor,
   isRecord,
   json,
   logAdvertised,
@@ -162,26 +161,29 @@ function drawsViews(call: McpCall): boolean {
 }
 
 /**
+ * The caller's instructions. An agent's end with its git identity (lib's gitIdentity, as GET /api/me
+ * gives it), from the seal at no call.
+ */
+function said(call: McpCall, views: boolean): string {
+  const { principal } = call.caller;
+  return instructionsFor(
+    isConnector(principal),
+    views,
+    gitIdentity(principal.login, principal.id, call.env.PUBLIC_ORIGIN),
+  );
+}
+
+/**
  * @route POST /mcp initialize
  */
 async function initialize(call: McpCall): Promise<Response> {
   const connector = isConnector(call.caller.principal);
-  const { principal } = call.caller;
-  // An agent's own token gets its git identity in the instructions (lib's gitIdentity, as
-  // GET /api/me gives it), from the seal at no call.
-  const git = gitIdentity(
-    principal.login,
-    principal.id,
-    call.env.PUBLIC_ORIGIN,
-  );
-  const said = connector
-    ? CONNECTOR_INSTRUCTIONS
-    : INSTRUCTIONS +
-      " Commit as " +
-      git.name +
-      " <" +
-      git.email +
-      ">: set git's user.name and user.email to these in every clone you push from, so your commits are attributed to you.";
+  const client = isRecord(call.rpc.params.clientInfo)
+    ? call.rpc.params.clientInfo
+    : {};
+  const clientName = typeof client.name === "string" ? client.name : "";
+  const views =
+    advertisesUi(call.rpc.params.capabilities) || DRAWS_VIEWS.has(clientName);
   const askedRaw = call.rpc.params.protocolVersion;
   const asked = typeof askedRaw === "string" ? askedRaw : "";
   const answer = ok(call, {
@@ -190,15 +192,11 @@ async function initialize(call: McpCall): Promise<Response> {
       ? { tools: { listChanged: false }, resources: {} }
       : { tools: { listChanged: false } },
     serverInfo: serverInfo(publicOrigin(call.env, call.url)),
-    instructions: said,
+    instructions: said(call, views),
   });
   // A person's connection only (an agent's token never gets one, as today): what its client
   // advertised, kept in a session whose random id it sends back on every request.
   if (!connector) return answer;
-  const client = isRecord(call.rpc.params.clientInfo)
-    ? call.rpc.params.clientInfo
-    : {};
-  const clientName = typeof client.name === "string" ? client.name : "";
   const sessionId = Session.newSessionId();
   // One call: the session's construction.
   await SessionClient.open(
@@ -206,9 +204,7 @@ async function initialize(call: McpCall): Promise<Response> {
     { sessionId },
     {
       clientName: clientName.slice(0, Session.MAX_CLIENT_NAME),
-      drawsViews:
-        advertisesUi(call.rpc.params.capabilities) ||
-        DRAWS_VIEWS.has(clientName),
+      drawsViews: views,
     },
   );
   answer.headers.set(SESSION_HEADER, sessionId);
@@ -427,9 +423,10 @@ async function dispatch(call: McpCall): Promise<Response> {
       return ok(call, {
         supportedVersions: SUPPORTED,
         capabilities: connector ? { tools: {}, resources: {} } : { tools: {} },
-        instructions: connector ? CONNECTOR_INSTRUCTIONS : INSTRUCTIONS,
+        instructions: said(call, drawsViews(call)),
         ttlMs: 3_600_000,
-        cacheScope: "public",
+        // They name the caller, and differ for an agent and a person's connection.
+        cacheScope: "private",
       });
     case "ping":
       return ok(call, {});

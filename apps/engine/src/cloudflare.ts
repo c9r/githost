@@ -28,9 +28,12 @@ interface EngineEnv {
   readonly ENGINE_CLASS_BYTES: string;
   /** The CI runner's address, where no Container runs; "" when it has none. */
   readonly RUNNER_URL: string;
-  /** The runner's door (x-githost-secret), and its Container's GITHOST_RUNNER_SECRET; "": no runner. */
+  /**
+   * The native runner's door (x-githost-secret), and what a Container's own is derived from
+   * (runner-start.ts); "": no runner.
+   */
   readonly RUNNER_SECRET: string;
-  /** The instance's public origin, where RunnerEgress sends a runner Container's calls. */
+  /** The instance's public origin: where RunnerEgress sends a runner's calls, and what jobs are told. */
   readonly RUNNER_GATEWAY: string;
 }
 
