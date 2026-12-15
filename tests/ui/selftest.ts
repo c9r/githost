@@ -138,21 +138,22 @@ export async function selfTest(browser: Browser): Promise<string[]> {
       fails.push(
         `seat rule on a label beside a list row's name: ${JSON.stringify(row)}`,
       );
-    // A board column's head over its cards: the title 12px in from the left and its + 12px in from
-    // the right passes; a + beside an undrawn 28px slot (a rename pencil's, hidden) ends 40px in,
-    // and fails the trailing-edge rule (the owner's catch, 2026-12-14).
+    // A board column's head over its cards: the title 12px in and its + button's box on the cards'
+    // outer edge passes (the cards draw the column's edge); a + beside an undrawn 28px slot (a
+    // rename pencil's, hidden) ends 36px in from it, and fails the trailing-edge rule (the owner's
+    // catch, 2026-12-14).
     const column = (slot: boolean): string =>
-      `<main><div class="page"><section style="width:300px"><div style="display:flex;align-items:center;gap:8px;padding:0 12px;height:32px"><h2 style="margin:0;font-size:16px">Doing</h2><span class="count" style="font-size:14px">3</span><button style="margin-left:auto;width:28px;height:28px">+</button>${slot ? '<span style="width:28px;height:28px;display:inline-block;visibility:hidden"><button style="width:28px;height:28px">e</button></span>' : ""}</div><ol style="margin:0;padding:0;list-style:none"><li style="border:1px solid #999;border-radius:8px;padding:8px">A card</li></ol></section></div></main>`;
+      `<main><div class="page"><section style="width:300px"><div style="display:flex;align-items:center;gap:8px;padding:0 0 0 12px;height:32px"><h2 style="margin:0;font-size:16px">Doing</h2><span class="count" style="font-size:14px">3</span><button style="margin-left:auto;width:28px;height:28px">+</button>${slot ? '<span style="width:28px;height:28px;display:inline-block;visibility:hidden"><button style="width:28px;height:28px">e</button></span>' : ""}</div><ol style="margin:0;padding:0;list-style:none"><li style="border:1px solid #999;border-radius:8px;padding:8px">A card</li></ol></section></div></main>`;
     await p.setContent(page(column(false)));
     const trails = await p.evaluate(trailRule, {});
     if (trails.length > 0)
       fails.push(
-        `trailing-edge rule on a column head whose + ends where its title starts: ${JSON.stringify(trails)}`,
+        `trailing-edge rule on a column head whose + ends on its cards' edge: ${JSON.stringify(trails)}`,
       );
     await p.setContent(page(column(true)));
     if ((await p.evaluate(trailRule, {})).length === 0)
       fails.push(
-        "planted a column head whose + sits beside an undrawn slot, 40px in from its cards' edge: not caught by the trailing-edge rule",
+        "planted a column head whose + sits beside an undrawn slot, 36px in from its cards' edge: not caught by the trailing-edge rule",
       );
     // The visual diff: an unchanged reshoot passes, a box moved 1px down fails.
     const shot = async (shift: number): Promise<Buffer> => {
