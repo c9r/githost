@@ -1,7 +1,7 @@
 {
   // lib's tests: run by Node directly (node --test, type stripping), as apps/web's are, so node
-  // types and not src/runtime.d.ts. test/workerd/ runs in vitest's Workers pool, and names only
-  // globals Node has too. The modules they import use only web-platform globals (crypto,
+  // types and not src/runtime.d.ts. test/workerd/ runs in vitest's Workers pool and has its own
+  // tsconfig, a Worker's. The modules they import use only web-platform globals (crypto,
   // TextEncoder, Request) that Node and workerd both have, and name their types the same way, so
   // they check under either set.
   "extends": "../../../tsconfig.base.json",
@@ -15,6 +15,7 @@
     "erasableSyntaxOnly": true
   },
   "include": [".", "../vitest.config.ts"],
-  // Each checked by its own config: against the vitest plugin's types, and under the DOM lib.
-  "exclude": ["vitest-globals", "dom"]
+  // Each checked by its own config: against the vitest plugin's types, under the DOM lib, and as a
+  // Worker's workerd tests compile.
+  "exclude": ["vitest-globals", "dom", "workerd"]
 }

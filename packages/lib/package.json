@@ -23,12 +23,15 @@
     "./runtime": {
       "types": "./src/runtime.d.ts"
     },
+    "./runtime-modules": {
+      "types": "./src/runtime-modules.d.ts"
+    },
     "./vitest-globals": {
       "types": "./src/vitest-globals.d.ts"
     }
   },
   "scripts": {
-    "typecheck": "tsc --noEmit && tsc --noEmit -p test && tsc --noEmit -p test/vitest-globals && tsc --noEmit -p test/dom",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test && tsc --noEmit -p test/vitest-globals && tsc --noEmit -p test/dom && tsc --noEmit -p test/workerd",
     "test": "node --test --test-reporter=spec 'test/*.test.ts' && vitest run"
   },
   "devDependencies": {
