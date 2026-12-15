@@ -255,12 +255,13 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       tail[1] === "restore"
     )
       return await post(() => ReposOps.postRestoreArchived(call, b, c));
+    // An agent's `owner/name` is one segment (%2F) or two, as GitHub's clients send it either way.
     if (
-      tail.length === 2 &&
+      (tail.length === 2 || tail.length === 3) &&
       tail[0] === "collaborators" &&
       tail[1] !== undefined
     ) {
-      const who = tail[1];
+      const who = tail.slice(1).join("/");
       return routing.request.method === "PUT"
         ? await ReposOps.putCollaborator(call, b, c, who)
         : notAllowed();

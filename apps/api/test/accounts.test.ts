@@ -55,12 +55,20 @@ describe("REST v3 repository and account writes", () => {
       { auth, body: { permission: "push" } },
     );
     expect(agent.status).toBe(204);
+    const twoSegments = await call(
+      w,
+      "PUT",
+      "/api/v3/repos/acceptance/pin/collaborators/mona/scout",
+      { auth, body: { permission: "push" } },
+    );
+    expect(twoSegments.status).toBe(204);
     expect(
       w.sent
         .filter((s) => s.to === "tenant")
         .map((s) => s.method + " " + s.path),
     ).toEqual([
       "POST /reach/invitations",
+      "PUT /reach/access/501/" + String(2 ** 40 + 1025),
       "PUT /reach/access/501/" + String(2 ** 40 + 1025),
     ]);
   });

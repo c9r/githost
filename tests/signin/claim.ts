@@ -57,7 +57,10 @@ export async function claimIdp(
 /** A browser at `base`: its cookies, and one request at a time with redirects not followed. */
 class Browser {
   readonly cookies = new Map<string, string>();
-  constructor(private readonly base: string) {}
+  private readonly base: string;
+  constructor(base: string) {
+    this.base = base;
+  }
 
   /** The request's 3xx Location; anything else throws, naming what came back. */
   async go(
