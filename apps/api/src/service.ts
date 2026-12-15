@@ -26,6 +26,7 @@ import { exportRoute, restoreRoute } from "./rest/export-ops.ts";
 import { importsRoute } from "./rest/imports-ops.ts";
 import * as WebhooksOps from "./rest/webhooks-ops.ts";
 import * as ReleasesOps from "./rest/releases-ops.ts";
+import * as PushHooksOps from "./rest/pushhooks-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
@@ -382,6 +383,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await get(() => ReposOps.getActivity(call, b, c));
     if (tail.length === 1 && tail[0] === "events")
       return await get(() => ReposOps.getEvents(call, b, c));
+    if (tail.length === 1 && tail[0] === "push-hooks")
+      return await get(() => PushHooksOps.getPushHooks(call, b, c));
     if (tail.length === 1 && tail[0] === "files")
       return routing.request.method === "POST"
         ? await ContentsOps.postFiles(call, b, c)

@@ -19,6 +19,7 @@ import * as CommitsRest from "@githost/rest/commits";
 import * as Code from "@githost/rest/code";
 import * as Contents from "@githost/rest/contents";
 import * as ProvenanceRest from "@githost/rest/provenance";
+import * as PushHooksRest from "@githost/rest/pushhooks";
 import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
 import * as Search from "@githost/rest/search";
@@ -70,7 +71,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|compare\/\*basehead|blame\/\*path|tarball\/\*ref|zipball\/\*ref|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha)|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/push-hooks|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|compare\/\*basehead|blame\/\*path|tarball\/\*ref|zipball\/\*ref|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha)|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
     key,
   );
 
@@ -239,6 +240,7 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     undefined,
   ],
   ["GET", R_ + "/git/blobs/:sha", PIN_ + "/git/blobs/" + SHA_, undefined],
+  ["GET", R_ + "/push-hooks", PIN_ + "/push-hooks?per_page=5", undefined],
   [
     "POST",
     R_ + "/files",
@@ -1261,6 +1263,8 @@ describe("each route's subrequest bound", () => {
         3 + CommitsRest.BOUNDS.getCommit,
       "GET /api/v3/repos/:owner/:repo/provenance/:ref":
         3 + CommitsRest.BOUNDS.getProvenance,
+      "GET /api/v3/repos/:owner/:repo/push-hooks":
+        3 + PushHooksRest.BOUNDS.listPushHooks,
       "POST /api/repos/:owner/:repo/projects":
         3 + RecordRest.BOUNDS.createProject,
       "GET /api/v3/repos/:owner/:repo/commits":

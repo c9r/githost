@@ -14,8 +14,12 @@
 //   the usage settle enqueued. A push that applied nothing leaves its pack to collection.
 //
 // refs/for/<branch>: each opens or updates a pull request in commit's transaction (git-propose.ts),
-// at most Pulls.MAX_PROPOSALS a push; the ref itself is never stored. Not yet here, skipped
-// plainly: push hooks (no registration yet: no HookSpec, no hooks call).
+// at most Pulls.MAX_PROPOSALS a push; the ref itself is never stored.
+//
+// Push hooks (pushhooks/): start hands RepoService the registration and the engine its matchers;
+// RepoService asks the hooks leaf between the engine's answer and commit; commit applies the
+// verdict (refused refs, runs, the registration the push makes) in its transaction, and asks the
+// client to push again if the registration changed since start.
 //
 // Interleaving: start awaits the Tenant twice. Requests run meanwhile; nothing here is read across
 // those awaits except the live packs and HEAD, read after the last one.
@@ -46,6 +50,8 @@ import type { PathGate } from "../repo/path-gate.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "../refs/refs.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
+import * as PushHooksJudge from "../pushhooks/pushhooks-judge.ts";
+import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as Pulls from "../pulls/pulls.ts";
 import { pusherOf } from "../repo/acting.ts";
@@ -204,6 +210,15 @@ async function startReceive(
     if (refusal === undefined) throw error;
     return refusal;
   }
+  // `-o githost.hooks=`: an admin's skip only, else the whole push is refused (main's git.ts).
+  const hooksRefusal = PushHooksOps.optionRefusal(req.hooksOption, admin);
+  if (hooksRefusal !== null)
+    return {
+      report: {
+        ...refusedAll(req.commands, [], hooksRefusal),
+        messages: [hooksRefusal],
+      },
+    };
   // Before any ref is checked: each check is work the cap exists to bound.
   if (req.commands.length > MAX_REF_UPDATES)
     return {
@@ -302,6 +317,21 @@ async function startReceive(
   });
   const headRef = "refs/heads/" + context.entity.defaultBranch;
   const headOid = RefsSql.select(context.sql, headRef)?.oid;
+  const subject = subjectOf(access);
+  const hooks = PushHooksOps.startOf(
+    context.sql,
+    repo.repoId,
+    {
+      name: subject.login ?? "anonymous",
+      kind: subject.kind === "agent" ? "agent" : "user",
+    },
+    {
+      admin,
+      hooksGranted: paths.hooksGranted,
+      skip: req.hooksOption === "skip",
+    },
+    now,
+  );
   return {
     started: {
       id,
@@ -313,7 +343,7 @@ async function startReceive(
         objects: packs.reduce((n, p) => n + p.objects, 0),
         bytes: packs.reduce((n, p) => n + p.bytes, 0),
         head: headOid === undefined ? null : { ref: headRef, oid: headOid },
-        hooks: null,
+        hooks: PushHooksJudge.specOf(hooks.registration),
         pathGrant: paths.limited
           ? { s: paths.scopes.map((s) => [...s.paths]) }
           : null,
@@ -323,6 +353,7 @@ async function startReceive(
       scopes: paths.scopes,
       hooksRule: hooksRuled(paths, allowed),
       admin,
+      hooks,
     },
   };
 }
@@ -410,14 +441,18 @@ function applyReceive(
       rest: string,
       unpack = "ok",
       refusals: readonly RefReport[] = [],
+      messages: readonly string[] = [],
     ): Report => {
       PacksActor.expireReceive(context, receive, reason, now);
-      return refusedAll(
+      const report = refusedAll(
         req.commands,
         [...req.refused, ...refusals],
         rest,
         unpack,
       );
+      return messages.length === 0
+        ? report
+        : { ...report, messages: [...messages] };
     };
     if (now > receive.exp)
       return end(
@@ -460,6 +495,24 @@ function applyReceive(
         "githost: the repository was repacked during this push; push again",
       );
 
+    // The hooks judged by a registration another push has replaced since start: go again.
+    const hooked = req.hooks;
+    if (hooked !== null && !PushHooksOps.judgedByCurrent(sql, hooked))
+      return end(
+        "hooks changed during the push",
+        PUSH_AGAIN,
+        "ok",
+        [],
+        [
+          "githost: the repository's push hooks changed during this push; push again",
+        ],
+      );
+    const hookLines = PushHooksOps.messagesOf(hooked);
+    const hookRefused = new Map(hooked?.refused ?? []);
+    // Every run the leaf made is recorded, and a new register.ts counted, whatever then applies.
+    if (hooked !== null)
+      PushHooksOps.recordVerdict(sql, hooked, subject.login ?? "anonymous", now);
+
     const facts: PushFacts = {
       tips: new Map(o.tips.map((t) => [t.oid, t])),
       protect: new Map(o.protect.map((p) => [p.ref, p])),
@@ -489,7 +542,9 @@ function applyReceive(
         req.admin,
         hooksRule.has(c.ref),
       );
-      if (error !== null) refusals.push({ ref: c.ref, error });
+      // githost's own policy first, then the hooks (main's order).
+      const refusal = error ?? hookRefused.get(c.ref) ?? null;
+      if (refusal !== null) refusals.push({ ref: c.ref, error: refusal });
       else
         going.push({
           name: c.ref,
@@ -505,7 +560,13 @@ function applyReceive(
       going.length + proposing.length === 0 ||
       (req.atomic && refusals.length > 0)
     )
-      return end("push refused", "atomic push failed", "ok", refusals);
+      return end(
+        "push refused",
+        "atomic push failed",
+        "ok",
+        refusals,
+        hookLines,
+      );
 
     const claims = decidingClaims(access.claims);
     const session = recordedSession(
@@ -531,6 +592,15 @@ function applyReceive(
         ? []
         : RefsOps.apply(access, going, write, now, req.atomic);
     const applied = going.filter((_, i) => results[i]?.ok === true);
+    // The registration this push makes, only with its default branch's update (main's applied(ref)).
+    if (hooked !== null)
+      PushHooksOps.registerIfApplied(
+        sql,
+        hooked,
+        (ref) => applied.some((u) => u.name === ref),
+        subject.login ?? "anonymous",
+        now,
+      );
     // An atomic push whose update failed applies nothing, its proposals included (main's).
     const proposed = proposeAll(
       access,
@@ -651,9 +721,9 @@ function applyReceive(
         ),
         ...proposed.refs,
       ],
-      ...(told.lines.length + fanout.lines.length === 0
+      ...(hookLines.length + told.lines.length + fanout.lines.length === 0
         ? {}
-        : { messages: [...fanout.lines, ...told.lines] }),
+        : { messages: [...hookLines, ...fanout.lines, ...told.lines] }),
       ...(told.link === null ? {} : { link: told.link }),
       ...(proposed.links.length === 0 ? {} : { links: proposed.links }),
     };

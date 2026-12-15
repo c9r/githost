@@ -185,7 +185,14 @@ async function receiveMergeAuto(
     },
   );
   if (out.ok) return;
-  if (out.type === "paths" || out.type === "over-limit")
+  if (out.type === "hooks")
+    MergeOps.autoMergeRefused(
+      access,
+      message.number,
+      { refused: "hooks", lines: out.message.split("\n") },
+      Date.now(),
+    );
+  else if (out.type === "paths" || out.type === "over-limit")
     MergeOps.autoMergeRefused(
       access,
       message.number,
