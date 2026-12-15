@@ -81,7 +81,7 @@ pub struct Claude {
     pub strict_mcp: bool,
 }
 
-fn run(
+pub(crate) fn run(
     program: &str,
     args: &[String],
     cwd: Option<&std::path::Path>,
