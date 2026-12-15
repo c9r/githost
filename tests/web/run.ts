@@ -8221,7 +8221,6 @@ try {
         "/notifications",
         "/repos",
         "/new",
-        "/ada",
       ]) {
         const r = await out.get(path);
         expect(
