@@ -369,10 +369,25 @@ export async function readReceive(
   };
 }
 
+/** `s` with each control character (C0, DEL and C1, whose U+009B some terminals take as CSI) as "?": safe on a terminal. */
+function printable(s: string): string {
+  let out = "";
+  for (const ch of s) {
+    const c = ch.charCodeAt(0);
+    out += c < 0x20 || (c >= 0x7f && c <= 0x9f) ? "?" : ch;
+  }
+  return out;
+}
+
 /** /git/receive's answer (NDJSON) as the client reads it: progress on band 2, then report-status. */
 export function renderReceive(
   answer: Framed,
-  call: { max: number; quiet: boolean },
+  call: {
+    max: number;
+    quiet: boolean;
+    /** The repository's page, `<origin>/<owner>/<name>`, as the client pushed to it: a report's link goes under it. */
+    site: string;
+  },
 ): ReadableStream<Uint8Array> {
   return new ReadableStream<Uint8Array>(
     {
@@ -400,6 +415,26 @@ export function renderReceive(
           );
           return c.close();
         }
+        // The push's own messages (other work on its paths), on band 2 before the report: shown
+        // even to a quiet client, which asked only not to see progress.
+        const { link } = line.report;
+        // Each line names other work's paths, which may hold any byte but NUL: a control
+        // character (a newline, an escape) becomes "?", so no line can fake another `remote:`
+        // line or drive the pusher's terminal.
+        const messages = [
+          ...(line.report.messages ?? []),
+          ...(link === undefined
+            ? []
+            : [link.text + ": " + call.site + link.path]),
+        ].map(printable);
+        if (messages.length > 0 && call.max > 0)
+          c.enqueue(
+            sideband(
+              encoder.encode(messages.map((m) => m + "\n").join("")),
+              call.max,
+              2,
+            ),
+          );
         c.enqueue(
           reportStatus({
             unpack_error:
@@ -633,6 +668,14 @@ export function isReceiveLine(v: unknown): v is ReceiveLine {
   if (!("report" in v) || !isRecord(v.report)) return false;
   const r = v.report;
   return (
+    (r.link === undefined ||
+      (isRecord(r.link) &&
+        typeof r.link.text === "string" &&
+        typeof r.link.path === "string" &&
+        r.link.path.startsWith("/"))) &&
+    (r.messages === undefined ||
+      (Array.isArray(r.messages) &&
+        r.messages.every((m) => typeof m === "string"))) &&
     typeof r.unpack === "string" &&
     Array.isArray(r.refs) &&
     r.refs.every(

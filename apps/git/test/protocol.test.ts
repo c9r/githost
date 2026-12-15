@@ -318,6 +318,7 @@ describe("receive", () => {
       renderReceive(new Framed(answer(receiveOk.response, raw)), {
         max: 65515,
         quiet: false,
+        site: "https://githost.example/acme/kiosk",
       }),
     );
     const lines = pkts(out, true);
@@ -331,6 +332,76 @@ describe("receive", () => {
       "unpack ok\n",
       "ok refs/heads/main\n",
       "0000",
+    ]);
+  });
+
+  it("writes the report's messages on band 2 before report-status, to a quiet client too", async () => {
+    const out = await all(
+      renderReceive(
+        new Framed(
+          answer(
+            [
+              { progress: "Resolving deltas\n" },
+              {
+                report: {
+                  unpack: "ok",
+                  refs: [{ ref: "refs/heads/geo", ok: true }],
+                  messages: ["overlap: src/map.ts also changing on maps"],
+                  link: {
+                    text: "overlap: see pull request #12",
+                    path: "/pull/12/files",
+                  },
+                },
+              },
+            ],
+            raw,
+          ),
+        ),
+        { max: 65515, quiet: true, site: "https://githost.example/acme/kiosk" },
+      ),
+    );
+    const lines = pkts(out, true);
+    expect(lines[0]).toBe(
+      "2|overlap: src/map.ts also changing on maps\n" +
+        "overlap: see pull request #12: https://githost.example/acme/kiosk/pull/12/files\n",
+    );
+    expect(lines.slice(1).every((l) => !l.startsWith("2|"))).toBe(true);
+  });
+
+  it("writes no control character a path may hold: no fake remote: line, no terminal escape", async () => {
+    const out = await all(
+      renderReceive(
+        new Framed(
+          answer(
+            [
+              {
+                report: {
+                  unpack: "ok",
+                  refs: [{ ref: "refs/heads/geo", ok: true }],
+                  messages: [
+                    "overlap: a\nremote: fake\x1b[31m\u009b1m.ts also changing on maps",
+                  ],
+                  link: {
+                    text: "overlap: see \r x",
+                    path: "/pull/1/files\x7f",
+                  },
+                },
+              },
+            ],
+            raw,
+          ),
+        ),
+        {
+          max: 65515,
+          quiet: false,
+          site: "https://githost.example/acme/kiosk",
+        },
+      ),
+    );
+    const band2 = pkts(out, true).filter((l) => l.startsWith("2|"));
+    expect(band2).toEqual([
+      "2|overlap: a?remote: fake?[31m?1m.ts also changing on maps\n" +
+        "overlap: see ? x: https://githost.example/acme/kiosk/pull/1/files?\n",
     ]);
   });
 });
