@@ -174,8 +174,9 @@ export type ReceiveLine =
         unpack: string;
         refs: ({ ref: string; ok: true } | { ref: string; error: string })[];
         /**
-         * What the push should tell the pusher (other work on the paths it changed): ≤ 5 lines of
-         * ≤ 200 characters, written on band 2 (`remote:`) before report-status, quiet or not.
+         * What the push should tell the pusher (other work on the paths it changed): ≤ 4 lines of
+         * ≤ 200 characters, then the link's line, written on band 2 (`remote:`) before
+         * report-status, quiet or not. git replaces control characters with "?".
          */
         messages?: string[];
         /**
