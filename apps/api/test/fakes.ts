@@ -1755,6 +1755,34 @@ async function fakeTenant(
       };
     return { status: 204, body: null };
   }
+  // A repository's direct grants for its export: scout and one the directory doesn't name, then mona.
+  const direct = /^\/reach\/grants\/\d+(\?.*)?$/.exec(s.path);
+  if (s.method === "GET" && direct !== null)
+    return new URLSearchParams(direct[1] ?? "").get("after") === "9999"
+      ? {
+          status: 200,
+          body: {
+            grants: [
+              { accountId: 101, role: "admin", refs: null, paths: null },
+            ],
+            next: null,
+          },
+        }
+      : {
+          status: 200,
+          body: {
+            grants: [
+              {
+                accountId: SCOUT_ID,
+                role: "write",
+                refs: ["refs/heads/bot/**"],
+                paths: ["docs"],
+              },
+              { accountId: 9999, role: "read", refs: null, paths: null },
+            ],
+            next: 9999,
+          },
+        };
   // A repository's teams, two to the page: core (write), then docs (read).
   const teams = /^\/reach\/repos\/\d+\/teams(\?.*)?$/.exec(s.path);
   if (s.method === "GET" && teams !== null) {

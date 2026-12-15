@@ -1528,6 +1528,8 @@ const CASES: readonly Case[] = [
         ["GET", "/:id"],
         ["DELETE", "/:id"],
         ["GET", "/:id/tables/:table"],
+        ["GET", "/:id/collaborators"],
+        ["GET", "/:id/teams"],
         ["GET", "/:id/objects"],
         ["GET", "/:id/object"],
       ] as const

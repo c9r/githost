@@ -225,50 +225,40 @@ export interface Grants {
   teams: { slug: string; role: string }[];
 }
 
-/** GitHub's team `permission` back to the role it names. */
-const TEAM_ROLE: Readonly<Record<string, string>> = {
-  pull: "read",
-  triage: "triage",
-  push: "write",
-  maintain: "maintain",
-  admin: "admin",
-};
-
-/** The repository's direct grants (people and agents) and its teams' grants, from GitHub's reads. */
-async function exportGrants(c: Client, full: string): Promise<Grants> {
-  const at = v3Path(ownerAndName(full));
+/**
+ * The repository's direct grants (people and agents) and its teams', as they stand, from the export's
+ * own reads: a site administrator holds no role on the repository, so the ordinary lists answer 404.
+ */
+async function exportGrants(
+  c: Client,
+  api: string,
+  id: string,
+): Promise<Grants> {
   const grants: Grants = { collaborators: [], teams: [] };
-  for await (const page of pages<{
-    login: string;
-    ref_patterns: string[] | null;
-    paths: string[] | null;
-    sources: { kind: string; role_name: string }[];
-  }>(c, `${at}/collaborators?affiliation=direct&per_page=100`))
-    for (const p of page) {
-      // The direct grant's own role: a team's or the org's isn't this grant's to restore.
-      const direct = p.sources.find((x) => x.kind === "direct");
-      if (direct !== undefined)
-        grants.collaborators.push({
-          login: p.login,
-          role: direct.role_name,
-          refs: p.ref_patterns,
-          paths: p.paths,
-        });
-    }
-  for await (const page of pages<{ slug: string; permission: string }>(
-    c,
-    `${at}/teams?per_page=100`,
-  ))
-    for (const t of page) {
-      const role = TEAM_ROLE[t.permission];
-      if (role === undefined)
-        throw new Error(
-          `${full}: team ${t.slug}'s permission ${t.permission} isn't one this tool knows`,
-        );
-      grants.teams.push({ slug: t.slug, role });
-    }
+  const at = `${api}/export/${id}`;
+  for (let after: number | null = 0; after !== null;) {
+    const page: Pick<Grants, "collaborators"> & {
+      unnamed: number[];
+      next: number | null;
+    } = await c.json("GET", `${at}/collaborators?after=${after}`);
+    grants.collaborators.push(...page.collaborators);
+    for (const account of page.unnamed)
+      log(
+        `backup: ${api}: a grant to account ${account}, which has no name here, isn't in the backup`,
+      );
+    after = page.next;
+  }
+  for (let after: number | null = 0; after !== null;) {
+    const page: Pick<Grants, "teams"> & { next: number | null } = await c.json(
+      "GET",
+      `${at}/teams?after=${after}`,
+    );
+    grants.teams.push(...page.teams);
+    after = page.next;
+  }
   return grants;
 }
+
 /**
  * Where an object of the export lies in the directory: its path without the storage key, one
  * directory per segment and the object a file named "@" and its last segment. Storage allows a key
@@ -368,7 +358,7 @@ export async function exportRepo(
     const grantsFile = join(dir, "grants.json");
     writeFileSync(
       grantsFile,
-      JSON.stringify(await exportGrants(c, full), null, 2) + "\n",
+      JSON.stringify(await exportGrants(c, api, m.id), null, 2) + "\n",
     );
     contents.grants = { sha256: await sha256File(grantsFile) };
   } finally {
