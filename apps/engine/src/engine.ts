@@ -906,6 +906,11 @@ export interface CodeActions {
       conflictCommit?: string;
       commits?: number;
       pack?: { key: string; objects: number; bytes: number };
+      /**
+       * Rebase: each commit it wrote, as [original, new], in order (a commit dropped as already
+       * applied has no pair). A merge or squash writes the one commit, `oid`.
+       */
+      rewritten?: [string, string][];
     };
   };
 }
