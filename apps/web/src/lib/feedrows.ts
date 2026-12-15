@@ -3,7 +3,7 @@
 // comment's excerpt as words. Pure: the React feed (islands/ActivityFeed.tsx) renders it on the
 // server and in the browser alike.
 import type { GitEvent, Provenance } from "./api";
-import { shown as feedShows } from "./feed";
+import { shown as feedShows } from "./feed.ts";
 
 type RefUpdate = Extract<GitEvent, { type: "ref.updated" }>;
 /** The provenance an event carries: only pushes (ref.updated rows) have any. */
@@ -74,7 +74,8 @@ export function feedRows(events: GitEvent[]): FeedRow[] {
       head.agent === e.agent &&
       head.ref === e.ref &&
       head.repo === e.repo &&
-      head.reason === e.reason
+      head.reason === e.reason &&
+      head.forced === e.forced
     ) {
       if ("run" in last!) last.run.push(e);
       else out[out.length - 1] = { run: [head, e] };

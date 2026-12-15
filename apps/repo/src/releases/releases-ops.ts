@@ -216,7 +216,14 @@ function settleTag(
       type: "refs.pushed",
       actor,
       subject: { kind: "ref", id: ref },
-      payload: { ref, old: ZERO_OID, new: oid, forced: false, session: null },
+      payload: {
+        ref,
+        old: ZERO_OID,
+        new: oid,
+        forced: false,
+        reason: "release",
+        session: null,
+      },
     },
     now,
   );

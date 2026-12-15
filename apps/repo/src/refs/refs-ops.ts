@@ -189,6 +189,7 @@ async function restoreKept(
       subject.accountId === null
         ? null
         : { accountId: subject.accountId, ownerId: subject.ownerId };
+    const reason = answer.bypass !== null ? "bypass" : "restore";
     const [result] = applyRefs(
       access,
       [
@@ -203,7 +204,7 @@ async function restoreKept(
       {
         by,
         kind: subject.kind === "agent" ? "agent" : "user",
-        reason: answer.bypass !== null ? "bypass" : "restore",
+        reason,
         session,
         chain: subject.chain,
         login: subject.login,
@@ -228,6 +229,7 @@ async function restoreKept(
           old: now2,
           new: kept.oid,
           forced: now2 !== ZERO_OID,
+          reason,
           session,
           restored: seq,
         },

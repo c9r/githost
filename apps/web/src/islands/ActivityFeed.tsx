@@ -177,6 +177,21 @@ function refAct(e: RefUpdate, times?: number): React.ReactNode {
         {n}
       </>
     );
+  // A kept tip put back (restore, or a bypasser's), and a push that rewrote history.
+  if (e.reason === "restore" || e.reason === "bypass")
+    return (
+      <>
+        restored {chip}
+        {n}
+      </>
+    );
+  if (e.forced === true)
+    return (
+      <>
+        force-pushed to {chip}
+        {n}
+      </>
+    );
   return (
     <>
       pushed to {chip}
