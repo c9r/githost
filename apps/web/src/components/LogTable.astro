@@ -40,7 +40,7 @@ const keptOf = (l: LogEntry) => {
 };
 const anyKept = entries.some((l) => keptOf(l) !== null);
 ---
-<DataTable caption={caption} captionHidden={oneRef} class="log-table">
+<DataTable caption={caption} captionHidden={oneRef} class:list={["log-table", { "one-ref": oneRef }]}>
   <thead><tr><th scope="col" class="num">#</th><th scope="col">Who</th>{!oneRef && <th scope="col">Ref</th>}<th scope="col">Change</th><th scope="col">How</th><th scope="col">When</th>{anyKept && <th scope="col">Kept until</th>}</tr></thead>
   <tbody>
     {entries.map((l) => {
@@ -88,6 +88,9 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
   @media (max-width: 40rem) {
     :global(.log-table table.data td.refcell) { flex-basis: 100%; }
     :global(.log-table table.data td.kept) { flex-basis: 100%; padding-block: var(--space-1); }
+    /* One ref's history has no ref line, so who takes the rest of the first line (after #) and every
+       card reads the same: who; the change, how and when; until when it's kept. */
+    :global(.log-table.one-ref table.data td.clip) { flex: 1 0 70%; }
     /* A card says "Kept until" only where something is kept. */
     :global(.log-table table.data td.kept-none) { display: none; }
   }
