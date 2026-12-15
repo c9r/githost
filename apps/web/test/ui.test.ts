@@ -2688,7 +2688,7 @@ void describe("server rendering", () => {
     assert.equal(filed.status, 303);
     assert.match(
       filed.headers.get("location")!,
-      /^\/acceptance\/atlas\/issues\/issues\/csv\/trailing-commas\.md\?done=Opened\+issues%2Fcsv%2Ftrailing-commas\.md\./,
+      /^\/acceptance\/atlas\/issues\/issues\/csv\/trailing-commas\.md\?done=Opened\+%E2%80%9CTrailing\+commas%E2%80%9D\.$/,
     );
     // A post without ?kind=file still opens a database issue.
     const posted = await fetch(`${base}/acceptance/atlas/issues/new`, {
