@@ -153,7 +153,7 @@ let n = 0;
                   {fields.map((f) => {
                     if (f === "title") return (
                       <th scope="row" class="bt-c bt-title">
-                        {k.parent !== null && group !== "parent" && <span class="bt-parent small muted">{k.parent.title ?? k.parent.path}</span>}
+                        {k.parent !== null && group !== "parent" && !fields.includes("parent") && <span class="bt-parent small muted">{k.parent.title ?? k.parent.path}</span>}
                         <a href={issueFilePath(repo, k.path)} aria-describedby={movable ? "board-drag-hint" : undefined}>{k.title}</a>
                         <p class="board-saving small muted" role="status" hidden>Saving…</p>
                       </th>

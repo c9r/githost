@@ -110,13 +110,16 @@ const keep = (skip: string) => arrangementParams(a).filter(([k]) => k !== skip);
             <span slot="summary"><Icon name="sliders" /> Display</span>
             {list ? (
               <>
+                <div class="pj-disp-cols"><div>
                 <p class="menu-head">Group by</p>
                 <ul class="menu-list">{GROUPS.map(([v, l]) => <li><a href={p.href({ group: v })} aria-current={a.group === v ? "true" : undefined}><Icon name="check" class="pj-check" />{l}</a></li>)}</ul>
                 <p class="menu-head">Sort by</p>
                 <ul class="menu-list">{SORTS.map(([v, l]) => <li><a href={p.href({ sort: { key: v, desc: a.sort.key === v && v !== "priority" ? !a.sort.desc : false } })} aria-current={a.sort.key === v ? "true" : undefined}><Icon name="check" class="pj-check" />{l}{a.sort.key === v && v !== "priority" && <Icon name={a.sort.desc ? "arrow-down" : "arrow-up"} class="pj-dir" />}<span class="sr-only">{a.sort.key === v && v !== "priority" ? (a.sort.desc ? ", descending; choose for ascending" : ", ascending; choose for descending") : ""}</span></a></li>)}</ul>
                 {(a.group !== "state" || a.sort.key !== "priority") && <p class="menu-note small muted">Grouped by state and sorted by priority, rows drag into place. In this order they don't.</p>}
+                </div><div>
                 <p class="menu-head">Fields</p>
                 <ul class="menu-list">{fieldList.map((k) => k === "title" ? <li><span class="menu-item pj-fixed" aria-current="true"><Icon name="check" class="pj-check" />Title</span></li> : <li><a href={p.href({ fields: toggled(k) })} aria-current={a.fields.includes(k) ? "true" : undefined}><Icon name="check" class="pj-check" />{fieldOf(k)?.label}<span class="sr-only">{a.fields.includes(k) ? ", shown; choose to hide" : ", hidden; choose to show"}</span></a></li>)}</ul>
+                </div></div>
               </>
             ) : (
               <>
@@ -217,6 +220,8 @@ const keep = (skip: string) => arrangementParams(a).filter(([k]) => k !== skip);
   .pj-q input { width: 13rem; min-height: 28px; padding-left: calc(var(--space-2) + 20px); font-size: var(--text-sm); }
   .pj-on { background: var(--bg-neutral-muted, var(--bg-subtle)); border-color: var(--border-control); font-weight: var(--fw-semibold); }
   :global(.pj-check) { visibility: hidden; }
+  /* The table's Display: grouping and sorting, then the fields, side by side where there's room. */
+  @media (min-width: 720px) { :global(.pj-disp-cols) { display: grid; grid-template-columns: repeat(2, minmax(13rem, 1fr)); } :global(.pj-disp-cols > div + div) { border-inline-start: 1px solid var(--border-muted); } }
   :global(.pj-display-panel .pj-dir) { margin-inline-start: auto; color: var(--fg-muted); }
   :global(.pj-display-panel .pj-fixed) { color: var(--fg-muted); }
   :global(.pj-display-panel .pj-fixed .pj-check) { visibility: visible; }
