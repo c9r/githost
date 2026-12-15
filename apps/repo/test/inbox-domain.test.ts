@@ -898,6 +898,56 @@ describe("threads: settling, counts and reads", () => {
 
 // ---- mutes ----
 
+describe("involved: what a delivery's item makes searchable", () => {
+  beforeEach(buildWorld);
+
+  const involved = (title: string, updatedAt: number): Inbox.Involved => ({
+    kind: "issue",
+    key: "7",
+    title,
+    body: "the ledger rounds pennies",
+    authorId: A.stranger,
+    updatedAt,
+  });
+
+  const search = async (q: string): Promise<string[]> => {
+    const a = await ok(
+      inboxName("person"),
+      "GET",
+      "/involved?q=" + q,
+      as("person"),
+    );
+    expect(a).toMatchObject({ next: null });
+    const items: unknown = Reflect.get(Object(a), "items");
+    return Array.isArray(items)
+      ? items.map((i: unknown) => String(Reflect.get(Object(i), "title")))
+      : [];
+  };
+
+  it("indexes an item, replaces it when it changes, and keeps the newer one", async () => {
+    const name = inboxName("person");
+    await deliver(
+      name,
+      delivery(7, { event: "inv-1", involved: involved("Rounding bug", 10) }),
+    );
+    expect(await search("rounding")).toEqual(["Rounding bug"]);
+    // The same item again, newer: one row, the new title searchable and the old one gone.
+    await deliver(
+      name,
+      delivery(7, { event: "inv-2", involved: involved("Penny drift", 20) }),
+    );
+    expect(await search("penny")).toEqual(["Penny drift"]);
+    expect(await search("rounding")).toEqual([]);
+    expect(await search("pennies")).toEqual(["Penny drift"]);
+    // An older snapshot arriving late changes nothing.
+    await deliver(
+      name,
+      delivery(7, { event: "inv-3", involved: involved("Stale", 15) }),
+    );
+    expect(await search("stale")).toEqual([]);
+  });
+});
+
 describe("mutes", () => {
   beforeEach(() => {
     fake = freshFake();
