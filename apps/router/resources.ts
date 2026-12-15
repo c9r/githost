@@ -9,4 +9,6 @@ import {
 export const resources: ResourcesOf = (mode) => ({
   ...NONE,
   ratelimits: [credentialLimiter(mode)],
+  // The shed's one limiter call and the one forward (apps/router/src/index.ts).
+  subrequests: 2,
 });
