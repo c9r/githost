@@ -24,6 +24,7 @@ import {
   accountsByIds,
   ownersOfAgents,
   standIns,
+  messageSender,
   namedByIds,
   agentsByLogins,
   agentsPage,
@@ -307,6 +308,23 @@ void describe("accounts' writes", () => {
       at: 2,
     });
     assert.equal(await low(), ana);
+    // A message's sender, to ask whom it may reach: the person at the top, past anyone retired.
+    assert.deepEqual(await messageSender(w.reads, at(2)), {
+      kind: "agent",
+      id: at(2),
+      login: "acme/low",
+      owner: acme,
+      chain: [ana],
+    });
+    assert.deepEqual(await messageSender(w.reads, ana), {
+      kind: "user",
+      id: ana,
+      login: "ana",
+      owner: null,
+      chain: [],
+    });
+    assert.equal(await messageSender(w.reads, acme), null);
+    assert.deepEqual((await messageSender(w.reads, at(4)))?.chain, []);
     await mark(3, false, true, 1);
     await mark(4, false, true, 1);
     const many = await standIns(w.reads, [at(0), at(2), at(3), at(4), owner]);

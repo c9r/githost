@@ -66,7 +66,7 @@ const INBOX_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "retire")],
     subrequests: 0,
     summary:
-      "The agent is retired (its Account's tree/step). Idempotent. From then on this Inbox passes on what's addressed to it, and keeps nothing.",
+      "The agent is retired (its Account's tree/step). Idempotent. From then on this Inbox passes on what's addressed to it, and keeps nothing; what it hadn't heard goes the same way, a page at a time on its queue.",
   },
   {
     aspect: "heir",

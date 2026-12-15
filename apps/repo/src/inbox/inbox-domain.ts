@@ -52,6 +52,7 @@ import {
 } from "../tenant/tenant-parse.ts";
 import type { AgentGrant } from "../tenant/reach/reach.ts";
 import * as ChainSql from "./chain/chain-sql.ts";
+import * as HandoffOps from "./heir/handoff-ops.ts";
 import * as HeirOps from "./heir/heir-ops.ts";
 import * as DecisionsSql from "./decisions/decisions-sql.ts";
 import * as InboxActor from "./inbox-actor.ts";
@@ -485,7 +486,10 @@ class InboxDomain extends DurableObject<Env> {
         if (key !== "PUT /retired") return json(context.entity);
         const { at } = await readObject(request);
         if (!isInt(at)) return contract("at must be a time in milliseconds");
-        InboxSql.retire(context.sql, at);
+        context.storage.transactionSync(() => {
+          InboxSql.retire(context.sql, at);
+          HandoffOps.arm(context);
+        });
         return noContent();
       }
       case "threads":
@@ -569,10 +573,11 @@ class InboxDomain extends DurableObject<Env> {
     sender: Inbox.Sender,
     body: Inbox.MessageBody,
     meantFor: number | null,
+    id: string | null = null,
   ): Promise<Inbox.MessageAnswer> {
     return context.entity.retiredAt === null
-      ? ThreadsOps.message(context, sender, body, meantFor)
-      : HeirOps.forwardMessage(context, sender, body);
+      ? ThreadsOps.message(context, sender, body, meantFor, id)
+      : HeirOps.forwardMessage(context, sender, body, { meantFor, id });
   }
 
   /** The heir aspect: what a retired agent's Inbox passes on to this one. */
@@ -593,7 +598,7 @@ class InboxDomain extends DurableObject<Env> {
         const m = HeirOps.messageOf(body);
         await ThreadsOps.requireMessageable(context, m.sender);
         return json(
-          await this.message(context, m.sender, m.message, m.meantFor),
+          await this.message(context, m.sender, m.message, m.meantFor, m.id),
           201,
         );
       }

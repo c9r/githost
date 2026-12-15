@@ -193,6 +193,8 @@ function message(
   m: Inbox.MessageBody,
   /** The retired agent it was sent to; null for one sent here. */
   meantFor: number | null = null,
+  /** The id it already has, when it's passed on: the same one again changes nothing. */
+  given: string | null = null,
 ): Inbox.MessageAnswer {
   if (sender.id === context.entity.accountId)
     throw new HttpError({
@@ -200,9 +202,11 @@ function message(
       type: "self",
       message: "a message is to someone else",
     });
-  const id = [...crypto.getRandomValues(new Uint8Array(8))]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+  const id =
+    given ??
+    [...crypto.getRandomValues(new Uint8Array(8))]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
   deliver(context, {
     event: "message:" + id,
     repo: null,

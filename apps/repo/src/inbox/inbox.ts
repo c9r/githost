@@ -610,6 +610,8 @@ interface ForwardedMessage {
   readonly sender: Sender;
   readonly message: MessageBody;
   readonly meantFor: number;
+  /** Its id, when it was already delivered to `meantFor`: heard once, however often it's sent. */
+  readonly id: string | null;
 }
 
 /** `PUT /retired`. */

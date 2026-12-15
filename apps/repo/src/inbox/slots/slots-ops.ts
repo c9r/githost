@@ -1141,6 +1141,7 @@ export {
   SETTLE_MS,
   ack,
   deliverSlot as deliver,
+  differing,
   lookSlot as look,
   offer,
   pending,

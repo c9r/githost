@@ -136,6 +136,8 @@ interface Fake {
   grant: Reach.AgentGrant | null;
   /** Who stands in for each retired agent. */
   heirs: Map<number, number>;
+  /** Who sent a message, as the directory says. */
+  senders: Map<number, Inbox.Sender>;
   /** The forwarded call that fails, once. */
   forwardFails: boolean;
   /** Outside calls made, by port. */
@@ -157,6 +159,7 @@ const freshFake = (): Fake => ({
   grantVersion: AGENT_GRANT,
   grant: null,
   heirs: new Map(),
+  senders: new Map(),
   forwardFails: false,
   calls: [],
 });
@@ -185,6 +188,10 @@ const ports: Ctx.Ports = {
       const id = fake.heirs.get(accountId);
       return id === undefined ? null : { id, login: LOGINS.person };
     },
+    async sender(accountId) {
+      fake.calls.push("sender");
+      return fake.senders.get(accountId) ?? null;
+    },
     async deliver(accountId, body) {
       fake.calls.push("forward");
       if (fake.forwardFails) {
@@ -199,6 +206,10 @@ const ports: Ctx.Ports = {
     },
     async message(accountId, body) {
       fake.calls.push("forward");
+      if (fake.forwardFails) {
+        fake.forwardFails = false;
+        throw new Error("the heir's Inbox is down");
+      }
       return InboxClient.forwardMessage(
         await forwardAccess("i" + String(accountId)),
         { accountId },
@@ -2504,6 +2515,162 @@ describe("a retired agent", () => {
           .one().n,
     );
     expect(kept).toBe(0);
+  });
+
+  /** The agent's Inbox before it's retired, and its person's. */
+  async function working(): Promise<{
+    readonly agent: string;
+    readonly heir: string;
+  }> {
+    const heir = await fresh("person");
+    const agent = await fresh("agent");
+    fake.heirs.set(A.agent, A.person);
+    return { agent, heir };
+  }
+  const retire = (name: string): Promise<unknown> =>
+    ok(name, "PUT", "/retired", auth("retire"), { at: 5 });
+  const issue = (
+    n: number,
+    v: number,
+    now: Readonly<Record<string, string>>,
+    was: Readonly<Record<string, string>>,
+    over: Partial<Inbox.Delivery> = {},
+  ): Inbox.Delivery =>
+    delivery(n, {
+      event: "h" + String(n) + "." + String(v),
+      state: { v, now, was },
+      ...over,
+    });
+
+  it("hands on what it hadn't heard, whether or not it had settled, and nothing it had", async () => {
+    const { agent, heir } = await working();
+    // Heard: taken and acknowledged.
+    await deliver(agent, issue(1, 1, { mention: "a" }, { mention: "" }));
+    await settle(agent);
+    const taken = await ok(agent, "POST", "/deliveries/take", as("agent"));
+    const deliveryId = /"deliveryId":"([0-9a-f]+)"/.exec(
+      JSON.stringify(taken),
+    )?.[1];
+    expect(deliveryId).toBeDefined();
+    await ok(
+      agent,
+      "POST",
+      "/deliveries/" + String(deliveryId) + "/ack",
+      as("agent"),
+    );
+    // Settled, and never taken; then two still settling, one of them followed rather than asked.
+    await deliver(
+      agent,
+      issue(2, 2, { assigned: "1" }, { assigned: "0" }, { reason: "assign" }),
+    );
+    await settle(agent);
+    await deliver(agent, issue(3, 3, { mention: "b" }, { mention: "" }));
+    await deliver(
+      agent,
+      issue(4, 4, { comments: "1" }, { comments: "0" }, { reason: "comment" }),
+    );
+    // Its heir's own doing.
+    await deliver(
+      agent,
+      issue(
+        5,
+        5,
+        { mention: "c" },
+        { mention: "" },
+        {
+          actor: { accountId: A.person, kind: "User", ownerId: null },
+        },
+      ),
+    );
+    await retire(agent);
+    fake.calls = [];
+    await runQueue(agent);
+    expect(fake.calls.filter((c) => c === "heir" || c === "forward")).toEqual([
+      "heir",
+      "forward",
+    ]);
+    await settle(heir);
+    const got = (await threadsOf(heir, "person")).threads;
+    expect(
+      got
+        .map((t) =>
+          [t.subject.title, t.change?.text, t.retiredMentionId].join(" "),
+        )
+        .toSorted(),
+    ).toEqual([
+      "Issue 2 assigned to you " + String(A.agent),
+      "Issue 3 mentioned you " + String(A.agent),
+    ]);
+    expect(await ok(agent, "GET", "/threads/count", as("agent"))).toMatchObject(
+      {
+        unread: 0,
+      },
+    );
+  });
+
+  it("hands on more than a page, and each once when a call fails", async () => {
+    const { agent, heir } = await working();
+    for (let n = 1; n <= 45; n++)
+      await deliver(agent, issue(n, n, { mention: "m" }, { mention: "" }));
+    await retire(agent);
+    fake.forwardFails = true;
+    await runQueue(agent);
+    await settle(agent);
+    await settle(heir);
+    const got = await threadsOf(heir, "person", "?limit=100");
+    expect(got.threads).toHaveLength(45);
+    expect(new Set(got.threads.map((t) => t.subject.number)).size).toBe(45);
+  });
+
+  it("hands on a message as it was sent, where its sender may message the heir", async () => {
+    const { agent, heir } = await working();
+    const other = A.agent + 1;
+    const message = (id: string, from: number, ownerId: number | null) =>
+      delivery(0, {
+        event: "message:" + id,
+        repo: null,
+        subject: { type: "Message", id, title: "Done.", url: "/x" },
+        reason: "message",
+        actor: {
+          accountId: from,
+          kind: ownerId === null ? "User" : "Bot",
+          ownerId,
+        },
+        state: { v: 1, now: { message: "Done.\n" + id }, was: { message: "" } },
+      });
+    fake.senders.set(other, {
+      kind: "agent",
+      id: other,
+      login: LOGINS.person + "/other",
+      owner: A.person,
+      chain: [A.person],
+    });
+    // Someone who could message the agent, and may not message its heir.
+    fake.senders.set(A.stranger, {
+      kind: "user",
+      id: A.stranger,
+      login: LOGINS.stranger,
+      owner: null,
+      chain: [],
+    });
+    await deliver(agent, message("a1", other, A.person));
+    await deliver(agent, message("a2", A.stranger, null));
+    await deliver(agent, message("a3", A.person, null));
+    await deliver(agent, message("a4", other, A.person));
+    await retire(agent);
+    fake.forwardFails = true;
+    await runQueue(agent);
+    await settle(agent);
+    await settle(heir);
+    const got = (await threadsOf(heir, "person")).threads;
+    expect(
+      got
+        .map((t) => [t.text, t.actor?.accountId, t.retiredMentionId])
+        .toSorted((a, b) => String(a[0]).localeCompare(String(b[0]))),
+    ).toEqual([
+      ["Done.\na1", other, A.agent],
+      ["Done.\na4", other, A.agent],
+    ]);
   });
 
   it("passes nothing on where its heir can't read", async () => {

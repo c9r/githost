@@ -3,7 +3,7 @@
 // service claims repo mints. Tests give fakes instead (inbox-context.ts).
 import type { Env } from "../cloudflare.ts";
 import { reads } from "@githost/directory/d1";
-import { standIns } from "@githost/directory/read";
+import { messageSender, standIns } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { mintRepoSeal } from "../repo/mint.ts";
 import { noGrant } from "../tenant/reach/reach-grant.ts";
@@ -55,6 +55,9 @@ function inboxPortsFromEnv(env: Env): Ctx.Ports {
       async of(accountId) {
         const found = await standIns(reads(env.directory), [accountId]);
         return found.get(accountId) ?? null;
+      },
+      async sender(accountId) {
+        return messageSender(reads(env.directory), accountId);
       },
       async deliver(accountId, body) {
         await InboxClient.forwardDeliveries(

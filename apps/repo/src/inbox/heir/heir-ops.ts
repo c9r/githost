@@ -94,6 +94,8 @@ async function forwardMessage(
   context: Ctx.Context,
   sender: Inbox.Sender,
   message: Inbox.MessageBody,
+  /** The agent it was sent to first, and its id, when it was passed on to this one. */
+  from: { readonly meantFor: number | null; readonly id: string | null },
 ): Promise<Inbox.MessageAnswer> {
   const { accountId } = context.entity;
   const heir = await context.ports.heir.of(accountId);
@@ -107,7 +109,8 @@ async function forwardMessage(
   const sent = await context.ports.heir.message(heir.id, {
     sender,
     message,
-    meantFor: accountId,
+    meantFor: from.meantFor ?? accountId,
+    id: from.id,
   });
   return { messageId: sent.messageId, to: heir };
 }
@@ -131,11 +134,14 @@ function deliveriesOf(
   });
 }
 
+/** A message's id, as ThreadsOps.message makes it. */
+const MESSAGE_ID = /^[0-9a-f]{1,64}$/;
+
 /** `POST /forwarded/message`'s body. */
 function messageOf(
   body: Readonly<Record<string, unknown>>,
 ): Inbox.ForwardedMessage {
-  const { sender, message, meantFor } = body;
+  const { sender, message, meantFor, id } = body;
   if (
     !isObject(sender) ||
     (sender.kind !== "user" && sender.kind !== "agent") ||
@@ -144,9 +150,10 @@ function messageOf(
     (sender.owner !== null && !isInt(sender.owner)) ||
     !Array.isArray(sender.chain) ||
     !isObject(message) ||
-    !isInt(meantFor)
+    !isInt(meantFor) ||
+    (id !== null && (typeof id !== "string" || !MESSAGE_ID.test(id)))
   )
-    return contract("a forwarded message is {sender, message, meantFor}");
+    return contract("a forwarded message is {sender, message, meantFor, id}");
   return {
     sender: {
       kind: sender.kind,
@@ -157,6 +164,7 @@ function messageOf(
     },
     message: ThreadsOps.messageOf(message),
     meantFor,
+    id,
   };
 }
 
@@ -171,4 +179,12 @@ function take(
   });
 }
 
-export { deliveriesOf, forward, forwardMessage, messageOf, take };
+export {
+  ADDRESSED,
+  deliveriesOf,
+  forward,
+  forwardMessage,
+  isFinal,
+  messageOf,
+  take,
+};

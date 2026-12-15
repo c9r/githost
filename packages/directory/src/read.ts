@@ -801,6 +801,11 @@ export async function namedByIdsWithRepos(
  */
 const MAX_CLIMB = 64;
 
+/** Who made the agent `g`, an agent or a person; null when the directory doesn't say. */
+const MAKER =
+  // Before the directory kept makers, a person's agent was its owner's; an organization made none.
+  "COALESCE(g.maker_id, (SELECT o.id FROM accounts o WHERE o.id = g.owner_id AND o.type = 'User'))";
+
 /** Who stands in for a retired agent: an agent (`login` is `owner/name`) or a person. */
 export interface StandIn {
   readonly id: number;
@@ -819,17 +824,14 @@ export async function standIns(
 ): Promise<Map<number, StandIn>> {
   const owned = [...new Set(ids)].filter(isAgentId);
   if (owned.length === 0) return new Map();
-  const maker =
-    // Before the directory kept makers, a person's agent was its owner's; an organization made none.
-    "COALESCE(g.maker_id, (SELECT o.id FROM accounts o WHERE o.id = g.owner_id AND o.type = 'User'))";
   const rows = await query<{ id: number; heir: number; login: string }>(r, {
     sql:
       "WITH RECURSIVE up (id, at, depth) AS (" +
       "SELECT g.id, " +
-      maker +
+      MAKER +
       ", 1 FROM agents g WHERE g.id IN (SELECT value FROM json_each(?1)) AND g.retired_at IS NOT NULL " +
       "UNION ALL SELECT up.id, " +
-      maker +
+      MAKER +
       ", up.depth + 1 FROM up JOIN agents g ON g.id = up.at " +
       "WHERE (g.retired_at IS NOT NULL OR g.revoked = 1) AND up.depth < ?2) " +
       "SELECT up.id, up.at AS heir, COALESCE((SELECT a.login FROM accounts a WHERE a.id = up.at), " +
@@ -840,6 +842,60 @@ export async function standIns(
     params: [JSON.stringify(capped(owned)), MAX_CLIMB],
   });
   return new Map(rows.map((x) => [x.id, { id: x.heir, login: x.login }]));
+}
+
+/** Who sent a message (messageSender): `chain` is only the person an agent's chain starts from. */
+export interface MessageSender {
+  readonly kind: "user" | "agent";
+  readonly id: number;
+  readonly login: string;
+  readonly owner: number | null;
+  readonly chain: readonly number[];
+}
+
+/**
+ * Where a message's sender stands now, for asking again whom it may reach: its login, its owner, and
+ * the person its chain starts from, whoever in between has been retired or revoked. Null for an
+ * organization, or no such account. One query.
+ */
+export async function messageSender(
+  r: Reads,
+  id: number,
+): Promise<MessageSender | null> {
+  if (!isAgentId(id)) {
+    const [person] = await query<{ login: string }>(r, {
+      sql: "SELECT login FROM accounts WHERE id = ? AND type = 'User'",
+      params: [id],
+    });
+    return person === undefined
+      ? null
+      : { kind: "user", id, login: person.login, owner: null, chain: [] };
+  }
+  const [row] = await query<{
+    login: string;
+    owner: number;
+    top: number | null;
+  }>(r, {
+    sql:
+      "WITH RECURSIVE up (at, depth) AS (SELECT " +
+      MAKER +
+      ", 1 FROM agents g WHERE g.id = ?1 UNION ALL SELECT " +
+      MAKER +
+      ", up.depth + 1 FROM up JOIN agents g ON g.id = up.at WHERE up.depth < ?2) " +
+      "SELECT o.login || '/' || g.name AS login, g.owner_id AS owner, " +
+      "(SELECT up.at FROM up JOIN accounts a ON a.id = up.at AND a.type = 'User') AS top " +
+      "FROM agents g JOIN accounts o ON o.id = g.owner_id WHERE g.id = ?1",
+    params: [id, MAX_CLIMB],
+  });
+  return row === undefined
+    ? null
+    : {
+        kind: "agent",
+        id,
+        login: row.login,
+        owner: row.owner,
+        chain: row.top === null ? [] : [row.top],
+      };
 }
 
 /**

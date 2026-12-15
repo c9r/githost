@@ -67,6 +67,8 @@ interface InboxTenantPort {
 interface HeirPort {
   /** The directory's answer (standIns): the nearest active ancestor, or the person above; or null. */
   of(accountId: number): Promise<StandIn | null>;
+  /** Who sent a message, as the directory says where they stand now; null when they're gone. */
+  sender(accountId: number): Promise<Inbox.Sender | null>;
   deliver(accountId: number, body: Inbox.ForwardedDeliveries): Promise<void>;
   message(
     accountId: number,

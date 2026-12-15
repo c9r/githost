@@ -193,6 +193,31 @@ function dueSlots(sql: SqlStorage, t: number, limit: number): DueRow[] {
     .toArray();
 }
 
+type UnheardRow = Pick<
+  SlotRow,
+  | "key"
+  | "repo"
+  | "subject"
+  | "seen"
+  | "now"
+  | "actor"
+  | "by"
+  | "retiredMentionId"
+  | "reach"
+> & { readonly repoId: number | null };
+
+/** The slots holding something not yet heard, settled or not, oldest first, at most `limit`. */
+function unheardSlots(sql: SqlStorage, limit: number): UnheardRow[] {
+  return sql
+    .exec<UnheardRow>(
+      "SELECT key, repo_id AS repoId, repo, subject, seen_facets AS seen, now_facets AS now, actor, by, " +
+        "retired_mention_id AS retiredMentionId, reach FROM slots " +
+        "WHERE seen_facets != now_facets ORDER BY at, key LIMIT ?",
+      limit,
+    )
+    .toArray();
+}
+
 /** The earliest pending deadline, or null. */
 function nextDue(sql: SqlStorage): number | null {
   return sql.exec<{ t: number | null }>("SELECT MIN(due) AS t FROM slots").one()
@@ -518,7 +543,15 @@ function oldestIdle(sql: SqlStorage): number | null {
   );
 }
 
-export type { AckedRow, DueRow, Held, ReadyRow, SlotRow, SlotWrite };
+export type {
+  AckedRow,
+  DueRow,
+  Held,
+  ReadyRow,
+  SlotRow,
+  SlotWrite,
+  UnheardRow,
+};
 export {
   oldestIdle,
   pruneSlots as prune,
@@ -546,6 +579,7 @@ export {
   settleRing,
   setMakerOut,
   slotsMigrations as migrations,
+  unheardSlots as unheard,
   updateSeen,
   upsertSlot as upsert,
   waitingSlots as waiting,
