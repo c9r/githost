@@ -789,6 +789,67 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/admin/signin",
+    name: "a caller not yet verified",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/admin/signin", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/admin/signin",
+    name: "a caller not yet verified",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "PUT", "/api/admin/signin", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { join: "open", domains: [], verifiedEmail: true },
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/admin/signin/invites",
+    name: "a caller not yet verified",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/admin/signin/invites", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: {
+          email: "used@example.com",
+          invitedBy: "mona",
+          createdAt: 1,
+          usedBy: "mona",
+          usedAt: 2,
+        },
+      });
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/admin/instance",
+    name: "a caller not yet verified",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "PUT", "/api/admin/instance", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { name: "Acme" },
+      });
+      return w;
+    },
+  },
   // REST v3: each read with a person's credential on a cold seal cache (the caller's worst). The
   // fakes answer what api's own steps reach; rest's own calls are bounded by its BOUNDS (below).
   {
@@ -1191,6 +1252,10 @@ describe("each route's subrequest bound", () => {
       "POST /api/admin/pitr": 7,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
+      "GET /api/admin/signin": 5,
+      "PUT /api/admin/signin": 4,
+      "POST /api/admin/signin/invites": 5,
+      "PUT /api/admin/instance": 4,
       "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
       "GET /api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
       "POST /api/repos/:owner/:repo/projects":
