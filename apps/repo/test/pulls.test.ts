@@ -241,6 +241,59 @@ describe("pulls: reviews", () => {
     expect(out.answered).toEqual({ kind: "reviewers", accounts: [OWNER] });
   });
 
+  it("orders turns in the same millisecond: a reply stamped with the review's clock still hands the turn back", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const at = T0 + 5;
+      const review = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "REQUEST_CHANGES", body: "Add a test." },
+        at,
+      );
+      const waiting = PullsSql.select(access.context.sql, 1001, n)?.waitingOn;
+      const reply = IssuesOps.commentOn(
+        access,
+        agent,
+        { number: n, body: "Done.", mentions: [] },
+        PullsOps.turnAt(access, n, at),
+      );
+      PullsOps.refreshWaiting(access, n);
+      const answered = PullsSql.select(access.context.sql, 1001, n)?.waitingOn;
+      const line = PullsOps.commentOnLine(
+        access,
+        owner,
+        n,
+        { body: "And here.", path: "a.ts", line: 1, side: "RIGHT" },
+        at,
+      );
+      const edited = PullsOps.editLineComment(
+        access,
+        owner,
+        line.commentId,
+        "And here, please.",
+        at,
+      );
+      return {
+        reviewAt: review.submittedAt,
+        replyAt: reply.createdAt,
+        lineAt: line.createdAt,
+        editedAt: edited.updatedAt,
+        waiting,
+        answered,
+        back: PullsSql.select(access.context.sql, 1001, n)?.waitingOn,
+      };
+    });
+    expect(out.reviewAt).toBe(T0 + 5);
+    expect(out.replyAt).toBe(T0 + 6);
+    expect(out.lineAt).toBe(T0 + 7);
+    expect(out.editedAt).toBe(T0 + 8);
+    expect(out.waiting).toEqual({ kind: "author", accounts: [AGENT] });
+    expect(out.answered).toEqual({ kind: "reviewers", accounts: [OWNER] });
+    expect(out.back).toEqual({ kind: "author", accounts: [AGENT] });
+  });
+
   it("keeps a pending review to its author and keeps its ids when submitted", async () => {
     const out = await withCollab((access) => {
       const n = open(access).number;
