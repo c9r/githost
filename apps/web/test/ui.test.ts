@@ -955,6 +955,23 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("a thread cut at the page read's cap says so, and Files changed reads it whole", async () => {
+    const get = (p: string) =>
+      fetch(`${base}/acceptance/atlas/pull/3${p}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      }).then((r) => r.text());
+    const conversation = await get("");
+    assert.match(conversation, /Later replies aren(?:'|&#39;)t shown here/);
+    assert.match(
+      conversation,
+      /href="\/acceptance\/atlas\/pull\/3\/files\?replies=1#discussion_r71"/,
+    );
+    assert.doesNotMatch(conversation, /discussion_r73/);
+    const files = await get("/files?replies=1");
+    assert.match(files, /id="discussion_r73"/);
+    assert.doesNotMatch(files, /Later replies/);
+  });
+
   void test("a merge queue is repo's, in line, and a branch without one has no queue page", async () => {
     const get = (b: string) =>
       fetch(`${base}/acceptance/atlas/queue/${b}`, {

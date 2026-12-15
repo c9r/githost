@@ -41,7 +41,7 @@ import Session from "../../../../../components/Session.astro";
 import { after, failure, issueAction, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
 import { commitPath, pullCommitsPath, pullFilesPath, pullPath, short, repoParam } from "../../../../../lib/format";
 import { flash, load } from "../../../../../lib/page";
-import { threads } from "../../../../../lib/threads";
+import { threads, withMore } from "../../../../../lib/threads";
 
 const name = repoParam(Astro.params);
 const n = Astro.params.n!;
@@ -188,7 +188,10 @@ const status = gap<{ statuses: CommitStatus[] } | null>("commit-checks", null);
 const checksHidden = checks !== null ? Math.max(0, checks.total_count - checks.check_runs.length) : 0;
 const checksMore = checksHidden > 0 ? { n: exactly(checksHidden), href: `${commitPath(name, head)}#checks`, load: false } : null;
 const checksRollup = gap<CommitCheckState | null>("commit-checks", null);
-const ts = threads(reviewComments.items, head);
+// A thread with more comments than the page read holds says so, and Files changed reads it at
+// /threads' larger cap (?replies=1), at its last comment shown here.
+const ts = withMore(threads(reviewComments.items, head), new Set(page.threads.items.filter((t) => t.more).map((t) => t.threadId)));
+const moreOf = (t: (typeof ts)[number]) => `${here}/files?replies=1#discussion_r${t.comments.at(-1)?.id ?? t.root.id}`;
 const byReview = new Map<number, typeof ts>();
 for (const t of ts) {
   const rid = t.root.pull_request_review_id;
@@ -278,13 +281,13 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
               ) : it.k === "review" ? (
                 <li {...chunkAttrs(chunk)}>
                   <Comment id={`pullrequestreview-${it.r.id}`} user={it.r.user} forWhom={owners.get(it.r.user.login)} at={it.r.submitted_at} verb={`${verb(it.r)}${it.r.commit_id ? ` at ${short(it.r.commit_id)}` : ""}`} body={it.r.body} html={it.r.body_html} empty="" variant={it.r.state === "APPROVED" ? "success" : it.r.state === "CHANGES_REQUESTED" ? "danger" : "default"} actions={mayReview(it.r) ? { edit: `${here}?edit-review=${it.r.id}#pullrequestreview-${it.r.id}` } : undefined} editing={mayReview(it.r) && editReview === String(it.r.id) ? { action: here, entry: String(it.r.id), cancel: `${here}#pullrequestreview-${it.r.id}`, value: "edit-review" } : undefined}>
-                    {(byReview.get(it.r.id) ?? []).map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} change={lineChange} />)}
+                    {(byReview.get(it.r.id) ?? []).map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} change={lineChange} moreHref={moreOf(t)} />)}
                   </Comment>
                 </li>
               ) : it.k === "thread" ? (
                 <li {...chunkAttrs(chunk)}>
                   <Comment id={`line-thread-${it.t.root.id}`} user={it.t.root.user} forWhom={owners.get(it.t.root.user.login)} at={it.t.root.created_at} edited={ms(it.t.root.updated_at) > ms(it.t.root.created_at) ? it.t.root.updated_at : null} verb="commented on a line" body={null} empty="" isAuthor={it.t.root.user.login === pull.user.login}>
-                    <ReviewThread thread={it.t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} rootNamed change={lineChange} />
+                    <ReviewThread thread={it.t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} rootNamed change={lineChange} moreHref={moreOf(it.t)} />
                   </Comment>
                 </li>
               ) : <EventRow repo={name} e={it.e} milestones={new Map(milestones.items.map((m) => [m.number, m.title]))} pull chunk={chunk} />
