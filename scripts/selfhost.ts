@@ -239,7 +239,7 @@ const fail: (msg: string) => never = (msg) => {
 /** A flag's or an environment variable's value; given empty (""), it reads as not given. */
 const given = (v: string | undefined): string | undefined =>
   v === "" ? undefined : v;
-/** Docker is running here: `cf deploy` builds an image it isn't given from its Dockerfile. */
+/** Docker is running here: needed to build an image the registry doesn't hold yet. */
 const dockerRunning = (): boolean =>
   spawnSync("docker", ["info"], { stdio: "ignore", timeout: 20_000 }).status ===
   0;
@@ -460,11 +460,6 @@ if (
   );
 if (accounts.some((a) => a.id === zone.account.id))
   cfg.accountId = zone.account.id;
-// Docker builds the engine and runner images (step 5): checked before anything is made.
-if (!dryRun && !dockerRunning())
-  fail(
-    "Docker isn't running (`docker info` failed): the deploy builds the engine and runner images with it. Start Docker and rerun.",
-  );
 // Bind the profile to this checkout, so a `cf` run by hand here signs in as the deploy does, not
 // with the machine's default login. Idempotent: binding it again changes nothing.
 if (!dryRun) {
@@ -976,6 +971,11 @@ try {
       m = await to.manifest(dstRepo, tag);
     } else {
       const name = `${CF_REGISTRY}/${dstRepo}:${tag}`;
+      // Docker is needed only for an image the registry doesn't already hold (CI pushes main's).
+      if (!dockerRunning())
+        fail(
+          `${img.key} ${tag} isn't in the registry, and Docker isn't running (\`docker info\` failed): the deploy builds an image CI hasn't pushed with Docker. Start Docker and rerun, or wait for CI's images workflow to push this commit's.`,
+        );
       const docker = (args: string[], input?: string) => {
         const r = spawnSync("docker", args, {
           cwd: root,

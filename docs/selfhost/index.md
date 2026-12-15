@@ -254,7 +254,7 @@ A new account's first deploy is best a staging instance: the same code under its
 `pnpm selfhost` checks these too, before it builds or creates anything (step 3 below, **Preflight**), but finding out now saves a run. Before the first deploy, `dig +short staging.example.com` should print nothing, and `dig +short NS example.com` should print two `*.ns.cloudflare.com` names.
 
 - cf's `githost` profile is signed in to that account ([Sign in to Cloudflare](#sign-in-to-cloudflare)), or `CLOUDFLARE_API_TOKEN` holds [the API token](#the-api-token), scoped to that account and the `example.com` zone.
-- Docker is running ([Container images](#container-images)).
+- Docker is running, unless CI has already pushed this commit's images ([Container images](#container-images)).
 - Sign-in: staging has OAuth apps of its own, never production's: a Google client and a GitHub app registered with `https://staging.example.com/signin/google/callback` and `…/signin/github/callback` ([Sign-in](signin.md)), their pairs in `githost-auth.staging.env`.
 
 With `--env staging` the run reads only `githost-auth.staging.env` and keeps staging's keys in `githost-gateway.staging.env`, with its hostname: a run that would use one environment's files for another's host stops and names the file it expected. It saves its settings in a config file of its own, `githost.staging.jsonc` (files named `githost.*.jsonc` are gitignored), so production keeps the default `githost.config.jsonc`. The rate limiter's namespace has to differ from production's (1001 by default) and from every other id in the account, or the two would share counters; 2001 here.
