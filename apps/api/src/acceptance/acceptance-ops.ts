@@ -3,7 +3,7 @@
 // no one: its authority is that api checked ACCEPTANCE_TOKEN, and the callee's route takes it from
 // api alone.
 // - agents: auth's `POST /service/acceptance/agents` (1).
-// - repos: the writers and readers by login in one directory query (≤1), repo's `POST /repos` (1),
+// - repos: the admins, writers and readers by login in one directory query (≤1), repo's `POST /repos` (1),
 //   then their grants in one Tenant call (≤1). An unknown name is refused before anything is made.
 // - log: the repository by name (1), then repo's whole acceptance log, streamed through (1): repo
 //   names each update's agent, so the log's length costs no calls here.
@@ -90,17 +90,22 @@ const isNameList = (v: unknown): v is string[] =>
 /** One grant of the new repository, by name as asked. */
 interface NamedGrant {
   readonly name: string;
-  readonly role: "write" | "read";
+  readonly role: "admin" | "write" | "read";
 }
 
-/** Writers and readers as grants, each name once: a name in both lists is a writer (the gateway's rule). */
+/**
+ * Admins, writers and readers as grants, each name once at its highest role: a name in two lists
+ * takes the first (the gateway's rule for writers and readers, extended to admins).
+ */
 function grantsOf(
+  admins: readonly string[],
   writers: readonly string[],
   readers: readonly string[],
 ): NamedGrant[] {
   const seen = new Set<string>();
   const grants: NamedGrant[] = [];
   for (const [names, role] of [
+    [admins, "admin"],
     [writers, "write"],
     [readers, "read"],
   ] as const)
@@ -120,17 +125,22 @@ async function postRepos(call: AcceptanceCall): Promise<Response> {
   const { env } = call;
   const body = await Acceptance.readObject(call.request);
   const name = body?.["name"];
+  const admins = body?.["admins"] ?? [];
   const writers = body?.["writers"] ?? [];
   const readers = body?.["readers"] ?? [];
   if (typeof name !== "string" || !Acceptance.validRepoName(name))
     return Acceptance.refuse(400, "invalid name");
   if (!isNameList(writers) || !isNameList(readers))
     return Acceptance.refuse(400, "writers and readers must be lists of names");
-  const grants = grantsOf(writers, readers);
+  if (!isNameList(admins))
+    return Acceptance.refuse(400, "admins must be a list of names");
+  const grants = grantsOf(admins, writers, readers);
   if (grants.length > Acceptance.MAX_GRANTS)
     return Acceptance.refuse(
       422,
-      "at most " + String(Acceptance.MAX_GRANTS) + " writers and readers",
+      "at most " +
+        String(Acceptance.MAX_GRANTS) +
+        " admins, writers and readers",
     );
 
   // The names, in one directory query (none when there are none): an acceptance agent's login is
@@ -205,7 +215,7 @@ async function postRepos(call: AcceptanceCall): Promise<Response> {
           502,
           "repository " +
             name +
-            " was made, but its writers and readers weren't granted",
+            " was made, but its admins, writers and readers weren't granted",
         );
       }
     }
