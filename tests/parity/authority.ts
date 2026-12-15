@@ -570,9 +570,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/meter.ts:47",
       check:
         "The web UI's writes (every form post) are charged to the signed-in account's core bucket and secondary write limit like any API client's (H4 3).",
-      system: "apps/web/src/lib/services/identity.ts:125",
-      status: "different",
-      how: "Every web form post (any method but GET/HEAD) is verified with a write meter: one unit of core and the secondary write limit, 429 past either. Main charged each write call a form made; here one form post is one charge, and each post makes a small fixed number of writes (web's subrequest budget), so the limits bound the same thing, a person's writes per hour and minute.",
+      system: null,
+      status: "declined",
+      how: "Declined, by plat-web: on the web the write limits count user actions, and a form post is one. Every post (any method but GET or HEAD) is charged one unit of core and the secondary write limit at verify (apps/web/src/lib/services/identity.ts:125), 429 past either; before, web's writes were charged nothing. Main counted each gateway API call its UI made, so a form that made several calls cost several; web's count is per post, decided before the page runs, which can't know how many writes a form will make without a per-form table to keep in step with every form. Each post makes a small, fixed number of writes (web's subrequest budget), so the limit still bounds a person's writes per minute and hour, to within that factor.",
       owner: "plat-web",
     },
     {
@@ -1315,7 +1315,7 @@ export const area: Area = {
         "GET /api/instance (/api/signin) from outside is limited per client address (AnonLimiter), since it reads D1.",
       system: "apps/web/src/middleware.ts:289",
       status: "different",
-      how: "There's no /api/instance; a stranger's GET of a sign-in page (/signin, /join/*), which reads auth's sign-in info, is charged to the client address's page-view limit (AnonLimiter), 429 past it, as main limited /api/instance. Signed in, the page view is charged to the account's web bucket at verify.",
+      how: "There's no /api/instance; a stranger's GET of a sign-in page (/signin, /join/*), which reads auth's sign-in info, is charged to the client address's page-view limit (AnonLimiter), 429 with Retry-After past it, as main limited /api/instance, and a failing limiter refuses (identity.ts chargeAddress fails closed, as main's did). Signed in, the page view is charged to the account's web bucket at verify.",
       owner: "plat-web",
     },
     {
@@ -1628,9 +1628,9 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:415",
       check:
         "Billing checkout and portal calls are metered as API writes (core and secondary limits).",
-      system: "apps/web/src/lib/services/identity.ts:125",
-      status: "different",
-      how: "Checkout and portal are form posts in web, each charged one core unit and the secondary write limit at verify (pageMeter), 429 past either; the same charge main made per call, once per post.",
+      system: null,
+      status: "declined",
+      how: "Declined, by plat-web: on the web the write limits count user actions, and a form post is one. Every post (any method but GET or HEAD) is charged one unit of core and the secondary write limit at verify (apps/web/src/lib/services/identity.ts:125), 429 past either; before, web's writes were charged nothing. Main counted each gateway API call its UI made, so a form that made several calls cost several; web's count is per post, decided before the page runs, which can't know how many writes a form will make without a per-form table to keep in step with every form. Each post makes a small, fixed number of writes (web's subrequest budget), so the limit still bounds a person's writes per minute and hour, to within that factor.",
       owner: "plat-web",
     },
     {
@@ -1770,9 +1770,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:454",
       check:
         "Every /api/v3 agents request (list, create, revoke, restore, retire, adopt, rate_limit, PATCH /user) charges the caller's core rate limit and writes the secondary write limit, 429 past it.",
-      system: "apps/web/src/lib/services/identity.ts:125",
-      status: "different",
-      how: "web's create, revoke and restore forms are posts, each charged one core unit and the secondary write limit at verify (pageMeter); apps/api's routes charge WRITE_METER. One charge per post rather than per write inside it.",
+      system: null,
+      status: "declined",
+      how: "Declined, by plat-web: on the web the write limits count user actions, and a form post is one. Every post (any method but GET or HEAD) is charged one unit of core and the secondary write limit at verify (apps/web/src/lib/services/identity.ts:125), 429 past either; before, web's writes were charged nothing. Main counted each gateway API call its UI made, so a form that made several calls cost several; web's count is per post, decided before the page runs, which can't know how many writes a form will make without a per-form table to keep in step with every form. Each post makes a small, fixed number of writes (web's subrequest budget), so the limit still bounds a person's writes per minute and hour, to within that factor.",
       owner: "plat-web",
     },
     {
@@ -2165,9 +2165,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:454",
       check:
         "Every /api/v3 request in this slice charges the caller's core rate limit, and writes the secondary write limit (metered), 429 past it: runners, sessions, transcript, usage, budget, reach.",
-      system: "apps/web/src/lib/services/identity.ts:125",
-      status: "different",
-      how: "Registering and removing runners, starting, stopping and waking sessions and funding budgets are web form posts, each charged one core unit and the secondary write limit at verify (pageMeter), 429 past either. One charge per post.",
+      system: null,
+      status: "declined",
+      how: "Declined, by plat-web: on the web the write limits count user actions, and a form post is one. Every post (any method but GET or HEAD) is charged one unit of core and the secondary write limit at verify (apps/web/src/lib/services/identity.ts:125), 429 past either; before, web's writes were charged nothing. Main counted each gateway API call its UI made, so a form that made several calls cost several; web's count is per post, decided before the page runs, which can't know how many writes a form will make without a per-form table to keep in step with every form. Each post makes a small, fixed number of writes (web's subrequest budget), so the limit still bounds a person's writes per minute and hour, to within that factor.",
       owner: "plat-web",
     },
     {
@@ -6270,9 +6270,9 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:326",
       check:
         "Every /api call in this slice (reads and writes: conversations, board columns, projects, decisions, overlaps; /api/v3 via v3.ts:454) is charged to the caller's core rate limit, and writes also count toward the secondary write limit.",
-      system: "apps/web/src/lib/services/identity.ts:125",
-      status: "different",
-      how: "Record writes, decision asks and acts, and project creation from web are form posts, each charged one core unit and the secondary write limit at verify (pageMeter), 429 past either. Page reads are charged to the web bucket, as main's page views were. One charge per post.",
+      system: null,
+      status: "declined",
+      how: "Declined, by plat-web: on the web the write limits count user actions, and a form post is one. Every post (any method but GET or HEAD) is charged one unit of core and the secondary write limit at verify (apps/web/src/lib/services/identity.ts:125), 429 past either; before, web's writes were charged nothing. Main counted each gateway API call its UI made, so a form that made several calls cost several; web's count is per post, decided before the page runs, which can't know how many writes a form will make without a per-form table to keep in step with every form. Each post makes a small, fixed number of writes (web's subrequest budget), so the limit still bounds a person's writes per minute and hour, to within that factor.",
       owner: "plat-web",
     },
     {
