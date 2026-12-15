@@ -271,6 +271,93 @@ describe("ci checks and statuses", () => {
     await notAnOid.text();
   });
 
+  it("rolls up a commit's checks: counts over every newest, contexts paged checks then statuses", async () => {
+    const stub = await fresh("ci-rollup");
+    await post(stub, "/ci/checks", {
+      name: "build",
+      headOid: HEAD,
+      conclusion: "failure",
+    });
+    // A rerun: only the newest per name is counted.
+    await post(stub, "/ci/checks", {
+      name: "build",
+      headOid: HEAD,
+      conclusion: "success",
+    });
+    await post(stub, "/ci/checks", {
+      name: "lint",
+      headOid: HEAD,
+      status: "in_progress",
+    });
+    await post(stub, "/ci/checks", {
+      name: "test",
+      headOid: HEAD,
+      conclusion: "success",
+    });
+    await post(stub, "/ci/statuses/" + HEAD, { state: "error", context: "a" });
+    await post(stub, "/ci/statuses/" + HEAD, {
+      state: "success",
+      context: "b",
+    });
+    const read = async (q: string): Promise<Ci.Rollup> => {
+      const res = await stub.fetch(
+        "https://repo/ci/commits/" + HEAD + "/rollup" + q,
+      );
+      expect(res.status).toBe(200);
+      return await res.json<Ci.Rollup>();
+    };
+    const all = await read("");
+    expect(all).toMatchObject({
+      oid: HEAD,
+      checkRunsTotal: 3,
+      statusesTotal: 2,
+      next: null,
+    });
+    expect(all.checkCounts).toEqual([
+      { status: "completed", conclusion: "success", count: 2 },
+      { status: "in_progress", conclusion: null, count: 1 },
+    ]);
+    expect(all.statusCounts).toEqual([
+      { state: "error", count: 1 },
+      { state: "success", count: 1 },
+    ]);
+    expect(all.checks.map((c) => c.name)).toEqual(["build", "lint", "test"]);
+    expect(all.statuses.map((s) => s.context)).toEqual(["a", "b"]);
+    // Paged by two: checks by name, then statuses by context, the counts on every page.
+    const contexts: string[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 10; i++) {
+      const page = await read(
+        "?limit=2" +
+          (cursor === null ? "" : "&cursor=" + encodeURIComponent(cursor)),
+      );
+      expect(page.checkRunsTotal).toBe(3);
+      contexts.push(
+        ...page.checks.map((c) => c.name),
+        ...page.statuses.map((s) => s.context),
+      );
+      cursor = page.next;
+      if (cursor === null) break;
+    }
+    expect(contexts).toEqual(["build", "lint", "test", "a", "b"]);
+    const bad = await stub.fetch(
+      "https://repo/ci/commits/" + HEAD + "/rollup?cursor=x",
+    );
+    expect(bad.status).toBe(400);
+    await bad.text();
+    const none = await stub.fetch(
+      "https://repo/ci/commits/" + OTHER_HEAD + "/rollup",
+    );
+    expect(await none.json()).toMatchObject({
+      checkRunsTotal: 0,
+      statusesTotal: 0,
+      checkCounts: [],
+      checks: [],
+      statuses: [],
+      next: null,
+    });
+  });
+
   it("posts statuses and combines them: failure over pending over success", async () => {
     const stub = await fresh("ci-statuses");
     const combined = async (): Promise<Ci.CombinedStatus> =>

@@ -5,6 +5,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import * as CiSql from "../ci/ci-sql.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
+import type * as Protection from "../protection/protection.ts";
 import { mostSpecific } from "../repo/patterns.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_FAILING_REQUIRED } from "../tenant/reviews/reviews.ts";
@@ -15,12 +16,23 @@ interface PullAt {
   readonly headOid: Repo.Oid;
 }
 
+/** The status checks the most specific protection rule on `baseRef` requires, if any. */
+function requiredRule(
+  sql: SqlStorage,
+  baseRef: string,
+): Protection.RequiredChecks | null {
+  const base = baseRef.startsWith("refs/") ? baseRef : "refs/heads/" + baseRef;
+  return mostSpecific(base, ProtectionSql.list(sql))?.rule.checks ?? null;
+}
+
+/** The contexts a pull into `baseRef` must pass, in the rule's order; none without a rule. */
+function requiredContexts(sql: SqlStorage, baseRef: string): readonly string[] {
+  return requiredRule(sql, baseRef)?.contexts ?? [];
+}
+
 /** The required contexts failing at the pull's head, in the rule's order, at most MAX_FAILING_REQUIRED. */
 function failingRequired(sql: SqlStorage, pull: PullAt): string[] {
-  const base = pull.baseRef.startsWith("refs/")
-    ? pull.baseRef
-    : "refs/heads/" + pull.baseRef;
-  const checks = mostSpecific(base, ProtectionSql.list(sql))?.rule.checks;
+  const checks = requiredRule(sql, pull.baseRef);
   const contexts = checks?.contexts ?? [];
   if (contexts.length === 0) return [];
   const required = new Set(contexts);
@@ -31,4 +43,4 @@ function failingRequired(sql: SqlStorage, pull: PullAt): string[] {
 }
 
 export type { PullAt };
-export { failingRequired };
+export { failingRequired, requiredContexts };

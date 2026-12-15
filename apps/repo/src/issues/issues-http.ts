@@ -16,6 +16,7 @@ import * as PullsSql from "../pulls/pulls-sql.ts";
 import { actingOf, readerOf } from "../repo/acting.ts";
 import type { Action } from "../repo/actions.ts";
 import { allows, can } from "../repo/can.ts";
+import { MAX_PAGE } from "../repo/repo.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Issues from "./issues.ts";
@@ -364,6 +365,20 @@ async function routeIssues(
     case "GET /issues/:number(\\d+)/comments": {
       await can(access, issueAction("issues:read", "pulls:read"));
       IssuesOps.mustIssue(access, number());
+      // `last`: the last N, oldest first, with no page after them.
+      const last = Parse.queryInt(url, "last");
+      if (last !== undefined) {
+        if (last < 1 || last > MAX_PAGE)
+          throw new HttpError({
+            status: 400,
+            type: "contract",
+            message: "last must be between 1 and " + String(MAX_PAGE),
+          });
+        return json({
+          items: IssuesSql.selectLastComments(sql, repoId, number(), last),
+          next: null,
+        });
+      }
       return json(
         IssuesSql.selectComments(
           sql,

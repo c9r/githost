@@ -381,6 +381,9 @@ importers:
       '@githost/rest':
         specifier: workspace:*
         version: link:../../packages/rest
+      graphql:
+        specifier: 'catalog:'
+        version: 17.1.0
     devDependencies:
       '@cloudflare/vitest-plugin':
         specifier: 'catalog:'

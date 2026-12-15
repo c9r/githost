@@ -356,14 +356,23 @@ async function fakeVerify(
     limits: null,
     scopes: account.kind === "u" ? ["mcp"] : null,
     expiresAt: null,
-    rate: rateState(null),
+    rate: rateState(null, resourceOf(s.body)),
     viewer: null,
   };
   return { status: 200, body: verified };
 }
 
+/** The bucket a verify or charge was asked to charge (its meter's resource). */
+function resourceOf(body: unknown): RateState["resource"] {
+  const r = field(field(body, "meter"), "resource");
+  return r === "graphql" || r === "web" ? r : "core";
+}
+
 /** An account's buckets after a charge: 4,999 of 5,000 left, or refused as `refused` says. */
-function rateState(refused: RateState["refused"]): RateState {
+function rateState(
+  refused: RateState["refused"],
+  resource: RateState["resource"] = "core",
+): RateState {
   const reset = 1_700_003_600;
   const used = refused === "primary" ? 5000 : 1;
   const bucket = { limit: 5000, used, remaining: 5000 - used, reset };
@@ -371,7 +380,7 @@ function rateState(refused: RateState["refused"]): RateState {
     core: bucket,
     graphql: { limit: 5000, used: 0, remaining: 5000, reset },
     web: { limit: 2000, used: 0, remaining: 2000, reset },
-    resource: "core",
+    resource,
     refused,
     retryAfter: refused === null ? 0 : 30,
   };
@@ -395,7 +404,7 @@ async function fakeRateCharge(
       status: 401,
       body: { type: "bad_credentials", message: "Bad credentials" },
     };
-  return { status: 200, body: rateState(refused) };
+  return { status: 200, body: rateState(refused, resourceOf(s.body)) };
 }
 
 /** Acceptance agents auth's fake has made, by name, lowercased: a taken name is 409. */
@@ -1512,6 +1521,8 @@ interface FakeOptions {
   readonly rateRefused?: RateState["refused"] | undefined;
   /** What mona/scout's Account and the repository's Tenant say for the reach read. */
   readonly reach?: FakeReach | undefined;
+  /** A test's own Repo answers, asked before the shared ones (undefined: not this test's). */
+  readonly repo?: ((s: Sent) => Answer | undefined) | undefined;
 }
 
 /** The reach read's answers: scout's live session, whether it's spent, and roles on acceptance/pin. */
@@ -1617,8 +1628,13 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       },
       RepoDomain: {
         getByName: (name: string) =>
-          fakeStub("repo", name, sent, (s) =>
-            fakeRepo(s, log, options.hidden ?? false),
+          fakeStub(
+            "repo",
+            name,
+            sent,
+            async (s) =>
+              options.repo?.(s) ??
+              (await fakeRepo(s, log, options.hidden ?? false)),
           ),
       },
       directory: fakeDirectory(sent),

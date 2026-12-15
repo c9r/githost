@@ -157,7 +157,8 @@ const ISSUES_ROUTES: readonly Route[] = [
     path: "/issues/:number(\\d+)/comments",
     accepts: read,
     subrequests: 1,
-    summary: "A page of the issue's comments, oldest first.",
+    summary:
+      "A page of the issue's comments, oldest first; `last` (1..100) instead: its last N, oldest first, with no next.",
   },
   {
     aspect: "issues",

@@ -1,0 +1,535 @@
+// /api/graphql's only way to data (graphql-ops.ts): the repositories a request names, opened once,
+// and one typed read or write per source (graphql-sources.ts), each a fixed number of subrequests.
+// Every call goes to a Domain on the caller's seal, which decides what the caller may read or do;
+// nothing here decides access. Reads are memoized per request (a source runs at most once for the
+// same arguments), writes always run, and the plan (graphql-plan.ts) bounds how many distinct
+// calls a query can make before any of them runs.
+import {
+  accountsByLogins,
+  reposByNamesAndIds,
+  type DirectoryAccount,
+  type DirectoryRepo,
+} from "@githost/directory/read";
+import type { Account } from "@githost/github-shapes/users";
+import { HttpError } from "@githost/lib/http-error";
+import type * as Ci from "@githost/repo/ci";
+import * as CiClient from "@githost/repo/ci-client";
+import type * as Issues from "@githost/repo/issues";
+import * as IssuesClient from "@githost/repo/issues-client";
+import * as MergeClient from "@githost/repo/merge-client";
+import type * as MergeQueue from "@githost/repo/merge-queue";
+import * as MergeQueueClient from "@githost/repo/merge-queue-client";
+import type * as Pulls from "@githost/repo/pulls";
+import * as PullsClient from "@githost/repo/pulls-client";
+import type * as Repo from "@githost/repo/repo";
+import type { Deps } from "@githost/rest/deps";
+import { namesOf, type Names } from "@githost/rest/names";
+import * as RestPulls from "@githost/rest/pulls";
+import * as RestRepos from "@githost/rest/repos";
+
+/** A repository the request reads: its directory row and the Repo's answer on the caller's seal. */
+interface GraphqlRepo {
+  readonly dir: DirectoryRepo;
+  readonly view: Repo.View;
+}
+
+/** A repository a request names: by `owner/name` (an argument, a `repo:` qualifier) or by id (a node id). */
+type GraphqlRepoAsk =
+  | { readonly kind: "name"; readonly owner: string; readonly name: string }
+  | { readonly kind: "id"; readonly id: number };
+
+/** The repositories a request named, opened: a name or id the caller can't read is absent. */
+interface GraphqlScopes {
+  readonly byName: ReadonlyMap<string, GraphqlRepo>;
+  readonly byId: ReadonlyMap<number, GraphqlRepo>;
+}
+
+/** A read's value and the names its ids resolve to (one directory batch with it). */
+interface Named<T> {
+  readonly value: T;
+  readonly names: Names;
+}
+
+/** Why a field failed, in GitHub's GraphQL error types. */
+type GqlFailType = "NOT_FOUND" | "FORBIDDEN" | "UNPROCESSABLE" | "INTERNAL";
+
+/** Thrown into a resolver when a Domain refuses or fails: GraphQL errors carry `type`. */
+class GqlFail extends Error {
+  readonly type: GqlFailType;
+  constructor(type: GqlFailType, message: string) {
+    super(message);
+    this.name = "GqlFail";
+    this.type = type;
+  }
+}
+
+/** A Domain's refusal as a GraphQL failure; anything but an HttpError is rethrown. */
+function failOf(error: unknown): GqlFail {
+  if (error instanceof GqlFail) return error;
+  if (!(error instanceof HttpError)) throw error;
+  const or = (fallback: string): string =>
+    error.message === "" ? fallback : error.message;
+  if (error.status === 404 || error.status === 401)
+    return new GqlFail("NOT_FOUND", or("Not Found"));
+  if (error.status === 403) return new GqlFail("FORBIDDEN", or("Forbidden"));
+  if (error.status >= 400 && error.status < 500)
+    return new GqlFail("UNPROCESSABLE", or("Unprocessable"));
+  return new GqlFail(
+    "INTERNAL",
+    or("Something went wrong while executing your query."),
+  );
+}
+
+/** `p`, its HttpError turned into a GqlFail. */
+async function failing<T>(p: Promise<T>): Promise<T> {
+  try {
+    return await p;
+  } catch (error) {
+    throw failOf(error);
+  }
+}
+
+/** A name's map key: GitHub's names match without regard to case. */
+const nameKey = (owner: string, name: string): string =>
+  (owner + "/" + name).toLowerCase();
+
+/** The ids an actor names: the account, and an agent's owner. */
+const actorIds = (a: Repo.Actor | null): number[] =>
+  a === null ? [] : a.ownerId === null ? [a.accountId] : [a.accountId, a.ownerId];
+
+/** The ids an issue (or a pull's issue part) names. */
+const issueIds = (i: Issues.Val): number[] => [
+  ...actorIds(i.author),
+  ...actorIds(i.closedBy),
+  ...i.assignees,
+  ...(i.milestone === null ? [] : actorIds(i.milestone.creator)),
+];
+
+/** The ids a pull names: its issue part, who merged it, its reviewers, its auto-merge's enabler. */
+const pullIds = (p: Pulls.Stored): number[] => [
+  ...issueIds(p.issue),
+  ...actorIds(p.merged?.by ?? null),
+  ...p.requestedReviewers,
+];
+
+/** The repository a pull's head is in, when it's another (a fork's). */
+const forkIdsOf = (repoId: number, p: Pulls.Stored): number[] =>
+  p.head.repoId === repoId ? [] : [p.head.repoId];
+
+/** At most this many repositories open per request (graphql-plan.ts MAX_REPOS keeps it so). */
+const MAX_OPEN = 100;
+
+/** One source's reads in a request, by their arguments' key: each runs once. */
+class Memo<T> {
+  private readonly reads = new Map<string, Promise<T>>();
+  once(key: string, read: () => Promise<T>): Promise<T> {
+    const had = this.reads.get(key);
+    if (had !== undefined) return had;
+    const p = failing(read());
+    this.reads.set(key, p);
+    return p;
+  }
+}
+
+/** The request's data: its Deps on the caller's seal, the repositories opened once, reads memoized. */
+class GraphqlData {
+  private readonly issueReads = new Memo<Named<Issues.Val>>();
+  private readonly issueLists = new Memo<Named<Issues.List<Issues.Val>>>();
+  private readonly pullLists = new Memo<Named<Issues.List<Pulls.Listed>>>();
+  private readonly commentPages = new Memo<
+    Named<Repo.Page<Issues.CommentVal>>
+  >();
+  private readonly commentTails = new Memo<
+    Named<readonly Issues.CommentVal[]>
+  >();
+  private readonly pullViews = new Memo<Named<Pulls.View>>();
+  private readonly reviewPages = new Memo<Named<Repo.Page<Pulls.ReviewVal>>>();
+  private readonly rollups = new Memo<Ci.Rollup>();
+  private readonly queues = new Memo<Named<MergeQueue.QueueVal>>();
+  private readonly logins = new Memo<ReadonlyMap<string, DirectoryAccount>>();
+  readonly deps: Deps;
+
+  constructor(deps: Deps) {
+    this.deps = deps;
+  }
+
+  /**
+   * The repositories asked, opened: one directory batch for every name and id (1), then each found
+   * repository's Repo `GET /` on the caller's seal (1 each), in parallel. A repository the Repo
+   * refuses (not found: it doesn't exist for the caller) is left out, so it answers NOT_FOUND as one
+   * that doesn't exist. 0 calls when none is asked.
+   */
+  async open(asked: readonly GraphqlRepoAsk[]): Promise<GraphqlScopes> {
+    const names = asked.flatMap((a) => (a.kind === "name" ? [a] : []));
+    const ids = asked.flatMap((a) => (a.kind === "id" ? [a.id] : []));
+    if (names.length + ids.length === 0)
+      return { byName: new Map(), byId: new Map() };
+    if (names.length + ids.length > MAX_OPEN)
+      throw new Error("graphql: the plan let through too many repositories");
+    const found = await reposByNamesAndIds(this.deps.directory, names, ids);
+    const rows = new Map<number, DirectoryRepo>();
+    for (const d of found.byName) if (d !== undefined) rows.set(d.id, d);
+    for (const d of found.byId.values()) rows.set(d.id, d);
+    const opened = new Map<number, GraphqlRepo>();
+    await Promise.all(
+      [...rows.values()].map(async (dir) => {
+        try {
+          opened.set(dir.id, {
+            dir,
+            view: await this.deps.repo.get({ repoId: dir.id }),
+          });
+        } catch (error) {
+          if (error instanceof HttpError && error.status === 404) return;
+          throw failOf(error);
+        }
+      }),
+    );
+    const byName = new Map<string, GraphqlRepo>();
+    names.forEach((n, i) => {
+      const d = found.byName[i];
+      const r = d === undefined ? undefined : opened.get(d.id);
+      if (r !== undefined) byName.set(nameKey(n.owner, n.name), r);
+    });
+    const byId = new Map<number, GraphqlRepo>();
+    for (const r of opened.values()) byId.set(r.dir.id, r);
+    return { byName, byId };
+  }
+
+  /** The names `accountIds` and `repoIds` resolve to: one directory batch, 0 calls for none. */
+  private async named<T>(
+    value: T,
+    repoIds: readonly number[],
+    accountIds: readonly number[],
+  ): Promise<Named<T>> {
+    return { value, names: await namesOf(this.deps, repoIds, accountIds) };
+  }
+
+  // ---- reads ----
+
+  /** The accounts `logins` name (by lower-cased login): one directory query, part of `issueList`. */
+  accounts(
+    logins: readonly string[],
+  ): Promise<ReadonlyMap<string, DirectoryAccount>> {
+    return this.logins.once(
+      "logins " + JSON.stringify(logins),
+      async () => await accountsByLogins(this.deps.directory, logins),
+    );
+  }
+
+  /** `issue` source: the Repo's GET /issues/:n (1) and its names (1). */
+  issue(r: GraphqlRepo, number: number): Promise<Named<Issues.Val>> {
+    return this.issueReads.once("issue " + r.dir.id + " " + number, async () => {
+      const v = await IssuesClient.get(this.deps.collab, r.dir.id, number);
+      return await this.named(v, [], issueIds(v));
+    });
+  }
+
+  /** `issueList` source: a page of issues (1) and its names (1). */
+  issues(
+    r: GraphqlRepo,
+    q: Issues.Query,
+  ): Promise<Named<Issues.List<Issues.Val>>> {
+    return this.issueLists.once("issues " + r.dir.id + " " + JSON.stringify(q), async () => {
+      const list = await IssuesClient.list(this.deps.collab, r.dir.id, q);
+      return await this.named(list, [], list.items.flatMap(issueIds));
+    });
+  }
+
+  /** `pullList` source: a page of pull requests (1) and its names and head forks (1). */
+  pulls(
+    r: GraphqlRepo,
+    q: Pulls.Query,
+  ): Promise<Named<Issues.List<Pulls.Listed>>> {
+    return this.pullLists.once("pulls " + r.dir.id + " " + JSON.stringify(q), async () => {
+      const list = await PullsClient.list(this.deps.collab, r.dir.id, q);
+      return await this.named(
+        list,
+        list.items.flatMap((p) => forkIdsOf(r.dir.id, p)),
+        list.items.flatMap(pullIds),
+      );
+    });
+  }
+
+  /** `comments` source: a page of a conversation's comments, oldest first (1), and its names (1). */
+  comments(
+    r: GraphqlRepo,
+    number: number,
+    page: Repo.PageParams,
+  ): Promise<Named<Repo.Page<Issues.CommentVal>>> {
+    return this.commentPages.once(
+      "comments " + r.dir.id + " " + number + " " + JSON.stringify(page),
+      async () => {
+        const p = await IssuesClient.listComments(
+          this.deps.collab,
+          r.dir.id,
+          number,
+          page,
+        );
+        return await this.named(
+          p,
+          [],
+          p.items.flatMap((c) => actorIds(c.author)),
+        );
+      },
+    );
+  }
+
+  /** `commentsLast` source: a conversation's last `last` comments, oldest first (1), and names (1). */
+  lastComments(
+    r: GraphqlRepo,
+    number: number,
+    last: number,
+  ): Promise<Named<readonly Issues.CommentVal[]>> {
+    return this.commentTails.once(
+      "last-comments " + r.dir.id + " " + number + " " + last,
+      async () => {
+        const { items } = await IssuesClient.listLastComments(
+          this.deps.collab,
+          r.dir.id,
+          number,
+          last,
+        );
+        return await this.named(
+          items,
+          [],
+          items.flatMap((c) => actorIds(c.author)),
+        );
+      },
+    );
+  }
+
+  /**
+   * `pull` source: the Repo's GET /pulls/:n/view (1), the pull with its first reviews and comments,
+   * its last comments, its head's checks rolled up (from `checksCursor`) and its base's required
+   * contexts; and its names and head fork (1).
+   */
+  pullView(
+    r: GraphqlRepo,
+    number: number,
+    checksCursor: string | null,
+  ): Promise<Named<Pulls.View>> {
+    return this.pullViews.once(
+      "pull " + r.dir.id + " " + number + " " + (checksCursor ?? ""),
+      async () => {
+        const v = await PullsClient.view(
+          this.deps.collab,
+          r.dir.id,
+          number,
+          checksCursor,
+        );
+        return await this.named(v, forkIdsOf(r.dir.id, v.pull), [
+          ...pullIds(v.pull),
+          ...actorIds(v.pull.autoMerge?.enabledBy ?? null),
+          ...v.reviews.items.flatMap((x) => [
+            ...actorIds(x.author),
+            ...x.delegatedBy,
+          ]),
+          ...v.comments.items.flatMap((c) => actorIds(c.author)),
+          ...v.commentsLast.flatMap((c) => actorIds(c.author)),
+        ]);
+      },
+    );
+  }
+
+  /** `reviewsPage` source: a page of a pull's submitted reviews (1) and its names (1). */
+  reviews(
+    r: GraphqlRepo,
+    number: number,
+    page: Repo.PageParams,
+  ): Promise<Named<Repo.Page<Pulls.ReviewVal>>> {
+    return this.reviewPages.once(
+      "reviews " + r.dir.id + " " + number + " " + JSON.stringify(page),
+      async () => {
+        const p = await PullsClient.listReviews(
+          this.deps.collab,
+          r.dir.id,
+          number,
+          page,
+        );
+        return await this.named(
+          p,
+          [],
+          p.items.flatMap((x) => [...actorIds(x.author), ...x.delegatedBy]),
+        );
+      },
+    );
+  }
+
+  /** `checks` source: a commit's checks rolled up, a page of contexts from `cursor` (1). */
+  rollup(r: GraphqlRepo, oid: string, cursor: string | null): Promise<Ci.Rollup> {
+    return this.rollups.once(
+      "rollup " + r.dir.id + " " + oid + " " + (cursor ?? ""),
+      async () =>
+        await CiClient.rollup(this.deps.collab, r.dir.id, oid, {
+          cursor: cursor ?? undefined,
+          limit: 100,
+        }),
+    );
+  }
+
+  /** `mergeQueue` source: a base's merge queue (1) and its names (1). */
+  mergeQueue(
+    r: GraphqlRepo,
+    branch: string,
+  ): Promise<Named<MergeQueue.QueueVal>> {
+    return this.queues.once("queue " + r.dir.id + " " + branch, async () => {
+      const q = await MergeQueueClient.readQueue(
+        this.deps.collab,
+        r.dir.id,
+        branch,
+      );
+      return await this.named(
+        q,
+        [],
+        q.entries.flatMap((e) => [...actorIds(e.enqueuer), ...actorIds(e.author)]),
+      );
+    });
+  }
+
+  // ---- writes: each runs every time it's asked ----
+
+  /** `createIssue`: the Repo's POST /issues (1) and its names (1). */
+  async createIssue(
+    r: GraphqlRepo,
+    create: Issues.Create,
+  ): Promise<Named<Issues.Val>> {
+    const v = await failing(IssuesClient.open(this.deps.collab, r.dir.id, create));
+    return await failing(this.named(v, [], issueIds(v)));
+  }
+
+  /** `addComment`: the Repo's POST /issues/:n/comments (1) and its names (1). */
+  async addComment(
+    r: GraphqlRepo,
+    number: number,
+    body: string,
+  ): Promise<Named<Issues.CommentVal>> {
+    const c = await failing(
+      IssuesClient.commentOn(this.deps.collab, r.dir.id, number, { body }),
+    );
+    return await failing(this.named(c, [], actorIds(c.author)));
+  }
+
+  /** `closeIssue`, `reopenIssue`: the Repo's PATCH /issues/:n (1) and its names (1). */
+  async editIssue(
+    r: GraphqlRepo,
+    number: number,
+    patch: Issues.Patch,
+  ): Promise<Named<Issues.Val>> {
+    const v = await failing(
+      IssuesClient.edit(this.deps.collab, r.dir.id, number, patch),
+    );
+    return await failing(this.named(v, [], issueIds(v)));
+  }
+
+  /** `closePullRequest`: the Repo's PATCH /pulls/:n (1) and its names and head fork (1). */
+  async editPull(
+    r: GraphqlRepo,
+    number: number,
+    patch: Pulls.Patch,
+  ): Promise<Named<Pulls.Stored>> {
+    const p = await failing(
+      PullsClient.edit(this.deps.collab, r.dir.id, number, patch),
+    );
+    return await failing(
+      this.named(p, forkIdsOf(r.dir.id, p), pullIds(p)),
+    );
+  }
+
+  /**
+   * `createPullRequest`: REST's createPull (@githost/rest, its BOUNDS: 5 at most), which reads a
+   * fork's head on the caller's seal itself, so a fork's repository is never opened here.
+   */
+  async createPull(
+    r: GraphqlRepo,
+    body: RestPulls.PullCreateBody,
+  ): Promise<ReturnType<typeof RestPulls.createPull>> {
+    return await failing(
+      RestPulls.createPull(this.deps, r.dir.owner, r.dir.name, body),
+    );
+  }
+
+  /** `addPullRequestReview`: the Repo's POST /pulls/:n/reviews (1) and its names (1). */
+  async addReview(
+    r: GraphqlRepo,
+    number: number,
+    review: PullsClient.WireReview,
+  ): Promise<Named<Pulls.ReviewVal>> {
+    const v = await failing(
+      PullsClient.submitReview(this.deps.collab, r.dir.id, number, review),
+    );
+    return await failing(
+      this.named(v, [], [...actorIds(v.author), ...v.delegatedBy]),
+    );
+  }
+
+  /** `mergePullRequest`: the Repo's PUT /pulls/:n/merge (1). */
+  async merge(
+    r: GraphqlRepo,
+    number: number,
+    req: Parameters<typeof MergeClient.mergePull>[3],
+  ): Promise<void> {
+    await failing(MergeClient.mergePull(this.deps.collab, r.dir.id, number, req));
+  }
+
+  /** `enablePullRequestAutoMerge`: the Repo's PUT /pulls/:n/auto-merge (1). */
+  async enableAutoMerge(
+    r: GraphqlRepo,
+    number: number,
+    enable: Parameters<typeof MergeClient.enableAutoMerge>[3],
+  ): Promise<void> {
+    await failing(
+      MergeClient.enableAutoMerge(this.deps.collab, r.dir.id, number, enable),
+    );
+  }
+
+  /** `disablePullRequestAutoMerge`: the Repo's DELETE /pulls/:n/auto-merge (1). */
+  async disableAutoMerge(r: GraphqlRepo, number: number): Promise<void> {
+    await failing(
+      MergeClient.disableAutoMerge(this.deps.collab, r.dir.id, number),
+    );
+  }
+
+  /** `enqueuePullRequest`: the Repo's PUT /pulls/:n/queue (1) and its names (1). */
+  async enqueue(
+    r: GraphqlRepo,
+    number: number,
+    ask: MergeQueue.Enqueue,
+  ): Promise<Named<MergeQueue.EntryVal>> {
+    const e = await failing(
+      MergeQueueClient.enqueue(this.deps.collab, r.dir.id, number, ask),
+    );
+    return await failing(
+      this.named(e, [], [...actorIds(e.enqueuer), ...actorIds(e.author)]),
+    );
+  }
+
+  /** `dequeuePullRequest`: the Repo's DELETE /pulls/:n/queue (1). */
+  async dequeue(r: GraphqlRepo, number: number): Promise<void> {
+    await failing(MergeQueueClient.dequeue(this.deps.collab, r.dir.id, number));
+  }
+
+  /**
+   * `createRepository`: REST's createUserRepo (@githost/rest, its BOUNDS: 3 at most), on the caller's
+   * seal: repo's service and the Tenant decide who may create, the token's limits included.
+   */
+  async createRepository(
+    body: Parameters<typeof RestRepos.createUserRepo>[2],
+    create: Parameters<typeof RestRepos.createUserRepo>[1],
+  ): Promise<RestRepos.RepoFound> {
+    return await failing(RestRepos.createUserRepo(this.deps, create, body));
+  }
+}
+
+/** The account an id names, as the read's names have it ("ghost" for one the directory lost). */
+function accountOf(names: Names, id: number): Account {
+  return names.accounts.get(id) ?? { id, login: "ghost", type: "User" };
+}
+
+export type {
+  GqlFailType,
+  GraphqlRepo,
+  GraphqlRepoAsk,
+  GraphqlScopes,
+  Named,
+};
+export { GqlFail, GraphqlData, accountOf, failOf, failing, nameKey };

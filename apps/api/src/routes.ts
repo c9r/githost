@@ -18,6 +18,24 @@ import {
  */
 const CALLER_CALLS = 2 + 1;
 
+/**
+ * POST /api/graphql's bound: the most any query's plan may make (graphql-plan.ts refuses a plan
+ * past it before any call), the caller's three and opening its repositories included.
+ */
+const GRAPHQL_SUBREQUESTS = 10;
+
+const GRAPHQL_ROUTES: readonly Route[] = [
+  {
+    aspect: "graphql",
+    method: "POST",
+    path: "/api/graphql",
+    accepts: [raw],
+    subrequests: GRAPHQL_SUBREQUESTS,
+    summary:
+      "The GraphQL gh sends (graphql/): parsed, validated and planned with no call; a plan past the bound, or no credential, refused. Then the caller charged the plan's points to its graphql bucket (CALLER_CALLS), the repositories asked opened (one directory batch, each one's GET /), and one Domain call per source on the caller's seal: at most GRAPHQL_SUBREQUESTS in all, x-githost-graphql-plan the plan's own.",
+  },
+];
+
 const ACCEPTANCE_ROUTES: readonly Route[] = [
   {
     aspect: "acceptance",
@@ -947,6 +965,7 @@ const API_ROUTES: readonly Route[] = [
   ...ACCEPTANCE_ROUTES,
   ...ADMIN_ROUTES,
   ...REST_ROUTES,
+  ...GRAPHQL_ROUTES,
   ...PRINCIPAL_ROUTES,
   ...RUNNER_ROUTES,
 ];
@@ -958,7 +977,10 @@ function apiMaxSubrequests(): number {
 
 export {
   ACCEPTANCE_ROUTES,
+  CALLER_CALLS,
   ADMIN_ROUTES,
+  GRAPHQL_ROUTES,
+  GRAPHQL_SUBREQUESTS,
   API_ROUTES,
   PRINCIPAL_ROUTES,
   REST_ROUTES,

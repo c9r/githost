@@ -18,7 +18,13 @@ import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
 import * as Reach from "../src/rest/reach-ops.ts";
-import { API_ROUTES, REST_ROUTES, apiMaxSubrequests } from "../src/routes.ts";
+import { nodeId } from "@githost/github-shapes/ids";
+import {
+  API_ROUTES,
+  GRAPHQL_SUBREQUESTS,
+  REST_ROUTES,
+  apiMaxSubrequests,
+} from "../src/routes.ts";
 import {
   SCOUT_ID,
   dispatchSeal,
@@ -704,6 +710,24 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  {
+    method: "POST",
+    route: "/api/graphql",
+    name: "gh pr view's text, the costliest gh reads (test/graphql.test.ts holds every gh text to its plan)",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/graphql", {
+        auth: "Bearer " + w.accounts.person.token,
+        body: {
+          query:
+            "query($id:ID!){ node(id:$id){ ...on PullRequest{ number title commits(last:1){ nodes{ commit{ statusCheckRollup{ state } } } } } } }",
+          variables: { id: nodeId("PullRequest", { id: 501, owner: "acceptance", name: "pin" }, 5) },
+        },
+      });
+      return w;
+    },
+  },
   ...REST_PATHS.map(([route, path]): Case => ({
     method: "GET",
     route,
@@ -893,7 +917,7 @@ describe("each route's subrequest bound", () => {
     });
   });
 
-  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5, kept expiry 6, a restored grant 7, a recovery 7; api's limit is the most", () => {
+  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5, kept expiry 6, a restored grant 7, a recovery 7, GraphQL 10; api's limit is the most", () => {
     expect(
       Object.fromEntries(
         API_ROUTES.filter((r) => !r.path.startsWith("/api/v3/")).map((r) => [
@@ -917,6 +941,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/repos/:owner/:repo/projects":
         3 + RecordRest.BOUNDS.createProject,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
+      "POST /api/graphql": 10,
       ...Object.fromEntries(
         ["/api/repos/:owner/:repo/imports", "/api/repos/:repo/imports"].flatMap(
           (p) => [
@@ -928,6 +953,6 @@ describe("each route's subrequest bound", () => {
         ),
       ),
     });
-    expect(apiMaxSubrequests()).toBe(3 + Users.BOUNDS.getUser);
+    expect(apiMaxSubrequests()).toBe(GRAPHQL_SUBREQUESTS);
   });
 });
