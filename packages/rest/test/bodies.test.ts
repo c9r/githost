@@ -70,8 +70,7 @@ void describe("what a body might link", () => {
   void test("an email, a path and a word aren't mentions or references", () => {
     assert.deepEqual(
       candidates("me@example.com a/b#1 x#2 deadbeefcafe-x", "o/r"),
-      { numbers: [], logins: [],
-        told: [], teams: [], shas: [] },
+      { numbers: [], logins: [], told: [], teams: [], shas: [] },
     );
   });
 
