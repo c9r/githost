@@ -502,6 +502,21 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(["/api/admin/repos", "/api/admin/export/accounts"] as const).map(
+    (route) => ({
+      method: "GET",
+      route,
+      name: "a site administrator not yet verified",
+      exact: false,
+      async run() {
+        const w = fakeWorld();
+        await call(w, "GET", route, {
+          auth: "Bearer " + w.accounts.admin.token,
+        });
+        return w;
+      },
+    }),
+  ),
   {
     method: "POST",
     route: "/api/admin/signin/links",
@@ -813,7 +828,7 @@ describe("each route's subrequest bound", () => {
     });
   });
 
-  it("the bounds: agents 1, repos 4, log 2, sign-in links 4; api's limit is the most", () => {
+  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5; api's limit is the most", () => {
     expect(
       Object.fromEntries(
         API_ROUTES.filter((r) => !r.path.startsWith("/api/v3/")).map((r) => [
@@ -825,6 +840,8 @@ describe("each route's subrequest bound", () => {
       "POST /acceptance/agents": 1,
       "POST /acceptance/repos": 4,
       "GET /acceptance/repos/:name/log": 2,
+      "GET /api/admin/repos": 5,
+      "GET /api/admin/export/accounts": 5,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
       "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,

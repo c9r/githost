@@ -143,6 +143,14 @@ async function deleteSignInLink(
   );
 }
 
+/**
+ * `GET /service/site-admin`: resolves when the account the claim acts for is a site administrator;
+ * an HttpError 403 when not. One subrequest.
+ */
+async function checkSiteAdmin(access: Client.ServiceAccess): Promise<void> {
+  await Client.callService(access, "GET", "/service/site-admin", null);
+}
+
 /** `GET /service/signin/identities`: the signed-in person's linked identities. */
 async function listIdentities(
   access: Client.ServiceAccess,
@@ -249,6 +257,7 @@ export {
   deleteInvite,
   createSignInLink,
   deleteSignInLink,
+  checkSiteAdmin,
   listIdentities,
   unlinkIdentity,
   registerAccount,

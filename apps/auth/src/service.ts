@@ -57,6 +57,8 @@ async function route(request: Request, env: Env): Promise<Response> {
       return await SignInService.postInvite(signin, request);
     case "DELETE /service/signin/invites/:email":
       return await SignInService.deleteInvite(signin, param("email"));
+    case "GET /service/site-admin":
+      return await SignInService.getSiteAdmin(signin);
     case "POST /service/signin/links":
       return await SignInService.postLink(signin, request);
     case "DELETE /service/signin/links/:login":

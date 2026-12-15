@@ -163,6 +163,28 @@ const signInLinkRevoke = {
   match: [],
 } satisfies Fixture<null, null>;
 
+const siteAdmin = {
+  name: "a front asks whether its caller is a site administrator",
+  method: "GET",
+  route: "/service/site-admin",
+  path: "/service/site-admin",
+  account: null,
+  caller: { kind: "service", iss: "api", purpose: "admin", for: "admin" },
+  body: null,
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<null, null>;
+
+const siteAdminRefused = {
+  ...siteAdmin,
+  name: "a person who isn't one is refused",
+  caller: { kind: "service", iss: "api", purpose: "admin", for: "person" },
+  status: 403,
+  answer: { message: "Must be a site administrator" },
+  match: ["message"],
+} satisfies Fixture<null, { message: string }>;
+
 const identities = {
   name: "a person lists their identities",
   method: "GET",
@@ -332,6 +354,8 @@ const SERVICE_FIXTURES = {
   uninvite,
   signInLink,
   signInLinkRevoke,
+  siteAdmin,
+  siteAdminRefused,
   identities,
   unlinkLast,
   createOrg,

@@ -79,6 +79,16 @@ async function requireSiteAdmin(access: SignInAccess): Promise<number> {
   return accountId;
 }
 
+/**
+ * GET /service/site-admin: 204 when the account the claim acts for is a site administrator, 403
+ * otherwise. For a front about to send another Worker an administrator's request (api's
+ * /api/admin routes that repo serves): the seal says who, and only auth says what they may do.
+ */
+async function getSiteAdmin(access: SignInAccess): Promise<Response> {
+  await requireSiteAdmin(access);
+  return new Response(null, { status: 204 });
+}
+
 /** GET /service/signin/info: what the sign-in page shows, to anyone. */
 async function getInfo(access: SignInAccess): Promise<Response> {
   const settings = await SignInOps.readSettings(reads(access.env.signin));
@@ -279,6 +289,7 @@ export {
   deleteIdentity,
   deleteInvite,
   deleteLink,
+  getSiteAdmin,
   postLink,
   enabledIssuers,
   getIdentities,
