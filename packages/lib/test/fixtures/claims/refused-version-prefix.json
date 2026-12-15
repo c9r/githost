@@ -1,0 +1,13 @@
+{
+  "self": "r7",
+  "now": 1800000000000,
+  "description": "A v1 seal (HMAC, removed): another version's prefix",
+  "headers": {
+    "Authorization": "Bearer v1.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiYXV0aC10ZXN0LTEiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiY2hhaW4iOltdLCJpZCI6MSwia2luZCI6InVzZXIiLCJsb2dpbiI6InJvb3QiLCJvd25lciI6bnVsbCwic2l0ZUFkbWluIjp0cnVlLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.q4Lsds5yJ1F9o461zHbYcCx3kgAcGQr1maCnFKGdnJ7"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-version"
+  }
+}

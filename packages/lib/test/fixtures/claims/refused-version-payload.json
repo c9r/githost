@@ -1,0 +1,13 @@
+{
+  "self": "r7",
+  "now": 1800000000000,
+  "description": "A v2 prefix over a payload that says v 3, validly signed",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiYXV0aC10ZXN0LTEiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiY2hhaW4iOltdLCJpZCI6MSwia2luZCI6InVzZXIiLCJsb2dpbiI6InJvb3QiLCJvd25lciI6bnVsbCwic2l0ZUFkbWluIjp0cnVlLCJ0b2tlbiI6bnVsbH0sInYiOjN9.n05CsiNgVB796I8dwmA-qdSHjB4jVyRsEB8SPRBrz3ISHhMFNHXbLIZLvbj1CcYEJmx_mYJ1cvl7jpM3tDJJDg"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-version"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "self": "r7",
+  "now": 1800000000000,
+  "description": "A registered runner, verified by auth",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiYXV0aC10ZXN0LTEiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsia2luZCI6InJ1bm5lciIsIm93bmVyIjo1LCJxdWV1ZXMiOlsiZGVmYXVsdCIsImdwdSJdLCJydW5uZXIiOiIwMTIzNDU2Nzg5YWJjZGVmIn0sInYiOjJ9.-SABGptrdeiz-JahRrmSvGbJH1_WAeP3-muzKCRqEH9OYx_7UaANfx7dJZlM-J_OLN-c42Azo0ItVY5UmkMjBw"
+  },
+  "expect": {
+    "outcome": "opened",
+    "iss": "auth",
+    "claims": {
+      "kind": "runner",
+      "runner": "0123456789abcdef",
+      "owner": 5,
+      "queues": [
+        "default",
+        "gpu"
+      ]
+    }
+  }
+}

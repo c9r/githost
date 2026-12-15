@@ -36,6 +36,23 @@
       "rules": {
         "typescript/consistent-type-imports": ["error", { "disallowTypeAnnotations": false }]
       }
+    },
+    {
+      // The shared library (packages/lib) is below every Worker: it imports nothing of theirs.
+      "files": ["packages/lib/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/apps/**", "@githost/*", "!@githost/lib", "!@githost/lib/*"],
+                "message": "@githost/lib imports nothing from a Worker: a Worker passes what lib needs as a parameter."
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "ignorePatterns": ["**/dist/**", "**/.astro/**", "apps/gateway/build/**", "target/**", "**/.wrangler/**"]

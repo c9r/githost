@@ -1,0 +1,13 @@
+{
+  "self": "r7",
+  "now": 1800000000000,
+  "description": "Principal claims signed by repo, which may not state them",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJyZXBvIiwia2lkIjoicmVwby10ZXN0LTEiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiY2hhaW4iOltdLCJpZCI6MSwia2luZCI6InVzZXIiLCJsb2dpbiI6InJvb3QiLCJvd25lciI6bnVsbCwic2l0ZUFkbWluIjp0cnVlLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.WNmWc3P0tp1uJm06dp_RulF0VuL38Hr0bIPl1kfK1qQFLSFrdcsg82iOzV-lGv1PXarTV2ydZnJiRUd_WKIzDQ"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-issuer"
+  }
+}

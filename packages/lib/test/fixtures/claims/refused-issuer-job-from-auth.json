@@ -1,0 +1,13 @@
+{
+  "self": "r7",
+  "now": 1800000000000,
+  "description": "Job claims signed by auth, which may not state them",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiYXV0aC10ZXN0LTEiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiYXR0IjoxLCJqb2IiOjQsImtpbmQiOiJqb2IiLCJwZXJtcyI6eyJjb250ZW50cyI6InJlYWQiLCJpc3N1ZXMiOiJ3cml0ZSJ9LCJyIjoicjciLCJyZXBvIjoiYW5hL3NpdGUiLCJydW4iOjN9LCJ2IjoyfQ.US5jPfgjXDRiRnUGgb9wK24QcKwhG1RRXr3kz9aYTTq5KAVTDIqbmTFK6lWlrlhB710s6Rf8T88P69vBGUJcBg"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-issuer"
+  }
+}

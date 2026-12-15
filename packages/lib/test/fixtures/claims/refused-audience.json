@@ -1,0 +1,13 @@
+{
+  "self": "r7",
+  "now": 1800000000000,
+  "description": "A principal's seal addressed to another Repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicjgiXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiYXV0aC10ZXN0LTEiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiY2hhaW4iOltdLCJpZCI6MSwia2luZCI6InVzZXIiLCJsb2dpbiI6InJvb3QiLCJvd25lciI6bnVsbCwic2l0ZUFkbWluIjp0cnVlLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.FLcDJUEZEwP2jwbAQntDCAXOHLIk6ITzwvYM9_MbCAowrP3scn20y-RnMaXfBxcJldYgXh8SJE09d9695w2uDg"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-audience"
+  }
+}
