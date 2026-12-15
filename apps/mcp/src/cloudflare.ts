@@ -10,6 +10,7 @@ import type {
   RateLimit,
 } from "@cloudflare/workers-types";
 import type { DomainStub } from "@githost/lib/domain-fetch";
+import type { D1Like } from "@githost/directory/read";
 import type { DomainStreamStub } from "@githost/lib/domain-fetch-stream";
 import type { DomainAccess as InboxAccess } from "@githost/repo/inbox";
 import type { Access as ReadsAccess } from "@githost/repo/reads";
@@ -69,8 +70,11 @@ interface McpBindings {
   readonly SessionDomain: { getByName(name: string): DomainStub };
   /** auth's clients take the server-side stub (a transcript part's body is bytes). */
   readonly AuthService: DomainStreamStub;
+  readonly RepoDomain: { getByName(name: string): DomainStub };
   readonly InboxDomain: InboxAccess["InboxDomain"];
   readonly RepoService: ReadsAccess["RepoService"];
+  /** The directory's D1, read only (a D1Database satisfies D1Like). */
+  readonly directory: D1Like;
   readonly AnonLimiter: McpLimiter;
   readonly CredentialLimiter: McpLimiter;
   readonly SERVICE_KEYS: string;

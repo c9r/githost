@@ -9,8 +9,10 @@
   },
   "dependencies": {
     "@githost/auth": "workspace:*",
+    "@githost/directory": "workspace:*",
     "@githost/lib": "workspace:*",
-    "@githost/repo": "workspace:*"
+    "@githost/repo": "workspace:*",
+    "@githost/rest": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "catalog:",

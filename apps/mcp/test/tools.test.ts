@@ -5,7 +5,15 @@
 import { describe, expect, it } from "vitest";
 import { MAX_TOOL_BOUND } from "../src/routes.ts";
 import { AGENT_TOOLS, ALL_TOOLS, CONNECTOR_TOOLS } from "../src/tools/tools.ts";
-import { claimAt, fakeWorld, PERSON, type Answer, type Sent } from "./fakes.ts";
+import type * as Issues from "@githost/repo/issues";
+import {
+  claimAt,
+  DIRECTORY,
+  fakeWorld,
+  PERSON,
+  type Answer,
+  type Sent,
+} from "./fakes.ts";
 import { at, callTool, rpc } from "./rpc.ts";
 
 /** Arguments each registered tool can run with. */
@@ -16,7 +24,102 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     read_notification: { id: "7" },
     ack_delivery: { id: "d-1" },
     watches: {},
+    issues: { repo: "mona/kiosk", assignee: "hubot", labels: ["bug"] },
+    issue: { repo: "mona/kiosk", number: 7 },
+    open_issue: { repo: "mona/kiosk", title: "Flaky", assignees: ["hubot"] },
+    update_issue: { repo: "mona/kiosk", number: 7, state: "closed" },
+    comment: { repo: "mona/kiosk", number: 7, markdown: "on it" },
+    edit_comment: { repo: "mona/kiosk", comment: 9, markdown: "done" },
+    delete_comment: { repo: "mona/kiosk", comment: 9 },
   };
+
+const SCOUT = DIRECTORY.agents[0].id;
+
+/** Issue 7 of mona/kiosk, as the Repo answers it: by mona, assigned to her agent scout. */
+const ISSUE: Issues.Val = {
+  repoId: 501,
+  number: 7,
+  title: "Flaky",
+  body: "It fails on Tuesdays.",
+  author: { accountId: 101, ownerId: null },
+  version: "v1",
+  isPull: false,
+  authorRelation: "owner",
+  state: "open",
+  stateReason: null,
+  locked: false,
+  lockReason: null,
+  labels: [],
+  assignees: [SCOUT],
+  milestone: null,
+  comments: 1,
+  reactions: {
+    total: 0,
+    counts: {
+      "+1": 0,
+      "-1": 0,
+      laugh: 0,
+      hooray: 0,
+      confused: 0,
+      heart: 0,
+      rocket: 0,
+      eyes: 0,
+    },
+  },
+  createdAt: Date.UTC(2026, 11, 1),
+  updatedAt: Date.UTC(2026, 11, 2),
+  closedAt: null,
+  closedBy: null,
+  mergedAt: null,
+};
+
+const COMMENT: Issues.CommentVal = {
+  repoId: 501,
+  commentId: 9,
+  issue: 7,
+  author: { accountId: 102, ownerId: null },
+  body: "Seen it too.",
+  version: "v1",
+  authorRelation: "none",
+  reactions: ISSUE.reactions,
+  createdAt: Date.UTC(2026, 11, 2),
+  updatedAt: null,
+};
+
+/** The Repo's answers to the issue tools' calls. */
+function repoAnswer(s: Sent): Answer {
+  if (s.path.startsWith("/issues?"))
+    return {
+      status: 200,
+      body: { items: [ISSUE], next: null, counts: { open: 1, closed: 0 } },
+    };
+  if (s.path.startsWith("/issues/7/page"))
+    return {
+      status: 200,
+      body: {
+        issue: ISSUE,
+        viewer: {},
+        timeline: {
+          total: 1,
+          head: [{ kind: "comment", comment: COMMENT }],
+          middle: null,
+          tailFrom: 1,
+          tail: [],
+        },
+        labels: { items: [], total: 0 },
+        milestones: { items: [], total: 0 },
+      },
+    };
+  if (s.path.startsWith("/issues/comments/9"))
+    return s.method === "DELETE"
+      ? { status: 204, body: null }
+      : { status: 200, body: COMMENT };
+  if (s.path === "/issues/7/comments") return { status: 201, body: COMMENT };
+  if (s.path === "/issues")
+    return { status: 201, body: { ...ISSUE, number: 8 } };
+  if (s.path === "/issues/7") return { status: 200, body: ISSUE };
+  return { status: 404, body: { type: "not-found", message: "Not Found" } };
+}
 
 /** Answers a Domain gives each tool's call, as its client decodes them. */
 function answerFor(s: Sent): Answer {
@@ -68,7 +171,11 @@ describe("the tool table", () => {
 
   it("makes at most a tool's bound in client calls, each with S(mcp, its purpose) on the caller's seal", async () => {
     for (const t of ALL_TOOLS) {
-      const w = fakeWorld({ inbox: answerFor, reads: answerFor });
+      const w = fakeWorld({
+        inbox: answerFor,
+        reads: answerFor,
+        repo: repoAnswer,
+      });
       const token = CONNECTOR_TOOLS.includes(t)
         ? w.accounts.connector.token
         : w.accounts.person.token;
@@ -77,7 +184,7 @@ describe("the tool table", () => {
       const calls = w.repoCalls();
       expect(calls.length, t.name).toBeGreaterThanOrEqual(1);
       expect(calls.length, t.name).toBeLessThanOrEqual(t.bound);
-      for (const c of calls) {
+      for (const c of calls.filter((x) => x.to !== "directory")) {
         const claim = await claimAt(c, "repo");
         expect([claim.iss, claim.purpose, claim.on.id], t.name).toEqual([
           "mcp",
@@ -218,5 +325,87 @@ describe("each tool", () => {
       true,
       { status: 404, error: "No such thread", type: "not-found" },
     ]);
+  });
+});
+
+describe("the issue tools", () => {
+  it("issue reads the page in one Repo call, names its people, and marks its notification read", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.person.token, "issue", {
+      repo: "Mona/Kiosk",
+      number: 7,
+    });
+    expect(w.repoCalls().map((s) => [s.to, s.name, s.method])).toEqual([
+      ["directory", "", "BATCH"],
+      ["repo", "r501", "GET"],
+      ["directory", "", "BATCH"],
+      ["inbox", "i101", "POST"],
+    ]);
+    expect(w.repoCalls()[3]?.body).toEqual({
+      subjects: [{ repoId: 501, type: "Issue", number: 7, path: null }],
+    });
+    const out = at(r.body, "result", "structuredContent");
+    expect(at(out, "issue", "author")).toBe("mona");
+    expect(at(out, "issue", "assignees")).toEqual(["mona/scout"]);
+    expect(at(out, "issue", "url")).toMatch(/\/mona\/kiosk\/issues\/7$/);
+    expect(at(out, "timeline", "items")).toEqual([
+      {
+        kind: "comment",
+        id: 9,
+        author: "hubot",
+        body: "Seen it too.",
+        created_at: "2026-12-02T00:00:00.000Z",
+        updated_at: null,
+      },
+    ]);
+    // A later slice of the timeline reads it again, and marks nothing.
+    const later = fakeWorld({ repo: repoAnswer });
+    await callTool(later, later.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+      from: 20,
+    });
+    expect(later.repoCalls().map((s) => s.to)).toEqual([
+      "directory",
+      "repo",
+      "directory",
+    ]);
+  });
+
+  it("open_issue sends assignees and @mentions as account ids, a bare name as the owner's agent", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "open_issue", {
+      repo: "mona/kiosk",
+      title: "Flaky",
+      markdown: "cc @hubot and @scout, not `@nobody`",
+      assignees: ["hubot", "mona/scout"],
+    });
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    const sent = w.repoCalls().filter((s) => s.to === "repo");
+    expect(sent.map((s) => [s.method, s.path])).toEqual([["POST", "/issues"]]);
+    expect(at(sent[0]?.body, "assignees")).toEqual([102, SCOUT]);
+    expect(at(sent[0]?.body, "mentions")).toEqual([102, SCOUT]);
+    expect(at(r.body, "result", "structuredContent", "number")).toBe(8);
+  });
+
+  it("refuses names the directory doesn't know before calling the Repo", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const who = await callTool(w, w.accounts.person.token, "update_issue", {
+      repo: "mona/kiosk",
+      number: 7,
+      assignees: ["nobody"],
+    });
+    expect(at(who.body, "result", "isError")).toBe(true);
+    const where = await callTool(w, w.accounts.person.token, "comment", {
+      repo: "mona/elsewhere",
+      number: 7,
+      markdown: "hi",
+    });
+    expect(at(where.body, "result", "structuredContent", "status")).toBe(404);
+    const bad = await callTool(w, w.accounts.person.token, "issues", {
+      repo: "kiosk",
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
   });
 });
