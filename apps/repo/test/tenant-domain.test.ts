@@ -23,7 +23,7 @@ import {
   type Caller,
   type Fixture,
 } from "./fixtures/fixture.ts";
-import { TENANT_FIXTURES } from "./fixtures/tenant.ts";
+import { AGENT_GRANT, TENANT_FIXTURES } from "./fixtures/tenant.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -176,6 +176,16 @@ const limits: Usage.Limits = {
   ciSeconds: 120_000,
 };
 
+/** auth's account/grant: the agent's grant, whole, at `version` (null: unrestricted). */
+function grantEvent(
+  seq: number,
+  accountId: number,
+  version: number,
+  grant: Reach.AgentGrant | null,
+): Ingest.StreamEvent {
+  return { type: "account/grant", seq, at: 0, accountId, version, grant };
+}
+
 function created(
   who: Account,
   kind: "User" | "Organization" | "Bot",
@@ -219,14 +229,15 @@ async function buildWorld(): Promise<void> {
     kind: "Organization",
     firstOwner: A.person,
   });
-  // person's Tenant: person (created, then the plan), its agent at grant version 3, personRepo.
+  // person's Tenant: person (created, then the plan), its agent at grant version 3 with
+  // AGENT_GRANT, personRepo.
   await deliver(t101, { kind: "account", id: A.person }, [
     created("person", "User", null),
     { type: "account/plan", seq: 2, at: 0, accountId: A.person, limits },
   ]);
   await deliver(t101, { kind: "account", id: A.agent }, [
     created("agent", "Bot", A.person),
-    { type: "account/grant", seq: 2, at: 0, accountId: A.agent, version: 3 },
+    grantEvent(2, A.agent, 3, AGENT_GRANT),
   ]);
   await deliver(t101, { kind: "repo", id: REPOS.personRepo }, [
     {
@@ -239,12 +250,14 @@ async function buildWorld(): Promise<void> {
       visibility: "public",
     },
   ]);
-  // org's Tenant: org, its agent, the people it knows, orgRepo; base read; member joined.
+  // org's Tenant: org, its agent (unrestricted, version 0, as auth delivers it at construction),
+  // the people it knows, orgRepo; base read; member joined.
   await deliver(t104, { kind: "account", id: A.org }, [
     created("org", "Organization", null),
   ]);
   await deliver(t104, { kind: "account", id: A.orgAgent }, [
     created("orgAgent", "Bot", A.org),
+    grantEvent(2, A.orgAgent, 0, null),
   ]);
   await deliver(t104, { kind: "repo", id: REPOS.orgRepo }, [
     {
@@ -845,27 +858,28 @@ describe("membership", () => {
   });
 });
 
-// ---- grant versions ----
+// ---- agents' grants ----
 
-describe("grant versions", () => {
+describe("agents' grants", () => {
   beforeEach(buildWorld);
 
-  it("keeps the latest version an agent's home was told, never an older one", async () => {
+  const grants = async (object: string, id: number): Promise<unknown> =>
+    ok(object, "GET", "/reach/grants/" + String(id), repoSvc("authorize"));
+
+  it("keeps the newest grant an agent's home was told, never an older one", async () => {
     const t = tenantName("person");
+    const narrower: Reach.AgentGrant = {
+      ...AGENT_GRANT,
+      repos: [REPOS.personRepo],
+    };
     await deliver(t, { kind: "account", id: A.agent }, [
-      { type: "account/grant", seq: 3, at: 0, accountId: A.agent, version: 7 },
-      { type: "account/grant", seq: 4, at: 0, accountId: A.agent, version: 5 },
+      grantEvent(3, A.agent, 7, narrower),
+      grantEvent(4, A.agent, 5, null),
     ]);
-    expect(
-      await ok(
-        t,
-        "GET",
-        "/reach/grants/" + String(A.agent),
-        repoSvc("authorize"),
-      ),
-    ).toEqual({
+    expect(await grants(t, A.agent)).toEqual({
       accountId: A.agent,
       version: 7,
+      grant: narrower,
     });
   });
 
@@ -879,13 +893,91 @@ describe("grant versions", () => {
     expect(res.status).toBe(404);
   });
 
+  it("refuses an agent whose home holds no grant, at home and elsewhere (fail closed)", async () => {
+    const home = tenantName("person");
+    const lost = 2 ** 40 + 9;
+    await deliver(home, { kind: "account", id: lost }, [
+      {
+        type: "account/created",
+        seq: 1,
+        at: 0,
+        accountId: lost,
+        login: "mona/lost",
+        kind: "Bot",
+        name: "lost",
+        ownerId: A.person,
+      },
+    ]);
+    const res = await call(
+      home,
+      "GET",
+      "/reach/grants/" + String(lost),
+      repoSvc("authorize"),
+    );
+    expect(res.status).toBe(404);
+    await res.text();
+    const roleRes = await call(
+      tenantName("org"),
+      "GET",
+      "/reach/role?repoId=" +
+        String(REPOS.orgRepo) +
+        "&accountId=" +
+        String(lost) +
+        "&chain=&homeId=" +
+        String(A.person),
+      repoSvc("authorize"),
+    );
+    expect(roleRes.status).toBe(403);
+    expect(await roleRes.json()).toMatchObject({ type: "no-grant" });
+  });
+
+  it("refuses the agent, not the narrowing, when a grant is past a token's caps or off its shape", async () => {
+    const t = tenantName("person");
+    let seq = 3;
+    for (const bad of [
+      { ...AGENT_GRANT, repos: Array.from({ length: 101 }, (_, i) => i + 1) },
+      { ...AGENT_GRANT, scopes: { root: "write" } },
+      { ...AGENT_GRANT, refs: [""] },
+      "everything",
+    ]) {
+      const answer = await ok(
+        t,
+        "POST",
+        "/replication/deliver",
+        auth("replication"),
+        {
+          stream: { kind: "account", id: A.agent },
+          events: [{ ...grantEvent(seq, A.agent, seq + 10, null), grant: bad }],
+        },
+      );
+      expect(answer).toEqual({ acked: seq, refused: [seq] });
+      const res = await call(
+        t,
+        "GET",
+        "/reach/grants/" + String(A.agent),
+        repoSvc("authorize"),
+      );
+      expect(res.status, JSON.stringify(bad).slice(0, 60)).toBe(404);
+      await res.text();
+      seq++;
+    }
+    await deliver(t, { kind: "account", id: A.agent }, [
+      grantEvent(seq, A.agent, seq + 10, AGENT_GRANT),
+    ]);
+    expect(await grants(t, A.agent)).toEqual({
+      accountId: A.agent,
+      version: seq + 10,
+      grant: AGENT_GRANT,
+    });
+  });
+
   it("refuses a revoked unrestricted agent's old seal and accepts its fresh one, at home and elsewhere", async () => {
     // auth bumps the version on revoke (account/grant on the agent's stream to its home); the
     // fresh seal it mints carries the new version.
     const home = tenantName("person");
     await deliver(home, { kind: "account", id: A.agent }, [
       { type: "account/revoked", seq: 3, at: 0, accountId: A.agent },
-      { type: "account/grant", seq: 4, at: 0, accountId: A.agent, version: 4 },
+      grantEvent(4, A.agent, 4, AGENT_GRANT),
     ]);
     const getAs = async (
       object: string,
@@ -922,10 +1014,13 @@ describe("grant versions", () => {
         String(A.person),
       repoSvc("authorize"),
     );
-    expect(Reflect.get(Object(answer), "grantVersion")).toBe(4);
+    expect(answer).toMatchObject({
+      grantVersion: 4,
+      grant: { ...AGENT_GRANT, version: 4 },
+    });
   });
 
-  it("accepts an agent never narrowed, whose home holds no version", async () => {
+  it("accepts an unrestricted agent never narrowed, at version 0", async () => {
     const seal = await testSeal({
       iss: "auth",
       key: TEST_KEYS.authPrivate,

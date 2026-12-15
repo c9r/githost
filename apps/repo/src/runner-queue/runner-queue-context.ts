@@ -18,7 +18,7 @@ interface RunnerQueuePorts {
   sendMoves(
     messages: readonly RunnerQueue.SessionMovedMessage[],
   ): Promise<void>;
-  /** An agent's latest grant version at its home Tenant (0: never narrowed). */
+  /** An agent's grant version at its home Tenant; 403 `no-grant` when the home holds none (fail closed). */
   grantVersion(agentId: number, homeId: number): Promise<number>;
   /** Which of `ids` are owners of the organization `orgId` (its Tenant's members/which). */
   orgOwners(orgId: number, ids: readonly number[]): Promise<readonly number[]>;

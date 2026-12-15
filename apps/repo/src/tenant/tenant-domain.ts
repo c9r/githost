@@ -310,16 +310,17 @@ class TenantDomain extends DurableObject<Env> {
 
   /**
    * An agent's seal names the grant version auth sealed; its home Tenant (its owner's) holds the
-   * latest. An older one, or none where the home holds a version, is 401 `grant-stale`, and the
-   * front fetches a fresh seal once (system-design.md, claims). This is the +1 subrequest every
-   * principal route counts, and no subrequest when the agent's home is this Tenant.
+   * grant and its version. An older one, or none where the home holds a version past 0, is 401
+   * `grant-stale`, and the front fetches a fresh seal once (system-design.md, claims). An agent whose
+   * home holds no grant is 403 `no-grant` (fail closed). This is the +1 subrequest every principal
+   * route counts, and no subrequest when the agent's home is this Tenant.
    */
   async requireFreshGrant(opened: OpenedClaims | undefined): Promise<void> {
     const context = this.context;
     if (opened === undefined || context === undefined) return;
     const c = opened.claims;
     if (c.kind !== "agent" || c.owner === null) return;
-    const latest = await TenantAuth.grantVersion(context, c.id, c.owner);
+    const latest = (await TenantAuth.homeGrant(context, c.id, c.owner)).version;
     if (latest === 0) return;
     if (c.grantVersion === null || c.grantVersion < latest)
       throw new HttpError({
@@ -458,9 +459,7 @@ class TenantDomain extends DurableObject<Env> {
         );
       }
       case "GET /reach/grants/:accountId":
-        return json(
-          ReachOps.grantVersionOf(context, param(params, "accountId")),
-        );
+        return json(ReachOps.grantOf(context, param(params, "accountId")));
       case "POST /reach/members/which": {
         if (!isService(access.opened)) TenantAuth.requireInside(access);
         return json(ReachOps.which(context, idsOf(await readObject(request))));

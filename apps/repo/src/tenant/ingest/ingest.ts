@@ -5,6 +5,7 @@
 // sender's retention never prunes an event the Tenant hasn't acked.
 
 import type * as Directory from "../directory/directory.ts";
+import type * as Reach from "../reach/reach.ts";
 import type * as Reviews from "../reviews/reviews.ts";
 import type * as Usage from "../usage/usage.ts";
 
@@ -73,15 +74,22 @@ interface AccountRetiredEvent extends StreamEventBase {
 }
 
 /**
- * An agent's grant or token narrowed or revoked (system-design.md, claims): its new version,
- * delivered to the agent's home Tenant on the same call, so a seal with an older version is refused
- * on the next request (401 grant-stale).
+ * An agent's grant, whole, with its version (system-design.md, claims): delivered to the agent's
+ * home Tenant at the agent's construction (version 0) and on the same call as every change. Every
+ * narrowing (a grant narrowed or revoked, an agent token revoked, the agent stopped) bumps the
+ * version, so a seal with an older one is refused on the next request (401 grant-stale).
  */
 interface AccountGrantEvent extends StreamEventBase {
   readonly type: "account/grant";
   /** The agent. */
   readonly accountId: number;
   readonly version: number;
+  /**
+   * The limit its owner set; null: unrestricted. "unreadable" when the event's grant is off its
+   * shape or past a cap: its version is still kept, so the agent is refused (no-grant) rather than
+   * left with the older, wider grant (fail closed).
+   */
+  readonly grant: Reach.AgentGrant | null | "unreadable";
 }
 
 type AccountEvent =

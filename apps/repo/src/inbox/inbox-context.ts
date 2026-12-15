@@ -50,7 +50,7 @@ interface WakePort {
 
 /** The Tenant reads the Inbox makes, one subrequest each. */
 interface InboxTenantPort {
-  /** An agent's latest grant version at its home Tenant (0 when the home doesn't know it). */
+  /** An agent's grant version at its home Tenant; 403 `no-grant` when the home holds none (fail closed). */
   grantVersion(homeId: number, accountId: number): Promise<number>;
   /** Whether the account reads the repository now (settle's readability check). */
   readable(repo: Inbox.RepoRef, accountId: number): Promise<boolean>;

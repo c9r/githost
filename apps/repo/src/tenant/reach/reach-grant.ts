@@ -1,0 +1,107 @@
+// An agent's grant, read: from the Account stream's account/grant, and back from this Tenant's own
+// row. Held to the caps a token's limits are (lib's claims), so a grant can't be wider in what it
+// lists than a token could be. Anything off its shape is undefined: the stream event is refused,
+// and a stored row that doesn't parse reads as no grant row (fail closed).
+import { utf8Length } from "@githost/lib/bytes";
+import {
+  MAX_GRANT_PATHS,
+  MAX_GRANT_REFS,
+  MAX_GRANT_REPOS,
+  MAX_NORMALIZED_PATTERN,
+  MAX_PATH,
+  TOKEN_PERMISSIONS,
+} from "@githost/lib/claims";
+import { HttpError } from "../../lib/http-error.ts";
+import { isInt, isObject, isStr } from "../tenant-parse.ts";
+import type * as Reach from "./reach.ts";
+
+const PERMISSIONS: readonly string[] = TOKEN_PERMISSIONS;
+
+function scopesOf(
+  v: unknown,
+): Readonly<Record<string, "read" | "write">> | undefined {
+  if (!isObject(v)) return undefined;
+  const out: Record<string, "read" | "write"> = {};
+  for (const [name, level] of Object.entries(v)) {
+    if (!PERMISSIONS.includes(name)) return undefined;
+    if (level !== "read" && level !== "write") return undefined;
+    out[name] = level;
+  }
+  return out;
+}
+
+function reposOf(v: unknown): readonly number[] | "all" | undefined {
+  if (v === "all") return "all";
+  return Array.isArray(v) &&
+    v.length <= MAX_GRANT_REPOS &&
+    v.every((id) => isInt(id) && id > 0)
+    ? v
+    : undefined;
+}
+
+/** A list of strings of at most `count` entries, each 1 to `bytes` UTF-8 bytes; null passes. */
+function listOf(
+  v: unknown,
+  count: number,
+  bytes: number,
+): readonly string[] | null | undefined {
+  if (v === null) return null;
+  return Array.isArray(v) &&
+    v.length <= count &&
+    v.every((s) => isStr(s) && s !== "" && utf8Length(s) <= bytes)
+    ? v
+    : undefined;
+}
+
+/**
+ * A grant from JSON: the grant, null for an unrestricted agent, or undefined when `v` is neither.
+ */
+function grantOf(v: unknown): Reach.AgentGrant | null | undefined {
+  if (v === null) return null;
+  if (!isObject(v)) return undefined;
+  const scopes = scopesOf(v.scopes);
+  const repos = reposOf(v.repos);
+  const refs = listOf(v.refs, MAX_GRANT_REFS, MAX_NORMALIZED_PATTERN);
+  const paths = listOf(v.paths, MAX_GRANT_PATHS, MAX_PATH);
+  const expiresAt =
+    v.expiresAt === null || isInt(v.expiresAt) ? v.expiresAt : undefined;
+  if (
+    scopes === undefined ||
+    repos === undefined ||
+    refs === undefined ||
+    paths === undefined ||
+    expiresAt === undefined
+  )
+    return undefined;
+  return { scopes, repos, refs, paths, expiresAt };
+}
+
+/** A stored row's `limits` column: its JSON, or NULL for unrestricted. */
+function storedGrant(
+  limits: string | null,
+): Reach.AgentGrant | null | undefined {
+  if (limits === null) return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(limits);
+  } catch {
+    return undefined;
+  }
+  return v === null ? undefined : grantOf(v);
+}
+
+/**
+ * 403 `no-grant`: the agent's home holds no grant for it. auth delivers every agent's grant at its
+ * construction, so a missing one is refused, never read as unrestricted (fail closed). Every Domain
+ * that acts for an agent refuses with this one error.
+ */
+function noGrant(): never {
+  throw new HttpError({
+    status: 403,
+    type: "no-grant",
+    message:
+      "This agent's grant hasn't reached its home yet, so it may do nothing: retry shortly, or ask its owner to save its grant again",
+  });
+}
+
+export { grantOf, noGrant, storedGrant };
