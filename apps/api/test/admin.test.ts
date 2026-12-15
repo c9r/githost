@@ -2,7 +2,7 @@
 // `/service/signin/links` routes with S(api, admin) acting for the caller, where auth decides who's
 // a site administrator. api refuses on sight what can't be one's own full credential.
 import { describe, expect, it } from "vitest";
-import { claimAt, fakeWorld, newToken } from "./fakes.ts";
+import { claimAt, fakeWorld, field, newToken } from "./fakes.ts";
 import { call } from "./http.ts";
 
 const LINKS = "/api/admin/signin/links";
@@ -294,5 +294,72 @@ describe("an administrator's instance lists (GET /api/admin/repos, /export/accou
         })
       ).status,
     ).toBe(405);
+  });
+});
+
+describe("an administrator's expiry of kept tips (POST /api/admin/repos/:repo/kept/expire)", () => {
+  const EXPIRE = "/api/admin/repos/pin/kept/expire";
+
+  it("asks repo with S(api, kept-expire) for the caller, once auth says they're a site administrator: 202 {before, kept}", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", EXPIRE, {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { before: "2026-01-02T03:04:05Z" },
+    });
+    expect(r.status).toBe(202);
+    expect(r.body).toEqual({ before: "2026-01-02T03:04:05.000Z", kept: 2 });
+    expect(w.sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["auth", "POST", "/service/credentials/verify"],
+      ["auth", "GET", "/service/site-admin"],
+      ["directory", expect.any(String), expect.any(String)],
+      ["repo", "POST", "/refs/kept/expire"],
+    ]);
+    const expire = w.sent[3];
+    if (expire === undefined) throw new Error("no call");
+    expect(expire.body).toEqual({ before: Date.parse("2026-01-02T03:04:05Z") });
+    expect(await claimAt(expire, "repo")).toEqual({
+      iss: "api",
+      purpose: "kept-expire",
+      acting: "for",
+    });
+  });
+
+  it("takes now for no body, and never later than now", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const t0 = Date.now();
+    await call(w, "POST", EXPIRE, { auth });
+    await call(w, "POST", EXPIRE, {
+      auth,
+      body: { before: "2999-01-01T00:00:00Z" },
+    });
+    for (const s of w.sent.filter((x) => x.to === "repo")) {
+      const before = field(s.body, "before");
+      expect(typeof before).toBe("number");
+      expect(Number(before)).toBeGreaterThanOrEqual(t0);
+      expect(Number(before)).toBeLessThanOrEqual(Date.now());
+    }
+  });
+
+  it("refuses a bad body, an unknown repository, and anyone but a site administrator, before asking repo", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    expect(
+      (await call(w, "POST", EXPIRE, { auth, body: { before: "soon" } }))
+        .status,
+    ).toBe(400);
+    expect(
+      (await call(w, "POST", "/api/admin/repos/nope/kept/expire", { auth }))
+        .status,
+    ).toBe(404);
+    expect((await call(w, "POST", EXPIRE)).status).toBe(401);
+    for (const who of ["person", "agent", "connector"] as const) {
+      const r = await call(w, "POST", EXPIRE, {
+        auth: "Bearer " + w.accounts[who].token,
+      });
+      expect([who, r.status]).toEqual([who, 403]);
+    }
+    expect((await call(w, "GET", EXPIRE, { auth })).status).toBe(405);
+    expect(w.sent.some((s) => s.to === "repo")).toBe(false);
   });
 });
