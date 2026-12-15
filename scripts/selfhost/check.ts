@@ -271,9 +271,8 @@ try {
   // its R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, so a 200 with an ETag from R2 proves them. The
   // part is a bundle of what was just pushed, so completing it changes no ref.
   await check("import, a part straight to R2 (R2 S3 credentials)", async () => {
-    const apiRepo =
-      repoPath.split("/").length === 2 ? `/acceptance${repoPath}` : repoPath;
-    const api = `${base}/api/repos${apiRepo}/imports`;
+    // /api/repos takes the git path: `<name>` for an acceptance repository (tests/battery).
+    const api = `${base}/api/repos${repoPath}/imports`;
     const headers = { authorization: `Basic ${auth}` };
     const bundle = join(work, "small.bundle");
     const b = await git(["-C", src, "bundle", "create", bundle, "main"]);
