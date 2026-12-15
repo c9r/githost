@@ -7,6 +7,7 @@ import type { Accepts, Route } from "../src/route-types";
 import * as Routes from "../src/routes";
 import type { Caller, Fixture } from "./fixtures/fixture";
 import { INBOX_FIXTURES } from "./fixtures/inbox";
+import { RUNNER_QUEUE_FIXTURES } from "./fixtures/runner-queue";
 import { TENANT_FIXTURES } from "./fixtures/tenant";
 
 /** Every Domain's fixtures, by the class they call. */
@@ -15,6 +16,7 @@ const OBJECT_FIXTURES: Readonly<
 > = {
   TenantDomain: TENANT_FIXTURES,
   InboxDomain: INBOX_FIXTURES,
+  RunnerQueueDomain: RUNNER_QUEUE_FIXTURES,
 };
 
 function pattern(route: string): RegExp {
@@ -24,6 +26,7 @@ function pattern(route: string): RegExp {
 function accepts(a: Accepts, c: Caller): boolean {
   if (a.kind === "anonymous") return c.kind === "anonymous";
   if (a.kind === "principal") return c.kind === "seal";
+  if (a.kind === "runner") return c.kind === "runner";
   if (a.kind === "service")
     return (
       c.kind === "service" && a.iss.includes(c.iss) && a.purpose === c.purpose
