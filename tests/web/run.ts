@@ -5384,7 +5384,7 @@ try {
       const now = await b.get(given.location ?? byWho);
       expect(
         given.status === 303 &&
-          (given.location ?? "").includes("lanes=assignee") &&
+          (given.location ?? "").includes("group=assignee") &&
           now.html.includes("Reassigned to ada:") &&
           lane(now.html, "ada") >= 0 &&
           inLane(now.html, "ada", "Write the launch copy"),
