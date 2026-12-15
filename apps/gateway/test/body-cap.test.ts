@@ -4,10 +4,11 @@
 // gateway is the only cap; without STRICT, local serve takes larger bodies (the battery's single
 // large push).
 import type { IncomingRequestCfProperties } from "@cloudflare/workers-types";
-import { createExecutionContext, env } from "cloudflare:test";
+import { createExecutionContext, env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
-import { MAX_REQUEST_BODY } from "../src/limits";
+import { MAX_REQUEST_BODY, PUSH_TOO_LARGE } from "../src/limits";
+import { envWith } from "./env-with";
 
 /** A body that records whether anything pulled from it. */
 function watched(): { body: ReadableStream<Uint8Array>; read: () => boolean } {
@@ -76,4 +77,73 @@ describe("request-body cap", () => {
     );
     expect(res.status).not.toBe(413);
   });
+});
+
+const ADMIN = {
+  authorization: "Bearer test-admin",
+  "content-type": "application/json",
+};
+
+/** `n` bytes in 1 MB chunks, made as they're read: never held whole. */
+function chunked(n: number): ReadableStream<Uint8Array> {
+  let left = n;
+  return new ReadableStream<Uint8Array>(
+    {
+      pull(c) {
+        if (left <= 0) return c.close();
+        const k = Math.min(left, 1 << 20);
+        left -= k;
+        c.enqueue(new Uint8Array(k));
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
+/** An engine that reads the whole push (as the real one does) before answering. */
+const reading: {
+  idFromName(name: string): unknown;
+  get(id: unknown): { fetch(req: Request): Promise<Response> };
+} = {
+  idFromName: (name: string) => name,
+  get: () => ({
+    async fetch(req: Request) {
+      await req.body?.pipeTo(new WritableStream());
+      return Response.json({ commands: [] });
+    },
+  }),
+};
+
+describe("a chunked push over the cap (git's large pushes)", () => {
+  it("STRICT=1 (production's setting too): 413 with a message git shows", async () => {
+    const name = "cap-writer";
+    const made = await SELF.fetch("http://h/acceptance/agents", {
+      method: "POST",
+      headers: ADMIN,
+      body: JSON.stringify({ name }),
+    });
+    const { token } = await made.json<{ token: string }>();
+    const repo = await SELF.fetch("http://h/acceptance/repos", {
+      method: "POST",
+      headers: ADMIN,
+      body: JSON.stringify({ name: "cap-repo", writers: [name], readers: [] }),
+    });
+    expect(repo.status).toBe(201);
+    await repo.arrayBuffer();
+    // No content-length: git sends a large push chunked, so only counting can refuse it.
+    const res = await worker.fetch(
+      new Request("http://h/acceptance/cap-repo.git/git-receive-pack", {
+        method: "POST",
+        headers: {
+          authorization: `Basic ${btoa(`${name}:${token}`)}`,
+          "content-type": "application/x-git-receive-pack-request",
+        },
+        body: chunked(MAX_REQUEST_BODY + (1 << 20)),
+      }),
+      envWith({ STRICT: "1", EngineDomain: reading }),
+      createExecutionContext(),
+    );
+    expect(res.status).toBe(413);
+    expect(await res.text()).toBe(PUSH_TOO_LARGE);
+  }, 60_000);
 });
