@@ -2170,7 +2170,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/ci/api.ts:704",
     check: "POST check-runs: head_sha 40-hex.",
-    system: "packages/rest/src/ci.ts:39",
+    system: "packages/rest/src/ci.ts:42",
     anchor: "function oidOf(v: string | undefined, key: string): string {",
     status: "same",
     how: "[G-ci-12] System accepts 64-hex in rest, repo re-checks 40.",
@@ -2226,7 +2226,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/api.ts:668",
     check: "Check output annotations: ≤50 per request, validated.",
-    system: "packages/rest/src/ci.ts:95",
+    system: "packages/rest/src/ci.ts:98",
     anchor:
       'throw invalid("output.annotations aren\'t supported on a check run yet");',
     status: "different",
@@ -2262,7 +2262,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/api.ts:729",
     check:
       'POST statuses: sha 40-hex, state enum, context ≤255 default "default".',
-    system: "packages/rest/src/ci.ts:132",
+    system: "packages/rest/src/ci.ts:188",
     anchor: 'const state = oneOf(b, "state", STATES);',
     status: "same",
     how: "[G-ci-20] ",
@@ -3911,10 +3911,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:172",
     check:
       "JSON body must be an object, else 400; on /api/v3 an empty body means {}.",
-    system: "apps/api/src/rest/rest-ops.ts:259",
-    anchor: "return pageResponse(deps.origin, call.url, page);",
-    status: "different",
-    how: '[G-rest-51] Stricter: an empty body gets 400 "Problems parsing JSON" where main /api/v3 took {} (e.g. PUT collaborators/u with no body); the object check is the same.',
+    system: "apps/api/src/rest/rest-ops.ts:327",
+    anchor: 'if (text.trim() === "") return {};',
+    status: "same",
+    how: '[G-rest-51] bodyOf reads no body (or only whitespace) as {}, as main /api/v3 did and gh\'s POST forks needs; anything else must parse as a JSON object, else 400 "Problems parsing JSON".',
     owner: "plat-fetch",
   },
   {
@@ -5576,7 +5576,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:359",
+    system: "apps/api/src/service.ts:371",
     anchor: 'if (tail.length === 1 && tail[0] === "collaborators")',
     status: "different",
     how: "[G-rest-201] Stricter: the branch is one path segment, so PUT /branches/release/v1/protection gets 404 unless the client encodes `/`; a slash pattern can't be protected, read or unprotected by a client that doesn't. Fails closed.",

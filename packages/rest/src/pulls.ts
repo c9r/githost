@@ -22,6 +22,7 @@ import {
   get as getStored,
   list as listStored,
   listLineComments,
+  listReviews as listStoredReviews,
   open as openPull,
   submitReview,
   type WireLineComment,
@@ -43,6 +44,7 @@ export const BOUNDS = {
   editPull: 4,
   mergePull: 2,
   createReview: 3,
+  listReviews: 3,
   listReviewComments: 3,
   createReviewComment: 3,
   createReply: 3,
@@ -206,7 +208,10 @@ async function seenOf(
   const forks = pulls.flatMap((p) => forkIdsOf(d, p));
   const [names, found] = await Promise.all([
     namesOf(deps, forks, pulls.flatMap(accountIdsOf)),
-    readReadable(deps.reads, { names: [], ids: [...new Set([d.id, ...forks])] }),
+    readReadable(deps.reads, {
+      names: [],
+      ids: [...new Set([d.id, ...forks])],
+    }),
   ]);
   const open = new Set(
     found.found.flatMap((f) =>
@@ -478,6 +483,33 @@ export async function createReview(
   const v = await submitReview(deps.collab, d.id, number, review);
   const names = await namesOf(deps, [], actorIds(v.author));
   return reviewShape(shapingOf(deps, d, names), v);
+}
+
+/** `GET /repos/:owner/:repo/pulls/:number/reviews`: a page of submitted reviews, oldest first. 3 calls. */
+export async function listReviews(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof reviewShape>>> {
+  const limit = limitOf(q);
+  const cursor = keyOf(q, "pulls");
+  const d = await repoNamed(deps, owner, name);
+  const page = await listStoredReviews(deps.collab, d.id, number, {
+    cursor,
+    limit,
+  });
+  const names = await namesOf(
+    deps,
+    [],
+    page.items.flatMap((v) => actorIds(v.author)),
+  );
+  const s = shapingOf(deps, d, names);
+  return {
+    items: page.items.map((v) => reviewShape(s, v)),
+    next: page.next === null ? null : cursorOf("pulls", page.next),
+  };
 }
 
 /** `GET /repos/:owner/:repo/pulls/:number/comments`: a page of line comments, oldest first. 3 calls. */

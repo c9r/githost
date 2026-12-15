@@ -1101,6 +1101,16 @@ async function fakeRepo(
 function fakeCi(s: Sent): Answer | undefined {
   const asked = (s.body ?? {}) as Record<string, unknown>;
   const creator = { accountId: 101, ownerId: null };
+  const listed = /^\/ci\/commits\/([0-9a-f]+)\/checks(\?|$)/.exec(s.path);
+  if (s.method === "GET" && listed !== null) {
+    const one = fakeCi({
+      ...s,
+      method: "POST",
+      path: "/ci/checks",
+      body: { headOid: listed[1], name: "test" },
+    });
+    return { status: 200, body: { items: [one?.body], next: "3" } };
+  }
   if (s.method === "POST" && s.path === "/ci/checks")
     return {
       status: 201,
@@ -1216,6 +1226,14 @@ function fakePulls(s: Sent): Answer | undefined {
       status: 200,
       body: { ok: true, oid: "f".repeat(40), method: "squash", merged: true },
     };
+  if (s.method === "GET" && /^\/pulls\/\d+\/reviews(\?|$)/.test(path))
+    return {
+      status: 200,
+      body: {
+        items: [{ ...COLLAB_FIXTURES.theOwnerApproves.answer, author: person }],
+        next: null,
+      },
+    };
   if (s.method === "POST" && /^\/pulls\/\d+\/reviews$/.test(path))
     return {
       status: 201,
@@ -1283,6 +1301,11 @@ function fakeIssues(s: Sent): Answer | undefined {
         s.method === "GET"
           ? issue
           : { ...issue, state: body["state"] ?? issue.state },
+    };
+  if (s.method === "GET" && /^\/issues\/\d+\/comments(\?|$)/.test(s.path))
+    return {
+      status: 200,
+      body: { items: [COLLAB_FIXTURES.anAgentComments.answer], next: null },
     };
   if (s.method === "POST" && /^\/issues\/\d+\/comments$/.test(s.path))
     return { status: 201, body: COLLAB_FIXTURES.anAgentComments.answer };

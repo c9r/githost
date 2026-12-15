@@ -323,6 +323,8 @@ async function getRepo(
 async function bodyOf(request: Request): Promise<Record<string, unknown>> {
   const text = await boundedText(request, MAX_BODY_BYTES);
   if (text === undefined) throw bodyTooLarge();
+  // No body at all is an empty object, as GitHub reads it (gh's POST forks sends none).
+  if (text.trim() === "") return {};
   let value: unknown;
   try {
     value = JSON.parse(text);
