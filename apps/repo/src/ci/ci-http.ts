@@ -481,17 +481,22 @@ async function routeCi(
           cursor === null ? null : stateCursor(cursor),
           limit,
         );
-        return json(
-          pageOf(
+        return json({
+          ...pageOf(
             items,
             limit,
             (c) =>
               String(CiSql.checkRank(c.status, c.conclusion)) + ":" + c.name,
           ),
-        );
+          total: CiSql.countChecksAt(sql, oid),
+        });
       }
       const items = CiSql.selectChecksAt(sql, repoId, oid, cursor ?? "", limit);
-      return json(pageOf(items, limit, (c) => c.name));
+      // The commit's count with the page, as GitHub's `total_count` answers it.
+      return json({
+        ...pageOf(items, limit, (c) => c.name),
+        total: CiSql.countChecksAt(sql, oid),
+      });
     }
     case "GET /ci/states": {
       await allows(access, "checks:read");
