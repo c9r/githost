@@ -13,6 +13,7 @@ import type { IssuerName, Principal } from "@githost/lib/claims";
 import type { DomainAccess as InboxAccess } from "@githost/repo/inbox";
 import type { CollabAccess } from "@githost/repo/issues-client";
 import type { DomainStreamStub } from "@githost/lib/domain-fetch-stream";
+import type { DomainAccess as SessionDomainAccess } from "../session/session.ts";
 
 /** The bindings the registered tools' clients use: auth's Account namespace, repo's Repo and Inbox namespaces and its service. */
 interface ToolBindings {
@@ -21,6 +22,14 @@ interface ToolBindings {
   readonly InboxDomain: InboxAccess["InboxDomain"];
   /** repo's service: the merged reads and the code surface (whose answers stream). */
   readonly RepoService: DomainStreamStub;
+  /** mcp's own sessions: where a view's bindings are kept (S(mcp, session)). */
+  readonly SessionDomain: SessionDomainAccess["SessionDomain"];
+}
+
+/** The MCP session a request names: its id, and the client's name as it said at initialize. */
+interface ToolSession {
+  readonly id: string;
+  readonly clientName: string;
 }
 
 /** What a handler is given: who asks, where links point, and the one way to call a Domain. */
@@ -30,6 +39,11 @@ interface ToolContext {
   readonly principal: Principal;
   /** The public origin people's pages are on. */
   readonly links: string;
+  /**
+   * The request's MCP session, if it names one: a view's bindings are rows in it, so a binding is
+   * only ever this connection's.
+   */
+  readonly session: ToolSession | undefined;
   /**
    * This call's reads of the `directory` database: names to ids and back. Each query or batch is
    * one subrequest and counts toward the tool's bound, as a client call does.
@@ -255,7 +269,14 @@ function int(
   return v;
 }
 
-export type { Tool, ToolArgs, ToolBindings, ToolContext, ToolResult };
+export type {
+  Tool,
+  ToolArgs,
+  ToolBindings,
+  ToolContext,
+  ToolResult,
+  ToolSession,
+};
 export {
   MAX_TEXT,
   READ,
