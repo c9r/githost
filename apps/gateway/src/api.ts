@@ -1461,7 +1461,12 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       // administrator un-revokes a principal.
       const by = actorOf(auth.actor.name, auth.actor.kind, auth.subject.id);
       if ((await stub.revokeAll(by)) === false) fail(404, "not found");
-      const a = await stub.restore(by);
+      const a = await stub.restore(by, p.admin);
+      if (a === "outranked")
+        return fail(
+          403,
+          "a site administrator revoked it: only one restores it",
+        );
       const t = await stub.createToken({ name: "rotated", full: true });
       if (t === null) fail(404, "not found");
       const listing = a === null ? undefined : listingOwner(a.owner);
@@ -1480,6 +1485,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       const r = await stub.revokeTree(
         actorOf(auth.actor.name, auth.actor.kind, auth.subject.id),
         CASCADE_BUDGET,
+        true,
         true,
       );
       if (r === false) fail(404, "not found");
