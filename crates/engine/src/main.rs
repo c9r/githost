@@ -343,7 +343,9 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             return respond_json(req, 400, &serde_json::json!({"error": e.to_string()}));
         }
         let cfg = &body_grants(cfg, &body);
-        return respond_api(req, code::handle(cfg, &action, &body));
+        // The class's object limit (EngineDomain's withLimit): what bounds a merge's carried pack.
+        let max_objects = header(&req, "x-githost-max-objects").and_then(|v| v.parse().ok());
+        return respond_api(req, code::handle(cfg, &action, &body, max_objects));
     }
     let (repo, action) = match parts.as_slice() {
         ["repos", repo, action] if valid_repo(repo) => (repo.to_string(), action.to_string()),
