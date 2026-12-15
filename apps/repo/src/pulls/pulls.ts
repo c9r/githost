@@ -301,6 +301,8 @@ interface ReviewThreadVal {
   readonly comments: readonly ReviewCommentVal[];
   /** The thread has more live comments than `comments` holds. */
   readonly more: boolean;
+  /** Its live replies, all told (the root aside): kept with every write, never counted on read. */
+  readonly replies: number;
 }
 
 /** A pending review as its author sees it: the review and its draft comments. */
