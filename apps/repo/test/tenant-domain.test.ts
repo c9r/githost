@@ -1994,6 +1994,18 @@ describe("the feed and reviews, as a reader sees them", () => {
         pull: null,
       }),
     ]);
+    // The merge's pull narrows to one repository the same way.
+    const inRepo = async (repoId: number): Promise<number[]> =>
+      reviewsOf(
+        await ok(
+          t,
+          "GET",
+          "/feed/pull?kind=reviews&filter=all&repoId=" + String(repoId),
+          as("member"),
+        ),
+      ).reviews.map((r) => r.number);
+    expect(await inRepo(REPOS.orgRepo)).toEqual([2, 1]);
+    expect(await inRepo(REPOS.orgRepo + 999)).toEqual([]);
     expect(
       (await call(t, "GET", "/reviews?kind=epic", as("member"))).status,
     ).toBe(400);

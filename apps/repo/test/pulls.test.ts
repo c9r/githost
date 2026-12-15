@@ -344,6 +344,42 @@ describe("pulls: reviews", () => {
 });
 
 describe("pulls: threads and merging", () => {
+  it("puts a reply where the comment it answers is, whatever it says (a missing pull is 404)", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const root = PullsOps.commentOnLine(
+        access,
+        owner,
+        n,
+        { path: "a.ts", line: 1, side: "LEFT", body: "Why?" },
+        T0 + 1,
+      );
+      const reply = PullsOps.commentOnLine(
+        access,
+        agent,
+        n,
+        { path: "", line: 9, body: "Because.", inReplyTo: root.commentId },
+        T0 + 2,
+      );
+      const elsewhere = thrown(() =>
+        PullsOps.commentOnLine(
+          access,
+          agent,
+          n + 1,
+          { path: "", line: 1, body: "?", inReplyTo: root.commentId },
+          T0 + 3,
+        ),
+      ).status;
+      return { reply, elsewhere };
+    });
+    expect([out.reply.path, out.reply.line, out.reply.side]).toEqual([
+      "a.ts",
+      1,
+      "LEFT",
+    ]);
+    expect(out.elsewhere).toBe(404);
+  });
+
   it("resolves a thread, outdates its line on a push, and closes the issue part on merge", async () => {
     const out = await withCollab((access) => {
       const { sql } = access.context;

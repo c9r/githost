@@ -41,6 +41,8 @@ interface ReviewsQuery {
   readonly state: Reviews.Query["state"];
   /** Issues or pull requests only; null: both. */
   readonly kind: Reviews.Query["kind"];
+  /** One repository's; null: every source's. */
+  readonly repoId: number | null;
   readonly cursor: string | null;
   readonly limit: number;
 }
@@ -135,7 +137,7 @@ interface SourcesBody {
   readonly q: string | null;
   /** Reviews only (null otherwise, and then both): issues or pull requests. */
   readonly reviewKind: Reviews.Query["kind"];
-  /** Events only (null otherwise, and then all): one repository's, one actor's. */
+  /** Events and reviews (null otherwise, and then all): one repository's. Events only: one actor's. */
   readonly repoId: number | null;
   readonly actorId: number | null;
   /** ≤ 16; past MAX_CHILD_SOURCES the child splits. */

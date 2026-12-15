@@ -221,7 +221,10 @@ interface ReviewCommentCreate {
   readonly startSide?: DiffSide | undefined;
   /** The engine's diff hunk for the line, computed by the route. */
   readonly diffHunk?: string | undefined;
-  /** A reply: the comment it answers (its thread's root or any reply in it). */
+  /**
+   * A reply: the comment it answers (its thread's root or any reply in it). A reply sits on that
+   * comment's path and line, whatever these say, as GitHub's does.
+   */
   readonly inReplyTo?: number | undefined;
 }
 

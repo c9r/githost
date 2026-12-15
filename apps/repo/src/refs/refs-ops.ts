@@ -6,6 +6,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as RecordOps from "../record/record-ops.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
+import { recordedSession } from "../provenance/session.ts";
 import { can, decidingClaims } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
@@ -110,9 +111,13 @@ async function restoreKept(
     });
   if (current?.oid === kept.oid) return { ref: target, oid: kept.oid };
   const claims = decidingClaims(access.claims);
-  const session =
-    claims !== undefined && "session" in claims ? claims.session : null;
   const subject = answer.subject;
+  const session = recordedSession(
+    context.env.PUBLIC_ORIGIN,
+    null,
+    subject.login,
+    claims !== undefined && "session" in claims ? claims.session : null,
+  );
   return context.storage.transactionSync(() => {
     // Re-read both after the await: expiry, a push or another restore may have run.
     if (RefsSql.selectKept(context.sql, seq) === undefined) notKept();
