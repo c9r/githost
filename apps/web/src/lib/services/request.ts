@@ -10,6 +10,8 @@ import type { Budget } from "../budget";
 import { serviceClaim } from "./claims";
 import { chargeAddress } from "./identity";
 import { reads, type Reads } from "@githost/directory/read";
+import * as RepoClient from "@githost/repo/repo-client";
+import type * as Rest from "@githost/rest/deps";
 
 /** The caller's address as the anonymous limit counts it, and this isolate's memory of those over. */
 export interface Address {
@@ -33,17 +35,25 @@ export interface Services {
   chargeAddress(): Promise<boolean>;
   /** The directory's reads (names for ids, display only), from the browser's read-your-writes bookmark. */
   directory(): Promise<Reads>;
+  /**
+   * What @githost/rest's functions take, for this viewer: auth's and repo's objects with the
+   * viewer's seal, repo's merged reads with web's "reads" claim, the directory and the origin.
+   */
+  rest(): Promise<Rest.Deps>;
 }
 
 export function services(
   env: () => Promise<Env>,
   seal: string | null,
+  /** The viewer's account id; null for a stranger. */
+  viewerId: number | null,
   rid: string,
   budget: Budget,
   address: Address,
   bookmark: string | null,
 ): Services {
   let dir: Reads | undefined;
+  let deps: Promise<Rest.Deps> | undefined;
   let info: Promise<Service.SignInInfo> | undefined;
   const claim = async (
     aud: "repo" | "auth",
@@ -73,6 +83,27 @@ export function services(
         });
       })();
       return info;
+    },
+    rest() {
+      deps ??= (async () => {
+        const e = await env();
+        const token = seal ?? undefined;
+        const repo = { RepoDomain: e.RepoDomain, token };
+        return {
+          origin: e.PUBLIC_ORIGIN,
+          directory: await this.directory(),
+          auth: { AccountDomain: e.AccountDomain, token },
+          tenant: { TenantDomain: e.TenantDomain, token },
+          reads: {
+            RepoService: e.RepoService,
+            token: await claim("repo", "reads"),
+          },
+          repo: { get: (ref) => RepoClient.get(repo, ref.repoId) },
+          inbox: { InboxDomain: e.InboxDomain, token },
+          viewer: viewerId === null ? undefined : { accountId: viewerId },
+        };
+      })();
+      return deps;
     },
     async directory() {
       dir ??= reads((await env()).directory, bookmark ?? undefined);

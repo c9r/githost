@@ -167,6 +167,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // call), or charged to the address when it doesn't verify (lib/services/identity.ts). Of the
   // public pages, only ASKS_WHO's ask.
   let seal: string | null = null;
+  let viewerId: number | null = null;
   if (session !== null && (!isPublic || ASKS_WHO.has(path))) {
     const env = await boundEnv();
     const id = await identify(
@@ -188,6 +189,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       if (id.dropCookie) deleteSessionCookie(ctx.cookies, https);
     } else {
       seal = id.seal;
+      viewerId = id.viewer.accountId;
       ctx.locals.me = {
         name: id.viewer.name,
         kind: id.viewer.kind,
@@ -207,6 +209,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   ctx.locals.services = services(
     boundEnv,
     seal,
+    viewerId,
     rid,
     budget,
     { key: addressKey(ip), over },
