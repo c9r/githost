@@ -2,10 +2,11 @@
 // repo_tenants. repo is their one writer, and this its one module. A create or delete spans D1
 // and the Repo DO, so a row says how far it got: `pending` until the DO is set up (claimRepo, then
 // settleRepo), `deleting` until the DO is gone (markDeleting, then releaseRepo). The sweep finishes
-// what a request left. A repository in its restore window is `deleted` (markDeleted): its name is
-// held and only its owner's deleted list shows it, until restoreRepo makes it ready again or repo's
-// purge releases it (releaseRepo). The sweep leaves deleted rows alone. Every call is keyed by id and idempotent: at-least-once sagas repeat them,
-// and a newer repository under the same name has another id, so it's never touched.
+// what a request left. A repository in its restore window is `deleted` (markDeleted): its name
+// is held and only its owner's deleted list shows it, until restoreRepo makes it ready again or
+// repo's purge releases it (releaseRepo). The sweep leaves deleted rows alone. Every call is keyed
+// by id and idempotent: at-least-once sagas repeat them, and a newer repository under the same name
+// has another id, so it's never touched.
 
 import {
   primary,
@@ -183,7 +184,10 @@ export async function markDeleted(
   return rows.length > 0;
 }
 
-/** A deleted repository is restored: ready again under its name. One subrequest. Whether it changed. */
+/**
+ * A deleted repository is restored: ready again under its name. One subrequest.
+ * Whether it changed.
+ */
 export async function restoreRepo(
   w: Writer,
   id: number,
@@ -373,8 +377,9 @@ function unsettledQuery(
       "SELECT r.id, r.owner_id, r.state, r.at, t.tenant FROM repos r " +
       "LEFT JOIN repo_tenants t ON t.id = r.id " +
       // The state inline (a closed union, never input), so SQLite sees the partial index's terms.
-      `WHERE r.state = '${state}' AND r.state IN ('pending', 'deleting') AND r.at < ? ` +
-      "ORDER BY r.at LIMIT ?",
+      "WHERE r.state = " +
+      (state === "pending" ? "'pending'" : "'deleting'") +
+      " AND r.state IN ('pending', 'deleting') AND r.at < ? ORDER BY r.at LIMIT ?",
     params: [before, SWEEP_ROWS],
   };
 }

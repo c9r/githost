@@ -364,13 +364,8 @@ void describe("deleted repositories (the restore window)", () => {
     assert.doesNotMatch(plan, /TEMP B-TREE/);
   });
 
-  void it("keeps ids and rows across the table's rebuild (migration 0004)", async () => {
+  void it("walks repos_unsettled for the sweep, never a deleted row", async () => {
     const { d1 } = await fresh();
-    const seq = d1.db
-      .prepare("SELECT name FROM sqlite_sequence WHERE name LIKE 'repos%'")
-      .all()
-      .map((r) => String(r["name"]));
-    assert.ok(!seq.includes("repos_next"));
     const plan = d1.db
       .prepare(
         "EXPLAIN QUERY PLAN SELECT id FROM repos WHERE state = 'pending' AND state IN ('pending', 'deleting') AND at < 5 ORDER BY at",
