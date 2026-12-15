@@ -3,6 +3,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/directory/0001-directory.sql";
 import migration0002 from "../../../migrations/directory/0002-order.sql";
+import migration0003 from "../../../migrations/directory/0003-facts.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Directory from "./directory.ts";
@@ -10,6 +11,7 @@ import type * as Directory from "./directory.ts";
 const directoryMigrations: readonly Migration[] = [
   { aspect: "directory", version: 1, name: "directory", sql: migration0001 },
   { aspect: "directory", version: 2, name: "order", sql: migration0002 },
+  { aspect: "directory", version: 3, name: "facts", sql: migration0003 },
 ];
 
 /** A repository as stored: the entry without its owner's login, which accounts or the reader resolves. */
@@ -21,6 +23,19 @@ type RepoRow = {
   readonly createdAt: number;
 };
 
+/** A repository's facts as repo/facts carries them (pushedAt 0: never pushed). */
+type RepoFacts = {
+  readonly repoId: number;
+  readonly description: string | null;
+  readonly defaultBranch: string | null;
+  readonly parentId: number | null;
+  readonly updatedAt: number;
+  readonly pushedAt: number;
+};
+
+/** A repository as a list reads it: the row and its facts. */
+type RepoFull = RepoRow & Omit<RepoFacts, "repoId">;
+
 type AccountRow = {
   readonly accountId: number;
   readonly login: string;
@@ -31,7 +46,8 @@ type AccountRow = {
 
 const REPO_COLUMNS =
   "r.repo_id AS repoId, r.name AS name, r.owner_id AS ownerId, r.visibility AS visibility, " +
-  "r.created_at AS createdAt";
+  "r.created_at AS createdAt, r.description AS description, r.default_branch AS defaultBranch, " +
+  "r.parent_id AS parentId, r.updated_at AS updatedAt, r.pushed_at AS pushedAt";
 /** The same columns, unqualified, for RETURNING. */
 const REPO_RETURNING =
   "repo_id AS repoId, name, owner_id AS ownerId, visibility, created_at AS createdAt";
@@ -41,7 +57,9 @@ const ACCOUNT_COLUMNS =
 function putRepo(sql: SqlStorage, r: RepoRow): RepoRow {
   return sql
     .exec<RepoRow>(
-      "INSERT INTO repos (repo_id, name, owner_id, visibility, created_at) VALUES (?, ?, ?, ?, ?) " +
+      // A new row is as updated as it is created; a restore's or a transfer's keeps its facts,
+      // which repo/facts follows with.
+      "INSERT INTO repos (repo_id, name, owner_id, visibility, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (repo_id) DO UPDATE SET name = excluded.name, owner_id = excluded.owner_id, " +
         "visibility = excluded.visibility, created_at = excluded.created_at RETURNING " +
         REPO_RETURNING,
@@ -50,8 +68,26 @@ function putRepo(sql: SqlStorage, r: RepoRow): RepoRow {
       r.ownerId,
       r.visibility,
       r.createdAt,
+      r.createdAt,
     )
     .one();
+}
+
+/** Repo's facts for a repository listed here; undefined when it isn't. */
+function setFacts(sql: SqlStorage, f: RepoFacts): RepoRow | undefined {
+  return sql
+    .exec<RepoRow>(
+      "UPDATE repos SET description = ?, default_branch = ?, parent_id = ?, updated_at = ?, " +
+        "pushed_at = ? WHERE repo_id = ? RETURNING " +
+        REPO_RETURNING,
+      f.description,
+      f.defaultBranch,
+      f.parentId,
+      f.updatedAt,
+      f.pushedAt,
+      f.repoId,
+    )
+    .toArray()[0];
 }
 
 function renameRepo(
@@ -126,7 +162,7 @@ function selectRepo(sql: SqlStorage, repoId: number): RepoRow | undefined {
 
 /** Where a page of a repository list starts: after this row's key and id, in the list's order. */
 interface RepoKeyset {
-  /** The sort's key: the lowercased name, or created_at. */
+  /** The sort's key: the lowercased name, or a time column. */
   readonly key: string | number;
   readonly repoId: number;
 }
@@ -144,7 +180,7 @@ interface RepoPageQuery {
 }
 
 /** A row of a list: the repository, its owner's login, its sort key, and the reader's rank. */
-type ListedRow = RepoRow & {
+type ListedRow = RepoFull & {
   readonly ownerLogin: string;
   readonly nameLc: string;
   readonly rank: number;
@@ -153,11 +189,13 @@ type ListedRow = RepoRow & {
 const SORT_COLUMNS: Readonly<Record<Directory.RepoSort, string>> = {
   name: "r.name_lc",
   created: "r.created_at",
+  updated: "r.updated_at",
+  pushed: "r.pushed_at",
 };
 
 /**
  * The next `limit` repositories in the list's order, after `after`: a keyset over (key, repo_id),
- * read through repos_by_name or repos_by_created (or their owner-first twins), so a page costs its
+ * read through repos_by_name, _created, _updated or _pushed (or their owner-first twins), so a page costs its
  * rows at any size. The rank is computed per row and filtered by the caller, which bounds its scan.
  */
 function repoPage(sql: SqlStorage, q: RepoPageQuery): ListedRow[] {
@@ -302,8 +340,17 @@ function selectAgentsOf(
     .toArray();
 }
 
-export type { RepoRow, AccountRow, ListedRow, RepoKeyset, RepoPageQuery };
+export type {
+  RepoRow,
+  RepoFacts,
+  RepoFull,
+  AccountRow,
+  ListedRow,
+  RepoKeyset,
+  RepoPageQuery,
+};
 export {
+  setFacts,
   directoryMigrations as migrations,
   REPO_COLUMNS,
   putRepo,

@@ -4,12 +4,14 @@
 // (streamPacks, enginePack) and internal.ts (delete, list), minus the side-band framing, which git
 // does now.
 //
-// Calls, each fixed: concat ≤ MAX_CONCAT R2 gets; tmp 2 (the get, then the delete); delete 1; list 1.
+// Calls, each fixed: concat ≤ MAX_CONCAT R2 gets; tmp 2 (the get, then the delete); delete 1; list 1;
+// put 1.
 
 import type { R2Bucket } from "@cloudflare/workers-types";
 import type { IssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import type { ListPage, Purpose } from "./engine.ts";
+import { readFramed } from "./engine-domain.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
 import { packKey, readEntries, readWhole } from "./packstore.ts";
 import { PackConcat } from "./wire.ts";
@@ -18,6 +20,8 @@ import { PackConcat } from "./wire.ts";
 export const MAX_CONCAT = 8;
 /** Most keys one delete takes (R2's own limit for a batched delete). */
 export const MAX_DELETE = 1000;
+/** Most bytes one put stores: a server-side commit's pack (git's own push cap). */
+export const MAX_PUT = 100 * 1024 * 1024;
 /** Objects a page of the orphan sweep lists. */
 const LIST_PAGE = 1000;
 
@@ -31,6 +35,7 @@ const PURPOSES: Readonly<Record<string, readonly Purpose[]>> = {
   tmp: ["fetch"],
   delete: ["job"],
   list: ["job"],
+  put: ["push"],
 };
 
 /** `/packs/<route>`: the route's answer, or an HttpError thrown. */
@@ -200,6 +205,47 @@ async function deleteKeys(
       throw outside(`${k} isn't one of this repository's packs`);
   if (keys.length > 0) await packs.delete(keys.map(packKey));
   return { deleted: keys.length };
+}
+
+/** A stored pack's key: `<repo>/<name>.pack`, one segment under the prefix. */
+const PACK_KEY = /^[^/]+\/[A-Za-z0-9._-]+\.pack$/;
+
+/**
+ * POST /packs/put: the framed head (PutRequest) verified, then the pack's bytes streamed to R2 at
+ * its key, which must sit under the push grant's write prefix (its own repository) and not exist.
+ */
+export async function putRoute(
+  body: ReadableStream<Uint8Array>,
+  ctx: { packs: R2Bucket; keys: IssuerKeys },
+): Promise<Response> {
+  const { head, rest } = await readFramed(body);
+  const v = await verifyGranted(head, ctx.keys, PURPOSES.put ?? []);
+  const key: unknown = Reflect.get(Object(head), "key");
+  const bytes: unknown = Reflect.get(Object(head), "bytes");
+  if (typeof key !== "string" || !PACK_KEY.test(key))
+    throw bad("Not a pack's key");
+  if (
+    typeof bytes !== "number" ||
+    !Number.isSafeInteger(bytes) ||
+    bytes < 32 ||
+    bytes > MAX_PUT
+  )
+    throw bad(`A put stores 32 to ${String(MAX_PUT)} bytes`);
+  if (v.claim.write === null || prefixOf(key) !== v.claim.write)
+    throw outside(`${key} isn't under the grant's write prefix`);
+  const sized = new FixedLengthStream(bytes);
+  const piped = rest.pipeTo(sized.writable);
+  const stored = await ctx.packs.put(packKey(key), sized.readable, {
+    onlyIf: new Headers({ "If-None-Match": "*" }),
+  });
+  await piped;
+  if (stored === null)
+    throw new HttpError({
+      status: 409,
+      type: "exists",
+      message: `${key} is already stored`,
+    });
+  return Response.json({ key, bytes: stored.size });
 }
 
 /** Where stored packs live in R2 (packstore.ts packKey). */
