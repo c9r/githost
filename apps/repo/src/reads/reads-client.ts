@@ -59,6 +59,7 @@ async function readReviews(
         query({
           filter: q.filter,
           state: q.state,
+          kind: q.kind,
           cursor: q.cursor,
           limit: q.limit,
         }),
@@ -76,7 +77,12 @@ async function readEvents(
       access,
       "GET",
       "/reads/events" +
-        query({ cursor: q.cursor, limit: q.limit, wait: q.wait }),
+        query({
+          cursor: q.cursor,
+          limit: q.limit,
+          after: q.after,
+          wait: q.wait === 0 ? null : q.wait,
+        }),
     )
   ).json<Reads.EventsAnswer>();
 }
@@ -95,6 +101,21 @@ async function readSearch(
   ).json<Reads.SearchAnswer>();
 }
 
+/** `GET /reads/assignable` (a front's `reads`): 404 when the reader can't see the repository. */
+async function readAssignable(
+  access: Reads.Access,
+  q: Reads.AssignableQuery,
+): Promise<Reads.AssignableAnswer> {
+  return (
+    await callReads(
+      access,
+      "GET",
+      "/reads/assignable" +
+        query({ owner: q.owner, name: q.name, q: q.q, limit: q.limit }),
+    )
+  ).json<Reads.AssignableAnswer>();
+}
+
 /** `POST /reads/sources` (repo `sources`): the merge's child. */
 async function readSources(
   access: Reads.Access,
@@ -106,6 +127,7 @@ async function readSources(
 }
 
 export {
+  readAssignable as assignable,
   readEvents as events,
   readRepos as repos,
   readReviews as reviews,

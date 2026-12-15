@@ -1,0 +1,304 @@
+// The tree aspect's DO SQL: TreeChild (the agents this account made) and TreeState (what a
+// revocation still owes its listing and its children), one row made by the migration.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import type { Migration } from "@githost/lib/migrate";
+import migration0001 from "../../migrations/tree/0001-initial.sql";
+import migration0002 from "../../migrations/tree/0002-retire.sql";
+
+/** The tree aspect's migrations, spread into the Domain's list. Append only. */
+const treeMigrations: readonly Migration[] = [
+  { aspect: "tree", version: 1, name: "initial", sql: migration0001 },
+  { aspect: "tree", version: 2, name: "retire", sql: migration0002 },
+];
+
+const STATE_COLUMNS =
+  "listedDirty, markAt, cascadeAt, after, gen, reached, queued, attempt, " +
+  "retirePhase, retireAfter, reposCursor, moved, handed";
+
+/** Where a retirement's hand-back stands. */
+type RetirePhase = "children" | "repos";
+
+/** TreeState as stored. */
+type StateRow = {
+  listedDirty: number;
+  markAt: number;
+  cascadeAt: number | null;
+  after: number;
+  gen: number;
+  reached: number;
+  queued: number;
+  attempt: number;
+  retirePhase: RetirePhase | null;
+  retireAfter: number;
+  reposCursor: string | null;
+  moved: number;
+  handed: number;
+};
+
+/** What a revocation still owes, here. */
+interface TreeState {
+  /** The listing is still to be told the mark as of `markAt`. */
+  readonly listedDirty: boolean;
+  readonly markAt: number;
+  /** A cascade through the children, since when; null when none runs. */
+  readonly cascadeAt: number | null;
+  readonly after: number;
+  readonly gen: number;
+  readonly reached: number;
+  readonly queued: boolean;
+  readonly attempt: number;
+  /** A retirement's hand-back while it runs: its phase, null when none runs. */
+  readonly retirePhase: RetirePhase | null;
+  /** Children with ids past this are still to move up. */
+  readonly retireAfter: number;
+  /** The owner's Tenant's listing cursor for the next page of repositories; null: the first. */
+  readonly reposCursor: string | null;
+  readonly moved: number;
+  readonly handed: number;
+}
+
+function fromRow(row: StateRow): TreeState {
+  return {
+    listedDirty: row.listedDirty === 1,
+    markAt: row.markAt,
+    cascadeAt: row.cascadeAt,
+    after: row.after,
+    gen: row.gen,
+    reached: row.reached,
+    queued: row.queued === 1,
+    attempt: row.attempt,
+    retirePhase: row.retirePhase,
+    retireAfter: row.retireAfter,
+    reposCursor: row.reposCursor,
+    moved: row.moved,
+    handed: row.handed,
+  };
+}
+
+function selectState(sql: SqlStorage): TreeState {
+  return fromRow(
+    sql
+      .exec<StateRow>(
+        "SELECT " + STATE_COLUMNS + " FROM TreeState WHERE id = 1",
+      )
+      .one(),
+  );
+}
+
+/** The listing is to be told the account's mark as of `at`. */
+function markListed(sql: SqlStorage, at: number): TreeState {
+  return fromRow(
+    sql
+      .exec<StateRow>(
+        "UPDATE TreeState SET listedDirty = 1, markAt = ? WHERE id = 1 RETURNING " +
+          STATE_COLUMNS,
+        at,
+      )
+      .one(),
+  );
+}
+
+/** The listing was told the mark as of `at`: clean, unless a newer mark came meanwhile. */
+function clearListed(sql: SqlStorage, at: number): void {
+  sql
+    .exec(
+      "UPDATE TreeState SET listedDirty = 0 WHERE id = 1 AND markAt = ? RETURNING id",
+      at,
+    )
+    .toArray();
+}
+
+/** A cascade starts at `at`, from the first child, unless one runs already. */
+function startCascade(sql: SqlStorage, at: number): TreeState {
+  return fromRow(
+    sql
+      .exec<StateRow>(
+        "UPDATE TreeState SET cascadeAt = coalesce(cascadeAt, ?), " +
+          "after = CASE WHEN cascadeAt IS NULL THEN 0 ELSE after END, " +
+          "reached = CASE WHEN cascadeAt IS NULL THEN 0 ELSE reached END " +
+          "WHERE id = 1 RETURNING " +
+          STATE_COLUMNS,
+        at,
+      )
+      .one(),
+  );
+}
+
+/** A child joined at `childId` while a cascade runs: the cursor goes back before it. */
+function rewindCascade(sql: SqlStorage, childId: number): void {
+  sql
+    .exec(
+      "UPDATE TreeState SET after = min(after, ?), gen = gen + 1 WHERE id = 1 AND cascadeAt IS NOT NULL RETURNING id",
+      childId - 1,
+    )
+    .toArray();
+}
+
+/**
+ * A page of the cascade done: the cursor at `after` unless a child joined meanwhile (`gen` moved,
+ * and the rewound cursor wins), `reached` more revoked; the cascade ends when no child is past it.
+ */
+function advanceCascade(
+  sql: SqlStorage,
+  page: {
+    readonly after: number;
+    readonly gen: number;
+    readonly reached: number;
+  },
+): TreeState {
+  const state = selectState(sql);
+  const after =
+    state.gen === page.gen ? page.after : Math.min(page.after, state.after);
+  const more =
+    sql
+      .exec("SELECT childId FROM TreeChild WHERE childId > ? LIMIT 1", after)
+      .toArray().length > 0;
+  return fromRow(
+    sql
+      .exec<StateRow>(
+        "UPDATE TreeState SET after = ?, reached = reached + ?, " +
+          "cascadeAt = CASE WHEN ? THEN cascadeAt ELSE NULL END WHERE id = 1 RETURNING " +
+          STATE_COLUMNS,
+        after,
+        page.reached,
+        more ? 1 : 0,
+      )
+      .one(),
+  );
+}
+
+/** A retirement's hand-back starts with the children, unless it runs or ran already. */
+function startRetire(sql: SqlStorage): void {
+  sql
+    .exec(
+      "UPDATE TreeState SET retirePhase = 'children', retireAfter = 0, reposCursor = NULL, " +
+        "moved = 0, handed = 0 WHERE id = 1 AND retirePhase IS NULL AND moved = 0 AND handed = 0 " +
+        "RETURNING id",
+    )
+    .toArray();
+}
+
+/** A child joined a retired account at `childId`: it's moved up too, the cursor going back before it. */
+function rewindRetire(sql: SqlStorage, childId: number): void {
+  sql
+    .exec(
+      "UPDATE TreeState SET retirePhase = 'children', retireAfter = min(retireAfter, ?) " +
+        "WHERE id = 1 RETURNING id",
+      childId - 1,
+    )
+    .toArray();
+}
+
+/**
+ * A page of children moved up: the cursor at `after` (never past a rewind meanwhile), `moved` more;
+ * the repositories come next when no child is past it.
+ */
+function advanceRetireChildren(
+  sql: SqlStorage,
+  page: {
+    readonly from: number;
+    readonly after: number;
+    readonly moved: number;
+  },
+): void {
+  const state = selectState(sql);
+  // A child that joined meanwhile rewound the cursor below where this page started: keep it.
+  const after = state.retireAfter < page.from ? state.retireAfter : page.after;
+  const more =
+    sql
+      .exec("SELECT childId FROM TreeChild WHERE childId > ? LIMIT 1", after)
+      .toArray().length > 0;
+  sql
+    .exec(
+      "UPDATE TreeState SET retireAfter = ?, moved = moved + ?, " +
+        "retirePhase = CASE WHEN ? THEN 'children' ELSE 'repos' END WHERE id = 1 RETURNING id",
+      after,
+      page.moved,
+      more ? 1 : 0,
+    )
+    .toArray();
+}
+
+/** A page of repositories handed back: the next cursor, `handed` more; done at the last page. */
+function advanceRetireRepos(
+  sql: SqlStorage,
+  page: { readonly next: string | null; readonly handed: number },
+): void {
+  sql
+    .exec(
+      "UPDATE TreeState SET reposCursor = ?, handed = handed + ?, " +
+        "retirePhase = CASE WHEN retirePhase = 'children' THEN 'children' " +
+        "WHEN ? IS NULL THEN NULL ELSE 'repos' END WHERE id = 1 RETURNING id",
+      page.next,
+      page.handed,
+      page.next,
+    )
+    .toArray();
+}
+
+/** Whether a tree/step message is queued: set it, and the failures in a row before the next. */
+function setQueued(sql: SqlStorage, queued: boolean, attempt: number): void {
+  sql
+    .exec(
+      "UPDATE TreeState SET queued = ?, attempt = ? WHERE id = 1 RETURNING id",
+      queued ? 1 : 0,
+      attempt,
+    )
+    .toArray();
+}
+
+/** Record a child; whether it's new here. */
+function insertChild(sql: SqlStorage, childId: number, at: number): boolean {
+  return (
+    sql
+      .exec(
+        "INSERT INTO TreeChild (childId, addedAt) VALUES (?, ?) ON CONFLICT (childId) DO NOTHING RETURNING childId",
+        childId,
+        at,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** Drop a child; whether it was here. */
+function deleteChild(sql: SqlStorage, childId: number): boolean {
+  return (
+    sql
+      .exec(
+        "DELETE FROM TreeChild WHERE childId = ? RETURNING childId",
+        childId,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** The children past `after`, by id, at most `limit`. */
+function pageChildren(sql: SqlStorage, after: number, limit: number): number[] {
+  return sql
+    .exec<{ childId: number }>(
+      "SELECT childId FROM TreeChild WHERE childId > ? ORDER BY childId LIMIT ?",
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.childId);
+}
+
+export type { RetirePhase, TreeState as State };
+export {
+  treeMigrations as migrations,
+  advanceCascade,
+  advanceRetireChildren,
+  advanceRetireRepos,
+  clearListed,
+  deleteChild,
+  insertChild,
+  markListed,
+  pageChildren,
+  rewindCascade,
+  rewindRetire,
+  selectState,
+  setQueued,
+  startCascade,
+  startRetire,
+};

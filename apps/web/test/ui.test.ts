@@ -92,6 +92,9 @@ function findChrome() {
   return candidates.find((p) => p !== undefined && existsSync(p));
 }
 
+/** The notification page's subrequests: identify, the unread count, and two Inbox reads each with the directory's names. */
+const SUBREQUESTS_NOTIFICATIONS = "6";
+
 const PAGES: readonly (readonly [path: string, heading: string])[] = [
   // Signed in, as every page here is visited: the sign-in page says so instead.
   ["/signin", "already signed in"],
@@ -102,6 +105,7 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/connect?error=invalid_client", "Can't connect this app"],
   ["/settings/connections", "Connections"],
   ["/settings/sign-in", "Sign-in methods"],
+  ["/settings/profile", "Profile"],
   ["/settings/instance/sign-in?claimed=1", "Instance sign-in"],
   ["/", "Home"],
   ["/repos", "Repositories"],
@@ -109,6 +113,9 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/agents", "Users and agents"],
   ["/agents/builder-1", "builder-1"],
   ["/activity", "Activity"],
+  ["/notifications", "Notifications"],
+  ["/notifications?view=all", "Notifications"],
+  ["/notifications/42", "Message from grace"],
   ["/agents/builder-1?confirm=rotate", "builder-1"],
   ["/agents/builder-1?confirm=revoke", "builder-1"],
   ["/agents/old-bot", "old-bot"],
@@ -260,7 +267,11 @@ after(async () => {
  * pending page skips, naming it, and runs again once its area is ported.
  */
 async function pendingAt(path: string): Promise<string | undefined> {
-  const res = await fetch(base + path, { redirect: "manual" });
+  // As the pages here are visited: signed in (a stranger at / gets the front page instead).
+  const res = await fetch(base + path, {
+    headers: { cookie: `githost_session=${SESSION}` },
+    redirect: "manual",
+  });
   await res.body?.cancel();
   return res.headers.get("x-githost-pending") ?? undefined;
 }
@@ -472,6 +483,88 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("the inbox groups threads by repository, with messages apart, in a fixed number of calls", async () => {
+    const res = await fetch(`${base}/notifications?view=all`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    // The pull's thread opens the pull, under its repository's group.
+    assert.match(page, /<h2 id="g-atlas"[^>]*><a href="\/acceptance\/atlas"/);
+    assert.match(
+      page,
+      /href="\/acceptance\/atlas\/pull\/3"[^>]*>(?:<span class="sr-only"[^>]*>Unread: <\/span>)?Quote-aware CSV parsing/,
+    );
+    // grace's message is read here, and the account notice links where it points.
+    assert.match(
+      page,
+      /href="\/notifications\/42"[^>]*>(?:<span class="sr-only"[^>]*>Unread: <\/span>)?Can you look at the parser\?/,
+    );
+    assert.match(page, /Quoted fields with commas split in two\./);
+    assert.match(page, /href="\/settings\/billing"/);
+    // identify, the unread count, and two reads of the Inbox each with the directory's names.
+    assert.equal(
+      res.headers.get("x-githost-web-subrequests"),
+      SUBREQUESTS_NOTIFICATIONS,
+    );
+  });
+
+  void test("a message thread opens here; any other thread opens its subject", async () => {
+    const message = await fetch(`${base}/notifications/42`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(message.status, 200);
+    assert.match(
+      await message.text(),
+      /Quoted fields with commas split in two\./,
+    );
+    const pull = await fetch(`${base}/notifications/41`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+      redirect: "manual",
+    });
+    assert.equal(pull.status, 303);
+    assert.match(
+      pull.headers.get("location") ?? "",
+      /^\/acceptance\/atlas\/pull\/3$/,
+    );
+    const gone = await fetch(`${base}/notifications/999`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(gone.status, 404);
+  });
+
+  void test("mark as seen moves the feed marker, in one call, and comes back home", async () => {
+    const res = await fetch(`${base}/seen`, {
+      method: "POST",
+      body: new URLSearchParams({ at: String(Date.UTC(2026, 11, 9)) }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.equal(res.status, 303);
+    assert.match(
+      res.headers.get("location") ?? "",
+      /^\/\?done=Marked\+as\+seen/,
+    );
+    // identify, the unread count, and the Inbox's mark.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "3");
+  });
+
+  void test("signed out, / is the front page, in the instance's name", async () => {
+    const res = await fetch(`${base}/`);
+    const page = await res.text();
+    assert.equal(res.status, 200);
+    assert.match(
+      page,
+      /<p class="hero-sub"[^>]*>They work together in one git repository/,
+    );
+    // Joining is closed (no provider), so the front offers sign-in only.
+    assert.doesNotMatch(page, /Get started/);
+  });
+
   void test("Branches shows the open pull request from each branch", async () => {
     const page = await (
       await fetch(`${base}/acceptance/atlas/branches`, {
@@ -516,6 +609,12 @@ void describe("server rendering", () => {
     assert.match(closed, /href="\/acceptance\/atlas\/issues\/4"/);
     const byAgent = await get("?assignee=ada%2Fbuilder-1");
     assert.match(byAgent, /href="\/acceptance\/atlas\/issues\/5"/);
+    // More people than one directory lookup takes: one batch names them all, the unknown by id.
+    const crowd = await fetch(`${base}/acceptance/atlas/issues?label=crowd`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(crowd.status, 200);
+    assert.match(await crowd.text(), /Crowd 59/);
     const byNoOne = await get("?assignee=nobody-here");
     assert.doesNotMatch(byNoOne, /href="\/acceptance\/atlas\/issues\/5"/);
   });
@@ -531,6 +630,12 @@ void describe("server rendering", () => {
       /<p>On it: an empty file is zero rows, not an error\.<\/p>/,
     );
     assert.match(page, /ada\/builder-1/);
+    // The timeline draws the assignment, and the header counts the open pull requests.
+    assert.match(page, /assigned/);
+    assert.match(
+      page,
+      /<span class="sr-only">, <\/span>2<span class="sr-only"> open<\/span>/,
+    );
     const pull = await fetch(`${base}/acceptance/atlas/issues/3`, {
       headers: { cookie: `githost_session=${SESSION}` },
       redirect: "manual",
@@ -633,6 +738,34 @@ void describe("server rendering", () => {
     );
     assert.equal(zip.headers.get("set-cookie"), null);
     await zip.arrayBuffer();
+  });
+
+  void test("the profile reads and writes the viewer's own Account on auth", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const page = await (
+      await fetch(`${base}/settings/profile`, { headers: { cookie } })
+    ).text();
+    assert.match(page, /Ada Lovelace/);
+    assert.match(page, />Administrator</);
+    assert.match(page, /Writes the first programs\./);
+    const save = (bio: string) =>
+      fetch(`${base}/settings/profile`, {
+        method: "POST",
+        body: new URLSearchParams({ name: "Ada", bio }),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const saved = await save("Counts things.");
+    assert.equal(saved.status, 303);
+    assert.match(saved.headers.get("location") ?? "", /done=Your\+profile/);
+    // auth's refusal of a bio past its bound comes back as the page's flash, not an error page.
+    const refused = await save("x".repeat(161));
+    assert.equal(refused.status, 303);
+    assert.match(refused.headers.get("location") ?? "", /failed=Not\+saved/);
   });
 
   void test("the sign-in settings read auth: linked identities, and the instance's settings for an administrator", async () => {

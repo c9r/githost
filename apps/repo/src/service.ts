@@ -1,6 +1,7 @@
 // repo's service scope (backend-service): RepoService, what the fronts call when no Domain is
 // addressed by the path. Each aspect's service routes are dispatched by their first segment;
 // routes.ts's SERVICE_ROUTES lists them with what each accepts and its bound.
+import type { MessageBatch } from "@cloudflare/workers-types";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
@@ -10,6 +11,7 @@ import type { Env } from "./cloudflare.ts";
 import { routeCodeService } from "./code/code-service.ts";
 import { routeGitService } from "./git/git-service.ts";
 import { engineFromEnv, type EnginePort } from "./packs/engine-port.ts";
+import * as PackJobs from "./packs/jobs-queue.ts";
 import { routeReadsService } from "./reads/reads-service.ts";
 import { portsFromEnv } from "./repo/ports.ts";
 import { routeReposService } from "./repo/repo-service.ts";
@@ -81,9 +83,29 @@ async function handleRepoService(
 
 class RepoService extends WorkerEntrypoint<Env> {
   override async fetch(request: Request): Promise<Response> {
+    // Resolved only when the reads call their child: nothing else needs it.
+    const ctx: unknown = this.ctx;
     return await handleRepoService(request, this.env, {
-      self: selfOf(this.ctx.exports),
+      self: {
+        fetch: async (input, init) => {
+          const self = selfOf(ctx);
+          // Never in the same invocation here: the child's calls would count against this one's.
+          if (self === null)
+            throw new Error("RepoService: no RepoService in ctx.exports");
+          return self.fetch(input, init);
+        },
+      },
     });
+  }
+
+  /** The queues repo consumes (routes.ts's CONSUMERS), by name. */
+  override async queue(batch: MessageBatch<unknown>): Promise<void> {
+    switch (batch.queue) {
+      case "githost-pack-jobs":
+        return await PackJobs.processBatch(this.env, batch);
+      default:
+        console.warn("repo: no consumer for queue " + batch.queue);
+    }
   }
 }
 
@@ -98,15 +120,19 @@ function isFetcher(v: unknown): v is DomainStub {
 /**
  * ctx.exports' RepoService, read with a check (as the gateway's loopback.ts): without GlobalProps,
  * workers-types types ctx.exports as {}. A call through it is a subrequest of its own, so the
- * reads' child gets its own budget.
+ * reads' child gets its own budget. Null where the runtime gives no such export (index.ts must
+ * export RepoService by name): only the reads fail then, never the rest of the service.
  */
-function selfOf(exports: object): DomainStub {
+function selfOf(ctx: unknown): DomainStub | null {
+  const exports: unknown =
+    typeof ctx === "object" && ctx !== null
+      ? Reflect.get(ctx, "exports")
+      : undefined;
+  if (typeof exports !== "object" || exports === null) return null;
   const v: unknown = Reflect.get(exports, "RepoService");
   const f: unknown =
     typeof v === "function" ? Reflect.apply(v, undefined, [{ props: {} }]) : v;
-  if (!isFetcher(f))
-    throw new Error("RepoService: no RepoService in ctx.exports");
-  return f;
+  return isFetcher(f) ? f : null;
 }
 
 export type { ServicePorts };

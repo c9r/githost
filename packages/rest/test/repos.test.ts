@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { HttpError } from "@githost/lib/http-error";
-import { BOUNDS, getRepo } from "../src/repos.ts";
+import { BOUNDS, getRepo, getRepoById } from "../src/repos.ts";
 import {
   BLANK,
   HUBBER,
@@ -72,5 +72,22 @@ void describe("getRepo", () => {
         e instanceof HttpError && e.status === 404 && e.type === "not-found",
     );
     within(counts, BOUNDS.getRepo, 1);
+  });
+});
+
+void describe("getRepoById", () => {
+  void it("answers the repository by its id, as by its name", async () => {
+    const { deps, counts } = world(mona);
+    const a = await getRepoById(deps, WEB);
+    assert.equal(a.repository.full_name, "hubber/web");
+    assert.equal(a.version, "7");
+    within(counts, BOUNDS.getRepoById, 2);
+  });
+  void it("answers 404 for an id the directory doesn't have", async () => {
+    const { deps } = world(mona);
+    await assert.rejects(
+      getRepoById(deps, 424242),
+      (e) => e instanceof HttpError && e.status === 404,
+    );
   });
 });

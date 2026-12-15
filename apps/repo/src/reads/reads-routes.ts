@@ -30,7 +30,7 @@ const READS_ROUTES: readonly Route[] = [
     accepts: [service(FRONTS, "reads")],
     subrequests: 8,
     summary:
-      "The reader's events, merged (?cursor=&limit=&wait=): 4 for the first read and 2 per later probe (3 probes). 410 cursor-gone outside the window.",
+      "The reader's events, merged, newest first (?cursor=&limit=; &wait= with the tail): 4 for a page, and with the long-poll 2 per later probe (3 probes). 410 cursor-gone outside the window.",
   },
   {
     aspect: "reads",
@@ -40,6 +40,15 @@ const READS_ROUTES: readonly Route[] = [
     subrequests: 4,
     summary:
       "Repository search over the reader's home and sources (?q=&cursor=&limit=).",
+  },
+  {
+    aspect: "reads",
+    method: "GET",
+    path: "/reads/assignable",
+    accepts: [service(FRONTS, "reads")],
+    subrequests: 4,
+    summary:
+      "A repository's assignee picker (?owner=&name=&q=&limit=): the directory's repository (and an agent owner's person), its Tenant's ids, the directory's names.",
   },
   {
     aspect: "reads",
