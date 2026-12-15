@@ -11,7 +11,7 @@ import type {
   DurableObjectStub,
   SqlStorage,
 } from "@cloudflare/workers-types";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   CodeAction,
   CodeActions,
@@ -399,7 +399,11 @@ const OTHER = user(OTHER_ID, "other");
 describe("RepoService POST /git/receive", () => {
   it("commits a push whose claim expired while its pack uploaded, and only on that claim", async () => {
     const r = await repository("private");
-    // git's claim lives 1 s here; the pack takes longer than that and the 5 s skew together.
+    // git's claim lives 1 s here; the pack moves the clock past that and the 5 s skew together.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const seal = await testSeal({
       iss: "auth",
       key: TEST_KEYS.authPrivate,
@@ -424,7 +428,7 @@ describe("RepoService POST /git/receive", () => {
       domain: {
         ...engine.domain,
         receivePack: async (access, head, pack) => {
-          await new Promise((resolve) => setTimeout(resolve, 6_500));
+          vi.setSystemTime(Date.now() + 7_000);
           // Another expired claim, naming this receive, isn't let in late.
           const [row] = await sql(r.repoId, (q) =>
             q.exec<{ id: string }>("SELECT id FROM receives").toArray(),
@@ -459,7 +463,7 @@ describe("RepoService POST /git/receive", () => {
       report: { unpack: "ok", refs: [{ ref: "refs/heads/main", ok: true }] },
     });
     expect(late).toBe(401);
-  }, 30_000);
+  });
 
   it("creates a branch: the engine is granted the push, the ref and the pack are recorded, and the usage settles", async () => {
     const r = await repository("private");
@@ -1548,7 +1552,11 @@ describe("RepoService /imports", () => {
 
   it("commits an import whose claim expired while the engine imported it, and only on that claim", async () => {
     const r = await repository("private");
-    // api's claim lives 1 s here; the engine's import takes longer than that and the 5 s skew.
+    // api's claim lives 1 s here; the engine's import moves the clock past that and the 5 s skew.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const claim = await importClaim(OWNER, 1_000);
     const other = await importClaim(OWNER, -10_000);
     const main = { ref: "refs/heads/main", oid: A };
@@ -1559,7 +1567,7 @@ describe("RepoService /imports", () => {
       domain: {
         ...engine.domain,
         importPack: async (access, req) => {
-          await new Promise((resolve) => setTimeout(resolve, 6_500));
+          vi.setSystemTime(Date.now() + 7_000);
           // Another expired claim, naming this import's receive, isn't let in late.
           const [row] = await sql(r.repoId, (q) =>
             q.exec<{ id: string }>("SELECT id FROM receives").toArray(),
@@ -1610,7 +1618,7 @@ describe("RepoService /imports", () => {
     expect(
       await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/main")?.oid),
     ).toBe(A);
-  }, 30_000);
+  });
 
   it("refuses an update the caller's role doesn't allow, all or nothing, and a reader's start", async () => {
     const r = await repository("private", [["refs/heads/main", A]]);
