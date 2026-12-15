@@ -249,6 +249,26 @@ async function refused(p: Promise<unknown>): Promise<number> {
   throw new Error("expected a refusal");
 }
 
+/** The record pass after writes: a diff at main's tip that changes nothing more. */
+async function caughtUp(
+  access: Repo.ContextAccess,
+  fake: Fake,
+  at: number,
+): Promise<void> {
+  const tip = RefsSql.select(access.context.sql, "refs/heads/main")?.oid ?? A;
+  fake.records.push(
+    first(tip, {
+      sig: "sig-1",
+      built_from: tip,
+      sources: {},
+      at: SECOND,
+      files: [],
+      mode: "diff",
+    }),
+  );
+  await RecordOps.compute(access, at);
+}
+
 /** What the branch holds after a write, as the engine will read it next. */
 async function keep(fake: Fake, path: string, text: string): Promise<void> {
   fake.files.set(path, { text, oid: await blobOid(text) });
@@ -501,6 +521,17 @@ describe("record: writes", () => {
         await open("Shrink the logo", "doing", T0 + 2_100),
       ];
       const todo = await open("Write the docs", "todo", T0 + 2_200);
+      // The index hasn't read the branch since those commits: a rename could miss issues.
+      const behind = await refused(
+        RecordWrites.changeColumns(
+          access,
+          owner(),
+          "",
+          { from: "doing", to: "active" },
+          T0 + 2_250,
+        ),
+      );
+      await caughtUp(access, fake, T0 + 2_260);
       const taken = await refused(
         RecordWrites.changeColumns(
           access,
@@ -527,6 +558,7 @@ describe("record: writes", () => {
         { add: "review", before: null },
         T0 + 2_400,
       );
+      await caughtUp(access, fake, T0 + 2_450);
       const renamed = await RecordWrites.changeColumns(
         access,
         owner(),
@@ -543,6 +575,7 @@ describe("record: writes", () => {
           limit: 30,
         }).items.find((f) => f.path === path)?.state;
       return {
+        behind,
         taken,
         missing,
         added,
@@ -551,6 +584,7 @@ describe("record: writes", () => {
         states: [...doing, todo].map(state),
       };
     });
+    expect(out.behind).toBe(409);
     expect(out.taken).toBe(422);
     expect(out.missing).toBe(404);
     // Without a file of its own, the root's columns go to a new schema.yaml in its issue folder.
@@ -565,8 +599,61 @@ describe("record: writes", () => {
       moved: 2,
     });
     // One read and one commit each.
-    expect(out.calls).toEqual(["blobs", "dirs", "put", "blobs", "dirs", "put"]);
+    expect(out.calls).toEqual([
+      "blobs",
+      "dirs",
+      "put",
+      "record",
+      "blobs",
+      "dirs",
+      "put",
+    ]);
     expect(out.states).toEqual(["active", "active", "todo"]);
+  });
+
+  it("won't write over a schema file of the project's own that doesn't read", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [
+        first(A, {
+          sig: "sig-1",
+          built_from: A,
+          sources: {},
+          at: SECOND,
+          files: [
+            {
+              path: "issues/schema.yaml",
+              project: "",
+              kind: "issue_schema",
+              title: "",
+              front: {},
+              body: "properties: [",
+              body_truncated: false,
+            },
+          ],
+          mode: "page",
+          next: null,
+          truncated: false,
+        }),
+      ],
+      calls: [],
+    };
+    const status = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      return refused(
+        RecordWrites.changeColumns(
+          access,
+          owner(),
+          "",
+          { add: "review", before: null },
+          T0 + 2_000,
+        ),
+      );
+    });
+    expect(status).toBe(422);
   });
 
   it("writes a schema's columns in place: YAML keeps its comments, JSON is rewritten", () => {
