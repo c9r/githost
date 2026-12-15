@@ -7309,7 +7309,7 @@ describe("an agent an agent made", () => {
     ).toMatchObject({ repos: [{ repoId: REPOS.orgRepo, role: "read" }] });
   });
 
-  it("keeps what it made within its own limits once it retires: shut out stays out, a lower role stays lower", async () => {
+  it("keeps what it made shut out once it retires, and leaves it no role of its own", async () => {
     await desk();
     await made(WORKER, [A.agent, A.person]);
     const CHILD = WORKER + 1;
@@ -7319,24 +7319,22 @@ describe("an agent an agent made", () => {
     await give(home, REPOS.personRepo, WORKER, "read");
     await takeOff(home, DESK, WORKER);
     const up = [A.agent, A.person];
-    await deliver(home, { kind: "account", id: CHILD }, [
-      { type: "account/chain", seq: 4, at: 0, accountId: CHILD, chain: up },
-    ]);
+    expect(
+      await role(home, REPOS.personRepo, CHILD, [WORKER, A.agent, A.person]),
+    ).toBe("read");
+    const moved = (seq: number, chain: readonly number[]): Promise<unknown> =>
+      deliver(home, { kind: "account", id: CHILD }, [
+        { type: "account/chain", seq, at: 0, accountId: CHILD, chain },
+      ]);
+    await moved(4, up);
     expect(await role(home, DESK, CHILD, up)).toBe(null);
-    expect(await role(home, REPOS.personRepo, CHILD, up)).toBe("read");
-    // Up to a person: what it had through its makers is gone, and nothing is given in its place.
-    const SIBLING = WORKER + 2;
-    await made(SIBLING, [WORKER, A.person]);
-    await deliver(home, { kind: "account", id: SIBLING }, [
-      {
-        type: "account/chain",
-        seq: 4,
-        at: 0,
-        accountId: SIBLING,
-        chain: [A.person],
-      },
-    ]);
-    expect(await role(home, REPOS.personRepo, SIBLING, [A.person])).toBe(null);
+    // The departed one's role limits it no more: it has its maker's, for as long as its maker does.
+    expect(await role(home, REPOS.personRepo, CHILD, up)).toBe("write");
+    await takeOff(home, REPOS.personRepo, A.agent);
+    expect(await role(home, REPOS.personRepo, CHILD, up)).toBe(null);
+    // Up to a person: what it had through its makers is gone, and nothing was left in its place.
+    await moved(5, [A.person]);
+    expect(await role(home, REPOS.personRepo, CHILD, [A.person])).toBe(null);
   });
 
   it("leaves the lists when it's retired", async () => {

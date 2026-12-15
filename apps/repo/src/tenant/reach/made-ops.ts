@@ -114,9 +114,10 @@ function rankOn(
 }
 
 /**
- * account/chain at its home: kept when an agent made it, and forgotten otherwise. An agent that
- * left the chain (it retired, and what it made moved up) limited this one by its own roles and
- * where it was shut out: those limits stay, so nobody's reach here grows by someone retiring.
+ * account/chain at its home: kept when an agent made it, and forgotten otherwise. Where an agent
+ * that left the chain (it retired, and what it made moved up) was shut out, this one stays out. The
+ * departed one's roles limit it no more: copied here they'd be roles of its own, and could outlast
+ * its makers'. So it may reach more than before, never more than what's still above it allows.
  */
 function chained(
   context: Tenant.Context,
@@ -129,8 +130,7 @@ function chained(
     const left = agentsAbove(ids(kept.chain)).filter(
       (id) => !chain.includes(id),
     );
-    for (const id of left)
-      MadeSql.keepLimits(context.sql, id, accountId, anchorId !== undefined);
+    for (const id of left) MadeSql.keepShutOut(context.sql, id, accountId);
     if (left.length > 0) ReachAskersOps.changed(context);
   }
   if (chain === null || anchorId === undefined) {

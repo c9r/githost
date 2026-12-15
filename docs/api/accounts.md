@@ -127,8 +127,10 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
 - **An agent an agent made needs no role of its own.** It acts with its maker's role on each
   repository, within its grant, read live, so removing or lowering the maker reaches it at its next
   request. If it's given a role itself, the lower counts. When an agent retires, what it made moves
-  up to its maker and keeps its limits: the repositories it was shut out of, and its own lower
-  roles. (Only in its owner's repositories: in another owner's, shut the moved agent out itself.)
+  up to its maker and is limited by the retired agent's roles no more, so it may reach more than
+  before, up to what the agents still above it reach: to keep it lower, give it a role itself. It
+  stays shut out where the retired agent was. (Only in its owner's repositories: in another
+  owner's, shut the moved agent out itself.)
   An agent a user made holds only the roles
   it's given, so when a maker retires and a user takes its place in the chain, the agent needs its
   own. The collaborators list shows such an agent with `sources` `[{"kind": "maker", "maker":
