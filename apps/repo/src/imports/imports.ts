@@ -78,10 +78,14 @@ interface Asked {
   readonly new: string;
 }
 
-/** POST /imports/:id/finish: the parts to complete, and the ids the import must provide. */
+/**
+ * POST /imports/:id/finish: the parts to complete, the ids the import must provide, and the
+ * updates asked (null: the bundle's own refs).
+ */
 interface ImportFinish {
   readonly parts: readonly UploadedPart[];
   readonly tips: readonly string[];
+  readonly asked: readonly Asked[] | null;
 }
 
 /** POST /imports/:id/finish's answer: the receive opened, and the engine's call. */
@@ -90,10 +94,15 @@ interface ImportFinished {
   readonly engine: ImportRequest;
 }
 
-/** POST /imports/:id/commit: what the engine answered, and the updates asked (null: the bundle's). */
+/**
+ * POST /imports/:id/commit: what the engine answered, and the updates asked (null: the bundle's).
+ * `asked`'s olds and `current` are the ones finish sent the engine, so a ref applies against the
+ * value its checks saw; a ref in neither is read now.
+ */
 interface ImportCommit {
   readonly receive: string;
   readonly asked: readonly Asked[] | null;
+  readonly current: readonly (readonly [string, string])[];
   readonly refs: readonly { readonly ref: string; readonly oid: string }[];
   readonly outcome: ReceiveOutcome;
 }
