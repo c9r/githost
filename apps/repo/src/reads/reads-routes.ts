@@ -30,7 +30,7 @@ const READS_ROUTES: readonly Route[] = [
     accepts: [service(FRONTS, "reads")],
     subrequests: 8,
     summary:
-      "The reader's events, merged (?cursor=&limit=&wait=): 4 for the first read and 2 per later probe (3 probes). 410 cursor-gone outside the window.",
+      "The reader's events, merged, newest first (?cursor=&limit=; &wait= with the tail): 4 for a page, and with the long-poll 2 per later probe (3 probes). 410 cursor-gone outside the window.",
   },
   {
     aspect: "reads",

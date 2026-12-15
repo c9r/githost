@@ -19,6 +19,7 @@ import { FRONTS } from "@githost/lib/route-table";
 import { nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { mintRepoSeal } from "../repo/mint.ts";
+import type * as Directory from "../tenant/directory/directory.ts";
 import type * as Feed from "../tenant/feed/feed.ts";
 import type * as Reviews from "../tenant/reviews/reviews.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
@@ -131,7 +132,38 @@ function oneOf<T extends string>(
  * One merged page of `kind` for the reader: the home's sources (1 call), then the child's pages
  * (1 call), merged. Sources that are done aren't read again.
  */
-async function mergedPage<T>(
+/** How one kind merges: its items in a source's pull, the merge, and a source's own cursor from its position. */
+interface Kind<T, R> {
+  readonly pick: (p: Feed.PullAnswer) => readonly T[] | undefined;
+  readonly merge: (
+    pages: readonly Merge.SourcePage<T>[],
+    before: Merge.Positions,
+    limit: number,
+  ) => { readonly items: R[]; readonly positions: Map<number, Merge.Position> };
+  readonly sourceCursor: (position: Merge.Position) => string | null;
+}
+
+const REPOS_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
+  pick: (p) => p.repos,
+  merge: (pages, before, limit) =>
+    Merge.mergePages(Merge.REPOS, pages, before, limit),
+  sourceCursor: (p) => p,
+};
+
+const REVIEWS_KIND: Kind<Reviews.Entry, Reviews.Entry> = {
+  pick: (p) => p.reviews,
+  merge: (pages, before, limit) =>
+    Merge.mergePages(Merge.REVIEWS, pages, before, limit),
+  sourceCursor: (p) => p,
+};
+
+const EVENTS_KIND: Kind<Feed.Item, Reads.MergedEvent> = {
+  pick: (p) => p.events,
+  merge: Merge.mergeEvents,
+  sourceCursor: Merge.eventsCursor,
+};
+
+async function mergedPage<T, R>(
   env: Env,
   ports: ReadsPorts,
   reader: Reader,
@@ -142,9 +174,8 @@ async function mergedPage<T>(
     readonly filter: Reviews.Query["filter"] | null;
     readonly state: Reviews.Query["state"] | null;
   },
-  order: Merge.Order<T>,
-  pick: (p: Feed.PullAnswer) => readonly T[] | undefined,
-): Promise<{ readonly items: T[]; readonly cursor: string | null }> {
+  kind: Kind<T, R>,
+): Promise<{ readonly items: R[]; readonly cursor: string | null }> {
   const before = Merge.decodeCursor(q.cursor);
   const token = await onSeal(env, reader, "reads");
   const held = await TenantClient.viewSources(
@@ -162,7 +193,7 @@ async function mergedPage<T>(
       tenantId,
       sig: sigs.get(tenantId)?.sig ?? null,
       epoch: sigs.get(tenantId)?.epoch ?? 0,
-      cursor: before.get(tenantId) ?? null,
+      cursor: kind.sourceCursor(before.get(tenantId) ?? null),
     }));
   if (sources.length === 0) return { items: [], cursor: null };
   const answer = await ReadsClient.sources(
@@ -181,12 +212,13 @@ async function mergedPage<T>(
     if (p.page !== null)
       pages.push({
         tenantId: p.tenantId,
-        items: Merge.itemsOf(p.page, pick),
+        items: Merge.itemsOf(p.page, kind.pick),
         cursor: p.page.cursor,
       });
-  // Only the sources the reader has now: one it left drops out of the cursor.
-  const kept = new Map([...before].filter(([id]) => ids.includes(id)));
-  const merged = Merge.mergePages(order, pages, kept, q.limit);
+  // Only the sources the reader has now, each with its position: one it left drops out of the
+  // cursor, and one that failed this time keeps its place.
+  const kept = new Map(ids.map((id) => [id, before.get(id) ?? null]));
+  const merged = kind.merge(pages, kept, q.limit);
   return { items: merged.items, cursor: Merge.encodeCursor(merged.positions) };
 }
 
@@ -244,6 +276,8 @@ async function childPages(
             : null;
         return { tenantId: s.tenantId, page, ranked };
       } catch (error) {
+        // A position outside a source's window is the reader's to restart from, not a failure.
+        if (error instanceof HttpError && error.status === 410) throw error;
         console.error("reads: t" + String(s.tenantId) + " failed", error);
         return { tenantId: s.tenantId, page: null, ranked: null };
       }
@@ -336,8 +370,7 @@ async function routeReadsService(
           filter: null,
           state: null,
         },
-        Merge.REPOS,
-        (p) => p.repos,
+        REPOS_KIND,
       );
       const answer: Reads.ReposAnswer = {
         repos: page.items,
@@ -358,11 +391,31 @@ async function routeReadsService(
           filter: oneOf(url, "filter", FILTERS),
           state: oneOf(url, "state", STATES),
         },
-        Merge.REVIEWS,
-        (p) => p.reviews,
+        REVIEWS_KIND,
       );
       const answer: Reads.ReviewsAnswer = {
         reviews: page.items,
+        cursor: page.cursor,
+      };
+      return json(answer);
+    }
+    case "events": {
+      const reader = readerOf(opened, FRONTS, "reads");
+      const page = await mergedPage(
+        env,
+        ports,
+        reader,
+        {
+          kind: "events",
+          cursor: url.searchParams.get("cursor"),
+          limit: limitOf(url),
+          filter: null,
+          state: null,
+        },
+        EVENTS_KIND,
+      );
+      const answer: Reads.EventsAnswer = {
+        events: page.items,
         cursor: page.cursor,
       };
       return json(answer);
