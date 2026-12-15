@@ -94,6 +94,13 @@ export async function putCollaborator(
     await deps.repo.get({ repoId: d.id });
     throw invalid("an agent's repositories take no collaborators yet");
   }
+  // A collaborator is a person or an agent: an organization is no one to invite, and an invitation
+  // to one would sit unaccepted in the Tenant's budget until it expired. 404, as main answered,
+  // once the repository is read to the caller, so a stranger learns no more than a missing one.
+  if (found.orgs.has(username.toLowerCase())) {
+    await deps.repo.get({ repoId: d.id });
+    throw notFound();
+  }
   const tenant = { tenantId: d.ownerId };
   const inviteeId = found.ids.get(username.toLowerCase()) ?? 0;
   // A grant changed at once: an agent's, an org member's, or a person's who holds one already, so
