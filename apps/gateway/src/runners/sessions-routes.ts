@@ -232,7 +232,11 @@ function caller(c: V3Ctx): SessionCaller {
   const a = c.auth?.account ?? null;
   if (a === null && !c.subject.siteAdmin)
     return ghFail(401, "Requires authentication");
-  return { login: a?.login ?? "", siteAdmin: c.subject.siteAdmin };
+  return {
+    login: a?.login ?? "",
+    id: a?.id ?? null,
+    siteAdmin: c.subject.siteAdmin,
+  };
 }
 
 function goalOf(v: unknown): Goal | null {

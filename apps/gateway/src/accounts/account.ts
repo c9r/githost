@@ -157,6 +157,8 @@ export type AccountType = "User" | "Bot" | "Organization";
 /** Who asks to start, stop, renew or read an agent's sessions. */
 export interface SessionCaller {
   login: string;
+  /** The caller's account id; null for the administrator token, which has no account. */
+  id: number | null;
   siteAdmin: boolean;
 }
 
@@ -2154,11 +2156,15 @@ export class Account extends CountedDurableObject<Env> {
         runnerJob?: RetireJob | undefined;
       }
   > {
+    // The chain asked first: the agent is read after the await (another request may run during it).
+    const before = this.info();
+    const chained =
+      before !== undefined &&
+      who.id !== null &&
+      (await this.inChain(before, (l) => l.id === who.id));
     const a = this.info();
     if (a === undefined || a.type !== "Bot") return { missing: true };
-    const near =
-      who.id !== null &&
-      (a.ownerId === who.id || (await this.inChain(a, (l) => l.id === who.id)));
+    const near = who.id !== null && (a.ownerId === who.id || chained);
     if (!near && !who.siteAdmin && !who.orgOwner) {
       if (a.ownerType === "Organization" && a.owner !== null && who.id !== null)
         return { check: a.owner };
@@ -4105,12 +4111,18 @@ export class Account extends CountedDurableObject<Env> {
    * Who may start, stop or renew this agent's sessions: its person, anyone in its chain while
    * entitled to be (inChain), an administrator.
    */
-  private async mayRun(a: AccountInfo, by: SessionCaller): Promise<boolean> {
+  private async mayRun(
+    a: AccountInfo | undefined,
+    by: SessionCaller,
+  ): Promise<boolean> {
     if (by.siteAdmin) return true;
+    if (a === undefined || a.type !== "Bot") return false;
     const lc = by.login.toLowerCase();
     if (a.ownerType !== "Organization" && (a.owner ?? "").toLowerCase() === lc)
       return true;
-    return await this.inChain(a, (l) => l.login.toLowerCase() === lc);
+    // By id: a chain link keeps the login it had, which someone else may hold since.
+    const { id } = by;
+    return id !== null && (await this.inChain(a, (l) => l.id === id));
   }
 
   /**
@@ -4211,10 +4223,12 @@ export class Account extends CountedDurableObject<Env> {
       }
     | { refused: SessionRefusal }
   > {
+    // Decided first: the agent is read after the await (another request may run during it).
+    const allowed = await this.mayRun(this.info(), o.by);
     const a = this.info();
     if (a === undefined || a.type !== "Bot" || a.owner === null)
       return { refused: "not-agent" };
-    if (!(await this.mayRun(a, o.by))) return { refused: "not-allowed" };
+    if (!allowed) return { refused: "not-allowed" };
     if (a.revokedAt !== null || a.retiredAt !== null || a.stopped !== undefined)
       return { refused: "revoked" };
     // V8a: a stopped agent started again resumes its last session's conversation, on the runner
@@ -4342,10 +4356,12 @@ export class Account extends CountedDurableObject<Env> {
       }
     | { refused: SessionRefusal }
   > {
+    // Decided first: the agent is read after the await (another request may run during it).
+    const allowed = await this.mayRun(this.info(), by);
     const a = this.info();
     if (a === undefined || a.type !== "Bot" || a.owner === null)
       return { refused: "not-agent" };
-    if (!(await this.mayRun(a, by))) return { refused: "not-allowed" };
+    if (!allowed) return { refused: "not-allowed" };
     const s = SessionsSql.get(this.sql, id);
     if (s === undefined || s.state === "ended")
       return { refused: "no-session" };
@@ -4385,10 +4401,12 @@ export class Account extends CountedDurableObject<Env> {
       }
     | { refused: SessionRefusal }
   > {
+    // Decided first: the agent is read after the await (another request may run during it).
+    const allowed = await this.mayRun(this.info(), by);
     const a = this.info();
     if (a === undefined || a.type !== "Bot" || a.owner === null)
       return { refused: "not-agent" };
-    if (!(await this.mayRun(a, by))) return { refused: "not-allowed" };
+    if (!allowed) return { refused: "not-allowed" };
     const was = SessionsSql.get(this.sql, id)?.goal ?? null;
     if (
       !SessionsSql.setGoal(this.sql, id, {
@@ -4420,10 +4438,12 @@ export class Account extends CountedDurableObject<Env> {
     | { session: SessionsSql.SessionRow; agent: string; was: string | null }
     | { refused: SessionRefusal }
   > {
+    // Decided first: the agent is read after the await (another request may run during it).
+    const allowed = await this.mayRun(this.info(), by);
     const a = this.info();
     if (a === undefined || a.type !== "Bot" || a.owner === null)
       return { refused: "not-agent" };
-    if (!(await this.mayRun(a, by))) return { refused: "not-allowed" };
+    if (!allowed) return { refused: "not-allowed" };
     const s = SessionsSql.get(this.sql, id);
     if (s === undefined || s.state === "ended" || s.state === "stopping")
       return { refused: "no-session" };
@@ -4445,10 +4465,12 @@ export class Account extends CountedDurableObject<Env> {
     | { runner: string; agent: string; jobAgent: JobAgent; owner: string }
     | { refused: SessionRefusal }
   > {
+    // Decided first: the agent is read after the await (another request may run during it).
+    const allowed = await this.mayRun(this.info(), by);
     const a = this.info();
     if (a === undefined || a.type !== "Bot" || a.owner === null)
       return { refused: "not-agent" };
-    if (!(await this.mayRun(a, by))) return { refused: "not-allowed" };
+    if (!allowed) return { refused: "not-allowed" };
     const s = SessionsSql.get(this.sql, id);
     if (s === undefined || (s.state !== "asleep" && s.state !== "running"))
       return { refused: "no-session" };
@@ -4663,12 +4685,11 @@ export class Account extends CountedDurableObject<Env> {
     /** V9: its budget, spend and allotments. */
     budget: BudgetSql.State;
   } | null> {
+    // Decided first: the agent is read after the await (another request may run during it).
+    const allowed = await this.mayRun(this.info(), by);
     const a = this.info();
     if (a === undefined || a.type !== "Bot") return null;
-    if (
-      !(await this.mayRun(a, by)) &&
-      by.login.toLowerCase() !== a.login.toLowerCase()
-    )
+    if (!allowed && by.login.toLowerCase() !== a.login.toLowerCase())
       return null;
     return {
       compact: SessionsSql.compact(this.sql),
@@ -4834,12 +4855,11 @@ export class Account extends CountedDurableObject<Env> {
     final: boolean;
     parts: { key: string; start: number; length: number }[];
   } | null> {
+    // Decided first: the agent is read after the await (another request may run during it).
+    const allowed = await this.mayRun(this.info(), by);
     const a = this.info();
     if (a === undefined || a.type !== "Bot") return null;
-    if (
-      !(await this.mayRun(a, by)) &&
-      by.login.toLowerCase() !== a.login.toLowerCase()
-    )
+    if (!allowed && by.login.toLowerCase() !== a.login.toLowerCase())
       return null;
     if (SessionsSql.get(this.sql, id) === undefined) return null;
     const t = TranscriptsSql.get(this.sql, id);
@@ -4983,12 +5003,11 @@ export class Account extends CountedDurableObject<Env> {
     state: BudgetSql.State;
     ledger: ReturnType<typeof BudgetSql.ledger>;
   } | null> {
+    // Decided first: the agent is read after the await (another request may run during it).
+    const allowed = await this.mayRun(this.info(), by);
     const a = this.info();
     if (a === undefined || a.type !== "Bot") return null;
-    if (
-      !(await this.mayRun(a, by)) &&
-      by.login.toLowerCase() !== a.login.toLowerCase()
-    )
+    if (!allowed && by.login.toLowerCase() !== a.login.toLowerCase())
       return null;
     return {
       state: BudgetSql.get(this.sql),
@@ -5058,11 +5077,15 @@ export class Account extends CountedDurableObject<Env> {
     | { retired: true }
     | { state: BudgetSql.State; resumed: boolean; login: string }
   > {
+    // The chain asked first: the agent is read after the await (another request may run during it).
+    const before = this.info();
+    const chained =
+      before !== undefined &&
+      who.id !== null &&
+      (await this.inChain(before, (l) => l.id === who.id));
     const a = this.info();
     if (a === undefined || a.type !== "Bot") return { missing: true };
-    const near =
-      who.id !== null &&
-      (a.ownerId === who.id || (await this.inChain(a, (l) => l.id === who.id)));
+    const near = who.id !== null && (a.ownerId === who.id || chained);
     // An agent funds only the agents it made: its allotment is what their budget holds, and what
     // comes back when they retire.
     if (by.type === "Bot" && (who.id === null || a.creator?.id !== who.id))

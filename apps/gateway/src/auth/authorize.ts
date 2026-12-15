@@ -328,7 +328,9 @@ function finish(p: Pending, v: Verified | null): Authenticated {
       id: a.id,
       login: a.login,
       type: a.type === "Bot" ? "Bot" : "User",
-      siteAdmin: a.siteAdmin,
+      // An administrator's authority goes only with a full credential: a fine-grained token of
+      // theirs is as narrow as it says (rev-authority A1b).
+      siteAdmin: a.siteAdmin && v.token === null,
       owner: a.owner,
       ownerId: a.ownerId ?? undefined,
       ownerType: a.ownerType ?? null,
