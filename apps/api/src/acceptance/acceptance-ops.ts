@@ -8,7 +8,11 @@
 // - log: the repository by name (1), then repo's whole acceptance log, streamed through (1): repo
 //   names each update's agent, so the log's length costs no calls here.
 import { createAcceptanceAgent } from "@githost/auth/service-client";
-import { invalidLogin, validAcceptanceLogin } from "@githost/auth/names";
+import {
+  ACCEPTANCE_AGENTS,
+  invalidLogin,
+  validAcceptanceLogin,
+} from "@githost/auth/names";
 import { agentsByLogins, reads, repoByName } from "@githost/directory/read";
 import { statusOf } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
@@ -130,7 +134,7 @@ async function postRepos(call: AcceptanceCall): Promise<Response> {
     );
 
   // The names, in one directory query (none when there are none): an acceptance agent's login is
-  // `acceptance/<name>`, owned by the org.
+  // `acceptance-agents/<name>`, held by auth's holder (Acceptance.agentLogin).
   const found = await agentsByLogins(
     reads(env.directory),
     grants.map((g) => Acceptance.agentLogin(g.name)),
@@ -139,7 +143,11 @@ async function postRepos(call: AcceptanceCall): Promise<Response> {
   const unknown: string[] = [];
   for (const g of grants) {
     const agent = found.get(Acceptance.agentLogin(g.name).toLowerCase());
-    if (agent !== undefined && agent.ownerId === Acceptance.ACCEPTANCE_ORG_ID)
+    if (
+      agent !== undefined &&
+      agent.owner.toLowerCase() === ACCEPTANCE_AGENTS &&
+      agent.ownerType === "User"
+    )
       resolved.push({ id: agent.id, role: g.role });
     else unknown.push(g.name);
   }

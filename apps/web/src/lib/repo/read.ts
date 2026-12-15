@@ -1,0 +1,203 @@
+// A repository page's own reads, on the target clients: the repository as the header and the code
+// pages read it (lib/api.ts RepoDetail, which the gateway's GET /api/repos/:repo answered), and
+// its branches and tags for the ref pickers (lib/api.ts Ref[], the gateway's GET .../refs).
+//
+// Bounds, in subrequests: readRepo 2 (the directory's name lookup, the Repo object's view);
+// readRefs 2 (a page of branches and a page of tags from the Repo object, in parallel).
+
+import { repoByName } from "@githost/directory/read";
+import { HttpError } from "@githost/lib/http-error";
+import * as PullsClient from "@githost/repo/pulls-client";
+import * as RefsClient from "@githost/repo/refs-client";
+import * as RepoClient from "@githost/repo/repo-client";
+import type * as Repo from "@githost/repo/repo";
+import type { Ref, RepoDetail, RepoPermissions, Role } from "../api";
+import { gap } from "../gaps";
+import type { Services } from "../services/request";
+
+/** The repository, its id and its view, or the name it now goes by. */
+export type RepoRead =
+  | {
+      moved: false;
+      repoId: number;
+      detail: RepoDetail;
+      /** Open pull requests, for the header's counter. */
+      openPulls: number;
+      view: Repo.View;
+    }
+  | { moved: true; fullName: string };
+
+/** The most branches, and the most tags, a ref picker lists: one page of each. */
+export const REFS_LISTED = 100;
+
+const RANK: readonly Repo.Permission[] = [
+  "read",
+  "triage",
+  "write",
+  "maintain",
+  "admin",
+];
+const atLeast = (p: Repo.Permission | null, q: Repo.Permission): boolean =>
+  p !== null && RANK.indexOf(p) >= RANK.indexOf(q);
+
+/** The gateway's three-role view of a permission (lib/can.ts reads both). */
+function roleOf(p: Repo.Permission | null): Role {
+  return atLeast(p, "maintain")
+    ? "admin"
+    : atLeast(p, "write")
+      ? "writer"
+      : "reader";
+}
+
+/** GitHub's `permissions` object for a permission. */
+function permissionsOf(p: Repo.Permission | null): RepoPermissions {
+  return {
+    admin: atLeast(p, "admin"),
+    maintain: atLeast(p, "maintain"),
+    push: atLeast(p, "write"),
+    triage: atLeast(p, "triage"),
+    pull: true,
+  };
+}
+
+const notFound = (): HttpError =>
+  new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+
+/** `owner/name` as the pages name a repository; a bare name is the acceptance org's. */
+function split(handle: string): { owner: string; name: string } {
+  const i = handle.indexOf("/");
+  return i < 0
+    ? { owner: "acceptance", name: handle }
+    : { owner: handle.slice(0, i), name: handle.slice(i + 1) };
+}
+
+/**
+ * The pull requests a commit landed in (repo's GET /commits/:oid/pulls), by the repository's name:
+ * the directory's lookup, then the Repo object (2 subrequests). [] when either fails: the commit
+ * page shows the commit without the link.
+ */
+export async function commitPulls(
+  s: Services,
+  handle: string,
+  oid: string,
+): Promise<{ number: number; merged: boolean }[]> {
+  try {
+    const { owner, name } = split(handle);
+    const [e, dir] = await Promise.all([s.env(), s.directory()]);
+    s.budget.spend("directory repo by name");
+    const d = await repoByName(dir, owner, name);
+    if (d === undefined) return [];
+    s.budget.spend("repo commit pulls");
+    const page = await PullsClient.commitPulls(
+      { RepoDomain: e.RepoDomain, token: s.seal ?? undefined },
+      d.id,
+      oid,
+    );
+    return page.items.map((p) => ({
+      number: p.number,
+      merged: p.merged !== null,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/** The repository `handle` names, as the viewer may see it; 404 (HttpError) when they may not. */
+export async function readRepo(s: Services, handle: string): Promise<RepoRead> {
+  const { owner, name } = split(handle);
+  const [e, dir] = await Promise.all([s.env(), s.directory()]);
+  s.budget.spend("directory repo by name");
+  const d = await repoByName(dir, owner, name);
+  if (d === undefined) throw notFound();
+  if (d.redirected) return { moved: true, fullName: d.owner + "/" + d.name };
+  s.budget.spend("repo view");
+  const view = await RepoClient.get(
+    { RepoDomain: e.RepoDomain, token: s.seal ?? undefined },
+    d.id,
+  );
+  const p = view.permission;
+  const full = d.owner + "/" + d.name;
+  const detail: RepoDetail = {
+    name: full,
+    full_name: full,
+    owner: d.owner,
+    id: d.id,
+    description: view.repo.description,
+    // The header knows public and private; an internal repository isn't public, so it reads private.
+    visibility: view.repo.visibility === "public" ? "public" : "private",
+    url:
+      e.PUBLIC_ORIGIN +
+      "/" +
+      encodeURIComponent(d.owner) +
+      "/" +
+      encodeURIComponent(d.name) +
+      ".git",
+    role: roleOf(p),
+    permissions: permissionsOf(p),
+    // The pages read the default branch as the gateway named it: the full ref.
+    defaultBranch: view.empty
+      ? null
+      : view.repo.defaultBranch.startsWith("refs/")
+        ? view.repo.defaultBranch
+        : "refs/heads/" + view.repo.defaultBranch,
+    createdAt: view.repo.createdAt,
+    protected: [...view.protectedRefs],
+    // Who holds a role is shown only to those inside: until repo says whether the viewer holds one
+    // directly, a public repository's readers count as outside, everyone else as inside.
+    grants: gap(
+      "repo-inside",
+      p === null || (view.repo.visibility === "public" && p === "read")
+        ? null
+        : [],
+    ),
+    ...gap("repo-record", {}),
+    ...gap("plan-warnings", {}),
+  };
+  return {
+    moved: false,
+    repoId: d.id,
+    detail,
+    openPulls: view.openPulls,
+    view,
+  };
+}
+
+/** Whether a protected pattern (a ref name, or a glob with `*`) covers the ref. */
+function covers(pattern: string, ref: string): boolean {
+  const short = ref.replace(/^refs\/(heads|tags)\//, "");
+  const re = new RegExp(
+    "^" +
+      pattern
+        .split("*")
+        .map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+        .join("[^/]*") +
+      "$",
+  );
+  return re.test(ref) || re.test(short);
+}
+
+/** The first REFS_LISTED branches and the first REFS_LISTED tags, by name. */
+export async function readRefs(
+  s: Services,
+  r: { repoId: number; detail: RepoDetail },
+): Promise<Ref[]> {
+  const e = await s.env();
+  const access = { RepoDomain: e.RepoDomain, token: s.seal ?? undefined };
+  s.budget.spend("repo branches");
+  s.budget.spend("repo tags");
+  const [heads, tags] = await Promise.all(
+    ["refs/heads/", "refs/tags/"].map((prefix) =>
+      RefsClient.list(access, r.repoId, {
+        prefix,
+        after: "",
+        limit: REFS_LISTED,
+      }),
+    ),
+  );
+  return [...heads!.items, ...tags!.items].map((x) => ({
+    name: x.name,
+    oid: x.oid,
+    peeled: x.peeled,
+    protected: r.detail.protected.some((p) => covers(p, x.name)),
+  }));
+}

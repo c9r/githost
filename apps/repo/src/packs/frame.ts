@@ -47,13 +47,13 @@ async function readFrame(
 }
 
 /**
- * The payload: `body` piped on natively. A stream once read is disturbed and can't be a body
- * itself, but it can still be piped. A failure upstream aborts the payload, which its reader sees.
+ * The payload: the rest of `body`, through a JS TransformStream. A stream once read is disturbed
+ * and can't be a body itself, but it can be piped through. Not an IdentityTransformStream fed by
+ * an unawaited pipeTo: handed on as another fetch's body (the engine's), workerd delivered none
+ * of it and never ended it, so every push hung. A failure upstream errors the payload.
  */
 function restOf(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
-  const { readable, writable } = new IdentityTransformStream();
-  body.pipeTo(writable).catch(() => undefined);
-  return readable;
+  return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>());
 }
 
 /** `n` bytes from `reader`, or 400 when the body ends first. */
