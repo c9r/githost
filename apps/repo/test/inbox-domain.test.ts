@@ -17,6 +17,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type * as Ctx from "../src/inbox/inbox-context.ts";
 import type { InboxDomain } from "../src/inbox/inbox-domain.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
+import type { Role } from "../src/repo/actions.ts";
+import type * as Reach from "../src/tenant/reach/reach.ts";
 import * as RetentionOps from "../src/inbox/retention/retention-ops.ts";
 import {
   DEVICES_FULL_MESSAGE,
@@ -107,9 +109,14 @@ interface Fake {
   pushOutcome: Ctx.PushOutcome;
   wakes: Inbox.WakeMessage[];
   wakeThrows: boolean;
+  /** A repository the Tenant says no one reads (every pair on it left out). */
   readable: Map<number, boolean>;
+  /** A pair's role, as `<repoId>:<accountId>`; any other pair on a readable repository is read. */
+  roles: Map<string, Role>;
   readableThrows: boolean;
   readableCalls: number;
+  /** Each roles call's body. */
+  asked: Reach.RolesBody[];
   grantVersion: number;
   /** Outside calls made, by port. */
   calls: string[];
@@ -122,8 +129,10 @@ const freshFake = (): Fake => ({
   wakes: [],
   wakeThrows: false,
   readable: new Map(),
+  roles: new Map(),
   readableThrows: false,
   readableCalls: 0,
+  asked: [],
   grantVersion: AGENT_GRANT,
   calls: [],
 });
@@ -151,11 +160,24 @@ const ports: Ctx.Ports = {
       fake.calls.push("grantVersion");
       return fake.grantVersion;
     },
-    async readable(repo) {
-      fake.calls.push("readable");
+    async roles(_tenantId, body) {
+      fake.calls.push("roles");
       fake.readableCalls++;
+      fake.asked.push(body);
       if (fake.readableThrows) throw new Error("the Tenant is down");
-      return fake.readable.get(repo.repoId) ?? true;
+      return {
+        roles: body.repos
+          .filter((repoId) => fake.readable.get(repoId) ?? true)
+          .flatMap((repoId) =>
+            body.accounts.map((accountId) => ({
+              repoId,
+              accountId,
+              role:
+                fake.roles.get(String(repoId) + ":" + String(accountId)) ??
+                ("read" as const),
+            })),
+          ),
+      };
     },
   },
 };
@@ -444,7 +466,7 @@ describe("the Inbox's edge", () => {
     );
     expect(fake.calls).toEqual([]);
     await settle(name);
-    expect(fake.calls).toContain("readable");
+    expect(fake.calls).toContain("roles");
   });
 
   it("takes a message from another principal, as a Message thread", async () => {
@@ -1403,5 +1425,106 @@ describe("taking without the channel, and a narrowed token", () => {
       REPOS.personRepo,
     ]);
     expect(await takeAs(name, [])).toEqual({ deliveries: [] });
+  });
+});
+
+describe("who's asking", () => {
+  beforeEach(buildWorld);
+
+  const chainOf = (name: string, c: Inbox.Chain): Promise<unknown> =>
+    ok(name, "PUT", "/chain", auth("chain"), c);
+
+  it("keeps the newest chain its Account says", async () => {
+    const name = await fresh("agent");
+    await chainOf(name, { owner: A.person, chain: [A.orgAgent], version: 2 });
+    expect(
+      await chainOf(name, { owner: A.stranger, chain: [], version: 1 }),
+    ).toEqual({ owner: A.person, chain: [A.orgAgent], version: 2 });
+  });
+
+  it("labels an agent's lines by who asked, from one Tenant call for the turn", async () => {
+    const name = await fresh("agent");
+    await chainOf(name, { owner: A.person, chain: [A.orgAgent], version: 1 });
+    const on = (accountId: number): string =>
+      String(REPOS.personRepo) + ":" + String(accountId);
+    fake.roles.set(on(A.member), "write");
+    fake.roles.set(on(A.agent), "write");
+    const actors: readonly Inbox.ActorRef[] = [
+      { accountId: A.person, kind: "User", ownerId: null },
+      { accountId: A.orgAgent, kind: "Bot", ownerId: A.org },
+      { accountId: A.member, kind: "User", ownerId: null },
+      { accountId: A.stranger, kind: "User", ownerId: null },
+    ];
+    for (const [i, actor] of actors.entries())
+      await deliver(name, delivery(i + 1, { event: "w" + String(i), actor }));
+    await settle(name);
+    const page = await threadsOf(name, "agent");
+    const said = Object.fromEntries(
+      page.threads.map((t) => [
+        t.subject.number ?? 0,
+        String(t.relation) + " " + String(t.role),
+      ]),
+    );
+    expect(said).toEqual({
+      1: "person read",
+      2: "tree read",
+      3: "teammate write",
+      4: "reader read",
+    });
+    expect(fake.asked).toHaveLength(1);
+    expect(fake.asked[0]?.repos).toEqual([REPOS.personRepo]);
+    expect(
+      [...(fake.asked[0]?.accounts ?? [])].toSorted((a, b) => a - b),
+    ).toEqual(
+      [A.agent, A.person, A.orgAgent, A.member, A.stranger].toSorted(
+        (a, b) => a - b,
+      ),
+    );
+  });
+
+  it("asks one Tenant a turn: another Tenant's lines wait for the next, not labeled meanwhile", async () => {
+    const name = await fresh("agent");
+    await chainOf(name, { owner: A.person, chain: [], version: 1 });
+    const orgRepo: Inbox.RepoRef = {
+      repoId: 888,
+      tenantId: A.org,
+      visibility: "public",
+    };
+    await deliver(name, delivery(1, { event: "a" }));
+    await deliver(name, delivery(2, { event: "b", repo: orgRepo }));
+    await settle(name);
+    expect(fake.asked.map((b) => b.repos)).toEqual([[REPOS.personRepo], [888]]);
+    const page = await threadsOf(name, "agent");
+    expect(page.threads.map((t) => t.relation)).toEqual(["reader", "reader"]);
+  });
+
+  it("leaves a person's lines unlabeled, and asks nothing for a public repository", async () => {
+    const name = await fresh("stranger");
+    await deliver(name, delivery(1, { event: "p" }));
+    await settle(name);
+    expect(fake.asked).toEqual([]);
+    const page = await threadsOf(name, "stranger");
+    expect(page.threads[0]).toMatchObject({ relation: null, role: null });
+  });
+
+  it("names the writers among a wake's authors", async () => {
+    const name = await fresh("agent");
+    await chainOf(name, { owner: A.person, chain: [], version: 1 });
+    fake.roles.set(String(REPOS.personRepo) + ":" + String(A.member), "write");
+    const first = await openChannel(name);
+    await until(() => first.frames.length >= 1);
+    first.ws.close(1000, "bye");
+    await until(async () => (await openSockets(name)) === 0);
+    await deliver(
+      name,
+      delivery(1, {
+        event: "m1",
+        actor: { accountId: A.member, kind: "User", ownerId: null },
+      }),
+    );
+    await deliver(name, delivery(2, { event: "s1" }));
+    await settle(name);
+    const w = fake.wakes.find((m) => m.kind === "wake");
+    expect(w?.kind === "wake" ? w.writers : null).toEqual([A.member]);
   });
 });

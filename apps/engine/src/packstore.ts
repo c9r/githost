@@ -1,0 +1,113 @@
+// Packs in R2 (apps/gateway/src/packstore.ts, copied): one object per pack, `packs/<key>`, and the
+// engine's temporary fetch packs and archives under `tmp/`. The engine Worker is their only writer:
+// the Container writes through EngineEgress, a single put when the pack fits in one request (PART),
+// or a multipart upload, one part per request, with the Container driving the loop. Every read here
+// is one R2 get, whatever the pack's size.
+import type { R2Bucket } from "@cloudflare/workers-types";
+
+/** Most bytes one Worker request carries to R2: a single put, or one multipart part. */
+export const PART = 64 << 20;
+
+/**
+ * The R2 key of a pack. Temporary fetch packs (`<repo>/fetch-<id>.pack`, written by the engine
+ * for one response) live under `tmp/`, where an R2 lifecycle rule expires any a failed
+ * response left behind (docs/selfhost/deploy.md).
+ */
+export const packKey = (key: string) =>
+  /\/(fetch|archive)-[^/]*$/.test(key) ? `tmp/${key}` : `packs/${key}`;
+
+/**
+ * Pack keys are `<repo>/<id>.pack`. Archives the engine builds (src/code/archive.ts) share the
+ * same door: `<repo>/archive-<tree>-<prefix hash>.(tar.gz|zip)`, kept under `tmp/` too.
+ */
+export const validPackKey = (key: string) =>
+  /^[^/]+\/[A-Za-z0-9-]+\.pack$/.test(key) ||
+  /^[^/]+\/archive-[0-9a-f]{40}-[0-9a-f]{16}\.(tar\.gz|zip)$/.test(key);
+
+/** Chunk size readPack emits. */
+const SLICE = 1 << 20;
+
+/**
+ * Stream bytes [offset, offset + length) of a stored pack with one ranged get. The body is read
+ * through a BYOB reader in 1 MiB `readAtLeast` steps: R2 bodies arrive in small chunks, and
+ * handing those through a JS stream one at a time costs far more than the bytes.
+ */
+export function readPack(
+  packs: R2Bucket,
+  key: string,
+  offset: number,
+  length: number,
+): ReadableStream<Uint8Array> {
+  let reader: ReadableStreamBYOBReader | undefined;
+  let left = length;
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(c) {
+        if (left <= 0) return c.close();
+        if (reader === undefined) {
+          const obj = await packs.get(packKey(key), {
+            range: { offset, length },
+          });
+          if (obj === null) return c.error(new Error(`missing pack ${key}`));
+          reader = obj.body.getReader({ mode: "byob" });
+        }
+        const want = Math.min(SLICE, left);
+        const { value, done } = await reader.readAtLeast(
+          want,
+          new Uint8Array(want),
+        );
+        if (done || value.byteLength === 0)
+          return c.error(new Error(`short pack ${key}`));
+        left -= value.byteLength;
+        c.enqueue(value);
+        if (left <= 0) c.close();
+      },
+      async cancel() {
+        await reader?.cancel();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
+/**
+ * `body` re-chunked into 1 MiB slices, read with a BYOB reader's `readAtLeast`, which fills
+ * each slice natively. Byte streams that arrive in small pieces (R2 bodies; a push from git,
+ * sent chunked in pieces of ~8 KB) otherwise cross every later hop one piece at a time, and
+ * each hop pays per piece: under CPU contention that, not the bytes, set the time. A stream
+ * that isn't a byte stream (a decompressed body) passes through as it is.
+ */
+export function sliced(
+  body: ReadableStream<Uint8Array>,
+): ReadableStream<Uint8Array> {
+  let reader: ReadableStreamBYOBReader;
+  try {
+    reader = body.getReader({ mode: "byob" });
+  } catch {
+    return body;
+  }
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(c) {
+        const { value, done } = await reader.readAtLeast(
+          SLICE,
+          new Uint8Array(SLICE),
+        );
+        if (value !== undefined && value.byteLength > 0) c.enqueue(value);
+        if (done) c.close();
+      },
+      async cancel(reason) {
+        await reader.cancel(reason);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
+/** Delete packs in one batched call (R2 takes up to 1000 keys). */
+export async function deletePacks(
+  packs: R2Bucket,
+  keys: string[],
+): Promise<void> {
+  if (keys.length > 0) await packs.delete(keys.map(packKey));
+}
