@@ -1295,6 +1295,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/search/commits",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "GitHub's commit search over the repositories `q` names with repo: (at most 5): each one's commit index of its default branch read on the caller's claim, one call a repository (rest searchCommits), merged best first or by author-date or committer-date; words and GitHub's commit qualifiers. A repository the caller can't read is GitHub's 422, or 404 to a stranger; `incomplete_results` while a history is still being indexed.",
+  },
+  {
+    aspect: "rest",
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/provenance/sessions",
     accepts: [raw],
@@ -1742,6 +1751,267 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "{name, color?, description?}: a label, saved by the Repo object on the caller's seal: rest createLabel (≤2). 201 with Location.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/issues",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?state, labels, assignee, creator, mentioned, milestone, since, sort, direction: a page of issues and pull requests; the logins it names read with the repository in one batch: rest listIssues (≤3). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/issues/comments",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A page of the repository's comments, oldest first: rest listRepoComments (≤3). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/issues/comments/:comment_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary: "A comment: rest getComment (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/issues/comments/:comment_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{body}: a comment edited on the caller's seal (its author or triage): rest editComment (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/issues/comments/:comment_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "204: a comment deleted on the caller's seal: rest deleteComment (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/issues/comments/:comment_id/reactions",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?content: a comment's reactions, the first per_page: rest listReactions (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/issues/comments/:comment_id/reactions/:reaction_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "204: the caller's reaction of the content the id names: rest deleteReaction (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/reactions",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?content: an issue's reactions, the first per_page: rest listReactions (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/reactions/:reaction_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "204: the caller's reaction of the content the id names: rest deleteReaction (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/labels",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary: "An issue's labels: rest listIssueLabels (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/labels",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{labels} or a list: labels added (unknown names made), the issue's labels after: rest setIssueLabels (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/labels",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{labels} or a list: the issue's labels replaced, as after: rest setIssueLabels (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/labels",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary: "204: every label taken off: rest setIssueLabels (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/labels/:name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One label taken off, the issue's labels after: rest removeIssueLabel (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/assignees",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{assignees}: added, the issue after (201): rest assignIssue (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/assignees",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary: "{assignees}: removed, the issue after: rest assignIssue (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/lock",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{lock_reason?}: 204, the conversation locked: rest lockIssue (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/lock",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary: "204, the conversation unlocked: rest lockIssue (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/events",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A page of an issue's events, oldest first: rest listEvents (≤3). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/timeline",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A page of an issue's comments (commented) and events in time order: rest listTimeline (≤3). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/labels",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A page of the repository's labels, by name: rest listLabels (≤2). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/labels/:name",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary: "A label: rest getLabel (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/labels/:name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{new_name?, color?, description?}: an existing label edited (triage): rest editLabel (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/labels/:name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary: "204: a label deleted (triage): rest deleteLabel (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/milestones",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?state: a page of milestones: rest listMilestones (≤3). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/milestones/:number",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary: "A milestone: rest getMilestone (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/milestones/:number",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{title?, state?, description?, due_on?}: a milestone edited (triage): rest editMilestone (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/milestones/:number",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary: "204: a milestone deleted (triage): rest deleteMilestone (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/assignees",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Who may be assigned: the owner's Tenant's people on it with triage or more, a page at a time (signed in, as its collaborator list): rest listCollaborators (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/assignees/:assignee",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "204 when the login may be assigned (triage or more), 404 otherwise; any reader may ask: api getAssignee, as getCollaborator (≤4).",
   },
   {
     aspect: "rest",

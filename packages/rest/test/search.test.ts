@@ -7,9 +7,11 @@ import {
   chargeOf,
   MAX_REPO_QUALIFIERS,
   searchCode,
+  searchCommits,
   type CodeSearchQuery,
+  type CommitSearchQuery,
 } from "../src/search.ts";
-import { HEAD, PARENT } from "./code-fake.ts";
+import { HEAD, PARENT, TREE } from "./code-fake.ts";
 import { ORIGIN, mona, world } from "./fakes.ts";
 
 /** A search for `q`, its first page as GitHub's default. */
@@ -235,5 +237,116 @@ void describe("search code", () => {
 
   void it("makes at most one call a named repository", () => {
     assert.equal(BOUNDS.searchCode, MAX_REPO_QUALIFIERS);
+  });
+});
+
+void describe("search commits", () => {
+  const commits = (q: string, more: Partial<CommitSearchQuery> = {}) => ({
+    q,
+    page: null,
+    perPage: null,
+    sort: null,
+    order: null,
+    ...more,
+  });
+
+  void it("gives a repository's commits as GitHub's commit search items", async () => {
+    const { deps, counts } = world(mona);
+    const body = await searchCommits(deps, commits("wrap repo:mona/kiosk"));
+    assert.equal(body["total_count"], 2);
+    assert.equal(body["incomplete_results"], false);
+    const api = ORIGIN + "/api/v3/repos/mona/kiosk";
+    const sha = "3".repeat(40);
+    assert.deepEqual(first(body), {
+      url: api + "/commits/" + sha,
+      sha,
+      html_url: ORIGIN + "/mona/kiosk/commit/" + sha,
+      comments_url: api + "/commits/" + sha + "/comments",
+      commit: {
+        url: api + "/git/commits/" + sha,
+        author: {
+          name: "Mona",
+          email: "101+mona@noreply.githost.test",
+          date: "2026-12-03T12:00:00Z",
+        },
+        committer: {
+          name: "Mona",
+          email: "101+mona@noreply.githost.test",
+          date: "2026-12-03T12:00:00Z",
+        },
+        message: "Wrap the header\n",
+        tree: { url: api + "/git/trees/" + TREE, sha: TREE },
+        comment_count: 0,
+      },
+      author: null,
+      committer: null,
+      parents: [
+        {
+          url: api + "/commits/" + PARENT,
+          html_url: ORIGIN + "/mona/kiosk/commit/" + PARENT,
+          sha: PARENT,
+        },
+      ],
+      repository: {
+        name: "kiosk",
+        full_name: "mona/kiosk",
+        html_url: ORIGIN + "/mona/kiosk",
+        url: api,
+        owner: { login: "mona" },
+      },
+      score: 4,
+    });
+    assert.equal(counts.code, 1);
+  });
+
+  void it("merges several repositories best first, or by a date, and is incomplete while one is still walked", async () => {
+    const { deps } = world(mona);
+    const both = "author:mona repo:mona/kiosk repo:mona/notes";
+    const best = await searchCommits(deps, commits(both));
+    assert.equal(best["total_count"], 3);
+    assert.equal(best["incomplete_results"], true);
+    const shas = (b: Readonly<Record<string, unknown>>) => {
+      const items = b["items"];
+      assert.ok(Array.isArray(items));
+      return items.map((it: unknown) => {
+        assert.ok(typeof it === "object" && it !== null && "sha" in it);
+        return String(it.sha).slice(0, 1);
+      });
+    };
+    assert.deepEqual(shas(best), ["3", "2", "1"]);
+    const oldest = await searchCommits(
+      deps,
+      commits(both, { sort: "committer-date", order: "asc" }),
+    );
+    assert.deepEqual(shas(oldest), ["1", "2", "3"]);
+  });
+
+  void it("refuses a sort, an order or a scope it can't take, and an unreadable repository as code search does", async () => {
+    const { deps, counts } = world(mona);
+    await assert.rejects(
+      searchCommits(deps, commits("wrap repo:mona/kiosk", { sort: "stars" })),
+      refused(422, "sort must be"),
+    );
+    await assert.rejects(
+      searchCommits(deps, commits("wrap repo:mona/kiosk", { order: "up" })),
+      refused(422, "order must be"),
+    );
+    await assert.rejects(
+      searchCommits(deps, commits("wrap")),
+      refused(422, "commit search needs a repository"),
+    );
+    await assert.rejects(
+      searchCommits(deps, commits("repo:mona/kiosk")),
+      refused(422, "a search term or a qualifier"),
+    );
+    assert.equal(counts.code, 0);
+    await assert.rejects(
+      searchCommits(deps, commits("wrap repo:mona/secret")),
+      refused(422, CANNOT),
+    );
+    await assert.rejects(
+      searchCommits(world().deps, commits("wrap repo:mona/secret")),
+      refused(404, "Not Found"),
+    );
   });
 });

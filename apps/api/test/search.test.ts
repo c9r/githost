@@ -40,4 +40,20 @@ describe("GET /api/v3/search/code", () => {
     expect(r.status).toBe(422);
     expect(w.sent.some((s) => s.path === "/code/search")).toBe(false);
   });
+
+  it("searches commits the same way: one read a repository, GitHub's body", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", FIVE.replace("/code?", "/commits?"), {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toEqual({
+      total_count: 0,
+      incomplete_results: false,
+      items: [],
+    });
+    expect(w.sent.filter((s) => s.path === "/code/searchCommits")).toHaveLength(
+      5,
+    );
+  });
 });

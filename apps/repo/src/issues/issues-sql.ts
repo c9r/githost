@@ -1331,6 +1331,42 @@ function selectComments(
   };
 }
 
+/**
+ * One page of the repository's live comments, on every issue and pull request, oldest first, after
+ * comment `after` (GitHub's `GET /repos/:o/:r/issues/comments`): the comment id's own order.
+ */
+function selectRepoComments(
+  sql: SqlStorage,
+  repoId: number,
+  after: number,
+  limit: number,
+): Repo.Page<Issues.CommentVal> {
+  const rows = sql
+    .exec<CommentRow>(
+      "SELECT " +
+        COMMENT_COLUMNS +
+        " FROM issue_comments WHERE deleted_at IS NULL AND comment_id > ? " +
+        "ORDER BY comment_id LIMIT ?",
+      after,
+      limit + 1,
+    )
+    .toArray();
+  const page = rows.slice(0, limit);
+  return {
+    items: page.map((row) =>
+      fromCommentRow(
+        repoId,
+        row,
+        selectReactionCounts(sql, "issue-comment", row.commentId),
+      ),
+    ),
+    next:
+      rows.length > limit
+        ? String(page[page.length - 1]?.commentId ?? 0)
+        : null,
+  };
+}
+
 /** An issue's last `last` live comments, oldest first: the newest read backwards, then turned. */
 function selectLastComments(
   sql: SqlStorage,
@@ -2210,6 +2246,7 @@ function deleteClosing(sql: SqlStorage, id: number): void {
 }
 
 export {
+  selectRepoComments,
   selectHeadlines,
   putClosing,
   selectClosing,
