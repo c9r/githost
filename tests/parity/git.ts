@@ -2430,7 +2430,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1395",
     check:
       "Approve: actions:write; run must await approval (403); author's side can't approve.",
-    system: "apps/repo/src/ci/ci-http.ts:1219",
+    system: "apps/repo/src/ci/ci-http.ts:1224",
     anchor: 'const acting = await writer(access, "actions:write");',
     status: "same",
     how: "[G-ci-34] ",
@@ -3027,7 +3027,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:1297",
+    system: "apps/auth/src/session/session-ops.ts:1385",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3076,7 +3076,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/budget-routes.ts:24",
     check:
       "reading a budget needs mayRun (incl. site admin) or the agent itself.",
-    system: "apps/auth/src/budget/budget-ops.ts:135",
+    system: "apps/auth/src/budget/budget-ops.ts:139",
     anchor: "async function requireBudgetReader(",
     status: "different",
     how: "[G-ci-89] Stricter: a site admin's budget read gets 403 where main allowed it; the agent itself and its chain read as on main.",
@@ -3087,7 +3087,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/budget-routes.ts:52",
     check: "amount_usd must be > 0.",
-    system: "apps/auth/src/budget/budget-ops.ts:42",
+    system: "apps/auth/src/budget/budget-ops.ts:46",
     anchor: "function isAmount(value: unknown): value is number {",
     status: "same",
     how: "[G-ci-90] SYSTEM also has an upper bound.",
@@ -3098,7 +3098,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/budget-routes.ts:64",
     check: "an agent can't fund itself.",
-    system: "apps/auth/src/budget/budget-ops.ts:356",
+    system: "apps/auth/src/budget/budget-ops.ts:363",
     anchor: "if (AccountOps.isSelf(access))",
     status: "same",
     how: "[G-ci-91] ",
@@ -3110,7 +3110,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/budget-routes.ts:68",
     check:
       "an agent funds only agents it made, out of its own headroom (allot first)",
-    system: "apps/auth/src/budget/budget-ops.ts:345",
+    system: "apps/auth/src/budget/budget-ops.ts:352",
     anchor: 'caller.opened.claims.acting.kind === "for"',
     status: "same",
     how: "[G-ci-92] SYSTEM also needs a full credential to fund (351).",
@@ -3121,7 +3121,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/budget-routes.ts:85",
     check: "an owner of the org that owns the agent may fund it.",
-    system: "apps/auth/src/budget/budget-ops.ts:337",
+    system: "apps/auth/src/budget/budget-ops.ts:344",
     anchor:
       "async function requireFunder(access: Account.ContextAccess): Promise<number> {",
     status: "different",
@@ -3133,7 +3133,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/accounts/account.ts:5098",
     check: "a retired agent isn't funded (422)",
-    system: "apps/auth/src/budget/budget-ops.ts:382",
+    system: "apps/auth/src/budget/budget-ops.ts:389",
     anchor:
       'if (context.entity.retiredAt !== null) throw invalid("This agent is retired");',
     status: "same",
