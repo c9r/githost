@@ -512,6 +512,35 @@ describe("reclaim", () => {
     });
   });
 
+  it("marks the scan due on its cadence when a pack lands overlapping an older one", async () => {
+    await repository(9210, 1, []);
+    const pack = (key: string, duplicates: number) => ({
+      key,
+      objects: 3,
+      bytes: 300,
+      duplicates,
+      agent: "x",
+      cut: null,
+      merged: null,
+    });
+    await inRepo(9210, (c) => {
+      c.storage.transactionSync(() => {
+        PacksSql.clearWork(c.sql, "reclaim");
+        PacksSql.insert(c.sql, pack("r9210/2-clean.pack", 0), null, 2);
+        JobsOps.noteInsert(c.sql, 2);
+      });
+      expect(PacksSql.selectWork(c.sql, "reclaim")).toBe(undefined);
+      c.storage.transactionSync(() => {
+        PacksSql.insert(c.sql, pack("r9210/3-overlap.pack", 1), null, 3);
+        JobsOps.noteInsert(c.sql, 3);
+      });
+      // Never scanned: due a day after the epoch, so at once; after a scan, a day after it.
+      expect(PacksSql.selectWork(c.sql, "reclaim")).toBe(
+        ReclaimOps.RECLAIM_EVERY_MS,
+      );
+    });
+  });
+
   it("waits for a running job, and in a fork network rewrites only its own packs", async () => {
     const started: JobRequest[] = [];
     await repository(9204, 9, started);
