@@ -58,16 +58,19 @@ const threadOf = (id: string): number =>
 
 /**
  * @route GET /api/v3/notifications
- * GitHub's list; with `?wait=` (main's agents' channel) what's ready now, leased.
+ * GitHub's list; with `?wait=` (main's agents' channel) what's ready within it, leased.
  */
 async function getNotifications(call: RestCall): Promise<Response> {
   const wait = call.url.searchParams.get("wait");
   if (wait !== null) {
     const w = Number(wait);
-    if (!Number.isFinite(w) || w < 0 || w > 50)
-      throw invalid("wait must be a number of seconds, 0 to 50");
+    if (!Number.isFinite(w) || w < 0 || w > Notifications.WAIT_MAX_S)
+      throw invalid(
+        "wait must be a number of seconds, 0 to " +
+          String(Notifications.WAIT_MAX_S),
+      );
     return json(
-      await Notifications.takeDelivery(await depsOf(call, READ_METER)),
+      await Notifications.takeDelivery(await depsOf(call, READ_METER), w),
     );
   }
   const q = queryOf(call.url);

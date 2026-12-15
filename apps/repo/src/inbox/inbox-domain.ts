@@ -476,8 +476,11 @@ class InboxDomain extends DurableObject<Env> {
         return this.channel(context, request, scope);
       case "slots": {
         const now = context.ports.now();
-        if (key === "POST /deliveries/take")
+        if (key === "POST /deliveries/take") {
+          // A take is a listen too: an agent that stops taking is woken for what waits.
+          context.storage.transactionSync(() => WakeOps.listen(context, now));
           return json(SlotsOps.take(context, now, scope));
+        }
         const deliveryId = params.deliveryId ?? "";
         // A narrowed token acks only what it could have taken: its repositories' threads.
         SlotsOps.ack(context, deliveryId, now, scope);

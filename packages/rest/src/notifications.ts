@@ -19,6 +19,7 @@ import {
   markRead,
   markSubjectsRead,
   take,
+  waitForDelivery,
   type CountAnswer,
   type TakeAnswer,
   markThreadDone as inboxMarkThreadDone,
@@ -375,12 +376,33 @@ export async function namedDelivery(
 
 /**
  * `GET /notifications?wait=` (ours, the agents' channel): what has settled for the caller and is
- * ready now, as one delivery leased for two minutes until acknowledged. It answers at once,
- * whatever `wait` asks. Calls: Inbox take, then the directory batch (2).
+ * ready, as one delivery leased for two minutes until acknowledged; with nothing ready, what first
+ * is within `waitS` seconds (0: at once), or null. Calls: Inbox take, or its channel to wait on,
+ * then the directory batch (2).
  */
-export async function takeDelivery(deps: Deps): Promise<DeliveryAnswer> {
-  return namedDelivery(deps, await take(deps.inbox, inboxOf(deps)));
+export async function takeDelivery(
+  deps: Deps,
+  waitS: number,
+): Promise<DeliveryAnswer> {
+  return namedDelivery(
+    deps,
+    await takeWithin(deps.inbox, inboxOf(deps), waitS),
+  );
 }
+
+/** One Inbox call: a take, or with a wait its channel. mcp's `take_delivery` makes it too. */
+export async function takeWithin(
+  inbox: Deps["inbox"],
+  ref: InboxRef,
+  waitS: number,
+): Promise<TakeAnswer> {
+  return waitS > 0
+    ? waitForDelivery(inbox, ref, waitS * 1000)
+    : take(inbox, ref);
+}
+
+/** The longest a take waits, in seconds. */
+export const WAIT_MAX_S = 50;
 
 /** A delivery's id as the Inbox makes them: 16 hex digits. */
 const DELIVERY_ID = /^[0-9a-f]{16}$/;

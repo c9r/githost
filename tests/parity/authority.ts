@@ -3196,10 +3196,10 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/events/inbox.ts:1110",
       check: "GET /notifications?wait holds at most WAIT_MAX_S (50) seconds.",
-      system: "apps/repo/src/inbox/inbox-routes.ts:167",
-      anchor: 'method: "POST",',
-      status: "different",
-      how: "No long-poll exists: POST /deliveries/take answers at once with no wait; waiting is the hibernatable WebSocket channel (GET /channel, :149), which holds no request open. Nothing to bound.",
+      system: "packages/rest/src/notifications.ts:405",
+      anchor: "export const WAIT_MAX_S = 50;",
+      status: "same",
+      how: "The front holds the wait on the Inbox's hibernating channel (repo/inbox waitForDelivery); api refuses a longer one with 422.",
       owner: "collab-port",
     },
     {
@@ -8267,7 +8267,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2438",
       check:
         "send: 1 to 5 distinct recipients (MAX_TO) and a non-empty text of at most 16 KB (MAX_MESSAGE) before any route.",
-      system: "apps/mcp/src/tools/inbox-tools.ts:279",
+      system: "apps/mcp/src/tools/inbox-tools.ts:287",
       anchor: "if (unique.length > MAX_TO)",
       status: "same",
       how: "",
@@ -8279,10 +8279,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2293",
       check:
         "take_delivery: wait 0..50 s; watches/notifications page 1..10,000 (tools.ts:2190, :2230).",
-      system: "apps/mcp/src/tools/inbox-tools.ts:45",
+      system: "apps/mcp/src/tools/inbox-tools.ts:50",
       anchor: 'const page = int(a, "page", 1, 10_000);',
       status: "different",
-      how: "The system's take_delivery answers at once (no wait argument: inbox-tools.ts:224-250), so no long wait can be asked; page bounds kept at inbox-tools.ts:45. As strong.",
+      how: "take_delivery's wait is 0 to rest's WAIT_MAX_S (50), refused past it as bad arguments; notifications and watches serve page 1 and read on by cursor. As strong.",
       owner: "plat-record",
     },
     {
@@ -8459,7 +8459,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2208",
       check:
         "MCP `notifications / read_notification / take_delivery / ack_delivery` acts as the caller through GET /api/v3/notifications, PATCH …/threads/:id, POST …/deliveries/:id/ack (tools.ts:2248, :2282, :2310), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/inbox-tools.ts:55",
+      system: "apps/mcp/src/tools/inbox-tools.ts:60",
       anchor: 'name: "notifications",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
@@ -8471,7 +8471,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2398",
       check:
         "MCP `send` acts as the caller through POST /api/v3/users/:login/messages per recipient (which refused fine-grained tokens; see that row), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/inbox-tools.ts:285",
+      system: "apps/mcp/src/tools/inbox-tools.ts:293",
       anchor: 'name: "send",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",

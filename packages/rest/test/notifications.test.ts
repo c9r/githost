@@ -165,7 +165,7 @@ void describe("listNotifications", () => {
 void describe("takeDelivery", () => {
   void it("answers one delivery of lines, a message's with its sender and whole text", async () => {
     const { deps, counts, inboxCalls } = world(mona);
-    const { delivery } = await takeDelivery(deps);
+    const { delivery } = await takeDelivery(deps, 0);
     within(counts, BOUNDS.takeDelivery, 2);
     assert.deepEqual(
       inboxCalls.map((c) => c.method + " " + c.path),
@@ -193,7 +193,7 @@ void describe("takeDelivery", () => {
 
   void it("acks a delivery by the id it gave", async () => {
     const { deps, inboxCalls } = world(mona);
-    const { delivery } = await takeDelivery(deps);
+    const { delivery } = await takeDelivery(deps, 0);
     await ackDelivery(deps, delivery?.id ?? "");
     assert.equal(inboxCalls.at(-1)?.path, "/deliveries/" + DELIVERY + "/ack");
   });

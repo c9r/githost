@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type * as Ctx from "../src/inbox/inbox-context.ts";
 import type { InboxDomain } from "../src/inbox/inbox-domain.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
+import * as InboxClient from "../src/inbox/inbox-client.ts";
 import type { Role } from "../src/repo/actions.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import * as RetentionOps from "../src/inbox/retention/retention-ops.ts";
@@ -1867,6 +1868,49 @@ describe("taking without the channel, and a narrowed token", () => {
       taken: 20,
       takes: 1,
     });
+  });
+
+  it("waits on the channel for what settles, with the client's one call, and stops when told", async () => {
+    const name = await fresh("agent");
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: principal("agent"),
+    });
+    const access = {
+      InboxDomain: { getByName: () => stubOf(name) },
+      token: seal,
+    };
+    const ref = { accountId: A.agent };
+    // Nothing within the wait.
+    expect(await InboxClient.waitForDelivery(access, ref, 20)).toEqual({
+      delivery: null,
+    });
+    await until(async () => (await openSockets(name)) === 0);
+    // What settles while it waits.
+    const waiting = InboxClient.waitForDelivery(access, ref, 20_000);
+    await until(async () => (await openSockets(name)) === 1);
+    await deliver(name, delivery(1, { event: "c1" }));
+    await settle(name);
+    const got = await waiting;
+    expect(got.delivery?.threads).toMatchObject([{ reason: "mention" }]);
+    await until(async () => (await openSockets(name)) === 0);
+    // What's ready already, at once: the lease ended unacked.
+    await settle(name, 5 * 60_000);
+    const again = await InboxClient.waitForDelivery(access, ref, 20_000);
+    expect(again.delivery?.deliveryId).toBe(got.delivery?.deliveryId);
+  });
+
+  it("wakes an agent that took without the channel, then stopped, while work waits", async () => {
+    const name = await fresh("agent");
+    const res = await call(name, "POST", "/deliveries/take", as("agent"));
+    expect(await res.json()).toEqual({ delivery: null });
+    await deliver(name, delivery(1, { event: "k1" }));
+    // Settled, within the quiet minute: it may be between takes.
+    await settle(name, 10_000);
+    expect(fake.wakes).toEqual([]);
+    await settle(name, 2 * 60_000);
+    expect(fake.wakes).toMatchObject([{ kind: "wake", agentId: A.agent }]);
   });
 
   it("shows a token narrowed to some repositories only their notifications", async () => {
