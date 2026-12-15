@@ -32,13 +32,13 @@ import { ISSUERS, makeKeys } from "./keys.ts";
 import {
   LOCAL_ORIGIN,
   secretProblems,
+  subrequestLimit,
   type WorkerInstance,
   type WorkerResources,
 } from "./resources.ts";
 import {
   PENDING,
   QUEUES,
-  UNBOUNDED,
   WEB_ONLY,
   patternMatches,
   WORKERS,
@@ -285,12 +285,18 @@ for (const c of CASES) {
             : [],
           "its apex routes, on the instance's host, in production only",
         );
+        // No Worker on the platform's default: each declares its worst invocation's subrequests,
+        // a fixed number, and its built limit is that plus the margin.
         const declared = RESOURCES[spec.role](c.mode).subrequests;
         ok(
-          declared !== undefined || UNBOUNDED.has(spec.role),
-          `${spec.role} declares no subrequest bound and isn't listed UNBOUNDED`,
+          Number.isInteger(declared) && declared >= 0,
+          `${spec.role} declares no fixed subrequest bound (${String(declared)})`,
         );
-        strictEqual(b.limits.subrequests, declared, "limits.subrequests");
+        strictEqual(
+          b.limits.subrequests,
+          subrequestLimit(declared),
+          `${spec.role}: limits.subrequests is its declared bound plus the margin`,
+        );
         const crons = RESOURCES[spec.role](c.mode).crons ?? [];
         deepStrictEqual(
           b.triggers
@@ -305,7 +311,7 @@ for (const c of CASES) {
             `${spec.role}: ${k.schedule} isn't a five-field cron`,
           );
           ok(
-            declared === undefined || k.subrequests <= declared,
+            k.subrequests <= declared,
             `${spec.role}: its cron makes ${String(k.subrequests)} subrequests, over its limit of ${String(declared)}`,
           );
         }

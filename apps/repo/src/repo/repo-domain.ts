@@ -15,6 +15,7 @@
 // - await the alarm's drain: one message at a time; requests interleave at each of its awaits.
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
+import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import { routeCi } from "../ci/ci-http.ts";
 import { routeProtection } from "../protection/protection-http.ts";
@@ -201,9 +202,12 @@ class RepoDomain extends DurableObject<Env> {
     try {
       await QueueOps.drain<Repo.Context, Messages.Message>(context, {
         entity: "repo:r" + String(context.entity.repoId),
-        receive: Messages.receive,
+        ...QueueOps.drainBudget<Repo.Context, Messages.Message>(
+          ALARM_BUDGETS.RepoDomain,
+          Messages.policies,
+          Messages.receive,
+        ),
         policies: Messages.policies,
-        budgetLeft: () => Number.POSITIVE_INFINITY,
         retryAfter: (attempts, retry) =>
           Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
       });
