@@ -47,11 +47,11 @@ if (Astro.request.method === "POST") {
   }
 }
 
-const both = await load(Astro, () => Promise.all([api.refs(name), api.repo(name)]));
+const both = await load(Astro, () => Promise.all([api.refs(name, { include: [q.get("base"), q.get("head")] }), api.repo(name)]));
 if (both instanceof Response) return both;
 const [refs, repo] = both;
-const branches = refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name));
-const tags = refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name));
+const branches = refs.items.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name));
+const tags = refs.items.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name));
 const base = q.get("base") || repo.defaultBranch || "";
 const head = q.get("head") || "";
 const isBranch = (r: string) => branches.includes(refName(r)) && !/^[0-9a-f]{40}$/.test(r);

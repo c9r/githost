@@ -40,7 +40,7 @@ const data = await load(Astro, () =>
 if (data instanceof Response) return data;
 const [repo, list, openP, closedP, refs, log, allOpen] = data;
 const canOpen = viewerCan(repo, "contents:write");
-const pushes = canOpen ? recentPushes(me?.name, log, refs, allOpen.items.map((p) => p.head.ref), repo.defaultBranch) : { shown: [], more: 0 };
+const pushes = canOpen ? recentPushes(me?.name, log, refs.items, allOpen.items.map((p) => p.head.ref), repo.defaultBranch) : { shown: [], more: 0 };
 const nOpen = openP.items.length ? openP.last : 0;
 const nClosed = closedP.items.length ? closedP.last : 0;
 const note = flash(Astro.url);

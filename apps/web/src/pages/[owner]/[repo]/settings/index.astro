@@ -72,8 +72,8 @@ if (Astro.request.method === "POST" && canDelete) {
     }
   }
 }
-const [about, refs] = await Promise.all([loadAbout(api, name), canEdit ? api.refs(name) : Promise.resolve([])]);
-const branches = refs.filter((r) => r.name.startsWith("refs/heads/")).slice(0, 100).map((r) => r.name.slice("refs/heads/".length));
+const [about, refs] = await Promise.all([loadAbout(api, name), canEdit ? api.refs(name, { include: [repo.defaultBranch] }) : Promise.resolve({ items: [], branches: 0, tags: 0 })]);
+const branches = refs.items.filter((r) => r.name.startsWith("refs/heads/")).slice(0, 100).map((r) => r.name.slice("refs/heads/".length));
 const confirm = Astro.url.searchParams.get("confirm");
 const note = flash(Astro.url);
 const url = cloneUrl(repo.url, Astro.url.origin);

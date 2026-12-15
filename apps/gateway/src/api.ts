@@ -100,6 +100,7 @@ import {
   str,
 } from "./api/http";
 import { exportRoutes, restoreRoutes } from "./repo/export-routes";
+import { REF_LIST } from "./repo";
 import { assignableHere, type CollabCtx, dispatch } from "./issues/http";
 import { issueRoutes } from "./issues/routes";
 import { projectRoutes } from "./projects/routes";
@@ -691,33 +692,28 @@ async function repoRoutes(
   }
   if (a === "refs" && b === undefined && m === "GET") {
     need(c, "contents:read");
-    const s = await state(c);
-    // refs/pull/<n>/head is advertised to git but derived from the pull requests: not listed here;
-    // refs/reviews/<n> is the same head under its internal name, which clients never see.
-    // A branch whose tip is a pull request's head (open, closed or merged) names it as `pull`, so
-    // "Compare & pull request" isn't offered for work already proposed (lib/propose.ts).
-    const pullAt = new Map<string, number>();
-    for (const r of s.refs) {
-      const n = /^refs\/pull\/(\d+)\/head$/.exec(r.name)?.[1];
-      if (n !== undefined)
-        pullAt.set(r.oid, Math.max(Number(n), pullAt.get(r.oid) ?? 0));
-    }
-    return json(
-      s.refs
-        .filter(
-          (r) =>
-            !r.name.startsWith("refs/pull/") &&
-            !r.name.startsWith("refs/reviews/"),
-        )
-        .map((r) => ({
-          ...r,
-          ...(r.name.startsWith("refs/heads/") && pullAt.has(r.oid)
-            ? { pull: pullAt.get(r.oid) }
-            : {}),
-          protected: matchesAny(r.name, c.auth.policy!.protected),
-          viewerCanPush: c.auth.can("contents:write", r.name).ok,
-        })),
+    // The ref picker's list, bounded: at most REF_LIST branches (the default first) and REF_LIST
+    // tags, `q` to search the rest, `include=a,b` for refs a page needs whatever the cut (the one
+    // it shows). The true totals in x-githost-branches and x-githost-tags. A branch whose tip is a
+    // pull request's head (open, closed or merged) names it as `pull`, so "Compare & pull request"
+    // isn't offered for work already proposed (lib/propose.ts).
+    const l = await c.stub.refList({
+      limit: REF_LIST,
+      q: url.searchParams.get("q") ?? "",
+      include: (url.searchParams.get("include") ?? "")
+        .split(",")
+        .filter((x) => x !== ""),
+    });
+    const res = json(
+      l.refs.map((r) => ({
+        ...r,
+        protected: matchesAny(r.name, c.auth.policy!.protected),
+        viewerCanPush: c.auth.can("contents:write", r.name).ok,
+      })),
     );
+    res.headers.set("x-githost-branches", String(l.branches));
+    res.headers.set("x-githost-tags", String(l.tags));
+    return res;
   }
   if (a === "log" && b === undefined && m === "GET") {
     need(c, "contents:read");

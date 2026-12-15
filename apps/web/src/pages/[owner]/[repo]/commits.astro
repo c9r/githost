@@ -19,7 +19,7 @@ const cursor = Astro.url.searchParams.get("cursor") ?? undefined;
 const PAGE = 50;
 // An empty repository has no default branch to list: show the empty state, not a 404.
 const data = await load(Astro, () => Promise.all([
-  Astro.locals.api.refs(name),
+  Astro.locals.api.refs(name, { include: [ref] }),
   Astro.locals.api.repo(name),
   (path
     ? Astro.locals.api.history(name, { ref, path, cursor, limit: PAGE })
@@ -38,7 +38,7 @@ const commits = page.commits;
 const checks = await Astro.locals.api.ci.commitStates(name, commits.map((c) => c.oid)).catch(() => null);
 // The ref the history shows: the one asked for, else the default branch (so the picker marks it).
 const current = ref ?? (repo.defaultBranch ? `refs/heads/${refName(repo.defaultBranch)}` : undefined);
-const branches = refs.filter((r) => r.name.startsWith("refs/heads/") || r.name.startsWith("refs/tags/"));
+const branches = refs.items.filter((r) => r.name.startsWith("refs/heads/") || r.name.startsWith("refs/tags/"));
 const shown = ref ? refName(ref) : repo.defaultBranch ? refName(repo.defaultBranch) : "the default branch";
 const next = path
   ? page.next ? commitsPath(name, { ref, path, cursor: page.next }) : null

@@ -235,6 +235,12 @@ export interface Ref {
   /** On a branch: the pull request (open, closed or merged) whose head is this branch's tip. */
   pull?: number;
 }
+/** A bounded list of a repository's refs (api.refs) and how many branches and tags there are. */
+export interface RefList {
+  items: Ref[];
+  branches: number;
+  tags: number;
+}
 export interface LogEntry {
   seq: number;
   agent: string;
@@ -1722,7 +1728,39 @@ export function api(
     repo: (r: string) => call<RepoDetail>("GET", repo(r)),
     /** 204; 422 for acceptance repositories; 503 (Retry-After) when it can't be deleted just now (nothing removed). */
     deleteRepo: (r: string) => call<void>("DELETE", repo(r)),
-    refs: (r: string) => call<Ref[]>("GET", `${repo(r)}/refs`),
+    /**
+     * The ref picker's list: at most 100 branches (the default first) and 100 tags, plus the refs
+     * named in `include` (the one a page shows) however the list is cut; `q` searches the rest.
+     * `branches` and `tags` are the true counts. One call.
+     */
+    refs: async (
+      r: string,
+      o: { include?: (string | null | undefined)[]; q?: string } = {},
+    ): Promise<RefList> => {
+      const include = (o.include ?? []).filter(
+        (x): x is string => typeof x === "string" && x !== "",
+      );
+      const { data, headers } = await send<Ref[] | null>(
+        "GET",
+        `${repo(r)}/refs`,
+        {
+          ...(include.length > 0 ? { include: include.join(",") } : {}),
+          ...(o.q !== undefined && o.q !== "" ? { q: o.q } : {}),
+        },
+      );
+      const items = data ?? [];
+      const count = (h: string, prefix: string) => {
+        const n = Number(headers.get(h) ?? NaN);
+        return Number.isInteger(n) && n >= 0
+          ? n
+          : items.filter((x) => x.name.startsWith(prefix)).length;
+      };
+      return {
+        items,
+        branches: count("x-githost-branches", "refs/heads/"),
+        tags: count("x-githost-tags", "refs/tags/"),
+      };
+    },
     log: (
       r: string,
       q: {

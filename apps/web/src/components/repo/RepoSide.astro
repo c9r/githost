@@ -20,7 +20,8 @@ import { branchesPath, describeUpdate, peoplePath, pullPath, refName, repoLogPat
 interface Props {
   name: string;
   repo: RepoDetail;
-  refs: GitRef[];
+  /** The ref list: only its totals are shown. */
+  refs: RefList;
   log: LogEntry[];
   openPulls: ListPage<Pull>;
   /** The repository's own description, when it has one. */
@@ -31,8 +32,6 @@ interface Props {
   pulls?: boolean;
 }
 const { name, repo, refs, log, openPulls, description = null, url, pulls = true } = Astro.props;
-const branches = refs.filter((r) => r.name.startsWith("refs/heads/"));
-const tags = refs.filter((r) => r.name.startsWith("refs/tags/"));
 const sortedGrants = [...(repo.grants ?? [])].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "writer" ? -1 : 1));
 const verb = { created: "created", deleted: "deleted", updated: "pushed to" } as const;
 // Work, not machinery: the merge queue's own refs (gh-readonly-queue/…) are left out, as on Home.
@@ -56,8 +55,8 @@ const signedIn = Astro.locals.me !== null;
   <dl class="facts">
     <dt>Default</dt><dd>{repo.defaultBranch ? <Ref name={repo.defaultBranch} /> : "none yet"}</dd>
     <dt>Protected</dt><dd>{repo.protected.length ? repo.protected.map((p) => <span class="ref" title={p}><span class="ref-t">{refName(p)}</span></span>) : "None"}</dd>
-    <dt>Branches</dt><dd><a href={branchesPath(name)}>{branches.length}</a></dd>
-    <dt>Tags</dt><dd>{tags.length}</dd>
+    <dt>Branches</dt><dd><a href={branchesPath(name)}>{refs.branches}</a></dd>
+    <dt>Tags</dt><dd>{refs.tags}</dd>
   </dl>
 </section>
 <section class="panel panel-pad stack" aria-labelledby="activity-h">
