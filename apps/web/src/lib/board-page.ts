@@ -3,16 +3,26 @@
  * project, /projects/<path> for one), read once and drawn many ways (projects/design/projects-ux/
  * DIRECTION.md on the program repository). Everything a view changes (board or list, swimlanes,
  * grouping, sorting, filters) is in its URL and is drawn from the one board read, so none of it costs
- * a subrequest. The page reads the repository, the board, and the projects for the picker.
+ * a subrequest. The page reads the repository (2), the board and the projects for the picker (2),
+ * then the people they name (1) and either, with no board, the record (to tell an empty one from no
+ * project) or the board's description rendered (1): at most 6. A failed read of the picker's projects
+ * fails the page, where main drew it without the picker: the page doesn't hide a broken read.
  *
  * Steering posts back here: the Move menu (`to` or `column`), a drop (`into` and `after`, from a
  * drag or the keyboard's Space), Add and Rename column, and Start a project. Each move reads the
- * board afresh and commits one file (or a few renumbered neighbors) as the person, on the card's
- * branch. A drop depends on its card and on the neighbor it was dropped after, and nothing else:
- * when either changed since the page was drawn, nothing is written and the page says so, as an
- * expected outcome (attention), with the board as it stands.
+ * board afresh, works out the card's place on that board, reads the files it rewrites at their tip
+ * (the card, and up to 4 neighbors renumbered: at most 5 blobs), and commits them as the person on
+ * the card's branch, each against the blob just read (1 commit). So what the move is checked
+ * against is the board at the post, not the page the person saw, as on main: a card that moved since
+ * the page was drawn moves again from where it is now. A drop also names the neighbor it was dropped
+ * after: when that neighbor moved since, nothing is written and the page says so, as an expected
+ * outcome (attention), with the board as it stands. A file changed between the read and the commit
+ * is refused (409), and the page says the card stayed where it was.
  */
 import type { AstroGlobal } from "astro";
+import { HttpError } from "@githost/lib/http-error";
+import * as CommitsClient from "@githost/repo/commits-client";
+import * as RecordClient from "@githost/repo/record-client";
 import { ApiError, type Readme } from "./api";
 import {
   place,
@@ -35,13 +45,15 @@ import { repoParam } from "./format";
 import { load } from "./page";
 import {
   boardPath,
-  holdsProjects,
-  loadRecord,
   shortRef,
   type Board,
   type Card,
   type RecordProject,
 } from "./record";
+import { boardOf } from "./repo/board";
+import { onRepo, people } from "./repo/collab";
+import { repoPage, type FoundRepo } from "./repo/page";
+import { projectOf, projectPeople } from "./repo/record-summary";
 
 export type View = "board" | "list";
 export type Lanes = "none" | "assignee" | "project" | "parent";
@@ -277,7 +289,9 @@ export type BoardPage = {
   name: string;
   project: string;
   projectName: string;
-  repo: Awaited<ReturnType<App.Locals["api"]["repo"]>>;
+  repo: FoundRepo["detail"];
+  /** The repository's open pulls, for its Pull requests tab. */
+  openPulls: FoundRepo["openPulls"];
   base: string;
   me: string | undefined;
   arrangement: Arrangement;
@@ -322,26 +336,66 @@ export async function boardPage(
   project: string,
 ): Promise<BoardPage | Response> {
   const name = repoParam(Astro.params);
-  const { api } = Astro.locals;
   const me = Astro.locals.me?.name;
   const arrangement = arrangementOf(Astro.url.searchParams, me);
   const due = arrangement.filters.due;
-  const data = await load(Astro, () =>
-    Promise.all([
-      api.repo(name),
-      api.board(name, project, due).catch((e: unknown) => {
-        if (e instanceof ApiError && e.status === 404) return null;
+  const found = await repoPage(Astro, name);
+  if (found instanceof Response) return found;
+  const repo = found.detail;
+  const s = Astro.locals.services;
+  const code = await s.code();
+  const repoId = found.repoId;
+  // The repository (2); the board and the first page of projects (1 each); the people the projects
+  // name (1); with no board here, the record, to say whether the path is a project (1); the issue
+  // folder's README (1, below). At most 7. A move adds a blob per card it writes and the commit.
+  const data = await load(Astro, async () => {
+    const [board, listed] = await Promise.all([
+      onRepo(s, "repo board", (a) =>
+        RecordClient.readBoard(a, repoId, {
+          project,
+          ...(due !== undefined ? { due } : {}),
+        }),
+      ).catch((e: unknown) => {
+        if (e instanceof HttpError && e.status === 404) return null;
         throw e;
       }),
-      api.projects(name).catch(() => null),
-    ]),
-  );
+      onRepo(s, "repo projects", (a) =>
+        RecordClient.listProjects(a, repoId, "", null),
+      ),
+    ]);
+    const read = board === null ? null : boardOf(board);
+    const [who, summary] = await Promise.all([
+      people(s, projectPeople(listed.projects)),
+      read === null
+        ? onRepo(s, "repo record", (a) =>
+            RecordClient.readRecord(a, repoId, project),
+          ).catch((e: unknown) => {
+            if (e instanceof HttpError && e.status === 404) return null;
+            throw e;
+          })
+        : Promise.resolve(null),
+    ]);
+    return {
+      read,
+      listed: {
+        projects: listed.projects.map((p) => projectOf(p, who)),
+        next: listed.next,
+      },
+      summary,
+    };
+  });
   if (data instanceof Response) return data;
-  const [repo, read, listed] = data;
+  const { read, listed, summary } = data;
   // No board: a path that isn't a project is a 404; otherwise the record says which it is.
-  const rec = read === null ? await loadRecord(api, name, project) : null;
-  if (read === null && rec === null) return Astro.rewrite("/404");
-  const noProject = rec !== null && !holdsProjects(rec);
+  if (
+    read === null &&
+    (summary === null || (project !== "" && summary.project === null))
+  )
+    return Astro.rewrite("/404");
+  const noProject =
+    summary !== null &&
+    summary.project === null &&
+    summary.projects.length === 0;
 
   const base = shortRef(repo.defaultBranch ?? "main");
   const here = boardPath(name, project);
@@ -391,7 +445,7 @@ export async function boardPage(
   let error: BoardPage["error"];
   let columnForm: ColumnForm | undefined;
   let start: StartForm | undefined;
-  const columnSaid = (e: ApiError): string => {
+  const columnSaid = (e: ApiError | HttpError): string => {
     if (e.status === 409)
       return "Someone changed the schema since the board loaded. Try again.";
     const m = e.message.replace(/^value must/, "A column's name must");
@@ -422,17 +476,20 @@ export async function boardPage(
         start = { ...values, error: "Give the project a name.", taken: null };
       else {
         try {
-          const made = await api.newProject(name, {
-            name: values.name,
-            ...(values.parent !== "" ? { parent: values.parent } : {}),
-          });
+          const made = await onRepo(s, "repo new project", (a) =>
+            RecordClient.createProject(a, repoId, {
+              name: values.name,
+              parent: values.parent,
+            }),
+          );
           return Astro.redirect(
             `${here}?${new URLSearchParams({ made: made.path, as: values.name })}`,
             303,
           );
         } catch (e) {
           const held =
-            e instanceof ApiError && e.status === 409
+            (e instanceof ApiError || e instanceof HttpError) &&
+            e.status === 409
               ? /already holds a status file \(([^()]+)\)$/.exec(e.message)?.[1]
               : undefined;
           start = { ...values, error: failure(e), taken: held ?? null };
@@ -448,8 +505,18 @@ export async function boardPage(
         try {
           const done =
             op === "add"
-              ? await api.addColumn(name, project, value)
-              : await api.renameColumn(name, project, from, value);
+              ? await onRepo(s, "repo add column", (a) =>
+                  RecordClient.addBoardColumn(a, repoId, project, {
+                    value,
+                    before: null,
+                  }),
+                )
+              : await onRepo(s, "repo rename column", (a) =>
+                  RecordClient.renameBoardColumn(a, repoId, project, {
+                    from,
+                    to: value,
+                  }),
+                );
           return Astro.redirect(
             back(
               op === "add"
@@ -463,7 +530,7 @@ export async function boardPage(
             303,
           );
         } catch (e) {
-          if (!(e instanceof ApiError)) throw e;
+          if (!(e instanceof ApiError) && !(e instanceof HttpError)) throw e;
           said = columnSaid(e);
         }
       }
@@ -476,13 +543,13 @@ export async function boardPage(
   }
 
   /** A move: the Move menu's, a reassignment, or a drop. Redirects when committed; else says why. */
-  async function steer(s: {
+  async function steer(m: {
     form: (k: string) => string;
     drawn: Board | null;
     read: Board | null;
     canSteer: boolean;
   }): Promise<Response | BoardPage["error"]> {
-    const { form, drawn, read } = s;
+    const { form, drawn, read } = m;
     const path = form("path");
     const to = form("to");
     const column = form("column");
@@ -492,7 +559,7 @@ export async function boardPage(
     const card = drawn?.columns
       .flatMap((c) => c.cards)
       .find((k) => k.path === path);
-    if (read === null || drawn === null || !s.canSteer)
+    if (read === null || drawn === null || !m.canSteer)
       return { text: "You can't reorder this board.", kind: "danger" };
     if (card === undefined)
       return {
@@ -516,7 +583,7 @@ export async function boardPage(
           kind: "attention",
         };
       try {
-        const blob = await api.blob(name, { ref: branch, path });
+        const blob = await code.blob(name, { ref: branch, path });
         const content =
           blob.content !== null
             ? withKeys(blob.content, { assignees: next })
@@ -526,11 +593,13 @@ export async function boardPage(
             text: `${path} has no front matter, so there's nowhere to write who it's for.`,
             kind: "danger",
           };
-        await api.commitFiles(name, {
-          message: `Reassigned to ${who}: ${card.title}`,
-          ...(card.branch !== null ? { branch } : {}),
-          edits: [{ path, content, base: blob.oid }],
-        });
+        await onRepo(s, "repo commit", (a) =>
+          CommitsClient.commitFiles(a, repoId, {
+            branch,
+            message: `Reassigned to ${who}: ${card.title}`,
+            edits: [{ path, content, base: blob.oid }],
+          }),
+        );
         return Astro.redirect(
           back([
             ["moved", path],
@@ -541,7 +610,7 @@ export async function boardPage(
           303,
         );
       } catch (e) {
-        if (!(e instanceof ApiError)) throw e;
+        if (!(e instanceof ApiError) && !(e instanceof HttpError)) throw e;
         return e.status === 409
           ? conflict
           : { text: e.message, kind: "danger" };
@@ -640,7 +709,7 @@ export async function boardPage(
       };
     try {
       const blobs = await Promise.all(
-        edits.map((e) => api.blob(name, { ref: branch, path: e.path })),
+        edits.map((e) => code.blob(name, { ref: branch, path: e.path })),
       );
       const files = edits.flatMap((e, i) => {
         const blob = blobs[i];
@@ -657,11 +726,13 @@ export async function boardPage(
           text: `${path} has no front matter, so there's nowhere to write its place.`,
           kind: "danger",
         };
-      await api.commitFiles(name, {
-        message: `${placed.said}: ${card.title}`,
-        ...(card.branch !== null ? { branch } : {}),
-        edits: files,
-      });
+      await onRepo(s, "repo commit", (a) =>
+        CommitsClient.commitFiles(a, repoId, {
+          branch,
+          message: `${placed.said}: ${card.title}`,
+          edits: files,
+        }),
+      );
       const now = [
         { path, column: placed.column, rank: placed.rank },
         ...placed.renumber.map((r) => ({
@@ -675,7 +746,7 @@ export async function boardPage(
         303,
       );
     } catch (e) {
-      if (!(e instanceof ApiError)) throw e;
+      if (!(e instanceof ApiError) && !(e instanceof HttpError)) throw e;
       return e.status === 409 ? conflict : { text: e.message, kind: "danger" };
     }
   }
@@ -716,7 +787,7 @@ export async function boardPage(
   const description = board?.description ?? null;
   const about: Readme | null =
     description !== null
-      ? await api
+      ? await code
           .readme(name, {
             ref:
               description.branch !== null ? shortRef(description.branch) : base,
@@ -724,7 +795,7 @@ export async function boardPage(
           })
           .catch((): Readme | null => null)
       : null;
-  const list = listed?.projects ?? [];
+  const list = listed.projects;
   const current = list.find((p) => p.path === project);
   const made = params.get("made");
 
@@ -736,6 +807,7 @@ export async function boardPage(
         ? current.name
         : projectName,
     repo,
+    openPulls: found.openPulls,
     base,
     me,
     arrangement,
@@ -749,7 +821,7 @@ export async function boardPage(
       read !== null && project === "" ? read : null,
       rootName,
     ),
-    projectsMore: listed?.next != null,
+    projectsMore: listed.next !== null,
     line: current?.branch?.status_line ?? current?.status_line ?? null,
     canSteer,
     canColumns,

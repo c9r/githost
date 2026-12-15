@@ -11,7 +11,7 @@ import RecordHome from "../../../../components/record/RecordHome.astro";
 import { boardPage } from "../../../../lib/board-page";
 import { repoPath, repoParam } from "../../../../lib/format";
 import { viewerCan } from "../../../../lib/can";
-import { projectView } from "../../../../lib/record-views";
+import { projectOverview } from "../../../../lib/repo/project-overview";
 import { boardPath, projectRoute } from "../../../../lib/record";
 
 const name = repoParam(Astro.params);
@@ -20,12 +20,11 @@ if (route.page === "board" && !route.canonical) return Astro.redirect(`${boardPa
 if (route.page === "overview" && route.project === "") return Astro.redirect(repoPath(name), 301);
 const page = route.page === "board" ? await boardPage(Astro, route.project) : null;
 if (page instanceof Response) return page;
-const view = route.page === "overview" ? await projectView(Astro, name, route.project) : null;
+const view = route.page === "overview" ? await projectOverview(Astro, name, route.project) : null;
 if (view instanceof Response) return view;
-if (route.page === "overview" && view === null) return Astro.rewrite("/404");
 ---
 {page !== null ? <ProjectsPage page={page} /> : view !== null && (
-  <Layout title={`${view.record.project?.name || route.project} · Projects · ${view.repo.name}`} repo={{ name, tab: "projects", detail: view.repo }}>
+  <Layout title={`${view.record.project?.name || route.project} · Projects · ${view.repo.name}`} repo={{ name, tab: "projects", detail: view.repo, openPulls: view.openPulls }}>
     <RecordHome repo={name} record={view.record} statusHtml={view.statusHtml} seenAt={view.seenAt} watches={view.watches} planHtml={view.planHtml} board={view.board} canWrite={viewerCan(view.repo, "contents:write")} />
   </Layout>
 )}

@@ -524,6 +524,26 @@ async function tenantAgentRepos(
   ).json<Views.AgentReposAnswer>();
 }
 
+/**
+ * `GET /views/activity` (the agent, its person, or an org's owner), at the agent's home: what it
+ * acted in at any Tenant, newest first, from `retainedSince`.
+ */
+async function tenantAgentActivity(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Views.ActivityQuery,
+): Promise<Views.ActivityAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/views/activity" +
+        query({ accountId: q.accountId, cursor: q.cursor, limit: q.limit }),
+    )
+  ).json<Views.ActivityAnswer>();
+}
+
 /** `GET /reach/invitations` (a principal). */
 async function listTenantInvitations(
   access: Tenant.DomainAccess,
@@ -900,6 +920,7 @@ export {
   tenantPeople as people,
   tenantGrantees as grantees,
   tenantAgentRepos as agentRepos,
+  tenantAgentActivity as agentActivity,
   tenantReposByName as reposByName,
   tenantReviews as reviews,
   tenantRole as role,

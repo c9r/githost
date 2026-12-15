@@ -49,6 +49,17 @@ export function recordPeople(s: Record_.Summary): number[] {
   return authors.flatMap((a) => (a.accountId === null ? [] : [a.accountId]));
 }
 
+/** The account ids a list of projects names: each one's last commit's author, its branch's, and its authors. */
+export function projectPeople(ps: readonly Record_.ProjectPage[]): number[] {
+  return ps
+    .flatMap((p) => [
+      ...(p.last === null ? [] : [p.last.author]),
+      ...(p.branch === null ? [] : [p.branch.last.author]),
+      ...p.authors,
+    ])
+    .flatMap((a) => (a.accountId === null ? [] : [a.accountId]));
+}
+
 function commitOf(c: Record_.Commit, who: People): Commit {
   return {
     sha: c.sha,
@@ -75,7 +86,8 @@ function branchOf(b: Record_.Branch, who: People): RecordBranch {
   };
 }
 
-function projectOf(p: Record_.ProjectPage, who: People): RecordProject {
+/** A project as a page lists it. */
+export function projectOf(p: Record_.ProjectPage, who: People): RecordProject {
   return {
     path: p.path,
     name: p.name,

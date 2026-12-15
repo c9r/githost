@@ -40,7 +40,6 @@ const CEILING: readonly string[] = [
   "milestone-search",
   "pull-suggestions",
   "pending-comments",
-  "queue-pulls",
   "ci-log-download",
   "ci-run-actor",
   "ci-run-count",
@@ -56,8 +55,6 @@ const CEILING: readonly string[] = [
   "commit-push-ref",
   "watch-purge",
   "deleted-by",
-  // web-collab's, with platform-lead's OK (2026-12-15): until collab-port's commentsTotal.
-  "issue-comment-total",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");

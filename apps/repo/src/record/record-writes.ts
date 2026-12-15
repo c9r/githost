@@ -487,6 +487,12 @@ async function promote(
     RecordText.issuePath(dir, input.title, n),
   );
   const current = await readText(access, answer, input.path);
+  if (current.oid !== input.base)
+    fail(
+      409,
+      "conflict",
+      `${input.path} changed since it was read (its blob is ${current.oid})`,
+    );
   const linked =
     RecordText.linkItem(current.text, input.item, child.slice(slash + 1)) ??
     fail(

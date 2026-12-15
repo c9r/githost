@@ -176,6 +176,11 @@ interface FeedEvent extends StreamEventBase {
   readonly type: "feed/event";
   readonly repoId: number;
   readonly actorId: number | null;
+  /**
+   * The acting agent's home (its owner's Tenant, from Repo's actor): its activity is copied there.
+   * Null for a person, and for an event with no actor.
+   */
+  readonly actorHome: number | null;
   readonly kind: string;
   readonly payload: Readonly<Record<string, unknown>>;
   /** Accounts the event names directly (mentioned, assigned, requested), for notify. */

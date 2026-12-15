@@ -83,6 +83,9 @@ const ALARM_BUDGETS = {
   InboxDomain: 10,
 } as const satisfies Readonly<Record<string, number>>;
 
+/** The Beacon entrypoint's own invocation, on a miss: the directory's name lookup and RepoDomain's read. */
+const BEACON_SUBREQUESTS = 2;
+
 /** The queues the Worker consumes. */
 const CONSUMERS: readonly Consumer[] = [...PACKS_CONSUMERS];
 
@@ -96,11 +99,13 @@ function maxSubrequests(): number {
     ...SERVICE_ROUTES.map((r) => r.subrequests),
     ...CONSUMERS.map((c) => c.maxBatchSize * c.subrequestsPerMessage),
     ...Object.values(ALARM_BUDGETS),
+    BEACON_SUBREQUESTS,
   );
 }
 
 export {
   ALARM_BUDGETS,
+  BEACON_SUBREQUESTS,
   CONSUMERS,
   OBJECT_ROUTES,
   SERVICE_ROUTES,
