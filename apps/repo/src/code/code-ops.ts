@@ -47,7 +47,11 @@ const fail = (status: number, message: string): never => {
 const HEX40 = /^[0-9a-f]{40}$/;
 const ABBREVIATED = /^[0-9a-f]{7,39}$/;
 /** Every name a ref under `prefix` can have sorts before `prefix + TOP` (refs-sql's bound). */
-const ALL = Number.MAX_SAFE_INTEGER;
+/**
+ * The most branch or tag tips one page sends the engine to order by date (about 0.5 MB of body).
+ * Past it, the first by name are ordered and the answer says `truncated`, with the true total.
+ */
+const MAX_TIPS = 5000;
 /**
  * Most entries `tree` lists (#103). At the engine's 100,000 a recursive listing was 14 MB of JSON
  * and +62 MB of workerd; the UI asks for 1,000, and a whole big tree is v3 git/trees' job.
@@ -101,13 +105,9 @@ function resolveRef(
   }
   if (HEX40.test(want)) return { ref: want, oid: want };
   if (ABBREVIATED.test(want)) {
-    const hits = new Set(
-      RefsSql.selectMany(sql, { prefix: "", after: "", limit: ALL })
-        .map((x) => x.peeled ?? x.oid)
-        .filter((o) => o.startsWith(want)),
-    );
+    const hits = RefsSql.targetsWithPrefix(sql, want.toLowerCase());
     const [oid] = hits;
-    if (hits.size === 1 && oid !== undefined) return { ref: want, oid };
+    if (hits.length === 1 && oid !== undefined) return { ref: want, oid };
   }
   return undefined;
 }
@@ -376,6 +376,8 @@ async function answerOf(
       return commit(call, p);
     case "compare":
       return compare(call, p);
+    case "diff":
+      return diff(call, p);
     case "blame":
       return blame(call, p);
     case "highlight":
@@ -484,6 +486,26 @@ async function compare(call: CodeCall, p: Params): Answer<"compare"> {
   };
 }
 
+/**
+ * A commit's or a pull request's changed files, a page of at most 100 (the gateway's Files changed
+ * and commit pages): from merge-base(base, head) with `base`, else from head's first parent.
+ */
+async function diff(call: CodeCall, p: Params): Answer<"diff"> {
+  const head = resolve(call.context, needString(p, "head"));
+  const baseName = optString(p, "base");
+  const base =
+    baseName === undefined ? undefined : resolve(call.context, baseName);
+  return await engine<CodeActions["diff"]["answer"]>(call, "diff", {
+    head: head.oid,
+    ...(base === undefined ? {} : { base: base.oid }),
+    page: intParam(p, "page", 1, 1_000_000),
+    // 0 is meaningful here: no files, only the sums (`stats`), as a commit page asks.
+    perPage: p.perPage === 0 ? 0 : intParam(p, "perPage", 100, 100),
+    stats: optBool(p, "stats"),
+    hl: optBool(p, "hl"),
+  });
+}
+
 async function blame(call: CodeCall, p: Params): Answer<"blame"> {
   const { ref, oid } = resolve(call.context, optString(p, "ref"));
   const path = optString(p, "path") ?? "";
@@ -584,19 +606,21 @@ async function branches(call: CodeCall, p: Params): Answer<"branches"> {
   const heads = RefsSql.selectMany(sql, {
     prefix: "refs/heads/",
     after: "",
-    limit: ALL,
+    limit: MAX_TIPS + 1,
   });
+  const cut = heads.length > MAX_TIPS;
   const out = await engine<EngineBranches>(call, "branches", {
     base,
     default: head,
-    tips: heads.map((r) => [r.name, r.oid]),
+    tips: heads.slice(0, MAX_TIPS).map((r) => [r.name, r.oid]),
     page,
     perPage,
   });
   const rules = ProtectionSql.list(sql).map((r) => r.pattern);
   return {
     default: head,
-    total: out.total,
+    total: cut ? RefsSql.count(sql).branches : out.total,
+    ...(cut ? { truncated: true } : {}),
     page,
     perPage,
     branches: out.branches.map((x) => ({
@@ -613,18 +637,20 @@ async function tags(call: CodeCall, p: Params): Answer<"tags"> {
   const all = RefsSql.selectMany(call.context.sql, {
     prefix: "refs/tags/",
     after: "",
-    limit: ALL,
+    limit: MAX_TIPS + 1,
   });
+  const cut = all.length > MAX_TIPS;
   const out = await engine<EngineBranches>(call, "branches", {
     base: null,
     default: null,
-    tips: all.map((r) => [r.name, r.peeled ?? r.oid]),
+    tips: all.slice(0, MAX_TIPS).map((r) => [r.name, r.peeled ?? r.oid]),
     page,
     perPage,
   });
   return {
     default: null,
-    total: out.total,
+    total: cut ? RefsSql.count(call.context.sql).tags : out.total,
+    ...(cut ? { truncated: true } : {}),
     page,
     perPage,
     branches: out.branches.map((x) => ({ ...x, protected: false })),
@@ -692,4 +718,4 @@ async function planStream(
 }
 
 export type { CodeCall };
-export { codeGrant, planStream, readAction };
+export { MAX_TIPS, codeGrant, planStream, readAction };

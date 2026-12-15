@@ -550,16 +550,16 @@ function combinedStatus(
     )
     .toArray();
   const statuses = rows.map((r) => fromStatusRow(repoId, r));
-  const worst = sql
-    .exec<{ rank: number | null }>(
-      "SELECT MIN(rank) AS rank FROM ci_status_latest WHERE oid = ?",
+  const { worst, total } = sql
+    .exec<{ worst: number | null; total: number }>(
+      "SELECT MIN(rank) AS worst, count(*) AS total FROM ci_status_latest WHERE oid = ?",
       oid,
     )
-    .one().rank;
+    .one();
   const state: Ci.StatusState =
     worst === 0 ? "failure" : worst === 2 ? "success" : "pending";
   const newest = statuses.reduce((n, s) => Math.max(n, s.statusId), 0);
-  return { oid, state, statuses, version: String(newest) };
+  return { oid, state, statuses, totalCount: total, version: String(newest) };
 }
 
 /**

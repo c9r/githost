@@ -1,5 +1,5 @@
 // Provenance's rows (docs/api/provenance.md): who first brought each commit in, for whom, and the
-// session stored with it, in commit_pushes (refs migrations 0001 and 0004). Written in the
+// session stored with it, in commit_pushes (refs migrations 0001 and 0005). Written in the
 // transaction of the push or merge that brought the commits, so a commit's record and the ref
 // that names it land together.
 import * as ActsSql from "../acts/acts-sql.ts";

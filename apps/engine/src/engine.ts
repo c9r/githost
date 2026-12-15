@@ -442,7 +442,10 @@ export interface CodeTreeEntry {
 export interface CodeBranches {
   /** The default branch's name (branches), or null (tags). */
   default: string | null;
+  /** Every branch or tag, counted. */
   total: number;
+  /** Past MAX_TIPS, only the first by name are ordered and paged (the Repo DO's cap). */
+  truncated?: boolean;
   page: number;
   perPage: number;
   branches: {
@@ -720,6 +723,29 @@ export interface CodeActions {
       totalFiles: number;
     };
   };
+  /**
+   * Changed files a page at a time (crates/engine api.rs `diff`): from merge-base(base, head) with
+   * `base` (a pull request's Files changed), else from head's first parent (a commit's). `perPage`
+   * at most 100 (0: no files, with `stats` only the sums); `stats` adds the sums over every file;
+   * `hl` each file's highlighting tokens, as compare's. 422 past the merge base's caps.
+   */
+  diff: {
+    params: {
+      head: string;
+      base?: string;
+      page?: number;
+      perPage?: number;
+      stats?: boolean;
+      hl?: boolean;
+    };
+    answer: {
+      mergeBase: string | null;
+      files: CodeDiffFile[];
+      totalFiles: number;
+      additions?: number;
+      deletions?: number;
+    };
+  };
   /** Commits oldest first, a page at a time; files on page 1 only. 422 CodeTimeout. */
   compare: {
     params: {
@@ -915,6 +941,11 @@ export interface CodeActions {
       conflictCommit?: string;
       commits?: number;
       pack?: { key: string; objects: number; bytes: number };
+      /**
+       * Rebase: each commit it wrote, as [original, new], in order (a commit dropped as already
+       * applied has no pair). Empty otherwise: a merge or squash writes the one commit, `oid`.
+       */
+      rewritten: readonly (readonly [string, string])[];
     };
   };
 }
