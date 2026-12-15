@@ -64,6 +64,10 @@ function pullOf(stored: string | null): Reviews.Pull | null {
 const isCount = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
+/** A count, or null: not known yet. */
+const isCountOrNull = (v: unknown): v is number | null =>
+  v === null || isCount(v);
+
 /** A pull's state from JSON (the Repo's stream, or this aspect's column); null when it isn't one. */
 function parsePull(v: unknown): Reviews.Pull | null {
   if (typeof v !== "object" || v === null) return null;
@@ -99,9 +103,9 @@ function parsePull(v: unknown): Reviews.Pull | null {
       waitKind === "nobody"
     ) ||
     !Array.isArray(waitAccounts) ||
-    !isCount(additions) ||
-    !isCount(deletions) ||
-    !isCount(changedFiles)
+    !isCountOrNull(additions) ||
+    !isCountOrNull(deletions) ||
+    !isCountOrNull(changedFiles)
   )
     return null;
   // An entry from before verdicts were carried has none, at revision 0.

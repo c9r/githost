@@ -73,6 +73,9 @@ const draftPull: PullFacts = {
   autoMerge: null,
   authorRelation: "owner",
   commits: 1,
+  additions: 5,
+  deletions: 1,
+  changedFiles: 2,
   reviewComments: 0,
   queue: null,
   queueRequired: false,
@@ -218,6 +221,7 @@ void describe("pull requests", () => {
       truncated: false,
     });
     assert.equal(j.commits, 1);
+    assert.deepEqual([j.additions, j.deletions, j.changed_files], [5, 1, 2]);
     assert.equal(j.labels.length, 0);
     assert.equal(j.milestone, null);
     assert.equal(j.assignee, null);

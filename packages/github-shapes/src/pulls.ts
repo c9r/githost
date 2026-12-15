@@ -70,7 +70,11 @@ export interface PullFacts {
     | "contributor"
     | "first-time"
     | "none";
-  readonly commits: number;
+  /** The size, each null until the engine has counted it. */
+  readonly commits: number | null;
+  readonly additions: number | null;
+  readonly deletions: number | null;
+  readonly changedFiles: number | null;
   readonly reviewComments: number;
   readonly queue: {
     readonly position: number;
@@ -320,9 +324,9 @@ export function pullShape(s: PullShaping, p: PullFacts) {
     review_comments: p.reviewComments,
     maintainer_can_modify: false,
     commits: p.commits,
-    additions: null,
-    deletions: null,
-    changed_files: null,
+    additions: p.additions,
+    deletions: p.deletions,
+    changed_files: p.changedFiles,
     // Ours: the reviews' outcome so far, the ref git fetches the head from, how it merged, and
     // whose move it is.
     review_state: reviewStateOf(p),

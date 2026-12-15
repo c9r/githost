@@ -1152,6 +1152,8 @@ export interface CodeActions {
       paths?: { paths: string[]; truncated: boolean };
       /** `partial` only when the sums don't cover the whole change (past the list or the read budget). */
       size?: {
+        /** The commits of `theirs` that `ours` lacks; absent when the count stopped at a cap. */
+        commits?: number | undefined;
         files: number;
         additions: number;
         deletions: number;
