@@ -294,6 +294,7 @@ function repoItem(
             type: o?.type ?? ownerType,
           },
     name: rn.name,
+    description: r.description ?? null,
     // `/user/repos` rows don't carry visibility; those are repositories granted to the caller.
     visibility: pub ? "public" : "private",
     defaultBranch: r.defaultBranch,
