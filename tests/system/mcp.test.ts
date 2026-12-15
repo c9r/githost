@@ -148,6 +148,16 @@ void describe("mcp on serve:system", () => {
     ok(Array.isArray(field(inbox, "threads")), JSON.stringify(inbox));
   });
 
+  void it("reads the record page through the Repo, on mcp's claim", async () => {
+    // Nothing pushed yet: the page is on its way (pending), with its parts empty.
+    const page = await tool("record", { repo: "acceptance/r1" });
+    strictEqual(field(page, "pending"), true, JSON.stringify(page));
+    ok(Array.isArray(field(page, "branches")), JSON.stringify(page));
+    strictEqual(field(page, "branches_truncated"), false);
+    const top = await tool("record", { repo: "acceptance/r1", brief: true });
+    strictEqual(field(top, "brief"), true, JSON.stringify(top));
+  });
+
   void it("left no failed delivery or error in the serve's log", () => {
     ok(!/delivery to inbox\S* failed/.test(log), log.slice(-4000));
     ok(!/SQLITE_ERROR/.test(log), log.slice(-4000));
