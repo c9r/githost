@@ -1,13 +1,17 @@
 // A job's log, step by step. The job page renders this on the server (all of it, without
-// JavaScript); while the job runs it hydrates and tails the log: GET …/logs/live?after=<part>
-// (same origin, session cookie) every couple of seconds, and the job itself less often for its
-// steps' states, until the log is whole. Each poll is one request to the gateway.
+// JavaScript); while the job runs it hydrates and tails the log: GET <page>/live?after=<part>
+// (pages/[owner]/[repo]/actions/jobs/[id]/live.ts: same origin, session cookie) every couple of
+// seconds, for the job's steps and the log's new text, until the log has ended. It holds
+// LOG_HOLD_LINES at most.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ICONS } from "../components/icons";
 import { lookOf } from "../components/states";
-import type { CiJob, CiLivePage } from "../lib/api";
+import type { CiJob } from "../lib/api";
+import type { JobLogTick } from "../lib/ci/read";
 import { ciState, ciWord, span } from "../lib/format";
 import {
+  holdLines,
+  LOG_CUT,
   type LogLine,
   type LogSection,
   type Sgr,
@@ -17,8 +21,8 @@ import {
 } from "../lib/joblog";
 
 interface Props {
-  /** `/api/v3/repos/<owner>/<name>/actions/jobs/<id>`. */
-  api: string;
+  /** The job's page, `/<owner>/<name>/actions/jobs/<id>`: its live log and raw log are under it. */
+  page: string;
   job: Pick<
     CiJob,
     "id" | "status" | "conclusion" | "steps" | "started_at" | "completed_at"
@@ -35,7 +39,18 @@ interface Props {
 }
 
 const POLL_MS = 2000;
-const JOB_EVERY = 3;
+/** Between reads while more of the log is posted already (a page opened on a long one). */
+const BEHIND_MS = 250;
+/** After a refusal (signed out meanwhile, or asked too often). */
+const REFUSED_MS = 30_000;
+
+/** What the log's status line says once it has ended. */
+function ended(t: JobLogTick): string {
+  if (t.progress === "cut") return LOG_CUT;
+  const how = `The job finished: ${ciWord(ciState(t.job.status, t.job.conclusion))}.`;
+  if (t.progress === "none") return `${how} It stored no log.`;
+  return t.progress === "moved" ? how : `${how} Its log is complete.`;
+}
 
 function StateIcon({ state }: { state: string }) {
   const l = lookOf(state, "run");
@@ -186,7 +201,7 @@ function Section({
 }
 
 export default function JobLog({
-  api,
+  page,
   job: initialJob,
   text,
   complete: initialComplete,
@@ -194,8 +209,15 @@ export default function JobLog({
   endNote = "",
   emptyNote = "",
 }: Props) {
-  const first = split(text);
-  const [all, setAll] = useState<LogLine[]>(first.lines);
+  // A log that has ended shows its last line even when nothing ended the line.
+  const first = split(
+    initialComplete && text !== "" && !text.endsWith("\n") ? `${text}\n` : text,
+  );
+  // The lines shown, and how many older ones went to stay within LOG_HOLD_LINES.
+  const [log, setLog] = useState({ lines: first.lines, dropped: 0 });
+  const all = log.lines;
+  // The whole log was stored before this page had read all of it: a reload shows it.
+  const [moved, setMoved] = useState(false);
   const sgr = useRef<Sgr>(first.st);
   const [job, setJob] = useState(initialJob);
   const [complete, setComplete] = useState(initialComplete);
@@ -251,83 +273,64 @@ export default function JobLog({
   useEffect(() => {
     if (initialComplete) return;
     let stop = false;
-    let tick = 0;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
-      // A log in a background tab doesn't ask: each ask is an API call on the viewer's core limit.
+      // A log in a background tab doesn't ask.
       if (document.hidden) {
         timer = setTimeout(() => void poll(), POLL_MS);
         return;
       }
+      let wait = POLL_MS;
       try {
-        const res = await fetch(`${api}/logs/live?after=${next.current}`, {
+        const res = await fetch(`${page}/live?after=${String(next.current)}`, {
           credentials: "same-origin",
           headers: { accept: "application/json" },
         });
         if (res.ok) {
-          const p = (await res.json()) as CiLivePage;
-          if (p.text !== "") {
-            const got = split(rest.current + p.text, 0, sgr.current);
-            rest.current = got.rest;
-            sgr.current = got.st;
-            setAll((prev) => {
-              const last = prev.at(-1);
-              const base = last !== undefined ? last.n + 1 : 1;
-              return prev.concat(
-                got.lines.map((l, i) => ({ ...l, n: base + i })),
-              );
-            });
-          }
-          next.current = p.next;
-          if (p.complete) {
-            if (rest.current !== "") {
-              const tail = split(`${rest.current}\n`, 0, sgr.current).lines;
-              rest.current = "";
-              setAll((prev) =>
-                prev.concat(
-                  tail.map((l, i) => ({
-                    ...l,
-                    n: (prev.at(-1)?.n ?? 0) + 1 + i,
-                  })),
+          const t = (await res.json()) as JobLogTick;
+          const over = t.progress !== "live";
+          const got = split(
+            // The end may be mid-line: what's left of it is the last line.
+            rest.current + t.text + (over ? "\n" : ""),
+            0,
+            sgr.current,
+          );
+          if (over && got.lines.at(-1)?.text === "") got.lines.pop();
+          rest.current = got.rest;
+          sgr.current = got.st;
+          next.current = t.next;
+          if (got.lines.length > 0)
+            setLog((prev) => {
+              const base = (prev.lines.at(-1)?.n ?? 0) + 1;
+              const held = holdLines(
+                prev.lines.concat(
+                  got.lines.map((l, k) => ({ ...l, n: base + k })),
                 ),
               );
-            }
-            stop = true;
-          }
-        }
-        if (stop || tick++ % JOB_EVERY === 0) {
-          const jr = await fetch(api, {
-            credentials: "same-origin",
-            headers: { accept: "application/json" },
-          });
-          if (jr.ok) {
-            const j = (await jr.json()) as CiJob;
-            setJob({
-              id: j.id,
-              status: j.status,
-              conclusion: j.conclusion,
-              steps: j.steps,
-              started_at: j.started_at,
-              completed_at: j.completed_at,
+              return {
+                lines: held.lines,
+                dropped: prev.dropped + held.dropped,
+              };
             });
-            if (j.status === "completed" && stop)
-              setNote(
-                `The job finished: ${ciWord(ciState(j.status, j.conclusion))}. Its log is complete.`,
-              );
-          }
-        }
-        if (stop) setComplete(true);
+          setJob(t.job);
+          if (over) {
+            stop = true;
+            setMoved(t.progress === "moved");
+            setNote(ended(t));
+            setComplete(true);
+          } else if (t.behind) wait = BEHIND_MS;
+        } else wait = REFUSED_MS;
       } catch {
         // Offline for a moment: try again on the next tick.
       }
-      if (!stop) timer = setTimeout(() => void poll(), POLL_MS);
+      if (!stop) timer = setTimeout(() => void poll(), wait);
     };
     timer = setTimeout(() => void poll(), POLL_MS);
     return () => {
       stop = true;
       clearTimeout(timer);
     };
-  }, [api, initialComplete]);
+  }, [page, initialComplete]);
 
   return (
     <div className="job-log stack" ref={root}>
@@ -340,13 +343,37 @@ export default function JobLog({
               "Log complete."
             )
           ) : hydrated ? (
-            "Live: new output appears as the job runs."
+            done ? (
+              "The job finished. The rest of its log is on its way."
+            ) : (
+              "Live: new output appears as the job runs."
+            )
           ) : (
             <>
               Still running. <a href="">Reload</a> for more of its log.
             </>
           )}
         </span>
+        {moved && (
+          <>
+            {" "}
+            <a href="">Reload</a> for the rest of its log.
+          </>
+        )}
+        {log.dropped > 0 && (
+          <>
+            {" "}
+            {log.dropped.toLocaleString("en-US")} earlier lines aren't shown
+            here.{" "}
+            {complete ? (
+              <>
+                <a href={`${page}/logs`}>The raw log</a> has them.
+              </>
+            ) : (
+              "The raw log has them once the job ends."
+            )}
+          </>
+        )}
       </div>
       {secs.length === 0 ? (
         <p className="empty">
