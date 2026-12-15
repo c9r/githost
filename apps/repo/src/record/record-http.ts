@@ -273,17 +273,17 @@ async function routeRecord(
         (/@me\b/i.test(q) && id !== null
           ? (await access.context.ports.directory.logins([id])).get(id)
           : undefined);
+      // Whether the viewer can move cards and change columns: a refusal here only means it can't.
+      const ref = "refs/heads/" + access.context.entity.defaultBranch;
+      const answer = await can(access, "contents:write", { ref }).then(
+        (a) => a,
+        (e: unknown) => {
+          if (e instanceof HttpError) return null;
+          throw e;
+        },
+      );
       if (url.searchParams.get("layout") === "list") {
-        // Whether the viewer can move cards: a refusal here only means it can't.
-        const canWrite = await can(access, "contents:write", {
-          ref: "refs/heads/" + access.context.entity.defaultBranch,
-        }).then(
-          () => true,
-          (e: unknown) => {
-            if (e instanceof HttpError) return false;
-            throw e;
-          },
-        );
+        const canWrite = answer !== null;
         return json(
           RecordOps.list(access, projectParam(url), Date.now(), {
             q,
@@ -301,6 +301,9 @@ async function routeRecord(
           due === null || due === "" ? null : due,
           Date.now(),
           q.trim() === "" ? null : { q, me: me ?? undefined },
+          answer === null
+            ? null
+            : (path) => answer.paths.check(ref, [path], true).ok,
         ),
       );
     }

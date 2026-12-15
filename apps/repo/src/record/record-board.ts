@@ -1,7 +1,7 @@
 // The record's board and similar issues, read from the index (record_files) by the project's issue
 // schema (record-schema.ts). Ported from the gateway's readBoard and similar issues, without what a
-// board there also carried: projects below with schemas of their own (their cards read by the
-// page's schema here), assignees' activity, children and the last comment.
+// board there also carried: assignees' activity and the last comment. A card in a project below
+// with a schema of its own is placed by the page's schema, and carries its own for a move.
 import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import * as ViewQuery from "@githost/lib/view-query";
 import * as RecordSchema from "./record-schema.ts";
@@ -196,6 +196,8 @@ function readBoard(
   now: number,
   /** A view's written query (view-query), and whom `@me` is: the viewer's login. */
   view: { readonly q: string; readonly me: string | undefined } | null = null,
+  /** Whether the viewer may write a path on the default branch; null when they can't write at all. */
+  writes: ((path: string) => boolean) | null = null,
 ): Record_.Board {
   const pending = RecordSql.metaGet(sql, "issues_cursor") !== undefined;
   const builtFrom = RecordSql.metaGet(sql, "issues_from") ?? null;
@@ -211,6 +213,8 @@ function readBoard(
       outsideMore: false,
       truncated: false,
       query: null,
+      description: null,
+      columnsEditable: false,
     };
   const schema = RecordSchema.effectiveSchema(sql, project, issuesFolder);
   const column = keyOr(schema.state.key, "state");
@@ -310,6 +314,15 @@ function readBoard(
     return c;
   };
   const day = today(now);
+  const family = familyOf(
+    sql,
+    project,
+    issuesFolder,
+    schema,
+    args.slice(6, 12),
+    rows,
+    day,
+  );
   for (const r of rows) {
     const front = JSON.parse(r.front) as Record<string, unknown>;
     const c = col(r.place);
@@ -342,6 +355,8 @@ function readBoard(
           return n === null ? [] : [[k, n]];
         }),
       ),
+      ...family(r.path, r.project),
+      movable: writes !== null && r.branch === null && writes(r.path),
     });
   }
   const columns: Record_.Column[] = [];
@@ -388,6 +403,150 @@ function readBoard(
     outsideMore: outsideRows.length > Record_.OUTSIDE_COLUMNS,
     truncated,
     query: gathered.query,
+    description: descriptionOf(sql, project),
+    columnsEditable:
+      writes !== null &&
+      writes(RecordSchema.columnsFile(project, issuesFolder, schema)),
+  };
+}
+
+/** A board's issue files with what their family reads: parent as written, closed, due. */
+const BOARD_FAMILY =
+  "SELECT path, project, title, front, changed_at " +
+  BOARD_RANGE +
+  " ORDER BY path LIMIT ?";
+
+/**
+ * Each shown card's parent, children and own schema, from one more read of the board's range (at
+ * most BOARD_SCAN rows, each read by its own project's schema, one schema read a project) and one
+ * for parents outside it. `range`: BOARD_RANGE's parameters and the limit.
+ */
+function familyOf(
+  sql: SqlStorage,
+  page: string,
+  issuesFolder: string,
+  pageSchema: RecordSchema.IssueSchema,
+  range: readonly SqlStorageValue[],
+  shown: readonly { readonly path: string; readonly project: string }[],
+  day: string,
+): (
+  path: string,
+  project: string,
+) => Pick<Record_.Card, "parent" | "children" | "schema"> {
+  const schemas = new Map<string, RecordSchema.IssueSchema>([
+    [page, pageSchema],
+  ]);
+  const schemaOf = (p: string): RecordSchema.IssueSchema => {
+    let s = schemas.get(p);
+    if (s === undefined) {
+      s = RecordSchema.effectiveSchema(sql, p, issuesFolder);
+      schemas.set(p, s);
+    }
+    return s;
+  };
+  const keysOf = (s: RecordSchema.IssueSchema): ItemKeys => ({
+    column: keyOr(s.state.key, "state"),
+    order: keyOr(s.rank, "rank"),
+    dueKey: keyOr(s.due, "due"),
+    startKey: keyOr(s.start, "start"),
+    parentKey: keyOr(s.parent, "parent"),
+    closed: s.state.closed,
+  });
+  const titles = new Map<string, string>();
+  const parents = new Map<string, string>();
+  const children = new Map<
+    string,
+    { total: number; closed: number; late: number }
+  >();
+  for (const r of sql
+    .exec<{
+      path: string;
+      project: string;
+      title: string;
+      front: string;
+      changed_at: number | null;
+    }>(BOARD_FAMILY, ...range)
+    .toArray()) {
+    titles.set(r.path, r.title);
+    const item = itemOf(
+      r,
+      JSON.parse(r.front) as Record<string, unknown>,
+      keysOf(schemaOf(r.project)),
+    );
+    const written = item.parent?.path ?? null;
+    const parent =
+      written === null ? null : resolveParent(r.path, written);
+    if (parent === null) continue;
+    parents.set(r.path, parent);
+    const c = children.get(parent) ?? { total: 0, closed: 0, late: 0 };
+    c.total++;
+    if (item.closed) c.closed++;
+    else if (item.due !== null && item.due < day) c.late++;
+    children.set(parent, c);
+  }
+  // Parents outside the range read: their titles in one more read, bounded by the cards shown.
+  const outside = [
+    ...new Set(
+      shown.flatMap((r) => {
+        const p = parents.get(r.path);
+        return p !== undefined && !titles.has(p) ? [p] : [];
+      }),
+    ),
+  ];
+  if (outside.length > 0)
+    for (const row of sql
+      .exec<{ path: string; title: string }>(
+        "SELECT path, title FROM record_files WHERE kind = 'issue' AND path IN (SELECT value FROM json_each(?))",
+        JSON.stringify(outside),
+      )
+      .toArray())
+      titles.set(row.path, row.title);
+  return (path, project) => {
+    const parent = parents.get(path) ?? null;
+    const own = schemaOf(project);
+    const k = keysOf(own);
+    return {
+      parent:
+        parent === null
+          ? null
+          : { path: parent, title: titles.get(parent) ?? null },
+      children: children.get(path) ?? null,
+      schema:
+        own.source === pageSchema.source
+          ? null
+          : {
+              project,
+              column: k.column,
+              order: k.order,
+              due: k.dueKey,
+              states: own.state.values,
+            },
+    };
+  };
+}
+
+/** The project's own issue folder's README: the shallowest the index holds for it. One indexed read. */
+function descriptionOf(
+  sql: SqlStorage,
+  project: string,
+): Record_.Description | null {
+  const r = sql
+    .exec<{
+      path: string;
+      body: string | null;
+      body_truncated: number;
+      branch: string | null;
+    }>(
+      "SELECT path, body, body_truncated, branch FROM record_files WHERE kind = 'issue_readme' AND project = ? ORDER BY length(path), path LIMIT 1",
+      project,
+    )
+    .toArray()[0];
+  if (r === undefined) return null;
+  return {
+    path: r.path,
+    markdown: r.body ?? "",
+    truncated: r.body_truncated !== 0,
+    branch: r.branch,
   };
 }
 
@@ -459,6 +618,26 @@ const BUILT_IN = new Set([
   "project",
   "updated",
 ]);
+
+/**
+ * A `parent:` value resolved like a Markdown link from the issue file at `from`: relative to its
+ * folder, a leading `/` from the repository's root, `.` and `..` followed, a `#fragment` dropped.
+ * Null when it leaves the repository or names no Markdown file.
+ */
+function resolveParent(from: string, value: string): string | null {
+  const v = value.trim().replace(/#.*$/, "");
+  if (v === "" || /^[a-z][a-z0-9+.-]*:/i.test(v)) return null;
+  const out = v.startsWith("/") ? [] : from.split("/").slice(0, -1);
+  for (const seg of v.replace(/^\/+/, "").split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      if (out.length === 0) return null;
+      out.pop();
+    } else out.push(seg);
+  }
+  const path = out.join("/");
+  return path.endsWith(".md") ? path : null;
+}
 
 /** A front-matter value's first string, as the board reads a key. */
 const first = (v: unknown): string | null => strings(v)[0] ?? null;
@@ -822,6 +1001,7 @@ export {
   strings,
   today,
   readBoard,
+  resolveParent,
   similar,
   columnIssues,
   BOARD_OUTSIDE,

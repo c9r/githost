@@ -763,7 +763,7 @@ function namesOf(
         typeof parent === "string" &&
         JSON.stringify(was?.[k.key]) !== JSON.stringify(f.front[k.key])
       ) {
-        const path = RecordList.resolveParent(f.path, parent);
+        const path = RecordBoard.resolveParent(f.path, parent);
         if (path !== null)
           for (const n of assigneesOf(
             frontOf(RecordSql.selectFileRow(sql, "record_files", path)?.front),
@@ -896,7 +896,7 @@ function tellsOf(
       if (was !== undefined && isClosed !== wasClosed) {
         const written = firstOf(f.front[k.parent]);
         const parentPath =
-          written === null ? null : RecordList.resolveParent(f.path, written);
+          written === null ? null : RecordBoard.resolveParent(f.path, written);
         const parentAssignees =
           parentPath === null
             ? []
@@ -1433,12 +1433,13 @@ function assignedOf(
   );
   // Each issue read by its own project's schema: at most ASSIGNED rows, a schema read a project.
   const keys = new Map<string, Record_.IssueKeys>();
+  const folder = issuesFolderOf(sql);
   const today = new Date().toISOString().slice(0, 10);
   const forYou = rows
     .slice(0, Record_.ASSIGNED)
     .map((r): Record_.ForYouIssue => {
       const file = fileOf(r);
-      const k = keys.get(r.project) ?? issueKeysOf(sql, r.project);
+      const k = keys.get(r.project) ?? issueKeysOf(sql, r.project, folder);
       keys.set(r.project, k);
       const text = (key: string): string | null => {
         const v = file.front[key];
@@ -1449,7 +1450,8 @@ function assignedOf(
         ...file,
         column: text(k.state.key),
         due,
-        pastDue: due !== null && due < today,
+        // A due that isn't a date (`next week`) is never past: only YYYY-MM-DD compares as text.
+        pastDue: due !== null && DATE.test(due) && due < today,
       };
     });
   return {
@@ -1655,13 +1657,18 @@ function viewerOf(role: Role): Record_.ConversationViewer {
 }
 
 /** The keys `project`'s effective schema reads its issues by; the defaults without a pass. */
-function issueKeysOf(sql: SqlStorage, project: string): Record_.IssueKeys {
-  const folder = issuesFolderOf(sql);
+function issueKeysOf(
+  sql: SqlStorage,
+  project: string,
+  folder: string | null,
+): Record_.IssueKeys {
   const schema =
     folder === null ? null : RecordSchema.effectiveSchema(sql, project, folder);
   return {
     state: {
       key: schema?.state.key ?? "state",
+      open:
+        schema === null ? Record_.OPEN_STATE : (schema.state.values[0] ?? null),
       closed: schema?.state.closed ?? Record_.CLOSED_STATE,
     },
     due: schema?.due ?? "due",
@@ -1675,7 +1682,7 @@ function familyOf(
   sql: SqlStorage,
   r: RecordSql.ListedRow,
 ): Pick<Record_.Conversation, "parent" | "children" | "schema"> {
-  const keys = issueKeysOf(sql, r.project);
+  const keys = issueKeysOf(sql, r.project, issuesFolderOf(sql));
   const stateKey = keys.state.key;
   const closedState = keys.state.closed;
   const dueKey = keys.due;
@@ -1794,6 +1801,9 @@ function movedTo(sql: SqlStorage, path: string): string | null {
   return null;
 }
 
+/** A due date the record compares: YYYY-MM-DD. */
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
 /** The stored summary's issue folder; null without a pass or with issues turned off. */
 function issuesFolderOf(sql: SqlStorage): string | null {
   const row = RecordSql.selectSummary(sql);
@@ -1809,6 +1819,8 @@ function board(
   now: number,
   /** A view's query, and the viewer's login for `@me`. */
   view: { readonly q: string; readonly me: string | undefined } | null = null,
+  /** Whether the viewer may write a path on the default branch; null when they can't write. */
+  writes: ((path: string) => boolean) | null = null,
 ): Record_.Board {
   const { sql } = access.context;
   if (project !== "" && RecordSql.selectProject(sql, project) === undefined)
@@ -1824,6 +1836,7 @@ function board(
     issuesFolderOf(sql),
     now,
     view,
+    writes,
   );
 }
 
