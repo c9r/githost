@@ -727,7 +727,11 @@ function tick(
         removed += 1;
       }
     }
-    for (const e of MergeQueueSql.selectBase(sql, base)) {
+    for (const listed of MergeQueueSql.selectBase(sql, base)) {
+      // A removal above or in this loop resets the entries behind it: judge each as it is now.
+      const e = MergeQueueSql.selectEntry(sql, listed.number);
+      if (e === undefined || e.gen !== listed.gen || e.state !== listed.state)
+        continue;
       if (
         (e.state === "building" || e.state === "locked") &&
         e.stepAt !== null &&
