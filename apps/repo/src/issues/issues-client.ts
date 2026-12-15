@@ -117,7 +117,10 @@ async function readIssuePage(
       "GET",
       issuePath(number) +
         "/page" +
-        query({ timeline_from: params.timelineFrom ?? null }),
+        query({
+          timeline_after: params.timelineAfter ?? null,
+          timeline_from: params.timelineFrom ?? null,
+        }),
     )
   ).json<Issues.PageRead>();
 }
@@ -242,7 +245,7 @@ async function commentOn(
   ).json<Issues.CommentVal>();
 }
 
-/** `GET /issues/:n/timeline`: a page of items from an offset (`cursor`). */
+/** `GET /issues/:n/timeline`: a page of items after `cursor` (a previous page's `next`). */
 async function listTimeline(
   access: CollabAccess,
   repoId: number,

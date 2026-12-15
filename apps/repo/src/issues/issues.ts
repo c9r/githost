@@ -420,17 +420,46 @@ const TIMELINE_SLICE = 50;
 const TIMELINE_BYTES = 4 * 1024 * 1024;
 
 /**
+ * A place in an issue's timeline: just after the item with key (at, kind, id), which has `offset`
+ * items before it and itself (so `offset` is where the next item sits). Reads resume from the key,
+ * an index seek wherever it is; the offset only says where that is, for a page's counts. On the
+ * wire it's `<at>.<c|e>.<id>.<offset>`, a window's or page's `next`.
+ */
+interface IssueTimelineCursor {
+  readonly at: number;
+  readonly kind: "comment" | "event";
+  readonly id: number;
+  readonly offset: number;
+}
+
+/** A cursor read back from its wire form; undefined when it isn't one. */
+function parseTimelineCursor(text: string): IssueTimelineCursor | undefined {
+  const m = /^(\d{1,16})\.([ce])\.(\d{1,16})\.(\d{1,16})$/.exec(text);
+  if (m === null) return undefined;
+  return {
+    at: Number(m[1]),
+    kind: m[2] === "c" ? "comment" : "event",
+    id: Number(m[3]),
+    offset: Number(m[4]),
+  };
+}
+
+/**
  * A page's view of a long timeline (plat-web's window): its head, its tail, and optionally a middle
- * slice from an offset (Load more). Offsets count items from the start, in time order; `head` holds
- * items [0, head.length), `tail` items [tailFrom, total), and they never overlap.
+ * slice (Load more). Offsets count items from the start, in time order; `head` holds items
+ * [0, head.length), `tail` items [tailFrom, total), and they never overlap.
  */
 interface IssueTimelineWindow {
   readonly total: number;
   readonly head: readonly IssueTimelineItem[];
-  /** null unless the read asked for a slice (`timelineFrom`). */
+  /** Where a slice after the head starts (`timelineAfter`); null when the head reaches the tail. */
+  readonly headNext: string | null;
+  /** null unless the read asked for a slice (`timelineAfter`, or the older `timelineFrom`). */
   readonly middle: {
     readonly from: number;
     readonly items: readonly IssueTimelineItem[];
+    /** Where the next slice starts; null when this one reaches the tail. */
+    readonly next: string | null;
   } | null;
   readonly tailFrom: number;
   readonly tail: readonly IssueTimelineItem[];
@@ -494,7 +523,12 @@ interface IssueLists {
 
 /** GET /issues/:n/page's parameters. */
 interface IssuePageParams {
-  /** A middle slice of the timeline from this offset. */
+  /** A middle slice of the timeline from this cursor (a window's `headNext` or a slice's `next`). */
+  readonly timelineAfter?: string | undefined;
+  /**
+   * A middle slice from this offset: reads walk the offset, so a deep one costs the issue's length.
+   * Kept while the pages move to `timelineAfter`; it goes after.
+   */
   readonly timelineFrom?: number | undefined;
 }
 
@@ -574,6 +608,7 @@ export type {
   IssueHandedFrom as HandedFrom,
   QueueRemoval,
   IssueTimelineItem as TimelineItem,
+  IssueTimelineCursor as TimelineCursor,
   IssueTimelineWindow as TimelineWindow,
   IssueViewerAction as ViewerAction,
   IssueAllowance as Allowance,
@@ -595,6 +630,7 @@ export {
   MAX_TITLE,
   REACTIONS,
   TIMELINE_BYTES,
+  parseTimelineCursor,
   TIMELINE_HEAD,
   TIMELINE_SLICE,
   TIMELINE_TAIL,
