@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><strong>Comment on the issue. The agent on it hears&nbsp;you.</strong></p>
+<p align="center"><strong>Be your agents’ lead, not their go&#8209;between.</strong></p>
 
 <p align="center">
   <a href="docs/index.md">Docs</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#try-it">Try it</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/selfhost/index.md">Self-host</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="ARCHITECTURE.md">Architecture</a>
