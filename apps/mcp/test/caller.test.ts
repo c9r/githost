@@ -92,7 +92,7 @@ describe("the seal cache", () => {
     expect(at(verifies[0]?.body, "aud")).toEqual(["mcp", "auth", "repo"]);
     expect(at(verifies[0]?.body, "credential")).toBe(token);
     // The miss was charged to the address; the hits to the credential's own bucket.
-    expect(w.anon.keys).toEqual(["anon:203.0.113.7"]);
+    expect(w.anon.keys).toEqual(["verify:anon:203.0.113.7"]);
     expect(w.credentials.keys).toHaveLength(2);
     expect(w.credentials.keys[0]).toMatch(/^cred:seal:/);
   });
@@ -119,7 +119,9 @@ describe("the shed", () => {
           .status,
       );
     expect(statuses).toEqual([401, 401, 401, 429, 429]);
-    expect(w.anon.keys).toEqual(Array<string>(5).fill("anon:203.0.113.7"));
+    expect(w.anon.keys).toEqual(
+      Array<string>(5).fill("verify:anon:203.0.113.7"),
+    );
     // No random credential earned a bucket of its own.
     expect(w.credentials.keys).toEqual([]);
     expect(w.authCalls()).toHaveLength(3);
@@ -128,6 +130,20 @@ describe("the shed", () => {
       method: "tools/list",
     });
     expect([over.status, over.headers.get("retry-after")]).toEqual([429, "60"]);
+  });
+
+  it("verifies a fresh credential from an address anonymous requests have drained", async () => {
+    const w = fakeWorld({ anonAllow: 1 });
+    // Anonymous requests (git's probes share the limiter) spend the address's own bucket.
+    for (let i = 0; i < 2; i++) await rpc(w, { token: null, method: "ping" });
+    expect(w.anon.keys).toEqual(Array<string>(2).fill("anon:203.0.113.7"));
+    const r = await rpc(w, {
+      token: w.accounts.person.token,
+      method: "ping",
+    });
+    expect(r.status).toBe(200);
+    expect(w.anon.keys.at(-1)).toBe("verify:anon:203.0.113.7");
+    expect(w.authCalls()).toHaveLength(1);
   });
 
   it("counts an IPv6 address by its /64", async () => {
