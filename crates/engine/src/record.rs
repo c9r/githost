@@ -1802,7 +1802,8 @@ mod tests {
         let mut files = i["files"].clone();
         let by = files[0].as_object_mut().unwrap().remove("changed_by").unwrap();
         assert_eq!((by["sha"].as_str().unwrap(), by["subject"].as_str().unwrap()), (r.git(&["rev-parse", "HEAD"]).trim(), "reorder"));
-        assert_eq!(files, json!([{"path": "issues/a.md", "project": "", "kind": "issue", "title": "Fix the header", "front": {"state": "todo", "rank": "a1"}, "body": "# Fix the header\n", "body_truncated": false, "changed_keys": ["rank"]}]));
+        let oid = r.git(&["rev-parse", "HEAD:issues/a.md"]).trim().to_string();
+        assert_eq!(files, json!([{"path": "issues/a.md", "project": "", "kind": "issue", "title": "Fix the header", "front": {"state": "todo", "rank": "a1"}, "oid": oid, "body": "# Fix the header\n", "body_truncated": false, "changed_keys": ["rank"]}]), "an issue carries its blob id, an edit's base");
         // A reorder with an edit: the body changed too (`#body`), so it isn't only a reorder.
         let from = i["built_from"].as_str().unwrap().to_string();
         r.commit("issues/a.md", "---\nstate: todo\nrank: a2\n---\n# Fix the header\n\nAnd the footer.\n", "reorder and edit");
@@ -1902,6 +1903,7 @@ mod tests {
         let i = ask(json!({"from": from, "sig": sig}));
         assert_eq!((i["mode"].clone(), kinds(&i)), (json!("diff"), vec![("issues/a/2026-12-03-cy.md".into(), "comment".into(), json!("issues/a.md"))]));
         assert_eq!(file(&i, "issues/a/2026-12-03-cy.md")["added_by"]["author"]["email"], "cy@agents.invalid");
+        assert_eq!(file(&i, "issues/a/2026-12-03-cy.md")["oid"], r.git(&["rev-parse", "HEAD:issues/a/2026-12-03-cy.md"]).trim(), "a comment carries its blob id");
         // An issue filed with its first comment in one commit: still a diff.
         let from = i["built_from"].as_str().unwrap().to_string();
         r.write("issues/d.md", "# New\n");
