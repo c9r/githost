@@ -38,7 +38,9 @@ const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "w
   <div class="rp">
     <section aria-labelledby="repos-h" class="rp-main">
       <h2 id="repos-h" class="sr-only">All repositories</h2>
-      {repos.length === 0 && page.omitted === 0 ? (
+      {repos.length === 0 && at.after !== null ? (
+        <p class="rp-end">No more repositories.</p>
+      ) : repos.length === 0 && page.omitted === 0 ? (
         <Blankslate icon="repo" title="No repositories yet">A repository holds a project's files and their history. Create one here, or have an agent create one through the API with <code>POST /user/repos</code>.<Button slot="action" variant="primary" href="/new">New repository</Button></Blankslate>
       ) : repos.length > 0 && (
         <ul class="rp-sheet">
@@ -56,8 +58,10 @@ const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "w
           ))}
         </ul>
       )}
-      {leftOut(page.omitted) !== null && <p class="hint">{leftOut(page.omitted)}</p>}
-      <Pagination previous={links.previous} following={links.next} label="Repositories pages" />
+      {/* What the read left out is said beside rows, never alone on an empty page. */}
+      {repos.length > 0 && leftOut(page.omitted) !== null && <p class="hint">{leftOut(page.omitted)}</p>}
+      {/* Newest first, read by cursor: Newest, Newer and Older, as Activity and Pull requests. */}
+      <Pagination label="Repositories pages" newest={at.trail.length > 0 ? "/repos" : undefined} newer={links.previous} older={links.next} />
     </section>
     <section aria-labelledby="recent-h" class="rp-recent">
       <div class="rp-recent-head"><h2 id="recent-h">Recent activity</h2><a href={activityPath()} class="rp-more">All activity</a></div>
@@ -79,6 +83,14 @@ const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "w
     border: 1px solid var(--border-surface); border-radius: var(--radius-container);
     background: var(--bg-canvas);
     box-shadow: var(--shadow-card);
+  }
+  .rp-end {
+    margin: 0;
+    padding: var(--space-4) var(--card-pad);
+    border: 1px solid var(--border-surface); border-radius: var(--radius-container);
+    background: var(--bg-canvas);
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
   }
   .rp-row {
     display: grid;

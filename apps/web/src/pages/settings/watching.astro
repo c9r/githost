@@ -12,6 +12,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { myWatches, unwatch, watchKey, type MyWatch } from "../../lib/account/watching";
 import { blobPath, repoPath, settingsPath, treePath } from "../../lib/format";
 import { flash } from "../../lib/page";
+import { gap } from "../../lib/gaps";
 
 // Settings → Watching: every path you watch, in every repository, from a page's Watch button, an
 // agent's MCP call or the API, with the branch it follows and when it last notified you; Unwatch on each.
@@ -76,6 +77,9 @@ const words = (glob: string): string => {
   const dir = folderOf(glob);
   return dir !== null ? `${dir}/` : glob;
 };
+// A deleted repository's watch can't be ended: its Repo answers 404, and nothing ends it when the
+// repository is purged yet. Its row says why instead of offering Unwatch.
+const endable = (repo: string | null): boolean => repo !== null || gap("watch-purge", false);
 ---
 <SettingsLayout title="Watching" current="watching">
   <PageHeader title="Watching">
@@ -118,9 +122,7 @@ const words = (glob: string): string => {
                         </p>
                       </div>
                     </div>
-                    {/* A deleted repository's watch can't be ended there (its Repo answers 404), and nothing
-                         ends it when the repository is purged yet (gap watch-purge). */}
-                    {repo === null ? (
+                    {!endable(repo) ? (
                       <div class="set-row-side"><p class="set-row-d">Its repository was deleted</p></div>
                     ) : (
                     <div class="set-row-side">
