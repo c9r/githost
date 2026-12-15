@@ -1608,7 +1608,8 @@ mod tests {
         let side_x = r.commit("x.txt", "1", "side x, the same");
         let side_x2 = r.commit("x.txt", "2", "side x again");
         r.git(&["checkout", "-q", "main"]);
-        r.git(&["merge", "-q", "--no-ff", "--no-edit", "side"]);
+        // Both sides changed x.txt: the merge takes the side's.
+        r.git(&["merge", "-q", "--no-ff", "--no-edit", "-X", "theirs", "side"]);
         let new = r.head();
         let g = r.open();
         let ask = |more: Value| {
