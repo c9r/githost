@@ -121,10 +121,11 @@ void describe("words taken back, as a stranger reads", () => {
     want: readonly string[],
     pull: number,
     issue: number,
+    feedOnly = false,
   ): Promise<string[]> {
     const end = Date.now() + 10_000;
     for (;;) {
-      const now = await found(pull, issue);
+      const now = await found(pull, issue, feedOnly);
       if (JSON.stringify(now) === JSON.stringify(want) || Date.now() > end)
         return now;
       await new Promise((r) => setTimeout(r, 500));
@@ -236,7 +237,7 @@ void describe("words taken back, as a stranger reads", () => {
     rmSync(tmp, { recursive: true, force: true });
   });
 
-  void it("finds each before it's taken back, and none after", async (t) => {
+  void it("finds each before it's taken back, and none after", async () => {
     const pull = Number(
       field(
         await did(ada, "POST", `${REPO}/pulls`, {
@@ -290,10 +291,10 @@ void describe("words taken back, as a stranger reads", () => {
     );
     const all = ["body", "deleted", "edited", "line", "review"];
     deepStrictEqual(await until(all, pull, issue), all);
-    // The pages drawn from the feed show some of them, so finding none there later says something.
-    const inFeed = await found(pull, issue, true);
-    t.diagnostic("the feed's pages showed: " + inFeed.join(", "));
-    ok(inFeed.length > 0);
+    // The pages drawn from the feed quote each comment and review (not an issue's own text), so
+    // finding none there later says something. The feed has them a moment after the issue's page.
+    const quoted = ["deleted", "edited", "line", "review"];
+    deepStrictEqual(await until(quoted, pull, issue, true), quoted);
 
     await did(ada, "PATCH", `${REPO}/issues/${String(issue)}`, {
       body: "never mind",
