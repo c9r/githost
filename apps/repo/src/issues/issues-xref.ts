@@ -18,8 +18,8 @@ import type * as CrossRefsPort from "../repo/cross-refs-port.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as IssuesSql from "./issues-sql.ts";
 
-/** The most other repositories' issues one body tells. */
-const MAX_CROSS_REFS = 10;
+/** The most other repositories' issues one body tells (the gateway's MAX_FOREIGN_REFS). */
+const MAX_CROSS_REFS = 3;
 
 /**
  * `owner/name#n`, not inside a word, a path or a URL: GitHub's login (alphanumerics and inner
