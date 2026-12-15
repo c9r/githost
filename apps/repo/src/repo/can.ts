@@ -117,11 +117,11 @@ async function roleOf(
   if (subject.accountId === null) return floor;
   if (subject.accountId === repo.ownerId || subject.ownerId === repo.ownerId)
     return "admin";
-  const answer = await access.context.ports.tenant.role(
-    repo.tenantId,
-    repo.repoId,
-    subject.accountId,
-  );
+  const answer = await access.context.ports.tenant.role(repo.tenantId, {
+    repoId: repo.repoId,
+    accountId: subject.accountId,
+    chain: subject.chain,
+  });
   return rank(answer.role) > rank(floor) ? answer.role : floor;
 }
 
