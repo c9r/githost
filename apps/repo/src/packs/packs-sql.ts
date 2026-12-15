@@ -13,6 +13,7 @@ import migration0003 from "../../migrations/packs/0003-receive-seal.sql";
 import migration0004 from "../../migrations/packs/0004-reclaim.sql";
 import migration0005 from "../../migrations/packs/0005-receive-reserved.sql";
 import migration0006 from "../../migrations/packs/0006-receive-listed.sql";
+import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
 const packsMigrations: readonly Migration[] = [
@@ -648,6 +649,74 @@ function clearWork(sql: SqlStorage, name: string): void {
   sql.exec("UPDATE pack_work SET due_at = NULL WHERE name = ?", name);
 }
 
+/**
+ * The first `limit` listed packs, oldest first, with what the last scan found in each (null where
+ * it hasn't scanned one), and the totals over all of them.
+ */
+function selectReclaimPacks(
+  sql: SqlStorage,
+  limit: number,
+): {
+  packs: ReclaimPack[];
+  total: number;
+  bytes: number;
+  live: number | null;
+} {
+  const packs = sql
+    .exec<{
+      key: string;
+      bytes: number;
+      duplicates: number;
+      live: number | null;
+      unreachable: number | null;
+    }>(
+      "SELECT p.key, p.bytes, p.duplicates, l.live, l.unreachable FROM packs p LEFT JOIN pack_live l ON l.key = p.key ORDER BY p.seq LIMIT ?",
+      limit,
+    )
+    .toArray()
+    .map((r) => ({ ...r }));
+  const [t] = sql
+    .exec<{
+      n: number;
+      bytes: number | null;
+      live: number | null;
+      scanned: number;
+    }>(
+      "SELECT count(*) AS n, SUM(p.bytes) AS bytes, SUM(l.live) AS live, count(l.key) AS scanned FROM packs p LEFT JOIN pack_live l ON l.key = p.key",
+    )
+    .toArray();
+  return {
+    packs,
+    total: t?.n ?? 0,
+    bytes: t?.bytes ?? 0,
+    live: t !== undefined && t.scanned > 0 ? (t.live ?? 0) : null,
+  };
+}
+
+/** The newest reclaim step (a scan or a rewrite): its state and why it was refused, if it was. */
+function selectLastReclaimJob(
+  sql: SqlStorage,
+): { state: PackJobState; lastError: string | null } | undefined {
+  const [row] = sql
+    .exec<{ state: PackJobState; last_error: string | null }>(
+      "SELECT state, last_error FROM pack_jobs WHERE kind IN ('scan', 'rewrite') ORDER BY started_at DESC LIMIT 1",
+    )
+    .toArray();
+  return row === undefined
+    ? undefined
+    : { state: row.state, lastError: row.last_error };
+}
+
+/** The pack job running now, if one is (at most one runs). */
+function selectRunningKind(sql: SqlStorage): Job["kind"] | undefined {
+  const [row] = sql
+    .exec<{
+      kind: Job["kind"];
+    }>("SELECT kind FROM pack_jobs WHERE state = 'running' LIMIT 1")
+    .toArray();
+  return row?.kind;
+}
+
 /** The last scan's rows for the packs still listed, oldest first (reclaimPick's input). */
 function selectLive(sql: SqlStorage): PackLive[] {
   return sql
@@ -973,7 +1042,10 @@ export {
   endJob,
   markWork,
   clearWork,
+  selectLastReclaimJob,
   selectNamed,
+  selectReclaimPacks,
+  selectRunningKind,
   selectWork,
   selectWorkCursor,
   setWork,

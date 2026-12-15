@@ -42,6 +42,7 @@
     "./record": "./src/record/record.ts",
     "./record-client": "./src/record/record-client.ts",
     "./refs": "./src/refs/refs.ts",
+    "./reclaim-client": "./src/packs/reclaim-client.ts",
     "./refs-client": "./src/refs/refs-client.ts",
     "./repo": "./src/repo/repo.ts",
     "./repo-client": "./src/repo/repo-client.ts",
