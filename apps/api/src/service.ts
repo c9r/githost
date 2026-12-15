@@ -544,7 +544,9 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     if (
       tail[0] === "check-runs" ||
       tail[0] === "statuses" ||
-      tail[0] === "branches"
+      tail[0] === "branches" ||
+      tail[0] === "rules" ||
+      tail[0] === "rulesets"
     )
       return await routeCi(call, routing.request.method, b, c, tail);
     return await routeIssues(call, routing.request.method, b, c, tail);
@@ -553,7 +555,7 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
 }
 
 /**
- * @route /api/v3/repos/:owner/:repo/{check-runs,statuses,branches}
+ * @route /api/v3/repos/:owner/:repo/{check-runs,statuses,branches,rules,rulesets}
  */
 async function routeCi(
   call: RestOps.RestCall,
@@ -580,20 +582,31 @@ async function routeCi(
     );
   if (s.length === 2 && a === "statuses" && b !== undefined)
     return await only("POST", () => CiOps.postStatus(call, owner, name, b));
-  if (
-    s.length === 3 &&
-    a === "branches" &&
-    b !== undefined &&
-    c === "protection"
-  ) {
+  // A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.
+  if (s.length >= 3 && a === "branches" && s.at(-1) === "protection") {
+    const branch = s.slice(1, -1).join("/");
     if (method === "PUT")
-      return await CiOps.putProtection(call, owner, name, b);
+      return await CiOps.putProtection(call, owner, name, branch);
     if (method === "GET")
-      return await CiOps.getProtection(call, owner, name, b);
+      return await CiOps.getProtection(call, owner, name, branch);
     if (method === "DELETE")
-      return await CiOps.deleteProtection(call, owner, name, b);
+      return await CiOps.deleteProtection(call, owner, name, branch);
     return notAllowed();
   }
+  if (s.length === 1 && a === "branches")
+    return await only("GET", () => CiOps.listBranches(call, owner, name));
+  if (s.length >= 2 && a === "branches")
+    return await only("GET", () =>
+      CiOps.getBranch(call, owner, name, s.slice(1).join("/")),
+    );
+  if (s.length >= 3 && a === "rules" && b === "branches")
+    return await only("GET", () =>
+      CiOps.getBranchRules(call, owner, name, s.slice(2).join("/")),
+    );
+  if (s.length === 1 && a === "rulesets")
+    return await only("GET", () => CiOps.listRulesets(call, owner, name));
+  if (s.length === 2 && a === "rulesets" && b !== undefined)
+    return await only("GET", () => CiOps.getRuleset(call, owner, name, b));
   return notFound();
 }
 

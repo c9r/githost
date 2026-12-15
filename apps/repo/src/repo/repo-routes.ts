@@ -162,9 +162,18 @@ const REPO_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/refs",
     accepts: [principal, COLLAB],
+    subrequests: 2,
+    summary:
+      "Delete `?ref=`, a branch or tag (contents:write, checked as a push of its deletion: protection's allow_deletions; a protected one asks the role first, then the rule: 2). 422 for the default branch, for a ref that doesn't exist, and \"Cannot delete this protected branch\" for one a rule keeps; 409 when it moved meanwhile. The tip is kept, so POST /refs/kept/:seq/restore undoes it. 200 `{ref, oid, kept}`.",
+  },
+  {
+    aspect: "refs",
+    method: "GET",
+    path: "/refs/branches",
+    accepts: [anonymous, principal, COLLAB],
     subrequests: 1,
     summary:
-      "Delete `?ref=` (contents:write, checked as a push of its deletion: protection's allow_deletions). 422 for the default branch and for a ref that doesn't exist; 409 when it moved meanwhile. The tip is kept, so POST /refs/kept/:seq/restore undoes it. 200 `{ref, oid, kept}`.",
+      "GitHub's branches, by name, each with whether a protection rule covers it (contents:read): `?name=` one (404 Branch not found), else a page `?page=&per_page=` (≤100) with the total, `?protected=true|false` only those.",
   },
   {
     aspect: "refs",

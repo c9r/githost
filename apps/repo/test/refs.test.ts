@@ -804,9 +804,15 @@ describe("refs", () => {
     });
     expect((await remove("refs/heads/a..b", await owner())).status).toBe(422);
     expect((await remove("refs/heads/main", await owner())).status).toBe(422);
-    // Protection's allow_deletions off: refused as the push would be.
-    expect((await remove("refs/heads/guarded", await owner())).status).toBe(
-      403,
+    // Protection's allow_deletions off: refused as the push would be, in GitHub's words.
+    const guarded = await remove("refs/heads/guarded", await owner());
+    expect(guarded.status).toBe(422);
+    expect((await guarded.json<{ message: string }>()).message).toMatch(
+      /^Cannot delete this protected branch: /,
+    );
+    // Only a branch or a tag: another ref doesn't exist to this route.
+    expect((await remove("refs/notes/commits", await owner())).status).toBe(
+      422,
     );
     const log = await (
       await stub.fetch("https://repo/log?ref=refs/heads/topic&limit=1")
@@ -818,6 +824,19 @@ describe("refs", () => {
       by: { accountId: 11, ownerId: null },
       kept: true,
     });
+    // Its seq under another ref's name isn't it: 404, as main answered.
+    const misnamed = await stub.fetch(
+      `https://repo/refs/kept/${String(answer.kept)}/restore`,
+      {
+        method: "POST",
+        headers: await owner(),
+        body: JSON.stringify({
+          name:
+            "refs/archive/heads/other/20990101T000000Z-" + String(answer.kept),
+        }),
+      },
+    );
+    expect(misnamed.status).toBe(404);
     // Kept, so a restore undoes it.
     const back = await stub.fetch(
       `https://repo/refs/kept/${String(answer.kept)}/restore`,
@@ -860,6 +879,27 @@ describe("refs", () => {
     expect(refused.status).toBe(403);
     const body = await refused.json<{ message: string }>();
     expect(body.message).toContain("force pushes are not allowed");
+    // The branch list says main is protected, and filters by it.
+    const list = async (q: string): Promise<unknown> =>
+      (
+        await stub.fetch("https://repo/refs/branches" + q, {
+          headers: await owner(),
+        })
+      ).json();
+    expect(await list("?protected=true")).toEqual({
+      items: [{ name: "main", oid: B, protected: true }],
+      total: 1,
+    });
+    expect(await list("?protected=false")).toEqual({ items: [], total: 0 });
+    expect(await list("?name=main")).toEqual({
+      name: "main",
+      oid: B,
+      protected: true,
+    });
+    const none = await stub.fetch("https://repo/refs/branches?name=gone", {
+      headers: await owner(),
+    });
+    expect(none.status).toBe(404);
   });
 
   it("takes a front's collab claim on the caller's seal, deciding as that caller", async () => {
