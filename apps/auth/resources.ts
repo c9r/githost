@@ -62,5 +62,18 @@ export const resources: ResourcesOf = (mode) => ({
     "STRIPE_SECRET_KEY",
     "STRIPE_WEBHOOK_SECRET",
   ],
-  vars: { ...VERIFY_VARS, PUBLIC_ORIGIN: "http://127.0.0.1:8787" },
+  // Sign-in providers (docs/selfhost/signin.md): each is on when its client id is set, here or by
+  // the instance, and its secret is; "" is unset. AUTH_GITHUB_URL and AUTH_GITHUB_API_URL point at
+  // GitHub Enterprise Server or the local mock.
+  vars: {
+    ...VERIFY_VARS,
+    PUBLIC_ORIGIN: "http://127.0.0.1:8787",
+    AUTH_GITHUB_CLIENT_ID: "",
+    AUTH_GITHUB_URL: "",
+    AUTH_GITHUB_API_URL: "",
+    AUTH_GOOGLE_CLIENT_ID: "",
+    AUTH_OIDC_ISSUER: "",
+    AUTH_OIDC_CLIENT_ID: "",
+    AUTH_OIDC_NAME: "",
+  },
 });

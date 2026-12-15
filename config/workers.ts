@@ -182,3 +182,12 @@ export const QUEUES: Readonly<
   "githost-wake": { consumer: "auth", producers: ["repo"] },
   "githost-session-moved": { consumer: "auth", producers: ["repo"] },
 };
+
+/**
+ * Workers whose package doesn't build through config/worker-config.ts yet, each with what moves it
+ * there: the check reads them from the data alone, and the system serve leaves them out. The list
+ * may only shrink.
+ */
+export const PENDING: ReadonlyMap<Role, string> = new Map([
+  ["web", "the web port moves apps/web's Astro config onto workerConfig"],
+]);
