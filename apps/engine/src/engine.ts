@@ -1160,6 +1160,20 @@ export interface CodeActions {
     };
   };
   /**
+   * GitHub's diff_hunk and position for each comment on the diff base..head, or from their merge
+   * base with `mergeBase` (a pull's diff): null for a line that isn't in it. At most 300 comments
+   * (api.rs hunks). 422 when the merge base is too far.
+   */
+  hunks: {
+    params: {
+      base?: string | null;
+      head: string;
+      mergeBase?: boolean;
+      comments: { path: string; line: number; side?: "LEFT" | "RIGHT" }[];
+    };
+    answer: ({ diffHunk: string; position: number } | null)[];
+  };
+  /**
    * The entries of each directory in `dirs` ("" is the root) at `commit`, as git's tree rows
    * [name, mode, oid]; null for one that doesn't exist there. Repo's server-side commits read the
    * directories on their edited paths with it (apps/repo/src/commits/commits-ops.ts). 404 when

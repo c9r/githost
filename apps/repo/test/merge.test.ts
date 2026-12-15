@@ -845,6 +845,7 @@ describe("merge: auto-merge", () => {
           waiting: PullsSql.select(sql, repoId, n)?.waitingOn.kind,
           failing: pull?.failingRequired,
           urls: pull?.failingUrls,
+          checks: pull?.checks,
         };
       };
       const before = now();
@@ -881,18 +882,29 @@ describe("merge: auto-merge", () => {
         { name: "ci/test", headOid: B, conclusion: "success" },
         T0 + 3,
       );
-      return { before, optional, failed, passed: now() };
+      const passed = now();
+      CiOps.createCheck(
+        access,
+        agent,
+        { name: "lint", headOid: B, conclusion: "success" },
+        T0 + 4,
+      );
+      return { before, optional, failed, passed, green: now() };
     });
     const none = { waiting: "reviewers", failing: [], urls: [] };
-    expect(out.before).toEqual(none);
-    expect(out.optional).toEqual(none);
+    expect(out.before).toEqual({ ...none, checks: null });
+    // Rolled up over every check at the head, required or not.
+    expect(out.optional).toEqual({ ...none, checks: "failing" });
     // The failing check's details, by position: where the row's View check goes.
     expect(out.failed).toEqual({
       waiting: "author",
       failing: ["ci/test"],
       urls: ["https://ci.example/test/1"],
+      checks: "failing",
     });
-    expect(out.passed).toEqual(none);
+    // lint still fails.
+    expect(out.passed).toEqual({ ...none, checks: "failing" });
+    expect(out.green).toEqual({ ...none, checks: "passing" });
   });
 });
 

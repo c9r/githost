@@ -111,6 +111,7 @@ function parsePull(v: unknown): Reviews.Pull | null {
   const failing: unknown = Reflect.get(v, "failingRequired") ?? [];
   // And one from before their URLs were carried links none.
   const urls: unknown = Reflect.get(v, "failingUrls") ?? [];
+  const checks: unknown = Reflect.get(v, "checks");
   if (
     !isCount(revision) ||
     !Array.isArray(verdicts) ||
@@ -143,6 +144,10 @@ function parsePull(v: unknown): Reviews.Pull | null {
       .map((x) =>
         typeof x === "string" && x.length <= Reviews.MAX_FAILING_URL ? x : null,
       ),
+    checks:
+      checks === "failing" || checks === "pending" || checks === "passing"
+        ? checks
+        : null,
   };
 }
 

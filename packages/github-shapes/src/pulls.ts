@@ -249,13 +249,34 @@ function reviewStateOf(
   return "open";
 }
 
-export function pullShape(s: PullShaping, p: PullFacts) {
+/** Merge.Gate, as the caller meets it: what blocks the merge, and GitHub's mergeable_state. */
+export interface GateFacts {
+  readonly blockers: readonly {
+    readonly rule: string;
+    readonly reason: string;
+    readonly hint: string;
+    /** pull: blocks everyone; you: only this caller. */
+    readonly scope: "pull" | "you";
+  }[];
+  readonly mergeableState: string;
+}
+
+/**
+ * GitHub's pull request. `gate`: what the base's protection says to this caller, on a read of one
+ * open pull (null: not asked, and mergeable_state says only what the pull itself does).
+ */
+export function pullShape(
+  s: PullShaping,
+  p: PullFacts,
+  gate: GateFacts | null = null,
+) {
   const i = p.issue;
   const api = repoApiUrl(s.origin, s.repo);
   const page = repoPageUrl(s.origin, s.repo);
   const url = `${api}/pulls/${p.number}`;
   const assignees = i.assignees.map((id) => person(s, id));
   const merged = p.merged !== null;
+  const open = !merged && i.state === "open" ? gate : null;
   return {
     url,
     id: p.number,
@@ -310,7 +331,9 @@ export function pullShape(s: PullShaping, p: PullFacts) {
     rebaseable: null,
     mergeable_state: merged
       ? "unknown"
-      : p.draft
+      : open !== null
+        ? open.mergeableState
+        : p.draft
         ? "draft"
         : p.mergeable === "conflicting"
           ? "dirty"
@@ -327,6 +350,16 @@ export function pullShape(s: PullShaping, p: PullFacts) {
     // whose move it is.
     review_state: reviewStateOf(p),
     source: `refs/pull/${p.number}/head`,
+    ...(open === null
+      ? {}
+      : {
+          merge_blockers: open.blockers.map((b) => ({
+            rule: b.rule,
+            reason: b.reason,
+            hint: b.hint,
+            scope: b.scope,
+          })),
+        }),
     merge_method: p.merged?.method ?? null,
     waiting_on: {
       kind: p.waitingOn.kind,

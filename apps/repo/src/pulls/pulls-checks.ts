@@ -62,6 +62,25 @@ function failingRequiredUrls(
   });
 }
 
+/** Every check run and status at `head` in one word (CiSql.commitStates: two index ranges); null: none. */
+function rolledUp(
+  sql: SqlStorage,
+  head: Repo.Oid,
+): "failing" | "pending" | "passing" | null {
+  const state = CiSql.commitStates(sql, [head])[0]?.state ?? null;
+  switch (state) {
+    case null:
+      return null;
+    case "success":
+      return "passing";
+    case "pending":
+      return "pending";
+    case "failure":
+    case "error":
+      return "failing";
+  }
+}
+
 /** The most failing checks a list row names, required ones first (the row says "and N more"). */
 const MAX_ROW_FAILING = 10;
 
@@ -116,4 +135,5 @@ export {
   failingRequiredUrls,
   listedChecks,
   requiredContexts,
+  rolledUp,
 };

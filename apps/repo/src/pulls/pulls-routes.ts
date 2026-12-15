@@ -14,8 +14,8 @@
 // Bounds, as issues-routes.ts: can() once (at most 1), then one transaction here. The front
 // resolves branches to oids before POST /pulls and PATCH's base: from this repository's refs in the
 // same object, read by the handler (0), or for a fork's head, by the front's call to the fork's
-// object, counted on the front's route. A diff hunk for a line comment comes from the engine
-// through the front as well, so these routes stay at 1.
+// object, counted on the front's route. A new line comment's diff hunk is the engine's, asked here
+// (pulls-hunks.ts): those three routes take 2 more.
 import {
   anonymous,
   FRONTS,
@@ -125,9 +125,9 @@ const PULLS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/pulls/:number(\\d+)/reviews",
     accepts: write,
-    subrequests: 1,
+    subrequests: 3,
     summary:
-      "Review (pulls:review): with an event, submitted with its line comments; without, the caller's pending review. An author can't approve or request changes on their own.",
+      "Review (pulls:review): with an event, submitted with its line comments; without, the caller's pending review. An author can't approve or request changes on their own. can() 1, then for its line comments' diff hunks a fork head's loan ≤1 and the engine ≤1.",
   },
   {
     aspect: "pulls",
@@ -142,8 +142,8 @@ const PULLS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/pulls/:number(\\d+)/reviews/pending/comments",
     accepts: [principal, COLLAB],
-    subrequests: 1,
-    summary: "Add a draft comment to the caller's pending review.",
+    subrequests: 3,
+    summary: "Add a draft comment to the caller's pending review, with its diff hunk (can() 1, a fork head's loan ≤1, the engine 1).",
   },
   {
     aspect: "pulls",
@@ -237,9 +237,9 @@ const PULLS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/pulls/:number(\\d+)/comments",
     accepts: write,
-    subrequests: 1,
+    subrequests: 3,
     summary:
-      "A line comment at the head, or a reply (`inReplyTo`) in a thread, outside a review. 201; 409 when `commitOid` (the head the diff was read at) isn't the head now.",
+      "A line comment at the head, or a reply (`inReplyTo`) in a thread, outside a review. 201; 409 when `commitOid` (the head the diff was read at) isn't the head now. Stored with its diff hunk: can() 1, a fork head's loan ≤1, the engine 1.",
   },
   {
     aspect: "pulls",
