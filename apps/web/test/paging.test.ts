@@ -7,6 +7,9 @@ import {
   atLeast,
   exactly,
   fromList,
+  keyAt,
+  keyLinks,
+  nameKey,
   moreWindow,
   pageWindow,
   paged,
@@ -153,4 +156,46 @@ void test("paged: an empty page past the end claims no count and no last page", 
   const p = paged([], new Headers(), 2, 30);
   assert.equal(p.last, null);
   assert.deepEqual(p.total, { n: 0, exact: false });
+});
+
+void test("a list read forward by key steps back over the keys its URL keeps", () => {
+  const base = "https://h/orgs/o/people";
+  const visit = (href: string | undefined): URL =>
+    new URL("https://h" + (href ?? ""));
+  const first = new URL(base);
+  const at1 = keyAt(first);
+  assert.deepEqual(at1, { after: null, trail: [] });
+  const l1 = keyLinks(first, at1, "50");
+  assert.equal(l1.previous, undefined);
+  assert.equal(l1.next, "/orgs/o/people?after=50");
+  const second = visit(l1.next);
+  const l2 = keyLinks(second, keyAt(second), "120");
+  assert.equal(l2.previous, "/orgs/o/people");
+  assert.equal(l2.next, "/orgs/o/people?after=120&trail=50");
+  const third = visit(l2.next);
+  const l3 = keyLinks(third, keyAt(third), null);
+  assert.equal(l3.previous, "/orgs/o/people?after=50");
+  assert.equal(l3.next, undefined);
+  // A trail on the first page, or one that isn't keys, is ignored; other parameters stay.
+  assert.deepEqual(keyAt(new URL(base + "?trail=5")), {
+    after: null,
+    trail: [],
+  });
+  assert.deepEqual(keyAt(new URL(base + "?after=9&trail=x,3,-1,0")), {
+    after: "9",
+    trail: ["3"],
+  });
+  assert.equal(
+    keyLinks(new URL(base + "?q=a&page=2"), { after: null, trail: [] }, "7")
+      .next,
+    "/orgs/o/people?q=a&after=7",
+  );
+  // Names key an owner's agents; a comma or a space is no name.
+  assert.deepEqual(
+    keyAt(new URL(base + "?after=review-bot&trail=a.b,x y,c_d"), nameKey),
+    {
+      after: "review-bot",
+      trail: ["a.b", "c_d"],
+    },
+  );
 });

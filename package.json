@@ -11,13 +11,17 @@
     "deploy:dry-run": "node scripts/selfhost.ts --dry-run --host git.example.com",
     "backup": "node scripts/backup.ts",
     "selfhost": "node scripts/selfhost.ts",
+    "selfhost:check": "node scripts/selfhost/check.ts",
     "test:selfhost": "node tests/selfhost/run.ts",
     "test:api": "node tests/api/run.ts --serve",
     "typecheck": "node scripts/astro-types.ts && tsc -p . && tsc -p tests/ui && pnpm -r typecheck",
-    "test": "cargo test --workspace && pnpm -r test",
+    "test": "pnpm -r test",
+    "test:rust": "cargo test --workspace --offline",
     "test:web": "node tests/web/run.ts --serve",
     "test:serve": "node tests/serve/run.ts",
     "demo:seed": "node scripts/seed-demo.ts",
+    "demo:seed:system": "node scripts/seed-system.ts",
+    "demo:system": "node scripts/demo-system.ts",
     "code:seed": "node scripts/seed-code.ts",
     "ui:shots": "node scripts/ui-shots.ts --shoot",
     "docs:shots": "node scripts/docs-shots.ts",
@@ -29,7 +33,7 @@
     "fmt": "oxfmt '**/*.ts' '**/*.tsx'",
     "fmt:check": "oxfmt --check '**/*.ts' '**/*.tsx'",
     "check:workers": "node --test config/check.ts",
-    "test:system": "node --test tests/system/*.test.ts"
+    "test:system": "node --test --test-concurrency=1 tests/system/*.test.ts"
   },
   "devDependencies": {
     "@cloudflare/build-output-utils": "catalog:",

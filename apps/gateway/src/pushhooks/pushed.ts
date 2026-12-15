@@ -12,7 +12,6 @@ import {
   callLoader,
   HOOKS_WALL_MS,
   HooksTimedOut,
-  HOOKS_OFF,
   refMatches,
   specHeader,
 } from "./push";
@@ -129,17 +128,6 @@ export async function react(
   if (hooks.length === 0) return [...outcomes.values()];
   const bundle = job.reg.bundle;
   if (bundle === null) return failAll("no register.ts is registered");
-  if (env.HookLoader === undefined)
-    return [
-      ...outcomes.values(),
-      ...hooks.map((i): CheckedReaction => ({
-        hook: job.reg.hooks[i]?.name ?? `#${i}`,
-        outcome: "skipped",
-        message: HOOKS_OFF,
-        ms: 0,
-        effects: [],
-      })),
-    ];
   let got: unknown;
   const t = Date.now();
   try {

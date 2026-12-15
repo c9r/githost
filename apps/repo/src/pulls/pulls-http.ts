@@ -82,14 +82,24 @@ async function routePulls(
   switch (route.method + " " + route.path) {
     case "GET /pulls": {
       await can(access, "pulls:read");
-      return json(
-        PullsSql.list(
-          sql,
-          repoId,
-          PullsParse.parsePullQuery(url, repoId),
-          Parse.queryLimit(url, DEFAULT_LIMIT),
-        ),
+      const page = PullsSql.list(
+        sql,
+        repoId,
+        PullsParse.parsePullQuery(url, repoId),
+        Parse.queryLimit(url, DEFAULT_LIMIT),
       );
+      const queued = MergeQueueOps.listedEntries(
+        access,
+        page.items.map((p) => p.issue.number),
+      );
+      const listed: Issues.List<Pulls.Listed> = {
+        ...page,
+        items: page.items.map((p) => ({
+          ...p,
+          queue: queued.get(p.issue.number) ?? null,
+        })),
+      };
+      return json(listed);
     }
     case "GET /pulls/heads": {
       await can(access, "pulls:read");
@@ -343,15 +353,15 @@ async function routePulls(
     case "GET /pulls/comments/:commentId(\\d+)/reactions": {
       await can(access, "pulls:read");
       PullsOps.mustReviewComment(access, commentId());
-      return json({
-        items: IssuesSql.selectReactions(
+      return json(
+        IssuesSql.selectReactions(
           sql,
           "review-comment",
           commentId(),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          Parse.reactionsCursor(url),
         ),
-        next: null,
-      });
+      );
     }
     case "POST /pulls/comments/:commentId(\\d+)/reactions": {
       const content = Parse.parseReaction(await readBody(request));

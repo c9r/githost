@@ -1,0 +1,251 @@
+// REST v3's repository writes, profile, site administrators and collaborators through api: the
+// claims each call carries and what only api adds (201, 204, 401 before any Domain). What each
+// answers is @githost/rest's, tested there.
+import { describe, expect, it } from "vitest";
+import { claimAt, fakeWorld } from "./fakes.ts";
+import { call } from "./http.ts";
+
+describe("REST v3 repository and account writes", () => {
+  it("makes a repository with S(api, create) on the caller's seal, 201 with Location", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/v3/user/repos", {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { name: "field-guide", private: false },
+    });
+    expect(r.status).toBe(201);
+    expect(r.headers.get("location")).toMatch(
+      /\/api\/v3\/repos\/acceptance\/pin$/,
+    );
+    const made = w.sent.find(
+      (s) => s.to === "repo-service" && s.path === "/repos",
+    );
+    if (made === undefined) throw new Error("no create call");
+    expect(await claimAt(made, "repo")).toEqual({
+      iss: "api",
+      purpose: "create",
+      acting: "on",
+    });
+    expect(made.body).toMatchObject({
+      name: "field-guide",
+      visibility: "public",
+    });
+  });
+
+  it("makes a repository in an org on the caller's seal; a person's login is 404 without a create", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "POST", "/api/v3/orgs/acceptance/repos", {
+      auth,
+      body: { name: "field-guide", visibility: "private" },
+    });
+    expect(r.status).toBe(201);
+    const made = w.sent.filter(
+      (s) => s.to === "repo-service" && s.path === "/repos",
+    );
+    expect(made.length).toBe(1);
+    expect(made[0]?.body).toMatchObject({
+      owner: { id: 1 },
+      name: "field-guide",
+      visibility: "private",
+    });
+    const person = await call(w, "POST", "/api/v3/orgs/mona/repos", {
+      auth,
+      body: { name: "x" },
+    });
+    expect(person.status).toBe(404);
+    expect(
+      w.sent.filter((s) => s.to === "repo-service" && s.path === "/repos")
+        .length,
+    ).toBe(1);
+  });
+
+  it("invites a person as a collaborator (201) and grants an agent at once (204)", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const person = await call(
+      w,
+      "PUT",
+      "/api/v3/repos/acceptance/pin/collaborators/mona",
+      {
+        auth,
+        body: { permission: "pull" },
+      },
+    );
+    expect(person.status).toBe(201);
+    expect(person.body).toMatchObject({
+      id: 2 ** 22 + 12,
+      permissions: "read",
+    });
+    const agent = await call(
+      w,
+      "PUT",
+      "/api/v3/repos/acceptance/pin/collaborators/mona%2Fscout",
+      { auth, body: { permission: "push" } },
+    );
+    expect(agent.status).toBe(204);
+    const twoSegments = await call(
+      w,
+      "PUT",
+      "/api/v3/repos/acceptance/pin/collaborators/mona/scout",
+      { auth, body: { permission: "push" } },
+    );
+    expect(twoSegments.status).toBe(204);
+    expect(
+      w.sent
+        .filter((s) => s.to === "tenant")
+        .map((s) => s.method + " " + s.path),
+    ).toEqual([
+      "POST /reach/invitations",
+      "PUT /reach/access/501/" + String(2 ** 40 + 1025),
+      "PUT /reach/access/501/" + String(2 ** 40 + 1025),
+    ]);
+  });
+
+  it("changes the caller's profile and promotes a site administrator; refuses strangers 401", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    // The administrator is the directory's mona (101).
+    const me = await call(w, "PATCH", "/api/v3/user", {
+      auth,
+      body: { name: "Mona", bio: "Lists." },
+    });
+    expect([me.status, (me.body as { bio: string }).bio]).toEqual([
+      200,
+      "Lists.",
+    ]);
+    expect(
+      (await call(w, "PUT", "/api/v3/users/mona/site_admin", { auth })).status,
+    ).toBe(204);
+    expect(
+      w.sent.find((s) => s.to === "account" && s.path === "/site-admin")?.body,
+    ).toEqual({ siteAdmin: true });
+    const before = w.sent.length;
+    expect((await call(w, "PATCH", "/api/v3/user", { body: {} })).status).toBe(
+      401,
+    );
+    expect(
+      (await call(w, "POST", "/api/v3/user/repos", { body: { name: "x" } }))
+        .status,
+    ).toBe(401);
+    expect(w.sent.slice(before).filter((s) => s.to !== "ratelimit")).toEqual(
+      [],
+    );
+  });
+
+  it("lists kept tips by name and restores one by it, on the caller's seal", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const list = await call(
+      w,
+      "GET",
+      "/api/v3/repos/acceptance/pin/archived-refs?ref=refs/heads/topic",
+      { auth },
+    );
+    expect(list.status).toBe(200);
+    expect(list.body).toMatchObject([
+      {
+        name: "refs/archive/heads/topic/19700101T000000Z-41",
+        reason: "force_push",
+      },
+    ]);
+    const back = await call(
+      w,
+      "POST",
+      "/api/v3/repos/acceptance/pin/archived-refs/restore",
+      {
+        auth,
+        body: { archive: "refs/archive/heads/topic/19700101T000000Z-41" },
+      },
+    );
+    expect([back.status, back.body]).toEqual([
+      200,
+      { ref: "refs/heads/topic", sha: "c".repeat(40) },
+    ]);
+    expect(
+      w.sent.filter((s) => s.to === "repo").map((s) => s.method + " " + s.path),
+    ).toEqual([
+      "GET /refs/kept?ref=refs%2Fheads%2Ftopic&limit=30",
+      "POST /refs/kept/41/restore",
+    ]);
+  });
+});
+
+describe("REST v3 received invitations", () => {
+  it("lists the caller's invitations, and accepts and declines one at its Tenant", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const list = await call(w, "GET", "/api/v3/user/repository_invitations", {
+      auth,
+    });
+    expect(list.status).toBe(200);
+    expect(list.body).toMatchObject([
+      {
+        id: 2 ** 22 + 12,
+        permissions: "read",
+        repository: { full_name: "acceptance/pin" },
+      },
+    ]);
+    const path = "/api/v3/user/repository_invitations/" + String(2 ** 22 + 12);
+    expect((await call(w, "PATCH", path, { auth })).status).toBe(204);
+    expect((await call(w, "DELETE", path, { auth })).status).toBe(204);
+    expect(
+      w.sent
+        .filter((s) => s.to === "tenant")
+        .map((s) => s.method + " " + s.path),
+    ).toEqual([
+      "GET /views/invitations",
+      "POST /reach/invitations/12/accept",
+      "DELETE /reach/invitations/12",
+    ]);
+  });
+
+  it("answers 404 for a number that's no invitation and 401 signed out, asking no Tenant", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    for (const id of ["12", "nope", "0"])
+      expect(
+        (
+          await call(w, "PATCH", "/api/v3/user/repository_invitations/" + id, {
+            auth,
+          })
+        ).status,
+      ).toBe(404);
+    expect(
+      (
+        await call(
+          w,
+          "PATCH",
+          "/api/v3/user/repository_invitations/" + String(2 ** 22 + 12),
+          {},
+        )
+      ).status,
+    ).toBe(401);
+    expect(w.sent.filter((s) => s.to === "tenant")).toEqual([]);
+  });
+});
+
+describe("REST v3 repository activity", () => {
+  it("answers the ref log as GitHub's activities, with Link's next and per_page held to 100", async () => {
+    const w = fakeWorld();
+    const r = await call(
+      w,
+      "GET",
+      "/api/v3/repos/acceptance/pin/activity?direction=asc&per_page=500",
+      { auth: "Bearer " + w.accounts.person.token },
+    );
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject([
+      {
+        id: 6,
+        ref: "refs/heads/main",
+        activity_type: "branch_creation",
+        actor: { login: "mona" },
+      },
+    ]);
+    expect(r.headers.get("link")).toMatch(/rel="next"/);
+    const log = w.sent.find(
+      (s) => s.to === "repo" && s.path.startsWith("/log"),
+    );
+    expect(log?.path).toBe("/log?after=0&limit=100");
+  });
+});

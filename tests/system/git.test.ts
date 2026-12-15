@@ -12,6 +12,11 @@ import { createInterface } from "node:readline";
 import { after, before, describe, it } from "node:test";
 import { promisify } from "node:util";
 import { servePort } from "../port.ts";
+import {
+  countSubrequests,
+  describeCount,
+  summarizeCount,
+} from "./subrequests.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 const TOKEN = "t";
@@ -88,7 +93,12 @@ before(async () => {
   base = `http://127.0.0.1:${String(port)}`;
   const child = spawn(process.execPath, ["scripts/serve-system.ts"], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN },
+    env: {
+      ...process.env,
+      PORT: String(port),
+      ACCEPTANCE_TOKEN: TOKEN,
+      GITHOST_COUNT_SUBREQUESTS: "1",
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   serve = child;
@@ -208,5 +218,11 @@ void describe("git on serve:system", () => {
         join(tmp, "outsider"),
       )) !== "",
     );
+  });
+  void it("kept every invocation within its route's subrequest bound", async (t) => {
+    const count = await countSubrequests(base);
+    for (const line of summarizeCount(count)) t.diagnostic(line);
+    ok(count.invocations.length > 0, "the serve recorded no invocation");
+    strictEqual(describeCount(count), "");
   });
 });

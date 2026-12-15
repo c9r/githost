@@ -15,6 +15,8 @@
     "./issues": "./src/issues.ts",
     "./pulls": "./src/pulls.ts",
     "./ci": "./src/ci.ts",
+    "./protection": "./src/protection.ts",
+    "./invitations": "./src/invitations.ts",
     "./releases": "./src/releases.ts",
     "./webhooks": "./src/webhooks.ts",
     "./notifications": "./src/notifications.ts"

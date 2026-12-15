@@ -5,7 +5,9 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/issues/0001-issues.sql";
 import migration0002 from "../../migrations/issues/0002-sweep.sql";
-import migration0003 from "../../migrations/issues/0003-reach.sql";
+import migration0003 from "../../migrations/issues/0003-reactions-order.sql";
+import migration0004 from "../../migrations/issues/0004-reach.sql";
+import migration0005 from "../../migrations/issues/0005-closing.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -13,7 +15,14 @@ import * as IssuesReach from "./issues-reach.ts";
 const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 1, name: "issues", sql: migration0001 },
   { aspect: "issues", version: 2, name: "sweep", sql: migration0002 },
-  { aspect: "issues", version: 3, name: "reach", sql: migration0003 },
+  {
+    aspect: "issues",
+    version: 3,
+    name: "reactions-order",
+    sql: migration0003,
+  },
+  { aspect: "issues", version: 4, name: "reach", sql: migration0004 },
+  { aspect: "issues", version: 5, name: "closing", sql: migration0005 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -1148,6 +1157,23 @@ function insertMentions(
 
 // ---- comments ----
 
+/** An item's live comments' bodies, oldest first, at most `limit`: what its search text is made of. */
+function selectCommentBodies(
+  sql: SqlStorage,
+  number: number,
+  limit: number,
+): string[] {
+  return sql
+    .exec<{ readonly body: string }>(
+      "SELECT body FROM issue_comments WHERE number = ? AND deleted_at IS NULL " +
+        "ORDER BY comment_id LIMIT ?",
+      number,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.body);
+}
+
 type CommentInsert = Issues.CommentDef & {
   readonly authorRelation: Issues.AuthorRelation;
   readonly createdAt: Repo.Millis;
@@ -1394,27 +1420,46 @@ function selectReactionCounts(
 }
 
 /** One page of a subject's reactions, oldest first; `after` is the last `at` and account seen. */
+/** A page of a subject's reactions, oldest first, and where the next resumes (null at the end). */
+interface ReactionPage {
+  readonly items: Issues.ReactionVal[];
+  readonly next: string | null;
+}
+
 function selectReactions(
   sql: SqlStorage,
   subject: Issues.ReactionSubject,
   subjectId: number,
   limit: number,
-): Issues.ReactionVal[] {
-  return sql
+  after?: Issues.ReactionCursor,
+): ReactionPage {
+  const a = after ?? { at: -1, account: -1, content: "" };
+  const rows = sql
     .exec<{ account: number; content: string; at: number }>(
       "SELECT account_id AS account, content, at FROM reactions WHERE subject_kind = ? AND subject_id = ? " +
-        "ORDER BY at, account_id LIMIT ?",
+        "AND (at, account_id, content) > (?, ?, ?) ORDER BY at, account_id, content LIMIT ?",
       subject,
       subjectId,
-      limit,
+      a.at,
+      a.account,
+      a.content,
+      limit + 1,
     )
-    .toArray()
-    .flatMap((row) => {
+    .toArray();
+  const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  return {
+    items: page.flatMap((row) => {
       const content = Issues.REACTIONS.find((r) => r === row.content);
       return content === undefined
         ? []
         : [{ subject, subjectId, account: row.account, content, at: row.at }];
-    });
+    }),
+    next:
+      rows.length > limit && last !== undefined
+        ? String(last.at) + "." + String(last.account) + "." + last.content
+        : null,
+  };
 }
 
 /** The reactions `account` left on one subject: the viewer's own, which the page shows pressed. */
@@ -1640,23 +1685,28 @@ function selectLabelPicker(
   };
 }
 
-/** The first `limit` open milestones whose title contains `q`, soonest due first, and the total. */
+/**
+ * The first `limit` milestones in `state` whose title contains `q`, and the total: open before
+ * closed, then soonest due first.
+ */
 function selectMilestonePicker(
   sql: SqlStorage,
   repoId: number,
   q: string,
+  state: "open" | "closed" | "all",
   limit: number,
 ): Issues.Picker<Issues.MilestoneVal> {
   const filter =
-    " FROM milestones m WHERE m.deleted_at IS NULL AND m.state = 'open' " +
-    "AND instr(lower(m.title), lower(?)) > 0";
+    " FROM milestones m WHERE m.deleted_at IS NULL" +
+    (state === "all" ? "" : " AND m.state = '" + state + "'") +
+    " AND instr(lower(m.title), lower(?)) > 0";
   return {
     items: sql
       .exec<MilestoneRow>(
         "SELECT " +
           MILESTONE_COLUMNS +
           filter +
-          " ORDER BY m.due_on IS NULL, m.due_on, m.number LIMIT ?",
+          " ORDER BY m.state <> 'open', m.due_on IS NULL, m.due_on, m.number LIMIT ?",
         q,
         limit,
       )
@@ -1700,6 +1750,7 @@ function selectNextSweepDue(sql: SqlStorage): number | null {
 }
 
 export type {
+  ClosingRow,
   IssueRow,
   IssueInsert as Insert,
   IssueUpdate as Update,
@@ -1708,7 +1759,140 @@ export type {
   CommentRow,
   CommentInsert,
 };
+// ---- closing ranges (issues-closing.ts) ----
+
+type ClosingRow = {
+  readonly id: number;
+  readonly actorId: number | null;
+  readonly actorOwnerId: number | null;
+  readonly old: string;
+  readonly new: string;
+  readonly started: number;
+  readonly start: string | null;
+  readonly done: number;
+  readonly attempts: number;
+  readonly failingSince: number | null;
+};
+
+const CLOSING_COLUMNS =
+  "id, actor_id AS actorId, actor_owner_id AS actorOwnerId, old, new, started, start, done, " +
+  "attempts, failing_since AS failingSince";
+
+/**
+ * A range for `by` (null: no one) moving the branch from `old` to `new`. When the newest range is
+ * this pusher's and no step has begun reading it, it's widened to `new` (its id returned, nothing
+ * to enqueue): widening one being read would lose what it gained, and widening past another
+ * pusher's would credit their commits to this one. Else a new range (`created`).
+ */
+function putClosing(
+  sql: SqlStorage,
+  by: Repo.Actor | null,
+  old: string,
+  next: string,
+): { readonly id: number; readonly created: boolean } {
+  const newest = sql
+    .exec<{ id: number; actorId: number | null; started: number }>(
+      "SELECT id, actor_id AS actorId, started FROM issue_closing ORDER BY id DESC LIMIT 1",
+    )
+    .toArray()[0];
+  if (
+    newest !== undefined &&
+    newest.started === 0 &&
+    newest.actorId === (by?.accountId ?? null)
+  ) {
+    sql.exec("UPDATE issue_closing SET new = ? WHERE id = ?", next, newest.id);
+    return { id: newest.id, created: false };
+  }
+  const id = sql
+    .exec<{ id: number }>(
+      "INSERT INTO issue_closing (actor_id, actor_owner_id, old, new) VALUES (?, ?, ?, ?) RETURNING id",
+      by?.accountId ?? null,
+      by?.ownerId ?? null,
+      old,
+      next,
+    )
+    .one().id;
+  return { id, created: true };
+}
+
+function selectClosing(sql: SqlStorage, id: number): ClosingRow | undefined {
+  return sql
+    .exec<ClosingRow>(
+      "SELECT " + CLOSING_COLUMNS + " FROM issue_closing WHERE id = ?",
+      id,
+    )
+    .toArray()[0];
+}
+
+/** A step begins reading the range: it's no longer widened. */
+function startClosing(sql: SqlStorage, id: number): void {
+  sql.exec("UPDATE issue_closing SET started = 1 WHERE id = ?", id);
+}
+
+/** The next page walks from `start` (JSON commit ids); a read succeeded. */
+function pageClosing(sql: SqlStorage, id: number, start: string): void {
+  sql.exec(
+    "UPDATE issue_closing SET start = ?, done = 0, attempts = 0, failing_since = NULL WHERE id = ?",
+    start,
+    id,
+  );
+}
+
+/** The current page handled through its `done` oldest commits; a read succeeded. */
+function partClosing(sql: SqlStorage, id: number, done: number): void {
+  sql.exec(
+    "UPDATE issue_closing SET done = ?, attempts = 0, failing_since = NULL WHERE id = ?",
+    done,
+    id,
+  );
+}
+
+/** A failed read counted: the attempts in a row, and when the first of them was. */
+function failClosing(
+  sql: SqlStorage,
+  id: number,
+  now: number,
+): { readonly attempts: number; readonly failingSince: number } {
+  return sql
+    .exec<{ attempts: number; failingSince: number }>(
+      "UPDATE issue_closing SET attempts = attempts + 1, failing_since = COALESCE(failing_since, ?) " +
+        "WHERE id = ? RETURNING attempts, failing_since AS failingSince",
+      now,
+      id,
+    )
+    .one();
+}
+
+/** Whether `commit` has already closed issue `number` (a page read again closes nothing twice). */
+function closedByCommit(
+  sql: SqlStorage,
+  number: number,
+  commit: string,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM issue_events WHERE number = ? AND event = 'closed' AND json_extract(data, '$.commitOid') = ? LIMIT 1",
+        number,
+        commit,
+      )
+      .toArray().length > 0
+  );
+}
+
+function deleteClosing(sql: SqlStorage, id: number): void {
+  sql.exec("DELETE FROM issue_closing WHERE id = ?", id);
+}
+
 export {
+  putClosing,
+  selectClosing,
+  startClosing,
+  pageClosing,
+  partClosing,
+  failClosing,
+  deleteClosing,
+  closedByCommit,
   issuesMigrations as migrations,
   armSweep,
   setSweepDue,
@@ -1720,6 +1904,7 @@ export {
   moveFileNumber,
   insertIssue as insert,
   updateIssue as update,
+  selectCommentBodies,
   selectIssueRow as selectRow,
   selectIssue as select,
   selectIssues as list,

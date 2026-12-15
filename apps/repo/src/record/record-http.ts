@@ -13,6 +13,7 @@ import * as RecordOps from "./record-ops.ts";
 import * as RecordViews from "./record-views.ts";
 import * as ViewsFile from "./record-views-file.ts";
 import * as RecordWrites from "./record-writes.ts";
+import * as RecordProjects from "./record-projects.ts";
 import { RECORD_ROUTES } from "./record-routes.ts";
 
 /** An issue file's path as a body gives it, without a leading slash; null for none. */
@@ -200,6 +201,32 @@ function parseIssueEdit(body: unknown): Record_.IssueEdit {
   };
 }
 
+function invalidProject(message: string): HttpError {
+  return new HttpError({ status: 422, type: "validation", message });
+}
+
+/** POST /record/projects's body: `name` (≤200, trimmed) and `parent` (a folder's path, or the root). */
+function parseNewProject(body: unknown): Record_.NewProject {
+  const b = Parse.record(body);
+  const name = b["name"];
+  const raw = b["parent"] ?? "";
+  if (typeof name !== "string" || name.trim() === "" || name.length > 200)
+    throw invalidProject(
+      "name must be a project's name, at most 200 characters",
+    );
+  if (typeof raw !== "string" || raw.length > 1024)
+    throw invalidProject("parent must be a folder's path");
+  const parent = raw.replace(/^\/+|\/+$/g, "");
+  if (
+    parent !== "" &&
+    parent.split("/").some((x) => x === "" || x.startsWith("."))
+  )
+    throw invalidProject(
+      "parent must be a folder's path from the root, such as projects, without . or .. segments or dot-folders",
+    );
+  return { name: name.trim(), parent };
+}
+
 async function routeRecord(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -207,12 +234,26 @@ async function routeRecord(
   const { request, url } = routing;
   const { route } = matchRoute(RECORD_ROUTES, request.method, url.pathname);
   requireAccepted(route, openedOf(access));
+  if (route.method === "POST" && route.path === "/record/projects") {
+    // Making a project is a push: can()'s contents:write on the default branch, before the body.
+    const answer = await can(access, "contents:write", {
+      ref: "refs/heads/" + access.context.entity.defaultBranch,
+    });
+    const req = parseNewProject(await readBody(request));
+    return json(await RecordProjects.createProject(access, answer, req), 201);
+  }
   if (route.method !== "GET")
     return routeWrite(access, routing, route.method + " " + route.path);
   const reader = await can(access, "contents:read");
   switch (route.method + " " + route.path) {
     case "GET /record":
-      return json(RecordOps.summary(access, projectParam(url)));
+      return json(
+        RecordOps.summary(access, projectParam(url), {
+          owner: reader.role === "admin",
+          accountId: reader.subject.accountId,
+          login: reader.subject.login,
+        }),
+      );
     case "GET /record/files":
       return json(RecordOps.files(access, parseFiles(url)));
     case "GET /record/board": {
@@ -253,6 +294,16 @@ async function routeRecord(
           (url.searchParams.get("title") ?? "").slice(0, 256),
         ),
       );
+    case "GET /record/projects": {
+      const q = url.searchParams;
+      return json(
+        RecordOps.projects(
+          access,
+          (q.get("under") ?? "").replace(/^\/+|\/+$/g, ""),
+          q.get("after"),
+        ),
+      );
+    }
     case "GET /record/file": {
       const path = url.searchParams.get("path");
       if (path === null || path === "")
@@ -283,19 +334,6 @@ async function routeWrite(
   });
   const now = Date.now();
   switch (key) {
-    case "POST /record/projects": {
-      const b = Parse.record(await readBody(request));
-      return json(
-        await RecordWrites.createProject(access, answer, {
-          parent: (Parse.optStr(b["parent"], "parent") ?? "").replace(
-            /^\/+|\/+$/g,
-            "",
-          ),
-          name: Parse.str(b["name"], "name"),
-        }),
-        201,
-      );
-    }
     case "POST /record/issues": {
       const b = Parse.record(await readBody(request));
       return json(

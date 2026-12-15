@@ -1,9 +1,12 @@
 // The session aspect's queued work: telling the agent's owner its compact state, and the runner its
 // live session is on (session/listed), so the owner's agents list shows it and pick counts it. One
 // message at a time per agent, under SessionState's listed mark (session-ops.ts recompact), which
-// stays set until the owner has the generation told (session-ops.ts tellListed).
+// stays set until the owner has the generation told (session-ops.ts tellListed). And telling the
+// agent's own Inbox that its goal or role was set anew (session/line), after the request that set
+// it, so the request's calls stay its own.
 import type * as Queue from "@githost/lib/queue";
 import type * as Account from "../account/account.ts";
+import type * as Session from "./session.ts";
 import * as SessionOps from "./session-ops.ts";
 
 /** Tell the owner the agent's compact state as it stands when this runs; `attempt`: failures before it. */
@@ -12,12 +15,24 @@ interface SessionListedMessage {
   readonly attempt?: number | undefined;
 }
 
-type SessionMessage = SessionListedMessage;
+/** Tell the agent's Inbox its goal or role was set anew; `attempt`: failures before it. */
+interface SessionLineMessage {
+  readonly type: "session/line";
+  readonly line: Session.Line;
+  readonly attempt?: number | undefined;
+}
+
+type SessionMessage = SessionListedMessage | SessionLineMessage;
 
 const sessionPolicies: Queue.Policies<SessionMessage> = {
   "session/listed": {
     kind: "must-not-be-lost",
     why: "The owner's list and pick count the agent as it was last told, and nothing else tells it if this is lost: an agent whose last change was its end would count as running for good. So the mark stays set until the owner has the generation told. Queued because a failed push is tried again with backoff. The receiver never throws: a failed or overtaken push queues its own successor.",
+    cost: 1,
+  },
+  "session/line": {
+    kind: "must-not-be-lost",
+    why: "The line is how a running agent hears its goal or role changed, and how an asleep one's Inbox may wake it; nothing sends it again if this is lost. Queued so PUT /session/goal and /session/role make no call for it, and so a failed send is tried again with backoff. The receiver never throws: a send that may pass later (a 5xx, 408, 429, or no answer) queues its own successor; one refused for good is logged and let go. Its event id makes a repeat land once.",
     cost: 1,
   },
 };
@@ -26,12 +41,21 @@ async function receiveSessionMessage(
   access: Queue.ReceiveAccess<Account.Context>,
   message: SessionMessage,
 ): Promise<void> {
-  // One message type so far: session/listed.
-  await SessionOps.tellListed(access.context, message.attempt ?? 0);
+  switch (message.type) {
+    case "session/listed":
+      return await SessionOps.tellListed(access.context, message.attempt ?? 0);
+    case "session/line":
+      return await SessionOps.tellLine(
+        access.context,
+        message.line,
+        message.attempt ?? 0,
+      );
+  }
 }
 
 export type {
   SessionMessage as Message,
   SessionListedMessage as ListedMessage,
+  SessionLineMessage as LineMessage,
 };
 export { sessionPolicies as policies, receiveSessionMessage as receive };

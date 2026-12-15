@@ -55,8 +55,11 @@ async function postAcceptanceAgents(
 }
 
 /** GET /agents: a page of the owner's agents. */
-function getAgents(access: Account.ContextAccess, url: URL): Response {
-  return AccountOps.json(AgentsOps.listAgents(access, url.searchParams));
+async function getAgents(
+  access: Account.ContextAccess,
+  url: URL,
+): Promise<Response> {
+  return AccountOps.json(await AgentsOps.listAgents(access, url.searchParams));
 }
 
 /** GET /agents/:name: the live agent with that name. */

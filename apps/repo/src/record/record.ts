@@ -54,7 +54,10 @@ interface ProjectBranch {
   readonly sha: string;
   readonly ahead: number;
   readonly behind: number;
+  /** Either count stopped at the engine's walk cap. */
   readonly capped: boolean;
+  readonly aheadCapped: boolean;
+  readonly behindCapped: boolean;
   readonly last: RecordCommit;
   readonly statusLine: string | null;
 }
@@ -78,7 +81,10 @@ interface Branch {
   readonly sha: string;
   readonly ahead: number;
   readonly behind: number;
+  /** Either count stopped at the engine's walk cap. */
   readonly capped: boolean;
+  readonly aheadCapped: boolean;
+  readonly behindCapped: boolean;
   readonly last: RecordCommit;
 }
 
@@ -92,11 +98,23 @@ interface ForYou {
   readonly last: RecordCommit | null;
 }
 
+/**
+ * `.githost/config` as the pass read it: the status and plan file names, the projects' include and
+ * exclude patterns, the project branch pattern (null: off) and the issue and decision folders.
+ */
+interface Config {
+  readonly status: readonly string[];
+  readonly plan: readonly string[];
+  readonly include: readonly string[];
+  readonly exclude: readonly string[];
+  readonly branch: string | null;
+  readonly issues: string | null;
+  readonly decisions: string | null;
+}
+
 /** What one pass stores whole (record_summary.body). */
 interface Stored {
-  /** The issue and decision folders (`issues:`, `decisions:` in .githost/config, else the convention); null when off. */
-  readonly issuesFolder: string | null;
-  readonly decisionsFolder: string | null;
+  readonly config: Config;
   readonly ref: string | null;
   readonly builtFrom: string | null;
   readonly configError: string | null;
@@ -123,10 +141,88 @@ interface Stored {
 interface Summary extends Stored {
   readonly pending: boolean;
   readonly computedAt: number | null;
-  readonly project: Project | null;
-  readonly projects: readonly Project[];
+  readonly project: ProjectPage | null;
+  readonly projects: readonly ProjectPage[];
   readonly projectsTotal: number;
+  /** The root's branches past the ones listed (branchesTotal is all of them). */
+  readonly branchesTruncated: boolean;
+  /** A project page: its activity and its sub-projects', on any branch, newest first. */
   readonly projectActivity: readonly Activity[];
+  /** A project page: more commits than PAGE_ACTIVITY (the rest are in its git log). */
+  readonly activityMore: boolean;
+  /** Decision files in the page's project and below; null without `decisions:` in the config. */
+  readonly decisions: Decisions | null;
+  /** The viewer's open issues in the page's project and below; null without `issues:`. */
+  readonly issues: Issues | null;
+}
+
+/** A decision file on a page, with its facts (who decided, whether that's known, feedback). */
+interface Decision extends RecordFile {
+  readonly decision: DecisionFacts;
+}
+
+/**
+ * A page's decisions. Open ones are those whose `decided:` is empty, newest first; `forYou` is the
+ * open ones waiting on the viewer: `for:` names them (or names nobody and they administer the
+ * repository), or they asked it (added the file) and someone else has left feedback.
+ */
+interface Decisions {
+  readonly open: readonly Decision[];
+  readonly openTotal: number;
+  readonly forYou: readonly Decision[];
+  /** Most recently decided first, at most DECISIONS_DECIDED; `decidedMore` past them. */
+  readonly decided: readonly Decision[];
+  readonly decidedMore: boolean;
+}
+
+/**
+ * The viewer's open issues: `assignees:` names their login (case aside, an "@" allowed) and
+ * `state:` isn't the closed value. Newest first, at most ASSIGNED; `forYouMore` past them.
+ */
+interface Issues {
+  readonly forYou: readonly RecordFile[];
+  readonly forYouMore: boolean;
+}
+
+/** A project on a page: with how many projects are below it, at any depth. */
+interface ProjectPage extends Project {
+  readonly below: number;
+}
+
+/**
+ * GET /record/projects (?under=&after=): the projects at and below `under` (the root: every one,
+ * itself first), in path order after `after`, at most PROJECTS_PAGE; `next` the cursor past them.
+ */
+interface ProjectList {
+  readonly projects: readonly ProjectPage[];
+  readonly next: string | null;
+  /** The pass stopped at its cap of projects (record.rs MAX_PROJECTS): some folders aren't listed. */
+  readonly truncated: boolean;
+  /** No pass has been stored yet. */
+  readonly pending: boolean;
+}
+
+/** POST /record/projects: a project to make, `name` under `parent` ("" the root). */
+interface NewProject {
+  readonly name: string;
+  readonly parent: string;
+}
+
+/** A project made: its status file's path and the commit that added it. */
+interface ProjectMade {
+  readonly path: string;
+  readonly commit: string;
+}
+
+/**
+ * Who reads a page: a repository admin (`owner`) sees its for-you lines and the decisions `for:`
+ * leaves to nobody; `accountId` and `login` (owner/name for an agent) find what's theirs. Anonymous:
+ * null both.
+ */
+interface Viewer {
+  readonly owner: boolean;
+  readonly accountId: Repo.AccountId | null;
+  readonly login: string | null;
 }
 
 type FileKind =
@@ -303,12 +399,6 @@ interface Similar {
   readonly items: readonly RecordFile[];
 }
 
-/** POST /record/projects: a project below `parent` ("" the root). */
-interface NewProject {
-  readonly parent: string;
-  readonly name: string;
-}
-
 /** POST /record/issues: an issue file in `project`'s issue folder. */
 interface NewIssue {
   readonly project: string;
@@ -404,8 +494,21 @@ const BOARD_SCAN = 2_000;
 const SIMILAR_MAX = 5;
 /** Projects a page lists, at most; comments a conversation reads, at most; files a page lists. */
 const PAGE_PROJECTS = 100;
+/** A project page's activity, at most (the gateway's PAGE_ACTIVITY). */
+const PAGE_ACTIVITY = 30;
 const PAGE_COMMENTS = 100;
 const PAGE_FILES = 100;
+/** Projects one GET /record/projects lists (the gateway's PROJECTS_PAGE). */
+const PROJECTS_PAGE = 100;
+/** Open decisions a page lists, decided ones, and the viewer's assigned issues (the gateway's). */
+const DECISIONS_OPEN = 20;
+const DECISIONS_DECIDED = 10;
+const ASSIGNED = 20;
+/**
+ * An issue's `state:` that closes it: the gateway's default, until repo-record ports issue schemas
+ * (collab-port, plat-actors), whose `state.closed` a project may set otherwise.
+ */
+const CLOSED_STATE = "done";
 /** History kept per issue file. */
 const HISTORY_KEEP = 50;
 /** Branch tips one pass reads, at most (record.rs MAX_TIPS). */
@@ -426,12 +529,21 @@ export type {
   ProjectBranch,
   Branch,
   ForYou,
+  Config,
   Stored,
   Summary,
+  ProjectPage,
+  ProjectList,
+  NewProject,
+  ProjectMade,
+  Viewer,
   FileKind,
   RecordFile as File,
   RecordFileFull as FileFull,
   DecisionFacts,
+  Decision,
+  Decisions,
+  Issues,
   HistoryEntry,
   Conversation,
   FilesQuery,
@@ -440,7 +552,6 @@ export type {
   Column,
   Board,
   Similar,
-  NewProject,
   NewIssue,
   NewComment,
   IssueEdit,
@@ -458,8 +569,14 @@ export {
   BOARD_SCAN,
   SIMILAR_MAX,
   PAGE_PROJECTS,
+  PAGE_ACTIVITY,
   PAGE_COMMENTS,
   PAGE_FILES,
+  PROJECTS_PAGE,
+  DECISIONS_OPEN,
+  DECISIONS_DECIDED,
+  ASSIGNED,
+  CLOSED_STATE,
   HISTORY_KEEP,
   MAX_TIPS,
   COMPUTE_DELAY_MS,
