@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { HttpError } from "@githost/lib/http-error";
-import { BOUNDS, getRepo, getRepoById } from "../src/repos.ts";
+import {
+  BOUNDS,
+  deleteRepo,
+  editRepo,
+  getRepo,
+  getRepoById,
+} from "../src/repos.ts";
 import {
   BLANK,
   HUBBER,
@@ -89,5 +95,53 @@ void describe("getRepoById", () => {
       getRepoById(deps, 424242),
       (e) => e instanceof HttpError && e.status === 404,
     );
+  });
+});
+
+const status = (n: number) => (e: unknown) =>
+  e instanceof HttpError && e.status === n;
+
+void describe("editRepo and deleteRepo", () => {
+  void it("edits on the caller's seal and answers the repository; the Repo holds who may", async () => {
+    const { deps, counts, collabCalls } = world(mona);
+    const a = await editRepo(deps, "hubber", "web", {
+      description: "",
+      private: true,
+      default_branch: "main",
+    });
+    assert.equal(a.repository.id, WEB);
+    assert.deepEqual(collabCalls.at(-1)?.body, {
+      description: null,
+      visibility: "private",
+      defaultBranch: "main",
+    });
+    within(counts, BOUNDS.editRepo, 3);
+    const d = world(mona);
+    await deleteRepo(d.deps, "hubber", "web");
+    assert.equal(d.collabCalls.at(-1)?.method, "DELETE");
+    within(d.counts, BOUNDS.deleteRepo, 2);
+  });
+
+  void it("refuses a field githost doesn't take, a long description, a bad visibility 422, a stranger 401, before any call", async () => {
+    const { deps, counts } = world(mona);
+    for (const b of [
+      { has_wiki: false },
+      { description: "x".repeat(351) },
+      { visibility: "internal" },
+      { private: "yes" },
+      { default_branch: "refs/heads/main" },
+      { name: "" },
+    ])
+      await assert.rejects(editRepo(deps, "hubber", "web", b), status(422));
+    assert.equal(counts.repo + counts.d1, 0);
+    await assert.rejects(
+      editRepo(world(undefined).deps, "hubber", "web", {}),
+      status(401),
+    );
+    await assert.rejects(
+      deleteRepo(world(undefined).deps, "hubber", "web"),
+      status(401),
+    );
+    await assert.rejects(deleteRepo(deps, "hubber", "nope"), status(404));
   });
 });
