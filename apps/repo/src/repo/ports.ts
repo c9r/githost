@@ -225,6 +225,9 @@ function enginePort(env: Env): Engine.Port {
         pack,
       );
     },
+    async startJob(req) {
+      return engineDomain.startJob({ EngineDomain: env.EngineDomain }, req);
+    },
     async code<T>(
       granted: Granted,
       action: CodeAction,

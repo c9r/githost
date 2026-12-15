@@ -92,6 +92,7 @@ async function repository(
         listPacks: () => Promise.reject(new Error("not a code read")),
         deletePacks: () => Promise.reject(new Error("not a code read")),
         putPack: () => Promise.reject(new Error("not a code read")),
+        startJob: () => Promise.reject(new Error("not a code read")),
       },
     };
   });

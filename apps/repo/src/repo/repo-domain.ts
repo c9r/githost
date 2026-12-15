@@ -20,6 +20,7 @@ import { routeCi } from "../ci/ci-http.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
 import { routeCode } from "../code/code-routes.ts";
+import { routePacks } from "../packs/jobs-routes.ts";
 import * as CiSql from "../ci/ci-sql.ts";
 import * as EventsSql from "../events/events-sql.ts";
 import { routeIssues } from "../issues/issues-http.ts";
@@ -111,6 +112,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   git: GitRoutes.routeGit,
   code: routeCode,
   ci: routeCi,
+  packs: routePacks,
 };
 
 /** The service claims construction takes: repo's own create (RepoService). */

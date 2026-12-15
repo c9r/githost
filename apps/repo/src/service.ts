@@ -1,6 +1,7 @@
 // repo's service scope (backend-service): RepoService, what the fronts call when no Domain is
 // addressed by the path. Each aspect's service routes are dispatched by their first segment;
 // routes.ts's SERVICE_ROUTES lists them with what each accepts and its bound.
+import type { MessageBatch } from "@cloudflare/workers-types";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
@@ -9,6 +10,7 @@ import type { Env } from "./cloudflare.ts";
 import { routeCodeService } from "./code/code-service.ts";
 import { routeGitService } from "./git/git-service.ts";
 import { engineFromEnv, type EnginePort } from "./packs/engine-port.ts";
+import * as PackJobs from "./packs/jobs-queue.ts";
 import { portsFromEnv } from "./repo/ports.ts";
 import { routeReposService } from "./repo/repo-service.ts";
 import type * as Tenant from "./repo/tenant-port.ts";
@@ -70,6 +72,16 @@ async function handleRepoService(
 class RepoService extends WorkerEntrypoint<Env> {
   override async fetch(request: Request): Promise<Response> {
     return await handleRepoService(request, this.env);
+  }
+
+  /** The queues repo consumes (routes.ts's CONSUMERS), by name. */
+  override async queue(batch: MessageBatch<unknown>): Promise<void> {
+    switch (batch.queue) {
+      case "githost-pack-jobs":
+        return await PackJobs.processBatch(this.env, batch);
+      default:
+        console.warn("repo: no consumer for queue " + batch.queue);
+    }
   }
 }
 
