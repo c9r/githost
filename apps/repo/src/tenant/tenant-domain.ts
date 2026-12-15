@@ -475,9 +475,13 @@ class TenantDomain extends DurableObject<Env> {
     const access: Tenant.ContextAccess = { context, opened, grant };
     switch (route.aspect) {
       case "tenant": {
+        // An org's base role is its members' to know (main's default_repository_permission).
+        const outsider =
+          TenantAuth.isPrincipal(access) &&
+          !TenantAuth.isInside(access, TenantAuth.principalOf(access));
         const answer: Tenant.Answer = {
           ...TenantSql.val(context.entity),
-          base: ReachSql.selectBase(context.sql),
+          base: outsider ? null : ReachSql.selectBase(context.sql),
         };
         return json(answer);
       }
@@ -796,12 +800,8 @@ class TenantDomain extends DurableObject<Env> {
         const answer = ReachOps.roles(context, body.repos, body.accounts);
         // A front's reach read sees only what its viewer may (repo's authorize sees all).
         if (access.opened?.iss !== "api") return json(answer);
-        const viewer = TenantAuth.principalOf(access);
         return json(
-          ReachOps.rolesSeen(context, answer, {
-            id: viewer.id,
-            chain: viewer.kind === "agent" ? viewer.chain : [],
-          }),
+          ReachOps.rolesSeen(access, answer, TenantAuth.principalOf(access)),
         );
       }
       case "POST /reach/teams/which": {

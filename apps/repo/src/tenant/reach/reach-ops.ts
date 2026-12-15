@@ -217,37 +217,28 @@ function roles(
 }
 
 /** The viewer a front's reach read is bounded by: its id, and for an agent its chain. */
-interface ReachViewer {
-  readonly id: number;
-  readonly chain: readonly number[];
-}
-
 /**
  * `POST /reach/roles` for a front acting on a viewer's seal (api `reach`): only what the viewer may
  * see, as GitHub's collaborator permission says it. Their own role on a repository they read, and
  * anyone's on one they write; every other pair is left out, as a pair with no role is. An agent
- * viewer's own role is the lowest over it and its chain, as GET /reach/role and can() judge it
- * (its grant narrows refs and paths, not the role). No subrequests.
+ * viewer's own role is the lowest over it and its chain, as GET /reach/role and can() judge it, and
+ * nothing on a repository outside its token or grant. No subrequests.
  */
 function rolesSeen(
-  context: Tenant.Context,
+  access: Tenant.ContextAccess,
   answer: RolesAnswer,
-  viewer: ReachViewer,
+  viewer: Principal,
 ): RolesAnswer {
   const write = ROLES.indexOf("write") + 1;
   const own = new Map<number, number>();
-  for (const repoId of new Set(answer.roles.map((r) => r.repoId))) {
-    let lowest = 5;
-    for (const id of [viewer.id, ...viewer.chain.slice(0, MAX_CHAIN)])
-      lowest = Math.min(
-        lowest,
-        ReachSql.rankOn(context.sql, repoId, id, {
-          public: true,
-          direct: true,
-        }),
-      );
-    own.set(repoId, lowest);
-  }
+  for (const repoId of new Set(answer.roles.map((r) => r.repoId)))
+    own.set(
+      repoId,
+      TenantAuth.rankWithin(access, viewer, repoId, {
+        public: true,
+        direct: true,
+      }),
+    );
   const roles: RolesAnswer["roles"][number][] = [];
   for (const r of answer.roles) {
     const rank = own.get(r.repoId) ?? 0;
@@ -624,8 +615,10 @@ function removeTeamGrant(
  * `PUT /reach/access/:repoId/:accountId`: a direct grant, written at once. A person gains access
  * only by accepting, as on GitHub: a grant to a person who holds no direct grant here yet and isn't
  * a member of the owning org is refused (422 `invite-them`), so it goes through an invitation.
- * Changing a person's existing grant, granting an org member, and granting an agent (which accepts
- * nothing, and acts with at most its chain's roles anyway) stay direct.
+ * Changing a person's existing grant and granting an org member stay direct. An agent is granted
+ * directly only when its owner is the caller or the repository's owner (main's rule, threat review
+ * H6): anyone else's agent is invited, and its owner answers for it, so nobody's agent is put to
+ * work in a repository its owner didn't agree to.
  */
 async function putAccess(
   access: Tenant.ContextAccess,
@@ -655,6 +648,23 @@ async function putAccess(
       "A person gains access to a repository by accepting an invitation: invite them",
     );
   const home = await agentHomeToLearn(context, accountId);
+  if (isAgentId(accountId)) {
+    const owner =
+      DirectorySql.selectAccount(sql, accountId)?.ownerId ??
+      ReachSql.selectAgentHome(sql, accountId) ??
+      home;
+    const caller = TenantAuth.principalOf(access);
+    if (
+      owner === null ||
+      (owner !== caller.id &&
+        owner !== ReachSql.repoOwner(sql, repoId)?.ownerId)
+    )
+      refuse(
+        422,
+        "invite-them",
+        "Another owner's agent gains access by its owner accepting an invitation: invite it",
+      );
+  }
   const now = Date.now();
   context.storage.transactionSync(() => {
     if (home !== null) ReachSql.putAgentHome(sql, accountId, home);
@@ -749,14 +759,16 @@ async function people(
   const { sql } = context;
   requireRepo(context, q.repoId);
   const reader = TenantAuth.principalOf(access);
+  // Ranked as can() ranks a repository's routes: the least over the reader and its chain, within
+  // its token and grant.
   if (
-    ReachSql.rankOn(sql, q.repoId, reader.id, {
+    TenantAuth.rankWithin(access, reader, q.repoId, {
       public: true,
       direct: true,
     }) === 0
   )
     refuse(404, "not-found", "No such repository here");
-  const own = ReachSql.rankOn(sql, q.repoId, reader.id, {
+  const own = TenantAuth.rankWithin(access, reader, q.repoId, {
     public: false,
     direct: true,
   });
@@ -1043,7 +1055,7 @@ function assignable(
   const context = access.context;
   requireRepo(context, repoId);
   const reader = TenantAuth.principalOf(access);
-  const readerRank = ReachSql.rankOn(context.sql, repoId, reader.id, {
+  const readerRank = TenantAuth.rankWithin(access, reader, repoId, {
     public: true,
     direct: true,
   });
@@ -1186,7 +1198,12 @@ async function invitations(
 ): Promise<InvitationsAnswer> {
   const p = TenantAuth.principalOf(access);
   const sql = access.context.sql;
-  const owner = TenantAuth.isOwner(access, p);
+  // An owner sees every invitation only on a token and grant for every repository (as an org-wide
+  // change asks); otherwise as an admin of each repository its token and grant reach.
+  const owner =
+    TenantAuth.isOwner(access, p) &&
+    TenantAuth.refusalWithin(access, p, null, "administration", "read") ===
+      null;
   const rows: ReachSql.InvitationRow[] = [];
   let after = 0;
   while (rows.length < MAX_INVITATIONS) {
@@ -1220,8 +1237,10 @@ async function invitations(
     let is = admin.get(r.repoId);
     if (is === undefined) {
       is =
-        ReachSql.rankOn(sql, r.repoId, p.id, { public: false, direct: true }) >=
-        5;
+        TenantAuth.rankWithin(access, p, r.repoId, {
+          public: false,
+          direct: true,
+        }) >= ReachSql.rankOf("admin");
       admin.set(r.repoId, is);
     }
     return is;
@@ -1246,10 +1265,10 @@ async function removeInvitation(
   const row = ReachSql.selectInvitation(context.sql, inviteId);
   if (row === undefined) return;
   const p = TenantAuth.principalOf(access);
-  if (p.id !== row.inviteeId && !(await answersFor(access, p, row.inviteeId))) {
-    if (row.kind === "org") TenantAuth.requireOwner(access);
-    else TenantAuth.requireRepoAdmin(access, row.repoId ?? 0);
-  }
+  if (p.id === row.inviteeId || (await answersFor(access, p, row.inviteeId)))
+    TenantAuth.requireOwnCredential(p);
+  else if (row.kind === "org") TenantAuth.requireOwner(access);
+  else TenantAuth.requireRepoAdmin(access, row.repoId ?? 0);
   context.storage.transactionSync(() => {
     ReachSql.removeInvitation(context.sql, inviteId);
     ViewsOps.uninvited(context, row.inviteeId, inviteId, Date.now());
@@ -1384,6 +1403,7 @@ async function accept(
 ): Promise<Member | null> {
   const context = access.context;
   const p = TenantAuth.principalOf(access);
+  TenantAuth.requireOwnCredential(p);
   // Whether the caller answers for the invitee is settled before the transaction (it may read the
   // directory); the row is read again inside it, so a change between is seen.
   const before = ReachSql.selectInvitation(context.sql, inviteId);
