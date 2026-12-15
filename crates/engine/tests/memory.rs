@@ -3,8 +3,9 @@
 //! push and concurrent full clones go to it, and a sampler reads its `/memory` (`anon`: what isn't
 //! file-backed, the part a container must hold) every few milliseconds throughout.
 //!
-//! What it holds: a clone's pack is written one entry at a time, so memory per clone is about one
-//! upload part and the largest object, never the pack; and rounds don't add to it. Before, gix's
+//! What it holds: a clone's pack is written one entry at a time and streamed in the answer as it's
+//! written, so memory per clone is a side-band frame and an object or two, never the pack; and
+//! rounds don't add to it. Before, gix's
 //! entry generation held whole chunks of up to 1000 entries on every core, which is up to the pack
 //! per clone, and the process kept that high-water mark: on the dogfood, thirty agents fetching a
 //! 1 GiB repository held 7.2 GB.
@@ -25,8 +26,10 @@ const BLOB: usize = 32 << 10;
 /// Full clones running at once in each round, and the rounds after the warm-up.
 const CLONES: usize = 4;
 const ROUNDS: usize = 4;
-/// The engine's upload part (main.rs UPLOAD_PART): what each clone holds as it streams its pack.
-const UPLOAD_PART: u64 = 16 * MIB;
+/// The most one streaming clone may hold beside the process's own: its frames and an object or
+/// two (measured: 4 clones of a 62 MiB pack held 6 MiB over the baseline). A clone that held its
+/// pack (62 MiB) is far past it.
+const PER_CLONE: u64 = 4 * MIB;
 
 fn git(dir: &Path, args: &[&str]) -> Vec<u8> {
     let out = Command::new("git")
@@ -142,7 +145,8 @@ fn pkt(s: &str) -> String {
     format!("{:04x}{s}", s.len() + 4)
 }
 
-/// A full clone of `tip`: the engine writes its pack and uploads it.
+/// A full clone of `tip`: the engine streams its pack in the answer as it writes it (an
+/// engine-built fetch no longer goes through R2, so the answer names no pack key).
 fn clone(url: &str, packs: &str, tip: &str) {
     let body = pkt(&format!("want {tip} multi_ack_detailed side-band-64k ofs-delta\n")) + "0000" + &pkt("done\n");
     let mut res = ureq::post(format!("{url}/repos/r1/upload-pack"))
@@ -150,8 +154,9 @@ fn clone(url: &str, packs: &str, tip: &str) {
         .header("x-githost-packs", packs)
         .send(body.as_bytes())
         .expect("upload-pack");
-    assert!(res.headers().get("x-githost-pack-key").is_some(), "clone: no pack written");
-    res.body_mut().read_to_vec().expect("body");
+    assert!(res.headers().get("x-githost-pack-key").is_none(), "clone: a pack stored, not streamed");
+    let body = res.body_mut().with_config().limit(u64::MAX).read_to_vec().expect("body");
+    assert!(body.windows(4).any(|w| w == b"PACK"), "clone: no pack in the answer ({} bytes)", body.len());
 }
 
 /// A push of one new commit on `tip` (a small file); its new tip.
@@ -242,9 +247,9 @@ fn concurrent_clones_hold_a_part_each_and_rounds_add_nothing() {
         after.iter().map(|&a| mb(a)).collect::<Vec<_>>()
     );
 
-    // Each clone holds its upload part and the one before it in flight, and an object or two,
-    // never its pack; beside the process's own (its indexes, threads and allocator slack).
-    let bound = 64 * MIB + CLONES as u64 * (2 * UPLOAD_PART + 2 * BLOB as u64);
+    // Each clone holds a frame and an object or two, never its pack; beside the process's own
+    // (its indexes, threads and allocator slack).
+    let bound = 32 * MIB + CLONES as u64 * PER_CLONE;
     assert!(
         most < bound,
         "{CLONES} concurrent clones of a {} MiB pack held {} MiB at most; bound {} MiB",
