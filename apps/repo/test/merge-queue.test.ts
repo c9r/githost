@@ -81,7 +81,12 @@ function open(access: Repo.ContextAccess, ref: string, head: string): number {
     },
     T0,
   ).number;
-  const clean = { state: "clean" as const, reason: null, conflicts: [] };
+  const clean = {
+    state: "clean" as const,
+    reason: null,
+    conflicts: [],
+    conflictCount: 0,
+  };
   MergeSql.putCheck(access.context.sql, n, {
     head,
     tip: A,
@@ -283,6 +288,29 @@ describe("merge queue: entering", () => {
       scheduled: T0 + MergeQueueOps.STEP_STALL_MS,
     });
     expect(out.timeline).toEqual(["merge_queue.added", "merge_queue.added"]);
+  });
+
+  it("lists each pull's place in its base's queue, in one read, and its revision", async () => {
+    const out = await withCollab((access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      const c = open(access, "c", G1);
+      const path = fakePath([], LANDS, { groups: [], lands: [], refs: [] });
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      MergeQueueOps.enqueue(access, path, owner, b, {}, T0 + 1);
+      const listed = MergeQueueOps.listedEntries(access, [b, c]);
+      return {
+        b: listed.get(b),
+        c: listed.has(c),
+        revision: PullsSql.select(access.context.sql, 1001, a)?.revision,
+      };
+    });
+    // b is second behind a (not in the asked numbers, but in its base's queue); c isn't queued.
+    expect(out.b).toEqual({ position: 2, state: "queued", enqueuedAt: T0 + 1 });
+    expect(out.c).toBe(false);
+    expect(out.revision).toBe(1);
   });
 
   it("lets a bypasser jump to the front, rebuilding the groups behind it", async () => {

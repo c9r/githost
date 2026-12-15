@@ -536,10 +536,18 @@ interface IssueRestore {
   readonly version: number;
 }
 
+/** Where a page of reactions resumes: after the reaction left at `at` by `account` with `content`. */
+interface ReactionCursor {
+  readonly at: number;
+  readonly account: number;
+  readonly content: string;
+}
+
 export type {
   ReachChoice,
   ReachChoices,
   ReachMark,
+  ReactionCursor,
   IssueReaction as Reaction,
   IssueReactionCounts as ReactionCounts,
   IssueReactionSubject as ReactionSubject,

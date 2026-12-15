@@ -3,7 +3,7 @@
 // a repository's ETag and If-None-Match, a renamed repository's 301. @githost/rest answers values
 // and opaque cursors; only this module turns them into URLs and headers.
 import { HttpError } from "@githost/lib/http-error";
-import type { Page, PageQuery } from "@githost/rest/page";
+import { MAX_LIMIT, type Page, type PageQuery } from "@githost/rest/page";
 
 /** GitHub's media type, on every answer. */
 const MEDIA_TYPE = "github.v3; format=json";
@@ -51,7 +51,11 @@ function pageQueryOf(url: URL): PageQuery {
       message: "per_page must be a whole number",
     });
   const cursor = p.get("cursor") ?? undefined;
-  return { cursor, limit };
+  // GitHub answers a larger per_page with its most, 100, rather than refusing it.
+  return {
+    cursor,
+    limit: limit === undefined ? undefined : Math.min(limit, MAX_LIMIT),
+  };
 }
 
 /** The URL of the page after this one: the request's own, its cursor replaced. */

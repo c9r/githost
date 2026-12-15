@@ -6,7 +6,7 @@
 // the documented default. The nearest file that reads wins whole; one that doesn't read is a warning,
 // and the next one up applies. Loose: front matter outside the schema is surfaced, never refused.
 import type { SqlStorage } from "@cloudflare/workers-types";
-import { parse as parseYaml } from "yaml";
+import { parseDocument, parse as parseYaml } from "yaml";
 
 /**
  * The default, byte for byte as docs/api/record.md shows it (test/issue-schema.test.ts holds them
@@ -103,6 +103,10 @@ const DEFAULT = parseSchema("schema.yaml", DEFAULT_SCHEMA_TEXT);
 interface IssueSchema {
   /** The file it was read from, or "default". */
   readonly source: string;
+  /** Its text: the file's, or the default's. */
+  readonly text: string;
+  /** Where the asked project's own file goes: `<its issue folder>/schema.yaml`. */
+  readonly writeTo: string;
   readonly state: {
     readonly key: string;
     readonly values: readonly string[];
@@ -147,6 +151,7 @@ function effectiveSchema(
   issues: string,
 ): IssueSchema {
   const warnings: string[] = [];
+  const writeTo = issueFolder(project, issues) + "/schema.yaml";
   for (const p of chain(sql, project)) {
     const folder = issueFolder(p, issues);
     const files = sql
@@ -185,6 +190,8 @@ function effectiveSchema(
     const values = k.values ?? [];
     return {
       source: first.path,
+      text: first.body,
+      writeTo,
       state: { key: k.state, values, closed: values.at(-1) ?? null },
       rank: k.rank,
       parent: k.parent,
@@ -196,6 +203,8 @@ function effectiveSchema(
   const values = k.values ?? [];
   return {
     source: "default",
+    text: DEFAULT_SCHEMA_TEXT,
+    writeTo,
     state: { key: k.state, values, closed: values.at(-1) ?? null },
     rank: k.rank,
     parent: k.parent,
@@ -205,4 +214,60 @@ function effectiveSchema(
 }
 
 export type { IssueSchema, JsonObject };
-export { DEFAULT_SCHEMA_TEXT, effectiveSchema, issueFolder, parseSchema };
+/**
+ * The schema file a project's columns are written to: the file it reads when that's directly in its
+ * own issue folder, else a new schema.yaml there.
+ */
+function columnsFile(
+  project: string,
+  issues: string,
+  schema: Pick<IssueSchema, "source" | "writeTo">,
+): string {
+  const own = issueFolder(project, issues) + "/";
+  return schema.source.startsWith(own) &&
+    !schema.source.slice(own.length).includes("/")
+    ? schema.source
+    : schema.writeTo;
+}
+
+/**
+ * A schema file's text with `key`'s values set to `values` (the board's columns, in order), every
+ * other line as it was: YAML keeps its comments and layout, the list written in flow style as the
+ * default writes it; JSON is rewritten with two-space indents. Undefined when the text doesn't read.
+ */
+function withStates(
+  path: string,
+  text: string,
+  key: string,
+  values: readonly string[],
+): string | undefined {
+  if (path.endsWith(".json")) {
+    const r = parseSchema(path, text);
+    if ("error" in r) return undefined;
+    const props = isObject(r.schema["properties"])
+      ? r.schema["properties"]
+      : {};
+    const prop = isObject(props[key]) ? props[key] : {};
+    const schema = {
+      ...r.schema,
+      properties: { ...props, [key]: { ...prop, enum: [...values] } },
+    };
+    return JSON.stringify(schema, null, 2) + "\n";
+  }
+  const doc = parseDocument(text);
+  if (doc.errors.length > 0 || !isObject(doc.toJS())) return undefined;
+  doc.setIn(
+    ["properties", key, "enum"],
+    doc.createNode([...values], { flow: true }),
+  );
+  return doc.toString({ flowCollectionPadding: false, lineWidth: 0 });
+}
+
+export {
+  DEFAULT_SCHEMA_TEXT,
+  columnsFile,
+  effectiveSchema,
+  issueFolder,
+  parseSchema,
+  withStates,
+};

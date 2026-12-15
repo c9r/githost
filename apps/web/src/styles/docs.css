@@ -130,34 +130,6 @@ mark { background: var(--bg-attention-subtle); color: inherit; border-radius: 2p
 .docs-main > * { grid-column: 1; }
 .docs-prose, .docs-head { max-width: 46rem; }
 .docs-head .page-header-desc { font-size: var(--text-md); }
-.docs-toc { display: none; }
-@media (min-width: 80rem) {
-  /* The text keeps its whole measure; the outline takes what's left beside it, as wide as its
-     entries need up to 13rem, and no wider than that leaves (about 11.5rem at 1280). */
-  .docs.has-toc .docs-main { grid-template-columns: 46rem fit-content(13rem); justify-content: start; column-gap: var(--space-6); }
-  .docs-toc {
-    display: block;
-    grid-column: 2;
-    grid-row: 1 / span 3;
-    position: sticky;
-    top: var(--space-4);
-    align-self: start;
-    max-height: calc(100vh - var(--space-6));
-    overflow-y: auto;
-    font-size: var(--text-meta);
-  }
-}
-/* Headed as a document's outline is (Document.astro): sentence case, the meta size. */
-.docs-toc h2 { margin: 0 0 var(--space-2); font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-muted); }
-.docs-toc ul { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--border-muted); }
-/* 4px above and below a 13px line at --lh-tight: 24px, the target size (WCAG 2.5.8), no wider. */
-.docs-toc a { display: block; padding: var(--space-1) var(--space-3); color: var(--fg-muted); line-height: var(--lh-tight); margin-left: -1px; border-left: 2px solid transparent; overflow-wrap: break-word; } /* an endpoint path wraps at its separators (<wbr>), mid-word only as a last resort */
-.docs-toc .d3 a { padding-left: var(--space-5); }
-/* An h3 shows only under the h2 being read (set by the page's script; without it, h2s alone). */
-.docs-toc .d3[data-under]:not([data-open]) { display: none; } /* only an h3 that folds under its h2 */
-.docs-toc a:hover { color: var(--fg-default); text-decoration: none; }
-.docs-toc a[data-current] { color: var(--fg-default); border-left-color: var(--border-current); }
-
 /* Reading: the prose at a comfortable measure and size. */
 .docs-prose :is(h2, h3, h4) { scroll-margin-top: var(--space-5); }
 .docs-prose h2 { margin-top: var(--space-7); }

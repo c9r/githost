@@ -303,6 +303,40 @@ function bodyOf(text: string): { body: string; cut: boolean } {
 
 /** A commit githost made on someone's behalf, and the index files it wrote. */
 
+/** An unticked checklist item: its list marker, and its text. */
+const UNTICKED = /^(\s*(?:[-*+]|\d+[.)])\s+)\[ \]\s+(.*?)\s*$/;
+/** A fenced code block's opening or closing line. */
+const FENCE = /^\s{0,3}(```|~~~)/;
+
+/** Text as a Markdown link's text: brackets and backslashes escaped. */
+const linkText = (s: string): string => s.replace(/[\\[\]]/g, (c) => "\\" + c);
+
+/**
+ * `text` with its first unticked checklist item reading `item` (`- [ ] item`, compared trimmed)
+ * made a plain list item linking to `href`: `- [item](href)`, no box, as the child carries its own
+ * state. Front matter and fenced code are skipped. Undefined when there's no such item.
+ */
+function linkItem(
+  text: string,
+  item: string,
+  href: string,
+): string | undefined {
+  const start = frontOf(text)?.end ?? 0;
+  const lines = text.slice(start).split("\n");
+  let fenced = false;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i] ?? "";
+    if (FENCE.test(l)) fenced = !fenced;
+    if (fenced) continue;
+    const m = UNTICKED.exec(l);
+    if (m === null || m[2] !== item.trim()) continue;
+    lines[i] =
+      (m[1] ?? "") + "[" + linkText(m[2]) + "](" + encodeURI(href) + ")";
+    return text.slice(0, start) + lines.join("\n");
+  }
+  return undefined;
+}
+
 export type { Front };
 export {
   yamlValue,
@@ -319,4 +353,5 @@ export {
   frontMatter,
   titleOf,
   bodyOf,
+  linkItem,
 };

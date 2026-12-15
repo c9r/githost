@@ -1,23 +1,27 @@
 ---
 title: Building locally
-description: "For contributors: what pnpm install builds, how long it takes, and the per-user cache that lets a new checkout reuse built engine and runner binaries."
+description: "For contributors: what the install and the first build do, how long they take, and the per-user cache that lets a new checkout reuse built engine and runner binaries."
 order: 2
 ---
 
 # Building locally
 
-`pnpm install --frozen-lockfile` installs the JavaScript dependencies and then, as its postinstall step, builds what `pnpm acceptance:serve` runs (`scripts/build.ts --prebuild`):
+`pnpm install --frozen-lockfile` installs the JavaScript dependencies and fetches the Rust crates. It never compiles. When another of your checkouts has already built the engine and runner from the same Rust sources, the install copies them from the bin cache (below). Otherwise it leaves them for the first build.
+
+`pnpm build`, or the first `pnpm acceptance:serve`, builds whatever is missing:
 
 - the native engine and CI runner (Rust, release profile with thin LTO);
 - the gateway's WebAssembly (`wire.wasm`, `commit.wasm`);
 - the web UI (Astro);
 - the MCP views.
 
-They build in parallel. The engine and runner are almost all of the time: about 2½–4 minutes from a cold start on a laptop-class machine. Everything else finishes underneath them. `GITHOST_SKIP_PREBUILD=1` skips the build, and serve builds whatever is missing when it starts.
+They build in parallel. The engine and runner are almost all of the time: about 2½–4 minutes from a cold start on a laptop-class machine. Everything else finishes underneath them. `GITHOST_SKIP_PREBUILD=1` makes the install skip even the copy.
+
+`pnpm test` runs every package's own tests, with no cargo. The Rust tests are `pnpm test:rust` (`cargo test --workspace`). Run them when you change `crates/`, `Cargo.toml` or `Cargo.lock`. They compile the whole workspace's test profile, which the bin cache doesn't hold.
 
 ## Reusing built binaries across checkouts
 
-Most commits don't touch the Rust sources, so a fresh clone would otherwise compile identical binaries again. The build keeps the engine and runner it compiles in a per-user cache, and a later checkout of the same Rust sources copies them instead of running cargo:
+Most commits don't touch the Rust sources, so a fresh clone would otherwise compile identical binaries again. The build keeps the engine and runner it compiles in a per-user cache, and a later checkout of the same Rust sources copies them instead of running cargo. When several checkouts miss the same sources at once, one compiles and the others wait for it, however long it takes. While building, it rewrites its lock every 30 seconds. A lock that stays silent for five minutes, because its builder was killed or hung, is taken over:
 
 - **Where:** `$XDG_CACHE_HOME/githost/bin` if `XDG_CACHE_HOME` is set, else `~/Library/Caches/githost/bin` on macOS, `%LOCALAPPDATA%\githost\bin` on Windows, and `~/.cache/githost/bin` elsewhere. Each entry is about 33 MB for the pair. The four most recently used entries of each binary are kept, and entries unused for a week are removed.
 - **When it's used:** an entry is keyed by the source hash of the binary's inputs (`Cargo.toml`, `Cargo.lock`, `.cargo/` and the crate's sources), the host triple and the compiler. Serve checks the hash the binary reports before starting it. A build with flags the hash doesn't cover (`RUSTFLAGS`, `CARGO_PROFILE_*` and the like) neither reads nor fills the cache.

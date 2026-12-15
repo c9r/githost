@@ -172,7 +172,7 @@ export type SessionRefusal =
 
 /**
  * An account's tenant (program reads.md "Tenants"): users and organizations are their own; a Bot
- * belongs to its owner's (the Registry's account_tenants says the same: registry.ts createAccount).
+ * belongs to its owner's (the directory's account_tenants says the same: directory/accounts-d1.ts createAccountWithOwner).
  */
 export const tenantOf = (a: {
   id: number;
@@ -738,6 +738,9 @@ export class Account extends CountedDurableObject<Env> {
             return { skip: "no such account" };
           case "connectorToken":
             return { error: "invalid_grant", why: "unknown code" };
+          // A Stripe event for a login githost never made: the webhook acknowledges and ignores it.
+          case "acceptStripeEvent":
+            return { ok: false, status: 404, error: "no such account" };
           default:
             return absentAnswer("Account", m);
         }
@@ -2303,7 +2306,7 @@ export class Account extends CountedDurableObject<Env> {
         a.owner !== null &&
         s.listed !== true
       ) {
-        // Its owner's list shows it revoked (one call, once; the Registry already does).
+        // Its owner's list shows it revoked (one call, once; the directory already does).
         await ownerStub(this.env, a.owner, a.ownerId).markAgent(a.login, true);
         s.listed = true;
       }
@@ -3099,7 +3102,7 @@ export class Account extends CountedDurableObject<Env> {
   /**
    * Retries what the outbox couldn't send (it sets the alarm), deletes sent events past 7 days
    * and tokens 90 days after they ended (a page of each, docs/selfhost/retention.md), and fills a Bot's owner id and type when
-   * it was made before ids were kept: one Registry lookup, once per account, never on a request.
+   * it was made before ids were kept: one directory lookup, once per account, never on a request.
    */
   override async alarm(): Promise<void> {
     // Each pass stands alone (src/retention.ts alone and retain): one that throws is logged, the
@@ -4456,6 +4459,47 @@ export class Account extends CountedDurableObject<Env> {
     if (a !== undefined)
       await this.listCompact(a, SessionsSql.recompact(this.sql));
     return true;
+  }
+
+  /**
+   * What a comment box shows about this agent (runners/reach-routes.ts): its owner, creator and
+   * chain, its live session's state and goal, and whether its budget is spent. A pure read, for
+   * anyone who may see the agent (the route judges the viewer); null for an account that isn't a
+   * live agent. No calls.
+   */
+  reachOf(): {
+    login: string;
+    id: number;
+    owner: string;
+    ownerType: AccountType | null;
+    creator: string | null;
+    chain: string[];
+    session: {
+      state: SessionsSql.SessionRow["state"];
+      goal: Goal | null;
+    } | null;
+    exhausted: boolean;
+  } | null {
+    const a = this.info();
+    if (
+      a === undefined ||
+      a.type !== "Bot" ||
+      a.owner === null ||
+      a.revokedAt !== null ||
+      a.retiredAt !== null
+    )
+      return null;
+    const s = SessionsSql.live(this.sql);
+    return {
+      login: a.login,
+      id: a.id,
+      owner: a.owner,
+      ownerType: a.ownerType,
+      creator: a.creator?.login ?? null,
+      chain: a.chain.map((l) => l.login),
+      session: s === undefined ? null : { state: s.state, goal: s.goal },
+      exhausted: BudgetSql.get(this.sql).exhaustedAt !== null,
+    };
   }
 
   /**

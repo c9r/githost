@@ -162,7 +162,7 @@ it("accounts endpoints stay within their measured subrequest counts", async () =
     "admin agent create, owned, no token": 6,
     "accounts page": 1,
     "accounts export page": 1,
-    "account profile": 3, // a person's identities: one more Registry read
+    "account profile": 3, // a person's identities: one more D1 read
     "identity restore": 2,
     "invite restore": 2,
   };

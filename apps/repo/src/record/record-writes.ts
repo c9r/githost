@@ -22,11 +22,12 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as RecordBoard from "./record-board.ts";
 import * as RecordOps from "./record-ops.ts";
 import * as RecordSchema from "./record-schema.ts";
 import * as RecordSql from "./record-sql.ts";
 import * as RecordText from "./record-text.ts";
-import type * as Record_ from "./record.ts";
+import * as Record_ from "./record.ts";
 
 /** New names tried (`-2`, `-3` …) before a write is refused as crowded. */
 const NAME_TRIES = 50;
@@ -81,20 +82,23 @@ function freePath(
   );
 }
 
+/** A written file, as the index notes it. */
+interface Noted {
+  readonly path: string;
+  readonly project: string;
+  readonly kind: "issue" | "comment";
+  readonly issue?: string;
+  readonly text: string | null;
+  readonly added: boolean;
+}
+
 /** The commit's files into the index at once (noted), as the record pass would read them. */
 function note(
   context: Repo.Context,
   caller: { readonly id: Repo.AccountId; readonly login: string },
   committed: Commits.Committed,
   message: string,
-  files: readonly {
-    readonly path: string;
-    readonly project: string;
-    readonly kind: "issue" | "comment";
-    readonly issue?: string;
-    readonly text: string | null;
-    readonly added: boolean;
-  }[],
+  files: readonly Noted[],
   now: number,
 ): void {
   const { sql } = context;
@@ -144,43 +148,16 @@ async function commit(
   answer: CanAnswer,
   message: string,
   edits: readonly Commits.Edit[],
+  /** The tip the write was planned at: a branch moved since is a 409. */
+  expect?: Repo.Oid,
 ): Promise<Commits.Committed> {
   const branch = branchOf(access.context);
   return CommitsOps.commitFiles(access, answer, {
     branch,
     message,
     edits,
+    ...(expect === undefined ? {} : { expect }),
   });
-}
-
-/** POST /record/projects: a project below `parent` ("" the root), named `name`: its STATUS.md. */
-async function createProject(
-  access: Repo.ContextAccess,
-  answer: CanAnswer,
-  input: Record_.NewProject,
-): Promise<Record_.Written> {
-  const { context } = access;
-  if (
-    input.parent !== "" &&
-    RecordSql.selectProject(context.sql, input.parent) === undefined
-  )
-    fail(404, "not-found", `no project at ${input.parent}`);
-  const slug = RecordText.slugOf(
-    input.name.normalize("NFKD").replace(/\p{M}/gu, ""),
-  );
-  const dir = input.parent === "" ? slug : `${input.parent}/${slug}`;
-  if (RecordSql.selectProject(context.sql, dir) !== undefined)
-    fail(409, "conflict", `a project is already at ${dir}`);
-  const path = `${dir}/STATUS.md`;
-  const message = `Start ${input.name.trim()}`;
-  const committed = await commit(access, answer, message, [
-    {
-      path,
-      content: encoder.encode(`# ${input.name.trim()}\n\nJust started.\n`),
-      base: null,
-    },
-  ]);
-  return { path, commit: committed.commit, number: null };
 }
 
 /** POST /record/issues: an issue file in `project`'s issue folder, named for its title. */
@@ -197,12 +174,19 @@ async function openIssue(
   )
     fail(404, "not-found", `no project at ${input.project}`);
   const caller = await callerOf(context, answer);
-  const dir = RecordSchema.issueFolder(input.project, issuesFolder(context));
+  const folder = issuesFolder(context);
+  const dir = RecordSchema.issueFolder(input.project, folder);
+  const schema = RecordSchema.effectiveSchema(
+    context.sql,
+    input.project,
+    folder,
+  );
   const path = freePath(context, (n) =>
     RecordText.issuePath(dir, input.title, n),
   );
+  // The state under the schema's own key; a new issue takes its first value when none is given.
   const text = RecordText.issueText(input.title, input.body, {
-    state: input.state ?? undefined,
+    [schema.state.key]: input.state ?? schema.state.values[0],
     assignees: [...input.assignees],
     labels: [...input.labels],
   });
@@ -292,12 +276,21 @@ async function trailers(
   return lines.length === 0 ? "" : "\n\n" + lines.join("\n");
 }
 
-/** The file's text and blob at the branch's tip: one engine read. 404 without one. */
-async function readText(
+/**
+ * Files at the branch's tip, in one engine read: each one's blob and text, the blob null where
+ * there's no file, the text null where it's too large to read here.
+ */
+async function readFiles(
   access: Repo.ContextAccess,
   answer: CanAnswer,
-  path: string,
-): Promise<{ readonly text: string; readonly oid: string }> {
+  paths: readonly string[],
+): Promise<
+  {
+    readonly path: string;
+    readonly oid: string | null;
+    readonly text: string | null;
+  }[]
+> {
   const { context } = access;
   const tip =
     RefsSql.select(context.sql, "refs/heads/" + branchOf(context))?.oid ??
@@ -305,13 +298,25 @@ async function readText(
   const r = await context.ports.engine.code<CodeActions["blobs"]["answer"]>(
     await codeGrant(context, answer.subject.accountId),
     "blobs",
-    { commit: tip, paths: [path] },
+    { commit: tip, paths: [...paths] },
   );
   if (!r.ok) fail(503, "unavailable", "engine: " + r.message);
-  const f = r.value.files[0];
+  return paths.map((path, i) => {
+    const f = r.value.files[i];
+    return { path, oid: f?.oid ?? null, text: f?.text ?? null };
+  });
+}
+
+/** The file's text and blob at the branch's tip: one engine read. 404 without one. */
+async function readText(
+  access: Repo.ContextAccess,
+  answer: CanAnswer,
+  path: string,
+): Promise<{ readonly text: string; readonly oid: string }> {
+  const [f] = await readFiles(access, answer, [path]);
   if (f === undefined || f.oid === null)
     fail(404, "not-found", `no file at ${path}`);
-  if (f.text === null || f.text === undefined)
+  if (f.text === null)
     fail(
       422,
       "validation",
@@ -387,6 +392,250 @@ async function editIssue(
   };
 }
 
+/**
+ * POST /record/promote: an unticked checklist item of an issue file made a child issue, in one
+ * commit as the caller: a new issue file beside it whose parent key names it, and the item made a
+ * plain link to the child (`- [item](child.md)`), which carries its own state. `base` isn't asked
+ * for: the parent is read here and committed against the blob read, so a change between is a 409.
+ */
+async function promote(
+  access: Repo.ContextAccess,
+  answer: CanAnswer,
+  input: Record_.Promotion,
+  now: number,
+): Promise<Record_.Written> {
+  const { context } = access;
+  const row = RecordSql.selectFileRow(context.sql, "record_files", input.path);
+  if (row === undefined || row.kind !== "issue")
+    fail(404, "not-found", `no issue file at ${input.path}`);
+  const caller = await callerOf(context, answer);
+  const schema = RecordSchema.effectiveSchema(
+    context.sql,
+    row.project,
+    issuesFolder(context),
+  );
+  const slash = input.path.lastIndexOf("/");
+  const dir = input.path.slice(0, slash);
+  const parent = input.path.slice(slash + 1);
+  const child = freePath(context, (n) =>
+    RecordText.issuePath(dir, input.title, n),
+  );
+  const current = await readText(access, answer, input.path);
+  const linked =
+    RecordText.linkItem(current.text, input.item, child.slice(slash + 1)) ??
+    fail(
+      422,
+      "validation",
+      `${input.path} has no unticked checklist item "${input.item.trim()}"`,
+    );
+  if (linked.length > TEXT_MAX)
+    fail(422, "validation", "the file would be over 64 KiB");
+  const text = RecordText.issueText(input.title, input.body, {
+    [schema.state.key]: schema.state.values[0],
+    [schema.parent]: parent,
+  });
+  const message = `Issue: ${input.title.trim()}, from ${row.title}`;
+  const committed = await commit(access, answer, message, [
+    { path: child, content: encoder.encode(text), base: null },
+    { path: input.path, content: encoder.encode(linked), base: current.oid },
+  ]);
+  note(
+    context,
+    caller,
+    committed,
+    message,
+    [
+      { path: child, project: row.project, kind: "issue", text, added: true },
+      {
+        path: input.path,
+        project: row.project,
+        kind: "issue",
+        text: linked,
+        added: false,
+      },
+    ],
+    now,
+  );
+  return {
+    path: child,
+    commit: committed.commit,
+    number: IssuesSql.selectFileNumber(context.sql, child) ?? null,
+  };
+}
+
+/**
+ * POST and PATCH /record/board/columns: a board's columns changed in one commit as the caller,
+ * its schema file's state values. The project's own file is rewritten when it reads one; otherwise
+ * a new schema.yaml in its issue folder, from the schema that applies. A rename also moves each
+ * issue file in the old column that the same schema governs (at most COLUMN_MOVES, among the
+ * board's capped read: past either, it's git's to do). Every file is committed against the blob
+ * read, so a change meanwhile is a 409.
+ */
+async function changeColumns(
+  access: Repo.ContextAccess,
+  answer: CanAnswer,
+  project: string,
+  change: Record_.ColumnChange,
+  now: number,
+): Promise<Record_.ColumnsWritten> {
+  const { context } = access;
+  const { sql } = context;
+  if (project !== "" && RecordSql.selectProject(sql, project) === undefined)
+    fail(404, "not-found", `no project at ${project}`);
+  const folder = issuesFolder(context);
+  // The issues a rename moves come from the index: only an index at the branch's tip, not being
+  // rebuilt, has them all. The commit expects that tip, so a push meanwhile is a 409 too.
+  const tip = RefsSql.select(sql, "refs/heads/" + branchOf(context))?.oid;
+  if (
+    tip === undefined ||
+    RecordSql.metaGet(sql, "issues_from") !== tip ||
+    RecordSql.metaGet(sql, "issues_cursor") !== undefined ||
+    RecordSql.metaGet(sql, "issues_build_truncated") !== undefined
+  )
+    fail(
+      409,
+      "conflict",
+      "the record hasn't caught up with " +
+        branchOf(context) +
+        " yet: try again in a moment",
+    );
+  const schema = RecordSchema.effectiveSchema(sql, project, folder);
+  // A schema file of the project's own that doesn't read would be written over: it's git's to fix.
+  const own = RecordSchema.issueFolder(project, folder) + "/";
+  const broken = RecordSql.schemaFilesIn(sql, project).find(
+    (p) =>
+      p.startsWith(own) &&
+      !p.slice(own.length).includes("/") &&
+      p !== schema.source,
+  );
+  if (broken !== undefined)
+    fail(
+      422,
+      "validation",
+      `${broken} doesn't read as a schema: fix it with git first`,
+    );
+  const values = schema.state.values;
+  let next: string[];
+  let moving: { readonly path: string; readonly project: string }[] = [];
+  if ("add" in change) {
+    if (values.includes(change.add))
+      fail(422, "validation", `${change.add} is already a column`);
+    // Before the closed one by default: the last value closes an issue, and stays last.
+    const at =
+      change.before !== null
+        ? values.indexOf(change.before)
+        : Math.max(0, values.length - 1);
+    if (at < 0)
+      fail(
+        422,
+        "validation",
+        `no column ${change.before ?? ""} to put it before`,
+      );
+    next = [...values.slice(0, at), change.add, ...values.slice(at)];
+  } else {
+    if (!values.includes(change.from))
+      fail(404, "not-found", `no column ${change.from}`);
+    if (values.includes(change.to))
+      fail(422, "validation", `${change.to} is already a column`);
+    const found = RecordBoard.columnIssues(
+      sql,
+      project,
+      schema.state.key,
+      change.from,
+    );
+    if (found.truncated)
+      fail(
+        422,
+        "validation",
+        `${project === "" ? "the root" : project} has more issue files than a board reads: rename ${change.from} with git`,
+      );
+    // Only the issues this schema governs: a project below with a schema file of its own keeps its.
+    const governs = new Map<string, boolean>();
+    moving = found.issues.filter((f) => {
+      let g = governs.get(f.project);
+      if (g === undefined) {
+        g =
+          f.project === project ||
+          RecordSchema.effectiveSchema(sql, f.project, folder).source ===
+            schema.source;
+        governs.set(f.project, g);
+      }
+      return g;
+    });
+    if (moving.length > Record_.COLUMN_MOVES)
+      fail(
+        422,
+        "validation",
+        `more than ${String(Record_.COLUMN_MOVES)} issues are in ${change.from}: rename it with git, or move some out first`,
+      );
+    next = values.map((v) => (v === change.from ? change.to : v));
+  }
+  const caller = await callerOf(context, answer);
+  const path = RecordSchema.columnsFile(project, folder, schema);
+  const [file, ...moved] = await readFiles(access, answer, [
+    path,
+    ...moving.map((m) => m.path),
+  ]);
+  if (file === undefined) return fail(503, "unavailable", "engine: no answer");
+  const base =
+    (path === schema.source ? file.text : schema.text) ??
+    fail(
+      422,
+      "validation",
+      `${path} is too large to rewrite here: change it with git`,
+    );
+  const text =
+    RecordSchema.withStates(path, base, schema.state.key, next) ??
+    fail(
+      422,
+      "validation",
+      `${path} doesn't read as a schema: fix it with git first`,
+    );
+  // No bases: the commit expects the tip the plan was read at, which commitFiles checks only for
+  // edits without one (a based edit re-plans onto a newer tip). An unmoved tip means unmoved blobs.
+  const edits: Commits.Edit[] = [{ path, content: encoder.encode(text) }];
+  const noted: Noted[] = [];
+  if ("from" in change)
+    moved.forEach((f, i) => {
+      // Gone since the index read it: nothing to move.
+      if (f.oid === null) return;
+      const was =
+        f.text ??
+        fail(
+          422,
+          "validation",
+          `${f.path} is too large to rewrite here: rename the column with git`,
+        );
+      if (RecordText.frontFirst(was, schema.state.key) !== change.from) return;
+      const after = RecordText.withFront(was, {
+        [schema.state.key]: change.to,
+      });
+      edits.push({ path: f.path, content: encoder.encode(after) });
+      noted.push({
+        path: f.path,
+        project: moving[i]?.project ?? project,
+        kind: "issue",
+        text: after,
+        added: false,
+      });
+    });
+  const where = project === "" ? "the root" : project;
+  const message =
+    "add" in change
+      ? `Add the ${change.add} column to ${where}'s board`
+      : `Rename the ${change.from} column to ${change.to} on ${where}'s board`;
+  const committed = await commit(access, answer, message, edits, tip);
+  // The schema file is the record pass's to index; the moved issues are noted at once.
+  note(context, caller, committed, message, noted, now);
+  return {
+    project,
+    schema: path,
+    columns: next,
+    moved: edits.length - 1,
+    commit: committed.commit,
+  };
+}
+
 /** DELETE /record/file: a comment file removed, as the caller. `base`: the blob they read. */
 async function deleteComment(
   access: Repo.ContextAccess,
@@ -415,4 +664,11 @@ async function deleteComment(
   return { path, commit: committed.commit, number: null };
 }
 
-export { createProject, openIssue, comment, editIssue, deleteComment };
+export {
+  openIssue,
+  comment,
+  editIssue,
+  promote,
+  changeColumns,
+  deleteComment,
+};

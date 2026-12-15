@@ -7,7 +7,7 @@ import type * as Directory from "../directory/directory.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ReviewsSql from "./reviews-sql.ts";
-import type * as Reviews from "./reviews.ts";
+import * as Reviews from "./reviews.ts";
 
 const MAX_SCAN = 2000;
 const STEP = 100;
@@ -82,6 +82,10 @@ function parsePull(v: unknown): Reviews.Pull | null {
     !isCount(changedFiles)
   )
     return null;
+  // An entry from before verdicts were carried has none, at revision 0.
+  const revision: unknown = Reflect.get(v, "revision") ?? 0;
+  const verdicts: unknown = Reflect.get(v, "verdicts") ?? [];
+  if (!isCount(revision) || !Array.isArray(verdicts)) return null;
   return {
     baseRef,
     draft,
@@ -94,6 +98,43 @@ function parsePull(v: unknown): Reviews.Pull | null {
     additions,
     deletions,
     changedFiles,
+    revision,
+    verdicts: verdicts
+      .slice(0, Reviews.MAX_VERDICTS)
+      .map(verdictOf)
+      .filter((x): x is Reviews.Verdict => x !== null),
+  };
+}
+
+/** A verdict from JSON; null when it isn't one. */
+function verdictOf(v: unknown): Reviews.Verdict | null {
+  if (typeof v !== "object" || v === null) return null;
+  const accountId: unknown = Reflect.get(v, "accountId");
+  const state: unknown = Reflect.get(v, "state");
+  const revision: unknown = Reflect.get(v, "revision");
+  return typeof accountId === "number" &&
+    Number.isSafeInteger(accountId) &&
+    (state === "approved" ||
+      state === "changes_requested" ||
+      state === "dismissed") &&
+    isCount(revision)
+    ? { accountId, state, revision }
+    : null;
+}
+
+/** A pull as its reader lists it: their own verdict (the row's, joined from review_verdicts). */
+function listedPull(
+  pull: Reviews.Pull | null,
+  r: ReviewsSql.ReviewRow,
+): Reviews.ListedPull | null {
+  if (pull === null) return null;
+  const { verdicts: _carried, ...rest } = pull;
+  return {
+    ...rest,
+    myVerdict:
+      r.myState === null || r.myRevision === null
+        ? null
+        : { state: r.myState, current: r.myRevision === pull.revision },
   };
 }
 
@@ -114,7 +155,7 @@ function entryOf(
       : [],
     updatedAt: r.updatedAt,
     comments: r.comments,
-    pull: pullOf(r.pull),
+    pull: listedPull(pullOf(r.pull), r),
     role: reader.kind === "account" ? ReachSql.roleAt(r.rank) : null,
   };
 }
@@ -134,6 +175,7 @@ function list(
   const rank = DirectoryOps.readerRank(reader);
   const granted = DirectoryOps.readerGrants(reader, now);
   let after = q.cursor === null ? null : keysetOf(q.cursor);
+  const match = q.q === null ? null : ReviewsSql.matchOf(q.q);
   const out: Reviews.Listed[] = [];
   let scanned = 0;
   while (out.length < q.limit && scanned < MAX_SCAN) {
@@ -143,6 +185,8 @@ function list(
       kind: q.kind,
       authorId: q.filter === "authored" ? self : null,
       involvedId: q.filter === "involved" ? self : null,
+      self,
+      match,
       after,
       rank,
       limit: STEP,

@@ -11,6 +11,15 @@ interface PlanChange {
   readonly at: number;
 }
 
+/** The plan set for a payer (PlanAssignment's row); none is the configured default. */
+type PlanAssignment = {
+  readonly accountId: number;
+  readonly plan: string;
+  readonly source: "stripe" | "admin";
+  readonly reason: string | null;
+  readonly changedAt: number;
+};
+
 /** PUT /plan's answer: the plan in force, its limits acked by the Tenant. */
 interface PlanSet {
   readonly plan: string;
@@ -104,18 +113,24 @@ interface BillingRedirect {
   readonly url: string;
 }
 
-/** POST /billing/stripe: the event, by pointer; the billing actor fetches it from Stripe. */
+/**
+ * POST /billing/stripe: a verified event, by pointer: enough to find and check it, nothing to
+ * trust. The billing actor re-reads the subscription from Stripe.
+ */
 interface BillingEventPointer {
   readonly id: string;
   readonly type: string;
-  readonly created: number;
+  /** The customer on the event's object. */
+  readonly customer: string | null;
+  readonly subscription: string | null;
 }
 
 /** POST /billing/stripe's answer. */
 type BillingAcceptance =
   | { readonly outcome: "queued" }
   | { readonly outcome: "duplicate" }
-  | { readonly outcome: "ignored"; readonly reason: string };
+  | { readonly outcome: "ignored"; readonly reason: string }
+  | { readonly outcome: "refused"; readonly reason: string };
 
 /** GET /notice: the account's current notice; null: none. */
 interface NoticeView {
@@ -139,6 +154,7 @@ interface NoticeList {
 }
 
 export type {
+  PlanAssignment as Assignment,
   PlanChange as Change,
   PlanSet as Set,
   PlanWarning as Warning,

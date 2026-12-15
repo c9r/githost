@@ -4,20 +4,26 @@
 // resolved on its owner's Account object. Repositories come from the owner's Tenant, which
 // answers only those the caller reaches.
 
-import { getAccount } from "@githost/auth/account-client";
+import {
+  getAccount,
+  setSiteAdmin,
+  updateProfile,
+} from "@githost/auth/account-client";
 import type { View as AccountView } from "@githost/auth/account";
 import { getTree, resolveAgent } from "@githost/auth/agents-client";
-import { accountsByIds } from "@githost/directory/read";
+import { accountsByIds, isAgentId } from "@githost/directory/read";
 import { orgShape } from "@githost/github-shapes/orgs";
 import { repoListShape } from "@githost/github-shapes/repos";
 import { textOrNull } from "@githost/github-shapes/time";
 import { fullUser, type Account } from "@githost/github-shapes/users";
 import { repos as readRepos } from "@githost/repo/reads";
+import { invalid, text, type Body } from "./body.ts";
 import type { Deps } from "./deps.ts";
 import { tenantRepoPage } from "./listing.ts";
 import { agentTree } from "./tree.ts";
 import {
   accountNamed,
+  signedIn,
   cloneUrl,
   notFound,
   shapeAccount,
@@ -37,6 +43,8 @@ export const BOUNDS = {
   getUser: 5,
   userRepos: 2,
   accountRepos: 2,
+  updateViewer: 2,
+  putSiteAdmin: 2,
 } as const;
 
 /** A profile's fields the shapes read; the public view has no siteAdmin, so it reads as false. */
@@ -158,4 +166,60 @@ export async function accountRepos(
     items,
     next: answer.cursor === null ? null : cursorOf("reads", answer.cursor),
   };
+}
+
+/** The profile fields GitHub's PATCH /user takes that githost doesn't keep. */
+const UNKEPT = [
+  "email",
+  "blog",
+  "twitter_username",
+  "company",
+  "location",
+  "hireable",
+] as const;
+
+/**
+ * `PATCH /user {name?, bio?}`: the caller's own profile, at their Account object; auth decides.
+ * Fields githost doesn't keep are refused, not dropped. Calls: auth's PATCH / (1), then the
+ * caller's login (1).
+ */
+export async function updateViewer(deps: Deps, b: Body) {
+  const viewer = signedIn(deps);
+  if (isAgentId(viewer.accountId))
+    throw invalid("an agent's profile is changed by its owner");
+  for (const k of UNKEPT)
+    if (b[k] !== undefined) throw invalid(k + " isn't kept by githost");
+  const change = { name: text(b, "name"), bio: text(b, "bio") };
+  const view = await updateProfile(
+    deps.auth,
+    { accountId: viewer.accountId },
+    change,
+  );
+  const a = (await accountsByIds(deps.directory, [viewer.accountId])).get(
+    viewer.accountId,
+  );
+  if (a === undefined) throw notFound();
+  return fullUser(deps.origin, {
+    id: a.id,
+    login: a.login,
+    type: "User",
+    ...profileOf(view),
+  });
+}
+
+/**
+ * `PUT /users/:username/site_admin` (promote) and `DELETE` (demote), GitHub Enterprise's: at the
+ * person's Account object, on the caller's seal; auth admits only a site administrator. Calls:
+ * directory accountByLogin (1), auth's PUT /site-admin (1).
+ */
+export async function putSiteAdmin(
+  deps: Deps,
+  login: string,
+  on: boolean,
+): Promise<void> {
+  signedIn(deps);
+  const a = await accountNamed(deps, login);
+  if (a.type !== "User")
+    throw invalid("only a person can be a site administrator");
+  await setSiteAdmin(deps.auth, { accountId: a.id }, { siteAdmin: on });
 }

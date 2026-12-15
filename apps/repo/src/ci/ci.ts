@@ -172,7 +172,10 @@ interface StatusVal extends Repo.Ref {
 interface CombinedStatus extends Repo.Versioned {
   readonly oid: Repo.Oid;
   readonly state: StatusState;
+  /** The newest per context, failing first, at most MAX_COMBINED of them. */
   readonly statuses: readonly StatusVal[];
+  /** Every context reported at the commit: more than `statuses` holds past MAX_COMBINED. */
+  readonly totalCount: number;
 }
 
 /**
@@ -245,6 +248,24 @@ interface RunQuery extends Repo.PageParams {
   readonly headOid?: Repo.Oid | undefined;
 }
 
+/** What the runner reports of one job. Times are milliseconds since the epoch. */
+interface CiJobReport {
+  readonly status: CiStatus;
+  /** Completed only; a completed job with none failed. */
+  readonly conclusion?: CiConclusion | undefined;
+  readonly startedAt?: Repo.Millis | undefined;
+  readonly completedAt?: Repo.Millis | undefined;
+  /** The job's steps so far, whole: each report replaces the last. */
+  readonly steps?: readonly CiStep[] | undefined;
+}
+
+/** What the runner hears back: stop, or carry on with the job's own claims while it runs. */
+interface CiJobAnswer {
+  readonly cancel: boolean;
+  /** The job's claims, while it's in progress and not cancelled. */
+  readonly token?: string | undefined;
+}
+
 export type {
   CiStatus as Status,
   CiConclusion as Conclusion,
@@ -269,4 +290,6 @@ export type {
   CheckWrite,
   StatusCreate,
   RunQuery,
+  CiJobReport as JobReport,
+  CiJobAnswer as JobAnswer,
 };
