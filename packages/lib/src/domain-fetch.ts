@@ -3,6 +3,11 @@
 // Domain from its Ref (`access.AccountDomain.getByName(ref.accountId)`), spreads
 // formatAuthorization(access.token) into its headers, checks `response.ok` and throws
 // fromHttpErrorResponse, as the skill has it; it fetches through fetchDomain.
+//
+// Typed structurally, not with the runtime's Request and Response (platform-lead, design/lib.md): a
+// client module compiles under the DOM lib (web's pages) as under Workers' types, and its import
+// graph never reaches a Response constructor (test/client-types.test.ts holds both). So bodies here
+// are strings: a binary or streamed body goes through the server-only domain-fetch-stream.
 import { HttpError } from "./http-error.ts";
 
 // Errors a Durable Object may throw, matched as they arrive from a stub. Workers RPC hands the
@@ -39,9 +44,48 @@ function statusOf(e: unknown): number | undefined {
     : undefined;
 }
 
-/** A Domain's stub, as far as a client uses it. */
+/** A call's request options, as far as a client sets them: a string body only. */
+interface DomainRequestInit {
+  method?: string | undefined;
+  headers?: Record<string, string> | undefined;
+  body?: string | undefined;
+}
+
+/** A Domain's answer, as far as a client reads it: what Workers' and the DOM's Response both have. */
+interface DomainResponse {
+  ok: boolean;
+  status: number;
+  headers: { get(name: string): string | null };
+  json<T>(): Promise<T>;
+  text(): Promise<string>;
+}
+
+/** A Domain's stub (or a Service binding), as far as a client uses it. */
 interface DomainStub {
-  fetch(input: string, init?: RequestInit): Promise<Response>;
+  fetch(input: string, init?: DomainRequestInit): Promise<DomainResponse>;
+}
+
+/**
+ * What to throw for a call to `input` that failed with `error` before an answer came: the error
+ * itself for a subrequest budget overrun (a design error, not the call's), else HttpError 503
+ * `unavailable`. Shared with domain-fetch-stream, so both map failures alike.
+ */
+function arrivalFailure(
+  method: string | undefined,
+  input: string,
+  error: unknown,
+): unknown {
+  if (isNamed(error, "SubrequestBudgetExceeded")) return error;
+  return new HttpError({
+    status: 503,
+    type: "unavailable",
+    message:
+      (method ?? "GET") +
+      " " +
+      input +
+      ": " +
+      (error instanceof Error ? error.message : String(error)),
+  });
 }
 
 /**
@@ -52,22 +96,12 @@ interface DomainStub {
 async function fetchDomain(
   stub: DomainStub,
   input: string,
-  init: RequestInit,
-): Promise<Response> {
+  init: DomainRequestInit,
+): Promise<DomainResponse> {
   try {
     return await stub.fetch(input, init);
   } catch (error) {
-    if (isNamed(error, "SubrequestBudgetExceeded")) throw error;
-    throw new HttpError({
-      status: 503,
-      type: "unavailable",
-      message:
-        (init.method ?? "GET") +
-        " " +
-        input +
-        ": " +
-        (error instanceof Error ? error.message : String(error)),
-    });
+    throw arrivalFailure(init.method, input, error);
   }
 }
 
@@ -78,5 +112,5 @@ function formatAuthorization(
   return token === undefined ? {} : { Authorization: "Bearer " + token };
 }
 
-export type { DomainStub };
-export { fetchDomain, formatAuthorization, isNamed, statusOf };
+export type { DomainRequestInit, DomainResponse, DomainStub };
+export { arrivalFailure, fetchDomain, formatAuthorization, isNamed, statusOf };

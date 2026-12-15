@@ -1,0 +1,25 @@
+{
+  // The client-facing modules as web's pages compile them: the DOM lib, and no Workers or Node
+  // types at all (design/lib.md, "Clients are typed structurally"). A module here that names a
+  // Workers-only type, or reaches for a global the DOM types differently, fails this check.
+  // test/client-types.test.ts runs it and checks the same modules' import graph.
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "es2024",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "lib": ["ES2024", "DOM"],
+    "types": [],
+    "noEmit": true
+  },
+  "files": [
+    "uses.ts",
+    "../../src/bytes.ts",
+    "../../src/http-error.ts",
+    "../../src/domain-fetch.ts",
+    "../../src/claims.ts",
+    "../../src/ratelimit.ts",
+    "../../src/inbound.ts",
+    "../../src/route-table.ts"
+  ]
+}
