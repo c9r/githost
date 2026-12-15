@@ -1691,8 +1691,8 @@ const RELEASES: readonly Row[] = [
     check: "browser_download_url (`/<o>/<r>/releases/download/<tag>/<name>`): authorize() takes a session cookie, Basic or Bearer; contents:read; a caller with no or bad credentials on an unreadable repo gets 401 with `WWW-Authenticate: Basic`, anyone else 404.",
     system: "apps/web/src/pages/[owner]/[repo]/releases/download/[...path].ts:15",
     status: "different",
-    how: "[G-release-25] Stricter: the web download route maps 401/403 to 404, so `curl -u user:TOKEN …/releases/download/v1/a.tgz` on a private repository gets 404 with no Basic challenge; access is decided by the Repo's can() as main's contents:read. Breaks CLI downloads of private assets by that link (the API asset URL still works).",
-    owner: "plat-fetch",
+    how: "[G-release-25] Kept stricter, by plat-web's decision. web's download routes take only a web session (a page's credential is the session cookie, verified by auth); a token belongs on api. So a caller with no credential, a bad one, or none that may read the repository gets 404, with no Basic challenge, as for a repository that isn't there. CLI downloads of a private asset use the API asset URL (GET /api/v3/repos/:owner/:repo/releases/assets/:asset_id with Accept: application/octet-stream, apps/api/src/rest/releases-ops.ts:221), which takes Basic or Bearer, as GitHub directs for private assets: its browser_download_url doesn't take a token either. Access is the Repo's can(), main's contents:read.",
+    owner: "plat-web",
   },
   {
     id: "G-165",
