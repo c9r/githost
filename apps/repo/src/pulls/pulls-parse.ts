@@ -59,7 +59,7 @@ function parsePullOpen(body: unknown): {
         "maintainerCanModify",
       ),
     },
-    mentions: Parse.optIds(b["mentions"], "mentions") ?? [],
+    mentions: Parse.mentionIds(b["mentions"], "mentions") ?? [],
     teams: Parse.teamSlugs(b),
   };
 }
@@ -82,7 +82,7 @@ function parsePullPatch(body: unknown): {
         "maintainerCanModify",
       ),
     },
-    mentions: Parse.optIds(b["mentions"], "mentions") ?? [],
+    mentions: Parse.mentionIds(b["mentions"], "mentions") ?? [],
   };
 }
 
@@ -109,7 +109,7 @@ function lineComment(v: unknown, field: string): Pulls.ReviewCommentCreate {
     startSide: Parse.optOneOf(SIDES, c["startSide"], field + ".startSide"),
     diffHunk: Parse.optStr(c["diffHunk"], field + ".diffHunk"),
     inReplyTo: Parse.optId(c["inReplyTo"], field + ".inReplyTo"),
-    mentions: Parse.optIds(c["mentions"], field + ".mentions"),
+    mentions: Parse.mentionIds(c["mentions"], field + ".mentions"),
     reach: IssuesReach.parseReach(c["reach"]),
   };
 }
@@ -136,7 +136,7 @@ function parseReview(body: unknown): Pulls.ReviewCreate {
       lineComment(c, "comments[" + String(i) + "]"),
     ),
     teams: Parse.optIds(b["teams"], "teams"),
-    mentions: Parse.optIds(b["mentions"], "mentions"),
+    mentions: Parse.mentionIds(b["mentions"], "mentions"),
     reach: IssuesReach.parseReach(b["reach"]),
   };
 }
@@ -153,7 +153,7 @@ function parseSubmit(body: unknown): {
   return {
     event: Parse.oneOf(VERDICTS, b["event"], "event"),
     body: Parse.optStr(b["body"], "body"),
-    mentions: Parse.optIds(b["mentions"], "mentions") ?? [],
+    mentions: Parse.mentionIds(b["mentions"], "mentions") ?? [],
     reach: IssuesReach.parseReach(b["reach"]),
   };
 }

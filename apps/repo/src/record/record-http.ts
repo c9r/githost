@@ -183,7 +183,7 @@ async function routeWrite(
           {
             issue: Parse.str(b["issue"], "issue"),
             body: Parse.str(b["body"], "body"),
-            mentions: Parse.optIds(b["mentions"], "mentions") ?? [],
+            mentions: Parse.mentionIds(b["mentions"], "mentions") ?? [],
             reach: IssuesReach.parseReach(b["reach"]),
           },
           now,
