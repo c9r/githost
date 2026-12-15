@@ -17,6 +17,7 @@ export default defineConfig({
         ],
         durableObjects: {
           RepoDomain: { className: "RepoDomain", useSQLite: true },
+          TenantDomain: { className: "TenantDomain", useSQLite: true },
         },
         outboundService: (req: Request) => {
           throw new Error(`tests reach no network: ${req.method} ${req.url}`);

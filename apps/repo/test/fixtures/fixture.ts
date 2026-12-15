@@ -18,8 +18,12 @@ const FIXTURE_ACCOUNTS = {
   org: 104,
   /** A member of `org`. */
   member: 105,
+  /** An organization `person` is creating: its Tenant isn't constructed yet. */
+  newOrg: 106,
   /** An agent `person` owns: it lives in person's Tenant. */
   agent: 2 ** 40 + 1,
+  /** An agent `org` owns: it lives in org's Tenant. */
+  orgAgent: 2 ** 40 + 2,
 } as const;
 
 /** The repositories: `personRepo` in person's Tenant, `orgRepo` (private) in org's. */
