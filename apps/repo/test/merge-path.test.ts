@@ -2,6 +2,11 @@
 // base, the engine's merge with its pack held as a receive, and every refusal ending that receive
 // (its pack garbage, its reservation released). The world is collab-world's: repository 1001,
 // owned by OWNER, whose pull 1 merges head B into main at A.
+import * as ActsSql from "../src/acts/acts-sql.ts";
+import type * as Acts from "../src/acts/acts.ts";
+import { actBy, actOf } from "./fixtures/acts.ts";
+import type { HooksService } from "@githost/hooks/client";
+import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import type {
   CodeAction,
   CodeActions,
@@ -41,6 +46,8 @@ import {
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const C = "c".repeat(40);
+const D = "d".repeat(40);
+const E = "e".repeat(40);
 const T0 = 1_765_000_000_000;
 
 type Mergeability = CodeActions["mergeability"]["answer"];
@@ -66,6 +73,23 @@ interface World {
 }
 
 /** A pack grant's purpose, read from its payload (`v2.<payload>.<signature>`), unverified. */
+/** As the engine answers a merge that asked for its push hooks' inputs (api.rs merge_hooks): none matched here. */
+function withHooks(answer: unknown, params: Engine.Params): unknown {
+  if (
+    params.hooks === undefined ||
+    typeof answer !== "object" ||
+    answer === null ||
+    !("ok" in answer) ||
+    answer.ok !== true ||
+    !("value" in answer) ||
+    typeof answer.value !== "object" ||
+    answer.value === null ||
+    "hooks" in answer.value
+  )
+    return answer;
+  return { ...answer, value: { ...answer.value, hooks: {} } };
+}
+
 function purposeOf(g: Granted): unknown {
   const payload = g.grant.split(".")[1] ?? "";
   const json: unknown = JSON.parse(
@@ -103,7 +127,7 @@ function world(
       });
       const answer =
         action === "merge"
-          ? merge(p)
+          ? withHooks(merge(p), p)
           : action === "mergeability"
             ? "ok" in dry
               ? dry
@@ -259,6 +283,108 @@ describe("MergePath", () => {
     expect(out.garbage).toEqual(["decision withdrawn"]);
   });
 
+  it("judges the merged tip by the push hooks as a push by the merger: a refusal is 422 hooks, nothing moves (A-473)", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => ({
+        ok: true,
+        value: {
+          ...(merged() as { ok: true; value: EngineMerge }).value,
+          hooks: {
+            refs: [
+              {
+                ref: "refs/heads/main",
+                changes: [{ path: "a.txt", status: "M" as const, m: [0] }],
+              },
+            ],
+          },
+        },
+      }));
+      PushHooksSql.writeRegistration(
+        w.access.context.sql,
+        {
+          ref: "refs/heads/main",
+          registration: {
+            tree: D,
+            bundle: E,
+            hooks: [
+              {
+                module: "register.ts",
+                name: "no-merges",
+                event: "push",
+                ref: null,
+                paths: ["**"],
+                content: false,
+                partial: false,
+                catches: false,
+              },
+            ],
+            builtins: { "keep-comments": null },
+          },
+          code: "export default 1;",
+        },
+        {
+          act: actOf(OWNER, null, { login: "octo" }),
+          ref: "refs/heads/main",
+          old: "0".repeat(40),
+          new: "a".repeat(40),
+          pull: null,
+        },
+        T0,
+      );
+      const asked: string[] = [];
+      const leaf: HooksService = {
+        fetch: async (url, init) => {
+          asked.push(new URL(url).pathname);
+          const body = JSON.parse(init.body) as { input: { pusher: unknown } };
+          asked.push(JSON.stringify(body.input.pusher));
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ran: true,
+              ms: 4,
+              result: [
+                {
+                  ref: "refs/heads/main",
+                  verdict: { refuse: "no merges on Fridays", by: "no-merges" },
+                  runs: [{ hook: "no-merges", outcome: "refuse", message: null, ms: 1 }],
+                  logs: [],
+                },
+              ],
+            }),
+          };
+        },
+      };
+      const access: Repo.ContextAccess = {
+        ...w.access,
+        context: { ...w.access.context, ports: { ...w.access.context.ports, hooks: leaf } },
+      };
+      const n = openPull(access);
+      const done = await MergePath.merge(access, asOwner, n, { method: "merge" });
+      return {
+        done,
+        asked,
+        tip: tipOf(access),
+        garbage: garbage(access),
+        runs: PushHooksSql.selectRuns(access.context.sql, 10, null).map((r) => [
+          r.hook,
+          r.outcome,
+          r.new,
+        ]),
+        hooksParam: w.calls.find((c) => c.action === "merge")?.params["hooks"],
+      };
+    });
+    expect(out.hooksParam).toMatchObject({ ref: "refs/heads/main", head: ["refs/heads/main", A] });
+    expect(out.asked[0]).toBe("/push");
+    expect(out.done).toMatchObject({ ok: false, status: 422, type: "hooks" });
+    expect(out.done.ok === false && out.done.message).toContain(
+      "register.ts's hook no-merges refused refs/heads/main:\n  no merges on Fridays",
+    );
+    expect(out.tip).toBe(A);
+    expect(out.garbage).toEqual(["merge refused"]);
+    expect(out.runs).toEqual([["no-merges", "refuse", C]]);
+  });
+
   it("computes a stale gate, merges through the engine, and moves the base with its pack in one transaction", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base, () => merged());
@@ -276,7 +402,7 @@ describe("MergePath", () => {
         settles: settles(w.access),
         log: w.access.context.sql
           .exec<{ reason: string; login: string | null }>(
-            "SELECT reason, login FROM ref_log ORDER BY seq DESC LIMIT 1",
+            "SELECT l.reason, a.login FROM ref_log l JOIN acts a ON a.id = l.act ORDER BY l.seq DESC LIMIT 1",
           )
           .one(),
       };
@@ -587,7 +713,7 @@ describe("MergePath", () => {
           feature: RefsSql.select(sql, "refs/heads/feature")?.oid ?? null,
           log: sql
             .exec<{ old: string; new: string; reason: string; login: string }>(
-              "SELECT old, new, reason, login FROM ref_log WHERE ref = 'refs/heads/feature'",
+              "SELECT l.old, l.new, l.reason, a.login FROM ref_log l JOIN acts a ON a.id = l.act WHERE l.ref = 'refs/heads/feature'",
             )
             .toArray(),
           kept: sql
