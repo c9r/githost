@@ -63,6 +63,7 @@ import { jobKey, type JobRecord, LAUNCH_MS, pollDelay } from "./job-poll.ts";
 import {
   packKey,
   readWhole,
+  sliced,
   validPackKey,
   validRootsKey,
 } from "./packstore.ts";
@@ -1509,7 +1510,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       return body;
     }
     let n = 0;
-    return counting(body, (k) => {
+    // In 1 MiB slices: the count steps once a chunk, and the body arrives in pieces of about 4 KiB.
+    return counting(sliced(body), (k) => {
       n += k;
       // Counted at each MiB, not each chunk: a sync KV write per chunk is wasted work.
       if (n >= 1 << 20) {

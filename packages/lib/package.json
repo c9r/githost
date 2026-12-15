@@ -9,6 +9,7 @@
     "./front-matter": "./src/front-matter.ts",
     "./client-ip": "./src/client-ip.ts",
     "./http-error": "./src/http-error.ts",
+    "./sliced": "./src/sliced.ts",
     "./http-error-response": "./src/http-error-response.ts",
     "./routing": "./src/routing.ts",
     "./shed": "./src/shed.ts",
