@@ -148,36 +148,76 @@ function selectPartAt(
     .toArray()[0];
 }
 
-/** A transcript let go: its parts' keys to the gone list, its rows deleted. */
+/**
+ * A transcript let go, a page at a time: its first `limit` parts' keys to the gone list and their
+ * rows deleted (its keptFrom moved past them), and once no part is left, its row too. How many keys
+ * moved: at most `limit`, so one pass's transaction stays small however many parts it has.
+ */
 function dropTranscript(
   sql: SqlStorage,
   ref: Transcript.Ref,
   after: number,
-): void {
-  sql
-    .exec(
-      "INSERT INTO TranscriptGone (accountId, objectKey, after) SELECT accountId, objectKey, ? " +
-        "FROM TranscriptPart WHERE accountId = ? AND session = ? " +
-        "ON CONFLICT (accountId, objectKey) DO NOTHING RETURNING objectKey",
-      after,
+  limit: number,
+): number {
+  const page = sql
+    .exec<{ n: number; last: number | null; end: number | null }>(
+      "SELECT count(*) AS n, max(start) AS last, max(start + length) AS end FROM " +
+        "(SELECT start, length FROM TranscriptPart WHERE accountId = ? AND session = ? " +
+        "ORDER BY start LIMIT ?)",
       ref.accountId,
       ref.session,
+      limit,
     )
-    .toArray();
-  sql
-    .exec(
-      "DELETE FROM TranscriptPart WHERE accountId = ? AND session = ? RETURNING start",
-      ref.accountId,
-      ref.session,
-    )
-    .toArray();
-  sql
-    .exec(
-      "DELETE FROM Transcript WHERE accountId = ? AND session = ? RETURNING session",
-      ref.accountId,
-      ref.session,
-    )
-    .toArray();
+    .one();
+  if (page.last !== null && page.end !== null) {
+    sql
+      .exec(
+        "INSERT INTO TranscriptGone (accountId, objectKey, after) SELECT accountId, objectKey, ? " +
+          "FROM TranscriptPart WHERE accountId = ? AND session = ? AND start <= ? " +
+          "ON CONFLICT (accountId, objectKey) DO NOTHING RETURNING objectKey",
+        after,
+        ref.accountId,
+        ref.session,
+        page.last,
+      )
+      .toArray();
+    sql
+      .exec(
+        "DELETE FROM TranscriptPart WHERE accountId = ? AND session = ? AND start <= ? RETURNING start",
+        ref.accountId,
+        ref.session,
+        page.last,
+      )
+      .toArray();
+  }
+  const left =
+    sql
+      .exec(
+        "SELECT start FROM TranscriptPart WHERE accountId = ? AND session = ? LIMIT 1",
+        ref.accountId,
+        ref.session,
+      )
+      .toArray().length > 0;
+  if (left)
+    sql
+      .exec(
+        "UPDATE Transcript SET keptFrom = max(keptFrom, ?), parts = parts - ? " +
+          "WHERE accountId = ? AND session = ? RETURNING session",
+        page.end ?? 0,
+        page.n,
+        ref.accountId,
+        ref.session,
+      )
+      .toArray();
+  else
+    sql
+      .exec(
+        "DELETE FROM Transcript WHERE accountId = ? AND session = ? RETURNING session",
+        ref.accountId,
+        ref.session,
+      )
+      .toArray();
+  return page.n;
 }
 
 const EXPIRES =
