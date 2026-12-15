@@ -27,9 +27,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/",
     accepts: [service(["auth"], "create")],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Construct the account (auth's create, after the directory claim). External resources go first: the Tenant's POST / (people and organizations; an agent's home is its owner's Tenant), then its Inbox's POST /, both S(auth, \"construct\").",
+      "Construct the account (auth's create, after the directory claim). External resources go first: the Tenant's POST / (people and organizations; an agent's home is its owner's Tenant), then its Inbox's POST /, both S(auth, \"construct\"). Then its first facts on the Account stream to its home Tenant (account/created, and an agent's account/grant at version 0), S(auth, \"replication\").",
   },
   {
     aspect: "account",
@@ -266,6 +266,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "tree")],
     subrequests: 0,
     summary: "A creator drops a child (a saga's step).",
+  },
+  {
+    aspect: "agents",
+    method: "GET",
+    path: "/tree",
+    accepts: [principal, service(FRONTS, "tree")],
+    subrequests: 1,
+    summary:
+      "The agent's place in its tree, by id: its creator, its chain, retirement, a cascade under way, a stop. Its grant and the roles its chain narrowed only to the near (itself, its chain, its person owner, a site administrator, which is 1).",
   },
   {
     aspect: "agents",

@@ -37,6 +37,20 @@ class FakeRepoDomainBase extends DurableObject<Env> {
       await this.ctx.storage.put("constructed", true);
       return Response.json({ createdAt: Date.now() }, { status: 201 });
     }
+    // A delivery (repo's ingest): everything in the batch applied, so acked through its last seq.
+    if (request.method === "POST" && url.pathname === "/replication/deliver") {
+      const events: unknown =
+        typeof sent.body === "object" && sent.body !== null
+          ? Reflect.get(sent.body, "events")
+          : undefined;
+      const list: readonly unknown[] = Array.isArray(events) ? events : [];
+      const last = list.at(-1);
+      const seq: unknown =
+        typeof last === "object" && last !== null
+          ? Reflect.get(last, "seq")
+          : 0;
+      return Response.json({ acked: seq, refused: [] });
+    }
     return new Response(null, { status: 204 });
   }
 }

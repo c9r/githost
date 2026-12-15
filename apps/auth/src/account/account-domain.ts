@@ -21,10 +21,15 @@ import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { Env } from "../cloudflare.ts";
+import * as AgentsDomain from "../agents/agents-domain.ts";
+import * as AgentsOps from "../agents/agents-ops.ts";
+import * as AgentsSql from "../agents/agents-sql.ts";
 import * as CredentialDomain from "../credential/credential-domain.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
 import * as RateLimitDomain from "../ratelimit/ratelimit-domain.ts";
 import * as RateLimitSql from "../ratelimit/ratelimit-sql.ts";
+import * as StreamOps from "../stream/stream-ops.ts";
+import * as StreamSql from "../stream/stream-sql.ts";
 import { matchRoute, readCaller, requireAccepted } from "../route-guard.ts";
 import { ACCOUNT_ROUTES, maxSubrequests, type Route } from "../routes.ts";
 import * as Account from "./account.ts";
@@ -38,6 +43,8 @@ const MIGRATIONS: readonly Migration[] = [
   ...AccountSql.migrations,
   ...CredentialSql.migrations,
   ...RateLimitSql.migrations,
+  ...StreamSql.migrations,
+  ...AgentsSql.migrations,
 ];
 
 const notFound = (): HttpError =>
@@ -182,6 +189,10 @@ class AccountDomain extends DurableObject<Env> {
         return await RateLimitDomain.getRate(access);
       case "PUT /rate":
         return await RateLimitDomain.putRate(access, request);
+      case "GET /grant":
+        return AgentsDomain.getGrant(access);
+      case "PUT /grant":
+        return await AgentsDomain.putGrant(access, request);
       case "GET /site-admin":
         return AccountOps.json({ siteAdmin: context.entity.siteAdmin });
       case "GET /whoami":
@@ -211,11 +222,34 @@ class AccountDomain extends DurableObject<Env> {
     // After the awaits: a concurrent construction may have won.
     if (this.initContext() !== undefined) throw exists();
     applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    const now = Date.now();
     const entity = AccountSql.insert(
       this.ctx.storage.sql,
-      AccountOps.newAccount(body, Date.now()),
+      AccountOps.newAccount(body, now),
     );
-    this.initContext();
+    const context = this.initContext();
+    if (context === undefined)
+      throw new HttpError({
+        status: 500,
+        message: "The row just written is gone",
+      });
+    // The row and its facts commit together; an agent's grant is made with it, at version 0.
+    StreamOps.record(
+      context,
+      {
+        type: "account/created",
+        accountId: entity.accountId,
+        login: entity.login,
+        kind: entity.type,
+        ownerId: entity.ownerId,
+        name: entity.name,
+      },
+      now,
+    );
+    if (body.type === "Bot") AgentsOps.constructGrant(context, body.grant, now);
+    // Delivered now; if the home Tenant doesn't take it, it's queued. Until it arrives, repo
+    // refuses the agent (no-grant), so a late delivery fails closed.
+    await StreamOps.deliverNow(context, rid);
     return AccountOps.json(entity, 201);
   }
 
