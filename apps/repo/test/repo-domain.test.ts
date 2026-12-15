@@ -169,6 +169,7 @@ function fakes(
             ? "taken"
             : "moved";
         },
+        ids: async () => new Map<string, number>(),
         ended: async () => new Set<number>(),
         takenNames: async (_owners, names) => {
           calls.push(`taken ${names.join(",")}`);

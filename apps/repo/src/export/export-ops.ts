@@ -61,6 +61,7 @@ async function start(access: Repo.ContextAccess): Promise<Manifest> {
       format: EXPORT_FORMAT,
       id: crypto.randomUUID(),
       repo: {
+        id: repo.repoId,
         full_name: owner + "/" + context.entity.name,
         visibility: context.entity.visibility,
         default_branch: context.entity.defaultBranch,
