@@ -4,7 +4,22 @@
 
 import * as Client from "../client.ts";
 import { query, segment } from "../client.ts";
+import type * as Credential from "../credential/credential.ts";
 import type * as Service from "./service.ts";
+
+/** `POST /service/credentials/verify`: a raw credential (a token, a session cookie's token, an OAuth bearer) to a principal seal for `aud`: the front's one call for who is asking. */
+async function verifyCredential(
+  access: Client.ServiceAccess,
+  body: Credential.ServiceVerifyBody,
+): Promise<Credential.Verified> {
+  const response = await Client.callService(
+    access,
+    "POST",
+    "/service/credentials/verify",
+    { json: body },
+  );
+  return response.json<Credential.Verified>();
+}
 
 /** `GET /service/signin/info`: what the sign-in page shows. */
 async function getSignInInfo(
@@ -183,6 +198,7 @@ async function disconnect(
 }
 
 export {
+  verifyCredential,
   getSignInInfo,
   getSignInSettings,
   setSignInPolicy,

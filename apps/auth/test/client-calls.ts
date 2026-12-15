@@ -448,6 +448,13 @@ const CALLS = {
       limit: num(params, "limit"),
     });
   },
+  "POST /service/credentials/verify": (
+    f: Fixture<Credential.ServiceVerifyBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.verifyCredential(access, f.body);
+  },
   "GET /service/signin/info": (f: AnyFixture, sent: Sent[]) => {
     const access = service(f, sent);
     return ServiceClient.getSignInInfo(access);

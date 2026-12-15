@@ -2,7 +2,7 @@
 
 import type * as Credential from "../../src/credential/credential.ts";
 import type * as Rate from "@githost/lib/ratelimit";
-import { ACCOUNTS, type Fixture } from "./fixture.ts";
+import { ACCOUNTS, credential, type Fixture } from "./fixture.ts";
 
 const principal: Credential.Principal = {
   accountId: ACCOUNTS.person,
@@ -60,6 +60,49 @@ const fullToken: Credential.View = {
 };
 
 const CREDENTIAL_FIXTURES = {
+  gitVerifiesAPersonalTokenThroughAuthService: {
+    name: "git verifies a personal token through AuthService: the tail's account seals it",
+    method: "POST",
+    route: "/service/credentials/verify",
+    path: "/service/credentials/verify",
+    account: null,
+    caller: { kind: "service", iss: "git", purpose: "verify", for: null },
+    body: {
+      credential: credential("person", "personal"),
+      aud: ["repo"],
+      rid: "req-git-1",
+      meter: gitMeter,
+    },
+    status: 200,
+    answer: {
+      seal: "v2.…",
+      principal,
+      kind: "p",
+      limits: null,
+      scopes: null,
+      expiresAt: null,
+      rate: charged,
+      viewer: null,
+    },
+    match: ["principal", "kind", "limits", "scopes"],
+  } satisfies Fixture<Credential.ServiceVerifyBody, Credential.Verified>,
+  aRevokedTokenThroughAuthServiceIsBadCredentials: {
+    name: "a revoked token through AuthService is bad credentials, like any other refusal",
+    method: "POST",
+    route: "/service/credentials/verify",
+    path: "/service/credentials/verify",
+    account: null,
+    caller: { kind: "service", iss: "git", purpose: "verify", for: null },
+    body: {
+      credential: credential("person", "revoked"),
+      aud: ["repo"],
+      rid: "req-git-2",
+      meter: gitMeter,
+    },
+    status: 401,
+    answer: { type: "bad_credentials", message: "Bad credentials" },
+    match: ["type", "message"],
+  } satisfies Fixture<Credential.ServiceVerifyBody, Credential.Verified>,
   verifyAPersonalTokenASealForTheNamedObjectsCharged: {
     name: "verify a personal token: a seal for the named objects, charged",
     method: "POST",

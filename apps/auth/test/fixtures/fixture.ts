@@ -87,10 +87,21 @@ interface Fixture<Body, Answer> {
   readonly match: readonly string[];
 }
 
+/** A raw credential the token kinds a `raw` caller names. */
+type FixtureToken = Extract<FixtureCaller, { readonly kind: "raw" }>["token"];
+
+/**
+ * A raw credential that travels in a body (POST /service/credentials/verify): this text stands for
+ * `as`'s token of that kind, and the replay puts the one it minted in its place.
+ */
+const fixtureCredential = (as: FixtureAccount, token: FixtureToken): string =>
+  "fixture-credential:" + as + ":" + token;
+
 export type {
   FixtureAccount as Account,
   FixtureCaller as Caller,
   FixtureError as Error,
+  FixtureToken as Token,
   Fixture,
 };
-export { FIXTURE_ACCOUNTS as ACCOUNTS };
+export { FIXTURE_ACCOUNTS as ACCOUNTS, fixtureCredential as credential };

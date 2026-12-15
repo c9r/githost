@@ -79,6 +79,22 @@ const ACCOUNT_CASES: Readonly<Record<keyof typeof AccountF, Case>> = {
 };
 
 const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
+  gitVerifiesAPersonalTokenThroughAuthService: {
+    f: CredentialF.gitVerifiesAPersonalTokenThroughAuthService,
+    call: (sent) =>
+      CALLS["POST /service/credentials/verify"](
+        CredentialF.gitVerifiesAPersonalTokenThroughAuthService,
+        sent,
+      ),
+  },
+  aRevokedTokenThroughAuthServiceIsBadCredentials: {
+    f: CredentialF.aRevokedTokenThroughAuthServiceIsBadCredentials,
+    call: (sent) =>
+      CALLS["POST /service/credentials/verify"](
+        CredentialF.aRevokedTokenThroughAuthServiceIsBadCredentials,
+        sent,
+      ),
+  },
   verifyAPersonalTokenASealForTheNamedObjectsCharged: {
     f: CredentialF.verifyAPersonalTokenASealForTheNamedObjectsCharged,
     call: (sent) =>
