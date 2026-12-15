@@ -238,6 +238,22 @@ async function deletePendingComment(
   ).json<Pulls.PendingReviewVal>();
 }
 
+/** `POST /pulls/:n/suggestions`: apply review comments' suggestions as one commit on the head branch. */
+async function applySuggestions(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  comments: readonly number[],
+  commitMessage?: string,
+): Promise<{ sha: string; applied: number[]; revision: number }> {
+  return (
+    await callRepo(access, repoId, "POST", pullPath(number) + "/suggestions", {
+      comments,
+      ...(commitMessage === undefined ? {} : { commit_message: commitMessage }),
+    })
+  ).json<{ sha: string; applied: number[]; revision: number }>();
+}
+
 /** `POST /pulls/:n/reviews/pending/events`: submit the pending review. */
 async function submitPending(
   access: CollabAccess,
@@ -523,6 +539,7 @@ export {
   submitReview,
   pendingReview,
   addPendingComment,
+  applySuggestions,
   editPendingComment,
   deletePendingComment,
   submitPending,

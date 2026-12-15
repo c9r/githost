@@ -31,6 +31,7 @@ import * as PullsOps from "./pulls-ops.ts";
 import * as PullsParse from "./pulls-parse.ts";
 import { PULLS_ROUTES } from "./pulls-routes.ts";
 import * as PullsSql from "./pulls-sql.ts";
+import * as PullsSuggest from "./pulls-suggest.ts";
 import * as Pulls from "./pulls.ts";
 
 /** Branches one heads read names, and the pulls it answers, at most. */
@@ -265,6 +266,33 @@ async function routePulls(
       return json(
         PullsOps.pendingReview(access, acting, number()) ??
           notFound("no pending review"),
+      );
+    }
+    case "POST /pulls/:number(\\d+)/suggestions": {
+      const b = Parse.record(await readBody(request));
+      const asked = b["comments"];
+      if (
+        !Array.isArray(asked) ||
+        !asked.every((x): x is number => Number.isSafeInteger(x) && x > 0)
+      )
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: "comments: a list of review comment ids",
+        });
+      const pull =
+        PullsSql.selectRow(sql, number()) ??
+        notFound("pull request " + String(number()) + " not found");
+      // Whoever may push to the head branch may apply suggestions to it.
+      const answer = await can(access, "contents:write", {
+        ref: "refs/heads/" + pull.headRef,
+      });
+      return json(
+        await PullsSuggest.applySuggestions(access, answer, number(), {
+          ids: asked,
+          message: Parse.optStr(b["commit_message"], "commit_message"),
+        }),
+        201,
       );
     }
     case "POST /pulls/:number(\\d+)/reviews/pending/events": {
