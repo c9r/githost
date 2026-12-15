@@ -1350,6 +1350,35 @@ export interface LogRange {
   size: number;
 }
 
+/** One job of a run attempt's logs ZIP: its stored log's key, its name, and when it completed. */
+export interface LogsZipJob {
+  /** `ci/<repo>/logs/<job id>`, one of the grant's scope's keys. */
+  key: string;
+  /** The job's name, which its entry's name is made from (logzip.rs entry_name). */
+  name: string;
+  /** When the job completed, ms since the epoch: its entry's time. */
+  at: number;
+}
+
+/**
+ * POST /logs/zip (EngineDomain): a run attempt's logs as one ZIP, built by the Container, which
+ * reads each job's log through its egress and writes the ZIP to `key`
+ * (`ci/<repo>/logs-zip/<run>/<attempt>`) as it reads. Under a `log` grant that writes the
+ * repository, whose scope's keys are exactly `key` and the jobs' (logs.ts zipOf). At most
+ * logs.ts MAX_ZIP_JOBS jobs, in the run's order.
+ */
+export interface LogsZipRequest extends Granted {
+  key: string;
+  jobs: LogsZipJob[];
+}
+
+/** POST /logs/zip's answer: the ZIP's key, its size, and how many logs it holds. */
+export interface LogsZipResult {
+  key: string;
+  bytes: number;
+  entries: number;
+}
+
 /** POST /packs/list: one page of the orphan sweep under the grant's write prefix. */
 export interface ListRequest extends Granted {
   cursor: string | null;
@@ -1449,6 +1478,8 @@ export interface EngineDomainClient {
   importPack(access: DomainAccess, req: ImportRequest): Promise<ImportResult>;
   /** POST /warm. */
   warm(access: DomainAccess, req: WarmRequest): Promise<void>;
+  /** POST /logs/zip: a run attempt's logs built into one ZIP in R2. */
+  logsZip(access: DomainAccess, req: LogsZipRequest): Promise<LogsZipResult>;
 }
 
 /** EngineService. */

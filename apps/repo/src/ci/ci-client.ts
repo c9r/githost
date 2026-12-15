@@ -404,6 +404,66 @@ async function jobLog(
   ).json<Ci.LogPage>();
 }
 
+/**
+ * `POST /ci/runs/:id[/attempts/:attempt]/logs/claim`: where an attempt's logs ZIP stands (the
+ * latest attempt's when `attempt` is undefined); `build` when this call took the mark.
+ */
+async function claimRunLogs(
+  access: CollabAccess,
+  repoId: number,
+  runId: number,
+  attempt: number | undefined,
+): Promise<Ci.RunLogs> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      "/ci/runs/" +
+        seg(runId) +
+        (attempt === undefined ? "" : "/attempts/" + seg(attempt)) +
+        "/logs/claim",
+      {},
+    )
+  ).json<Ci.RunLogs>();
+}
+
+/** `POST /ci/runs/:id/attempts/:attempt/logs/built`: the claimed build's ZIP, `bytes` long. */
+async function runLogsBuilt(
+  access: CollabAccess,
+  repoId: number,
+  runId: number,
+  attempt: number,
+  settle: Ci.RunLogsSettle,
+): Promise<Ci.RunLogsBuilt> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      "/ci/runs/" + seg(runId) + "/attempts/" + seg(attempt) + "/logs/built",
+      settle,
+    )
+  ).json<Ci.RunLogsBuilt>();
+}
+
+/** `POST /ci/runs/:id/attempts/:attempt/logs/release`: the claimed build failed; its mark let go. */
+async function releaseRunLogs(
+  access: CollabAccess,
+  repoId: number,
+  runId: number,
+  attempt: number,
+  token: string,
+): Promise<void> {
+  await callRepo(
+    access,
+    repoId,
+    "POST",
+    "/ci/runs/" + seg(runId) + "/attempts/" + seg(attempt) + "/logs/release",
+    { token },
+  );
+}
+
 /** A run's jobs: one attempt's, or the latest's when `attempt` is absent. */
 interface JobListParams extends Repo.PageParams {
   readonly attempt?: number | undefined;
@@ -412,7 +472,10 @@ interface JobListParams extends Repo.PageParams {
 export type { CheckListParams, JobListParams, RerunWhich };
 export {
   approveRun,
+  claimRunLogs,
   jobLog,
+  releaseRunLogs,
+  runLogsBuilt,
   logDownloadPlan,
   logStored,
   logUpload,

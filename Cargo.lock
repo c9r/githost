@@ -517,6 +517,7 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "crc32fast",
+ "flate2",
  "githost-wire",
  "gix",
  "gix-archive",
@@ -527,6 +528,7 @@ dependencies = [
  "memchr",
  "memmap2",
  "pulldown-cmark",
+ "rawzip",
  "regex",
  "regex-syntax",
  "serde",

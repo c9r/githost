@@ -21,7 +21,6 @@ const CEILING: readonly string[] = [
   "search-ranking",
   // design-head's, on the release pages, approved by platform-lead.
   "uploading-assets",
-  "ci-log-download",
   "ci-live",
   // web-account's, approved by platform-lead (2026-12-15).
   // plat-web's, for design-head's dates on the commit page; asked of platform-lead (2026-12-15).

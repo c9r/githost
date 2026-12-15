@@ -8,6 +8,8 @@
 //! - `POST /repos/<repo>/receive`  JSON [`ReceiveReq`] -> JSON [`ReceiveRes`]
 //! - `POST /repos/<repo>/upload-pack` (header `x-githost-packs: key,key,...`), body: the client's
 //!   upload-pack request -> the upload-pack response (negotiation lines and side-band pack).
+//! - `POST /repos/<repo>/logs-zip` JSON `{key, jobs}` -> a CI run attempt's logs as one ZIP, written
+//!   to R2 as it's read (logzip.rs)
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -60,6 +62,7 @@ mod record;
 mod config;
 mod mirror;
 mod reclaim;
+mod logzip;
 #[cfg(test)]
 mod maintenance_bench;
 
@@ -158,9 +161,10 @@ fn with_grants(cfg: &Cfg, grants: HashMap<String, String>) -> Cfg {
 }
 
 /// A GET of `key` from the gateway's /internal: the request's token, and its grant for the key's
-/// storage prefix when it has one (another repository's: a fork's ancestors, a search's page).
+/// storage prefix when it has one (another repository's: a fork's ancestors, a search's page). A
+/// CI key (`ci/…`: a job's log) is opened one key at a time, by a grant for the whole key.
 pub(crate) fn internal_get(cfg: &Cfg, url: &str, key: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
-    let prefix = key.strip_prefix("search/").unwrap_or(key).split('/').next().unwrap_or("");
+    let prefix = if key.starts_with("ci/") { key } else { key.strip_prefix("search/").unwrap_or(key).split('/').next().unwrap_or("") };
     let r = ureq::get(url).header("x-githost-egress", &cfg.egress);
     match cfg.grants.get(prefix) {
         Some(g) => r.header("x-githost-grant", g),
@@ -552,6 +556,10 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             Ok(v) => respond_json(req, 200, &v),
             Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
         },
+        "logs-zip" => match logzip::build(cfg, &repo, &body) {
+            Ok(v) => respond_json(req, 200, &v),
+            Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
+        },
         "log" | "commits" | "tree" | "blob" | "highlight" | "diff" | "rawdiff" | "merge" | "tags" | "mergeability" | "hunks" | "suggest" | "dirs" | "tree-delta" | "push-hooks" => respond_api(req, api::handle(cfg, &repo, &action, &body)),
         _ => respond_json(req, 404, &serde_json::json!({"error": "not found"})),
     }
@@ -732,6 +740,9 @@ pub(crate) struct Upload<'a> {
     parts: Vec<serde_json::Value>,
     bytes: u64,
     done: bool,
+    /// The object's own grant (`x-githost-grant`), for a key the egress opens one key at a time (a
+    /// CI run's logs ZIP: logzip.rs); None for packs and archives, which the token alone opens.
+    grant: Option<String>,
 }
 
 impl<'a> Upload<'a> {
@@ -740,7 +751,22 @@ impl<'a> Upload<'a> {
     }
 
     fn with_part(cfg: &'a Cfg, base: &str, key: &str, part: usize) -> Self {
-        Upload { cfg, base: base.to_owned(), key: key.to_owned(), part, buf: Vec::new(), up: None, parts: Vec::new(), bytes: 0, done: false }
+        Upload { cfg, base: base.to_owned(), key: key.to_owned(), part, buf: Vec::new(), up: None, parts: Vec::new(), bytes: 0, done: false, grant: None }
+    }
+
+    /// The same upload, each of its requests carrying `grant` for its key.
+    pub(crate) fn with_grant(mut self, grant: &str) -> Self {
+        self.grant = Some(grant.to_owned());
+        self
+    }
+
+    /// `r` with this upload's credentials: the call's egress token, and the key's grant if any.
+    fn authed<B>(&self, r: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
+        let r = r.header("x-githost-egress", &self.cfg.egress);
+        match &self.grant {
+            Some(g) => r.header("x-githost-grant", g),
+            None => r,
+        }
     }
 
     /// Send the buffer as the next part, starting the multipart upload first if need be.
@@ -754,8 +780,8 @@ impl<'a> Upload<'a> {
             Some(up) => up.clone(),
             None => {
                 let started: Started = serde_json::from_str(
-                    &ureq::post(format!("{}/uploads", self.base))
-                        .header("x-githost-egress", &self.cfg.egress)
+                    &self
+                        .authed(ureq::post(format!("{}/uploads", self.base)))
                         .send_empty()?
                         .body_mut()
                         .read_to_string()?,
@@ -768,8 +794,8 @@ impl<'a> Upload<'a> {
         let n = self.parts.len() + 1;
         let tp = std::time::Instant::now();
         let part: serde_json::Value = serde_json::from_str(
-            &ureq::put(format!("{up}/{n}"))
-                .header("x-githost-egress", &self.cfg.egress)
+            &self
+                .authed(ureq::put(format!("{up}/{n}")))
                 .send(&self.buf[..])?
                 .body_mut()
                 .read_to_string()?,
@@ -785,7 +811,7 @@ impl<'a> Upload<'a> {
     pub(crate) fn finish(mut self) -> Res<u64> {
         match self.up.clone() {
             None => {
-                ureq::put(&self.base).header("x-githost-egress", &self.cfg.egress).send(&self.buf[..])?;
+                self.authed(ureq::put(&self.base)).send(&self.buf[..])?;
             }
             Some(up) => {
                 if !self.buf.is_empty() {
@@ -793,8 +819,7 @@ impl<'a> Upload<'a> {
                 }
                 let tc = std::time::Instant::now();
                 let _done = RunOnDrop(move || timing!("upload: complete in {:?}", tc.elapsed()));
-                ureq::post(format!("{up}/complete"))
-                    .header("x-githost-egress", &self.cfg.egress)
+                self.authed(ureq::post(format!("{up}/complete")))
                     .header("content-type", "application/json")
                     .send(&serde_json::to_vec(&self.parts)?[..])?;
             }
@@ -823,7 +848,7 @@ impl Write for Upload<'_> {
 impl Drop for Upload<'_> {
     fn drop(&mut self) {
         if !self.done && let Some(up) = &self.up {
-            ureq::delete(up).header("x-githost-egress", &self.cfg.egress).call().ok();
+            self.authed(ureq::delete(up)).call().ok();
         }
     }
 }

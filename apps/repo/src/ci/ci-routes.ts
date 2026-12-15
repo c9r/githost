@@ -21,8 +21,31 @@ const write = [principal, COLLAB];
 /** The runner before its jobs exist: its dispatch claims, or api passing them on (S(api, "ci.runner") on them). */
 const runner = [dispatch, service(["api"], "ci.runner")];
 
-/** RepoService's ci route: a job's log, under its dispatch's claims (passed on by api). */
+/** What a run attempt's logs download says it does, latest attempt or a given one. */
+const RUN_LOGS_SUMMARY =
+  "A run attempt's logs as one ZIP (actions:read), built on the first download: the Repo's claim (1; 404 until every job of the attempt finished, or for a run or attempt the caller can't read), then, for the download that takes the mark, EngineDomain's /logs/zip, which the Container builds reading each job's log through its egress (1), and the Repo's built or release (1); then a 302 to a presigned R2 GET valid 60 s where R2's S3 credentials are set, else the ZIP streamed from one R2 get (1). 202 with Retry-After while another download builds it; 410 once its logs expired.";
+
+/**
+ * RepoService's ci routes: a run attempt's logs as one ZIP, and a job's log, read on the caller's
+ * claims or uploaded under its dispatch's (each passed on by api).
+ */
 const CI_SERVICE_ROUTES: readonly Route[] = [
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/:repoId(\\d+)/runs/:runId(\\d+)/logs",
+    accepts: read,
+    subrequests: 4,
+    summary: RUN_LOGS_SUMMARY + " The run's latest attempt.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/:repoId(\\d+)/runs/:runId(\\d+)/attempts/:attempt(\\d+)/logs",
+    accepts: read,
+    subrequests: 4,
+    summary: RUN_LOGS_SUMMARY,
+  },
   {
     aspect: "ci",
     method: "GET",
@@ -266,6 +289,41 @@ const CI_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "One range of a job's stored log (actions:read through allows(): no Tenant call where the floor reads it): ?from=<byte> (0), at most 1 MiB, one EngineService /logs/range. {text, from, next, size}: text cut at a character, next the byte the following range starts at, or null at the end. 404 while the job has no log, 410 once it expired, 416 for from past its end.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/runs/:id(\\d+)/logs/claim",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "Where the latest attempt's logs ZIP stands, for RepoService's download (actions:read through allows()): Ci.RunLogs, built {key, bytes}, building {retryAfter}, or build: this caller took the mark, with the jobs whose logs are stored, a `log` grant naming exactly their keys and the ZIP's, and the token that settles it. 404 until every job of the attempt finished, or with no logs; 410 once they expired. A building mark past BUILD_TIMEOUT_MS is taken over.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/runs/:id(\\d+)/attempts/:attempt(\\d+)/logs/claim",
+    accepts: read,
+    subrequests: 1,
+    summary: "As /ci/runs/:id/logs/claim, for one attempt.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/runs/:id(\\d+)/attempts/:attempt(\\d+)/logs/built",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "{token, bytes}: the ZIP the claim's build wrote, marked built when the token still holds the mark (actions:read). Ci.RunLogsBuilt.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/runs/:id(\\d+)/attempts/:attempt(\\d+)/logs/release",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "{token}: the claim's build failed; the mark is let go when the token still holds it, so the next download builds (actions:read). 204.",
   },
   {
     aspect: "ci",

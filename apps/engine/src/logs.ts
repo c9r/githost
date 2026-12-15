@@ -5,11 +5,15 @@
 // repo: its scope's `keys` is the one log it may touch, bound by the grant's digest, and a put's
 // grant also writes its own repository (`write` is the grant's repo).
 //
+// A run attempt's logs as one ZIP are EngineDomain's (/logs/zip, built in the Container): zipOf
+// checks that call's `log` grant names exactly the ZIP's key and its jobs' logs, as the routes
+// here check theirs.
+//
 // Calls, each fixed: put 1; range 1; get 1.
 
 import type { IssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
-import type { Purpose } from "./engine.ts";
+import type { LogsZipJob, Purpose } from "./engine.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
 
 /** Most bytes one job's log stores: past it, the runner keeps the log's tail (GitHub's own cap). */
@@ -60,6 +64,14 @@ const INVALID_RANGE = "10039";
 
 /** A job log's key: `ci/<repo>/logs/<job id>`. */
 const LOG_KEY = /^ci\/([^/]+)\/logs\/[1-9][0-9]{0,15}$/;
+
+/** A run attempt's logs ZIP's key: `ci/<repo>/logs-zip/<run id>/<attempt>`. */
+const ZIP_KEY = /^ci\/([^/]+)\/logs-zip\/[1-9][0-9]{0,15}\/[1-9][0-9]{0,5}$/;
+
+/** Most jobs one logs ZIP holds: a run's own cap (repo's MAX_JOBS). */
+export const MAX_ZIP_JOBS = 256;
+/** Most characters of a job's name (repo's cap on a job's name). */
+const MAX_JOB_NAME = 255;
 
 const PURPOSES: readonly Purpose[] = ["log"];
 
@@ -178,4 +190,61 @@ export async function logGetRoute(
       [LOG_SIZE_HEADER]: String(found.size),
     },
   });
+}
+
+/** A logs ZIP to build, as its grant allows it: the ZIP's key and its jobs, in order. */
+export interface ZipPlan {
+  readonly key: string;
+  readonly jobs: readonly LogsZipJob[];
+}
+
+/** One job of a ZIP request, if it's one: a log's key under `repo`, a name, a time. */
+function zipJob(raw: unknown, repo: string): LogsZipJob | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const key: unknown = Reflect.get(raw, "key");
+  const name: unknown = Reflect.get(raw, "name");
+  const at: unknown = Reflect.get(raw, "at");
+  if (
+    typeof key !== "string" ||
+    LOG_KEY.exec(key)?.[1] !== repo ||
+    typeof name !== "string" ||
+    name.length > MAX_JOB_NAME ||
+    !isCount(at, Number.MAX_SAFE_INTEGER)
+  )
+    return undefined;
+  return { key, name, at };
+}
+
+/**
+ * POST /logs/zip's body (LogsZipRequest), checked against its verified `log` grant: one that
+ * writes its own repository, whose scope's keys are exactly the ZIP's key and each job's log key,
+ * every one under that repository. So a grant repo minted for one attempt's ZIP reads those logs
+ * and writes that ZIP, and nothing else. 400 for a body that isn't one; 403 for keys the grant
+ * doesn't name.
+ */
+export function zipOf(v: Verified, body: unknown): ZipPlan {
+  const repo = v.claim.repo;
+  if (v.claim.write !== repo) throw outside("The grant writes no logs ZIP");
+  const key: unknown = Reflect.get(Object(body), "key");
+  if (typeof key !== "string" || ZIP_KEY.exec(key)?.[1] !== repo)
+    throw bad("Not this repository's logs ZIP key");
+  const raw: unknown = Reflect.get(Object(body), "jobs");
+  if (!Array.isArray(raw) || raw.length > MAX_ZIP_JOBS)
+    throw bad(`A logs ZIP takes 0 to ${String(MAX_ZIP_JOBS)} jobs`);
+  const jobs: LogsZipJob[] = [];
+  for (const r of raw) {
+    const job = zipJob(r, repo);
+    if (job === undefined) throw bad("Not a job's log of this repository");
+    jobs.push(job);
+  }
+  const named = new Set([key, ...jobs.map((j) => j.key)]);
+  const scoped = new Set(v.scope.keys);
+  if (
+    named.size !== jobs.length + 1 ||
+    scoped.size !== v.scope.keys.length ||
+    named.size !== scoped.size ||
+    ![...named].every((k) => scoped.has(k))
+  )
+    throw outside("The ZIP and its logs aren't the grant's keys");
+  return { key, jobs };
 }
