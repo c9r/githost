@@ -176,9 +176,8 @@ const ADMIN: readonly Row[] = [
     check:
       "The tree mirror's state is for administrators only (403), behind E-10.",
     system: null,
-    status: "missing",
-    how:
-      UNPORTED + "; the system has no tree mirror, so declining it is likely.",
+    status: "declined",
+    how: "Declined by plat-pack: the system has no tree mirror. Code reads go to EngineDomain under repo's code grant (/code/:action), nothing is mirrored, so there is no state to read and no route to authorize.",
     owner: "plat-pack",
   },
   // ---- GET /api/admin/repos/:r/reclaim ----
@@ -385,8 +384,8 @@ const ADMIN: readonly Row[] = [
     check:
       "The dev storage door (/api/dev/r2) answers only with DEV_CLOCK set and the acceptance token, and puts only keys shaped packs/<repo>/<id>.pack.",
     system: null,
-    status: "missing",
-    how: "The system has no dev storage door at all; nothing to guard, so declining it is likely.",
+    status: "declined",
+    how: "Declined by plat-pack: the system has no dev storage door. Its tests and the battery store packs only through the real paths (a push, EngineService's put under a grant); a door added later carries main's two checks.",
     owner: "plat-pack",
   },
 ];
@@ -394,6 +393,7 @@ const ADMIN: readonly Row[] = [
 /** A row of the engine part: main's location is under apps/gateway/src/ unless it names crates/. */
 /** Each helper-built row's anchor (parity.ts Row.anchor), by id: text at or near its system line. */
 const ANCHORS: Readonly<Record<string, string>> = {
+  "E-82": "const orphans = aged.filter((k) => !named.has(k));",
   "E-98": "await hashing.write(value);",
   "E-97": "...(own.cpuMs !== undefined ? { cpuMs: own.cpuMs } : {}),",
   "E-69": "PacksSql.selectCollect(sql) !== undefined",
@@ -674,8 +674,8 @@ const ENGINE: readonly Row[] = [
     "engine-up.ts:25",
     "A local engine that isn't up is a 503 with Retry-After.",
     null,
-    "missing",
-    "Its fetch throws, and the caller gets a 500; local development only.",
+    "declined",
+    "Declined by plat-pack: local development only. In production a Container that isn't up is E-48's 503 with Retry-After; locally serve:system starts the native engine before the Workers and reports when it dies, so a 500 there is the developer's signal, not a client's.",
   ),
   e(
     50,
@@ -856,8 +856,8 @@ const ENGINE: readonly Row[] = [
     "packstore.ts:156",
     "The merge cap is 4 GiB unless the operator sets REPACK_MAX_BYTES.",
     null,
-    "missing",
-    "The system's cap is a constant (apps/repo/src/packs/plan.ts): an operator who sized a small engine disk can't lower it. Declining is reasonable if classes are sized by it, with the reason.",
+    "declined",
+    "Declined by plat-pack: the merge cap is no longer a free knob. stream-plan.test holds MAX_STREAM_PACKS \u00d7 REPACK_MAX_BYTES within MAX_STREAM_BYTES, and stream-cost.test holds that within each stream Worker's cpuMs; an operator override would step outside both unseen. Engine classes are sized by objects and bytes (engine-size.ts); a smaller disk is a change to the constant, where the tests check it.",
   ),
   e(
     69,
@@ -972,8 +972,8 @@ const ENGINE: readonly Row[] = [
     "repo.ts:3970",
     "Garbage a live export snapshot lists waits for the export.",
     null,
-    "missing",
-    "Moot while export isn't ported; it comes back with export, or is declined with it.",
+    "declined",
+    "Declined by plat-pack: export isn't ported, and the pin is part of export. Whoever ports it makes collect wait for a live snapshot's keys, as main's pinnedUntil does; until then nothing can pin.",
   ),
   e(
     81,
@@ -989,9 +989,9 @@ const ENGINE: readonly Row[] = [
     "validation",
     "repo.ts:3908",
     "A daily sweep lists R2 packs no row names, older than a day, and collects them.",
-    null,
-    "missing",
-    "The system records a receive's key before its put, so pushes leave none, but nothing collects an object a lost job wrote (a repack's or rewrite's output whose report never came: E2), and it stays forever. Port the sweep or show every writer records its key first.",
+    "apps/repo/src/packs/orphans-ops.ts:112",
+    "same",
+    "",
   ),
   e(
     83,
