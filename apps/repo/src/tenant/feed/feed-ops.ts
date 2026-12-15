@@ -76,6 +76,7 @@ function events(
     const rows = FeedSql.eventsPage(context.sql, {
       before,
       actorId: q.actorId,
+      repoId: q.repoId,
       rank,
       limit: STEP,
     });
@@ -100,7 +101,12 @@ function events(
 function tail(
   context: Tenant.Context,
   reader: Directory.Reader,
-  q: { readonly after: number; readonly limit: number },
+  q: {
+    readonly after: number;
+    readonly limit: number;
+    readonly actorId: number | null;
+    readonly repoId: number | null;
+  },
   now: number,
 ): { events: Feed.Item[]; cursor: string | null; head: number } {
   if (q.after < FeedSql.selectLowSeq(context.sql) - 1)
@@ -118,6 +124,8 @@ function tail(
   while (scanned < MAX_SCAN) {
     const rows = FeedSql.eventsAfter(context.sql, {
       after: head,
+      actorId: q.actorId,
+      repoId: q.repoId,
       rank,
       limit: STEP,
     });
@@ -285,7 +293,12 @@ async function pull(
         const t = tail(
           context,
           reader,
-          { after: q.after, limit: q.limit },
+          {
+            after: q.after,
+            limit: q.limit,
+            actorId: q.actorId,
+            repoId: q.repoId,
+          },
           now,
         );
         return { ...t, ...ranked };
@@ -293,7 +306,12 @@ async function pull(
       const page = events(
         context,
         reader,
-        { cursor: q.cursor, limit: q.limit, actorId: null },
+        {
+          cursor: q.cursor,
+          limit: q.limit,
+          actorId: q.actorId,
+          repoId: q.repoId,
+        },
         now,
       );
       return {
