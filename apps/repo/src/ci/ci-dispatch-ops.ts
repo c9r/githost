@@ -95,13 +95,64 @@ const APPROVAL_JOB = "(approval)";
 function forkAuthorOf(
   sql: Repo.Context["sql"],
   ref: Dispatch.Ref,
-): Repo.Actor | null {
+): Acts.Def | null {
   const d = CiDispatchSql.select(sql, ref);
   const pr = d?.body.pr;
   if (d === undefined || pr?.fork !== true || d.body.rerun !== undefined)
     return null;
-  const issue = IssuesSql.select(sql, repoId, pr.number);
-  return issue?.author ?? null;
+  return ActsSql.select(sql, PullsSql.selectAct(sql, pr.number));
+}
+
+/** Which of a commit's workflow files run as the repository's own, with its secrets. */
+interface Own {
+  readonly paths: ReadonlySet<string>;
+  /** A proposal's: it changes something whoever pushed it may not, so none of its files does. */
+  readonly outside: boolean;
+}
+
+/**
+ * The act that put `body`'s commit on the ref it runs at: a proposal's push, else the ref's; nobody's
+ * when none is recorded there. Never who started the run: starting one doesn't vouch for its commit.
+ */
+function broughtBy(sql: Repo.Context["sql"], body: Dispatch.Body): Acts.Def {
+  const { pr, sha } = body;
+  if (pr !== undefined && pr.headRef === Pulls.proposalRef(pr.number))
+    return PullsSql.selectHeadAct(sql, pr.number, sha) ?? Acts.nobody;
+  const ref =
+    pr === undefined || isTarget(body) ? body.ref : "refs/heads/" + pr.headRef;
+  const pushed = RefsSql.selectPushAct(sql, ref, sha);
+  if (pushed !== undefined) return pushed;
+  // An annotated tag's log names the tag, and the run its commit.
+  return RefsSql.select(sql, ref)?.peeled === sha
+    ? RefsSql.lastMover(sql, ref)
+    : Acts.nobody;
+}
+
+/**
+ * What it takes to say which of `body`'s workflow files are the repository's own (ownFiles): null when
+ * all of them are, or none, without asking. A fork's are never; the default branch's at its tip are,
+ * and so are a merge queue group's, whose every change its enqueuer could land.
+ */
+interface Judged {
+  readonly all: boolean;
+  readonly may: (path: string) => boolean;
+  /** It's a proposal, which a push limited to some folders isn't refused for leaving. */
+  readonly beyond: boolean;
+}
+
+function judgedBy(context: Repo.Context, body: Dispatch.Body): Judged | null {
+  const { sql, entity } = context;
+  if (body.pr?.fork === true && !isTarget(body)) return null;
+  const tip = RefsSql.select(sql, "refs/heads/" + entity.defaultBranch)?.oid;
+  const act = broughtBy(sql, body);
+  const scopes = Acts.pathScopesOf(act);
+  return {
+    all: body.sha === tip || CiDispatchSql.isGroupRef(body.ref),
+    may: (path) => pathsAllowed(scopes, [path], true).ok,
+    beyond:
+      act.credential.paths.length > 0 &&
+      body.pr?.headRef === Pulls.proposalRef(body.pr?.number ?? 0),
+  };
 }
 
 /**

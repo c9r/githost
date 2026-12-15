@@ -164,7 +164,6 @@ function pageOf<T>(
 
 async function writesHere(
   access: Repo.ContextAccess,
-  actor: Repo.Actor,
 ): Promise<boolean> {
   try {
     return true;

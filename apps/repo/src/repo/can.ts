@@ -700,16 +700,12 @@ async function allows(
   await canAs(access, subjectOf(access), action, params, false);
 }
 
-/**
- * can() for an account that isn't the caller: queued work acting as whoever armed it (merge/auto as
- * its enabler). `access` carries no claims, so no token or seal's grant version is checked (they
- * were when it was armed); the role, the Tenant's grant and protection are, as they stand now.
- */
 function canStill(
   access: Repo.ContextAccess,
   act: Acts.Def,
   action: Action,
   params: CanParams = {},
+  chain: readonly Repo.AccountId[] = [],
 ): Promise<CanAnswer> {
   return canAs(
     { ...access, claims: undefined, iss: undefined },
@@ -718,7 +714,7 @@ function canStill(
       ownerId: act.ownerId,
       login: act.login,
       kind: act.ownerId === null ? "user" : "agent",
-      chain: [],
+      chain,
     },
     action,
     params,
