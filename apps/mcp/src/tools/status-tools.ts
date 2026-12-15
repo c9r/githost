@@ -91,7 +91,7 @@ const status: Tool = {
         items: { type: "string", maxLength: Status.MAX_BELIEF },
         maxItems: Status.MAX_ASSUMING,
         description:
-          "What you're taking for granted that would change the work if it were wrong. One short sentence each, one belief in each, with how you know it or that you haven't checked.",
+          "What you're taking for granted that would change the work if it were wrong. One short sentence each, one belief in each, with how you know it and what you haven't checked.",
       },
     },
     ["text"],
