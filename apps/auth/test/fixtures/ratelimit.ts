@@ -107,7 +107,7 @@ const RATELIMIT_FIXTURES = {
     name: "a front resolves owner/name at the owner",
     method: "GET",
     route: "/agents/:name",
-    path: "/agents/helper",
+    path: "/agents/scout",
     account: "person",
     caller: { kind: "service", iss: "api", purpose: "resolve", for: null },
     body: null,
@@ -115,8 +115,8 @@ const RATELIMIT_FIXTURES = {
     answer: {
       accountId: ACCOUNTS.agent,
       ownerId: ACCOUNTS.person,
-      name: "helper",
-      login: "mona/helper",
+      name: "scout",
+      login: "mona/scout",
       revoked: false,
     },
     match: ["accountId", "ownerId", "name", "login", "revoked"],
@@ -130,7 +130,7 @@ const RATELIMIT_FIXTURES = {
     caller: { kind: "service", iss: "api", purpose: "resolve", for: null },
     body: null,
     status: 404,
-    answer: { type: "not-found", message: "Not found" },
+    answer: { type: "not-found", message: "Not Found" },
     match: ["type", "message"],
   } satisfies Fixture<null, Agents.Key>,
 };

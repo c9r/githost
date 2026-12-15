@@ -1,13 +1,21 @@
-// The agents aspect's ops, the grant part: an agent's grant at its own object, made with the agent
+// The agents aspect's ops. First an agent's grant: an agent's grant at its own object, made with the agent
 // at version 0 and only ever narrowed after, each change delivered whole to the agent's home Tenant
 // on the Account stream before it answers (system-design.md, claims). Every narrowing bumps the
 // version, so a seal minted before it is refused at repo (401 grant-stale).
+import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import { HttpError } from "@githost/lib/http-error";
-import type * as Account from "../account/account.ts";
+import { reads } from "@githost/directory/d1";
+import { takeIdBlock } from "@githost/directory/accounts";
+import * as AccountClient from "../account/account-client.ts";
 import * as AccountOps from "../account/account-ops.ts";
+import * as Account from "../account/account.ts";
+import { validAgentName } from "../account/names.ts";
+import * as CredentialClient from "../credential/credential-client.ts";
+import type * as Credential from "../credential/credential.ts";
+import { signService } from "../sign.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
-import * as Agents from "./agents.ts";
 import * as AgentsSql from "./agents-sql.ts";
+import * as Agents from "./agents.ts";
 
 const invalid = (message: string): HttpError =>
   new HttpError({ status: 422, type: "invalid", message });
@@ -177,8 +185,232 @@ function sealGrantVersion(
   return view.version;
 }
 
+// ---- At an owner's object (design/account.md, "Agents"): making an owned agent and listing them.
+// The name is held here, among the owner's live agents, before anything else; the id comes from the
+// owner's block (a new one from the directory once per BLOCK_SIZE agents); the agent is then
+// constructed at its own object, with its grant, and given its first token.
+//
+// A construction that stops partway leaves its row held (made 0): a retry with the same name and
+// creator picks the same id up and finishes it, since the agent's POST / and its first token are
+// each safe to repeat (409 constructed is taken as done; a second first token is only a token).
+//
+// Interleaving: the awaits are the directory's block, the agent's construction and its token. The
+// name is checked and held in one synchronous stretch, and re-checked after the block's await.
+
+const forbidden = (): HttpError =>
+  new HttpError({ status: 403, message: "Forbidden" });
+
+/** Most agents one page lists, and the page when none is asked. */
+const MAX_PAGE = 100;
+const DEFAULT_PAGE = 30;
+
+/** The first token an agent is made with: full, named for what it is. */
+const FIRST_TOKEN: Credential.TokenCreateBody = {
+  name: "first",
+  full: true,
+  permissions: {},
+  repositories: "all",
+  refs: null,
+  paths: null,
+  expiresAt: null,
+};
+
+/** POST /agents' body. */
+function parseAgentCreateBody(body: unknown, now: number): Agents.CreateBody {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { name, displayName, budget, grant } = body;
+  if (typeof name !== "string" || !validAgentName(name))
+    throw invalid("name: letters, digits, '.', '_' and '-', at most 39");
+  if (
+    displayName !== null &&
+    (typeof displayName !== "string" || displayName.length > Account.MAX_NAME)
+  )
+    throw invalid("displayName: null or at most " + Account.MAX_NAME);
+  if (budget !== null)
+    throw invalid("budget: an allotment comes from an agent creator only");
+  return {
+    name,
+    displayName,
+    budget: null,
+    grant: grant === null ? null : parseGrant(grant, now),
+  };
+}
+
+/**
+ * Who makes an agent of this owner. A person makes their own. An organization's owners, and an
+ * owner's agents making children, come with the tree aspect (the Tenant's role; the creator's own
+ * grant); until then they're refused.
+ */
+function requireCreator(access: Account.ContextAccess): number {
+  const { entity } = access.context;
+  if (entity.type !== "User" || !AccountOps.isSelf(access)) throw forbidden();
+  return entity.accountId;
+}
+
+function keyOf(owner: Account.Val, agent: AgentsSql.Owned): Agents.Key {
+  return {
+    accountId: agent.accountId,
+    ownerId: owner.accountId,
+    name: agent.name,
+    login: owner.login + "/" + agent.name,
+    revoked: agent.revokedAt !== null,
+  };
+}
+
+/** The next id for an agent of this owner: from its block, taking a new block when it's spent. */
+async function nextId(context: Account.Context): Promise<number> {
+  const id = AgentsSql.takeId(context.sql);
+  if (id !== undefined) return id;
+  const block = await takeIdBlock(
+    {
+      reads: reads(context.env.directory),
+      expected: DIRECTORY_MIGRATIONS.length,
+    },
+    context.entity.accountId,
+  );
+  if (block === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "This owner isn't a live account",
+    });
+  // After the await: another creation may have set a block meanwhile; this one is newer either way.
+  AgentsSql.setBlock(context.sql, block.first, block.last);
+  const taken = AgentsSql.takeId(context.sql);
+  if (taken === undefined) throw new Error("a fresh id block had no ids");
+  return taken;
+}
+
+/** POST /agents: make an owned agent, with its grant and its first token. */
+async function createAgent(
+  access: Account.ContextAccess,
+  body: Agents.CreateBody,
+  now: number,
+): Promise<Agents.Created> {
+  const { context, rid } = access;
+  const creatorId = requireCreator(access);
+  const owner = context.entity;
+  const login = owner.login + "/" + body.name;
+  let held = AgentsSql.selectLiveByName(context.sql, body.name);
+  if (held !== undefined && (held.made || held.creatorId !== creatorId))
+    throw new HttpError({
+      status: 422,
+      type: "already_exists",
+      message: login + " already exists",
+    });
+  if (held === undefined) {
+    if (AgentsSql.selectLiveCount(context.sql) >= Agents.MAX_AGENTS)
+      throw invalid("An owner has at most " + Agents.MAX_AGENTS + " agents");
+    const accountId = await nextId(context);
+    // After the await: the name may have been taken meanwhile.
+    if (AgentsSql.selectLiveByName(context.sql, body.name) !== undefined)
+      throw new HttpError({
+        status: 422,
+        type: "already_exists",
+        message: login + " already exists",
+      });
+    held = AgentsSql.insertOwned(context.sql, {
+      accountId,
+      name: body.name,
+      displayName: body.displayName ?? body.name,
+      creatorId,
+      createdAt: now,
+    });
+  }
+  const agentRef: Account.Ref = { accountId: held.accountId };
+  const construct = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "create",
+    aud: ["auth"],
+    acting: { for: owner.accountId },
+    rid,
+  });
+  try {
+    await AccountClient.createAccount(
+      { AccountDomain: context.env.AccountDomain, token: construct },
+      agentRef,
+      {
+        accountId: held.accountId,
+        login,
+        type: "Bot",
+        name: held.displayName,
+        ownerId: owner.accountId,
+        grant: body.grant,
+      },
+    );
+  } catch (error) {
+    if (!(error instanceof HttpError && error.status === 409)) throw error;
+  }
+  const issue = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "issue",
+    aud: ["auth"],
+    acting: { for: held.accountId },
+    rid,
+  });
+  const token = await CredentialClient.createToken(
+    { AccountDomain: context.env.AccountDomain, token: issue },
+    agentRef,
+    FIRST_TOKEN,
+  );
+  const made = AgentsSql.markMade(context.sql, held.accountId) ?? held;
+  return { agent: keyOf(context.entity, made), token };
+}
+
+/** The owner itself, or a front acting on it, may list and resolve its agents. */
+function requireOwnerReader(access: Account.ContextAccess): void {
+  if (!AccountOps.isSelf(access)) throw forbidden();
+}
+
+/** GET /agents?after=&limit=: a page of the owner's agents by name. */
+function listAgents(
+  access: Account.ContextAccess,
+  params: URLSearchParams,
+): Agents.Page {
+  requireOwnerReader(access);
+  const { context } = access;
+  const limitText = params.get("limit");
+  const limit = limitText === null ? DEFAULT_PAGE : Number(limitText);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE)
+    throw invalid("limit: 1 to " + MAX_PAGE);
+  const rows = AgentsSql.pageOwned(context.sql, params.get("after"), limit);
+  const page = rows.slice(0, limit);
+  return {
+    agents: page.map((agent) => ({
+      key: keyOf(context.entity, agent),
+      displayName: agent.displayName,
+      createdAt: agent.createdAt,
+      creatorId: agent.creatorId,
+      // An organization's creators who left come with whichMembers (the tree aspect).
+      creatorLeft: false,
+      // Session, usage and budget come with their aspects.
+      session: { state: "none", since: null, session: null },
+      usage: null,
+      budget: null,
+    })),
+    next: rows.length > limit ? (page.at(-1)?.name ?? null) : null,
+    total: AgentsSql.selectLiveCount(context.sql),
+  };
+}
+
+/** GET /agents/:name: the live agent the name names. Anything else is the one 404. */
+function resolveAgent(access: Account.ContextAccess, name: string): Agents.Key {
+  const agent = AgentsSql.selectLiveByName(access.context.sql, name);
+  if (agent === undefined || !agent.made)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  return keyOf(access.context.entity, agent);
+}
+
 export {
   constructGrant,
+  createAgent,
+  listAgents,
+  parseAgentCreateBody,
+  resolveAgent,
   excessOf,
   getGrant,
   parseGrant,

@@ -31,9 +31,9 @@ const personPublic: Account.PublicView = {
 const agentVal: Account.Val = {
   ...personVal,
   accountId: ACCOUNTS.agent,
-  login: "mona/helper",
+  login: "mona/scout",
   type: "Bot",
-  name: "helper",
+  name: "scout",
   ownerId: ACCOUNTS.person,
 };
 
@@ -132,9 +132,9 @@ const ACCOUNT_FIXTURES = {
     },
     body: {
       accountId: ACCOUNTS.agent,
-      login: "mona/helper",
+      login: "mona/scout",
       type: "Bot",
-      name: "helper",
+      name: "scout",
       ownerId: ACCOUNTS.person,
       grant: null,
     },
@@ -142,9 +142,9 @@ const ACCOUNT_FIXTURES = {
     answer: {
       ...personVal,
       accountId: ACCOUNTS.agent,
-      login: "mona/helper",
+      login: "mona/scout",
       type: "Bot",
-      name: "helper",
+      name: "scout",
       ownerId: ACCOUNTS.person,
     },
     match: ["accountId", "type", "ownerId"],

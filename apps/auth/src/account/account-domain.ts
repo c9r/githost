@@ -189,6 +189,12 @@ class AccountDomain extends DurableObject<Env> {
         return await RateLimitDomain.getRate(access);
       case "PUT /rate":
         return await RateLimitDomain.putRate(access, request);
+      case "POST /agents":
+        return await AgentsDomain.postAgents(access, request);
+      case "GET /agents":
+        return AgentsDomain.getAgents(access, url);
+      case "GET /agents/:name":
+        return AgentsDomain.getAgent(access, params["name"] ?? "");
       case "GET /grant":
         return AgentsDomain.getGrant(access);
       case "PUT /grant":
