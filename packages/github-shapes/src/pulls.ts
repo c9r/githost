@@ -1,0 +1,425 @@
+// GitHub's pull request, review, review comment and review thread JSON (docs/api/v3.md), from
+// Repo's own values (apps/repo's Pulls.Val, ReviewVal, ReviewCommentVal, ReviewThreadVal). Our
+// additions are extra fields only. The Facts interfaces name exactly the fields read here.
+import { nodeId } from "./ids.ts";
+import {
+  labelShape,
+  milestoneShape,
+  reactionsShape,
+  type IssueFacts,
+  type ReactionCountsFacts,
+} from "./issues.ts";
+import {
+  actor,
+  person,
+  repoApiUrl,
+  repoPageUrl,
+  type ActorFacts,
+  type RepoNaming,
+  type Shaping,
+} from "./people.ts";
+import { iso, textOrNull } from "./time.ts";
+
+export type MergeMethod = "merge" | "squash" | "rebase";
+
+/** Pulls.Branch: one side of a pull. */
+export interface BranchFacts {
+  readonly ref: string;
+  readonly oid: string;
+  readonly repoId: number;
+}
+
+/** Pulls.Head: the head side; `goneAt` is when the fork holding it was deleted. */
+export interface HeadFacts extends BranchFacts {
+  readonly goneAt: number | null;
+}
+
+/** Pulls.Val. */
+export interface PullFacts {
+  readonly number: number;
+  readonly head: HeadFacts;
+  readonly base: BranchFacts;
+  readonly draft: boolean;
+  readonly issue: IssueFacts;
+  readonly merged: {
+    readonly at: number;
+    readonly by: ActorFacts;
+    readonly oid: string;
+    readonly method: MergeMethod;
+  } | null;
+  readonly mergeable: "clean" | "conflicting" | "unknown";
+  readonly reviewState: "none" | "commented" | "approved" | "changes_requested";
+  readonly waitingOn: {
+    readonly kind: "author" | "reviewers" | "merger" | "nobody";
+    readonly accounts: readonly number[];
+  };
+  readonly requestedReviewers: readonly number[];
+  readonly autoMerge: {
+    readonly enabledBy: ActorFacts;
+    readonly method: MergeMethod;
+    readonly commitTitle: string | null;
+    readonly commitMessage: string | null;
+  } | null;
+  readonly authorRelation:
+    | "owner"
+    | "member"
+    | "collaborator"
+    | "contributor"
+    | "first-time"
+    | "none";
+  readonly commits: number;
+  readonly reviewComments: number;
+  readonly queue: {
+    readonly position: number;
+    readonly state: "queued" | "building" | "landing" | "failed";
+    readonly enqueuedAt: number;
+  } | null;
+  readonly queueRequired: boolean;
+  readonly sessions:
+    | readonly {
+        readonly sessionId: string;
+        readonly agentId: number;
+        readonly attachedAt: number;
+      }[]
+    | null;
+}
+
+/** A fork a pull's head is in: its names, and its owner's account id. */
+export interface ForkNaming extends RepoNaming {
+  readonly ownerId: number;
+  /** Absent: shown private, as the gateway showed every head and base repository. */
+  readonly private?: boolean | undefined;
+}
+
+/** What a pull's shape needs besides the Shaping every shape takes. */
+export interface PullShaping extends Shaping {
+  /** This repository's visibility (absent: private, as the gateway showed it). */
+  readonly private?: boolean | undefined;
+  /**
+   * A head fork by its repository id, from the front's directory read. Undefined only for a fork
+   * that was deleted (the head's `goneAt` set) and that the directory no longer names.
+   */
+  readonly forks: (repoId: number) => ForkNaming | undefined;
+}
+
+/** Pulls.ReviewVal. */
+export interface ReviewFacts {
+  readonly reviewId: number;
+  readonly pull: number;
+  readonly author: ActorFacts;
+  readonly state:
+    | "PENDING"
+    | "COMMENTED"
+    | "APPROVED"
+    | "CHANGES_REQUESTED"
+    | "DISMISSED";
+  readonly body: string;
+  readonly commitOid: string;
+  readonly submittedAt: number | null;
+}
+
+export type DiffSide = "LEFT" | "RIGHT";
+
+/** Pulls.ReviewCommentVal. */
+export interface ReviewCommentFacts {
+  readonly commentId: number;
+  readonly pull: number;
+  readonly reviewId: number | null;
+  readonly author: ActorFacts;
+  readonly body: string;
+  readonly path: string;
+  readonly line: number | null;
+  readonly side: DiffSide;
+  readonly startLine: number | null;
+  readonly startSide: DiffSide | null;
+  readonly commitOid: string;
+  readonly originalCommitOid: string;
+  readonly originalLine: number;
+  readonly originalStartLine: number | null;
+  readonly diffHunk: string;
+  readonly inReplyTo: number | null;
+  readonly reactions: ReactionCountsFacts;
+  readonly createdAt: number;
+  readonly updatedAt: number | null;
+}
+
+/** Pulls.ReviewThreadVal. */
+export interface ReviewThreadFacts {
+  readonly threadId: number;
+  readonly pull: number;
+  readonly path: string;
+  readonly resolved: { readonly at: number; readonly by: ActorFacts } | null;
+  readonly outdated: boolean;
+  readonly comments: readonly ReviewCommentFacts[];
+}
+
+const short = (ref: string) => ref.replace(/^refs\/heads\//, "");
+
+const ASSOCIATION = {
+  owner: "OWNER",
+  member: "MEMBER",
+  collaborator: "COLLABORATOR",
+  contributor: "CONTRIBUTOR",
+  "first-time": "FIRST_TIME_CONTRIBUTOR",
+  none: "NONE",
+} as const;
+
+/** GitHub's short repository object on a pull's head and base. */
+function branchRepo(
+  origin: string,
+  r: RepoNaming,
+  isPrivate: boolean,
+  fork: boolean,
+) {
+  return {
+    name: r.name,
+    full_name: `${r.owner}/${r.name}`,
+    url: repoApiUrl(origin, r),
+    html_url: repoPageUrl(origin, r),
+    private: isPrivate,
+    fork,
+  };
+}
+
+/** The head side: this repository's branch, or a fork's (repo null once the fork is gone). */
+function headShape(s: PullShaping, p: PullFacts) {
+  const ref = short(p.head.ref);
+  if (p.head.repoId === s.repo.id)
+    return {
+      label: ref,
+      ref,
+      sha: p.head.oid,
+      user: actor(s, p.issue.author),
+      repo: branchRepo(s.origin, s.repo, s.private ?? true, false),
+    };
+  const fork = s.forks(p.head.repoId);
+  if (fork === undefined) {
+    if (p.head.goneAt === null)
+      throw new Error(
+        `pull ${p.number}: the head's repository ${p.head.repoId} is not named`,
+      );
+    return { label: ref, ref, sha: p.head.oid, user: null, repo: null };
+  }
+  return {
+    label: `${fork.owner}:${ref}`,
+    ref,
+    sha: p.head.oid,
+    user: person(s, fork.ownerId),
+    repo:
+      p.head.goneAt === null
+        ? branchRepo(s.origin, fork, fork.private ?? true, true)
+        : null,
+  };
+}
+
+/** GitHub's merge queue entry state, from Repo's. */
+const entryState = (state: "queued" | "building" | "landing" | "failed") =>
+  state === "failed"
+    ? "UNMERGEABLE"
+    : state === "landing"
+      ? "LOCKED"
+      : "QUEUED";
+
+export function pullShape(s: PullShaping, p: PullFacts) {
+  const i = p.issue;
+  const api = repoApiUrl(s.origin, s.repo);
+  const page = repoPageUrl(s.origin, s.repo);
+  const url = `${api}/pulls/${p.number}`;
+  const assignees = i.assignees.map((id) => person(s, id));
+  const merged = p.merged !== null;
+  return {
+    url,
+    id: p.number,
+    node_id: nodeId("PullRequest", s.repo, p.number),
+    html_url: `${page}/pull/${p.number}`,
+    diff_url: `${page}/pull/${p.number}.diff`,
+    patch_url: `${page}/pull/${p.number}.patch`,
+    issue_url: `${api}/issues/${p.number}`,
+    commits_url: `${url}/commits`,
+    review_comments_url: `${url}/comments`,
+    review_comment_url: `${api}/pulls/comments{/number}`,
+    comments_url: `${api}/issues/${p.number}/comments`,
+    number: p.number,
+    state: i.state,
+    locked: i.locked,
+    title: i.title,
+    user: actor(s, i.author),
+    body: textOrNull(i.body),
+    labels: i.labels.map((l) => labelShape(s, l)),
+    milestone: i.milestone === null ? null : milestoneShape(s, i.milestone),
+    active_lock_reason: null,
+    created_at: iso(i.createdAt),
+    updated_at: iso(i.updatedAt),
+    closed_at: iso(i.closedAt),
+    merged_at: iso(p.merged?.at),
+    merge_commit_sha: p.merged?.oid ?? null,
+    assignee: assignees[0] ?? null,
+    assignees,
+    requested_reviewers: p.requestedReviewers.map((id) => person(s, id)),
+    requested_teams: [],
+    head: headShape(s, p),
+    base: {
+      label: short(p.base.ref),
+      ref: short(p.base.ref),
+      sha: p.base.oid,
+      user: null,
+      repo: branchRepo(s.origin, s.repo, s.private ?? true, false),
+    },
+    author_association: ASSOCIATION[p.authorRelation],
+    draft: p.draft,
+    merged,
+    mergeable: merged
+      ? null
+      : p.mergeable === "unknown"
+        ? null
+        : p.mergeable === "clean",
+    rebaseable: null,
+    mergeable_state: merged
+      ? "unknown"
+      : p.draft
+        ? "draft"
+        : p.mergeable === "conflicting"
+          ? "dirty"
+          : p.mergeable,
+    merged_by: p.merged === null ? null : actor(s, p.merged.by),
+    comments: i.comments,
+    review_comments: p.reviewComments,
+    maintainer_can_modify: false,
+    commits: p.commits,
+    additions: null,
+    deletions: null,
+    changed_files: null,
+    // Ours: the reviews' outcome so far, the ref git fetches the head from, how it merged, and
+    // whose move it is.
+    review_state: p.reviewState,
+    source: `refs/pull/${p.number}/head`,
+    merge_method: p.merged?.method ?? null,
+    waiting_on: {
+      kind: p.waitingOn.kind,
+      logins: p.waitingOn.accounts.map((id) => s.people(id).login),
+    },
+    // Ours: provenance, the agent sessions that produced the pull's commits (single-pull reads).
+    ...(p.sessions === null
+      ? {}
+      : {
+          provenance: {
+            sessions: p.sessions.map((x) => {
+              const a = s.people(x.agentId);
+              return {
+                id: x.sessionId,
+                pushed_by: { login: a.login, id: a.id },
+                attached_at: iso(x.attachedAt),
+              };
+            }),
+          },
+        }),
+    auto_merge:
+      p.autoMerge === null
+        ? null
+        : {
+            enabled_by: actor(s, p.autoMerge.enabledBy),
+            merge_method: p.autoMerge.method,
+            commit_title: p.autoMerge.commitTitle,
+            commit_message: p.autoMerge.commitMessage,
+          },
+    // Ours (GitHub has these in GraphQL only): whether the base merges through a queue, and this
+    // pull's entry in it.
+    merge_queue_required: p.queueRequired,
+    merge_queue_entry:
+      p.queue === null || merged
+        ? null
+        : {
+            pull_number: p.number,
+            position: p.queue.position,
+            state: entryState(p.queue.state),
+            enqueued_at: iso(p.queue.enqueuedAt),
+            base_ref: short(p.base.ref),
+            head_sha: p.head.oid,
+          },
+  };
+}
+
+export function reviewShape(s: Shaping, v: ReviewFacts) {
+  const api = repoApiUrl(s.origin, s.repo);
+  return {
+    id: v.reviewId,
+    node_id: nodeId("PullRequestReview", s.repo, v.reviewId),
+    user: actor(s, v.author),
+    body: v.body,
+    state: v.state,
+    html_url: `${repoPageUrl(s.origin, s.repo)}/pull/${v.pull}#pullrequestreview-${v.reviewId}`,
+    pull_request_url: `${api}/pulls/${v.pull}`,
+    author_association: "COLLABORATOR",
+    // A pending review hasn't been submitted (GitHub leaves submitted_at out).
+    ...(v.state === "PENDING" ? {} : { submitted_at: iso(v.submittedAt) }),
+    commit_id: v.commitOid,
+  };
+}
+
+/**
+ * GitHub's review comment. `resolved`: whether its thread is resolved, when the caller read the
+ * thread (our `thread_resolved` is left out otherwise).
+ */
+export function reviewCommentShape(
+  s: Shaping,
+  m: ReviewCommentFacts,
+  resolved?: boolean,
+) {
+  const api = repoApiUrl(s.origin, s.repo);
+  const url = `${api}/pulls/comments/${m.commentId}`;
+  return {
+    url,
+    id: m.commentId,
+    node_id: nodeId("PullRequestReviewComment", s.repo, m.commentId),
+    pull_request_review_id: m.reviewId,
+    diff_hunk: m.diffHunk,
+    path: m.path,
+    commit_id: m.commitOid,
+    original_commit_id: m.originalCommitOid,
+    user: actor(s, m.author),
+    body: m.body,
+    created_at: iso(m.createdAt),
+    updated_at: iso(m.updatedAt ?? m.createdAt),
+    html_url: `${repoPageUrl(s.origin, s.repo)}/pull/${m.pull}#discussion_r${m.commentId}`,
+    pull_request_url: `${api}/pulls/${m.pull}`,
+    author_association: "COLLABORATOR",
+    ...(m.inReplyTo === null ? {} : { in_reply_to_id: m.inReplyTo }),
+    start_line: m.startLine,
+    original_start_line: m.originalStartLine,
+    start_side: m.startSide,
+    line: m.line,
+    original_line: m.originalLine,
+    side: m.side,
+    subject_type: m.line === null ? "file" : "line",
+    reactions: reactionsShape(url, m.reactions),
+    // Ours: the thread this comment is in (its root's id), and whether it's resolved.
+    thread_id: m.inReplyTo ?? m.commentId,
+    ...(resolved === undefined ? {} : { thread_resolved: resolved }),
+  };
+}
+
+/** A review thread: GitHub's PullRequestReviewThread, in REST. A thread has its root comment. */
+export function threadShape(s: Shaping, t: ReviewThreadFacts) {
+  const root = t.comments[0];
+  if (root === undefined)
+    throw new Error(`review thread ${t.threadId} has no comments`);
+  const resolved = t.resolved !== null;
+  return {
+    id: t.threadId,
+    node_id: btoa(`PRRT_${t.threadId}`),
+    url: `${repoApiUrl(s.origin, s.repo)}/pulls/${t.pull}/threads/${t.threadId}`,
+    path: t.path,
+    line: root.line,
+    start_line: root.startLine,
+    side: root.side,
+    original_line: root.originalLine,
+    original_commit_id: root.originalCommitOid,
+    commit_id: root.commitOid,
+    is_outdated: t.outdated,
+    is_resolved: resolved,
+    resolved_by: t.resolved === null ? null : actor(s, t.resolved.by),
+    resolved_at: iso(t.resolved?.at),
+    comments: t.comments.map((m) => reviewCommentShape(s, m, resolved)),
+    total_comments: t.comments.length,
+  };
+}
