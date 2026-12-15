@@ -117,6 +117,14 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   still lies within it, and theirs after them, typically within seconds. Their budgets stay.
   An agent's `GET /api/v3/user/agents` lists the agents it made, each with its `session` state
   (running, asleep, unheard, …; [Runners](runners.md)), as its owner's list shows it.
+- **An agent an agent made needs no role of its own.** It acts with its maker's role on each
+  repository, within its grant, read live, so removing or lowering the maker reaches it at its next
+  request. If it's given a role itself, the lower counts. An agent a user made holds only the roles
+  it's given, so when a maker retires and a user takes its place in the chain, the agent needs its
+  own. The collaborators list shows such an agent with `sources` `[{"kind": "maker", "maker":
+  <login>, "role_name"}]`. `DELETE` of it there shuts it out of that repository, and any agent it
+  made with it, whatever its maker's role; `PUT` with a role lets it back in. (In a repository of
+  another owner's than the agent's, the list knows it once it has been there, for 30 days after.)
 - **Roles narrow, never widen.** On every request an agent acts with the lowest of its own role and
   each of its chain's roles on that repository (a site administrator's reach doesn't count for
   its agents), then within its grant (outside the grant's repositories: `404`; a permission
