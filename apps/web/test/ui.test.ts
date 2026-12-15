@@ -99,6 +99,7 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/join/link?for=grace", "Sign in as grace"],
   ["/connect?req=r1", "Connect"],
   ["/connect?error=invalid_client", "Can't connect this app"],
+  ["/settings/connections", "Connections"],
   ["/", "Home"],
   ["/repos", "Repositories"],
   ["/pulls", "Pull requests"],
@@ -412,6 +413,37 @@ void describe("server rendering", () => {
     assert.match(
       await expired.text(),
       /This request expired\. Start connecting again from the app\./,
+    );
+  });
+
+  void test("Settings → Connections lists the connected apps and ends one after a confirmation", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const html = await (
+      await fetch(`${base}/settings/connections`, { headers: { cookie } })
+    ).text();
+    assert.match(html, /Notes app/);
+    assert.match(html, /From app\.example, returning to app\.example/);
+    assert.match(html, /Not used yet/);
+    const confirm = await (
+      await fetch(`${base}/settings/connections?confirm=revoke&id=c1`, {
+        headers: { cookie },
+      })
+    ).text();
+    assert.match(confirm, /End the connection to Notes app\?/);
+    const end = await fetch(`${base}/settings/connections`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "revoke", id: "c1" }),
+      headers: {
+        cookie,
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      redirect: "manual",
+    });
+    assert.equal(end.status, 303);
+    assert.match(
+      end.headers.get("location") ?? "",
+      /done=The\+connection\+is\+ended/,
     );
   });
 
