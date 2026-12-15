@@ -7,22 +7,32 @@
 // output before it's shown.
 //
 //   pnpm selfhost:check --host staging.example.com --env staging [--secrets-dir DIR] [--url URL]
-//                       [--no-battery] [--no-large]
+//                       [--no-battery] [--no-large] [--bucket NAME] [--account ID]
 //
 // The checks (projects/selfhost first-deploy.md's table, the parts no browser is needed for):
-//   healthz; /internal/ closed; the battery (tests/battery/run.ts); a small push, then
+//   healthz; the packs bucket's R2 lifecycle rules (scripts/selfhost/lifecycle.ts), read with `cf`
+//   through the operator's sign-in (the bucket and account are githost.config.jsonc's unless
+//   given); /internal/ closed; the battery (tests/battery/run.ts); a small push, then
 //   x-githost-subrequests on a clone's refs, a push's refs and a page; a shallow clone (wakes an
 //   engine); a ~90 MB push (timed) and a ~110 MB one (413 expected); subrequests on the large
 //   repository; and last, since it spends this machine's anonymous allowance, the rate limiter:
 //   up to 70 quick anonymous API requests, one of them answered 403 after the 60th.
-// Node built-ins and the git binary only.
+// Node built-ins, the git binary, and the workspace's `cf` for the lifecycle rules.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { realCf } from "./cf.ts";
+import { DEFAULTS, loadConfig } from "./config.ts";
 import { root } from "./images.ts";
+import {
+  covered,
+  describe as describeRule,
+  LIFECYCLE,
+  type LifecycleRule,
+} from "./lifecycle.ts";
 import { defaultSecretsDir, envFileName, readEnvFile } from "./secrets.ts";
 
 const { values: flags } = parseArgs({
@@ -33,6 +43,8 @@ const { values: flags } = parseArgs({
     url: { type: "string" },
     battery: { type: "boolean", default: true },
     large: { type: "boolean", default: true },
+    bucket: { type: "string" },
+    account: { type: "string" },
   },
   allowNegative: true,
 });
@@ -167,6 +179,31 @@ try {
     if (r.status !== 200 || !/^ok\b/.test(t))
       throw new Error(`${r.status} ${t.slice(0, 200)}`);
     return t.slice(0, 80);
+  });
+  // The instance's own config names the bucket and account, when this checkout deployed it.
+  const cfg = {
+    ...DEFAULTS,
+    ...loadConfig(join(root, "githost.config.jsonc")),
+  };
+  const bucket = flags.bucket ?? `${cfg.prefix}-packs`;
+  const account = flags.account ?? cfg.accountId;
+  const local = /^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(base);
+  await check(`R2 lifecycle on ${bucket}`, async () => {
+    if (local) return { ok: null, detail: "a local serve has no R2 bucket" };
+    const r = await realCf({
+      accountId: account !== undefined && account !== "" ? account : undefined,
+    }).run(["r2", "buckets", "lifecycle", "get", bucket]);
+    if (r.code !== 0)
+      throw new Error(
+        `cf r2 buckets lifecycle get ${bucket}: ${r.stderr.trim()}`,
+      );
+    const { rules = [] } = JSON.parse(r.stdout) as { rules?: LifecycleRule[] };
+    const missing = LIFECYCLE.filter((w) => !covered(rules, w));
+    if (missing.length > 0)
+      throw new Error(
+        `missing (rerun \`pnpm selfhost\` to put it back): ${missing.map(describeRule).join("; ")}`,
+      );
+    return LIFECYCLE.map(describeRule).join("; ");
   });
   await check("internal routes closed", async () => {
     // A real internal route: bare /internal/ is a page path the web UI answers (a login's page).

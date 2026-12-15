@@ -88,7 +88,12 @@ import {
   varsRefusal,
 } from "./selfhost/render.ts";
 import type { Instance } from "./selfhost/instance.ts";
-import type { LifecycleRule } from "./selfhost/dry-api.ts";
+import {
+  apiRule,
+  describe as describeRule,
+  LIFECYCLE,
+  type LifecycleRule,
+} from "./selfhost/lifecycle.ts";
 import { INSTANCE_ENV } from "./selfhost/instance.ts";
 import {
   PROVIDER_KEYS,
@@ -151,14 +156,6 @@ import {
 type Registry = Awaited<ReturnType<typeof startRegistry>>;
 
 const CF_REGISTRY = "registry.cloudflare.com";
-
-/** R2 lifecycle rules for the packs bucket (docs/selfhost/deploy.md, "Packs" and "CI logs"). */
-const LIFECYCLE = [
-  // Temporary fetch packs a failed response left behind.
-  { name: "expire-fetch-tmp", prefix: "tmp/", days: 1 },
-  // Live CI log parts, which nothing deletes by request (whole logs stay).
-  { name: "expire-ci-live", prefix: "ci/live/", days: 7 },
-];
 
 /** Secrets the command makes itself. Each is generated only when the Worker doesn't have it yet. */
 const GENERATED: Record<string, () => string> = {
@@ -834,25 +831,10 @@ try {
       "get",
       name,
     ]);
-    const want: LifecycleRule[] = LIFECYCLE.map((r) => ({
-      id: r.name,
-      enabled: true,
-      conditions: { prefix: r.prefix },
-      deleteObjectsTransition: {
-        condition: { type: "Age", maxAge: r.days * 86400 },
-      },
-    }));
-    // R2's default rule aborts incomplete multipart uploads after 7 days; artifacts and caches
-    // upload in parts and depend on it (docs/using/ci.md, "Caches"). Put one back if it's gone.
-    if (!rules.some((r) => r.abortMultipartUploadsTransition !== undefined))
-      want.push({
-        id: "abort-multipart",
-        enabled: true,
-        conditions: { prefix: "" },
-        abortMultipartUploadsTransition: {
-          condition: { type: "Age", maxAge: 7 * 86400 },
-        },
-      });
+    // githost's own rules (scripts/selfhost/lifecycle.ts), put back as they are on every run, so a
+    // redeploy restores one that was changed or removed. R2's default multipart-abort rule (7 days)
+    // stays: R2 applies the earliest matching rule, so githost's 2-day one is what acts.
+    const want: LifecycleRule[] = LIFECYCLE.map(apiRule);
     const same = (a: LifecycleRule, b: LifecycleRule) =>
       JSON.stringify(a) === JSON.stringify(b);
     const next = [
@@ -875,11 +857,7 @@ try {
       ]);
       for (const w of changed) created.push(`R2 lifecycle ${w.id}`);
     }
-    for (const r of LIFECYCLE)
-      say(
-        `  lifecycle ${r.name}: ${r.prefix} after ${r.days} day${r.days > 1 ? "s" : ""}`,
-      );
-    say("  lifecycle: incomplete multipart uploads aborted after 7 days");
+    for (const r of LIFECYCLE) say(`  lifecycle ${describeRule(r)}`);
   }
 
   step("Queues");
@@ -1403,6 +1381,8 @@ try {
     host,
     "--env",
     secretsEnv,
+    "--bucket",
+    rn(r2),
     ...(secretsDirFlag !== undefined ? ["--secrets-dir", secretsDir] : []),
   ];
   if (flags.check ?? cfg.acceptance) {
@@ -1414,7 +1394,13 @@ try {
     else {
       const c = spawnSync(
         process.execPath,
-        [join(root, "scripts/selfhost/check.ts"), ...checkArgs],
+        [
+          join(root, "scripts/selfhost/check.ts"),
+          ...checkArgs,
+          // Not in the line above: output shows an account id only masked.
+          "--account",
+          cfg.accountId,
+        ],
         { stdio: "inherit" },
       );
       if (c.status !== 0) process.exitCode = 1;

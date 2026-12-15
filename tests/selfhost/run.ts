@@ -58,6 +58,7 @@ import {
   checkHostname,
 } from "../../scripts/selfhost/preflight.ts";
 import type { Finding, Lookup } from "../../scripts/selfhost/preflight.ts";
+import { covered, LIFECYCLE } from "../../scripts/selfhost/lifecycle.ts";
 import { LEGACY_TEMPLATE } from "../../scripts/selfhost/prune.ts";
 import { inside, readEnvFile } from "../../scripts/selfhost/secrets.ts";
 import { gitIn } from "../../scripts/selfhost/stops.ts";
@@ -226,7 +227,8 @@ await check(
       assert(r1.created.includes(`D1 ${d.name}`), `D1 ${d.name} not created`);
     assert(
       r1.created.includes("R2 lifecycle expire-fetch-tmp") &&
-        r1.created.includes("R2 lifecycle expire-ci-live"),
+        r1.created.includes("R2 lifecycle expire-ci-live") &&
+        r1.created.includes("R2 lifecycle abort-multipart"),
       "lifecycle rules not added",
     );
     eqSet(
@@ -659,7 +661,7 @@ await check(
 );
 
 await check(
-  "lifecycle: each rule records what it's given; a lost multipart-abort rule comes back as one",
+  "lifecycle: githost's rules are kept on every run, R2's own default left alone, and the check's reading agrees",
   () => {
     const rules = () => {
       const b = stateOf(acmeState).r2["acme-packs"];
@@ -668,34 +670,63 @@ await check(
         const t =
           r.deleteObjectsTransition ?? r.abortMultipartUploadsTransition;
         const days = (t?.condition.maxAge ?? 0) / 86400;
-        return `${r.id}: ${r.abortMultipartUploadsTransition !== undefined ? "abort uploads" : "expire"} ${r.conditions.prefix !== "" ? r.conditions.prefix : "*"} after ${days} days`;
+        const prefix = r.conditions.prefix ?? "";
+        return `${r.id}: ${r.abortMultipartUploadsTransition !== undefined ? "abort uploads" : "expire"} ${prefix !== "" ? prefix : "*"} after ${days} days`;
       });
     };
+    const ours = [
+      "expire-fetch-tmp: expire tmp/ after 1 days",
+      "expire-ci-live: expire ci/live/ after 7 days",
+      "abort-multipart: abort uploads * after 2 days",
+    ];
     eqSet(
       rules(),
-      [
-        "Default Multipart Abort Rule: abort uploads * after 7 days",
-        "expire-fetch-tmp: expire tmp/ after 1 days",
-        "expire-ci-live: expire ci/live/ after 7 days",
-      ],
+      ["Default Multipart Abort Rule: abort uploads * after 7 days", ...ours],
       "rules",
     );
     const st = stateOf(acmeState);
     const b = st.r2["acme-packs"];
     assert(b !== undefined, "no acme-packs bucket");
-    b.lifecycle = b.lifecycle.filter(
-      (r) => r.abortMultipartUploadsTransition === undefined,
+    // What the check reads: every one of githost's rules is in force; R2's default alone isn't.
+    for (const w of LIFECYCLE)
+      assert(covered(b.lifecycle, w), `the check misses ${w.name}`);
+    const [tmpRule, , abortRule] = LIFECYCLE;
+    assert(
+      tmpRule?.prefix === "tmp/" && abortRule?.action === "abort uploads",
+      "LIFECYCLE's order",
+    );
+    const defaultOnly = b.lifecycle.filter((r) => r.id.startsWith("Default"));
+    assert(
+      !covered(defaultOnly, abortRule),
+      "R2's 7-day default passed for githost's abort rule",
+    );
+    // An operator removes the abort rule and lengthens the tmp/ one: the next run puts both back.
+    b.lifecycle = b.lifecycle
+      .filter((r) => r.id !== "abort-multipart")
+      .map((r) =>
+        r.id === "expire-fetch-tmp"
+          ? {
+              ...r,
+              deleteObjectsTransition: {
+                condition: { type: "Age" as const, maxAge: 3 * 86400 },
+              },
+            }
+          : r,
+      );
+    assert(
+      !covered(b.lifecycle, tmpRule),
+      "the check passed a 3-day tmp/ rule",
     );
     writeFileSync(acmeState, JSON.stringify(st));
     const r = selfhost("acme-lifecycle", acmeArgs);
-    eqSet(r.created, ["R2 lifecycle abort-multipart"], "created");
+    eqSet(
+      r.created,
+      ["R2 lifecycle expire-fetch-tmp", "R2 lifecycle abort-multipart"],
+      "created",
+    );
     eqSet(
       rules(),
-      [
-        "expire-fetch-tmp: expire tmp/ after 1 days",
-        "expire-ci-live: expire ci/live/ after 7 days",
-        "abort-multipart: abort uploads * after 7 days",
-      ],
+      ["Default Multipart Abort Rule: abort uploads * after 7 days", ...ours],
       "rules",
     );
   },
