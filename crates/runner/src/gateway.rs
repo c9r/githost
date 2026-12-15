@@ -1,5 +1,5 @@
 //! The runner ↔ gateway contract (program repo, projects/ci/PLAN.md): request and callback
-//! bodies, and the HTTP client for `/internal/ci/...`.
+//! bodies, and the HTTP client for githost's `/api/runner/ci/dispatches/<id>/...`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -65,8 +65,8 @@ pub struct Dispatch {
     /// the `gh-readonly-queue/...` ref).
     #[serde(default)]
     pub merge_group: Option<MergeGroup>,
-    /// This dispatch's token: the runner's only credential for the gateway's /internal/ci routes,
-    /// good for this dispatch of this repository alone (the gateway's ci/dispatchtoken.ts).
+    /// This dispatch's token: the runner's only credential for githost's /api/runner/ci routes,
+    /// good for this dispatch of this repository alone (repo's mintDispatchClaims).
     #[serde(default, skip_serializing)]
     pub token: String,
 }
@@ -89,7 +89,7 @@ pub struct JobEntry {
     pub permissions: Option<BTreeMap<String, String>>,
 }
 
-/// `POST /internal/ci/runs`.
+/// `POST …/dispatches/<id>/runs`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterReq {
@@ -168,7 +168,7 @@ pub struct StepStatus {
     pub completed_at: Option<String>,
 }
 
-/// `POST /internal/ci/jobs/<repo>/<jobId>`.
+/// `POST …/dispatches/<id>/jobs/<jobId>`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct JobStatus {
@@ -211,12 +211,6 @@ pub struct Annotation {
     pub message: String,
 }
 
-#[derive(Debug, Deserialize, Default)]
-struct CancelReply {
-    #[serde(default)]
-    cancel: bool,
-}
-
 /// The reply to a job's status: cancel, and (once, while it runs) the job's GITHUB_TOKEN.
 #[derive(Debug, Clone, Deserialize, Default, PartialEq)]
 pub struct JobReply {
@@ -226,7 +220,7 @@ pub struct JobReply {
     pub token: Option<String>,
 }
 
-/// `POST /internal/ci/artifacts/<repo>/<jobId>`: start an artifact upload.
+/// `POST …/dispatches/<id>/jobs/<jobId>/artifacts`: start an artifact upload.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactCreate {
@@ -271,7 +265,7 @@ struct ArtifactList {
     artifacts: Vec<ArtifactInfo>,
 }
 
-/// The cache entry a lookup found (`POST /internal/ci/caches/<repo>/<jobId>/lookup`).
+/// The cache entry a lookup found (`POST …/dispatches/<id>/jobs/<jobId>/caches/lookup`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CacheHit {
@@ -288,7 +282,7 @@ struct CacheLookup {
     hit: Option<CacheHit>,
 }
 
-/// A reserved cache entry (`POST /internal/ci/caches/<repo>/<jobId>`).
+/// A reserved cache entry (`POST …/dispatches/<id>/jobs/<jobId>/caches`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CacheReserved {
@@ -365,6 +359,9 @@ struct Registered {
     cancelled: bool,
     #[serde(default)]
     concurrency: Option<String>,
+    /// The run's secrets, opened for this runner alone; left out when it has none.
+    #[serde(default)]
+    secrets: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -379,9 +376,25 @@ fn millis(t: &Option<String>) -> Value {
     t.as_deref().and_then(crate::log::iso_millis).map(Value::from).unwrap_or(Value::Null)
 }
 
-/// A job's status as githost's report reads it: times in milliseconds. Annotations aren't sent:
-/// githost takes a job's annotations through the checks API, not its report.
+/// A job's status as githost's report reads it: times in milliseconds, and annotations in its
+/// checks API's own form (the job is its check run).
 fn report_of(s: &JobStatus) -> Value {
+    let annotations: Vec<Value> = s
+        .annotations
+        .iter()
+        .map(|a| {
+            serde_json::json!({
+                "path": a.path,
+                "startLine": a.start_line,
+                "endLine": a.end_line,
+                "startColumn": a.start_column,
+                "endColumn": a.end_column,
+                "level": a.annotation_level,
+                "title": a.title,
+                "message": a.message,
+            })
+        })
+        .collect();
     let steps: Vec<Value> = s
         .steps
         .iter()
@@ -402,6 +415,7 @@ fn report_of(s: &JobStatus) -> Value {
         "startedAt": millis(&s.started_at),
         "completedAt": millis(&s.completed_at),
         "steps": steps,
+        "annotations": annotations,
     })
 }
 
@@ -437,10 +451,6 @@ impl Http {
         unreachable!()
     }
 
-    /// What githost doesn't serve the runner yet (artifacts, caches, summaries): said, not tried.
-    fn unserved<T>(what: &str) -> Res<T> {
-        Err(format!("{what}: githost doesn't take this from the runner yet").into())
-    }
 }
 
 impl Gateway for Http {
@@ -473,7 +483,7 @@ impl Gateway for Http {
             run_number: r.run_number,
             attempt: r.attempt,
             job_ids: r.jobs.into_iter().map(|j| (j.key, j.job_id)).collect(),
-            secrets: BTreeMap::new(),
+            secrets: r.secrets,
             cancelled: r.cancelled,
             concurrency: r.concurrency,
             server_url: Some(self.base.clone()),
@@ -509,28 +519,67 @@ impl Gateway for Http {
         })
     }
 
-    fn artifact_create(&self, _repo: &str, _job_id: u64, _a: &ArtifactCreate) -> Res<ArtifactCreated> {
-        Http::unserved("starting the artifact upload")
+    fn artifact_create(&self, _repo: &str, job_id: u64, a: &ArtifactCreate) -> Res<ArtifactCreated> {
+        let url = self.ci(&format!("jobs/{job_id}/artifacts"));
+        // 4xx answers carry a reason the job log should show.
+        let mut resp = self
+            .agent
+            .post(&url)
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .header("authorization", &self.bearer())
+            .send_json(a)
+            .map_err(|e| format!("starting the artifact upload: {e}"))?;
+        if resp.status().is_success() {
+            return Ok(resp.body_mut().read_json::<ArtifactCreated>()?);
+        }
+        let msg = resp.body_mut().read_json::<serde_json::Value>().ok().and_then(|v| v["error"].as_str().map(str::to_string));
+        Err(format!("githost refused the artifact ({}): {}", resp.status().as_u16(), msg.unwrap_or_default()).into())
     }
 
-    fn artifact_part(&self, _repo: &str, _job_id: u64, _artifact_id: u64, _upload_id: &str, _part: u32, _bytes: &[u8]) -> Res<UploadedPart> {
-        Http::unserved("uploading an artifact part")
+    fn artifact_part(&self, _repo: &str, job_id: u64, artifact_id: u64, upload_id: &str, part: u32, bytes: &[u8]) -> Res<UploadedPart> {
+        let url = self.ci(&format!("jobs/{job_id}/artifacts/{artifact_id}/parts/{part}"));
+        self.retry("uploading an artifact part", || {
+            self.agent
+                .put(&url)
+                .header("authorization", &self.bearer())
+                .header("x-githost-upload-id", upload_id)
+                .header("content-type", "application/octet-stream")
+                .send(bytes)?
+                .body_mut()
+                .read_json::<UploadedPart>()
+        })
     }
 
-    fn artifact_complete(&self, _repo: &str, _job_id: u64, _artifact_id: u64, _upload_id: &str, _parts: &[UploadedPart]) -> Res<()> {
-        Http::unserved("completing the artifact")
+    fn artifact_complete(&self, _repo: &str, job_id: u64, artifact_id: u64, upload_id: &str, parts: &[UploadedPart]) -> Res<()> {
+        let url = self.ci(&format!("jobs/{job_id}/artifacts/{artifact_id}/complete"));
+        let body = serde_json::json!({"uploadId": upload_id, "parts": parts});
+        self.retry("completing the artifact", || self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body).map(|_| ()))
     }
 
-    fn artifact_abort(&self, _repo: &str, _job_id: u64, _artifact_id: u64, _upload_id: &str) -> Res<()> {
-        Http::unserved("abandoning the artifact")
+    fn artifact_abort(&self, _repo: &str, job_id: u64, artifact_id: u64, upload_id: &str) -> Res<()> {
+        let url = self.ci(&format!("jobs/{job_id}/artifacts/{artifact_id}/abort"));
+        let body = serde_json::json!({"uploadId": upload_id});
+        self.retry("abandoning the artifact", || self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body).map(|_| ()))
     }
 
-    fn artifacts(&self, _repo: &str, _run_id: u64) -> Res<Vec<ArtifactInfo>> {
-        Http::unserved("listing the run's artifacts")
+    fn artifacts(&self, _repo: &str, run_id: u64) -> Res<Vec<ArtifactInfo>> {
+        let url = self.ci(&format!("runs/{run_id}/artifacts"));
+        let l: ArtifactList = self.retry("listing the run's artifacts", || {
+            self.agent.get(&url).header("authorization", &self.bearer()).call()?.body_mut().read_json::<ArtifactList>()
+        })?;
+        Ok(l.artifacts)
     }
 
-    fn artifact_download(&self, _repo: &str, _id: u64, _dest: &std::path::Path) -> Res<u64> {
-        Http::unserved("downloading the artifact")
+    fn artifact_download(&self, _repo: &str, id: u64, dest: &std::path::Path) -> Res<u64> {
+        let url = self.ci(&format!("artifacts/{id}/zip"));
+        self.retry("downloading the artifact", || {
+            let resp = self.agent.get(&url).header("authorization", &self.bearer()).call()?;
+            let mut f = std::fs::File::create(dest).map_err(|e| ureq::Error::Io(e))?;
+            let n = std::io::copy(&mut resp.into_body().into_reader(), &mut f).map_err(ureq::Error::Io)?;
+            Ok(n)
+        })
     }
 
     fn concurrency(&self, _repo: &str, kind: &str, id: u64, req: Option<&ConcurrencyReq>) -> Res<String> {
@@ -563,31 +612,73 @@ impl Gateway for Http {
         Ok(f.files.into_iter().map(|f| (f.path, f.content.into_bytes())).collect())
     }
 
-    fn cache_lookup(&self, _repo: &str, _job_id: u64, _keys: &[String], _version: &str) -> Res<Option<CacheHit>> {
-        Http::unserved("looking up the cache")
+    fn cache_lookup(&self, _repo: &str, job_id: u64, keys: &[String], version: &str) -> Res<Option<CacheHit>> {
+        let url = self.ci(&format!("jobs/{job_id}/caches/lookup"));
+        let body = serde_json::json!({"keys": keys, "version": version});
+        let l: CacheLookup = self.retry("looking up the cache", || {
+            self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body)?.body_mut().read_json::<CacheLookup>()
+        })?;
+        Ok(l.hit)
     }
 
-    fn cache_download(&self, _repo: &str, _job_id: u64, _id: u64, _dest: &std::path::Path) -> Res<u64> {
-        Http::unserved("downloading the cache")
+    fn cache_download(&self, _repo: &str, job_id: u64, id: u64, dest: &std::path::Path) -> Res<u64> {
+        let url = self.ci(&format!("jobs/{job_id}/caches/{id}"));
+        self.retry("downloading the cache", || {
+            let resp = self.agent.get(&url).header("authorization", &self.bearer()).call()?;
+            let mut f = std::fs::File::create(dest).map_err(ureq::Error::Io)?;
+            std::io::copy(&mut resp.into_body().into_reader(), &mut f).map_err(ureq::Error::Io)
+        })
     }
 
-    fn cache_reserve(&self, _repo: &str, _job_id: u64, _key: &str, _version: &str, _size: u64) -> Res<CacheReserved> {
-        Http::unserved("reserving the cache entry")
+    fn cache_reserve(&self, _repo: &str, job_id: u64, key: &str, version: &str, size: u64) -> Res<CacheReserved> {
+        let url = self.ci(&format!("jobs/{job_id}/caches"));
+        let body = serde_json::json!({"key": key, "version": version, "size": size});
+        let mut resp = self
+            .agent
+            .post(&url)
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .header("authorization", &self.bearer())
+            .send_json(&body)
+            .map_err(|e| format!("reserving the cache entry: {e}"))?;
+        if resp.status().is_success() {
+            return Ok(resp.body_mut().read_json::<CacheReserved>()?);
+        }
+        let msg = resp.body_mut().read_json::<serde_json::Value>().ok().and_then(|v| v["error"].as_str().map(str::to_string));
+        Err(format!("githost refused the cache entry ({}): {}", resp.status().as_u16(), msg.unwrap_or_default()).into())
     }
 
-    fn cache_part(&self, _repo: &str, _job_id: u64, _id: u64, _upload_id: &str, _part: u32, _bytes: &[u8]) -> Res<UploadedPart> {
-        Http::unserved("uploading a cache part")
+    fn cache_part(&self, _repo: &str, job_id: u64, id: u64, upload_id: &str, part: u32, bytes: &[u8]) -> Res<UploadedPart> {
+        let url = self.ci(&format!("jobs/{job_id}/caches/{id}/parts/{part}"));
+        self.retry("uploading a cache part", || {
+            self.agent
+                .put(&url)
+                .header("authorization", &self.bearer())
+                .header("x-githost-upload-id", upload_id)
+                .header("content-type", "application/octet-stream")
+                .send(bytes)?
+                .body_mut()
+                .read_json::<UploadedPart>()
+        })
     }
 
-    fn cache_complete(&self, _repo: &str, _job_id: u64, _id: u64, _upload_id: &str, _parts: &[UploadedPart]) -> Res<()> {
-        Http::unserved("completing the cache entry")
+    fn cache_complete(&self, _repo: &str, job_id: u64, id: u64, upload_id: &str, parts: &[UploadedPart]) -> Res<()> {
+        let url = self.ci(&format!("jobs/{job_id}/caches/{id}/complete"));
+        let body = serde_json::json!({"uploadId": upload_id, "parts": parts});
+        self.retry("completing the cache entry", || self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body).map(|_| ()))
     }
 
-    fn cache_abort(&self, _repo: &str, _job_id: u64, _id: u64, _upload_id: &str) -> Res<()> {
-        Http::unserved("abandoning the cache entry")
+    fn cache_abort(&self, _repo: &str, job_id: u64, id: u64, upload_id: &str) -> Res<()> {
+        let url = self.ci(&format!("jobs/{job_id}/caches/{id}/abort"));
+        let body = serde_json::json!({"uploadId": upload_id});
+        self.retry("abandoning the cache entry", || self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body).map(|_| ()))
     }
 
-    fn summary(&self, _repo: &str, _job_id: u64, _markdown: &[u8]) -> Res<()> {
-        Http::unserved("storing the job summary")
+    fn summary(&self, _repo: &str, job_id: u64, markdown: &[u8]) -> Res<()> {
+        let url = self.ci(&format!("jobs/{job_id}/summary"));
+        self.retry("storing the job summary", || {
+            self.agent.put(&url).header("authorization", &self.bearer()).header("content-type", "text/markdown; charset=utf-8").send(markdown).map(|_| ())
+        })
     }
 }

@@ -1,15 +1,16 @@
-//! githost runner: runs `.github/workflows` for the gateway (contract: program repo,
-//! projects/ci/PLAN.md). Holds no state worth keeping: a dispatch's objects and each job's
+//! githost runner: runs `.github/workflows` for githost. Its RunnerDomain hands it each dispatch,
+//! and every call back goes to githost's `/api/runner/ci/dispatches/<id>/…` (crates/runner's
+//! gateway.rs). Holds no state worth keeping: a dispatch's objects and each job's
 //! workspace live under `--data` only while they run.
 //!
 //! - `POST /dispatch` (JSON [`Dispatch`]) → 202; the dispatch runs in the background.
 //! - `POST /cancel` `{runId}` → 200.
 //! - `GET /health` → 200.
 //!
-//! All but `/health` need `x-githost-secret`: GITHOST_RUNNER_SECRET, which the gateway derives
-//! from its own secret. The runner never holds the gateway's INTERNAL_SECRET (it refuses to start
-//! with GITHOST_INTERNAL_SECRET set): each dispatch carries a token for that dispatch alone, and
-//! every call it makes for the dispatch carries that token.
+//! All but `/health` need `x-githost-secret`: GITHOST_RUNNER_SECRET, which RunnerDomain holds as
+//! RUNNER_SECRET. The runner holds no credential of githost's own (it refuses to start with
+//! GITHOST_INTERNAL_SECRET set): each dispatch carries a token for that dispatch alone, and every
+//! call it makes for the dispatch, git's fetch included, carries that token.
 //!
 //! Without a working sandbox the runner runs no jobs: each run fails, saying why. Only the
 //! operator's explicit choice runs them without one: GITHOST_RUNNER_ISOLATION=container (the
@@ -70,7 +71,7 @@ fn main() {
     }
     if std::env::var_os("GITHOST_INTERNAL_SECRET").is_some() {
         // Whatever a job can read of this process must not open the gateway: refuse to hold it.
-        eprintln!("runner: GITHOST_INTERNAL_SECRET is set, and the runner must never hold the gateway's secret. Give it GITHOST_RUNNER_SECRET instead (the gateway derives it: ci/dispatchtoken.ts runnerSecret) and rotate INTERNAL_SECRET, which jobs on this runner may have seen.");
+        eprintln!("runner: GITHOST_INTERNAL_SECRET is set, and the runner must never hold the gateway's secret. Give it GITHOST_RUNNER_SECRET instead (RunnerDomain's RUNNER_SECRET) and rotate INTERNAL_SECRET, which jobs on this runner may have seen.");
         std::process::exit(2);
     }
     let secret = std::env::var("GITHOST_RUNNER_SECRET").ok().filter(|s| s.len() >= 32).unwrap_or_else(|| {
