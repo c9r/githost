@@ -357,6 +357,27 @@ void describe("server rendering", () => {
     assert.equal(res.headers.get("location"), "/signin?next=%2Frepos");
   });
 
+  void test("an acceptance repository's bare name leads its readers to its page, and is not found for anyone else", async () => {
+    const get = (path: string, cookie?: string) =>
+      fetch(`${base}${path}`, {
+        redirect: "manual",
+        headers: cookie === undefined ? {} : { cookie },
+      });
+    // ada reads atlas: /atlas is its page, at its address.
+    const read = await get("/atlas?tab=x", "githost_session=s-ada");
+    assert.equal(read.status, 302);
+    assert.equal(read.headers.get("location"), "/acceptance/atlas?tab=x");
+    // A stranger can't read it: the same not-found page as for a name that's nothing at all.
+    for (const [path, cookie] of [
+      ["/atlas", undefined],
+      ["/nothing-here", undefined],
+      ["/nothing-here", "githost_session=s-ada"],
+    ] as const) {
+      const res = await get(path, cookie);
+      assert.equal(res.status, 404, `${path} ${cookie ?? "signed out"}`);
+    }
+  });
+
   void test("signed out, a profile shows what's public, and one with nothing public is not found", async () => {
     const get = (path: string) =>
       fetch(`${base}${path}`, { redirect: "manual" });
