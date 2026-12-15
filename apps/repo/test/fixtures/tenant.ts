@@ -209,6 +209,23 @@ const TENANT_FIXTURES = {
     },
     match: ["roles"],
   } satisfies Fixture<Reach.RolesBody, Reach.RolesAnswer>,
+  acceptanceGrantsWritersAndReaders: {
+    name: "acceptance grants a repository's writers and readers at once",
+    method: "POST",
+    route: "/reach/access/:repoId",
+    path: "/reach/access/" + String(REPOS.orgRepo),
+    object: tenant("org"),
+    caller: { kind: "service", iss: "api", purpose: "acceptance", for: null },
+    body: {
+      grants: [
+        { id: ACCOUNTS.orgAgent, role: "write" },
+        { id: ACCOUNTS.stranger, role: "read" },
+      ],
+    },
+    status: 204,
+    answer: null,
+    match: [],
+  } satisfies Fixture<Reach.BulkAccessBody, null>,
   repoResolvesTeamSlugs: {
     name: "Repo resolves code owners' team slugs to ids, leaving out what the org hasn't",
     method: "POST",
