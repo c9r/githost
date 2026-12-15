@@ -201,7 +201,6 @@ const crumbs = [
 
     <section class="dc-options" aria-labelledby="options-h">
       <h2 id="options-h" class="dc-h">{open ? "Options" : "The options"}</h2>
-      {d.recommend !== null && <p class="dc-why">Recommended: <strong>{d.recommend}</strong></p>}
       {canDecide && d.options.length > 0 ? (
         <form method="post" action={here} class="dc-choices">
           <input type="hidden" name="action" value="decide" />
@@ -271,12 +270,14 @@ const crumbs = [
   </article>
 </Layout>
 <style>
-  /* The page takes the column like every page (ui.md, "Widths"): the options are boxes at its width,
-     and the reading measure is on the words. */
-  .decision > header, .dc-context, .dc-why, .dc-list, .dc-doc > .markdown { max-inline-size: var(--measure); }
+  /* The page takes the column like every page (ui.md, "Widths"); the words and the options hold the
+     reading measure, so an option's one-line meaning sits near its answer, as the prose does. */
+  .decision > header, .dc-context, .dc-list, .dc-choices, .dc-doc > .markdown { max-inline-size: var(--measure); }
+  /* The measure counts in the prose's size (ch is the element's own), so the options end where the
+     prose does; each option sets its own type. */
+  .dc-choices { font-size: var(--text-doc); }
   .dc-state { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
   .dc-h { font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0 0 var(--space-2); }
-  .dc-why { margin: 0 0 var(--space-3); }
   .dc-context :global(> :last-child) { margin-bottom: 0; }
   .dc-about > summary { cursor: pointer; color: var(--fg-muted); padding: var(--space-2) var(--head-inset) 0; }
   /* What's past the button's paragraph reads at the button's size, as more of the same. */
