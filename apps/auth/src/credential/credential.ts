@@ -358,6 +358,11 @@ interface CredentialTokenCreated {
 }
 
 /** POST /tokens/:tokenId/rotate's answer: the new token, shown once, and what ended. */
+/** DELETE /credentials' answer: how many tokens and sessions ended. */
+interface CredentialEnded {
+  readonly ended: number;
+}
+
 interface CredentialTokenRotated {
   readonly token: string;
   readonly view: TokenView;
@@ -403,6 +408,7 @@ export type {
   CredentialTokenCreateBody as TokenCreateBody,
   CredentialTokenCreated as TokenCreated,
   CredentialTokenRotated as TokenRotated,
+  CredentialEnded as Ended,
   CredentialTokenList as TokenList,
 };
 export type {

@@ -200,6 +200,8 @@ class AccountDomain extends DurableObject<Env> {
         return await CredentialDomain.postSessionsOidc(access);
       case "DELETE /sessions/current":
         return await CredentialDomain.deleteSessionCurrent(access);
+      case "DELETE /credentials":
+        return await CredentialDomain.deleteCredentials(access);
       case "GET /tokens":
         return await CredentialDomain.getTokens(access);
       case "POST /tokens":

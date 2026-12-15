@@ -134,6 +134,21 @@ async function rotateToken(
   return response.json<Credential.TokenRotated>();
 }
 
+/** `DELETE /credentials`: end a person's every token, session and connected app. */
+async function endCredentials(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Credential.Ended> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "DELETE",
+    "/credentials",
+    null,
+  );
+  return response.json<Credential.Ended>();
+}
+
 export {
   verifyCredential,
   verifyForFront,
@@ -144,4 +159,5 @@ export {
   createToken,
   revokeToken,
   rotateToken,
+  endCredentials,
 };
