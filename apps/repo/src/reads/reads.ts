@@ -26,6 +26,8 @@ const MAX_WAIT_S = 25;
 const PROBE_EVERY_S = 8;
 
 interface ReposQuery {
+  /** By name (absent: the default), or by last update, newest first: a reader's recent repositories. */
+  readonly sort?: "name" | "updated";
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;

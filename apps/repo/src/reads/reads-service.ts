@@ -119,6 +119,13 @@ function limitOf(url: URL): number {
     : contract("limit must be 1 to " + String(PAGE_LIMIT));
 }
 
+/** `sort`: name (the default) or updated, newest first. */
+function optionalSort(url: URL): "name" | "updated" {
+  const v = url.searchParams.get("sort");
+  if (v === null || v === "" || v === "name") return "name";
+  return v === "updated" ? v : contract("sort must be name or updated");
+}
+
 function optionalReviewKind(url: URL): Reviews.Query["kind"] {
   const v = url.searchParams.get("kind");
   if (v === null || v === "") return null;
@@ -189,6 +196,13 @@ const REPOS_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
   pick: (p) => p.repos,
   merge: (pages, before, limit) =>
     Merge.mergePages(Merge.REPOS, pages, before, limit),
+  sourceCursor: (p) => p,
+};
+
+const RECENT_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
+  pick: (p) => p.repos,
+  merge: (pages, before, limit) =>
+    Merge.mergePages(Merge.RECENT, pages, before, limit),
   sourceCursor: (p) => p,
 };
 
@@ -514,11 +528,12 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
     return contract("mode must be page or probe");
   if (
     kind !== "repos" &&
+    kind !== "recent" &&
     kind !== "reviews" &&
     kind !== "events" &&
     kind !== "search"
   )
-    return contract("kind must be repos, reviews, events or search");
+    return contract("kind must be repos, recent, reviews, events or search");
   const q: unknown = Reflect.get(v, "q");
   if (!(q === null || (typeof q === "string" && q.length <= MAX_QUERY)))
     return contract(
@@ -617,12 +632,13 @@ async function routeReadsService(
   switch (segment) {
     case "repos": {
       const reader = readerOf(opened, FRONTS, "reads");
+      const recent = optionalSort(url) === "updated";
       const page = await mergedPage(
         env,
         ports,
         reader,
         {
-          kind: "repos",
+          kind: recent ? "recent" : "repos",
           cursor: url.searchParams.get("cursor"),
           limit: limitOf(url),
           filter: null,
@@ -632,7 +648,7 @@ async function routeReadsService(
           repoId: null,
           actorId: null,
         },
-        REPOS_KIND,
+        recent ? RECENT_KIND : REPOS_KIND,
       );
       const answer: Reads.ReposAnswer = {
         repos: page.items,

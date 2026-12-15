@@ -928,6 +928,7 @@ class TenantDomain extends DurableObject<Env> {
         const kind = oneOf(url, "kind", [
           "events",
           "repos",
+          "recent",
           "reviews",
           "search",
         ]);
