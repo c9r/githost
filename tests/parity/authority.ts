@@ -2771,10 +2771,11 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:51",
       check:
         "/api/runner/*: a ghn_ runner credential is required; it must hash to a live runner of the owner it names, and the owner must be a person or org that isn't revoked (verifyRunner, account.ts:4098); else 401.",
-      system: null,
-      status: "missing",
-      how: "Route not ported: there is no public /api/runner edge (apps/api/src/service.ts routeRunner serves only ci/dispatches/.../log), auth's /runner/verify has no caller and auth exposes only PUBLIC_PATTERNS (apps/auth/src/routes.ts:758). The internal equivalent exists (apps/auth/src/runner/runner-ops.ts:274, also refusing retired owners) but nothing reachable calls it; registered runners cannot connect at all.",
-      owner: "plat-fetch",
+      system: "apps/api/src/runner/runner-protocol.ts:80",
+      anchor: "const parsed = Credential.parse(credential);",
+      status: "same",
+      how: "api serves /api/runner (runner-protocol.ts): the credential's tail names the owner, and auth's POST /runner/verify at that owner (apps/auth/src/runner/runner-ops.ts verifyRunner) wants kind `n`, its hash a live runner there, and an owner neither a Bot nor revoked; SYSTEM also refuses a retired owner. Anything else is the one 401.",
+      owner: "plat-mainfix",
     },
     {
       id: "A-228",
@@ -2782,10 +2783,11 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:65",
       check:
         "A runner credential that doesn't verify charges its IP (limitIp); past the limit 429.",
-      system: null,
-      status: "missing",
-      how: "Route not ported: there is no public /api/runner edge (apps/api/src/service.ts routeRunner serves only ci/dispatches/.../log), auth's /runner/verify has no caller and auth exposes only PUBLIC_PATTERNS (apps/auth/src/routes.ts:758). No equivalent shed for bad runner credentials exists; the edge that would host it must add it.",
-      owner: "plat-fetch",
+      system: "apps/api/src/runner/runner-protocol.ts:94",
+      anchor: "if (!(await chargeVerify(call.env.AnonLimiter, ip)))",
+      status: "same",
+      how: "A credential that doesn't verify (or isn't a runner's) charges the address's verify key on AnonLimiter, as caller-ops.ts does; past it, 429. A verified one charges nothing, as main.",
+      owner: "plat-mainfix",
     },
     {
       id: "A-229",
@@ -2793,10 +2795,11 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:218",
       check:
         "Every runner call (view, jobs/take, jobs/:id/ack, sessions/:id/state, report) acts only on the queue of the runner the credential verified as; a revoked queue leases nothing (runner-queue-sql.ts:456).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: there is no public /api/runner edge (apps/api/src/service.ts routeRunner serves only ci/dispatches/.../log), auth's /runner/verify has no caller and auth exposes only PUBLIC_PATTERNS (apps/auth/src/routes.ts:758). Internally RunnerQueue requireRunner (apps/repo/src/runner-queue/runner-queue-domain.ts:322) checks the seal's runner and owner and refuses a revoked row; unreachable from outside.",
-      owner: "plat-fetch",
+      system: "apps/api/src/runner/runner-protocol.ts:235",
+      anchor: "const queueAccess = (",
+      status: "same",
+      how: "Every call goes to the RunnerQueue named by the verified runner, on the runner seal auth minted from the row; the queue (runner-queue-domain.ts requireRunner) checks the seal names this runner and its owner and refuses a revoked row, and take leases nothing once revoked (jobs-ops.ts take). Sessions and jobs are the queue's own, so another runner's are 404.",
+      owner: "plat-mainfix",
     },
     {
       id: "A-230",
@@ -2804,10 +2807,12 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:88",
       check:
         "Runner job ack/take/state input is bounded before storage: wait a non-negative number (clamped to 50s), ack ok boolean, native_id<=200, workdir<=1000, error<=2000, why<=500, kept<=50 items (repo/ref<=300, sha<=64, notes<=3x300), swept<=50; session state only running|asleep (runner-api.ts:266).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: there is no public /api/runner edge (apps/api/src/service.ts routeRunner serves only ci/dispatches/.../log), auth's /runner/verify has no caller and auth exposes only PUBLIC_PATTERNS (apps/auth/src/routes.ts:758). RunnerQueue's parsers (apps/repo/src/runner-queue/runner-queue-parse.ts) are internal only.",
-      owner: "plat-fetch",
+      system: "apps/api/src/runner/runner-protocol.ts:126",
+      anchor:
+        "function resultOf(b: Record<string, unknown>): RunnerQueue.JobResult {",
+      status: "same",
+      how: "main's checks at the edge, before the queue: wait a non-negative number (a wait past 50 s waits 50), ok boolean, native_id<=200, workdir<=1000, error<=2000, why<=500, kept<=50 (repo/ref<=300, sha<=64, notes<=3x300), swept<=50; state only running|asleep. The queue parses again (runner-queue-parse.ts).",
+      owner: "plat-mainfix",
     },
     {
       id: "A-231",
@@ -2815,10 +2820,12 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:161",
       check:
         "POST /api/runner/report carries at most 200 sessions and 500 folders (413), each session {session<=64, agent<=100, state running|asleep|ended}.",
-      system: null,
-      status: "missing",
-      how: "Route not ported: there is no public /api/runner edge (apps/api/src/service.ts routeRunner serves only ci/dispatches/.../log), auth's /runner/verify has no caller and auth exposes only PUBLIC_PATTERNS (apps/auth/src/routes.ts:758). The caps exist internally (apps/repo/src/runner-queue/runner-queue.ts:207) but no edge serves the report.",
-      owner: "plat-fetch",
+      system: "apps/api/src/runner/runner-protocol.ts:188",
+      anchor:
+        "function reportOf(b: Record<string, unknown>): RunnerQueue.Report {",
+      status: "same",
+      how: "413 past REPORT_MAX_SESSIONS (200) or REPORT_MAX_FOLDERS (500) before any queue call; each session {session<=64, agent<=100, state running|asleep|ended} or 422. The queue checks the caps again.",
+      owner: "plat-mainfix",
     },
     {
       id: "A-232",
@@ -2826,10 +2833,11 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:272",
       check:
         "POST /api/runner/sessions/:id/token mints an hour-long session token only for a session on this runner, refused once ended, and for a revoked agent only a retired agent's stopping session in its last hour (account.ts:1415-1436).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: there is no public /api/runner edge (apps/api/src/service.ts routeRunner serves only ci/dispatches/.../log), auth's /runner/verify has no caller and auth exposes only PUBLIC_PATTERNS (apps/auth/src/routes.ts:758). Internal equivalent apps/auth/src/session/session-ops.ts:1195 (runner seal must name the session's runner and owner; mayHoldToken) is unreachable.",
-      owner: "plat-fetch",
+      system: "apps/api/src/runner/runner-protocol.ts:424",
+      anchor: "const t = await SessionClient.getSessionToken(",
+      status: "same",
+      how: "The session's agent comes from this runner's queue (404 when it isn't one of its sessions), then the agent's GET /session/token on the runner seal (apps/auth/src/session/session-ops.ts sessionToken): the seal must name the session's runner and owner, mayHoldToken refuses an ended session (409) and keeps a retired agent's stopping one for its hour.",
+      owner: "plat-mainfix",
     },
     {
       id: "A-233",
@@ -2837,10 +2845,12 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:312",
       check:
         "PUT /api/runner/sessions/:id/transcript: an append is at most MAX_PIECE (4 MiB) by Content-Length and by body, only for a session on this runner, only at the transcript's end (409 have), refused once closed or a day after the session ended, and past MAX_PARTS/MAX_BYTES (account.ts:4723, transcripts-sql.ts:130).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: there is no public /api/runner edge (apps/api/src/service.ts routeRunner serves only ci/dispatches/.../log), auth's /runner/verify has no caller and auth exposes only PUBLIC_PATTERNS (apps/auth/src/routes.ts:758). Internal equivalents apps/auth/src/transcript/transcript-ops.ts:102 (runner's session), transcript.ts:126 (caps) and transcript-domain.ts readCapped are unreachable.",
-      owner: "plat-fetch",
+      system: "apps/api/src/runner/runner-protocol.ts:442",
+      anchor:
+        "if (declared !== null && Number(declared) > MAX_PIECE) throw tooBig();",
+      status: "same",
+      how: "4 MiB by Content-Length and as the body arrives, at the edge; then the agent's POST /transcripts/:session on the runner seal (apps/auth/src/transcript/transcript-ops.ts appendTranscript): only the session's runner, only at the end (409 have), closed a day after the session ended (409 final), MAX_PARTS/MAX_BYTES (413).",
+      owner: "plat-mainfix",
     },
     {
       id: "A-234",
@@ -7500,7 +7510,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:1019",
+      system: "apps/api/src/service.ts:1025",
       anchor: "await answerStranger(",
       status: "same",
       how: "",

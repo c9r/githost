@@ -2330,6 +2330,10 @@ interface FakeOptions {
   readonly repos?: readonly FakeRepoRow[] | undefined;
   /** A test's own Repo answers, asked before the shared ones (undefined: not this test's). */
   readonly repo?: ((s: Sent) => Answer | undefined) | undefined;
+  /** A test's own Account answers, asked before the shared ones (undefined: not this test's). */
+  readonly account?: ((s: Sent) => Answer | undefined) | undefined;
+  /** A RunnerQueue's answers (undefined: 404). */
+  readonly runnerQueue?: ((s: Sent) => Answer | undefined) | undefined;
 }
 
 /** The reach read's answers: scout's live session, whether it's spent, and roles on acceptance/pin. */
@@ -2409,16 +2413,30 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       RepoService: fakeStub("repo-service", "", sent, fakeRepoService),
       AccountDomain: {
         getByName: (name: string) =>
-          fakeStub("account", name, sent, (st) =>
-            st.path === "/session/reach"
-              ? fakeAccountReach(st, options.reach ?? REACH_DEFAULT)
-              : st.method === "POST" && st.path === "/rate/charge"
-                ? fakeRateCharge(
-                    st,
-                    options.rateRefused ?? null,
-                    options.revoked ?? false,
-                  )
-                : fakeAccount(st),
+          fakeStub(
+            "account",
+            name,
+            sent,
+            (st) =>
+              options.account?.(st) ??
+              (st.path === "/session/reach"
+                ? fakeAccountReach(st, options.reach ?? REACH_DEFAULT)
+                : st.method === "POST" && st.path === "/rate/charge"
+                  ? fakeRateCharge(
+                      st,
+                      options.rateRefused ?? null,
+                      options.revoked ?? false,
+                    )
+                  : fakeAccount(st)),
+          ),
+      },
+      RunnerQueueDomain: {
+        getByName: (name: string) =>
+          fakeStub(
+            "runner-queue",
+            name,
+            sent,
+            (st) => options.runnerQueue?.(st) ?? NOT_FOUND,
           ),
       },
       InboxDomain: {
