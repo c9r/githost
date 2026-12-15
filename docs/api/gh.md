@@ -101,8 +101,12 @@ and the resulting state over REST:
 
 On the split system (`--system`), also: `gh issue create --label --assignee --milestone`,
 `gh issue edit` (title, body, `--add-label`/`--remove-label`, `--add-assignee`/`--remove-assignee`,
-`--milestone`/`--remove-milestone`), and `gh issue comment --edit-last` / `--delete-last`. main's
-gateway doesn't serve these; the suite reports them PENDING there.
+`--milestone`/`--remove-milestone`), `gh issue comment --edit-last` / `--delete-last`;
+`gh pr create --reviewer --label --assignee`, `gh pr edit` (title, body, an unchanged `--base`,
+reviewers, labels, assignees), `gh pr ready` and `--undo`, `gh pr reopen`, and
+`gh pr comment --edit-last`. A reviewer given as an agent's `owner/name` works, though gh sends it
+as a team slug. main's gateway doesn't serve these; the suite reports them PENDING there.
+`gh pr update-branch` isn't served on either.
 
 **The query catalog.** `tests/gh/catalog.json` lists every GraphQL operation (by a hash of its
 whitespace-normalized text) and REST call that these commands send. The suite fails if gh sends

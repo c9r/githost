@@ -217,11 +217,40 @@ function graphqlRepo(s: Sent): Answer | undefined {
       status: 200,
       body: { items: [PULL], next: null, counts: { open: 1, closed: 0 } },
     };
-  if (s.method === "PATCH" && path === pull)
+  // The pull as read: one reviewer already asked (an agent), to be withdrawn by a replace.
+  if (s.method === "GET" && path === pull)
     return {
       status: 200,
-      body: { ...PULL_VAL, issue: { ...PULL.issue, state: "closed" } },
+      body: { ...PULL_VAL, requestedReviewers: [ASKED] },
     };
+  if (s.method === "PATCH" && path === pull) {
+    const state = fieldOf(s.body, "state");
+    const draft = fieldOf(s.body, "draft");
+    return {
+      status: 200,
+      body: {
+        ...PULL_VAL,
+        draft: typeof draft === "boolean" ? draft : PULL_VAL.draft,
+        issue: {
+          ...PULL.issue,
+          state: state === "open" ? "open" : "closed",
+        },
+      },
+    };
+  }
+  if (path === pull + "/requested_reviewers") {
+    const asked = fieldOf(s.body, "reviewers");
+    const ids = Array.isArray(asked)
+      ? asked.filter((a) => typeof a === "number")
+      : [];
+    return {
+      status: 200,
+      body: {
+        ...PULL_VAL,
+        requestedReviewers: s.method === "DELETE" ? [] : ids,
+      },
+    };
+  }
   if (s.method === "PUT" && path === pull + "/auto-merge") {
     const am: Pulls.AutoMerge = {
       enabledBy: MONA,
@@ -288,6 +317,8 @@ function bounded(r: Gql): void {
 }
 
 const PR_ID = nodeId("PullRequest", PIN, PULL.issue.number);
+/** The reviewer the fake pull has asked: the directory's agent acceptance-agents/r. */
+const ASKED = 2 ** 40 + 2;
 const ISSUE_ID = nodeId("Issue", PIN, 1);
 
 /** A gh text's variable, pointed at acceptance/pin: its node ids, at any depth. */
@@ -306,10 +337,12 @@ function pinned(x: unknown): unknown {
     return Object.fromEntries(
       Object.entries(x).map(([k, v]) => [
         k,
-        // Logins gh resolved on the host it ran against: mona here.
+        // Logins gh resolved on the host it ran against: mona here, and an agent for a slug.
         (k === "actorLogins" || k === "userLogins") && Array.isArray(v)
           ? v.map(() => "mona")
-          : pinned(v),
+          : (k === "teamSlugs" || k === "botLogins") && Array.isArray(v)
+            ? v.map(() => "acceptance-agents/w")
+            : pinned(v),
       ]),
     );
   return x;
@@ -947,6 +980,140 @@ describe("labels, milestones and assignees (gh issue create and edit)", () => {
       },
     ]);
     bounded(r);
+  });
+});
+
+describe("a pull request's state, draft, fields and reviewers (gh pr ready, reopen, edit)", () => {
+  const pullCalls = (w: FakeWorld) =>
+    w.sent
+      .filter((s) => s.to === "repo" && s.path !== "/")
+      .map((s) => [s.method + " " + s.path, s.body]);
+  const n = String(PULL.issue.number);
+
+  it("reopens, converts to a draft and marks ready, one PATCH each", async () => {
+    const w = world();
+    for (const [m, want] of [
+      ["reopenPullRequest", { state: "OPEN", isDraft: false }],
+      ["convertPullRequestToDraft", { state: "CLOSED", isDraft: true }],
+      ["markPullRequestReadyForReview", { state: "CLOSED", isDraft: false }],
+    ] as const) {
+      const r = await gql(
+        w,
+        "mutation($id:ID!){ " +
+          m +
+          "(input:{pullRequestId:$id}){ pullRequest{ state isDraft } } }",
+        { id: PR_ID },
+      );
+      expect(answerOf(r)).toEqual({
+        data: { [m]: { pullRequest: want } },
+        errors: [],
+      });
+      bounded(r);
+    }
+    expect(pullCalls(w)).toEqual([
+      ["PATCH /pulls/" + n, { state: "open" }],
+      ["PATCH /pulls/" + n, { draft: true }],
+      ["PATCH /pulls/" + n, { draft: false }],
+    ]);
+  });
+
+  it("updates title and body through the issue part, after checking the base gh sends is the pull's own", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      "mutation($i:UpdatePullRequestInput!){ updatePullRequest(input:$i){ pullRequest{ title } } }",
+      {
+        i: {
+          pullRequestId: PR_ID,
+          baseRefName: "main",
+          title: "T2",
+          body: "b2",
+        },
+      },
+    );
+    expect(answerOf(r)).toEqual({
+      data: { updatePullRequest: { pullRequest: { title: "T2" } } },
+      errors: [],
+    });
+    bounded(r);
+    expect(pullCalls(w)).toEqual([
+      ["GET /pulls/" + n, null],
+      ["PATCH /issues/" + n, { title: "T2", body: "b2" }],
+    ]);
+  });
+
+  it("refuses another base before any write", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      "mutation($i:UpdatePullRequestInput!){ updatePullRequest(input:$i){ clientMutationId } }",
+      { i: { pullRequestId: PR_ID, baseRefName: "release", title: "T2" } },
+    );
+    expect(JSON.stringify(answerOf(r).errors)).toContain(
+      "changing a pull request's base",
+    );
+    expect(pullCalls(w)).toEqual([["GET /pulls/" + n, null]]);
+  });
+
+  it("sets labels after create in one write (gh pr create --label), and state through the pull", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      "mutation($i:UpdatePullRequestInput!){ updatePullRequest(input:$i){ pullRequest{ state } } }",
+      {
+        i: {
+          pullRequestId: PR_ID,
+          labelIds: [nodeId("Label", PIN, LABEL.name)],
+          state: "CLOSED",
+        },
+      },
+    );
+    expect(answerOf(r).errors).toEqual([]);
+    bounded(r);
+    expect(pullCalls(w)).toEqual([
+      ["PATCH /issues/" + n, { labels: ["bug"] }],
+      ["PATCH /pulls/" + n, { state: "closed" }],
+    ]);
+  });
+
+  it("replaces the requested reviewers by login: withdraws who goes, asks who's new", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      'mutation($id:ID!){ requestReviewsByLogin(input:{pullRequestId:$id,userLogins:["mona"],botLogins:[],teamSlugs:[],union:false}){ clientMutationId } }',
+      { id: PR_ID },
+    );
+    expect(answerOf(r).errors).toEqual([]);
+    bounded(r);
+    expect(pullCalls(w)).toEqual([
+      ["GET /pulls/" + n, null],
+      ["DELETE /pulls/" + n + "/requested_reviewers", { reviewers: [ASKED] }],
+      ["POST /pulls/" + n + "/requested_reviewers", { reviewers: [101] }],
+    ]);
+  });
+
+  it("adds reviewers with union, an agent by owner/name even as gh sends it (a team slug), and refuses a team", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      'mutation($id:ID!){ requestReviewsByLogin(input:{pullRequestId:$id,teamSlugs:["acceptance-agents/w"],union:true}){ pullRequest{ number } } }',
+      { id: PR_ID },
+    );
+    expect(answerOf(r).errors).toEqual([]);
+    bounded(r);
+    expect(pullCalls(w)).toEqual([
+      [
+        "POST /pulls/" + n + "/requested_reviewers",
+        { reviewers: [2 ** 40 + 1] },
+      ],
+    ]);
+    const teams = await gql(
+      w,
+      'mutation($id:ID!){ requestReviewsByLogin(input:{pullRequestId:$id,teamSlugs:["core"]}){ clientMutationId } }',
+      { id: PR_ID },
+    );
+    expect(JSON.stringify(answerOf(teams).errors)).toContain("names none");
+    expect(pullCalls(w)).toHaveLength(1);
   });
 });
 

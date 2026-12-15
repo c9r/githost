@@ -83,6 +83,11 @@ if (!SYSTEM)
     "issue:meta",
     "labels, assignees and milestones through GraphQL, and comment edits: the system serves them, main's gateway doesn't (--system runs them)",
   );
+if (!SYSTEM)
+  PENDING.set(
+    "pr:meta",
+    "reviewers, labels and assignees on create and edit, ready --undo, reopen and comment edits through GraphQL: the system serves them, main's gateway doesn't (--system runs them)",
+  );
 
 // Fetch (or find) the pinned gh before starting anything: it's the only step that may need the network.
 let GH: string;
