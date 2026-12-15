@@ -618,7 +618,86 @@ const NOT_FOUND: Answer = { status: 404, body: { message: "Not Found" } };
 const NEW_REPO_ID = 601;
 
 /** repo's `POST /repos`: S(api, acceptance) for the acceptance org; `taken` 422, `deleted` 409. */
+/** A commit of the fake's log: the i-th, its id made of i, as repo's /code lists one. */
+function listedCommit(i: number) {
+  const who = { name: "Mona", email: "101+mona@noreply.githost.test", at: 0 };
+  return {
+    oid: i.toString(16).padStart(40, "0"),
+    tree: "d".repeat(40),
+    parents: [],
+    author: who,
+    committer: who,
+    message: "m\n",
+    pushedBy: null,
+    provenance: {
+      pushed_by: null,
+      on_behalf_of: null,
+      chain: [],
+      chain_ids: [],
+      sessions: [],
+    },
+  };
+}
+
+/**
+ * RepoService's code reads (/code/:action): a log of five commits, `after` resuming past one; a
+ * README; a blob's bytes by its id (`x-githost-oid` says they're bytes), raw or base64.
+ */
+function fakeCode(s: Sent): Answer | undefined {
+  if (!s.path.startsWith("/code/")) return undefined;
+  const action = s.path.slice("/code/".length);
+  const params = field(s.body, "params");
+  if (action === "log") {
+    const after = field(params, "after");
+    const limit = Number(field(params, "limit") ?? 50);
+    const all = [1, 2, 3, 4, 5].map(listedCommit);
+    const from =
+      typeof after === "string" ? all.findIndex((c) => c.oid === after) + 1 : 0;
+    return {
+      status: 200,
+      body: { ok: true, value: all.slice(from, from + limit) },
+    };
+  }
+  if (action === "contents")
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        value: {
+          type: "file",
+          name: "README.md",
+          path: "README.md",
+          oid: "a".repeat(40),
+          mode: "100644",
+          size: 8,
+          content: btoa("# Kiosk\n"),
+          ref: "refs/heads/main",
+          commit: "c".repeat(40),
+        },
+      },
+    };
+  if (action === "blob") {
+    const base64 = field(params, "encoding") === "base64";
+    return {
+      status: 200,
+      body: null,
+      text: base64 ? btoa("# Kiosk\n") : "# Kiosk\n",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "x-githost-oid": "a".repeat(40),
+        "x-githost-size": "8",
+      },
+    };
+  }
+  return {
+    status: 200,
+    body: { ok: false, status: 404, value: { error: "not found" } },
+  };
+}
+
 async function fakeRepoService(s: Sent): Promise<Answer> {
+  const code = fakeCode(s);
+  if (code !== undefined) return code;
   // The merged reads' `readable`: acceptance/pin (501) is public, and every reader reads it.
   if (s.method === "POST" && s.path === "/reads/readable") {
     const ids = field(s.body, "ids");

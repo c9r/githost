@@ -25,6 +25,7 @@
     "./invitations": "./src/invitations.ts",
     "./commits": "./src/commits.ts",
     "./contents": "./src/contents.ts",
+    "./code": "./src/code.ts",
     "./record": "./src/record.ts",
     "./names": "./src/names.ts",
     "./webhooks": "./src/webhooks.ts"
