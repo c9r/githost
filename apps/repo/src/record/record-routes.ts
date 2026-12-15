@@ -87,6 +87,15 @@ const RECORD_ROUTES: readonly Route[] = [
   {
     aspect: "record",
     method: "GET",
+    path: "/record/counts",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "What a project's issues' front matter holds, counted (contents:read), ?project=<path>: {project, issues, keys: [{key, count, types, values: [{value, count}] ≤50, values_complete}] ≤50, keys_complete, issues_complete, pending}, from the issue index's first 2,000 issue files by path (main's readValueCounts). 404 for no such project, or issues turned off. can() 1, then one local read.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
     path: "/record/similar",
     accepts: read,
     subrequests: 1,
@@ -100,7 +109,7 @@ const RECORD_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: WRITE_SUBREQUESTS,
     summary:
-      "Open an issue file (contents:write), {project, title, body?, state?, assignees?, labels?}: one commit writing <project>/<issues>/<slug>.md, a free name (-2, -3 …). In the index at once. 201 with Record.Written (its number).",
+      "Open an issue file (contents:write), {project, title, body?, state?, assignees?, labels?}: one commit writing <project>/<issues>/<slug>.md, a free name (-2, -3 …). In the index at once. 201 with Record.Written (its number). Or {project, issues: [{title, body?, state?, parent?, assignees?, labels?}]}, 1 to 20 (the gateway's POST /conversations with issues[]): each named apart from the others, all in one commit, the same calls as one. 201 with Record.IssuesWritten; 422 past 20.",
   },
   {
     aspect: "record",
