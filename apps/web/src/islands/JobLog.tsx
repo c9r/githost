@@ -11,6 +11,8 @@ import {
   type LogLine,
   type LogSection,
   type Sgr,
+  holdLines,
+  LOG_PAGE_BYTES,
   lines as split,
   sections,
   type Span,
@@ -30,9 +32,13 @@ interface Props {
   next: number;
   /** What to say once the log is complete, if not "Log complete." (a log that ended early). */
   endNote?: string | undefined;
+  /** A finished log too long for the page: `text` is its end, and this its whole size in bytes. */
+  cutSize?: number | undefined;
 }
 
 const POLL_MS = 2000;
+const mib = (n: number) =>
+  `${(n / 2 ** 20).toFixed(n < 10 * 2 ** 20 ? 1 : 0)} MiB`;
 const JOB_EVERY = 3;
 
 function StateIcon({ state }: { state: string }) {
@@ -185,9 +191,12 @@ export default function JobLog({
   complete: initialComplete,
   next: initialNext,
   endNote = "",
+  cutSize,
 }: Props) {
   const first = split(text);
   const [all, setAll] = useState<LogLine[]>(first.lines);
+  // Lines the live log let go to stay within LOG_HOLD_LINES.
+  const [dropped, setDropped] = useState(0);
   const sgr = useRef<Sgr>(first.st);
   const [job, setJob] = useState(initialJob);
   const [complete, setComplete] = useState(initialComplete);
@@ -195,7 +204,18 @@ export default function JobLog({
   const rest = useRef(first.rest);
   const next = useRef(initialNext);
   const done = job.status === "completed";
-  const secs = sections(all, job.steps);
+  // A cut log's end can't be placed under its steps (their headings were before it): one section.
+  const secs: LogSection[] =
+    cutSize !== undefined
+      ? [
+          {
+            key: 0,
+            step: null,
+            title: "The end of the log",
+            lines: all,
+          },
+        ]
+      : sections(all, job.steps);
   // Which sections the reader opened or closed: their choice sticks; others follow the state.
   const [chosen, setChosen] = useState<Record<number, boolean>>({});
   // Rendered on the server (and without JavaScript) the page can't tail: it says so until hydrated.
@@ -260,9 +280,11 @@ export default function JobLog({
             setAll((prev) => {
               const last = prev.at(-1);
               const base = last !== undefined ? last.n + 1 : 1;
-              return prev.concat(
-                got.lines.map((l, i) => ({ ...l, n: base + i })),
+              const held = holdLines(
+                prev.concat(got.lines.map((l, i) => ({ ...l, n: base + i }))),
               );
+              if (held.dropped > 0) setDropped((d) => d + held.dropped);
+              return held.lines;
             });
           }
           next.current = p.next;
@@ -334,6 +356,20 @@ export default function JobLog({
             </>
           )}
         </span>
+        {cutSize !== undefined && (
+          <>
+            {" "}
+            This log is {mib(cutSize)}: here is its last {mib(LOG_PAGE_BYTES)}.{" "}
+            <a href={`${api}/logs`}>View the raw log</a> for all of it.
+          </>
+        )}
+        {dropped > 0 && (
+          <>
+            {" "}
+            {dropped.toLocaleString("en-US")} earlier lines aren't shown here.{" "}
+            <a href={`${api}/logs`}>The raw log</a> has them once the job ends.
+          </>
+        )}
       </div>
       {secs.length === 0 ? (
         <p className="empty">

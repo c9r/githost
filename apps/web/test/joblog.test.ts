@@ -1,7 +1,13 @@
 // lib/joblog.ts: log lines, ANSI colour (SGR) to theme classes, sections by step.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ansi, lines } from "../src/lib/joblog.ts";
+import {
+  ansi,
+  holdLines,
+  lines,
+  type LogLine,
+  tailText,
+} from "../src/lib/joblog.ts";
 
 const E = "\x1b";
 
@@ -75,4 +81,34 @@ void test("group, error and warning markers come off the spans too", () => {
   ]);
   assert.equal(e.level, "error");
   assert.deepEqual(e.spans, [{ text: "boom", c: "a-red" }]);
+});
+
+void test("a log read from past its start begins at its first whole line", () => {
+  assert.equal(tailText("a\nb\n", 0), "a\nb\n");
+  assert.equal(tailText("rt of a\nb\nc\n", 100), "b\nc\n");
+  assert.equal(tailText("no newline", 100), "");
+});
+
+void test("the live log holds LOG_HOLD_LINES at most, keeping each step's heading", () => {
+  const all: LogLine[] = [];
+  for (let s = 0; s < 3; s++) {
+    all.push({ n: all.length + 1, text: `Run step ${s}`, group: true });
+    for (let i = 0; i < 10; i++)
+      all.push({ n: all.length + 1, text: `${s}.${i}` });
+  }
+  assert.equal(all.length, 33);
+  const kept = holdLines(all, 12);
+  assert.equal(kept.lines.length, 12);
+  assert.equal(kept.dropped, 21);
+  // Every heading stays; the newest lines stay; the oldest body lines go.
+  assert.deepEqual(
+    kept.lines.filter((l) => l.group === true).map((l) => l.text),
+    ["Run step 0", "Run step 1", "Run step 2"],
+  );
+  assert.equal(kept.lines.at(-1)?.text, "2.9");
+  assert.equal(
+    kept.lines.some((l) => l.text === "0.0"),
+    false,
+  );
+  assert.equal(holdLines(all, 100).dropped, 0);
 });
