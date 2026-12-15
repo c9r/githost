@@ -15,7 +15,10 @@ import {
   readVersion,
   recordVersion,
   RESTORE_WINDOW_MS,
+  sweepVersions,
 } from "@githost/lib/versions";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import * as EventsSql from "../events/events-sql.ts";
 import type * as Events from "../events/events.ts";
 import { HttpError } from "@githost/lib/http-error";
@@ -24,8 +27,8 @@ import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesSql from "./issues-sql.ts";
 
-/** Tombstones purged per table per alarm step: a bounded page. */
-const PURGE_PAGE = 100;
+/** Rows a sweep step purges per table: a bounded page. */
+const SWEEP_PAGE = 100;
 
 // ---- refusals ----
 
@@ -113,6 +116,14 @@ function keep(
     reason,
     at: now,
   });
+  // A kept version (and the tombstone beside it) is due at the window's end: arm the sweep.
+  const due = now + RESTORE_WINDOW_MS;
+  if (IssuesSql.armSweep(access.context.sql, due))
+    QueueSql.enqueue(
+      access.context.sql,
+      { type: "issues/sweep" },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
+    );
 }
 
 /** The row of what `acting` does, or nobody's for githost's own. */
@@ -1570,27 +1581,49 @@ function restoreVersion(
   });
 }
 
+/** What one sweep step did: the bytes it freed (off the payer's usage), and when it runs next. */
+interface SweepStep {
+  readonly bytes: number;
+  readonly next: number | null;
+}
+
 /**
- * One bounded step of the aspect's retention alarm: purge comments, labels and milestones
- * tombstoned longer than the restore window, a page of each. Whether more are due (re-arm).
- * The versions themselves are swept by the shell's call to sweepVersions on issues_versions.
+ * issues/sweep's work: one bounded step of retention, in one transaction. It purges a page of the
+ * tombstones and a page of the versions past the restore window, then sets the sweep's mark to when
+ * it's next due (now, if a page was full) and enqueues itself for then, or clears the mark.
  */
-function purgeTombstones(access: Repo.ContextAccess, now: number): boolean {
+function sweep(access: Repo.ContextAccess, now: number): SweepStep {
   const { context } = access;
   const before = now - RESTORE_WINDOW_MS;
   return context.storage.transactionSync(() => {
-    const comments = IssuesSql.purgeComments(context.sql, before, PURGE_PAGE);
-    const labels = IssuesSql.purgeLabels(context.sql, before, PURGE_PAGE);
+    const comments = IssuesSql.purgeComments(context.sql, before, SWEEP_PAGE);
+    const labels = IssuesSql.purgeLabels(context.sql, before, SWEEP_PAGE);
     const milestones = IssuesSql.purgeMilestones(
       context.sql,
       before,
-      PURGE_PAGE,
+      SWEEP_PAGE,
     );
-    return comments || labels || milestones;
+    const tombstones = comments || labels || milestones;
+    const swept = sweepVersions(context.sql, IssuesSql.VERSIONS_TABLE, now, {
+      page: SWEEP_PAGE,
+    });
+    const next =
+      tombstones || swept.more
+        ? now
+        : IssuesSql.selectNextSweepDue(context.sql);
+    IssuesSql.setSweepDue(context.sql, next);
+    if (next !== null)
+      QueueSql.enqueue(
+        context.sql,
+        { type: "issues/sweep" },
+        { priority: Queue.PRIORITY_BACKGROUND, scheduled: next },
+      );
+    return { bytes: swept.bytes, next };
   });
 }
 
 export type {
+  SweepStep,
   IssueOpen as Open,
   IssueEdit as Edit,
   CommentPost,
@@ -1620,5 +1653,5 @@ export {
   saveMilestone,
   deleteMilestone,
   restoreVersion,
-  purgeTombstones,
+  sweep,
 };

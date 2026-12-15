@@ -1,5 +1,5 @@
 // A harness for collab's aspects (issues, pulls) over real DO SQL: each case borrows a fresh
-// RepoDomain's storage (never constructed), applies only the events, issues and pulls migrations,
+// RepoDomain's storage (never constructed), applies only the queue, events, issues and pulls migrations,
 // and builds a Context around the repository fixture. Ops take the route's can() answer as
 // Issues.Acting, so no claims or ports are exercised here.
 import { runInDurableObject } from "cloudflare:test";
@@ -9,6 +9,7 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { applyAspectMigrations } from "@githost/lib/migrate";
+import * as QueueSql from "@githost/lib/queue-sql";
 import * as EventsSql from "../../src/events/events-sql.ts";
 import type * as Issues from "../../src/issues/issues.ts";
 import * as IssuesSql from "../../src/issues/issues-sql.ts";
@@ -36,7 +37,7 @@ function acting(
     role,
     relation:
       role === "admin" ? "owner" : role === null ? "none" : "collaborator",
-  };
+  });
 }
 
 /** `acting`, its act changed. */
@@ -80,6 +81,7 @@ async function withCollab<T>(
     stub,
     (_instance: RepoDomain, state: DurableObjectState) => {
       applyAspectMigrations(state.storage, [
+        ...QueueSql.migrations,
         ...EventsSql.migrations,
         ...IssuesSql.migrations,
         ...PullsSql.migrations,
@@ -109,6 +111,17 @@ function thrown(fn: () => unknown): HttpError {
   throw new Error("expected an HttpError");
 }
 
+/** The actor queue's messages: their types and when each is due. */
+function queued(
+  access: Repo.ContextAccess,
+): { readonly type: string; readonly scheduled: number }[] {
+  return access.context.sql
+    .exec<{ type: string; scheduled: number }>(
+      "SELECT type, scheduled FROM actor_queue ORDER BY messageId",
+    )
+    .toArray();
+}
+
 /** The event types appended so far, in order. */
 function eventTypes(access: Repo.ContextAccess): string[] {
   return EventsSql.selectAfter(access.context.sql, 0, 1000).map((e) => e.type);
@@ -126,4 +139,5 @@ export {
   withCollab,
   thrown,
   eventTypes,
+  queued,
 };
