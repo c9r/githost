@@ -112,6 +112,8 @@ type ReceiveOutcome =
       readonly forgotten: readonly string[];
       /** Every commit in the pack (provenance's: the push brought them in). */
       readonly commits: readonly string[];
+      /** The pack's distinct Agent-Session trailer URLs, at most 20 (the engine's), for pulls' provenance. */
+      readonly sessions: readonly string[];
     };
 
 /** RepoService → RepoDomain `POST /git/receive/commit`: what the engine answered, for the receive `id`. */
