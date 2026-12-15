@@ -8,6 +8,7 @@ import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import * as Acceptance from "./acceptance/acceptance.ts";
 import * as AcceptanceOps from "./acceptance/acceptance-ops.ts";
+import * as AdminGrants from "./admin/admin-grants.ts";
 import * as AdminLists from "./admin/admin-lists.ts";
 import * as AdminRepos from "./admin/admin-repos.ts";
 import * as AdminOps from "./admin/admin-ops.ts";
@@ -161,6 +162,18 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
   )
     return routing.request.method === "POST"
       ? await AdminRepos.postKeptExpire(call, repo)
+      : notAllowed();
+  // The repository as one segment (`owner%2Fname`, as backup.ts sends it).
+  const [, full, grants, login] = s;
+  if (
+    s.length === 4 &&
+    area === "repos" &&
+    full !== undefined &&
+    grants === "grants" &&
+    login !== undefined
+  )
+    return routing.request.method === "PUT"
+      ? await AdminGrants.putRestoredGrant(call, full, login)
       : notAllowed();
   return notFound();
 }
