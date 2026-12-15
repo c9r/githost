@@ -115,7 +115,11 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "POST",
     path: "/reach/members/which",
-    accepts: [service(["auth"], "members"), principal],
+    accepts: [
+      service(["auth"], "members"),
+      service(["repo"], "members"),
+      principal,
+    ],
     subrequests: 0,
     summary:
       "{ids ≤100} to {members, owners}. 422 too-many-ids, never truncated.",

@@ -169,7 +169,9 @@ const RUNNER_QUEUE_FIXTURES = {
         spec: wakeSpec,
       },
     },
-    match: ["job"],
+    // Its times are the Domain's clock: the callee replay checks the shape, and
+    // runner-queue-domain.test.ts checks the ack itself.
+    match: [],
   } satisfies Fixture<RunnerQueue.JobResult, RunnerQueue.AckAnswer>,
   theRunnerSaysASessionIs: {
     name: "the runner says a session is asleep",
