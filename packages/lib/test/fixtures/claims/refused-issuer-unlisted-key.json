@@ -3,7 +3,7 @@
   "description": "Signed as auth with a key PRINCIPAL_PUBLIC_KEYS doesn't list",
   "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrOSIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.0EdWAr8HeXT-TkaxKsCGoj9Ugjdrf1gEUmxHh8LQUXEj3g4AGNYvpZi0djodjwZIz5kVwggjzZ77JERj0xMoBQ"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrOSIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImdyYW50VmVyc2lvbiI6bnVsbCwiaWQiOjEsImtpbmQiOiJ1c2VyIiwibG9naW4iOiJyb290Iiwib3duZXIiOm51bGwsInNlc3Npb24iOm51bGwsInRva2VuIjpudWxsfSwidiI6Mn0.NaLYpTdgLlrbmPn_wpR67APrncrj8_0PLoNKbL7uWXqmWyzqe89eibbgB7lv_wTzBheR1XT2IOUr--VGEDEsDw"
   },
   "expect": {
     "outcome": "refused",

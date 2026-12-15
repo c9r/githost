@@ -1,0 +1,25 @@
+{
+  "now": 1800000000000,
+  "description": "An unrestricted agent whose token was revoked (version 0 to 1) gets a fresh seal at version 1: accepted at the Tenant's 1",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6WzVdLCJncmFudFZlcnNpb24iOjEsImlkIjoxMywia2luZCI6ImFnZW50IiwibG9naW4iOiJhbmEvcnVubmVyLWJvdCIsIm93bmVyIjo1LCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.yu8MtxjiWnFDpjLkNLQ8Nm11txIT53iQesQNND021J13nGMy_-jVc_LYWmAIQ065h3Xl8INyAwH0Q9KjoeJIAw"
+  },
+  "grantCurrent": 1,
+  "expect": {
+    "outcome": "opened",
+    "iss": "auth",
+    "claims": {
+      "kind": "agent",
+      "id": 13,
+      "login": "ana/runner-bot",
+      "owner": 5,
+      "chain": [
+        5
+      ],
+      "token": null,
+      "session": null,
+      "grantVersion": 1
+    }
+  }
+}

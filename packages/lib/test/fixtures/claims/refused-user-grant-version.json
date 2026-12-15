@@ -1,0 +1,13 @@
+{
+  "now": 1800000000000,
+  "description": "A user's seal with a grantVersion: only an agent's has one",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImdyYW50VmVyc2lvbiI6MiwiaWQiOjEsImtpbmQiOiJ1c2VyIiwibG9naW4iOiJyb290Iiwib3duZXIiOm51bGwsInNlc3Npb24iOm51bGwsInRva2VuIjpudWxsfSwidiI6Mn0.lFIktT-lOS0_Hpxatn-wyJSXnYZ2pfs74wGquYBj4VfAs3QCU_vrSK4hQc_9qZxQAdFdmZOgnHtX1w1SO-YBAg"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-invalid"
+  }
+}

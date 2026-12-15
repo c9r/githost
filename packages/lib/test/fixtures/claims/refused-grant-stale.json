@@ -1,0 +1,14 @@
+{
+  "now": 1800000000000,
+  "description": "The same agent's seal from before the revocation, at version 0, against the Tenant's 1",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6WzVdLCJncmFudFZlcnNpb24iOjAsImlkIjoxMywia2luZCI6ImFnZW50IiwibG9naW4iOiJhbmEvcnVubmVyLWJvdCIsIm93bmVyIjo1LCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.uEzN4ijV7oQfhfhApfQ-oyluQE8SgXhjdEdU-OzsTiS_jr-6ur4ky-qlA-HjRbNekyVbrIFTKBmvx8Qrr0toCQ"
+  },
+  "grantCurrent": 1,
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "grant-stale"
+  }
+}

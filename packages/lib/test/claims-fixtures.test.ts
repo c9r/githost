@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
+  checkGrantVersion,
   getAuthClaims,
   importIssuerKeys,
   type IssuerName,
@@ -25,6 +26,8 @@ interface ClaimsFixture {
   readonly self: IssuerName;
   readonly now: number;
   readonly headers: Readonly<Record<string, string>>;
+  /** The agent's home Tenant's grant version, when the fixture checks it. */
+  readonly grantCurrent: number | undefined;
   readonly expect: Readonly<Record<string, unknown>>;
 }
 
@@ -41,7 +44,10 @@ function fixture(name: string): ClaimsFixture {
     !isIssuerName(value.self) ||
     typeof value.now !== "number" ||
     !isRecord(value.headers) ||
-    !isRecord(value.expect)
+    !isRecord(value.expect) ||
+    !(
+      value.grantCurrent === undefined || typeof value.grantCurrent === "number"
+    )
   )
     throw new Error(name + " isn't a fixture");
   const headers: Record<string, string> = {};
@@ -52,6 +58,7 @@ function fixture(name: string): ClaimsFixture {
     self: value.self,
     now: value.now,
     headers,
+    grantCurrent: value.grantCurrent,
     expect: value.expect,
   };
 }
@@ -67,6 +74,8 @@ async function outcomeOf(f: ClaimsFixture): Promise<Record<string, unknown>> {
       new Request("https://repo.local/", { headers: f.headers }),
       { keys, self: f.self, now: f.now },
     );
+    if (opened !== undefined && f.grantCurrent !== undefined)
+      checkGrantVersion(opened.claims, f.grantCurrent);
     return opened === undefined
       ? { outcome: "none" }
       : { outcome: "opened", iss: opened.iss, claims: opened.claims };
@@ -104,6 +113,7 @@ void describe("the claims contract fixtures", () => {
       "claims-audience",
       "claims-issuer",
       "raw-token",
+      "grant-stale",
     ])
       assert.ok(
         outcomes.some((e) => e.type === type),
