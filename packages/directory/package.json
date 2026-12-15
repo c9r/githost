@@ -1,0 +1,18 @@
+{
+  "name": "@githost/directory",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./d1": "./src/d1.ts",
+    "./read": "./src/read.ts",
+    "./schema": "./src/schema.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

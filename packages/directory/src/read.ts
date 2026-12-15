@@ -1,0 +1,361 @@
+// The directory's reads (program design/directory.md): every name and id the fronts and the
+// Domains resolve, each one D1 query (or one batch when composed). No function here writes:
+// the writes are accounts-d1 (auth) and repos-d1 (repo), and a test keeps the fronts to this
+// module. Lookups are case-insensitive by login and name; ids are permanent.
+
+import { batch, query, type Query, type Reads } from "./d1.ts";
+
+/** The most ids or names one lookup takes (a list larger than this is refused, never cut). */
+export const MAX_LOOKUP = 100;
+
+/** First id of owned agents' blocks: ids at or above it name an agent through its owner's DO. */
+export const AGENT_IDS = 2 ** 40;
+/** Ids in one block. */
+export const BLOCK_SIZE = 1024;
+
+export type AccountType = "User" | "Organization";
+
+/** A person or an organization, as the directory names it. */
+export interface DirectoryAccount {
+  readonly id: number;
+  readonly login: string;
+  readonly type: AccountType;
+  readonly createdAt: number;
+  readonly creatorId: number | undefined;
+  readonly revoked: boolean;
+  readonly retiredAt: number | undefined;
+  /** Bumped by each rename. */
+  readonly loginV: number;
+}
+
+interface AccountRow {
+  id: number;
+  login: string;
+  type: AccountType;
+  created_at: number;
+  creator_id: number | null;
+  revoked: number;
+  retired_at: number | null;
+  login_v: number;
+}
+
+const ACCOUNT_COLUMNS =
+  "a.id, a.login, a.type, a.created_at, a.creator_id, a.revoked, a.retired_at, a.login_v";
+
+const account = (r: AccountRow): DirectoryAccount => ({
+  id: r.id,
+  login: r.login,
+  type: r.type,
+  createdAt: r.created_at,
+  creatorId: r.creator_id ?? undefined,
+  revoked: r.revoked === 1,
+  retiredAt: r.retired_at ?? undefined,
+  loginV: r.login_v,
+});
+
+/** A lookup asked for more than MAX_LOOKUP at once. */
+export class TooMany extends Error {
+  override name = "TooMany";
+  readonly asked: number;
+  constructor(asked: number) {
+    super(
+      "at most " +
+        String(MAX_LOOKUP) +
+        " at once (asked " +
+        String(asked) +
+        ")",
+    );
+    this.asked = asked;
+  }
+}
+
+function capped<T>(xs: readonly T[]): readonly T[] {
+  if (xs.length > MAX_LOOKUP) throw new TooMany(xs.length);
+  return xs;
+}
+
+/** Accounts by id: one query. Ids not found (or owned agents') are left out. */
+export function accountsByIdsQuery(
+  ids: readonly number[],
+): Query<AccountRow[]> {
+  return {
+    sql:
+      "SELECT " +
+      ACCOUNT_COLUMNS +
+      " FROM accounts a WHERE a.id IN (SELECT value FROM json_each(?))",
+    params: [JSON.stringify(capped(ids))],
+  };
+}
+
+export async function accountsByIds(
+  r: Reads,
+  ids: readonly number[],
+): Promise<Map<number, DirectoryAccount>> {
+  if (ids.length === 0) return new Map();
+  const rows = await query(r, accountsByIdsQuery([...new Set(ids)]));
+  return new Map(rows.map((x) => [x.id, account(x)]));
+}
+
+/**
+ * Accounts by login, any case: one query. An old login that redirects resolves to the account
+ * that now goes by another, so a lookup never fails over a rename.
+ */
+export function accountsByLoginsQuery(
+  logins: readonly string[],
+): Query<(AccountRow & { asked: string })[]> {
+  return {
+    sql:
+      "WITH asked (lc) AS (SELECT DISTINCT lower(value) FROM json_each(?)) " +
+      "SELECT asked.lc AS asked, " +
+      ACCOUNT_COLUMNS +
+      " FROM asked JOIN accounts a ON a.login_lc = asked.lc " +
+      "UNION ALL SELECT asked.lc AS asked, " +
+      ACCOUNT_COLUMNS +
+      " FROM asked JOIN owner_redirects o ON o.login_lc = asked.lc " +
+      "JOIN accounts a ON a.id = o.account_id " +
+      "WHERE NOT EXISTS (SELECT 1 FROM accounts x WHERE x.login_lc = asked.lc)",
+    params: [JSON.stringify(capped(logins))],
+  };
+}
+
+/** By lower-cased login asked; a renamed account's entry names it by its current login. */
+export async function accountsByLogins(
+  r: Reads,
+  logins: readonly string[],
+): Promise<Map<string, DirectoryAccount>> {
+  if (logins.length === 0) return new Map();
+  const rows = await query(r, accountsByLoginsQuery(logins));
+  return new Map(rows.map((x) => [x.asked, account(x)]));
+}
+
+export async function accountByLogin(
+  r: Reads,
+  login: string,
+): Promise<DirectoryAccount | undefined> {
+  return (await accountsByLogins(r, [login])).get(login.toLowerCase());
+}
+
+/** A live repository as the directory names it. */
+export interface DirectoryRepo {
+  readonly id: number;
+  readonly ownerId: number;
+  readonly owner: string;
+  readonly ownerType: AccountType;
+  readonly name: string;
+  readonly createdAt: number;
+  /** The owner's login generation, for caches keyed by name. */
+  readonly ownerLoginV: number;
+  /** True when the name asked for is an old one that redirects here. */
+  readonly redirected: boolean;
+}
+
+interface RepoRow {
+  id: number;
+  owner_id: number;
+  owner: string;
+  owner_type: AccountType;
+  name: string;
+  created_at: number;
+  login_v: number;
+  redirected: number;
+}
+
+const repo = (x: RepoRow): DirectoryRepo => ({
+  id: x.id,
+  ownerId: x.owner_id,
+  owner: x.owner,
+  ownerType: x.owner_type,
+  name: x.name,
+  createdAt: x.created_at,
+  ownerLoginV: x.login_v,
+  redirected: x.redirected === 1,
+});
+
+const REPO_COLUMNS =
+  "r.id, r.owner_id, a.login AS owner, a.type AS owner_type, r.name, r.created_at, a.login_v";
+
+/**
+ * `owner/name`, any case, to a ready repository: the owner by login or an old login, then the
+ * name or an old name. One statement, every step indexed. Pending and deleting rows aren't found.
+ */
+export function repoByNameQuery(owner: string, name: string): Query<RepoRow[]> {
+  const o = owner.toLowerCase();
+  const n = name.toLowerCase();
+  return {
+    sql:
+      "WITH own (id) AS (SELECT id FROM accounts WHERE login_lc = ? " +
+      "UNION ALL SELECT account_id FROM owner_redirects WHERE login_lc = ? " +
+      "AND NOT EXISTS (SELECT 1 FROM accounts WHERE login_lc = ?) LIMIT 1) " +
+      "SELECT " +
+      REPO_COLUMNS +
+      ", 0 AS redirected FROM own JOIN repos r ON r.owner_id = own.id AND r.name_lc = ? " +
+      "JOIN accounts a ON a.id = r.owner_id WHERE r.state = 'ready' " +
+      "UNION ALL SELECT " +
+      REPO_COLUMNS +
+      ", 1 AS redirected FROM own JOIN repo_redirects d ON d.owner_id = own.id AND d.name_lc = ? " +
+      "JOIN repos r ON r.id = d.repo_id JOIN accounts a ON a.id = r.owner_id " +
+      "WHERE r.state = 'ready' AND NOT EXISTS (SELECT 1 FROM repos x WHERE x.owner_id = own.id " +
+      "AND x.name_lc = ? AND x.state = 'ready') LIMIT 1",
+    params: [o, o, o, n, n, n],
+  };
+}
+
+export async function repoByName(
+  r: Reads,
+  owner: string,
+  name: string,
+): Promise<DirectoryRepo | undefined> {
+  const [row] = await query(r, repoByNameQuery(owner, name));
+  return row === undefined ? undefined : repo(row);
+}
+
+/** Ready repositories by id, with their owners' names: one query. */
+export function reposByIdsQuery(ids: readonly number[]): Query<RepoRow[]> {
+  return {
+    sql:
+      "SELECT " +
+      REPO_COLUMNS +
+      ", 0 AS redirected FROM repos r JOIN accounts a ON a.id = r.owner_id " +
+      "WHERE r.id IN (SELECT value FROM json_each(?)) AND r.state = 'ready'",
+    params: [JSON.stringify(capped(ids))],
+  };
+}
+
+export async function reposByIds(
+  r: Reads,
+  ids: readonly number[],
+): Promise<Map<number, DirectoryRepo>> {
+  if (ids.length === 0) return new Map();
+  const rows = await query(r, reposByIdsQuery([...new Set(ids)]));
+  return new Map(rows.map((x) => [x.id, repo(x)]));
+}
+
+/** One page of an owner's ready repositories by name, after `after` (exclusive); one more than `limit` says there's a next. */
+export function ownerReposQuery(
+  ownerId: number,
+  after: string,
+  limit: number,
+): Query<RepoRow[]> {
+  return {
+    sql:
+      "SELECT " +
+      REPO_COLUMNS +
+      ", 0 AS redirected FROM repos r JOIN accounts a ON a.id = r.owner_id " +
+      "WHERE r.owner_id = ? AND r.state = 'ready' AND r.name_lc > ? " +
+      "ORDER BY r.name_lc LIMIT ?",
+    params: [ownerId, after.toLowerCase(), Math.min(limit, MAX_LOOKUP) + 1],
+  };
+}
+
+/** A page of items and the key the next page starts after, if there is one. */
+export interface KeyedPage<T> {
+  readonly items: readonly T[];
+  readonly next: string | undefined;
+}
+
+export async function ownerRepos(
+  r: Reads,
+  ownerId: number,
+  after: string,
+  limit: number,
+): Promise<KeyedPage<DirectoryRepo>> {
+  const n = Math.min(limit, MAX_LOOKUP);
+  const rows = await query(r, ownerReposQuery(ownerId, after, n));
+  const items = rows.slice(0, n).map(repo);
+  const last = items.at(-1);
+  return {
+    items,
+    next:
+      rows.length > n && last !== undefined
+        ? last.name.toLowerCase()
+        : undefined,
+  };
+}
+
+/** Top-level accounts by login, after `after` (exclusive), optionally one type: the administrators' list. */
+export function accountsPageQuery(
+  after: string,
+  limit: number,
+  type?: AccountType,
+): Query<AccountRow[]> {
+  return {
+    sql:
+      "SELECT " +
+      ACCOUNT_COLUMNS +
+      " FROM accounts a WHERE a.login_lc > ?" +
+      (type === undefined ? "" : " AND a.type = ?") +
+      " ORDER BY a.login_lc LIMIT ?",
+    params:
+      type === undefined
+        ? [after.toLowerCase(), Math.min(limit, MAX_LOOKUP) + 1]
+        : [after.toLowerCase(), type, Math.min(limit, MAX_LOOKUP) + 1],
+  };
+}
+
+export async function accountsPage(
+  r: Reads,
+  after: string,
+  limit: number,
+  type?: AccountType,
+): Promise<KeyedPage<DirectoryAccount>> {
+  const n = Math.min(limit, MAX_LOOKUP);
+  const rows = await query(r, accountsPageQuery(after, n, type));
+  const items = rows.slice(0, n).map(account);
+  const last = items.at(-1);
+  return {
+    items,
+    next:
+      rows.length > n && last !== undefined
+        ? last.login.toLowerCase()
+        : undefined,
+  };
+}
+
+/** The tenant of each account and repository asked: one batch. */
+export async function tenantsOf(
+  r: Reads,
+  accounts: readonly number[],
+  repos: readonly number[],
+): Promise<{ accounts: Map<number, number>; repos: Map<number, number> }> {
+  const ofAccounts: Query<{ id: number; tenant: number }[]> = {
+    sql: "SELECT id, tenant FROM account_tenants WHERE id IN (SELECT value FROM json_each(?))",
+    params: [JSON.stringify(capped(accounts))],
+  };
+  const ofRepos: Query<{ id: number; tenant: number }[]> = {
+    sql: "SELECT id, tenant FROM repo_tenants WHERE id IN (SELECT value FROM json_each(?))",
+    params: [JSON.stringify(capped(repos))],
+  };
+  const [a, p] = await batch(r, [ofAccounts, ofRepos]);
+  return {
+    accounts: new Map(a.map((x) => [x.id, x.tenant])),
+    repos: new Map(p.map((x) => [x.id, x.tenant])),
+  };
+}
+
+/** Whether an id names an owned agent (its owner's DO knows it), not a directory account. */
+export const isAgentId = (id: number): boolean => id >= AGENT_IDS;
+
+/** The block an owned agent's id falls in. */
+export const blockOf = (id: number): number =>
+  Math.floor((id - AGENT_IDS) / BLOCK_SIZE);
+
+/** The owners of owned agents' ids, by id: one query. Ids below AGENT_IDS are left out. */
+export async function ownersOfAgents(
+  r: Reads,
+  ids: readonly number[],
+): Promise<Map<number, number>> {
+  const agents = [...new Set(ids)].filter(isAgentId);
+  if (agents.length === 0) return new Map();
+  const blocks = [...new Set(agents.map(blockOf))];
+  const rows = await query<{ b: number; owner_id: number }>(r, {
+    sql: "SELECT b, owner_id FROM id_blocks WHERE b IN (SELECT value FROM json_each(?))",
+    params: [JSON.stringify(capped(blocks))],
+  });
+  const owner = new Map(rows.map((x) => [x.b, x.owner_id]));
+  const out = new Map<number, number>();
+  for (const id of agents) {
+    const o = owner.get(blockOf(id));
+    if (o !== undefined) out.set(id, o);
+  }
+  return out;
+}
