@@ -1,0 +1,287 @@
+// The RunnerQueue Domain's contract (program design/runner-queue.md, ../runner-queue-domain.md):
+// one per registered runner, holding the runner row, its jobs and their leases, its view of the
+// sessions on it, the folders it last reported, and the outbox of session moves for Account.
+//
+// Two kinds of shape live here. What the runner itself speaks (Job, JobResult, Report,
+// ReportAnswer, KeptWork) is the gateway's wire exactly (apps/gateway/src/runners/runners.ts),
+// snake_case included, because crates/runner speaks it and changing it is runner-server's call.
+// githost's own side (the row, enqueue, the session view, the moves) is keyed by account ids.
+
+/** The address of a RunnerQueue: its runner's id. */
+interface RunnerQueueRef {
+  readonly runnerId: string;
+}
+
+const RUNNER_KINDS = ["local"] as const;
+type RunnerKind = (typeof RUNNER_KINDS)[number];
+
+/** Most sessions a runner runs at once. */
+const MAX_CAPACITY = 64;
+
+/** `POST /`: the runner as its owner registers it. The owner is the person or org on the row. */
+interface RunnerQueueDef extends RunnerQueueRef {
+  readonly ownerId: number;
+  readonly ownerType: "User" | "Organization";
+  readonly name: string;
+  readonly kind: RunnerKind;
+  /** 1 to MAX_CAPACITY. */
+  readonly capacity: number;
+}
+
+interface RunnerQueueVal extends RunnerQueueDef {
+  readonly createdAt: number;
+  readonly revokedAt: number | null;
+  readonly seenAt: number | null;
+  readonly diskFree: number | null;
+}
+
+function runnerQueueObjectName(ref: RunnerQueueRef): string {
+  return "r" + ref.runnerId;
+}
+
+const JOB_KINDS = [
+  "start",
+  "wake",
+  "fresh",
+  "stop",
+  "retire",
+  "resume",
+] as const;
+type JobKind = (typeof JOB_KINDS)[number];
+
+/** A goal: an issue (a number in a repository) or an issue file (a path in one). */
+type Goal =
+  | { readonly repo: string; readonly number: number }
+  | { readonly repo: string; readonly path: string };
+
+/** The agent a job is for, as the runner needs it: its login names its folder, and name and email are its git identity. */
+interface JobAgent {
+  readonly login: string;
+  readonly name: string;
+  readonly email: string;
+}
+
+/** One repository's work at a session's end, as the runner kept it (or couldn't). */
+interface KeptWork {
+  readonly repo: string;
+  readonly ref?: string | undefined;
+  readonly sha?: string | undefined;
+  readonly result?: "nothing" | "skipped" | "failed" | undefined;
+  readonly notes?: readonly string[] | undefined;
+}
+
+/** A job as the runner takes it (the runner's wire). */
+interface Job {
+  readonly id: string;
+  readonly kind: JobKind;
+  readonly agent: JobAgent;
+  readonly session: string;
+  readonly ends?: string | undefined;
+  readonly resumes?: string | undefined;
+  readonly native_id?: string | undefined;
+  readonly goal?: Goal | undefined;
+  readonly message?: string | undefined;
+  readonly repos?:
+    | readonly { readonly url: string; readonly dir?: string | undefined }[]
+    | undefined;
+  /** Whose act queued it; none for a wake a delivery asked for. */
+  readonly by?: string | undefined;
+  readonly transcripts?: false | undefined;
+  readonly lease_until: number;
+}
+
+/** What a job asks, before it is queued. */
+type JobSpec = Omit<Job, "id" | "lease_until">;
+
+/** `POST /jobs`: a job, and the ids githost keys it by. The row's owner must be `ownerId`. */
+interface EnqueueBody {
+  readonly spec: JobSpec;
+  readonly agentId: number;
+  /** The agent's owner: checked against the runner row's owner. */
+  readonly ownerId: number;
+}
+
+type EnqueueRefusal =
+  | "revoked"
+  | "wrong-owner"
+  | "full"
+  | "busy"
+  | "no-session"
+  | "session-exists"
+  | "ended";
+
+/** 201 `{ jobId }`; a refusal is 409 with its type. */
+interface EnqueueAnswer {
+  readonly jobId: string;
+}
+
+/** `POST /jobs/take`: the next job, leased, or null. No wait: the channel says when to take. */
+interface TakeAnswer {
+  readonly job: Job | null;
+}
+
+/** The runner's answer to a job (the runner's wire). */
+interface JobResult {
+  readonly ok: boolean;
+  readonly native_id?: string | undefined;
+  readonly workdir?: string | undefined;
+  readonly error?: string | undefined;
+  readonly resumed?: boolean | undefined;
+  readonly why?: string | undefined;
+  readonly kept?: readonly KeptWork[] | undefined;
+  readonly swept?:
+    | readonly { readonly pid: number; readonly command: string }[]
+    | undefined;
+  readonly reclaimed?:
+    | { readonly bytes: number; readonly path: string }
+    | undefined;
+}
+
+const SESSION_STATES = [
+  "starting",
+  "running",
+  "asleep",
+  "stopping",
+  "ended",
+] as const;
+type SessionState = (typeof SESSION_STATES)[number];
+
+/** A session as its runner's queue sees it. */
+interface QueueSession {
+  readonly id: string;
+  readonly agentId: number;
+  readonly state: SessionState;
+  readonly nativeId: string | null;
+  readonly since: number;
+  readonly why: string | null;
+}
+
+interface StoredJob {
+  readonly id: string;
+  readonly kind: JobKind;
+  readonly agentId: number;
+  readonly session: string;
+  readonly state: "queued" | "leased" | "done";
+  readonly tries: number;
+  readonly createdAt: number;
+  readonly doneAt: number | null;
+  readonly result: JobResult | null;
+  readonly spec: JobSpec;
+}
+
+/** `POST /jobs/:id/ack`: the job as done. 404 if it isn't this runner's. */
+interface AckAnswer {
+  readonly job: StoredJob;
+}
+
+/** `PUT /sessions/:id/state`. */
+interface StateBody {
+  readonly state: "running" | "asleep";
+}
+
+/** `GET /sessions/:id/agent`: the agent whose session it is (ended ones too, while kept). */
+interface SessionAgentAnswer {
+  readonly agentId: number;
+}
+
+/** The runner's reconcile (the runner's wire). */
+interface Report {
+  readonly sessions: readonly {
+    readonly session: string;
+    readonly agent: string;
+    readonly native_id?: string | undefined;
+    readonly state: "running" | "asleep" | "ended";
+    readonly why?: string | undefined;
+  }[];
+  readonly folders: readonly {
+    readonly agent: string;
+    readonly bytes: number;
+  }[];
+  readonly disk_free?: number | undefined;
+}
+
+/** Most sessions and folders one report may carry (413 past it). */
+const REPORT_MAX_SESSIONS = 200;
+const REPORT_MAX_FOLDERS = 500;
+
+interface ReportAnswer {
+  readonly stop: readonly string[];
+  readonly unknown: readonly string[];
+}
+
+/** `GET /`: the runner, its live sessions, its folders and its newest jobs. */
+interface ViewAnswer {
+  readonly runner: RunnerQueueVal;
+  readonly sessions: readonly QueueSession[];
+  readonly folders: readonly {
+    readonly agent: string;
+    readonly bytes: number;
+    readonly at: number;
+  }[];
+  readonly jobs: readonly StoredJob[];
+  /** Done jobs at or before this (ms) may be gone. */
+  readonly jobsPrunedBefore: number | null;
+}
+
+interface CapacityBody {
+  readonly capacity: number;
+}
+
+/** A frame on `GET /channel`'s WebSocket: there's something to take. */
+type ChannelFrame = { readonly kind: "ready"; readonly queued: number };
+
+/**
+ * The outbox's message on `githost-session-moved`, consumed in auth: a session moved. `seq`
+ * increases per session; Account applies a move only past the last seq it applied.
+ */
+interface SessionMovedMessage {
+  readonly kind: "session/moved";
+  readonly agentId: number;
+  readonly session: string;
+  readonly runner: string;
+  readonly seq: number;
+  readonly state: SessionState;
+  readonly why: string | null;
+  readonly nativeId: string | null;
+  readonly workdir: string | null;
+  readonly kept: readonly KeptWork[] | null;
+}
+
+export type {
+  RunnerQueueRef as Ref,
+  RunnerQueueDef as Def,
+  RunnerQueueVal as Val,
+  RunnerKind,
+  JobKind,
+  Goal,
+  JobAgent,
+  KeptWork,
+  Job,
+  JobSpec,
+  EnqueueBody,
+  EnqueueRefusal,
+  EnqueueAnswer,
+  TakeAnswer,
+  JobResult,
+  SessionState,
+  QueueSession,
+  StoredJob,
+  AckAnswer,
+  StateBody,
+  SessionAgentAnswer,
+  Report,
+  ReportAnswer,
+  ViewAnswer,
+  CapacityBody,
+  ChannelFrame,
+  SessionMovedMessage,
+};
+export {
+  JOB_KINDS,
+  MAX_CAPACITY,
+  REPORT_MAX_FOLDERS,
+  REPORT_MAX_SESSIONS,
+  RUNNER_KINDS,
+  SESSION_STATES,
+  runnerQueueObjectName as objectName,
+};

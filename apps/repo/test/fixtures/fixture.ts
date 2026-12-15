@@ -30,10 +30,16 @@ const FIXTURE_REPOS = {
 
 type FixtureAccount = keyof typeof FIXTURE_ACCOUNTS;
 
-/** Who calls: anonymous, a principal seal for an account, or service claims from an issuer. */
+/** Who calls: anonymous, a principal seal for an account, a runner seal, or service claims from an issuer. */
 type FixtureCaller =
   | { readonly kind: "anonymous" }
   | { readonly kind: "seal"; readonly as: FixtureAccount }
+  /** The runner seal auth's runner verify mints: the runner, and the account on its row. */
+  | {
+      readonly kind: "runner";
+      readonly runner: string;
+      readonly owner: FixtureAccount;
+    }
   | {
       readonly kind: "service";
       readonly iss: Issuer;
