@@ -1,17 +1,21 @@
 // What a tool is (program design/mcp.md, "Tools"): its name and schema as MCP lists them, the
-// purpose its Domain calls carry (S(mcp, purpose) on the caller's seal), its bound (how many client
-// calls one call of it makes, at most MAX_TOOL_BOUND), and its handler. A handler makes its client
-// calls through `ctx.call` only, each one subrequest, so the bound is the number of `ctx.call`s it
-// can reach; test/tools.test.ts counts them with fake stubs.
+// purpose its Domain calls carry (S(mcp, purpose) on the caller's seal), its bound (how many
+// subrequests one call of it makes, at most MAX_TOOL_BOUND), and its handler. A handler makes its
+// client calls through `ctx.call` and its directory reads through `ctx.directory`, each one
+// subrequest (a batch is one), so the bound is the number of those it can reach;
+// test/tools.test.ts counts them with fakes.
 //
 // Tools return data, not HTML: the Domain's values as JSON text for the model and the same as
 // structured content, as the gateway's did.
+import type { Reads } from "@githost/directory/read";
 import type { IssuerName, Principal } from "@githost/lib/claims";
 import type { DomainAccess as InboxAccess } from "@githost/repo/inbox";
+import type { CollabAccess } from "@githost/repo/issues-client";
 import type { Access as ReadsAccess } from "@githost/repo/reads";
 
-/** The bindings the registered tools' clients use: repo's Inbox namespace and its service. */
+/** The bindings the registered tools' clients use: repo's Repo and Inbox namespaces and its service. */
 interface ToolBindings {
+  readonly RepoDomain: CollabAccess["RepoDomain"];
   readonly InboxDomain: InboxAccess["InboxDomain"];
   readonly RepoService: ReadsAccess["RepoService"];
 }
@@ -23,6 +27,11 @@ interface ToolContext {
   readonly principal: Principal;
   /** The public origin people's pages are on. */
   readonly links: string;
+  /**
+   * This call's reads of the `directory` database: names to ids and back. Each query or batch is
+   * one subrequest and counts toward the tool's bound, as a client call does.
+   */
+  readonly directory: Reads;
   /**
    * One client call to `callee`, made with `token`, mcp's service claim for the tool's purpose on
    * the caller's seal. `fn` makes exactly one client call. A Domain's 401 `grant-stale` re-verifies
@@ -48,7 +57,7 @@ interface Tool {
   readonly annotations: Readonly<Record<string, boolean | string>>;
   /** The purpose of every service claim its calls carry: what the callee's route accepts. */
   readonly purpose: string;
-  /** Client calls one call makes at most: 1 to MAX_TOOL_BOUND. */
+  /** Subrequests one call makes at most (client calls and directory reads): 1 to MAX_TOOL_BOUND. */
   readonly bound: number;
   /** Charged as a write (auth's secondary limit). */
   readonly write: boolean;
