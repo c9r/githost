@@ -370,7 +370,27 @@ interface CredentialTokenList {
   readonly more: boolean;
 }
 
+/**
+ * An agent's session token as kept (credential/0002): its hash, the session it stands for, and its
+ * hour. A type, so it is a row.
+ */
+type CredentialSessionTokenVal = {
+  readonly accountId: number;
+  readonly hash: string;
+  readonly session: string;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+};
+
+/** A session token minted: its text, shown once to the runner, and when it stops. */
+interface CredentialSessionTokenMinted {
+  readonly token: string;
+  readonly expiresAt: number;
+}
+
 export type {
+  CredentialSessionTokenVal as SessionTokenVal,
+  CredentialSessionTokenMinted as SessionTokenMinted,
   TokenView as View,
   CredentialVerifyBody as VerifyBody,
   CredentialAccountVerifyBody as AccountVerifyBody,
