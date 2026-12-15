@@ -1246,7 +1246,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1170",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1184",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -4271,7 +4271,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:938",
     check:
       "GET collaborators/:username (204/404 by every source of role; invalid login 404)",
-    system: "apps/api/src/rest/collaborator-ops.ts:152",
+    system: "apps/api/src/rest/collaborator-ops.ts:171",
     anchor: "status: 204",
     status: "different",
     how: "[G-rest-82] Served: 204 when the login has a role by any grant (team, organization, chain capped), 404 otherwise or for an unknown login. Asking about another account needs push access, as on GitHub; main let any metadata:read caller ask, so a read-only collaborator asking about someone else now gets 403 where main answered.",
@@ -4283,7 +4283,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:956",
     check:
       "GET collaborators/:username/permission (metadata:read; role incl. chain cap)",
-    system: "apps/api/src/rest/collaborator-ops.ts:133",
+    system: "apps/api/src/rest/collaborator-ops.ts:152",
     anchor: "Must have push access",
     status: "different",
     how: "[G-rest-83] Served with GitHub's shape (permission, role_name, user.permissions); an agent's role is the minimum over its chain. A reader may ask only about themselves; another account needs push access (403), as on GitHub, where main needed only metadata:read: a read-only collaborator asking about someone else now gets 403 where main answered.",
@@ -4425,9 +4425,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:724",
     check:
       "GET /repos/:o/:r/teams (metadata:read; org repos only; a team re-made under its slug isn't listed)",
-    system: null,
-    status: "missing",
-    how: "[G-rest-95] Route not served; the check must come with it: 404. Fail-closed.",
+    system: "apps/api/src/rest/collaborator-ops.ts:236",
+    anchor: "const page = await TenantClient.repoTeams(",
+    status: "different",
+    how: "[G-rest-95] Served from the org Tenant's team grants (GET /reach/repos/:id/teams, now paged by team id rather than cut at 100), each team with its grant's permission. Stricter: the Tenant shows them to the repository's maintainers and admins, so a reader or a metadata-only token that main answered gets 403, and anonymous gets 401. A repository no org owns answers [] to a reader, as main did. A team's grant goes with the team (removeTeam deletes its grants), so a team re-made under its slug is a new team with no grant.",
     owner: "plat-fetch",
   },
   {
