@@ -2458,3 +2458,56 @@ describe("record: the summary a page reads", () => {
     });
   });
 });
+
+describe("record: the decision feed's marks", () => {
+  it("marks each decision file a diff adds, and queues the feed's step", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(
+              B,
+              index(
+                B,
+                [
+                  {
+                    path: "record/decisions/width.md",
+                    project: "",
+                    kind: "decision",
+                    title: "Width",
+                    front: { for: ["carol"] },
+                    oid: C,
+                    body: "Narrow or wide?",
+                    body_truncated: false,
+                    decided_by: null,
+                    known: true,
+                    changed_by: commit(B, SECOND),
+                  },
+                  issue("issues/a.md", { changed_by: commit(B, SECOND) }),
+                ],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      for (let i = 0; i < 2; i += 1) await RecordOps.compute(access, T0 + i);
+      const { sql } = access.context;
+      return {
+        pending: sql
+          .exec<{ path: string }>("SELECT path FROM record_feed_pending")
+          .toArray()
+          .map((r) => r.path),
+        queued: sql
+          .exec("SELECT 1 FROM actor_queue WHERE payload LIKE '%record/feed%'")
+          .toArray().length,
+      };
+    });
+    expect(out.pending).toEqual(["record/decisions/width.md"]);
+    expect(out.queued).toBe(1);
+  });
+});
