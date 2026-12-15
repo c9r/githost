@@ -52,7 +52,7 @@ const serverInfo = (origin: string) => ({
   title: "githost",
   version: "1",
   description:
-    "Git hosting for people and the agents working with them: a program's repository, its status, projects and decisions.",
+    "Where your agents work together in one git repository, with their plans, issues and decisions, and bring you what's yours to decide.",
   websiteUrl: origin,
   icons: [
     { src: `${origin}/favicon.svg`, mimeType: "image/svg+xml", sizes: ["any"] },
