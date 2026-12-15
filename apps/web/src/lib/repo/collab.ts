@@ -17,10 +17,13 @@ import {
 import { bodiesHtml, candidates } from "@githost/rest/bodies";
 import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
+import * as PullsClient from "@githost/repo/pulls-client";
 import type * as Pulls from "@githost/repo/pulls";
 import type * as Repo from "@githost/repo/repo";
 import type {
   Ability,
+  CommitProvenance,
+  PullCommit,
   Issue,
   IssueEvent,
   Label,
@@ -541,5 +544,47 @@ export function issueOf(
     closed_by: i.closedBy === null ? null : who(i.closedBy.accountId),
     reactions: reactionsOf(i.reactions),
     viewer: viewerOf(viewer),
+  };
+}
+
+/** A pull request as its pages' header reads it: GET /pulls/:n (1), then its people (1). */
+export async function readPull(
+  s: Services,
+  repoId: number,
+  number: number,
+): Promise<{ stored: Pulls.Val; pull: Pull; who: People }> {
+  const stored = await onRepo(s, "repo pull", (a) =>
+    PullsClient.get(a, repoId, number),
+  );
+  const who = await people(s, pullIds(stored));
+  return { stored, pull: pullOf(stored, who), who };
+}
+
+/** A commit as compare lists it, with the account its email names, as the pull pages draw it. */
+export function pullCommitOf(c: {
+  readonly oid: string;
+  readonly parents: readonly string[];
+  readonly message: string;
+  readonly author: { name: string; email: string; at: number };
+  readonly committer: { name: string; email: string; at: number };
+  readonly provenance: CommitProvenance;
+  readonly account: { login: string; type: "User" | "Bot" } | null;
+}): PullCommit {
+  const sig = (x: { name: string; email: string; at: number }) => ({
+    name: x.name,
+    email: x.email,
+    date: iso(x.at),
+  });
+  return {
+    sha: c.oid,
+    commit: {
+      message: c.message,
+      author: sig(c.author),
+      committer: sig(c.committer),
+    },
+    author:
+      c.account === null ? null : { login: c.account.login, type: c.account.type },
+    parents: c.parents.map((sha) => ({ sha })),
+    provenance: c.provenance,
   };
 }
