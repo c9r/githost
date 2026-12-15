@@ -709,6 +709,7 @@ class RepositoryNode {
     const n = wanted(a);
     const q: Issues.Query = {
       pulls: false,
+      files: true,
       state:
         one !== undefined && others.length === 0
           ? one === "CLOSED"
@@ -1406,13 +1407,13 @@ class PullRequestNode extends Conversation {
       ? null
       : new MergeQueueEntryNode(this.ctx, this.scope, e, p.names, this);
   }
-  async additions(): Promise<number> {
+  async additions(): Promise<number | null> {
     return (await this.pull()).value.additions;
   }
-  async deletions(): Promise<number> {
+  async deletions(): Promise<number | null> {
     return (await this.pull()).value.deletions;
   }
-  async changedFiles(): Promise<number> {
+  async changedFiles(): Promise<number | null> {
     return (await this.pull()).value.changedFiles;
   }
   reviewDecision(): null {
@@ -1424,7 +1425,7 @@ class PullRequestNode extends Conversation {
    */
   async commits(a: PageArgs) {
     const p = (await this.full()).value;
-    const total = Math.max(1, p.commits);
+    const total = Math.max(1, p.commits ?? 1);
     const head = {
       __typename: "PullRequestCommit",
       id: nodeId(
@@ -1447,7 +1448,11 @@ class PullRequestNode extends Conversation {
       wantsHead && given(a.after) === undefined
         ? [{ node: head, cursor: encodeCursor({ from: "", skip: total }) }]
         : [];
-    return connection(items, total, false, total > 1);
+    return {
+      ...connection(items, total, false, total > 1),
+      // Not counted yet: null, never the one commit known of.
+      totalCount: p.commits === null ? null : total,
+    };
   }
   async reviewRequests(a: PageArgs) {
     const p = await this.pull();

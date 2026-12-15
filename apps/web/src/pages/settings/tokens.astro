@@ -2,7 +2,9 @@
 // Your tokens (GitHub's Settings → Developer settings → Personal access tokens), fine-grained or
 // full access (your own only, made from your browser session: auth refuses any token, 403), or,
 // with `?for=<agent>`, the tokens of an agent you own. List, generate (`?new=1`; the secret is
-// shown once, in this response, never in a URL), revoke (`?confirm=revoke&id=`). On auth's
+// shown once, in this response, never in a URL), revoke (`?confirm=revoke&id=`), and see and revoke
+// the agents one made (`?agents=<id>`). A token that manages an organization's agents is shown back
+// whole (its organization, repositories, permissions and end) before it's made. On auth's
 // credentials at that account (lib/account/tokens.ts), which decides who may manage whose tokens: a
 // refusal is a 404 here, as for any page you can't see.
 import Button from "../../components/Button.astro";
@@ -13,9 +15,11 @@ import Icon from "../../components/Icon.astro";
 import Label from "../../components/Label.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Time from "../../components/Time.astro";
+import Who from "../../components/Who.astro";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
-import { createFullToken, createToken, revokeToken, tokenOwner, tokensOf } from "../../lib/account/tokens";
+import { myOrgs } from "../../lib/account/orgs";
+import { AGENTS_PICKED, createFullToken, createToken, revokeToken, revokeTokenAgents, tokenAgents, tokenOwner, tokenRepositories, tokensOf } from "../../lib/account/tokens";
 import { agentPath, settingsPath } from "../../lib/format";
 import { flash } from "../../lib/page";
 import { TOKEN_PERMISSIONS, describePermissions, expiresSoon, type Access, type TokenPermission } from "../../lib/tokens";
@@ -28,7 +32,10 @@ const withQ = (q: Record<string, string>) => `${settingsPath("tokens")}?${new UR
 const whose = agent ?? "your account";
 // A full-access token is a person's own: an agent's tokens, and an agent signed in, have no choice.
 const mayFull = agent === null && Astro.locals.me?.kind === "user";
+// Their own tokens are made only by a person signed in themselves (auth refuses any token, 403).
+const mayMake = !mayFull || Astro.locals.me?.signedIn === true;
 const DAYS = [7, 30, 90, 365] as const;
+const NEVER = "never";
 
 let owner;
 try {
@@ -39,15 +46,20 @@ try {
 }
 
 let created: { name: string; secret: string; full: boolean } | null = null;
-let wantsFull = false;
 let formError: string | null = null;
+// The form as it was sent, so an error or a change of mind loses nothing.
+let typed = { name: "", expires: "90", full: false, scope: "all", repos: "", permissions: { metadata: "read" } as Partial<Record<TokenPermission, Access>>, org: "" };
+let orgs: { id: number; org: string }[] = [];
+let reviewing = false;
+let editing = false;
+const ownedOrgs = async () => (mayFull ? (await myOrgs(services)).filter((o) => o.role === "owner") : []);
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   const action = String(form.get("action") ?? "");
   try {
-    if (action === "create") {
+    if (action === "create" || action === "edit") {
       const name = String(form.get("name") ?? "").trim();
-      wantsFull = mayFull && form.get("access") === "full";
+      const wantsFull = mayFull && form.get("access") === "full";
       const permissions: Partial<Record<TokenPermission, Access>> = {};
       for (const p of TOKEN_PERMISSIONS) {
         const v = String(form.get(`perm-${p.key}`) ?? "");
@@ -56,22 +68,41 @@ if (Astro.request.method === "POST") {
       const scope = String(form.get("repositories") ?? "all");
       const repos = String(form.get("repos") ?? "").split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
       const exp = String(form.get("expires") ?? "90");
-      if (!name) formError = "Give the token a name, so you can tell it apart later.";
+      const days = exp === NEVER ? null : (DAYS.find((d) => String(d) === exp) ?? 90);
+      const orgName = wantsFull ? "" : String(form.get("org") ?? "");
+      typed = { name, expires: days === null ? NEVER : String(days), full: wantsFull, scope, repos: repos.join("\n"), permissions, org: orgName };
+      if (orgName !== "") orgs = await ownedOrgs();
+      const org = orgs.find((o) => o.org === orgName);
+      if (action === "edit") editing = true;
+      else if (!name) formError = "Give the token a name, so you can tell it apart later.";
       else if (wantsFull) {
-        const days = DAYS.find((d) => String(d) === exp) ?? 90;
-        created = { ...(await createFullToken(services, Astro.locals.session, { name, days })), full: true };
-      } else if (!Object.keys(permissions).length) formError = "Choose at least one permission.";
+        if (days === null) formError = "A full-access token always ends: choose when, or make a fine-grained one.";
+        else created = { ...(await createFullToken(services, Astro.locals.session, { name, days })), full: true };
+      } else if (orgName !== "" && org === undefined) formError = `You don't own an organization named ${orgName}.`;
+      else if (!Object.keys(permissions).length) formError = "Choose at least one permission.";
       else if (scope === "selected" && !repos.length) formError = "List the repositories it may reach, as owner/name.";
-      else {
-        const days = DAYS.find((d) => String(d) === exp) ?? 90;
-        const r = await createToken(services, owner, { name, permissions, repositories: scope === "selected" ? repos : "all", days });
+      else if (org !== undefined && form.get("checked") !== "1") {
+        // It makes agents that outlive it, so it's read back whole first.
+        const r = await tokenRepositories(services, scope === "selected" ? repos : "all");
+        if ("formError" in r) formError = r.formError;
+        else reviewing = true;
+      } else {
+        const r = await createToken(services, owner, { name, permissions, repositories: scope === "selected" ? repos : "all", days, agentsOrg: org?.id ?? null });
         if ("formError" in r) formError = r.formError;
         else created = { ...r, full: false };
       }
     } else if (action === "revoke") {
       const id = String(form.get("id") ?? "");
       await revokeToken(services, owner, id);
-      return Astro.redirect(`${here}${here.includes("?") ? "&" : "?"}${new URLSearchParams({ done: "The token is revoked. It stops working on its next request." })}`, 303);
+      const done = "The token is revoked. It stops working within a minute.";
+      return Astro.redirect(withQ(form.get("agents") === "choose" ? { done, agents: id } : { done }), 303);
+    } else if (action === "revoke-agents" && mayFull) {
+      const id = String(form.get("id") ?? "");
+      const picked = form.getAll("agent").map(Number).filter((n) => Number.isSafeInteger(n) && n > 0);
+      if (picked.length === 0) return Astro.redirect(withQ({ agents: id, failed: "Choose the agents to revoke." }), 303);
+      const r = await revokeTokenAgents(services, picked);
+      const did = r.revoked === 0 ? "" : `${r.revoked === 1 ? "1 agent is" : `${r.revoked} agents are`} revoked, with any agents ${r.revoked === 1 ? "it" : "they"} made.`;
+      return Astro.redirect(withQ({ agents: id, ...(r.refused === null ? { done: did } : { failed: `${did === "" ? "" : `${did} `}The rest weren't revoked: ${r.refused}.` }) }), 303);
     }
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
@@ -88,9 +119,23 @@ try {
   if (e instanceof HttpError && (e.status === 403 || e.status === 404)) return Astro.rewrite("/404");
   throw e;
 }
-const showForm = Astro.url.searchParams.get("new") === "1" || formError !== null;
+const showForm = !reviewing && (Astro.url.searchParams.get("new") === "1" || formError !== null || editing) && created === null;
+if (showForm && mayMake && orgs.length === 0) orgs = await ownedOrgs();
 const confirmId = Astro.url.searchParams.get("confirm") === "revoke" ? Astro.url.searchParams.get("id") : null;
 const confirming = confirmId ? tokens.find((t) => t.id === confirmId && !t.revokedAt) : undefined;
+/** Whether a token could make agents, register runners or let people in: what to look at if it leaked. */
+const broad = (t: { fullAccess: boolean; agentsOrg: string | null }) => agent === null && (t.fullAccess || t.agentsOrg !== null);
+// The agents the token being revoked made: they go on working unless they're revoked too.
+const MADE_LISTED = 100;
+const made = confirming !== undefined && mayFull && broad(confirming) ? await tokenAgents(services, owner, confirming.id, { after: null, limit: MADE_LISTED }) : null;
+const madeLive = made?.agents.filter((a) => !a.ended) ?? [];
+const madeCount = `${madeLive.length}${made !== null && made.next !== null ? "+" : ""}`;
+// One token's agents, to look through and revoke (`?agents=<id>`), a page at a time.
+const agentsId = mayFull ? Astro.url.searchParams.get("agents") : null;
+const ofToken = agentsId !== null ? tokens.find((t) => t.id === agentsId) : undefined;
+const afterParam = Number(Astro.url.searchParams.get("after") ?? "");
+const theirs = ofToken !== undefined ? await tokenAgents(services, owner, ofToken.id, { after: Number.isSafeInteger(afterParam) && afterParam > 0 ? afterParam : null, limit: AGENTS_PICKED }) : null;
+const LEAKED = "/docs/using/access#if-a-token-leaks";
 const note = flash(Astro.url);
 const now = Date.now();
 ---
@@ -98,14 +143,14 @@ const now = Date.now();
   <PageHeader title={agent ? `Tokens for ${agent}` : "Tokens"}>
     <Fragment slot="description">
       {agent !== null ? (
-        <>Fine-grained tokens for git and the API: each reaches only the repositories and permissions you give it, never more than <a href={agentPath(agent)}>{agent}</a> may do, and expires.</>
+        <>Fine-grained tokens for git and the API: each reaches only the repositories and permissions you give it, never more than <a href={agentPath(agent)}>{agent}</a> may do.</>
       ) : mayFull ? (
-        "Tokens for git and the API. A fine-grained token reaches only the repositories and permissions you give it; a full-access token can do everything you can. Each one expires."
+        "Tokens for git and the API. A fine-grained token reaches only the repositories and permissions you give it; a full-access token can do everything you can."
       ) : (
-        "Fine-grained tokens for git and the API: each reaches only the repositories and permissions you give it, never more than your account may do, and expires."
+        "Fine-grained tokens for git and the API: each reaches only the repositories and permissions you give it, never more than your account may do."
       )}
     </Fragment>
-    {!showForm && !created && <Button slot="actions" variant="primary" href={withQ({ new: "1" })}>Generate new token</Button>}
+    {!showForm && !created && !reviewing && <Button slot="actions" variant="primary" href={withQ({ new: "1" })}>Generate new token</Button>}
   </PageHeader>
 
   <div class="stack-lg">
@@ -118,7 +163,81 @@ const now = Date.now();
       </Flash>
     )}
 
-    {showForm && (
+    {theirs !== null && ofToken !== undefined && (
+      <section class="set-sec" aria-labelledby="agents-h" id="agents">
+        <h2 id="agents-h">Agents “{ofToken.name}” made</h2>
+        <form method="post" action={here} class="set-sheet">
+          {theirs.agents.length === 0 ? (
+            <p class="set-empty"><Icon name="people" /> {afterParam > 0 ? "No more agents." : "It made no agents, and issued no tokens for any."}</p>
+          ) : (<>
+            <div class="set-body"><p class="token-made-note">The agents it made, or issued a token for. They go on working after the token is revoked. Revoking one ends its tokens and sessions at once, and those of the agents it made.</p></div>
+            <ul class="set-rows">
+              {theirs.agents.map((a) => (
+                <li>
+                  <div class="set-row">
+                    <label class="token-choice">
+                      <input type="checkbox" name="agent" value={String(a.id)} disabled={a.ended} />
+                      <span>{a.login !== null ? <Who name={a.login} kind="agent" link={false} /> : `Agent ${a.id}`} {a.ended && <Label size="sm" variant="danger">Revoked</Label>}</span>
+                    </label>
+                    <p class="set-row-d"><Time at={a.at} /></p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div class="set-foot">
+              <p class="set-foot-note">{theirs.next !== null && <a href={withQ({ agents: ofToken.id, after: String(theirs.next) })}>More agents</a>}</p>
+              <input type="hidden" name="id" value={ofToken.id} />
+              <Button href={here}>Close</Button>
+              <Button type="submit" variant="danger" name="action" value="revoke-agents">Revoke selected</Button>
+            </div>
+          </>)}
+        </form>
+      </section>
+    )}
+
+    {reviewing && (
+      <section class="set-sec" aria-labelledby="check-h" id="check">
+        <h2 id="check-h">Check “{typed.name}” before you make it</h2>
+        <form method="post" action={here} class="set-sheet">
+          <div class="set-body">
+            <dl class="token-check">
+              <dt>Organization</dt>
+              <dd><strong>{typed.org}</strong>: make its agents, give them roles up to maintain, replace their tokens and revoke them. Never more than this token may do itself.</dd>
+              <dt>Repositories</dt>
+              <dd>{typed.scope === "selected" ? <ul>{typed.repos.split("\n").map((r) => <li>{r}</li>)}</ul> : "All repositories you can reach, now and later"}</dd>
+              <dt>Permissions</dt>
+              <dd><ul>{TOKEN_PERMISSIONS.filter((p) => typed.permissions[p.key]).map((p) => <li>{p.label}: {typed.permissions[p.key]}</li>)}</ul></dd>
+              <dt>Expiration</dt>
+              <dd>{typed.expires === NEVER ? "Never. It works until you revoke it." : `In ${typed.expires} days`}</dd>
+            </dl>
+            {typed.permissions.metadata === undefined && <p class="token-full-note"><Icon name="alert" /> <span>Without Metadata: read, it can't give an agent a role on a repository.</span></p>}
+          </div>
+          <input type="hidden" name="checked" value="1" />
+          <input type="hidden" name="name" value={typed.name} />
+          <input type="hidden" name="expires" value={typed.expires} />
+          <input type="hidden" name="org" value={typed.org} />
+          <input type="hidden" name="repositories" value={typed.scope} />
+          <input type="hidden" name="repos" value={typed.repos} />
+          {TOKEN_PERMISSIONS.map((p) => typed.permissions[p.key] && <input type="hidden" name={`perm-${p.key}`} value={typed.permissions[p.key]} />)}
+          <div class="set-foot">
+            <p class="set-foot-note">The agents it makes go on working after it's revoked.</p>
+            <Button type="submit" name="action" value="edit">Change</Button>
+            <Button type="submit" variant="primary" name="action" value="create">Generate token</Button>
+          </div>
+        </form>
+      </section>
+    )}
+
+    {showForm && !mayMake && (
+      <section class="set-sec" aria-labelledby="new-h" id="new">
+        <h2 id="new-h">New token</h2>
+        <div class="set-sheet"><div class="set-body">
+          <p>You signed in with a token, and a token can't make another: that way, revoking one that leaked ends every token it could have led to. Sign out, then sign in with one of your <a href={settingsPath("sign-in")}>sign-in methods</a> to make one here.</p>
+        </div></div>
+      </section>
+    )}
+
+    {showForm && mayMake && (
       <section class="set-sec" aria-labelledby="new-h" id="new">
         <h2 id="new-h">New token</h2>
         <form method="post" action={here} class="set-sheet">
@@ -127,13 +246,14 @@ const now = Date.now();
             <div class="token-two">
               <div class="field">
                 <label for="token-name">Name</label>
-                <input id="token-name" name="name" type="text" required maxlength="100" autocomplete="off" placeholder="ci-deploy, laptop, review-bot" aria-describedby="token-name-hint" />
+                <input id="token-name" name="name" type="text" required maxlength="100" autocomplete="off" value={typed.name} placeholder="ci-deploy, laptop, review-bot" aria-describedby="token-name-hint" />
                 <span class="hint" id="token-name-hint">What it's for, so you know what breaks if you revoke it.</span>
               </div>
               <div class="field">
                 <label for="token-expires">Expiration</label>
                 <select id="token-expires" name="expires">
-                  {DAYS.map((d) => <option value={String(d)} selected={d === 90}>{d} days</option>)}
+                  {DAYS.map((d) => <option value={String(d)} selected={typed.expires === String(d)}>{d} days</option>)}
+                  <option value={NEVER} selected={typed.expires === NEVER}>No expiration</option>
                 </select>
               </div>
             </div>
@@ -141,23 +261,23 @@ const now = Date.now();
               <fieldset class="token-set">
                 <legend>What it can do</legend>
                 <label class="token-choice token-kind">
-                  <input type="radio" name="access" value="fine-grained" checked={!wantsFull} />
+                  <input type="radio" name="access" value="fine-grained" checked={!typed.full} />
                   <span>Fine-grained <span class="token-perm-hint">Only the repositories and permissions you choose below.</span></span>
                 </label>
                 <label class="token-choice token-kind">
-                  <input type="radio" name="access" value="full" checked={wantsFull} aria-describedby="token-full-note" />
+                  <input type="radio" name="access" value="full" checked={typed.full} aria-describedby="token-full-note" />
                   <span>Full access <span class="token-perm-hint">Everything you can do, including managing organizations and agents.</span></span>
                 </label>
-                <p class="token-full-note" id="token-full-note"><Icon name="alert" /> <span>Anyone who holds this token can act as you everywhere: every repository, your organizations and your agents. Use it only where a fine-grained token can't do the job, such as making agents for an organization, and revoke it when you're done.</span></p>
+                <p class="token-full-note" id="token-full-note"><Icon name="alert" /> <span>Anyone who holds this token can act as you everywhere: every repository, your organizations and your agents. Use it only where a fine-grained token can't do the job, and revoke it when you're done. It always expires.</span></p>
               </fieldset>
             )}
             <fieldset class="token-set token-fine">
               <legend>Repository access</legend>
-              <label class="token-choice"><input type="radio" name="repositories" value="all" checked /> All repositories {whose} can reach</label>
-              <label class="token-choice"><input type="radio" name="repositories" value="selected" /> Only these repositories</label>
+              <label class="token-choice"><input type="radio" name="repositories" value="all" checked={typed.scope !== "selected"} /> All repositories {whose} can reach</label>
+              <label class="token-choice"><input type="radio" name="repositories" value="selected" checked={typed.scope === "selected"} /> Only these repositories</label>
               <div class="field token-repos">
                 <label for="token-repos" class="sr-only">Repositories</label>
-                <textarea id="token-repos" name="repos" class="mono" rows="2" placeholder="acceptance/atlas" aria-describedby="token-repos-hint"></textarea>
+                <textarea id="token-repos" name="repos" class="mono" rows="2" placeholder="acceptance/atlas" aria-describedby="token-repos-hint">{typed.repos}</textarea>
                 <span class="hint" id="token-repos-hint">One <code>owner/name</code> per line.</span>
               </div>
             </fieldset>
@@ -170,11 +290,20 @@ const now = Date.now();
                   <label for={`perm-${p.key}`}><span class="token-perm-name">{p.label}</span> <span class="token-perm-hint">{p.hint}</span></label>
                   <select id={`perm-${p.key}`} name={`perm-${p.key}`}>
                     <option value="">No access</option>
-                    <option value="read" selected={p.key === "metadata"}>Read</option>
-                    <option value="write">Read and write</option>
+                    <option value="read" selected={typed.permissions[p.key] === "read"}>Read</option>
+                    <option value="write" selected={typed.permissions[p.key] === "write"}>Read and write</option>
                   </select>
                 </li>
               ))}
+              {orgs.length > 0 && (
+                <li>
+                  <label for="token-org"><span class="token-perm-name">Agents</span> <span class="token-perm-hint">for a script that sets up an organization's agents: make them, give them roles, replace their tokens, revoke them</span></label>
+                  <select id="token-org" name="org">
+                    <option value="">No access</option>
+                    {orgs.map((o) => <option value={o.org} selected={typed.org === o.org}>Write, for {o.org}</option>)}
+                  </select>
+                </li>
+              )}
             </ul>
           </fieldset>
           <div class="set-foot">
@@ -206,11 +335,12 @@ const now = Date.now();
                       <span class="set-icon" aria-hidden="true"><Icon name="key" /></span>
                       <div class="set-row-main">
                         <p class="set-row-h"><span class="token-name">{t.name}</span>{t.fullAccess && <> <Label size="sm" variant={dead ? "default" : "attention"}>Full access</Label></>} {t.revokedAt ? <Label size="sm" variant="danger">Revoked</Label> : expired ? <Label size="sm" variant="attention">Expired</Label> : null}</p>
-                        <p class="set-row-d token-what">{t.fullAccess ? (agent !== null ? `Everything ${agent} may do` : "Everything you can do, including organizations and agents") : <>{describePermissions(t)} · {t.repositories === "all" ? "all repositories" : [...t.repositories, ...(t.deleted > 0 ? [t.deleted === 1 ? "a deleted repository" : `${t.deleted} deleted repositories`] : []), ...(t.unread > 0 ? [`and ${t.unread} more`] : [])].join(", ")}{t.refs?.length ? ` · refs ${t.refs.join(", ")}` : ""}</>}</p>
+                        <p class="set-row-d token-what">{t.fullAccess ? (agent !== null ? `Everything ${agent} may do` : "Everything you can do, including organizations and agents") : <>{describePermissions(t)}{t.agentsOrg !== null && `, Agents: write for ${t.agentsOrg}`} · {t.repositories === "all" ? "all repositories" : [...t.repositories, ...(t.deleted > 0 ? [t.deleted === 1 ? "a deleted repository" : `${t.deleted} deleted repositories`] : []), ...(t.unread > 0 ? [`and ${t.unread} more`] : [])].join(", ")}{t.refs?.length ? ` · refs ${t.refs.join(", ")}` : ""}</>}</p>
                         <p class="set-row-d">
                           {t.revokedAt ? <>Revoked <Time at={t.revokedAt} /></> : t.expiresAt === null ? "Never expires" : expiresSoon(t.expiresAt, now) && !t.revokedAt ? <Label size="sm" variant="attention">Expires <Time at={t.expiresAt} format="words" /></Label> : <>{expired ? "Expired" : "Expires"} <Time at={t.expiresAt} format="date" /></>}
                           {" · "}{t.lastUsedAt ? <>Last used <Time at={t.lastUsedAt} /></> : "Never used"}
                         </p>
+                        {mayFull && broad(t) && <p class="set-row-d"><a href={`${withQ({ agents: t.id })}#agents`}>Agents it made</a></p>}
                         {expiresSoon(t.expiresAt, now) && !t.revokedAt && <p class="set-row-d">To replace it without a gap, generate its replacement first, switch to it, then revoke this one.</p>}
                       </div>
                     </div>
@@ -218,8 +348,17 @@ const now = Date.now();
                   </div>
                   {confirming === t && (
                     <Confirm id="revoke" title={`Revoke “${t.name}”?`} action={here} value="revoke" confirm="Yes, revoke it" cancel={here}>
-                      Anything using it is refused from its next request: git and the API alike. This can't be undone. To replace it, generate the new token first and switch to it, so nothing is cut off in between.
-                      <input slot="fields" type="hidden" name="id" value={t.id} />
+                      Anything using it is refused within a minute: git and the API alike. This can't be undone. To replace it, generate the new token first and switch to it, so nothing is cut off in between. {broad(t) ? <>If it leaked, revoking it doesn't undo what was done with it: check your agents, your runners and the people given access too. See <a href={LEAKED}>If a token leaks</a>.</> : <>If it leaked, revoking it doesn't undo what was done with it. See <a href={LEAKED}>If a token leaks</a>.</>}
+                      <Fragment slot="fields">
+                        <input type="hidden" name="id" value={t.id} />
+                        {madeLive.length > 0 && (
+                          <fieldset class="token-set token-made">
+                            <legend>It made {madeCount} {madeCount === "1" ? "agent that's" : "agents that are"} still working</legend>
+                            <label class="token-choice"><input type="radio" name="agents" value="keep" checked /> Leave {madeCount === "1" ? "it" : "them"} working</label>
+                            <label class="token-choice"><input type="radio" name="agents" value="choose" /> Revoke the token, then choose which agents to revoke</label>
+                          </fieldset>
+                        )}
+                      </Fragment>
                     </Confirm>
                   )}
                 </li>
@@ -255,6 +394,19 @@ const now = Date.now();
     background: var(--bg-attention-subtle);
     font-size: var(--text-sm);
   }
+  /* What a token will be, read back before it's made. */
+  .token-check {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--space-3) var(--space-4);
+    margin: 0;
+    font-size: var(--text-sm);
+  }
+  .token-check dt { color: var(--fg-muted); }
+  .token-check dd { margin: 0; overflow-wrap: anywhere; }
+  .token-check ul { list-style: none; margin: 0; padding: 0; }
+  .token-made { margin-bottom: var(--space-3); }
+  .token-made-note { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
   .token-set {
     border: 0;
     margin: 0;

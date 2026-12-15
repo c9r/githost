@@ -14,6 +14,7 @@ import { downloadAsset } from "@githost/repo/releases-download-client";
 import type * as Releases from "@githost/repo/releases";
 import { HttpError } from "@githost/lib/http-error";
 import type { Kind } from "../api";
+import { bodyOf } from "../code/shape";
 import { releasesPath } from "../format";
 import type { Services } from "../services/request";
 import { bodies, onRepo, people, type People } from "./collab";
@@ -205,9 +206,8 @@ export async function downloadRelease(
     asset.assetId,
   );
   // Its own headers: the binding's answer has immutable ones, and the middleware adds to them.
-  const r = answer as unknown as Response;
-  return new Response(r.body, {
-    status: r.status,
-    headers: new Headers(r.headers),
+  return new Response(answer.body === null ? null : bodyOf(answer.body), {
+    status: answer.status,
+    headers: new Headers([...answer.headers]),
   });
 }

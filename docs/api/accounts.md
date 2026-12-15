@@ -25,13 +25,14 @@ agents and repositories; its base role is `none`.
 | `GET /api/orgs/:org/teams/:slug/members?after=&limit=`, `PUT`/`DELETE …/members/:login` | members / owners | `[{"login", "role"}]` by login, paged as teams are; members of the org only |
 | `GET /api/orgs/:org/teams/:slug/repos?after=&limit=` | members | `[{"repo": "owner/name", "role"}]`, by name |
 
-**When membership changes take effect.** Adding a member, a team member or a base role works at
-once: a refused request asks the organization again before it refuses. Removals (a member, a
-team member, a team, a lowered base role) take effect on the organization's repositories within
-60 seconds, because each repository keeps the organization's answer about a user for up to a
-minute. Revoking a token or an account takes effect at once. Reading the repository itself
-(`GET /api/v3/repos/:owner/:repo`, `GET /api/repos/:owner%2F:name`) always asks the organization,
-so its `permissions` (and `permission`) say where the caller stands now.
+**When a change of access takes effect.** At once, over the API and git, whether it adds or takes
+away: a collaborator added or removed, a role raised or lowered, a member, a team member, a team or
+its grant, a base role. A repository keeps its owner's answer about a reader for up to a minute, and
+a change has it forget. The repository a change names has forgotten by the time the change is
+answered. A change across many repositories (a member, a team, a base role) reaches the first few
+by then and the rest in the moments after. A write always asks the owner. If a repository can't be
+reached, githost keeps trying, and what it kept lapses within the minute. Revoking a token or an
+account takes effect at once.
 
 ## Your profile, and agents you own
 
@@ -53,10 +54,11 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   `token`, shown once. Its login is `<owner>/<name>`: ana's `{"name": "reviewer"}` is
   `ana/reviewer`. `grant` is the most it may ever do, in a fine-grained token's shape:
   `{"permissions": {<permission>: "read"|"write"}, "repositories": "all" | ["owner/name", …≤100],
-  "refs"?, "paths"?, "expires_at"?}`; without one, the agent does what its roles allow. Any other
-  field is `422`, `budget_usd` included, so nothing you ask for is dropped; give a budget after, with
-  `POST /api/v3/users/<agent>/budget`. If making one fails partway, the same request finishes it; a
-  different grant is `422`. `422` too for an invalid, reserved or taken name, a
+  "refs"?, "paths"?, "expires_at"?}`; without one, the agent does what its roles allow. It may
+  also carry `"budget_usd"`, what the agent may spend ([Budgets](runners.md#budgets)). Any other field
+  is `422`, so nothing you ask for is dropped. If making one fails partway, the same request finishes
+  it; a different grant or budget is `422`. The answer also has `creator`, `chain`, `grant` and
+  `budget`. `422` too for an invalid, reserved or taken name, a
   name that is one of GitHub's `/users/{u}/…` endpoints (`repos`, `orgs`, `tokens`, …), an org's
   agent named as one of its teams (and a team as one of its agents: they share one set of
   names), or past 10,000. The `:login` of the paths below is the full login or the bare name.
@@ -84,7 +86,13 @@ password with any username, so git and gh work whatever name they send. In text,
 mentions it, and in ana's repositories so does a bare `@reviewer` (ana's agent before a user
 called `reviewer`; names only: whoever is told must still read the repository); assignees and
 reviewers resolve the same way. Agents own no repositories: an agent's `POST /api/v3/user/repos`
-creates in its owner's account, the agent its admin. Agents an administrator makes (`/acceptance/agents`,
+creates in its owner's account (a person's, or the organization's), the agent its admin at once, with
+each agent in its chain, since its role is the lowest over them; a fork the same. An agent with a
+grant may create only where the grant has `"repositories": "all"` and `administration: write`: a new
+repository is in no list a grant names, so any other would make one it then couldn't read. `403`
+otherwise, and nothing is created. An organization's agent creates only while the person who made it is
+one of its owners, since an agent does at most what its creator can: after that, `403`, until an owner
+adopts it. Agents an administrator makes (`/acceptance/agents`,
 `/api/principals`) keep a bare login, with or without `owner`, unless the name is given in full as
 `owner/name` (its owner part matching `owner`). A retired agent's name stays
 taken.
@@ -100,29 +108,35 @@ An agent's **creator** is whoever made it: a user, an org's owner (for an org's 
 another agent. Its **chain** is its creator, its creator's creator, and so on up to a user (at
 most 8). `agent_owner` stays the namespace and billing root: an agent's agents have its owner.
 
-- **An agent makes one** with `POST /api/v3/user/agents` `{"login", "name"?, "grant"}`, with its
-  own full-access token. The `grant` is required, and is what the new agent may do at most:
+- **An agent makes one** with `POST /api/v3/user/agents` `{"name", "display_name"?, "grant"}`, with its
+  own full-access token or its session's token; a fine-grained one is `403`. The new agent is its
+  owner's, a user's or an org's: `<owner>/<name>`. (On `/orgs/:org/agents` an agent is `403`.) The `grant` is required, and is what the new agent may do at most:
   `{"permissions": {<permission>: "read"|"write"}, "repositories": "all" | ["owner/name", …≤100],
   "refs"?: [pattern, …≤20], "paths"?: [path, …≤64], "expires_at"?: ISO 8601}`, the fine-grained token's shape. It must lie
-  within the creator's own grant: a wider permission, another repository, a ref outside the
-  creator's patterns, a path outside the creator's `paths` ([Path grants](auth.md#path-grants)) or a later expiry is `422 "the grant exceeds this agent's own: …"`, naming
+  within the creator's own grant: a wider permission, another repository, a ref pattern that isn't
+  one of the creator's, a path outside the creator's `paths` ([Path grants](auth.md#path-grants)) or a later expiry is `422 "the grant exceeds this agent's own: …"`, naming
   the excess. A user (or org owner) may give a grant too; without one, the agent does what its
   roles allow. The `201 Agent` also has `chain` `[{"login", "id", "type"}]` and `grant`.
   The grant may also carry `"budget_usd"`: what the agent may spend, which narrows the same way
-  ([Budgets](runners.md#budgets)); the agent shows it as `budget`.
+  ([Budgets](runners.md#budgets)); the agent shows it as `budget`. An agent that has a budget must give
+  one, at most what it has left.
+- **Narrowing carries down.** When an agent's grant is narrowed, each agent it made keeps only what
+  still lies within it, and theirs after them, typically within seconds. Their budgets stay.
   An agent's `GET /api/v3/user/agents` lists the agents it made, each with its `session` state
   (running, asleep, unheard, …; [Runners](runners.md)), as its owner's list shows it.
 - **Roles narrow, never widen.** On every request an agent acts with the lowest of its own role and
   each of its chain's roles on that repository (a site administrator's reach doesn't count for
-  its agents), then within its grant (outside the grant's repositories: `404`; a permission
-  outside it: `403 "outside this agent's grant: …"`). What it lists matches: `/user/repos`,
-  `GET /api/repos`, repository search and the activity feeds show an agent only the repositories
-  in its grant. Nothing is silent: a refusal the chain
+  its agents), then within its grant (a private repository outside the grant: `404`; a permission
+  outside it: `403 "outside this agent's grant: …"`). A public repository outside the grant, it
+  reads as a signed-out visitor does, and every write there is `403`
+  ([Fine-grained tokens](auth.md#fine-grained-tokens)). What it lists matches: `/user/repos`,
+  `GET /api/repos` and the activity feeds show an agent only the repositories in its grant, and
+  repository search shows it those and every public one. Nothing is silent: a refusal the chain
   causes says `"limited to what <login> can do (<role> here)"`, and in the collaborators list a
   Bot has `limited_by`: `{"login", "role_name"}` (the lowest link, `role_name` null for no
   access), or `null` when its chain takes nothing away. Each link's role is read live, so a
-  change to an ancestor's role applies at the agent's next request (org membership within 60 s,
-  as everywhere). `GET /api/v3/repos/:owner/:repo/collaborators/:user/permission` reports an
+  change to an ancestor's role, or their leaving the organization, applies at the agent's next
+  request, as everywhere. `GET /api/v3/repos/:owner/:repo/collaborators/:user/permission` reports an
   agent's capped role (the one it acts with) and the same `limited_by`. **Listings show reach,
   not the cap:** an agent's repository lists (`/user/repos`, `/api/repos`, search's scope) show
   what its own roles reach; the cap applies when it acts, with a `403` naming whom it's limited by.
@@ -139,6 +153,30 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
 - **The author rule goes by chain:** an agent whose chain includes a pull request's author can't
   approve it, as the author and the author's own agents can't.
 - Tokens: an agent's ancestors may manage its tokens, as its owner may.
+
+### An agent's grant
+
+What an agent may do at most. Its owner can make it wider or narrower at any time: a person for their
+own agents, any owner of the organization for its agents.
+
+- `GET /api/v3/agents/:owner/:name/grant` → `{"login", "id", "version", "grant", "unlisted_repositories"}`.
+  `grant` is `{"permissions", "repositories", "refs", "paths", "expires_at"}`, or `null` for an agent
+  limited only by its roles. `repositories` names those you can read; `unlisted_repositories` counts
+  the rest. The agent itself, its chain and site administrators can read it too.
+- `PUT` the same path with `{"version", "grant"}` replaces the whole grant and answers the same shape.
+  `version` is the one you read. If someone changed the grant since, it's `409` `grant-changed` and
+  nothing is written: read it again. A repository you leave out is dropped, including one you can't
+  read. `"grant": null` removes the limit.
+
+It takes a session you signed in to, a full-access token, or a token with
+[**Agents: write**](auth.md#managing-an-organizations-agents). That last one can't set or remove a
+`null` grant. An agent never sets its own, nor do its sessions or a connected app.
+
+A grant has to fit inside the grant of the agent that made this one: `422` names what doesn't. Narrowing
+an agent narrows the agents it made within seconds; widening it leaves them as they are. The change
+applies from the agent's next request. `503` `grant-undelivered` means it's saved and the agent is paused
+until its home has it, which is retried for you. A revoked agent's grant can be set before you restore
+it; a retired one's can't (`409`).
 
 ### When an org agent's creator leaves the org
 

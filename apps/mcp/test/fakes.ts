@@ -144,6 +144,7 @@ const PERSON: Principal = {
   owner: null,
   chain: [],
   token: null,
+  credential: { kind: "signed-in" },
   session: null,
   grantVersion: null,
 };
@@ -154,6 +155,7 @@ const AGENT: Principal = {
   owner: 101,
   chain: [101],
   token: null,
+  credential: { kind: "signed-in" },
   session: null,
   grantVersion: 0,
 };

@@ -30,6 +30,8 @@ export interface Me {
   name: string;
   kind: Kind;
   admin: boolean;
+  /** Whether the person signed in themselves; false for a session a token opened. Display only. */
+  signedIn?: boolean;
   /** Present on a host with plans: the Plan settings page exists. */
   plans?: boolean;
   /** Present where Stripe billing is configured too: plans can be bought (docs/api/billing.md "Billing"). */
@@ -140,11 +142,13 @@ export interface RepoSummary {
   /** Reviews open or approved. */
   openReviews: number;
 }
+/** Someone added directly to a repository, with what their writes are limited to (null: nothing). */
 export interface Grant {
   name: string;
   kind: Kind;
-  role: Role;
-  refs: string[] | null;
+  role: string;
+  refs: readonly string[] | null;
+  paths: readonly string[] | null;
 }
 /** A decision put to someone (docs/api/record.md "Delegation"); only what the UI reads. */
 export type Decision = {
@@ -214,9 +218,8 @@ export interface RepoDetail {
   defaultBranch: string | null;
   createdAt: number;
   protected: string[];
-  /** The repository's direct grants; null when they're hidden from the viewer (someone reading only
-   *  because it's public: githost-product, 2026-12-12). [] means no one is added directly. */
-  grants: Grant[] | null;
+  /** Whether the viewer holds a role here, rather than reading only because it's public. */
+  inside: boolean;
   /** Plans: the owner's warnings (past 80% of storage or CI minutes), for administrators only. */
   plan_warnings?: {
     code: "storage_warning" | "ci_minutes_warning";

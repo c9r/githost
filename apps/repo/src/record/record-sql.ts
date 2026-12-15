@@ -3,6 +3,7 @@
 import type * as Acts from "../acts/acts.ts";
 import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
+import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
 import migration0001 from "../../migrations/record/0001-record.sql";
 import migration0002 from "../../migrations/record/0002-board.sql";
@@ -716,6 +717,172 @@ function selectNumberedIssues(
     .toArray();
 }
 
+/** An issue file as its number's issue reads it: its row, and what its comments and schema say. */
+type NumberedRow = {
+  readonly number: number;
+  readonly path: string;
+  readonly branch: string | null;
+  readonly title: string;
+  readonly front: string;
+  readonly body: string;
+  readonly body_truncated: number;
+  readonly oid: string | null;
+  readonly added_at: number | null;
+  readonly added_by: string | null;
+  readonly changed_at: number | null;
+  /** 1 when its state is its own project's schema's closed value. */
+  readonly is_closed: number;
+  readonly comment_count: number;
+  /** When it last changed or was commented on (0: the index has no time for it). */
+  readonly active_at: number;
+};
+
+/** Which numbered issue files a list asks for, names and not ids (front matter holds names). */
+interface NumberedFilter {
+  readonly state: "open" | "closed" | "all";
+  readonly labels: readonly string[];
+  /** A login, `none` or `*`; null for any. */
+  readonly assignee: string | null;
+  readonly author: Repo.AccountId | null;
+  /** A login its text mentions; null for any. */
+  readonly mentioned: string | null;
+  readonly since: number | null;
+  readonly sort: "created" | "updated" | "comments";
+  readonly descending: boolean;
+  /** The sort key and number of the page before's last item; null for the first page. */
+  readonly after: { readonly key: number; readonly number: number } | null;
+  readonly limit: number;
+}
+
+/** How a project's schema says an issue file is closed: the JSON path of its state key, its value. */
+interface ClosedBy {
+  readonly project: string;
+  readonly path: string;
+  readonly closed: string;
+}
+
+const NUMBERED_COMMENTS =
+  "(SELECT COUNT(*) FROM record_files c WHERE c.issue = f.path AND c.kind = 'comment')";
+const NUMBERED_ACTIVE =
+  "MAX(COALESCE(f.changed_at, f.added_at, 0), COALESCE((SELECT MAX(c.added_at) FROM record_files c WHERE c.issue = f.path AND c.kind = 'comment'), 0))";
+const NUMBERED_CLOSED =
+  "(COALESCE(json_extract(f.front, s.state_path), '') = s.closed)";
+/** Its argument: every ClosedBy, as JSON. */
+const NUMBERED_FROM =
+  " FROM (SELECT json_extract(value, '$.project') AS project, json_extract(value, '$.path') AS state_path, json_extract(value, '$.closed') AS closed FROM json_each(?)) s" +
+  " JOIN record_files f ON f.kind = 'issue' AND f.project = s.project" +
+  " JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path";
+const NUMBERED =
+  "SELECT n.number, f.path, f.branch, f.title, f.front, f.body, f.body_truncated, f.oid, f.added_at, f.added_by, f.changed_at, " +
+  NUMBERED_CLOSED +
+  " AS is_closed, " +
+  NUMBERED_COMMENTS +
+  " AS comment_count, " +
+  NUMBERED_ACTIVE +
+  " AS active_at" +
+  NUMBERED_FROM;
+
+/** The projects that hold issue files. */
+function selectIssueProjects(sql: SqlStorage): string[] {
+  return sql
+    .exec<{ project: string }>(
+      "SELECT DISTINCT project FROM record_files WHERE kind = 'issue'",
+    )
+    .toArray()
+    .map((r) => r.project);
+}
+
+/** The issue file at `path`, read by its project's schema (`by`); undefined when it has no number. */
+function selectNumbered(
+  sql: SqlStorage,
+  by: ClosedBy,
+  path: string,
+): NumberedRow | undefined {
+  return sql
+    .exec<NumberedRow & Record<string, SqlStorageValue>>(
+      NUMBERED + " WHERE f.path = ?",
+      JSON.stringify([by]),
+      path,
+    )
+    .toArray()[0];
+}
+
+/**
+ * A page of the numbered issue files and their open and closed counts under the same filters but
+ * state: keyset paging on (sort key, number), as issues-sql.ts pages the issues they're listed with.
+ */
+function selectNumberedPage(
+  sql: SqlStorage,
+  by: readonly ClosedBy[],
+  q: NumberedFilter,
+): { readonly rows: NumberedRow[]; readonly counts: Issues.Counts } {
+  let where = " WHERE 1 = 1" + FILTERED;
+  const values: (string | number | null)[] = [
+    JSON.stringify(by),
+    ...filterArgs({ label: null, assignee: q.assignee, author: q.author }),
+  ];
+  for (const label of q.labels) {
+    where +=
+      " AND EXISTS (SELECT 1 FROM json_each(f.front, '$.labels') l WHERE lower(l.value) = lower(?))";
+    values.push(label);
+  }
+  if (q.mentioned !== null) {
+    // A login's characters have no meaning to GLOB; what follows it ends the name.
+    where += " AND lower(f.body) || ' ' GLOB ?";
+    values.push("*@" + q.mentioned.toLowerCase() + "[^a-z0-9/-]*");
+  }
+  if (q.since !== null) {
+    where += " AND " + NUMBERED_ACTIVE + " >= ?";
+    values.push(q.since);
+  }
+  const counts = sql
+    .exec<{ open: number; closed: number }>(
+      "SELECT COALESCE(SUM(NOT " +
+        NUMBERED_CLOSED +
+        "), 0) AS open, COALESCE(SUM(" +
+        NUMBERED_CLOSED +
+        "), 0) AS closed" +
+        NUMBERED_FROM +
+        where,
+      ...values,
+    )
+    .one();
+  if (q.state !== "all")
+    where += " AND " + (q.state === "open" ? "NOT " : "") + NUMBERED_CLOSED;
+  const key = {
+    created: "n.number",
+    updated: NUMBERED_ACTIVE,
+    comments: NUMBERED_COMMENTS,
+  }[q.sort];
+  const [past, order] = q.descending ? ["<", "DESC"] : [">", "ASC"];
+  if (q.after !== null) {
+    where += ` AND (${key} ${past} ? OR (${key} = ? AND n.number ${past} ?))`;
+    values.push(q.after.key, q.after.key, q.after.number);
+  }
+  return {
+    rows: sql
+      .exec<NumberedRow & Record<string, SqlStorageValue>>(
+        NUMBERED +
+          where +
+          ` ORDER BY ${key} ${order}, n.number ${order} LIMIT ?`,
+        ...values,
+        q.limit,
+      )
+      .toArray(),
+    counts: { open: counts.open, closed: counts.closed },
+  };
+}
+
+/** The comment file an id names, while the index holds it. */
+function selectCommentById(sql: SqlStorage, id: number): ListedRow | undefined {
+  return sql
+    .exec<ListedRow & Record<string, SqlStorageValue>>(
+      LISTED + " WHERE c.id = ? AND f.kind = 'comment'",
+      id,
+    )
+    .toArray()[0];
+}
+
 /** Where the file at `oldPath` moved to, one move on; undefined when no move is recorded. */
 function selectRenamedTo(sql: SqlStorage, oldPath: string): string | undefined {
   return sql
@@ -828,18 +995,20 @@ function selectSubtree(
     }));
 }
 
-/** A file's comments, oldest first (then by path), at most `limit`. */
+/** A file's comments, oldest first (then by path), at most `limit` from `offset`. */
 function selectComments(
   sql: SqlStorage,
   issue: string,
   limit: number,
+  offset = 0,
 ): ListedRow[] {
   return sql
     .exec<ListedRow & Record<string, SqlStorageValue>>(
       LISTED +
-        " WHERE f.issue = ? AND f.kind = 'comment' ORDER BY f.added_at NULLS LAST, f.path LIMIT ?",
+        " WHERE f.issue = ? AND f.kind = 'comment' ORDER BY f.added_at NULLS LAST, f.path LIMIT ? OFFSET ?",
       issue,
       limit,
+      offset,
     )
     .toArray();
 }
@@ -1094,6 +1263,9 @@ function deleteTold(sql: SqlStorage, path: string, accountId: number): void {
 }
 
 export type {
+  NumberedRow,
+  NumberedFilter,
+  ClosedBy,
   FileRow,
   FileInput,
   ListedRow,
@@ -1174,6 +1346,10 @@ function pruneAssignedBy(sql: SqlStorage): void {
 export {
   selectIssueChanges,
   selectNumberedIssues,
+  selectIssueProjects,
+  selectNumbered,
+  selectNumberedPage,
+  selectCommentById,
   settleParents,
   countComments,
   selectAssignedBy,

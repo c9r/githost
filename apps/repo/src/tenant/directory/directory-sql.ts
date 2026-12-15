@@ -202,6 +202,8 @@ interface RepoPageQuery {
   readonly after: RepoKeyset | null;
   /** Only these (an agent's grant naming its repositories, ≤ MAX_GRANT_REPOS); null: any. */
   readonly repoIds: readonly number[] | null;
+  /** With `repoIds`: the public ones too. */
+  readonly orPublic: boolean;
   readonly rank: ReachSql.RankSql;
   readonly limit: number;
 }
@@ -239,8 +241,11 @@ function repoPage(sql: SqlStorage, q: RepoPageQuery): ListedRow[] {
     args.push(q.after.key, q.after.repoId);
   }
   if (q.repoIds !== null) {
-    if (q.repoIds.length === 0) return [];
-    where.push("r.repo_id IN (" + q.repoIds.map(() => "?").join(", ") + ")");
+    if (q.repoIds.length === 0 && !q.orPublic) return [];
+    const among = "r.repo_id IN (" + q.repoIds.map(() => "?").join(", ") + ")";
+    where.push(
+      q.orPublic ? "(r.visibility = 'public' OR " + among + ")" : among,
+    );
     args.push(...q.repoIds);
   }
   const order = desc ? " DESC" : "";

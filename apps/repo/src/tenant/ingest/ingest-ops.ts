@@ -9,7 +9,9 @@ import * as DirectorySql from "../directory/directory-sql.ts";
 import * as FactsOps from "../facts/facts-ops.ts";
 import * as FeedSql from "../feed/feed-sql.ts";
 import { grantOf } from "../reach/reach-grant.ts";
+import * as ReachOps from "../reach/reach-ops.ts";
 import * as Reach from "../reach/reach.ts";
+import * as ReachAskersOps from "../reach/reach-askers-ops.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as ReviewsSql from "../reviews/reviews-sql.ts";
 import * as RetentionOps from "../retention/retention-ops.ts";
@@ -264,6 +266,12 @@ function parseEvent(v: unknown): StreamEvent | null {
             createdAt: isInt(v.createdAt) ? v.createdAt : undefined,
           }
         : null;
+    case "repo/made":
+      return isInt(v.repoId) &&
+        isIds(v.makers) &&
+        v.makers.length <= 1 + Reach.MAX_CHAIN
+        ? { ...base, type: v.type, repoId: v.repoId, makers: v.makers }
+        : null;
     case "repo/renamed":
       return isInt(v.repoId) && isStr(v.name)
         ? { ...base, type: v.type, repoId: v.repoId, name: v.name }
@@ -414,6 +422,7 @@ function applyEvent(
       if (stream.kind !== "account" || stream.id !== e.accountId) return false;
       break;
     case "repo/created":
+    case "repo/made":
     case "repo/renamed":
     case "repo/visibility":
     case "repo/facts":
@@ -464,7 +473,11 @@ function applyEvent(
         e.chain === "unreadable" ? null : e.chain,
       );
       return e.chain !== "unreadable";
-    case "account/grant":
+    case "account/grant": {
+      // A grant that replaces one: the repositories here that hold the old one forget it.
+      const old = ReachSql.selectGrant(sql, e.accountId);
+      if (old !== undefined && e.version > old.version)
+        ReachAskersOps.changed(context);
       // An unreadable grant keeps its version with limits that read as no grant, so the agent is
       // refused until a readable one arrives; and it's logged as refused.
       ReachSql.putGrant(
@@ -474,6 +487,7 @@ function applyEvent(
         e.grant === null ? null : JSON.stringify(e.grant),
       );
       return e.grant !== "unreadable";
+    }
     case "repo/created":
       DirectorySql.putRepo(sql, {
         repoId: e.repoId,
@@ -482,6 +496,9 @@ function applyEvent(
         visibility: e.visibility,
         createdAt: e.createdAt ?? e.at,
       });
+      return true;
+    case "repo/made":
+      ReachOps.made(context, e.repoId, e.makers, Date.now());
       return true;
     case "repo/renamed":
       DirectorySql.renameRepo(sql, e.repoId, e.name);

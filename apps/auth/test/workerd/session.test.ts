@@ -32,6 +32,8 @@ import * as Session from "../../src/session/session.ts";
 import * as SessionOps from "../../src/session/session-ops.ts";
 import * as SessionQueue from "../../src/session/session-queue.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
+import * as TranscriptOps from "../../src/transcript/transcript-ops.ts";
+import * as TranscriptSql from "../../src/transcript/transcript-sql.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import {
   ACCOUNTS,
@@ -322,6 +324,7 @@ describe("a session's principal", () => {
       repositories: [7],
       refs: null,
       paths: null,
+      agentsOrg: null,
       expires: { kind: "default" },
     };
     const made = await call(ACCOUNTS.agent, bound, "POST", "/tokens", body);
@@ -1832,11 +1835,147 @@ async function counted(
   return calls;
 }
 
+/** `owner/site` in the directory, and how its Repo says transcripts are kept. */
+const SITE = 900;
+async function site(
+  how: { days: number | null; error?: string; owner?: number } | "down",
+): Promise<string> {
+  const ownerId = (how === "down" ? undefined : how.owner) ?? ACCOUNTS.person;
+  const owner = await env.directory
+    .prepare("SELECT login FROM accounts WHERE id = ?")
+    .bind(ownerId)
+    .first<{ login: string }>();
+  await env.directory
+    .prepare(
+      "INSERT OR REPLACE INTO repos (id, owner_id, name, name_lc, created_at, state, at) " +
+        "VALUES (?, ?, 'site', 'site', 0, 'ready', 0) RETURNING id",
+    )
+    .bind(SITE, ownerId)
+    .all();
+  await runInDurableObject(
+    env.RepoDomain.getByName("r" + String(SITE)),
+    async (_instance, state) => {
+      await state.storage.deleteAll();
+      if (how === "down") await state.storage.put("down", true);
+      else {
+        if (how.days !== null)
+          await state.storage.put("transcriptDays", how.days);
+        if (how.error !== undefined)
+          await state.storage.put("configError", how.error);
+      }
+    },
+  );
+  return (owner?.login ?? "") + "/site";
+}
+
+describe("how a session's transcript is kept", () => {
+  const keptOf = (session: string): Promise<number | null | undefined> =>
+    inAccount(
+      AGENT,
+      (c) =>
+        TranscriptSql.select(c.sql, { accountId: AGENT, session })?.keepDays,
+    );
+  const appendAs = async (session: string): Promise<unknown> =>
+    await inAccount(AGENT, async (context) => {
+      const opened = await open(await runnerSeal("r1", "person"));
+      return await TranscriptOps.appendTranscript(
+        { context, caller: { kind: "claims", opened }, rid: "test" },
+        session,
+        new URLSearchParams({ start: "0" }),
+        new TextEncoder().encode("{}\n").buffer,
+        Date.now(),
+      );
+    });
+
+  it("off in the goal's repository: the job says so, and nothing is taken, even after it ends", async () => {
+    await world();
+    const repo = await site({ days: 0 });
+    const id = await started({ goal: { repo, number: 7 } });
+    expect(field((await jobs()).at(-1), "spec", "transcripts")).toBe(false);
+    expect(await appendAs(id)).toEqual({ refused: "closed" });
+    await move(moveOf(id, 1, "ended"));
+    await inAccount(AGENT, async (c) => {
+      const mark = TranscriptSql.selectRetention(c.sql, AGENT);
+      if (mark !== undefined)
+        await TranscriptOps.retain(c, mark.generation, Date.now() + 1000);
+    });
+    expect(await appendAs(id)).toEqual({ refused: "closed" });
+  });
+
+  it("its days, its default, or a repository that doesn't exist", async () => {
+    await world();
+    const repo = await site({ days: 7 });
+    const id = await started({ goal: { repo, number: 7 } });
+    expect(await keptOf(id)).toBe(7);
+    expect(field((await jobs()).at(-1), "spec", "transcripts")).toBeUndefined();
+    expect(await appendAs(id)).toEqual({ bytes: 3, final: false });
+    expect(await keptOf(id)).toBe(7);
+    await world();
+    await site({ days: null });
+    expect(await keptOf(await started({ goal: { repo, number: 7 } }))).toBe(
+      undefined,
+    );
+    await world();
+    expect(await keptOf(await started())).toBe(undefined);
+  });
+
+  it("a renewed session without a new goal keeps its setting", async () => {
+    await world();
+    const repo = await site({ days: 0 });
+    const id = await started({ goal: { repo, number: 7 } });
+    await move(moveOf(id, 1, "running"));
+    const next = await started({ fresh: true, goal: null });
+    expect(await keptOf(next)).toBe(0);
+    expect(field((await jobs()).at(-1), "spec", "transcripts")).toBe(false);
+  });
+
+  it("a resumed conversation that kept none still keeps none, whatever its new goal's repository says", async () => {
+    await world();
+    const repo = await site({ days: 0 });
+    const id = await started({ goal: { repo, number: 7 } });
+    await move(moveOf(id, 1, "running"));
+    await move(moveOf(id, 2, "ended", { why: "stopped" }));
+    await site({ days: 30 });
+    const next = await started({ resume: true, goal: { repo, number: 8 } });
+    expect(field((await jobs()).at(-1), "spec", "resumes")).toBe(id);
+    expect(await keptOf(next)).toBe(0);
+  });
+
+  it("only the agent's owner's repository decides: another's that says off changes nothing", async () => {
+    await world();
+    const repo = await site({ days: 0, owner: ACCOUNTS.admin });
+    const id = await started({ goal: { repo, number: 7 } });
+    expect(field((await jobs()).at(-1), "spec", "transcripts")).toBeUndefined();
+    expect(await appendAs(id)).toEqual({ bytes: 3, final: false });
+  });
+
+  it("a config that doesn't parse refuses the start, naming the line", async () => {
+    await world();
+    const repo = await site({ days: null, error: "line 2: an empty value" });
+    const answer = await start({ goal: { repo, number: 7 } });
+    expect(answer.status).toBe(422);
+    expect(text(answer.body, "message")).toContain("line 2: an empty value");
+    expect(await jobs()).toEqual([]);
+  });
+
+  it("a repository that doesn't answer refuses the start, and nothing is recorded", async () => {
+    await world();
+    const repo = await site("down");
+    const answer = await start({ goal: { repo, number: 7 } });
+    expect(answer.status).toBe(503);
+    expect(await jobs()).toEqual([]);
+    expect(
+      await inAccount(AGENT, (c) => SessionSql.selectLive(c.sql, AGENT)),
+    ).toBeUndefined();
+  });
+});
+
 describe("each route's calls, within its row", () => {
   it("a site administrator in the chain, no longer a member: the owner's Tenant, its own Account's check, then the owner's pick, the home and the runner", async () => {
     await world();
     // The worst a guard asks: the chain's membership (1), then the administrator's check (1).
     await setChain("agent", ["admin", "person"]);
+    const repo = await site({ days: null });
     const admin = await seal("admin");
     const self = "a" + String(ACCOUNTS.admin);
     const owner = "a" + String(ACCOUNTS.person);
@@ -1851,9 +1990,13 @@ describe("each route's calls, within its row", () => {
       [
         "POST /session",
         async (a) => {
-          id = (await SessionOps.startSession(a, startBody(), Date.now())).id;
+          const goal = { repo, number: 7 };
+          id = (
+            await SessionOps.startSession(a, startBody({ goal }), Date.now())
+          ).id;
         },
-        [home, self, owner, runner],
+        // The goal's repository: its id from the directory (not a Domain's call), then its Repo.
+        [home, self, "r" + String(SITE), owner, runner],
       ],
       [
         "PUT /session/goal",
@@ -1892,8 +2035,8 @@ describe("each route's calls, within its row", () => {
       if (key === "PUT /session/goal") await move(moveOf(id, 1, "asleep"));
       const calls = await counted(admin, run);
       expect(calls, key).toEqual(expected);
-      expect(calls.length, key).toBeLessThanOrEqual(ceiling(key));
-      expect(calls.length, key).toBe(ceiling(key));
+      const d1 = key === "POST /session" ? 1 : 0;
+      expect(calls.length + d1, key).toBe(ceiling(key));
     }
   });
 

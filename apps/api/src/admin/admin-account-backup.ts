@@ -161,9 +161,10 @@ async function getAdminAccount(
       grant.grant === null
         ? null
         : {
-            ...grant.grant,
+            // In the names its restore reads back (PUT /api/admin/accounts/:login/grant).
+            permissions: grant.grant.scopes,
             // By name; one gone since is left out (its id would name nothing on another instance).
-            repos:
+            repositories:
               grant.grant.repos === "all"
                 ? "all"
                 : grant.grant.repos.flatMap((id) => {
@@ -172,6 +173,12 @@ async function getAdminAccount(
                       ? []
                       : [repo.owner + "/" + repo.name];
                   }),
+            refs: grant.grant.refs,
+            paths: grant.grant.paths,
+            expires_at:
+              grant.grant.expiresAt === null
+                ? null
+                : new Date(grant.grant.expiresAt).toISOString(),
           },
     identities: [],
   });

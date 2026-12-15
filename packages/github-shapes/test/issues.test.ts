@@ -206,6 +206,30 @@ void describe("issues", () => {
   });
 });
 
+void describe("issue files", () => {
+  const file = { path: "issues/wrap it.md", branch: null, truncated: false };
+
+  void it("names an issue's file, and its page is the file's", () => {
+    const j = issueShape(s, { ...issue, file });
+    assert.equal(j.url, `${API}/issues/1`);
+    assert.equal(j.html_url, `${PAGE}/issues/issues/wrap%20it.md`);
+    assert.deepEqual(j.githost, { path: "issues/wrap it.md", branch: null });
+    assert.equal("githost" in issueShape(s, issue), false);
+  });
+
+  void it("says when a comment file's body is cut", () => {
+    const j = commentShape(s, {
+      ...comment,
+      file: { ...file, truncated: true },
+    });
+    assert.deepEqual(j.githost, {
+      path: "issues/wrap it.md",
+      branch: null,
+      truncated: true,
+    });
+  });
+});
+
 void describe("issue comments", () => {
   void it("shapes the fixture comment, an agent's, with its owner", () => {
     const j = commentShape(s, comment);

@@ -7,6 +7,9 @@
 // - protection comes from this repository's own table.
 // Refusal follows GitHub's split: a caller who can't read the repository gets not-found, exactly as
 // for a missing one; one who can read but lacks the action gets forbidden, naming what it needs.
+// A credential never sees less than a visitor with none: where a token, an agent's grant or a job's
+// token doesn't reach a public repository (or lacks the permission), a read is decided again as the
+// anonymous visitor's, and a write is forbidden.
 import type {
   Claims,
   Principal as ClaimsPrincipal,
@@ -23,6 +26,7 @@ import {
   summary as protectionSummary,
   type Summary as ProtectionSummary,
 } from "../protection/protection.ts";
+import { ROLE_HELD_MS } from "../tenant/reach/reach-askers.ts";
 import { noGrant } from "../tenant/reach/reach-grant.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
 import {
@@ -85,6 +89,11 @@ interface CanAnswer {
    * agent grant (each it has). What a text's reach "now" asks of its writer (main's contents:write).
    */
   readonly pushes: boolean;
+  /**
+   * Set when the caller's credential doesn't give this read and it was answered as the anonymous
+   * visitor's (the repository is public): `subject` is no one, and nothing is done as the caller.
+   */
+  readonly visitor?: true;
 }
 
 type CanPerms = Readonly<Record<string, "read" | "write" | "none">>;
@@ -273,6 +282,7 @@ async function factsOf(
     subject.accountId,
     subject,
     read ? base.grantVersion : undefined,
+    floor !== null,
   );
   // An owner's agent holds no role from ownership, as on main: the Tenant's answer, what it was
   // granted (rev-authority's A-339), or the visibility's floor.
@@ -286,8 +296,11 @@ async function factsOf(
   };
 }
 
-/** How long a read may use the owner's Tenant's answer for one caller; a write always asks. */
-const REACH_TTL_MS = 60_000;
+/**
+ * How long a read may use the owner's Tenant's answer for one caller; a write always asks. The
+ * Tenant counts on it to know who may still hold one (tenant/reach/reach-askers-ops.ts).
+ */
+const REACH_TTL_MS = ROLE_HELD_MS;
 /** Most answers one Repo DO holds; full, it starts over. */
 const REACH_HELD = 1_000;
 interface HeldReach {
@@ -301,22 +314,25 @@ const heldBy = new WeakMap<object, Map<string, HeldReach>>();
  * The owner's Tenant's answer for `subject` here (`/reach/role`, one call). A read (`seal` is the
  * caller's seal grant version, or null) takes an answer at most REACH_TTL_MS old, unless the seal
  * names a newer grant than it holds (a grant widened since: its new seal asks); anything else asks,
- * so a revoked role or narrowed grant holds from the next write, and from reads within a minute.
- * That minute is the window: an agent whose grant was narrowed, still on its old seal, reads as
- * before until the held answer expires, since both name the old version. Without it each request
+ * so a revoked role or narrowed grant holds from the next write. From reads too: when a role changes,
+ * the Tenant has every repository it answered forget what it holds (forgetRoles), and the minute is
+ * only what a repository it couldn't reach would wait. An agent's grant narrowed at a home that
+ * isn't this Tenant is the one change it isn't told of: still on its old seal, the agent reads as
+ * before until the held answer expires, since both name the old version. Without holding each request
  * by a member or collaborator asked the Tenant again (program
  * projects/platform/notebooks/choke-points.md).
  *
- * Only an answer that lets the caller in is held. A refusal is asked again every time: someone
- * just granted (an invitation accepted, a member added) reads at once, where a held "no role"
- * would answer 404 for up to a minute after the grant. Holding is for the many reads of those who
- * may read; a stranger's 404 costs the one call its route counts anyway.
+ * "No role" is held only where the repository's own visibility lets the caller read (`open`), so
+ * a public one's many signed-in readers don't each ask; made private, it's asked again. A refusal
+ * is asked every time: someone just granted reads at once, whether or not the Tenant could reach
+ * this repository. A stranger's 404 costs the one call its route counts anyway.
  */
 async function reachOf(
   access: Repo.ContextAccess,
   accountId: Repo.AccountId,
   subject: CanSubject,
   seal: number | null | undefined,
+  open: boolean,
 ): Promise<Reach.RoleAnswer> {
   const repo = access.context.entity;
   let held = heldBy.get(access.context.state);
@@ -336,6 +352,7 @@ async function reachOf(
   if (
     seal !== undefined &&
     kept !== undefined &&
+    (open || kept.answer.role !== null) &&
     now - kept.at < REACH_TTL_MS &&
     (seal === null || seal <= (kept.answer.grantVersion ?? 0))
   )
@@ -346,13 +363,21 @@ async function reachOf(
     chain: subject.chain,
     homeId: subject.ownerId,
   });
-  if (answer.role === null) {
+  if (answer.role === null && !open) {
     held.delete(key);
     return answer;
   }
   if (held.size >= REACH_HELD) held.clear();
   held.set(key, { at: now, answer });
   return answer;
+}
+
+/**
+ * `POST /roles/forget`: nothing the owner's Tenant answered is held any more. An answer on its way
+ * meanwhile goes into the map this drops (reachOf took it before asking), so it isn't held either.
+ */
+function forgetRoles(context: Repo.Context): void {
+  heldBy.delete(context.state);
 }
 
 /**
@@ -401,6 +426,61 @@ function missingPermission(rule: ActionRule, have: CanPerms): string | null {
     if (h === undefined || h === "none" || (level === "write" && h !== "write"))
       return `${perm}:${level}`;
   }
+  return null;
+}
+
+/** Why the caller's credential leaves this repository out (a grant's list, a token's, a job's own), or null. */
+function outsideOf(
+  f: CanFacts,
+  c: Claims | undefined,
+  repoId: number,
+): string | null {
+  const without = (repos: readonly number[] | "all"): boolean =>
+    repos !== "all" && !repos.includes(repoId);
+  if (f.grant !== null && without(f.grant.repos))
+    return "this agent's grant doesn't include this repository";
+  if (f.token !== null && without(f.token.repos))
+    return "this token is not granted this repository";
+  if (c?.kind === "job" && c.repoId !== repoId)
+    return "this job's token is another repository's";
+  return null;
+}
+
+/** The refusal for a permission the token, the job's token or the agent's grant lacks, or null. */
+function lacking(
+  rule: ActionRule,
+  f: CanFacts,
+): { readonly message: string; readonly hint: string } | null {
+  const token =
+    f.token === null ? null : missingPermission(rule, f.token.scopes);
+  if (token !== null)
+    return {
+      message: `token lacks ${token}`,
+      hint: `create a token with ${token}`,
+    };
+  const job = f.jobPerms === null ? null : missingPermission(rule, f.jobPerms);
+  if (job !== null)
+    return {
+      message: `this job's token lacks ${job}`,
+      hint: "the workflow's permissions grant it",
+    };
+  const grant =
+    f.grant === null ? null : missingPermission(rule, f.grant.scopes);
+  if (grant !== null)
+    return {
+      message: `outside this agent's grant: ${grant}`,
+      hint: "its creator makes a new agent with a grant that includes it",
+    };
+  const arranged =
+    f.arranged === null || f.arranged.credential.scopes === null
+      ? null
+      : missingPermission(rule, f.arranged.credential.scopes);
+  if (arranged !== null)
+    return {
+      code: "token_limit",
+      message: `the credential this was set up with lacked ${arranged}`,
+      hint: `set it up again with one that has ${arranged}`,
+    };
   return null;
 }
 
@@ -685,7 +765,7 @@ function checkRef(
     refuse(
       403,
       "forbidden",
-      `protected: merge a pull request instead (git push origin HEAD:refs/for/${short})`,
+      "protected: merge a pull request instead",
       `git push origin HEAD:refs/for/${short}`,
     );
   return p.pattern;
@@ -741,13 +821,16 @@ async function can(
  * it checks no ref, the owner's Tenant isn't asked, so every tenant's reads of a public repository
  * don't pass through one Tenant object (program projects/platform/notebooks/choke-points.md). An
  * agent's grant is still read, at its own home. 0 subrequests for a person there, 1 for an agent.
+ * Answers whom the read is for, no one where it's a visitor's: what a route filters by, never
+ * subjectOf(access), which a credential that doesn't reach this repository would widen.
  */
 async function allows(
   access: Repo.ContextAccess,
   action: Action,
   params: CanParams = {},
-): Promise<void> {
-  await canAs(access, subjectOf(access), action, params, false);
+): Promise<CanSubject> {
+  return (await canAs(access, subjectOf(access), action, params, false))
+    .subject;
 }
 
 /**
@@ -845,7 +928,7 @@ function canAsCaller(
 
 /**
  * Whether the caller holds a role here rather than reading by the visibility's floor: a job of this
- * repository, the owner or the owner's agent, or anyone the Tenant answered a role for.
+ * repository, the owner or the owner's agent, or anyone the Tenant says holds one.
  */
 function insideOf(f: CanFacts, repo: Repo.Val): boolean {
   if (f.jobPerms !== null) return f.role !== null;
@@ -853,7 +936,7 @@ function insideOf(f: CanFacts, repo: Repo.Val): boolean {
   if (s.accountId === null) return false;
   if (s.kind === "user" && s.accountId === repo.ownerId) return true;
   if (s.ownerId !== null && s.ownerId === repo.ownerId) return true;
-  return f.reach !== null && f.reach.role !== null;
+  return f.reach !== null && f.reach.inside;
 }
 
 /** `exact`: the answer's role is the caller's own; else only the yes is (allows()). */
@@ -895,46 +978,38 @@ async function canAs(
         "this agent's grant has expired",
         "its creator makes a new agent",
       );
-    if (f.grant.repos !== "all" && !f.grant.repos.includes(repo.repoId))
-      notFound("this agent's grant doesn't include this repository");
   }
   const role = f.role;
+  const outside = outsideOf(f, decidingClaims(access.claims), repo.repoId);
+  // An ended job's token (no role in its own repository) is refused, whatever it lacks.
+  const lacks = role === null ? null : lacking(rule, f);
+  if (
+    (outside !== null || lacks !== null) &&
+    repo.visibility === "public" &&
+    action.endsWith(":read")
+  )
+    // As the visitor, not as the caller with the role "read": the caller's account, role and
+    // standing here aren't this credential's to use. No call: a visitor's facts are the row's.
+    return {
+      ...(await canAs(
+        { ...access, claims: undefined, iss: undefined },
+        NO_ONE,
+        action,
+        params,
+        exact,
+      )),
+      visitor: true,
+    };
+  if (outside !== null) {
+    // 403, not a visitor's 401: the credential is good, and git would ask for another.
+    if (repo.visibility === "public") refuse(403, "forbidden", outside);
+    return notFound(role === null ? undefined : outside);
+  }
   if (role === null) return notFound();
   // Anonymous callers (public repositories) only read.
   if (subject.kind === "anonymous" && !action.endsWith(":read"))
     refuse(401, "unauthenticated", "authentication required");
-  if (f.token !== null) {
-    if (f.token.repos !== "all" && !f.token.repos.includes(repo.repoId))
-      notFound("this token is not granted this repository");
-    const missing = missingPermission(rule, f.token.scopes);
-    if (missing !== null)
-      refuse(
-        403,
-        "forbidden",
-        `token lacks ${missing}`,
-        `create a token with ${missing}`,
-      );
-  }
-  if (f.jobPerms !== null) {
-    const missing = missingPermission(rule, f.jobPerms);
-    if (missing !== null)
-      refuse(
-        403,
-        "forbidden",
-        `this job's token lacks ${missing}`,
-        "the workflow's permissions grant it",
-      );
-  }
-  if (f.grant !== null) {
-    const missing = missingPermission(rule, f.grant.scopes);
-    if (missing !== null)
-      refuse(
-        403,
-        "forbidden",
-        `outside this agent's grant: ${missing}`,
-        "its creator makes a new agent with a grant that includes it",
-      );
-  }
+  if (lacks !== null) refuse(403, "forbidden", lacks.message, lacks.hint);
   if (rank(role) < rank(rule.min)) {
     const readOnly =
       rank(role) < rank("write") && rank(rule.min) >= rank("write");
@@ -985,6 +1060,7 @@ export type {
 };
 export {
   allows,
+  forgetRoles,
   callerOf,
   can,
   canAsCaller,

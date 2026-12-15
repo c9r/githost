@@ -73,8 +73,12 @@ const draftPull: PullFacts = {
   autoMerge: null,
   authorRelation: "owner",
   commits: 1,
+  additions: 5,
+  deletions: 1,
+  changedFiles: 2,
   reviewComments: 0,
   queue: null,
+  queueEntry: null,
   queueRequired: false,
   sessions: [{ sessionId: "s-1", agentId: 44, attachedAt: T0 }],
   sessionsTotal: 1,
@@ -218,6 +222,7 @@ void describe("pull requests", () => {
       truncated: false,
     });
     assert.equal(j.commits, 1);
+    assert.deepEqual([j.additions, j.deletions, j.changed_files], [5, 1, 2]);
     assert.equal(j.labels.length, 0);
     assert.equal(j.milestone, null);
     assert.equal(j.assignee, null);
@@ -354,6 +359,57 @@ void describe("pull requests", () => {
       enqueued_at: "2026-12-14T12:00:00Z",
       base_ref: "main",
       head_sha: OID_B,
+    });
+  });
+
+  void it("shapes one pull's whole queue entry: its state, who queued it, its group and the group's checks", () => {
+    const j = pullShape(s, {
+      ...draftPull,
+      draft: false,
+      queue: { position: 1, state: "building", enqueuedAt: T0 },
+      queueRequired: true,
+      queueEntry: {
+        number: 2,
+        base: "main",
+        position: 1,
+        state: "AWAITING_CHECKS",
+        enqueuer: AGENT,
+        jump: false,
+        enqueuedAt: T0,
+        head: OID_B,
+        group: {
+          base: OID_A,
+          head: OID_B,
+          ref: "refs/heads/gh-readonly-queue/main/pr-2-" + OID_B,
+        },
+        checks: {
+          state: "pending",
+          contexts: [{ context: "test", state: "pending" }],
+        },
+      },
+    });
+    assert.ok(
+      j.merge_queue_entry !== null && "enqueuer" in j.merge_queue_entry,
+    );
+    const { enqueuer, ...entry } = j.merge_queue_entry;
+    assert.equal(enqueuer.login, "acme/fixer");
+    assert.deepEqual(entry, {
+      pull_number: 2,
+      position: 1,
+      state: "AWAITING_CHECKS",
+      jump: false,
+      enqueued_at: "2026-12-14T12:00:00Z",
+      base_ref: "main",
+      head_sha: OID_B,
+      merge_group: {
+        head_sha: OID_B,
+        head_ref: "refs/heads/gh-readonly-queue/main/pr-2-" + OID_B,
+        base_sha: OID_A,
+      },
+      checks: {
+        state: "pending",
+        contexts: [{ name: "test", state: "pending" }],
+      },
     });
   });
 });

@@ -455,17 +455,27 @@ async function mergedPage<T, R>(
   };
 }
 
+/** The Tenant repository `repoId` lives in (the directory's repo_tenants row, 1 call); null: none. */
+async function repoTenantOf(env: Env, repoId: number): Promise<number | null> {
+  const [row] = await query(
+    reads(env.directory),
+    DirectoryRead.repoTenantQuery(repoId),
+  );
+  return row?.tenant ?? null;
+}
+
 /**
- * One repository's reviews: from its own Tenant (the directory's repo_tenants row, 1 call; then
- * the Tenant, 1), not the reader's sources, so a reader who reaches it only because it's public,
- * and a stranger, read what the Tenant ranks for them. The cursor is the merged reads' own, of
- * one source.
+ * One repository's reviews or events: from its own Tenant (the directory's repo_tenants row, 1
+ * call; then the Tenant, 1), not the reader's sources, so a reader who reaches it only because it's
+ * public or by a grant their home hasn't heard of, and a stranger, read what the Tenant ranks for
+ * them. The cursor is the merged reads' own, of one source. Null past its end, or with no such
+ * repository.
  */
-async function repoReviewsPage(
+async function repoPage<T, R>(
   env: Env,
   reader: Reader | null,
   q: {
-    readonly kind: "reviews" | "waiting";
+    readonly kind: "reviews" | "waiting" | "events";
     readonly cursor: string | null;
     readonly limit: number;
     readonly filter: Reviews.Query["filter"] | null;
@@ -473,25 +483,22 @@ async function repoReviewsPage(
     readonly q: string | null;
     readonly reviewKind: Reviews.Query["kind"];
     readonly repoId: number;
+    readonly actorId: number | null;
     readonly narrow: Reviews.Narrow | null;
   },
-  kind: Kind<Reviews.Listed, Reviews.Listed>,
-): Promise<Reads.ReviewsAnswer> {
+  kind: Kind<T, R>,
+): Promise<{
+  readonly items: R[];
+  readonly cursor: string | null;
+  readonly total: Reviews.Total;
+  /** The Tenant's head, on a first page it answered with one. */
+  readonly tail: string | null;
+} | null> {
   const before = Merge.decodeCursor(q.cursor);
-  const counting = q.narrow?.count === true && q.cursor === null;
-  const none: Reads.ReviewsAnswer = {
-    reviews: [],
-    cursor: null,
-    ...(counting ? { total: { count: 0, capped: false } } : {}),
-  };
-  const [row] = await query(
-    reads(env.directory),
-    DirectoryRead.repoTenantQuery(q.repoId),
-  );
-  if (row === undefined) return none;
-  const tenantId = row.tenant;
+  const tenantId = await repoTenantOf(env, q.repoId);
+  if (tenantId === null) return null;
   const at = before.get(tenantId) ?? null;
-  if (at === Merge.END) return none;
+  if (at === Merge.END) return null;
   const page = await TenantClient.pull(
     {
       TenantDomain: env.TenantDomain,
@@ -508,7 +515,7 @@ async function repoReviewsPage(
       q: q.q,
       reviewKind: q.reviewKind,
       repoId: q.repoId,
-      actorId: null,
+      actorId: q.actorId,
       narrow: q.narrow,
     },
   );
@@ -524,13 +531,63 @@ async function repoReviewsPage(
     q.limit,
   );
   return {
-    reviews: merged.items,
+    items: merged.items,
     cursor: Merge.encodeCursor(merged.positions),
-    ...(counting
-      ? {
-          total: totalOf([{ tenantId, page, ranked: null }]),
-        }
-      : {}),
+    total: totalOf([{ tenantId, page, ranked: null }]),
+    tail:
+      q.cursor === null && page.head !== undefined
+        ? Merge.encodeCursor(new Map([[tenantId, String(page.head)]]))
+        : null,
+  };
+}
+
+/** One repository's reviews (repoPage); on a first page asked to count, with the total. */
+async function repoReviewsPage(
+  env: Env,
+  reader: Reader | null,
+  q: Omit<Parameters<typeof repoPage>[2], "kind" | "actorId"> & {
+    readonly kind: "reviews" | "waiting";
+  },
+  kind: Kind<Reviews.Listed, Reviews.Listed>,
+): Promise<Reads.ReviewsAnswer> {
+  const counting = q.narrow?.count === true && q.cursor === null;
+  const page = await repoPage(env, reader, { ...q, actorId: null }, kind);
+  return {
+    reviews: page?.items ?? [],
+    cursor: page?.cursor ?? null,
+    ...(counting ? { total: page?.total ?? { count: 0, capped: false } } : {}),
+  };
+}
+
+/** One repository's events (repoPage), newest first. */
+async function repoEventsPage(
+  env: Env,
+  reader: Reader | null,
+  q: {
+    readonly cursor: string | null;
+    readonly limit: number;
+    readonly repoId: number;
+    readonly actorId: number | null;
+  },
+): Promise<Reads.EventsAnswer> {
+  const page = await repoPage(
+    env,
+    reader,
+    {
+      ...q,
+      kind: "events",
+      filter: null,
+      state: null,
+      q: null,
+      reviewKind: null,
+      narrow: null,
+    },
+    EVENTS_KIND,
+  );
+  return {
+    events: page?.items ?? [],
+    cursor: page?.cursor ?? null,
+    tail: page?.tail ?? null,
   };
 }
 
@@ -569,6 +626,19 @@ async function sourcesOf(
   };
 }
 
+/** sourcesOf for one repository's tail: the Tenant it lives in alone (1 call), nothing signed. */
+async function repoSource(
+  env: Env,
+  repoId: number,
+): ReturnType<typeof sourcesOf> {
+  const tenantId = await repoTenantOf(env, repoId);
+  return {
+    ids: tenantId === null ? [] : [tenantId],
+    omitted: 0,
+    sigs: new Map(),
+  };
+}
+
 /** `omitted` for an answer: present only when sources were left out. */
 const omittedOf = (n: number): { readonly omitted?: number } =>
   n > 0 ? { omitted: n } : {};
@@ -592,7 +662,11 @@ async function tailRead(
   },
 ): Promise<Reads.EventsAnswer> {
   let positions: Merge.Positions = Merge.decodeCursor(q.after);
-  const { ids, omitted, sigs } = await sourcesOf(env, reader);
+  // One repository's tail is its own Tenant's, as its first page was (repoEventsPage): 1 call too.
+  const { ids, omitted, sigs } =
+    q.repoId === null
+      ? await sourcesOf(env, reader)
+      : await repoSource(env, q.repoId);
   const step = Math.min(PROBE_EVERY_S, q.wait / 2) * 1000;
   for (let probe = 1; ; probe++) {
     const sources: Reads.SourceRef[] = ids
@@ -1440,15 +1514,26 @@ async function routeReadsService(
       );
     }
     case "events": {
-      const reader = readerOf(opened, FRONTS, "reads");
       const after = url.searchParams.get("after");
+      const inRepo = optionalId(url, "repoId");
+      // One repository's: read where it lives, for whoever reads it (a stranger too).
+      if (inRepo !== null && (after === null || after === ""))
+        return json(
+          await repoEventsPage(env, readerOrStranger(opened, FRONTS, "reads"), {
+            cursor: url.searchParams.get("cursor"),
+            limit: limitOf(url),
+            repoId: inRepo,
+            actorId: optionalId(url, "actorId"),
+          }),
+        );
+      const reader = readerOf(opened, FRONTS, "reads");
       if (after !== null && after !== "")
         return json(
           await tailRead(env, ports, reader, {
             after,
             limit: limitOf(url),
             wait: waitOf(url),
-            repoId: optionalId(url, "repoId"),
+            repoId: inRepo,
             actorId: optionalId(url, "actorId"),
           }),
         );
@@ -1464,7 +1549,7 @@ async function routeReadsService(
           state: null,
           q: null,
           reviewKind: null,
-          repoId: optionalId(url, "repoId"),
+          repoId: null,
           actorId: optionalId(url, "actorId"),
           narrow: null,
         },

@@ -80,6 +80,7 @@ export async function repoPeople(
           ...(x.team === undefined ? {} : { team: x.team }),
         })),
         refs: p.refs === null ? undefined : [...p.refs],
+        paths: p.paths === null ? undefined : [...p.paths],
       },
     ];
   });

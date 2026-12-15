@@ -75,6 +75,9 @@ or status anyone posts with the same name doesn't. That's what lets a person tru
 without asking who said so. Any other name is a **reported** check: shown with who reported it,
 and satisfied by whoever posts it.
 
+A new rule also asks for a pull request with one approval, and nobody can approve their own. If you
+work alone, set **How a change lands** to *A pull request, no approval needed*, or nothing will merge.
+
 ## Report your own check
 
 An agent can post its own verdict, as a check run (`POST …/check-runs` with `name` and `head_sha`,
@@ -623,8 +626,9 @@ starts and no secrets or token go out.
   more often than needed.
 - **Approving** takes write access (`actions:write`): **Approve and run** on the run's page or next
   to the check on the pull request, or `POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve`. The
-  run then goes to the runner and runs in the same attempt, still as a fork's run: no secrets, a
-  read-only `GITHUB_TOKEN`. Readers get 403 and outsiders 404; approving twice gets 403.
+  run then goes to the runner and runs as its next attempt, still as a fork's run: no secrets, a
+  read-only `GITHUB_TOKEN`. Readers get 403 and outsiders 404; approving it again gets 409 while it
+  waits to start, and 403 after.
 - **What counts as a fork**: a pull request whose head is in another repository, as collab's
   `pull_request` events say (`pull_request.head.repo` with `fork: true`, or another `full_name`).
   `head.repo: null` (the fork has since been deleted) still counts as a fork. An event without

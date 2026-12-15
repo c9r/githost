@@ -438,9 +438,19 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     a === "agents" &&
     b !== undefined &&
     c !== undefined &&
-    (act === "revoke" || act === "restore")
+    (act === "revoke" || act === "restore" || act === "token")
   )
     return await post(() => PrincipalsOps.postAgentState(call, b, c, act));
+  if (
+    s.length === 4 &&
+    a === "agents" &&
+    b !== undefined &&
+    c !== undefined &&
+    act === "grant"
+  )
+    return routing.request.method === "PUT"
+      ? await PrincipalsOps.putAgentGrant(call, b, c)
+      : await get(() => PrincipalsOps.getAgentGrant(call, b, c));
   if (s.length === 2 && a === "users" && b !== undefined)
     return await get(() => RestOps.getUser(call, b));
   // An agent's reach, its `owner/name` one segment (%2F) or two.
@@ -525,6 +535,14 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         ),
       );
   }
+  if (
+    s.length === 4 &&
+    a === "user" &&
+    b === "tokens" &&
+    c !== undefined &&
+    s[3] === "agents"
+  )
+    return await get(() => TokensOps.getTokenAgents(call, c));
   if (a === "user" && b === "tokens" && (s.length === 2 || s.length === 3))
     return await TokensOps.tokensRoute(call, { kind: "self" }, c);
   if (
@@ -2057,7 +2075,23 @@ async function routeApiService(routing: ApiRouting): Promise<Response> {
 }
 
 /** One request to api's host, `env` its bindings: what the entrypoint runs, and what tests call. */
+/**
+ * One request, answered. The API shares the instance's own origin with people's sessions
+ * (config/workers.ts `apex`), so no answer may be read as a type it doesn't name.
+ */
 async function handleApiRequest(
+  request: Request,
+  env: Bindings,
+  after: (work: Promise<void>) => void,
+): Promise<Response> {
+  const answer = await answerApiRequest(request, env, after);
+  // A copy: a response passed on from another Worker has headers that can't be set.
+  const out = new Response(answer.body, answer);
+  out.headers.set("X-Content-Type-Options", "nosniff");
+  return out;
+}
+
+async function answerApiRequest(
   request: Request,
   env: Bindings,
   after: (work: Promise<void>) => void,

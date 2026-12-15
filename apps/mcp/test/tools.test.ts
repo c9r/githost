@@ -628,6 +628,13 @@ function repoAnswer(s: Sent): Answer {
       status: 200,
       body: { file: { path: "issues/a.md", oid: "f".repeat(40) } },
     };
+  if (s.path === "/issues/7/promote")
+    return { status: 201, body: { number: 12, path: null, commit: null } };
+  if (s.path === "/issues/8/promote")
+    return {
+      status: 201,
+      body: { number: 13, path: "issues/do-it.md", commit: "c".repeat(40) },
+    };
   if (s.path === "/record/promote")
     return {
       status: 201,
@@ -1387,6 +1394,7 @@ describe("each tool", () => {
             role: null,
             retiredMentionId: null,
             watch: null,
+            reach: "now",
             change: {
               by: [SCOUT],
               items: [{ kind: "message", text: "Purge on delete, please." }],
@@ -1408,6 +1416,7 @@ describe("each tool", () => {
         reason: "message",
         subject: { type: "message", repo: "" },
         change: "message by mona/scout",
+        reach: "now",
         message: {
           from: "mona/scout",
           kind: "agent",
@@ -1512,6 +1521,49 @@ describe("the issue tools", () => {
     ]);
   });
 
+  it("issue answers an issue file's number: its file, its names as written, its File notification read", async () => {
+    const file = {
+      path: "issues/flaky.md",
+      branch: null,
+      author: "Mona L.",
+      assignees: ["scout", "someone-else"],
+      truncated: true,
+    };
+    const w = fakeWorld({
+      repo: (s) => {
+        const answer = repoAnswer(s);
+        return s.path.startsWith("/issues/7/page")
+          ? {
+              ...answer,
+              body: {
+                ...Object(answer.body),
+                issue: {
+                  ...ISSUE,
+                  author: { accountId: 0, ownerId: null },
+                  file,
+                },
+              },
+            }
+          : answer;
+      },
+    });
+    const r = await callTool(w, w.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    expect(at(r.body, "result", "structuredContent", "issue")).toMatchObject({
+      number: 7,
+      file: "issues/flaky.md",
+      truncated: true,
+      // Neither the author nor one assignee has an account here: they're named as git and the file do.
+      author: "Mona L.",
+      assignees: ["scout", "someone-else"],
+    });
+    expect(w.repoCalls()[3]?.body).toEqual({
+      subjects: [{ repoId: 501, type: "File", number: 7, path: null }],
+    });
+  });
+
   it("open_issue sends assignees and @mentions as account ids, a bare name as the owner's agent", async () => {
     const w = fakeWorld({ repo: repoAnswer });
     const r = await callTool(w, w.accounts.agent.token, "open_issue", {
@@ -1526,6 +1578,42 @@ describe("the issue tools", () => {
     expect(at(sent[0]?.body, "assignees")).toEqual([102, SCOUT]);
     expect(at(sent[0]?.body, "mentions")).toEqual([102, SCOUT]);
     expect(at(r.body, "result", "structuredContent", "number")).toBe(8);
+  });
+
+  it("comment and review_pull_request send whom the text mentions and how they hear it", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const said = {
+      markdown: "@mona/scout, look",
+      reach: { "mona/scout": "now" },
+    };
+    await callTool(w, w.accounts.person.token, "comment", {
+      repo: "mona/kiosk",
+      number: 7,
+      ...said,
+    });
+    await callTool(w, w.accounts.person.token, "review_pull_request", {
+      repo: "mona/kiosk",
+      number: 8,
+      event: "COMMENT",
+      body: said.markdown,
+      reach: said.reach,
+    });
+    expect(
+      w
+        .repoCalls()
+        .filter((s) => s.to === "repo")
+        .map((s) => s.body),
+    ).toMatchObject([
+      { mentions: [SCOUT], reach: { [String(SCOUT)]: "now" } },
+      { mentions: [SCOUT], reach: { [String(SCOUT)]: "now" } },
+    ]);
+    const bad = await callTool(w, w.accounts.person.token, "comment", {
+      repo: "mona/kiosk",
+      number: 7,
+      markdown: said.markdown,
+      reach: { "mona/scout": "soon" },
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
   });
 
   it("refuses names the directory doesn't know before calling the Repo", async () => {
@@ -1997,6 +2085,188 @@ describe("the supervisor tools", () => {
     expect(w.repoCalls().filter((c) => c.path === "/session/goal")).toEqual([]);
   });
 
+  /** What auth and repo answer as an agent makes `worker`: `created` is auth's answer. */
+  const making = (
+    created: Answer = {
+      status: 201,
+      body: {
+        agent: {
+          accountId: 2 ** 40 + 9,
+          ownerId: 101,
+          name: "worker",
+          login: "mona/worker",
+          revoked: false,
+        },
+        chain: [SCOUT, 101],
+        token: { token: "gha_first" },
+      },
+    },
+    started?: Answer,
+  ) =>
+    fakeWorld({
+      reads: (s) => ({
+        status: 200,
+        body: {
+          found:
+            at(s.body, "names", 0, "name") === "kiosk"
+              ? [{ asked: "mona/kiosk", repo: { repoId: 501 } }]
+              : [],
+        },
+      }),
+      account: (s) =>
+        s.path === "/agents" && s.method === "POST"
+          ? created
+          : s.path === "/session" && started !== undefined
+            ? started
+            : accountAnswer(s),
+    });
+  const GRANT = {
+    permissions: { contents: "read", issues: "write" },
+    repositories: ["mona/kiosk"],
+    budget_usd: 4,
+  };
+
+  it("start_agent with a grant makes the agent at its maker's owner, then starts it, in its bound", async () => {
+    const w = making();
+    const r = await callTool(w, w.accounts.agent.token, "start_agent", {
+      agent: "worker",
+      name: "The worker",
+      grant: GRANT,
+      message: "go",
+    });
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      agent: "mona/worker",
+      made: true,
+      state: "running",
+    });
+    // Its first token isn't the maker's to see: the session has its own.
+    expect(JSON.stringify(r.body)).not.toContain("gha_first");
+    const calls = w.repoCalls();
+    expect(calls.map((c) => [c.to, c.name, c.method, c.path])).toEqual([
+      ["reads", "", "POST", "/reads/readable"],
+      ["account", "a101", "POST", "/agents"],
+      ["account", "a" + String(2 ** 40 + 9), "POST", "/session"],
+    ]);
+    expect(calls[1]?.body).toEqual({
+      name: "worker",
+      displayName: "The worker",
+      budget: 4_000_000,
+      grant: {
+        scopes: GRANT.permissions,
+        repos: [501],
+        refs: null,
+        paths: null,
+        expiresAt: null,
+      },
+    });
+    expect(
+      await Promise.all(
+        calls.map(
+          async (c) =>
+            (await claimAt(c, c.to === "reads" ? "repo" : "auth")).purpose,
+        ),
+      ),
+    ).toEqual(["reads", "agents", "session"]);
+  });
+
+  it("start_agent passes on why an agent wasn't made, names the repository, and starts nothing", async () => {
+    const refusals: [string, string][] = [
+      [
+        "the grant exceeds this agent's own: repos: 501",
+        "repositories: mona/kiosk",
+      ],
+      ["mona/worker already exists", "leave out `grant`"],
+    ];
+    for (const [said, told] of refusals) {
+      const w = making({
+        status: 422,
+        body: { type: "invalid", message: said },
+      });
+      const r = await callTool(w, w.accounts.agent.token, "start_agent", {
+        agent: "worker",
+        grant: GRANT,
+      });
+      expect(at(r.body, "result", "isError")).toBe(true);
+      expect(JSON.stringify(r.body)).toContain(told);
+      expect(w.repoCalls().some((c) => c.path === "/session")).toBe(false);
+    }
+  });
+
+  it("start_agent says so when the agent was made but didn't start", async () => {
+    const w = making(undefined, {
+      status: 409,
+      body: { type: "no-runner", message: "There's no runner" },
+    });
+    const r = await callTool(w, w.accounts.agent.token, "start_agent", {
+      agent: "worker",
+      grant: GRANT,
+    });
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      agent: "mona/worker",
+      made: true,
+      status: 409,
+      error: "There's no runner",
+    });
+  });
+
+  it("start_agent makes no call for a grant that isn't one, or a name under another owner", async () => {
+    const w = making();
+    const token = w.accounts.person.token;
+    for (const args of [
+      { agent: "worker", grant: { permissions: {} } },
+      { agent: "worker", grant: { ...GRANT, budget_usd: 0 } },
+      { agent: "worker", grant: { ...GRANT, role: "admin" } },
+      { agent: "hubot/worker", grant: GRANT },
+      { agent: "worker", name: "The worker" },
+    ]) {
+      const r = await callTool(w, token, "start_agent", args);
+      expect(at(r.body, "result", "isError"), JSON.stringify(args)).toBe(true);
+    }
+    expect(w.repoCalls()).toEqual([]);
+  });
+
+  it("an agent funds its report out of its own headroom, and hears what's left when it's short", async () => {
+    const allot = (answer: unknown) =>
+      fakeWorld({
+        account: (s) =>
+          s.path.startsWith("/budget/children/")
+            ? { status: 200, body: answer }
+            : accountAnswer(s),
+      });
+    const w = allot({
+      allotted: true,
+      state: FIVE_DOLLARS,
+      child: {
+        state: { ...FIVE_DOLLARS, budget: 7_000_000 },
+        resumed: true,
+      },
+    });
+    const r = await callTool(w, w.accounts.agent.token, "fund", {
+      agent: "mona/scout",
+      amount_usd: 2,
+    });
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      agent: "mona/scout",
+      budget_usd: 7,
+      resumed: true,
+    });
+    const call = w.repoCalls().find((c) => c.to === "account");
+    expect([call?.name, call?.method, call?.path, call?.body]).toEqual([
+      "a" + String(SCOUT),
+      "PUT",
+      "/budget/children/" + String(SCOUT),
+      { amount: 2_000_000 },
+    ]);
+    const short = allot({ allotted: false, short: 1_500_000 });
+    const no = await callTool(short, short.accounts.agent.token, "fund", {
+      agent: "mona/scout",
+      amount_usd: 2,
+    });
+    expect(at(no.body, "result", "isError")).toBe(true);
+    expect(JSON.stringify(no.body)).toContain("$1.50");
+  });
+
   it("retire_agent retires the report at its own Account, and names nobody it can't find", async () => {
     const w = fakeWorld({ account: accountAnswer });
     const token = w.accounts.person.token;
@@ -2441,14 +2711,41 @@ describe("board, schema, promote, overlaps, session", () => {
     expect(at(r.body, "result", "structuredContent", "subject")).toBe(
       "file:issues/do-it.md",
     );
-    const db = fakeWorld({ repo: repoAnswer });
-    const refused = await callTool(db, db.accounts.agent.token, "promote", {
-      repo: "mona/kiosk",
-      subject: "issue:7",
-      item: "Do it",
+  });
+
+  it("promote takes an issue by number in one write, whichever kind holds it", async () => {
+    const promoted = async (subject: string) => {
+      const w = fakeWorld({ repo: repoAnswer });
+      const r = await callTool(w, w.accounts.agent.token, "promote", {
+        repo: "mona/kiosk",
+        subject,
+        item: "Do it",
+        markdown: "For @mona",
+      });
+      return {
+        sent: repoSent(w).map((c) => [c.method, c.path, c.body]),
+        result: at(r.body, "result"),
+      };
+    };
+    const body = { item: "Do it", body: "For @mona", mentions: [101] };
+    for (const subject of ["issue:7", "#7", "7"]) {
+      const { sent, result } = await promoted(subject);
+      expect(sent).toEqual([["POST", "/issues/7/promote", body]]);
+      expect(at(result, "structuredContent")).toMatchObject({
+        number: 12,
+        subject: "issue:12",
+      });
+      expect(at(result, "structuredContent", "page")).toMatch(
+        /\/mona\/kiosk\/issues\/12$/,
+      );
+    }
+    const file = await promoted("issue:8");
+    expect(at(file.result, "structuredContent")).toMatchObject({
+      number: 13,
+      subject: "file:issues/do-it.md",
     });
-    expect(at(refused.body, "result", "isError")).toBe(true);
-    expect(repoSent(db)).toEqual([]);
+    const bad = await promoted("issue:x");
+    expect([at(bad.result, "isError"), bad.sent]).toEqual([true, []]);
   });
 
   it("overlaps names who pushed, and needs a ref or a path", async () => {

@@ -783,6 +783,9 @@ fn store_pack(cfg: &Cfg, repo: &str, o: &Value, tips: &[ObjectId], common: &[Obj
     let bytes = std::fs::metadata(&path)?.len();
     super::upload(cfg, key, &path)?;
     let indexed = super::index_into(cfg, repo, &mut std::io::BufReader::new(std::fs::File::open(&path)?))?;
+    if let Some(i) = &indexed.index_path {
+        super::ranged::store_index(cfg, key, i);
+    }
     super::record(cfg, repo, key, &indexed)?;
     Ok(json!({"key": key, "objects": indexed.index.num_objects, "bytes": bytes}))
 }
@@ -793,7 +796,8 @@ fn store_pack(cfg: &Cfg, repo: &str, o: &Value, tips: &[ObjectId], common: &[Obj
 /// when a merge does (same merged tree), so they share one tree merge. With `owners: true`, also
 /// `owners`: the code owners the change needs, from CODEOWNERS at ours (see `owners.rs`). With
 /// `paths: N`, also `paths: {paths, truncated}`: the paths the change makes, at most N. With
-/// `size: true`, also `size: {files, additions, deletions}`: merge-base(ours, theirs)..theirs.
+/// `size: true`, also `size: {commits?, files, additions, deletions}`: merge-base(ours, theirs)..theirs
+/// (`commits` left out when they're too many to count).
 /// A merge's error as the answer: past the merge base's caps, compare's 422 with what to do
 /// (a clear, final answer, not a failure to retry); anything else stays an error.
 fn too_far(e: Box<dyn std::error::Error + Send + Sync>) -> Res<Out> {
@@ -847,6 +851,9 @@ pub(crate) fn mergeability(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value,
         let d = diff_paged(&g, old_tree, new_tree, Some((0, 0)), true, None)?;
         let (a, del, partial) = d.stats.unwrap_or((0, 0, false));
         let mut size = json!({"files": d.total, "additions": a, "deletions": del});
+        if let Some(n) = super::code::commits_ahead(&g, ours, theirs)? {
+            size["commits"] = json!(n);
+        }
         // Only when the sums don't cover the whole change (past the list or the read budget).
         if partial || d.more {
             size["partial"] = json!(true);
@@ -920,7 +927,7 @@ pub(crate) fn mergeability(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value,
 /// GitHub's diff_hunk and position for each comment on the diff base..head (null: line not in the
 /// diff). With `mergeBase: true`, the diff starts at merge-base(base, head) instead, as a pull
 /// request's diff does.
-fn hunks(g: &gix::Repository, o: &Value) -> Res<Out> {
+pub(crate) fn hunks(g: &gix::Repository, o: &Value) -> Res<Out> {
     use super::review::{Side, hunk};
     let head = oid(o, "head")?;
     let mut base = if o.get("base").is_some_and(|b| !b.is_null()) { Some(oid(o, "base")?) } else { None };
@@ -1092,7 +1099,7 @@ mod tests {
 /// to move. Body: `{packs, spec?, commands: [[ref, old, new]], head?: [ref, tip]}`, where `spec` is
 /// the `x-githost-hooks` value and `head` the default branch (what a new branch is compared
 /// against, and whose `.githost/` change registers hooks). Answers `pushhooks::Answer`.
-fn push_hooks(g: &gix::Repository, o: &Value) -> Res<Out> {
+pub fn push_hooks(g: &gix::Repository, o: &Value) -> Res<Out> {
     let commands: Vec<(String, String, String)> = serde_json::from_value(o.get("commands").cloned().unwrap_or(Value::Null))?;
     Ok(match hooks_answer(&g.objects, o, &commands) {
         Ok(a) => Out::Json(200, serde_json::to_value(&a)?),

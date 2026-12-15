@@ -58,7 +58,7 @@ tokens. Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first user 
 An agent owned by a user has that user as its creator and chain ([Agents that make agents](accounts.md#agents-that-make-agents)). A restore also sends `"restore": {"creator": login | null, "grant": "pending" | "empty" | null}` for an agent, and it fails closed: the creator must be here and be the owner, an agent of the same owner, or (for an organization's agent) a user, and its chain follows the creator's. If the creator doesn't resolve, or the backup had a grant (`"pending"`: its repositories aren't restored yet), or `"empty"`, the agent is made with an empty grant: no access until one is set. The answer then has `"restore": {"creator": "ok"|"none"|"unresolved", "grant": "none"|"pending"|"empty"}`.
 
 ### `PUT /api/admin/accounts/:agent/grant` (admin)
-`{"grant": {"permissions", "repositories": "all" | ["owner/name", …], "refs"?, "expires_at"?}}` → `200 {"login", "grant"}`: sets a restored agent's grant, once its repositories are back. Only while the agent still has the restore's empty grant (no access): any other grant is set for good, and it's `409` "this agent's grant is set; its creator makes a new agent". The grant is required (`422` for `null`), every repository must exist here and it must lie within its creator's, or it's `422` naming why, and nothing changes. Full credentials only.
+`{"grant": {"permissions", "repositories": "all" | ["owner/name", …], "refs"?, "expires_at"?}}` → `200 {"login", "grant"}`: sets a restored agent's grant, once its repositories are back. Only while the agent still has the restore's empty grant (no access): once it's set it's the owner's to change ([below](#managing-an-organizations-agents)), and this is `409` `grant-set`. The grant is required (`422` for `null`), every repository must exist here and it must lie within its creator's, or it's `422` naming why, and nothing changes. Full credentials only.
 
 ### `GET /api/admin/accounts?after=<login>&limit=500` (admin)
 Every account (users, agents, organizations) by login: `[{"name", "id", "type", "owner",
@@ -95,7 +95,7 @@ The `member_added` event carries `"restore": true`. `404` for an unknown org or 
 
 ### `PUT /api/admin/repos/:repo/grants/:login` (admin)
 `{"role", "refs"?, "paths"?}` → `{"name", "role", "permission", "refs", "paths", "restore": true}`. Restores a
-repository's collaborator the same way, where `PUT /api/repos/:repo/grants/:login` would invite
+repository's collaborator the same way, where `PUT /api/v3/repos/:owner/:repo/collaborators/:username` would invite
 them; the `member` event carries `"restore": true`. `pnpm backup restore-all` uses both ([Backups](../selfhost/backup.md)).
 
 ### `GET /api/admin/repos/:repo/tree-mirror` (admin)
@@ -204,26 +204,60 @@ which end in the same `githost_session` cookie as `POST /api/session`. The API a
 ## Fine-grained tokens
 
 Narrow, expiring, revocable credentials (GitHub has no REST API for these; these paths are
-ours, under the GitHub-shaped `/api/v3`, with `{"message"}` errors). Managing tokens needs a
-session or a full-access token. A full-access token is made only by its person, signed in, under
-**Settings › Tokens**; no token makes one.
+ours, under the GitHub-shaped `/api/v3`, with `{"message"}` errors). Listing and revoking them needs a
+session or a full-access token. **Making one for a person needs a session they signed in to**: any
+token, a session opened with a token and a connected app get `403`, pointing to **Settings ›
+Tokens**. An agent makes its own with its full token, and its owner may make them for it.
 
 - `GET /api/v3/user/tokens` → `[{"id", "name", "full_access", "permissions", "repositories",
-  "refs", "paths", "expires_at", "last_used_at", "revoked_at", "created_at"}]` (never the secret).
+  "organization", "refs", "paths", "expires_at", "last_used_at", "revoked_at", "created_at"}]` (never the secret).
 - `POST /api/v3/user/tokens` `{"name", "permissions": {"contents": "write", "issues": "read",
-  …}, "repositories": "all" | ["owner/name", …], "refs"?: [pattern], "paths"?: [path], "expires_at"?: ISO}` →
+  …}, "repositories": "all" | ["owner/name", …], "organization"?: {"login", "permissions": {"agents": "write"}}, "refs"?: [pattern], "paths"?: [path],
+  "expires_at"?: ISO | null}` →
   `201` the token, with `"token"` shown once. Permissions: `contents`, `issues`,
   `pull_requests`, `checks`, `actions`, `repository_hooks`, `administration`, `metadata`.
-  A user's tokens expire in 90 days by default, at most a year; an agent's may not expire
-  (`"expires_at": null`). `refs` narrows pushes further (an agent on `refs/heads/bot/**`), and
+  `"expires_at": null` is never. Left out, a user's expires in 90 days and an agent's never does; a
+  time is at most a year away. `organization` lets a person's token manage the agents of an
+  organization they own ([Managing an organization's agents](#managing-an-organizations-agents)). `refs` narrows pushes further (an agent on `refs/heads/bot/**`), and
   `paths` narrows them to folders and files ([Path grants](#path-grants)).
 - `DELETE /api/v3/user/tokens/:id` → `204`; the token stops working on the next request. A revoked or expired token stays in the list for 90 days after it ended, then it's deleted ([Data retention](../selfhost/retention.md)).
+- `GET /api/v3/user/tokens/:id/agents?after=&limit=` → `{"agents": [{"login", "id", "at"}], "next"}`:
+  the agents this token, or a session it opened, made, issued a token for or changed the grant of, 100 at most a page.
+  It answers for a revoked token too. A person's own session or full-access token reads it.
 - `GET/POST /api/v3/users/:agent/tokens`, `DELETE …/:id`: the same for an agent, by its owner
   (or the owners of the org that owns it, or an administrator).
 
 A token never exceeds its account: what it may do is the account's role **and** the token's
-permissions, repositories, refs and paths. A repository the token isn't granted answers 404; a
-missing permission answers 403 with a hint naming it.
+permissions, repositories, refs and paths. A private repository the token isn't granted answers
+404; a missing permission answers 403 with a hint naming it.
+
+**A token never sees less than a visitor with none.** On a public repository the token isn't
+granted, or where it lacks the permission, it reads exactly what a signed-out visitor reads, over
+REST, GraphQL, MCP and git: not as its account, even when the account administers the repository.
+Every write there answers 403. The same holds for an agent's grant ([Accounts](accounts.md)) and a
+CI job's token. The caller's own lists (`/user/repos`, its feed) still hold only the repositories
+it's granted; a page a visitor can open (an owner's repositories) shows it what the visitor sees,
+and what it's granted.
+
+### Managing an organization's agents
+
+A person's fine-grained token with `organization` (**Agents: write**) may call these for that
+organization, and nothing else that manages an account:
+
+- `POST /api/v3/orgs/:org/agents`, with a `grant` that fits inside the token: no wider permission,
+  no other repository, ref or path, and no later end. `422` otherwise, naming what's wider.
+- `PUT /api/v3/repos/:owner/:repo/collaborators/:agent`, up to maintain, on a repository it names. It
+  needs `metadata: read`. A person, another owner's agent and anyone who is an admin there are `403`.
+- `POST /api/v3/agents/:org/:name/token` → `201` with one new `"token"`, shown once. Every token the
+  agent had ends, with the web sessions and connected apps they opened; its grant, its roles and the
+  agents it made stay. A session a runner holds keeps its own token until that ends, within an hour.
+  `409` for a revoked or retired agent: this never restores one.
+- `PUT /api/v3/agents/:org/:name/grant`, when the grant it has and the one it's given both fit inside
+  the token ([An agent's grant](accounts.md#an-agents-grant)).
+- `POST /api/v3/agents/:org/:name/revoke`, which stops the agents it made too, whatever their grants.
+
+The agent must have a grant, and it must fit inside the token: `403` otherwise. That the person still
+owns the organization is checked on each call. A full-access token or a session does all of this too.
 
 ## Path grants
 
@@ -236,8 +270,7 @@ path. A malformed list is refused (400 on `/api`, 422 on `/api/v3`) with a messa
 
 Three things carry `paths`, and a write must lie inside every one that applies:
 
-- **A repository grant:** `PUT /api/repos/:repo/grants/:name` and `POST /api/repos`'s writers
-  and collaborators, `PUT /api/v3/repos/:owner/:repo/collaborators/:username`, and invitations
+- **A repository grant:** `PUT /api/v3/repos/:owner/:repo/collaborators/:username` and its invitations
   (accepting one keeps its paths). It applies unless another source (the owner, an organization
   or a team) already gives write without it, as `refs` does. An agent's ancestors' own
   path-limited grants apply to the agents they made.

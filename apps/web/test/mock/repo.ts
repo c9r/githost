@@ -277,6 +277,33 @@ function code(action: string, p: Record<string, unknown>): Response {
               ]
             : [],
       });
+    // Commit search over the default branch's history: the commit that added parse(), for "parse";
+    // "merge:maybe" is a qualifier it can't read.
+    case "searchCommits": {
+      if (p.q === "merge:maybe")
+        return failed(
+          422,
+          "can't read merge:maybe as a commit search qualifier",
+        );
+      const found =
+        p.q === "parse"
+          ? commits.filter((c) => c.message.startsWith("Add parse()"))
+          : [];
+      return answered({
+        total_count: found.length,
+        incomplete_results: false,
+        indexed: oid(0xa1),
+        items: found.map((c) => ({
+          oid: c.oid,
+          tree: oid(0xe5),
+          message: c.message,
+          author: c.author,
+          committer: c.committer,
+          parents: c.parents,
+          score: 1,
+        })),
+      });
+    }
     // A pull request's commits, oldest first: the stand-in's two newest, whatever the range.
     // Two refs compared, as the engine answers: a ref against itself is identical; anything else
     // is the stand-in's two newest commits ahead, oldest first, and the one changed file. `far` is
@@ -796,7 +823,7 @@ function legacyBlob(p: Record<string, unknown>): Response {
   });
 }
 
-/** legacy's object: its view and its one branch, to anyone signed in; no issues or pulls. */
+/** legacy's object: its view and its one branch, to anyone signed in; no issues, pulls or watches. */
 function legacyRepo(request: Request): Response {
   if (request.headers.get("authorization") === null)
     return json({ type: "not-found", message: "Not Found" }, 404);
@@ -839,6 +866,7 @@ function legacyRepo(request: Request): Response {
   }
   if (url.pathname === "/issues" || url.pathname === "/pulls")
     return json({ items: [], next: null, counts: { open: 0, closed: 0 } });
+  if (url.pathname === "/watches") return json({ watches: [] });
   // Its record: no .githost/config and no status or plan file, so no project; its pushes are
   // the latest changes.
   if (url.pathname === "/record")
@@ -2018,10 +2046,12 @@ const EARLIER = 60;
  * atlas's ref log, newest first, timed from the clock so a push stays recent: ada's new branch
  * topic/000 an hour ago, with no pull request (Compare & pull request offers it); builder-1's force
  * push to agents/builder-1/csv, the head of #3, whose replaced tip is kept, and #3's own ref; then
- * main's merge, the tag and main; and before them EARLIER of ada's pushes to main, days old.
+ * main's merge, the tag and main; and before them EARLIER of ada's pushes to main, days old. Timed
+ * once, at the first read: an update keeps its time, and a kept tip's name holds it to the second.
  */
+let logAt: number | undefined;
 function atlasLog() {
-  const t = Date.now();
+  const t = (logAt ??= Date.now());
   const zero = "0".repeat(40);
   const s = EARLIER;
   return [
@@ -4325,6 +4355,7 @@ const thread = (
   role: null,
   retiredMentionId: null,
   watch: null,
+  reach: null,
   change: null,
   text: t.text ?? null,
 });

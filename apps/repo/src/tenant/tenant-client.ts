@@ -461,21 +461,26 @@ async function deleteTenantTeamGrant(
   );
 }
 
-/** `PUT /reach/access/:repoId/:accountId` (a repository admin): a direct grant. */
+/**
+ * `PUT /reach/access/:repoId/:accountId` (a repository admin): a direct grant, a limit left out kept
+ * as it is. Answers the grant in force.
+ */
 async function putTenantAccess(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   repoId: number,
   accountId: number,
-  body: Reach.GrantPut,
-): Promise<void> {
-  await callTenant(
-    access,
-    ref,
-    "PUT",
-    "/reach/access/" + seg(repoId) + "/" + seg(accountId),
-    body,
-  );
+  body: Reach.GrantChange,
+): Promise<Reach.GrantPut> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "PUT",
+      "/reach/access/" + seg(repoId) + "/" + seg(accountId),
+      body,
+    )
+  ).json<Reach.GrantPut>();
 }
 
 /** `PUT /reach/restore/base` (S(api, admin)): an organization's base role, no owner asked. */
@@ -697,7 +702,7 @@ async function listTenantInvitations(
 async function createTenantInvitation(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
-  body: Reach.InvitationCreate,
+  body: Reach.InvitationAsk,
 ): Promise<Reach.Invitation> {
   return (
     await callTenant(access, ref, "POST", "/reach/invitations", body)

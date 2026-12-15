@@ -1227,11 +1227,17 @@ const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
     "/api/v3/agents/acceptance/w/restore",
     undefined,
   ],
+  [
+    "/api/v3/agents/:owner/:name/token",
+    "/api/v3/agents/acceptance/w/token",
+    undefined,
+  ],
   ["/api/v3/users/:agent/retire", "/api/v3/users/acceptance/w/retire", {}],
 ];
 
 /** Each REST route, and a path that reaches it. */
 const REST_PATHS: readonly (readonly [string, string])[] = [
+  ["/api/v3/agents/:owner/:name/grant", "/api/v3/agents/acceptance/w/grant"],
   ["/api/v3/user", "/api/v3/user"],
   ["/api/v3/user/plan", "/api/v3/user/plan"],
   ["/api/v3/users/:username", "/api/v3/users/mona"],
@@ -1943,6 +1949,24 @@ const CASES: readonly Case[] = [
         auth: "Bearer " + w.accounts.admin.token,
         body: { login: "octo", owners: ["mona"], baseRole: "admin" },
       });
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/v3/agents/:owner/:name/grant",
+    name: "an owner's, naming a repository",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "PUT", "/api/v3/agents/acceptance/w/grant", {
+        auth: "Bearer " + w.accounts.person.token,
+        body: {
+          version: 3,
+          grant: { permissions: {}, repositories: ["acceptance/pin"] },
+        },
+      });
+      expect(r.status).toBe(200);
       return w;
     },
   },
@@ -2688,6 +2712,23 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  {
+    method: "GET",
+    route: "/api/v3/user/tokens/:token_id/agents",
+    name: "the agents a token made",
+    exact: false,
+    async run() {
+      const w = fakeWorld({ account: tokenAccount });
+      const r = await call(
+        w,
+        "GET",
+        "/api/v3/user/tokens/" + TOKEN_ID + "/agents",
+        { auth: "Bearer " + w.accounts.person.token },
+      );
+      expect(r.status).toBe(200);
+      return w;
+    },
+  },
   // Fine-grained tokens (tokens-ops.ts): the caller's own, and an agent's by its login.
   ...(
     [

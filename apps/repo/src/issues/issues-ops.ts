@@ -33,6 +33,7 @@ import * as PullsSql from "../pulls/pulls-sql.ts";
 import { MAX_TRACKING } from "../pulls/pulls.ts";
 import * as IssuesXref from "./issues-xref.ts";
 import * as IssuesReach from "./issues-reach.ts";
+import * as RecordText from "../record/record-text.ts";
 
 /** Rows a sweep step purges per table: a bounded page. */
 const SWEEP_PAGE = 100;
@@ -596,6 +597,73 @@ function editIssue(
   );
 }
 
+/** What promoting needs beyond the promotion: who the new issue's body mentions, resolved to ids. */
+interface IssuePromote {
+  readonly number: number;
+  readonly promotion: Issues.Promotion;
+  readonly mentions: readonly Repo.AccountId[];
+}
+
+/**
+ * POST /issues/:n/promote: an unticked checklist item of an issue's body made an issue of its own,
+ * and the item a plain line naming it (`- Ship it (#12)`), in one transaction. The body is read
+ * here, so nothing changes under it, and its prior text is kept as any edit's is. It edits the
+ * issue, so it's for the author or triage. The new issue's timeline says which issue named it, as
+ * another repository's mention would: it has no other way back to its parent.
+ */
+function promoteItem(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  promote: IssuePromote,
+  now: number,
+): Issues.Promoted {
+  const { context } = access;
+  const { promotion } = promote;
+  const item = promotion.item.trim();
+  if (item === "" || item.length > Issues.MAX_ITEM)
+    invalid("item is 1 to " + String(Issues.MAX_ITEM) + " characters");
+  return context.storage.transactionSync(() => {
+    const row = mustIssueRow(access, promote.number);
+    const name = "#" + String(row.number);
+    if (row.isPull !== 0)
+      invalid(name + " is a pull request: only an issue's items are promoted");
+    const child = openIssue(
+      access,
+      acting,
+      {
+        create: {
+          title: (promotion.title ?? item).trim(),
+          body: promotion.body ?? "",
+        },
+        mentions: promote.mentions,
+      },
+      now,
+    );
+    // Either refusal below takes the new issue back with it.
+    const body =
+      RecordText.numberItem(row.body, item, child.number) ??
+      invalid(name + ' has no unticked checklist item "' + item + '"');
+    applyIssueEdit(
+      access,
+      acting,
+      { number: row.number, patch: { body }, mentions: [] },
+      now,
+    );
+    IssuesXref.received(
+      context,
+      child.number,
+      {
+        repoId: context.entity.repoId,
+        number: row.number,
+        title: row.title,
+        isPull: false,
+      },
+      now,
+    );
+    return { number: child.number, path: null, commit: null };
+  });
+}
+
 /**
  * Reopening a pull request, by any route (PATCH /issues/:n or /pulls/:n): never a merged one, and
  * not past MAX_TRACKING open pulls on its head branch (a push moves each, all in that push).
@@ -656,6 +724,7 @@ function applyIssueEdit(
     if (patch.state === "open" && row.state === "closed")
       mayReopen(access, row);
     const changes: { [key: string]: Events.Json } = {};
+    let named: readonly Repo.AccountId[] = [];
     if (title !== undefined && title !== row.title) {
       keep(
         access,
@@ -694,7 +763,7 @@ function applyIssueEdit(
         body,
         updatedAt: now,
       });
-      IssuesSql.insertMentions(context.sql, row.number, edit.mentions);
+      named = IssuesSql.insertMentions(context.sql, row.number, edit.mentions);
       IssuesXref.outgoing(
         context,
         {
@@ -715,7 +784,8 @@ function applyIssueEdit(
         row.isPull !== 0
           ? { kind: "pull", id: String(row.number) }
           : issueSubject(row.number),
-        { changes },
+        // `named`: whom it names that nothing here had, so notify tells each of them once.
+        { changes, named: [...named] },
         now,
         edit.mentions,
       );
@@ -1934,6 +2004,7 @@ export {
   mayReachNow,
   openIssue,
   editIssue,
+  promoteItem,
   applyIssueEdit,
   checkTitle,
   checkBody,

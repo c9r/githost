@@ -3,7 +3,7 @@
 // route accepts as `access.token`: a seal it minted, or a raw credential on the exchange routes.
 
 import * as Client from "../client.ts";
-import { segment } from "../client.ts";
+import { query, segment } from "../client.ts";
 import type * as Account from "../account/account.ts";
 import type * as Credential from "./credential.ts";
 
@@ -133,6 +133,39 @@ async function revokeTokensMadeBy(
   });
 }
 
+/** `GET /tokens/:tokenId/agents`: the agents a token made, issued a token for or changed the grant of, a page by id. */
+async function listTokenAgents(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  tokenId: string,
+  q: { readonly after: number | null; readonly limit: number | null },
+): Promise<Credential.TokenAgents> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/tokens/" + segment(tokenId) + "/agents" + query(q),
+    null,
+  );
+  return response.json<Credential.TokenAgents>();
+}
+
+/** `POST /tokens/:tokenId/agents`: record an agent a token is issuing a token for (auth `tree`). */
+async function addTokenAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  tokenId: string,
+  body: Credential.TokenAgentBody,
+): Promise<void> {
+  await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/tokens/" + segment(tokenId) + "/agents",
+    { json: body },
+  );
+}
+
 /** `DELETE /tokens/:tokenId`: revoke a token. */
 async function revokeToken(
   access: Client.AccountAccess,
@@ -186,6 +219,8 @@ export {
   openOidcSession,
   endSession,
   listTokens,
+  listTokenAgents,
+  addTokenAgent,
   createToken,
   createFullToken,
   revokeToken,
