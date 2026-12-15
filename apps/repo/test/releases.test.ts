@@ -77,6 +77,7 @@ function fakes(
                 message: "storage would exceed the plan",
               };
         },
+        chargeCi: () => Promise.resolve(),
         admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, b) => {
           calls.push(

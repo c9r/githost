@@ -9,6 +9,13 @@
 // Nothing here deletes the bytes: that's a lifecycle rule on the bucket's `ci/` at the same age,
 // set at deploy (the deploy docs, beside the multipart rule). Until it's set, expired logs and a
 // deleted repository's logs stay in R2.
+//
+// A run attempt's logs as one ZIP (GitHub's run logs download) are built on demand by the engine's
+// Container, which alone reads per job, and kept at `ci/<repo>/logs-zip/<run>/<attempt>`. This
+// Domain is the serialization point: each attempt has a mark (ci-logs-sql.ts), and the first
+// download of a complete attempt takes it and builds; one arriving meanwhile is told to come back
+// (claimRunLogs), and one past a dead build's timeout takes the mark over. RepoService drives it:
+// claim, the engine's build, then built (or release), each one call here.
 import type { Granted } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import { storageKey } from "../git/git-fetch.ts";
@@ -17,6 +24,7 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
+import * as CiLogsSql from "./ci-logs-sql.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
 
@@ -24,6 +32,20 @@ import * as CiSql from "./ci-sql.ts";
 const LOG_MAX_BYTES = 64 * 1024 * 1024;
 /** Most bytes one read takes from the engine: its range cap (apps/engine logs.ts MAX_LOG_RANGE). */
 const LOG_RANGE_BYTES = 1024 * 1024;
+
+/**
+ * How long a building mark holds before another download may take it over: past any build's time
+ * (256 logs of at most 64 MiB, read and deflated in one pass), so only a build that died is retaken.
+ */
+const BUILD_TIMEOUT_MS = 15 * 60_000;
+
+/**
+ * What a download that finds the ZIP building is told: come back in this many seconds. A build
+ * of an attempt's logs takes seconds, and answering 202 now, rather than holding the download
+ * until the build ends, keeps every request a fixed number of calls: waiting here would be a call
+ * to this Domain per look, as many as the build takes.
+ */
+const BUILDING_RETRY_S = 5;
 
 const notFound = (jobId: number, what = "job"): never => {
   throw new HttpError({
@@ -59,7 +81,7 @@ async function logGrant(
   return { grant, scope, key };
 }
 
-/** The job `jobId`, if the dispatch's claims reach it: one of its own runs' jobs, else 403. */
+/** The job `jobId`, if the dispatch's claims reach it: one of its own run attempts' jobs, else 403. */
 function dispatchJob(
   context: Repo.Context,
   ref: Dispatch.Ref,
@@ -68,7 +90,12 @@ function dispatchJob(
   const { sql } = context;
   const job =
     CiRunsSql.selectJob(sql, context.entity.repoId, jobId) ?? notFound(jobId);
-  if (job.runId === null || !CiDispatchSql.registeredRun(sql, ref, job.runId))
+  // Its own run attempts' jobs only: a superseded attempt's runner can't upload the next one's logs.
+  if (
+    job.runId === null ||
+    job.attempt === null ||
+    !CiDispatchSql.registeredRun(sql, ref, job.runId, job.attempt)
+  )
     throw new HttpError({
       status: 403,
       type: "forbidden",
@@ -225,7 +252,215 @@ async function readLog(
   };
 }
 
+/** A run attempt's ZIP key in the engine's bucket. */
+function logsZipKey(repoId: number, runId: number, attempt: number): string {
+  return (
+    "ci/" +
+    storageKey(repoId) +
+    "/logs-zip/" +
+    String(runId) +
+    "/" +
+    String(attempt)
+  );
+}
+
+const noAttempt = (runId: number, attempt: number): never => {
+  throw new HttpError({
+    status: 404,
+    type: "not-found",
+    message:
+      "attempt " +
+      String(attempt) +
+      " of workflow run " +
+      String(runId) +
+      " not found",
+  });
+};
+
+/**
+ * The attempt `attempt` of run `runId` (undefined: its latest), complete: every one of its jobs
+ * finished. 404 for a run or an attempt that isn't, and for one still going or with no jobs, as
+ * GitHub answers until the logs are there to download.
+ */
+function completeAttempt(
+  context: Repo.Context,
+  runId: number,
+  attempt: number | undefined,
+): { readonly attempt: number; readonly jobs: CiLogsSql.ZipJobRow[] } {
+  const run = CiRunsSql.selectRun(context.sql, context.entity.repoId, runId);
+  const at = attempt ?? run?.attempt ?? 1;
+  if (run === undefined || at < 1 || at > run.attempt)
+    return noAttempt(runId, at);
+  const jobs = CiLogsSql.selectZipJobs(context.sql, runId, at);
+  if (jobs.length === 0 || jobs.some((j) => j.status !== "completed"))
+    return noAttempt(runId, at);
+  return { attempt: at, jobs };
+}
+
+/**
+ * POST /ci/runs/:id[/attempts/:attempt]/logs/claim: where the attempt's logs ZIP stands, for a
+ * download. Built: its key and size (410 once its logs' retention has passed). Building, and not
+ * past BUILD_TIMEOUT_MS: come back in BUILDING_RETRY_S. Otherwise this download takes the mark and
+ * gets what the build needs: the jobs whose logs are stored, and a `log` grant naming exactly
+ * their keys and the ZIP's. 404 until the attempt is complete; 404 when none of its jobs has a log,
+ * 410 when they all expired. No engine call here: the mint is local crypto, and the mark's check
+ * and take are one synchronous step.
+ */
+async function claimRunLogs(
+  access: Repo.ContextAccess,
+  runId: number,
+  attempt: number | undefined,
+  now: number,
+): Promise<Ci.RunLogs> {
+  const { context } = access;
+  const { sql } = context;
+  const done = completeAttempt(context, runId, attempt);
+  const at = done.attempt;
+  const key = logsZipKey(context.entity.repoId, runId, at);
+  const mark = CiLogsSql.selectMark(sql, runId, at);
+  if (mark?.state === "built") {
+    if (CiSql.logOf(mark.builtAt, now).log === "expired")
+      throw new HttpError({
+        status: 410,
+        type: "expired",
+        message: "the logs of workflow run " + String(runId) + " have expired",
+      });
+    return { state: "built", runId, attempt: at, key, bytes: mark.bytes };
+  }
+  if (mark !== undefined && now - mark.startedAt < BUILD_TIMEOUT_MS)
+    return {
+      state: "building",
+      runId,
+      attempt: at,
+      retryAfter: BUILDING_RETRY_S,
+    };
+  const stored = done.jobs.filter(
+    (j) => j.logBytes !== null && CiSql.logOf(j.logAt, now).log === "stored",
+  );
+  if (stored.length === 0)
+    throw done.jobs.some((j) => j.logAt !== null)
+      ? new HttpError({
+          status: 410,
+          type: "expired",
+          message:
+            "the logs of workflow run " + String(runId) + " have expired",
+        })
+      : new HttpError({
+          status: 404,
+          type: "not-found",
+          message: "workflow run " + String(runId) + " has no logs",
+        });
+  // Taken before the grant's mint, the only await: nothing between the check and the take.
+  const token = crypto.randomUUID();
+  CiLogsSql.takeMark(sql, runId, at, token, now);
+  const jobs = stored.map((j) => ({
+    key: logKey(context.entity.repoId, j.jobId),
+    name: j.name,
+    at: j.completedAt ?? j.logAt ?? now,
+  }));
+  const repo = storageKey(context.entity.repoId);
+  const scope = {
+    read: [repo],
+    keys: [...jobs.map((j) => j.key), key],
+    forget: [],
+  };
+  let grant: string;
+  try {
+    grant = await mintPacksGrant(context.env.SERVICE_KEYS, {
+      purpose: "log",
+      for: null,
+      repo,
+      write: repo,
+      scope,
+      rid: crypto.randomUUID(),
+      ttlMs: REQUEST_GRANT_MS,
+    });
+  } catch (e) {
+    // No build will run under this mark: the next download takes it at once.
+    CiLogsSql.releaseMark(sql, runId, at, token);
+    throw e;
+  }
+  return { state: "build", runId, attempt: at, key, token, grant, scope, jobs };
+}
+
+/** A settle's body: the token that took the mark, and for a built ZIP its size. */
+function parseRunLogsSettle(body: unknown, built: boolean): Ci.RunLogsSettle {
+  const field = (name: string): unknown =>
+    typeof body === "object" && body !== null
+      ? Reflect.get(body, name)
+      : undefined;
+  const token = field("token");
+  const bytes = built ? field("bytes") : 0;
+  if (
+    typeof token !== "string" ||
+    token === "" ||
+    typeof bytes !== "number" ||
+    !Number.isSafeInteger(bytes) ||
+    bytes < 0
+  )
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: built
+        ? "{token, bytes} settle a built ZIP"
+        : "{token} releases a mark",
+    });
+  return { token, bytes };
+}
+
+/**
+ * POST /ci/runs/:id/attempts/:attempt/logs/built {token, bytes}: the ZIP the token's build wrote,
+ * marked built. A token that no longer holds the mark (its build was taken over as dead) changes
+ * nothing: the ZIP's key is the attempt's either way, and the build that holds the mark settles
+ * it. The ZIP as built, for the download to serve.
+ */
+function builtRunLogs(
+  access: Repo.ContextAccess,
+  runId: number,
+  attempt: number,
+  settle: Ci.RunLogsSettle,
+  now: number,
+): Ci.RunLogsBuilt {
+  const { context } = access;
+  completeAttempt(context, runId, attempt);
+  CiLogsSql.settleBuilt(
+    context.sql,
+    runId,
+    attempt,
+    settle.token,
+    settle.bytes,
+    now,
+  );
+  return {
+    state: "built",
+    runId,
+    attempt,
+    key: logsZipKey(context.entity.repoId, runId, attempt),
+    bytes: settle.bytes,
+  };
+}
+
+/**
+ * POST /ci/runs/:id/attempts/:attempt/logs/release {token}: the token's build failed; its mark is
+ * let go, so the next download builds at once rather than after BUILD_TIMEOUT_MS.
+ */
+function releaseRunLogs(
+  access: Repo.ContextAccess,
+  runId: number,
+  attempt: number,
+  settle: Ci.RunLogsSettle,
+): void {
+  CiLogsSql.releaseMark(access.context.sql, runId, attempt, settle.token);
+}
+
 export {
+  BUILD_TIMEOUT_MS,
+  BUILDING_RETRY_S,
+  builtRunLogs,
+  claimRunLogs,
+  logsZipKey,
+  parseRunLogsSettle,
+  releaseRunLogs,
   downloadPlan,
   LOG_MAX_BYTES,
   LOG_RANGE_BYTES,

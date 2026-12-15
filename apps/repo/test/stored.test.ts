@@ -49,6 +49,7 @@ async function repo(failures = 0): Promise<{
       }),
       grant: () => Promise.reject(new Error("no grant reads here")),
       reserve: async () => ({ ok: true, reservationId: "res-1" }),
+      chargeCi: () => Promise.resolve(),
       admitCi: () => Promise.resolve({ ok: true as const }),
       settle: async (_t, s) => {
         if (left-- > 0) throw new Error("tenant unavailable");

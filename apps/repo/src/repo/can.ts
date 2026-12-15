@@ -705,15 +705,17 @@ async function allows(
 }
 
 /**
- * can() for an account that isn't the caller: queued work acting as whoever armed it (merge/auto as
- * its enabler). `access` carries no claims, so no token or seal's grant version is checked (they
- * were when it was armed); the role, the Tenant's grant and protection are, as they stand now.
+ * can() for an act recorded earlier: queued work going on as whoever arranged it (an auto-merge, a
+ * merge queue's landing, a hook). `access` carries no seal. What its account may do is judged as it
+ * stands now: its stop, its role, its agent's grant, protection. It never does more than the
+ * credential it was arranged with let it: that one's permissions, refs and paths hold too.
  */
 function canStill(
   access: Repo.ContextAccess,
   act: Acts.Def,
   action: Action,
   params: CanParams = {},
+  chain: readonly Repo.AccountId[] = [],
 ): Promise<CanAnswer> {
   return canAs(
     { ...access, claims: undefined, iss: undefined },
@@ -722,7 +724,7 @@ function canStill(
       ownerId: act.ownerId,
       login: act.login,
       kind: act.ownerId === null ? "user" : "agent",
-      chain: [],
+      chain,
     },
     action,
     params,

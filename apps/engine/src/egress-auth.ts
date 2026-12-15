@@ -13,7 +13,9 @@
 //   a grant, HMAC(k, "<id>|<prefix>"), which EngineDomain hands the Container with the token in the
 //   JSON body (`egress_grants`). Each read back sends the token and the one grant for its key's
 //   prefix (`x-githost-grant`). The token's size is fixed and each read checks one grant, so no
-//   list rides a header, and EngineEgress checks it all with no call.
+//   list rides a header, and EngineEgress checks it all with no call. A CI key (a job's log, a
+//   run's logs ZIP) is opened one key at a time, never by prefix: a grant for the whole key,
+//   HMAC(k, "<id>|<key>") (mintKeyGrants), sent back the same way.
 //
 //   gee_<b64url(JSON claims)>.<b64url(HMAC-SHA256(k, "gee_" + b64url(claims)))>
 //   grant: b64url(first 16 bytes of HMAC-SHA256(k, "<id>|<prefix>"))
@@ -192,6 +194,42 @@ export async function verifyGrant(
   if (!validPrefix(prefix)) return false;
   for (const secret of secrets)
     if (same(grant, await grantOf(await egressKey(secret), claims.id, prefix)))
+      return true;
+  return false;
+}
+
+/**
+ * A grant per whole key, for the call `token` was minted for: what opens a CI key (a job's log, a
+ * run's logs ZIP), which the egress opens one key at a time, never by prefix. HMAC(k,
+ * "<id>|<key>"), as a prefix's grant; a key holds a slash and a prefix never does, so no key's
+ * grant is a prefix's. Empty for a token that doesn't verify.
+ */
+export async function mintKeyGrants(
+  secrets: EngineSecrets,
+  token: string,
+  keys: readonly string[],
+  now = Date.now(),
+): Promise<Map<string, string>> {
+  const secret = secrets[0];
+  const claims = await verifyEgressToken(secrets, token, now);
+  const grants = new Map<string, string>();
+  if (secret === undefined || claims === undefined) return grants;
+  const key = await egressKey(secret);
+  for (const k of new Set(keys))
+    if (k.includes("/")) grants.set(k, await grantOf(key, claims.id, k));
+  return grants;
+}
+
+/** Whether `grant` lets the call `claims` came from touch the one key `key`. Pure: no calls. */
+export async function verifyKeyGrant(
+  secrets: EngineSecrets,
+  claims: EgressClaims,
+  key: string,
+  grant: string,
+): Promise<boolean> {
+  if (!key.includes("/") || grant === "") return false;
+  for (const secret of secrets)
+    if (same(grant, await grantOf(await egressKey(secret), claims.id, key)))
       return true;
   return false;
 }

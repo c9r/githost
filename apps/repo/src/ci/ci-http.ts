@@ -164,7 +164,6 @@ function pageOf<T>(
 
 async function writesHere(
   access: Repo.ContextAccess,
-  actor: Repo.Actor,
 ): Promise<boolean> {
   try {
     return true;
@@ -270,6 +269,50 @@ async function routeCi(
           now,
         ),
       );
+    }
+    case "POST /ci/runs/:id(\\d+)/logs/claim":
+    case "POST /ci/runs/:id(\\d+)/attempts/:attempt(\\d+)/logs/claim": {
+      await allows(access, "actions:read");
+      return json(
+        await CiLogsOps.claimRunLogs(
+          access,
+          Parse.numberParam(params, "id"),
+          params["attempt"] === undefined
+            ? undefined
+            : Parse.numberParam(params, "attempt"),
+          now,
+        ),
+      );
+    }
+    case "POST /ci/runs/:id(\\d+)/attempts/:attempt(\\d+)/logs/built": {
+      await allows(access, "actions:read");
+      const settle = CiLogsOps.parseRunLogsSettle(
+        await readBody(request),
+        true,
+      );
+      return json(
+        CiLogsOps.builtRunLogs(
+          access,
+          Parse.numberParam(params, "id"),
+          Parse.numberParam(params, "attempt"),
+          settle,
+          now,
+        ),
+      );
+    }
+    case "POST /ci/runs/:id(\\d+)/attempts/:attempt(\\d+)/logs/release": {
+      await allows(access, "actions:read");
+      const settle = CiLogsOps.parseRunLogsSettle(
+        await readBody(request),
+        false,
+      );
+      CiLogsOps.releaseRunLogs(
+        access,
+        Parse.numberParam(params, "id"),
+        Parse.numberParam(params, "attempt"),
+        settle,
+      );
+      return new Response(null, { status: 204 });
     }
     case "POST /ci/checks": {
       const write = parseCheckWrite(await readBody(request));

@@ -179,3 +179,64 @@ describe("a job's log download", () => {
     expect(w.sent.filter((s) => s.to === "repo-service")).toEqual([]);
   });
 });
+
+describe("a run's logs download", () => {
+  const get = (w: ReturnType<typeof fakeWorld>, path: string) =>
+    handleApiRequest(
+      new Request(ORIGIN + PIN + path, {
+        headers: {
+          authorization: "Bearer " + w.accounts.person.token,
+          "cf-connecting-ip": "203.0.113.7",
+        },
+      }),
+      w.bindings,
+    );
+
+  it("passes RepoService's presigned URL on as GitHub's 302, and asks for the attempt named", async () => {
+    const w = fakeWorld();
+    const r = await get(w, "/actions/runs/8/logs");
+    expect(r.status).toBe(302);
+    expect(r.headers.get("location")).toBe(
+      "https://r2.example/packs/ci/r501/logs-zip/8/1",
+    );
+    expect((await get(w, "/actions/runs/8/attempts/2/logs")).status).toBe(302);
+    const read = w.sent.filter((s) => s.to === "repo-service");
+    expect(read.map((s) => [s.method, s.path])).toEqual([
+      ["GET", "/ci/501/runs/8/logs"],
+      ["GET", "/ci/501/runs/8/attempts/2/logs"],
+    ]);
+    expect(
+      read.every((s) => s.authorization?.startsWith("Bearer ") === true),
+    ).toBe(true);
+  });
+
+  it("pipes the ZIP with its length and file name where there's no URL, and says 202 while it's built", async () => {
+    const w = fakeWorld();
+    const r = await get(w, "/actions/runs/9/logs");
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toBe("application/zip");
+    expect(r.headers.get("content-disposition")).toBe(
+      "attachment; filename=logs_9.zip",
+    );
+    expect(r.headers.get("content-length")).toBe("15");
+    expect(new TextDecoder().decode(await r.arrayBuffer())).toBe(
+      "PK zip of run 9",
+    );
+    const building = await get(w, "/actions/runs/10/logs");
+    expect(building.status).toBe(202);
+    expect(building.headers.get("retry-after")).toBe("5");
+  });
+
+  it("is 404 for a run id or attempt that isn't one, before RepoService", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    for (const path of [
+      PIN + "/actions/runs/x/logs",
+      PIN + "/actions/runs/9/attempts/0/logs",
+      PIN + "/actions/runs/9/tries/1/logs",
+      "/api/v3/repos/acceptance/nothing/actions/runs/9/logs",
+    ])
+      expect((await call(w, "GET", path, { auth })).status, path).toBe(404);
+    expect(w.sent.filter((s) => s.to === "repo-service")).toEqual([]);
+  });
+});

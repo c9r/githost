@@ -418,7 +418,7 @@ void describe("the claims seal", () => {
         principal: 60_000,
         runner: 60_000,
         job: 24 * 3600_000,
-        dispatch: 6 * 3600_000,
+        dispatch: 24 * 3600_000,
         packs: 6 * 3600_000,
         service: 60_000,
       },

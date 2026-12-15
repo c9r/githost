@@ -13,6 +13,7 @@ import { mintJobClaims } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
+import * as CiChargeOps from "./ci-charge-ops.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
@@ -178,8 +179,12 @@ function applyJobReport(
   return context.storage.transactionSync(() => {
     const before = CiRunsSql.selectJob(sql, repoId, jobId) ?? notFound(jobId);
     const runId = before.runId ?? notFound(jobId);
-    // A dispatch's claims reach its own runs' jobs only.
-    if (!CiDispatchSql.registeredRun(sql, ref, runId))
+    // A dispatch's claims reach its own run attempts' jobs only: a superseded attempt's runner
+    // can't report the next attempt's.
+    if (
+      before.attempt === null ||
+      !CiDispatchSql.registeredRun(sql, ref, runId, before.attempt)
+    )
       throw new HttpError({
         status: 403,
         type: "forbidden",
@@ -275,6 +280,9 @@ function applyJobReport(
           },
           now,
         );
+        // The attempt finished: its minutes are charged to the payer (queued here, sent after).
+        if (state.status === "completed")
+          CiChargeOps.queueCharge(context, runId, run.attempt, now);
         if (state.status === "completed")
           RecordEvent.event(
             context,

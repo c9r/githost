@@ -1,7 +1,7 @@
 // The ci aspect's types: workflows, runs, jobs, check runs and suites, commit statuses, artifacts
 // and caches. Its tables are listed in design/repo.md. Repo's own shapes: GitHub's `*_url`,
 // `node_id` and REST fields are built from these by @githost/github-shapes.
-import type { GrantScope } from "@githost/engine/contract";
+import type { GrantScope, LogsZipJob } from "@githost/engine/contract";
 import type * as Repo from "../repo/repo.ts";
 
 type CiStatus =
@@ -323,6 +323,51 @@ interface CiLogPage {
   readonly size: number;
 }
 
+/**
+ * A run attempt's logs ZIP, built (CiLogsOps.claimRunLogs): its key in the engine's bucket
+ * (`ci/<repo>/logs-zip/<run>/<attempt>`, never rewritten) and its size. RepoService serves it.
+ */
+interface CiRunLogsBuilt {
+  readonly state: "built";
+  readonly runId: number;
+  readonly attempt: number;
+  readonly key: string;
+  readonly bytes: number;
+}
+
+/** Another download is building the attempt's ZIP: ask again in `retryAfter` seconds. */
+interface CiRunLogsBuilding {
+  readonly state: "building";
+  readonly runId: number;
+  readonly attempt: number;
+  readonly retryAfter: number;
+}
+
+/**
+ * This download took the attempt's mark and builds the ZIP: a `log` grant whose scope is exactly
+ * `key` and the jobs' log keys, for EngineDomain's /logs/zip, and the `token` that settles the mark
+ * (built or released). Only the caller that took it gets the token.
+ */
+interface CiRunLogsBuild {
+  readonly state: "build";
+  readonly runId: number;
+  readonly attempt: number;
+  readonly key: string;
+  readonly token: string;
+  readonly grant: string;
+  readonly scope: GrantScope;
+  readonly jobs: readonly LogsZipJob[];
+}
+
+/** POST /ci/runs/:id[/attempts/:attempt]/logs/claim's answer: built, building, or build it. */
+type CiRunLogs = CiRunLogsBuilt | CiRunLogsBuilding | CiRunLogsBuild;
+
+/** A taken mark settled: the ZIP built, `bytes` long (…/logs/built), or let go (…/logs/release). */
+interface CiRunLogsSettle {
+  readonly token: string;
+  readonly bytes: number;
+}
+
 /** A re-run asked for (POST …/rerun): the run, the attempt it will be, and the dispatch that carries it. */
 interface CiRerun {
   readonly runId: number;
@@ -363,4 +408,9 @@ export type {
   CiLogStored as LogStored,
   CiLogPage as LogPage,
   CiLogDownload as LogDownload,
+  CiRunLogs as RunLogs,
+  CiRunLogsBuilt as RunLogsBuilt,
+  CiRunLogsBuilding as RunLogsBuilding,
+  CiRunLogsBuild as RunLogsBuild,
+  CiRunLogsSettle as RunLogsSettle,
 };

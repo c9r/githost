@@ -23,6 +23,7 @@ import {
   engineInbound,
   engineProxyKey,
   mintEgress,
+  mintKeyGrants,
 } from "./egress-auth.ts";
 import { SEARCH_MAX_SEGMENTS } from "./engine.ts";
 import type {
@@ -64,6 +65,7 @@ import {
   validRootsKey,
 } from "./packstore.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
+import { zipOf } from "./logs.ts";
 import { StartOnce, type StartPlan } from "./container-start.ts";
 import { HEALTH_WAITS_MS } from "./routes.ts";
 
@@ -330,6 +332,7 @@ const PURPOSES: Readonly<Record<string, readonly Purpose[]>> = {
   adopt: ["push"],
   jobs: ["job"],
   search: ["code"],
+  "logs-zip": ["log"],
 };
 
 export class EngineDomain extends DurableObject<EngineEnv> {
@@ -444,6 +447,10 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         return this.importPack(await req.json(), keys);
       case "adopt":
         return this.adopt(await req.json(), keys);
+      case "logs":
+        if (action !== "zip")
+          throw new HttpError({ status: 404, message: "Not found" });
+        return this.logsZip(await req.json(), keys);
       case "warm": {
         const v = await this.verified(await req.json(), keys, "warm");
         return this.native(v, "warm", new Headers(), null);
@@ -995,6 +1002,38 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         ancestor,
         key,
         egress_grants: Object.fromEntries(egress.grants),
+      }),
+    );
+  }
+
+  /**
+   * POST /logs/zip (LogsZipRequest): a run attempt's logs as one ZIP, which the Container builds
+   * (logzip.rs), reading each job's log through its egress, one request each, and writing the ZIP
+   * to R2 as it reads. Only on a `log` grant that writes this repository and names exactly the
+   * ZIP's key and its jobs' logs (logs.ts zipOf); the egress opens each of those keys by a grant
+   * of its own, minted here for this call, and no other CI key. 1 Container call.
+   */
+  private async logsZip(body: unknown, keys: IssuerKeys): Promise<Response> {
+    const v = await this.verified(body, keys, "logs-zip");
+    const plan = zipOf(v, body);
+    const egress = await this.egressFor(v, true);
+    const grants = await mintKeyGrants(
+      engineSecrets(this.env.SERVICE_KEYS),
+      egress.token,
+      [plan.key, ...plan.jobs.map((j) => j.key)],
+    );
+    const headers = new Headers({
+      "content-type": "application/json",
+      "x-githost-egress": egress.token,
+    });
+    return this.forward(
+      v,
+      "/logs-zip",
+      headers,
+      JSON.stringify({
+        key: plan.key,
+        jobs: plan.jobs,
+        egress_grants: Object.fromEntries(grants),
       }),
     );
   }

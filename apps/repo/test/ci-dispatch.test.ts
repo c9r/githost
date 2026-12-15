@@ -18,6 +18,7 @@ import type { LogGet, LogPut } from "../src/ci/ci-service.ts";
 import * as CiControlOps from "../src/ci/ci-control-ops.ts";
 import * as CiDispatchOps from "../src/ci/ci-dispatch-ops.ts";
 import * as CiDispatchSql from "../src/ci/ci-dispatch-sql.ts";
+import * as CiChargeOps from "../src/ci/ci-charge-ops.ts";
 import * as CiJobsOps from "../src/ci/ci-jobs-ops.ts";
 import type * as Issues from "../src/issues/issues.ts";
 import * as CiLogsOps from "../src/ci/ci-logs-ops.ts";
@@ -33,6 +34,7 @@ import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Tenant from "../src/repo/tenant-port.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
+import type * as Usage from "../src/tenant/usage/usage.ts";
 import * as DecisionsSql from "../src/decisions/decisions-sql.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -50,6 +52,8 @@ interface World {
   readonly stub: DurableObjectStub<RepoDomain>;
   readonly sent: Dispatch.Wire[];
   readonly admits: number[];
+  /** The CI charges the payer's Tenant took. */
+  readonly charges: Usage.CiChargeBody[];
   readonly engineCalls: [string, unknown][];
   /** The engine's stored CI logs, by key, which its logRange reads as EngineService would. */
   readonly logs: Map<string, Uint8Array>;
@@ -87,6 +91,7 @@ async function world(): Promise<World> {
     stub,
     sent: [],
     admits: [],
+    charges: [],
     engineCalls: [],
     logs: new Map(),
     roles: new Map(),
@@ -101,10 +106,13 @@ async function world(): Promise<World> {
       forks: unusedForks,
       tenant: {
         roles: () => Promise.reject(new Error("no roles batch here")),
+        // The lowest role over the principal and every link of its chain, as the Tenant answers.
         role: (_t, q) =>
           w.roles.has(q.accountId)
             ? Promise.resolve({
-                role: w.roles.get(q.accountId) ?? null,
+                role: q.chain.some((id) => w.roles.get(id) === null)
+                  ? null
+                  : (w.roles.get(q.accountId) ?? null),
                 epoch: 1,
                 refs: [],
                 paths: [],
@@ -116,6 +124,10 @@ async function world(): Promise<World> {
             : Promise.reject(new Error("no role reads here")),
         grant: () => Promise.reject(new Error("no grant reads here")),
         reserve: () => Promise.reject(new Error("no reserves here")),
+        chargeCi: (_t, body) => {
+          w.charges.push(body);
+          return Promise.resolve();
+        },
         admitCi: (_t, body) => {
           w.admits.push(body.repoId);
           return Promise.resolve(w.admit);
@@ -261,6 +273,23 @@ const step = (w: World, now = Date.now()) =>
       now,
     );
     await CiDispatchOps.sendDue(context, now);
+  });
+
+/** Send the queued ci/charge messages, as the alarm would, and answer what they carried. */
+const sendCharges = (w: World) =>
+  runInDurableObject(w.stub, async (instance: RepoDomain) => {
+    const context = instance.context;
+    if (context === undefined) throw new Error("not constructed");
+    const rows = context.sql
+      .exec<{ payload: string }>(
+        "DELETE FROM actor_queue WHERE type = 'ci/charge' RETURNING payload",
+      )
+      .toArray();
+    const messages = rows.map(
+      (r) => JSON.parse(r.payload) as CiChargeOps.ChargeMessage,
+    );
+    for (const m of messages) await CiChargeOps.sendCharge(context, m);
+    return messages;
   });
 
 /** The queued ci/dispatch messages' due times. */
@@ -423,6 +452,35 @@ describe("ci/dispatch", () => {
     expect(await queued(w)).toEqual([]);
   });
 
+  it("holds pending dispatches while the repository has MAX_IN_FLIGHT in flight, and looks again later", async () => {
+    const w = await world();
+    for (let i = 0; i < 3; i++)
+      await pushed(w, "refs/heads/c" + String(i), ZERO, A);
+    // Runs not yet completed, as the kept counts hold them: one short of the cap.
+    await withAccess(w, (a) =>
+      a.context.sql.exec(
+        "INSERT INTO ci_run_counts (dim, value, n) VALUES ('status', 'in_progress', ?) " +
+          "ON CONFLICT (dim, value) DO UPDATE SET n = excluded.n",
+        CiDispatchOps.MAX_IN_FLIGHT - 1,
+      ),
+    );
+    const now = Date.now();
+    await step(w, now);
+    // Room for one: it's sent, and, sent and not yet registered, it's in flight too.
+    expect(w.sent).toHaveLength(1);
+    expect(await queued(w)).toEqual([now + 30_000]);
+    await step(w, now + 30_000);
+    expect(w.sent).toHaveLength(1);
+    // Once its runs complete there's room again.
+    await withAccess(w, (a) =>
+      a.context.sql.exec(
+        "UPDATE ci_run_counts SET n = 0 WHERE dim = 'status' AND value = 'in_progress'",
+      ),
+    );
+    await step(w, now + 60_000);
+    expect(w.sent).toHaveLength(3);
+  });
+
   it("makes a pull_request dispatch of a pull opened, reopened or pushed to, a fork's marked", async () => {
     const w = await world();
     const sent = await runInDurableObject(
@@ -456,6 +514,7 @@ describe("ci/dispatch", () => {
             draft: false,
             maintainerCanModify: true,
             waitingOn: { kind: "reviewers", accounts: [] },
+            authorChain: [],
           });
           return number;
         };
@@ -919,12 +978,24 @@ describe("a job's reports", () => {
     });
     expect(job?.completedAt).not.toBeNull();
     expect(await runState(w, r.runId)).toMatchObject({ status: "in_progress" });
+    // Nothing is charged while the attempt runs.
+    expect(await sendCharges(w)).toEqual([]);
     // The last job completes without a conclusion: it failed, and so did the run.
     await report(w, r.id, r.test, { status: "completed" }, r.seal);
     expect(await runState(w, r.runId)).toMatchObject({
       status: "completed",
       conclusion: "failure",
     });
+    // The finished attempt charges its payer once: each job that ran, a minute at least.
+    const charged = await sendCharges(w);
+    expect(charged).toHaveLength(1);
+    expect(w.charges).toEqual([
+      {
+        chargeKey: CiChargeOps.chargeKey(w.repoId, r.runId, 1),
+        period: CiChargeOps.periodOf(Date.now()),
+        seconds: 120,
+      },
+    ]);
     // A finished job stays finished: a late report changes nothing.
     const late = await report(
       w,
@@ -1227,6 +1298,18 @@ describe("run control", () => {
         )
       ).json(),
     ).toEqual({ cancel: true });
+    // It reaches none of the next attempt's jobs: no report, no token, no log (main's rule).
+    const stale = await report(
+      w,
+      id0,
+      jobId("build", reg2),
+      { status: "completed", conclusion: "success" },
+      seal0,
+    );
+    expect(stale.status).toBe(403);
+    expect(await jobsOf(w, reg.runId)).toMatchObject({
+      build: ["queued", null],
+    });
   });
 
   it("re-runs one job and what needs it; cancels a running run and a re-run still waiting", async () => {
@@ -1702,8 +1785,15 @@ describe("a fork's runs", () => {
   const STRANGER: Repo.Actor = { accountId: 77, ownerId: null };
   const WRITER: Repo.Actor = { accountId: 78, ownerId: null };
 
-  /** A pull from another repository's `fix`, by `author`, opened: its dispatch sent. Its dispatch id. */
-  async function forkPull(w: World, author: Repo.Actor): Promise<string> {
+  /**
+   * A pull from another repository's `fix`, by `author` (an agent with its `chain`), opened: its
+   * dispatch sent. Its dispatch id.
+   */
+  async function forkPull(
+    w: World,
+    author: Repo.Actor,
+    chain: readonly number[] = [],
+  ): Promise<string> {
     await runInDurableObject(
       w.stub,
       (instance: RepoDomain, state: DurableObjectState) => {
@@ -1730,6 +1820,7 @@ describe("a fork's runs", () => {
             draft: false,
             maintainerCanModify: false,
             waitingOn: { kind: "reviewers", accounts: [] },
+            authorChain: chain,
           });
           RecordEvent.event(
             context,
@@ -1891,5 +1982,20 @@ describe("a fork's runs", () => {
         }),
       ),
     ).toEqual([]);
+  });
+
+  it("holds a writing agent's fork run when a link of its chain can't write here", async () => {
+    const w = await world();
+    const agent: Repo.Actor = { accountId: 79, ownerId: WRITER.accountId };
+    w.roles.set(agent.accountId, "write");
+    w.roles.set(STRANGER.accountId, null);
+    const id = await forkPull(w, agent, [agent.accountId, STRANGER.accountId]);
+    const res = await register(w, id, [{ key: "build", name: "build" }]);
+    expect(res.status, await res.clone().text()).toBe(201);
+    // Held, as a stranger's would be: the agent writes here, its chain doesn't.
+    expect(await res.json<Dispatch.Registered>()).toMatchObject({
+      jobs: [],
+      cancelled: true,
+    });
   });
 });

@@ -554,6 +554,33 @@ function selectJobPerms(sql: SqlStorage, jobId: number): JobPerms | null {
     : capPerms(JSON.parse(row.perms));
 }
 
+/**
+ * What attempt `attempt` of run `runId` costs, in minutes, as main's plans-ci counted it (and GitHub
+ * counts Actions minutes): each job that ran, from its start to its end, rounded up to a minute on
+ * its own. Not the jobs a re-run carried from an earlier attempt (they started before this attempt
+ * did), nor the approval a fork's run waits on: no runner ran those. One walk of the attempt's jobs
+ * (ci_checks_run), at most MAX_JOBS.
+ */
+function selectAttemptMinutes(
+  sql: SqlStorage,
+  runId: number,
+  attempt: number,
+): number {
+  return (
+    sql
+      .exec<{ minutes: number | null }>(
+        "SELECT SUM(MAX(1, (c.completed_at - c.started_at + 59999) / 60000)) AS minutes " +
+          "FROM ci_checks c JOIN ci_runs r ON r.run_id = c.run_id " +
+          "WHERE c.run_id = ?1 AND c.attempt = ?2 AND c.kind = 'job' " +
+          "AND c.started_at IS NOT NULL AND c.completed_at IS NOT NULL " +
+          "AND c.started_at >= r.started_at AND c.conclusion IS NOT 'action_required'",
+        runId,
+        attempt,
+      )
+      .one().minutes ?? 0
+  );
+}
+
 /** Where one job of a run stands, for the run's rollup. */
 interface JobState {
   readonly status: Ci.Status;
@@ -686,6 +713,7 @@ export {
   selectJobPerms,
   selectJobStates,
   updateRunState,
+  selectAttemptMinutes,
   startAttempt,
   requestCancel,
 };

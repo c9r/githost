@@ -1,9 +1,10 @@
 // Presigned URLs for R2's S3 API (AWS Signature Version 4, query-string form), so a client can
-// send bytes straight to the bucket without passing them through a Worker. Signing is local
-// crypto: it makes no subrequest.
+// send bytes straight to the bucket, or read them from it, without passing them through a Worker.
+// Signing is local crypto: it makes no subrequest.
 //
 // R2's S3 credentials come from an account API token: the access key id is the token's id, the
-// secret its SHA-256 (docs/selfhost/deploy.md). The region is "auto". Shared by the gateway and repo's imports.
+// secret its SHA-256 (docs/selfhost/deploy.md). The region is "auto". Shared by the gateway, repo's
+// imports (a part's PUT) and repo's CI logs downloads (a run's logs ZIP's GET).
 
 export type S3Credentials = { accessKeyId: string; secretAccessKey: string };
 
@@ -147,6 +148,35 @@ export function presignPart(
     method: "PUT",
     url,
     query: { partNumber: String(part), uploadId },
+    region: "auto",
+    service: "s3",
+    credentials: r2,
+    at,
+    expires,
+  });
+}
+
+/**
+ * A presigned GET of one object, path style, its answer's Content-Type and Content-Disposition
+ * set by S3's `response-*` overrides (signed with the rest), so a download names its file.
+ */
+export function presignGet(
+  r2: DirectR2,
+  key: string,
+  at: Date,
+  expires: number,
+  answer: { readonly contentType: string; readonly contentDisposition: string },
+): Promise<string> {
+  const url = new URL(r2.endpoint);
+  url.pathname = `/${r2.bucket}/${key}`;
+  url.search = "";
+  return presign({
+    method: "GET",
+    url,
+    query: {
+      "response-content-type": answer.contentType,
+      "response-content-disposition": answer.contentDisposition,
+    },
     region: "auto",
     service: "s3",
     credentials: r2,
