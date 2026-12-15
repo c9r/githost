@@ -45,6 +45,10 @@
       l.readout.textContent = text;
       l.bar.style.left = `calc(${Math.min(l.s0 + l.ds, l.e0 + l.de)} * var(--day))`;
       l.bar.style.width = `max(calc(${Math.abs(l.e0 + l.de - (l.s0 + l.ds)) + 1} * var(--day)), 10px)`;
+      // The readout starts where the bar comes out from under the titles column, so it stays readable.
+      const col = l.bar.closest(".rm-row")?.querySelector<HTMLElement>(".rm-t");
+      const under = col ? col.getBoundingClientRect().right + 6 - l.bar.getBoundingClientRect().left : 0;
+      l.readout.style.left = `${Math.max(0, under)}px`;
       return `${l.bar.dataset.title}, ${text}`;
     };
     const begin = (bar: HTMLButtonElement, mode: Mode): Lift => {
