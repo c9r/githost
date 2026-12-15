@@ -2,11 +2,7 @@
 // its own; a ref is then pointed at one, which is a push of objects already here: it goes through the
 // receive git's pushes go through (git-receive.ts), with an empty pack, so protection, path grants,
 // push hooks, overlap, events and the ref log are the push's own and there is one set of checks.
-//
-// What a ref, a commit's parent or a tag may name: this repository's own. Its packs can hold commits
-// that aren't (a fork lists its parent's; history a force push dropped, until reclaim), so a commit
-// counts only when a ref, a kept tip, a pull request or a made object is at it or reaches it. One
-// that's merely stored is answered exactly as one that isn't there.
+// What a ref, a commit's parent or a tag may name is this repository's own (objects-own.ts).
 import type * as Acts from "../acts/acts.ts";
 import type { CodeActions } from "@githost/engine/contract";
 import { gitIdentity } from "@githost/lib/git-identity";
@@ -25,7 +21,6 @@ import * as JobsOps from "../packs/jobs-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
-import * as PullsSql from "../pulls/pulls-sql.ts";
 import { leafOf } from "../pushhooks/pushhooks-write.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -33,15 +28,11 @@ import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Objects from "./objects.ts";
 import { MAX_UNUSED_BYTES, MAX_UNUSED_OBJECTS } from "./objects.ts";
+import { isOwn, reachOf, tipsOf } from "./objects-own.ts";
 import * as ObjectsSql from "./objects-sql.ts";
 
 /** Tries before giving up on storage being rewritten, or a ref that keeps moving, under a call. */
 const TRIES = 2;
-/**
- * The tips a commit is looked for from: the default branch's, then by name. Past them it reads as
- * missing, though a push could still name it.
- */
-const MAX_TIPS = 10_000;
 /** The least a make reserves: a small request can still rewrite wide trees. The settle charges what's stored. */
 const MIN_RESERVE = 64 * 1024;
 /** git's pack of no objects. */
@@ -53,24 +44,6 @@ function fail(status: number, type: string, message: string): never {
 }
 
 const invalid = (message: string): never => fail(422, "validation", message);
-
-/** Whether a ref, a kept tip, a pull request or a made object is at `oid` itself. */
-function isOwn(context: Repo.Context, oid: Repo.Oid): boolean {
-  return (
-    ObjectsSql.isMade(context.sql, oid) ||
-    PacksSql.isRoot(context.sql, [...RefsSql.ROOTS, ...PullsSql.ROOTS], oid)
-  );
-}
-
-function tipsOf(context: Repo.Context): Repo.Oid[] {
-  const { sql, entity } = context;
-  const refs = RefsSql.selectTips(
-    sql,
-    "refs/heads/" + entity.defaultBranch,
-    MAX_TIPS,
-  );
-  return [...refs, ...ObjectsSql.selectCommits(sql, MAX_TIPS - refs.length)];
-}
 
 /** The ids `ask` names that must be this repository's own commits, and aren't at a root of its. */
 function strangersOf(context: Repo.Context, ask: Objects.Ask): Repo.Oid[] {
@@ -294,20 +267,14 @@ async function point(
     });
     if (req.create && old !== undefined) invalid("Reference already exists");
     if (!req.create && old === undefined) invalid("Reference does not exist");
-    const own = isOwn(context, oid);
-    const r = await context.ports.engine.code<CodeActions["reach"]["answer"]>(
-      await codeGrant(context, answer.subject.accountId),
-      "reach",
-      {
-        oid,
-        tips: own ? [] : tipsOf(context),
-        ...(old === undefined || req.force ? {} : { old }),
-      },
+    const r = await reachOf(
+      context,
+      answer.subject.accountId,
+      oid,
+      req.force ? undefined : old,
     );
-    if (!r.ok) return fail(422, "validation", r.message);
-    const { kind, known, forward } = r.value;
-    if (kind === null || !(own || known))
-      return invalid("Object does not exist");
+    if (r === undefined) return invalid("Object does not exist");
+    const { kind, forward } = r;
     if (old === oid) return { ref, oid, kind };
     if (old !== undefined && !req.force && forward !== true)
       invalid("Update is not a fast forward");

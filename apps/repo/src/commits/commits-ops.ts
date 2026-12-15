@@ -23,9 +23,9 @@
 // rolls back (409). The edited paths are known whole, so nothing is read when no hook could match.
 //
 // Subrequests, a fixed bound: can() 1, the Tenant's reserve 1, the directory's login 1 when the seal
-// has none, and per try the engine's dirs 1, putPack 1, and the hooks' ≤ 3 (judgeWrite: the
+// has none, the engine's reach 1 when `from` is a commit id, and per try the engine's dirs 1, putPack 1, and the hooks' ≤ 3 (judgeWrite: the
 // engine's push-hooks 1, the leaf's /register 1 and /push 1), none when nothing could match. With
-// TRIES 3: ≤ 18.
+// TRIES 3: ≤ 19.
 //
 // Not here yet, plainly: a tree mirror (each try reads its directories from the engine).
 import * as ActsSql from "../acts/acts-sql.ts";
@@ -41,6 +41,7 @@ import { storageKey } from "../git/git-fetch.ts";
 import * as JobsOps from "../packs/jobs-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import { reachOf } from "../objects/objects-own.ts";
 import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Refs from "../refs/refs.ts";
@@ -264,6 +265,14 @@ async function commitFiles(
     answer.subject.login ??
     (await context.ports.directory.logins([id])).get(id) ??
     fail(403, "forbidden", "a commit needs an account with a login");
+
+  // A commit id in `from` must be this repository's own, as a ref written over the API's must.
+  if (
+    req.from !== undefined &&
+    OID.test(req.from) &&
+    (await reachOf(context, id, req.from))?.kind !== "commit"
+  )
+    fail(422, "validation", "from: no commit " + req.from + " here");
 
   const repo = context.entity;
   const bytes = req.edits.reduce((n, e) => n + (e.content?.length ?? 0), 0);

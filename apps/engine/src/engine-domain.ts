@@ -1473,6 +1473,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
           return fetcher;
         },
       },
+      internet: false,
       options: async () => {
         const image = c.images.engine;
         // The largest class when the size is unknown.
