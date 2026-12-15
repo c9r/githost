@@ -7,6 +7,8 @@ import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import {
+  columnDetails,
+  type ColumnDetails,
   DEFAULT_SCHEMA_TEXT,
   effectiveSchema,
   parseSchema,
@@ -214,5 +216,105 @@ describe("withStates: a board's columns written into a schema file", () => {
       properties: { state: { enum: ["a", "b"], description: "d" } },
     });
     expect(withStates("schema.yaml", "a: [", "state", ["a"])).toBeUndefined();
+  });
+});
+
+describe("columnDetails and withStates: a column's color, description and limit", () => {
+  const blue: ColumnDetails = {
+    color: "blue",
+    description: "Someone's on it",
+    limit: 3,
+  };
+  it("writes each column's details on one line under the enum, the rest of the file as it was", () => {
+    const out =
+      withStates(
+        "schema.yaml",
+        DEFAULT_SCHEMA_TEXT,
+        "state",
+        ["todo", "doing", "done"],
+        new Map([["doing", blue]]),
+      ) ?? "";
+    expect(out).toBe(
+      DEFAULT_SCHEMA_TEXT.replace(
+        "enum: [todo, doing, done]\n",
+        "enum: [todo, doing, done]\n    x-columns:\n      doing: {color: blue, description: Someone's on it, limit: 3}\n",
+      ),
+    );
+    const r = parseSchema("schema.yaml", out);
+    expect("schema" in r && columnDetails(r.schema, "state")).toEqual(
+      new Map([["doing", blue]]),
+    );
+  });
+  it("leaves out columns gone from the enum and empty details, and x-columns when none is left", () => {
+    const one = withStates(
+      "schema.yaml",
+      DEFAULT_SCHEMA_TEXT,
+      "state",
+      ["todo", "done"],
+      new Map([
+        ["doing", blue],
+        ["todo", { color: null, description: null, limit: null }],
+      ]),
+    );
+    expect(one).toBe(
+      DEFAULT_SCHEMA_TEXT.replace(
+        "enum: [todo, doing, done]",
+        "enum: [todo, done]",
+      ),
+    );
+  });
+  it("keeps x-columns as written when only the values change", () => {
+    const text = DEFAULT_SCHEMA_TEXT.replace(
+      "enum: [todo, doing, done]\n",
+      "enum: [todo, doing, done]\n    x-columns:\n      todo: {color: gray}\n",
+    );
+    const out = withStates("schema.yaml", text, "state", [
+      "todo",
+      "doing",
+      "review",
+      "done",
+    ]);
+    expect(out).toBe(text.replace("doing, done]", "doing, review, done]"));
+  });
+  it("reads only what it can use: a known color, a one-line description, a positive whole limit", () => {
+    expect(
+      columnDetails(
+        {
+          properties: {
+            state: {
+              enum: ["a", "b", "c"],
+              "x-columns": {
+                a: { color: "teal", description: "  two\n lines ", limit: 2.5 },
+                b: { color: "red", limit: 0 },
+                c: "nothing",
+              },
+            },
+          },
+        },
+        "state",
+      ),
+    ).toEqual(
+      new Map([
+        ["a", { color: null, description: "two lines", limit: null }],
+        ["b", { color: "red", description: null, limit: null }],
+      ]),
+    );
+  });
+  it("writes JSON's x-columns too", () => {
+    const out = withStates(
+      "schema.json",
+      '{"properties":{"state":{"enum":["a"]}}}',
+      "state",
+      ["a"],
+      new Map([["a", { color: "green", description: null, limit: 4 }]]),
+    );
+    expect(JSON.parse(out ?? "")).toEqual({
+      properties: {
+        state: {
+          enum: ["a"],
+          "x-columns": { a: { color: "green", limit: 4 } },
+        },
+      },
+    });
   });
 });

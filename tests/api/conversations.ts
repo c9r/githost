@@ -428,9 +428,9 @@ export async function run(t: Helpers) {
         writer,
       );
       eq(
-        again.json.entry,
-        `issues/cache-miss/${day}-${writer.name}-2.md`,
-        "a second the same day takes the next name",
+        String(again.json.entry).replace(/-\d{6}(?:-[0-9a-f]{8})?\.md$/, ""),
+        `issues/cache-miss/${day}-${writer.name}`,
+        `a second the same day takes the time too: ${String(again.json.entry)}`,
       );
     },
   );
@@ -1360,6 +1360,13 @@ export async function run(t: Helpers) {
       );
       at("issues/geo/2026-12-10-ana.md", "Seen it.\n");
       at("issues/two.md", "# Two\n");
+      // Two has 55 comments: past a conversation page (50), for the REST list's total.
+      for (let i = 1; i <= 55; i++) {
+        const day = new Date(Date.UTC(2026, 6, 1) + i * 86_400_000)
+          .toISOString()
+          .slice(0, 10);
+        at(`issues/two/${day}-ana.md`, `Note ${i}.\n`);
+      }
       await git(w, "add", ".");
       await git(
         w,
@@ -1506,6 +1513,40 @@ export async function run(t: Helpers) {
           ["Seen it.", "Third, edited."],
         ],
         `a comment file's id outlives the comments before it: ${byStale.text}`,
+      );
+      // Past a conversation page (50 comments), the REST list reads on through the conversation
+      // and its total is every comment, not the first page's: issues/two.md has 55.
+      const many = two ?? 0;
+      const deep = await call<Said[]>(
+        "GET",
+        `${issues}/${many}/comments?per_page=10&page=6`,
+        as,
+      );
+      eq(
+        [
+          deep.status,
+          deep.json.map((c) => c.body),
+          /[?&]page=6[^>]*>; rel="last"/.test(deep.headers.get("link") ?? ""),
+        ],
+        [
+          200,
+          ["Note 51.", "Note 52.", "Note 53.", "Note 54.", "Note 55."],
+          false,
+        ],
+        `an issue file's comments past its first conversation page: ${deep.headers.get("link")}`,
+      );
+      const before = await call<Said[]>(
+        "GET",
+        `${issues}/${many}/comments?per_page=10&page=5`,
+        as,
+      );
+      eq(
+        [
+          before.json.length,
+          /[?&]page=6[^>]*>; rel="last"/.test(before.headers.get("link") ?? ""),
+        ],
+        [10, true],
+        "the true total: 55 comments, 6 pages of 10",
       );
       const retitled = await call("PATCH", `${issues}/${n}`, {
         ...as,
@@ -1869,6 +1910,24 @@ export async function run(t: Helpers) {
         [undefined, [{ agent: "kin", act: "now" }], undefined],
         "the database conversation's entries",
       );
+    },
+  );
+
+  await check(
+    // Last in the part: old-thing.md's count is the earlier checks'.
+    "conversations: ten comments a day by one login all land, each under its own name",
+    async () => {
+      const made: string[] = [];
+      for (let i = 0; i < 10; i++) {
+        const r = await post(
+          `/${enc("file:issues/old-thing.md")}/entries`,
+          { markdown: `Note ${i}.` },
+          other,
+        );
+        eq(r.status, 201, `comment ${i + 1}: ${r.text}`);
+        made.push(String(r.json.entry));
+      }
+      eq(new Set(made).size, 10, `ten names: ${made.join(", ")}`);
     },
   );
 }

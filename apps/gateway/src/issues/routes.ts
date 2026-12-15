@@ -44,7 +44,7 @@ import { reviewJson } from "../pulls/shape";
 import type { CommentData, IssueEventRow } from "./store";
 import type { VerdictRow } from "../pulls/store";
 import { viaConversations } from "../conversations/routes";
-import { FILE_COMMENT_BASE } from "../repo/record";
+import { FILE_COMMENT_BASE, MAX_FILE_COMMENTS } from "../repo/record";
 import type { Conversation } from "../conversations/model";
 import {
   fullOf,
@@ -644,15 +644,21 @@ export const issueRoutes: Route[] = [
         p.perPage,
       );
       if (r === null) {
-        // An issue file's comments: those on its conversation's first page, as one page.
-        const f = await fileOr404(c, n);
-        const all = f.entries
-          .slice(1)
-          .map((e) => fileCommentJson(c, n, f.commentIds[e.id] ?? 0, e));
+        // An issue file's comments, read through its conversation's pages, with the true total;
+        // past MAX_FILE_COMMENTS deep, refused (the conversation's own cursor reads on).
+        const offset = (p.page - 1) * p.perPage;
+        if (offset >= MAX_FILE_COMMENTS)
+          fail(
+            422,
+            `an issue file's comments are listed ${MAX_FILE_COMMENTS} deep: read the rest through its conversation (GET /api/repos/:repo/conversations/…?cursor=)`,
+          );
+        const f =
+          (await c.stub.numberedIssueComments(n, offset, p.perPage)) ??
+          fail(404, "issue not found");
         return page(
           c.url,
-          all.slice((p.page - 1) * p.perPage, p.page * p.perPage),
-          all.length,
+          f.entries.map((e) => fileCommentJson(c, n, f.ids[e.id] ?? 0, e)),
+          f.total,
           p,
         );
       }

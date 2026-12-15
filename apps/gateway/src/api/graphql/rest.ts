@@ -462,6 +462,8 @@ export function mergeQueueJson(v: unknown): MergeQueueJson {
 export interface PullView {
   pull: PullJson;
   reviews: ReviewJson[];
+  /** Each reviewer's latest review that isn't a comment, over all the reviews. */
+  latestReviews: ReviewJson[];
   /** The reviews page's Link header ("" without one). */
   reviewsLink: string;
   /** The first comments, or null when the view has none to give. */
@@ -522,6 +524,7 @@ export function pullView(v: Obj, pull: PullJson): PullView {
   return {
     pull,
     reviews: list(reviews?.body, reviewJson),
+    latestReviews: list(v.latest_reviews, reviewJson),
     reviewsLink: str(reviews?.link) ?? "",
     comments: Array.isArray(comments?.body)
       ? list(comments.body, commentJson)

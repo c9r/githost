@@ -16,6 +16,7 @@ import type {
   Board,
   RecordProject,
   ColumnChange,
+  ColumnColor,
   DecisionPage,
   FileConversation,
   Record as RecordSummary,
@@ -384,6 +385,8 @@ export interface BranchRow {
 export interface Branches {
   default: string | null;
   total: number;
+  /** "committed": latest commit first; "name": by name, past 1,000 (each tip's commit isn't read). */
+  order?: "committed" | "name" | undefined;
   page: number;
   perPage: number;
   branches: BranchRow[];
@@ -428,6 +431,8 @@ export interface TagRow {
 }
 export interface Tags {
   total: number;
+  /** "committed": latest commit first; "name": by name, past 1,000 (each tip's commit isn't read). */
+  order?: "committed" | "name" | undefined;
   page: number;
   perPage: number;
   tags: TagRow[];
@@ -961,7 +966,7 @@ export function overCap(e: unknown): boolean {
   return (
     e instanceof ApiError &&
     e.status === 422 &&
-    e.message.startsWith("Timeout:")
+    (e.message.startsWith("Timeout:") || e.message.startsWith("Too large:"))
   );
 }
 
@@ -1103,12 +1108,17 @@ export function api(
       ? `/v3/repos/${r.split("/").map(seg).join("/")}`
       : `/v3/repos/acceptance/${seg(r)}`;
 
-  /** A text body (a job's log), and whether the server says it is whole. */
+  /**
+   * A text body (a job's log), and whether the server says it is whole. With `tail`, only its last
+   * `tail` bytes (`Range: bytes=-tail`); `size` is the whole body's, so `from > 0` says it was cut.
+   */
   async function text(
     path: string,
-  ): Promise<{ text: string; complete: boolean }> {
+    tail?: number,
+  ): Promise<{ text: string; complete: boolean; from: number; size: number }> {
     budget?.spend(`API GET ${path}`);
     const headers = new Headers({ accept: "text/plain" });
+    if (tail !== undefined) headers.set("range", `bytes=-${tail}`);
     if (given(session)) headers.set("authorization", `Bearer ${session}`);
     let res: Response;
     try {
@@ -1133,16 +1143,28 @@ export function api(
       }
       throw new ApiError(res.status, msg);
     }
+    // 206: `Content-Range: bytes <from>-<to>/<size>`.
+    const range = /^bytes (\d+)-\d+\/(\d+)$/.exec(
+      res.headers.get("content-range") ?? "",
+    );
     return {
       text: body,
       complete: res.headers.get("x-githost-log-complete") !== "false",
+      from: range !== null ? Number(range[1]) : 0,
+      size:
+        range !== null
+          ? Number(range[2])
+          : Number(res.headers.get("content-length") ?? body.length),
     };
   }
 
-  /** A body as text with its answer's headers (a session's transcript: ndjson, paged by Link). */
+  /**
+   * A body as bytes with its answer's headers (a session's transcript: ndjson, paged by Link). Bytes,
+   * so the reader cuts a page at a line's end rather than inside a character.
+   */
   async function raw(
     path: string,
-  ): Promise<{ text: string; headers: Headers }> {
+  ): Promise<{ body: Uint8Array; headers: Headers }> {
     budget?.spend(`API GET ${path}`);
     const headers = new Headers({
       accept: "application/x-ndjson, application/json",
@@ -1161,22 +1183,24 @@ export function api(
         `the API is unreachable (${(e as Error).message})`,
       );
     }
-    const body = await res.text();
+    const body = new Uint8Array(await res.arrayBuffer());
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       try {
-        msg = (JSON.parse(body) as { message?: string }).message ?? msg;
+        msg =
+          (JSON.parse(new TextDecoder().decode(body)) as { message?: string })
+            .message ?? msg;
       } catch {
         /* not JSON */
       }
       throw new ApiError(res.status, msg);
     }
-    return { text: body, headers: res.headers };
+    return { body, headers: res.headers };
   }
 
   return {
-    /** A GitHub-shaped read from /api/v3 as text, with its headers (lib/sessions.ts: transcripts). One call. */
-    v3text: (path: string) => raw(`/v3${path}`),
+    /** A GitHub-shaped read from /api/v3 as bytes, with its headers (lib/sessions.ts: transcripts). One call. */
+    v3bytes: (path: string) => raw(`/v3${path}`),
     // CI (docs/api/ci.md, "CI"): one call each.
     ci: {
       /** A page of a repository's workflows (100 a page); `total_count` is all of them. */
@@ -1224,8 +1248,9 @@ export function api(
       job: (r: string, id: string | number) =>
         call<CiJob>("GET", `${v3(r)}/actions/jobs/${seg(String(id))}`),
       /** The whole log, or (still running) its first live page: `complete` says which. */
-      log: (r: string, id: string | number) =>
-        text(`${v3(r)}/actions/jobs/${seg(String(id))}/logs`),
+      /** A finished job's log, or with `tail` only its last `tail` bytes. One call. */
+      log: (r: string, id: string | number, tail?: number) =>
+        text(`${v3(r)}/actions/jobs/${seg(String(id))}/logs`, tail),
       live: (r: string, id: string | number, after: number) =>
         call<CiLivePage>(
           "GET",
@@ -1640,6 +1665,25 @@ export function api(
       ),
 
     repos: () => call<RepoSummary[]>("GET", "/repos"),
+    /**
+     * A page of the repositories the caller can see, by name (500 a page), from after `after`;
+     * `next` is the next page's `after`, null on the last. One call.
+     */
+    reposPage: async (
+      after?: string,
+    ): Promise<{ items: RepoSummary[]; next: string | null }> => {
+      const { data, headers } = await send<RepoSummary[] | null>(
+        "GET",
+        "/repos",
+        after !== undefined && after !== "" ? { after } : {},
+      );
+      const m = /<([^>]*)>; rel="next"/.exec(headers.get("link") ?? "");
+      const next =
+        m !== null
+          ? new URL(m[1]!, "http://x").searchParams.get("after")
+          : null;
+      return { items: data ?? [], next };
+    },
     /** Code search (`GET /api/v3/search/code`), with text matches. */
     searchCode: (q: { q: string; page?: number; per_page?: number }) =>
       call<CodeSearch>(
@@ -1819,15 +1863,35 @@ export function api(
         before !== undefined ? { value, before } : { value },
       ),
     /**
-     * A column renamed, its issues (≤ 50) moved in the same commit. ApiError as addColumn, and 404
-     * no such column, 422 more issues in it than one commit moves (git's to do then).
+     * A column edited: renamed (`value`, its issues, ≤ 50, moved in the same commit) and its
+     * color, description and limit set (null clears one; one left out stays). ApiError as
+     * addColumn, and 404 no such column, 422 more issues in it than one commit moves (git's to do).
      */
-    renameColumn: (r: string, project: string, from: string, to: string) =>
+    editColumn: (
+      r: string,
+      project: string,
+      from: string,
+      change: {
+        value?: string;
+        color?: ColumnColor | null;
+        description?: string | null;
+        limit?: number | null;
+      },
+    ) =>
       call<ColumnChange>(
         "PATCH",
         `${repo(r)}/record/board/columns/${seg(from)}`,
         { project: project !== "" ? project : undefined },
-        { value: to },
+        change,
+      ),
+    /** An empty column deleted, its details with it. 422 for the closed column or one with issues in it. */
+    deleteColumn: (r: string, project: string, value: string) =>
+      call<ColumnChange>(
+        "DELETE",
+        `${repo(r)}/record/board/columns/${seg(value)}`,
+        {
+          project: project !== "" ? project : undefined,
+        },
       ),
     decision: (r: string, path: string) =>
       call<DecisionPage>(
@@ -2031,6 +2095,29 @@ export function api(
     /** Who works in the viewer's space, or with `org` in that org's (its members only). */
     agents: (org?: string) =>
       call<Principal[]>("GET", "/agents", given(org) ? { org } : undefined),
+    /**
+     * A page of the identities the caller can see (or an org's), from after `after`; `next` is the
+     * next page's `after`, null on the last. One call.
+     */
+    agentsPage: async (
+      org?: string,
+      after?: string,
+    ): Promise<{ items: Principal[]; next: string | null }> => {
+      const { data, headers } = await send<Principal[] | null>(
+        "GET",
+        "/agents",
+        {
+          ...(given(org) ? { org } : {}),
+          ...(after !== undefined && after !== "" ? { after } : {}),
+        },
+      );
+      const m = /<([^>]*)>; rel="next"/.exec(headers.get("link") ?? "");
+      const next =
+        m !== null
+          ? new URL(m[1]!, "http://x").searchParams.get("after")
+          : null;
+      return { items: data ?? [], next };
+    },
     /** Rotate: a new token, the old one and every session end at once (admin, or oneself). */
     rotateToken: (name: string) =>
       call<{ name: string; token: string }>(

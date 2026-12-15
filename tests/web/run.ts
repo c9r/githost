@@ -5648,6 +5648,89 @@ try {
   );
 
   await check(
+    "a board column's menu: a writer sets its limit, color and description, each a commit, and the head shows them; anyone hides it; the closed column isn't deleted",
+    async () => {
+      const page = "/acceptance/brd/projects/launch";
+      const r = await b.get(page);
+      expect(
+        r.html.includes('aria-label="Doing column options"') &&
+          r.html.includes("Set limit") &&
+          r.html.includes("Edit details") &&
+          /href="[^"]*hide=doing"[^>]*>[\s\S]{0,3000}?Hide column/.test(r.html),
+        "each column's head has its menu: Set limit, Edit details, and Hide column linking the board without it",
+      );
+      const limited = await b.post(page, {
+        op: "limit",
+        from: "doing",
+        limit: "1",
+      });
+      const afterLimit = await b.get(limited.location ?? page);
+      const doing = (html: string) =>
+        /board-col-h"[^>]*>(?:<span[^>]*><\/span>)?Doing <span[^>]*>[\s\S]*?<\/h2>/.exec(
+          html,
+        )?.[0] ?? "";
+      expect(
+        limited.status === 303 &&
+          afterLimit.html.includes("Limit set:") &&
+          /count-over/.test(doing(afterLimit.html)) &&
+          doing(afterLimit.html).includes(" / 1") &&
+          doing(afterLimit.html).includes("over its limit of 1"),
+        `a limit is a commit, and a column over it says so in attention: ${limited.status} ${doing(afterLimit.html).replace(/<[^>]*>/g, "")}`,
+      );
+      const described = await b.post(page, {
+        op: "details",
+        from: "doing",
+        value: "doing",
+        color: "blue",
+        description: "Someone is on it",
+      });
+      const afterDetails = await b.get(described.location ?? page);
+      expect(
+        described.status === 303 &&
+          afterDetails.html.includes("Column updated:") &&
+          /col-dot col-blue/.test(doing(afterDetails.html)) &&
+          /board-col-desc[^>]*>Someone is on it</.test(afterDetails.html),
+        `color and description are a commit, shown in the head: ${described.status}`,
+      );
+      const schema = await api<{ content: string }>(
+        "GET",
+        "/api/repos/brd/blob?path=launch%2Fissues%2Fschema.yaml",
+      );
+      expect(
+        schema.content.includes(
+          "doing: {color: blue, description: Someone is on it, limit: 1}",
+        ),
+        `written in the project's schema file, beside its states: ${schema.content}`,
+      );
+      const closed = await b.post(page, { op: "delete", from: "done" });
+      expect(
+        closed.status === 200 && /closed column/.test(closed.html),
+        `the closed column isn't deleted, and the menu says why: ${closed.status}`,
+      );
+      const hidden = await b.get(`${page}?hide=doing`);
+      expect(
+        !/board-col-h"[^>]*>(?:<span[^>]*><\/span>)?Doing </.test(
+          hidden.html,
+        ) &&
+          /aria-label="Show Doing"/.test(hidden.html) &&
+          /board-col-h"[^>]*>Todo </.test(hidden.html),
+        "hidden, the column leaves the board and is named after the last, a link back",
+      );
+      const v = await audit(`${page}?hide=doing`, hidden.html);
+      expect(v.length === 0, v.join("\n    "));
+      // As it was, for the checks after.
+      await b.post(page, {
+        op: "details",
+        from: "doing",
+        value: "doing",
+        color: "",
+        description: "",
+      });
+      await b.post(page, { op: "limit", from: "doing", limit: "" });
+    },
+  );
+
+  await check(
     "a card whose file its project's branch and main both changed says so, linking main's version, and so does its issue page",
     async () => {
       const { url: durl } = await api<{ url: string }>(
@@ -6410,7 +6493,7 @@ try {
       );
       const list = await b.get("/agents");
       expect(
-        /critic[\s\S]{0,400}revoked/i.test(list.html),
+        /critic[\s\S]{0,400}>Revoked</.test(list.html),
         "agents page doesn't show revoked",
       );
       const res = await fetch(BASE + "/agents/critic", {
@@ -6765,9 +6848,7 @@ try {
         "the revoked token still works",
       );
       expect(
-        (await b.get("/settings/tokens")).html
-          .toLowerCase()
-          .includes("revoked"),
+        (await b.get("/settings/tokens")).html.includes(">Revoked<"),
         "not shown as revoked",
       );
     },

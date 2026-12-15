@@ -83,8 +83,6 @@ export interface Env {
   REPACK_MAX_BYTES?: string;
   /** The orphan sweep's age in ms (src/repo.ts orphanPage; default a day): tests shorten it. */
   ORPHAN_AGE_MS?: string | undefined;
-  /** "1": enforce production's body caps locally (src/limits.ts). */
-  STRICT?: string;
   /** "enforce": fail a request past the subrequest budget (src/budget.ts); otherwise only count. */
   SUBREQUEST_BUDGET?: string;
   /** "1": local demo seeding may set the clock (src/devclock.ts). Never set in production. */

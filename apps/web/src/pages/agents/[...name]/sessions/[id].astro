@@ -121,7 +121,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
       {page.text === "" && !isLive && offset === 0 ? (
         <Blankslate icon="history" title="No transcript" level={3}>This session sent no transcript. A runner keeps one when <code>transcripts</code> is <code>keep</code>, the default for sessions githost starts.</Blankslate>
       ) : (
-        <Transcript client:load agent={name} session={id} page={here} api={transcriptApi(name, id)} start={s.startedAt} end={s.endedAt} state={state} text={page.text} next={page.next} bytes={page.bytes} complete={page.complete} acts={acts} turns={s.usage?.turns ?? 0} />
+        <Transcript client:load agent={name} session={id} page={here} api={transcriptApi(name, id)} start={s.startedAt} end={s.endedAt} state={state} offset={offset} text={page.text} next={page.next} bytes={page.bytes} complete={page.complete} acts={acts} turns={s.usage?.turns ?? 0} />
       )}
     </section>
   </div>
