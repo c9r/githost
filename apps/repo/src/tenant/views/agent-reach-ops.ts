@@ -9,6 +9,7 @@ import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as DirectorySql from "../directory/directory-sql.ts";
+import * as MadeOps from "../reach/made-ops.ts";
 import type * as Tenant from "../tenant.ts";
 import * as AgentReachSql from "./agent-reach-sql.ts";
 
@@ -49,13 +50,23 @@ async function write(context: Tenant.Context, now: number): Promise<void> {
   AgentReachSql.setQueued(sql, false);
   const ids = AgentReachSql.selectMarks(sql, REACH_PAGE);
   AgentReachSql.clearMarks(sql, ids);
+  // Once: an agent that others are made below is never one an agent made.
+  AgentReachSql.markBelow(sql, ids);
   const owner = context.entity.tenantId;
   const counts = DirectorySql.selectAccounts(sql, ids)
     .filter((a) => a.kind === "Bot" && a.ownerId === owner)
-    .map((a) => ({
-      id: a.accountId,
-      repos: AgentReachSql.countReach(sql, a.accountId),
-    }));
+    .map((a) => {
+      const made = MadeOps.of(context, a.accountId);
+      return {
+        id: a.accountId,
+        repos: AgentReachSql.countReach(
+          sql,
+          a.accountId,
+          made?.anchorId ?? a.accountId,
+          made?.repos ?? null,
+        ),
+      };
+    });
   try {
     await setAgentReach(
       {

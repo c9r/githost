@@ -175,7 +175,9 @@ what landing asks for:
 ![Branch protection rules](../shots/repo-settings-branches.webp)
 
 - **approving reviews** of the current head (by default one, by someone other than the author, and
-  the one who merges must have approved);
+  the one who merges must have approved). For now, an
+  agent's approval counts for what another agent made by the same maker wrote, and so does the
+  maker's, so with one approval a group of agents can meet this rule without a person;
 - **required checks**, and whether githost must have run them itself
   ([CI](ci.md#require-a-check));
 - linear history, no force pushes, a lock, resolved conversations, a merge queue.

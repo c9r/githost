@@ -36,9 +36,9 @@ export const CEILINGS: Record<string, number> = {
   "429.astro": 2, // the page-view limit's answer, a rewrite from the middleware; requested directly, a 404
   "500.astro": 2,
   "[org].astro": 5,
-  "[owner]/[repo]/actions/index.astro": 6,
-  "[owner]/[repo]/actions/jobs/[id].astro": 7,
-  "[owner]/[repo]/actions/runs/[id].astro": 7,
+  "[owner]/[repo]/actions/index.astro": 8, // +1 one workflow's file, for Run workflow (writers); a run by hand +1
+  "[owner]/[repo]/actions/jobs/[id].astro": 11, // +4 for a job that wrote a step summary: the summary, then its Markdown rendered as a comment's is (at most 3: link facts, accounts, the render)
+  "[owner]/[repo]/actions/runs/[id].astro": 8, // +1 the run's artifacts (one page)
   "[owner]/[repo]/actions/runs/[id]/job/[job].ts": 2,
   "[owner]/[repo]/actions/workflows/[file].ts": 2,
   "[owner]/[repo]/branches.astro": 8, // 6 with the deleted branches (…/archived-refs?deleted=1); a restore's post +1, and +1 more only when it's refused for a taken name
@@ -80,6 +80,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/invitations.astro": 3, // the caller's pending repository invitations (one call); answering is one more, then a redirect
   "[owner]/[repo]/search.astro": 5, // the repository, the header's open pull request count, one search
   "[owner]/[repo]/settings/access.astro": 9, // +1 pending invitations, to those who manage access
+  "[owner]/[repo]/settings/actions.astro": 7, // the branches page's calls, plus the secrets' names and a page of variables, and the variable being changed or a write
   "[owner]/[repo]/settings/branches/index.astro": 4,
   "[owner]/[repo]/settings/branches/[...pattern].astro": 6, // the branches page's calls, plus the rule (GET …/protection) and the default branch's latest check runs (job names): two fixed calls (collab-lead's design)
   "[owner]/[repo]/settings/index.astro": 6,

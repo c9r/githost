@@ -9,6 +9,7 @@
 // - `PUT /user/marks/*thing {at?}`: move a read marker, answering where it stood.
 // Each authenticates the caller, then makes rest's calls (each's BOUNDS): the Inbox, and for a list
 // the directory's names. A stranger is 401 before any call.
+import { signedIn } from "@githost/rest/names";
 import { HttpError } from "@githost/lib/http-error";
 import type { Deps } from "@githost/rest/deps";
 import { iso } from "@githost/github-shapes/time";
@@ -31,13 +32,7 @@ const invalid = (message: string): HttpError =>
 
 /** The caller's own Inbox, or 401 for a stranger. */
 function inboxOf(deps: Deps): Push.PushAccess {
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
-  return { access: deps.inbox, ref: { accountId: deps.viewer.accountId } };
+  return { access: deps.inbox, ref: { accountId: signedIn(deps).accountId } };
 }
 
 /** A string field, or undefined when absent; 422 for anything else. */

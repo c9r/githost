@@ -24,6 +24,16 @@ export interface AgentOwner {
   readonly type: AccountType | null;
 }
 
+/**
+ * Who a CI job's token writes as, as GitHub shows it: its login and its id there, which workflows and
+ * actions compare (finding the comment they left last time). The id is no account's here.
+ */
+export const JOB_USER: Account = {
+  id: 41898282,
+  login: "github-actions[bot]",
+  type: "Bot",
+};
+
 /** GitHub's REST `node_id` for an account: base64 of `<prefix>_<id>`. */
 export const accountNodeId = (type: AccountType, id: number): string =>
   btoa(

@@ -1056,6 +1056,18 @@ function selectReview(
   return row === undefined ? undefined : fromReviewRow(repoId, row);
 }
 
+/** How a page walks its ids: which are past its cursor, and the way it sorts them. */
+const ORDERED: Readonly<
+  Record<Pulls.PageOrder, { readonly past: string; readonly by: string }>
+> = {
+  asc: { past: ">", by: "ASC" },
+  desc: { past: "<", by: "DESC" },
+};
+
+/** The id a page starts past; 0, a first page's, is every id newest first too. */
+const pastOf = (order: Pulls.PageOrder, after: number): number =>
+  order === "desc" && after === 0 ? Number.MAX_SAFE_INTEGER : after;
+
 /** One page of a pull's submitted reviews, oldest first, after review `after`. */
 function selectReviews(
   sql: SqlStorage,
@@ -1063,14 +1075,19 @@ function selectReviews(
   number: number,
   after: number,
   limit: number,
+  order: Pulls.PageOrder = "asc",
 ): Repo.Page<Pulls.ReviewVal> {
   const rows = sql
     .exec<ReviewRow>(
       "SELECT " +
         REVIEW_COLUMNS +
-        " FROM reviews WHERE number = ? AND review_id > ? ORDER BY review_id LIMIT ?",
+        " FROM reviews WHERE number = ? AND review_id " +
+        ORDERED[order].past +
+        " ? ORDER BY review_id " +
+        ORDERED[order].by +
+        " LIMIT ?",
       number,
-      after,
+      pastOf(order, after),
       limit + 1,
     )
     .toArray();
@@ -1686,13 +1703,18 @@ function selectThreads(
   limit: number,
   perThread: number,
   maxBytes: number,
+  order: Pulls.PageOrder = "asc",
 ): Repo.Page<Pulls.ReviewThreadVal> {
   const threads = sql
     .exec<ThreadRow>(
       "SELECT root_id AS rootId, number, resolved_at AS resolvedAt, resolved_by_id AS resolvedById, " +
-        "resolved_by_owner_id AS resolvedByOwnerId, live_count AS liveCount FROM review_threads WHERE number = ? AND root_id > ? ORDER BY root_id LIMIT ?",
+        "resolved_by_owner_id AS resolvedByOwnerId, live_count AS liveCount FROM review_threads WHERE number = ? AND root_id " +
+        ORDERED[order].past +
+        " ? ORDER BY root_id " +
+        ORDERED[order].by +
+        " LIMIT ?",
       number,
-      after,
+      pastOf(order, after),
       limit + 1,
     )
     .toArray();
@@ -1857,6 +1879,62 @@ function selectPendingComments(
       startSide: sideOrNull(r.startSide) ?? undefined,
       diffHunk: r.diffHunk,
       inReplyTo: r.inReplyTo ?? undefined,
+    }));
+}
+
+/**
+ * `author`'s draft comments, by the comment's id or the pending review's, oldest first: as the
+ * comments they'll be once submitted, for their author to read by id. Nobody else's is found.
+ */
+function selectDrafts(
+  sql: SqlStorage,
+  repoId: number,
+  author: Pick<Issues.Acting, "actor" | "relation">,
+  by: { readonly commentId: number } | { readonly reviewId: number },
+): Pulls.ReviewCommentVal[] {
+  const one = "commentId" in by;
+  return sql
+    .exec<
+      PendingCommentRow & {
+        readonly number: number;
+        readonly createdAt: number;
+        readonly updatedAt: number;
+      }
+    >(
+      "SELECT c.comment_id AS commentId, c.review_id AS reviewId, c.body AS body, c.path AS path, c.line AS line, " +
+        "c.side AS side, c.start_line AS startLine, c.start_side AS startSide, c.commit_oid AS commitOid, " +
+        "c.in_reply_to AS inReplyTo, c.diff_hunk AS diffHunk, c.created_at AS createdAt, " +
+        "c.updated_at AS updatedAt, r.number AS number " +
+        "FROM pending_comments c JOIN pending_reviews r ON r.review_id = c.review_id WHERE " +
+        (one ? "c.comment_id = ?" : "c.review_id = ?") +
+        " AND r.author_id = ? ORDER BY c.comment_id",
+      one ? by.commentId : by.reviewId,
+      author.actor.accountId,
+    )
+    .toArray()
+    .map((r) => ({
+      repoId,
+      commentId: r.commentId,
+      pull: r.number,
+      reviewId: r.reviewId,
+      author: author.actor,
+      authorRelation: author.relation,
+      body: r.body,
+      path: r.path,
+      line: r.line,
+      side: side(r.side),
+      startLine: r.startLine,
+      startSide: sideOrNull(r.startSide),
+      commitOid: r.commitOid,
+      originalCommitOid: r.commitOid,
+      originalLine: r.line,
+      originalStartLine: r.startLine,
+      diffHunk: r.diffHunk,
+      inReplyTo: r.inReplyTo,
+      reactions: IssuesSql.noReactions(),
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      version: String(r.updatedAt),
     }));
 }
 
@@ -2118,6 +2196,7 @@ function selectOpenAtHead(
 export {
   countReviewComments,
   ROOTS,
+  selectDrafts,
   selectOpenAtHead,
   selectMergedBy,
   selectLatestVerdicts,

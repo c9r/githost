@@ -89,11 +89,6 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.theAgentTakesWhatsReady,
     call: (a) => InboxClient.take(a, agent),
   },
-  accountSaysTheAgentsChain: {
-    f: F.accountSaysTheAgentsChain,
-    call: (a) =>
-      InboxClient.putChain(a, agent, F.accountSaysTheAgentsChain.body),
-  },
   theAgentAcksATakenDelivery: {
     f: F.theAgentAcksATakenDelivery,
     call: (a) => InboxClient.ack(a, agent, "d-1"),

@@ -4,6 +4,7 @@
 //
 // Subrequests, fixed (routes.ts): the caller (CALLER_CALLS), then REACH_CALLS.
 import { HttpError } from "@githost/lib/http-error";
+import { signInRefusal } from "@githost/rest/names";
 import { REACH_CALLS, agentReach } from "@githost/rest/reach";
 import { serviceClaim } from "../claims/service-claims.ts";
 import type { RestCall } from "./rest-ops.ts";
@@ -36,12 +37,7 @@ async function getReach(call: RestCall, agentLogin: string): Promise<Response> {
   const here = repoParam(url);
   const deps = await depsOf(call);
   const seal = deps.auth.token;
-  if (seal === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+  if (seal === undefined) throw signInRefusal(deps);
   const rid = request.headers.get("cf-ray") ?? crypto.randomUUID();
   const claim = (callee: "auth" | "repo"): Promise<string> =>
     serviceClaim(

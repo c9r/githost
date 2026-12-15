@@ -191,6 +191,8 @@ export interface LineFacts extends ThreadFacts {
     | (NonNullable<ThreadFacts["change"]> & { readonly text: string })
     | null;
   readonly reach: "now" | "send" | null;
+  /** Who the actor is to the agent: its person, an agent above it, a teammate, or a reader. */
+  readonly relation: "person" | "tree" | "teammate" | "reader" | null;
 }
 
 /** A leased delivery as the Inbox answers it (Inbox.Taken). */
@@ -276,6 +278,8 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
                   login: actor.login,
                   kind: actor.type === "Bot" ? "agent" : "user",
                   ...(actor.owner === undefined ? {} : { owner: actor.owner }),
+                  /** Whether the sender is the agent's own person: an organization has several owners. */
+                  your_person: t.relation === "person",
                 },
               }),
           text: t.text,
