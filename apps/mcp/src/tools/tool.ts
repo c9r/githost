@@ -12,6 +12,7 @@ import type { Reads } from "@githost/directory/read";
 import type { IssuerName, Principal } from "@githost/lib/claims";
 import type { DomainAccess as InboxAccess } from "@githost/repo/inbox";
 import type { CollabAccess } from "@githost/repo/issues-client";
+import type { DomainAccess as TenantAccess } from "@githost/repo/tenant";
 import type { DomainStreamStub } from "@githost/lib/domain-fetch-stream";
 import type { DomainAccess as SessionDomainAccess } from "../session/session.ts";
 
@@ -19,6 +20,8 @@ import type { DomainAccess as SessionDomainAccess } from "../session/session.ts"
 interface ToolBindings {
   readonly AccountDomain: AccountAccess["AccountDomain"];
   readonly RepoDomain: CollabAccess["RepoDomain"];
+  /** An owner's hub: what its agents say they're on (status-tools.ts). */
+  readonly TenantDomain: TenantAccess["TenantDomain"];
   readonly InboxDomain: InboxAccess["InboxDomain"];
   /** repo's service: the merged reads and the code surface (whose answers stream). */
   readonly RepoService: DomainStreamStub;

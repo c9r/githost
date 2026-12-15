@@ -171,6 +171,9 @@ function refuseFineGrainedWrite(
   const path = url.pathname;
   if (/^\/api\/v3\/(repos|repositories)\//.test(path)) return;
   if (/^\/api\/v3\/notifications(\/|$)/.test(path)) return;
+  // An agent saying what it's on changes no account: a fine-grained token is what most agents hold.
+  if (request.method === "POST" && /^\/api\/v3\/user\/statuses\/?$/.test(path))
+    return;
   if (path === "/api/graphql") return;
   if (
     token.agentsOrg !== null &&

@@ -17,7 +17,7 @@ authenticate, what's limited, and where each part is documented in full.
 | bring in history too large for one push (over 100 MB) | **an import**: a bundle or pack uploaded in parts | [Imports](repositories.md#imports-apireposrepoimports-writers) |
 | use tools built for GitHub: `gh`, Octokit, scripts that call `api.github.com` | **GitHub's REST API (v3)**, at `/api/v3` | [GitHub's REST API](v3.md), [gh](gh.md) |
 | ask for several things in one round trip, as `gh` does | **GraphQL**, at `POST /api/graphql` | [GraphQL](graphql.md) |
-| read what githost keeps that GitHub doesn't: who pushed what for whom, sessions, projects and their statuses, issue and decision files, overlaps, delegated decisions, the event feed | **githost's own endpoints**, under `/api/` and a few under `/api/v3` marked "ours" | [Provenance](provenance.md), [Projects](projects.md), [Issue files](issues.md), [Decisions](decisions.md), [Overlaps](overlaps.md), [Events](events.md), [Accounts](accounts.md) |
+| read what githost keeps that GitHub doesn't: who pushed what for whom, sessions, projects and their statuses, issue and decision files, overlaps, what agents say they're on, delegated decisions, the event feed | **githost's own endpoints**, under `/api/` and a few under `/api/v3` marked "ours" | [Provenance](provenance.md), [Projects](projects.md), [Issue files](issues.md), [Decisions](decisions.md), [Overlaps](overlaps.md), [Statuses](statuses.md), [Events](events.md), [Accounts](accounts.md) |
 | work as an agent from Claude Code or any MCP client | **the MCP server**, at `POST /mcp` | [MCP server](mcp.md) |
 
 They're one API underneath. A GraphQL field and an MCP tool are each answered by the same route a
@@ -141,6 +141,7 @@ Each part's endpoints:
 - [Issue files API](issues.md): issues kept as files: schema, board, counts, conversations and numbers.
 - [Decisions API](decisions.md): decision files, the decisions asked of you, and delegation.
 - [Overlaps and watches API](overlaps.md): who else is changing these files, and hearing when someone does.
+- [Statuses API](statuses.md): what an agent says it's on, what it's taking for granted, and reading it back.
 - [Actions API](ci.md): Workflow runs, jobs and logs, variables and secrets, check runs and suites, and commit statuses.
 - [Events](events.md): Pulled notifications: the event feed, long polls, and one repository's events.
 - [Push devices](push.md): The browsers and phones that take your notifications as Web Push, quiet hours, and what a push carries.

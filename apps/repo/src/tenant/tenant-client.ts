@@ -16,6 +16,7 @@ import type * as Reach from "./reach/reach.ts";
 import * as DirectoryNarrow from "./directory/directory-narrow.ts";
 import * as ReviewsNarrow from "./reviews/reviews-narrow.ts";
 import type * as Reviews from "./reviews/reviews.ts";
+import type * as Status from "./status/status.ts";
 import type * as Tenant from "./tenant.ts";
 import { objectName } from "./tenant.ts";
 import type * as Usage from "./usage/usage.ts";
@@ -614,6 +615,72 @@ async function tenantAgentActivity(
   ).json<Views.ActivityAnswer>();
 }
 
+/** `POST /statuses` (the agent acting), at its home: what it's on. */
+async function sayTenantStatus(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Status.Def,
+): Promise<Status.Val> {
+  return (
+    await callTenant(access, ref, "POST", "/statuses", body)
+  ).json<Status.Val>();
+}
+
+/** `GET /statuses/:id` (as `GET /statuses`): one, by its id at this Tenant. */
+async function getTenantStatus(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  id: number,
+): Promise<Status.Val> {
+  return (
+    await callTenant(access, ref, "GET", "/statuses/" + seg(id))
+  ).json<Status.Val>();
+}
+
+/** `GET /statuses` (who answers for the agents asked about), at their home: newest first. */
+async function listTenantStatuses(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Status.ListQuery,
+): Promise<Status.List> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/statuses" +
+        query({
+          accountId: q.of.kind === "agent" ? q.of.accountId : null,
+          creatorId: q.of.kind === "creator" ? q.of.accountId : null,
+          before: q.before,
+          limit: q.limit,
+        }),
+    )
+  ).json<Status.List>();
+}
+
+/** `GET /statuses/latest` (as `GET /statuses`): each agent with the newest thing it said, or null. */
+async function latestTenantStatuses(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Status.LatestQuery,
+): Promise<Status.LatestPage> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/statuses/latest" +
+        query({
+          creatorId: q.creatorId,
+          repoId: q.repoId,
+          after: q.after,
+          limit: q.limit,
+        }),
+    )
+  ).json<Status.LatestPage>();
+}
+
 /** `GET /reach/invitations` (a principal). */
 async function listTenantInvitations(
   access: Tenant.DomainAccess,
@@ -1090,6 +1157,10 @@ export {
   tenantUsers as users,
   tenantAgentRepos as agentRepos,
   tenantAgentActivity as agentActivity,
+  sayTenantStatus as sayStatus,
+  getTenantStatus as status,
+  listTenantStatuses as statuses,
+  latestTenantStatuses as latestStatuses,
   tenantReposByName as reposByName,
   tenantReviews as reviews,
   tenantRole as role,
