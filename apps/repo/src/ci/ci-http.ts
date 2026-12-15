@@ -233,7 +233,7 @@ async function routeCi(
       );
     }
     case "GET /ci/jobs/:id(\\d+)/log": {
-      await can(access, "actions:read");
+      await allows(access, "actions:read");
       return json(
         await CiLogsOps.readLog(
           access,

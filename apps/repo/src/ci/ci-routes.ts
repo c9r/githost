@@ -234,7 +234,7 @@ const CI_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 2,
     summary:
-      "One range of a job's stored log (actions:read, its one Tenant call): ?from=<byte> (0), at most 1 MiB, one EngineService /logs/range. {text, from, next, size}: text cut at a character, next the byte the following range starts at, or null at the end. 404 while the job has no log, 410 once it expired, 416 for from past its end.",
+      "One range of a job's stored log (actions:read through allows(): no Tenant call where the floor reads it): ?from=<byte> (0), at most 1 MiB, one EngineService /logs/range. {text, from, next, size}: text cut at a character, next the byte the following range starts at, or null at the end. 404 while the job has no log, 410 once it expired, 416 for from past its end.",
   },
   {
     aspect: "ci",
