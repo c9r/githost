@@ -3,6 +3,10 @@
 // Inbox's (the edge checks it). Request routes make no outside call but the device test: all
 // outside work runs on the queue, behind marks.
 
+//
+// A route a principal calls may be acting for an agent, so its bound counts one read of the agent's
+// grant version at its home Tenant (`GET /reach/grants/:accountId`, system-design.md's claims; 401
+// grant-stale on an older seal). A Tenant that is the agent's home reads its own row instead.
 import { principal, service, type Route } from "../route-types.ts";
 
 const INBOX_ROUTES: readonly Route[] = [
@@ -19,7 +23,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/",
     accepts: [principal, service(["auth"], "inbox")],
-    subrequests: 0,
+    subrequests: 1,
     summary: "The entity.",
   },
   {
@@ -53,7 +57,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/threads",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "The thread list (?all=&participating=&since=&before=&repoId=&cursor=&limit=).",
   },
@@ -62,7 +66,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/threads/count",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "The unread count.",
   },
   {
@@ -70,7 +74,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/threads/:threadId",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "One thread.",
   },
   {
@@ -78,7 +82,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/threads/read",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Mark read up to a time, optionally in one repository.",
   },
   {
@@ -86,7 +90,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/threads/:threadId/read",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Mark one thread read.",
   },
   {
@@ -94,7 +98,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/threads/:threadId/done",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Mark one thread done.",
   },
   {
@@ -102,7 +106,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/subjects/read",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Mark subjects read (a page the principal looked at).",
   },
   {
@@ -110,7 +114,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/channel",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "The agent's take channel: a Hibernatable WebSocket upgrade. 'ready' frames carry takeable deliveries; taking stays leased in slots.",
   },
@@ -119,7 +123,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/deliveries/:deliveryId/ack",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Ack a taken delivery. Idempotent.",
   },
   {
@@ -136,7 +140,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/watches",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "The principal's watches, paged.",
   },
   {
@@ -144,7 +148,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/watches/:watchId",
     accepts: [principal, service(["repo"], "watch")],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Create or change a watch.",
   },
   {
@@ -152,7 +156,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/watches/:watchId",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Remove a watch.",
   },
   {
@@ -160,7 +164,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/decisions",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "Open decisions asked of the principal (?repoIds=&cursor=&limit=), oldest first.",
   },
@@ -169,7 +173,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/decisions/repos",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "The repositories holding open decisions for the principal (≤ limit, and more).",
   },
@@ -178,7 +182,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/involved",
     accepts: [principal, service(["auth"], "involved")],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Involvement search (?q=&cursor=&limit=).",
   },
   {
@@ -186,7 +190,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/open-work",
     accepts: [principal, service(["auth"], "involved")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "Open work the principal is involved in (Account's retire reads it).",
   },
@@ -195,7 +199,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/mutes",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Mutes, paged (100).",
   },
   {
@@ -203,7 +207,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/mutes/:kind/:key",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Mute a repository, thread or subject, optionally until a time.",
   },
   {
@@ -211,7 +215,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/mutes/:kind/:key",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Unmute.",
   },
   {
@@ -219,7 +223,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/devices",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Push devices.",
   },
   {
@@ -227,7 +231,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/devices/:deviceId",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Register or replace a push device.",
   },
   {
@@ -235,7 +239,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/devices/:deviceId",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Rename, enable or disable a device.",
   },
   {
@@ -243,7 +247,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/devices/:deviceId",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Remove a device.",
   },
   {
@@ -251,7 +255,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/devices/:deviceId/test",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary: "Send a test push (the one request route with an outside call).",
   },
   {
@@ -259,7 +263,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/viewing",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "Presence: the principal is looking at a thread, so a push can wait.",
   },
@@ -268,7 +272,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/stats",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Hourly counters.",
   },
 ];
