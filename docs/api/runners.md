@@ -360,6 +360,10 @@ or narrow its grant.
   a session that's running can spend past its budget, its subagents too. An agent with nothing left
   isn't woken by new messages until it's funded. The turn that used it up tells the agent's creator:
   a delivery with reason `budget`, which wakes an asleep supervisor. To end a session now, stop it.
+- **Not started with nothing left.** Starting, resuming, renewing or waking an agent with no headroom
+  is refused with a 422 that says so, whoever asks. Handing its whole budget to agents it made leaves
+  it none, as spending it does; the refusal says how much it handed on. A goal or role set meanwhile
+  is kept, and the agent hears it once it's funded.
 - **Funded.** `POST /api/v3/users/<agent>/budget {"amount_usd"}`, by whoever may retire it (an
   agent funds only the agents it made, out of its headroom). One that had spent its budget is told
   (reason `budget`) and goes on in the same session, with its memory: `resumed: true`.
