@@ -50,6 +50,38 @@ describe("D1 migrations", () => {
     expect(Object.keys(D1_MIGRATIONS)).toEqual(["accounts"]);
   });
 
+  it("a pushed_at bump leaves repos_fts alone; a description change rewrites it (accounts 0013)", async () => {
+    const id = 990_013;
+    const db = e.accounts;
+    await db
+      .prepare(
+        "INSERT INTO repo_facts (id, name, description, pushed_at) VALUES (?, 'fts0013', 'before', 1)",
+      )
+      .bind(id)
+      .run();
+    const run = (sql: string) => db.prepare(sql).bind(id).run();
+    const ftsText = async () =>
+      (
+        await db
+          .prepare("SELECT description FROM repos_fts WHERE rowid = ?")
+          .bind(id)
+          .first<{ description: string }>()
+      )?.description;
+    // Mark the FTS row so a rewrite would show: the trigger writes it back from repo_facts.
+    await run("UPDATE repos_fts SET description = 'marked' WHERE rowid = ?");
+    await run(
+      "UPDATE repo_facts SET pushed_at = pushed_at + 3600000 WHERE id = ?",
+    );
+    expect(await ftsText()).toBe("marked");
+    await run("UPDATE repo_facts SET description = 'after' WHERE id = ?");
+    expect(await ftsText()).toBe("after");
+    const found = await db
+      .prepare("SELECT rowid FROM repos_fts WHERE repos_fts MATCH 'after'")
+      .all<{ rowid: number }>();
+    expect(found.results.map((r) => r.rowid)).toContain(id);
+    await db.prepare("DELETE FROM repo_facts WHERE id = ?").bind(id).run();
+  });
+
   it("splits files at statement ends, without comments", () => {
     expect(
       statements(

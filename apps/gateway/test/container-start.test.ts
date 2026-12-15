@@ -1,6 +1,9 @@
 import type { ContainerStartupOptions } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import {
+  NOT_STARTED,
+  NOT_STARTED_RETRY_S,
+  readyOrRefused,
   StartOnce,
   type StartPlan,
   type Startable,
@@ -104,5 +107,40 @@ describe("a Container's start (container-start.ts)", () => {
       "Engine: container did not become healthy",
     );
     await expect(starts.ready(c, plan(c))).resolves.toBeUndefined();
+  });
+});
+
+describe("readyOrRefused", () => {
+  it("a start the platform refuses is a 503 with Retry-After, and the next call starts again", async () => {
+    const c = new FakeContainer();
+    const starts = new StartOnce();
+    let refuse = true;
+    const refusing: Startable<string> = {
+      get running() {
+        return c.running;
+      },
+      interceptOutboundHttp: () => c.interceptOutboundHttp(),
+      start: (o) => {
+        if (refuse) throw new Error("account container limit reached");
+        c.start(o);
+      },
+      setInactivityTimeout: () => c.setInactivityTimeout(),
+    };
+    const res = await readyOrRefused(starts, refusing, plan(c));
+    expect(res?.status).toBe(503);
+    expect(res?.headers.get("retry-after")).toBe(String(NOT_STARTED_RETRY_S));
+    expect(res?.headers.get(NOT_STARTED)).toBe("1");
+    expect(await res?.text()).toContain("account container limit reached");
+    expect(c.starts).toBe(0);
+    refuse = false;
+    expect(await readyOrRefused(starts, refusing, plan(c))).toBeUndefined();
+    expect(c.starts).toBe(1);
+  });
+
+  it("a container that never answers is a 503 after its tries, not a hang", async () => {
+    const c = new FakeContainer();
+    const res = await readyOrRefused(new StartOnce(), c, plan(c, false));
+    expect(res?.status).toBe(503);
+    expect(res?.headers.get(NOT_STARTED)).toBe("1");
   });
 });

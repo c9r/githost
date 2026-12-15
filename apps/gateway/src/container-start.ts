@@ -99,3 +99,37 @@ export class StartOnce {
     this.#up = false;
   }
 }
+
+/** On the 503 an Engine or Runner object answers when its Container can't start (budget.ts reads it). */
+export const NOT_STARTED = "x-githost-not-started";
+/** How long a caller is asked to wait after a refused start, in seconds. */
+export const NOT_STARTED_RETRY_S = 5;
+
+/**
+ * `starts.ready`, or the 503 a refused start answers: the account's Containers are all in use (the
+ * `durable_object` scheduling policy has no max_instances; every running instance counts against
+ * the account's limit), or this one never became healthy. Retry-After, never a 500 or a hang
+ * (projects/platform/notebooks/choke-points.md, the lead's decision on Container limits).
+ */
+export async function readyOrRefused<Egress>(
+  starts: StartOnce,
+  c: Startable<Egress>,
+  plan: StartPlan<Egress>,
+): Promise<Response | undefined> {
+  try {
+    await starts.ready(c, plan);
+    return undefined;
+  } catch (e) {
+    return new Response(
+      `${plan.name}: the container couldn't start (${e instanceof Error ? e.message : String(e)}). Try again shortly.\n`,
+      {
+        status: 503,
+        headers: {
+          "retry-after": String(NOT_STARTED_RETRY_S),
+          "content-type": "text/plain; charset=utf-8",
+          [NOT_STARTED]: "1",
+        },
+      },
+    );
+  }
+}
