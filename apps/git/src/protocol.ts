@@ -338,6 +338,8 @@ export interface ReceiveCall {
 export async function readReceive(
   repo: RepoName,
   body: Framed,
+  /** The client's Content-Length, or null for a chunked body: repo reserves by it. */
+  declared: number | null = null,
 ): Promise<ReceiveCall> {
   const parsed = await body.until(MAX_RECEIVE_HEAD, receiveCommands);
   if (parsed === null)
@@ -356,6 +358,7 @@ export async function readReceive(
     head: {
       repo,
       commands,
+      declared,
       options: {
         atomic: caps.includes("atomic"),
         pushOptions: parsed.options,

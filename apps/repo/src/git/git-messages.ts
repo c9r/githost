@@ -170,6 +170,7 @@ function parseReceiveHead(body: unknown): ReceiveHead {
   return {
     repo: repoName(body.repo),
     commands: commands(body.commands),
+    declared: body.declared === null ? null : size(body.declared, "declared"),
     options: {
       atomic: bool(o.atomic, "options.atomic"),
       pushOptions: strings(o.pushOptions, "options.pushOptions"),
@@ -184,7 +185,7 @@ function parseReceiveStart(body: unknown): ReceiveStart {
   return {
     commands: commands(body.commands),
     atomic: bool(body.atomic, "atomic"),
-    bytes: size(body.bytes, "bytes"),
+    declared: body.declared === null ? null : size(body.declared, "declared"),
   };
 }
 

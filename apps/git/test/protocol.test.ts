@@ -282,6 +282,7 @@ describe("receive", () => {
       new Framed(
         pushBody("report-status side-band-64k agent=git/2.50.0", PACK),
       ),
+      2048,
     );
     expect(call.head).toEqual(receiveOk.request.head);
     expect(call.max).toBe(65515);
