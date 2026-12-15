@@ -12,9 +12,12 @@ import type {
   CodeRecordIssues,
   Granted,
 } from "@githost/engine/contract";
+import { applyAspectMigrations } from "@githost/lib/migrate";
 import { describe, expect, it } from "vitest";
+import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
+import * as Record_ from "../src/record/record.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -653,6 +656,189 @@ describe("record: whom a diff tells", () => {
   });
 });
 
+describe("record: the board, similar issues, and decision files", () => {
+  const schemaFile: CodeRecordFile = {
+    path: "issues/schema.yaml",
+    project: "",
+    kind: "issue_schema",
+    title: "",
+    front: {},
+    body: "type: object\nproperties:\n  state:\n    enum: [todo, doing, done]\n",
+    body_truncated: false,
+  };
+  const card = (
+    path: string,
+    title: string,
+    front: Record<string, string | string[]>,
+  ) => issue(path, { title, front });
+
+  it("columns by the schema's states (none first, unlisted before the closed one), cards by rank as a number, and a due filter", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(
+              A,
+              index(A, [
+                schemaFile,
+                card("issues/a.md", "Wrap the header", {
+                  state: "todo",
+                  rank: "10",
+                }),
+                card("issues/b.md", "Fix the footer", {
+                  state: "todo",
+                  rank: "2",
+                  due: "2020-01-01",
+                }),
+                card("issues/c.md", "Wrap the footer text", { state: "doing" }),
+                card("issues/d.md", "Blocked thing", { state: "blocked" }),
+                card("issues/e.md", "No state yet", {}),
+                card("issues/f.md", "Shipped header wrap", {
+                  state: "done",
+                  due: "2020-01-01",
+                }),
+              ]),
+            ),
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      return {
+        board: RecordOps.board(access, "", null, Date.UTC(2026, 11, 15)),
+        due: RecordOps.board(access, "", "2020-06-01", Date.UTC(2026, 11, 15)),
+        similar: RecordOps.similar(access, "wrap the header please"),
+      };
+    });
+    expect(out.board.schema).toMatchObject({
+      source: "issues/schema.yaml",
+      states: ["todo", "doing", "done"],
+      closed: "done",
+    });
+    expect(
+      out.board.columns.map((c) => [c.value, c.cards.map((x) => x.path)]),
+    ).toEqual([
+      [null, ["issues/e.md"]],
+      ["todo", ["issues/b.md", "issues/a.md"]],
+      ["doing", ["issues/c.md"]],
+      ["blocked", ["issues/d.md"]],
+      ["done", ["issues/f.md"]],
+    ]);
+    expect(out.board.columns[3]?.unlisted).toBe(true);
+    expect(out.board.columns[1]?.cards[0]).toMatchObject({
+      pastDue: true,
+      due: "2020-01-01",
+    });
+    expect(out.board.columns[4]?.cards[0]?.pastDue).toBe(false);
+    expect(out.due.columns.flatMap((c) => c.cards.map((x) => x.path))).toEqual([
+      "issues/b.md",
+      "issues/f.md",
+    ]);
+    // Closed issues aren't suggested; two shared words, or all of the shorter title's, are.
+    expect(out.similar.items.map((f) => f.path).sort()).toEqual([
+      "issues/a.md",
+      "issues/c.md",
+    ]);
+  });
+
+  it("a decision file tells whom `for:` newly names, then its asker when it's decided", async () => {
+    const decision = (
+      front: Record<string, string | string[]>,
+      over: Partial<Extract<CodeRecordFile, { kind: "decision" }>>,
+    ): CodeRecordFile => ({
+      path: "decisions/ship.md",
+      project: "",
+      kind: "decision",
+      title: "Ship it?",
+      front,
+      oid: "e".repeat(40),
+      body: "Options.",
+      body_truncated: false,
+      decided_by: null,
+      known: true,
+      ...over,
+    });
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(
+              B,
+              index(
+                B,
+                [
+                  decision(
+                    { for: ["dave"] },
+                    {
+                      asked_by: commit(B, SECOND),
+                      changed_by: commit(B, SECOND),
+                    },
+                  ),
+                ],
+                "diff",
+              ),
+            ),
+            full(
+              C,
+              index(
+                C,
+                [
+                  decision(
+                    { for: ["dave", "erin"], decided: "yes" },
+                    {
+                      decided_by: commit(
+                        C,
+                        SECOND,
+                        "13+dave@noreply.127.0.0.1",
+                      ),
+                      changed_by: commit(
+                        C,
+                        SECOND,
+                        "13+dave@noreply.127.0.0.1",
+                      ),
+                    },
+                  ),
+                ],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+        (_owner, names) =>
+          Promise.resolve({
+            owner: { login: "acme", organization: true },
+            ids: new Map(
+              names.flatMap((n): [string, number][] =>
+                n === "dave" ? [[n, 13]] : n === "erin" ? [[n, 14]] : [],
+              ),
+            ),
+          }),
+      );
+      push(access, ZERO, A, T0);
+      for (let i = 0; i < 3; i += 1) await RecordOps.compute(access, T0 + i);
+      return access.context.sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
+        )
+        .toArray()
+        .map((r) => (JSON.parse(r.payload) as { tell: unknown }).tell);
+    });
+    expect(out).toEqual([
+      [{ accountId: 13, reason: "decision" }],
+      // Dave decided: Erin is newly asked, and Alice (the asker) hears it's decided; never Dave.
+      [
+        { accountId: 14, reason: "decision" },
+        { accountId: 7, reason: "state_change" },
+      ],
+    ]);
+  });
+});
+
 describe("record: what a pass must not lose (plat-actors' review of /9)", () => {
   const entry = (
     subject: string,
@@ -833,6 +1019,211 @@ describe("record: what a pass must not lose (plat-actors' review of /9)", () => 
       ],
       issues: { from: B, sig: SIG },
     });
+  });
+});
+
+describe("record: the board and decisions under review (plat-actors' review of /11)", () => {
+  const schema = (body: string): CodeRecordFile => ({
+    path: "issues/schema.yaml",
+    project: "",
+    kind: "issue_schema",
+    title: "",
+    front: {},
+    body,
+    body_truncated: false,
+  });
+
+  it("reads a schema key that can't be a JSON path as its default, and similar issues by the schema's state key", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(
+              A,
+              index(A, [
+                schema(
+                  'x-githost: {state: status, rank: "sort order"}\n' +
+                    "properties:\n  status:\n    enum: [todo, done]\n",
+                ),
+                issue("issues/a.md", {
+                  title: "Wrap the header",
+                  front: { status: "todo", rank: "2" },
+                }),
+                issue("issues/b.md", {
+                  title: "Wrap the header again",
+                  front: { status: "done", rank: "1" },
+                }),
+              ]),
+            ),
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      return {
+        board: RecordOps.board(access, "", null, T0),
+        similar: RecordOps.similar(access, "wrap the header"),
+      };
+    });
+    expect(
+      out.board.columns.map((c) => [c.value, c.cards.map((x) => x.path)]),
+    ).toEqual([
+      ["todo", ["issues/a.md"]],
+      ["done", ["issues/b.md"]],
+    ]);
+    expect(out.board.schema?.order).toBe("rank");
+    // b.md is done by `status`, so only a.md is suggested.
+    expect(out.similar.items.map((f) => f.path)).toEqual(["issues/a.md"]);
+  });
+
+  it("reads at most BOARD_SCAN issues for a board, and says when there were more", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(plain, scripted([full(A, index(A, []))], []));
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      const { sql } = access.context;
+      const one = (n: number) =>
+        RecordSql.putFile(sql, "record_files", {
+          path: "issues/" + String(n).padStart(5, "0") + ".md",
+          project: "",
+          kind: "issue",
+          issue: null,
+          title: "Issue " + String(n),
+          front: JSON.stringify({ state: "open" }),
+          state: "open",
+          body: "",
+          body_truncated: 0,
+          branch: null,
+          diverged: 0,
+          oid: null,
+          added_sha: null,
+          added_at: null,
+          added_by: null,
+          changed_sha: null,
+          changed_at: null,
+          changed_by: null,
+          decided_sha: null,
+          decided_at: null,
+          decided_by: null,
+          known: 1,
+          feedback_sha: null,
+          feedback_at: null,
+          feedback_by: null,
+          built_from: A,
+        });
+      access.context.storage.transactionSync(() => {
+        for (let n = 0; n < Record_.BOARD_SCAN; n += 1) one(n);
+      });
+      const exact = RecordOps.board(access, "", null, T0);
+      one(Record_.BOARD_SCAN);
+      const over = RecordOps.board(access, "", null, T0);
+      return {
+        exact: exact.truncated,
+        over: over.truncated,
+        counted: over.columns.reduce((n, c) => n + c.count, 0),
+      };
+    });
+    expect(out.exact).toBe(false);
+    expect(out.over).toBe(true);
+    expect(out.counted).toBe(Record_.BOARD_SCAN);
+  });
+
+  it("tells a decision's asker once, when the file says it's decided, even if the walk finds the commit later", async () => {
+    const decision = (
+      front: Record<string, string | string[]>,
+      over: Partial<Extract<CodeRecordFile, { kind: "decision" }>>,
+    ): CodeRecordFile => ({
+      path: "decisions/ship.md",
+      project: "",
+      kind: "decision",
+      title: "Ship it?",
+      front,
+      oid: "e".repeat(40),
+      body: "Options.",
+      body_truncated: false,
+      decided_by: null,
+      known: true,
+      ...over,
+    });
+    const dave = "13+dave@noreply.127.0.0.1";
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(
+              B,
+              index(
+                B,
+                [
+                  decision(
+                    {},
+                    {
+                      asked_by: commit(B, SECOND),
+                      changed_by: commit(B, SECOND),
+                    },
+                  ),
+                ],
+                "diff",
+              ),
+            ),
+            // Decided, but the walk didn't reach the deciding commit.
+            full(
+              C,
+              index(
+                C,
+                [
+                  decision(
+                    { decided: "yes" },
+                    { known: false, changed_by: commit(C, SECOND, dave) },
+                  ),
+                ],
+                "diff",
+              ),
+            ),
+            // An edit later: now the walk finds it. Not a new decision.
+            full(
+              D,
+              index(
+                D,
+                [
+                  decision(
+                    { decided: "yes", note: "shipped" },
+                    {
+                      decided_by: commit(C, SECOND, dave),
+                      changed_by: commit(D, SECOND, dave),
+                    },
+                  ),
+                ],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+      );
+      const tells = () =>
+        access.context.sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
+          )
+          .toArray()
+          .map((r) => (JSON.parse(r.payload) as { tell: unknown }).tell);
+      push(access, ZERO, A, T0);
+      const after: unknown[][] = [];
+      for (let i = 0; i < 4; i += 1) {
+        await RecordOps.compute(access, T0 + i);
+        after.push(tells());
+      }
+      return after;
+    });
+    const told = [[{ accountId: 7, reason: "state_change" }]];
+    // Told at the pass the file says it's decided (the third), and not again at the fourth.
+    expect(out[2]).toEqual(told);
+    expect(out[3]).toEqual(told);
   });
 });
 
@@ -1132,6 +1523,64 @@ describe("record: what a pass must not lose, second round (plat-actors)", () => 
     });
     expect(calls[4]).toMatchObject({ issues: { cursor: "" } });
     expect(out).toEqual([]);
+  });
+});
+
+describe("record: the board's and similar issues' reads stay bounded (plat-actors, round 2)", () => {
+  it("reads a project's issues as a range of paths, and the recent issues down their index, never every issue", async () => {
+    const plans = await withCollab((access) => {
+      const plan = (query: string): string[] =>
+        access.context.sql
+          .exec<{ detail: string }>(
+            "EXPLAIN QUERY PLAN " + query,
+            ...Array.from(query.matchAll(/\?/g), () => null),
+          )
+          .toArray()
+          .map((r) => r.detail);
+      return {
+        cards: plan(RecordBoard.BOARD_CARDS),
+        outside: plan(RecordBoard.BOARD_OUTSIDE),
+        count: plan(RecordBoard.BOARD_COUNT),
+        recent: plan(RecordSql.RECENT_ISSUES),
+      };
+    });
+    for (const p of [plans.cards, plans.outside, plans.count]) {
+      // The range: a search of (kind, path), not a walk of every issue by kind.
+      expect(
+        p.some((d) =>
+          /SEARCH record_files USING (COVERING )?INDEX record_files_kind_path \(kind=\? AND path>\? AND path<\?\)/.test(
+            d,
+          ),
+        ),
+      ).toBe(true);
+      expect(p.filter((d) => /^SCAN record_files\b/.test(d))).toEqual([]);
+    }
+    // In the index's order: no sort of every issue before the limit.
+    expect(plans.recent.some((d) => d.includes("record_files_changed"))).toBe(
+      true,
+    );
+    expect(plans.recent.filter((d) => d.includes("TEMP B-TREE"))).toEqual([]);
+  });
+
+  it("gives the board's index to an object that applied the board's migration before it had one", async () => {
+    const out = await withCollab((access) => {
+      const { storage } = access.context;
+      const { sql } = storage;
+      sql.exec("DROP INDEX record_files_kind_path");
+      sql.exec(
+        "DELETE FROM _migrations WHERE aspect = 'record' AND version = 5",
+      );
+      const applied = applyAspectMigrations(storage, RecordSql.migrations);
+      return {
+        applied: applied.map((m) => m.version),
+        index: sql
+          .exec<{ name: string }>(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'record_files_kind_path'",
+          )
+          .toArray().length,
+      };
+    });
+    expect(out).toEqual({ applied: [5], index: 1 });
   });
 });
 

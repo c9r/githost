@@ -39,6 +39,7 @@ const TOLD_REASONS: readonly Inbox.Reason[] = [
   "team_mention",
   "assign",
   "comment",
+  "decision",
   "state_change",
 ];
 

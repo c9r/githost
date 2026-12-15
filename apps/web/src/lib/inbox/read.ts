@@ -222,3 +222,25 @@ export async function markFeedSeen(s: Services, at: number): Promise<void> {
     InboxClient.mark(a, { accountId }, FEED_MARK, { at }),
   );
 }
+
+/**
+ * Where the viewer's feed marker stands (ms), or undefined when it was never set: a mark at 0,
+ * which never moves it back. One call; none for a stranger.
+ */
+export async function feedSeen(s: Services): Promise<number | undefined> {
+  const accountId = s.viewerId;
+  if (accountId === null) return undefined;
+  const e = await s.env();
+  const answer = await s.withSeal((on) => {
+    s.budget.spend("inbox feed mark");
+    return InboxClient.mark(
+      { InboxDomain: e.InboxDomain, token: on ?? undefined },
+      { accountId },
+      FEED_MARK,
+      { at: 0 },
+    );
+  });
+  return answer.previous !== null && answer.previous > 0
+    ? answer.previous
+    : undefined;
+}

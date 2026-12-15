@@ -751,6 +751,29 @@ describe("RepoService POST /git/receive", () => {
           .one(),
       ),
     ).toMatchObject({ session: S, session_via: "api" });
+    // One event, for the attach that took: who attached which session to which commits.
+    expect(
+      await sql(r.repoId, (s) =>
+        s
+          .exec<{
+            type: string;
+            actor_id: number | null;
+            subject_kind: string;
+            payload: string;
+          }>(
+            "SELECT type, actor_id, subject_kind, payload FROM repo_events WHERE type = 'provenance.session_attached'",
+          )
+          .toArray()
+          .map((e) => ({ ...e, payload: JSON.parse(e.payload) as unknown })),
+      ),
+    ).toEqual([
+      {
+        type: "provenance.session_attached",
+        actor_id: OWNER_ID,
+        subject_kind: "commit",
+        payload: { session: S, commits: [A] },
+      },
+    ]);
   });
 
   it("records no session for a person's push without one", async () => {

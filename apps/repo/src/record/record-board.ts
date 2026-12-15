@@ -1,0 +1,397 @@
+// The record's board and similar issues, read from the index (record_files) by the project's issue
+// schema (record-schema.ts). Ported from the gateway's readBoard and similar issues, without what a
+// board there also carried: projects below with schemas of their own (their cards read by the
+// page's schema here), assignees' activity, children and the last comment.
+import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
+import * as RecordSchema from "./record-schema.ts";
+import * as RecordSql from "./record-sql.ts";
+import * as Record_ from "./record.ts";
+
+/** SQL: whether the text `x` is a plain decimal (a rank compared as a number). */
+const NUMERIC = (x: string): string => {
+  const unsigned =
+    "(CASE WHEN substr(" +
+    x +
+    ", 1, 1) = '-' THEN substr(" +
+    x +
+    ", 2) ELSE " +
+    x +
+    " END)";
+  return (
+    "(" +
+    unsigned +
+    " GLOB '[0-9]*' AND " +
+    unsigned +
+    " NOT GLOB '*[^0-9.]*' AND " +
+    x +
+    " NOT GLOB '*.*.*' AND " +
+    x +
+    " NOT GLOB '*.')"
+  );
+};
+
+/** A key a schema names is quoted into a JSON path; one that doesn't fit reads as its default. */
+const KEY = /^[A-Za-z0-9_-]{1,64}$/;
+
+const keyOr = (key: string, fallback: string): string =>
+  KEY.test(key) ? key : fallback;
+
+/** A key's JSON path (a key that has passed KEY). */
+const pathOf = (key: string): string => '$."' + key + '"';
+
+/** Above every path: the root's range end (U+10FFFF, the highest code point, sorts last in UTF-8). */
+const PATH_END = "\u{10FFFF}";
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function strings(v: unknown): string[] {
+  return typeof v === "string"
+    ? [v]
+    : Array.isArray(v)
+      ? v.filter((x): x is string => typeof x === "string")
+      : [];
+}
+
+/** Today in UTC, as YYYY-MM-DD. */
+function today(now: number): string {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
+/**
+ * A project's issue files: the paths under it, a range of record_files_kind_path (forced: SQLite
+ * would otherwise plan off kind alone and walk every issue in the repository), at most BOARD_SCAN
+ * of them by path. Parameters: the range's start and end, the project, its prefix's length and
+ * the prefix, the limit.
+ */
+const BOARD_RANGE =
+  "FROM record_files INDEXED BY record_files_kind_path WHERE kind = 'issue' AND path >= ? AND path < ? " +
+  "AND (project = ? OR substr(project, 1, ?) = ?)";
+
+/** The board's cards with their state, rank and due read from front matter by the schema's keys. */
+const BOARD_WITH =
+  "WITH b AS (" +
+  "SELECT f.path, f.project, n.number, f.title, f.front, f.changed_at, f.branch, f.diverged, " +
+  "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS raw, " +
+  "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS rnk, " +
+  "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS due " +
+  "FROM (SELECT * " +
+  BOARD_RANGE +
+  " ORDER BY path LIMIT ?) f " +
+  "LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path" +
+  "), c AS (" +
+  "SELECT *, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END AS col, " +
+  "CASE WHEN rnk IS NOT NULL AND " +
+  NUMERIC("rnk") +
+  " THEN CAST(rnk AS REAL) END AS num FROM b " +
+  "WHERE ? IS NULL OR (due GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND due <= ?)" +
+  ")";
+
+/** States in use that the schema doesn't list, most used first. */
+const BOARD_OUTSIDE =
+  BOARD_WITH +
+  " SELECT raw AS value, COUNT(*) AS count FROM c WHERE col IS NULL AND raw IS NOT NULL AND raw <> '' " +
+  "GROUP BY raw ORDER BY count DESC, raw LIMIT ?";
+
+/** The first cards of each column, by rank as a number, then path. */
+const BOARD_CARDS =
+  BOARD_WITH +
+  ", p AS (" +
+  "SELECT *, COALESCE(col, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END) AS place FROM c" +
+  "), n AS (" +
+  "SELECT *, ROW_NUMBER() OVER (PARTITION BY place ORDER BY num IS NULL, num, path) AS rn, " +
+  "COUNT(*) OVER (PARTITION BY place) AS total FROM p" +
+  ") SELECT path, project, number, title, front, changed_at, branch, diverged, raw, place, rnk, due, total " +
+  "FROM n WHERE rn <= ? ORDER BY rn";
+
+/** Whether the project has more issue files than the board reads (count to BOARD_SCAN + 1). */
+const BOARD_COUNT =
+  "SELECT COUNT(*) AS n FROM (SELECT 1 " + BOARD_RANGE + " LIMIT ?)";
+
+type CardRow = {
+  readonly path: string;
+  readonly project: string;
+  readonly number: number | null;
+  readonly title: string;
+  readonly front: string;
+  readonly changed_at: number | null;
+  readonly branch: string | null;
+  readonly diverged: number;
+  readonly raw: string | null;
+  readonly place: string | null;
+  readonly rnk: string | null;
+  readonly due: string | null;
+  readonly total: number;
+};
+
+/**
+ * A project's board: two bounded queries (the unlisted states, the cards a column shows) and one for
+ * the shown cards' comment counts. `project` must be a project ("" the root); `due`, YYYY-MM-DD.
+ */
+function readBoard(
+  sql: SqlStorage,
+  project: string,
+  due: string | null,
+  issuesFolder: string | null,
+  now: number,
+): Record_.Board {
+  const pending = RecordSql.metaGet(sql, "issues_cursor") !== undefined;
+  const builtFrom = RecordSql.metaGet(sql, "issues_from") ?? null;
+  if (issuesFolder === null)
+    return {
+      project,
+      schema: null,
+      due,
+      pending,
+      builtFrom,
+      columns: [],
+      outside: [],
+      outsideMore: false,
+      truncated: false,
+    };
+  const schema = RecordSchema.effectiveSchema(sql, project, issuesFolder);
+  const column = keyOr(schema.state.key, "state");
+  const order = keyOr(schema.rank, "rank");
+  const dueKey = keyOr(schema.due, "due");
+  const listed = schema.state.values;
+  const under = project === "" ? "" : project + "/";
+  const args = [
+    pathOf(column),
+    pathOf(column),
+    pathOf(order),
+    pathOf(order),
+    pathOf(dueKey),
+    pathOf(dueKey),
+    under,
+    project === "" ? PATH_END : project + "0",
+    project,
+    under.length,
+    under,
+    Record_.BOARD_SCAN,
+    JSON.stringify(listed),
+    due,
+    due,
+  ];
+  // Whether the project has more issues than the board reads.
+  const truncated =
+    sql
+      .exec<{ n: number }>(
+        BOARD_COUNT,
+        under,
+        project === "" ? PATH_END : project + "0",
+        project,
+        under.length,
+        under,
+        Record_.BOARD_SCAN + 1,
+      )
+      .one().n > Record_.BOARD_SCAN;
+  // States in use that the schema doesn't list, most used first: columns of their own.
+  const outsideRows = sql
+    .exec<{ value: string; count: number }>(
+      BOARD_OUTSIDE,
+      ...args,
+      Record_.OUTSIDE_COLUMNS + 1,
+    )
+    .toArray();
+  const outside = outsideRows.slice(0, Record_.OUTSIDE_COLUMNS);
+  const rows = sql
+    .exec<CardRow & Record<string, SqlStorageValue>>(
+      BOARD_CARDS,
+      ...args,
+      JSON.stringify(outside.map((o) => o.value)),
+      Record_.PAGE_CARDS,
+    )
+    .toArray();
+  const talk = new Map(
+    sql
+      .exec<{ issue: string; n: number }>(
+        "SELECT issue, COUNT(*) AS n FROM record_files WHERE kind = 'comment' AND issue IN (SELECT value FROM json_each(?)) GROUP BY issue",
+        JSON.stringify(rows.map((r) => r.path)),
+      )
+      .toArray()
+      .map((r) => [r.issue, r.n]),
+  );
+  const byValue = new Map<
+    string | null,
+    {
+      value: string | null;
+      count: number;
+      cards: Record_.Card[];
+      unlisted: boolean;
+    }
+  >();
+  const col = (v: string | null) => {
+    let c = byValue.get(v);
+    if (c === undefined) {
+      c = {
+        value: v,
+        count: 0,
+        cards: [],
+        unlisted: v !== null && !listed.includes(v),
+      };
+      byValue.set(v, c);
+    }
+    return c;
+  };
+  const day = today(now);
+  for (const r of rows) {
+    const front = JSON.parse(r.front) as Record<string, unknown>;
+    const c = col(r.place);
+    c.count = r.total;
+    const d = r.due !== null && DATE.test(r.due) ? r.due : null;
+    c.cards.push({
+      path: r.path,
+      project: r.project,
+      number: r.number,
+      title: r.title,
+      column: r.place,
+      state: r.raw,
+      rank: r.rnk,
+      assignees: strings(front["assignees"]),
+      labels: strings(front["labels"]),
+      changedAt: r.changed_at,
+      branch: r.branch,
+      diverged: r.diverged !== 0,
+      comments: talk.get(r.path) ?? 0,
+      due: d,
+      pastDue:
+        d !== null &&
+        d < day &&
+        (schema.state.closed === null || r.raw !== schema.state.closed),
+    });
+  }
+  const columns: Record_.Column[] = [];
+  const none = byValue.get(null);
+  if (none !== undefined) columns.push(none);
+  // Unlisted states in use, before the closed column, so what's still open reads before what's done.
+  const extra = outside.flatMap((o) => {
+    const c = byValue.get(o.value);
+    return c === undefined ? [] : [c];
+  });
+  const closedAt =
+    schema.state.closed === null ? -1 : listed.indexOf(schema.state.closed);
+  listed.forEach((v, i) => {
+    if (i === closedAt) columns.push(...extra);
+    columns.push(
+      byValue.get(v) ?? { value: v, count: 0, cards: [], unlisted: false },
+    );
+  });
+  if (closedAt < 0) columns.push(...extra);
+  return {
+    project,
+    schema: {
+      source: schema.source,
+      warnings: schema.warnings,
+      column,
+      order,
+      due: dueKey,
+      states: listed,
+      closed: schema.state.closed,
+    },
+    due,
+    pending,
+    builtFrom,
+    columns,
+    outside,
+    outsideMore: outsideRows.length > Record_.OUTSIDE_COLUMNS,
+    truncated,
+  };
+}
+
+/** A title's words, folded: lowercase letters and digits, words of three or more. */
+function wordsOf(title: string): Set<string> {
+  return new Set(
+    title
+      .normalize("NFKD")
+      .replace(/\p{M}/gu, "")
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((w) => w.length >= 3),
+  );
+}
+
+/**
+ * Open issue files whose titles are like `title`: at least two shared words, or every word of the
+ * shorter title. Reads the SIMILAR_SCAN issues changed last (by record_files_changed), at most
+ * SIMILAR_MAX found.
+ */
+function similar(
+  sql: SqlStorage,
+  title: string,
+  state: { readonly key: string; readonly closed: string | null },
+): RecordSql.ListedRow[] {
+  const want = wordsOf(title);
+  if (want.size === 0) return [];
+  const rows = RecordSql.selectRecentIssues(sql, Record_.SIMILAR_SCAN);
+  const out: RecordSql.ListedRow[] = [];
+  for (const r of rows) {
+    // Open by the schema's own state key (`x-githost: {state: status}`), not front matter `state`.
+    const value = strings(
+      (JSON.parse(r.front) as Record<string, unknown>)[state.key],
+    )[0];
+    if (state.closed !== null && value === state.closed) continue;
+    const have = wordsOf(r.title);
+    let shared = 0;
+    for (const w of want) if (have.has(w)) shared += 1;
+    const shorter = Math.min(want.size, have.size);
+    if (shared >= 2 || (shorter > 0 && shared === shorter)) out.push(r);
+    if (out.length >= Record_.SIMILAR_MAX) break;
+  }
+  return out;
+}
+
+/** The issue files in one state, within the board's capped read: their paths and projects. */
+const COLUMN_ISSUES =
+  "SELECT path, project FROM (SELECT path, project, " +
+  "CAST(COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS TEXT) AS raw " +
+  BOARD_RANGE +
+  " ORDER BY path LIMIT ?) WHERE raw = ? ORDER BY path";
+
+/**
+ * A project's issue files in state `value` of `key` (a column a rename moves), among the first
+ * BOARD_SCAN under it; `truncated` when there are more issue files under it than that.
+ */
+function columnIssues(
+  sql: SqlStorage,
+  project: string,
+  key: string,
+  value: string,
+): {
+  readonly issues: readonly {
+    readonly path: string;
+    readonly project: string;
+  }[];
+  readonly truncated: boolean;
+} {
+  const under = project === "" ? "" : project + "/";
+  const range = [
+    under,
+    project === "" ? PATH_END : project + "0",
+    project,
+    under.length,
+    under,
+  ];
+  const k = pathOf(keyOr(key, "state"));
+  const issues = sql
+    .exec<{ path: string; project: string }>(
+      COLUMN_ISSUES,
+      k,
+      k,
+      ...range,
+      Record_.BOARD_SCAN,
+      value,
+    )
+    .toArray();
+  const truncated =
+    sql.exec<{ n: number }>(BOARD_COUNT, ...range, Record_.BOARD_SCAN + 1).one()
+      .n > Record_.BOARD_SCAN;
+  return { issues, truncated };
+}
+
+export {
+  readBoard,
+  similar,
+  columnIssues,
+  BOARD_OUTSIDE,
+  BOARD_CARDS,
+  BOARD_COUNT,
+  COLUMN_ISSUES,
+};
