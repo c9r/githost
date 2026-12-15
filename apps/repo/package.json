@@ -5,6 +5,7 @@
   "exports": {
     "./inbox": "./src/inbox/index.ts",
     "./packs": "./src/packs/packs.ts",
+    "./packs-client": "./src/packs/packs-client.ts",
     "./reads": "./src/reads/index.ts",
     "./repo": "./src/repo/repo.ts",
     "./runner-queue": "./src/runner-queue/index.ts",
