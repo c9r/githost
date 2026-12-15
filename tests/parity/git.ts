@@ -4563,7 +4563,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:678",
     check:
       "Legacy export/restore: members:admin; JSON bodies capped 4 MiB manifest, 2*PAGE_BYTES rows, 1 MiB parts.",
-    system: "apps/repo/src/export/restore-service.ts:113",
+    system: "apps/repo/src/export/restore-service.ts:106",
     anchor: 'await bounded(request, MANIFEST_BYTES, "a manifest"),',
     status: "same",
     how: "[G-rest-104] Served at main's own paths (/api/repos/:repo/export… and /restore…, apps/api/src/rest/export-ops.ts): each asks members:admin in Repo (export-ops, restore-ops), and bodies are capped as main's were: the manifest 4 MiB, a table's rows 2×PAGE_BYTES, a parts list 1 MiB.",

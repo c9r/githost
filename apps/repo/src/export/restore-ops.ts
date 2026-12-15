@@ -8,23 +8,22 @@
 // - objects: an upload started (one R2 call) or completed (one), or a whole object recorded; RepoService
 //   carries the bytes (B-8..B-10).
 // - commit: the bytes reserved at the payer (one Tenant call), then one transaction.
-import { requireService } from "@githost/lib/claims";
+import { JOB_ID } from "@githost/directory/read";
+import * as Acts from "../acts/acts.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { R2UploadedPart } from "@cloudflare/workers-types";
 import * as RecordEvent from "../events/record.ts";
-import { opened } from "../git/git.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import * as CollectOps from "../packs/collect-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
-import { can, type Subject } from "../repo/can.ts";
 import { MIGRATIONS } from "../repo/repo-domain.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as ExportActor from "./export-actor.ts";
+import * as ExportOps from "./export-ops.ts";
 import {
-  API_EXPORT,
   EXPORT_FORMAT,
   KEEP_MS,
   PAGE_ROWS,
@@ -50,10 +49,8 @@ const noSuchRestore = (): never => {
   });
 };
 
-async function admin(access: Repo.ContextAccess): Promise<Subject> {
-  requireService(opened(access), API_EXPORT);
-  return (await can(access, "members:admin")).subject;
-}
+/** The repository's admin, or a site administrator through api (export-ops.ts admin). */
+const admin = ExportOps.admin;
 
 function open(context: Repo.Context, id: string): RestoreSql.Manifest {
   return (RestoreSql.select(context.sql, id) ?? noSuchRestore()).manifest;

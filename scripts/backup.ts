@@ -288,7 +288,9 @@ export async function exportRepo(
   const t0 = Date.now();
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(join(dir, "tables"), { recursive: true });
-  const api = repoPath(full);
+  // As restoreRepo: a bare name is the acceptance organization's.
+  const { owner, name } = ownerAndName(full);
+  const api = repoPath(owner + "/" + name);
   const m = await c.json<Manifest>("POST", `${api}/export`);
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(m, null, 2) + "\n");
   const contents: Contents = { tables: {}, objects: [] };

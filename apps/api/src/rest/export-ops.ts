@@ -22,10 +22,12 @@
 //   POST   /api/repos/:r/restore/:id/commit                          → {rows}
 //   DELETE /api/repos/:r/restore/:id                                 → 204
 //
-// `:r` is `owner%2Fname`, as backup.ts names it, or `:owner/:repo`.
+// `:r` is `owner%2Fname`, as backup.ts names it, or `:owner/:repo`. A site administrator goes on
+// S(api, admin) instead (access, below): the operator's whole-instance backup.
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import * as ExportClient from "@githost/repo/export-client";
 import { serviceClaim } from "../claims/service-claims.ts";
+import { isSiteAdmin } from "./org-people-ops.ts";
 import { json } from "./rest-http.ts";
 import {
   callerOf,
@@ -40,28 +42,44 @@ const notFound = (): HttpError =>
 const notAllowed = (): HttpError =>
   new HttpError({ status: 405, type: "method", message: "Method Not Allowed" });
 
-/** The caller's access to RepoService's export: 401 for a stranger. A start or an end is a write. */
+/**
+ * The caller's access to RepoService's export: 401 for a stranger. A start or an end is a write.
+ * A site administrator (auth's word, asked for a person on their own full credential: 1 call)
+ * exports and restores any repository on S(api, admin), as main's administrator did: the operator's
+ * backup (`pnpm backup backup`). A site administrator holds no role on a repository they aren't
+ * in, and this door opens export and restore only. Anyone else goes on their own seal, and the
+ * Repo asks for the repository's admins (members:admin).
+ */
 async function access(call: RestCall): Promise<ExportClient.ExportAccess> {
   const caller = await callerOf(
     call,
     call.request.method === "GET" ? READ_METER : WRITE_METER,
   );
-  if (caller.seal === undefined)
+  const p = caller.principal;
+  if (caller.seal === undefined || p === undefined)
     throw new HttpError({
       status: 401,
       type: "requires_authentication",
       message: "Requires authentication",
     });
+  const admin = await isSiteAdmin(call, caller, p);
   return {
     RepoService: call.env.RepoService,
     token: await serviceClaim(
       call.env.SERVICE_KEYS,
-      {
-        callee: "repo",
-        purpose: "export",
-        acting: { kind: "on", seal: caller.seal },
-        rid: caller.rid,
-      },
+      admin
+        ? {
+            callee: "repo",
+            purpose: "admin",
+            acting: { kind: "for", id: p.id },
+            rid: caller.rid,
+          }
+        : {
+            callee: "repo",
+            purpose: "export",
+            acting: { kind: "on", seal: caller.seal },
+            rid: caller.rid,
+          },
       caller.now,
     ),
   };

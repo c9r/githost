@@ -7,10 +7,32 @@
 // highest rowid is its moment, and triggers save a row's first change since into `_x_o_<table>`, so
 // a page is the live rows up to the moment with each changed one's saved copy in its place. Writes
 // never wait for an export. A table without rowids is copied whole at the start instead.
-import type { Accept } from "@githost/lib/claims";
+import {
+  requireService,
+  type Accept,
+  type OpenedClaims,
+} from "@githost/lib/claims";
 
 /** api's claim for an export, on the caller's seal. */
 const API_EXPORT: Accept = { iss: ["api"], purpose: "export" };
+
+/**
+ * api's claim acting for a site administrator it has asked auth about (the operator's whole-instance
+ * backup). A site administrator holds no role on a repository they aren't in; this claim lets them
+ * export and restore one, and nothing else.
+ */
+const API_ADMIN: Accept = { iss: ["api"], purpose: "admin" };
+
+/** Either claim: what RepoService's export and restore routes take before the Domain decides. */
+function requireExportClaims(opened: OpenedClaims | undefined): void {
+  requireService(
+    opened,
+    opened?.claims.kind === "service" &&
+      opened.claims.purpose === API_ADMIN.purpose
+      ? API_ADMIN
+      : API_EXPORT,
+  );
+}
 
 /** The export format. Main's was 1; this instance reads and writes only 2 (export-restore.md). */
 const EXPORT_FORMAT = 2;
@@ -131,7 +153,9 @@ export type {
   ObjectsPage,
 };
 export {
+  API_ADMIN,
   API_EXPORT,
+  requireExportClaims,
   EXPORT_FORMAT,
   KEEP_MS,
   OBJECTS_PAGE,

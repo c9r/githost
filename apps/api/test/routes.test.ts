@@ -2918,15 +2918,17 @@ describe("each route's subrequest bound", () => {
           ],
         ),
       ),
+      // Export and restore: the caller, auth's site-admin (a site administrator's backup goes on
+      // S(api, admin)), then RepoService.
       ...Object.fromEntries(
         ["/api/repos/:owner/:repo/export", "/api/repos/:repo/export"].flatMap(
           (p) => [
-            ["POST " + p, 3 + 1],
-            ["GET " + p + "/:id", 3 + 1],
-            ["DELETE " + p + "/:id", 3 + 1],
-            ["GET " + p + "/:id/tables/:table", 3 + 1],
-            ["GET " + p + "/:id/objects", 3 + 1],
-            ["GET " + p + "/:id/object", 3 + 1],
+            ["POST " + p, 3 + 2],
+            ["GET " + p + "/:id", 3 + 2],
+            ["DELETE " + p + "/:id", 3 + 2],
+            ["GET " + p + "/:id/tables/:table", 3 + 2],
+            ["GET " + p + "/:id/objects", 3 + 2],
+            ["GET " + p + "/:id/object", 3 + 2],
           ],
         ),
       ),
@@ -2944,7 +2946,7 @@ describe("each route's subrequest bound", () => {
               "POST /:id/uploads/:upload/complete",
             ].map((r) => {
               const [m = "", suffix = ""] = r.split(" ");
-              return [m + " " + p + suffix, 3 + 1];
+              return [m + " " + p + suffix, 3 + 2];
             }),
         ),
       ),

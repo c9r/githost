@@ -178,6 +178,14 @@ const ACCEPTANCE: Accept = { iss: ["api"], purpose: "acceptance" };
 const CREATE: Accept = { iss: ["api"], purpose: "create" };
 const IMPORTS: Accept = { iss: ["api"], purpose: "imports" };
 const EXPORT: Accept = { iss: ["api"], purpose: "export" };
+/** A site administrator's export and restore, as RepoService takes it beside EXPORT. */
+const EXPORT_ADMIN: Accept = { iss: ["api"], purpose: "admin" };
+
+/** RepoService's export claims: S(api, export) on a seal, or S(api, admin) for an administrator. */
+async function exportClaimsOr(s: Sent): Promise<OpenedClaims | Answer> {
+  const asAdmin = await claimsOr(s, "repo", EXPORT_ADMIN);
+  return isAnswer(asAdmin) ? await claimsOr(s, "repo", EXPORT) : asAdmin;
+}
 
 // ---- the accounts ----
 
@@ -1339,9 +1347,10 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
         body: { results: [{ ref: "refs/heads/main", error: "x" }] },
       };
   }
-  // Export, on S(api, export) on the caller's seal: a start, a manifest, a page, objects, an end.
+  // Export, on S(api, export) on the caller's seal (or S(api, admin)): a start, a manifest, a page,
+  // objects, an end.
   if (s.path.startsWith("/export/")) {
-    const exporting = await claimsOr(s, "repo", EXPORT);
+    const exporting = await exportClaimsOr(s);
     if (isAnswer(exporting)) return exporting;
     const id = "00000000-0000-4000-8000-000000000002";
     if (s.method === "POST") return { status: 201, body: { id, format: 2 } };
@@ -1357,9 +1366,9 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       return { status: 200, body: null, text: "PACK" };
     return { status: 200, body: { id, format: 2 } };
   }
-  // Restore, on S(api, export) on the caller's seal: each answer as RepoService's.
+  // Restore, on S(api, export) on the caller's seal (or S(api, admin)): each answer as RepoService's.
   if (s.path.startsWith("/restore/")) {
-    const restoring = await claimsOr(s, "repo", EXPORT);
+    const restoring = await exportClaimsOr(s);
     if (isAnswer(restoring)) return restoring;
     if (s.method === "DELETE") return { status: 204, body: null };
     return {

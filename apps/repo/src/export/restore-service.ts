@@ -12,11 +12,7 @@
 // - `PUT …/:id/uploads/:upload/parts/:n` (B-9) → {partNumber, etag}: the directory, RepoDomain (the
 //   upload, 404 when this restore didn't start it), R2's uploadPart. 3.
 // - `POST …/:id/uploads/:upload/complete` {parts} (B-10) → {path, size}: the directory, RepoDomain. 2.
-import {
-  getAuthClaims,
-  importIssuerKeys,
-  requireService,
-} from "@githost/lib/claims";
+import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import { repoByName } from "@githost/directory/read";
@@ -24,7 +20,7 @@ import { reads } from "@githost/directory/d1";
 import type { Env } from "../cloudflare.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import { EXPORT_ID } from "./export-http.ts";
-import { API_EXPORT, PAGE_BYTES } from "./export.ts";
+import { PAGE_BYTES, requireExportClaims } from "./export.ts";
 import { PART } from "./restore-ops.ts";
 
 /** The most a manifest may be (B-6). */
@@ -75,10 +71,7 @@ async function routeRestoreService(routing: Routing<Env>): Promise<Response> {
     env.PRINCIPAL_PUBLIC_KEYS,
     env.SERVICE_PUBLIC_KEYS,
   );
-  requireService(
-    await getAuthClaims(request, { keys, self: "repo" }),
-    API_EXPORT,
-  );
+  requireExportClaims(await getAuthClaims(request, { keys, self: "repo" }));
   const [owner = "", afterOwner] = nextPathSegment(routing.path);
   const [name = "", rest] = nextPathSegment(afterOwner);
   if (owner === "" || name === "") return notFound();
