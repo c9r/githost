@@ -1,0 +1,79 @@
+// Saved views on the Projects page (src/lib/views-page.ts): which view a URL names, what it
+// overrides, the tab's dot, and what Save writes.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { BUILT_IN, changes, currentView, mergedParams, savedParams, settingsToSave, viewQuery, viewSaid } from "../src/lib/views-page.ts";
+import type { SavedView } from "../../gateway/src/repo/views-file.ts";
+import type { Arrangement } from "../src/lib/board-page.ts";
+
+const VIEWS: SavedView[] = [
+  { name: "Team backlog", slug: "team-backlog", layout: "board", query: "is:open", group: "assignee" },
+  { name: "Bug triage", slug: "bug-triage", layout: "table", query: "is:open label:bug" },
+  { name: "Roadmap", slug: "roadmap", layout: "roadmap", query: "has:due", group: "parent", zoom: "quarter" },
+];
+const P = (s: string) => new URLSearchParams(s);
+// A stand-in for arrangementOf, enough for these keys (the real one is in board-page.ts, which
+// imports the app's runtime).
+const arr = (p: URLSearchParams): Arrangement => {
+  const list = p.get("layout") === "table";
+  const g = p.get("group");
+  return {
+    view: list ? "list" : "board",
+    lanes: !list && (g === "assignee" || g === "project" || g === "parent") ? g : "none",
+    group: list && (g === "assignee" || g === "project" || g === "parent" || g === "none") ? g : "state",
+    sort: (p.get("sort") as Arrangement["sort"]) ?? "priority",
+    filters: { q: (p.get("q") ?? "").trim() },
+  };
+};
+
+test("the URL names a view by slug, else it's the first", () => {
+  assert.equal(currentView(VIEWS, P("view=bug-triage")).view.name, "Bug triage");
+  assert.equal(currentView(VIEWS, P("")).index, 0);
+  assert.deepEqual(currentView(VIEWS, P("view=gone")).missing, "gone");
+  // The old layout key isn't a missing view.
+  assert.equal(currentView(VIEWS, P("view=list")).missing, null);
+  assert.equal(currentView([], P("")).view, BUILT_IN);
+});
+
+test("a view's settings are URL keys, and the URL's own override them one by one", () => {
+  assert.equal(savedParams(VIEWS[1]!).toString(), "layout=table&q=is%3Aopen+label%3Abug");
+  // A roadmap opens as the board until the page draws one.
+  assert.equal(savedParams(VIEWS[2]!).get("layout"), "board");
+  const m = mergedParams(VIEWS[1]!, P("view=bug-triage&q=label:bug"));
+  assert.equal(m.get("q"), "label:bug");
+  assert.equal(m.get("layout"), "table");
+  // An empty q clears the view's query.
+  assert.equal(mergedParams(VIEWS[1]!, P("q=")).get("q"), "");
+  // Old keys: lanes stands for group, view=list for the table.
+  assert.equal(mergedParams(VIEWS[0]!, P("lanes=project")).has("group"), false);
+  assert.equal(mergedParams(VIEWS[0]!, P("view=list")).get("layout"), "table");
+});
+
+test("the dot: what the URL changed from the view", () => {
+  const saved = arr(savedParams(VIEWS[0]!));
+  assert.deepEqual(changes(saved, arr(mergedParams(VIEWS[0]!, P("")))), []);
+  assert.deepEqual(changes(saved, arr(mergedParams(VIEWS[0]!, P("q=is:open")))), []);
+  assert.deepEqual(changes(saved, arr(mergedParams(VIEWS[0]!, P("q=is:open label:bug&layout=table")))), ["layout", "query"]);
+  assert.deepEqual(changes(saved, arr(mergedParams(VIEWS[0]!, P("group=none")))), ["group"]);
+});
+
+test("links carry the view and only what differs from it", () => {
+  const saved = arr(savedParams(VIEWS[1]!));
+  assert.deepEqual(viewQuery(VIEWS[1]!, false, saved, saved), [["view", "bug-triage"]]);
+  assert.deepEqual(viewQuery(VIEWS[1]!, false, saved, { ...saved, filters: { q: "" } }), [["view", "bug-triage"], ["q", ""]]);
+  assert.deepEqual(viewQuery(VIEWS[0]!, true, arr(savedParams(VIEWS[0]!)), arr(savedParams(VIEWS[0]!))), []);
+});
+
+test("Save writes the arrangement, defaults left out, and keeps what the page doesn't change", () => {
+  const now = arr(mergedParams(VIEWS[1]!, P("q=label:bug&group=assignee&sort=due")));
+  assert.deepEqual(settingsToSave(VIEWS[1]!, now), { layout: "table", query: "label:bug", group: "assignee", sort: "due" });
+  // A roadmap saved from the board it opens as stays a roadmap, with its own group and zoom.
+  const road = arr(mergedParams(VIEWS[2]!, P("q=has:due is:open")));
+  assert.deepEqual(settingsToSave(VIEWS[2]!, road), { layout: "roadmap", query: "has:due is:open", group: "parent", zoom: "quarter" });
+});
+
+test("the flash after a write says only what a write says", () => {
+  assert.equal(viewSaid("Save view: Bug triage"), "Save view: Bug triage");
+  assert.equal(viewSaid("<script>"), null);
+  assert.equal(viewSaid(null), null);
+});
