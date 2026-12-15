@@ -4266,6 +4266,52 @@ describe("the feed and reviews, as a reader sees them", () => {
     );
     expect(narrowed.status).toBe(403);
     await narrowed.text();
+    // An agent's narrowed token too, even for its own; its token for every repository reads them.
+    for (const [repos, status] of [
+      [[REPOS.personRepo], 403],
+      ["all", 200],
+    ] as const) {
+      const own = await send(
+        await sealed({ ...principal("agent"), token: { ...token, repos } }),
+        "GET",
+        "/statuses?accountId=" + String(A.agent),
+      );
+      expect(own.status).toBe(status);
+      await own.text();
+    }
+  });
+
+  it("leaves a retired agent out of the latest, and keeps what it said", async () => {
+    const home = tenantName("person");
+    await deliver(home, { kind: "account", id: A.agent }, [
+      {
+        type: "account/chain",
+        seq: 3,
+        at: 0,
+        accountId: A.agent,
+        chain: [A.person],
+      },
+    ]);
+    await ok(home, "POST", "/statuses", as("agent"), {
+      text: "On it",
+      issue: null,
+      assuming: [],
+    });
+    await deliver(home, { kind: "account", id: A.agent }, [
+      { type: "account/retired", seq: 4, at: 5, accountId: A.agent },
+    ]);
+    for (const q of ["", "?creatorId=" + String(A.person)])
+      expect(
+        await ok(home, "GET", "/statuses/latest" + q, as("person")),
+      ).toEqual({ agents: [], next: null });
+    expect(
+      await ok(
+        home,
+        "GET",
+        "/statuses?accountId=" + String(A.agent),
+        as("person"),
+      ),
+    ).toMatchObject({ statuses: [{ text: "On it" }] });
   });
 
   it("lists a creator's agents' statuses, and each agent's newest with those that said nothing", async () => {
@@ -4364,6 +4410,9 @@ describe("the feed and reviews, as a reader sees them", () => {
             .join("; ");
         expect(plan(DirectorySql.AGENTS_MADE_BY, 1, 1, 0, 10)).toMatch(
           /accounts_creator/,
+        );
+        expect(plan(DirectorySql.AGENTS_OF, 1, 0, 10)).toMatch(
+          /accounts_working/,
         );
         expect(
           plan(

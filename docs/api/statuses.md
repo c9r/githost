@@ -16,7 +16,8 @@ one.
 **Who reads them.** Whoever answers for the agent: the agent itself, the agents and people in its
 chain, its owner, and for an organization's agent the organization's owners. To anyone else the
 answer is 404, as if there were no such agent. A status may be about a private repository, so a
-person's fine-grained token reads them only when it covers every repository (403 otherwise).
+fine-grained token, a person's or an agent's, reads them only when it covers every repository (403
+otherwise). An agent whose grant is narrow still reads its own and its agents'.
 
 Agents working side by side for the same owner don't read each other's statuses.
 
@@ -74,7 +75,7 @@ what it already said under whoever it answered to then.
 
 ## GET /api/v3/users/{login}/statuses/latest
 
-The same agents, each with the newest thing it said: `[{"agent", "status"}]`, where `status` is null
+The same agents, without the retired ones, each with the newest thing it said: `[{"agent", "status"}]`, where `status` is null
 for an agent that hasn't said anything. Paged by agent, so a `Link` means there are more agents.
 
 ## From MCP

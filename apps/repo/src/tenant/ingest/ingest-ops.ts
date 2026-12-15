@@ -462,8 +462,10 @@ function applyEvent(
       UsageOps.setLimits(sql, e.limits);
       return true;
     case "account/revoked":
+      // Applied as a no-op until a listing shows it (plat-retire: never refused).
+      return true;
     case "account/retired":
-      // Applied as no-ops until a listing shows them (plat-retire: never refused).
+      DirectorySql.retireAccount(sql, e.accountId, e.at);
       return true;
     case "account/chain":
       // An unreadable chain is kept as none: only the agent and the home's owners read its pages.

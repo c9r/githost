@@ -1691,9 +1691,9 @@ async function removeInvitation(
 type AgentOwner = { readonly ownerId: number; readonly org: boolean };
 
 /**
- * The owners of `ids` (agents, at most MAX_LOOKUP), from the directory in one read: this Tenant's
- * own rows don't record a retirement (account/retired applies as a no-op here), and a retired
- * agent has no one to answer for it. An agent's home is noted while it's at hand, so an accepted
+ * The owners of `ids` (agents, at most MAX_LOOKUP), from the directory in one read: an agent
+ * can be another Tenant's, whose retirement isn't recorded here, and a retired agent has no one to
+ * answer for it. An agent's home is noted while it's at hand, so an accepted
  * grant reaches its views.
  */
 async function agentOwners(
