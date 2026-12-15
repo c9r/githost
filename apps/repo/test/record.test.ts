@@ -16,6 +16,7 @@ import { applyAspectMigrations } from "@githost/lib/migrate";
 import { describe, expect, it } from "vitest";
 import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
+import * as RecordSchema from "../src/record/record-schema.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
 import * as Record_ from "../src/record/record.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
@@ -818,6 +819,113 @@ describe("record: the board, similar issues, and decision files", () => {
         ["issues/b.md", null, null, {}],
       ],
     );
+  });
+
+  it("sums only plain decimals, never the board's own keys, lists or booleans, and the first five number fields", async () => {
+    const fields: CodeRecordFile = {
+      ...schemaFile,
+      body:
+        "type: object\n" +
+        "x-githost:\n" +
+        "  columns:\n" +
+        "    doing: {color: blue}\n" +
+        "    blocked: {color: red}\n" +
+        "properties:\n" +
+        "  state:\n    type: integer\n    enum: [1, 2, 3]\n" +
+        "  parent:\n    type: integer\n" +
+        "  due:\n    type: number\n" +
+        "  start:\n    type: number\n" +
+        "  a:\n    type: number\n" +
+        "  b:\n    type: number\n" +
+        "  c:\n    type: number\n" +
+        "  d:\n    type: number\n" +
+        "  e:\n    type: number\n" +
+        "  f:\n    type: number\n",
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(
+              A,
+              index(A, [
+                fields,
+                card("issues/x.md", "One", {
+                  state: "2",
+                  parent: "4",
+                  a: ["5"],
+                  b: "true",
+                  c: " 6",
+                  d: "7",
+                  e: "-1.5",
+                  f: "9",
+                }),
+              ]),
+            ),
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      return RecordOps.board(access, "", null, Date.UTC(2026, 11, 15));
+    });
+    expect(out.schema?.sums).toEqual(["a", "b", "c", "d", "e"]);
+    expect(out.schema?.warnings).toEqual([
+      "issues/schema.yaml: the schema has 6 number fields: the first 5 are summed",
+      "issues/schema.yaml: x-githost.columns.doing isn't one of the states: it's ignored",
+      "issues/schema.yaml: x-githost.columns.blocked isn't one of the states: it's ignored",
+    ]);
+    const two = out.columns.find((c) => c.value === "2");
+    expect(two?.sums).toEqual({ a: 0, b: 0, c: 0, d: 7, e: -1.5 });
+    expect(two?.cards[0]?.fields).toEqual({ d: 7, e: -1.5 });
+  });
+
+  it("renames a column's look with the column, in YAML and in JSON", () => {
+    const yaml =
+      "type: object\n" +
+      "x-githost:\n" +
+      "  columns:\n" +
+      "    # Being worked on.\n" +
+      "    doing: {color: yellow}\n" +
+      "    done: {color: green}\n" +
+      "properties:\n" +
+      "  state:\n    enum: [todo, doing, done]\n";
+    const rename = { from: "doing", to: "active" };
+    expect(
+      RecordSchema.withStates(
+        "issues/schema.yaml",
+        yaml,
+        "state",
+        ["todo", "active", "done"],
+        rename,
+      ),
+    ).toBe(
+      "type: object\n" +
+        "x-githost:\n" +
+        "  columns:\n" +
+        "    # Being worked on.\n" +
+        "    active: {color: yellow}\n" +
+        "    done: {color: green}\n" +
+        "properties:\n" +
+        "  state:\n    enum: [todo, active, done]\n",
+    );
+    const json = RecordSchema.withStates(
+      "issues/schema.json",
+      JSON.stringify({
+        type: "object",
+        "x-githost": { columns: { doing: { color: "yellow" } } },
+        properties: { state: { enum: ["todo", "doing", "done"] } },
+      }),
+      "state",
+      ["todo", "active", "done"],
+      rename,
+    );
+    expect(JSON.parse(json ?? "null")).toMatchObject({
+      "x-githost": { columns: { active: { color: "yellow" } } },
+    });
+    expect(json).not.toContain("doing");
   });
 
   it("a decision file tells whom `for:` newly names, then its asker when it's decided", async () => {
