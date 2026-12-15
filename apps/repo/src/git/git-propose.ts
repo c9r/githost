@@ -74,33 +74,13 @@ function propose(
   }
   const row = PullsSql.selectRow(sql, open);
   if (row === undefined) throw new Error("proposal " + String(open) + " gone");
-  if (row.headOid !== p.head) {
-    // As main's newRevision: the new revision is against the base's tip now.
-    const base =
-      RefsSql.select(sql, "refs/heads/" + p.base)?.oid ?? row.baseOid;
-    MergeQueueOps.headMoved(
+  if (row.headOid !== p.head)
+    moveProposal(
       access,
-      MergeQueuePath.domainPath,
       acting,
-      {
-        number: open,
-        head: p.head,
-        base,
-        forced: false,
-        changedPaths: [],
-        keepApprovals:
-          MergeOps.ruleFor(sql, p.base)?.rule.reviews?.dismissStale !== true,
-      },
+      { number: open, head: p.head, pastPaths: p.pastPaths },
       now,
     );
-    PullsActor.enqueueOutdate(context, {
-      numbers: [open],
-      before: row.headOid,
-      after: p.head,
-      forced: false,
-      at: now,
-    });
-  }
   if (p.description !== null)
     IssuesOps.editIssue(
       access,
@@ -111,5 +91,50 @@ function propose(
   return { number: open, created: false };
 }
 
+/**
+ * Move proposal `move.number`'s head to `move.head` as `acting`, in the caller's transaction: a new revision
+ * against the base's tip now (main's newRevision), approvals as the base's rule says, and the
+ * comments the change outdates. A refs/for push's update, and an applied suggestion's.
+ */
+function moveProposal(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  move: Pick<PullsOps.HeadMove, "number" | "head" | "pastPaths">,
+  now: number,
+): void {
+  const { context } = access;
+  const { sql } = context;
+  const { number, head } = move;
+  const row = PullsSql.selectRow(sql, number);
+  if (row === undefined)
+    throw new Error("proposal " + String(number) + " gone");
+  const base =
+    RefsSql.select(sql, "refs/heads/" + row.baseRef)?.oid ?? row.baseOid;
+  MergeQueueOps.headMoved(
+    access,
+    MergeQueuePath.domainPath,
+    acting,
+    {
+      number,
+      head,
+      base,
+      forced: false,
+      act: acting.act,
+      pastPaths: move.pastPaths,
+      changedPaths: [],
+      keepApprovals:
+        MergeOps.ruleFor(sql, row.baseRef)?.rule.reviews?.dismissStale !== true,
+    },
+    now,
+  );
+  PullsActor.enqueueOutdate(context, {
+    numbers: [number],
+    before: row.headOid,
+    after: head,
+    forced: false,
+    at: now,
+  });
+}
+
 export type { Proposal, Proposed };
-export { propose };
+export { moveProposal, propose };

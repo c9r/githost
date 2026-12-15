@@ -1660,7 +1660,10 @@ describe("record: a pushed hook's comment on an issue file", () => {
       };
       const access: Repo.ContextAccess = {
         ...base,
-        context: { ...base.context, ports: { ...base.context.ports, hooks: leaf } },
+        context: {
+          ...base.context,
+          ports: { ...base.context.ports, hooks: leaf },
+        },
       };
       const { sql } = access.context;
       access.context.storage.transactionSync(() =>
@@ -1692,9 +1695,14 @@ describe("record: a pushed hook's comment on an issue file", () => {
       );
       const queued = (type: string) =>
         sql
-          .exec<{ payload: string }>("SELECT payload FROM actor_queue WHERE type = ? ORDER BY messageId", type)
+          .exec<{ payload: string }>(
+            "SELECT payload FROM actor_queue WHERE type = ? ORDER BY messageId",
+            type,
+          )
           .toArray()
-          .map((r) => JSON.parse(r.payload) as PushHooksActor.CommentFileMessage);
+          .map(
+            (r) => JSON.parse(r.payload) as PushHooksActor.CommentFileMessage,
+          );
       const pushedBefore = queued("pushhooks/pushed").length;
       const tip = RefsSql.select(sql, "refs/heads/main")?.oid ?? A;
       await PushHooksActor.receivePushed(access, {
@@ -1709,7 +1717,8 @@ describe("record: a pushed hook's comment on an issue file", () => {
       const files = queued("pushhooks/comment-file");
       // The first as the pusher, who may; the second as a stranger, who may not.
       const [mine, theirs] = files;
-      if (mine === undefined || theirs === undefined) throw new Error("two file comments queued");
+      if (mine === undefined || theirs === undefined)
+        throw new Error("two file comments queued");
       await PushHooksActor.receiveCommentFile(access, mine);
       await PushHooksActor.receiveCommentFile(access, {
         ...theirs,
@@ -1717,9 +1726,18 @@ describe("record: a pushed hook's comment on an issue file", () => {
       });
       return {
         files: files.map((f) => [f.hook, f.number, f.path, f.body]),
-        comments: RecordOps.conversation(access, issue.path, "admin").comments.map((c) => c.path),
+        comments: RecordOps.conversation(
+          access,
+          issue.path,
+          "admin",
+        ).comments.map((c) => c.path),
         loops: queued("pushhooks/pushed").length - pushedBefore,
-        runs: PushHooksSql.selectRuns(sql, 10, null).map((r) => [r.hook, r.event, r.outcome, r.message]),
+        runs: PushHooksSql.selectRuns(sql, 10, null).map((r) => [
+          r.hook,
+          r.event,
+          r.outcome,
+          r.message,
+        ]),
         issue: issue.path,
       };
     });
@@ -1731,7 +1749,14 @@ describe("record: a pushed hook's comment on an issue file", () => {
     expect(out.comments).toHaveLength(1);
     expect(out.loops).toBe(0);
     expect(out.runs).toEqual([
-      ["say", "pushed", "threw", expect.stringMatching(/^couldn't comment on #9999: not an issue; #\d+: /)],
+      [
+        "say",
+        "pushed",
+        "threw",
+        expect.stringMatching(
+          /^couldn't comment on #9999: not an issue; #\d+: /,
+        ),
+      ],
     ]);
   });
 });
@@ -1940,6 +1965,59 @@ describe("pulls: applying suggestions", () => {
     expect(out.head).toBe(out.applied.sha);
     expect(out.pullHead).toBe(out.applied.sha);
     expect(out.calls).toEqual(["blobs", "dirs", "put"]);
+  });
+  it("commits a proposal's suggestion as its next revision, writing no branch (main's refs/for apply)", async () => {
+    const a = "one\ntwo\nthree\n";
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+        ["a.ts", { text: a, oid: await blobOid(a) }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    const B = "b".repeat(40);
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const admin = acting(OWNER, "admin");
+      const n = PullsOps.openProposal(
+        access,
+        admin,
+        { base: "main", topic: "wrap", head: B, title: "Wrap", body: "" },
+        T0 + 20,
+      );
+      const good = PullsOps.commentOnLine(
+        access,
+        admin,
+        n,
+        { path: "a.ts", line: 2, body: "```suggestion\nTWO\n```" },
+        T0 + 30,
+      ).commentId;
+      const sql = access.context.sql;
+      const before = PullsSql.selectRow(sql, n)?.revision ?? 0;
+      const branches = () =>
+        RefsSql.selectMany(sql, { prefix: "refs/heads/", after: "", limit: 10 })
+          .map((r) => r.name)
+          .join(",");
+      const refsBefore = branches();
+      const applied = await PullsSuggest.applySuggestions(access, owner(), n, {
+        ids: [good],
+      });
+      return {
+        before,
+        applied,
+        revision: PullsSql.selectRow(sql, n)?.revision,
+        pullHead: PullsSql.selectRow(sql, n)?.headOid,
+        refsBefore,
+        refsAfter: branches(),
+      };
+    });
+    expect(out.applied.revision).toBe(out.before + 1);
+    expect(out.revision).toBe(out.before + 1);
+    expect(out.pullHead).toBe(out.applied.sha);
+    expect(out.applied.sha).not.toBe("b".repeat(40));
+    expect(out.refsAfter).toBe(out.refsBefore);
   });
 });
 
