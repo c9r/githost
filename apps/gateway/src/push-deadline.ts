@@ -30,11 +30,19 @@ export type Watched<T> =
 /**
  * Run `call` with `body` passed through a watch: the call is abandoned (its signal aborted) once
  * `stallMs` pass with no chunk of the body taken and no answer. → its result, or the stall.
+ *
+ * `length`, the body's declared length, goes on with it (a FixedLengthStream), so the engine is
+ * sent a Content-Length, as it was before the watch. A body the watch made chunked broke
+ * githost.ai's pushes (2026-12-15): the engine's server (tiny_http) left an unread chunked body's
+ * end in the connection, and the next call on it, of any kind, got a bare 400. The engine now
+ * reads every body to its end (crates/engine answer), and engines still running the earlier image
+ * are kept safe by this.
  */
 export async function watchedEngineCall<T>(
   body: ReadableStream<Uint8Array>,
   call: (body: ReadableStream<Uint8Array>, signal: AbortSignal) => Promise<T>,
   stallMs: number = ENGINE_STALL_MS,
+  length: number | null = null,
 ): Promise<Watched<T>> {
   const abort = new AbortController();
   let commands: Commands | null = null;
@@ -75,9 +83,13 @@ export async function watchedEngineCall<T>(
       },
     }),
   );
+  const sent =
+    length === null
+      ? watched
+      : watched.pipeThrough(new FixedLengthStream(length));
   arm();
   try {
-    const answered = call(watched, abort.signal).then((v) => ({ ok: v }));
+    const answered = call(sent, abort.signal).then((v) => ({ ok: v }));
     const won = await Promise.race([answered, stall]);
     if (won === "stalled") {
       // The abandoned call ends with the abort, or never: either way, nobody waits on it.
