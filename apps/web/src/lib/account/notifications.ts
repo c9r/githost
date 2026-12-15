@@ -94,6 +94,7 @@ export async function notificationSettings(
     s.budget.spend("inbox mutes");
     s.budget.spend("inbox watches");
     return Promise.all([
+      // pushInfo makes no call: it answers from the VAPID key above.
       p.pushInfo(),
       p.pushDevices(),
       InboxClient.mutes(access, ref, { cursor: null, limit: MUTES_LISTED }),

@@ -4,9 +4,10 @@
 // GitHub does), pending invitations, teams, a team's members, and a team's grant on a repository.
 // Logins become account ids through the directory; ids become logins the same way.
 //
-// Bounds, in subrequests: the reads are each 1 to 2 (the Tenant, then the directory's names, at
-// most one page of them), and settingsPeople's three 4 (the Tenant's three, one naming); each action is 1 to 3 (the directory's id for a login or a repository,
-// the team's id for its slug, then the Tenant).
+// Bounds, in subrequests: settingsPeople 4 with a team (the Tenant's members, invitations and the
+// team's members, then one directory naming of them all), 3 without; ownerCount and teamIdOf 1
+// each; each action 1 to 3 (the directory's id for a login or a repository, the team's id for its
+// slug, then the Tenant).
 
 import * as Tenant from "@githost/repo/tenant";
 import {
@@ -195,6 +196,8 @@ export async function settingsPeople(
 ): Promise<{
   members: KeyPage<OrgMember>;
   invites: OrgInvite[];
+  /** The Tenant had more invitations than one read lists (org and repository ones together). */
+  invitesMore: boolean;
   team: { items: OrgMember[]; next: number | null } | null;
 }> {
   const [m, i, t] = await Promise.all([
@@ -214,6 +217,7 @@ export async function settingsPeople(
   return {
     members: membersNamed(m, n),
     invites: invitesNamed(i, logins),
+    invitesMore: i.more,
     team: t === null ? null : teamNamed(t, logins),
   };
 }
