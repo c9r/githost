@@ -3,9 +3,12 @@
 // client exchanges its code with PKCE, its access token verifies as a connector for mcp only, refresh
 // tokens rotate with one grace retry, a replayed code or refresh token revokes the grant, and Settings
 // → Connections lists and ends it.
-import { SELF, env } from "cloudflare:test";
+import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
+import type { AccountDomain } from "../../src/account/account-domain.ts";
+import { endAccount } from "../../src/account/account-ops.ts";
+import * as AccountSql from "../../src/account/account-sql.ts";
 import { s256 } from "../../src/connector/connector-ops.ts";
 import { CLIENT_ID, CLIENT_REDIRECT, LYING_CLIENT_ID } from "../fake-client.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
@@ -272,6 +275,46 @@ describe("connecting an OAuth client to mcp", () => {
     });
     expect(ended.status).toBe(204);
     expect((await verify(access, ["mcp"])).status).toBe(401);
+  });
+
+  it("ends every connection with the account, for good", async () => {
+    const pair = await exchangeCode(await approvedCode());
+    const access = String(field(pair.body, "access_token"));
+    const refreshToken = String(field(pair.body, "refresh_token"));
+    expect((await verify(access, ["mcp"])).status).toBe(200);
+
+    const stub = env.AccountDomain.getByName(
+      Account.objectName({ accountId: ACCOUNTS.person }),
+    );
+    const standing = await runInDurableObject(
+      stub,
+      (instance: AccountDomain, state: DurableObjectState) => {
+        const context = instance.context;
+        if (context === undefined) throw new Error("the account isn't open");
+        const now = Date.now();
+        endAccount(context, { revokedAt: now }, now);
+        // Reopened, as a restore would (verify reads the row back first): nothing of the
+        // connection comes back with it.
+        AccountSql.update(state.storage.sql, {
+          accountId: ACCOUNTS.person,
+          revokedAt: null,
+        });
+        return state.storage.sql
+          .exec(
+            "SELECT id FROM ConnectorGrant WHERE revokedAt IS NULL UNION ALL " +
+              "SELECT hash FROM ConnectorToken WHERE revokedAt IS NULL",
+          )
+          .toArray().length;
+      },
+    );
+    expect(standing).toBe(0);
+    expect((await verify(access, ["mcp"])).status).toBe(401);
+    const refreshed = await tokenCall({
+      grant_type: "refresh_token",
+      refresh_token: refreshToken,
+    });
+    expect(refreshed.status).toBe(400);
+    expect(field(refreshed.body, "error")).toBe("invalid_grant");
   });
 
   it("sends a declined consent back to the client with access_denied", async () => {
