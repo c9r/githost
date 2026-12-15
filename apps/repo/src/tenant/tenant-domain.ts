@@ -26,6 +26,8 @@ import {
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
+import * as QueueOps from "@githost/lib/queue-ops";
+import * as QueueSql from "@githost/lib/queue-sql";
 import {
   actingAgent,
   isService,
@@ -53,6 +55,7 @@ import {
   type Role,
   type Via,
 } from "./reach/reach.ts";
+import * as RetentionSql from "./retention/retention-sql.ts";
 import * as ReviewsOps from "./reviews/reviews-ops.ts";
 import * as ReviewsSql from "./reviews/reviews-sql.ts";
 import * as TenantAuth from "./tenant-auth.ts";
@@ -71,6 +74,7 @@ import {
   requiredIntParam,
   type Json,
 } from "./tenant-parse.ts";
+import * as Messages from "./tenant-messages.ts";
 import { TENANT_ROUTES } from "./tenant-routes.ts";
 import * as TenantSql from "./tenant-sql.ts";
 import * as Tenant from "./tenant.ts";
@@ -80,6 +84,7 @@ import type * as Usage from "./usage/usage.ts";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
+  ...QueueSql.migrations,
   ...TenantSql.migrations,
   ...DirectorySql.migrations,
   ...ReachSql.migrations,
@@ -87,6 +92,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...FeedSql.migrations,
   ...ReviewsSql.migrations,
   ...UsageSql.migrations,
+  ...RetentionSql.migrations,
 ];
 
 /** One page of a principal's list: 100, as every Tenant page. */
@@ -292,6 +298,27 @@ class TenantDomain extends DurableObject<Env> {
       return toHttpErrorResponse(error);
     } finally {
       if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
+      // Arm the alarm from the queue (backend-actor): what a request queued runs after it.
+      if (this.context !== undefined)
+        await QueueOps.scheduleNextAlarm(this.context, Date.now());
+    }
+  }
+
+  /** The alarm: the actor queue's drain, one message at a time. */
+  override async alarm(): Promise<void> {
+    const context = this.initContext();
+    if (context === undefined) return;
+    try {
+      await QueueOps.drain<Tenant.Context, Messages.Message>(context, {
+        entity: "tenant:t" + String(context.entity.tenantId),
+        receive: Messages.receive,
+        policies: Messages.policies,
+        budgetLeft: () => Number.POSITIVE_INFINITY,
+        retryAfter: (attempts, retry) =>
+          Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
+      });
+    } finally {
+      await QueueOps.scheduleNextAlarm(context, Date.now());
     }
   }
 
@@ -309,6 +336,7 @@ class TenantDomain extends DurableObject<Env> {
       storage: this.ctx.storage,
       sql: this.ctx.storage.sql,
       entity,
+      activeStream: undefined,
     };
     return this.context;
   }
@@ -334,6 +362,7 @@ class TenantDomain extends DurableObject<Env> {
     const key = route.method + " " + route.path;
     if (key === "POST /") return this.construct(request);
     if (key === "DELETE /") {
+      await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       this.context = undefined;
       return noContent();

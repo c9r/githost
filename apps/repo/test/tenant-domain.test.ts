@@ -8,7 +8,8 @@
 // in a few calls.
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import type { DurableObjectState } from "@cloudflare/workers-types";
+import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
+import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { IssuerName, Principal } from "@githost/lib/claims";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
@@ -1770,5 +1771,166 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect((await call(t, "GET", "/feed/agents", as("stranger"))).status).toBe(
       404,
     );
+  });
+});
+
+describe("retention", () => {
+  beforeEach(buildWorld);
+
+  const DAY = 24 * 3600_000;
+  const orgStream = { kind: "repo" as const, id: REPOS.orgRepo };
+
+  /** Run `fn` against the org Tenant's storage, then its alarm with everything due now. */
+  async function inOrg<T>(fn: (sql: SqlStorage) => T): Promise<T> {
+    return runInDurableObject(
+      env.TenantDomain.getByName(tenantName("org")),
+      (_i: unknown, state: DurableObjectState) => fn(state.storage.sql),
+    );
+  }
+
+  async function runDue(): Promise<void> {
+    await runInDurableObject(
+      env.TenantDomain.getByName(tenantName("org")),
+      async (instance: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        await instance.alarm();
+      },
+    );
+  }
+
+  it("queues a prune a day after something prunable arrives, and only one", async () => {
+    const t = tenantName("org");
+    const before = Date.now();
+    await deliver(t, orgStream, [
+      {
+        type: "feed/event",
+        seq: 2,
+        at: before,
+        repoId: REPOS.orgRepo,
+        actorId: A.person,
+        kind: "issues.opened",
+        payload: {},
+        involved: [],
+      },
+      {
+        type: "feed/event",
+        seq: 3,
+        at: before,
+        repoId: REPOS.orgRepo,
+        actorId: A.person,
+        kind: "issues.closed",
+        payload: {},
+        involved: [],
+      },
+    ]);
+    const queued = await inOrg((sql) =>
+      sql
+        .exec<{ type: string; scheduled: number }>(
+          "SELECT type, scheduled FROM actor_queue",
+        )
+        .toArray(),
+    );
+    expect(queued.map((q) => q.type)).toEqual(["retention/prune"]);
+    expect(queued[0]?.scheduled).toBeGreaterThanOrEqual(before + DAY);
+  });
+
+  it("prunes what's older than 90 days, moves the window, and keeps open reviews", async () => {
+    const t = tenantName("org");
+    const old = Date.now() - 100 * DAY;
+    const fresh = Date.now();
+    await deliver(t, orgStream, [
+      {
+        type: "feed/event",
+        seq: 2,
+        at: old,
+        repoId: REPOS.orgRepo,
+        actorId: A.person,
+        kind: "issues.opened",
+        payload: {},
+        involved: [],
+      },
+      {
+        type: "feed/event",
+        seq: 3,
+        at: fresh,
+        repoId: REPOS.orgRepo,
+        actorId: A.person,
+        kind: "issues.closed",
+        payload: {},
+        involved: [],
+      },
+      {
+        type: "review/upsert",
+        seq: 4,
+        at: old,
+        entry: {
+          repoId: REPOS.orgRepo,
+          number: 1,
+          kind: "issue",
+          state: "closed",
+          title: "old and closed",
+          authorId: A.person,
+          involved: [],
+          updatedAt: old,
+        },
+      },
+      {
+        type: "review/upsert",
+        seq: 5,
+        at: old,
+        entry: {
+          repoId: REPOS.orgRepo,
+          number: 2,
+          kind: "issue",
+          state: "open",
+          title: "old and open",
+          authorId: A.person,
+          involved: [],
+          updatedAt: old,
+        },
+      },
+    ]);
+    await runDue();
+    const left = await inOrg((sql) => ({
+      events: sql
+        .exec<{ kind: string }>("SELECT kind FROM feed_events ORDER BY seq")
+        .toArray()
+        .map((r) => r.kind),
+      reviews: sql
+        .exec<{ title: string }>("SELECT title FROM reviews")
+        .toArray()
+        .map((r) => r.title),
+      queued: sql
+        .exec<{ type: string }>("SELECT type FROM actor_queue")
+        .toArray()
+        .map((r) => r.type),
+    }));
+    expect(left).toEqual({
+      events: ["issues.closed"],
+      reviews: ["old and open"],
+      // Something's still held: the next prune is a day away.
+      queued: ["retention/prune"],
+    });
+    const gone = await call(t, "GET", "/feed/events?cursor=2", as("person"));
+    expect(gone.status).toBe(410);
+    expect(
+      (await call(t, "GET", "/feed/events?cursor=3", as("person"))).status,
+    ).toBe(200);
+  });
+
+  it("keeps an event it couldn't apply, acked past", async () => {
+    const t = tenantName("org");
+    expect(
+      await deliver(t, orgStream, [
+        { type: "repo/renamed", seq: 2, at: 0, repoId: 999, name: "elsewhere" },
+      ]),
+    ).toEqual({ acked: 2, refused: [2] });
+    const rejected = await inOrg((sql) =>
+      sql
+        .exec<{ seq: number; event: string }>("SELECT seq, event FROM rejected")
+        .toArray(),
+    );
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]?.event).toContain('"elsewhere"');
   });
 });
