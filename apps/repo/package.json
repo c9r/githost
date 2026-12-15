@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./code-client": "./src/code/code-client.ts",
     "./inbox": "./src/inbox/index.ts",
     "./issues": "./src/issues/issues.ts",
     "./issues-client": "./src/issues/issues-client.ts",

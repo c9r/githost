@@ -12,6 +12,7 @@
 import type { CodeActions } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import { codeGrant } from "../code/code-ops.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as MergeOps from "./merge-ops.ts";
 import * as MergeOwners from "./merge-owners.ts";
@@ -108,16 +109,14 @@ async function receiveMergeCompute(
   const { context } = access;
   const params = MergeOps.computeParams(access, message.number);
   if (params === null) return;
-  const answer = await context.ports.engine.code(
-    "mergeability",
-    {
-      ours: params.tip,
-      theirs: params.head,
-      owners: params.owners,
-      size: true,
-    },
-    "code",
-  );
+  const answer = await context.ports.engine.code<
+    CodeActions["mergeability"]["answer"]
+  >(await codeGrant(context, null), "mergeability", {
+    ours: params.tip,
+    theirs: params.head,
+    owners: params.owners,
+    size: true,
+  });
   if (!answer.ok) {
     MergeOps.recordCheck(
       access,
