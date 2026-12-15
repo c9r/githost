@@ -1865,6 +1865,8 @@ export class RepoDomain {
           head: p.head.oid,
           tip: p.base.oid,
           bypassed: [],
+          // main merges through its queue; the stand-in says so for #2, the queued one, and leaves the
+          // others' boxes as their own tests read them.
           blockers: conflict
             ? [
                 {
@@ -1874,14 +1876,24 @@ export class RepoDomain {
                   scope: "pull",
                 },
               ]
-            : [],
+            : p.number === 2
+              ? [
+                  {
+                    rule: "merge_queue",
+                    reason: "merge queue required",
+                    hint: "main merges through its merge queue: add the pull request to it",
+                    scope: "you",
+                  },
+                ]
+              : [],
           failing: [],
           mergeableState: conflict ? "dirty" : "clean",
           methods: { merge: clean, squash: clean, rebase: clean },
         },
         allowed: ["merge", "squash", "rebase"],
         autoMerge: null,
-        canMerge: !conflict,
+        // Through the queue, not by this caller (the merge_queue blocker is scope "you").
+        canMerge: !conflict && p.number !== 2,
         canAutoMerge: true,
       });
     }
@@ -2802,7 +2814,30 @@ export class RepoDomain {
       const p = pulls.find((x) => x.number === Number(one[1]));
       return p === undefined
         ? json({ error: "no such pull request" }, 404)
-        : json({ ...p, autoMerge: null, queue: null, queueRequired: false });
+        : json({
+            ...p,
+            autoMerge: null,
+            // #2 is first in main's queue, its entry as /merge-queue lists it.
+            ...(p.number === 2
+              ? {
+                  queue: { position: 1, state: "queued", enqueuedAt: now - H },
+                  queueEntry: {
+                    number: 2,
+                    title: "Document the parse API",
+                    author: { accountId: ADA, ownerId: null },
+                    base: "main",
+                    position: 1,
+                    state: "QUEUED",
+                    enqueuer: { accountId: ADA, ownerId: null },
+                    jump: false,
+                    enqueuedAt: now - H,
+                    head: oid(0xa2),
+                    group: null,
+                  },
+                  queueRequired: true,
+                }
+              : { queue: null, queueEntry: null, queueRequired: false }),
+          });
     }
     if (url.pathname === "/refs") {
       // A page of refs under the prefix, by name, as repo pages them: past `limit`, `next` names the last.

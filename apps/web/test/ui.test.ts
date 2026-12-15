@@ -1521,6 +1521,17 @@ void describe("server rendering", () => {
     );
     assert.doesNotMatch(page, /queued by/);
     assert.equal((await get("docs")).status, 404);
+    // The queued pull's own page reads its entry from GET /pulls/:n: its place, linked to the queue.
+    const own = (
+      await (
+        await fetch(`${base}/acceptance/atlas/pull/2`, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text()
+    )
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ");
+    assert.match(own, /In the merge queue · 1st in line for main/);
   });
 
   void test("an issue file is repo's record conversation, and its forms commit against the blob the page showed", async () => {
