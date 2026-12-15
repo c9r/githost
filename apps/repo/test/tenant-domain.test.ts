@@ -3242,12 +3242,13 @@ describe("acceptance's grants in bulk", () => {
   };
   const path = "/reach/access/" + String(REPOS.orgRepo);
 
-  it("grants writers and readers at once, and again changes nothing", async () => {
+  it("grants admins, writers and readers at once, and again changes nothing", async () => {
     const t = tenantName("org");
     const body = {
       grants: [
         { id: A.member, role: "write" },
         { id: A.stranger, role: "read" },
+        { id: A.orgAgent, role: "admin" },
       ],
     };
     await ok(t, "POST", path, api, body);
@@ -3255,17 +3256,18 @@ describe("acceptance's grants in bulk", () => {
     expect(
       await ok(t, "POST", "/reach/roles", repoSvc("authorize"), {
         repos: [REPOS.orgRepo],
-        accounts: [A.member, A.stranger],
+        accounts: [A.member, A.stranger, A.orgAgent],
       }),
     ).toEqual({
       roles: [
         { repoId: REPOS.orgRepo, accountId: A.member, role: "write" },
         { repoId: REPOS.orgRepo, accountId: A.stranger, role: "read" },
+        { repoId: REPOS.orgRepo, accountId: A.orgAgent, role: "admin" },
       ],
     });
   });
 
-  it("refuses more than 100, a role other than write or read, and any other caller", async () => {
+  it("refuses more than 100, a role other than admin, write or read, and any other caller", async () => {
     const t = tenantName("org");
     const many = Array.from({ length: 101 }, (_, i) => ({
       id: 2 ** 40 + 100 + i,
@@ -3277,7 +3279,7 @@ describe("acceptance's grants in bulk", () => {
     expect(
       (
         await call(t, "POST", path, api, {
-          grants: [{ id: A.stranger, role: "admin" }],
+          grants: [{ id: A.stranger, role: "maintain" }],
         })
       ).status,
     ).toBe(400);
@@ -5254,7 +5256,15 @@ describe("the feed and reviews, as a reader sees them", () => {
     ]);
     expect(await ok(t, "GET", "/feed/agents", as("person"))).toEqual({
       agents: [
-        { agentId: A.agent, events: 1, lastAt: T0, lastPushAt: null, repos: 0 },
+        {
+          agentId: A.agent,
+          events: 1,
+          lastAt: T0,
+          lastPushAt: null,
+          repos: 0,
+          shared: [],
+          sharedMore: false,
+        },
       ],
     });
     // A grant and a push show; asked for a page of ids, any that isn't the owner's agent is left out.
@@ -5295,6 +5305,11 @@ describe("the feed and reviews, as a reader sees them", () => {
           lastAt: T0 + 5,
           lastPushAt: T0 + 5,
           repos: 1,
+          // Named, with its grant, where the reader sees it (main's /agents rows).
+          shared: [
+            { repoId: REPOS.personRepo, name: "mona/kiosk", role: "writer" },
+          ],
+          sharedMore: false,
         },
       ],
     });
@@ -5311,8 +5326,11 @@ describe("the feed and reviews, as a reader sees them", () => {
         );
       },
     );
+    // Counted, but not named: it isn't here.
     expect(await ok(t, "GET", "/feed/agents", as("person"))).toMatchObject({
-      agents: [{ agentId: A.agent, repos: 2 }],
+      agents: [
+        { agentId: A.agent, repos: 2, shared: [{ name: "mona/kiosk" }] },
+      ],
     });
     expect(
       (await call(t, "GET", "/feed/agents?ids=x", as("person"))).status,

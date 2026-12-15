@@ -56,12 +56,24 @@ export interface GhCtx {
   /** This run's suffix: every repository's name, and every principal's. */
   R: string;
   BASE: string;
+  /** True on the split system (`--system`), false on main's gateway. */
+  SYSTEM: boolean;
   PORT: number;
   GH_VERSION: string;
   /** This run's scratch directory. */
   tmp: string;
   /** A call to the host as the administrator; the body is as `T` says. */
   admin: <T = unknown>(
+    method: string,
+    path: string,
+    body?: unknown,
+  ) => Promise<T>;
+  /**
+   * A call as the repository's administrator: the acceptance token on main's gateway, `agent` on
+   * the split system, where it must be among the repository's `admins`.
+   */
+  repoAdmin: <T = unknown>(
+    agent: Agent,
     method: string,
     path: string,
     body?: unknown,

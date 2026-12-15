@@ -53,7 +53,7 @@ const ACCEPTANCE_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: 4,
     summary:
-      "ACCEPTANCE_TOKEN, then the writers and readers by login, one directory query (≤1); repo's POST /repos (1); their grants, one Tenant POST /reach/access/:repoId, tried once more if it fails (≤2). 201 {url}; 502 when granting fails twice; 400 invalid name or lists, 422 unknown names (nothing made), 409 repo exists.",
+      "ACCEPTANCE_TOKEN, then the admins, writers and readers by login, one directory query (≤1); repo's POST /repos (1); their grants, one Tenant POST /reach/access/:repoId, tried once more if it fails (≤2). 201 {url}; 502 when granting fails twice; 400 invalid name or lists, 422 unknown names (nothing made), 409 repo exists.",
   },
   {
     aspect: "acceptance",
@@ -96,6 +96,15 @@ const ADMIN_ROUTES: readonly Route[] = [
   },
   {
     aspect: "admin",
+    method: "POST",
+    path: "/api/admin/accounts/:login/identities",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{provider, issuer, subject, email?, createdAt?, lastUsedAt?}: a person's sign-in identity restored from a backup (scripts/backup.ts), checked here (400), then auth's POST /service/signin/accounts/:login/identities with S(api, admin) for the caller (1), which checks they're a site administrator. 201 {provider, subject, status: linked}, 200 already theirs; 404 for no such person; 409 when it signs in as another account, or they have as many as they may.",
+  },
+  {
+    aspect: "admin",
     method: "PUT",
     path: "/api/admin/repos/:repo/grants/:login",
     accepts: [raw],
@@ -129,6 +138,15 @@ const ADMIN_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "Reclaim's state, for measurements and operators, after the caller and auth's site-admin (1): the directory's repository (1), repo's GET /packs/reclaim with S(api, reclaim-state) for the caller (1). 200 {packs (the first 200, oldest first, each with what the last scan found), packs_total, bytes_total, live_total, scanned_at, due_at, job, collect, cap, error, why}; 404 for no such repository.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
+    path: "/api/admin/repos/:repo/check",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The read-only connectivity check, after the caller and auth's site-admin (1): ?id= must match ^[A-Za-z0-9-]{1,64}$ (400); the directory's repository (1); repo's POST /packs/check (no id: starts one) or GET /packs/check/:id with S(api, check) for the caller (1). 202 {id, running} while it runs; 200 {objects, roots, missing_total, complete, missing} or {id, error} once it ends; 200 {id: null, empty} for a repository storing nothing; 404 for no such repository or check; 409 while another pack job runs.",
   },
   {
     aspect: "admin",
@@ -297,7 +315,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "{name?, description?, homepage?, private?, visibility?, default_branch?}: the Repo edits it on the caller's seal (members:admin; an existing default branch, a fork's visibility and the acceptance org's privacy are its), answered as GitHub's repository; another field 422: rest editRepo (≤4).",
+      "{name?, description?, homepage?, private?, visibility?, default_branch?, has_issues?, has_projects?, has_wiki?, archived?, allow_merge_commit?, allow_squash_merge?, allow_rebase_merge?, allow_auto_merge?, delete_branch_on_merge?}: the Repo edits it on the caller's seal (members:admin; an existing default branch, a fork's visibility and the acceptance org's privacy are its), answered as GitHub's repository; another field 422: rest editRepo (≤4).",
   },
   {
     aspect: "rest",
@@ -629,6 +647,42 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 1,
     summary:
       "Decline, as the invitee: the inviting Tenant's DELETE /reach/invitations/:inviteId (rest declineReceivedInvitation, 1). 204; 404 for someone else's or no invitation.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/check-suites/:check_suite_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "GitHub's check suite, its status and conclusion from its newest checks: the repository (1), the Repo's GET /ci/suites/:id (checks:read) (1), its creator's name (1) (rest getCheckSuite). 404 none.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/commits/:ref/check-suites",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "GitHub's {total_count, check_suites} for a commit, at most 100: the repository (1), the Repo's GET /ci/commits/:oid/suites (checks:read) (1), their creators' names (1) (rest listCommitCheckSuites). `ref` is a full commit sha; a branch name is refused 422.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/jobs/:job_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's workflow job, with ours (`log`: complete, parts, live_url): the repository (1), the Repo's GET /ci/jobs/:id (actions:read) (1) (rest getJob). 404 for no such job, or a check run that isn't one.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/jobs/:job_id/logs/live",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Ours, main's live log: ?after=<part> (0), a running job's log from that part, at most six parts as one text, {job_id, status, complete, parts, next, text}; read on from next until complete: the repository (1), the Repo's GET /ci/jobs/:id/log/live (actions:read) (1), whose engine call reads the parts (1) (rest getJobLogsLive). 422 for an after that isn't a part number; 410 once the log expired.",
   },
   {
     aspect: "rest",
@@ -1169,6 +1223,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/push-hooks",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?per_page=&before=: githost's push hooks (docs/using/hooks.md): the registration, the day's registrations, and the newest runs (per_page 1..100, default 30; before a run id, else 422), Link's next on the last run: the repository (1), the Repo's GET /push-hooks, which checks contents:read (1) (rest listPushHooks).",
+  },
+  {
+    aspect: "rest",
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/provenance/sessions",
     accepts: [raw],
@@ -1511,6 +1574,33 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/board/columns",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?project=<path>, {value, before?}: a board column added before `before` (else before the closed one), one commit of the project's schema file by the caller: rest changeColumns (≤2), the Repo's POST /record/board/columns. 201 Record.ColumnsWritten; 401 anonymous; 403 no push there; 404 no project; 409 the record catching up; 422 a value taken or not a word. Also at /record/board/columns, main's older path.",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/repos/:owner/:repo/board/columns/:value",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?project=<path>, {value?, color?, description? (≤200), limit? (1 to 10,000)}, null clearing a detail: the column renamed (its issues moved, ≤50) and its details set, one commit by the caller: rest changeColumns (≤2). Record.ColumnsWritten; 404 no such column; 422 invalid details, or issues of the column on other branches. Also at /record/board/columns/:value.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/board/columns/:value",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?project=<path>: an empty column deleted, with its look, one commit by the caller: rest changeColumns (≤2). Record.ColumnsWritten; 404 no such column; 422 the last (closed) column, or an issue file in it on any branch. Also at /record/board/columns/:value.",
+  },
+  {
+    aspect: "rest",
     method: "GET",
     path: "/api/repos/:owner/:repo/projects",
     accepts: [raw, anonymous],
@@ -1732,6 +1822,15 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "A job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log (1), which stores it through the engine and answers the job, its log stored. 413 past the engine's cap, 403 another dispatch's job.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "Live part `seq` (0, 1, …) of a running job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log/parts/:seq (1), which counts it at the Repo and stores it through the engine (its own 2). 204; 413 past a MiB, 409 once the whole log is stored, 422 past 1000 parts. No runner sends parts yet: githost's runner uploads the whole log when the job ends.",
   },
 ];
 

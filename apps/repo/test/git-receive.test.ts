@@ -12,6 +12,8 @@ import type {
   SqlStorage,
 } from "@cloudflare/workers-types";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import type { HooksService } from "@githost/hooks/client";
+import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import type {
   CodeAction,
   CodeActions,
@@ -402,6 +404,7 @@ async function push(
   atomic = false,
   pushOptions: readonly string[] = [],
   declared: number | null = 2048,
+  hooks?: HooksService,
 ): Promise<unknown> {
   const head: ReceiveHead = {
     repo: { owner: "acme", name },
@@ -422,7 +425,7 @@ async function push(
       body: await new Response(body).arrayBuffer(),
     }),
     env,
-    { engine },
+    { engine, ...(hooks === undefined ? {} : { hooks }) },
   );
   expect(res.status).toBe(200);
   const lines = new TextDecoder()
@@ -2127,6 +2130,371 @@ describe("RepoService POST /git/receive", () => {
       })),
     ).toEqual({ main: undefined, garbage: [{ reason: "receive expired" }] });
     expect(r.tenant.settles.map((s) => s.bytes)).toEqual([0]);
+  });
+});
+
+describe("push hooks on a push", () => {
+  const MAIN = "refs/heads/main";
+  const REGISTER = "e".repeat(40);
+  const GITHOST_TREE = "f".repeat(40);
+  const HOOK = {
+    name: "no-secrets",
+    event: "push",
+    ref: null,
+    paths: ["**"],
+    content: false,
+    partial: false,
+    catches: false,
+  };
+
+  /** The hooks leaf: answers per route, and every call it took. */
+  function fakeLeaf(answers: {
+    register?: unknown;
+    push?: (input: { refs: { ref: string; hooks: number[] }[] }) => unknown;
+  }): { leaf: HooksService; calls: { path: string; body: { code: string; input?: unknown } }[] } {
+    const calls: { path: string; body: { code: string; input?: unknown } }[] = [];
+    return {
+      calls,
+      leaf: {
+        fetch: async (url, init) => {
+          const path = new URL(url).pathname;
+          const body = JSON.parse(init.body) as {
+            code: string;
+            input?: { refs: { ref: string; hooks: number[] }[] };
+          };
+          calls.push({ path, body });
+          const result =
+            path === "/register"
+              ? answers.register
+              : path === "/push" && answers.push !== undefined && body.input !== undefined
+                ? answers.push(body.input)
+                : undefined;
+          const answer =
+            result === "timeout"
+              ? { ran: false, why: "timeout", message: "timed out after 5 s", ms: 5000 }
+              : { ran: true, result, ms: 7 };
+          return { ok: true, status: 200, json: async () => answer };
+        },
+      },
+    };
+  }
+
+  /** The engine's answer for a push to main that brings register.ts. */
+  const registering = (h: EngineReceiveHead, outside = false) =>
+    stored(h, {
+      hooks: {
+        githost: {
+          ref: MAIN,
+          tree: GITHOST_TREE,
+          outside,
+          register: { oid: REGISTER, source: "export default (h: unknown) => h;" },
+        },
+      },
+    });
+
+  /** A repository whose main registered HOOK, by an admin's push. */
+  async function registered() {
+    const r = await repository("private");
+    r.tenant.role = "admin";
+    const { leaf } = fakeLeaf({ register: { hooks: [HOOK] } });
+    const { engine } = fakeEngine((h) => registering(h));
+    const got = JSON.stringify(
+      await push(
+        await pushClaim(OWNER),
+        r.name,
+        [{ ref: MAIN, old: ZERO_OID, new: A }],
+        engine,
+        false,
+        [],
+        2048,
+        leaf,
+      ),
+    );
+    expect(got).toContain('"ok":true');
+    r.tenant.role = "write";
+    return r;
+  }
+
+  it("registers an admin's register.ts with the update that brings it, stripped, and counts it", async () => {
+    const r = await repository("private");
+    r.tenant.role = "admin";
+    const { leaf, calls } = fakeLeaf({ register: { hooks: [HOOK] } });
+    const { engine } = fakeEngine((h) => registering(h));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: MAIN, old: ZERO_OID, new: A }],
+      engine,
+      false,
+      [],
+      2048,
+      leaf,
+    );
+    expect(calls.map((c) => c.path)).toEqual(["/register"]);
+    // Stripped to JavaScript: the type annotation is gone.
+    expect(calls[0]?.body.code).not.toContain(": unknown");
+    const stored = await sql(r.repoId, (s) => ({
+      reg: PushHooksSql.selectRegistration(s),
+      day: PushHooksSql.selectRegistering(s, Date.now()),
+    }));
+    expect(stored.reg?.registration).toEqual({
+      tree: GITHOST_TREE,
+      bundle: REGISTER,
+      hooks: [{ module: "register.ts", ...HOOK }],
+      builtins: { "keep-comments": null },
+    });
+    expect(stored.day.count).toBe(1);
+  });
+
+  it("judges a writer's push by the registration: the matchers go to the engine, a refusal refuses the ref and is recorded", async () => {
+    const r = await registered();
+    const { leaf, calls } = fakeLeaf({
+      push: (input) =>
+        input.refs.map((x) => ({
+          ref: x.ref,
+          verdict: { refuse: "a secret in x.env", by: "no-secrets" },
+          runs: [{ hook: "no-secrets", outcome: "refuse", message: "a secret in x.env", ms: 3 }],
+          logs: ["looked at 1 file"],
+        })),
+    });
+    const fe = fakeEngine((h) =>
+      stored(h, {
+        hooks: {
+          refs: [
+            {
+              ref: "refs/heads/topic",
+              changes: [{ path: "x.env", status: "A", new_oid: B, m: [0] }],
+            },
+          ],
+        },
+      }),
+    );
+    const got = (await push(
+      await pushClaim(OTHER),
+      r.name,
+      [{ ref: "refs/heads/topic", old: ZERO_OID, new: B }],
+      fe.engine,
+      false,
+      [],
+      2048,
+      leaf,
+    )) as { report: { refs: unknown[]; messages?: string[] } };
+    expect(fe.calls[0]?.head.hooks).toEqual({ m: [{ p: ["**"], c: false, b: false }] });
+    expect(calls.map((c) => c.path)).toEqual(["/push"]);
+    expect(got.report.refs).toEqual([
+      { ref: "refs/heads/topic", error: "refused by hook no-secrets" },
+    ]);
+    // The hook's logs, then its refusal (main's order).
+    expect(got.report.messages).toEqual([
+      "register.ts: looked at 1 file",
+      "register.ts's hook no-secrets refused refs/heads/topic:",
+      "  a secret in x.env",
+    ]);
+    const after = await sql(r.repoId, (s) => ({
+      ref: RefsSql.select(s, "refs/heads/topic"),
+      runs: PushHooksSql.selectRuns(s, 10, null),
+    }));
+    expect(after.ref).toBeUndefined();
+    expect(after.runs.map((x) => [x.agent, x.hook, x.outcome])).toEqual([
+      ["other", "no-secrets", "refuse"],
+    ]);
+  });
+
+  it("refuses a push whose hooks time out, failing closed", async () => {
+    const r = await registered();
+    const { leaf } = fakeLeaf({ push: () => "timeout" });
+    const fe = fakeEngine((h) =>
+      stored(h, {
+        hooks: {
+          refs: [{ ref: "refs/heads/topic", changes: [{ path: "a", status: "A", m: [0] }] }],
+        },
+      }),
+    );
+    const got = JSON.stringify(
+      await push(
+        await pushClaim(OTHER),
+        r.name,
+        [{ ref: "refs/heads/topic", old: ZERO_OID, new: B }],
+        fe.engine,
+        false,
+        [],
+        2048,
+        leaf,
+      ),
+    );
+    expect(got).toContain('"error":"refused: register.ts failed"');
+    expect(got).toContain("the hooks timed out after 5 s");
+  });
+
+  it("takes -o githost.hooks=skip from an admin only, refusing a writer's or any other value before reserving", async () => {
+    const r = await registered();
+    const reservedBefore = r.tenant.reserved.length;
+    const { leaf, calls } = fakeLeaf({ push: () => [] });
+    const fe = fakeEngine((h) =>
+      stored(h, {
+        hooks: {
+          refs: [{ ref: "refs/heads/topic", changes: [{ path: "a", status: "A", m: [0] }] }],
+        },
+      }),
+    );
+    const topic = [{ ref: "refs/heads/topic", old: ZERO_OID, new: B }];
+    const as = async (who: Principal, options: string[]) =>
+      JSON.stringify(
+        await push(await pushClaim(who), r.name, topic, fe.engine, false, options, 2048, leaf),
+      );
+    expect(await as(OTHER, ["githost.hooks=skip"])).toContain(
+      "only a repository admin can push without the hooks",
+    );
+    expect(await as(OTHER, ["githost.hooks=off"])).toContain(
+      "-o githost.hooks=off: the only value is skip",
+    );
+    expect(r.tenant.reserved.length).toBe(reservedBefore);
+    expect(fe.calls).toHaveLength(0);
+    r.tenant.role = "admin";
+    const got = await as(OWNER, ["githost.hooks=skip"]);
+    expect(got).toContain('"ok":true');
+    expect(got).toContain("hooks skipped for refs/heads/topic: -o githost.hooks=skip by an admin");
+    expect(calls).toHaveLength(0);
+    const runs = await sql(r.repoId, (s) => PushHooksSql.selectRuns(s, 10, null));
+    expect(runs[0]?.outcome).toBe("skipped");
+  });
+
+  it("refuses a writer's change to builtins: by name, and lets an admin's .githost/-only push past a broken registration", async () => {
+    const r = await registered();
+    const { leaf } = fakeLeaf({ register: { hooks: [HOOK] }, push: () => [] });
+    // register.ts unchanged, keep-comments switched on in .githost/config: the path gate lets
+    // .githost/config through (the record's places are any writer's), and the judge refuses it.
+    const fe = fakeEngine((h) =>
+      stored(h, {
+        paths: [{ ref: MAIN, paths: [".githost/config"] }],
+        hooks: {
+          githost: {
+            ref: MAIN,
+            tree: TREE,
+            outside: false,
+            register: { oid: REGISTER },
+            config: { keys: {}, builtins: { "keep-comments": ["issues/**"] } },
+          },
+        },
+      }),
+    );
+    const writer = JSON.stringify(
+      await push(
+        await pushClaim(OTHER),
+        r.name,
+        [{ ref: MAIN, old: A, new: B }],
+        fe.engine,
+        false,
+        [],
+        2048,
+        leaf,
+      ),
+    );
+    expect(writer).toContain('"error":"refused: only an admin can change the hooks"');
+    expect(writer).toContain("builtins: in .githost/config");
+    // A registration stored broken (two hooks of one name) refuses every judged update ...
+    await sql(r.repoId, (s) =>
+      s.exec(
+        "UPDATE push_hook_registration SET hooks = ?",
+        JSON.stringify([
+          { module: "register.ts", ...HOOK },
+          { module: "register.ts", ...HOOK },
+        ]),
+      ),
+    );
+    const topic = JSON.stringify(
+      await push(
+        await pushClaim(OTHER),
+        r.name,
+        [{ ref: "refs/heads/topic", old: ZERO_OID, new: B }],
+        fakeEngine((h) => stored(h)).engine,
+        false,
+        [],
+        2048,
+        leaf,
+      ),
+    );
+    expect(topic).toContain("the registered hooks are invalid (two hooks are named no-secrets)");
+    // ... but an admin's push that changes only .githost/ on main, which fixes it.
+    r.tenant.role = "admin";
+    const fixed = JSON.stringify(
+      await push(
+        await pushClaim(OWNER),
+        r.name,
+        [{ ref: MAIN, old: A, new: C }],
+        fakeEngine((h) =>
+          stored(h, {
+            hooks: {
+              githost: {
+                ref: MAIN,
+                tree: TREE,
+                outside: false,
+                register: { oid: B, source: "export {}" },
+              },
+            },
+          }),
+        ).engine,
+        false,
+        [],
+        2048,
+        leaf,
+      ),
+    );
+    expect(fixed).toContain('"ok":true');
+    expect(fixed).toContain("an admin's push that changes only .githost/");
+    const reg = await sql(r.repoId, (s) => PushHooksSql.selectRegistration(s));
+    expect(reg?.registration.bundle).toBe(B);
+  });
+
+  it("asks for the push again when another push changed the registration while the engine held this one", async () => {
+    const r = await registered();
+    const { leaf } = fakeLeaf({ push: () => [{ ref: "refs/heads/topic", verdict: null, runs: [], logs: [] }] });
+    const fe = fakeEngine(async (h) => {
+      await sql(r.repoId, (s) => s.exec("UPDATE push_hook_registration SET tree = ?", TREE));
+      return stored(h, {
+        hooks: {
+          refs: [{ ref: "refs/heads/topic", changes: [{ path: "a", status: "A", m: [0] }] }],
+        },
+      });
+    });
+    const got = JSON.stringify(
+      await push(
+        await pushClaim(OTHER),
+        r.name,
+        [{ ref: "refs/heads/topic", old: ZERO_OID, new: B }],
+        fe.engine,
+        false,
+        [],
+        2048,
+        leaf,
+      ),
+    );
+    expect(got).toContain("push hooks changed during this push; push again");
+    const ref = await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/topic"));
+    expect(ref).toBeUndefined();
+  });
+
+  it("refuses a new register.ts past the day's registrations, without loading it", async () => {
+    const r = await repository("private");
+    r.tenant.role = "admin";
+    await sql(r.repoId, (s) => {
+      for (let i = 0; i < 100; i++) PushHooksSql.countRegistering(s, Date.now());
+    });
+    const { leaf, calls } = fakeLeaf({ register: { hooks: [HOOK] } });
+    const got = JSON.stringify(
+      await push(
+        await pushClaim(OWNER),
+        r.name,
+        [{ ref: MAIN, old: ZERO_OID, new: A }],
+        fakeEngine((h) => registering(h)).engine,
+        false,
+        [],
+        2048,
+        leaf,
+      ),
+    );
+    expect(got).toContain("registered 100 new register.ts today, the most a day (100)");
+    expect(calls).toHaveLength(0);
   });
 });
 

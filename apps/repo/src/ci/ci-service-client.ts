@@ -51,6 +51,42 @@ async function uploadJobLog(
   return await response.json<Ci.CheckVal>();
 }
 
+/**
+ * RepoService's live part upload: part `seq` of a running job's log, `bytes` long (at most a MiB),
+ * on the dispatch's claims. The Repo counts it and grants its key; the engine stores it.
+ */
+async function uploadLogPart(
+  access: CiServiceAccess,
+  repoId: number,
+  dispatchId: string,
+  jobId: number,
+  seq: number,
+  log: { readonly bytes: number; readonly body: ReadableStream<Uint8Array> },
+): Promise<void> {
+  const response = await fetchDomainStream(
+    access.RepoService,
+    "https://repo/ci/" +
+      String(repoId) +
+      "/dispatches/" +
+      encodeURIComponent(dispatchId) +
+      "/jobs/" +
+      String(jobId) +
+      "/log/parts/" +
+      String(seq),
+    {
+      method: "POST",
+      headers: {
+        ...formatAuthorization(access.token),
+        "Content-Length": String(log.bytes),
+        "Content-Type": "application/octet-stream",
+      },
+      body: log.body,
+    },
+  );
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  await response.body?.cancel();
+}
+
 /** RepoService, and the caller's claims passed on (none: an anonymous read of a public repository). */
 interface CiServiceReadAccess {
   readonly RepoService: DomainStreamStub;
@@ -151,4 +187,10 @@ async function downloadRunLogs(
 }
 
 export type { CiServiceAccess, CiServiceReadAccess, RunLogsDownload };
-export { downloadJobLog, downloadRunLogs, runLogsFilename, uploadJobLog };
+export {
+  downloadJobLog,
+  downloadRunLogs,
+  runLogsFilename,
+  uploadJobLog,
+  uploadLogPart,
+};

@@ -8,6 +8,7 @@
 // These are Repo's own shapes. GitHub's REST and webhook shapes are built from them by
 // @githost/github-shapes, in the fronts and in the webhook delivery consumer, never here.
 
+import type { HooksService } from "@githost/hooks/client";
 import type * as ForksPort from "../forks/forks-port.ts";
 import type * as BeaconPort from "./beacon-port.ts";
 import type * as CrossRefsPort from "./cross-refs-port.ts";
@@ -265,6 +266,8 @@ interface RepoPorts {
   readonly crossRefs: CrossRefsPort.Port;
   /** Webhook deliveries' queue, and the names a delivery body carries (webhooks-port.ts). */
   readonly webhooks: WebhooksPort.Port;
+  /** The hooks leaf (pushhooks-write.ts); absent: env's HooksService binding. */
+  readonly hooks?: HooksService;
 }
 
 /** For ops inside the Domain: the context, and who is asking (undefined: anonymous, or queued work). */

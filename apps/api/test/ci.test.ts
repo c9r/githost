@@ -243,6 +243,83 @@ describe("REST v3 CI and branch protection", () => {
   });
 });
 
+describe("check suites", () => {
+  it("reads a suite and a commit's suites in GitHub's shape; a branch name is refused", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const R = "/api/v3/repos/acceptance/pin";
+    const one = await call(w, "GET", R + "/check-suites/5", { auth });
+    expect(one.status, JSON.stringify(one.body)).toBe(200);
+    expect(one.body).toMatchObject({
+      id: 5,
+      head_sha: "a".repeat(40),
+      head_branch: "main",
+      status: "completed",
+      conclusion: "failure",
+      latest_check_runs_count: 2,
+      url: ORIGIN + R + "/check-suites/5",
+    });
+    const list = await call(
+      w,
+      "GET",
+      R + "/commits/" + "a".repeat(40) + "/check-suites",
+      { auth },
+    );
+    expect(list.body).toMatchObject({
+      total_count: 1,
+      check_suites: [{ id: 5 }],
+    });
+    expect(
+      (await call(w, "GET", R + "/commits/main/check-suites", { auth })).status,
+    ).toBe(422);
+    expect((await call(w, "GET", R + "/check-suites/x", { auth })).status).toBe(
+      404,
+    );
+  });
+});
+
+describe("a workflow job and its live log", () => {
+  it("reads a job in GitHub's shape with ours, and its live log a page at a time", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const P = "/api/v3/repos/acceptance/pin/actions/jobs/7";
+    const job = await call(w, "GET", P, { auth });
+    expect(job.status, JSON.stringify(job.body)).toBe(200);
+    expect(job.body).toMatchObject({
+      id: 7,
+      run_id: 8,
+      status: "in_progress",
+      log: { complete: false, parts: 3, live_url: ORIGIN + P + "/logs/live" },
+    });
+    // A check run that isn't a workflow job has no job here.
+    expect((await call(w, "GET", P.replace("/7", "/3"), { auth })).status).toBe(
+      404,
+    );
+    const live = await call(w, "GET", P + "/logs/live?after=1", { auth });
+    expect([live.status, live.body]).toEqual([
+      200,
+      {
+        job_id: 7,
+        status: "in_progress",
+        complete: false,
+        parts: 3,
+        next: 3,
+        text: "two\nthree\n",
+      },
+    ]);
+    expect(
+      (await call(w, "GET", P + "/logs/live?after=-1", { auth })).status,
+    ).toBe(422);
+    expect(
+      w.sent.filter((s) => s.to === "repo").map((s) => s.method + " " + s.path),
+    ).toEqual([
+      "GET /ci/jobs/7",
+      "GET /ci/jobs/3",
+      "GET /ci/jobs/7/log/live?after=1",
+    ]);
+  });
+});
+
 describe("the CI log retention", () => {
   const PATH = PIN + "/actions/permissions/artifact-and-log-retention";
 

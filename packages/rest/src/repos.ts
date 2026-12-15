@@ -192,6 +192,19 @@ async function createUnder(
 }
 
 /** The fields `PATCH /repos/:owner/:repo` takes; any other is refused, as main refused it. */
+/** GitHub's repository settings, each a boolean, and the Repo's name for it. */
+const SETTING_FIELDS = [
+  ["has_issues", "hasIssues"],
+  ["has_projects", "hasProjects"],
+  ["has_wiki", "hasWiki"],
+  ["archived", "archived"],
+  ["allow_merge_commit", "allowMergeCommit"],
+  ["allow_squash_merge", "allowSquashMerge"],
+  ["allow_rebase_merge", "allowRebaseMerge"],
+  ["allow_auto_merge", "allowAutoMerge"],
+  ["delete_branch_on_merge", "deleteBranchOnMerge"],
+] as const;
+
 const EDITABLE = [
   "name",
   "description",
@@ -199,6 +212,7 @@ const EDITABLE = [
   "private",
   "visibility",
   "default_branch",
+  ...SETTING_FIELDS.map(([field]) => field),
 ] as const;
 
 /** A description: at most 350 characters, as main held it; null or "" clears it. */
@@ -232,7 +246,14 @@ function editOf(b: Body): RepoEdit {
   const defaultBranch = text(b, "default_branch");
   if (defaultBranch === "" || defaultBranch?.startsWith("refs/") === true)
     throw invalid("default_branch must be a branch name");
+  const settings: Partial<Record<(typeof SETTING_FIELDS)[number][1], boolean>> =
+    {};
+  for (const [field, key] of SETTING_FIELDS) {
+    const v = flag(b, field);
+    if (v !== undefined) settings[key] = v;
+  }
   return {
+    ...(Object.keys(settings).length === 0 ? {} : { settings }),
     ...(name === undefined ? {} : { name }),
     ...(description === undefined
       ? {}
@@ -247,7 +268,7 @@ function editOf(b: Body): RepoEdit {
 
 /**
  * `PATCH /repos/:owner/:repo {name?, description?, homepage?, private?, visibility?,
- * default_branch?}`: the Repo edits it on the caller's seal, holding members:admin, an existing
+ * default_branch?, and GitHub's settings: has_issues?, allow_auto_merge?, delete_branch_on_merge?, …}`: the Repo edits it on the caller's seal, holding members:admin, an existing
  * default branch, a fork's visibility and the acceptance org's privacy; the repository answered as
  * GitHub's. Calls: directory repoByName (1), the Repo's PATCH / (2), its GET / (1).
  */
