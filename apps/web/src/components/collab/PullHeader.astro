@@ -7,7 +7,7 @@
  * @example <PullHeader repo={name} pull={pull} tab="conversation" />
  */
 import type { Pull } from "../../lib/collab";
-import { authorMove, checksFailing, headBranch, kindOf, ms, names, ownersOf } from "../../lib/collab";
+import { authorMove, checksFailing, headBranch, kindOf, ms, names, ownersOf, sentenceName } from "../../lib/collab";
 import Session from "../Session.astro";
 import { commitPath, plural, pullCommitsPath, pullFilesPath, pullPath, queuePath } from "../../lib/format";
 import { ordinal } from "../../lib/collab-forms";
@@ -51,7 +51,7 @@ const conflict = open && !draft && pull.mergeable === false;
 const failing = open && !draft && !conflict && checksFailing(pull);
 const w = conflict || failing ? { kind: "author" as const, logins: [pull.user.login] } : pull.waiting_on;
 const waitLine = !open || !w || w.kind === "nobody" ? null
-  : w.kind === "author" ? (draft ? `${pull.user.login} is still working on it` : failing ? "Required checks are failing" : authorMove(pull.user.login, pull.base.ref, conflict))
+  : w.kind === "author" ? (draft ? `${sentenceName(pull.user)} is still working on it` : failing ? "Required checks are failing" : authorMove(sentenceName(pull.user), pull.base.ref, conflict))
   : w.kind === "reviewers" ? (w.logins.length ? `Ready for review: ${names(w.logins)}` : "Ready for review")
   : w.logins.length ? `Ready to merge: ${names(w.logins)}` : "Ready to merge";
 // Provenance: whom the author acts for, and the latest session that says why (from GET pull).

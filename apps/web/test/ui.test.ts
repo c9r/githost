@@ -176,6 +176,9 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/issues", "Issues"],
   ["/acceptance/atlas/issues?state=closed", "Issues"],
   ["/acceptance/atlas/issues/new", "New issue"],
+  ["/acceptance/atlas/queue/main", "Merge queue for main"],
+  ["/acceptance/atlas/decisions/decisions/release.md", "Ship 0.2 this week?"],
+  ["/acceptance/atlas/decisions/decisions/nope.md", "Page not found"],
   ["/acceptance/atlas/issues/5", "Empty input crashes parse()"],
   ["/acceptance/empty-repo/issues", "Issues"],
   ["/acceptance/nope", "Page not found"],
@@ -1035,6 +1038,128 @@ void describe("server rendering", () => {
       posted.headers.get("location")!,
       /done=Comment\+posted.*#issuecomment-52$/,
     );
+  });
+
+  void test("a pull request's commits are compare's, oldest first, from repo's pull", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/pull/3/commits`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    const older = page.indexOf("Add parse()");
+    const newer = page.indexOf("parse: split on commas outside quotes");
+    assert.ok(older > 0 && newer > older);
+    assert.match(page, /Quote-aware CSV parsing/);
+    const none = await fetch(`${base}/acceptance/atlas/pull/99/commits`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(none.status, 404);
+  });
+
+  void test("a pull request's files are compare's, with repo's threads on their lines, and a line comment posts", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/pull/3/files`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(page, /src\/parse\.ts/);
+    assert.match(page, /Quotes inside quotes are doubled/);
+    assert.match(page, /Commas inside quotes stay in their field/);
+    const posted = await fetch(`${base}/acceptance/atlas/pull/3/files`, {
+      method: "POST",
+      body: new URLSearchParams({
+        action: "line-comment",
+        body: "And a trailing comma?",
+        path: "src/parse.ts",
+        line: "3",
+        side: "RIGHT",
+      }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.equal(posted.status, 303);
+    assert.match(posted.headers.get("location")!, /#discussion_r72$/);
+    // Applying a suggestion isn't served yet: refused, saying so.
+    const applied = await fetch(`${base}/acceptance/atlas/pull/3/files`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "apply", comment: "71" }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.match(
+      applied.headers.get("location")!,
+      /failed=Applying\+a\+suggestion/,
+    );
+  });
+
+  void test("a thread cut at the page read's cap says so, and Files changed reads it whole", async () => {
+    const get = (p: string) =>
+      fetch(`${base}/acceptance/atlas/pull/3${p}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      }).then((r) => r.text());
+    const conversation = await get("");
+    assert.match(conversation, /Later replies aren(?:'|&#39;)t shown here/);
+    assert.match(
+      conversation,
+      /href="\/acceptance\/atlas\/pull\/3\/files\?replies=1#discussion_r71"/,
+    );
+    assert.doesNotMatch(conversation, /discussion_r73/);
+    // Files changed, as first drawn, has the page read's threads: the cut one links to itself whole.
+    const cut = await get("/files");
+    assert.match(
+      cut,
+      /href="\/acceptance\/atlas\/pull\/3\/files\?replies=1#discussion_r71"[^>]*>Show every reply</,
+    );
+    const files = await get("/files?replies=1");
+    assert.match(files, /id="discussion_r73"/);
+    assert.doesNotMatch(files, /Later replies/);
+  });
+
+  void test("the sidebar's verdicts count reviews outside the timeline window, and sentences name the agent by its own name", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/pull/3`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    const side = /id="side-reviewers"[\s\S]*?<\/section>/.exec(page)?.[0] ?? "";
+    // ada approved before the window's comment: the approval stands, not "commented".
+    assert.match(side, /[Aa]pproved/);
+    assert.doesNotMatch(side, /commented/);
+    assert.match(page, /Ask builder-1 to rebase/);
+    assert.doesNotMatch(page, /Ask ada\/builder-1 to rebase/);
+  });
+
+  void test("a merge queue is repo's, in line, and a branch without one has no queue page", async () => {
+    const get = (b: string) =>
+      fetch(`${base}/acceptance/atlas/queue/${b}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const page = await (await get("main")).text();
+    assert.match(page, /Merges by squash/);
+    assert.match(page, /Pull request #2/);
+    assert.match(page, /queued by/);
+    assert.equal((await get("docs")).status, 404);
+  });
+
+  void test("a decision is repo's record file, decidable by an administrator when it asks no one", async () => {
+    const get = (p: string) =>
+      fetch(`${base}/acceptance/atlas/decisions/${p}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const page = await (await get("decisions/release.md")).text();
+    assert.match(page, /For the repository(?:'|&#39;)s administrators/);
+    assert.match(page, /name="action" value="decide"/);
+    assert.match(page, /Recommended/);
+    assert.match(page, /Hand to…/);
+    assert.equal((await get("decisions/nope.md")).status, 404);
   });
 
   void test("New issue opens one on repo and goes to it", async () => {
