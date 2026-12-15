@@ -319,10 +319,29 @@ interface Subscription {
   readonly keys: { readonly p256dh: string; readonly auth: string };
 }
 
+/** At most this many push devices per account (the gateway's cap). */
+const MAX_DEVICES = 10;
+
+/** 422 `full`: the sentence the PUT answers past MAX_DEVICES. */
+const DEVICES_FULL_MESSAGE =
+  "at most " +
+  String(MAX_DEVICES) +
+  " devices: remove one in Settings › Notifications first";
+
 /**
- * `PUT /devices/:deviceId`. A renewed subscription (the service worker's pushsubscriptionchange)
- * names the device it replaces in `renews`, and keeps that device's name and quiet hours unless
- * these give new ones. 422 `full` past the device cap.
+ * 422 `push-service`: the sentence for a subscription whose endpoint isn't at a known push service.
+ * The allowlist is the Inbox's own check, since the Inbox is what posts to the endpoint (an SSRF
+ * guard): fcm.googleapis.com, *.push.services.mozilla.com, *.push.apple.com, *.notify.windows.com,
+ * and the origins PUSH_ORIGINS names. Callers check only the subscription's shape.
+ */
+const PUSH_SERVICE_MESSAGE =
+  "subscription must be a browser's PushSubscription (endpoint at a known push service, keys.p256dh, keys.auth)";
+
+/**
+ * `PUT /devices/:deviceId`. The caller picks the id (web: a hash of the endpoint, so one endpoint
+ * is one device). A renewed subscription (the service worker's pushsubscriptionchange) names the
+ * deviceId it replaces in `renews`, and keeps that device's name and quiet hours unless these give
+ * new ones. 422 `full` past MAX_DEVICES, 422 `push-service` for an endpoint not allowed.
  */
 interface DevicePut {
   readonly subscription: Subscription;
@@ -330,6 +349,11 @@ interface DevicePut {
   readonly name: string | null;
   readonly quiet: Quiet | null;
   readonly renews: string | null;
+}
+
+/** `POST /devices/:deviceId/test`: what the push service answered the test push. */
+interface DeviceTestAnswer {
+  readonly result: "sent" | "gone" | "retry" | "refused";
 }
 
 /** `PATCH /devices/:deviceId`: rename, or set or clear quiet hours. */
@@ -495,9 +519,15 @@ export type {
   MuteKind,
   Mute,
   DevicePut,
+  DeviceTestAnswer,
   Device,
   ViewingBody,
   StatsHour,
   WakeMessage,
 };
-export { inboxObjectName as objectName };
+export {
+  DEVICES_FULL_MESSAGE,
+  MAX_DEVICES,
+  PUSH_SERVICE_MESSAGE,
+  inboxObjectName as objectName,
+};
