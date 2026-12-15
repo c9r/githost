@@ -738,6 +738,9 @@ export class Account extends CountedDurableObject<Env> {
             return { skip: "no such account" };
           case "connectorToken":
             return { error: "invalid_grant", why: "unknown code" };
+          // A Stripe event for a login githost never made: the webhook acknowledges and ignores it.
+          case "acceptStripeEvent":
+            return { ok: false, status: 404, error: "no such account" };
           default:
             return absentAnswer("Account", m);
         }
