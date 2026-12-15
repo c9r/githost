@@ -1298,7 +1298,12 @@ void describe("server rendering", () => {
     assert.match(page, /1 of 2 done/);
     assert.match(page, /Started on the field splitter\./);
     assert.match(page, new RegExp(`name="base" value="${"c1".repeat(20)}"`));
-    const post = (fields: Record<string, string>) =>
+    // Repo's history is oldest first; two commits in one second read in the order they were made.
+    assert.match(
+      page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
+      /moved this from Todo to Doing \S+ \S+ ago .{0,40}added the parser label/,
+    );
+    const send = (fields: Record<string, string>) =>
       fetch(at, {
         method: "POST",
         body: new URLSearchParams(fields),
@@ -1308,7 +1313,9 @@ void describe("server rendering", () => {
           cookie: `githost_session=${SESSION}`,
         },
         redirect: "manual",
-      }).then((r) =>
+      });
+    const post = (fields: Record<string, string>) =>
+      send(fields).then((r) =>
         decodeURIComponent(r.headers.get("location") ?? "").replace(/\+/g, " "),
       );
     assert.match(await post({ markdown: "Looks right." }), /done=Commented\./);
@@ -1320,14 +1327,43 @@ void describe("server rendering", () => {
       await post({ action: "reopen", base: "c1".repeat(20) }),
       /done=Reopened\./,
     );
-    // A close from a page with no blob is refused, and one from a page read before a change is too.
-    assert.match(
-      await post({ action: "close" }),
-      /failed=That form is from an older page/,
+    // A close from a page with no blob is refused, and one from a page read before a change is
+    // too: before its comment is written, with the page drawn again and the words kept.
+    for (const fields of [
+      { action: "close", markdown: "Shipping it." },
+      { action: "close", markdown: "Shipping it.", base: "ab".repeat(20) },
+    ]) {
+      const r = await send(fields);
+      assert.equal(r.status, 409);
+      const again = await r.text();
+      assert.match(
+        again,
+        /This issue changed since you opened it\. Reload, and your words are below\./,
+      );
+      assert.match(
+        again,
+        /<textarea[^>]*name="markdown"[^>]*>Shipping it\.<\/textarea>/,
+      );
+    }
+    // An edit from a stale page too, and only an entry in this issue's folder.
+    assert.equal(
+      (
+        await send({
+          action: "edit-comment",
+          entry: "issues/csv/quoting/1.md",
+          markdown: "x",
+          base: "ab".repeat(20),
+        })
+      ).status,
+      409,
     );
     assert.match(
-      await post({ action: "close", base: "ab".repeat(20) }),
-      /failed=issues\/csv\/quoting\.md changed since it was read/,
+      await post({
+        action: "delete-comment",
+        entry: "issues/csv/other/1.md",
+        base: "c2".repeat(20),
+      }),
+      /failed=That comment isn(?:'|’)t on this issue\./,
     );
     assert.match(
       await post({

@@ -45,8 +45,10 @@ interface Props {
   oids?: ReadonlyMap<string, string | null> | undefined;
   /** What the last post did, from the redirect. */
   note: { kind: "ok" | "bad"; text: string } | null;
+  /** What was typed into a write the page refused, kept in the reply box. */
+  draft?: string | undefined;
 }
-const { name, repo, conv, doc, oids = new Map<string, string | null>(), note } = Astro.props;
+const { name, repo, conv, doc, oids = new Map<string, string | null>(), note, draft = "" } = Astro.props;
 const baseOf = (file: string) => oids.get(file) ?? undefined;
 const path = conv.subject.path ?? "";
 const { subject, parent, children, viewer } = conv;
@@ -207,7 +209,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
         {viewer.comment && (
           <form method="post" class="issue-reply stack-sm">
             <label for="reply" class="small">Comment</label>
-            <textarea id="reply" name="markdown" rows="4"></textarea>
+            <textarea id="reply" name="markdown" rows="4">{draft}</textarea>
             {baseOf(path) !== undefined && <input type="hidden" name="base" value={baseOf(path)} />}
             <Reach repo={name} here={{ kind: "file", repo: name, path }} />
             <div class="btn-row">

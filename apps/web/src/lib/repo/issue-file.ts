@@ -11,6 +11,7 @@ import type {
   FileConversation,
   FileEvent,
 } from "../record";
+import { gap } from "../gaps";
 import type { People } from "./collab";
 
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -24,7 +25,27 @@ const first = (
       : (v[0] ?? null);
 const strings = (v: string | readonly string[] | null | undefined): string[] =>
   v === null || v === undefined ? [] : typeof v === "string" ? [v] : [...v];
-const today = (): string => new Date().toISOString().slice(0, 10);
+const today = (): string => new Date(Date.now()).toISOString().slice(0, 10);
+
+/**
+ * A `due:` value as a date: an ISO calendar date (`2026-12-20`, a list read as its first item);
+ * null for anything else ("Q3", "2026-12"), which reads as no date.
+ */
+export function dueOf(
+  v: string | readonly string[] | null | undefined,
+): string | null {
+  const s = first(v);
+  if (s === null || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const t = Date.parse(`${s}T00:00:00Z`);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s
+    ? s
+    : null;
+}
+
+// The history tracks these keys by name (the engine's issues.rs HISTORY_KEYS), whatever the
+// project's schema calls its state and rank.
+const HISTORY_STATE = "state";
+const HISTORY_RANK = "rank";
 
 /** The account ids an issue's page names: its author, its comments' and its history's, and whom they asked to look. */
 export function issueFilePeople(c: Record_.Conversation): number[] {
@@ -77,7 +98,7 @@ function entryOf(
   };
 }
 
-/** One history entry's changes as the page's events: state, rank, labels, assignees and title. */
+/** One history entry's changes as the page's events: state, labels, assignees and rank. */
 function eventsOf(
   h: Record_.HistoryEntry,
   keys: Record_.IssueKeys,
@@ -86,22 +107,21 @@ function eventsOf(
   if (h.created) return [];
   const base = { who: whoOf(h.author, who), at: iso(h.at) };
   return Object.entries(h.changed).flatMap(([key, ch]): FileEvent[] => {
-    if (key === keys.state.key) {
+    if (key === HISTORY_STATE) {
       const from = first(ch.old);
       const to = first(ch.new);
-      if (to === keys.state.closed) return [{ ...base, kind: "closed" }];
-      if (from === keys.state.closed)
+      const closed = keys.state.closed;
+      if (to === closed && from !== closed)
+        return [{ ...base, kind: "closed" }];
+      if (from === closed && to !== closed)
         return [{ ...base, kind: "reopened", to }];
-      return [{ ...base, kind: "moved", from, to }];
+      return from === to ? [] : [{ ...base, kind: "moved", from, to }];
     }
-    if (key === keys.rank)
-      return [
-        { ...base, kind: "reordered", from: first(ch.old), to: first(ch.new) },
-      ];
-    if (key === "title")
-      return [
-        { ...base, kind: "renamed", from: first(ch.old), to: first(ch.new) },
-      ];
+    if (key === HISTORY_RANK) {
+      const from = first(ch.old);
+      const to = first(ch.new);
+      return from === to ? [] : [{ ...base, kind: "reordered", from, to }];
+    }
     if (key === "labels" || key === "assignees") {
       const was = strings(ch.old);
       const now = strings(ch.new);
@@ -151,7 +171,7 @@ export function issueFileOf(
   if (f.kind !== "issue" || keys === null) return null;
   const stateValue = f.state ?? first(f.front[keys.state.key]);
   const state = stateValue === keys.state.closed ? "closed" : "open";
-  const due = first(f.front[keys.due]);
+  const due = dueOf(f.front[keys.due]);
   const at = f.changed ?? f.added;
   const ch = c.children;
   return {
@@ -165,7 +185,10 @@ export function issueFileOf(
       author: f.added === null ? null : whoOf(f.added.author, who),
       created: f.added === null ? null : iso(f.added.at),
       updated: at === null ? "" : iso(at.at),
-      comments: c.comments.length,
+      // Past the first page, repo doesn't say how many there are.
+      comments: c.commentsMore
+        ? gap("issue-comment-total", 0)
+        : c.comments.length,
       path: f.path,
       project: f.project,
       branch: f.branch,
@@ -183,8 +206,8 @@ export function issueFileOf(
       entryOf(f, who, undefined),
       ...c.comments.map((x, i) => entryOf(x, who, html[i])),
     ],
-    // Newest first, as the page reads them.
-    events: c.history.flatMap((h) => eventsOf(h, keys, who)),
+    // Newest first, as the page reads them (IssueFile turns them back); repo's history is oldest first.
+    events: c.history.flatMap((h) => eventsOf(h, keys, who)).toReversed(),
     // The history reaches the opening when it holds the commit that added the file.
     events_earlier:
       c.history.length > 0 && !c.history.some((h) => h.created)
@@ -224,7 +247,9 @@ export function issueFileOf(
             stale: { count: ch.stale.count, paths: [...ch.stale.paths] },
           },
     // Repo reads the first comments; past them, the page points at the folder.
-    count: c.comments.length,
+    count: c.commentsMore
+      ? gap("issue-comment-total", c.comments.length)
+      : c.comments.length,
     next: c.commentsMore ? "more" : null,
     pending: false,
     viewer: { ...c.viewer },
