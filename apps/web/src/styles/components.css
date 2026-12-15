@@ -1974,6 +1974,26 @@ a.set-name:hover {
   background: var(--bg-selected);
 }
 
+/* In a page's sidebar: one block among the others, inside the column everything else holds: the
+   heading on its edge, each link's ground within it and its words inset; the filter full width. */
+.outline-aside {
+  --outline-side: 1;
+  width: auto;
+}
+.outline-aside .outline-head {
+  padding: 0;
+}
+.outline-aside .outline-list {
+  padding: var(--space-1) 0 0;
+}
+.outline.outline-aside .outline-filter {
+  width: 100%;
+  margin-inline: 0;
+}
+.outline-aside .outline-none:not(.sr-only) {
+  padding: var(--space-2) 0 0;
+}
+
 /* Where it stands: `.with-outline` is the room the document has. With 58rem or more, the panel sits
    beside the document (16rem; the document takes the rest), sticky below the top edge, scrolling
    on its own when it's longer than the screen; its button shows and hides it (Outline's script,

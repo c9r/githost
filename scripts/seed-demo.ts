@@ -1526,7 +1526,7 @@ const ISSUES = {
       due: day(7),
     },
     "Reverse geocoding GA",
-    "Reverse lookups for every customer of the maps product, billed per thousand.\n\nDone when: reverse lookups serve production traffic at p95 < 120 ms and billing invoices them.",
+    "Reverse lookups for every customer of the maps product, billed per thousand.\n\n## Scope\n\nEvery region, through the public API and the SDKs. Batch lookups wait for a later release.\n\n## Done when\n\nReverse lookups serve production traffic at p95 < 120 ms and billing invoices them.\n\n## Risks\n\n- Cold tiles: the first lookup in a tile is slow until the busiest are warmed.\n- The antimeridian: a search window that wraps at 180° returns nothing until it's fixed.\n\n## Rollout\n\n1. Internal traffic for a week.\n2. Ten percent of customers, watching p95.\n3. Everyone on the 20th.",
   ),
   note: issue(
     {
