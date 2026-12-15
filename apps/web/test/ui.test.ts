@@ -1569,7 +1569,7 @@ void describe("server rendering", () => {
       ),
       /failed=That didn't work: no billing account yet/,
     );
-    // The org's: Team, subscribed; a checkout goes to the portal, where the plan changes.
+    // The org's: Team, subscribed; a checkout says so in words, as main did.
     const org = await get("/orgs/acceptance/settings");
     assert.match(org, /Team plan/);
     // A team's page is about the team.
@@ -1581,8 +1581,19 @@ void describe("server rendering", () => {
       action: "billing-checkout",
       plan: "team",
     });
+    assert.equal(orgCheckout.status, 303);
+    assert.match(
+      decodeURIComponent(
+        (orgCheckout.headers.get("location") ?? "").replaceAll("+", " "),
+      ),
+      /failed=That didn't work: already subscribed/,
+    );
+    // The portal is where its plan changes.
+    const orgPortal = await post("/orgs/acceptance/settings", {
+      action: "billing-portal",
+    });
     assert.equal(
-      orgCheckout.headers.get("location"),
+      orgPortal.headers.get("location"),
       "https://billing.stripe.test/p/1",
     );
   });

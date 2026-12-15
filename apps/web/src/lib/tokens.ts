@@ -26,8 +26,10 @@ export interface Token {
   permissions: Partial<Record<TokenPermission, Access>>;
   /** "all", or the `owner/name`s the directory names. */
   repositories: "all" | string[];
-  /** Repositories it names that the directory doesn't: deleted ones (or past one read). */
-  unnamed: number;
+  /** Repositories it names that the directory no longer does: deleted ones. */
+  deleted: number;
+  /** Repositories past what one read names, counted only. */
+  unread: number;
   refs: string[] | null;
   expiresAt: number | null;
   lastUsedAt: number | null;

@@ -7,7 +7,7 @@
 //
 // Bounds, in subrequests: switches 1, shared with the header (signInInfo); planOf 1 (auth's plan
 // usage), or 2 for an agent (then the directory's name for its owner); billingOf 1;
-// billingRedirect 1, or 2 when a checkout turns into the portal.
+// billingRedirect 1.
 
 import * as PlanClient from "@githost/auth/plan-client";
 import type * as Plan from "@githost/auth/plan";
@@ -120,9 +120,9 @@ export async function billingOf(
 
 /**
  * Where to send the browser for a billing form: Stripe Checkout for the plan the form names, or
- * the customer portal. Stripe returns to `here` (`?checkout=done|canceled` after a checkout). A
- * checkout for an account that already subscribes goes to the portal instead, where the plan
- * changes; a portal before any checkout is a 409 the page says in words.
+ * the customer portal. Stripe returns to `here` (`?checkout=done|canceled` after a checkout).
+ * auth's refusals (409: already subscribed, or no portal before a first checkout; 422: no price;
+ * 502: Stripe) are thrown for the page to say.
  */
 export async function billingRedirect(
   s: Services,
@@ -147,23 +147,19 @@ export async function billingRedirect(
       );
     });
   if (action === "billing-portal") return (await portal()).url;
-  try {
-    return (
-      await s.withSeal(async (on) => {
-        s.budget.spend("auth billing checkout");
-        return PlanClient.startCheckout(
-          await accountAccess(s, on),
-          { accountId },
-          {
-            plan: formText(form, "plan"),
-            successUrl: to("done"),
-            cancelUrl: to("canceled"),
-          },
-        );
-      })
-    ).url;
-  } catch (e) {
-    if (e instanceof HttpError && e.status === 409) return (await portal()).url;
-    throw e;
-  }
+  // A 409 (already subscribed) or 422 (no price) comes back to the page as main said it.
+  return (
+    await s.withSeal(async (on) => {
+      s.budget.spend("auth billing checkout");
+      return PlanClient.startCheckout(
+        await accountAccess(s, on),
+        { accountId },
+        {
+          plan: formText(form, "plan"),
+          successUrl: to("done"),
+          cancelUrl: to("canceled"),
+        },
+      );
+    })
+  ).url;
 }
