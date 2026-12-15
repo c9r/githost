@@ -89,7 +89,7 @@ describe("the seal cache", () => {
     const verifies = w.authCalls();
     expect(verifies).toHaveLength(1);
     // The seal is asked for the Workers this request may call: mcp itself and repo.
-    expect(at(verifies[0]?.body, "aud")).toEqual(["mcp", "repo"]);
+    expect(at(verifies[0]?.body, "aud")).toEqual(["mcp", "auth", "repo"]);
     expect(at(verifies[0]?.body, "credential")).toBe(token);
     // The miss was charged to the address; the hits to the credential's own bucket.
     expect(w.anon.keys).toEqual(["anon:203.0.113.7"]);
