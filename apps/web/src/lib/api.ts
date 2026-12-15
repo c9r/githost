@@ -1,6 +1,7 @@
 // Typed client for the gateway's JSON API (docs/API.md). The UI reads and writes only through
 // this. On the server it goes through the API service binding with the signed-in person's
 // session as a bearer token; in the browser (islands) it uses same-origin fetch and the cookie.
+import { ApiError } from "./api-error";
 import { exactly, paged, type Paged } from "./paging";
 import { BOOKMARK_HEADER, type Bookmarks } from "./bookmark";
 import type { Budget } from "./budget";
@@ -19,6 +20,8 @@ import type {
   FileConversation,
   Record as RecordSummary,
 } from "./record";
+
+export { ApiError };
 
 export type Kind = "agent" | "user" | "admin";
 export type Role = "reader" | "writer" | "admin";
@@ -908,15 +911,6 @@ export interface Connection {
   ends_at: number;
 }
 
-export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    readonly body: Record<string, unknown> = {},
-  ) {
-    super(message);
-  }
-}
 
 /** The engine refused a walk over its caps (blame, log, compare): a 422 whose error is its "Timeout: …".
  *  Not a type guard: false says nothing about whether `e` is an ApiError. */
