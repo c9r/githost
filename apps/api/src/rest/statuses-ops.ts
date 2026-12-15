@@ -357,12 +357,9 @@ async function deleteStatus(
 function saidOf(url: URL): Said.Of {
   const issue = url.searchParams.get("issue");
   if (issue !== null && issue !== "")
-    return {
-      kind: "issue",
-      issue: /^[1-9]\d{0,9}$/.test(issue)
-        ? { number: Number(issue) }
-        : { path: issue },
-    };
+    return /^[1-9]\d{0,9}$/.test(issue)
+      ? { kind: "issue", number: Number(issue) }
+      : { kind: "issue", path: issue };
   return url.searchParams.get("newest") === "true"
     ? { kind: "newest" }
     : { kind: "all" };

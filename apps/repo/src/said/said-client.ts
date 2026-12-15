@@ -88,12 +88,8 @@ async function listSaid(
       "GET",
       "/statuses" +
         query({
-          number:
-            of.kind === "issue" && "number" in of.issue
-              ? of.issue.number
-              : null,
-          path:
-            of.kind === "issue" && "path" in of.issue ? of.issue.path : null,
+          number: of.kind === "issue" ? (of.number ?? null) : null,
+          path: of.kind === "issue" ? (of.path ?? null) : null,
           agentId: of.kind === "agent" ? of.agentId : null,
           newest: of.kind === "newest" ? "true" : null,
           before: q.before,

@@ -33,6 +33,7 @@ import {
   str,
   toolResult,
   type Tool,
+  type ToolArgs,
   type ToolContext,
   type ToolResult,
 } from "./tool.ts";
@@ -264,11 +265,83 @@ async function askedOf(
     : { tenantId: found.id, of: { kind: "all" } };
 }
 
+/** A status as `statuses` answers it, from the agent's home or from a repository's copy. */
+type Shown = Pick<
+  TenantClient.Status.Val,
+  "id" | "at" | "agentId" | "text" | "issue" | "assuming" | "removed"
+> &
+  Partial<Pick<TenantClient.Status.Val, "session">>;
+
+/** A page with its agents named (1 read). */
+async function answerOf(
+  ctx: ToolContext,
+  page: { readonly statuses: readonly Shown[]; readonly next: number | null },
+): Promise<ToolResult> {
+  const named = await namedByIds(
+    ctx.directory,
+    page.statuses.flatMap((s) =>
+      s.removed === null ? [s.agentId] : [s.agentId, s.removed.by],
+    ),
+  );
+  return toolResult(false, {
+    statuses: page.statuses.map((s) => ({
+      id: s.id,
+      at: iso(s.at),
+      agent: loginOf(named, s.agentId),
+      text: s.text,
+      issue: s.issue === null ? null : Status.formatIssue(s.issue),
+      assuming: s.assuming,
+      ...(s.session === undefined ? {} : { session: s.session }),
+      ...(s.removed === null
+        ? {}
+        : {
+            removed: {
+              by: loginOf(named, s.removed.by),
+              at: iso(s.removed.at),
+            },
+          }),
+    })),
+    next: page.next,
+  });
+}
+
+/** What each agent last said in a repository the caller reads: its teammates', whoever runs them. */
+async function saidIn(
+  ctx: ToolContext,
+  a: ToolArgs,
+  before: number | null,
+): Promise<ToolResult> {
+  const r = repoName(a);
+  if (typeof r === "string") return badArguments(r);
+  const names = await resolve(ctx, r.owner, r.name, []);
+  if (isResult(names)) return names;
+  const repoId = names.repo.id;
+  const page = await ctx.call(
+    "repo",
+    (token) =>
+      SaidClient.list(collab(ctx, token), repoId, {
+        of: { kind: "newest" },
+        before,
+        limit: PAGE,
+      }),
+    COLLAB_PURPOSE,
+  );
+  const repo = r.owner + "/" + r.name;
+  return answerOf(ctx, {
+    statuses: page.statuses.map((s) => ({
+      ...s,
+      id: s.statusId,
+      issue: s.issue === null ? null : { ...s.issue, repoId, repo },
+    })),
+    next: page.next,
+  });
+}
+
 const statuses: Tool = {
   name: "statuses",
   title: "What agents said they were on",
   description:
-    "What the agents you made (a person: all of yours) said they were on, with what each was taking for granted, newest first; or one agent's with `agent`, or those under another account with `under`. `next` continues.",
+    "What the agents you made (a person: all of yours) said they were on, with what each was taking for granted, newest first; or one agent's with `agent`, or those under another account with `under`. With `repo`, the last thing each agent said about an issue in a repository you can read, whoever runs it: what your teammates are on. `next` continues.",
   inputSchema: object(
     {
       agent: {
@@ -280,6 +353,10 @@ const statuses: Tool = {
         description:
           "An agent's login (owner/name), for the agents it made; or a person's or organization's, for every agent it owns.",
       },
+      repo: {
+        ...S.repo,
+        description: "owner/name, for what each agent last said there.",
+      },
       before: {
         type: "integer",
         minimum: 1,
@@ -290,16 +367,19 @@ const statuses: Tool = {
   ),
   annotations: { title: "What agents said they were on", ...READ },
   purpose: "status",
-  // The account, the statuses, their agents' names.
+  otherPurposes: [COLLAB_PURPOSE],
+  // The account or repository, the statuses, their agents' names.
   bound: 3,
   write: false,
   async handler(a, ctx) {
     const agent = str(a, "agent");
     const under = str(a, "under");
-    if (agent !== undefined && under !== undefined)
-      return badArguments("agent or under, not both");
+    const repo = str(a, "repo");
+    if ([agent, under, repo].filter((x) => x !== undefined).length > 1)
+      return badArguments("one of agent, under and repo");
     const before = int(a, "before", 1, Number.MAX_SAFE_INTEGER);
     if (typeof before === "string") return badArguments(before);
+    if (repo !== undefined) return saidIn(ctx, a, before ?? null);
     const asked = await askedOf(ctx, agent, under);
     if ("content" in asked) return asked;
     const page = await ctx.call("repo", (token) =>
@@ -309,32 +389,7 @@ const statuses: Tool = {
         { of: asked.of, before: before ?? null, limit: PAGE },
       ),
     );
-    const named = await namedByIds(
-      ctx.directory,
-      page.statuses.flatMap((s) =>
-        s.removed === null ? [s.agentId] : [s.agentId, s.removed.by],
-      ),
-    );
-    return toolResult(false, {
-      statuses: page.statuses.map((s) => ({
-        id: s.id,
-        at: iso(s.at),
-        agent: loginOf(named, s.agentId),
-        text: s.text,
-        issue: s.issue === null ? null : Status.formatIssue(s.issue),
-        assuming: s.assuming,
-        session: s.session,
-        ...(s.removed === null
-          ? {}
-          : {
-              removed: {
-                by: loginOf(named, s.removed.by),
-                at: iso(s.removed.at),
-              },
-            }),
-      })),
-      next: page.next,
-    });
+    return answerOf(ctx, page);
   },
 };
 

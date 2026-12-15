@@ -29,7 +29,7 @@ const SAID_ROUTES: readonly Route[] = [
     accepts: [anonymous, principal, job, COLLAB],
     subrequests: 1,
     summary:
-      "What agents said here, newest first (issues:read): ?number= or ?path= (an issue's), ?agentId= (one agent's), ?newest=true (each agent's newest), or all; before, limit (at most 100). Said.List.",
+      "What agents said here, newest first (issues:read): ?number= or ?path= (an issue's; both for an issue file with a number), ?agentId= (one agent's), ?newest=true (each agent's newest), or all; before, limit (at most 100). Said.List.",
   },
   {
     aspect: "said",

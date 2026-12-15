@@ -73,10 +73,10 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/index.ts:613",
     check:
       "Per-request subrequest budget: git follows SUBREQUEST_BUDGET and is enforced in serve and the audit.",
-    system: "apps/git/src/routes.ts:17",
-    anchor: "const SUBREQUESTS = 6;",
+    system: "apps/git/src/routes.ts:19",
+    anchor: "const SUBREQUESTS = 7;",
     status: "different",
-    how: "[G-git-5] As strong: git's route table declares each route's subrequests (at most 6, fixed by construction) and the Worker's limits.subrequests is that bound plus a margin (config/resources.ts subrequestLimit, held by config/check.ts), so the runtime refuses past it; main counted at run time against 16.",
+    how: "[G-git-5] As strong: git's route table declares each route's subrequests (at most 7, fixed by construction) and the Worker's limits.subrequests is that bound plus a margin (config/resources.ts subrequestLimit, held by config/check.ts), so the runtime refuses past it; main counted at run time against 16.",
     owner: "plat-d1",
   },
   {

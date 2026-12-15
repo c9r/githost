@@ -80,6 +80,10 @@ const S = {
   },
 } as const;
 
+/** Where an answer leaves out what agents said because it couldn't be read: not that nobody said any. */
+const UNREAD =
+  "What agents said about this couldn't be read just now, so a guess it rests on may be missing here.";
+
 /** `owner/name`, split; the message when it isn't one. */
 function repoName(
   a: ToolArgs,
@@ -220,6 +224,7 @@ function collab(ctx: ToolContext, token: string): CollabAccess {
 
 export type { Resolved };
 export {
+  UNREAD,
   COLLAB_PURPOSE,
   EDIT,
   INBOX_PURPOSE,

@@ -36,15 +36,16 @@ function parseOf(url: URL): Said.Of {
   const path = q.get("path");
   const agentId = q.get("agentId");
   const newest = q.get("newest") === "true";
-  const given = [number, path, agentId].filter((v) => v !== null).length;
-  if (given + (newest ? 1 : 0) > 1)
-    Parse.contract("one of number, path, agentId and newest");
+  const issue = number !== null || path !== null;
+  if ([issue, agentId !== null, newest].filter(Boolean).length > 1)
+    Parse.contract("one of an issue (number, path), agentId and newest");
   if (number !== null)
     return {
       kind: "issue",
-      issue: { number: Parse.id(Number(number), "number") },
+      number: Parse.id(Number(number), "number"),
+      ...(path === null ? {} : { path }),
     };
-  if (path !== null) return { kind: "issue", issue: { path } };
+  if (path !== null) return { kind: "issue", path };
   if (agentId !== null)
     return { kind: "agent", agentId: Parse.id(Number(agentId), "agentId") };
   return newest ? { kind: "newest" } : { kind: "all" };

@@ -592,7 +592,9 @@ function repoAnswer(s: Sent): Answer {
   if (s.path.startsWith("/statuses"))
     return s.method === "POST"
       ? { status: 201, body: { visibility: "private" } }
-      : { status: 204, body: null };
+      : s.method === "DELETE"
+        ? { status: 204, body: null }
+        : { status: 200, body: { statuses: [], next: null } };
   if (s.path.startsWith("/record/file?path=decisions"))
     return {
       status: 200,
@@ -1428,6 +1430,61 @@ describe("each tool", () => {
     ]);
   });
 
+  it("statuses with a repository reads what each agent last said there, for whoever reads it", async () => {
+    const w = fakeWorld({
+      repo: (s) =>
+        s.path.startsWith("/statuses")
+          ? {
+              status: 200,
+              body: {
+                statuses: [
+                  {
+                    homeId: 101,
+                    statusId: 4,
+                    agentId: SCOUT,
+                    at: Date.UTC(2026, 11, 3),
+                    text: "Moving the carriers",
+                    issue: { number: 7 },
+                    assuming: ["One server; not checked."],
+                    removed: null,
+                  },
+                ],
+                next: 4,
+              },
+            }
+          : repoAnswer(s),
+    });
+    const { agent } = w.accounts;
+    const r = await callTool(w, agent.token, "statuses", {
+      repo: "mona/kiosk",
+      before: 9,
+    });
+    expect(
+      w
+        .repoCalls()
+        .filter((s) => s.to === "repo")
+        .map((s) => [s.name, s.path]),
+    ).toEqual([["r501", "/statuses?newest=true&before=9&limit=30"]]);
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      statuses: [
+        {
+          id: 4,
+          at: "2026-12-03T00:00:00.000Z",
+          agent: "mona/scout",
+          text: "Moving the carriers",
+          issue: "mona/kiosk#7",
+          assuming: ["One server; not checked."],
+        },
+      ],
+      next: 4,
+    });
+    const both = await callTool(w, agent.token, "statuses", {
+      repo: "mona/kiosk",
+      under: "mona",
+    });
+    expect(at(both.body, "result", "isError")).toBe(true);
+  });
+
   it("notifications reads the caller's own Inbox, 50 a page, filtered by reason, on by cursor", async () => {
     const w = fakeWorld({ inbox: answerFor });
     const r = await callTool(w, w.accounts.person.token, "notifications", {
@@ -1737,10 +1794,11 @@ describe("the issue tools", () => {
     expect(w.repoCalls().map((s) => [s.to, s.name, s.method])).toEqual([
       ["directory", "", "BATCH"],
       ["repo", "r501", "GET"],
+      ["repo", "r501", "GET"],
       ["directory", "", "BATCH"],
       ["inbox", "i101", "POST"],
     ]);
-    expect(w.repoCalls()[3]?.body).toEqual({
+    expect(w.repoCalls()[4]?.body).toEqual({
       subjects: [{ repoId: 501, type: "Issue", number: 7, path: null }],
     });
     const out = at(r.body, "result", "structuredContent");
@@ -1809,9 +1867,68 @@ describe("the issue tools", () => {
       author: "Mona L.",
       assignees: ["scout", "someone-else"],
     });
-    expect(w.repoCalls()[3]?.body).toEqual({
+    // What agents said, by its number or its path: an agent may name it either way.
+    expect(w.repoCalls()[2]?.path).toBe(
+      "/statuses?number=7&path=issues%2Fflaky.md&limit=30",
+    );
+    expect(w.repoCalls()[4]?.body).toEqual({
       subjects: [{ repoId: 501, type: "File", number: 7, path: null }],
     });
+  });
+
+  it("issue shows each agent's newest status and its earlier guesses, not one removed, and answers without them", async () => {
+    const said = (statusId: number, text: string, assuming: string[] = []) => ({
+      homeId: 101,
+      statusId,
+      agentId: SCOUT,
+      at: Date.UTC(2026, 11, statusId),
+      text,
+      issue: { number: 7 },
+      assuming,
+      removed: null as { by: number; at: number } | null,
+    });
+    const read = async (
+      answer: Answer,
+      field = "statuses",
+    ): Promise<unknown> => {
+      const w = fakeWorld({
+        repo: (s) => (s.path.startsWith("/statuses") ? answer : repoAnswer(s)),
+      });
+      const r = await callTool(w, w.accounts.person.token, "issue", {
+        repo: "mona/kiosk",
+        number: 7,
+      });
+      expect(at(r.body, "result", "isError")).toBeUndefined();
+      return at(r.body, "result", "structuredContent", field);
+    };
+    expect(
+      await read({
+        status: 200,
+        body: {
+          statuses: [
+            said(5, "Done"),
+            said(4, "Writing the tests"),
+            said(3, "Starting", ["One server; not checked."]),
+            { ...said(2, ""), removed: { by: 101, at: 9 } },
+          ],
+          next: null,
+        },
+      }),
+    ).toEqual([
+      { agent: "mona/scout", at: "2026-12-05T00:00:00.000Z", text: "Done" },
+      {
+        agent: "mona/scout",
+        at: "2026-12-03T00:00:00.000Z",
+        text: "Starting",
+        assuming: ["One server; not checked."],
+      },
+    ]);
+    // It says they couldn't be read, so it doesn't look as if nobody said anything.
+    const failed = { status: 403, body: { type: "forbidden", message: "no" } };
+    expect(await read(failed)).toBeUndefined();
+    expect(await read(failed, "statuses_error")).toMatch(/couldn't be read/);
+    const none = { status: 200, body: { statuses: [], next: null } };
+    expect(await read(none, "statuses_error")).toBeUndefined();
   });
 
   it("open_issue sends assignees and @mentions as account ids, a bare name as the owner's agent", async () => {
