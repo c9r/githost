@@ -4373,7 +4373,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       ref: string,
       old: string | undefined,
       to: string | undefined,
-      forced = false,
+      forced: boolean | null = false,
     ): Ingest.StreamEvent => ({
       type: "feed/event",
       seq,
@@ -4420,17 +4420,20 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(await ids("member")).toEqual(read);
     expect(await ids("member", "/feed/pull?kind=events&after=0")).toEqual(read);
     expect(await ids("person")).toEqual(all);
-    // A deletion takes back all of its branch's; a push that moved many tags, every tag's before it.
+    // A replacement takes back its branch's; a push that moved many tags, every tag's before it.
     await deliver(t, orgStream, [
-      pushed(8, "refs/heads/other", a, ZERO_OID),
+      // Not known to be forced is kept, so it counts.
+      pushed(8, "refs/heads/other", a, d, null),
       { type: "repo/tags-replaced", seq: 9, at: T0 + 9, repoId: REPOS.orgRepo },
       pushed(10, "refs/tags/v2", ZERO_OID, c),
+      pushed(11, "refs/tags/v2", c, ZERO_OID),
     ]);
     expect((await ids("member")).slice(4)).toEqual([
       [5, ZERO_OID, null],
       [6, ZERO_OID, null],
-      [7, null, ZERO_OID],
-      [8, ZERO_OID, c],
+      [7, null, d],
+      [8, ZERO_OID, null],
+      [9, null, ZERO_OID],
     ]);
     expect((await ids("person")).slice(0, 6)).toEqual(all);
   });

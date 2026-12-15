@@ -764,12 +764,26 @@ describe("RepoService POST /git/receive", () => {
             .one().n,
       );
     expect(await told()).toBe(0);
-    await push(
-      claim,
-      r.name,
-      tags.map((u) => ({ ref: u.ref, old: A, new: ZERO_OID })),
-      engine,
-    );
+    // And the pusher hears until when the old commits are served, and where to end that: once.
+    expect(
+      await push(
+        claim,
+        r.name,
+        tags.map((u) => ({ ref: u.ref, old: A, new: ZERO_OID })),
+        engine,
+      ),
+    ).toMatchObject({
+      report: {
+        links: [
+          {
+            text: expect.stringMatching(
+              /^New clones, and anyone with a SHA, can still get the old commits until \w+ \d+, \d{4}\. An administrator can remove them now$/,
+            ),
+            path: "/log",
+          },
+        ],
+      },
+    });
     expect(await told()).toBe(1);
     // Past the first 20 refs (the default branch apart), events start no runs.
     const branches = Array.from(

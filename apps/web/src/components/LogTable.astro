@@ -5,7 +5,8 @@
  * differs stays; a creation reads "created at <oid>", not a row of zeros.
  *
  * A row whose update kept its old tip (a force push or deletion; docs/api/archived-refs.md) says
- * until when it's kept, links that tip, and, where `restore` gives a link, offers Restore…. The Kept
+ * until when it's kept, links that tip, and, where `restore` and `remove` give links, offers
+ * Restore… and Remove…. The Kept
  * column shows only when a row on the page has a kept tip. A ref links to its own history
  * (`refHref`), except a pull request's head, which links to the pull request.
  *
@@ -29,10 +30,12 @@ interface Props {
   refHref?: ((ref: string) => string | undefined) | undefined;
   /** The Restore… link for a kept tip, or undefined where the viewer can't restore it. */
   restore?: ((archive: string) => string | undefined) | undefined;
+  /** The Remove… link for a kept tip, or undefined where the viewer can't remove it for good. */
+  remove?: ((archive: string) => string | undefined) | undefined;
   /** One ref's history: the page names the ref, so no column repeats it, and the caption is heard only. */
   oneRef?: boolean;
 }
-const { repo, entries, caption, refHref, restore, oneRef = false } = Astro.props;
+const { repo, entries, caption, refHref, restore, remove, oneRef = false } = Astro.props;
 const now = Date.now();
 const keptOf = (l: LogEntry) => {
   const k = l.archived ? keptTip(l.archived) : null;
@@ -54,6 +57,7 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
       const idHref = (oid: string | null) => (tag || oid === null ? undefined : commitPath(repo, oid));
       const oldHref = kept || (what === "updated" && l.at > now - RESTORE_WINDOW_DAYS * 86_400_000) ? idHref(l.old) : undefined;
       const again = kept && restore ? restore(kept.name) : undefined;
+      const off = kept && remove ? remove(kept.name) : undefined;
       return (
         <tr>
           <td class="num muted">{l.seq}</td>
@@ -73,6 +77,7 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
                 <span class="kept-in">
                   <span class="muted"><time datetime={new Date(kept.until).toISOString()}>{longDate(kept.until)}</time></span>
                   {again && <Button size="sm" href={again} aria-label={`Restore ${refName(l.ref)} to ${l.old?.slice(0, 8) ?? ""}`}>Restore…</Button>}
+                  {off && <Button size="sm" href={off} aria-label={`Remove ${l.old?.slice(0, 8) ?? ""}, once ${refName(l.ref)}, for good`}>Remove…</Button>}
                 </span>
               ) : <span class="muted"><span aria-hidden="true">—</span><span class="sr-only">nothing kept</span></span>}
             </td>

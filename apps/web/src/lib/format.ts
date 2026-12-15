@@ -312,13 +312,14 @@ export const refLogPath = (
     confirm?: string;
     archive?: string;
     done?: string;
+    failed?: string;
   } = {},
 ) => {
   const p = new URLSearchParams();
   if (ref !== null && ref !== undefined && ref !== "") p.set("ref", ref);
   if (q.before !== undefined && q.before !== 0)
     p.set("before", String(q.before));
-  for (const k of ["confirm", "archive", "done"] as const) {
+  for (const k of ["confirm", "archive", "done", "failed"] as const) {
     const v = q[k];
     if (v !== undefined && v !== "") p.set(k, v);
   }

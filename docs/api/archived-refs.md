@@ -25,7 +25,9 @@ refs/archive/tags/v1.2/20261214T093015Z
 ```
 
 Kept tips stay out of the way. `git ls-remote`, clone and fetch don't advertise them, and the
-branch and ref lists leave them out. Nobody can push to `refs/archive/`: githost refuses it with
+branch and ref lists leave them out. Their commits are still there, though: a new clone can contain
+them, though nothing in it points at them, and anyone who can read the repository can fetch one by SHA.
+**A force push alone doesn't take a secret out.** See [Removing one for good](#removing-one-for-good). Nobody can push to `refs/archive/`: githost refuses it with
 a hint to use the restore below.
 
 ## Listing a ref's kept tips
@@ -101,7 +103,8 @@ A name that isn't a kept tip, or has expired, is 404.
 
 ## Removing one for good
 
-If the old commits hold something that must not be there, such as a password, don't wait 90 days.
+If the old commits hold something that must not be there, such as a password, don't wait 90 days:
+new clones contain them until then.
 An administrator of the repository can remove a kept tip now:
 
 ```sh
@@ -112,11 +115,14 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" \
 `?all=1` removes every kept tip in the repository instead. The answer is 202 with
 `{"removed": 1}`: how many were removed. It can't be undone.
 
+On the web, it's **Remove…** beside the tip in the repository's ref log. A forced push or a deletion
+prints that page's address, and until when the old commits are kept.
+
 - **The tip leaves the list at once,** and nobody can restore it. With `?all=1` they all go a
   moment later.
 - **Its commits are served until storage is rewritten without them.** That starts at once and
-  runs in the background, longer on a large repository. Until it finishes, anyone who can read the
-  repository and has the SHA can still fetch it. Afterwards nothing serves it: not git, the
+  runs in the background, longer on a large repository. Until it finishes, new
+  clones can contain it, and anyone who can read the repository can fetch it by SHA. Afterwards nothing serves it: not git, the
   API or the web.
 - **A commit stays if something else still reaches it:** another branch or tag, another kept tip
   (each force push keeps its own), or a pull request. The name of each kept tip is in the list

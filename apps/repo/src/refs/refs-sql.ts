@@ -717,6 +717,7 @@ export {
   selectFacts,
   applyRefCommands as apply,
   deleteKept,
+  keeps,
   insertKeptRemoval,
   selectKeptRemovals,
   selectLastReplaced,

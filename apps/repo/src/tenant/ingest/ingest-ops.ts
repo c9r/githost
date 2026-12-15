@@ -559,7 +559,9 @@ function applyEvent(
       if (
         e.kind === "refs.pushed" &&
         typeof ref === "string" &&
-        (e.payload["forced"] === true || e.payload["new"] === ZERO_OID)
+        e.payload["old"] !== ZERO_OID &&
+        // As the repository keeps a tip (RefsSql.keeps): `forced` unknown counts as forced.
+        (e.payload["forced"] !== false || e.payload["new"] === ZERO_OID)
       )
         FeedSql.markReplaced(sql, e.repoId, ref, seq);
       const now = Date.now();
