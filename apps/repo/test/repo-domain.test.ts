@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import type { Claims } from "../src/lib/claims.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
-import type * as Tenant from "../src/repo/tenant-port.ts";
+import type * as Reach from "../src/tenant/reach/reach.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 
@@ -23,16 +23,21 @@ interface Fakes {
 }
 
 function fakes(
-  roles: ReadonlyMap<number, Tenant.Role["role"]> = new Map(),
+  roles: ReadonlyMap<number, Reach.RoleAnswer["role"]> = new Map(),
 ): Fakes {
   const calls: string[] = [];
   return {
     calls,
     ports: {
       tenant: {
-        role: async (_t, _r, accountId) => {
-          calls.push(`role ${String(accountId)}`);
-          return { role: roles.get(accountId) ?? null, epoch: 1 };
+        role: async (_t, q) => {
+          calls.push(`role ${String(q.accountId)}`);
+          return {
+            role: roles.get(q.accountId) ?? null,
+            epoch: 1,
+            refs: [],
+            paths: [],
+          };
         },
         reserve: async () => ({ ok: true, reservationId: "res-1" }),
         settle: async (_t, s) => {

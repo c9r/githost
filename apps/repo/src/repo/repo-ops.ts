@@ -71,6 +71,7 @@ function constructRepo(
         },
       },
       now,
+      { act: Acts.NOBODY },
     );
     return made;
   });
@@ -88,7 +89,7 @@ async function editRepo(
   edit: Repo.Edit,
   now: number,
 ): Promise<Repo.Val> {
-  const { subject } = await can(access, "members:admin");
+  const { subject, act } = await can(access, "members:admin");
   if (edit.name !== undefined && !NAME.test(edit.name))
     return invalid("name", "Invalid repository name");
   if (edit.defaultBranch !== undefined && edit.defaultBranch.length === 0)
@@ -131,7 +132,7 @@ async function removeRepo(
   access: Repo.ContextAccess,
   now: number,
 ): Promise<void> {
-  const { subject } = await can(access, "members:admin");
+  const { subject, act } = await can(access, "members:admin");
   const { context } = access;
   context.storage.transactionSync(() => {
     const current = liveRow(context);
@@ -185,6 +186,8 @@ async function transferRepo(
     const held = await context.ports.tenant.reserve(t.toTenant, {
       repoId: before.repoId,
       bytes,
+      // A transfer in brings the repository's stored bytes: counted as a push's are.
+      use: "push",
       repo: true,
     });
     if (!held.ok)
@@ -214,6 +217,7 @@ async function transferRepo(
         },
       },
       now,
+      { act: Acts.NOBODY },
     );
     if (reservationId !== null) {
       context.sql.exec(
