@@ -2,26 +2,26 @@
 // A route with a body takes the fixture typed by it, so a fixture whose body isn't the client's
 // parameter fails to compile where its case is written (client.test.ts).
 
-import type * as Account from "../src/account/account.ts";
-import * as AccountClient from "../src/account/account-client.ts";
-import type * as Agents from "../src/agents/agents.ts";
-import * as AgentsClient from "../src/agents/agents-client.ts";
-import type * as Budget from "../src/budget/budget.ts";
-import * as BudgetClient from "../src/budget/budget-client.ts";
-import type * as Connector from "../src/connector/connector.ts";
-import * as ConnectorClient from "../src/connector/connector-client.ts";
-import type * as Credential from "../src/credential/credential.ts";
-import * as CredentialClient from "../src/credential/credential-client.ts";
-import type * as Plan from "../src/plan/plan.ts";
-import * as PlanClient from "../src/plan/plan-client.ts";
+import type * as Account from "../../src/account/account.ts";
+import * as AccountClient from "../../src/account/account-client.ts";
+import type * as Agents from "../../src/agents/agents.ts";
+import * as AgentsClient from "../../src/agents/agents-client.ts";
+import type * as Budget from "../../src/budget/budget.ts";
+import * as BudgetClient from "../../src/budget/budget-client.ts";
+import type * as Connector from "../../src/connector/connector.ts";
+import * as ConnectorClient from "../../src/connector/connector-client.ts";
+import type * as Credential from "../../src/credential/credential.ts";
+import * as CredentialClient from "../../src/credential/credential-client.ts";
+import type * as Plan from "../../src/plan/plan.ts";
+import * as PlanClient from "../../src/plan/plan-client.ts";
 import type * as Rate from "@githost/lib/ratelimit";
-import * as RateClient from "../src/ratelimit/ratelimit-client.ts";
-import type * as Runner from "../src/runner/runner.ts";
-import * as RunnerClient from "../src/runner/runner-client.ts";
-import type * as Service from "../src/service/service.ts";
-import * as ServiceClient from "../src/service/service-client.ts";
-import type * as Session from "../src/session/session.ts";
-import * as SessionClient from "../src/session/session-client.ts";
+import * as RateClient from "../../src/ratelimit/ratelimit-client.ts";
+import type * as Runner from "../../src/runner/runner.ts";
+import * as RunnerClient from "../../src/runner/runner-client.ts";
+import type * as Service from "../../src/service/service.ts";
+import * as ServiceClient from "../../src/service/service-client.ts";
+import type * as Session from "../../src/session/session.ts";
+import * as SessionClient from "../../src/session/session-client.ts";
 import {
   account,
   arg,
@@ -35,7 +35,7 @@ import {
   type AnyFixture,
   type Sent,
 } from "./client-replay.ts";
-import type { Fixture } from "./fixtures/fixture.ts";
+import type { Fixture } from "../fixtures/fixture.ts";
 
 const CALLS = {
   "POST /": (f: Fixture<Account.CreateBody, unknown>, sent: Sent[]) => {
@@ -404,6 +404,24 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return BudgetClient.fundBudget(access, ref, f.body);
+  },
+  "POST /budget/ask": (f: AnyFixture, sent: Sent[]) =>
+    BudgetClient.ask(account(f, sent), refOf(f)),
+  "POST /budget/below/ask": (
+    sent: Sent[],
+  ) => BudgetClient.askBelow(account(f, sent), refOf(f), f.body),
+  "POST /budget/below/spend": (
+    f: Fixture<Budget.BelowSpendBody, Budget.BelowAnswer>,
+    sent: Sent[],
+  ) => BudgetClient.spendBelow(account(f, sent), refOf(f), f.body),
+  "GET /budget/used": (f: AnyFixture, sent: Sent[]) => {
+    const params = paramsOf(f);
+    return BudgetClient.getUsed(account(f, sent), refOf(f), {
+      agentId: num1(params, "agentId"),
+      by: "day",
+      since: params.get("since"),
+      sessions: params.get("sessions"),
+    });
   },
   "GET /plan/usage": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);

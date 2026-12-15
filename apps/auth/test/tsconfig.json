@@ -1,7 +1,6 @@
 {
-  // auth's Node-run tests (node --test, type stripping): node types for the test runner, and the
-  // Workers runtime's globals as the source sees them (Response.json<T>() in the clients), from the
-  // gateway's declaration until @githost/lib carries it.
+  // auth's Node-run tests (node --test, type stripping): node types for the test runner and nothing
+  // else ambient. The client replay needs Workers' Response, so it runs in workerd.
   "extends": "../../../tsconfig.base.json",
   "compilerOptions": {
     "target": "es2024",
@@ -12,7 +11,7 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": [".", "../../gateway/src/runtime.d.ts"],
+  "include": ["."],
   // The workerd suite has its own config (workerd/tsconfig.json).
   "exclude": ["workerd"]
 }

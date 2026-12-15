@@ -44,11 +44,15 @@ function statusOf(e: unknown): number | undefined {
     : undefined;
 }
 
-/** A call's request options, as far as a client sets them: a string body only. */
+/**
+ * A call's request options, as far as a client sets them: a string body only. Each may be absent
+ * but never undefined: Workers' and the DOM's RequestInit take no undefined under
+ * exactOptionalPropertyTypes, so with `| undefined` here a real binding isn't a DomainStub.
+ */
 interface DomainRequestInit {
-  method?: string | undefined;
-  headers?: Record<string, string> | undefined;
-  body?: string | undefined;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
 }
 
 /** A Domain's answer, as far as a client reads it: what Workers' and the DOM's Response both have. */

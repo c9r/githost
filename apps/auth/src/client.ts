@@ -1,11 +1,18 @@
 // What auth's typed clients share (backend-client): the call to an Account object or to the
 // AuthService binding, the path segment and query helpers, and the errors as HttpError. Each
 // function in an `<aspect>-client.ts` is one subrequest. A non-2xx answer is thrown as the
-// HttpError it carries. The calls go through lib's server-side fetchDomainStream, not the
-// structural fetchDomain, because a transcript part's body is bytes, which fetchDomain's
-// string-only request leaves out.
+// HttpError it carries. The calls go through lib's structural fetchDomain, so a client compiles
+// under Workers' types, Node's or the DOM's; the one call whose body is bytes (a transcript part)
+// goes through lib's server-side fetchDomainStream, and its caller passes a stub typed for that.
 
-import { formatAuthorization } from "@githost/lib/domain-fetch";
+import type { RequestInit } from "@cloudflare/workers-types";
+import {
+  fetchDomain,
+  formatAuthorization,
+  type DomainRequestInit,
+  type DomainResponse,
+  type DomainStub,
+} from "@githost/lib/domain-fetch";
 import {
   fetchDomainStream,
   type DomainStreamStub,
@@ -15,24 +22,27 @@ import * as Account from "./account/account.ts";
 
 /** What a caller of an Account object passes: the namespace, and the credential the route takes. */
 interface ClientAccountAccess {
-  readonly AccountDomain: { getByName(name: string): DomainStreamStub };
+  readonly AccountDomain: { getByName(name: string): DomainStub };
   /** The seal (or, on the exchange routes, the raw credential); undefined for an anonymous call. */
+  readonly token: string | undefined;
+}
+
+/** The same, for the call whose body is bytes: the namespace as Workers types it. */
+interface ClientAccountStreamAccess {
+  readonly AccountDomain: { getByName(name: string): DomainStreamStub };
   readonly token: string | undefined;
 }
 
 /** What a caller of auth's service scope passes: the AuthService binding and its service seal. */
 interface ClientServiceAccess {
-  readonly AuthService: DomainStreamStub;
+  readonly AuthService: DomainStub;
   readonly token: string | undefined;
 }
 
 type ClientMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-/** A request body: JSON, raw bytes (a transcript part), or none. */
-type ClientBody =
-  | { readonly json: unknown }
-  | { readonly bytes: Uint8Array }
-  | null;
+/** A request body: JSON, or none. */
+type ClientBody = { readonly json: unknown } | null;
 
 /** One path segment, encoded. */
 function segment(value: string | number): string {
@@ -54,18 +64,9 @@ function requestInit(
   token: string | undefined,
   method: ClientMethod,
   body: ClientBody,
-): RequestInit {
+): DomainRequestInit {
   if (body === null)
     return { method, headers: { ...formatAuthorization(token) } };
-  if ("bytes" in body)
-    return {
-      method,
-      headers: {
-        ...formatAuthorization(token),
-        "Content-Type": "application/octet-stream",
-      },
-      body: body.bytes,
-    };
   return {
     method,
     headers: {
@@ -83,12 +84,38 @@ async function callAccount(
   method: ClientMethod,
   path: string,
   body: ClientBody,
-): Promise<Response> {
+): Promise<DomainResponse> {
   const stub = access.AccountDomain.getByName(Account.objectName(ref));
-  const response = await fetchDomainStream(
+  const response = await fetchDomain(
     stub,
     "https://account.local" + path,
     requestInit(access.token, method, body),
+  );
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return response;
+}
+
+/** One call to the Account at `ref` whose body is bytes. */
+async function callAccountBytes(
+  access: ClientAccountStreamAccess,
+  ref: Account.Ref,
+  method: ClientMethod,
+  path: string,
+  bytes: Uint8Array,
+): Promise<DomainResponse> {
+  const stub = access.AccountDomain.getByName(Account.objectName(ref));
+  const init: RequestInit = {
+    method,
+    headers: {
+      ...formatAuthorization(access.token),
+      "Content-Type": "application/octet-stream",
+    },
+    body: bytes,
+  };
+  const response = await fetchDomainStream(
+    stub,
+    "https://account.local" + path,
+    init,
   );
   if (!response.ok) throw await fromHttpErrorResponse(response);
   return response;
@@ -100,8 +127,8 @@ async function callService(
   method: ClientMethod,
   path: string,
   body: ClientBody,
-): Promise<Response> {
-  const response = await fetchDomainStream(
+): Promise<DomainResponse> {
+  const response = await fetchDomain(
     access.AuthService,
     "https://auth.local" + path,
     requestInit(access.token, method, body),
@@ -112,9 +139,10 @@ async function callService(
 
 export type {
   ClientAccountAccess as AccountAccess,
+  ClientAccountStreamAccess as AccountStreamAccess,
   ClientServiceAccess as ServiceAccess,
   ClientMethod as Method,
   ClientBody as Body,
   ClientQueryValue as QueryValue,
 };
-export { callAccount, callService, query, segment };
+export { callAccount, callAccountBytes, callService, query, segment };
