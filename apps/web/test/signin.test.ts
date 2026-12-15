@@ -28,7 +28,10 @@ void test("every error code auth redirects with has a sentence in web", () => {
         typeof s === "string" && s.length > 0,
         `auth can send ${page} ?error=${code}, and lib/signin.ts has no sentence for it`,
       );
-      assert.ok(/\.$/.test(s), `${page}'s sentence for ${code} ends a sentence`);
+      assert.ok(
+        /\.$/.test(s),
+        `${page}'s sentence for ${code} ends a sentence`,
+      );
     }
 });
 
