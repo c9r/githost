@@ -52,6 +52,8 @@ interface ReviewsQuery {
   readonly q?: string | null;
   /** One repository's; null: every source's. */
   readonly repoId: number | null;
+  /** Newest update first (absent: the default), or open pull requests the longest waiting first. */
+  readonly sort?: "updated" | "waiting";
   readonly cursor: string | null;
   readonly limit: number;
 }
