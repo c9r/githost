@@ -16,7 +16,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import { importIssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
-import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import { errorResponse } from "../error-response.ts";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -80,9 +80,7 @@ class AccountDomain extends DurableObject<Env> {
     try {
       return await this.route(request);
     } catch (error) {
-      if (!(error instanceof HttpError) || error.status === 500)
-        console.error(error);
-      return toHttpErrorResponse(error);
+      return errorResponse(error);
     } finally {
       if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
       if (this.context !== undefined)
