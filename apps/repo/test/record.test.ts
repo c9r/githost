@@ -15,6 +15,7 @@ import type {
 import { applyAspectMigrations } from "@githost/lib/migrate";
 import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
+import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
@@ -2509,5 +2510,77 @@ describe("record: the decision feed's marks", () => {
     });
     expect(out.pending).toEqual(["record/decisions/width.md"]);
     expect(out.queued).toBe(1);
+  });
+});
+
+describe("record: who pushed a decision's deciding commit", () => {
+  it("names the first pusher of the commit that set decided:, on the file read and the page", async () => {
+    const D = "d".repeat(40);
+    const decision = (path: string, sha: string): CodeRecordFile => ({
+      path,
+      project: "",
+      kind: "decision",
+      title: "Ship it?",
+      front: { decided: "yes" },
+      oid: "e".repeat(40),
+      body: "Options.",
+      body_truncated: false,
+      decided_by: commit(sha, SECOND),
+      known: true,
+    });
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(
+              A,
+              index(A, [
+                decision("decisions/ship.md", C),
+                decision("decisions/wait.md", D),
+              ]),
+            ),
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      // The agent 21 (owned by 7) pushed C; nothing pushed D here.
+      ProvenanceSql.recordCommits(
+        access.context.sql,
+        [C],
+        {
+          by: { accountId: 21, ownerId: 7 },
+          kind: "agent",
+          reason: "push",
+          session: null,
+          chain: [7],
+        },
+        1,
+        T0,
+      );
+      const page = RecordOps.summary(access, "", {
+        owner: true,
+        accountId: 7,
+        login: "alice",
+      });
+      return {
+        ship: RecordOps.conversation(access, "decisions/ship.md").decision
+          ?.decided?.pushedBy,
+        wait: RecordOps.conversation(access, "decisions/wait.md").decision
+          ?.decided?.pushedBy,
+        page: (page.decisions?.decided ?? []).map((d) => [
+          d.path,
+          d.decision.decided?.pushedBy ?? null,
+        ]),
+      };
+    });
+    expect(out.ship).toEqual({ accountId: 21, ownerId: 7 });
+    expect(out.wait).toBeNull();
+    expect(out.page).toEqual([
+      ["decisions/ship.md", { accountId: 21, ownerId: 7 }],
+      ["decisions/wait.md", null],
+    ]);
   });
 });
