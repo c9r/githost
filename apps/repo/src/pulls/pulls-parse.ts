@@ -17,7 +17,12 @@ function oid(v: unknown, field: string): Repo.Oid {
 function branch(v: unknown, field: string): Pulls.Branch {
   const b = Parse.record(v);
   return {
-    ref: Parse.str(b["ref"], field + ".ref"),
+    // A branch name, as main's str capped head and base: at most 1,000 characters.
+    ref: Parse.within(
+      Parse.str(b["ref"], field + ".ref"),
+      field + ".ref",
+      1000,
+    ),
     oid: oid(b["oid"], field + ".oid"),
     repoId: Parse.id(b["repoId"], field + ".repoId"),
   };
@@ -27,7 +32,12 @@ function branch(v: unknown, field: string): Pulls.Branch {
 function branchAsked(v: unknown, field: string): Pulls.BranchAsked {
   const b = Parse.record(v);
   return {
-    ref: Parse.str(b["ref"], field + ".ref"),
+    // A branch name, as main's str capped head and base: at most 1,000 characters.
+    ref: Parse.within(
+      Parse.str(b["ref"], field + ".ref"),
+      field + ".ref",
+      1000,
+    ),
     oid: b["oid"] === undefined ? undefined : oid(b["oid"], field + ".oid"),
     repoId: Parse.id(b["repoId"], field + ".repoId"),
   };
