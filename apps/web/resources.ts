@@ -1,9 +1,10 @@
 // The web Worker's resources (config/resources.ts; program design/secrets.md, "Each Worker's list").
 import {
-  ANON_LIMITER,
+  anonLimiter,
   NONE,
   VERIFY_VARS,
   type ResourcesOf,
+  LOCAL_ORIGIN,
 } from "../../config/resources.ts";
 
 export const resources: ResourcesOf = (mode) => ({
@@ -19,11 +20,11 @@ export const resources: ResourcesOf = (mode) => ({
     { owner: "repo", kind: "d1", binding: "directory" },
     { owner: "repo", kind: "d1", binding: "facts" },
   ],
-  ratelimits: [ANON_LIMITER],
+  ratelimits: [anonLimiter(mode)],
   secrets: ["SERVICE_KEYS", "IMAGE_PROXY_KEYS"],
   vars: {
     ...VERIFY_VARS,
-    PUBLIC_ORIGIN: "http://127.0.0.1:8787",
+    PUBLIC_ORIGIN: LOCAL_ORIGIN,
     VAPID_PUBLIC_KEY: "",
   },
 });
