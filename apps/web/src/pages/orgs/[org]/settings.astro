@@ -164,15 +164,15 @@ const soleOwner = owners === 1;
     <section class="set-sec" aria-labelledby="desc-h">
       <h2 id="desc-h">Description</h2>
       <form method="post" action={here} class="set-sheet">
-        <div class="set-row">
-          <div class="set-row-main">
-            <label for="org-description" class="set-row-h">What {o.login} is, in a line</label>
-            <p class="set-row-d" id="org-description-hint">Shown under its name on its page. At most 160 characters; empty shows none.</p>
-          </div>
-          <div class="set-row-side">
+        <div class="set-body">
+          <div class="field">
+            <label for="org-description">What {o.login} is, in a line</label>
             <input id="org-description" name="description" type="text" maxlength="160" value={o.description ?? ""} autocomplete="off" aria-describedby="org-description-hint" />
-            <Button type="submit" name="action" value="description">Save</Button>
+            <span class="hint" id="org-description-hint">Shown on its page. At most 160 characters; empty shows none.</span>
           </div>
+        </div>
+        <div class="set-foot">
+          <Button type="submit" variant="primary" name="action" value="description">Save</Button>
         </div>
       </form>
     </section>

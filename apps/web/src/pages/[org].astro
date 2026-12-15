@@ -101,12 +101,11 @@ const repoPage: Paged<AccountRepo> | null =
         total,
       };
 ---
-<ProfileLayout login={o.login} name={o.name} kind="Organization" tabs={tabs}>
+<ProfileLayout login={o.login} name={o.name} kind="Organization" bio={o.description} tabs={tabs}>
   <Fragment slot="facts">
     {o.createdAt && <><dt>Since</dt><dd><Time at={o.createdAt} /></dd></>}
     {o.viewerRole && <><dt>You</dt><dd>{o.viewerRole === "owner" ? "Owner" : "Member"}</dd></>}
     {o.baseRole && <><dt>Members' base role</dt><dd>{roles[o.baseRole]}</dd></>}
   </Fragment>
-  {o.description && <p class="prose">{o.description}</p>}
   <AccountRepos login={o.login} page={repoPage} cursor={{ newest: cursor !== null ? withParam(Astro.url, "cursor", null, "org-repos-h") : undefined, older: repos !== null && repos.next !== null ? withParam(Astro.url, "cursor", repos.next, "org-repos-h") : undefined }} />
 </ProfileLayout>
