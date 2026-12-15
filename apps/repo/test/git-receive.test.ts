@@ -51,6 +51,8 @@ import type * as Repo from "../src/repo/repo.ts";
 import type { Role } from "../src/repo/actions.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
+import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
+import * as CiSql from "../src/ci/ci-sql.ts";
 import { handleRepoService } from "../src/service.ts";
 import { addRepo } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
@@ -682,6 +684,154 @@ describe("RepoService POST /git/receive", () => {
         "refs/heads/main",
       ).quiet.size,
     ).toBe(0);
+  });
+
+  it("takes a push as a CI job's own seal while its job runs, by its permissions, and not once a re-run replaces it", async () => {
+    const r = await repository("private");
+    const { engine } = fakeEngine((h) => stored(h));
+    const actor: Repo.Actor = { accountId: OWNER_ID, ownerId: null };
+    const { runId, write, read } = await sql(r.repoId, (s) => {
+      const { workflowId } = CiRunsSql.registerWorkflow(
+        s,
+        r.repoId,
+        { path: ".githost/workflows/ci.yml", name: "CI" },
+        1,
+      );
+      const run = CiRunsSql.insertRun(
+        s,
+        r.repoId,
+        {
+          workflowId,
+          title: null,
+          event: "push",
+          headOid: A,
+          headBranch: "main",
+          actor,
+          triggeringActor: actor,
+          status: "in_progress",
+          pulls: [],
+        },
+        1,
+      );
+      const job = (key: string) =>
+        CiSql.insertCheck(
+          s,
+          r.repoId,
+          {
+            kind: "job",
+            headOid: A,
+            headBranch: "main",
+            name: key,
+            creator: actor,
+            status: "in_progress",
+            conclusion: null,
+            detailsUrl: null,
+            externalId: null,
+            startedAt: 1,
+            completedAt: null,
+            output: null,
+            job: {
+              runId: run.runId,
+              suiteId: run.suiteId,
+              attempt: 1,
+              key,
+              needs: [],
+            },
+          },
+          1,
+        ).checkId;
+      return { runId: run.runId, write: job("build"), read: job("test") };
+    });
+    // A job's seal is repo's own; git forwards it unverified as what its service claim acts on.
+    const asJob = async (
+      job: number,
+      perms: { contents: "read" | "write" },
+    ): Promise<string> =>
+      testSeal({
+        iss: "git",
+        key: TEST_KEYS.gitPrivate,
+        sub: {
+          kind: "service",
+          purpose: "push",
+          on: await testSeal({
+            iss: "repo",
+            key: TEST_KEYS.repoPrivate,
+            sub: {
+              kind: "job",
+              repoId: r.repoId,
+              run: runId,
+              job,
+              attempt: 1,
+              perms,
+            },
+          }),
+        },
+      });
+    const send = async (claim: string, ref: string): Promise<unknown> => {
+      const { body } = frame(
+        {
+          repo: { owner: "acme", name: r.name },
+          commands: [{ ref, old: ZERO_OID, new: A }],
+          declared: 2048,
+          options: {
+            atomic: false,
+            pushOptions: [],
+            quiet: false,
+            agent: "git/2.50",
+          },
+        },
+        streamOf("PACK the pushed objects"),
+      );
+      const res = await handleRepoService(
+        new Request("https://repo/git/receive", {
+          method: "POST",
+          headers: { authorization: "Bearer " + claim },
+          body: await new Response(body).arrayBuffer(),
+        }),
+        env,
+        { engine },
+      );
+      expect(res.status).toBe(200);
+      return JSON.parse(
+        new TextDecoder().decode(await res.arrayBuffer()).trim(),
+      );
+    };
+    const writer = await asJob(write, { contents: "write" });
+    expect(await send(writer, "refs/heads/from-job")).toEqual({
+      report: {
+        unpack: "ok",
+        refs: [{ ref: "refs/heads/from-job", ok: true }],
+      },
+    });
+    expect(
+      await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/from-job")),
+    ).toBeDefined();
+    // A job that asked only to read may fetch but not push.
+    expect(
+      await send(await asJob(read, { contents: "read" }), "refs/heads/reader"),
+    ).toEqual({
+      refused: "forbidden",
+      message:
+        "this job's token lacks contents:write (the workflow's permissions grant it)",
+    });
+    // A re-run is the run's next attempt: the first attempt's seal holds nothing here.
+    await sql(r.repoId, (s) => {
+      CiRunsSql.startAttempt(
+        s,
+        runId,
+        2,
+        { by: actor, act: ActsSql.put(s, actBy(actor)), noSecrets: null },
+        2,
+      );
+    });
+    // The repository is private, so the seal is told what anyone without a role is told.
+    expect(await send(writer, "refs/heads/after-rerun")).toEqual({
+      refused: "not-found",
+      message: "repository not found",
+    });
+    expect(
+      await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/after-rerun")),
+    ).toBeUndefined();
   });
 
   it("refuses a push of more than MAX_REF_UPDATES updates whole, before checking or reserving", async () => {
