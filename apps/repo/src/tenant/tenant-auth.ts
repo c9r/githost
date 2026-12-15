@@ -67,10 +67,59 @@ function isInside(access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean {
   return ReachSql.selectMember(access.context.sql, p.id) !== undefined;
 }
 
+/**
+ * What a principal's token and an acting agent's grant leave it on one repository (or, `repoId`
+ * null, org-wide): the repository in both lists, a live grant, and `permission` at `level` in both
+ * scopes, as can() bounds a repository's own routes. An org-wide route takes a token and a grant
+ * that name every repository. 404 where the repository is outside them (as can() answers), 401 for
+ * an expired grant, 403 for a missing permission.
+ */
+function requireWithin(
+  access: Tenant.ContextAccess,
+  p: ClaimsPrincipal,
+  repoId: number | null,
+  permission: string,
+  level: "read" | "write",
+): void {
+  const grant = access.grant;
+  const lists: (readonly number[] | "all")[] = [];
+  const scopes: Readonly<Record<string, "read" | "write">>[] = [];
+  if (grant !== null) {
+    if (grant.expiresAt !== null && grant.expiresAt <= Date.now())
+      throw new HttpError({
+        status: 401,
+        type: "grant-expired",
+        message: "This agent's grant has expired",
+      });
+    lists.push(grant.repos);
+    scopes.push(grant.scopes);
+  }
+  if (p.token !== null) {
+    lists.push(p.token.repos);
+    scopes.push(p.token.scopes);
+  }
+  for (const repos of lists)
+    if (repos !== "all" && (repoId === null || !repos.includes(repoId)))
+      return repoId === null
+        ? forbidden(
+            "An org-wide change takes a token and grant for every repository",
+          )
+        : notFound();
+  for (const scope of scopes) {
+    const has = scope[permission];
+    if (has === undefined || (level === "write" && has !== "write"))
+      return forbidden("This token or grant lacks " + permission + ":" + level);
+  }
+}
+
 /** An owner, or 403 (404 when the principal isn't inside at all, so the Tenant's existence stays private). */
 function requireOwner(access: Tenant.ContextAccess): ClaimsPrincipal {
   const p = principalOf(access);
-  if (isOwner(access, p)) return p;
+  if (isOwner(access, p)) {
+    // An org-wide change: a restricted token or grant isn't enough.
+    requireWithin(access, p, null, "administration", "write");
+    return p;
+  }
   if (!isInside(access, p)) return notFound();
   return forbidden("Only an owner may do this");
 }
@@ -81,34 +130,46 @@ function requireInside(access: Tenant.ContextAccess): ClaimsPrincipal {
   return p;
 }
 
-/** A repository admin here by the one rule (an owner is one), or 403/404. */
+/** A repository admin here by the one rule (an owner is one), or 403/404: a change to its reach. */
 function requireRepoAdmin(
   access: Tenant.ContextAccess,
   repoId: number,
 ): ClaimsPrincipal {
-  return requireRepoRole(access, repoId, "admin");
+  return requireRepoRole(access, repoId, "admin", "write");
 }
 
-/** A repository maintainer or admin here by the one rule (an owner is both), or 403/404. */
+/** A repository maintainer or admin here by the one rule (an owner is both), or 403/404: a read of its reach. */
 function requireRepoMaintainer(
   access: Tenant.ContextAccess,
   repoId: number,
 ): ClaimsPrincipal {
-  return requireRepoRole(access, repoId, "maintain");
+  return requireRepoRole(access, repoId, "maintain", "read");
 }
 
-/** At least `role` on a repository here by the one rule (an owner has every role), or 403/404. */
+/**
+ * At least `role` on a repository here, or 403/404: within the principal's token and its grant
+ * (requireWithin, `administration` at `level`), then by the one rule, the lowest over the principal
+ * and every link of its chain, as GET /reach/role ranks it (an owner has every role; an agent the
+ * org owns is capped by whoever made it).
+ */
 function requireRepoRole(
   access: Tenant.ContextAccess,
   repoId: number,
   role: Reach.Role,
+  level: "read" | "write",
 ): ClaimsPrincipal {
   const p = principalOf(access);
+  requireWithin(access, p, repoId, "administration", level);
   if (isOwner(access, p)) return p;
-  const rank = ReachSql.rankOn(access.context.sql, repoId, p.id, {
-    public: true,
-    direct: true,
-  });
+  let rank = Number.POSITIVE_INFINITY;
+  for (const id of [p.id, ...p.chain])
+    rank = Math.min(
+      rank,
+      ReachSql.rankOn(access.context.sql, repoId, id, {
+        public: true,
+        direct: true,
+      }),
+    );
   if (rank === 0) return notFound();
   if (rank < ReachSql.rankOf(role))
     return forbidden(

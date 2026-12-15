@@ -1032,7 +1032,9 @@ const MAX_ASSIGNABLE_SCANNED = 2_000;
  * anyone the rule ranks write or above, and the org's members who can read it. Ids only, by id:
  * the directory names them (one query), so no login is copied here. `more` when the scan stopped
  * at MAX_ASSIGNABLE_IDS kept or MAX_ASSIGNABLE_SCANNED ranked, with candidates left. The reader must
- * see the repository.
+ * see the repository (404), and gets the list only from inside the Tenant (its members see one
+ * another) or where it may assign (triage or above): to anyone else it's empty, since it names the
+ * org's members, and membership isn't public here.
  */
 function assignable(
   access: Tenant.ContextAccess,
@@ -1041,13 +1043,16 @@ function assignable(
   const context = access.context;
   requireRepo(context, repoId);
   const reader = TenantAuth.principalOf(access);
+  const readerRank = ReachSql.rankOn(context.sql, repoId, reader.id, {
+    public: true,
+    direct: true,
+  });
+  if (readerRank === 0) refuse(404, "not-found", "No such repository here");
   if (
-    ReachSql.rankOn(context.sql, repoId, reader.id, {
-      public: true,
-      direct: true,
-    }) === 0
+    readerRank < ReachSql.rankOf("triage") &&
+    !TenantAuth.isInside(access, reader)
   )
-    refuse(404, "not-found", "No such repository here");
+    return { ids: [], more: false };
   const ids: number[] = [];
   const write = ReachSql.rankOf("write");
   let cursor = 0;

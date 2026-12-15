@@ -93,9 +93,10 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "directory",
     method: "POST",
     path: "/directory/accounts/which",
-    accepts: [principal, service(["repo"], "accounts")],
+    accepts: [service(["repo"], "accounts")],
     subrequests: 1,
-    summary: "≤100 account ids to their logins, kinds and names, for display.",
+    summary:
+      "≤100 account ids to their logins, kinds and names, for display: repo's own (against an org's Tenant it says who's a member, collaborator or agent there, which isn't a principal's to ask).",
   },
   // reach
   {
@@ -319,7 +320,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(["repo"], "reads")],
     subrequests: 0,
     summary:
-      "Who an issue or pull request may be assigned to (?repoId=): ids, at most 500, for the directory to name.",
+      "Who an issue or pull request may be assigned to (?repoId=): ids, at most 500, for the directory to name. Empty for a reader outside the Tenant below triage: it names the org's members.",
   },
   {
     aspect: "reach",
@@ -445,7 +446,8 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/feed/head",
     accepts: [principal, service(["repo"], "head")],
     subrequests: 1,
-    summary: "(seq, at, epoch): what the merge's head cache holds.",
+    summary:
+      "(seq, at, epoch): what the merge's head cache holds. A principal must be inside the Tenant (404 otherwise): it says when a private org last acted.",
   },
   {
     aspect: "feed",

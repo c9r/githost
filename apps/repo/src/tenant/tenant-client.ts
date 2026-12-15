@@ -159,7 +159,7 @@ async function unlistTenantRepo(
   await callTenant(access, ref, "DELETE", "/directory/repos/" + seg(repoId));
 }
 
-/** `POST /directory/accounts/which` (a principal, or repo `accounts`). */
+/** `POST /directory/accounts/which` (repo `accounts` only: it answers who's held here). */
 async function tenantAccountsWhich(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -714,7 +714,7 @@ async function pullTenantFeed(
   ).json<Feed.PullAnswer>();
 }
 
-/** `GET /feed/head` (a principal, or repo `head`). */
+/** `GET /feed/head` (a principal inside the Tenant, or repo `head`). */
 async function tenantFeedHead(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
