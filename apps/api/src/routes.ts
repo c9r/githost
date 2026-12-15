@@ -373,6 +373,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/teams",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A page of the teams granted an org's repository, each with its grant's permission, Link rel=next: the directory (1), the org Tenant's GET /reach/repos/:id/teams on S(repo, reach) (1; maintainers and admins, else 403). A repository no org owns answers [] to a reader: Repo's GET / (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/collaborators/:username/permission",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,

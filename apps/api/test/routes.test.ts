@@ -664,6 +664,19 @@ const CASES: readonly Case[] = [
     },
   },
   {
+    method: "GET",
+    route: "/api/v3/repos/:owner/:repo/teams",
+    name: "an org repository's teams, a page from its Tenant",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/v3/repos/acceptance/pin/teams", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  },
+  {
     method: "POST",
     route: "/acceptance/agents",
     name: "a new agent",
@@ -1008,6 +1021,7 @@ describe("each route's subrequest bound", () => {
         3 + Collaborator.BOUNDS.getCollaborator,
       "/api/v3/repos/:owner/:repo/collaborators/:username/permission":
         3 + Collaborator.BOUNDS.getCollaboratorPermission,
+      "/api/v3/repos/:owner/:repo/teams": 3 + Collaborator.BOUNDS.getRepoTeams,
       "/api/v3/users/:username/repos": 3 + Users.BOUNDS.userRepos,
       "/api/v3/user/repos": 3 + Users.BOUNDS.accountRepos,
       "/api/v3/user/orgs": 3 + Orgs.BOUNDS.userOrgs,

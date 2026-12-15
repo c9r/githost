@@ -897,18 +897,22 @@ async function listTenantTeamMembers(
   ).json<Reach.TeamMembersAnswer>();
 }
 
-/** `GET /reach/repos/:repoId/teams` (a repository admin). */
+/** `GET /reach/repos/:repoId/teams` (a repository maintainer): a page by team id. */
 async function listTenantRepoTeams(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   repoId: number,
+  q?: Reach.PageQuery,
 ): Promise<Reach.RepoTeamsAnswer> {
   return (
     await callTenant(
       access,
       ref,
       "GET",
-      "/reach/repos/" + seg(repoId) + "/teams",
+      "/reach/repos/" +
+        seg(repoId) +
+        "/teams" +
+        query({ after: q?.after ?? null, limit: q?.limit ?? null }),
     )
   ).json<Reach.RepoTeamsAnswer>();
 }
