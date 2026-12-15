@@ -2825,6 +2825,10 @@ interface FakeOptions {
   readonly repos?: readonly FakeRepoRow[] | undefined;
   /** A test's own Repo answers, asked before the shared ones (undefined: not this test's). */
   readonly repo?: ((s: Sent) => Answer | undefined) | undefined;
+  /** The acceptance org's one-member and one-team reads (fakeOrgReach) answer first (org-reads.test). */
+  readonly orgReads?: boolean | undefined;
+  /** A test's own Inbox answers (undefined: the Inbox answers 404, as one never made). */
+  readonly inbox?: ((s: Sent) => Answer | undefined) | undefined;
   /** A test's own Account answers, asked before the shared ones (undefined: not this test's). */
   readonly account?: ((s: Sent) => Answer | undefined) | undefined;
   /** A RunnerQueue's answers (undefined: 404). */
@@ -2874,6 +2878,53 @@ async function fakeAccountReach(s: Sent, reach: FakeReach): Promise<Answer> {
       manage: viewer === 101,
     },
   };
+}
+
+/**
+ * The acceptance org's people and teams, as its Tenant's reach reads answer a principal's seal:
+ * mona (101) is its only member, an owner, and on its one team, core (3); anyone else is outside
+ * and gets the 404 requireInside answers. undefined for any other call.
+ */
+const ORG_TEAM = { teamId: 3, slug: "core", name: "Core", members: 1 };
+
+async function fakeOrgReach(s: Sent): Promise<Answer | undefined> {
+  const [path, search] = s.path.split("?");
+  const bySlug = /^\/reach\/teams\/by-slug\/([^/]+)$/.exec(path ?? "");
+  const teamMembers = /^\/reach\/teams\/(\d+)\/members$/.exec(path ?? "");
+  const which = s.method === "POST" && path === "/reach/members/which";
+  if (
+    !which &&
+    !(s.method === "GET" && (bySlug !== null || teamMembers !== null))
+  )
+    return undefined;
+  const opened = await openAt(s.authorization, "repo");
+  const id =
+    opened !== undefined && "id" in opened.claims ? opened.claims.id : null;
+  if (id === null)
+    return { status: 401, body: { type: "unauthenticated", message: "No" } };
+  if (id !== 101) return NOT_FOUND;
+  if (which) {
+    const ids = field(s.body, "ids");
+    const asked = Array.isArray(ids) ? ids : [];
+    return {
+      status: 200,
+      body: { members: [], owners: asked.filter((x) => x === 101) },
+    };
+  }
+  if (bySlug !== null) {
+    if (bySlug[1] !== ORG_TEAM.slug) return NOT_FOUND;
+    const account = new URLSearchParams(search ?? "").get("account");
+    return {
+      status: 200,
+      body: {
+        team: ORG_TEAM,
+        onTeam: account === null ? null : account === "101",
+      },
+    };
+  }
+  return teamMembers?.[1] === String(ORG_TEAM.teamId)
+    ? { status: 200, body: { accountIds: [101], next: null } }
+    : NOT_FOUND;
 }
 
 /** A Tenant's `POST /reach/roles` for the reach read: S(api, reach). */
@@ -2936,14 +2987,22 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       },
       InboxDomain: {
         getByName: (name: string) =>
-          fakeStub("inbox", name, sent, () => NOT_FOUND),
+          fakeStub(
+            "inbox",
+            name,
+            sent,
+            (st) => options.inbox?.(st) ?? NOT_FOUND,
+          ),
       },
       TenantDomain: {
         getByName: (name: string) =>
-          fakeStub("tenant", name, sent, (s) =>
+          fakeStub("tenant", name, sent, async (s) =>
             s.path === "/reach/roles"
-              ? fakeTenantRoles(s, options.reach ?? REACH_DEFAULT)
-              : fakeTenant(s, grantFailures, options.granted),
+              ? await fakeTenantRoles(s, options.reach ?? REACH_DEFAULT)
+              : ((options.orgReads === true
+                  ? await fakeOrgReach(s)
+                  : undefined) ??
+                (await fakeTenant(s, grantFailures, options.granted))),
           ),
       },
       RepoDomain: {

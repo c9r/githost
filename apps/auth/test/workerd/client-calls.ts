@@ -588,6 +588,16 @@ const CALLS = {
       limit: num(params, "limit"),
     });
   },
+  "POST /service/rate/charge": (
+    f: Fixture<
+      { readonly meter: Rate.Meter; readonly credential: string },
+      unknown
+    >,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.chargeSeal(access, f.body);
+  },
   "POST /service/credentials/verify": (
     f: Fixture<Credential.ServiceVerifyBody, unknown>,
     sent: Sent[],

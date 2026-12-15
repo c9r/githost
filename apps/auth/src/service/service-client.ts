@@ -6,6 +6,7 @@ import * as Client from "../client.ts";
 import { query, segment } from "../client.ts";
 import type * as Credential from "../credential/credential.ts";
 import type * as Service from "./service.ts";
+import type * as Rate from "@githost/lib/ratelimit";
 
 /** `POST /service/credentials/verify`: a raw credential (a token, a session cookie's token, an OAuth bearer) to a principal seal for `aud`: the front's one call for who is asking. */
 async function verifyCredential(
@@ -19,6 +20,23 @@ async function verifyCredential(
     { json: body },
   );
   return response.json<Credential.Verified>();
+}
+
+/**
+ * `POST /service/rate/charge`: charge a request served on a cached seal to its account (git's,
+ * which holds no Account binding); the rate state. 401 once the credential no longer stands.
+ */
+async function chargeSeal(
+  access: Client.ServiceAccess,
+  body: { readonly meter: Rate.Meter; readonly credential: string },
+): Promise<Rate.State> {
+  const response = await Client.callService(
+    access,
+    "POST",
+    "/service/rate/charge",
+    { json: body },
+  );
+  return response.json<Rate.State>();
 }
 
 /** `POST /service/acceptance/agents`: the acceptance interface's new agent and its token. */
@@ -279,6 +297,7 @@ async function disconnect(
 }
 
 export {
+  chargeSeal,
   createAcceptanceAgent,
   verifyCredential,
   getSignInInfo,

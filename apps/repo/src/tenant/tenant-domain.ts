@@ -56,6 +56,7 @@ import {
   type MemberRole,
   type MembersAnswer,
   type RepoTeamsAnswer,
+  type TeamNamedAnswer,
   type TeamsAnswer,
   type Role,
   type PeopleAnswer,
@@ -923,6 +924,23 @@ class TenantDomain extends DurableObject<Env> {
           accountIds: ids,
           next: ids.length === limit && last !== undefined ? last : null,
         });
+      }
+      case "GET /reach/teams/by-slug/:slug": {
+        // Members only: anyone else gets the 404 an unknown slug gets.
+        TenantAuth.requireInside(access);
+        const team = ReachSql.selectTeamBySlug(context.sql, params.slug ?? "");
+        if (team === undefined) return notFound();
+        const account = url.searchParams.has("account")
+          ? requiredIntParam(url, "account")
+          : null;
+        const answer: TeamNamedAnswer = {
+          team,
+          onTeam:
+            account === null
+              ? null
+              : ReachSql.isTeamMember(context.sql, team.teamId, account),
+        };
+        return json(answer);
       }
       case "PUT /reach/teams/:teamId/grants/:repoId": {
         const body = await readObject(request);

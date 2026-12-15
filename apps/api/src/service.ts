@@ -29,6 +29,8 @@ import * as RecordOps from "./rest/record-ops.ts";
 import { exportRoute, restoreRoute } from "./rest/export-ops.ts";
 import { importsRoute } from "./rest/imports-ops.ts";
 import * as WebhooksOps from "./rest/webhooks-ops.ts";
+import * as WatchesOps from "./rest/watches-ops.ts";
+import * as DecisionsOps from "./rest/decisions-ops.ts";
 import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as PushHooksOps from "./rest/pushhooks-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
@@ -49,6 +51,8 @@ import * as RunnerOps from "./runner/runner-ops.ts";
 import { runnerProtocol } from "./runner/runner-protocol.ts";
 import { postGraphql } from "./graphql/graphql-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
+import { Budget, budgeted } from "@githost/lib/subrequest-budget";
+import { apiMaxSubrequests } from "./routes.ts";
 
 /** An import's id (repo's imports.ts IMPORT_ID). */
 const IMPORT_ID =
@@ -425,6 +429,21 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await get(() => RestOps.getOrgMembers(call, b));
     if (s.length === 3 && c === "teams")
       return await get(() => RestOps.getOrgTeams(call, b));
+    const d = s[3];
+    if (s.length === 4 && c === "members" && d !== undefined)
+      return await get(() => RestOps.getOrgMember(call, b, d));
+    if (s.length === 4 && c === "memberships" && d !== undefined)
+      return await get(() => RestOps.getOrgMembership(call, b, d));
+    if (c === "teams" && d !== undefined) {
+      const e = s[4];
+      const f = s[5];
+      if (s.length === 4)
+        return await get(() => RestOps.getOrgTeam(call, b, d));
+      if (s.length === 5 && e === "members")
+        return await get(() => RestOps.getOrgTeamMembers(call, b, d));
+      if (s.length === 6 && e === "memberships" && f !== undefined)
+        return await get(() => RestOps.getOrgTeamMembership(call, b, d, f));
+    }
     const [, , , slug, repos, o, r] = s;
     if (
       s.length === 7 &&
@@ -625,6 +644,28 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await post(() => ReposOps.postRestoreArchived(call, b, c));
     if (tail.length === 1 && tail[0] === "teams")
       return await get(() => CollaboratorOps.getRepoTeams(call, b, c));
+    // Decisions and delegation (rest/decisions-ops.ts).
+    if (tail.length === 1 && tail[0] === "decisions") {
+      if (routing.request.method === "POST")
+        return await DecisionsOps.postDecision(call, b, c);
+      return await get(() => DecisionsOps.getDecisions(call, b, c));
+    }
+    if (tail.length === 2 && tail[0] === "decisions" && tail[1] !== undefined) {
+      const id = tail[1];
+      if (routing.request.method === "POST")
+        return await DecisionsOps.postDecisionAct(call, b, c, id);
+      return await get(() => DecisionsOps.getDecision(call, b, c, id));
+    }
+    // The caller's subscription to the repository: their mute of it (rest/watches-ops.ts).
+    if (tail.length === 1 && tail[0] === "subscription") {
+      if (routing.request.method === "GET")
+        return await WatchesOps.getSubscription(call, b, c);
+      if (routing.request.method === "PUT")
+        return await WatchesOps.putSubscription(call, b, c);
+      if (routing.request.method === "DELETE")
+        return await WatchesOps.deleteSubscription(call, b, c);
+      return notAllowed();
+    }
     if (tail.length === 1 && tail[0] === "collaborators")
       return await get(() => ReposOps.getCollaborators(call, b, c));
     // A collaborator's permission: …/collaborators/:username/permission, an agent's `owner/name`
@@ -1370,6 +1411,16 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
       request: routing.request,
       url: routing.url,
     });
+  // The decisions asked of the caller across repositories (rest/decisions-ops.ts).
+  if (v3 === "user" && routing.request.method === "GET") {
+    const [decisions, end] = nextPathSegment(rest);
+    if (decisions === "decisions" && isPathEnd(end))
+      return await DecisionsOps.getUserDecisions({
+        env: routing.env,
+        request: routing.request,
+        url: routing.url,
+      });
+  }
   const [admin, p1] = nextPathSegment(routing.path);
   const [signin, p2] = nextPathSegment(p1);
   const [links, path] = nextPathSegment(p2);
@@ -1406,6 +1457,9 @@ async function handleApiRequest(
   env: Bindings,
 ): Promise<Response> {
   const url = new URL(request.url);
+  // Every call that leaves the Worker counts, and the one past the most any route declares throws
+  // instead of being made, in every mode (@githost/lib/subrequest-budget; main's enforced budget).
+  env = budgeted(env, new Budget(apiMaxSubrequests()));
   try {
     // A stranger's JSON leaves out what's about people (rest/strangers.ts), for every route.
     return withRateHeaders(

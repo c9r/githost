@@ -574,6 +574,19 @@ describe("the Inbox's edge", () => {
       Reflect.get(Object(await tokenGet(name, "/mutes", repos)), "mutes");
     expect(await listed([REPOS.personRepo])).toHaveLength(1);
     expect(await listed([REPOS.personRepo + 1])).toEqual([]);
+    // One mute (a repository's subscription) likewise: in scope it's read, out of scope it's not there.
+    const one = "/mutes/repo/" + String(REPOS.personRepo);
+    expect(await tokenGet(name, one, [REPOS.personRepo])).toMatchObject({
+      kind: "repo",
+      key: String(REPOS.personRepo),
+    });
+    const outside = await stubOf(name).fetch("https://inbox.local" + one, {
+      headers: {
+        Authorization: "Bearer " + (await tokenSeal([REPOS.personRepo + 1])),
+      },
+    });
+    expect(outside.status).toBe(404);
+    await outside.text();
   });
 });
 
@@ -1251,12 +1264,18 @@ describe("mutes", () => {
       mutes: [{ kind: "repo", key: "501" }],
       next: null,
     });
+    expect(
+      await ok(name, "GET", "/mutes/repo/501", as("stranger")),
+    ).toMatchObject({ kind: "repo", key: "501", repoId: 501 });
     await ok(
       name,
       "DELETE",
       "/mutes/repo/" + String(REPOS.personRepo),
       as("stranger"),
     );
+    const gone = await call(name, "GET", "/mutes/repo/501", as("stranger"));
+    expect(gone.status).toBe(404);
+    await gone.text();
     await deliver(name, delivery(3, { event: "m3" }));
     await settle(name);
     expect(await unread(name, "stranger")).toBe(1);
