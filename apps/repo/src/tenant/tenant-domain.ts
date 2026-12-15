@@ -46,6 +46,8 @@ import {
   type AgentGrant,
   type InvitationCreate,
   type MemberRole,
+  type MembersAnswer,
+  type TeamsAnswer,
   type Role,
   type Via,
 } from "./reach/reach.ts";
@@ -503,7 +505,8 @@ class TenantDomain extends DurableObject<Env> {
           role === null || role === "" ? null : role,
         );
         const last = rows.at(-1);
-        return json({
+        const counts = ReachSql.selectCounts(context.sql);
+        const answer: MembersAnswer = {
           members: rows.map((r) => ({
             accountId: r.accountId,
             role: r.role,
@@ -511,7 +514,14 @@ class TenantDomain extends DurableObject<Env> {
           })),
           next:
             rows.length === limit && last !== undefined ? last.accountId : null,
-        });
+          total:
+            role === "owner"
+              ? counts.owner
+              : role === "member"
+                ? counts.member
+                : counts.owner + counts.member,
+        };
+        return json(answer);
       }
       case "PUT /reach/members/:accountId": {
         const body = await readObject(request);
@@ -545,11 +555,13 @@ class TenantDomain extends DurableObject<Env> {
           limit,
         );
         const last = teams.at(-1);
-        return json({
+        const answer: TeamsAnswer = {
           teams,
           next:
             teams.length === limit && last !== undefined ? last.teamId : null,
-        });
+          total: ReachSql.selectCounts(context.sql).teams,
+        };
+        return json(answer);
       }
       case "POST /reach/teams": {
         const t = teamOf(await readObject(request));

@@ -11,6 +11,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/reach/0001-reach.sql";
 import migration0002 from "../../../migrations/reach/0002-agent-grants.sql";
 import migration0003 from "../../../migrations/reach/0003-lists.sql";
+import migration0004 from "../../../migrations/reach/0004-counts.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
 
@@ -18,6 +19,7 @@ const reachMigrations: readonly Migration[] = [
   { aspect: "reach", version: 1, name: "reach", sql: migration0001 },
   { aspect: "reach", version: 2, name: "agent-grants", sql: migration0002 },
   { aspect: "reach", version: 3, name: "lists", sql: migration0003 },
+  { aspect: "reach", version: 4, name: "counts", sql: migration0004 },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -267,6 +269,23 @@ function listMembers(
       limit,
     )
     .toArray();
+}
+
+/** The org's totals, kept by triggers (reach 0004): one read, never a count over the rows. */
+type CountsRow = {
+  readonly owner: number;
+  readonly member: number;
+  readonly teams: number;
+};
+
+function selectCounts(sql: SqlStorage): CountsRow {
+  return sql
+    .exec<CountsRow>(
+      "SELECT COALESCE(MAX(CASE name WHEN 'owner' THEN n END), 0) AS owner, " +
+        "COALESCE(MAX(CASE name WHEN 'member' THEN n END), 0) AS member, " +
+        "COALESCE(MAX(CASE name WHEN 'teams' THEN n END), 0) AS teams FROM reach_counts",
+    )
+    .one();
 }
 
 /** The org's base role (null: none, and always for a person's Tenant). */
@@ -804,6 +823,7 @@ function selectGrant(sql: SqlStorage, accountId: number): GrantRow | undefined {
 
 export type {
   RankSql,
+  CountsRow,
   AccessRow,
   GrantRow,
   InvitationRow,
@@ -826,6 +846,7 @@ export {
   lowestRank,
   PUBLIC_RANK,
   selectBase,
+  selectCounts,
   whichMembers,
   putBase,
   insertTeam,

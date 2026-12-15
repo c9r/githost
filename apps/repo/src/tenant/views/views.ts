@@ -16,9 +16,13 @@ type ViewItem =
       readonly role: Reach.Role | null;
     }
   | {
-      /** The reader became a member of the sending org: it's now a source. */
+      /**
+       * The reader became a member of the sending org, so it's now a source; or its role there
+       * changed, sent again with the new role (the home keeps the latest, in outbox order).
+       */
       readonly kind: "source";
       readonly accountId: number;
+      readonly role: Reach.MemberRole;
     }
   | {
       readonly kind: "unsource";
@@ -61,6 +65,8 @@ interface SourcePut {
 
 interface Source extends SourcePut {
   readonly sourceId: number;
+  /** The home account's role in the source org, as its latest `source` item said (null: none known). */
+  readonly role: Reach.MemberRole | null;
 }
 
 interface SourcesAnswer {
