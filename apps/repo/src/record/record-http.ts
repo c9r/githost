@@ -3,6 +3,7 @@ import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { json, openedOf, readBody } from "../issues/issues-http.ts";
+import * as IssuesReach from "../issues/issues-reach.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -182,6 +183,8 @@ async function routeWrite(
           {
             issue: Parse.str(b["issue"], "issue"),
             body: Parse.str(b["body"], "body"),
+            mentions: Parse.optIds(b["mentions"], "mentions") ?? [],
+            reach: IssuesReach.parseReach(b["reach"]),
           },
           now,
         ),

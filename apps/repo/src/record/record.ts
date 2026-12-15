@@ -3,6 +3,7 @@
 // git by the engine's record pass and kept in this Domain's SQL. The files are the truth; the
 // index is derived and rebuilt from git when it's lost. Principals are account ids: a commit's
 // author is the account its email names on this host, or null (its name is still shown).
+import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
 
 /** Front matter as the index reads it: top-level strings and lists. */
@@ -157,6 +158,8 @@ interface RecordFile {
   readonly added: Signed | null;
   readonly changed: Signed | null;
   readonly edited: boolean;
+  /** A comment githost wrote that asked agents to look now (issues-reach.ts); absent otherwise. */
+  readonly reach?: readonly Issues.ReachMark[];
 }
 
 /** A file with its body (the text after the front matter; cut at 16 KiB, `bodyTruncated`). */
@@ -304,6 +307,10 @@ interface NewIssue {
 interface NewComment {
   readonly issue: string;
   readonly body: string;
+  /** The accounts its text mentions, in order, as the caller resolved them. */
+  readonly mentions: readonly Repo.AccountId[];
+  /** How mentioned agents hear it, as asked: judged by the write (issues-reach.ts). */
+  readonly reach: Issues.ReachChoices;
 }
 
 /** PATCH /record/file: front-matter keys set (a value) or removed (null), and the body after the title. */

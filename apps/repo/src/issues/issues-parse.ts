@@ -5,6 +5,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { MAX_PAGE } from "../repo/repo.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
+import * as IssuesReach from "./issues-reach.ts";
 
 type Body = Readonly<Record<string, unknown>>;
 
@@ -209,11 +210,14 @@ function parseLock(body: unknown): Issues.Lock {
 function parseText(body: unknown): {
   readonly body: string;
   readonly mentions: readonly Repo.AccountId[];
+  /** How mentioned agents hear it, as asked (judged by the ops: issues-reach.ts). */
+  readonly reach: Issues.ReachChoices;
 } {
   const b = record(body);
   return {
     body: str(b["body"], "body"),
     mentions: optIds(b["mentions"], "mentions") ?? [],
+    reach: IssuesReach.parseReach(b["reach"]),
   };
 }
 
