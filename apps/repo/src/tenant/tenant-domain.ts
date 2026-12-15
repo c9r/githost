@@ -967,7 +967,11 @@ class TenantDomain extends DurableObject<Env> {
         return json(answer);
       case "POST /reach/invitations":
         return json(
-          ReachOps.invite(access, invitationOf(await readObject(request)), now),
+          await ReachOps.invite(
+            access,
+            invitationOf(await readObject(request)),
+            now,
+          ),
           201,
         );
       case "DELETE /reach/invitations/:inviteId":

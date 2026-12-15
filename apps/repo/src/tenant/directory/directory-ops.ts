@@ -307,8 +307,13 @@ function search(
 /** `DELETE /directory/repos/:repoId` (Repo's delete saga): the repository and its grants go. */
 function unlist(context: Tenant.Context, repoId: number): void {
   context.storage.transactionSync(() => {
-    ViewsOps.repoGone(context, repoId, Date.now());
-    if (DirectorySql.removeRepo(context.sql, repoId) !== undefined)
+    const removed = ViewsOps.repoGone(
+      context,
+      repoId,
+      Date.now(),
+      () => DirectorySql.removeRepo(context.sql, repoId) !== undefined,
+    );
+    if (removed)
       context.entity = {
         ...context.entity,
         epoch: TenantSql.bumpEpoch(context.sql),

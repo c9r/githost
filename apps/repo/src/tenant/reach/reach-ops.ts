@@ -1089,22 +1089,31 @@ function toInvitation(r: ReachSql.InvitationRow): Invitation {
   };
 }
 
-/** `POST /reach/invitations`: an org owner invites to the org, a repository admin to a repository. */
-function invite(
+/**
+ * `POST /reach/invitations`: an org owner invites to the org, a repository admin to a repository.
+ * Another owner's agent this Tenant knows nothing of has its home read first (agentHomeToLearn,
+ * one directory read), so `invited` reaches the agent's home and its person sees it there.
+ */
+async function invite(
   access: Tenant.ContextAccess,
   i: InvitationCreate,
   now: number,
-): Invitation {
+): Promise<Invitation> {
   const context = access.context;
-  const p =
+  const inviter = (): Principal =>
     i.kind === "org"
       ? (requireOrg(context), TenantAuth.requireOwner(access))
       : (requireRepo(context, i.repoId ?? 0),
         TenantAuth.requireRepoAdmin(access, i.repoId ?? 0));
+  inviter();
   // Only a person's seal accepts an org invitation: an agent's could never be accepted.
   if (i.kind === "org" && isAgentId(i.inviteeId))
     refuse(422, "not-a-user", "Only a person can be an organization's member");
+  const home = await agentHomeToLearn(context, i.inviteeId);
   return context.storage.transactionSync(() => {
+    // After the await: the inviter's standing is read again, with the write.
+    const p = inviter();
+    if (home !== null) ReachSql.putAgentHome(context.sql, i.inviteeId, home);
     const made = toInvitation(
       written(
         ReachSql.putInvitation(
