@@ -14,6 +14,7 @@ import {
   agentsByIdsQuery,
   batch,
   isAgentId,
+  MAX_LOOKUP,
   namedByIds,
   reposByIdsQuery,
   siteAdminsBetweenQuery,
@@ -113,12 +114,16 @@ function compactOf(a: Agents.Listed): ShownCompact {
   };
 }
 
-/** The Users list after `after`: a cursor the Tenant refuses (400) reads from the start. */
+/**
+ * The Users list after `after`, and the cursor it was read from: a cursor the Tenant refuses (400)
+ * reads from the start, a second call, counted.
+ */
 async function usersFrom(
+  s: Services,
   t: Tenant.DomainAccess,
   owner: AgentsOwner,
   after: string | null,
-): Promise<Tenant.Reach.UsersAnswer | null> {
+): Promise<{ answer: Tenant.Reach.UsersAnswer | null; after: string | null }> {
   const read = (from: string | null) =>
     unlessRefused(
       Tenant.users(
@@ -128,18 +133,23 @@ async function usersFrom(
       ),
     );
   try {
-    return await read(after);
+    return { answer: await read(after), after };
   } catch (e) {
-    if (after !== null && e instanceof HttpError && e.status === 400)
-      return read(null);
-    throw e;
+    if (after === null || !(e instanceof HttpError) || e.status !== 400)
+      throw e;
+    s.budget.spend("tenant users, from the start");
+    return { answer: await read(null), after: null };
   }
 }
 
 /** A Users cursor's login, lowered: where its page starts or ends. */
 const loginOfKey = (k: string): string => k.slice(k.indexOf(".") + 1);
 
-/** A Tenant role as a row says it: what a grant lets one do. */
+/**
+ * A Tenant role as a row says it, as main's did: triage reads, maintain writes. A grant the Tenant
+ * lists is above the row's role on every repository, so maintain beside "Writes every repository"
+ * is a grant that reads the same, and the row leaves it out.
+ */
 const verbOf = (r: Tenant.Reach.Role): NonNullable<Principal["every"]> =>
   r === "admin"
     ? "admin"
@@ -147,9 +157,13 @@ const verbOf = (r: Tenant.Reach.Role): NonNullable<Principal["every"]> =>
       ? "writer"
       : "reader";
 
+/** How many repositories one page names: the directory's lookup, one query of the batch. */
+const REPOS_NAMED = MAX_LOOKUP;
+
 /**
  * The owner's agents after `agentsAfter` and the Users list after `usersAfter`, each a page of
- * INDEX_PAGE.
+ * INDEX_PAGE. The Users page is the Tenant's rows and the site administrators in the same range
+ * of logins, merged by login and cut at INDEX_PAGE, the next page after the last row shown.
  */
 export async function peopleIndex(
   s: Services,
@@ -157,7 +171,7 @@ export async function peopleIndex(
   agentsAfter: string | null,
   usersAfter: string | null,
 ): Promise<PeopleIndex> {
-  const [agents, users] = await s.withSeal(async (on) => {
+  const [agents, read] = await s.withSeal(async (on) => {
     s.budget.spend("auth agents");
     s.budget.spend("tenant users");
     const t = await tenantAccess(s, on);
@@ -169,19 +183,26 @@ export async function peopleIndex(
           { after: agentsAfter, limit: INDEX_PAGE, creator: null },
         ),
       ),
-      usersFrom(t, owner, usersAfter),
+      usersFrom(s, t, owner, usersAfter),
     ]);
   });
-  // Its person, and its own agents where auth lists them, are rows elsewhere: not Users here.
+  const users = read.answer;
+  // Its own agents, where auth lists them, are its Agents rows already.
   const rows = (users?.users ?? []).filter(
-    (u) =>
-      u.standing !== "person" && !(u.standing === "agent" && agents !== null),
+    (u) => !(u.standing === "agent" && agents !== null),
   );
   const ids = rows.map((u) => u.accountId);
-  // The site administrators whose logins fall in this page's range, beside its rows.
-  const from = usersAfter === null ? "" : loginOfKey(usersAfter);
+  // The repositories one batch names: the first REPOS_NAMED in row order; a row with one past
+  // them says "and more".
+  const named = new Set<number>();
+  for (const u of rows)
+    for (const r of u.repos)
+      if (named.size < REPOS_NAMED || named.has(r.repoId)) named.add(r.repoId);
+  // The site administrators whose logins fall in this page's range, beside its rows: from where
+  // the Tenant read, through its next page's start.
+  const from = read.after === null ? "" : loginOfKey(read.after);
   const through =
-    users?.next === null || users === null ? null : loginOfKey(users.next);
+    users === null || users.next === null ? null : loginOfKey(users.next);
   s.budget.spend("directory names, administrators and repositories");
   const [accountRows, agentRows, adminRows, repoRows] = await batch(
     await s.directory(),
@@ -189,9 +210,7 @@ export async function peopleIndex(
       accountsByIdsQuery(ids.filter((id) => !isAgentId(id))),
       agentsByIdsQuery(ids.filter(isAgentId)),
       siteAdminsBetweenQuery(from, through, INDEX_PAGE),
-      reposByIdsQuery([
-        ...new Set(rows.flatMap((u) => u.repos.map((r) => r.repoId))),
-      ]),
+      reposByIdsQuery([...named]),
     ] as const,
   );
   const people = new Map(accountRows.map((a) => [a.id, a]));
@@ -199,12 +218,15 @@ export async function peopleIndex(
   const repoName = new Map(repoRows.map((r) => [r.id, `${r.owner}/${r.name}`]));
   const admins = new Set(adminRows.map((a) => a.id));
   const sessions = new Map<string, ShownCompact>();
+  const ownerOf = new Map<string, string>();
   // Revoked last, as main sorted them: within the page, since auth pages by name.
   const listed = [...(agents?.agents ?? [])].sort(
     (a, b) => Number(a.key.revoked) - Number(b.key.revoked),
   );
   const ownRows = listed.map((a): Principal => {
     sessions.set(a.key.login, compactOf(a));
+    // Each reads "builder-1 for ada", its owner beside it, as the others' agents do.
+    ownerOf.set(a.key.login, owner.login);
     return {
       name: a.key.login,
       kind: "agent",
@@ -214,18 +236,21 @@ export async function peopleIndex(
       ...gap("agent-repos", {}),
     };
   });
-  const ownerOf = new Map<string, string>();
   const otherRows: Principal[] = [];
-  const userRows: Principal[] = [];
+  /** Users rows by login, lowered, with the key the Tenant pages by. */
+  const userRows: { key: string; row: Principal }[] = [];
   for (const u of rows) {
+    const every = u.all === null ? undefined : verbOf(u.all);
     const repos = u.repos.flatMap((r) => {
       const name = repoName.get(r.repoId);
-      return name === undefined ? [] : [{ name, role: verbOf(r.role) }];
+      const role = verbOf(r.role);
+      return name === undefined || role === every ? [] : [{ name, role }];
     });
     const shared = {
       repos,
-      reposMore: u.more,
-      ...(u.all === null ? {} : { every: verbOf(u.all) }),
+      // One the page didn't name (past the batch's, or no longer ready) is more to see.
+      reposMore: u.more || u.repos.some((r) => !repoName.has(r.repoId)),
+      ...(every === undefined ? {} : { every }),
     };
     if (isAgentId(u.accountId)) {
       const a = others.get(u.accountId);
@@ -243,11 +268,14 @@ export async function peopleIndex(
     const a = people.get(u.accountId);
     if (a !== undefined)
       userRows.push({
-        name: a.login,
-        kind: "user",
-        createdAt: a.created_at,
-        ...shared,
-        ...(admins.has(a.id) ? { admin: true } : {}),
+        key: `${String(a.id)}.${a.login.toLowerCase()}`,
+        row: {
+          name: a.login,
+          kind: "user",
+          createdAt: a.created_at,
+          ...shared,
+          ...(admins.has(a.id) ? { admin: true } : {}),
+        },
       });
   }
   // A site administrator the list doesn't hold still reads and changes every repository here.
@@ -255,14 +283,26 @@ export async function peopleIndex(
   for (const a of adminRows)
     if (!held.has(a.id))
       userRows.push({
-        name: a.login,
-        kind: "user",
-        createdAt: a.created_at,
-        admin: true,
+        key: `${String(a.id)}.${a.login.toLowerCase()}`,
+        row: {
+          name: a.login,
+          kind: "user",
+          createdAt: a.created_at,
+          admin: true,
+        },
       });
+  const byLogin = (x: { key: string; row: Principal }) =>
+    x.row.name.toLowerCase();
   userRows.sort((x, y) =>
-    x.name.toLowerCase() < y.name.toLowerCase() ? -1 : 1,
+    byLogin(x) < byLogin(y) ? -1 : byLogin(x) > byLogin(y) ? 1 : 0,
   );
+  // Past a page, as main's: cut at INDEX_PAGE, the next page after the last row shown.
+  const shown = userRows.slice(0, INDEX_PAGE);
+  const last = shown.at(-1);
+  const next =
+    userRows.length > INDEX_PAGE && last !== undefined
+      ? last.key
+      : (users?.next ?? null);
   return {
     agents:
       agents === null
@@ -270,7 +310,17 @@ export async function peopleIndex(
         : { rows: ownRows, next: agents.next, total: agents.total },
     others: otherRows,
     users:
-      users === null ? null : { rows: userRows, next: users.next, total: null },
+      users === null
+        ? null
+        : {
+            // A site administrator's whole-directory view waits on gap admin-principals.
+            rows: gap(
+              "admin-principals",
+              shown.map((x) => x.row),
+            ),
+            next,
+            total: null,
+          },
     sessions,
     ownerOf,
   };

@@ -54,6 +54,8 @@ const CEILING: readonly string[] = [
   "watch-purge",
   "deleted-by",
   "agent-repos",
+  // Asked of platform-lead (2026-12-15), owner plat-git: plat-web's /11 review, item 4.
+  "admin-principals",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
