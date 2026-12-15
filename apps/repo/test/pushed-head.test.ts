@@ -93,6 +93,7 @@ function comment(
     diffHunk: "@@ -1,3 +1,3 @@",
     inReplyTo: null,
     at,
+    reach: null,
   });
   return commentId;
 }
@@ -328,6 +329,7 @@ describe("a push to a pull's head", () => {
         chain: [],
         delegatedBy: [],
         at: T0 + 1,
+        reach: null,
       });
       const onA = comment(access, n, "a.txt", H1, T0 + 1);
       move(access, H1, H2, false, T0 + 10);

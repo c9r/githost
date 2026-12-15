@@ -11,6 +11,7 @@ import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Ci from "./ci.ts";
+import * as CiControlOps from "./ci-control-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import * as CiJobsOps from "./ci-jobs-ops.ts";
 import * as CiOps from "./ci-ops.ts";
@@ -361,6 +362,44 @@ async function routeCi(
       const id = Parse.numberParam(params, "id");
       return json(
         CiRunsSql.selectJob(sql, repoId, id) ?? notFoundAs("job", id),
+      );
+    }
+    case "POST /ci/runs/:id(\\d+)/rerun":
+    case "POST /ci/runs/:id(\\d+)/rerun-failed-jobs": {
+      const answer = await can(access, "actions:write");
+      return json(
+        CiControlOps.rerun(
+          access,
+          answer,
+          Parse.numberParam(params, "id"),
+          route.path.endsWith("/rerun") ? { kind: "all" } : { kind: "failed" },
+          now,
+        ),
+        201,
+      );
+    }
+    case "POST /ci/jobs/:id(\\d+)/rerun": {
+      const answer = await can(access, "actions:write");
+      const jobId = Parse.numberParam(params, "id");
+      const runId =
+        CiRunsSql.selectJob(sql, repoId, jobId)?.runId ??
+        notFoundAs("job", jobId);
+      return json(
+        CiControlOps.rerun(
+          access,
+          answer,
+          runId,
+          { kind: "job", jobId },
+          now,
+        ),
+        201,
+      );
+    }
+    case "POST /ci/runs/:id(\\d+)/cancel": {
+      await can(access, "actions:write");
+      return json(
+        CiControlOps.cancel(access, Parse.numberParam(params, "id"), now),
+        202,
       );
     }
     default:

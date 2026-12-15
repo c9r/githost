@@ -32,6 +32,9 @@ const personRepoEntry: Directory.RepoEntry = {
   parentId: null,
   updatedAt: 0,
   pushedAt: null,
+  lastPush: null,
+  refs: 0,
+  openPulls: 0,
   role: null,
 };
 
@@ -331,6 +334,9 @@ const TENANT_FIXTURES = {
           parentId: null,
           updatedAt: 0,
           pushedAt: null,
+          lastPush: null,
+          refs: 0,
+          openPulls: 0,
           role: "read",
         },
       ],

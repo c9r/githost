@@ -5,12 +5,8 @@
 // the gateway, read from the source. When it's empty, web is ready for the switch.
 
 export const PENDING_PAGES: ReadonlySet<string> = new Set([
-  "/",
   "/-/profile/[...name]",
   "/[owner]/[repo]",
-  "/[owner]/[repo]/actions",
-  "/[owner]/[repo]/actions/jobs/[id]",
-  "/[owner]/[repo]/actions/runs/[id]",
   "/[owner]/[repo]/compare",
   "/[owner]/[repo]/decisions/[...path]",
   "/[owner]/[repo]/invitations",
@@ -26,14 +22,12 @@ export const PENDING_PAGES: ReadonlySet<string> = new Set([
   "/[owner]/[repo]/queue/[...branch]",
   "/[owner]/[repo]/releases",
   "/[owner]/[repo]/releases/tag/[...tag]",
-  "/[owner]/[repo]/runs/[id]",
   "/[owner]/[repo]/settings",
   "/[owner]/[repo]/settings/access",
   "/[owner]/[repo]/settings/branches",
   "/[owner]/[repo]/settings/branches/[...pattern]",
   "/[owner]/[repo]/tree",
   "/[owner]/[repo]/watch",
-  "/activity",
   "/agents",
   "/agents/[...name]",
   "/agents/[...name]/sessions/[id]",

@@ -10,6 +10,8 @@ import migration0002 from "../../migrations/refs/0002-ref-log-provenance.sql";
 import migration0003 from "../../migrations/refs/0003-kept-tips.sql";
 import migration0004 from "../../migrations/refs/0004-ref-targets.sql";
 import migration0005 from "../../migrations/refs/0005-commit-provenance.sql";
+import migration0006 from "../../migrations/refs/0006-pull-session-counts.sql";
+import migration0007 from "../../migrations/refs/0007-ref-facts.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -29,6 +31,13 @@ const refsMigrations: readonly Migration[] = [
   { aspect: "refs", version: 3, name: "kept-tips", sql: migration0003 },
   { aspect: "refs", version: 4, name: "ref-targets", sql: migration0004 },
   { aspect: "refs", version: 5, name: "commit-provenance", sql: migration0005 },
+  {
+    aspect: "refs",
+    version: 6,
+    name: "pull-session-counts",
+    sql: migration0006,
+  },
+  { aspect: "refs", version: 7, name: "ref-facts", sql: migration0007 },
 ];
 
 /** The merge queue's own branches: rebuilt as the queue moves, never anyone's work to restore. */
@@ -121,6 +130,24 @@ function countRefs(sql: SqlStorage): Refs.Counts {
         "(SELECT count(*) FROM refs WHERE name >= 'refs/tags/' AND name < ?) AS tags",
       "refs/heads/" + TOP,
       "refs/tags/" + TOP,
+    )
+    .one();
+}
+
+type RefFactsRow = {
+  readonly refs: number;
+  readonly lastPushRef: string | null;
+  readonly lastPushAgent: number | null;
+};
+
+/**
+ * What a listing shows of the refs: how many there are but review refs, and the latest push to one
+ * that isn't a review ref. One row the triggers keep (migration 0007).
+ */
+function selectFacts(sql: SqlStorage): RefFactsRow {
+  return sql
+    .exec<RefFactsRow>(
+      "SELECT refs, last_push_ref AS lastPushRef, last_push_agent AS lastPushAgent FROM ref_facts WHERE one = 1",
     )
     .one();
 }
@@ -452,7 +479,13 @@ function expireKept(sql: SqlStorage, now: number): number | null {
   return due;
 }
 
-export type { RefRow as Row, RefLogRow as LogRow, KeptRow, AcceptanceLogRow };
+export type {
+  RefFactsRow as FactsRow,
+  RefRow as Row,
+  RefLogRow as LogRow,
+  KeptRow,
+  AcceptanceLogRow,
+};
 export {
   refsMigrations as migrations,
   selectRef as select,
@@ -460,6 +493,7 @@ export {
   selectRefs as selectMany,
   targetsWithPrefix,
   countRefs as count,
+  selectFacts,
   applyRefCommands as apply,
   selectRefLog as selectLog,
   selectAcceptanceLog,

@@ -13,6 +13,7 @@ import * as PrincipalsOps from "./rest/principals-ops.ts";
 import * as CiOps from "./rest/ci-ops.ts";
 import * as IssuesOps from "./rest/issues-ops.ts";
 import * as PullsOps from "./rest/pulls-ops.ts";
+import * as CodeOps from "./rest/code-ops.ts";
 import * as ProvenanceOps from "./rest/provenance-ops.ts";
 import * as RecordOps from "./rest/record-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
@@ -251,7 +252,21 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     if (tail.length === 1 && tail[0] === "activity")
       return await get(() => ReposOps.getActivity(call, b, c));
     if (tail.length === 2 && tail[0] === "provenance" && tail[1] === "sessions")
-      return await post(() => ProvenanceOps.postSessions(call, b, c));
+      return routing.request.method === "POST"
+        ? await ProvenanceOps.postSessions(call, b, c)
+        : await get(() => CodeOps.getProvenance(call, b, c, "sessions"));
+    // A ref may hold slashes (a branch `feature/x`): the rest of the path is the ref.
+    if (
+      tail.length >= 2 &&
+      (tail[0] === "commits" || tail[0] === "provenance")
+    ) {
+      const ref = tail.slice(1).join("/");
+      return await get(() =>
+        tail[0] === "commits"
+          ? CodeOps.getCommit(call, b, c, ref)
+          : CodeOps.getProvenance(call, b, c, ref),
+      );
+    }
     if (tail.length === 1 && tail[0] === "archived-refs")
       return await get(() => ReposOps.getArchivedRefs(call, b, c));
     if (

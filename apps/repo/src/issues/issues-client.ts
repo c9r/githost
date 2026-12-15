@@ -117,7 +117,10 @@ async function readIssuePage(
       "GET",
       issuePath(number) +
         "/page" +
-        query({ timeline_from: params.timelineFrom ?? null }),
+        query({
+          timeline_after: params.timelineAfter ?? null,
+          timeline_from: params.timelineFrom ?? null,
+        }),
     )
   ).json<Issues.PageRead>();
 }
@@ -229,7 +232,10 @@ async function commentOn(
   access: CollabAccess,
   repoId: number,
   number: number,
-  comment: { readonly body: string } & Mentions,
+  comment: { readonly body: string } & Mentions & {
+    /** How mentioned agents hear it: account id to "now" or "send" (judged by the Repo). */
+    readonly reach?: { readonly [accountId: string]: Issues.ReachChoice };
+  },
 ): Promise<Issues.CommentVal> {
   return (
     await callRepo(
@@ -242,7 +248,7 @@ async function commentOn(
   ).json<Issues.CommentVal>();
 }
 
-/** `GET /issues/:n/timeline`: a page of items from an offset (`cursor`). */
+/** `GET /issues/:n/timeline`: a page of items after `cursor` (a previous page's `next`). */
 async function listTimeline(
   access: CollabAccess,
   repoId: number,

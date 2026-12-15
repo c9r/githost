@@ -70,6 +70,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     set_goal: { agent: "scout", goal: null },
     stop_agent: { agent: "scout" },
     renew_agent: { agent: "scout" },
+    retire_agent: { agent: "scout" },
     transcript: { agent: "scout" },
     budget: { agent: "scout" },
     fund: { agent: "scout", amount_usd: 2 },
@@ -154,7 +155,9 @@ const PULL: Pulls.Stored = {
   deletions: 1,
   changedFiles: 1,
   reviewComments: 0,
+  revision: 1,
   sessions: null,
+  sessionsTotal: null,
 };
 
 /** What auth's Account answers scout's whoami: its row, a live session on issue 7, its budget. */
@@ -285,6 +288,8 @@ function accountAnswer(s: Sent): Answer {
     return { status: 200, body: { sessions: [SCOUT_SESSION], next: null } };
   if (s.path === "/session" && s.method === "DELETE")
     return { status: 204, body: null };
+  if (s.path === "/retire" && s.method === "POST")
+    return { status: 202, body: null };
   if (s.path === "/session" || s.path === "/session/goal")
     return {
       status: s.method === "POST" ? 201 : 200,
@@ -583,6 +588,7 @@ function repoAnswer(s: Sent): Answer {
         timeline: {
           total: 1,
           head: [{ kind: "comment", comment: COMMENT }],
+          headNext: null,
           middle: null,
           tailFrom: 1,
           tail: [],
@@ -1296,6 +1302,28 @@ describe("the supervisor tools", () => {
     });
     expect(at(badGoal.body, "result", "isError")).toBe(true);
     expect(w.repoCalls().filter((c) => c.path === "/session/goal")).toEqual([]);
+  });
+
+  it("retire_agent retires the report at its own Account, and names nobody it can't find", async () => {
+    const w = fakeWorld({ account: accountAnswer });
+    const token = w.accounts.person.token;
+    const r = await callTool(w, token, "retire_agent", { agent: "scout" });
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      agent: "mona/scout",
+      retired: true,
+    });
+    expect(
+      w
+        .repoCalls()
+        .filter((c) => c.to === "account")
+        .map((c) => [c.method, c.path, c.body]),
+    ).toEqual([["POST", "/retire", { reason: null }]]);
+    const none = fakeWorld({ account: accountAnswer });
+    const missing = await callTool(none, token, "retire_agent", {
+      agent: "mona/nobody",
+    });
+    expect(at(missing.body, "result", "isError")).toBe(true);
+    expect(none.repoCalls().filter((c) => c.to === "account")).toEqual([]);
   });
 
   it("transcript reads the newest session's page from the offset", async () => {

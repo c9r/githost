@@ -6,6 +6,7 @@ import { MAX_PAGE } from "../repo/repo.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_MENTION_TEAMS } from "../tenant/reach/reach.ts";
 import * as Issues from "./issues.ts";
+import * as IssuesReach from "./issues-reach.ts";
 
 type Body = Readonly<Record<string, unknown>>;
 
@@ -64,6 +65,17 @@ function ids(v: unknown, field: string): number[] {
 
 function optIds(v: unknown, field: string): number[] | undefined {
   return v === undefined ? undefined : ids(v, field);
+}
+
+/** Mentions a text's notifications count, at most: the rest are ignored, as GitHub does. */
+const MENTIONS_MAX = 50;
+
+/** A text's mentions: account ids, each once, the first MENTIONS_MAX of them. */
+function mentionIds(v: unknown, field: string): number[] | undefined {
+  const all = optIds(v, field);
+  return all === undefined
+    ? undefined
+    : [...new Set(all)].slice(0, MENTIONS_MAX);
 }
 
 function strs(v: unknown, field: string): string[] {
@@ -149,6 +161,26 @@ function queryAfter(url: URL): number {
   return queryInt(url, "cursor") ?? 0;
 }
 
+/**
+ * A timeline cursor from `name` (`<at>.<c|e>.<id>.<offset>`, a previous read's `next` or
+ * `headNext`): undefined when absent, 400 when it isn't one.
+ */
+function timelineCursor(
+  url: URL,
+  name: string,
+): Issues.TimelineCursor | undefined {
+  const v = url.searchParams.get(name);
+  if (v === null) return undefined;
+  const c = Issues.parseTimelineCursor(v);
+  if (c === undefined)
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: name + ": not a timeline cursor (a previous read's next)",
+    });
+  return c;
+}
+
 /** `cursor` on a reactions page: `<at>.<account>.<content>`, a previous page's `next`; 400 otherwise. */
 function reactionsCursor(url: URL): Issues.ReactionCursor | undefined {
   const v = url.searchParams.get("cursor");
@@ -198,7 +230,7 @@ function parseIssueOpen(body: unknown): {
       assignees: optIds(b["assignees"], "assignees"),
       milestone: milestone === null ? null : optId(milestone, "milestone"),
     },
-    mentions: optIds(b["mentions"], "mentions") ?? [],
+    mentions: mentionIds(b["mentions"], "mentions") ?? [],
     teams: teamSlugs(b),
   };
 }
@@ -222,7 +254,7 @@ function parseIssuePatch(body: unknown): {
       assignees: optIds(b["assignees"], "assignees"),
       milestone: milestone === null ? null : optId(milestone, "milestone"),
     },
-    mentions: optIds(b["mentions"], "mentions") ?? [],
+    mentions: mentionIds(b["mentions"], "mentions") ?? [],
   };
 }
 
@@ -239,12 +271,15 @@ function parseLock(body: unknown): Issues.Lock {
 function parseText(body: unknown): {
   readonly body: string;
   readonly mentions: readonly Repo.AccountId[];
+  /** How mentioned agents hear it, as asked (judged by the ops: issues-reach.ts). */
+  readonly reach: Issues.ReachChoices;
   readonly teams: readonly string[];
 } {
   const b = record(body);
   return {
     body: str(b["body"], "body"),
-    mentions: optIds(b["mentions"], "mentions") ?? [],
+    mentions: mentionIds(b["mentions"], "mentions") ?? [],
+    reach: IssuesReach.parseReach(b["reach"]),
     teams: teamSlugs(b),
   };
 }
@@ -364,7 +399,10 @@ export {
   optId,
   ids,
   optIds,
+  mentionIds,
+  MENTIONS_MAX,
   strs,
+  optStrs,
   oneOf,
   optOneOf,
   param,
@@ -374,6 +412,7 @@ export {
   queryOneOf,
   queryAfter,
   reactionsCursor,
+  timelineCursor,
   parseIssueOpen,
   parseIssuePatch,
   parseLock,

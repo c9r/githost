@@ -665,6 +665,16 @@ export type CodeRecordIssuesAsk =
 /** Each JSON action's parameters (as a surface sends them: refs by name) and its answer. */
 export interface CodeActions {
   /**
+   * Files' text at a commit (code.rs blobs): each path's blob id (null: no file there) and its text
+   * (null past the engine's per-file or total cap). At most MAX_BLOBS paths.
+   */
+  blobs: {
+    params: { commit: string; paths: string[] };
+    answer: {
+      files: { path: string; oid: string | null; text?: string | null }[];
+    };
+  };
+  /**
    * The record pass (record.rs): projects, status, activity and the issue index's part, for these
    * tips (at most 10,000 branches) with `head` the default branch. `summary: false` asks for the
    * index alone (a rebuild's later pages).
@@ -717,6 +727,8 @@ export interface CodeActions {
   commit: {
     params: { oid: string; hl?: boolean };
     answer: CodeCommit & {
+      /** Kept on a single commit (REST's commit.tree), though lists of commits drop it. */
+      tree: string;
       stats: { additions: number; deletions: number; total: number };
       files: CodeDiffFile[];
       filesTruncated: boolean;

@@ -217,3 +217,139 @@ export async function markFeedSeen(s: Services, at: number): Promise<void> {
     );
   });
 }
+
+/**
+ * Where the viewer's feed marker stands (ms), or undefined when it was never set: a mark at 0,
+ * which never moves it back. One call; none for a stranger.
+ */
+export async function feedSeen(s: Services): Promise<number | undefined> {
+  const accountId = s.viewerId;
+  if (accountId === null) return undefined;
+  const e = await s.env();
+  const answer = await s.withSeal((on) => {
+    s.budget.spend("inbox feed mark");
+    return InboxClient.mark(
+      { InboxDomain: e.InboxDomain, token: on ?? undefined },
+      { accountId },
+      FEED_MARK,
+      { at: 0 },
+    );
+  });
+  return answer.previous !== null && answer.previous > 0
+    ? answer.previous
+    : undefined;
+}
+
+/** The decisions asked of the viewer that Home lists, oldest asked first. */
+export const DECISIONS_LISTED = 10;
+
+/** An open decision as the Inbox holds it: where it is, and its card (the record's, opaque here). */
+export type DecisionEntry = InboxClient.DecisionsAnswer["decisions"][number];
+
+/**
+ * The decisions asked of the viewer, oldest asked first, and how many are open: one call; none for
+ * a stranger.
+ */
+export async function decisionsAsked(
+  s: Services,
+): Promise<InboxClient.DecisionsAnswer> {
+  const accountId = s.viewerId;
+  if (accountId === null) return { decisions: [], total: 0 };
+  const e = await s.env();
+  return s.withSeal((on) => {
+    s.budget.spend("inbox decisions");
+    return InboxClient.decisions(
+      { InboxDomain: e.InboxDomain, token: on ?? undefined },
+      { accountId },
+      { repoIds: [], cursor: null, limit: DECISIONS_LISTED },
+    );
+  });
+}
+
+/**
+ * A decision's card, as the record writes it: a decision file's (kind "file"), or one the
+ * Decisions aspect holds for the viewer (a review, a merge, an ask or a run approval), which names
+ * its subject and its asker by id (collab-watches-port's decisions-feed).
+ */
+export interface DecisionCard {
+  readonly kind: "file" | "review" | "merge" | "ask" | "run";
+  readonly title: string;
+  /** What's asked, beside the title (a held decision's question); null when it says none. */
+  readonly question: string | null;
+  readonly project: string;
+  readonly options: readonly string[];
+  readonly recommend: string | null;
+  /** Who asked: an account (by id; its login from the directory, or a file's login) or a name. */
+  readonly askedBy: {
+    readonly accountId: number | null;
+    readonly login: string | null;
+    readonly name: string | null;
+  } | null;
+  /** Where a held decision is decided; null for a decision file. */
+  readonly subject: {
+    readonly kind: "pull" | "issue" | "run";
+    readonly number: number;
+  } | null;
+  readonly updatedAt: number | null;
+}
+
+const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
+const KINDS: ReadonlySet<unknown> = new Set([
+  "file",
+  "review",
+  "merge",
+  "ask",
+  "run",
+]);
+const isKind = (v: unknown): v is DecisionCard["kind"] => KINDS.has(v);
+
+function subjectOf(v: unknown): DecisionCard["subject"] {
+  if (typeof v !== "object" || v === null) return null;
+  const kind: unknown = Reflect.get(v, "kind");
+  const number: unknown = Reflect.get(v, "number");
+  if (kind !== "pull" && kind !== "issue" && kind !== "run") return null;
+  if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1)
+    return null;
+  return { kind, number };
+}
+
+function askedByOf(v: unknown): DecisionCard["askedBy"] {
+  if (typeof v !== "object" || v === null) return null;
+  const raw: unknown = Reflect.get(v, "accountId");
+  const accountId = typeof raw === "number" ? raw : null;
+  const name = text(Reflect.get(v, "name"));
+  if (accountId === null && (name === null || name === "")) return null;
+  return {
+    accountId,
+    // A file's account is named by its login; a held decision's by id alone.
+    login: accountId !== null && name !== null && name !== "" ? name : null,
+    name: name === "" ? null : name,
+  };
+}
+
+/** The card an entry carries, read defensively: null when it isn't one Home can show. */
+export function cardOf(entry: DecisionEntry): DecisionCard | null {
+  const c = entry.card;
+  const kind: unknown = c.kind;
+  if (!isKind(kind)) return null;
+  const title = text(c.title);
+  if (title === null || title === "") return null;
+  const subject = subjectOf(c.subject);
+  // A held decision is decided where its subject is: without one, there's nowhere to send you.
+  if (kind !== "file" && subject === null) return null;
+  const options = Array.isArray(c.options)
+    ? c.options.flatMap((o) => (typeof o === "string" && o !== "" ? [o] : []))
+    : [];
+  const question = text(c.question);
+  return {
+    kind,
+    title,
+    question: question === "" ? null : question,
+    project: text(c.project) ?? "",
+    options,
+    recommend: text(c.recommend),
+    askedBy: askedByOf(c.askedBy),
+    subject,
+    updatedAt: typeof c.updatedAt === "number" ? c.updatedAt : null,
+  };
+}

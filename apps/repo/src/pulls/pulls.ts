@@ -117,8 +117,10 @@ interface PullStored extends PullDef, Repo.Versioned {
   readonly reviewComments: number;
   /** 1 at opening, one more each time the head moves ("revision N"). */
   readonly revision: number;
-  /** Read by GET /pulls/:n only (null in lists). */
+  /** Read by GET /pulls/:n only (null in lists): the newest 20 (provenance-sql.ts MAX_PULL_SESSIONS). */
   readonly sessions: readonly PullSession[] | null;
+  /** How many sessions the pull has been given, all told, beside `sessions`; null in lists. */
+  readonly sessionsTotal: number | null;
 }
 
 /** A pull as GET /pulls lists it: its stored part, and where it stands in its base's queue. */
@@ -208,6 +210,8 @@ interface ReviewVal extends ReviewRef, Repo.Versioned {
   readonly submittedAt: Repo.Millis | null;
   /** The accounts that handed the review on, in order, when it was given through a decision. */
   readonly delegatedBy: readonly Repo.AccountId[];
+  /** The agents its summary asked to look now; absent when it asked none. */
+  readonly reach?: readonly Issues.ReachMark[];
 }
 
 /** POST /pulls/:n/reviews. Without `event`, the review stays pending (the author's draft). */
@@ -218,6 +222,12 @@ interface ReviewCreate {
   readonly comments?: readonly ReviewCommentCreate[] | undefined;
   /** The reviewer's teams (code owners), resolved by the route. */
   readonly teams?: readonly number[] | undefined;
+  /**
+   * The accounts the summary mentions, in the order the text names them, and how the agents among
+   * them hear it (issues-reach.ts). A review tells at most 50 accounts in all, the first named.
+   */
+  readonly mentions?: readonly Repo.AccountId[] | undefined;
+  readonly reach?: Issues.ReachChoices | undefined;
 }
 
 type DiffSide = "LEFT" | "RIGHT";
@@ -236,6 +246,12 @@ interface ReviewCommentCreate {
    * comment's path and line, whatever these say, as GitHub's does.
    */
   readonly inReplyTo?: number | undefined;
+  /**
+   * The accounts it mentions, in the order the text names them, and how the agents among them hear
+   * it (issues-reach.ts). A review tells at most 50 accounts in all, the first named.
+   */
+  readonly mentions?: readonly Repo.AccountId[] | undefined;
+  readonly reach?: Issues.ReachChoices | undefined;
 }
 
 /** A comment on a line of the diff. A thread is a root comment and its replies. */
@@ -261,6 +277,8 @@ interface ReviewCommentVal extends Repo.Ref, Repo.Versioned {
   readonly reactions: Issues.ReactionCounts;
   readonly createdAt: Repo.Millis;
   readonly updatedAt: Repo.Millis | null;
+  /** The agents it asked to look now; absent when it asked none. */
+  readonly reach?: readonly Issues.ReachMark[];
 }
 
 interface ReviewThreadVal {
@@ -280,9 +298,14 @@ interface ReviewThreadVal {
 }
 
 /** A pending review as its author sees it: the review and its draft comments. */
+/** A draft comment in a pending review: what was asked, and its id (kept when the review is submitted). */
+interface PendingCommentVal extends ReviewCommentCreate {
+  readonly commentId: number;
+}
+
 interface PendingReviewVal {
   readonly review: ReviewVal;
-  readonly comments: readonly ReviewCommentCreate[];
+  readonly comments: readonly PendingCommentVal[];
 }
 
 /** What a caller may do with a pull's reviews, beside the issue part's `Issues.Viewer`. */
@@ -347,6 +370,7 @@ export type {
   ReviewCommentVal,
   ReviewThreadVal,
   PendingReviewVal,
+  PendingCommentVal,
   PullViewerAction as ViewerAction,
   PullViewer as Viewer,
   PullPageRead as PageRead,
