@@ -20,7 +20,7 @@ import type { OpenedClaims } from "@githost/lib/claims";
 import { requireService } from "@githost/lib/claims";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
-import { can } from "../repo/can.ts";
+import { allows } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
@@ -152,7 +152,7 @@ async function routeLog(
       message: "Method Not Allowed",
     });
   if (opened?.claims.kind === "service") requireService(opened, ACCEPTANCE);
-  else await can(access, "contents:read");
+  else await allows(access, "contents:read");
   if (routing.url.searchParams.get("format") === "acceptance") {
     if (opened?.claims.kind !== "service")
       throw new HttpError({
@@ -212,7 +212,7 @@ async function routeKept(
   const [segment, rest] = nextPathSegment(path);
   if (segment === undefined) {
     if (routing.request.method !== "GET") return notAllowed();
-    await can(access, "contents:read");
+    await allows(access, "contents:read");
     const url = routing.url;
     const limit = intParam(url, "limit", MAX_PAGE) ?? MAX_PAGE;
     if (limit < 1 || limit > MAX_PAGE)
@@ -271,7 +271,7 @@ async function routeRefs(
   if (segment === "kept") return routeKept(access, routing, rest);
   if (routing.request.method !== "GET") return notAllowed();
   if (segment === "counts" && isPathEnd(rest)) {
-    await can(access, "contents:read");
+    await allows(access, "contents:read");
     return Response.json(RefsSql.count(access.context.sql));
   }
   if (segment !== undefined)
@@ -280,7 +280,7 @@ async function routeRefs(
       type: "not-found",
       message: "Not Found",
     });
-  await can(access, "contents:read");
+  await allows(access, "contents:read");
   const url = routing.url;
   const limit = intParam(url, "limit", MAX_PAGE) ?? MAX_PAGE;
   if (limit < 1 || limit > MAX_PAGE)

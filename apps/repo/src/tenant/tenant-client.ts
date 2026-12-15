@@ -461,7 +461,7 @@ async function deleteTenantAccess(
   );
 }
 
-/** `GET /reach/people` (a principal): who reaches a repository, and how. */
+/** `GET /reach/people` (a principal): who holds a role on a repository, by login, and through what. */
 async function tenantPeople(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -473,7 +473,12 @@ async function tenantPeople(
       ref,
       "GET",
       "/reach/people" +
-        query({ repoId: q.repoId, via: q.via, after: q.after, limit: q.limit }),
+        query({
+          repoId: q.repoId,
+          affiliation: q.affiliation,
+          after: q.after,
+          limit: q.limit,
+        }),
     )
   ).json<Reach.PeopleAnswer>();
 }
@@ -482,9 +487,16 @@ async function tenantPeople(
 async function listTenantInvitations(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
+  q: Reach.InvitationsQuery = {},
 ): Promise<Reach.InvitationsAnswer> {
   return (
-    await callTenant(access, ref, "GET", "/reach/invitations")
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/invitations" +
+        query({ kind: q.kind ?? null, repoId: q.repoId ?? null }),
+    )
   ).json<Reach.InvitationsAnswer>();
 }
 

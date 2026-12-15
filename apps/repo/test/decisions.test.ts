@@ -268,6 +268,31 @@ describe("decisions: a review", () => {
         reviews,
         gate: MergeOps.gate(access, { acting: null, bypass: false }, n),
         events: eventTypes(access).filter((t) => t.startsWith("decisions.")),
+        // Home's feed: the holder's Inbox follows each move (decisions-feed.ts).
+        feed: access.context.sql
+          .exec<{ dest: string; event: string }>(
+            "SELECT dest, event FROM replication_out WHERE event LIKE '%inbox/decision%' ORDER BY dest, seq",
+          )
+          .toArray()
+          .map((r) => {
+            const d = (
+              JSON.parse(r.event) as {
+                decision: {
+                  path: string;
+                  open: boolean;
+                  card: { kind: string; subject: unknown; handedBy: unknown };
+                };
+              }
+            ).decision;
+            return [
+              r.dest.replace(/@\d+$/, ""),
+              d.path,
+              d.open,
+              d.card.kind,
+              d.card.subject,
+              d.card.handedBy,
+            ];
+          }),
         // Who each decisions event tells by name: a review's holder hears through the request.
         tells: EventsSql.selectAfter(access.context.sql, 0, 1000)
           .filter((e) => e.type.startsWith("decisions."))
@@ -298,6 +323,16 @@ describe("decisions: a review", () => {
       "decisions.asked",
       "decisions.delegated",
       "decisions.decided",
+    ]);
+    // Asked of PERSON, handed to OTHER (gone from PERSON's Inbox), approved (gone from OTHER's):
+    // each Inbox's stream in its own order.
+    const at = "decision/" + String(out.asked.id);
+    const pull = { kind: "pull", number: out.asked.subject };
+    expect(out.feed).toEqual([
+      ["inbox:" + String(PERSON), at, true, "review", pull, null],
+      ["inbox:" + String(PERSON), at, false, "review", pull, null],
+      ["inbox:" + String(OTHER), at, true, "review", pull, PERSON],
+      ["inbox:" + String(OTHER), at, false, "review", pull, PERSON],
     ]);
     expect(out.tells.slice(0, 2)).toEqual([
       ["decisions.asked", []],
