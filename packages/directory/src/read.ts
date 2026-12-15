@@ -225,6 +225,25 @@ export async function repoByName(
   return row === undefined ? undefined : repo(row);
 }
 
+/**
+ * Up to MAX_LOOKUP `owner/name`s, each as repoByName finds it (an old name too), in order: one
+ * batch, one subrequest. Undefined where none is found.
+ */
+export async function reposByNames(
+  r: Reads,
+  names: readonly { readonly owner: string; readonly name: string }[],
+): Promise<(DirectoryRepo | undefined)[]> {
+  if (names.length > MAX_LOOKUP) throw new TooMany(names.length);
+  const rows = await batch(
+    r,
+    names.map((n) => repoByNameQuery(n.owner, n.name)),
+  );
+  return rows.map((found) => {
+    const [row] = found;
+    return row === undefined ? undefined : repo(row);
+  });
+}
+
 /** Ready repositories by id, with their owners' names: one query. */
 export function reposByIdsQuery(ids: readonly number[]): Query<RepoRow[]> {
   return {

@@ -119,7 +119,8 @@ export type Decision = {
   for: string[];
   decided: string | null;
   reported: boolean;
-  updated: string;
+  /** Null where repo's index doesn't know the commit that last changed it. */
+  updated: string | null;
   /** Null while open, or when the engine's walks didn't reach the deciding commit (`known` false). */
   decided_by: DecidedBy | null;
   known: boolean;

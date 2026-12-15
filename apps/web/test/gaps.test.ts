@@ -25,6 +25,10 @@ const CEILING: readonly string[] = [
   "kept-tips",
   // main's reach line, which came with the sync from main (2026-12-15).
   "comment-reach",
+  // web-collab's, approved by platform-lead (2026-12-15).
+  "decision-pusher",
+  "reviewer-verdicts",
+  "line-comment-head",
   // Added with platform-lead's approval (2026-12-14), for web-home's pages.
   "issue-search-body",
   "issue-search-reach",
@@ -36,6 +40,10 @@ const CEILING: readonly string[] = [
   "pull-checks",
   "cross-repo-titles",
   "milestone-search",
+  "pull-suggestions",
+  "pending-comments",
+  "pull-overlaps",
+  "queue-pulls",
   "ci-logs",
   "ci-run-actor",
   "ci-run-count",
@@ -66,7 +74,9 @@ function used(): Set<string> {
   const ids = new Set<string>();
   for (const f of sources(SRC)) {
     if (f.endsWith(join("lib", "gaps.ts"))) continue;
-    for (const m of readFileSync(f, "utf8").matchAll(/\bgap\(\s*"([^"]+)"/g))
+    for (const m of readFileSync(f, "utf8").matchAll(
+      /\bgap(?:<[^"]*?>)?\(\s*"([^"]+)"/g,
+    ))
       ids.add(m[1]!);
   }
   return ids;

@@ -192,6 +192,9 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/issues", "Issues"],
   ["/acceptance/atlas/issues?state=closed", "Issues"],
   ["/acceptance/atlas/issues/new", "New issue"],
+  ["/acceptance/atlas/queue/main", "Merge queue for main"],
+  ["/acceptance/atlas/decisions/decisions/release.md", "Ship 0.2 this week?"],
+  ["/acceptance/atlas/decisions/decisions/nope.md", "Page not found"],
   ["/acceptance/atlas/issues/5", "Empty input crashes parse()"],
   ["/acceptance/empty-repo/issues", "Issues"],
   ["/acceptance/nope", "Page not found"],
@@ -364,7 +367,21 @@ void describe("server rendering", () => {
     );
     assert.match(
       section("await-h"),
-      /href="\/acceptance\/atlas\/pull\/3"[^>]*>Merge Parse quoted fields<[\s\S]*?Asked by[\s\S]*?ada\/builder-1/,
+      /href="\/acceptance\/atlas\/pull\/3"[^>]*>Merge Parse quoted fields</,
+    );
+    // A review and a run held for the viewer link to their pull request and run.
+    assert.match(
+      section("await-h"),
+      /href="\/acceptance\/atlas\/pull\/4"[^>]*>Review Stream large files</,
+    );
+    assert.match(
+      section("await-h"),
+      /href="\/acceptance\/atlas\/actions\/runs\/11"[^>]*>Approve the CI run on stream</,
+    );
+    // An agent asker reads by its name, for whom it acts (design-head), its login in the title.
+    assert.match(
+      section("await-h"),
+      /Merge Parse quoted fields<[\s\S]*?Asked by[\s\S]*?title="ada\/builder-1"[^>]*>builder-1<[\s\S]{0,300}?for[\s\S]{0,200}?>ada</,
     );
     assert.doesNotMatch(section("await-h"), /Showing the/);
     // A conflict's paths come from its merge box: the first kept, and how many more.
@@ -1062,6 +1079,128 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("a pull request's commits are compare's, oldest first, from repo's pull", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/pull/3/commits`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    const older = page.indexOf("Add parse()");
+    const newer = page.indexOf("parse: split on commas outside quotes");
+    assert.ok(older > 0 && newer > older);
+    assert.match(page, /Quote-aware CSV parsing/);
+    const none = await fetch(`${base}/acceptance/atlas/pull/99/commits`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(none.status, 404);
+  });
+
+  void test("a pull request's files are compare's, with repo's threads on their lines, and a line comment posts", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/pull/3/files`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(page, /src\/parse\.ts/);
+    assert.match(page, /Quotes inside quotes are doubled/);
+    assert.match(page, /Commas inside quotes stay in their field/);
+    const posted = await fetch(`${base}/acceptance/atlas/pull/3/files`, {
+      method: "POST",
+      body: new URLSearchParams({
+        action: "line-comment",
+        body: "And a trailing comma?",
+        path: "src/parse.ts",
+        line: "3",
+        side: "RIGHT",
+      }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.equal(posted.status, 303);
+    assert.match(posted.headers.get("location")!, /#discussion_r72$/);
+    // Applying a suggestion isn't served yet: refused, saying so.
+    const applied = await fetch(`${base}/acceptance/atlas/pull/3/files`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "apply", comment: "71" }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.match(
+      applied.headers.get("location")!,
+      /failed=Applying\+a\+suggestion/,
+    );
+  });
+
+  void test("a thread cut at the page read's cap says so, and Files changed reads it whole", async () => {
+    const get = (p: string) =>
+      fetch(`${base}/acceptance/atlas/pull/3${p}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      }).then((r) => r.text());
+    const conversation = await get("");
+    assert.match(conversation, /Later replies aren(?:'|&#39;)t shown here/);
+    assert.match(
+      conversation,
+      /href="\/acceptance\/atlas\/pull\/3\/files\?replies=1#discussion_r71"/,
+    );
+    assert.doesNotMatch(conversation, /discussion_r73/);
+    // Files changed, as first drawn, has the page read's threads: the cut one links to itself whole.
+    const cut = await get("/files");
+    assert.match(
+      cut,
+      /href="\/acceptance\/atlas\/pull\/3\/files\?replies=1#discussion_r71"[^>]*>Show every reply</,
+    );
+    const files = await get("/files?replies=1");
+    assert.match(files, /id="discussion_r73"/);
+    assert.doesNotMatch(files, /Later replies/);
+  });
+
+  void test("the sidebar's verdicts count reviews outside the timeline window, and sentences name the agent by its own name", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/pull/3`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    const side = /id="side-reviewers"[\s\S]*?<\/section>/.exec(page)?.[0] ?? "";
+    // ada approved before the window's comment: the approval stands, not "commented".
+    assert.match(side, /[Aa]pproved/);
+    assert.doesNotMatch(side, /commented/);
+    assert.match(page, /Ask builder-1 to rebase/);
+    assert.doesNotMatch(page, /Ask ada\/builder-1 to rebase/);
+  });
+
+  void test("a merge queue is repo's, in line, and a branch without one has no queue page", async () => {
+    const get = (b: string) =>
+      fetch(`${base}/acceptance/atlas/queue/${b}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const page = await (await get("main")).text();
+    assert.match(page, /Merges by squash/);
+    assert.match(page, /Pull request #2/);
+    assert.match(page, /queued by/);
+    assert.equal((await get("docs")).status, 404);
+  });
+
+  void test("a decision is repo's record file, decidable by an administrator when it asks no one", async () => {
+    const get = (p: string) =>
+      fetch(`${base}/acceptance/atlas/decisions/${p}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const page = await (await get("decisions/release.md")).text();
+    assert.match(page, /For the repository(?:'|&#39;)s administrators/);
+    assert.match(page, /name="action" value="decide"/);
+    assert.match(page, /Recommended/);
+    assert.match(page, /Hand to…/);
+    assert.equal((await get("decisions/nope.md")).status, 404);
+  });
+
   void test("New issue opens one on repo and goes to it", async () => {
     const form = await (
       await fetch(`${base}/acceptance/atlas/issues/new`, {
@@ -1681,7 +1820,8 @@ void describe("server rendering", () => {
     assert.match(page, /via team/);
     // ada is an owner of acceptance: admin through the org, said as an owner.
     assert.match(page, /as an owner of acceptance/);
-    // Not empty-repo's admin by the Tenant's say (403): its owner, and the cut said.
+    // empty-repo, which ada reads only because it's public: the Tenant refuses the list (403), and
+    // the page shows its owner, as main did.
     const cut = await (
       await fetch(`${base}/acceptance/empty-repo/people`, {
         headers: { cookie: `githost_session=${SESSION}` },
@@ -1689,7 +1829,7 @@ void describe("server rendering", () => {
     ).text();
     assert.match(
       cut,
-      /For now, only the repository.{1,6}s administrators see everyone else with a role here\./,
+      /Everyone else here is visible only to users and agents with access\./,
     );
   });
 
@@ -1849,10 +1989,17 @@ void describe("server rendering", () => {
       ),
       /failed=nope isn't a branch of acceptance\/atlas: push it first\./,
     );
+    // Its protected branches, from the Repo object's view: main, the default.
+    const branches = await get("/acceptance/atlas/settings/branches");
+    assert.match(branches, /1 rule/);
+    assert.match(branches, />main<\/a><span[^>]*> default<\/span>/);
     // ada's own notes: visibility and delete, behind their confirmations.
     const notes = await get("/ada/notes/settings");
     assert.match(notes, /Change visibility/);
-    assert.match(notes, /Its name stays held for 90 days/);
+    assert.match(
+      notes,
+      /For 90 days it can be restored and its name stays taken; after that it.{1,6}s gone for good\./,
+    );
     assert.match(
       where(await post("/ada/notes/settings", { action: "visibility" })),
       /done=ada\/notes is now public\./,
@@ -1873,7 +2020,7 @@ void describe("server rendering", () => {
           verify: "ada/notes",
         }),
       ),
-      /^\/repos\?done=ada\/notes is deleted\. Its name stays held for 90 days\./,
+      /^\/repos\?done=ada\/notes is deleted\. For 90 days it can be restored and its name stays taken\./,
     );
   });
 
@@ -1951,12 +2098,6 @@ void describe("server rendering", () => {
     assert.match(
       where(await post({ action: "remove-team", team: "core" })),
       /done=The core team no longer has access\./,
-    );
-    // A maintainer-less, non-admin view: empty-repo's Tenant refuses its names.
-    const hidden = await get("/acceptance/empty-repo/settings/access");
-    assert.match(
-      hidden,
-      /For now, only the repository.{1,6}s administrators see who has been given access/,
     );
   });
 

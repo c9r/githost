@@ -17,6 +17,8 @@ import * as CiControlOps from "../src/ci/ci-control-ops.ts";
 import * as CiDispatchOps from "../src/ci/ci-dispatch-ops.ts";
 import * as CiDispatchSql from "../src/ci/ci-dispatch-sql.ts";
 import * as CiJobsOps from "../src/ci/ci-jobs-ops.ts";
+import * as CiLogsOps from "../src/ci/ci-logs-ops.ts";
+import * as CiSql from "../src/ci/ci-sql.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
@@ -41,6 +43,8 @@ interface World {
   readonly sent: Dispatch.Wire[];
   readonly admits: number[];
   readonly engineCalls: [string, unknown][];
+  /** The engine's stored CI logs, by key, which its logRange reads as EngineService would. */
+  readonly logs: Map<string, Uint8Array>;
   readonly repoId: number;
   /** What the Runner answers next: taken unless set. */
   runner: Dispatch.Sent;
@@ -74,6 +78,7 @@ async function world(): Promise<World> {
     sent: [],
     admits: [],
     engineCalls: [],
+    logs: new Map(),
     repoId,
     runner: { kind: "taken" },
     admit: { ok: true },
@@ -82,6 +87,7 @@ async function world(): Promise<World> {
     instance.ports = {
       tenant: {
         role: () => Promise.reject(new Error("no role reads here")),
+        grant: () => Promise.reject(new Error("no grant reads here")),
         reserve: () => Promise.reject(new Error("no reserves here")),
         admitCi: (_t, body) => {
           w.admits.push(body.repoId);
@@ -109,6 +115,16 @@ async function world(): Promise<World> {
       inbox: {} as Repo.Ports["inbox"],
       engine: {
         ...noEngine,
+        logRange: (granted, key, from, length) => {
+          w.engineCalls.push(["logRange", { granted, key, from, length }]);
+          const log = w.logs.get(key);
+          if (log === undefined)
+            return Promise.reject(new HttpError({ status: 404, message: key }));
+          return Promise.resolve({
+            bytes: log.slice(from, from + length),
+            size: log.byteLength,
+          });
+        },
         code: <T>(_g: unknown, action: string, params: unknown) => {
           w.engineCalls.push([action, params]);
           return Promise.resolve({
@@ -1251,5 +1267,168 @@ describe("run control", () => {
       test: ["queued", null],
       lint: ["completed", "success"],
     });
+  });
+});
+
+describe("job logs", () => {
+  /** A Repo answer's status, or its HttpError's, for ops called inside the Domain. */
+  const failed = async (p: Promise<unknown>): Promise<number | "ok"> => {
+    try {
+      await p;
+      return "ok";
+    } catch (e) {
+      if (e instanceof HttpError) return e.status;
+      throw e;
+    }
+  };
+
+  it("grants the runner its job's one log key, records it stored, and reads it a bounded range at a time", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const post = (path: string, body: unknown, seal: string) =>
+      w.stub.fetch("https://repo/ci/dispatches/" + r.id + "/jobs/" + path, {
+        method: "POST",
+        headers: { authorization: "Bearer " + seal },
+        body: JSON.stringify(body),
+      });
+
+    // The upload grant: a `log` grant that writes this repository, its scope the job's one key.
+    const res = await post(String(r.build) + "/log", {}, r.seal);
+    expect(res.status, await res.clone().text()).toBe(200);
+    const upload = await res.json<{
+      grant: string;
+      scope: { read: string[]; keys: string[]; forget: string[] };
+      key: string;
+      maxBytes: number;
+    }>();
+    const key = "ci/r" + String(w.repoId) + "/logs/" + String(r.build);
+    expect(upload.key).toBe(key);
+    expect(upload.scope).toEqual({
+      read: ["r" + String(w.repoId)],
+      keys: [key],
+      forget: [],
+    });
+    expect(upload.maxBytes).toBe(CiLogsOps.LOG_MAX_BYTES);
+    const keys = await importIssuerKeys(
+      TEST_KEYS.principalPublic,
+      TEST_KEYS.servicePublic,
+    );
+    const opened = await openClaims(upload.grant, {
+      keys,
+      self: "engine",
+      now: Date.now(),
+    });
+    expect(opened.claims).toMatchObject({
+      kind: "packs",
+      purpose: "log",
+      repo: "r" + String(w.repoId),
+      write: "r" + String(w.repoId),
+    });
+    // Another dispatch's claims, and a job that isn't, are refused.
+    const other = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "dispatch", repoId: w.repoId, dispatch: "d-other" },
+    });
+    expect((await post(String(r.build) + "/log", {}, other)).status).toBe(403);
+    expect((await post("999999/log", {}, r.seal)).status).toBe(404);
+
+    // No log yet: the job says none, and a read is 404 without asking the engine.
+    expect(
+      await failed(
+        withAccess(w, (a) => CiLogsOps.readLog(a, r.build, 0, Date.now())),
+      ),
+    ).toBe(404);
+
+    // A log just over one range, a three-byte character across the range's edge.
+    const range = CiLogsOps.LOG_RANGE_BYTES;
+    const text = "a".repeat(range - 1) + "\u2713end\n";
+    const bytes = new TextEncoder().encode(text);
+    w.logs.set(key, bytes);
+    expect(
+      (await post(String(r.build) + "/log/stored", { bytes: -1 }, r.seal))
+        .status,
+    ).toBe(422);
+    const storedRes = await post(
+      String(r.build) + "/log/stored",
+      { bytes: bytes.byteLength },
+      r.seal,
+    );
+    expect(storedRes.status, await storedRes.clone().text()).toBe(200);
+    const job = await storedRes.json<{
+      log: string;
+      logExpiresAt: number | null;
+      updatedAt: number;
+    }>();
+    expect(job.log).toBe("stored");
+    expect(job.logExpiresAt).toBe(job.updatedAt + CiSql.LOG_RETENTION_MS);
+
+    const calls = w.engineCalls.length;
+    const first = await withAccess(w, (a) =>
+      CiLogsOps.readLog(a, r.build, 0, Date.now()),
+    );
+    // Cut before the character the range ends inside; the next range starts at it.
+    expect(first).toEqual({
+      text: "a".repeat(range - 1),
+      from: 0,
+      next: range - 1,
+      size: bytes.byteLength,
+    });
+    const second = await withAccess(w, (a) =>
+      CiLogsOps.readLog(a, r.build, first.next ?? -1, Date.now()),
+    );
+    expect(second).toMatchObject({ text: "\u2713end\n", next: null });
+    expect(first.text + second.text).toBe(text);
+    // One engine call a range, each at most LOG_RANGE_BYTES, under a grant that writes nothing.
+    const asked = w.engineCalls.slice(calls);
+    expect(asked.map(([what]) => what)).toEqual(["logRange", "logRange"]);
+    for (const [, call] of asked) {
+      const c = call as { granted: { grant: string }; length: number };
+      expect(c.length).toBeLessThanOrEqual(range);
+      const g = await openClaims(c.granted.grant, {
+        keys,
+        self: "engine",
+        now: Date.now(),
+      });
+      expect(g.claims).toMatchObject({ purpose: "log", write: null });
+    }
+    // At the end: nothing more, and no engine call; past it, 416.
+    expect(
+      await withAccess(w, (a) =>
+        CiLogsOps.readLog(a, r.build, bytes.byteLength, Date.now()),
+      ),
+    ).toEqual({
+      text: "",
+      from: bytes.byteLength,
+      next: null,
+      size: bytes.byteLength,
+    });
+    expect(
+      await failed(
+        withAccess(w, (a) =>
+          CiLogsOps.readLog(a, r.build, bytes.byteLength + 1, Date.now()),
+        ),
+      ),
+    ).toBe(416);
+    expect(w.engineCalls.length).toBe(calls + 2);
+    // Expired: 410, and the job says so.
+    const later = (job.logExpiresAt ?? 0) + 1;
+    expect(
+      await failed(
+        withAccess(w, (a) => CiLogsOps.readLog(a, r.build, 0, later)),
+      ),
+    ).toBe(410);
+    expect(CiSql.logOf(job.updatedAt, later).log).toBe("expired");
+  });
+
+  it("cuts a range only before a character it ends inside", () => {
+    const enc = (s: string) => new TextEncoder().encode(s);
+    const cut = (b: Uint8Array) => CiLogsOps.wholeCharacters(b);
+    expect(cut(enc("abc"))).toBe(3);
+    expect(cut(enc("ab\u2713"))).toBe(5);
+    expect(cut(enc("ab\u2713").slice(0, 4))).toBe(2);
+    expect(cut(enc("a\u{1F600}").slice(0, 4))).toBe(1);
+    expect(cut(enc("a\u{1F600}"))).toBe(5);
+    expect(cut(enc("\u00e9").slice(0, 1))).toBe(1);
   });
 });

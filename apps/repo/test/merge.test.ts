@@ -599,8 +599,13 @@ describe("merge: the one door for ref writes", () => {
       );
       return queued(access).map((m) => m.type);
     });
-    // The record pass is armed by any branch's move; the merge-queue ref arms nothing.
-    expect(out).toEqual(["record/compute", "merge/base"]);
+    // Every write that moves a ref sends the repository's facts to its Tenant (one delivery); the
+    // record pass is armed by any branch's move; the merge-queue ref arms nothing more.
+    expect(out).toEqual([
+      "replication/deliver",
+      "record/compute",
+      "merge/base",
+    ]);
   });
 });
 

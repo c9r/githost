@@ -15,6 +15,7 @@ import {
   summary as protectionSummary,
   type Summary as ProtectionSummary,
 } from "../protection/protection.ts";
+import { noGrant } from "../tenant/reach/reach-grant.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
 import {
   ACTIONS,
@@ -80,11 +81,15 @@ interface CanFacts {
   readonly grantVersion: number | null;
   /** The Tenant's answer, when it was asked: grant scopes and the agent's grant version. */
   readonly reach: Reach.RoleAnswer | null;
+  /** An agent's grant version at its home (the Tenant's answer, or its home's): null for a person. */
+  readonly latest: number | null;
+  /** What the act queued work goes by was let do, beside what its account may do now; else null. */
+  readonly arranged: Acts.Def | null;
   /** A CI job's permissions. */
   readonly jobPerms: CanPerms | null;
 }
 
-type CanFactsBase = Omit<CanFacts, "role" | "reach" | "grant">;
+type CanFactsBase = Omit<CanFacts, "role" | "reach" | "grant" | "latest">;
 
 function refuse(
   status: 401 | 403 | 404,
@@ -156,6 +161,9 @@ function subjectOf(access: Repo.ContextAccess): CanSubject {
 async function factsOf(
   access: Repo.ContextAccess,
   subject: CanSubject,
+  rule: ActionRule,
+  exact: boolean,
+  read: boolean,
 ): Promise<CanFacts> {
   const repo = access.context.entity;
   const c = decidingClaims(access.claims);
@@ -176,6 +184,7 @@ async function factsOf(
       role: c.repoId === repo.repoId ? "write" : null,
       reach: null,
       grant: null,
+      latest: null,
     };
   const floor: Role | null =
     repo.visibility === "public" ||
@@ -183,18 +192,41 @@ async function factsOf(
       ? "read"
       : null;
   if (subject.accountId === null)
-    return { ...base, role: floor, reach: null, grant: null };
+    return { ...base, role: floor, reach: null, grant: null, latest: null };
   if (subject.kind === "user" && subject.accountId === repo.ownerId)
-    return { ...base, role: "admin", reach: null, grant: null };
-  const reach = await access.context.ports.tenant.role(repo.tenantId, {
-    repoId: repo.repoId,
-    accountId: subject.accountId,
-    chain: subject.chain,
-    homeId: subject.ownerId,
-  });
+    return { ...base, role: "admin", reach: null, grant: null, latest: null };
+  // Only allowed, not the role (allows()): the floor already gives what the action needs, and the
+  // action checks no ref, so the owner's Tenant can't change the yes (a role here is the higher of
+  // its answer and the floor, and its refs, paths and teams only narrow ref writes): it isn't
+  // asked. Without this every signed-in read of a public repository, from every tenant, went
+  // through the owner's one Tenant object (program projects/platform/notebooks/choke-points.md).
+  // An agent's grant still bounds it: read from its own home, where the load follows the caller.
+  const owned = subject.ownerId !== null && subject.ownerId === repo.ownerId;
+  if (
+    !exact &&
+    !owned &&
+    rule.ref === undefined &&
+    rank(floor) >= rank(rule.min)
+  ) {
+    if (subject.kind !== "agent" && subject.ownerId === null)
+      return { ...base, role: floor, reach: null, grant: null, latest: null };
+    if (subject.ownerId !== null && subject.ownerId !== repo.tenantId) {
+      const home = await homeGrantOf(
+        access,
+        subject.ownerId,
+        subject.accountId,
+      );
+      return { ...base, role: floor, reach: null, ...home };
+    }
+  }
+  const reach = await reachOf(
+    access,
+    subject.accountId,
+    subject,
+    read ? base.grantVersion : undefined,
+  );
   // An owner's agent holds admin from its owner; with a chain (V2) the Tenant's answer is already the
   // lowest over the agent and every link, and caps it.
-  const owned = subject.ownerId !== null && subject.ownerId === repo.ownerId;
   const role: Role | null = owned
     ? subject.chain.length === 0
       ? "admin"
@@ -202,7 +234,94 @@ async function factsOf(
     : rank(reach.role) > rank(floor)
       ? reach.role
       : floor;
-  return { ...base, role, reach, grant: reach.grant };
+  return {
+    ...base,
+    role,
+    reach,
+    grant: reach.grant,
+    latest: reach.grantVersion,
+  };
+}
+
+/** How long a read may use the owner's Tenant's answer for one caller; a write always asks. */
+const REACH_TTL_MS = 60_000;
+/** Most answers one Repo DO holds; full, it starts over. */
+const REACH_HELD = 1_000;
+interface HeldReach {
+  readonly at: number;
+  readonly answer: Reach.RoleAnswer;
+}
+/** Each Repo DO's answers, by its state: held as long as the object lives, never shared. */
+const heldBy = new WeakMap<object, Map<string, HeldReach>>();
+
+/**
+ * The owner's Tenant's answer for `subject` here (`/reach/role`, one call). A read (`seal` is the
+ * caller's seal grant version, or null) takes an answer at most REACH_TTL_MS old, unless the seal
+ * names a newer grant than it holds (a grant widened since: its new seal asks); anything else asks,
+ * so a revoked role or narrowed grant holds from the next write, and from reads within a minute.
+ * That minute is the window: an agent whose grant was narrowed, still on its old seal, reads as
+ * before until the held answer expires, since both name the old version. Without it each request
+ * by a member or collaborator asked the Tenant again (program
+ * projects/platform/notebooks/choke-points.md).
+ */
+async function reachOf(
+  access: Repo.ContextAccess,
+  accountId: Repo.AccountId,
+  subject: CanSubject,
+  seal: number | null | undefined,
+): Promise<Reach.RoleAnswer> {
+  const repo = access.context.entity;
+  let held = heldBy.get(access.context.state);
+  if (held === undefined) {
+    held = new Map<string, HeldReach>();
+    heldBy.set(access.context.state, held);
+  }
+  const key = [
+    repo.tenantId,
+    repo.repoId,
+    accountId,
+    subject.ownerId,
+    subject.chain.join("."),
+  ].join("|");
+  const now = Date.now();
+  const kept = held.get(key);
+  if (
+    seal !== undefined &&
+    kept !== undefined &&
+    now - kept.at < REACH_TTL_MS &&
+    (seal === null || seal <= (kept.answer.grantVersion ?? 0))
+  )
+    return kept.answer;
+  const answer = await access.context.ports.tenant.role(repo.tenantId, {
+    repoId: repo.repoId,
+    accountId,
+    chain: subject.chain,
+    homeId: subject.ownerId,
+  });
+  if (held.size >= REACH_HELD) held.clear();
+  held.set(key, { at: now, answer });
+  return answer;
+}
+
+/**
+ * An agent's grant and version, read at its home Tenant (`GET /reach/grants/:accountId`), as the
+ * owner's Tenant reads it for `/reach/role`. None there is 403 `no-grant` (closed).
+ */
+async function homeGrantOf(
+  access: Repo.ContextAccess,
+  homeId: Repo.AccountId,
+  accountId: Repo.AccountId,
+): Promise<{ grant: Reach.RoleGrant | null; latest: number }> {
+  try {
+    const a = await access.context.ports.tenant.grant(homeId, accountId);
+    return {
+      grant: a.grant === null ? null : { ...a.grant, version: a.version },
+      latest: a.version,
+    };
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return noGrant();
+    throw error;
+  }
 }
 
 /**
@@ -212,7 +331,7 @@ async function factsOf(
  * has no seal to be out of date: it goes by the grant as it stands.
  */
 function checkGrantVersion(f: CanFacts): void {
-  const latest = f.reach?.grantVersion ?? null;
+  const latest = f.latest;
   if (latest === null || f.subject.kind !== "agent" || !f.sealed) return;
   if (f.grantVersion === null || f.grantVersion < latest)
     refuse(
@@ -539,7 +658,22 @@ async function can(
   action: Action,
   params: CanParams = {},
 ): Promise<CanAnswer> {
-  return canAs(access, subjectOf(access), action, params);
+  return canAs(access, subjectOf(access), action, params, true);
+}
+
+/**
+ * can(), for a route that needs only the yes: it refuses exactly as can() does, but where the
+ * repository's floor (public, or internal and signed in) already gives what the action needs and
+ * it checks no ref, the owner's Tenant isn't asked, so every tenant's reads of a public repository
+ * don't pass through one Tenant object (program projects/platform/notebooks/choke-points.md). An
+ * agent's grant is still read, at its own home. 0 subrequests for a person there, 1 for an agent.
+ */
+async function allows(
+  access: Repo.ContextAccess,
+  action: Action,
+  params: CanParams = {},
+): Promise<void> {
+  await canAs(access, subjectOf(access), action, params, false);
 }
 
 /**
@@ -564,14 +698,17 @@ function canStill(
     },
     action,
     params,
+    true,
   );
 }
 
+/** `exact`: the answer's role is the caller's own; else only the yes is (allows()). */
 async function canAs(
   access: Repo.ContextAccess,
   subject: CanSubject,
   action: Action,
   params: CanParams,
+  exact: boolean,
 ): Promise<CanAnswer> {
   // Own keys only: a cast string ("constructor", say) is no action and finds no rule.
   const rule: ActionRule | undefined = Object.hasOwn(ACTIONS, action)
@@ -585,7 +722,13 @@ async function canAs(
     !(repo.state === "deleted" && params.deleted === true)
   )
     return notFound();
-  const f = await factsOf(access, subject);
+  const f = await factsOf(
+    access,
+    subject,
+    rule,
+    exact,
+    action.endsWith(":read"),
+  );
   checkGrantVersion(f);
   // An agent's grant bounds what it reaches before its chain does.
   if (f.grant !== null) {

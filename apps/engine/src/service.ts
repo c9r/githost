@@ -13,6 +13,7 @@ import { HttpError } from "@githost/lib/http-error";
 import type { ListPage, Purpose } from "./engine.ts";
 import { readFramed } from "./engine-domain.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
+import { storeLog } from "./logs.ts";
 import { packKey, readEntries, readWhole } from "./packstore.ts";
 import { MAX_CONCAT } from "./routes.ts";
 import { PackConcat } from "./wire.ts";
@@ -247,6 +248,15 @@ export async function putRoute(
       message: `${key} is already stored`,
     });
   return Response.json({ key, bytes: stored.size });
+}
+
+/** POST /logs/put: the framed head read, then the log stored (logs.ts storeLog). */
+export async function logPutRoute(
+  body: ReadableStream<Uint8Array>,
+  ctx: { packs: R2Bucket; keys: IssuerKeys },
+): Promise<Response> {
+  const { head, rest } = await readFramed(body);
+  return storeLog(head, rest, ctx, (bytes) => new FixedLengthStream(bytes));
 }
 
 /** Where stored packs live in R2 (packstore.ts packKey). */

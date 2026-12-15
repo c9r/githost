@@ -83,9 +83,9 @@ async function repoOf(
 }
 
 /**
- * Pending invitations as a page shows them. `more`: the Tenant had more than it lists at once (100,
- * everyone's for an owner or admin), so the viewer's own may be past them, until it filters by kind
- * and repository.
+ * Pending invitations as a page shows them. `more`: the Tenant had more of the org's (or the
+ * repository's) than it lists at once (100, everyone's for an owner or admin), so the viewer's own
+ * may be past them.
  */
 export interface Pending<T> {
   readonly invitations: T[];
@@ -99,7 +99,7 @@ export async function invitationsTo(
 ): Promise<Pending<OrgInvitation>> {
   if (s.viewerId === null) return { invitations: [], more: false };
   const tenantId = await orgId(s, org);
-  const p = await pending(s, tenantId, (i) => i.kind === "org");
+  const p = await pending(s, tenantId, { kind: "org" });
   return {
     invitations: p.rows.map(({ i, invitee, self, inviter }) => ({
       id: i.inviteId,
@@ -120,11 +120,7 @@ export async function invitationsToRepo(
 ): Promise<Pending<RepoInvitation>> {
   if (s.viewerId === null) return { invitations: [], more: false };
   const { repoId, tenantId } = await repoOf(s, owner, name);
-  const p = await pending(
-    s,
-    tenantId,
-    (i) => i.kind === "repo" && i.repoId === repoId,
-  );
+  const p = await pending(s, tenantId, { kind: "repo", repoId });
   const invitations = p.rows.flatMap(({ i, invitee, self, inviter }) =>
     i.role === "member" || i.role === "owner"
       ? []
@@ -143,11 +139,11 @@ export async function invitationsToRepo(
   return { invitations, more: p.more };
 }
 
-/** The Tenant's pending invitations `keep` takes that the viewer answers, named. */
+/** The Tenant's pending invitations `q` asks for that the viewer answers, named. */
 async function pending(
   s: Services,
   tenantId: number,
-  keep: (i: Tenant.Reach.Invitation) => boolean,
+  q: Tenant.Reach.InvitationsQuery,
 ): Promise<{
   rows: {
     i: Tenant.Reach.Invitation;
@@ -161,10 +157,10 @@ async function pending(
   if (viewer === null) return { rows: [], more: false };
   const a = await s.withSeal(async (on) => {
     s.budget.spend("tenant invitations");
-    return Tenant.invitations(await tenantAccess(s, on), { tenantId });
+    return Tenant.invitations(await tenantAccess(s, on), { tenantId }, q);
   });
   const mine = a.invitations.filter(
-    (i) => keep(i) && (i.inviteeId === viewer || isAgentId(i.inviteeId)),
+    (i) => i.inviteeId === viewer || isAgentId(i.inviteeId),
   );
   s.budget.spend("directory names by id");
   const n = await namedByIds(await s.directory(), [

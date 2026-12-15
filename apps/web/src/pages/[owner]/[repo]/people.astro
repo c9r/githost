@@ -4,8 +4,7 @@
  * source (its owner, the organization, teams, direct grants), people and agents mixed, grouped
  * Admin / Write / Read, each with where its role comes from. No tab of its own: the code page's
  * "Access" box links here ("Everyone with access"). On the repository's Tenant with the viewer's
- * seal (lib/repo/people.ts), a page of 100 at a time; who may see it, and each team's name, wait
- * on the Tenant (gap repo-people).
+ * seal (lib/repo/people.ts), a page of 100 by login at a time.
  */
 import Blankslate from "../../../components/Blankslate.astro";
 import Icon from "../../../components/Icon.astro";
@@ -15,16 +14,16 @@ import Layout from "../../../layouts/Layout.astro";
 import { peoplePath, plural, repoParam } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { repoPage } from "../../../lib/repo/page";
-import { repoPeople } from "../../../lib/repo/people";
+import { peopleKey, repoPeople } from "../../../lib/repo/people";
 
 const found = await repoPage(Astro, repoParam(Astro.params));
 if (found instanceof Response) return found;
 const name = found.detail.name;
 const owner = found.detail.owner ?? name.slice(0, name.indexOf("/"));
-// A page after an account id; "?after=" with nothing (or nothing numeric) is the first page.
+// A page after the Tenant's login cursor; "?after=" with nothing (or no cursor) is the first page.
 const asked = Astro.url.searchParams.get("after");
-const after = asked !== null && /^\d{1,16}$/.test(asked) ? asked : undefined;
-const page = await load(Astro, () => repoPeople(Astro.locals.services, found, after === undefined ? 0 : Number(after)));
+const after = asked !== null && peopleKey(asked) ? asked : undefined;
+const page = await load(Astro, () => repoPeople(Astro.locals.services, found, after ?? null));
 if (page instanceof Response) return page;
 // Totals only when everyone is on this page (a count past it would cost a read that grows with the
 // org), and never for a trimmed list: the people it leaves out aren't counted.
@@ -39,7 +38,7 @@ const whole = after === undefined && page.next === undefined && !page.trimmed &&
   ) : (
     <PeopleSheet owner={owner} groups={page.groups} counted={whole}>
       {page.trimmed && <p slot="foot" class="pp-foot">Members of {owner} and its teams are visible only to its members.</p>}
-      {page.hidden && <p slot="foot" class="pp-foot">For now, only the repository's administrators see everyone else with a role here.</p>}
+      {page.hidden && <p slot="foot" class="pp-foot">Everyone else here is visible only to users and agents with access.</p>}
     </PeopleSheet>
   )}
   {(after !== undefined || page.next !== undefined) && (

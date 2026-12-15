@@ -3,8 +3,8 @@
 // for writers, the refs their pushes are limited to (the agent scoping), the invitations waiting
 // on people, and the teams granted it. Repository admins (viewerCan "members:admin") add, change
 // and remove; removal goes through Confirm. On the owner's Tenant with the viewer's seal
-// (lib/repo/access.ts), which reads all of it to the repository's admins only for now (gap
-// repo-people): a maintainer sees the page without its names.
+// (lib/repo/access.ts). The repository's teams are its admins' to read for now (gap repo-people):
+// a maintainer sees the rest.
 import { accountPath, profilePath, repoParam, repoSettingsPath } from "../../../../lib/format";
 import Button from "../../../../components/Button.astro";
 import InvitedRow from "../../../../components/InvitedRow.astro";
@@ -20,6 +20,7 @@ import { flash } from "../../../../lib/page";
 import { PERMISSIONS, parsePatterns, permissionLabel, refLimitWords, toPermission, type Permission } from "../../../../lib/access";
 import { accessView, cancelInvitation, grantAccess, grantTeam, removeAccess, removeTeam } from "../../../../lib/repo/access";
 import { repoPage } from "../../../../lib/repo/page";
+import { peopleKey } from "../../../../lib/repo/people";
 import Count from "../../../../components/Count.astro";
 import Pagination from "../../../../components/Pagination.astro";
 import { atLeast, exactly, keyAt, keyLinks, keyQuery } from "../../../../lib/paging";
@@ -32,8 +33,8 @@ const name = repo.name;
 if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
 const manage = viewerCan(repo, "members:admin");
 const here = repoSettingsPath(name, "access");
-// The direct grants page by account id; where you are is kept through Change…, Remove… and posts.
-const at = keyAt(Astro.url);
+// The direct grants page by login (the Tenant's cursor); where you are is kept through Change…, Remove… and posts.
+const at = keyAt(Astro.url, peopleKey);
 const keep: Record<string, string> = keyQuery(at);
 const withQ = (q: Record<string, string>) => `${here}?${new URLSearchParams({ ...keep, ...q })}`;
 const back = Object.keys(keep).length > 0 ? `${here}?${new URLSearchParams(keep)}` : here;
@@ -83,8 +84,8 @@ if (Astro.request.method === "POST" && manage) {
 }
 
 const order: Record<Permission, number> = { admin: 0, maintain: 1, push: 2, triage: 3, pull: 4 };
-const view = await accessView(services, found, at.after === null ? 0 : Number(at.after));
-// By account id, as the Tenant pages them: a page sorted by role would reorder across pages.
+const view = await accessView(services, found, at.after);
+// By login, as the Tenant pages them: a page sorted by role would reorder across pages.
 const collaborators = view.collaborators;
 const invites = view.invites;
 const teams = view.teams;
@@ -93,7 +94,7 @@ const teams = view.teams;
 const ownsOrg = manage && view.orgTeams !== null;
 const orgTeams = view.orgTeams ?? [];
 const orgTeamsMore = view.orgTeamsMore;
-const links = keyLinks(Astro.url, at, view.next === null ? null : String(view.next));
+const links = keyLinks(Astro.url, at, view.next);
 const directCount = at.after === null && view.next === null ? exactly(collaborators.length) : atLeast(collaborators.length + (view.next === null ? 0 : 1));
 
 const q = Astro.url.searchParams;
@@ -155,12 +156,10 @@ const writes = (p: Permission) => order[p] <= order.push;
     <section aria-labelledby="direct-h" class="set-sec">
       <div class="set-head">
         <h2 id="direct-h">Users and agents</h2>
-        {!view.hidden && <p class="set-count"><Count n={directCount} why="Counted to this page: the rest are on the pages after it" /> with direct access</p>}
+        <p class="set-count"><Count n={directCount} why="Counted to this page: the rest are on the pages after it" /> with direct access</p>
       </div>
       <div class="set-sheet">
-        {view.hidden ? (
-          <p class="set-empty">For now, only the repository's administrators see who has been given access to it directly.</p>
-        ) : collaborators.length === 0 ? (
+        {collaborators.length === 0 ? (
           <p class="set-empty">Only administrators. No user or agent has been given access to this repository directly.</p>
         ) : (
           <ul class="set-rows" aria-labelledby="direct-h">
@@ -222,6 +221,12 @@ const writes = (p: Permission) => order[p] <= order.push;
       </section>
     )}
 
+    {view.hidden && view.orgTeams !== null && (
+      <section aria-labelledby="teams-h" class="set-sec">
+        <div class="set-head"><h2 id="teams-h">Teams</h2></div>
+        <div class="set-sheet"><p class="set-empty">For now, only the repository's administrators see which of {owner}'s teams have been granted it.</p></div>
+      </section>
+    )}
     {(teams.length > 0 || ownsOrg) && (
       <section aria-labelledby="teams-h" class="set-sec">
         <div class="set-head">
