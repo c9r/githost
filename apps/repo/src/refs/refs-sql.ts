@@ -367,6 +367,20 @@ function isTip(sql: SqlStorage, ref: string, oid: string): boolean {
   );
 }
 
+/** What `ref` points at, or last pointed at when it's gone; null when it never existed. */
+function selectLastTip(sql: SqlStorage, ref: string): string | null {
+  const now = selectRef(sql, ref)?.oid;
+  if (now !== undefined) return now;
+  return (
+    sql
+      .exec<{ old: string }>(
+        "SELECT old FROM ref_log WHERE ref = ? ORDER BY seq DESC LIMIT 1",
+        ref,
+      )
+      .toArray()[0]?.old ?? null
+  );
+}
+
 /** One row of the acceptance log: who by name, as recorded, and the update. */
 type AcceptanceLogRow = {
   readonly seq: number;
@@ -722,6 +736,7 @@ export {
   selectKeptRemovals,
   selectLastReplaced,
   isTip,
+  selectLastTip,
   selectRefLog as selectLog,
   selectAcceptanceLog,
   lastLogSeq,
