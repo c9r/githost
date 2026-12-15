@@ -283,7 +283,13 @@ async function listTenantMembers(
       ref,
       "GET",
       "/reach/members" +
-        query({ after: q.after, limit: q.limit, role: q.role }),
+        query({
+          after: q.after,
+          limit: q.limit,
+          role: q.role,
+          sort: q.sort === "login" ? q.sort : null,
+          cursor: q.cursor ?? null,
+        }),
     )
   ).json<Reach.MembersAnswer>();
 }
@@ -708,6 +714,22 @@ async function hideTenantView(
   await callTenant(access, ref, "POST", "/views/hide", body);
 }
 
+/** `GET /views/invitations` (a principal, at its home): what it has received, a page at a time. */
+async function tenantReceivedInvitations(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  cursor: string | null = null,
+): Promise<Views.ReceivedAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/views/invitations" + query({ cursor }),
+    )
+  ).json<Views.ReceivedAnswer>();
+}
+
 /** `GET /views/sources` (a principal). */
 async function tenantViewSources(
   access: Tenant.DomainAccess,
@@ -827,6 +849,7 @@ export {
   tenantRole as role,
   tenantRoles as roles,
   bulkTenantAccess as bulkAccess,
+  tenantReceivedInvitations as receivedInvitations,
   tenantViewSources as viewSources,
   unlistTenantRepo as unlist,
 };

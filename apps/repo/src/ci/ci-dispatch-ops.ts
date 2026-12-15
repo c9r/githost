@@ -5,11 +5,17 @@
 // and fails at DISPATCH_HORIZON_MS. The runner reads the workflow files at the commit and decides
 // which run: Repo never reads trees here.
 import * as Queue from "@githost/lib/queue";
+import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
+import { codeGrant } from "../code/code-ops.ts";
 import type * as Events from "../events/events.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
+import * as CiRunsSql from "./ci-runs-sql.ts";
+import * as CiSql from "./ci-sql.ts";
 
 /** Dispatches sent per step: each is a Tenant admission and a Runner call (2), with one logins read. */
 const DISPATCH_BATCH = 4;
@@ -21,6 +27,51 @@ const OID = /^[0-9a-f]{40}$/;
 /** The wait before try `tries` (1-based): 15 s, 30 s, 1 min, 2 min, 4 min, then every 5 min. */
 function retryDelay(tries: number): number {
   return Math.min(15_000 * 2 ** Math.max(0, tries - 1), 5 * 60_000);
+}
+
+/** The pull events that start `pull_request` workflows, with GitHub's action names (its default types). */
+const PULL_ACTIONS: { readonly [type: string]: string } = {
+  "pulls.opened": "opened",
+  "pulls.reopened": "reopened",
+  "pulls.synchronized": "synchronize",
+};
+
+/** A title's most characters in a dispatch (the run's display title). */
+const MAX_TITLE = 256;
+
+/**
+ * The `pull_request` dispatch a pull event asks for, from the pull as it stands (read in the event's
+ * transaction), or undefined. A fork's head waits for the fork slice: it runs without secrets and
+ * needs a writer's approval, which isn't ported yet.
+ */
+function pullDispatchFor(
+  sql: Repo.Context["sql"],
+  repoId: number,
+  event: Events.Def,
+): Dispatch.Body | undefined {
+  const action = PULL_ACTIONS[event.type];
+  if (action === undefined || event.subject.kind !== "pull") return undefined;
+  const number = Number(event.subject.id);
+  if (!Number.isSafeInteger(number)) return undefined;
+  const row = PullsSql.selectRow(sql, number);
+  if (row === undefined || row.headRepoId !== repoId) return undefined;
+  if (!OID.test(row.headOid)) return undefined;
+  const title = IssuesSql.select(sql, repoId, number)?.title ?? "";
+  const short = (r: string) => r.replace(/^refs\/heads\//, "");
+  return {
+    event: "pull_request",
+    sha: row.headOid,
+    // GitHub runs pull_request workflows at refs/pull/<n>/merge; githost runs the head, named so.
+    ref: "refs/pull/" + String(number) + "/head",
+    pr: {
+      number,
+      baseRef: short(row.baseRef),
+      baseSha: OID.test(row.baseOid) ? row.baseOid : ZERO_OID,
+      headRef: short(row.headRef),
+      action,
+      ...(title === "" ? {} : { title: title.slice(0, MAX_TITLE) }),
+    },
+  };
 }
 
 /** The dispatch an event asks for, or undefined when it can't start a workflow. Pure. */
@@ -46,11 +97,13 @@ function dispatchFor(event: Events.Def): Dispatch.Body | undefined {
  */
 function recordDispatch(
   context: Pick<Repo.Context, "sql">,
+  repoId: number,
   event: Events.Def & { readonly seq: number },
   now: number,
 ): void {
   if (event.actor === null) return;
-  const body = dispatchFor(event);
+  const body =
+    dispatchFor(event) ?? pullDispatchFor(context.sql, repoId, event);
   if (body === undefined) return;
   const made = CiDispatchSql.insert(
     context.sql,
@@ -59,6 +112,7 @@ function recordDispatch(
       eventId: "e" + String(event.seq),
       body,
       actorId: event.actor.accountId,
+      actorOwnerId: event.actor.ownerId,
     },
     now,
     now,
@@ -143,7 +197,7 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
           actor,
           ...d.body,
         },
-        null,
+        repo.repoId,
       );
       if (sent.kind === "taken") CiDispatchSql.markSent(sql, d, Date.now());
       else retry(sql, d, now, sent.error);
@@ -152,6 +206,224 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
   context.storage.transactionSync(() => {
     const next = CiDispatchSql.selectNextDue(sql);
     if (next !== null) armDispatch(sql, Math.max(next, now));
+  });
+}
+
+/**
+ * GET /ci/dispatches/:id/workflows: a sent dispatch's workflow files at its own commit, one engine
+ * read. 404 for a dispatch that isn't sent (pending, ended or unknown): the runner only has one once
+ * it's sent. The engine's refusal of the commit (404) is a 404; any other failure a 502.
+ */
+async function dispatchWorkflows(
+  context: Repo.Context,
+  ref: Dispatch.Ref,
+): Promise<Dispatch.Workflows> {
+  const d = CiDispatchSql.select(context.sql, ref);
+  if (d === undefined || d.state !== "sent")
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "no dispatch " + ref.dispatchId + " in flight",
+    });
+  const answer = await context.ports.engine.code<Dispatch.Workflows>(
+    await codeGrant(context, null),
+    "workflows",
+    { commit: d.body.sha },
+  );
+  if (answer.ok) return answer.value;
+  throw new HttpError(
+    answer.status === 404
+      ? {
+          status: 404,
+          type: "not-found",
+          message: "the dispatch's commit isn't stored",
+        }
+      : { status: 502, type: "engine", message: "engine: " + answer.message },
+  );
+}
+
+/** A run's most jobs (GitHub's matrix limit, which the runner expands before it registers). */
+const MAX_JOBS = 256;
+/** A workflow file's path, a job key's and a name's most characters. */
+const MAX_PATH = 255;
+const MAX_NAME = 255;
+const JOB_KEY = /^[A-Za-z_][A-Za-z0-9_-]{0,99}$/;
+const WORKFLOW_PATH = /^\.github\/workflows\/[^/]+\.ya?ml$/;
+
+const contract = (message: string): never => {
+  throw new HttpError({ status: 400, type: "contract", message });
+};
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** POST /ci/dispatches/:id/runs's body, checked whole: a body this deploy can't read is a 400. */
+function parseRegister(body: unknown): Dispatch.RegisterBody {
+  if (!isRecord(body)) return contract("Body must be an object");
+  const { workflowPath, workflowName, jobs, title } = body;
+  if (
+    typeof workflowPath !== "string" ||
+    workflowPath.length > MAX_PATH ||
+    !WORKFLOW_PATH.test(workflowPath)
+  )
+    contract("workflowPath must be .github/workflows/<file>.yml");
+  if (
+    typeof workflowName !== "string" ||
+    workflowName === "" ||
+    workflowName.length > MAX_NAME
+  )
+    contract("workflowName must be 1 to 255 characters");
+  if (
+    title !== undefined &&
+    (typeof title !== "string" || title.length > MAX_NAME)
+  )
+    contract("title must be at most 255 characters");
+  if (!Array.isArray(jobs) || jobs.length === 0 || jobs.length > MAX_JOBS)
+    return contract("jobs must be a list of 1 to " + String(MAX_JOBS));
+  const keys = new Set<string>();
+  const parsed = jobs.map((j: unknown): Dispatch.RegisterJob => {
+    if (!isRecord(j)) return contract("each job is {key, name, needs?}");
+    const { key, name, needs } = j;
+    if (typeof key !== "string" || !JOB_KEY.test(key) || keys.has(key))
+      contract("each job needs its own key (letters, digits, - and _)");
+    if (typeof name !== "string" || name === "" || name.length > MAX_NAME)
+      contract("each job's name is 1 to 255 characters");
+    const list = needs === undefined ? [] : needs;
+    if (!Array.isArray(list) || !list.every((n) => typeof n === "string"))
+      contract("a job's needs are its jobs' keys");
+    keys.add(key as string);
+    return {
+      key: key as string,
+      name: name as string,
+      needs: list as string[],
+    };
+  });
+  for (const j of parsed)
+    for (const n of j.needs)
+      if (!keys.has(n) || n === j.key)
+        contract(
+          "job " +
+            j.key +
+            " needs " +
+            n +
+            ", which isn't another job of this run",
+        );
+  return {
+    workflowPath: workflowPath as string,
+    workflowName: workflowName as string,
+    jobs: parsed,
+    ...(title === undefined ? {} : { title: title as string }),
+  };
+}
+
+/** The branch a dispatch's run is on: a push's branch, a pull's head branch, else none (a tag). */
+function headBranchOf(body: Dispatch.Body): string | null {
+  if (body.pr !== undefined) return body.pr.headRef;
+  return body.ref.startsWith("refs/heads/")
+    ? body.ref.slice("refs/heads/".length)
+    : null;
+}
+
+/**
+ * POST /ci/dispatches/:id/runs: the run the runner made of one of a sent dispatch's workflows, with
+ * its jobs queued, in one transaction and no subrequest. Registering the same workflow of the same
+ * dispatch again answers the run made the first time (`made` false), so a runner's retry makes
+ * nothing more. 404 for a dispatch that isn't sent.
+ */
+function registerRun(
+  context: Repo.Context,
+  ref: Dispatch.Ref,
+  reg: Dispatch.RegisterBody,
+  now: number,
+): { readonly made: boolean; readonly registered: Dispatch.Registered } {
+  const { sql } = context;
+  const repoId = context.entity.repoId;
+  return context.storage.transactionSync(() => {
+    const d = CiDispatchSql.select(sql, ref);
+    if (d === undefined || d.state !== "sent" || d.actorId === null)
+      throw new HttpError({
+        status: 404,
+        type: "not-found",
+        message: "no dispatch " + ref.dispatchId + " in flight",
+      });
+    const known = CiDispatchSql.selectRegistration(sql, ref, reg.workflowPath);
+    if (known !== undefined) {
+      const run = CiRunsSql.selectRun(sql, repoId, known);
+      if (run === undefined) throw new Error("registration without its run");
+      const jobs = CiRunsSql.selectJobs(sql, repoId, known, 1, 0, MAX_JOBS);
+      return {
+        made: false,
+        registered: {
+          runId: known,
+          runNumber: run.runNumber,
+          jobs: jobs.map((j) => ({ key: j.key ?? "", jobId: j.checkId })),
+        },
+      };
+    }
+    const actor: Repo.Actor = { accountId: d.actorId, ownerId: d.actorOwnerId };
+    const headBranch = headBranchOf(d.body);
+    const workflow = CiRunsSql.registerWorkflow(
+      sql,
+      repoId,
+      { path: reg.workflowPath, name: reg.workflowName },
+      now,
+    );
+    const run = CiRunsSql.insertRun(
+      sql,
+      repoId,
+      {
+        workflowId: workflow.workflowId,
+        title: d.body.pr?.title ?? reg.title ?? null,
+        event: d.body.event,
+        headOid: d.body.sha,
+        headBranch,
+        actor,
+        triggeringActor: actor,
+        status: "queued",
+        pulls: d.body.pr === undefined ? [] : [d.body.pr.number],
+      },
+      now,
+    );
+    const jobs = reg.jobs.map((j) => {
+      const job = CiSql.insertCheck(
+        sql,
+        repoId,
+        {
+          kind: "job",
+          headOid: d.body.sha,
+          headBranch,
+          name: j.name,
+          creator: actor,
+          status: "queued",
+          conclusion: null,
+          detailsUrl: null,
+          externalId: null,
+          startedAt: null,
+          completedAt: null,
+          output: null,
+          job: {
+            runId: run.runId,
+            suiteId: run.suiteId,
+            attempt: 1,
+            key: j.key,
+            needs: j.needs,
+          },
+        },
+        now,
+      );
+      return { key: j.key, jobId: job.checkId };
+    });
+    CiDispatchSql.insertRegistration(
+      sql,
+      ref,
+      reg.workflowPath,
+      run.runId,
+      now,
+    );
+    return {
+      made: true,
+      registered: { runId: run.runId, runNumber: run.runNumber, jobs },
+    };
   });
 }
 
@@ -173,7 +445,12 @@ export {
   DISPATCH_HORIZON_MS,
   retryDelay,
   dispatchFor,
+  pullDispatchFor,
   recordDispatch as record,
   armDispatch as arm,
   sendDue,
+  dispatchWorkflows as workflows,
+  parseRegister,
+  registerRun,
+  MAX_JOBS,
 };

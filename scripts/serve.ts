@@ -15,6 +15,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
 } from "node:fs";
@@ -23,7 +24,11 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import type { Miniflare, WorkerOptions } from "miniflare";
+import {
+  fetch as miniflareFetch,
+  type Miniflare,
+  type WorkerOptions,
+} from "miniflare";
 import {
   all,
   buildGatewayAll,
@@ -33,7 +38,7 @@ import {
   staleBinary,
   stopBuilds,
 } from "./build.ts";
-import { startWorkers } from "./workers.ts";
+import { type Outbound, startWorkers } from "./workers.ts";
 import { stripTypeScriptTypes } from "node:module";
 import { env } from "./env.ts";
 import { vapidKeysIn } from "./vapid-keys.ts";
@@ -397,6 +402,33 @@ try {
   await shutdown(1);
 }
 
+/**
+ * A test run's webhook receivers (tests/api/hookserver.ts), only when the run asks for them
+ * (GITHOST_TEST_RECEIVERS=1, set by tests/api/run.ts): a fetch to `r<port>.receiver.test` goes to
+ * 127.0.0.1:<port>, and every other fetch goes out as asked. The gateway sees a public name, so its
+ * SSRF guard stays on and no setting turns it off (hooks/target.ts). `.test` is reserved (RFC
+ * 2606): nothing real answers there. Otherwise undefined: the network, as in production.
+ */
+function testReceivers(): Outbound | undefined {
+  if (process.env.GITHOST_TEST_RECEIVERS !== "1") return undefined;
+  return async (request) => {
+    const url = new URL(request.url);
+    const m = /^r(\d{1,5})\.receiver\.test$/.exec(url.hostname);
+    if (m?.[1] === undefined) return miniflareFetch(request);
+    url.protocol = "http:";
+    url.hostname = "127.0.0.1";
+    url.port = m[1];
+    // The delivery as sent, to the receiver; redirects not followed, as the gateway asks.
+    return miniflareFetch(url, {
+      method: request.method,
+      headers: request.headers,
+      body: request.body,
+      redirect: "manual",
+      ...(request.body === null ? {} : { duplex: "half" }),
+    });
+  };
+}
+
 /** The gateway's text bindings: serve's vars and this run's secrets. */
 function gatewayText(): Record<string, string> {
   return Object.fromEntries([
@@ -417,8 +449,6 @@ function gatewayText(): Record<string, string> {
     ...varIfSet("NOTIFY_SETTLE", "GITHOST_NOTIFY_SETTLE"),
     // Webhook retry delays (seconds, comma-separated); tests shorten them.
     ...varIfSet("HOOK_BACKOFF"),
-    // Webhooks to loopback and private addresses (tests' local receivers): refused unless set.
-    ...varIfSet("WEBHOOK_PRIVATE_TARGETS"),
     // The image proxy's fetches from loopback and private addresses (tests' fixture image servers): refused unless set.
     ...varIfSet("IMAGE_PROXY_PRIVATE_TARGETS"),
     // The connector's client documents and redirects on loopback http (tests only): refused unless set.
@@ -487,14 +517,70 @@ function ghLocal(): WorkerOptions {
 }
 
 /**
+ * The directory's D1 schema, current before the gateway's port opens: a request sent the moment it
+ * accepts (the battery's first) must find it, and the gateway's own sync (/internal/mirror/sync,
+ * src/mirror-sync.ts) only runs after the port is up. So the same persisted state is opened once
+ * in a Miniflare of its own on a free port, the gateway's files applied as applyD1 applies them
+ * (src/d1-schema.ts: each file with its d1_migrations record, in one batch; recorded files
+ * skipped), and that Miniflare disposed before the real one starts.
+ */
+async function migrateDirectory(): Promise<void> {
+  // Declared here, not at module scope: serve's main runs before the module's later consts initialize.
+  const track =
+    "CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)";
+  const mf = await startWorkers({
+    workers: [
+      { dir: gatewayDir, text: gatewayText() },
+      { dir: webDir, text: {} },
+      ghLocal(),
+    ],
+    port: 0,
+    persist: join(state, "wrangler", "v3"),
+    onLog: () => {},
+  });
+  try {
+    const db = await mf.getD1Database("accounts", "githost-gateway");
+    await db.prepare(track).run();
+    const done = new Set(
+      (
+        await db
+          .prepare("SELECT name FROM d1_migrations")
+          .all<{ name: string }>()
+      ).results.map((r) => r.name),
+    );
+    const dir = join(gatewayDir, "migrations", "d1-accounts");
+    const todo = readdirSync(dir)
+      .filter((f) => f.endsWith(".sql") && !done.has(f))
+      .sort();
+    if (todo.length > 0)
+      await db.batch(
+        todo.flatMap((f) => [
+          ...readFileSync(join(dir, f), "utf8")
+            .split("\n")
+            .filter((l) => !l.trimStart().startsWith("--"))
+            .join("\n")
+            .split(/;\s*$/m)
+            .map((x) => x.trim())
+            .filter((x) => x !== "")
+            .map((x) => db.prepare(x)),
+          db.prepare("INSERT INTO d1_migrations (name) VALUES (?)").bind(f),
+        ]),
+      );
+  } finally {
+    await mf.dispose();
+  }
+}
+
+/**
  * The gateway, with the web UI beside it on its service binding, in one Miniflare in this process
  * (scripts/workers.ts). State goes where `wrangler dev --persist-to <state>/wrangler` kept it
  * before the move to cf (its v3 directory), so an older state directory opens as it was.
  */
 async function startGateway(): Promise<void> {
+  await migrateDirectory();
   miniflare = await startWorkers({
     workers: [
-      { dir: gatewayDir, text: gatewayText() },
+      { dir: gatewayDir, text: gatewayText(), outbound: testReceivers() },
       { dir: webDir, text: {} },
       ghLocal(),
     ],

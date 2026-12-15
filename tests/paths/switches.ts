@@ -36,10 +36,7 @@ export function ships(path: string): boolean {
  * Operator settings that match the pattern but are real configuration, each with the doc that
  * tells operators what it does: allowed in shipped code, never turned on by a test.
  */
-export const OPERATOR_SETTINGS: Readonly<Record<string, string>> = {
-  // An internal CI server as a webhook target; off by default, and the doc says who may turn it on.
-  WEBHOOK_PRIVATE_TARGETS: "docs/selfhost/deploy.md",
-};
+export const OPERATOR_SETTINGS: Readonly<Record<string, string>> = {};
 
 /** Whether `path` is a test's or a tool's: what may not turn an operator setting on. */
 export function testSide(path: string): boolean {
@@ -55,11 +52,7 @@ export function testSide(path: string): boolean {
  * Tests and tools that still turn an operator setting on, by file, while their checks move to the
  * pool (workarounds.md item 4, plat-actors). Remove an entry with its use; never add one.
  */
-export const TESTS_REMAINING: Readonly<Record<string, readonly string[]>> = {
-  "apps/gateway/test/events.test.ts": ["WEBHOOK_PRIVATE_TARGETS"],
-  "scripts/serve.ts": ["WEBHOOK_PRIVATE_TARGETS"],
-  "tests/api/run.ts": ["WEBHOOK_PRIVATE_TARGETS"],
-};
+export const TESTS_REMAINING: Readonly<Record<string, readonly string[]>> = {};
 
 /**
  * The switches shipped code still reads, by file, while each one's checks move to the pool

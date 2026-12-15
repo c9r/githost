@@ -1,18 +1,20 @@
-// The post-deploy call for the D1 read copies (src/mirror.ts, docs/selfhost/deploy.md). Reads never wake a
-// writer DO, so after a deploy or an upgrade something must: each writer's sync() applies its D1
-// migrations, drains one bounded flush of its outbox and reports its status. The caller repeats
-// until `pending` is 0. Three doors, one handler: POST /api/admin/mirror/sync (a site administrator,
-// a deploy by hand), POST /internal/mirror/sync (INTERNAL_SECRET; scripts/serve.ts, where /internal
-// is on loopback) and POST /-/setup/migrate (pnpm selfhost's SETUP_TOKEN; src/setup/migrate.ts).
-// Subrequests: one DO call per writer (a fixed list: the Registry, since v0.2.0 deleted the Index).
+// The post-deploy call for the directory's D1 database (src/d1-schema.ts, docs/selfhost/deploy.md):
+// it brings the schema up to this code's files. Production's deploy has already applied them with
+// wrangler (`migrations_dir`), so there it only confirms; local serve and `pnpm selfhost` rely on
+// it. Three doors, one handler: POST /api/admin/mirror/sync (a site administrator, a deploy by
+// hand), POST /internal/mirror/sync (INTERNAL_SECRET; scripts/serve.ts, where /internal is on
+// loopback) and POST /-/setup/migrate (pnpm selfhost's SETUP_TOKEN; src/setup/migrate.ts). The
+// answer keeps the shape callers repeat on (`pending` reaches 0); since the directory is D1 itself
+// there's no copy to fill, and one call is always enough.
+// Subrequests: applyD1's three.
 
-import { type Env, json, registry } from "./env";
+import { applyD1, d1Expected } from "./d1-schema";
+import { type Env, json } from "./env";
 
 export async function mirrorSync(env: Env): Promise<Response> {
-  const accounts = await registry(env).sync();
-  const status = { accounts };
-  return json({
-    ...status,
-    pending: Object.values(status).reduce((n, s) => n + s.pending, 0),
-  });
+  const applied = await applyD1(env.accounts, "accounts");
+  const status = {
+    accounts: { pending: 0, applied, expected: d1Expected("accounts") },
+  };
+  return json({ ...status, pending: 0 });
 }

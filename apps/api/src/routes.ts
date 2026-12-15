@@ -182,6 +182,68 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/archived-refs",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?ref= or ?deleted=1: kept tips (ours), newest first, each named refs/archive/<ref>/<ts>Z-<seq>: rest archivedRefs (≤3). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/archived-refs/restore",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{archive, ref?}: a kept tip put back, a ref update like a push on the caller's seal: rest restoreArchived (≤2). {ref, sha}; 404 for a name that isn't kept.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/user/repos",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{name, private?, visibility?, description?}: a repository under the caller's own account, made by repo's service on S(api, create) on the caller's seal: rest createUserRepo (≤3). 201 with Location; 422 for a name taken.",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/user",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name?, bio?}: the caller's own profile, at their Account object: rest updateViewer (≤2). 422 for a field githost doesn't keep.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/users/:username/site_admin",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub Enterprise's promote: auth's PUT /site-admin on the caller's seal, which admits only a site administrator: rest putSiteAdmin (≤2). 204.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/users/:username/site_admin",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary: "GitHub Enterprise's demote, as PUT: rest putSiteAdmin (≤2). 204.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/collaborators/:username",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{permission?}: a person invited (201, GitHub's repository invitation) or an owned agent granted at once (204), by the owner's Tenant on the caller's seal: rest putCollaborator (≤3).",
+  },
+  {
+    aspect: "rest",
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/check-runs",
     accepts: [raw],

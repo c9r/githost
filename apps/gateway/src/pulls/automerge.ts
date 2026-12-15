@@ -18,7 +18,7 @@ import {
   refuse,
   timeline,
 } from "../issues/store";
-import type { Kind } from "../registry";
+import type { Kind } from "../directory/directory";
 import { ZERO_ID } from "../wire";
 import { readMeta } from "../repo/access";
 import { gate } from "./gate";

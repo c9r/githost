@@ -9,7 +9,7 @@ import PageHeader from "../../../components/PageHeader.astro";
 import SearchView, { type SearchKind } from "../../../components/SearchView.astro";
 import Layout from "../../../layouts/Layout.astro";
 import type { CodeSearch, SearchCommit, SearchIssue, SearchPage } from "../../../lib/api";
-import { commitsPath, repoParam, repoPath, repoSearchPath, searchPath } from "../../../lib/format";
+import { commitsPath, repoIssuesPath, repoParam, repoPath, repoPullsPath, repoSearchPath, searchPath } from "../../../lib/format";
 import { gap } from "../../../lib/gaps";
 import { repoPage } from "../../../lib/repo/page";
 import { issueQuery, searchIssues } from "../../../lib/search/read";
@@ -51,7 +51,13 @@ const asIssues = { ...issueQuery(q, { filter: "all", kind: null, state: "all" })
 let issues: SearchPage<SearchIssue> | null = null;
 let next: string | null = null;
 let error: string | null = null;
-if (!isCode && q !== "") {
+// The merged reviews read the viewer's own sources, with a seal: a stranger, and a reader who
+// reaches this repository only because it's public (or as a read-only reader of a public one: the
+// repo-inside gap can't tell them apart), would get a false empty.
+const p = found.view.permission;
+const reached = gap("issue-search-reach", Astro.locals.me !== null && p !== null && !(found.view.repo.visibility === "public" && p === "read"));
+const issuesOut = !isCode && !reached;
+if (!isCode && reached && q !== "") {
   if (q.length > MAX_QUERY) error = `A search can be at most ${MAX_QUERY} characters.`;
   else {
     const r = await load(Astro, () => searchIssues(s, asIssues, found.repoId, cursor));
@@ -64,6 +70,8 @@ const ignored = isCode ? [] : gap("issue-search-body", asIssues.ignored);
 const pageAt = (c: string | null) => (c === null ? here() : `${here()}&${new URLSearchParams({ cursor: c })}`);
 const start = isCode
   ? gap("code-search", { title: "Searching code and commits isn't available yet", text: "Browse them meanwhile." })
+  : issuesOut
+  ? gap("issue-search-reach", { title: `Searching ${type === "pulls" ? "pull requests" : "issues"} here isn't available yet`, text: "Filter the list meanwhile." })
   : { title: `Search ${short}'s ${type === "pulls" ? "pull requests" : "issues"}`, text: "Type words above, or a qualifier alone." };
 const K = KINDS.find((k) => k.key === type) ?? KINDS[0]!;
 ---
@@ -84,11 +92,12 @@ const K = KINDS.find((k) => k.key === type) ?? KINDS[0]!;
     issues={issues}
     error={error}
     within={name}
-    unavailable={isCode}
+    unavailable={isCode || issuesOut}
     label={`Search ${K.label.toLowerCase()} in ${full}`}
     start={start}
   >
     {isCode && <p slot="start" class="sr-start-links"><a href={repoPath(name)}>Browse the code</a> · <a href={commitsPath(name)}>Commit history</a></p>}
+    {issuesOut && <p slot="start" class="sr-start-links">{type === "pulls" ? <a href={repoPullsPath(name)}>Pull requests</a> : <a href={repoIssuesPath(name)}>Issues</a>}</p>}
     {ignored.length > 0 && (
       <p slot="lines" class="sr-line" role="status">
         Searched without {ignored.map((t, i) => <>{i > 0 && ", "}<span class="mono">{t}</span></>)}: {ignored.length === 1 ? "that qualifier isn't" : "those qualifiers aren't"} searched yet.
