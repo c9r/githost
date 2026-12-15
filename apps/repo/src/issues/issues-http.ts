@@ -32,6 +32,8 @@ import * as IssuesXref from "./issues-xref.ts";
 
 /** How many items a page answers when the caller doesn't say. */
 const DEFAULT_LIMIT = 30;
+/** A picker's q, cut to its first 100 characters (the gateway's). */
+const MAX_PICKER_Q = 100;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -236,7 +238,7 @@ async function routeIssues(
         IssuesOps.readLists(
           access,
           number(),
-          url.searchParams.get("q") ?? "",
+          (url.searchParams.get("q") ?? "").slice(0, MAX_PICKER_Q),
           Parse.queryLimit(url, DEFAULT_LIMIT),
         ),
       );
