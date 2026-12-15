@@ -597,6 +597,11 @@ function accountBaseline(sql: SqlStorage): void {
     ["rate_limit", "ALTER TABLE account ADD COLUMN rate_limit TEXT"],
     // A Bot's owner's account id (provenance). Set at creation; older Bots get it from alarm().
     ["owner_id", "ALTER TABLE account ADD COLUMN owner_id INTEGER"],
+    // 1 when a site administrator revoked the account: only an administrator restores it.
+    [
+      "revoked_by_admin",
+      "ALTER TABLE account ADD COLUMN revoked_by_admin INTEGER NOT NULL DEFAULT 0",
+    ],
   ];
   for (const [col, ddl] of added) {
     try {
@@ -1785,8 +1790,13 @@ export class Account extends CountedDurableObject<Env> {
    * Revoke the account: every token and session ends, and it stays revoked (verify() refuses it,
    * no token can be minted) until restore(). The account and its history stay. Emits `account
    * revoked`. Returns the account's owner (null for none), or false if there's no such account.
+   * `admin`: a site administrator revokes it (or a cascade one started), which only an
+   * administrator undoes; an administrator's revoke of an account already revoked raises it so.
    */
-  async revokeAll(by: EventActor): Promise<{ owner: string | null } | false> {
+  async revokeAll(
+    by: EventActor,
+    admin = false,
+  ): Promise<{ owner: string | null } | false> {
     const a = this.info();
     if (a === undefined) return false;
     const now = Date.now();
@@ -1798,24 +1808,44 @@ export class Account extends CountedDurableObject<Env> {
       this.sql.exec("DELETE FROM tokens WHERE kind = 's'");
       revokeAllGrants(this.sql, now);
       if (a.revokedAt === null) {
-        this.sql.exec("UPDATE account SET revoked_at = ?", now);
+        this.sql.exec(
+          "UPDATE account SET revoked_at = ?, revoked_by_admin = ?",
+          now,
+          admin ? 1 : 0,
+        );
         this.accountEvent(a, "revoked", by);
-      }
+      } else if (admin)
+        this.sql.exec("UPDATE account SET revoked_by_admin = 1");
     });
     await retainBy(this.ctx.storage, "tokens", now + ENDED_TOKEN_KEEP_MS);
     await this.outbox.flush();
     return { owner: a.owner ?? null };
   }
 
-  /** Undo revokeAll(): the account may hold credentials again (its old ones stay ended). */
-  async restore(by: EventActor): Promise<AccountInfo | null> {
+  /**
+   * Undo revokeAll(): the account may hold credentials again (its old ones stay ended). A
+   * revocation a site administrator made is undone only by one (`admin`): "outranked" otherwise,
+   * so an owner can't undo it.
+   */
+  async restore(
+    by: EventActor,
+    admin = false,
+  ): Promise<AccountInfo | null | "outranked"> {
     const a = this.info();
     if (a === undefined) return null;
     // A retired agent stays retired: its work and its agents have moved up.
     if (a.retiredAt !== null) return null;
     if (a.revokedAt !== null) {
+      const rank = this.sql
+        .exec<{ admin: number }>(
+          "SELECT revoked_by_admin AS admin FROM account",
+        )
+        .one().admin;
+      if (rank === 1 && !admin) return "outranked";
       this.ctx.storage.transactionSync(() => {
-        this.sql.exec("UPDATE account SET revoked_at = NULL");
+        this.sql.exec(
+          "UPDATE account SET revoked_at = NULL, revoked_by_admin = 0",
+        );
         this.accountEvent(a, "restored", by);
       });
       await this.outbox.flush();
@@ -1885,8 +1915,9 @@ export class Account extends CountedDurableObject<Env> {
     by: EventActor,
     budget: number,
     listed = false,
+    admin = false,
   ): Promise<{ owner: string | null; reached: number } | false> {
-    const r = await this.revokeAll(by);
+    const r = await this.revokeAll(by, admin);
     if (r === false) return false;
     const a = this.info()!;
     if (this.cascadeState() === undefined)
@@ -1896,6 +1927,7 @@ export class Account extends CountedDurableObject<Env> {
           by,
           started_at: Date.now(),
           after: 0,
+          ...(admin ? { admin } : {}),
         } satisfies CascadeState),
       );
     const [reached] = await Promise.all([
@@ -1930,7 +1962,14 @@ export class Account extends CountedDurableObject<Env> {
     }
     const share = Math.floor((budget - rows.length) / rows.length);
     const out = await Promise.allSettled(
-      rows.map((c) => accountStub(this.env, c).revokeTree(s.by, share)),
+      rows.map((c) =>
+        accountStub(this.env, c).revokeTree(
+          s.by,
+          share,
+          false,
+          s.admin === true,
+        ),
+      ),
     );
     // The cursor stops before the first that failed: the alarm tries it again (revoking twice is harmless).
     let after = s.after;
@@ -2119,9 +2158,7 @@ export class Account extends CountedDurableObject<Env> {
     if (a === undefined || a.type !== "Bot") return { missing: true };
     const near =
       who.id !== null &&
-      (a.creator?.id === who.id ||
-        a.chain.some((l) => l.id === who.id) ||
-        a.ownerId === who.id);
+      (a.ownerId === who.id || (await this.inChain(a, (l) => l.id === who.id)));
     if (!near && !who.siteAdmin && !who.orgOwner) {
       if (a.ownerType === "Organization" && a.owner !== null && who.id !== null)
         return { check: a.owner };
@@ -4064,13 +4101,47 @@ export class Account extends CountedDurableObject<Env> {
 
   // ---- sessions (src/runners/sessions-sql.ts; program projects/runner/notebooks/server.md) ----
 
-  /** Who may start, stop or renew this agent's sessions: its person, anyone in its chain, an administrator. */
-  private mayRun(a: AccountInfo, by: SessionCaller): boolean {
+  /**
+   * Who may start, stop or renew this agent's sessions: its person, anyone in its chain while
+   * entitled to be (inChain), an administrator.
+   */
+  private async mayRun(a: AccountInfo, by: SessionCaller): Promise<boolean> {
     if (by.siteAdmin) return true;
     const lc = by.login.toLowerCase();
     if (a.ownerType !== "Organization" && (a.owner ?? "").toLowerCase() === lc)
       return true;
-    return a.chain.some((l) => l.login.toLowerCase() === lc);
+    return await this.inChain(a, (l) => l.login.toLowerCase() === lc);
+  }
+
+  /**
+   * Is the caller (the link `match` picks) in this agent's chain, its creator included, and still
+   * entitled to be? A person counts in an organization's agent's chain only while they're a member
+   * of the organization, asked of its Account at the time of the call (1): someone removed keeps
+   * nothing over the agents they made there, at any depth, nor through a connector or token acting
+   * as them. An agent in the chain counts while it's in it; its own revocation or retirement ends
+   * what it may do. No call otherwise.
+   */
+  private async inChain(
+    a: AccountInfo,
+    match: (l: { id: number; login: string }) => boolean,
+  ): Promise<boolean> {
+    let link: ChainLink | undefined;
+    if (a.creator !== null && match(a.creator)) {
+      // The creator heads the chain; one missing from it is taken as a person, the stricter.
+      const { id, login } = a.creator;
+      link = a.chain.find((l) => l.id === id) ?? { id, login, type: "User" };
+    } else link = a.chain.find(match);
+    if (link === undefined) return false;
+    if (
+      link.type === "Bot" ||
+      a.ownerType !== "Organization" ||
+      a.owner === null
+    )
+      return true;
+    const view = await ownerStub(this.env, a.owner, a.ownerId).ownerView(
+      link.login,
+    );
+    return view !== null && view.membership !== null;
   }
 
   /** The owner's list shows this agent's compact state: one call to the owner's Account DO. */
@@ -4143,7 +4214,7 @@ export class Account extends CountedDurableObject<Env> {
     const a = this.info();
     if (a === undefined || a.type !== "Bot" || a.owner === null)
       return { refused: "not-agent" };
-    if (!this.mayRun(a, o.by)) return { refused: "not-allowed" };
+    if (!(await this.mayRun(a, o.by))) return { refused: "not-allowed" };
     if (a.revokedAt !== null || a.retiredAt !== null || a.stopped !== undefined)
       return { refused: "revoked" };
     // V8a: a stopped agent started again resumes its last session's conversation, on the runner
@@ -4274,7 +4345,7 @@ export class Account extends CountedDurableObject<Env> {
     const a = this.info();
     if (a === undefined || a.type !== "Bot" || a.owner === null)
       return { refused: "not-agent" };
-    if (!this.mayRun(a, by)) return { refused: "not-allowed" };
+    if (!(await this.mayRun(a, by))) return { refused: "not-allowed" };
     const s = SessionsSql.get(this.sql, id);
     if (s === undefined || s.state === "ended")
       return { refused: "no-session" };
@@ -4298,12 +4369,12 @@ export class Account extends CountedDurableObject<Env> {
    * by whom. The session as it is now, with its runner and owner, for the caller to wake it if
    * it's asleep. No calls.
    */
-  setSessionGoal(
+  async setSessionGoal(
     id: string,
     by: SessionCaller,
     goal: Goal | null,
     message: string | null,
-  ):
+  ): Promise<
     | {
         session: SessionsSql.SessionRow;
         /** The goal before this (events/slots.ts: a goal set back within the settle is no change). */
@@ -4312,11 +4383,12 @@ export class Account extends CountedDurableObject<Env> {
         agent: string;
         jobAgent: JobAgent;
       }
-    | { refused: SessionRefusal } {
+    | { refused: SessionRefusal }
+  > {
     const a = this.info();
     if (a === undefined || a.type !== "Bot" || a.owner === null)
       return { refused: "not-agent" };
-    if (!this.mayRun(a, by)) return { refused: "not-allowed" };
+    if (!(await this.mayRun(a, by))) return { refused: "not-allowed" };
     const was = SessionsSql.get(this.sql, id)?.goal ?? null;
     if (
       !SessionsSql.setGoal(this.sql, id, {
@@ -4340,17 +4412,18 @@ export class Account extends CountedDurableObject<Env> {
    * A live session's role set anew (V11): its guide, read by the caller from the program at its
    * tip, or null for none. The role before, for the line the agent hears.
    */
-  setSessionRole(
+  async setSessionRole(
     id: string,
     by: SessionCaller,
     guide: Guide | null,
-  ):
+  ): Promise<
     | { session: SessionsSql.SessionRow; agent: string; was: string | null }
-    | { refused: SessionRefusal } {
+    | { refused: SessionRefusal }
+  > {
     const a = this.info();
     if (a === undefined || a.type !== "Bot" || a.owner === null)
       return { refused: "not-agent" };
-    if (!this.mayRun(a, by)) return { refused: "not-allowed" };
+    if (!(await this.mayRun(a, by))) return { refused: "not-allowed" };
     const s = SessionsSql.get(this.sql, id);
     if (s === undefined || s.state === "ended" || s.state === "stopping")
       return { refused: "no-session" };
@@ -4365,16 +4438,17 @@ export class Account extends CountedDurableObject<Env> {
   }
 
   /** May `by` wake this agent's session `id`? The runner it's on, if it's asleep or running. */
-  wakeable(
+  async wakeable(
     id: string,
     by: SessionCaller,
-  ):
+  ): Promise<
     | { runner: string; agent: string; jobAgent: JobAgent; owner: string }
-    | { refused: SessionRefusal } {
+    | { refused: SessionRefusal }
+  > {
     const a = this.info();
     if (a === undefined || a.type !== "Bot" || a.owner === null)
       return { refused: "not-agent" };
-    if (!this.mayRun(a, by)) return { refused: "not-allowed" };
+    if (!(await this.mayRun(a, by))) return { refused: "not-allowed" };
     const s = SessionsSql.get(this.sql, id);
     if (s === undefined || (s.state !== "asleep" && s.state !== "running"))
       return { refused: "no-session" };
@@ -4575,11 +4649,11 @@ export class Account extends CountedDurableObject<Env> {
   }
 
   /** Its sessions, newest first, for whoever may run it or the agent itself; null otherwise. */
-  sessionList(
+  async sessionList(
     by: SessionCaller,
     limit: number,
     before?: number,
-  ): {
+  ): Promise<{
     compact: SessionsSql.Compact;
     sessions: SessionsSql.SessionRow[];
     /** The agent's reported usage across all its sessions, by model. */
@@ -4588,10 +4662,13 @@ export class Account extends CountedDurableObject<Env> {
     prunedBefore: number | undefined;
     /** V9: its budget, spend and allotments. */
     budget: BudgetSql.State;
-  } | null {
+  } | null> {
     const a = this.info();
     if (a === undefined || a.type !== "Bot") return null;
-    if (!this.mayRun(a, by) && by.login.toLowerCase() !== a.login.toLowerCase())
+    if (
+      !(await this.mayRun(a, by)) &&
+      by.login.toLowerCase() !== a.login.toLowerCase()
+    )
       return null;
     return {
       compact: SessionsSql.compact(this.sql),
@@ -4747,19 +4824,22 @@ export class Account extends CountedDurableObject<Env> {
    * R2 keys and the slice of each, how much there is, and whether it's closed. Null: no such
    * session for them. No calls.
    */
-  transcriptPage(
+  async transcriptPage(
     by: SessionCaller,
     id: string,
     from: number,
-  ): {
+  ): Promise<{
     bytes: number;
     keptFrom: number;
     final: boolean;
     parts: { key: string; start: number; length: number }[];
-  } | null {
+  } | null> {
     const a = this.info();
     if (a === undefined || a.type !== "Bot") return null;
-    if (!this.mayRun(a, by) && by.login.toLowerCase() !== a.login.toLowerCase())
+    if (
+      !(await this.mayRun(a, by)) &&
+      by.login.toLowerCase() !== a.login.toLowerCase()
+    )
       return null;
     if (SessionsSql.get(this.sql, id) === undefined) return null;
     const t = TranscriptsSql.get(this.sql, id);
@@ -4895,17 +4975,20 @@ export class Account extends CountedDurableObject<Env> {
 
   /** An agent's budget, spend and allotments, and its newest ledger rows (`before` an id), for
    *  whoever may see its sessions. */
-  budgetView(
+  async budgetView(
     by: SessionCaller,
     limit: number,
     before: number | null,
-  ): {
+  ): Promise<{
     state: BudgetSql.State;
     ledger: ReturnType<typeof BudgetSql.ledger>;
-  } | null {
+  } | null> {
     const a = this.info();
     if (a === undefined || a.type !== "Bot") return null;
-    if (!this.mayRun(a, by) && by.login.toLowerCase() !== a.login.toLowerCase())
+    if (
+      !(await this.mayRun(a, by)) &&
+      by.login.toLowerCase() !== a.login.toLowerCase()
+    )
       return null;
     return {
       state: BudgetSql.get(this.sql),
@@ -4979,9 +5062,7 @@ export class Account extends CountedDurableObject<Env> {
     if (a === undefined || a.type !== "Bot") return { missing: true };
     const near =
       who.id !== null &&
-      (a.creator?.id === who.id ||
-        a.chain.some((l) => l.id === who.id) ||
-        a.ownerId === who.id);
+      (a.ownerId === who.id || (await this.inChain(a, (l) => l.id === who.id)));
     // An agent funds only the agents it made: its allotment is what their budget holds, and what
     // comes back when they retire.
     if (by.type === "Bot" && (who.id === null || a.creator?.id !== who.id))
