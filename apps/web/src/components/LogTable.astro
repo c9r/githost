@@ -56,10 +56,10 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
             {what === "deleted" && <>deleted, was <Oid oid={l.old} href={keptHref} /></>}
             {what === "updated" && <><Oid oid={l.old} href={keptHref} /> → <Oid oid={l.new} href={commitPath(repo, l.new)} /></>}
           </td>
-          <td><Label size="sm">{reasonLabel(l.reason)}</Label></td>
+          <td><Label size="sm">{kept && what === "updated" && l.reason === "push" ? "force push" : reasonLabel(l.reason)}</Label></td>
           <td class="nowrap muted"><Time at={l.at} /></td>
           {anyKept && (
-            <td class="kept" data-label="Kept until">
+            <td class:list={["kept", { "kept-none": !kept }]} data-label="Kept until">
               {kept ? (
                 <span class="kept-in">
                   <span class="muted"><time datetime={new Date(kept.until).toISOString()}>{longDate(kept.until)}</time></span>
@@ -76,7 +76,7 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
 <style>
   .log-table :global(td.refcell) { white-space: nowrap; }
   /* Until when the replaced tip is kept, then Restore…: one line, the button at the row's end. */
-  .log-table :global(td.kept) { white-space: nowrap; padding-block: 0; vertical-align: middle; }
+  :global(.log-table table.data td.kept) { white-space: nowrap; padding-block: 0; vertical-align: middle; }
   .kept-in { display: inline-flex; align-items: center; gap: var(--space-inline); }
   /* As a phone's card, each update reads in three lines of fixed parts: who, the ref, then the
      change, how and when. Flowed, the ref and change broke wherever they ran out, so one card
@@ -84,5 +84,7 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
   @media (max-width: 40rem) {
     :global(.log-table table.data td.refcell) { flex-basis: 100%; }
     :global(.log-table table.data td.kept) { flex-basis: 100%; padding-block: var(--space-1); }
+    /* A card says "Kept until" only where something is kept. */
+    :global(.log-table table.data td.kept-none) { display: none; }
   }
 </style>

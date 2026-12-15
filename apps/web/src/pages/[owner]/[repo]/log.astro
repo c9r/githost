@@ -11,7 +11,6 @@ import Pagination from "../../../components/Pagination.astro";
 import PageHeader from "../../../components/PageHeader.astro";
 import LogTable from "../../../components/LogTable.astro";
 import RestoreConfirm from "../../../components/RestoreConfirm.astro";
-import Button from "../../../components/Button.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { viewerCan } from "../../../lib/can";
 import { refLogPath, refName, repoParam } from "../../../lib/format";
@@ -56,14 +55,13 @@ const b = ref ? refName(ref) : null;
   <PageHeader title="Ref log" named>
     <Fragment slot="description">
       {b
-        ? <>Every update to <span class="ref"><span class="ref-t">{b}</span></span>, newest first. A tip that a force push or deletion replaced is kept for {RESTORE_WINDOW_DAYS} days{canWrite ? ", and can be restored" : ""}.</>
+        ? <>Every update to <span class="ref"><span class="ref-t">{b}</span></span>, newest first. A tip that a force push or deletion replaced is kept for {RESTORE_WINDOW_DAYS} days{canWrite ? ", and can be restored" : ""}. <span class="ink-links"><a href={refLogPath(name, null)}>Show every ref</a></span></>
         : <>Every ref update, attributed to the identity that made it, whatever its commits claim. Tips that force pushes and deletions replaced are kept for {RESTORE_WINDOW_DAYS} days.</>}
     </Fragment>
-    {b && <Button slot="actions" href={refLogPath(name, null)}>All refs</Button>}
   </PageHeader>
   <div class="stack">
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? undefined : "Not restored."} focus>{note.text}</Flash>}
-    {refusal && <Flash variant="danger" title="Not restored." focus={refusal.offer === undefined}>{refusal.text}</Flash>}
+    {refusal && !refusal.field && <Flash variant="danger" title="Not restored." focus={refusal.offer === undefined}>{refusal.text}</Flash>}
     {confirming && confirming.archived && (
       <RestoreConfirm
         repo={name}
@@ -74,6 +72,7 @@ const b = ref ? refName(ref) : null;
         action={here}
         cancel={here}
         newBranch={refusal?.offer?.branch}
+        nameError={refusal?.field ? refusal.text : undefined}
       />
     )}
     {log.length === 0 ? (

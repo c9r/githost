@@ -78,3 +78,20 @@ void test("a new branch needs a name", async () => {
   const r = await restoreAction(fake(null).api, "o/r", form({ archive: NAME, sha: SHA, to: "new", branch: " " }), done, true);
   assert.ok("refusal" in r && r.refusal.text === "Name the new branch to restore this tip to.");
 });
+
+void test("a new branch's name that's taken is refused beside the field, keeping it and suggesting a free one", async () => {
+  const checked: string[] = [];
+  const api = {
+    restoreArchived: () => Promise.reject(Object.assign(new Error("refs/heads/rescued already exists"), { status: 422, body: { hint: "restore to a ref that doesn't exist yet" } })),
+    branchExists: (_r: string, b: string) => {
+      checked.push(b);
+      return Promise.resolve(false);
+    },
+  } as unknown as Api;
+  const r = await restoreAction(api, "o/r", form({ archive: NAME, sha: SHA, to: "new", branch: "rescued" }), done, true);
+  assert.ok("refusal" in r);
+  assert.equal(r.refusal.field, true);
+  assert.deepEqual(r.refusal.offer, { archive: NAME, branch: "rescued" });
+  assert.deepEqual(checked, ["feature/x-restored-4f2a9c1"]);
+  assert.equal(r.refusal.text, "rescued already exists, and restoring to it would replace its tip. Pick a name no branch has, such as feature/x-restored-4f2a9c1.");
+});

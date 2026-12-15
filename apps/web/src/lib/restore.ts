@@ -34,6 +34,8 @@ export interface Refusal {
   text: string;
   /** The archive and branch name to offer restoring to a new branch (422, and 403 to a writer). */
   offer?: { archive: string; branch: string };
+  /** The refusal is about the new branch's name: said beside the field, not above the form. */
+  field?: boolean;
 }
 
 export type RestoreResult = { redirect: string } | { refusal: Refusal };
@@ -59,7 +61,7 @@ export async function restoreAction(
   const sha = formText(form, "sha");
   const offer = { archive, branch: restoredName(kept.ref, sha) };
   if (toNew && typed === "")
-    return { refusal: { status: 422, text: "Name the new branch to restore this tip to.", offer } };
+    return { refusal: { status: 422, text: "Name the new branch to restore this tip to.", offer, field: true } };
   const target = toNew ? `refs/heads/${typed}` : kept.ref;
   const b = refName(target);
   try {
@@ -86,6 +88,17 @@ export async function restoreAction(
           },
         };
       case 422:
+        if (toNew && /already exists/i.test(e.message)) {
+          const free = await freeName(api, repo, typed, restoredName(kept.ref, sha));
+          return {
+            refusal: {
+              status: 422,
+              text: `${typed} already exists, and restoring to it would replace its tip. Pick a name no branch has${free !== null ? `, such as ${free}` : ""}.`,
+              offer: { archive, branch: typed },
+              field: true,
+            },
+          };
+        }
         if (typeof body["hint"] === "string" || /protect/i.test(e.message))
           return {
             refusal: {
@@ -97,8 +110,9 @@ export async function restoreAction(
         return {
           refusal: {
             status: 422,
-            text: `“${typed}” can't be a branch name. Pick a name without spaces, “..” or a trailing slash, and restore again.`,
+            text: `“${typed}” can't be a branch name. Pick a name without spaces, “..” or a trailing slash.`,
             offer: { archive, branch: typed },
+            field: true,
           },
         };
       case 404:
@@ -113,6 +127,19 @@ export async function restoreAction(
       default:
         throw e;
     }
+  }
+}
+
+/**
+ * A name no branch has, to suggest after "already exists": the usual `<branch>-restored-<sha>`, or,
+ * when that's the one taken, the typed name with a suffix. One call checks it; null if it's taken too.
+ */
+async function freeName(api: Api, repo: string, typed: string, usual: string): Promise<string | null> {
+  const name = typed === usual ? `${typed}-2` : usual;
+  try {
+    return (await api.branchExists(repo, name)) ? null : name;
+  } catch {
+    return null;
   }
 }
 
