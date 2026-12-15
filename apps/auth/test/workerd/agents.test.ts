@@ -9,7 +9,15 @@ import * as Account from "../../src/account/account.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
-import { makeWorld, principalSeal, rawToken, stubOf } from "./replay.ts";
+import {
+  makeWorld,
+  principalSeal,
+  rawToken,
+  send,
+  sentTo,
+  stubOf,
+} from "./replay.ts";
+import { SERVICE_FIXTURES } from "../fixtures/service.ts";
 
 async function asPerson(
   method: string,
@@ -176,5 +184,61 @@ describe("making an agent", () => {
       },
     });
     expect(field(await tree.json<unknown>(), "grant", "version")).toBe(0);
+  });
+});
+
+describe("the acceptance interface's agents", () => {
+  const { acceptanceAgent } = SERVICE_FIXTURES;
+
+  it("makes the acceptance org on first use, then agents owned by it, each once", async () => {
+    await makeWorld(acceptanceAgent);
+    const made = await send(acceptanceAgent);
+    expect(made.status).toBe(201);
+    const id = field(made.body, "accountId");
+    const token = field(made.body, "token");
+    if (typeof id !== "number" || typeof token !== "string")
+      throw new Error("no agent");
+    expect(id).toBeGreaterThanOrEqual(AGENT_IDS);
+
+    // The org's Tenant was made with no owner.
+    const tenant = (await sentTo(env.TenantDomain, "t1")).find(
+      (s) => s.path === "/",
+    );
+    expect(field(tenant?.body, "firstOwner")).toBeNull();
+
+    // Its token verifies, as `acceptance/<name>`.
+    const verified = await env.AccountDomain.getByName(
+      Account.objectName({ accountId: id }),
+    ).fetch("https://auth/verify", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ aud: ["repo"], rid: "test", meter: null }),
+    });
+    expect(field(await verified.json<unknown>(), "principal", "login")).toBe(
+      "acceptance/_writer.1",
+    );
+
+    const named = await env.directory
+      .prepare("SELECT owner_id, name FROM agents WHERE id = ?")
+      .bind(id)
+      .all();
+    expect(named.results).toEqual([{ owner_id: 1, name: "_writer.1" }]);
+
+    const again = await send(acceptanceAgent);
+    expect(again.status).toBe(409);
+    const second = await send({ ...acceptanceAgent, body: { name: "reader" } });
+    expect(field(second.body, "accountId")).toBe(id + 1);
+  });
+
+  it("refuses anyone but api's acceptance claim", async () => {
+    await makeWorld(acceptanceAgent);
+    const asWeb = await send({
+      ...acceptanceAgent,
+      caller: { ...acceptanceAgent.caller, iss: "web" },
+    });
+    expect(asWeb.status).toBe(403);
   });
 });

@@ -332,7 +332,8 @@ async function seedDirectory(): Promise<void> {
 }
 
 async function resetWorld(): Promise<void> {
-  for (const id of Object.values(ACCOUNTS)) {
+  // The world's accounts, and the acceptance org (directory id 1), which auth makes on first use.
+  for (const id of [...Object.values(ACCOUNTS), 1]) {
     await runInDurableObject(
       env.AccountDomain.getByName(Account.objectName({ accountId: id })),
       async (instance, state) => {
