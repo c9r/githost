@@ -158,7 +158,7 @@ describe("git's verify", () => {
     );
     expect(seen[0]?.body).toEqual({
       credential: "ghp_secret",
-      aud: ["repo"],
+      aud: ["repo", "auth"],
       rid: "r1",
       meter: { resource: "core", cost: 1, write: false, conditional: false },
     });
