@@ -1016,13 +1016,12 @@ async function rechainPage(
   return failed;
 }
 
-/** POST /tree/narrow's body: the creator's grant. */
+/** POST /tree/narrow's body: the creator's grant and its version. */
 function parseNarrow(body: unknown): Agents.NarrowBody {
-  const grant = Agents.readGrant(
-    AccountOps.isRecord(body) ? body["grant"] : undefined,
-  );
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const grant = Agents.readGrant(body["grant"]);
   if (typeof grant === "string") throw invalid(grant);
-  return { grant };
+  return { grant, version: AgentsOps.parseVersion(body["version"]) };
 }
 
 /** Tell the children past `after` this agent's grant, from its queue; in the caller's transaction. */
@@ -1037,7 +1036,9 @@ function queueNarrow(
 
 /**
  * POST /tree/narrow, at a child: its creator's grant narrowed, so it keeps what lies within it, and
- * its own agents hear theirs after. Told again, it changes nothing.
+ * its own agents hear theirs after. Told again, or told an older one than it has heard, it changes
+ * nothing. The version heard is kept either way, so a change of this grant that was checked against
+ * an older one is refused (agents-ops requireWithinCreator).
  */
 async function narrow(
   access: Account.ContextAccess,
@@ -1050,6 +1051,8 @@ async function narrow(
   const from = actingFor(access, "tree");
   if (from === undefined || tree?.creatorId !== from || held === undefined)
     throw forbidden("Only the agent's creator narrows it with its own grant");
+  if (body.version < (TreeSql.selectHeard(sql, from) ?? 0)) return;
+  TreeSql.setHeard(sql, from, body.version);
   const next = AgentsOps.withinGrant(held.grant, body.grant);
   if (AgentsOps.sameGrant(held.grant, next)) return;
   await AgentsOps.writeGrant(access, held.version, next, now);
@@ -1063,9 +1066,10 @@ async function narrowPage(
   rid: string,
 ): Promise<boolean> {
   const { sql, entity, env } = context;
-  const grant = AgentsSql.selectGrant(sql, entity.accountId)?.grant ?? null;
+  const held = AgentsSql.selectGrant(sql, entity.accountId);
+  const grant = held?.grant ?? null;
   // No grant bounds nothing.
-  if (grant === null) {
+  if (held === undefined || grant === null) {
     TreeSql.advanceNarrow(sql, gen, Number.MAX_SAFE_INTEGER);
     return false;
   }
@@ -1083,7 +1087,7 @@ async function narrowPage(
         await AgentsClient.narrowAgent(
           { AccountDomain: env.AccountDomain, token },
           { accountId: childId },
-          { grant },
+          { grant, version: held.version },
         );
         return true;
       } catch (error) {

@@ -53,9 +53,18 @@ interface AgentsGrantView {
   readonly version: number;
 }
 
-/** PUT /grant: replace the agent's grant. Only narrowing is taken; a wider grant is 422, naming the excess. */
+/** PUT /grant: replace the agent's grant, wider or narrower. */
 interface AgentsGrantBody {
+  /** Null: no grant, the agent's whole reach. */
+  readonly grant: AgentsGrant | null;
+  /** The version this was decided on: 409 when it has changed. Null: a restored agent's first grant. */
+  readonly version: number | null;
+}
+
+/** POST /tree/narrow: the creator's grant, and its version. */
+interface TreeNarrowBody {
   readonly grant: AgentsGrant;
+  readonly version: number;
 }
 
 /** POST /agents: a new agent of the owner this object is, made by the caller. */
@@ -480,7 +489,7 @@ export type {
   TreeChildBody as ChildBody,
   TreeMakingBody as MakingBody,
   TreeMaking as Making,
-  AgentsGrantBody as NarrowBody,
+  TreeNarrowBody as NarrowBody,
   TreeRevoked as Revoked,
   TreeRestored as Restored,
   AgentsReplaced as Replaced,

@@ -41,7 +41,7 @@ async function getGrant(
   return response.json<Agents.GrantView>();
 }
 
-/** `PUT /grant`: narrow the agent's grant; answers once its home Tenant has the new version. */
+/** `PUT /grant`: set the agent's grant, wider or narrower, on the version read (409 `grant-changed`); answers once its home Tenant has the new version. */
 async function setGrant(
   access: Client.AccountAccess,
   ref: Account.Ref,
