@@ -11,6 +11,7 @@ import * as MergeOps from "../src/merge/merge-ops.ts";
 import * as MergeOwners from "../src/merge/merge-owners.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
 import type * as Merge from "../src/merge/merge.ts";
+import * as Overlap from "../src/overlap/overlap.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
@@ -433,7 +434,13 @@ describe("merge: mergeability", () => {
     expect(calls).toEqual([
       {
         action: "mergeability",
-        params: { ours: A, theirs: B, owners: false, size: true },
+        params: {
+          ours: A,
+          theirs: B,
+          owners: false,
+          size: true,
+          paths: Overlap.REF_PATHS,
+        },
       },
     ]);
     expect(out.check?.methods.rebase.state).toBe("conflict");

@@ -16,6 +16,7 @@ import migration0003 from "../../migrations/pulls/0003-review-delegated.sql";
 import migration0004 from "../../migrations/pulls/0004-thread-roots.sql";
 import migration0005 from "../../migrations/pulls/0005-reach.sql";
 import migration0006 from "../../migrations/pulls/0006-verdicts.sql";
+import migration0007 from "../../migrations/pulls/0007-thread-count.sql";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -30,6 +31,7 @@ const pullsMigrations: readonly Migration[] = [
   { aspect: "pulls", version: 4, name: "thread-roots", sql: migration0004 },
   { aspect: "pulls", version: 5, name: "reach", sql: migration0005 },
   { aspect: "pulls", version: 6, name: "verdicts", sql: migration0006 },
+  { aspect: "pulls", version: 7, name: "thread-count", sql: migration0007 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -1245,11 +1247,24 @@ function insertReviewComment(sql: SqlStorage, c: ReviewCommentInsert): void {
   if (c.inReplyTo === null)
     sql
       .exec(
-        "INSERT INTO review_threads (root_id, number) VALUES (?, ?) RETURNING root_id",
+        "INSERT INTO review_threads (root_id, number, live_count) VALUES (?, ?, 1) RETURNING root_id",
         c.commentId,
         c.number,
       )
       .toArray();
+  else threadCounts(sql, c.commentId, 1);
+}
+
+/** Its thread's live count moves by `by`, for comment `commentId` (its root, or a reply in it). */
+function threadCounts(sql: SqlStorage, commentId: number, by: number): void {
+  sql
+    .exec(
+      "UPDATE review_threads SET live_count = MAX(live_count + ?, 0) WHERE root_id = " +
+        "(SELECT COALESCE(root_id, comment_id) FROM review_comments WHERE comment_id = ?) RETURNING root_id",
+      by,
+      commentId,
+    )
+    .toArray();
 }
 
 /** A review comment's row, live or tombstoned. */
@@ -1329,6 +1344,15 @@ function markReviewCommentDeleted(
   at: Repo.Millis | null,
   by: Repo.AccountId | null,
 ): void {
+  // A delete of a live comment, or a restore of a deleted one, moves its thread's count.
+  const was = sql
+    .exec<{ deletedAt: number | null }>(
+      "SELECT deleted_at AS deletedAt FROM review_comments WHERE comment_id = ?",
+      commentId,
+    )
+    .toArray()[0];
+  if (was !== undefined && (was.deletedAt === null) !== (at === null))
+    threadCounts(sql, commentId, at === null ? 1 : -1);
   sql
     .exec(
       "UPDATE review_comments SET deleted_at = ?, deleted_by = ?, version = version + 1 WHERE comment_id = ? RETURNING comment_id",
@@ -1405,6 +1429,7 @@ type ThreadRow = {
   readonly resolvedAt: number | null;
   readonly resolvedById: number | null;
   readonly resolvedByOwnerId: number | null;
+  readonly liveCount: number;
 };
 
 function selectThreadRow(
@@ -1414,7 +1439,7 @@ function selectThreadRow(
   return sql
     .exec<ThreadRow>(
       "SELECT root_id AS rootId, number, resolved_at AS resolvedAt, resolved_by_id AS resolvedById, " +
-        "resolved_by_owner_id AS resolvedByOwnerId FROM review_threads WHERE root_id = ?",
+        "resolved_by_owner_id AS resolvedByOwnerId, live_count AS liveCount FROM review_threads WHERE root_id = ?",
       rootId,
     )
     .toArray()[0];
@@ -1454,7 +1479,7 @@ function selectThreads(
   const threads = sql
     .exec<ThreadRow>(
       "SELECT root_id AS rootId, number, resolved_at AS resolvedAt, resolved_by_id AS resolvedById, " +
-        "resolved_by_owner_id AS resolvedByOwnerId FROM review_threads WHERE number = ? AND root_id > ? ORDER BY root_id LIMIT ?",
+        "resolved_by_owner_id AS resolvedByOwnerId, live_count AS liveCount FROM review_threads WHERE number = ? AND root_id > ? ORDER BY root_id LIMIT ?",
       number,
       after,
       limit + 1,
@@ -1501,6 +1526,7 @@ function selectThreads(
       outdated: root.line === null,
       comments: comments.map((row) => fromCommentRow(sql, repoId, row)),
       more: rows.length > perThread,
+      replies: Math.max(t.liveCount - 1, 0),
     });
   }
   return { items, next: cut && last !== null ? String(last) : null };
