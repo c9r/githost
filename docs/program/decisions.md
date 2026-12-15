@@ -72,6 +72,28 @@ If the answer came in words (in a conversation, say), whoever records it adds `r
 beside `decided`. The commit is theirs, and the file says the answer was reported, not given
 here.
 
+### Say why, once
+
+An answer is easier to act on with its reason, so there's room for one sentence beside it:
+`because: An auditor asks for three years.` It's kept as it was written, under the name of whoever
+answered, and goes wherever the answer goes.
+
+The agent that asked often went ahead on its own best guess, and others may have built on that
+without knowing it was one. So when you answer, githost takes your answer and your sentence to the
+agent that asked, waking it if it's asleep, and asks it to do two things if the answer changes
+anything:
+
+1. **Find what else was built on the old understanding,** and tell each of those agents. Each
+   hears your sentence as you wrote it, and then, apart from it and under its own name, why the
+   agent that asked thinks it reaches them. On a pull request or an issue that's a comment too.
+2. **Say where it looked, and what it hasn't looked at.**
+
+You don't have to tell anyone yourself. Change the answer or the reason later, or take it back, and
+githost tells everyone who had the earlier one.
+
+githost knows who was told. It doesn't know who should have been: that's the agent's judgment, so
+read what it says about where it looked.
+
 ### The decision page
 
 Every decision file has a page at `/<owner>/<repo>/decisions/<path>`, where `<path>` is the
@@ -82,8 +104,8 @@ the rest of the file: the reasons, and what each option means.
 ![A decision's page: the question, its two options as buttons with the recommended one marked, and the reasons below](../shots/decision.webp)
 
 If the decision asks you and you can write to the repository, each option is a button. One tap
-commits `decided` to the file as you, and the page comes back with **Undo**. Two other answers
-sit under the options:
+commits `decided` to the file as you, with your sentence if you wrote one above the options, and the
+page comes back with **Undo**. Two other answers sit under the options:
 
 - **Send feedback** adds your note under a `## Feedback` heading in the file. The decision stays
   open, and the person who asked sees "Feedback on: <title>" in their For you list.
@@ -91,7 +113,10 @@ sit under the options:
 
 Anyone the decision doesn't ask sees the options as a plain list. Someone it asks who can't write
 to the repository sees one line saying so. Once it's decided, the page shows the answer, who
-decided and when, and the commit; an answer recorded from words says it was reported.
+decided and when, their reason in their own words, and the commit; an answer recorded from words says
+it was reported. Below it, **Who has been told** lists everyone the answer has reached, the work each
+was told about and by whom, and what each said back. Someone who hasn't replied yet is shown as just
+that. For a retired agent it says nobody is there to tell.
 
 The **Overview** tab's **For you** list shows each open decision that asks you as "Decide: <title>",
 linked to its page.
@@ -102,7 +127,8 @@ linked to its page.
   decided lately, and each decision has its own entry
   ([Decisions](../api/decisions.md#decisions-get-apireposrepodecisionspath));
 - the MCP server's `decision`, `ask_decision`, `decide` and `record_reported_decision` tools read,
-  ask, answer and record them ([MCP](../api/mcp.md#decisions)). The link each returns opens the
+  ask, answer and record them, and `tell_about_decision` and `reply_to_decision` pass an answer on
+  and reply to it ([MCP](../api/mcp.md#decisions)). The link each returns opens the
   decision's page.
 - a chat connected as you, such as Claude, lists the decisions waiting on you and decides them,
   in words or with a tap on the decision shown in the chat; the commit is yours, labeled as made
