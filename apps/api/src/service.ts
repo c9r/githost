@@ -430,12 +430,14 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
     name !== undefined &&
     (area === "record" || area === "projects")
   ) {
-    if (routing.request.method !== "GET") return notAllowed();
     const call = {
       env: routing.env,
       request: routing.request,
       url: routing.url,
     };
+    if (area === "projects" && routing.request.method === "POST")
+      return await RecordOps.postProject(call, owner, name);
+    if (routing.request.method !== "GET") return notAllowed();
     return area === "record"
       ? await RecordOps.getRecord(call, owner, name)
       : await RecordOps.getProjects(call, owner, name);
