@@ -202,18 +202,25 @@ describe("a runner's credential", () => {
     expect(strangers).toEqual([]);
   });
 
-  it("is refused once its owner is revoked", async () => {
-    await world();
-    const { token } = await register("person", "person");
-    await inAccount("person", (context) => {
-      AccountSql.update(context.sql, {
-        accountId: ACCOUNTS.person,
-        revokedAt: Date.now(),
+  for (const field of ["revokedAt", "retiredAt"] as const)
+    it(`is refused once its owner is ${field === "revokedAt" ? "revoked" : "retired"}`, async () => {
+      await world();
+      const { token } = await register("person", "person");
+      await inAccount("person", (context) => {
+        AccountSql.update(context.sql, {
+          accountId: ACCOUNTS.person,
+          [field]: Date.now(),
+        });
       });
+      const answer = await call(
+        "person",
+        token,
+        "POST",
+        "/runner/verify",
+        null,
+      );
+      expect(answer.status).toBe(401);
     });
-    const answer = await call("person", token, "POST", "/runner/verify", null);
-    expect(answer.status).toBe(401);
-  });
 
   it("is touched once a minute at most", async () => {
     await world();

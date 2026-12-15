@@ -283,7 +283,9 @@ async function verifyRunner(
   if (
     entity === undefined ||
     entity.type === "Bot" ||
-    entity.revokedAt !== null
+    entity.revokedAt !== null ||
+    // A retired owner's runners stop with it, as its tokens do (credential-ops liveToken).
+    entity.retiredAt !== null
   )
     throw badCredentials();
   context.entity = entity;
