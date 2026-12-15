@@ -13,16 +13,16 @@ const personRepo = {
 /** POST /commits's body as it travels: commits-client.ts's encoding of a CommitFiles. */
 interface CommitsBody {
   readonly branch: string;
-  readonly expect?: string | null;
-  readonly from?: string;
-  readonly message?: string;
+  readonly expect?: string | null | undefined;
+  readonly from?: string | undefined;
+  readonly message?: string | undefined;
   readonly edits: readonly {
     readonly path: string;
-    readonly content?: string;
-    readonly contentBase64?: string;
-    readonly delete?: true;
-    readonly base?: string | null;
-    readonly mode?: number;
+    readonly content?: string | undefined;
+    readonly contentBase64?: string | undefined;
+    readonly delete?: true | undefined;
+    readonly base?: string | null | undefined;
+    readonly mode?: number | undefined;
   }[];
 }
 
