@@ -327,7 +327,12 @@ async function push(
   const head: ReceiveHead = {
     repo: { owner: "acme", name },
     commands,
-    options: { atomic, pushOptions: [...pushOptions], quiet: false, agent: "git/2.50" },
+    options: {
+      atomic,
+      pushOptions: [...pushOptions],
+      quiet: false,
+      agent: "git/2.50",
+    },
   };
   const { body } = frame(head, streamOf("PACK the pushed objects"));
   const res = await handleRepoService(
@@ -498,7 +503,10 @@ describe("RepoService POST /git/receive", () => {
         [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
         engine,
         false,
-        ["session=not a url", "session=https://claude.ai/code/session_01AbCdEf"],
+        [
+          "session=not a url",
+          "session=https://claude.ai/code/session_01AbCdEf",
+        ],
       ),
     ).toEqual({
       report: { unpack: "ok", refs: [{ ref: "refs/heads/main", ok: true }] },
@@ -532,7 +540,9 @@ describe("RepoService POST /git/receive", () => {
     );
     expect(
       await sql(r.repoId, (s) => ({
-        log: s.exec<{ session: string | null }>("SELECT session FROM ref_log").one().session,
+        log: s
+          .exec<{ session: string | null }>("SELECT session FROM ref_log")
+          .one().session,
         pushed: JSON.parse(
           s
             .exec<{ payload: string }>(
