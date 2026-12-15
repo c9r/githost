@@ -3,6 +3,7 @@
 // transaction re-reads the kept tip and the ref and moves it with RefsSql.apply. What the restore
 // replaces is kept in turn, so a restore is undone the same way.
 import { HttpError } from "@githost/lib/http-error";
+import * as RecordOps from "../record/record-ops.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import { can, decidingClaims } from "../repo/can.ts";
@@ -37,6 +38,13 @@ function applyRefs(
   // A branch that moved (or was deleted) recomputes its pulls' mergeability and rebuilds (or, when
   // deleted, clears) its merge queue (MergeQueueOps.baseMoved); the queue's own refs aren't bases.
   const byName = new Map(commands.map((c) => [c.name, c]));
+  // Any branch moving (the queue's own refs aside) may change the record: one armed pass.
+  if (
+    results.some(
+      (r) => r.ok && r.name.startsWith(HEADS) && !r.name.startsWith(QUEUE_REFS),
+    )
+  )
+    RecordOps.refsMoved(access, now);
   for (const r of results) {
     const c = byName.get(r.name);
     if (
