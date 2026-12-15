@@ -2,7 +2,12 @@
 // one request. MODEL.md §2: at most 3 Durable Object calls, made in parallel: the caller's
 // Account DO (verify the credential), the Repo DO (its access table), and the owner's Account
 // DO (org membership and base role, or a Bot's owner). The directory is never involved.
-import { clientKey, withinAnonLimit, withinGitLimit } from "./client";
+import {
+  clientKey,
+  withinAnonLimit,
+  withinGitLimit,
+  withinGitStartLimit,
+} from "./client";
 import { homeOf } from "../events/tenant-reads";
 import type { AccountInfo, OwnerView, Verified } from "../accounts/account";
 import type { RepoPolicyPart } from "../repo/access";
@@ -261,19 +266,24 @@ async function settle(env: Env, p: Pending, v: Verified | null): Promise<void> {
 
 /**
  * A git request with no credential that is about to be served: charge its IP to anonymous git's
- * own limit now (the GitLimiter binding, one call), and refuse (GitLimited) past it. Not the API's
- * limit: a clone or a CI box's fetches never spend what the address's API calls have, nor the
- * reverse. Nothing to do for any other request.
+ * own limit now (one call), and refuse (GitLimited) past it. `start` is a GET info/refs, the
+ * request that begins a conversation, charged to GitStartLimiter, where a refusal's words reach
+ * the person (git prints a refused GET's body and not a refused POST's); the POSTs that follow are
+ * charged to GitLimiter. Not the API's limit: a clone or a CI box's fetches never spend what the
+ * address's API calls have, nor the reverse. Nothing to do for any other request.
  */
-export async function chargeDeferred(env: Env): Promise<void> {
+export async function chargeDeferred(env: Env, start: boolean): Promise<void> {
   const m = currentMeter();
   if (m?.anonIp === undefined) return;
   const ip = m.anonIp;
   m.anonIp = undefined;
   // Not the API's meter: no X-RateLimit-* headers on anonymous git.
   m.rate = undefined;
-  if (!(await withinGitLimit(env, `git:${clientKey(ip)}`)))
-    throw new GitLimited();
+  const key = `git:${clientKey(ip)}`;
+  const within = start
+    ? await withinGitStartLimit(env, key)
+    : await withinGitLimit(env, key);
+  if (!within) throw new GitLimited(start);
 }
 
 /** A live job token on its repository: github-actions, write capped by the token's permissions. */

@@ -279,7 +279,7 @@ async function git(
   }
 
   // Served: a caller with no credential is charged to its IP now (index.ts limited(), H4 2).
-  await chargeDeferred(env).catch((e) => {
+  await chargeDeferred(env, rest === "info/refs").catch((e) => {
     refuse(new Response());
     throw e;
   });

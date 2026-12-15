@@ -7,7 +7,7 @@
 //                 [--deployed <tag>]   (what an instance runs, when it predates the version record)
 //                 [--prune [--yes]]    (delete the D1 databases and queues this release no longer uses)
 //                 [--accept-reserved]  (deploy although accounts hold logins this release reserves)
-//                 [--rate-limit-namespace N]  (the rate limiters' first id, N and N + 2 unused in the account)
+//                 [--rate-limit-namespace N]  (the rate limiters' first id, N to N + 2 unused in the account)
 //                 [--env prod|staging]  (which of the secrets folder's files: githost-auth.<env>.env, githost-gateway.<env>.env)
 //                 [--check | --no-check]  (after the deploy, the checks and their summary; on with --acceptance)
 //                 [--no-contract]      (skip the contract check against the running commit: a rollback that can't wait)

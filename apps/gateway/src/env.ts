@@ -114,8 +114,10 @@ export interface Env {
   WebService?: Fetcher;
   /** Rate limits: anonymous callers per IP (the Workers rate-limiting binding; accounts/ratelimit.ts). Required: without it, anonymous callers are refused (auth/client.ts withinAnonLimit). */
   AnonLimiter: RateLimit;
-  /** Rate limits: anonymous git per IP, apart from the API's (auth/client.ts withinGitLimit). Required as AnonLimiter is. */
+  /** Rate limits: anonymous git's POSTs per IP, apart from the API's (auth/client.ts withinGitLimit). Required as AnonLimiter is. */
   GitLimiter: RateLimit;
+  /** Rate limits: anonymous git conversations begun (GET info/refs) per IP (auth/client.ts withinGitStartLimit). Required as AnonLimiter is. */
+  GitStartLimiter: RateLimit;
   /**
    * Plans (src/plans, docs/selfhost/deploy.md "Plans and limits"): JSON plan definitions.
    * Unset: no plans, no limits, no metering; githost as self-hosters know it.

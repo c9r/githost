@@ -186,7 +186,7 @@ export function resolveInstance(
       : resources.services.filter((s) => s.binding !== "WebService"),
     // Unset when left out, empty or 0 (the config file's own JSON). A set namespace is the first
     // limiter's, and each other keeps its distance from the first: one shared id would make the
-    // limiters share their counts (AnonLimiter 1001 and GitLimiter 1003 become N and N + 2).
+    // limiters share their counts (AnonLimiter 1001, GitStartLimiter 1002 and GitLimiter 1003 become N, N + 1 and N + 2).
     ratelimits:
       ns !== undefined && ns !== "" && ns !== 0
         ? resources.ratelimits.map((l) => ({
