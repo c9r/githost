@@ -353,19 +353,19 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "agents",
     method: "GET",
     path: "/grant",
-    accepts: [principal, service(FRONTS, "agents")],
+    accepts: [principal, service(FRONTS, "agents"), service(["auth"], "grant")],
     subrequests: 0,
     summary:
-      "The agent's grant and its version: the agent itself, its chain, its person owner or an administrator.",
+      "The agent's grant and its version: the agent itself, its chain, its person owner or an administrator; or auth bounding a restored child's grant by its creator's (`grant`).",
   },
   {
     aspect: "agents",
     method: "PUT",
     path: "/grant",
-    accepts: [principal],
+    accepts: [principal, service(["api"], "admin")],
     subrequests: 2,
     summary:
-      "Narrow the agent's grant: its creator, a chain member, its person owner or an administrator; an org owner (whichMembers, 1). The new version reaches its home Tenant (1) before this answers.",
+      "Narrow the agent's grant: its creator, a chain member, its person owner or an administrator; an org owner (whichMembers, 1). Or S(api, admin), a site administrator's restore: set once while it has the restore's empty grant (409 after), within its creator's when that's an agent (its GET /grant, 1). The new version reaches its home Tenant (1) before this answers.",
   },
   {
     aspect: "agents",
@@ -384,6 +384,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 7,
     summary:
       "Create an owned agent: a person's own, or an organization's by one of its owners (its Tenant says, 1), who is its creator, under a name none of the org's teams has (its Tenant says, 1) and no retired agent had. Its POST /, its name in the directory's display index (D1), its first token, the child record at a creator who isn't the owner; and D1's takeIdBlock once per 1,024 agents.",
+  },
+  {
+    aspect: "agents",
+    method: "POST",
+    path: "/agents/restore",
+    accepts: [service(["api"], "admin")],
+    subrequests: 7,
+    summary:
+      "At the owner, a site administrator's restore of an agent from a backup (api asked auth first), no wider than it was: its creator by login, the owner itself, a person here (an organization's: the directory, 1) or another of the owner's agents, whose chain this owner's list gives; else the person owner, or the organization as its root. An unresolved creator, or a grant pending or empty, leaves it no access until a site administrator sets its grant once. Then as POST /agents: a name no team has (1), takeIdBlock (≤1), its POST / (1), the directory's index (1), its first token only when asked (≤1), the child record at a creator who isn't the owner (≤1).",
   },
   {
     aspect: "agents",
@@ -1106,7 +1115,7 @@ const SERVICE_ROUTES: readonly Route[] = [
     accepts: [service(["web", "api", "mcp"], "create")],
     subrequests: 3,
     summary:
-      "A new organization, its creator (the claim's `for`, or the seal it's `on`) its first owner; or, for a site administrator (their Account, 1), a person: the directory claim (D1, 1), then the account's POST / (1).",
+      "A new organization, its creator (the claim's `for`, or the seal it's `on`) its first owner; or, for a site administrator (their Account, 1), a person or an organization with no owner (`ownerless`, a restore's): the directory claim (D1, 1), then the account's POST / (1), with the bio given from the start.",
   },
   {
     aspect: "oauth",

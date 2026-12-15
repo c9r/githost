@@ -42,6 +42,18 @@ async function postAgents(
   return AccountOps.json(await AgentsOps.createAgent(access, body, now), 201);
 }
 
+/** POST /agents/restore: at the owner, an agent rebuilt from a backup by a site administrator. */
+async function postAgentRestore(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = AgentsOps.parseRestoreBody(await AccountOps.readJson(request));
+  return AccountOps.json(
+    await AgentsOps.restoreOwned(access, body, Date.now()),
+    201,
+  );
+}
+
 /** POST /acceptance/agents: at the acceptance org, an agent of the acceptance interface. */
 async function postAcceptanceAgents(
   access: Account.ContextAccess,
@@ -105,6 +117,7 @@ async function postMemberLeft(
 }
 
 export {
+  postAgentRestore,
   postMemberLeft,
   getAgent,
   getAgents,

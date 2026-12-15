@@ -3432,6 +3432,69 @@ describe("a site administrator's grant restored from a backup", () => {
   });
 });
 
+describe("a site administrator's base role restored from a backup", () => {
+  beforeEach(buildWorld);
+
+  const api: Caller = {
+    kind: "service",
+    iss: "api",
+    purpose: "admin",
+    for: "person",
+  };
+  const role = async () =>
+    await ok(
+      tenantName("org"),
+      "GET",
+      "/reach/role?repoId=" +
+        String(REPOS.orgRepo) +
+        "&accountId=" +
+        String(A.member) +
+        "&chain=",
+      repoSvc("authorize"),
+    );
+
+  it("sets an organization's base role with no owner asked, and clears it", async () => {
+    const t = tenantName("org");
+    await ok(t, "PUT", "/reach/restore/base", api, { base: "maintain" });
+    expect(await role()).toMatchObject({ role: "maintain" });
+    await ok(t, "PUT", "/reach/restore/base", api, { base: null });
+    expect(await role()).not.toMatchObject({ role: "maintain" });
+  });
+
+  it("refuses a role that isn't one, a person's Tenant, and any other caller", async () => {
+    const t = tenantName("org");
+    expect(
+      (await call(t, "PUT", "/reach/restore/base", api, { base: "owner" }))
+        .status,
+    ).toBe(400);
+    expect(
+      (
+        await call(tenantName("person"), "PUT", "/reach/restore/base", api, {
+          base: "read",
+        })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await call(t, "PUT", "/reach/restore/base", as("person"), {
+          base: "read",
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await call(
+          t,
+          "PUT",
+          "/reach/restore/base",
+          { ...api, purpose: "acceptance" },
+          { base: "read" },
+        )
+      ).status,
+    ).toBe(401);
+  });
+});
+
 describe("a site administrator's org people and teams (S(api, admin), backup.ts's accounts half)", () => {
   beforeEach(buildWorld);
 

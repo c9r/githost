@@ -521,6 +521,10 @@ const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
     f: AgentsF.createElsewhere,
     call: (sent) => CALLS["POST /agents"](AgentsF.createElsewhere, sent),
   },
+  rebuild: {
+    f: AgentsF.rebuild,
+    call: (sent) => CALLS["POST /agents/restore"](AgentsF.rebuild, sent),
+  },
   list: {
     f: AgentsF.list,
     call: (sent) => CALLS["GET /agents"](AgentsF.list, sent),
