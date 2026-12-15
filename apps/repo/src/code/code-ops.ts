@@ -1,0 +1,596 @@
+// The code aspect's ops, in the Repo DO: each action's params as a surface sends them (refs by
+// name) turned into the engine's (commits by oid, Repo state filled in), the engine's call under a
+// code grant, and its answer as the /code path gives it. Copied from the gateway's code/routes.ts
+// and code/engine.ts (resolveRef, intParam, TREE_MAX, the branches and tags pages), with JSON
+// params where those read a query string. Who pushed each commit is joined from records the
+// target doesn't keep yet, so `pushedBy` is null and provenance is the commit's own trailers.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import type {
+  CodeActions,
+  CodeBranches,
+  CodeCommit,
+  CodeEngineCommit,
+  CodeProvenance,
+  CodeRequest,
+  Granted,
+} from "@githost/engine/contract";
+import { grantFor } from "../git/git-fetch.ts";
+import * as PacksSql from "../packs/packs-sql.ts";
+import type { CodeFailed, RepoName } from "../packs/packs.ts";
+import * as ProtectionSql from "../protection/protection-sql.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
+import type * as Engine from "../repo/engine-port.ts";
+import { matchesAny } from "../repo/patterns.ts";
+import type * as Repo from "../repo/repo.ts";
+import type {
+  CodeRead,
+  ReadAction,
+  StreamAction,
+  StreamPlanned,
+} from "./code.ts";
+
+/** A read the repository could answer but this action can't: the Repo DO's `{message}`. */
+class CodeFail extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const fail = (status: number, message: string): never => {
+  throw new CodeFail(status, message);
+};
+
+const HEX40 = /^[0-9a-f]{40}$/;
+const ABBREVIATED = /^[0-9a-f]{7,39}$/;
+/** Every name a ref under `prefix` can have sorts before `prefix + TOP` (refs-sql's bound). */
+const ALL = Number.MAX_SAFE_INTEGER;
+/**
+ * Most entries `tree` lists (#103). At the engine's 100,000 a recursive listing was 14 MB of JSON
+ * and +62 MB of workerd; the UI asks for 1,000, and a whole big tree is v3 git/trees' job.
+ */
+const TREE_MAX = 10_000;
+/** Blame's commits joined with provenance at most (the gateway's MAX_JOIN). */
+const MAX_JOIN = 2000;
+
+/** A code grant over this repository's live packs, for `forId` (null: a signed-out reader). */
+async function codeGrant(
+  context: Repo.Context,
+  forId: number | null,
+): Promise<Granted> {
+  return grantFor(context, "code", forId, PacksSql.select(context.sql));
+}
+
+/**
+ * HEAD's branch: the default branch when it exists, else main, master, or the first branch by
+ * name (the gateway's headRef). Undefined when there are no branches.
+ */
+function headRef(context: Repo.Context): string | undefined {
+  const { sql, entity } = context;
+  for (const n of [
+    "refs/heads/" + entity.defaultBranch,
+    "refs/heads/main",
+    "refs/heads/master",
+  ])
+    if (RefsSql.select(sql, n) !== undefined) return n;
+  return RefsSql.selectMany(sql, {
+    prefix: "refs/heads/",
+    after: "",
+    limit: 1,
+  })[0]?.name;
+}
+
+/**
+ * A ref name, short branch or tag name, or full commit id → the commit id (tags peeled), or
+ * undefined if nothing matches. Abbreviated ids match only what a ref points at (no object lookup).
+ */
+function resolveRef(
+  sql: SqlStorage,
+  want: string,
+): { ref: string; oid: string } | undefined {
+  for (const name of [want, `refs/heads/${want}`, `refs/tags/${want}`]) {
+    const r = RefsSql.select(sql, name);
+    if (r !== undefined) return { ref: name, oid: r.peeled ?? r.oid };
+  }
+  if (HEX40.test(want)) return { ref: want, oid: want };
+  if (ABBREVIATED.test(want)) {
+    const hits = new Set(
+      RefsSql.selectMany(sql, { prefix: "", after: "", limit: ALL })
+        .map((x) => x.peeled ?? x.oid)
+        .filter((o) => o.startsWith(want)),
+    );
+    const [oid] = hits;
+    if (hits.size === 1 && oid !== undefined) return { ref: want, oid };
+  }
+  return undefined;
+}
+
+/** `ref` (absent or empty: HEAD's branch) → its commit; 404 for an empty repository or an unknown ref. */
+function resolve(
+  context: Repo.Context,
+  ref: string | undefined,
+): { ref: string; oid: string } {
+  const named = ref !== undefined && ref !== "";
+  const want = named ? ref : headRef(context);
+  if (want === undefined) return fail(404, "repository is empty");
+  return resolveRef(context.sql, want) ?? fail(404, `unknown ref ${want}`);
+}
+
+// --- Params, as JSON: a wrong type is the caller's 400 ---
+
+type Params = Readonly<Record<string, unknown>>;
+
+function optString(p: Params, k: string): string | undefined {
+  const v = p[k];
+  if (v === undefined || v === null) return undefined;
+  return typeof v === "string" ? v : fail(400, `${k} must be a string`);
+}
+
+function needString(p: Params, k: string): string {
+  return optString(p, k) ?? fail(400, `${k} is required`);
+}
+
+function optBool(p: Params, k: string): boolean {
+  const v = p[k];
+  if (v === undefined || v === null) return false;
+  return typeof v === "boolean" ? v : fail(400, `${k} must be a boolean`);
+}
+
+/** An integer parameter in 0..max; absent and 0 both mean `def` (the gateway's intParam). */
+function intParam(p: Params, k: string, def: number, max: number): number {
+  const v = p[k];
+  const n = v === undefined || v === null ? def : v;
+  if (typeof n !== "number" || !Number.isInteger(n) || n < 0)
+    return fail(400, "bad integer parameter");
+  return n === 0 ? def : Math.min(n, max);
+}
+
+/** Blame's ranges: [[start, end], …], 1-based, start ≤ end; null for the whole file. */
+function rangesParam(p: Params): [number, number][] | null {
+  const v = p.ranges;
+  if (v === undefined || v === null) return null;
+  if (!Array.isArray(v)) return fail(400, "ranges must look like [[1, 10]]");
+  return v.map((r: unknown): [number, number] => {
+    if (!Array.isArray(r) || r.length !== 2)
+      return fail(400, "ranges must look like [[1, 10]]");
+    const a: unknown = r[0];
+    const b: unknown = r[1];
+    return typeof a === "number" &&
+      typeof b === "number" &&
+      Number.isInteger(a) &&
+      Number.isInteger(b) &&
+      a >= 1 &&
+      b >= a
+      ? [a, b]
+      : fail(400, "ranges are 1-based, start <= end");
+  });
+}
+
+/** README links: URL templates with `{path}`, strings only. */
+function linksParam(p: Params): Record<string, string> | undefined {
+  const v = p.links;
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "object" || Array.isArray(v))
+    return fail(400, "links must be an object");
+  const out: Record<string, string> = {};
+  for (const [k, x] of Object.entries(v))
+    if (k === "blob" || k === "tree" || k === "raw") {
+      if (typeof x !== "string")
+        return fail(400, `links.${k} must be a string`);
+      out[k] = x;
+    }
+  return out;
+}
+
+// --- Who pushed each commit ---
+
+/** A commit's provenance with no push record: its Agent-Session trailers, claimed by the commit. */
+function provenanceOf(sessions: readonly string[] | undefined): CodeProvenance {
+  return {
+    pushed_by: null,
+    on_behalf_of: null,
+    chain: [],
+    sessions: (sessions ?? []).map((url) => ({ url, via: "trailer" })),
+  };
+}
+
+/** The engine's commit on the /code path: `tree` and `sessions` dropped, who pushed it joined. */
+function joinCommit<T extends CodeEngineCommit>(
+  c: T,
+): Omit<T, "tree" | "sessions"> & CodeCommit {
+  const { tree: _tree, sessions, ...rest } = c;
+  return { ...rest, pushedBy: null, provenance: provenanceOf(sessions) };
+}
+
+type BlameCommits = CodeActions["blame"]["answer"]["commits"];
+
+/** Blame's commits: provenance for the first MAX_JOIN, and no raw `sessions` on any. */
+function joinBlame(commits: Readonly<Record<string, CodeEngineCommit>>): {
+  commits: BlameCommits;
+  truncated: boolean;
+} {
+  const out: BlameCommits = {};
+  let n = 0;
+  for (const [oid, c] of Object.entries(commits)) {
+    const { tree: _tree, sessions, ...rest } = c;
+    out[oid] =
+      n < MAX_JOIN ? { ...rest, provenance: provenanceOf(sessions) } : rest;
+    n++;
+  }
+  return { commits: out, truncated: n > MAX_JOIN };
+}
+
+// --- The actions ---
+
+/** What an action needs beyond its params: the Domain, its engine, whom the read serves. */
+interface CodeCall {
+  readonly context: Repo.Context;
+  /** The principal the grant names, or null for a signed-out reader. */
+  readonly forId: number | null;
+  /** The repository as the surface named it: markdown's references link under it. */
+  readonly repo: RepoName;
+}
+
+/** The engine's JSON for `action` under a fresh code grant; its refusal is the action's failure. */
+async function engine<T>(
+  call: CodeCall,
+  action: CodeRequest["action"],
+  params: Engine.Params,
+): Promise<T> {
+  const granted = await codeGrant(call.context, call.forId);
+  const answer = await call.context.ports.engine.code<T>(
+    granted,
+    action,
+    params,
+  );
+  if (answer.ok) return answer.value;
+  throw new EngineFail(answer.status, {
+    ...answer.detail,
+    error: answer.message,
+  });
+}
+
+/** The engine's refusal: its whole `{error, …}`, passed on. */
+class EngineFail extends Error {
+  constructor(
+    readonly status: number,
+    readonly value: { error: string; [k: string]: unknown },
+  ) {
+    super(value.error);
+  }
+}
+
+/** One JSON action: its answer, or its failure (an engine refusal or the Repo DO's own). */
+async function readAction(
+  call: CodeCall,
+  action: ReadAction,
+  params: Params,
+): Promise<CodeRead> {
+  try {
+    return { ok: true, value: await answerOf(call, action, params) };
+  } catch (error) {
+    const failed = failureOf(error);
+    if (failed === undefined) throw error;
+    return failed;
+  }
+}
+
+function failureOf(error: unknown): CodeFailed | undefined {
+  if (error instanceof CodeFail)
+    return {
+      ok: false,
+      status: error.status,
+      value: { message: error.message },
+    };
+  if (error instanceof EngineFail)
+    return { ok: false, status: error.status, value: error.value };
+  return undefined;
+}
+
+async function answerOf(
+  call: CodeCall,
+  action: ReadAction,
+  p: Params,
+): Promise<CodeActions[ReadAction]["answer"]> {
+  switch (action) {
+    case "tree":
+      return tree(call, p);
+    case "log":
+      return log(call, p);
+    case "history":
+      return history(call, p);
+    case "commit":
+      return commit(call, p);
+    case "compare":
+      return compare(call, p);
+    case "blame":
+      return blame(call, p);
+    case "highlight":
+      return highlight(call, p);
+    case "readme":
+      return readme(call, p);
+    case "markdown":
+      return markdown(call, p);
+    case "branches":
+      return branches(call, p);
+    case "tags":
+      return tags(call, p);
+  }
+}
+
+type Answer<A extends keyof CodeActions> = Promise<CodeActions[A]["answer"]>;
+
+async function tree(call: CodeCall, p: Params): Answer<"tree"> {
+  const { ref, oid } = resolve(call.context, optString(p, "ref"));
+  // At most `limit` entries (default and most TREE_MAX); past it `truncated` (#103).
+  const t = await engine<Omit<CodeActions["tree"]["answer"], "ref">>(
+    call,
+    "tree",
+    {
+      commit: oid,
+      path: optString(p, "path") ?? "",
+      recursive: optBool(p, "recursive"),
+      limit: intParam(p, "limit", TREE_MAX, TREE_MAX),
+    },
+  );
+  return { ref, ...t };
+}
+
+/** Commits from `ref`, newest first; an empty repository has none. */
+async function log(call: CodeCall, p: Params): Answer<"log"> {
+  const ref = optString(p, "ref");
+  if ((ref === undefined || ref === "") && headRef(call.context) === undefined)
+    return [];
+  const { oid } = resolve(call.context, ref);
+  const commits = await engine<CodeEngineCommit[]>(call, "log", {
+    start: [oid],
+    limit: intParam(p, "limit", 50, 500),
+    after: optString(p, "after") ?? null,
+  });
+  return commits.map(joinCommit);
+}
+
+/** A path's history, a page at a time; `next` is the engine's cursor. */
+async function history(call: CodeCall, p: Params): Answer<"history"> {
+  const ref = optString(p, "ref");
+  if ((ref === undefined || ref === "") && headRef(call.context) === undefined)
+    return { commits: [], next: null, scanned: 0 };
+  const { oid } = resolve(call.context, ref);
+  const cursor = optString(p, "cursor");
+  const h = await engine<
+    Omit<CodeActions["history"]["answer"], "commits"> & {
+      commits: CodeEngineCommit[];
+    }
+  >(call, "history", {
+    start: [oid],
+    path: optString(p, "path") ?? "",
+    limit: intParam(p, "limit", 50, 500),
+    ...(cursor !== undefined ? { cursor } : {}),
+  });
+  return { ...h, commits: h.commits.map(joinCommit) };
+}
+
+/** A commit against its first parent; `hl` adds highlighting tokens to its files. */
+async function commit(call: CodeCall, p: Params): Answer<"commit"> {
+  const oid = needString(p, "oid");
+  if (!HEX40.test(oid)) return fail(404, "unknown commit");
+  const c = await engine<
+    Omit<CodeActions["commit"]["answer"], "pushedBy" | "provenance"> &
+      CodeEngineCommit
+  >(call, "commit", { oid, hl: optBool(p, "hl") });
+  return joinCommit(c);
+}
+
+async function compare(call: CodeCall, p: Params): Answer<"compare"> {
+  const base = resolve(call.context, needString(p, "base"));
+  const head = resolve(call.context, needString(p, "head"));
+  const files = p.files;
+  const cmp = await engine<
+    Omit<
+      CodeActions["compare"]["answer"],
+      "commits" | "baseRef" | "headRef"
+    > & {
+      commits: CodeEngineCommit[];
+    }
+  >(call, "compare", {
+    base: base.oid,
+    head: head.oid,
+    page: intParam(p, "page", 1, 1_000_000),
+    perPage: intParam(p, "perPage", 250, 250),
+    // hl: files[] carry per-line highlighting tokens (docs/api/repositories.md, "Compare").
+    hl: optBool(p, "hl"),
+    ...(files !== undefined && files !== null
+      ? { files: optBool(p, "files") }
+      : {}),
+  });
+  return {
+    ...cmp,
+    baseRef: base.ref,
+    headRef: head.ref,
+    commits: cmp.commits.map(joinCommit),
+  };
+}
+
+async function blame(call: CodeCall, p: Params): Answer<"blame"> {
+  const { ref, oid } = resolve(call.context, optString(p, "ref"));
+  const path = optString(p, "path") ?? "";
+  if (path === "") return fail(400, "path is required");
+  const out = await engine<
+    Omit<
+      CodeActions["blame"]["answer"],
+      "ref" | "commits" | "provenance_truncated"
+    > & {
+      commits: Record<string, CodeEngineCommit>;
+    }
+  >(call, "blame", { commit: oid, path, ranges: rangesParam(p) });
+  const joined = joinBlame(out.commits);
+  return {
+    ...out,
+    ref,
+    commits: joined.commits,
+    ...(joined.truncated ? { provenance_truncated: true as const } : {}),
+  };
+}
+
+async function highlight(call: CodeCall, p: Params): Answer<"highlight"> {
+  const { ref, oid } = resolve(call.context, optString(p, "ref"));
+  const path = optString(p, "path") ?? "";
+  const h = await engine<
+    Omit<CodeActions["highlight"]["answer"], "ref" | "commit">
+  >(call, "highlight", { commit: oid, path });
+  return { ref, commit: oid, ...h };
+}
+
+async function readme(call: CodeCall, p: Params): Answer<"readme"> {
+  const { ref, oid } = resolve(call.context, optString(p, "ref"));
+  const links = linksParam(p);
+  const file = p.file;
+  const out = await engine<
+    Omit<CodeActions["readme"]["answer"], "ref" | "commit">
+  >(call, "readme", {
+    commit: oid,
+    path: optString(p, "path") ?? "",
+    // The gateway always asked for the file's own README (file: true); a caller may say false.
+    file: file === undefined || file === null ? true : optBool(p, "file"),
+    ...(links !== undefined ? { links } : {}),
+  });
+  return { ref, commit: oid, ...out };
+}
+
+/** Markdown bodies to HTML: the references the caller found, under this repository's name. */
+async function markdown(call: CodeCall, p: Params): Answer<"markdown"> {
+  const docs = p.docs;
+  if (!Array.isArray(docs) || !docs.every((d) => typeof d === "string"))
+    return fail(400, "docs must be strings");
+  const shas = p.shas;
+  if (shas !== undefined && shas !== null)
+    if (!Array.isArray(shas) || !shas.every((s) => typeof s === "string"))
+      return fail(400, "shas must be strings");
+  const refs = p.refs;
+  if (
+    refs !== undefined &&
+    refs !== null &&
+    (typeof refs !== "object" || Array.isArray(refs))
+  )
+    return fail(400, "refs must be an object");
+  const given: Readonly<Record<string, unknown>> =
+    refs === undefined || refs === null ? {} : { ...refs };
+  return engine<CodeActions["markdown"]["answer"]>(call, "markdown", {
+    docs,
+    shas: shas ?? [],
+    refs: {
+      issues: given.issues ?? {},
+      accounts: given.accounts ?? {},
+      full: `${call.repo.owner}/${call.repo.name}`,
+    },
+  });
+}
+
+/** The engine's page of branches or tags, before the Repo DO adds protection and the default. */
+interface EngineBranches {
+  total: number;
+  branches: Omit<CodeBranches["branches"][number], "protected">[];
+}
+
+/**
+ * A page of branches: the default first, then the most recently committed, with ahead and behind
+ * against the default branch (or `base`), and whether protection covers each.
+ */
+async function branches(call: CodeCall, p: Params): Answer<"branches"> {
+  const { sql } = call.context;
+  const perPage = intParam(p, "perPage", 30, 100);
+  const page = intParam(p, "page", 1, 100_000);
+  const head = headRef(call.context) ?? null;
+  const named = optString(p, "base");
+  const base =
+    named !== undefined && named !== ""
+      ? resolve(call.context, named).oid
+      : head !== null
+        ? (RefsSql.select(sql, head)?.oid ?? null)
+        : null;
+  const heads = RefsSql.selectMany(sql, {
+    prefix: "refs/heads/",
+    after: "",
+    limit: ALL,
+  });
+  const out = await engine<EngineBranches>(call, "branches", {
+    base,
+    default: head,
+    tips: heads.map((r) => [r.name, r.oid]),
+    page,
+    perPage,
+  });
+  const rules = ProtectionSql.list(sql).map((r) => r.pattern);
+  return {
+    default: head,
+    total: out.total,
+    page,
+    perPage,
+    branches: out.branches.map((x) => ({
+      ...x,
+      protected: matchesAny(x.name, rules),
+    })),
+  };
+}
+
+/** A page of tags, newest commit first: the branches action over refs/tags (peeled), no base. */
+async function tags(call: CodeCall, p: Params): Answer<"tags"> {
+  const perPage = intParam(p, "perPage", 30, 100);
+  const page = intParam(p, "page", 1, 100_000);
+  const all = RefsSql.selectMany(call.context.sql, {
+    prefix: "refs/tags/",
+    after: "",
+    limit: ALL,
+  });
+  const out = await engine<EngineBranches>(call, "branches", {
+    base: null,
+    default: null,
+    tips: all.map((r) => [r.name, r.peeled ?? r.oid]),
+    page,
+    perPage,
+  });
+  return {
+    default: null,
+    total: out.total,
+    page,
+    perPage,
+    branches: out.branches.map((x) => ({ ...x, protected: false })),
+  };
+}
+
+/**
+ * A streamed action's plan: the engine's call for RepoService to make, under a code grant. A blob
+ * is read at `ref` (HEAD's branch when absent) by path; `head` caps the bytes that cross.
+ */
+async function planStream(
+  call: CodeCall,
+  action: StreamAction,
+  p: Params,
+): Promise<StreamPlanned> {
+  try {
+    if (action === "archive")
+      return fail(501, "archives aren't served on the /code path yet");
+    if (p.oid !== undefined && p.oid !== null)
+      return fail(400, "a blob is read by ref and path");
+    const { ref, oid } = resolve(call.context, optString(p, "ref"));
+    const head = p.head;
+    const params: Engine.Params = {
+      commit: oid,
+      path: needString(p, "path"),
+      ...(head !== undefined && head !== null
+        ? { head: intParam(p, "head", 0, Number.MAX_SAFE_INTEGER) }
+        : {}),
+    };
+    const granted = await codeGrant(call.context, call.forId);
+    return { ok: true, plan: { ...granted, action, params }, ref };
+  } catch (error) {
+    const failed = failureOf(error);
+    if (failed === undefined) throw error;
+    return failed;
+  }
+}
+
+export type { CodeCall };
+export { codeGrant, planStream, readAction };

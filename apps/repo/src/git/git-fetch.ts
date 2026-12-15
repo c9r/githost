@@ -37,7 +37,7 @@ async function planFetch(
     head.deepenSince === null &&
     head.deepenNot.length === 0 &&
     head.filter === null;
-  const grant = () => grantFor(context, forId, packs);
+  const grant = () => grantFor(context, "fetch", forId, packs);
 
   // A full clone never needs delta search: the stored packs back to back. A clone wants every ref,
   // so include-tag adds nothing the stream lacks.
@@ -106,11 +106,13 @@ async function planFetch(
 }
 
 /**
- * A fetch grant: the prefixes to read, its live packs (the engine serves from all of them; a concat
- * names its subset beside), and the forget list every grant carries.
+ * A read grant (a fetch's, or a code read's): the prefixes to read, its live packs (the engine
+ * serves from all of them; a concat names its subset beside), and the forget list every grant
+ * carries. It writes nothing.
  */
 async function grantFor(
   context: Repo.Context,
+  purpose: "fetch" | "code",
   forId: number | null,
   packs: readonly PacksSql.Val[],
 ): Promise<{ grant: string; scope: GrantScope }> {
@@ -124,7 +126,7 @@ async function grantFor(
     forget: PacksSql.selectForget(context.sql).filter((k) => !live.has(k)),
   };
   const grant = await mintPacksGrant(context.env.SERVICE_KEYS, {
-    purpose: "fetch",
+    purpose,
     for: forId,
     repo,
     write: null,
@@ -149,4 +151,4 @@ function storageKey(repoId: number): string {
   return "r" + String(repoId);
 }
 
-export { planFetch, readPrefixes, storageKey };
+export { grantFor, planFetch, readPrefixes, storageKey };

@@ -242,6 +242,7 @@ function fakeEngine(answer: (head: EngineReceiveHead) => ReceiveAnswer): {
     engine: {
       domain: {
         uploadPack: unused,
+        code: unused,
         receivePack: async (_, head, pack) => {
           calls.push({
             head,
