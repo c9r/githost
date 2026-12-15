@@ -592,34 +592,33 @@ function failRun(
   );
   // No jobs: nothing registered it, so nothing has said it was asked for either.
   if (jobs.length === 0) {
-    const job =
-      CiSql.insertCheck(
-        sql,
-        repoId,
-        {
-          kind: "job",
-          headOid: run.headOid,
-          headBranch: run.headBranch,
-          name: failure.title,
-          creator: run.actor,
-          status: "queued",
-          conclusion: null,
-          detailsUrl: null,
-          externalId: null,
-          startedAt: null,
-          completedAt: null,
-          output: null,
-          job: {
-            runId,
-            suiteId: run.suiteId,
-            attempt: run.attempt,
-            key: WORKFLOW_JOB,
-            needs: [],
-            perms: null,
-          },
+    const job = CiSql.insertCheck(
+      sql,
+      repoId,
+      {
+        kind: "job",
+        headOid: run.headOid,
+        headBranch: run.headBranch,
+        name: failure.title,
+        creator: run.actor,
+        status: "queued",
+        conclusion: null,
+        detailsUrl: null,
+        externalId: null,
+        startedAt: null,
+        completedAt: null,
+        output: null,
+        job: {
+          runId,
+          suiteId: run.suiteId,
+          attempt: run.attempt,
+          key: WORKFLOW_JOB,
+          needs: [],
+          perms: null,
         },
-        now,
-      );
+      },
+      now,
+    );
     CiJobsOps.recordRequested(context, run, now);
     CiJobsOps.recordQueued(context, run, job, now);
     jobs.push(job);
