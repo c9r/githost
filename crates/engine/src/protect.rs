@@ -21,7 +21,7 @@ pub const BUDGET: usize = 1_000_000;
 /// The accepted packs, then the staged pack (objects only the push brought).
 #[derive(Clone, Copy)]
 pub struct Both<'a> {
-    pub live: &'a gix::odb::Handle,
+    pub live: &'a dyn crate::ranged::Live,
     pub new: Option<&'a gix::odb::Handle>,
 }
 
@@ -33,12 +33,12 @@ impl gix::objs::Find for Both<'_> {
     /// loaded yet) falls through to live with its refresh.
     fn try_find<'a>(&self, id: &gix::oid, buffer: &'a mut Vec<u8>) -> gix::Result<Option<gix::objs::Data<'a>>> {
         if let Some(n) = self.new
-            && !self.live.exists_without_refresh(id)
+            && !self.live.holds(id)
             && n.exists(id)
         {
             return n.try_find(id, buffer);
         }
-        self.live.try_find(id, buffer)
+        self.live.find(id, buffer)
     }
 }
 
@@ -46,12 +46,12 @@ impl gix::objs::Find for Both<'_> {
 impl gix::objs::FindHeader for Both<'_> {
     fn try_header(&self, id: &gix::oid) -> gix::Result<Option<gix::objs::Header>> {
         if let Some(n) = self.new
-            && !self.live.exists_without_refresh(id)
+            && !self.live.holds(id)
             && n.exists(id)
         {
             return n.try_header(id);
         }
-        self.live.try_header(id)
+        self.live.header_of(id)
     }
 }
 

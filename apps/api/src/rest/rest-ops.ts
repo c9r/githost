@@ -19,7 +19,7 @@ import * as Pulls from "@githost/rest/pulls";
 import type { MemberRoleFilter } from "@githost/rest/orgs";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
-import { authenticate } from "../caller/caller-ops.ts";
+import { authenticate, chargeAfter } from "../caller/caller-ops.ts";
 import { bearerOf, malformedAuthorization } from "../caller/caller.ts";
 import { chargeAddress } from "@githost/lib/shed";
 import { serviceClaim } from "../claims/service-claims.ts";
@@ -40,7 +40,9 @@ import {
   anonymousRate,
   enforceRate,
   rateLimitBody,
+  meterFor,
   rateOf,
+  recordLate,
   recordRate,
   refuseRate,
 } from "./rate-http.ts";
@@ -109,11 +111,12 @@ function badCredentials(): HttpError {
 
 /**
  * The caller, once: a stranger charged to its address, or a credential authenticated (the seal
- * cache, auth's verify on a miss) and charged by `meter`. 401 for a refused credential, 429 when
- * shed.
+ * cache, auth's verify on a miss) and charged by `meter`, or, for a conditional read, once its
+ * answer is known (settleRate). 401 for a refused credential, 429 when shed.
  */
-async function callerOf(call: RestCall, meter: Meter): Promise<RestCaller> {
+async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
   const { env, request } = call;
+  const meter = meterFor(request, asked);
   const ip = request.headers.get("cf-connecting-ip");
   const rid = request.headers.get("cf-ray") ?? crypto.randomUUID();
   const now = Date.now();
@@ -131,6 +134,8 @@ async function callerOf(call: RestCall, meter: Meter): Promise<RestCaller> {
   if (who.kind === "over")
     refuseRate(request, { kind: "account", id: who.principal?.id }, who.rate);
   refuseFineGrainedWrite(request, call.url, who.caller.principal);
+  if (meter.conditional)
+    recordLate(request, () => chargeAfter(env, who.caller.principal, rid));
   if (who.caller.rate !== null)
     recordRate(
       request,
@@ -151,8 +156,9 @@ async function callerOf(call: RestCall, meter: Meter): Promise<RestCaller> {
  * repositories, so a write that isn't a repository's is refused 403 unless it opts in. Creating a
  * repository does with every repository and administration: write (GitHub's rule; the Domain's
  * creator.ts checks it again); the caller's own inbox does. Managing an organization's agents does
- * for a token with its "agents: write", which auth checks against the agent. A new route is refused
- * by default.
+ * for a token with its "agents: write", which auth checks against the agent. GraphQL is decided by its
+ * operation, not its path: each names a repository, whose Domain decides, but createRepository, which
+ * takes refuseNarrowCreate as REST's does (graphql-ops.ts). A new route is refused by default.
  */
 function refuseFineGrainedWrite(
   request: Request,
@@ -165,6 +171,7 @@ function refuseFineGrainedWrite(
   const path = url.pathname;
   if (/^\/api\/v3\/(repos|repositories)\//.test(path)) return;
   if (/^\/api\/v3\/notifications(\/|$)/.test(path)) return;
+  if (path === "/api/graphql") return;
   if (
     token.agentsOrg !== null &&
     (request.method === "POST"
@@ -178,20 +185,30 @@ function refuseFineGrainedWrite(
     request.method === "POST" &&
     /^\/api\/v3\/(user|orgs\/[^/]+)\/repos\/?$/.test(path)
   ) {
-    if (token.repos === "all" && token.scopes.administration === "write")
-      return;
-    throw new HttpError({
-      status: 403,
-      type: "forbidden",
-      message:
-        'fine-grained tokens can\'t create repositories without repositories "all" and administration: write; use a session or a full-access token',
-    });
+    refuseNarrowCreate(principal);
+    return;
   }
   throw new HttpError({
     status: 403,
     type: "forbidden",
     message:
       "fine-grained tokens can't change accounts or organizations; use a session or a full-access token",
+  });
+}
+
+/** 403 for a fine-grained token that can't create a repository: it needs every one, and administration: write. */
+function refuseNarrowCreate(principal: Principal): void {
+  const token = principal.token;
+  if (
+    token === null ||
+    (token.repos === "all" && token.scopes.administration === "write")
+  )
+    return;
+  throw new HttpError({
+    status: 403,
+    type: "forbidden",
+    message:
+      'fine-grained tokens can\'t create repositories without repositories "all" and administration: write; use a session or a full-access token',
   });
 }
 
@@ -487,6 +504,7 @@ export {
   depsFor,
   depsOf,
   originOf,
+  refuseNarrowCreate,
   getOrg,
   getOrgMember,
   getOrgMembers,

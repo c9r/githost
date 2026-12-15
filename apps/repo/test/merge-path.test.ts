@@ -14,6 +14,7 @@ import type {
 } from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
 import * as MergeActor from "../src/merge/merge-actor.ts";
+import * as EventsSql from "../src/events/events-sql.ts";
 import * as MergeQueueSql from "../src/merge-queue/merge-queue-sql.ts";
 import { computeNow } from "../src/merge/merge-compute.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
@@ -58,6 +59,12 @@ const CLEAN: Mergeability = {
   squash: { state: "clean", conflicts: [], conflictsTotal: 0 },
   rebase: { state: "clean", conflicts: [], conflictsTotal: 0 },
 };
+
+/** The pushes the repository recorded: what each moved, and who by. */
+const pushedEvents = (access: Repo.ContextAccess) =>
+  EventsSql.selectAfter(access.context.sql, 0, 1000)
+    .filter((e) => e.type === "refs.pushed")
+    .map((e) => ({ actor: e.actor, ...e.payload }));
 
 interface World {
   readonly access: Repo.ContextAccess;
@@ -415,6 +422,7 @@ describe("MergePath", () => {
         pull: PullsSql.selectRow(w.access.context.sql, n),
         packs: packKeys(w.access),
         settles: settles(w.access),
+        pushed: pushedEvents(w.access),
         log: w.access.context.sql
           .exec<{ reason: string; login: string | null }>(
             "SELECT l.reason, a.login FROM ref_log l JOIN acts a ON a.id = l.act ORDER BY l.seq DESC LIMIT 1",
@@ -457,6 +465,18 @@ describe("MergePath", () => {
     expect(out.settles).toEqual([120]);
     // The base's ref log names the merger, so the acceptance log does too.
     expect(out.log).toEqual({ reason: "merge", login: "octo" });
+    // The base's move is a push to it: the `push` webhook and `on: push` workflows read this.
+    expect(out.pushed).toEqual([
+      {
+        actor: { accountId: OWNER, ownerId: null },
+        ref: "refs/heads/main",
+        old: A,
+        new: C,
+        forced: false,
+        reason: "merge",
+        session: null,
+      },
+    ]);
   });
 
   it("merges a fork's pull: the head lends its packs once, and the merge carries its objects", async () => {
@@ -1026,6 +1046,7 @@ describe("MergePath", () => {
       });
       const limited: Reach.RoleAnswer = {
         role: "write",
+        inside: true,
         epoch: 1,
         refs: [],
         paths: [{ accountId: OTHER, login: "helper", patterns: ["docs/"] }],
@@ -1092,6 +1113,34 @@ describe("MergePath", () => {
     expect(out.dry).toEqual(["mergeability"]);
   });
 
+  it("a queue's landing records the base's push, as a merge does", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      const ask = {
+        number: n,
+        base: "main",
+        head: B,
+        groupBase: A,
+        groupHead: C,
+        method: "merge" as const,
+        enqueuer: { accountId: OWNER, ownerId: null },
+        by: actOf(OWNER),
+      };
+      const verdict = await MergePath.queuePrepareLand(w.access, ask);
+      return {
+        verdict: verdict.ok,
+        landed: MergePath.queueApplyLand(w.access, ask),
+        tip: tipOf(w.access),
+        pushed: pushedEvents(w.access),
+      };
+    });
+    expect(out).toMatchObject({ verdict: true, landed: "ok", tip: C });
+    expect(out.pushed).toMatchObject([
+      { ref: "refs/heads/main", old: A, new: C, reason: "queue" },
+    ]);
+  });
+
   it("merge/auto merges as the enabler once the gate passes", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base, () => merged());
@@ -1137,6 +1186,7 @@ describe("MergePath", () => {
                 ...context.ports.tenant,
                 role: async () => ({
                   role,
+                  inside: true,
                   epoch: 1,
                   refs: [],
                   paths: [],

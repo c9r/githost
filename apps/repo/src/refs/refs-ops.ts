@@ -280,6 +280,38 @@ async function restoreKept(
   });
 }
 
+/**
+ * The refs.pushed event of a move this repository made itself (a merge, the queue's landing, a
+ * fork's sync, a merged head's deletion), in the transaction that applied it: what the feed, the
+ * `push` webhook and `on: push` workflows read. The queue's own refs have none.
+ */
+function recordPushed(
+  access: Repo.ContextAccess,
+  moved: {
+    readonly ref: string;
+    readonly old: Repo.Oid;
+    readonly new: Repo.Oid;
+  },
+  write: Refs.Write,
+  now: number,
+): void {
+  RecordEvent.event(
+    access.context,
+    {
+      type: "refs.pushed",
+      actor: write.by,
+      subject: { kind: "ref", id: moved.ref },
+      payload: {
+        ...moved,
+        forced: false,
+        reason: write.reason,
+        session: write.session,
+      },
+    },
+    now,
+  );
+}
+
 const unprocessable = (message: string): never => {
   throw new HttpError({ status: 422, type: "validation", message });
 };
@@ -473,23 +505,7 @@ function deleteMergedHead(
     true,
   );
   if (result?.ok !== true) return false;
-  RecordEvent.event(
-    access.context,
-    {
-      type: "refs.pushed",
-      actor: write.by,
-      subject: { kind: "ref", id: ref },
-      payload: {
-        ref,
-        old: head.oid,
-        new: ZERO_OID,
-        forced: false,
-        reason: write.reason,
-        session: write.session,
-      },
-    },
-    now,
-  );
+  recordPushed(access, { ref, old: head.oid, new: ZERO_OID }, write, now);
   return true;
 }
 
@@ -541,5 +557,6 @@ export {
   branches,
   deleteMergedHead,
   deleteRef,
+  recordPushed,
   restoreKept,
 };

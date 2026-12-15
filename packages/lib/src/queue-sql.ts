@@ -54,6 +54,29 @@ function enqueueQueueMessage<M extends Queue.Message>(
 }
 
 /**
+ * Bring a waiting message forward: due by `scheduled`, when it was due later. Found by what it is
+ * (its type and payload, as enqueued), for an aspect whose mark says one like it is pending. False
+ * when none waits (it's claimed, or gone), so the caller enqueues.
+ */
+function advanceQueueMessage<M extends Queue.Message>(
+  sql: SqlStorage,
+  message: M,
+  scheduled: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE actor_queue SET scheduled = MIN(scheduled, ?) " +
+          "WHERE type = ? AND payload = ? AND claimedAt IS NULL RETURNING messageId",
+        scheduled,
+        message.type,
+        JSON.stringify(message),
+      )
+      .toArray().length > 0
+  );
+}
+
+/**
  * The head of the queue, claimed, its attempt counted as it's claimed (so a claim left by an
  * invocation that died counts too): the first unclaimed message due by `now` in order (priority, due
  * time, then enqueue order). Undefined when nothing is due, or when the head is held: a message whose
@@ -179,6 +202,7 @@ export type {
 };
 export {
   queueMigrations as migrations,
+  advanceQueueMessage as advance,
   enqueueQueueMessage as enqueue,
   claimQueueMessage as claim,
   deleteQueueMessage as delete,

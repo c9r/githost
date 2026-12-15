@@ -253,6 +253,8 @@ interface TreeChildBody {
     | undefined;
   /** The creator's grant version the child's grant was checked against (TreeMaking); absent: none was. */
   readonly grantVersion?: number | undefined;
+  /** It moved here and now answers to this account, which tells it its grant; nothing else is recorded. */
+  readonly arrived?: true | undefined;
 }
 
 /**

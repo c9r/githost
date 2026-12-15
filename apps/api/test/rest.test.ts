@@ -250,6 +250,49 @@ describe("rate limits", () => {
       ].map((n) => [n, h.get(n)]),
     );
 
+  it("charges a conditional read only when it isn't answered 304, after its answer, its headers counting it", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const etag = (await call(w, "GET", PIN, { auth })).headers.get("etag");
+    const ask = async (headers: Record<string, string>, path = PIN) => {
+      const before = w.sent.length;
+      const r = await call(w, "GET", path, { auth, headers });
+      return {
+        status: r.status,
+        used: r.headers.get("x-ratelimit-used"),
+        account: w.sent
+          .slice(before)
+          .filter((s) => s.to === "account" && s.path.startsWith("/rate/"))
+          .map((s) => [
+            s.path,
+            s.path === "/rate/late"
+              ? field(s.body, "cost")
+              : field(field(s.body, "meter"), "cost"),
+          ]),
+      };
+    };
+    const conditional = ["/rate/charge", 0];
+    expect(await ask({ "if-none-match": etag ?? "" })).toEqual({
+      status: 304,
+      used: "0",
+      account: [conditional],
+    });
+    const late = ["/rate/late", 1];
+    for (const headers of [
+      { "if-none-match": '"stale"' },
+      { "if-modified-since": new Date(0).toUTCString() },
+    ])
+      expect(await ask(headers)).toEqual({
+        status: 200,
+        used: "1",
+        account: [conditional, late],
+      });
+    // A path no route answers is charged too, so probing with a conditional isn't free.
+    expect(
+      await ask({ "if-none-match": '"x"' }, "/api/v3/no/such/route"),
+    ).toEqual({ status: 404, used: "1", account: [conditional, late] });
+  });
+
   it("charges every authenticated request, a cached seal's too, and answers GitHub's headers", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.person.token;
@@ -342,7 +385,7 @@ describe("rate limits", () => {
     const before = w.sent.length;
     const r = await call(w, "GET", "/api/v3/rate_limit", { auth });
     expect(r.status).toBe(200);
-    const core = { limit: 5000, used: 1, remaining: 4999, reset: 1700003600 };
+    const core = { limit: 5000, used: 0, remaining: 5000, reset: 1700003600 };
     expect(r.body).toEqual({
       resources: {
         core,

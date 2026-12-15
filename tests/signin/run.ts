@@ -1187,14 +1187,39 @@ try {
         (await signIn("github", "tess")).to.startsWith("/join/refused"),
         "GitHub signs tess in without having been connected",
       );
-      // Settings → Sign-in methods (intent link) is how it's connected.
+      // A token opened this session, so Settings' link is refused before the provider: an identity
+      // a leaked token linked would outlive the token.
+      const start = await req("POST", "/signin/github", {
+        jar,
+        form: { intent: "link" },
+      });
       expect(
-        (await signIn("github", "tess", { jar, intent: "link" })).to ===
-          "/settings/sign-in?linked=github",
-        "Settings' link",
+        start.status === 303 &&
+          loc(start) === "/settings/sign-in?error=token_session",
+        `a link from a token's session: ${start.status} ${loc(start)}`,
+      );
+      const why = await (await req("GET", loc(start), { jar })).text();
+      expect(
+        why.includes("You signed in with a token"),
+        "the page doesn't say why a token can't link",
       );
       expect(
-        (await ids(jar)).some((i) => i.provider === "github"),
+        (await ids(jar)).every((i) => i.provider === "oidc"),
+        "a token's session linked GitHub",
+      );
+      // Settings → Sign-in methods (intent link), signed in with a provider, is how it's connected.
+      const own = await signIn("oidc", "tess-key");
+      expect(own.to === "/", `tess's own sign-in: ${own.to}`);
+      const linked = await signIn("github", "tess", {
+        jar: own.jar,
+        intent: "link",
+      });
+      expect(
+        linked.to === "/settings/sign-in?linked=github",
+        `Settings' link: ${linked.to}`,
+      );
+      expect(
+        (await ids(own.jar)).some((i) => i.provider === "github"),
         "GitHub isn't connected after Settings' link",
       );
       expect(
@@ -1263,7 +1288,9 @@ try {
   );
 
   // The owner's path (2026-12-14), in Chrome's engine and Safari's: refused by invite only, Back,
-  // a token sign-in, /signin while signed in, Back, then GitHub connected from Settings. GitHub answers at once for an app already authorized.
+  // a token sign-in, /signin while signed in, Back, then, signed in
+  // with their own provider, GitHub connected from Settings. GitHub answers at once for an app
+  // already authorized.
   const engines: [string, string, string][] = [
     ["chromium", PROGRAM_BROWSER, "kim"],
     ["webkit", process.env.PROGRAM_WEBKIT ?? "", "lee"],
@@ -1275,7 +1302,7 @@ try {
     }
     const token = await keyed(who === "kim" ? "kim" : "lee");
     await check(
-      `browser (${engine}): refused, Back, a token sign-in; signed in, /signin offers no sign-in; GitHub connected from Settings; never refused again`,
+      `browser (${engine}): refused, Back, a token sign-in; signed in, /signin offers no sign-in; with their own provider, GitHub connected from Settings; never refused again`,
       () => ownerPath(engine, endpoint, who, token),
     );
   }
@@ -1451,6 +1478,15 @@ async function ownerPath(
         `Back ${i + 1} showed a refusal: ${at()}`,
       );
     }
+    // A token's session links nothing (checked above, over HTTP), so they sign in as themselves.
+    await ctx.clearCookies();
+    idp.remember("oidc", `${who}-key`);
+    await page.goto(`${BASE}/signin`);
+    await press(
+      page.getByRole("button", { name: "Continue with Acme SSO" }),
+      (u) => u.pathname === "/",
+      "Continue with Acme SSO",
+    );
     // Connecting GitHub is Settings → Sign-in methods, on purpose.
     await page.goto(`${BASE}/signin`);
     await press(
@@ -1480,6 +1516,7 @@ async function ownerPath(
     );
   } finally {
     idp.remember("github", undefined);
+    idp.remember("oidc", undefined);
     await browser.close().catch(() => {});
   }
 }

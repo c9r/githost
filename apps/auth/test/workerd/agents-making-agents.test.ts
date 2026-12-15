@@ -383,6 +383,95 @@ describe("narrowing an agent that made agents", () => {
     });
   });
 
+  /** Retire `agent`, its maker's, then run every object's queue until none has work. */
+  const retireAndSettle = async (
+    agent: Agent,
+    all: readonly Agent[],
+  ): Promise<void> => {
+    const answer = await send(
+      agent.id,
+      await principalSeal("person", "session"),
+      "POST",
+      "/retire",
+      { reason: null },
+    );
+    expect(answer.status).toBe(202);
+    for (let i = 0; i < 12; i++) {
+      let ran = false;
+      for (const { id } of all)
+        ran = (await runDurableObjectAlarm(stub(id))) || ran;
+      if (!ran) return;
+    }
+    throw new Error("never settled");
+  };
+  const creatorOf = (id: number) =>
+    within(id, (c) => AgentsSql.selectTree(c.sql, id)?.creatorId);
+
+  it("reaches a grandchild whose own maker retired before passing it on", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", GRANT)));
+    const helper = madeOf(await makes(worker, body("helper", GRANT)));
+    expect((await narrowTo(maker.id, NARROW)).status).toBe(200);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect((await grantOf(worker.id))?.grant).toEqual(NARROW);
+    expect((await grantOf(helper.id))?.grant).toEqual(GRANT);
+    await retireAndSettle(worker, [worker, maker, helper]);
+    expect(await creatorOf(helper.id)).toBe(maker.id);
+    expect((await grantOf(helper.id))?.grant).toEqual(NARROW);
+  });
+
+  it("holds a retiring agent's children to its own grant too, before they move up", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", GRANT)));
+    const helper = madeOf(await makes(worker, body("helper", GRANT)));
+    expect((await narrowTo(worker.id, NARROW)).status).toBe(200);
+    await retireAndSettle(worker, [worker, maker, helper]);
+    expect(await creatorOf(helper.id)).toBe(maker.id);
+    expect((await grantOf(helper.id))?.grant).toEqual(NARROW);
+  });
+
+  it("reaches a child that moved up after its new creator had told its children", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", GRANT)));
+    const helper = madeOf(await makes(worker, body("helper", GRANT)));
+    // As if the narrowing ran while the helper was moving: refused, since it wasn't the lead's yet.
+    await within(maker.id, (c) =>
+      AgentsSql.upsertGrant(c.sql, maker.id, { version: 1, grant: NARROW }),
+    );
+    await retireAndSettle(worker, [worker, maker, helper]);
+    expect(await creatorOf(helper.id)).toBe(maker.id);
+    expect((await grantOf(helper.id))?.grant).toEqual(NARROW);
+  });
+
+  it("leaves no access when the paths they share are more than a grant can hold", async () => {
+    // One holds a/ and folders in b/, the other b/ and folders in a/: they share every folder in both.
+    const wideAnd = (wide: string, inside: string, n: number) => [
+      wide,
+      ...Array.from({ length: n }, (_, i) => inside + String(i) + "/"),
+    ];
+    const keeps = async (
+      n: number,
+    ): Promise<Agents.Grant | null | undefined> => {
+      await world();
+      const maker = await lead();
+      const worker = madeOf(
+        await makes(
+          maker,
+          body("worker", { ...GRANT, paths: wideAnd("a/", "b/", n) }),
+        ),
+      );
+      const above = { ...GRANT, paths: wideAnd("b/", "a/", n) };
+      expect((await narrowTo(maker.id, above)).status).toBe(200);
+      await runDurableObjectAlarm(stub(maker.id));
+      return (await grantOf(worker.id))?.grant;
+    };
+    expect((await keeps(32))?.paths).toHaveLength(64);
+    expect(await keeps(33)).toMatchObject({ scopes: {}, repos: [] });
+  });
+
   it("reaches a child whose grant was checked before the narrowing and arrived after", async () => {
     await world();
     const maker = await lead();
@@ -475,6 +564,10 @@ describe("setting the grant of an agent an agent made", () => {
     expect((await grantOf(worker.id))?.grant).toEqual(READ);
   });
 });
+
+/** How an agent's own budget stands. */
+const stateOf = (id: number) =>
+  within(id, (c) => Ledger.stateOf(LedgerSql.booksOf(c)));
 
 describe("the budget an agent is made with", () => {
   it("a person gives one from the start; an agent's comes out of its own", async () => {

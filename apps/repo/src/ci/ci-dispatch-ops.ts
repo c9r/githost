@@ -4,7 +4,6 @@
 // minutes is refused before a runner starts. A dispatch no runner takes is tried again with backoff,
 // and fails at DISPATCH_HORIZON_MS. The runner reads the workflow files at the commit and decides
 // which run: Repo never reads trees here.
-import type { SqlStorage } from "@cloudflare/workers-types";
 import { capPerms } from "@githost/lib/claims";
 import * as Queue from "@githost/lib/queue";
 import { HttpError } from "@githost/lib/http-error";
@@ -40,11 +39,16 @@ const MAX_IN_FLIGHT = 20;
 /** How recent a sent, unregistered dispatch must be to count as in flight (the runner registers its
  * runs as soon as it reads the workflows; one that never does stops holding room). */
 const UNREGISTERED_MS = 10 * 60_000;
+/** The one job of a run none of whose own could start, as the runner names it: not a job id. */
+const WORKFLOW_JOB = "(workflow)";
+/** The most of a reason an annotation carries. */
+const MAX_REASON = 4096;
 /** The most silent dispatches a step judges; a full batch arms the next step at once. */
 const SWEEP_BATCH = 8;
 /** What a lost dispatch, and each job its runner left unfinished, says happened. */
 const LOST =
   "The runner stopped answering: nothing was heard from it for 15 minutes, so its unfinished work ended failed. Re-run it once a runner is up.";
+const LOST_TITLE = "The runner stopped answering";
 /** While the repository is at MAX_IN_FLIGHT, how long before the next step looks again. */
 const IN_FLIGHT_WAIT_MS = 30_000;
 const ZERO_OID = "0".repeat(40);
@@ -321,14 +325,11 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
   const live: Dispatch.Val[] = [];
   for (const d of due) {
     if (d.createdAt <= now - DISPATCH_HORIZON_MS) {
-      CiDispatchSql.markEnded(
-        sql,
-        d,
-        "failed",
+      const why =
         "No runner took this run in 6 hours" +
-          (d.error !== null ? " (last: " + d.error + ")" : ""),
-      );
-      endPlaceholders(sql, d, now);
+        (d.error !== null ? " (last: " + d.error + ")" : "");
+      CiDispatchSql.markEnded(sql, d, "failed", why);
+      endPlaceholders(context, d, { title: "No runner took it", why }, now);
     } else if (d.actorId === null)
       CiDispatchSql.markEnded(sql, d, "failed", "No one to run it as");
     else live.push(d);
@@ -363,6 +364,13 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
         });
         if (!admitted.ok) {
           CiDispatchSql.markEnded(sql, d, "refused", admitted.message);
+          // Placeholders from a try it was admitted on, when one was made.
+          endPlaceholders(
+            context,
+            d,
+            { title: "Not started", why: admitted.message },
+            now,
+          );
           continue;
         }
       } catch (error) {
@@ -393,17 +401,19 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
       // A runner that registered runs while its answer was on the way took it, whatever it said.
       if (sent.kind === "taken" || !CiDispatchSql.unsend(sql, d)) continue;
       if (sent.kind === "refused") {
-        CiDispatchSql.markEnded(
-          sql,
-          d,
-          "refused",
+        const why =
           "The runner refused this " +
-            d.body.event +
-            " run, so it will not start: " +
-            sent.error +
-            ". Nothing retries it; re-run it once the runner is fixed.",
+          d.body.event +
+          " run, so it will not start: " +
+          sent.error +
+          ". Nothing retries it; re-run it once the runner is fixed.";
+        CiDispatchSql.markEnded(sql, d, "refused", why);
+        endPlaceholders(
+          context,
+          d,
+          { title: "The runner refused it", why },
+          now,
         );
-        endPlaceholders(sql, d, now);
       } else retry(sql, d, now, sent.error);
     }
   }
@@ -430,16 +440,11 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
  * in one transaction. A running job reports every 30 s and a waiting one asks as often, so silence
  * that long is a runner that died: what its dispatch left unfinished ends failed (its queued runs,
  * its runs' unfinished jobs, each saying why) and the dispatch is failed, rather than leaving runs
- * queued for good; its claims end as any finished dispatch's, DISPATCH_GRACE_MS on. One whose work all finished is simply no longer watched. SQL only. Whether it
- * judged a full batch.
+ * queued for good; its claims end as any finished dispatch's, DISPATCH_GRACE_MS on. One whose work
+ * all finished is simply no longer watched. SQL only. Whether it judged a full batch.
  */
 function sweep(context: Repo.Context, now: number): boolean {
   const { sql } = context;
-  const access: Repo.ContextAccess = {
-    context,
-    claims: undefined,
-    iss: undefined,
-  };
   return context.storage.transactionSync(() => {
     const silent = CiDispatchSql.selectSilent(
       sql,
@@ -447,11 +452,7 @@ function sweep(context: Repo.Context, now: number): boolean {
       SWEEP_BATCH,
     );
     for (const d of silent) {
-      const placeheld = CiPlaceholderSql.takeAll(sql, d);
-      const open = CiDispatchSql.selectOpenRuns(sql, d);
-      for (const runId of placeheld) CiPlaceholderSql.failRun(sql, runId, now);
-      for (const runId of open) loseRun(access, runId, now);
-      if (placeheld.length > 0 || open.length > 0)
+      if (failOpen(context, d, { title: LOST_TITLE, why: LOST }, now) > 0)
         CiDispatchSql.markLost(sql, d, LOST);
       CiDispatchSql.unwatch(sql, d);
     }
@@ -459,12 +460,46 @@ function sweep(context: Repo.Context, now: number): boolean {
   });
 }
 
-/** A lost runner's run: each of its attempt's unfinished jobs ends failed, with LOST on it. */
-function loseRun(access: Repo.ContextAccess, runId: number, now: number): void {
-  const { sql } = access.context;
-  const repoId = access.context.entity.repoId;
+/** Why a run's jobs end failed without a runner's report: what its page shows. */
+interface Failure {
+  readonly title: string;
+  readonly why: string;
+}
+
+/** Everything the dispatch left unfinished ends failed: its placeholders, its open runs. How many. */
+function failOpen(
+  context: Repo.Context,
+  d: Dispatch.Ref,
+  failure: Failure,
+  now: number,
+): number {
+  const runs = [
+    ...CiPlaceholderSql.takeAll(context.sql, d),
+    ...CiDispatchSql.selectOpenRuns(context.sql, d),
+  ];
+  for (const runId of runs) failRun(context, runId, failure, now);
+  return runs.length;
+}
+
+/**
+ * Run `runId` ends failed, saying why: each of its attempt's unfinished jobs, with `failure` as its
+ * annotation. A run with no jobs yet (a placeholder) gets one, so there is somewhere to say it.
+ */
+function failRun(
+  context: Repo.Context,
+  runId: number,
+  failure: Failure,
+  now: number,
+): void {
+  const { sql } = context;
+  const repoId = context.entity.repoId;
+  const access: Repo.ContextAccess = {
+    context,
+    claims: undefined,
+    iss: undefined,
+  };
   const run = CiRunsSql.selectRun(sql, repoId, runId);
-  if (run === undefined) return;
+  if (run === undefined || run.status === "completed") return;
   const jobs = CiRunsSql.selectJobs(
     sql,
     repoId,
@@ -473,6 +508,36 @@ function loseRun(access: Repo.ContextAccess, runId: number, now: number): void {
     0,
     MAX_JOBS,
   );
+  if (jobs.length === 0)
+    jobs.push(
+      CiSql.insertCheck(
+        sql,
+        repoId,
+        {
+          kind: "job",
+          headOid: run.headOid,
+          headBranch: run.headBranch,
+          name: failure.title,
+          creator: run.actor,
+          status: "queued",
+          conclusion: null,
+          detailsUrl: null,
+          externalId: null,
+          startedAt: null,
+          completedAt: null,
+          output: null,
+          job: {
+            runId,
+            suiteId: run.suiteId,
+            attempt: run.attempt,
+            key: WORKFLOW_JOB,
+            needs: [],
+            perms: null,
+          },
+        },
+        now,
+      ),
+    );
   for (const job of jobs) {
     if (job.status === "completed") continue;
     CiJobsOps.writeJob(
@@ -489,8 +554,8 @@ function loseRun(access: Repo.ContextAccess, runId: number, now: number): void {
             startLine: 1,
             endLine: 1,
             level: "failure",
-            title: "The runner stopped answering",
-            message: LOST,
+            title: failure.title,
+            message: failure.why.slice(0, MAX_REASON),
           },
         ],
       },
@@ -563,42 +628,120 @@ async function placehold(
     const now2 = Math.max(now, Date.now());
     if (d.actorId !== null && CiDispatchSql.select(sql, d)?.state === "pending")
       for (const f of found) {
-        const workflow = CiRunsSql.registerWorkflow(
-          sql,
-          context.entity.repoId,
-          { path: f.path, name: f.name ?? f.path },
-          now2,
-        );
-        const actor: Repo.Actor = {
-          accountId: d.actorId,
-          ownerId: d.actorOwnerId,
-        };
-        const run = CiRunsSql.insertRun(
-          sql,
-          context.entity.repoId,
-          {
-            workflowId: workflow.workflowId,
-            title: d.body.pr?.title ?? d.body.headTitle ?? null,
-            event: d.body.event,
-            headOid: d.body.sha,
-            headBranch: headBranchOf(d.body),
-            actor,
-            triggeringActor: actor,
-            status: "queued",
-            pulls: d.body.pr === undefined ? [] : [d.body.pr.number],
-          },
-          now2,
-        );
+        const run = insertQueued(context, d, f, now2);
+        if (run === undefined) continue;
         CiPlaceholderSql.insert(sql, d, f.path, run.runId);
       }
     CiPlaceholderSql.markPlaced(sql, d);
   });
 }
 
-/** A dispatch that ended before a runner took it: its placeholders end failed. */
-function endPlaceholders(sql: SqlStorage, d: Dispatch.Ref, now: number): void {
-  for (const runId of CiPlaceholderSql.takeAll(sql, d))
-    CiPlaceholderSql.failRun(sql, runId, now);
+/** A queued run, no jobs yet, of the dispatch's workflow: undefined for one made for no one. */
+function insertQueued(
+  context: Repo.Context,
+  d: Dispatch.Val,
+  workflow: { readonly path: string; readonly name: string | null },
+  now: number,
+): Ci.RunVal | undefined {
+  const { sql } = context;
+  const repoId = context.entity.repoId;
+  if (d.actorId === null) return undefined;
+  const actor: Repo.Actor = { accountId: d.actorId, ownerId: d.actorOwnerId };
+  const { workflowId } = CiRunsSql.registerWorkflow(
+    sql,
+    repoId,
+    { path: workflow.path, name: workflow.name ?? workflow.path },
+    now,
+  );
+  return CiRunsSql.insertRun(
+    sql,
+    repoId,
+    {
+      workflowId,
+      title: d.body.pr?.title ?? d.body.headTitle ?? null,
+      event: d.body.event,
+      headOid: d.body.sha,
+      headBranch: headBranchOf(d.body),
+      actor,
+      triggeringActor: actor,
+      status: "queued",
+      pulls: d.body.pr === undefined ? [] : [d.body.pr.number],
+    },
+    now,
+  );
+}
+
+/** A dispatch that ended before a runner took it: its placeholders end failed, saying why. */
+function endPlaceholders(
+  context: Repo.Context,
+  d: Dispatch.Ref,
+  failure: Failure,
+  now: number,
+): void {
+  context.storage.transactionSync(() => {
+    for (const runId of CiPlaceholderSql.takeAll(context.sql, d))
+      failRun(context, runId, failure, now);
+  });
+}
+
+/**
+ * POST /ci/dispatches/:id/failed: the runner can't go on, and nothing else would say so. With a
+ * workflow, that one's run ends failed with the reason: its placeholder, the run it registered, or
+ * one made here. Without, the whole dispatch: everything it left unfinished, and the dispatch
+ * itself. A re-run's has its run already, at the attempt before, so it's the dispatch that fails
+ * (the run says its re-run did). How many runs it ended.
+ */
+function fail(
+  context: Repo.Context,
+  ref: Dispatch.Ref,
+  report: FailedReport,
+  now: number,
+): { readonly failed: number } {
+  const { sql } = context;
+  const failure: Failure = { title: "Not started", why: report.reason };
+  return context.storage.transactionSync(() => {
+    const d = CiDispatchSql.select(sql, ref);
+    if (d === undefined || d.state !== "sent") return { failed: 0 };
+    if (report.workflow === undefined || d.body.rerun !== undefined) {
+      const failed = failOpen(context, ref, failure, now);
+      CiDispatchSql.markLost(sql, ref, report.reason);
+      CiDispatchSql.unwatch(sql, ref);
+      return { failed };
+    }
+    const path = report.workflow;
+    const known = CiDispatchSql.selectRegistration(sql, ref, path);
+    if (known !== undefined) {
+      const open = CiDispatchSql.selectOpenRuns(sql, ref).includes(known);
+      if (open) failRun(context, known, failure, now);
+      return { failed: open ? 1 : 0 };
+    }
+    const name = CiPlaceholderSql.knownName(sql, path);
+    const runId =
+      CiPlaceholderSql.take(sql, ref, path) ??
+      insertQueued(context, d, { path, name }, now)?.runId;
+    if (runId === undefined) return { failed: 0 };
+    CiDispatchSql.insertRegistration(sql, ref, path, runId, 1, now);
+    failRun(context, runId, failure, now);
+    return { failed: 1 };
+  });
+}
+
+interface FailedReport {
+  readonly workflow?: string | undefined;
+  readonly reason: string;
+}
+
+/** POST /ci/dispatches/:id/failed's body: `{workflow?, reason}`. */
+function parseFailed(body: unknown): FailedReport {
+  if (!isRecord(body)) return contract("Body must be an object");
+  const { workflow, reason } = body;
+  if (typeof reason !== "string" || reason === "")
+    return contract("reason must say why");
+  if (workflow === undefined) return { reason };
+  // The path may be what was refused, so any file's is taken, cut to what a path may be.
+  if (typeof workflow !== "string" || workflow === "")
+    return contract("workflow must be a workflow's path");
+  return { workflow: workflow.slice(0, MAX_PATH), reason };
 }
 
 /**
@@ -668,15 +811,23 @@ async function dispatchWorkflows(
 
 /** A run's most jobs (GitHub's matrix limit, which the runner expands before it registers). */
 const MAX_JOBS = 256;
-/** A workflow file's path, a job key's and a name's most characters. */
+/** A workflow file's path's and a name's most characters. */
 const MAX_PATH = 255;
 const MAX_NAME = 255;
-const JOB_KEY = /^[A-Za-z_][A-Za-z0-9_-]{0,99}$/;
-const WORKFLOW_PATH = /^\.github\/workflows\/[^/]+\.ya?ml$/;
+/**
+ * A job's key is its run's own name for it: its id in the file, a matrix job's id with its values
+ * ("build (linux, 1)"), or the runner's for a workflow that can't run ("(workflow)").
+ */
+const MAX_KEY = 1024;
+/** A workflow file, or the directory when its files together are past the engine's caps. */
+const WORKFLOW_PATH = /^\.github\/workflows(\/[^/]+\.ya?ml)?$/;
 
 const contract = (message: string): never => {
   throw new HttpError({ status: 400, type: "contract", message });
 };
+
+/** Text only people read (a title, a name): cut to MAX_NAME, never a reason to refuse a run. */
+const clip = (text: string): string => text.slice(0, MAX_NAME);
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -692,17 +843,10 @@ function parseRegister(body: unknown): Dispatch.RegisterBody {
     !WORKFLOW_PATH.test(workflowPath)
   )
     contract("workflowPath must be .github/workflows/<file>.yml");
-  if (
-    typeof workflowName !== "string" ||
-    workflowName === "" ||
-    workflowName.length > MAX_NAME
-  )
-    contract("workflowName must be 1 to 255 characters");
-  if (
-    title !== undefined &&
-    (typeof title !== "string" || title.length > MAX_NAME)
-  )
-    contract("title must be at most 255 characters");
+  if (typeof workflowName !== "string" || workflowName === "")
+    contract("workflowName must be a name");
+  if (title !== undefined && typeof title !== "string")
+    contract("title must be a string");
   if (!Array.isArray(jobs) || jobs.length === 0 || jobs.length > MAX_JOBS)
     return contract("jobs must be a list of 1 to " + String(MAX_JOBS));
   const keys = new Set<string>();
@@ -710,10 +854,18 @@ function parseRegister(body: unknown): Dispatch.RegisterBody {
     if (!isRecord(j))
       return contract("each job is {key, name, needs?, permissions?}");
     const { key, name, needs, permissions } = j;
-    if (typeof key !== "string" || !JOB_KEY.test(key) || keys.has(key))
-      contract("each job needs its own key (letters, digits, - and _)");
-    if (typeof name !== "string" || name === "" || name.length > MAX_NAME)
-      contract("each job's name is 1 to 255 characters");
+    if (
+      typeof key !== "string" ||
+      key === "" ||
+      key.length > MAX_KEY ||
+      key === APPROVAL_JOB ||
+      keys.has(key)
+    )
+      contract(
+        "each job needs its own key, 1 to " + String(MAX_KEY) + " characters",
+      );
+    if (typeof name !== "string" || name === "")
+      contract("each job needs a name");
     const list = needs === undefined ? [] : needs;
     if (!Array.isArray(list) || !list.every((n) => typeof n === "string"))
       contract("a job's needs are its jobs' keys");
@@ -726,7 +878,7 @@ function parseRegister(body: unknown): Dispatch.RegisterBody {
     keys.add(key as string);
     return {
       key: key as string,
-      name: name as string,
+      name: clip(name as string),
       needs: list as string[],
       perms:
         permissions === undefined || permissions === null
@@ -746,9 +898,9 @@ function parseRegister(body: unknown): Dispatch.RegisterBody {
         );
   return {
     workflowPath: workflowPath as string,
-    workflowName: workflowName as string,
+    workflowName: clip(workflowName as string),
     jobs: parsed,
-    ...(title === undefined ? {} : { title: title as string }),
+    ...(title === undefined ? {} : { title: clip(title as string) }),
     ...(concurrency === undefined ? {} : { concurrency }),
   };
 }
@@ -941,6 +1093,8 @@ function registerRerun(
       message: "no run " + String(rerun.runId) + " to re-run",
     });
   const selected = new Set(rerun.jobs ?? reg.jobs.map((j) => j.key));
+  // The workflow can't run this time: its one job is that failure, whichever jobs were asked for.
+  selected.add(WORKFLOW_JOB);
   for (let grew = true; grew;) {
     grew = false;
     for (const j of reg.jobs)
@@ -1132,6 +1286,9 @@ export {
   sendDue,
   dispatchWorkflows as workflows,
   parseRegister,
+  fail,
+  parseFailed,
+  WORKFLOW_JOB,
   parseSettled,
   registerRun,
   settle,

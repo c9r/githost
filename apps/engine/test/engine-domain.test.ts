@@ -300,6 +300,9 @@ const packKey = `${REPO}/1700000000000-0000-test.pack`;
 let egressUrl = "";
 let egressSecrets: EngineSecrets = [];
 
+/** Where a pack's index is stored: beside it. */
+const indexOf = (key: string): string => key.replace(/\.pack$/, ".idx");
+
 void describe("EngineDomain", () => {
   void it("stores a push's pack in R2 through the egress, under a push grant", async () => {
     git(tmp, "init", "-q", "-b", "main", work);
@@ -550,7 +553,7 @@ void describe("engine clients", () => {
       "the merge's pack is in R2",
     );
     // Repo never committed it: gone, as an abandoned merge's pack is, for the listing below.
-    await r2.delete(`packs/${key}`);
+    await r2.delete([`packs/${key}`, `packs/${indexOf(key)}`]);
   });
 
   void it("fetches through upload-pack: the pack streams from the engine, and nothing is stored", async () => {
@@ -665,7 +668,9 @@ void describe("engine clients", () => {
     assert.equal(record(rr.value).key, merged);
     assert.ok((await bucket.head(`packs/${merged}`)) !== null);
     // Repo would swap it in; here it goes, so the listing test below sees the two packs it made.
-    await bucket.delete(`packs/${merged}`);
+    // Its index was stored beside it.
+    assert.ok((await bucket.head(`packs/${indexOf(merged)}`)) !== null);
+    await bucket.delete([`packs/${merged}`, `packs/${indexOf(merged)}`]);
 
     const refused = await client("startJob", {
       grant: await grant("fetch", scope),
@@ -812,6 +817,10 @@ void describe("engine clients", () => {
         .map((o: unknown) => String(record(o).key))
         .sort((a, b) => a.localeCompare(b));
     };
+    // Each pack's index is beside it, and the listing names packs only.
+    const bucket = await mf.getR2Bucket("packs", "githost-engine");
+    for (const k of [packKey, second])
+      await bucket.put(`packs/${indexOf(k)}`, "index");
     assert.deepEqual(await listed(), [packKey, second]);
     const fetchGrant = await grant("fetch", scope);
     const refused = await client("deleteKeys", {
@@ -827,6 +836,13 @@ void describe("engine clients", () => {
     });
     assert.equal(res.status, 200, await res.clone().text());
     assert.deepEqual(record(await res.json()), { deleted: 1 });
+    assert.deepEqual(await listed(), [packKey]);
+    assert.equal(await bucket.head(`packs/${indexOf(second)}`), null);
+    // An index left without its pack is listed as the pack, so collection can take it.
+    const gone = `${REPO}/1700000000009-gone.pack`;
+    await bucket.put(`packs/${indexOf(gone)}`, "index");
+    assert.deepEqual(await listed(), [packKey, gone]);
+    await client("deleteKeys", { grant: job, scope, keys: [gone] });
     assert.deepEqual(await listed(), [packKey]);
   });
 

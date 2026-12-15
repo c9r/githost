@@ -4,6 +4,7 @@
 // version, so a seal minted before it is refused at repo (401 grant-stale).
 import {
   MAX_CLAIMS_CHAIN,
+  MAX_GRANT_PATHS,
   checkGrantVersion,
   type Token as ClaimsToken,
 } from "@githost/lib/claims";
@@ -101,7 +102,8 @@ function shared(
 /**
  * What `own` allows within `above` (its creator's): what a child keeps when its creator's grant
  * narrows. With no path left it's no access at all: a grant can't say "no path", and leaving
- * `paths` out would say every one.
+ * `paths` out would say every one. Nor can it hold more than MAX_GRANT_PATHS, which two lists can
+ * share between them: that's no access too, until someone sets it.
  */
 function withinGrant(
   own: Agents.Grant | null,
@@ -115,7 +117,8 @@ function withinGrant(
   }
   const aboveRepos = above.repos;
   const paths = shared("paths", own.paths, above.paths);
-  if (paths?.length === 0) return Agents.EMPTY_GRANT;
+  if (paths?.length === 0 || (paths?.length ?? 0) > MAX_GRANT_PATHS)
+    return Agents.EMPTY_GRANT;
   return {
     scopes,
     repos:
