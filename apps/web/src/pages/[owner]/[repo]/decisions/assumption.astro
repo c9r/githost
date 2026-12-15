@@ -155,7 +155,7 @@ const keptSaid = typeof kept?.content === "string" ? frontValue(frontOf(kept.con
                 <input type="hidden" name="share" value="1" />
               </>
             ) : null}
-            <Button type="submit" variant="primary">{widens ? `Send and share in ${name}` : "Send"}</Button>
+            <Button type="submit" variant="primary">{widens ? `Tell ${agent}, and share in ${name}` : gone ? "Save" : `Tell ${agent}`}</Button>
           </form>
         ) : !removed && <p class="small muted">An answer is kept in this repository, and you can't write here. Ask an admin for write access.</p>}
       </>

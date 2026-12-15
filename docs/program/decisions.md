@@ -151,7 +151,7 @@ page comes back with **Undo**. Two other answers sit under the options:
 Anyone the decision doesn't ask sees the options as a plain list. Someone it asks who can't write
 to the repository sees one line saying so. Once it's decided, the page shows the answer, who
 decided and when, their reason in their own words, and the commit; an answer recorded from words says
-it was reported. Below it, **Who has been told** lists everyone the answer has reached, the work each
+it was reported. Below it, **Who this was sent to** lists everyone the answer went to, the work each
 was told about and by whom, and what each said back. Someone who hasn't replied yet is shown as just
 that. For a retired agent it says nobody is there to tell.
 
