@@ -8,5 +8,6 @@ export const DIRECTORY_MIGRATIONS = [
   "0003-join-keys.sql",
   "0004-deleted-by.sql",
   "0005-site-admins.sql",
+  "0006-repo-counts.sql",
 ] as const;
 export const FACTS_MIGRATIONS = ["0001-facts.sql"] as const;

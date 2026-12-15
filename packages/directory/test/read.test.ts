@@ -149,6 +149,45 @@ void describe("the directory's reads", () => {
     );
   });
 
+  void it("counts each account's ready repositories on the administrators' list, as each repository moves", async () => {
+    const { d1, r } = fresh();
+    seed(d1);
+    const counts = async (): Promise<Record<string, number>> =>
+      Object.fromEntries(
+        (await accountsPage(r, "", 10)).items.map((a) => [
+          a.login,
+          a.reposCount,
+        ]),
+      );
+    // Octo's pending one isn't counted.
+    assert.deepEqual(await counts(), {
+      acceptance: 0,
+      acme: 1,
+      bob: 0,
+      Octo: 2,
+    });
+    // Ready, transferred, in its restore window, and gone.
+    d1.db.exec("UPDATE repos SET state = 'ready' WHERE id = 11");
+    d1.db.exec("UPDATE repos SET owner_id = 3 WHERE id = 13");
+    d1.db.exec("UPDATE repos SET state = 'deleted' WHERE id = 10");
+    d1.db.exec("DELETE FROM repos WHERE id = 12");
+    assert.deepEqual(await counts(), {
+      acceptance: 0,
+      acme: 1,
+      bob: 0,
+      Octo: 1,
+    });
+    // A name change touches no count.
+    d1.db.exec("UPDATE repos SET name = 'Dog', name_lc = 'dog' WHERE id = 11");
+    d1.db.exec("UPDATE repos SET state = 'ready' WHERE id = 10");
+    assert.deepEqual(await counts(), {
+      acceptance: 0,
+      acme: 1,
+      bob: 0,
+      Octo: 2,
+    });
+  });
+
   void it("answers the site administrators in a range of logins, by login", async () => {
     const { d1, r } = fresh();
     seed(d1);
