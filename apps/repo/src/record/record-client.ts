@@ -59,6 +59,10 @@ async function listRecordFiles(
     readonly project?: string | undefined;
     readonly state?: string | undefined;
     readonly is?: "open" | "closed" | undefined;
+    /** A label, an assignee's login (`none` for no one, `*` for anyone), an opener's account id. */
+    readonly label?: string | undefined;
+    readonly assignee?: string | undefined;
+    readonly author?: number | undefined;
     readonly after?: string | undefined;
     readonly perPage?: number | undefined;
   } = {},
@@ -74,6 +78,9 @@ async function listRecordFiles(
           project: filter.project ?? null,
           state: filter.state ?? null,
           is: filter.is ?? null,
+          label: filter.label ?? null,
+          assignee: filter.assignee ?? null,
+          author: filter.author ?? null,
           after: filter.after ?? null,
           per_page: filter.perPage ?? null,
         }),

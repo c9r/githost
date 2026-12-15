@@ -174,6 +174,7 @@ function owner(): CanAnswer {
       kind: "user",
       chain: [],
     },
+    pushes: true,
     bypass: null,
     paths: pathGate([], "admin", (ref) => ref === "refs/heads/main", false),
   };
@@ -367,6 +368,9 @@ describe("record: writes", () => {
         project: "",
         state: null,
         is: null,
+        label: null,
+        assignee: null,
+        author: null,
         after: "",
         limit: 30,
       });
@@ -582,7 +586,13 @@ describe("record: writes", () => {
           ),
         ),
         remove: await refused(
-          RecordWrites.deleteComment(access, limited, said.path, base, T0 + 2_400),
+          RecordWrites.deleteComment(
+            access,
+            limited,
+            said.path,
+            base,
+            T0 + 2_400,
+          ),
         ),
       };
     });
@@ -862,6 +872,9 @@ describe("record: writes", () => {
           project: "",
           state: null,
           is: null,
+          label: null,
+          assignee: null,
+          author: null,
           after: "",
           limit: 30,
         }).items.find((f) => f.path === path)?.state;

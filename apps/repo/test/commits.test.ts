@@ -107,6 +107,7 @@ function owner(scopes: PathScope[] = []): CanAnswer {
       kind: "user",
       chain: [],
     },
+    pushes: true,
     bypass: null,
     paths: pathGate(
       scopes,
