@@ -3234,10 +3234,32 @@ const TENANTS: Record<
     return undefined;
   },
   // grace's Tenant: her public notes, to anyone.
-  t102: (method, url) =>
-    method === "GET" && url.pathname === "/directory/repos"
-      ? json({ repos: [notesOfGrace], next: null, count: { n: 1, of: "all" } })
-      : undefined,
+  t102: (method, url) => {
+    if (method === "GET" && url.pathname === "/directory/repos")
+      return json({
+        repos: [notesOfGrace],
+        next: null,
+        count: { n: 1, of: "all" },
+      });
+    // grace's repositories, as her home lists them (Tenant.agentRepos takes a person): her notes.
+    if (
+      method === "GET" &&
+      url.pathname === "/views/repos" &&
+      url.searchParams.get("accountId") === "102"
+    )
+      return json({
+        repos: [
+          {
+            repoId: notesOfGrace.repoId,
+            tenantId: 102,
+            role: "admin",
+            effective: true,
+          },
+        ],
+        next: null,
+      });
+    return undefined;
+  },
   t101: (method, url) => {
     if (method === "GET" && url.pathname === "/views/sources")
       return json({

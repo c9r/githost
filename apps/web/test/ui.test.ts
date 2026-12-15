@@ -431,20 +431,32 @@ void describe("server rendering", () => {
     assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 16);
     const page = await res.text();
     assert.match(page, /<h1 class="profile-login"[^>]*>Builder</);
-    assert.match(page, /Made by<\/dt><dd[^>]*><a href="\/ada"/);
+    // Whose it is under its name, as main has it; ada made it, so no "Made by" says so again.
+    assert.match(
+      page,
+      /class="profile-owner"[^>]*>for <a href="\/ada"[^>]*>ada<\/a>/,
+    );
+    assert.doesNotMatch(page, /Made by/);
     // Its repositories, both of which ada reads: her notes, and atlas by the org's grant.
     assert.match(page, /Repositories<\/dt><dd[^>]*>2</);
     // Credentials: each live token with its date; managing them is Settings' (one at a time), and
     // revoking the agent stays one click from here, behind a confirmation.
     const creds = page.slice(page.indexOf('id="cred-h"'));
-    assert.match(creds, /deploy[\s\S]*?expires/);
+    // One line per token: its name, then when it expires.
+    assert.match(creds, /deploy<\/span> · expires <time/);
     assert.match(creds, /href="\/settings\/tokens\?for=ada%2Fbuilder-1"/);
     assert.match(creds, /Revoke builder-1…/);
     assert.doesNotMatch(page, /name="action" value="(rotate|revoke)"/);
+    // The confirm names the agents revoking it revokes too, and the way back.
+    const confirm = await (
+      await get("/agents/ada/builder-1?confirm=revoke")
+    ).text();
+    assert.match(confirm, /Revoke builder-1 and the 2 agents it made\?/);
     assert.match(
-      await (await get("/agents/ada/builder-1?confirm=revoke")).text(),
-      /Yes, revoke it/,
+      confirm,
+      /helper and ledger-bot\. Their tokens and sessions end at once; you can restore them from <a href="\/settings\/agents"[^>]*>Settings › Agents/,
     );
+    assert.match(confirm, /Yes, revoke it/);
     const revoked = await fetch(`${base}/agents/ada/builder-1`, {
       method: "POST",
       body: new URLSearchParams({ action: "revoke" }),
@@ -477,7 +489,7 @@ void describe("server rendering", () => {
     assert.match(sessions, /Funded/);
     // A revoked agent's card says so, and where it's restored.
     const old = await (await get("/agents/ada/old-bot")).text();
-    assert.match(old, /Revoked: nothing ada\/old-bot holds works/);
+    assert.match(old, /Revoked: nothing old-bot holds works/);
     assert.match(old, /href="\/settings\/agents"[^>]*>Settings › Agents/);
     // The agent itself manages its own tokens, and doesn't revoke itself.
     const own = await (
@@ -494,11 +506,25 @@ void describe("server rendering", () => {
       ada.slice(ada.indexOf('id="cred-h"')),
       /laptop[\s\S]*?href="\/settings\/tokens"/,
     );
-    assert.match(
-      await (await get("/ada?tab=repositories")).text(),
-      /href="\/ada\/notes"[\s\S]*?Administers/,
+    const adaRepos = await (await get("/ada?tab=repositories")).text();
+    assert.match(adaRepos, /href="\/ada\/notes"[\s\S]*?Administers/);
+    // An administrator on another person's profile reads their tokens, and their repositories'
+    // count, as main showed it; ending the tokens from there waits on auth (gap admin-cut-off).
+    const grace = await (await get("/grace")).text();
+    const graceCreds = grace.slice(grace.indexOf('id="cred-h"'));
+    assert.match(graceCreds, /workstation<\/span> · expires/);
+    assert.doesNotMatch(graceCreds, /Manage tokens/);
+    assert.match(grace, /Repositories<\/dt><dd[^>]*>\d/);
+    // The live tail: one account's acts since a tail; none, and the feed says where to start; a
+    // tail that isn't one, 400; no such account, 404, after which the feed stops.
+    assert.equal(
+      (await get("/-/read/activity/ada/builder-1?after=junk&wait=0")).status,
+      400,
     );
-    // The live tail: one account's acts since a tail; none, and the feed says where to start.
+    assert.equal(
+      (await get("/-/read/activity/ada/nobody?after=c1.x&wait=0")).status,
+      404,
+    );
     const tail = await get("/-/read/activity/ada/builder-1?wait=0");
     assert.equal(tail.status, 410);
     assert.equal(

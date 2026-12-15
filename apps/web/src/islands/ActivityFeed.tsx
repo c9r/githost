@@ -514,6 +514,11 @@ export default function ActivityFeed({
             window.location.href = `/signin?next=${encodeURIComponent(location.pathname)}`;
             return;
           }
+          // No such account (any more): nothing will come, so stop asking.
+          if (res.status === 404) {
+            setPaused(true);
+            return;
+          }
           if (res.status === 410) {
             // The cursor is from another feed, or past the 90-day window: resume from the head it names.
             const gone = (await res.json().catch(() => null)) as {

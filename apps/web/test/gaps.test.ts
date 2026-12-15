@@ -56,6 +56,7 @@ const CEILING: readonly string[] = [
   "agent-repos",
   // platform-lead approved (2026-12-15), owner plat-git: what person-repos-1 leaves out.
   "person-repos",
+  "admin-cut-off",
   // Asked of platform-lead (2026-12-15), owner plat-git: plat-web's /11 review, item 4.
   "admin-principals",
 ];

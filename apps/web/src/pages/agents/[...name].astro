@@ -5,8 +5,10 @@
 // locals.profileAt, and a person's login asked for here answers 301 there, with its tab.
 //
 // Calls (lib/account/profile.ts): an agent's page 13 at most (agentProfile); a person's 2 (their
-// Account), then the overview's or Activity's acts 3, or the Repositories tab's page 1, and on
-// one's own overview one's tokens 1. A POST 2 (agentAct). Signed out: pages/-/profile.
+// Account), then together their repositories' first page 3 (the count), the overview's or
+// Activity's acts 3 (4 for a refused cursor) or a later Repositories page 3 (4 for a refused key),
+// and the overview's tokens 1 (auth lists them to the person and an administrator): 9 at most.
+// A POST 2 (agentAct). Signed out: pages/-/profile.
 import { HttpError } from "@githost/lib/http-error";
 import Blankslate from "../../components/Blankslate.astro";
 import Box from "../../components/Box.astro";
@@ -28,7 +30,8 @@ import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
 import { withParam } from "../../lib/paging";
 import { expiresSoon } from "../../lib/tokens";
-import { actorActivity, agentAct, agentProfile, ownTokens, personRead, personRepoRows, type AgentProfile, type ProfileTab } from "../../lib/account/profile";
+import { accountTokens, actorActivity, agentAct, agentProfile, MADE_NAMED, personRead, personRepoRows, type AgentProfile, type ProfileTab } from "../../lib/account/profile";
+import { gap } from "../../lib/gaps";
 
 const name = loginParam(Astro.params.name);
 const s = Astro.locals.services;
@@ -46,6 +49,7 @@ const here = served ?? agentPath(name);
 /** This page at a tab (`?tab=`, none for the overview). */
 const tabPath = (t?: ProfileTabKey) => (t !== undefined && t !== "overview" ? `${here}?tab=${t}` : here);
 
+const confirm = Astro.url.searchParams.get("confirm");
 // Sessions (docs/api/runners.md): start, change the goal, renew, stop and wake; fund it ("Budgets");
 // revoke it. auth decides who may (its person, its chain, an administrator; never the agent on
 // itself); its refusal comes back as a flash. A person's profile takes no POST.
@@ -105,7 +109,6 @@ if (Astro.request.method === "POST") {
     return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
   }
 }
-const confirm = Astro.url.searchParams.get("confirm");
 const tabParam = Astro.url.searchParams.get("tab");
 const tab: ProfileTab = tabParam === "repositories" || tabParam === "activity" || (tabParam === "sessions" && isAgent) ? tabParam : "overview";
 const note = flash(Astro.url);
@@ -113,16 +116,17 @@ const note = flash(Astro.url);
 const atParam = Astro.url.searchParams.get(tab === "repositories" ? "after" : "cursor");
 const at = tab === "overview" || tab === "sessions" || atParam === null || atParam === "" ? null : atParam;
 const read = await load(Astro, async () => {
-  if (isAgent) return { agent: await agentProfile(s, name, tab, at), person: null };
+  if (isAgent) return { agent: await agentProfile(s, name, tab, at, confirm === "revoke"), person: null };
   const person = await personRead(s, name);
   if (person === null) throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
-  const isMe = s.viewerId === person.id;
-  const [feed, repos, tokens] = await Promise.all([
+  // Their repositories' first page counts them on every tab, as main did.
+  const [feed, first, later, tokens] = await Promise.all([
     tab === "overview" || tab === "activity" ? actorActivity(s, person.id, tab === "activity" ? at : null) : null,
-    tab === "repositories" ? personRepoRows(s, person, at) : null,
-    tab === "overview" && isMe ? ownTokens(s) : null,
+    personRepoRows(s, person, null),
+    tab === "repositories" && at !== null ? personRepoRows(s, person, at) : null,
+    tab === "overview" ? accountTokens(s, person.id) : null,
   ]);
-  return { agent: null, person: { ...person, feed, repos, tokens } };
+  return { agent: null, person: { ...person, feed, first, repos: tab === "repositories" ? (later ?? first) : null, tokens } };
 });
 if (read instanceof Response) return read;
 const a: AgentProfile | null = read.agent;
@@ -164,8 +168,10 @@ for (const e of events) {
   if (t) counts.set(t[0], { words: t, n: (counts.get(t[0])?.n ?? 0) + 1 });
 }
 const everywhere = (a?.siteAdmin ?? person?.siteAdmin) === true;
-// An agent's repositories, where its home lists them to the viewer (gap agent-repos).
-const repoCount = a !== null && a.repos !== null ? `${a.repoCount.n}${a.repoCount.more ? "+" : ""}` : null;
+// An agent's repositories, where its home lists them to the viewer (gap agent-repos), or a person's.
+const repoCount = a !== null ? (a.repos !== null ? `${a.repoCount.n}${a.repoCount.more ? "+" : ""}` : null) : person !== null ? `${person.first.rows.length}${person.first.next !== null ? "+" : ""}` : null;
+// Only what the viewer reads is listed (a person's grants elsewhere: only to them, gap person-repos).
+const partial = a !== null ? a.repos === null : person?.first.partial === true;
 // The Repositories tab's page: an agent's, where its home lists them to the viewer, or a person's.
 const listed = a !== null ? a.repos : (person?.repos ?? null);
 const tabs = [
@@ -179,28 +185,47 @@ const ROLE_NAME: Record<string, string> = { read: "Read", triage: "Triage", writ
 const creds = `${tabPath()}#credentials`;
 // An agent goes by its short name where its owner is said beside it ("Revoke builder-1…").
 const short = a !== null ? a.agent.name : login;
+// An administrator on another person's profile: their tokens show; ending them waits (gap), so the
+// card offers no action there.
+if (person !== null && !isSelf && tokens !== null) gap("admin-cut-off", null);
+// The Revoke confirm names the agents it made, as many as MADE_NAMED, and counts the rest.
+const made = a?.made ?? null;
+const madeCount = made === null ? null : made.total;
+const madeNames = made === null ? "" : (() => {
+  const rest = made.total - made.names.length;
+  const named = rest > 0 ? [...made.names, `${rest} more`] : [...made.names];
+  return named.length <= 1 ? named.join("") : `${named.slice(0, -1).join(", ")} and ${named.at(-1) ?? ""}`;
+})();
+const revokeTitle = madeCount === null ? `Revoke ${short} and every agent it made?` : madeCount === 0 ? `Revoke ${short}?` : `Revoke ${short} and the ${madeCount === 1 ? "agent" : `${madeCount} agents`} it made?`;
 const restoreAt = a === null ? null : a.agent.ownerType === "Organization" ? `/orgs/${encodeURIComponent(a.agent.owner)}/agents` : "/settings/agents";
 const manageTokens = isSelf ? "/settings/tokens" : `/settings/tokens?${new URLSearchParams({ for: login })}`;
 const now = Date.now();
 const feedTail = `/-/read/activity/${login}`;
-const activityOlder = feed !== null && feed.older !== null && events.length > 0 ? withParam(Astro.url, "cursor", feed.older) : undefined;
+// Where the live feed follows from: the newest page's tail, so nothing between render and poll is lost.
+const tail = feed?.tail ?? "";
+// Older pages go on past a page with nothing the viewer reads in it.
+const activityOlder = feed !== null && feed.older !== null ? withParam(Astro.url, "cursor", feed.older) : undefined;
+// An agent's person, whose it is ("for ada" under its name): the root of its chain.
+const agentPerson = a === null ? null : (a.chain.at(-1) ?? a.creator ?? null);
+// An agent goes by its short name in sentences; its heading and handle keep the full one.
+const who = short;
 ---
-<ProfileLayout login={login} kind={a !== null ? "Bot" : "User"} name={a?.name ?? person?.name ?? null} owner={owner !== null && owner !== "acceptance" ? owner : null} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
+<ProfileLayout login={login} kind={a !== null ? "Bot" : "User"} name={a?.name ?? person?.name ?? null} owner={owner !== null && owner !== "acceptance" ? owner : null} person={agentPerson} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
   <Fragment slot="facts">
     <dt>Since</dt><dd><Time at={a?.createdAt ?? person?.createdAt ?? 0} /></dd>
     {(everywhere || repoCount !== null) && <><dt>Repositories</dt><dd>{everywhere ? "all" : repoCount}</dd></>}
-    {a?.creator && <><dt>Made by</dt><dd><a href={profilePath(a.creator)}>{a.creator}</a></dd></>}
-    {a && a.chain.length > 0 && <><dt>Limited to</dt><dd>what {a.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
+    {a?.creator && a.creator !== agentPerson && <><dt>Made by</dt><dd><a href={profilePath(a.creator)}>{a.creator}</a></dd></>}
+    {a && a.chain.some((l) => l !== agentPerson) && <><dt>Limited to</dt><dd>what {a.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
   {sess !== null && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess.usage} budget={budget} canAct={canAct} canFund={canFund} />}
   {a?.stopped && (
     <Flash variant="attention" title="Stopped." class="profile-flash">
-      Its creator left {a.stopped.org}, so {name} can do nothing there. An owner of {a.stopped.org} can adopt it to bring it back.
+      Its creator left {a.stopped.org}, so {who} can do nothing there. An owner of {a.stopped.org} can adopt it to bring it back.
     </Flash>
   )}
   {a?.cascade && (
     <Flash title={a.cascade.kind === "revoke" ? "Revoking." : "Retiring."} class="profile-flash">
-      {a.cascade.kind === "revoke" ? `The agents below ${name} are being revoked, a few at a time.` : `What ${name} held is moving up to its creator, a few at a time.`} This page shows it until it's done.
+      {a.cascade.kind === "revoke" ? `The agents below ${who} are being revoked, a few at a time.` : `What ${who} held is moving up to its creator, a few at a time.`} This page shows it until it's done.
     </Flash>
   )}
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus class="profile-flash">{note.text}</Flash>}
@@ -208,9 +233,9 @@ const activityOlder = feed !== null && feed.older !== null && events.length > 0 
   {tab === "overview" && (
     <div class="pf">
       <section aria-labelledby="work-h" class="pf-sec">
-        <div class="pf-head"><h2 id="work-h">Recent work</h2>{counts.size > 0 && <span class="pf-sub">in {name}'s latest {events.length === 1 ? "event" : `${events.length} events`}</span>}</div>
+        <div class="pf-head"><h2 id="work-h">Recent work</h2>{counts.size > 0 && <span class="pf-sub">in {who}'s latest {events.length === 1 ? "event" : `${events.length} events`}</span>}</div>
         {counts.size === 0 ? (
-          <Blankslate icon="pulse" title="No activity yet">{name} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>
+          <Blankslate icon="pulse" title="No activity yet">{who} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>
         ) : (
           <>
             <ul class="pf-stats" style={`--n: ${counts.size}; --n-phone: ${counts.size === 4 ? 2 : Math.min(counts.size, 3)}`}>{[...counts.values()].map(({ words, n }) => <li><span class="pf-num">{n}</span> <span class="pf-what">{words[n === 1 ? 0 : 1]}</span></li>)}</ul>
@@ -220,11 +245,11 @@ const activityOlder = feed !== null && feed.older !== null && events.length > 0 
       {a && a.narrowed.length > 0 && (
         <section aria-labelledby="narrow-h" class="pf-sec">
           <div class="pf-head"><h2 id="narrow-h">Limited permissions</h2></div>
-          <p class="pf-stats-note">An agent can do no more than whoever created it, so {name}'s access is reduced here:</p>
+          <p class="pf-stats-note">An agent can do no more than whoever created it, so {who}'s access is reduced here:</p>
           <Box flush>
             <ul class="box-rows">
               {a.narrowed.map((n) => (
-                <li class="box-row pf-repo"><Icon name="repo" /><span class="box-row-main"><a href={repoPath(n.repo)}>{n.repo}</a>: limited to what {n.by} can do</span><span class="box-row-side pf-role">{ROLE_NAME[n.was] ?? n.was} → {n.now ? (ROLE_NAME[n.now] ?? n.now) : "no access"}</span></li>
+                <li class="box-row pf-repo"><Icon name="repo" /><span class="box-row-main">{n.repo !== null ? <a href={repoPath(n.repo)}>{n.repo}</a> : "A repository you can't see"}: limited to what {n.by} can do</span><span class="box-row-side pf-role">{ROLE_NAME[n.was] ?? n.was} → {n.now ? (ROLE_NAME[n.now] ?? n.now) : "no access"}</span></li>
               ))}
             </ul>
           </Box>
@@ -233,22 +258,22 @@ const activityOlder = feed !== null && feed.older !== null && events.length > 0 
       {events.length > 0 && (
         <section aria-labelledby="act-h" class="pf-sec">
           <div class="pf-head"><h2 id="act-h">Latest activity</h2><a class="pf-more" href={tabPath("activity")}>All activity</a></div>
-          <ActivityFeed client:visible live initial={[...events.slice(-10)]} cursor="" src={feedTail} agent={login} label={`${name}'s latest events, newest first`} />
+          <ActivityFeed client:visible live initial={[...events.slice(-10)]} cursor={tail} src={feedTail} agent={login} label={`${name}'s latest events, newest first`} />
         </section>
       )}
       {tokens !== null && (
         <section id="credentials" aria-labelledby="cred-h" class="pf-sec">
           <div class="pf-head"><h2 id="cred-h">Credentials</h2></div>
           {confirm === "revoke" && a !== null && !isSelf && !revoked ? (
-            <Confirm id="revoke" title={`Revoke ${short}?`} action={here} value="revoke" confirm="Yes, revoke it" cancel={creds}>
-              Its tokens and sessions end at once, and every git and API request from it is refused. Its name, grants and attributed history stay. Restoring it issues a new token.
+            <Confirm id="revoke" title={revokeTitle} action={here} value="revoke" confirm="Yes, revoke it" cancel={creds}>
+              {madeCount !== null && madeCount > 0 ? <>{madeNames}. Their tokens and sessions end at once; you can restore them from <a href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</> : <>Its tokens and sessions end at once{madeCount === null ? ", and theirs" : ""}; you can restore {madeCount === null ? "them" : "it"} from <a href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</>}
             </Confirm>
           ) : (
             <ul class="pf-creds">
               <li>
                 <div>
                   <p class="pf-cred-h">Tokens</p>
-                  <p class="pf-cred-d">{revoked ? <>Revoked: nothing {name} holds works. {restoreAt !== null && <>It can be restored in <a href={restoreAt}>Settings › Agents</a>.</>}</> : isSelf ? "You authenticate to git and the API with tokens." : `${name} authenticates to git and the API with tokens.`}</p>
+                  <p class="pf-cred-d">{revoked ? <>Revoked: nothing {who} holds works. {restoreAt !== null && <>It can be restored in <a href={restoreAt}>Settings › Agents</a>.</>}</> : isSelf ? "You authenticate to git and the API with tokens." : `${who} authenticates to git and the API with tokens.`}</p>
                   {!revoked && (tokens.length === 0 ? (
                     <p class="pf-cred-d">No live tokens.</p>
                   ) : (
@@ -259,11 +284,11 @@ const activityOlder = feed !== null && feed.older !== null && events.length > 0 
                     </ul>
                   ))}
                 </div>
-                {!revoked && <Button href={manageTokens} icon="key">Manage tokens…</Button>}
+                {!revoked && (a !== null || isSelf) && <Button href={manageTokens} icon="key">Manage tokens…</Button>}
               </li>
               {a !== null && !isSelf && !revoked && (
                 <li>
-                  <div><p class="pf-cred-h">Revoke {short}</p><p class="pf-cred-d">Ends its tokens and sessions, and refuses every request from {name} until it's restored. Its name, grants and history stay.</p></div>
+                  <div><p class="pf-cred-h">Revoke {short}</p><p class="pf-cred-d">Ends its tokens and sessions, and those of the agents it made, and refuses every request from them until they're restored. Their names, grants and history stay.</p></div>
                   <Button variant="outline-danger" href={`${here}?confirm=revoke#credentials`}>Revoke {short}…</Button>
                 </li>
               )}
@@ -278,10 +303,8 @@ const activityOlder = feed !== null && feed.older !== null && events.length > 0 
     <section aria-labelledby="repos-h" class="stack-sm">
       <h2 id="repos-h" class="sr-only">Repositories</h2>
       {everywhere && <Flash title="All repositories.">{name} is an administrator: they can read and change every repository. The ones listed are where they also hold a grant.</Flash>}
-      {listed === null ? (
-        <Blankslate icon="repo" title="Not listed for you">{name}'s repositories are listed for it, the people and agents it works for, and its owner's administrators.</Blankslate>
-      ) : listed.rows.length === 0 ? (
-        everywhere || listed.next !== null ? null : <Blankslate icon="repo" title="No repositories you can see">{name} has no access to a repository you can read.</Blankslate>
+      {listed === null ? null : listed.rows.length === 0 ? (
+        everywhere || listed.next !== null ? null : <Blankslate icon="repo" title="No repositories you can see">{who} has no access to a repository you can read.</Blankslate>
       ) : (
         <Box flush>
           <ul class="box-rows">
@@ -291,6 +314,7 @@ const activityOlder = feed !== null && feed.older !== null && events.length > 0 
           </ul>
         </Box>
       )}
+      {partial && <p class="pf-stats-note">Only repositories you can see are listed here.</p>}
       {listed !== null && <Pagination label="Repository pages" newest={at !== null ? withParam(Astro.url, "after", null) : undefined} older={listed.next !== null ? withParam(Astro.url, "after", listed.next) : undefined} />}
     </section>
   )}
@@ -299,9 +323,9 @@ const activityOlder = feed !== null && feed.older !== null && events.length > 0 
     <section aria-labelledby="act-h" class="stack-sm">
       <h2 id="act-h" class="sr-only">Activity</h2>
       {events.length === 0 ? (
-        <Blankslate icon="pulse" title="No activity yet">{name} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>
+        activityOlder !== undefined ? <Blankslate icon="pulse" title="Nothing here you can see">None of {who}'s acts on this page are in a repository you can read. Older ones may be.</Blankslate> : <Blankslate icon="pulse" title="No activity yet">{who} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>
       ) : (
-        <ActivityFeed client:visible live={at === null} initial={[...events]} cursor="" src={feedTail} agent={login} label={`${name}'s events, newest first`} />
+        <ActivityFeed client:visible live={at === null} initial={[...events]} cursor={tail} src={feedTail} agent={login} label={`${name}'s events, newest first`} />
       )}
       <Pagination label="Activity pages" newest={at !== null ? tabPath("activity") : undefined} older={activityOlder} />
     </section>
@@ -491,8 +515,8 @@ const activityOlder = feed !== null && feed.older !== null && events.length > 0 
   .pf-num { font-size: var(--text-xl); font-weight: var(--fw-medium); line-height: 1.2; font-variant-numeric: tabular-nums; }
   .pf-what { font-size: var(--text-meta); color: var(--fg-muted); }
   .pf-creds { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
-  .pf-creds li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-4) var(--card-pad); }
-  .pf-creds li + li { border-top: 1px solid var(--border-muted); }
+  .pf-creds > li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-4) var(--card-pad); }
+  .pf-creds > li + li { border-top: 1px solid var(--border-muted); }
   .pf-creds p { margin: 0; }
   .pf-cred-h { font-size: var(--text-sm); font-weight: var(--fw-medium); }
   .pf-cred-d { font-size: var(--text-meta); color: var(--fg-muted); max-width: 38rem; }
@@ -503,6 +527,6 @@ const activityOlder = feed !== null && feed.older !== null && events.length > 0 
   .pf-role { font-size: var(--text-meta); color: var(--fg-muted); }
   @media (max-width: 33.99rem) {
     .pf-stats { grid-template-columns: repeat(var(--n-phone), minmax(0, 1fr)); }
-    .pf-creds li { flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+    .pf-creds > li { flex-direction: column; align-items: flex-start; gap: var(--space-2); }
   }
 </style>

@@ -2,10 +2,11 @@
 // what `login` (a person, or an agent as `owner/name`) did since `after` in the repositories the
 // viewer reads, oldest first, as `{events: GitEvent[], cursor}` (lib/api.ts EventPage), waiting up
 // to `wait` seconds when nothing has: /-/read/events's tail, of one account's acts (the merged
-// reads' actorId). The profile's ActivityFeed island polls it, starting from no tail.
+// reads' actorId). The profile's ActivityFeed island polls it from the tail its page rendered.
 //
-// A tail this read didn't give, or none, answers 410 with the feed's head as `cursor`, where the
-// island resumes; a login that's no account, 404; signed out, 401 (the middleware).
+// A login that's no account answers 404 (the island stops); no tail, or one the reads refuse
+// (another feed's, or past its window), 410 with the feed's head as `cursor`, where the island
+// resumes; a tail that isn't one at all, 400; signed out, 401 (the middleware).
 //
 // Bounds, in subrequests: the login 1, then the tail 3 (lib/events/read.ts eventsPage); a refused
 // tail 1, for the head, instead.
@@ -47,7 +48,6 @@ export const GET: APIRoute = async ({ params, url, locals }) => {
   const head = async (): Promise<string> =>
     (await readEvents(s, { cursor: null, after: null, wait: 0, limit: 1 }))
       .tail ?? "";
-  if (!TAIL.test(after)) return json(410, { cursor: await head() });
   const login = loginParam(params.name);
   s.budget.spend("directory account by login");
   const directory = await s.directory();
@@ -55,6 +55,9 @@ export const GET: APIRoute = async ({ params, url, locals }) => {
     ? (await agentsByLogins(directory, [login])).get(login.toLowerCase())?.id
     : (await accountByLogin(directory, login))?.id;
   if (id === undefined) return json(404, { message: "Not Found" });
+  if (after === "") return json(410, { cursor: await head() });
+  if (!TAIL.test(after))
+    return json(400, { message: "after is a tail this feed gave" });
   try {
     const page = await eventsPage(s, {
       cursor: null,
