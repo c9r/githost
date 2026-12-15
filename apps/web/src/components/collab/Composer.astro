@@ -11,7 +11,7 @@ import type { Abilities } from "../../lib/collab";
 import Button from "../Button.astro";
 import SignInTo from "../SignInTo.astro";
 import Reach from "./Reach.astro";
-import { demoReads, type ReachForm } from "../../lib/reach";
+import { demoReads, type ReachForm, type ReachHere } from "../../lib/reach";
 interface Props {
   noun: "issue" | "pull request";
   state: "open" | "closed";
@@ -21,12 +21,12 @@ interface Props {
   /** Another act leads this view (the pull request's decision): Comment steps back to secondary. */
   quiet?: boolean;
   /** The issue or pull request this is on, so an agent working on it reads "working on this issue". */
-  here?: { repo: string; number: number } | undefined;
+  here?: ReachHere | undefined;
 }
 const { noun, state, merged = false, can, quiet = false } = Astro.props;
 const issue = noun === "issue";
 const me = Astro.locals.me;
-const reads = me !== null && Astro.props.here !== undefined ? demoReads(Astro.url, me.name, { ...Astro.props.here, title: "" }) : null;
+const reads = me !== null && Astro.props.here !== undefined ? demoReads(Astro.url, me.name, Astro.props.here) : null;
 const reachForm = (Astro.url.searchParams.get("reach-form") ?? "check") as ReachForm;
 ---
 {Astro.locals.me === null ? (

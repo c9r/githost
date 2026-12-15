@@ -17,12 +17,12 @@ import IdentityMark from "../IdentityMark.astro";
 import Icon from "../Icon.astro";
 import { agentPath, issuePath } from "../../lib/format";
 import { issueFilePath } from "../../lib/record";
-import { checkLabel, choiceLabels, goalIsHere, nowWords, sendWords, stateWords, type ReachForm, type ReachGoal, type ReachRead } from "../../lib/reach";
+import { checkLabel, choiceLabels, goalIsHere, nowWords, sendWords, stateWords, type ReachForm, type ReachGoal, type ReachHere, type ReachRead } from "../../lib/reach";
 interface Props {
   reads: ReachRead[] | null;
   viewer: string;
   /** The page's own issue or issue file, so a goal that is it reads "this issue". */
-  here: { repo: string; number?: number; path?: string } | null;
+  here: ReachHere | null;
   form?: ReachForm;
 }
 const { reads, viewer, here, form = "check" } = Astro.props;
@@ -39,7 +39,7 @@ const MAX = 5;
       const head = (
         <p class="reach-state" id={`${id}-s`}>
           <IdentityMark name={r.login} kind="agent" size={20} />
-          <span><a class="reach-who" href={agentPath(r.login)}>{r.login}</a>{w.lead}{w.goal === "link" && r.goal !== null && <><a href={goalHref(r.goal)}>{r.goal.title}</a>{w.tail}</>}
+          <span><a class="reach-who" href={agentPath(r.login)}>{r.login}</a>{w.lead}{w.goal === "link" && r.goal !== null && <><a href={goalHref(r.goal)}>{r.goal.title}</a>{r.goal.number !== undefined && <span class="reach-ref"> {r.goal.repo.split("/").at(-1)}#{r.goal.number}</span>}{w.tail}</>}
           {!choose && (r.state === "working" || r.state === "asleep") && <> {sendWords(r)}</>}
           {r.manage && r.state === "stopped" && <> <a class="reach-go" href={agentPath(r.login)}>Start it…</a></>}
           {r.manage && r.state === "exhausted" && <> <a class="reach-go" href={`${agentPath(r.login)}#budget`}>Fund it…</a></>}</span>
@@ -133,11 +133,13 @@ const MAX = 5;
   .reach:not(:has(.reach-row:not([hidden]))) { display: none; }
   .reach-row { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: var(--space-1); font-size: var(--text-sm); }
   .reach-state { margin: 0; display: flex; gap: var(--space-2); align-items: baseline; }
-  .reach-state > :global(.mark) { flex: none; align-self: center; }
+  /* The mark at the name, on the first line, however the sentence wraps (20px mark, 20px line). */
+  .reach-state > :global(.mark) { flex: none; align-self: flex-start; margin-block-start: calc((1lh - 20px) / 2); }
   .reach-who { font-weight: var(--fw-semibold); color: var(--fg-default); }
   .reach-told .reach-state > span { color: var(--fg-muted); }
   .reach-told .reach-who { color: var(--fg-default); }
   .reach-go { white-space: nowrap; }
+  .reach-ref { color: var(--fg-muted); }
   /* The choice sits under the words, where the name's text starts (past the 20px mark and its gap). */
   .reach-choice { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); padding-inline-start: calc(20px + var(--space-2)); }
   .reach-opts { display: inline-flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }

@@ -107,7 +107,7 @@ const timeline = fileEntries(comments, conv.events.toReversed().map(asEvent));
 const historyHref = commitsPath(name, { ref: branch, path });
 // PROTOTYPE (reach-ui): the reach line's reads, stubbed from the query until runner's read lands.
 const me = Astro.locals.me;
-const reads = me !== null ? demoReads(Astro.url, me.name, { repo: name, path, title: subject.title }) : null;
+const reads = me !== null ? demoReads(Astro.url, me.name, { kind: "file", repo: name, path }) : null;
 const reachForm = (Astro.url.searchParams.get("reach-form") ?? "check") as ReachForm;
 ---
   <article class="issue stack-lg">
@@ -201,7 +201,7 @@ const reachForm = (Astro.url.searchParams.get("reach-form") ?? "check") as Reach
           <form method="post" class="issue-reply stack-sm">
             <label for="reply" class="small">Comment</label>
             <textarea id="reply" name="markdown" rows="4"></textarea>
-            <Reach reads={reads} viewer={me?.name ?? ""} here={{ repo: name, path }} form={reachForm} />
+            <Reach reads={reads} viewer={me?.name ?? ""} here={{ kind: "file", repo: name, path }} form={reachForm} />
             <div class="btn-row">
               {viewer.write && (subject.state === "closed"
                 ? <Button type="submit" name="action" value="reopen">Reopen with comment</Button>

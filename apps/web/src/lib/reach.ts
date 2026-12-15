@@ -65,9 +65,18 @@ export function mentions(draft: string): string[] {
   return out;
 }
 
+/** The page the comment box is on. */
+export interface ReachHere {
+  kind: "issue" | "file" | "pull";
+  repo: string;
+  number?: number;
+  path?: string;
+}
+
 /** The goal in words: "this issue" when it's the page's own, else its title. */
-export function goalIsHere(goal: ReachGoal, here: { repo: string; number?: number; path?: string } | null): boolean {
-  if (here === null || goal.repo !== here.repo) return false;
+export function goalIsHere(goal: ReachGoal, here: ReachHere | null): boolean {
+  // A goal is an issue or an issue file, never a pull request: on a pull request it's never "this".
+  if (here === null || here.kind === "pull" || goal.repo !== here.repo) return false;
   return (goal.number !== undefined && goal.number === here.number) || (goal.path !== undefined && goal.path === here.path);
 }
 
@@ -146,18 +155,20 @@ const DEMO: Record<string, Omit<ReachRead, "may_now" | "default" | "manage" | "l
  * - `reach-goal=here|other|none` what a working agent works toward (default here);
  * - `reach-default=send` makes a working agent's default "At its next pause" (the comparison).
  */
-export function demoReads(url: URL, viewer: string, here: ReachGoal | null): ReachRead[] | null {
+export function demoReads(url: URL, viewer: string, here: ReachHere | null): ReachRead[] | null {
   const q = url.searchParams;
   if (!q.has("reach-demo")) return null;
   const states = new Map((q.get("reach") ?? "").split(",").filter(Boolean).map((p) => p.split(".") as [string, ReachState]));
   const reader = q.get("reach-as") === "reader";
   const goalKind = q.get("reach-goal") ?? "here";
   const other: ReachGoal = { repo: "atlas", number: 8, title: "Document the reverse endpoint" };
+  // "here": the page's own issue; on a pull request, builder-7's real goal, the issue it fixes.
+  const own: ReachGoal = here === null || here.kind === "pull" ? { repo: "atlas", number: 6, title: "Queries with diacritics return 404" } : { repo: here.repo, ...(here.number !== undefined ? { number: here.number } : {}), ...(here.path !== undefined ? { path: here.path } : {}), title: "" };
   return Object.entries(DEMO).map(([login, d]) => {
     const state = states.get(login) ?? d.state;
     const manage = !reader && d.owner === viewer;
     const may_now = !reader && (state === "working" || state === "asleep");
-    const goal = state !== "working" || goalKind === "none" ? null : goalKind === "other" || here === null ? other : here;
+    const goal = state !== "working" || goalKind === "none" ? null : goalKind === "other" ? other : own;
     const def: Choice = !may_now ? "send" : state === "working" ? (q.get("reach-default") === "send" ? "send" : "now") : manage ? "now" : "send";
     return { login, ...d, state, goal, may_now, default: def, manage };
   });

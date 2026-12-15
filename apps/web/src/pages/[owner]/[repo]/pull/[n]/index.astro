@@ -215,7 +215,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
           <div class="stack">
             <ReviewForm pull={pull} can={can} me={me?.name} decision={held} pending={pending === null ? null : { id: pending.review.id, comments: pending.comments.length }} approved={mine !== undefined && mine.state === "APPROVED" && mine.commit_id === head ? { at: ms(mine.submitted_at), href: commitPath(name, head) } : undefined} />
             <Locked locked={pull.locked} gutter={false} />
-            {composes && <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} quiet={pull.state === "open" && !pull.merged} here={{ repo: name, number: pull.number }} />}
+            {composes && <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} quiet={pull.state === "open" && !pull.merged} here={{ kind: "pull", repo: name, number: pull.number }} />}
           </div>
         </div>}
         {!me && <Locked locked={pull.locked} />}
