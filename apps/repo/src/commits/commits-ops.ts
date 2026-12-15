@@ -1,0 +1,437 @@
+// POST /commits: file edits on a branch made into one commit, by githost for the caller (ported from
+// the gateway's Repo.commitFiles). The caller is the commit's author, committer and pusher. It is
+// judged as a push of that commit: can()'s contents:write on the branch (its ref scope and
+// protection), and the caller's path grants on the edited paths, which are known whole here, so no
+// engine call reads them.
+//
+// One try:
+// 1. the directories on the edited paths at the tip, from the engine (`dirs`);
+// 2. commit.wasm builds the commit (each edit's `base` checked against the file there: 409 when it
+//    changed since the caller read it);
+// 3. the engine stores its pack (putPack);
+// 4. one transaction: the branch still at that tip, RefsOps.apply (the one door), the pack, the
+//    refs.pushed event.
+// A push that lands during a try moves the tip: the pack is garbage and the commit is built again
+// on the new tip, where the bases decide whether it may go, at most TRIES times. The payer's Tenant
+// reserves the content's bytes once, held as a receive, so a crash mid-try releases it and leaves
+// the pack garbage (packs/receive-expire).
+//
+// Subrequests, a fixed bound: can() 1, the Tenant's reserve 1, the directory's login 1 when the seal
+// has none, and per try the engine's dirs 1 and putPack 1. With TRIES 3: ≤ 9.
+//
+// Not here yet, each plainly: push hooks (Repo has no hook registration yet; git-receive.ts skips
+// them the same way), and a tree mirror (each try reads its directories from the engine).
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
+import type { SqlStorage } from "@cloudflare/workers-types";
+import { HttpError } from "@githost/lib/http-error";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import * as EventsSql from "../events/events-sql.ts";
+import { storageKey } from "../git/git-fetch.ts";
+import * as PacksActor from "../packs/packs-actor.ts";
+import * as PacksSql from "../packs/packs-sql.ts";
+import { isRefName, ZERO_OID } from "../refs/refs.ts";
+import * as RefsOps from "../refs/refs-ops.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
+import type { Answer as CanAnswer } from "../repo/can.ts";
+import { REQUEST_GRANT_MS } from "../repo/mint.ts";
+import type * as Repo from "../repo/repo.ts";
+import { Committer, type Row } from "./commit-wasm.ts";
+import * as Commits from "./commits.ts";
+
+/** Builds per commit before giving up on a branch that keeps moving under it. */
+const TRIES = 3;
+/** The engine's `dirs` answers at most this many directories (crates/engine mirror.rs MAX_DIRS). */
+const MAX_DIRS = 64;
+const OID = /^[0-9a-f]{40}$/;
+
+let committer: Committer | undefined;
+
+/** How one try's transaction ended. */
+type TryEnd =
+  | { readonly end: "committed"; readonly committed: Commits.Committed }
+  | { readonly end: "moved" }
+  | { readonly end: "expired" }
+  | { readonly end: "refused"; readonly reason: string };
+
+function fail(status: number, type: string, message: string): never {
+  throw new HttpError({ status, type, message });
+}
+
+/** The directories on `paths`, the root ("") first: what a commit rewrites. */
+function dirsOn(paths: readonly string[]): string[] {
+  const out = new Set<string>([""]);
+  for (const p of paths) {
+    const parts = p.split("/").slice(0, -1);
+    for (let i = 1; i <= parts.length; i++)
+      out.add(parts.slice(0, i).join("/"));
+  }
+  return [...out];
+}
+
+/** A path as git stores it: relative, no empty, `.` or `..` segment, no NUL, not under `.git`. */
+function validPath(path: string): boolean {
+  if (path === "" || path.length > 4096 || path.includes("\0")) return false;
+  const parts = path.split("/");
+  return parts.every(
+    (s) => s !== "" && s !== "." && s !== ".." && s.toLowerCase() !== ".git",
+  );
+}
+
+/** The request's own checks, before anything is read or called. */
+function checkRequest(req: Commits.Request): string {
+  const ref = "refs/heads/" + req.branch;
+  if (!isRefName(ref))
+    fail(422, "validation", "branch: " + req.branch + " isn't a branch name");
+  if (req.edits.length === 0) fail(422, "validation", "edits: none given");
+  if (req.edits.length > Commits.MAX_EDITS)
+    fail(
+      422,
+      "validation",
+      "at most " +
+        String(Commits.MAX_EDITS) +
+        " files per commit; push larger changes with git",
+    );
+  const seen = new Set<string>();
+  for (const e of req.edits) {
+    if (!validPath(e.path))
+      fail(
+        422,
+        "validation",
+        "edits: " + JSON.stringify(e.path) + " isn't a file path",
+      );
+    if (seen.has(e.path))
+      fail(422, "validation", "edits: " + e.path + " is edited twice");
+    seen.add(e.path);
+  }
+  const bytes = req.edits.reduce((n, e) => n + (e.content?.length ?? 0), 0);
+  if (bytes > Commits.MAX_BYTES)
+    fail(
+      413,
+      "validation",
+      "at most " +
+        String(Commits.MAX_BYTES) +
+        " bytes of content per commit; push larger changes with git",
+    );
+  if (dirsOn(req.edits.map((e) => e.path)).length > MAX_DIRS)
+    fail(
+      422,
+      "validation",
+      "a commit here touches at most " +
+        String(MAX_DIRS) +
+        " directories; push larger changes with git",
+    );
+  return ref;
+}
+
+/**
+ * The commit's parent at `tip`, or a refusal: a new branch starts at `from` (a branch or a commit),
+ * only while it doesn't exist; without `from`, a missing branch is only the first commit of an
+ * empty repository. Without every edit's base, the tip must be the one the caller read.
+ */
+function parentAt(
+  sql: SqlStorage,
+  req: Commits.Request,
+  ref: string,
+  tip: Repo.Oid | null,
+): Repo.Oid | null {
+  if (req.from !== undefined) {
+    if (tip !== null)
+      fail(
+        422,
+        "validation",
+        req.branch + " exists: commit to it, or name a new branch",
+      );
+    if (OID.test(req.from)) return req.from;
+    const at = RefsSql.select(sql, "refs/heads/" + req.from)?.oid;
+    if (at === undefined)
+      fail(422, "validation", "from: no branch " + req.from);
+    return at;
+  }
+  if (tip === null) {
+    const empty =
+      RefsSql.selectMany(sql, { prefix: "refs/", after: "", limit: 1 })
+        .length === 0;
+    if ((req.expect ?? null) !== null || !empty)
+      fail(
+        404,
+        "not-found",
+        "no branch " +
+          req.branch +
+          ": start it with from (a branch or commit to start at)",
+      );
+    return null;
+  }
+  const based = req.edits.every((e) => e.base !== undefined);
+  if (!based && req.expect !== tip)
+    fail(409, "conflict", ref + " has moved to " + tip + "; read it again");
+  return tip;
+}
+
+/** A git identity: the login, and the host's noreply address with the account's id. */
+function identityOf(
+  login: string,
+  id: Repo.AccountId,
+  origin: string,
+  now: number,
+): { name: string; email: string; time: number } {
+  let host = "localhost";
+  try {
+    host = new URL(origin).hostname.toLowerCase();
+  } catch {
+    // An origin that isn't a URL: the noreply host stays localhost.
+  }
+  return {
+    name: login,
+    email: String(id) + "+" + login.replace(/\//g, ".") + "@noreply." + host,
+    time: Math.floor(now / 1000),
+  };
+}
+
+/**
+ * Make `req` into one commit on its branch as the caller `answer` names (can()'s contents:write on
+ * the branch). 201's body, or an HttpError: 422 the request, 404 no such branch, 409 a stale tip or
+ * base (the message names the files), 403 path grants or the payer's plan.
+ */
+async function commitFiles(
+  access: Repo.ContextAccess,
+  answer: CanAnswer,
+  req: Commits.Request,
+): Promise<Commits.Committed> {
+  const { context } = access;
+  const { sql } = context;
+  const ref = checkRequest(req);
+  const paths = answer.paths.check(
+    ref,
+    req.edits.map((e) => e.path),
+    true,
+  );
+  if (!paths.ok) fail(403, "forbidden", paths.reason);
+  const id = answer.subject.accountId;
+  if (id === null)
+    fail(403, "forbidden", "a commit needs an account to make it");
+  const actor: Repo.Actor = { accountId: id, ownerId: answer.subject.ownerId };
+  const login =
+    answer.subject.login ??
+    (await context.ports.directory.logins([id])).get(id) ??
+    fail(403, "forbidden", "a commit needs an account with a login");
+
+  const repo = context.entity;
+  const bytes = req.edits.reduce((n, e) => n + (e.content?.length ?? 0), 0);
+  const held = await context.ports.tenant.reserve(repo.tenantId, {
+    repoId: repo.repoId,
+    bytes,
+    use: "push",
+  });
+  if (!held.ok) fail(403, "over-limit", held.message);
+  committer ??= new Committer();
+
+  let receive: PacksSql.Receive | undefined;
+  try {
+    for (let attempt = 0; attempt < TRIES; attempt++) {
+      const tip = RefsSql.select(sql, ref)?.oid ?? null;
+      const parent = parentAt(sql, req, ref, tip);
+      const dirs: Record<string, Row[]> = {};
+      if (parent !== null) {
+        const r = await context.ports.engine.code(
+          "dirs",
+          { commit: parent, dirs: dirsOn(req.edits.map((e) => e.path)) },
+          "code",
+        );
+        if (!r.ok)
+          fail(
+            r.status === 404 && req.from !== undefined ? 422 : 503,
+            r.status === 404 ? "validation" : "unavailable",
+            (req.from !== undefined ? "from: " : "engine: ") + r.message,
+          );
+        for (const [d, rows] of Object.entries(r.value.dirs))
+          if (rows !== null) dirs[d] = rows;
+      }
+      const now = Date.now();
+      const who = identityOf(login, id, context.env.PUBLIC_ORIGIN, now);
+      const built = committer.files(
+        {
+          parent,
+          dirs,
+          edits: req.edits.map((e) => ({
+            path: e.path,
+            ...(e.mode !== undefined ? { mode: e.mode } : {}),
+            ...(e.base !== undefined ? { base: e.base } : {}),
+          })),
+          author: who,
+          committer: who,
+          message: req.message,
+        },
+        req.edits.map((e) => e.content),
+      );
+      if ("conflicts" in built)
+        fail(
+          409,
+          "conflict",
+          "changed since you read it: " +
+            built.conflicts.map((c) => c.path).join(", "),
+        );
+      if ("refused" in built) fail(422, "validation", built.refused);
+      const { out, pack } = built;
+      const key =
+        storageKey(repo.repoId) +
+        "/" +
+        String(now) +
+        "-" +
+        crypto.randomUUID() +
+        ".pack";
+      // The key is held before the pack is stored: a crash after the put leaves it garbage, and
+      // the reservation released, when the receive expires.
+      receive = hold(context, receive, held.reservationId, key, now);
+      await context.ports.engine.putPack(key, pack);
+      const live = receive;
+      const done = context.storage.transactionSync((): TryEnd => {
+        const at = Date.now();
+        if ((RefsSql.select(sql, ref)?.oid ?? null) !== tip) {
+          // Lost the race to a push: this pack goes; the next try holds its own key.
+          PacksSql.insertGarbage(sql, key, "branch moved", at);
+          return { end: "moved" };
+        }
+        const taken = PacksSql.takeReceive(sql, live.id);
+        if (taken === undefined) return { end: "expired" };
+        const [result] = RefsOps.apply(
+          access,
+          [
+            {
+              name: ref,
+              old: tip ?? ZERO_OID,
+              new: out.commit,
+              forced: false,
+            },
+          ],
+          {
+            by: actor,
+            kind: actor.ownerId === null ? "user" : "agent",
+            reason: "push",
+            session: null,
+            chain: answer.subject.chain,
+          },
+          at,
+          true,
+        );
+        if (result?.ok !== true) {
+          PacksActor.expireReceive(context, taken, "ref refused", at);
+          return {
+            end: "refused",
+            reason: result?.reason ?? ref + " moved; try again",
+          };
+        }
+        PacksSql.insert(
+          sql,
+          {
+            key,
+            objects: out.objects,
+            bytes: out.pack_bytes,
+            duplicates: 0,
+            agent: login,
+            cut: null,
+            merged: null,
+          },
+          null,
+          at,
+        );
+        PacksActor.enqueueSettle(context, taken, out.pack_bytes);
+        EventsSql.append(
+          sql,
+          {
+            type: "refs.pushed",
+            actor,
+            subject: { kind: "ref", id: ref },
+            payload: {
+              ref,
+              old: tip ?? ZERO_OID,
+              new: out.commit,
+              forced: false,
+            },
+          },
+          at,
+        );
+        return {
+          end: "committed",
+          committed: {
+            commit: out.commit,
+            tree: out.tree,
+            old: tip,
+            blobs: Object.fromEntries(out.blobs),
+          },
+        };
+      });
+      if (done.end === "moved") continue;
+      // The receive ended in the transaction (committed, refused or expired): nothing left to release.
+      receive = undefined;
+      if (done.end === "expired")
+        fail(409, "conflict", "this commit took too long; try it again");
+      if (done.end === "refused") fail(409, "conflict", done.reason);
+      return done.committed;
+    }
+    return fail(409, "conflict", req.branch + " is busy; try again");
+  } catch (error) {
+    release(context, receive, held.reservationId);
+    throw error;
+  }
+}
+
+/**
+ * Hold `key` as this commit's receive, on the commit's one reservation: one live receive per
+ * commit, so a try's earlier one (its pack already garbage) gives way, and its expiry finds nothing.
+ */
+function hold(
+  context: Repo.Context,
+  prior: PacksSql.Receive | undefined,
+  reservation: string,
+  key: string,
+  now: number,
+): PacksSql.Receive {
+  const exp = now + REQUEST_GRANT_MS;
+  const receive: PacksSql.Receive = {
+    id: crypto.randomUUID(),
+    packKey: key,
+    reservation,
+    exp,
+  };
+  context.storage.transactionSync(() => {
+    if (prior !== undefined) PacksSql.takeReceive(context.sql, prior.id);
+    PacksSql.insertReceive(context.sql, receive);
+    QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
+      context.sql,
+      { type: "packs/receive-expire", id: receive.id },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: exp },
+    );
+  });
+  return receive;
+}
+
+/**
+ * A refused or failed commit: its live receive ends (its pack, if stored, garbage; the reservation
+ * released), or with none held yet the reservation is settled at 0.
+ */
+function release(
+  context: Repo.Context,
+  receive: PacksSql.Receive | undefined,
+  reservation: string,
+): void {
+  const now = Date.now();
+  context.storage.transactionSync(() => {
+    const taken =
+      receive === undefined
+        ? undefined
+        : PacksSql.takeReceive(context.sql, receive.id);
+    if (taken !== undefined)
+      PacksActor.expireReceive(context, taken, "commit refused", now);
+    else if (receive === undefined)
+      PacksActor.enqueueSettleOf(
+        context.sql,
+        "commit:" + reservation,
+        reservation,
+        0,
+      );
+  });
+}
+
+export { commitFiles, dirsOn };

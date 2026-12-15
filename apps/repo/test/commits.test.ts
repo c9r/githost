@@ -1,0 +1,383 @@
+// POST /commits (commits-ops.ts): file edits made into one commit by commit.wasm, its pack stored
+// through the engine, and the branch moved through RefsOps.apply in one transaction. Each refusal
+// ends what it held (the reservation released, a stored pack garbage). The world is collab-world's.
+import type { CodeActions } from "@githost/engine/contract";
+import { describe, expect, it } from "vitest";
+import { parseCommit } from "../src/commits/commits-http.ts";
+import * as CommitsOps from "../src/commits/commits-ops.ts";
+import type * as Commits from "../src/commits/commits.ts";
+import * as RefsSql from "../src/refs/refs-sql.ts";
+import type { Answer as CanAnswer } from "../src/repo/can.ts";
+import type * as Engine from "../src/repo/engine-port.ts";
+import { pathGate, type PathScope } from "../src/repo/path-gate.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import { HttpError } from "@githost/lib/http-error";
+import { noEngine } from "./fixtures/engine-fake.ts";
+import { OWNER, eventTypes, withCollab } from "./fixtures/collab-world.ts";
+
+type Rows = [name: string, mode: number, oid: string][];
+
+interface World {
+  readonly access: Repo.ContextAccess;
+  /** The engine's calls: `dirs <commit>` and `put <key>`. */
+  readonly calls: string[];
+  readonly tenant: string[];
+  /** The root directory's rows by commit, as the engine would read them. */
+  readonly roots: Map<string, Rows>;
+}
+
+function world(
+  base: Repo.ContextAccess,
+  onPut: (key: string) => void = () => undefined,
+): World {
+  const calls: string[] = [];
+  const tenant: string[] = [];
+  const roots = new Map<string, Rows>();
+  const engine: Engine.Port = {
+    ...noEngine,
+    code(action, params) {
+      if (action !== "dirs")
+        return Promise.reject(new Error("unexpected engine call: " + action));
+      const p = params as CodeActions["dirs"]["params"];
+      calls.push("dirs " + p.commit);
+      const root = roots.get(p.commit);
+      const answer: Engine.Answer<CodeActions["dirs"]["answer"]> =
+        root === undefined
+          ? { ok: false, status: 404, message: "commit not found" }
+          : {
+              ok: true,
+              value: {
+                dirs: Object.fromEntries(
+                  p.dirs.map((d) => [d, d === "" ? root : null]),
+                ),
+              },
+            };
+      return Promise.resolve(
+        answer as Engine.Answer<CodeActions[typeof action]["answer"]>,
+      );
+    },
+    putPack(key) {
+      calls.push("put " + key);
+      onPut(key);
+      return Promise.resolve();
+    },
+  };
+  const { context } = base;
+  return {
+    calls,
+    tenant,
+    roots,
+    access: {
+      ...base,
+      context: {
+        ...context,
+        ports: {
+          ...context.ports,
+          engine,
+          tenant: {
+            ...context.ports.tenant,
+            reserve: async (_t, r) => {
+              tenant.push("reserve " + String(r.bytes));
+              return { ok: true, reservationId: "res-1", warnings: [] };
+            },
+          },
+        },
+      },
+    },
+  };
+}
+
+function owner(scopes: PathScope[] = []): CanAnswer {
+  return {
+    role: scopes.length > 0 ? "write" : "admin",
+    subject: {
+      accountId: OWNER,
+      ownerId: null,
+      login: "octo",
+      kind: "user",
+      chain: [],
+    },
+    bypass: null,
+    paths: pathGate(
+      scopes,
+      scopes.length > 0 ? "write" : "admin",
+      (ref) => ref === "refs/heads/main",
+    ),
+  };
+}
+
+const enc = new TextEncoder();
+
+const edit = (
+  path: string,
+  content: string | null,
+  base?: string | null,
+): Commits.Edit => ({
+  path,
+  content: content === null ? null : enc.encode(content),
+  ...(base !== undefined ? { base } : {}),
+});
+
+async function refused(p: Promise<unknown>): Promise<{
+  status: number;
+  message: string;
+}> {
+  try {
+    await p;
+  } catch (error) {
+    if (error instanceof HttpError)
+      return { status: error.status, message: error.message };
+    throw error;
+  }
+  throw new Error("expected a refusal");
+}
+
+const settles = (access: Repo.ContextAccess): number[] =>
+  access.context.sql
+    .exec<{ payload: string }>(
+      "SELECT payload FROM actor_queue WHERE type = 'packs/settle'",
+    )
+    .toArray()
+    .map((r) => (JSON.parse(r.payload) as { bytes: number }).bytes);
+
+const tipOf = (
+  access: Repo.ContextAccess,
+  branch = "main",
+): string | undefined =>
+  RefsSql.select(access.context.sql, "refs/heads/" + branch)?.oid;
+
+/** The first commit, of README.md, in an empty repository; its root's rows noted for the engine. */
+async function first(w: World): Promise<Commits.Committed> {
+  const c = await CommitsOps.commitFiles(w.access, owner(), {
+    branch: "main",
+    expect: null,
+    message: "Start\n",
+    edits: [edit("README.md", "# web\n")],
+  });
+  const blob = c.blobs["README.md"];
+  if (blob === undefined) throw new Error("no blob for README.md");
+  w.roots.set(c.commit, [["README.md", 0o100644, blob]]);
+  return c;
+}
+
+describe("POST /commits", () => {
+  it("makes the first commit of an empty repository, then one on it against the file's base", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const one = await first(w);
+      const readme = one.blobs["README.md"];
+      const two = await CommitsOps.commitFiles(w.access, owner(), {
+        branch: "main",
+        message: "Edit README.md\n",
+        edits: [edit("README.md", "# web\n\nMore.\n", readme)],
+      });
+      return {
+        one,
+        two,
+        tip: tipOf(w.access),
+        calls: w.calls,
+        tenant: w.tenant,
+        packs: w.access.context.sql
+          .exec<{ key: string }>("SELECT key FROM packs ORDER BY at, key")
+          .toArray().length,
+        settles: settles(w.access),
+        events: eventTypes(w.access).filter((t) => t === "refs.pushed"),
+        reasons: w.access.context.sql
+          .exec<{ reason: string }>("SELECT reason FROM ref_log ORDER BY seq")
+          .toArray()
+          .map((r) => r.reason),
+      };
+    });
+    expect(out.one.old).toBeNull();
+    expect(out.one.commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(out.two.old).toBe(out.one.commit);
+    expect(out.tip).toBe(out.two.commit);
+    // The first has no parent to read; the second reads its root at the first.
+    expect(out.calls.map((c) => c.split(" ")[0])).toEqual([
+      "put",
+      "dirs",
+      "put",
+    ]);
+    expect(out.calls[1]).toBe("dirs " + out.one.commit);
+    expect(out.tenant).toEqual(["reserve 6", "reserve 13"]);
+    expect(out.packs).toBe(2);
+    expect(out.settles.every((b) => b > 0)).toBe(true);
+    expect(out.events).toHaveLength(2);
+    expect(out.reasons).toEqual(["push", "push"]);
+  });
+
+  it("refuses a file changed since its base, naming it, and releases the reservation without storing", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      await first(w);
+      const before = w.calls.length;
+      const r = await refused(
+        CommitsOps.commitFiles(w.access, owner(), {
+          branch: "main",
+          message: "x\n",
+          edits: [edit("README.md", "stale\n", "f".repeat(40))],
+        }),
+      );
+      return {
+        r,
+        puts: w.calls.slice(before).filter((c) => c.startsWith("put")),
+        settles: settles(w.access),
+      };
+    });
+    expect(out.r.status).toBe(409);
+    expect(out.r.message).toMatch(/README\.md/);
+    expect(out.puts).toEqual([]);
+    expect(out.settles.at(-1)).toBe(0);
+  });
+
+  it("without bases, the tip must be the one the caller read", async () => {
+    const r = await withCollab(async (base) => {
+      const w = world(base);
+      await first(w);
+      return refused(
+        CommitsOps.commitFiles(w.access, owner(), {
+          branch: "main",
+          expect: "e".repeat(40),
+          message: "x\n",
+          edits: [edit("NOTES.md", "n\n")],
+        }),
+      );
+    });
+    expect(r.status).toBe(409);
+    expect(r.message).toMatch(/has moved/);
+  });
+
+  it("starts a new branch only with from, and from only while it doesn't exist", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const one = await first(w);
+      const missing = await refused(
+        CommitsOps.commitFiles(w.access, owner(), {
+          branch: "docs",
+          message: "x\n",
+          edits: [edit("a.md", "a\n", null)],
+        }),
+      );
+      const made = await CommitsOps.commitFiles(w.access, owner(), {
+        branch: "docs",
+        from: "main",
+        message: "Docs\n",
+        edits: [edit("a.md", "a\n", null)],
+      });
+      const again = await refused(
+        CommitsOps.commitFiles(w.access, owner(), {
+          branch: "docs",
+          from: "main",
+          message: "x\n",
+          edits: [edit("b.md", "b\n", null)],
+        }),
+      );
+      return { one, missing, made, again, docs: tipOf(w.access, "docs") };
+    });
+    expect(out.missing.status).toBe(404);
+    expect(out.made.old).toBeNull();
+    expect(out.docs).toBe(out.made.commit);
+    expect(out.again.status).toBe(422);
+  });
+
+  it("a push that lands during the put makes the pack garbage and builds again on the new tip", async () => {
+    const out = await withCollab(async (base) => {
+      let w: World | undefined;
+      let raced = false;
+      w = world(base, () => {
+        if (raced || w === undefined) return;
+        raced = true;
+        // Someone else's commit lands on main while this one's pack is stored: same tree, new id.
+        const tip = tipOf(w.access) ?? "";
+        const other = "9".repeat(40);
+        w.roots.set(other, w.roots.get(tip) ?? []);
+        w.access.context.sql.exec(
+          "UPDATE refs SET oid = ? WHERE name = 'refs/heads/main'",
+          other,
+        );
+      });
+      const one = await first(w);
+      raced = false;
+      const two = await CommitsOps.commitFiles(w.access, owner(), {
+        branch: "main",
+        message: "Edit\n",
+        edits: [edit("README.md", "# web 2\n", one.blobs["README.md"])],
+      });
+      return {
+        two,
+        puts: w.calls.filter((c) => c.startsWith("put")).length,
+        garbage: w.access.context.sql
+          .exec<{ reason: string }>("SELECT reason FROM pack_garbage")
+          .toArray()
+          .map((r) => r.reason),
+      };
+    });
+    expect(out.two.old).toBe("9".repeat(40));
+    // The first commit's put, the lost try's, and the one that landed.
+    expect(out.puts).toBe(3);
+    expect(out.garbage).toContain("branch moved");
+  });
+
+  it("refuses a path-limited caller's file outside its grant, and a bad request, before anything is called", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const outside = await refused(
+        CommitsOps.commitFiles(
+          w.access,
+          owner([{ source: "helper's grant", paths: ["docs/"] }]),
+          {
+            branch: "main",
+            expect: null,
+            message: "x\n",
+            edits: [edit("src/x.ts", "x\n")],
+          },
+        ),
+      );
+      const dotdot = await refused(
+        CommitsOps.commitFiles(w.access, owner(), {
+          branch: "main",
+          message: "x\n",
+          edits: [edit("../x", "x\n")],
+        }),
+      );
+      const twice = await refused(
+        CommitsOps.commitFiles(w.access, owner(), {
+          branch: "main",
+          message: "x\n",
+          edits: [edit("a", "1"), edit("a", "2")],
+        }),
+      );
+      return { outside, dotdot, twice, calls: w.calls, tenant: w.tenant };
+    });
+    expect(out.outside.status).toBe(403);
+    expect(out.outside.message).toMatch(/src\/x\.ts/);
+    expect(out.dotdot.status).toBe(422);
+    expect(out.twice.status).toBe(422);
+    expect(out.calls).toEqual([]);
+    expect(out.tenant).toEqual([]);
+  });
+
+  it("reads the body: one of content, contentBase64 or delete, and a default message", () => {
+    const req = parseCommit({
+      branch: "main",
+      edits: [
+        { path: "a.txt", content: "hi" },
+        { path: "b.bin", contentBase64: btoa("\u0000\u0001") },
+        { path: "c.txt", delete: true, base: "a".repeat(40) },
+      ],
+    });
+    expect(req.message).toBe("Edit 3 files\n");
+    expect(req.edits.map((e) => e.content?.length ?? null)).toEqual([
+      2,
+      2,
+      null,
+    ]);
+    expect(req.edits[2]?.base).toBe("a".repeat(40));
+    expect(() =>
+      parseCommit({
+        branch: "main",
+        edits: [{ path: "a", content: "x", delete: true }],
+      }),
+    ).toThrow(/exactly one/);
+  });
+});
