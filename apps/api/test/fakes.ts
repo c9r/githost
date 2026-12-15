@@ -5,6 +5,7 @@
 // refuses one its real route wouldn't take, so the claims api signs are the ones production carries.
 import { env } from "cloudflare:workers";
 import type { Verified } from "@githost/auth/credential";
+import type { State as RateState } from "@githost/lib/ratelimit";
 import type { D1Like } from "@githost/directory/read";
 import {
   getAuthClaims,
@@ -313,10 +314,37 @@ async function fakeVerify(
     limits: null,
     scopes: account.kind === "u" ? ["mcp"] : null,
     expiresAt: null,
-    rate: null,
+    rate: rateState(null),
     viewer: null,
   };
   return { status: 200, body: verified };
+}
+
+/** An account's buckets after a charge: 4,999 of 5,000 left, or refused as `refused` says. */
+function rateState(refused: RateState["refused"]): RateState {
+  const reset = 1_700_003_600;
+  const used = refused === "primary" ? 5000 : 1;
+  const bucket = { limit: 5000, used, remaining: 5000 - used, reset };
+  return {
+    core: bucket,
+    graphql: { limit: 5000, used: 0, remaining: 5000, reset },
+    web: { limit: 2000, used: 0, remaining: 2000, reset },
+    resource: "core",
+    refused,
+    retryAfter: refused === null ? 0 : 30,
+  };
+}
+
+/** auth's Account `POST /rate/charge`: S(api, rate) on the account's seal, its state as `refused` says. */
+async function fakeRateCharge(
+  s: Sent,
+  refused: RateState["refused"],
+): Promise<Answer> {
+  const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "rate" });
+  if (isAnswer(opened)) return opened;
+  if (field(field(s.body, "meter"), "resource") === undefined)
+    return { status: 400, body: { message: "no meter" } };
+  return { status: 200, body: rateState(refused) };
 }
 
 /** Acceptance agents auth's fake has made, by name, lowercased: a taken name is 409. */
@@ -1303,6 +1331,8 @@ interface FakeOptions {
   readonly anonAllow?: number | undefined;
   /** How many grant calls the Tenant fails (503) before it answers. */
   readonly grantFailures?: number | undefined;
+  /** What an Account's POST /rate/charge says: refused, by which limit, or not (null, the default). */
+  readonly rateRefused?: RateState["refused"] | undefined;
   /** What mona/scout's Account and the repository's Tenant say for the reach read. */
   readonly reach?: FakeReach | undefined;
 }
@@ -1387,7 +1417,9 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
           fakeStub("account", name, sent, (st) =>
             st.path === "/session/reach"
               ? fakeAccountReach(st, options.reach ?? REACH_DEFAULT)
-              : fakeAccount(st),
+              : st.method === "POST" && st.path === "/rate/charge"
+                ? fakeRateCharge(st, options.rateRefused ?? null)
+                : fakeAccount(st),
           ),
       },
       InboxDomain: {

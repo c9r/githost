@@ -165,3 +165,110 @@ describe("REST's HTTP", () => {
     expect(notModified(new Request(ORIGIN), '"v7"')).toBe(false);
   });
 });
+
+describe("rate limits", () => {
+  const PIN = "/api/v3/repos/acceptance/pin";
+  const field = (body: unknown, name: string): unknown =>
+    typeof body === "object" && body !== null
+      ? Reflect.get(body, name)
+      : undefined;
+  const rateHeaders = (h: Headers) =>
+    Object.fromEntries(
+      [
+        "x-ratelimit-limit",
+        "x-ratelimit-remaining",
+        "x-ratelimit-used",
+        "x-ratelimit-reset",
+        "x-ratelimit-resource",
+        "retry-after",
+      ].map((n) => [n, h.get(n)]),
+    );
+
+  it("charges every authenticated request, a cached seal's too, and answers GitHub's headers", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    await call(w, "GET", PIN, { auth });
+    const before = w.sent.length;
+    const r = await call(w, "GET", PIN, { auth });
+    expect(r.status).toBe(200);
+    expect(
+      w.sent
+        .slice(before)
+        .filter((s) => s.to === "account")
+        .map((s) => [s.method, s.path]),
+    ).toEqual([["POST", "/rate/charge"]]);
+    expect(rateHeaders(r.headers)).toEqual({
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4999",
+      "x-ratelimit-used": "1",
+      "x-ratelimit-reset": "1700003600",
+      "x-ratelimit-resource": "core",
+      "retry-after": null,
+    });
+  });
+
+  it("refuses past the primary limit 403 and the secondary 429, in GitHub's words", async () => {
+    for (const [refused, status, message] of [
+      ["primary", 403, /^API rate limit exceeded for user ID \d+\./],
+      ["secondary", 429, /^You have exceeded a secondary rate limit\./],
+    ] as const) {
+      const w = fakeWorld({ rateRefused: refused });
+      const auth = "Bearer " + w.accounts.person.token;
+      await call(w, "GET", PIN, { auth });
+      const before = w.sent.length;
+      const r = await call(w, "GET", PIN, { auth });
+      expect(r.status, refused).toBe(status);
+      expect(String(field(r.body, "message"))).toMatch(message);
+      expect(String(field(r.body, "documentation_url"))).toContain(
+        "docs.github.com/rest/overview/rate-limits-for-the-rest-api",
+      );
+      expect(field(r.body, "status")).toBe(String(status));
+      expect(r.headers.get("retry-after")).toBe("30");
+      if (refused === "primary")
+        expect(r.headers.get("x-ratelimit-remaining")).toBe("0");
+      expect(w.sent.slice(before).some((s) => s.to === "repo")).toBe(false);
+    }
+  });
+
+  it("tells a stranger its address's limit, and what remains only once it's refused", async () => {
+    const w = fakeWorld({ anonAllow: 1 });
+    const ok = await call(w, "GET", PIN);
+    expect(ok.status).toBe(200);
+    expect(rateHeaders(ok.headers)).toMatchObject({
+      "x-ratelimit-limit": "60",
+      "x-ratelimit-remaining": null,
+      "x-ratelimit-used": null,
+      "x-ratelimit-resource": "core",
+    });
+    const over = await call(w, "GET", PIN);
+    expect(over.status).toBe(403);
+    expect(String(field(over.body, "message"))).toMatch(
+      /^API rate limit exceeded for your IP address\./,
+    );
+    expect(rateHeaders(over.headers)).toMatchObject({
+      "x-ratelimit-limit": "60",
+      "x-ratelimit-remaining": "0",
+      "x-ratelimit-used": "60",
+    });
+    expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
+  });
+
+  it("answers GET /rate_limit in GitHub's shape, charged nothing", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    await call(w, "GET", PIN, { auth });
+    const before = w.sent.length;
+    const r = await call(w, "GET", "/api/v3/rate_limit", { auth });
+    expect(r.status).toBe(200);
+    const core = { limit: 5000, used: 1, remaining: 4999, reset: 1700003600 };
+    expect(r.body).toEqual({
+      resources: {
+        core,
+        graphql: { limit: 5000, used: 0, remaining: 5000, reset: 1700003600 },
+      },
+      rate: core,
+    });
+    const [charge] = w.sent.slice(before).filter((s) => s.to === "account");
+    expect(charge?.body).toMatchObject({ meter: { cost: 0 } });
+  });
+});

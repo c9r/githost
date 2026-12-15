@@ -10,6 +10,7 @@
 //
 // Subrequests: the limiter (1, or 2 when a cached seal no longer opens), auth's verify on a cache
 // miss (≤1), auth's route (1).
+import { recordRate, refuseRate } from "../rest/rate-http.ts";
 import {
   createSignInLink,
   deleteSignInLink,
@@ -97,6 +98,14 @@ async function adminCaller(
       message: "API rate limit exceeded",
       retryAfter: who.retryAfter,
     });
+  if (who.kind === "over")
+    refuseRate(request, { kind: "account", id: who.principal?.id }, who.rate);
+  if (who.caller.rate !== null)
+    recordRate(
+      request,
+      { kind: "account", id: who.caller.principal.id },
+      who.caller.rate,
+    );
   const { principal } = who.caller;
   if (principal.kind !== "user" || principal.token !== null)
     throw new HttpError({

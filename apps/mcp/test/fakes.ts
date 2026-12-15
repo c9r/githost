@@ -5,6 +5,7 @@
 // committed test keys, so the claims mcp opens and nests are the ones production would carry.
 import { env } from "cloudflare:workers";
 import type { Verified } from "@githost/auth/credential";
+import type { State as RateState } from "@githost/lib/ratelimit";
 import type { D1Like } from "@githost/directory/read";
 import {
   getAuthClaims,
@@ -447,10 +448,13 @@ interface FakeWorld {
   readonly credentials: FakeLimiter;
   /** Subrequests a tool makes: calls to auth's Account, to repo (the Repo, Inbox and reads), and directory reads, in order. */
   repoCalls(): readonly Sent[];
+  /** The caller's calls to auth: verify, and a cached seal's rate charge at its Account. */
   authCalls(): readonly Sent[];
 }
 
 interface FakeOptions {
+  /** What an Account's POST /rate/charge says: refused, by which limit, or not (null, the default). */
+  readonly rateRefused?: RateState["refused"] | undefined;
   readonly inbox?: Responder | undefined;
   readonly reads?: Responder | undefined;
   readonly repo?: Responder | undefined;
@@ -460,6 +464,25 @@ interface FakeOptions {
 }
 
 const NO_CONTENT: Answer = { status: 204, body: null };
+
+/** The caller's rate charge at an Account, not a tool's call. */
+const isCharge = (s: Sent): boolean =>
+  s.to === "account" && s.method === "POST" && s.path === "/rate/charge";
+
+/** An Account's POST /rate/charge answer: 4,999 of 5,000 left, or refused as `refused` says. */
+function rateState(refused: RateState["refused"]): RateState {
+  const reset = 1_700_003_600;
+  const used = refused === "primary" ? 5000 : 1;
+  const bucket = { limit: 5000, used, remaining: 5000 - used, reset };
+  return {
+    core: bucket,
+    graphql: { limit: 5000, used: 0, remaining: 5000, reset },
+    web: { limit: 2000, used: 0, remaining: 2000, reset },
+    resource: "core",
+    refused,
+    retryAfter: refused === null ? 0 : 30,
+  };
+}
 
 function fakeWorld(options: FakeOptions = {}): FakeWorld {
   const sent: Sent[] = [];
@@ -479,7 +502,12 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       SessionDomain: env.SessionDomain,
       AuthService: fakeStub("auth", "", sent, (s) => fakeVerify(s, known)),
       AccountDomain: {
-        getByName: (name: string) => fakeStub("account", name, sent, account),
+        getByName: (name: string) =>
+          fakeStub("account", name, sent, (s) =>
+            s.method === "POST" && s.path === "/rate/charge"
+              ? { status: 200, body: rateState(options.rateRefused ?? null) }
+              : account(s),
+          ),
       },
       RepoDomain: {
         getByName: (name: string) => fakeStub("repo", name, sent, repo),
@@ -503,13 +531,13 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     repoCalls: () =>
       sent.filter(
         (s) =>
-          s.to === "account" ||
+          (s.to === "account" && !isCharge(s)) ||
           s.to === "repo" ||
           s.to === "inbox" ||
           s.to === "reads" ||
           s.to === "directory",
       ),
-    authCalls: () => sent.filter((s) => s.to === "auth"),
+    authCalls: () => sent.filter((s) => s.to === "auth" || isCharge(s)),
   };
 }
 
