@@ -475,6 +475,49 @@ async function fakeSignInLinks(s: Sent): Promise<Answer> {
   return { status: 204, body: null };
 }
 
+/** auth's `/service/signin/{settings,instance,invites}`: an administrator's, as auth answers them. */
+async function fakeSignInSettings(s: Sent): Promise<Answer> {
+  const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "admin" });
+  if (isAnswer(opened)) return opened;
+  const acting = opened.claims.kind === "service" ? opened.claims.acting : null;
+  if (acting?.kind !== "for" || !SITE_ADMINS.has(acting.id))
+    return { status: 403, body: { message: "Must be a site administrator" } };
+  if (s.method === "GET")
+    return {
+      status: 200,
+      body: {
+        name: "githost",
+        join: "invite",
+        domains: [],
+        verifiedEmail: true,
+        claimed: null,
+        invites: [
+          {
+            email: "used@example.com",
+            invitedBy: acting.id,
+            createdAt: 1,
+            usedBy: 999_999,
+            usedAt: 2,
+          },
+        ],
+        providers: [],
+      },
+    };
+  if (s.path === "/service/signin/invites") {
+    const restored = field(s.body, "restored");
+    return {
+      status: 201,
+      body: {
+        email: field(s.body, "email"),
+        ...(typeof restored === "object" && restored !== null
+          ? restored
+          : { invitedBy: acting.id, createdAt: 3, usedBy: null, usedAt: null }),
+      },
+    };
+  }
+  return { status: 200, body: s.body };
+}
+
 /** auth's `/service/site-admin`: S(api, admin) acting `for` the caller; 204 for a site administrator. */
 async function fakeSiteAdmin(s: Sent): Promise<Answer> {
   const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "admin" });
@@ -496,6 +539,12 @@ async function fakeAuth(
     return await fakeAcceptanceAgent(s);
   if (s.path.startsWith("/service/signin/links"))
     return await fakeSignInLinks(s);
+  if (
+    s.path === "/service/signin/settings" ||
+    s.path === "/service/signin/instance" ||
+    s.path === "/service/signin/invites"
+  )
+    return await fakeSignInSettings(s);
   if (s.method === "GET" && s.path === "/service/site-admin")
     return await fakeSiteAdmin(s);
   if (s.method === "POST" && s.path === "/service/accounts") {
