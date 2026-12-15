@@ -311,6 +311,35 @@ const memberLeft = {
   match: [],
 } satisfies Fixture<Agents.MemberLeftBody, null>;
 
+const rebuild = {
+  name: "a site administrator restores a person's agent from a backup, its grant to come",
+  method: "POST",
+  route: "/agents/restore",
+  path: "/agents/restore",
+  account: "person",
+  caller: { kind: "service", iss: "api", purpose: "admin", for: "admin" },
+  body: {
+    name: "builder",
+    displayName: "Builder",
+    creator: "mona",
+    grant: "pending",
+    token: false,
+  },
+  status: 201,
+  answer: {
+    agent: {
+      accountId: ACCOUNTS.agent + 1,
+      ownerId: ACCOUNTS.person,
+      name: "builder",
+      login: "mona/builder",
+      revoked: false,
+    },
+    token: null,
+    report: { creator: "ok", grant: "pending" },
+  },
+  match: ["token", "report"],
+} satisfies Fixture<Agents.RebuildBody, Agents.Rebuilt>;
+
 const AGENTS_FIXTURES = {
   adopt,
   memberLeft,
@@ -321,6 +350,7 @@ const AGENTS_FIXTURES = {
   create,
   createTaken,
   createElsewhere,
+  rebuild,
   list,
   retire,
   child,

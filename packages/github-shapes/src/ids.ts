@@ -18,6 +18,7 @@ const PREFIX = {
   CheckSuite: "CS",
   StatusContext: "SC",
   WorkflowRun: "WFR",
+  Artifact: "AR",
   Workflow: "W",
   Ref: "REF",
   MergeQueue: "MQ",

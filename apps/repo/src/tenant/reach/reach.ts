@@ -460,6 +460,12 @@ interface TeamMembersAnswer {
   readonly next: number | null;
 }
 
+/** `GET /reach/teams/by-slug/:slug`: the team, and whether `?account=` is on it (null when not asked). */
+interface TeamNamedAnswer {
+  readonly team: Team;
+  readonly onTeam: boolean | null;
+}
+
 /** `GET /reach/repos/:repoId/teams`: the teams granted a repository, and their roles. */
 interface RepoTeamsAnswer {
   readonly teams: readonly (Team & { readonly role: Role })[];
@@ -471,6 +477,7 @@ export type {
   MembersQuery,
   TeamCreate,
   TeamMembersAnswer,
+  TeamNamedAnswer,
   RepoTeamsAnswer,
   PageQuery,
   MembersAnswer,

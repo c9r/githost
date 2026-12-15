@@ -13,8 +13,10 @@ import type {
 import { importIssuerKeys, openClaims } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
+import type * as Ci from "../src/ci/ci.ts";
 import type * as Dispatch from "../src/ci/ci-dispatch.ts";
 import type { LogGet, LogPut } from "../src/ci/ci-service.ts";
+import * as CiArtifactsOps from "../src/ci/ci-artifacts-ops.ts";
 import * as CiControlOps from "../src/ci/ci-control-ops.ts";
 import * as CiDispatchOps from "../src/ci/ci-dispatch-ops.ts";
 import * as CiDispatchSql from "../src/ci/ci-dispatch-sql.ts";
@@ -23,6 +25,7 @@ import * as CiJobsOps from "../src/ci/ci-jobs-ops.ts";
 import type * as Issues from "../src/issues/issues.ts";
 import * as CiLogsOps from "../src/ci/ci-logs-ops.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
+import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
@@ -64,6 +67,9 @@ interface World {
   /** What the Runner answers next: taken unless set. */
   runner: Dispatch.Sent;
   admit: Tenant.Admitted;
+  /** The plan's reservations asked (cache entries), and what the Tenant answers next. */
+  readonly reserves: Usage.ReserveBody[];
+  reserve: Tenant.Reserved;
 }
 
 /** A directory whose only use here is logins: anything else is a mistake in the test. */
@@ -101,6 +107,8 @@ async function world(): Promise<World> {
     repoId,
     runner: { kind: "taken" },
     admit: { ok: true },
+    reserves: [],
+    reserve: { ok: true, reservationId: "res-1" },
   };
   await runInDurableObject(stub, (instance: RepoDomain) => {
     instance.ports = {
@@ -127,7 +135,10 @@ async function world(): Promise<World> {
               })
             : Promise.reject(new Error("no role reads here")),
         grant: () => Promise.reject(new Error("no grant reads here")),
-        reserve: () => Promise.reject(new Error("no reserves here")),
+        reserve: (_t, body) => {
+          w.reserves.push(body);
+          return Promise.resolve(w.reserve);
+        },
         chargeCi: (_t, body) => {
           w.charges.push(body);
           return Promise.resolve();
@@ -2393,5 +2404,528 @@ describe("a fork's runs", () => {
       jobs: [],
       cancelled: true,
     });
+  });
+
+  it("sends the variables as they stand with each dispatch, and a run's secrets only in its registration answer", async () => {
+    const w = await world();
+    await runInDurableObject(w.stub, async (instance: RepoDomain) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("not constructed");
+      CiSecretsOps.putVariable(
+        context,
+        undefined,
+        { name: "region", value: "eu" },
+        1,
+      );
+      await CiSecretsOps.putSecret(context, "token", { value: "s3cr3t" }, 1);
+    });
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await step(w);
+    expect(w.sent[0]?.vars).toEqual({ REGION: "eu" });
+    expect(JSON.stringify(w.sent[0])).not.toContain("s3cr3t");
+    const id = await runInDurableObject(
+      w.stub,
+      (_i: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ id: string }>("SELECT dispatch_id AS id FROM ci_dispatches")
+          .one().id,
+    );
+    const seal = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "dispatch", repoId: w.repoId, dispatch: id },
+    });
+    const made = await w.stub.fetch(
+      "https://repo/ci/dispatches/" + id + "/runs",
+      {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + seal,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          workflowPath: ".github/workflows/ci.yml",
+          workflowName: "CI",
+          jobs: [{ key: "build", name: "build" }],
+        }),
+      },
+    );
+    expect(made.status).toBe(201);
+    expect(await made.json()).toMatchObject({ secrets: { TOKEN: "s3cr3t" } });
+    // A fork's pull gets none.
+    await runInDurableObject(w.stub, async (instance: RepoDomain) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("not constructed");
+      expect(await CiSecretsOps.secretsForRun(context, true)).toEqual({});
+    });
+  });
+});
+
+describe("the dependency cache", () => {
+  const V = "c".repeat(64);
+  const ownerSeal = async (): Promise<string> =>
+    "Bearer " +
+    (await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        kind: "user",
+        id: OWNER,
+        login: "acme",
+        owner: null,
+        chain: [],
+        token: null,
+        grantVersion: null,
+        session: null,
+      },
+    }));
+
+  it("reserves against the plan, uploads through RepoService, restores by key or prefix, and deletes", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const base =
+      "https://repo/ci/" +
+      String(w.repoId) +
+      "/dispatches/" +
+      r.id +
+      "/jobs/" +
+      String(r.build) +
+      "/caches";
+    const door = (
+      path: string,
+      method: string,
+      body?: string,
+      headers: Record<string, string> = {},
+    ) =>
+      handleRepoService(
+        new Request(base + path, {
+          method,
+          headers: { authorization: "Bearer " + r.seal, ...headers },
+          ...(body === undefined ? {} : { body }),
+        }),
+        env,
+        {},
+      );
+    const made = await door(
+      "",
+      "POST",
+      JSON.stringify({ key: "npm-linux-1", version: V, size: 5 }),
+    );
+    expect(made.status, await made.clone().text()).toBe(201);
+    const up = await made.json<{ cacheId: number; uploadId: string }>();
+    expect(w.reserves).toEqual([
+      { repoId: w.repoId, bytes: 5, use: "cache-entry" },
+    ]);
+    // A part outside the reservation is refused; the one part is taken.
+    const put = (n: number, body: string) =>
+      door("/" + String(up.cacheId) + "/parts/" + String(n), "PUT", body, {
+        "x-githost-upload-id": up.uploadId,
+        "content-length": String(body.length),
+      });
+    expect((await put(2, "hello")).status).toBe(413);
+    const part = await put(1, "hello");
+    expect(part.status, await part.clone().text()).toBe(200);
+    const { etag } = await part.json<{ etag: string }>();
+    const done = await door(
+      "/" + String(up.cacheId) + "/complete",
+      "POST",
+      JSON.stringify({
+        uploadId: up.uploadId,
+        parts: [{ partNumber: 1, etag }],
+      }),
+    );
+    expect(done.status, await done.clone().text()).toBe(200);
+    // Restored by a restore key's prefix, then read whole.
+    const found = await door(
+      "/lookup",
+      "POST",
+      JSON.stringify({ keys: ["npm-other", "npm-linux-"], version: V }),
+    );
+    expect(await found.json()).toMatchObject({
+      hit: { id: up.cacheId, key: "npm-linux-1", exact: false, size: 5 },
+    });
+    const got = await door("/" + String(up.cacheId), "GET");
+    expect(got.status).toBe(200);
+    expect(await got.text()).toBe("hello");
+    // GitHub's side: listed, measured, deleted by key.
+    const seal = await ownerSeal();
+    const call = (path: string, method = "GET", body?: unknown) =>
+      w.stub.fetch("https://repo" + path, {
+        method,
+        headers: { authorization: seal },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    expect(await (await call("/ci/caches")).json()).toMatchObject({
+      totalCount: 1,
+      caches: [{ id: up.cacheId, ref: "refs/heads/main", sizeInBytes: 5 }],
+    });
+    expect(await (await call("/ci/caches/usage")).json()).toEqual({
+      activeCachesSizeInBytes: 5,
+      activeCachesCount: 1,
+    });
+    const policy = await call("/ci/caches/policy", "PUT", { bytes: 8 });
+    expect(await policy.json()).toEqual({ maxBytes: 8 });
+    const del = await call("/ci/caches?key=npm-linux-1", "DELETE");
+    expect(await del.json()).toMatchObject({ remaining: 0 });
+    expect(await (await call("/ci/caches")).json()).toMatchObject({
+      totalCount: 0,
+    });
+    expect(
+      (
+        await door(
+          "/lookup",
+          "POST",
+          JSON.stringify({ keys: ["npm-linux-1"], version: V }),
+        )
+      ).status,
+    ).toBe(200);
+  });
+
+  it("evicts the oldest entries past the cap, refuses one larger than the cap or the plan, and releases an aborted one", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const seal = await ownerSeal();
+    await w.stub.fetch("https://repo/ci/caches/policy", {
+      method: "PUT",
+      headers: { authorization: seal },
+      body: JSON.stringify({ bytes: 10 }),
+    });
+    const repo = (path: string, body: unknown) =>
+      w.stub.fetch(
+        "https://repo/ci/dispatches/" +
+          r.id +
+          "/jobs/" +
+          String(r.build) +
+          "/caches" +
+          path,
+        {
+          method: "POST",
+          headers: { authorization: "Bearer " + r.seal },
+          body: JSON.stringify(body),
+        },
+      );
+    const land = async (key: string, size: number): Promise<number> => {
+      const res = await repo("", { key, version: V, size });
+      expect(res.status, await res.clone().text()).toBe(201);
+      const { cacheId } = await res.json<{ cacheId: number }>();
+      const path = "/" + String(cacheId);
+      expect(
+        (await repo(path + "/upload", { uploadId: "u" + key })).status,
+      ).toBe(200);
+      const done = await repo(path + "/complete", {
+        uploadId: "u" + key,
+        size,
+      });
+      expect(done.status, await done.clone().text()).toBe(200);
+      return cacheId;
+    };
+    const first = await land("a", 6);
+    await land("b", 3);
+    // c needs 4 of 10 with 9 held: a, the least recently used, goes.
+    await land("c", 4);
+    const listed = await (
+      await w.stub.fetch(
+        "https://repo/ci/caches?sort=created_at&direction=asc",
+        {
+          headers: { authorization: seal },
+        },
+      )
+    ).json<Ci.Caches>();
+    expect(listed.caches.map((c) => c.key)).toEqual(["b", "c"]);
+    expect(listed.caches.some((c) => c.id === first)).toBe(false);
+    // Larger than the cap: 413, and the plan's hold released.
+    expect((await repo("", { key: "d", version: V, size: 11 })).status).toBe(
+      413,
+    );
+    // The plan refuses: 403 with its message.
+    w.reserve = {
+      ok: false,
+      reason: "over-limit",
+      message: "over the plan's storage",
+    };
+    const refused = await repo("", { key: "e", version: V, size: 1 });
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toContain("over the plan's storage");
+    w.reserve = { ok: true, reservationId: "res-2" };
+    // An aborted upload holds nothing.
+    const held = await repo("", { key: "f", version: V, size: 2 });
+    const { cacheId } = await held.json<{ cacheId: number }>();
+    expect((await repo("/" + String(cacheId) + "/abort", {})).status).toBe(200);
+    const usage = await (
+      await w.stub.fetch("https://repo/ci/caches/usage", {
+        headers: { authorization: seal },
+      })
+    ).json<Ci.CacheUsage>();
+    expect(usage).toEqual({ activeCachesSizeInBytes: 7, activeCachesCount: 2 });
+  });
+});
+
+describe("artifacts", () => {
+  /** The owner's own claims, as a reader of the private repository. */
+  const ownerToken = (): Promise<string> =>
+    testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        kind: "user",
+        id: OWNER,
+        login: "acme",
+        owner: null,
+        chain: [],
+        token: null,
+        grantVersion: null,
+        session: null,
+      },
+    });
+
+  /** RepoService, on `token`'s claims. */
+  const service = (
+    w: World,
+    method: string,
+    path: string,
+    token: string | null,
+    init: { body?: string; headers?: Record<string, string> } = {},
+  ): Promise<Response> =>
+    handleRepoService(
+      new Request("https://repo/ci/" + String(w.repoId) + path, {
+        method,
+        headers: {
+          ...(token === null ? {} : { authorization: "Bearer " + token }),
+          ...init.headers,
+        },
+        ...(init.body === undefined ? {} : { body: init.body }),
+      }),
+      env,
+    );
+
+  it("uploads through RepoService as one multipart upload, lists, serves its ZIP, and deletes", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const jobPath =
+      "/dispatches/" + r.id + "/jobs/" + String(r.build) + "/artifacts";
+    const bytes = "PK\u0003\u0004 an artifact";
+    const started = await service(w, "POST", jobPath, r.seal, {
+      body: JSON.stringify({
+        name: "dist",
+        size: bytes.length,
+        digest: "",
+        overwrite: false,
+      }),
+    });
+    expect(started.status, await started.clone().text()).toBe(201);
+    const s = await started.json<{
+      artifactId: number;
+      uploadId: string;
+      partSize: number;
+    }>();
+    expect(s.partSize).toBe(CiArtifactsOps.ARTIFACT_PART);
+    expect(w.reserves).toEqual([
+      { repoId: w.repoId, bytes: bytes.length, use: "artifact" },
+    ]);
+    const at = jobPath + "/" + String(s.artifactId);
+    // Another upload id than the artifact's own is refused.
+    const wrong = await service(w, "PUT", at + "/parts/1", r.seal, {
+      body: bytes,
+      headers: {
+        "x-githost-upload-id": "not-it",
+        "content-length": String(bytes.length),
+      },
+    });
+    expect(wrong.status).toBe(403);
+    const part = await service(w, "PUT", at + "/parts/1", r.seal, {
+      body: bytes,
+      headers: {
+        "x-githost-upload-id": s.uploadId,
+        "content-length": String(bytes.length),
+      },
+    });
+    expect(part.status, await part.clone().text()).toBe(200);
+    const uploaded = await part.json<{ partNumber: number; etag: string }>();
+    // Not listed until complete.
+    const owner = await ownerToken();
+    const list = async () =>
+      (
+        await w.stub.fetch("https://repo/ci/artifacts?run=" + String(r.runId), {
+          headers: { authorization: "Bearer " + owner },
+        })
+      ).json<{
+        total: number;
+        artifacts: { artifactId: number; name: string; bytes: number }[];
+      }>();
+    expect((await list()).total).toBe(0);
+    const done = await service(w, "POST", at + "/complete", r.seal, {
+      body: JSON.stringify({ uploadId: s.uploadId, parts: [uploaded] }),
+    });
+    expect(done.status, await done.clone().text()).toBe(200);
+    expect(await list()).toMatchObject({
+      total: 1,
+      artifacts: [
+        { artifactId: s.artifactId, name: "dist", bytes: bytes.length },
+      ],
+    });
+    const zip = await service(
+      w,
+      "GET",
+      "/artifacts/" + String(s.artifactId) + "/zip",
+      owner,
+    );
+    expect(zip.status, await zip.clone().text()).toBe(200);
+    expect(zip.headers.get("content-length")).toBe(String(bytes.length));
+    expect(await zip.text()).toBe(bytes);
+    // A stranger can't read a private repository's artifacts.
+    expect(
+      (
+        await service(
+          w,
+          "GET",
+          "/artifacts/" + String(s.artifactId) + "/zip",
+          null,
+        )
+      ).status,
+    ).not.toBe(200);
+    // Its expiry was queued as it was reserved; past it, it lists as expired and its ZIP is 410.
+    const queued = await withAccess(
+      w,
+      (a) =>
+        a.context.sql
+          .exec<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM actor_queue WHERE type = 'ci/expire-artifacts'",
+          )
+          .one().n,
+    );
+    expect(queued).toBe(1);
+    await withAccess(w, (a) => {
+      a.context.sql.exec(
+        "UPDATE ci_artifacts SET expires_at = 1 WHERE artifact_id = ?",
+        s.artifactId,
+      );
+      expect(CiArtifactsOps.expireArtifacts(a.context, Date.now())).toBe(false);
+    });
+    const expired = await w.stub.fetch(
+      "https://repo/ci/artifacts/" + String(s.artifactId),
+      {
+        headers: { authorization: "Bearer " + owner },
+      },
+    );
+    expect(await expired.json()).toMatchObject({ state: "expired" });
+    expect(
+      (
+        await service(
+          w,
+          "GET",
+          "/artifacts/" + String(s.artifactId) + "/zip",
+          owner,
+        )
+      ).status,
+    ).toBe(410);
+    const gone = await w.stub.fetch(
+      "https://repo/ci/artifacts/" + String(s.artifactId),
+      {
+        method: "DELETE",
+        headers: { authorization: "Bearer " + owner },
+      },
+    );
+    expect(gone.status, await gone.clone().text()).toBe(204);
+    expect((await list()).total).toBe(0);
+  });
+
+  it("checks the name, the size, the plan, a run's 500 and a name's clash at the start, and a part's size", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const jobPath =
+      "/dispatches/" + r.id + "/jobs/" + String(r.build) + "/artifacts";
+    const start = (body: unknown) =>
+      service(w, "POST", jobPath, r.seal, { body: JSON.stringify(body) });
+    expect((await start({ name: "a/b", size: 1 })).status).toBe(400);
+    expect((await start({ name: "", size: 1 })).status).toBe(400);
+    expect((await start({ name: "ok", size: 0 })).status).toBe(400);
+    expect(
+      (await start({ name: "ok", size: CiArtifactsOps.MAX_ARTIFACT + 1 }))
+        .status,
+    ).toBe(400);
+    expect(
+      (await start({ name: "ok", size: 1, retentionDays: -1 })).status,
+    ).toBe(400);
+    expect(w.reserves).toHaveLength(0);
+    // The owner's plan has no room: 403, and nothing reserved here.
+    w.reserve = { ok: false, reason: "over-limit", message: "no room" };
+    const full = await start({ name: "ok", size: 1 });
+    expect(full.status).toBe(403);
+    w.reserve = { ok: true, reservationId: "res-1" };
+    const count = () =>
+      runInDurableObject(
+        w.stub,
+        (_i: RepoDomain, state: DurableObjectState) =>
+          state.storage.sql
+            .exec<{ n: number }>("SELECT COUNT(*) AS n FROM ci_artifacts")
+            .one().n,
+      );
+    expect(await count()).toBe(0);
+    // A ready one by the name: 409 unless overwrite.
+    await runInDurableObject(
+      w.stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "INSERT INTO ci_artifacts (repo_id, run_id, attempt, job_id, name, bytes, state, created_at, updated_at, expires_at) VALUES (?, ?, 1, ?, 'dist', 1, 'ready', 0, 0, ?)",
+          w.repoId,
+          r.runId,
+          r.build,
+          Date.now() + 86_400_000,
+        );
+      },
+    );
+    expect((await start({ name: "dist", size: 1 })).status).toBe(409);
+    expect(
+      (await start({ name: "dist", size: 1, overwrite: true })).status,
+    ).toBe(201);
+    // A run holds at most 500.
+    await runInDurableObject(
+      w.stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        for (let i = 0; i < CiArtifactsOps.MAX_RUN_ARTIFACTS - 2; i++)
+          state.storage.sql.exec(
+            "INSERT INTO ci_artifacts (repo_id, run_id, attempt, job_id, name, bytes, state, created_at, updated_at, expires_at) VALUES (?, ?, 1, ?, ?, 1, 'uploading', 0, 0, ?)",
+            w.repoId,
+            r.runId,
+            r.build,
+            "n" + String(i),
+            Date.now() + 86_400_000,
+          );
+      },
+    );
+    const over = await start({ name: "one-more", size: 1 });
+    expect(over.status, await over.clone().text()).toBe(409);
+    expect(await over.text()).toContain("500");
+    // A part past ARTIFACT_PART: 413 before any call.
+    const big = await service(w, "PUT", jobPath + "/1/parts/1", r.seal, {
+      headers: {
+        "x-githost-upload-id": "u",
+        "content-length": String(CiArtifactsOps.ARTIFACT_PART + 1),
+      },
+      body: "x",
+    });
+    expect(big.status).toBe(413);
+    const zeroPart = await service(w, "PUT", jobPath + "/1/parts/0", r.seal, {
+      headers: { "x-githost-upload-id": "u" },
+      body: "x",
+    });
+    expect(zeroPart.status).toBe(400);
+    // A step summary: at most 1 MiB (413 before any call), else noted and stored.
+    const summaryPath =
+      "/dispatches/" + r.id + "/jobs/" + String(r.build) + "/summary";
+    const huge = await service(w, "PUT", summaryPath, r.seal, {
+      headers: { "content-length": String(CiArtifactsOps.MAX_SUMMARY + 1) },
+      body: "x",
+    });
+    expect(huge.status).toBe(413);
+    const summary = await service(w, "PUT", summaryPath, r.seal, {
+      headers: { "content-length": "7" },
+      body: "# done\n",
+    });
+    expect(summary.status, await summary.clone().text()).toBe(201);
+    const stored = await env.packs.get(
+      "ci/r" + String(w.repoId) + "/summaries/" + String(r.build),
+    );
+    expect(await stored?.text()).toBe("# done\n");
   });
 });

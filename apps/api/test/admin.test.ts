@@ -933,6 +933,190 @@ describe("an administrator's restored sign-in identity (POST /api/admin/accounts
   });
 });
 
+describe("an administrator's revoke of an account (DELETE /api/principals/:name/token)", () => {
+  it("asks auth whether the caller administers, finds the account, then its Account's POST /revoke on the caller's seal: 204", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const person = await call(w, "DELETE", "/api/principals/Mona/token", {
+      auth,
+    });
+    expect(person.status).toBe(204);
+    expect(w.sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["auth", "POST", "/service/credentials/verify"],
+      ["auth", "GET", "/service/site-admin"],
+      ["directory", expect.any(String), expect.any(String)],
+      ["account", "POST", "/revoke"],
+    ]);
+    expect(w.sent[3]?.name).toBe("a101");
+
+    // An agent by `owner%2Fname`.
+    const agent = await call(
+      w,
+      "DELETE",
+      "/api/principals/" + encodeURIComponent("acceptance-agents/w") + "/token",
+      { auth },
+    );
+    expect(agent.status).toBe(204);
+    expect(w.sent.at(-1)?.name).toBe("a" + String(2 ** 40 + 1));
+  });
+
+  it("answers 404 for no such account, without asking any Account", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    for (const name of ["nobody", "acceptance-agents%2Fgone", "a%2Fb%2Fc"]) {
+      const r = await call(w, "DELETE", "/api/principals/" + name + "/token", {
+        auth,
+      });
+      expect(r.status, name).toBe(404);
+    }
+    expect(w.sent.some((s) => s.path === "/revoke")).toBe(false);
+  });
+
+  it("is for site administrators only: 403 for a person, an agent or a connector, 401 for none, never reaching the Account", async () => {
+    const w = fakeWorld();
+    for (const who of ["person", "agent", "connector"] as const) {
+      const r = await call(w, "DELETE", "/api/principals/mona/token", {
+        auth: "Bearer " + w.accounts[who].token,
+      });
+      expect(r.status, who).toBe(403);
+    }
+    const none = await call(w, "DELETE", "/api/principals/mona/token", {});
+    expect(none.status).toBe(401);
+    expect(w.sent.some((s) => s.path === "/revoke")).toBe(false);
+  });
+
+  it("answers 405 for another method, 404 for another path", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    expect(
+      (await call(w, "GET", "/api/principals/mona/token", { auth })).status,
+    ).toBe(405);
+    expect(
+      (await call(w, "DELETE", "/api/principals/mona", { auth })).status,
+    ).toBe(404);
+  });
+});
+
+describe("an administrator's restored agent grant (PUT /api/admin/accounts/:login/grant)", () => {
+  const W =
+    "/api/admin/accounts/" +
+    encodeURIComponent("acceptance-agents/w") +
+    "/grant";
+  const GRANT = {
+    permissions: { contents: "write", issues: "read" },
+    repositories: ["Acceptance/Pin"],
+    refs: ["main"],
+    paths: ["docs/"],
+    expires_at: "2099-01-01T00:00:00.000Z",
+  };
+
+  it("resolves its repositories here, then the agent's Account sets it with S(api, admin)", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "PUT", W, {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { grant: GRANT },
+    });
+    expect([r.status, r.body]).toEqual([
+      200,
+      {
+        login: "acceptance-agents/w",
+        grant: {
+          permissions: { contents: "write", issues: "read" },
+          repositories: ["acceptance/pin"],
+          refs: ["refs/heads/main"],
+          paths: ["docs/"],
+          expires_at: "2099-01-01T00:00:00.000Z",
+        },
+      },
+    ]);
+    expect(w.sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["auth", "POST", "/service/credentials/verify"],
+      ["auth", "GET", "/service/site-admin"],
+      ["directory", expect.any(String), expect.any(String)],
+      ["directory", expect.any(String), expect.any(String)],
+      ["account", "PUT", "/grant"],
+    ]);
+    const set = w.sent[4];
+    if (set === undefined) throw new Error("no call");
+    expect(set.name).toBe("a" + String(2 ** 40 + 1));
+    expect(set.body).toEqual({
+      grant: {
+        scopes: { contents: "write", issues: "read" },
+        repos: [501],
+        refs: ["refs/heads/main"],
+        paths: ["docs/"],
+        expiresAt: Date.parse("2099-01-01T00:00:00.000Z"),
+      },
+    });
+    expect(await claimAt(set, "auth")).toEqual({
+      iss: "api",
+      purpose: "admin",
+      acting: "for",
+    });
+  });
+
+  it("takes repositories all with no repository lookup", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "PUT", W, {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { grant: { permissions: {}, repositories: "all" } },
+    });
+    expect(r.status).toBe(200);
+    expect(w.sent.filter((s) => s.to === "directory")).toHaveLength(1);
+  });
+
+  it("answers the Account's 409 for a grant set already, 404 for no such agent, 422 for none or a repository not here", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const r = encodeURIComponent("acceptance-agents/r");
+    expect(
+      (
+        await call(w, "PUT", "/api/admin/accounts/" + r + "/grant", {
+          auth,
+          body: { grant: GRANT },
+        })
+      ).status,
+    ).toBe(409);
+    for (const login of ["mona", encodeURIComponent("acceptance-agents/gone")])
+      expect(
+        (
+          await call(w, "PUT", "/api/admin/accounts/" + login + "/grant", {
+            auth,
+            body: { grant: GRANT },
+          })
+        ).status,
+        login,
+      ).toBe(404);
+    for (const body of [
+      {},
+      { grant: null },
+      { grant: { permissions: "all" } },
+      { grant: { permissions: { contents: "admin" } } },
+      { grant: { permissions: {}, repositories: ["nope"] } },
+      { grant: { permissions: {}, refs: [] } },
+      { grant: { permissions: {}, paths: ["../x"] } },
+      { grant: { permissions: {}, expires_at: "2000-01-01" } },
+      { grant: { ...GRANT, repositories: ["acceptance/gone"] } },
+    ])
+      expect(
+        (await call(w, "PUT", W, { auth, body })).status,
+        JSON.stringify(body),
+      ).toBe(422);
+  });
+
+  it("is for site administrators on a full credential: 403 for a person, an agent or a fine-grained token", async () => {
+    const w = fakeWorld();
+    for (const who of ["person", "agent", "connector"] as const) {
+      const r = await call(w, "PUT", W, {
+        auth: "Bearer " + w.accounts[who].token,
+        body: { grant: GRANT },
+      });
+      expect(r.status, who).toBe(403);
+    }
+    expect(w.sent.some((s) => s.path === "/grant")).toBe(false);
+  });
+});
+
 describe("an account as a backup carries it (B-17..B-20)", () => {
   it("reads a person whole: profile, rate caps and sign-in identities", async () => {
     const w = fakeWorld();

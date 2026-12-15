@@ -178,7 +178,8 @@ for (const e of events) {
   if (t) counts.set(t[0], { words: t, n: (counts.get(t[0])?.n ?? 0) + 1 });
 }
 const everywhere = (a?.siteAdmin ?? person?.siteAdmin) === true;
-// An agent's repositories, where its home lists them to the viewer (gap agent-repos), or a person's.
+// An agent's repositories, where its home lists them to the viewer (its own, its chain and its
+// home's owners), or a person's.
 const repoTally: Tally | null = a !== null ? (a.repos !== null ? (a.repoCount.more ? atLeast(a.repoCount.n) : exactly(a.repoCount.n)) : null) : person !== null ? (person.first.next !== null ? atLeast(person.first.rows.length) : exactly(person.first.rows.length)) : null;
 const repoCount = repoTally === null ? null : `${repoTally.n}${repoTally.exact ? "" : "+"}`;
 // Only what the viewer reads is listed (a person's grants elsewhere: only to them, gap person-repos).
@@ -190,7 +191,7 @@ const tabs = [
   ...(sess !== null ? [{ label: "Sessions", href: sessionsPath(name), icon: "history" as const, current: tab === "sessions", count: null }] : []),
 ];
 const revoked = a?.revoked === true;
-const labels = [...(everywhere ? [{ text: "administrator" }] : []), ...(revoked ? [{ text: "revoked", variant: "danger" as const }] : [])];
+const labels = [...(everywhere ? [{ text: "administrator" }] : []), ...(revoked ? [{ text: "Revoked", variant: "danger" as const }] : [])];
 const ROLE: Record<string, string> = { read: "Reads", triage: "Triages", write: "Writes", maintain: "Maintains", admin: "Administers" };
 const ROLE_NAME: Record<string, string> = { read: "Read", triage: "Triage", write: "Write", maintain: "Maintain", admin: "Admin" };
 const creds = `${tabPath()}#credentials`;
@@ -227,7 +228,7 @@ const who = short;
     {a?.creator && a.creator !== agentPerson && <><dt>Made by</dt><dd><a href={profilePath(a.creator)}>{a.creator}</a></dd></>}
     {a && a.chain.some((l) => l !== agentPerson) && <><dt>Limited to</dt><dd>what {a.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
-  {sess !== null && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess.usage} budget={budget} canAct={canAct} canFund={canFund} />}
+  {(sess !== null || revoked) && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess?.usage ?? null} budget={budget} canAct={canAct} canFund={canFund} revoked={revoked ? { restore: restoreAt } : null} />}
   {a?.stopped && (
     <Flash variant="attention" title="Stopped." class="profile-flash">
       Its creator left {a.stopped.org}, so {who} can do nothing there. An owner of {a.stopped.org} can adopt it to bring it back.

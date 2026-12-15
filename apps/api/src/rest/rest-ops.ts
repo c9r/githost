@@ -303,6 +303,62 @@ async function getOrgTeams(call: RestCall, login: string): Promise<Response> {
   return pageResponse(deps.origin, call.url, page);
 }
 
+/** @route GET /api/v3/orgs/:org/members/:username */
+async function getOrgMember(
+  call: RestCall,
+  login: string,
+  username: string,
+): Promise<Response> {
+  await Orgs.orgMember(await depsOf(call), login, username);
+  return new Response(null, { status: 204 });
+}
+
+/** @route GET /api/v3/orgs/:org/memberships/:username */
+async function getOrgMembership(
+  call: RestCall,
+  login: string,
+  username: string,
+): Promise<Response> {
+  return json(await Orgs.orgMembership(await depsOf(call), login, username));
+}
+
+/** @route GET /api/v3/orgs/:org/teams/:team_slug */
+async function getOrgTeam(
+  call: RestCall,
+  login: string,
+  slug: string,
+): Promise<Response> {
+  return json(await Orgs.orgTeam(await depsOf(call), login, slug));
+}
+
+/** @route GET /api/v3/orgs/:org/teams/:team_slug/members */
+async function getOrgTeamMembers(
+  call: RestCall,
+  login: string,
+  slug: string,
+): Promise<Response> {
+  const deps = await depsOf(call);
+  const page = await Orgs.orgTeamMembers(
+    deps,
+    login,
+    slug,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route GET /api/v3/orgs/:org/teams/:team_slug/memberships/:username */
+async function getOrgTeamMembership(
+  call: RestCall,
+  login: string,
+  slug: string,
+  username: string,
+): Promise<Response> {
+  return json(
+    await Orgs.orgTeamMembership(await depsOf(call), login, slug, username),
+  );
+}
+
 /** @route GET /api/v3/repos/:owner/:repo */
 async function getRepo(
   call: RestCall,
@@ -401,8 +457,13 @@ export {
   depsOf,
   originOf,
   getOrg,
+  getOrgMember,
   getOrgMembers,
+  getOrgMembership,
   getOrgRepos,
+  getOrgTeam,
+  getOrgTeamMembers,
+  getOrgTeamMembership,
   getOrgTeams,
   getRepo,
   getRateLimit,

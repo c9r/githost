@@ -9,6 +9,7 @@
 // engine 1, commitFiles ≤ 9: ≤ 12.
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as RecordOps from "./record-ops.ts";
 import * as RecordSchema from "./record-schema.ts";
 import * as RecordSql from "./record-sql.ts";
 import * as ViewsFile from "./record-views-file.ts";
@@ -65,6 +66,13 @@ async function readViews(
   answer: CanAnswer,
   project: string,
 ): Promise<Record_.Views> {
+  // A repository with no record yet (an empty one, before its first push) has no issue folder to
+  // hold views: none, as a project with no views.yaml reads. Only a save needs the folder (422).
+  if (RecordOps.issuesFolderOf(access.context.sql) === null) {
+    if (project !== "")
+      RecordWrites.fail(404, "not-found", `no project at ${project}`);
+    return { project, source: null, own: "", views: [], warnings: [] };
+  }
   const { own, nearest } = await readChain(access, answer, project);
   if (nearest === undefined)
     return { project, source: null, own, views: [], warnings: [] };

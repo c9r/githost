@@ -21,7 +21,13 @@ import type * as Service from "@githost/auth/service";
 import { makeKeys } from "../../../config/keys.ts";
 import { MOVED, docsHref, movedTo } from "../src/lib/docs/sections.ts";
 import { startWorkers } from "../../../scripts/workers.ts";
-import { AGENT_SESSION, SESSION, TOKEN, mockAuth } from "./mock/auth-worker.ts";
+import {
+  AGENT_SESSION,
+  LIMITED_SESSION,
+  SESSION,
+  TOKEN,
+  mockAuth,
+} from "./mock/auth-worker.ts";
 import { mockRepo, seedDirectory } from "./mock/repo-worker.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -504,6 +510,13 @@ void describe("server rendering", () => {
     const old = await (await get("/agents/ada/old-bot")).text();
     assert.match(old, /Revoked: nothing old-bot holds works/);
     assert.match(old, /href="\/settings\/agents"[^>]*>Settings › Agents/);
+    // Its Session block says why it can't start one, and the way back (old main's, design-head's ending).
+    assert.match(
+      old,
+      /It(?:'|&#39;)s revoked, so it can(?:'|&#39;)t start a session\. Restore it in <a href="\/settings\/agents"[^>]*>Settings › Agents<\/a>\./,
+    );
+    assert.match(old, /class="label[^"]*"[^>]*>Revoked</);
+    assert.doesNotMatch(old, /Start a session…/);
     // The agent itself manages its own tokens, and doesn't revoke itself.
     const own = await (
       await get("/agents/ada/builder-1", AGENT_SESSION)
@@ -830,13 +843,13 @@ void describe("server rendering", () => {
     assert.match(
       page,
       new RegExp(
-        `Authored by[\\s\\S]*?datetime="${authored}"[\\s\\S]*?committed[\\s\\S]*?datetime="${committed}"`,
+        `As the commit claims:</span> authored by[\\s\\S]*?datetime="${authored}"[\\s\\S]*?committed[\\s\\S]*?datetime="${committed}"`,
       ),
     );
     assert.match(
       page,
       new RegExp(
-        `Pushed by[\\s\\S]*?builder-1[\\s\\S]*?datetime="${pushed}"[\\s\\S]*?verified`,
+        `As the host recorded:</span> pushed by[\\s\\S]*?builder-1[\\s\\S]*?datetime="${pushed}"[\\s\\S]*?verified`,
       ),
     );
   });
@@ -882,9 +895,14 @@ void describe("server rendering", () => {
     const moons = await get(`/acceptance/legacy/commit/${"c3".repeat(20)}`);
     assert.match(
       moons,
-      /Authored by[\s\S]*?datetime="2026-10-20T14:00:00.000Z"[\s\S]*?committed[\s\S]*?datetime="2026-10-27T08:15:00.000Z"/,
+      /As the commit claims:<\/span> authored by[\s\S]*?datetime="2026-10-20T14:00:00.000Z"[\s\S]*?committed[\s\S]*?datetime="2026-10-27T08:15:00.000Z"/,
     );
-    assert.match(moons, new RegExp(`Pushed by[\\s\\S]*?datetime="${pushed}"`));
+    assert.match(
+      moons,
+      new RegExp(
+        `As the host recorded:</span> pushed by[\\s\\S]*?datetime="${pushed}"`,
+      ),
+    );
     assert.ok(
       moons.includes("moons.md") && !moons.includes("No file changes"),
       "its diff",
@@ -1651,6 +1669,18 @@ void describe("server rendering", () => {
     assert.match(file.headers.get("location") ?? "", /\/blob\?/);
   });
 
+  void test("a session past its limit gets the 429 page, its header drawn, asking auth nothing more", async () => {
+    const res = await fetch(`${base}/acceptance/atlas`, {
+      headers: { cookie: `githost_session=${LIMITED_SESSION}` },
+    });
+    assert.equal(res.status, 429);
+    const page = await res.text();
+    assert.match(page, /Too many requests/);
+    assert.match(page, /class="[^"]*app-header|<header/);
+    // The verify, and nothing after it: no sign-in info for a header's Get started.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "1");
+  });
+
   void test("the ref log and compare are served, not pending", async () => {
     for (const p of [
       "/acceptance/atlas/log",
@@ -1717,6 +1747,31 @@ void describe("server rendering", () => {
     ).text();
     assert.match(tooFar, /This comparison is too large to show here\./);
     assert.match(tooFar, /git diff main\.\.\.far/);
+  });
+
+  void test("compare names a file the page leaves out, and Load diff draws it alone; past the engine's count it says or more", async () => {
+    const get = (q: string) =>
+      fetch(`${base}/acceptance/atlas/compare?${q}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const page = await (await get("base=main&head=wide")).text();
+    assert.match(page, /3,000 files changed or more/);
+    assert.match(page, /Diff not shown here/);
+    const loadAt =
+      /<a href="([^"]+)"[^>]*data-load-diff="data\/big\.csv"[^>]*>Load diff/.exec(
+        page,
+      );
+    assert.ok(loadAt !== null, "a Load diff link");
+    const href = loadAt[1]!.replaceAll("&amp;", "&");
+    assert.match(href, /file=data%2Fbig\.csv/);
+    const one = await (
+      await fetch(`${base}${href}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(one, /to one file/);
+    assert.match(one, /id,name/);
+    assert.doesNotMatch(one, /src\/parse\.ts/);
   });
 
   void test("compare where a pull request is already open for the branches links it instead of the form", async () => {
@@ -2087,7 +2142,11 @@ void describe("server rendering", () => {
     );
     assert.doesNotMatch(page, /A hidden mention/);
     // The timeline draws the assignment, and the header counts the open pull requests.
-    assert.match(page, /assigned/);
+    // In the sentence the agent reads by its own name; its link keeps the full one.
+    assert.match(
+      page,
+      /assigned [\s\S]{0,4000}?title="ada\/builder-1"[^>]*>builder-1<\/a>/,
+    );
     assert.match(
       page,
       /<span class="sr-only">, <\/span>2<span class="sr-only"> open<\/span>/,
@@ -2942,10 +3001,19 @@ void describe("server rendering", () => {
     assert.match(mine, /acceptance\/atlas/);
     // An ended token stays listed, marked.
     assert.match(mine, /old-laptop/);
-    assert.match(mine, />revoked</);
+    // Revoked, as old main wrote the state, and when: its expiry no longer means anything.
+    assert.match(mine, /old-laptop<\/span> <span[^>]*>Revoked</);
+    assert.match(
+      mine,
+      /old-laptop[\s\S]{0,1500}?Revoked <time[\s\S]{0,200}?Never used/,
+    );
+    const oldLaptop = mine.slice(mine.indexOf("old-laptop<"));
+    assert.doesNotMatch(
+      oldLaptop.slice(0, oldLaptop.indexOf("</li>")),
+      /Expires/,
+    );
     assert.doesNotMatch(mine, /No expiration/);
     // Every token ends on a date; in its last two weeks the row warns, and says how to replace it.
-    assert.match(mine, /Expires <time[^>]*>Feb 1, 2027<\/time>/);
     assert.match(mine, /Expires <time[^>]*>in\u00a06\u00a0days<\/time>/);
     assert.match(mine, /generate its replacement first/);
     assert.match(
@@ -3353,7 +3421,7 @@ void describe("server rendering", () => {
       page,
       />builder-1<\/a>[\s\S]*?Writes <a href="\/ada\/notes"[^>]*>ada\/notes<\/a>[\s\S]*?>and more</,
     );
-    assert.match(page, /ada\/old-bot[\s\S]*?revoked/);
+    assert.match(page, /ada\/old-bot[\s\S]*?>Revoked</);
     // Revoked last: after the other owners' agents too.
     const scoutAt = page.indexOf(">scout</a>");
     assert.ok(scoutAt >= 0 && scoutAt < page.indexOf(">old-bot</a>"));
@@ -3419,7 +3487,7 @@ void describe("server rendering", () => {
     // A revoked agent says so, from the directory's copy of its owner's list.
     assert.match(
       agentsList,
-      /href="\/agents\/ada\/old-bot"[\s\S]{0,1500}?revoked[\s\S]{0,600}?No token works until it's restored/,
+      /href="\/agents\/ada\/old-bot"[\s\S]{0,1500}?>Revoked<[\s\S]{0,600}?No token works until it's restored/,
     );
     assert.doesNotMatch(
       agentsList.slice(
@@ -3431,8 +3499,16 @@ void describe("server rendering", () => {
       ),
       /No token works/,
     );
-    // An agent's count is its home's, not the directory's: its row has none.
-    assert.doesNotMatch(agentsList, /In \d+ repositor/);
+    // How many repositories each reaches, as its home last counted (the directory's copy), as
+    // main's account_reach: none until counted.
+    assert.match(
+      agentsList,
+      /href="\/agents\/ada\/builder-1"[\s\S]{0,2500}?In 2 repositories/,
+    );
+    assert.doesNotMatch(
+      agentsList.slice(0, agentsList.indexOf('href="/agents/ada/builder-1"')),
+      /In \d+ repositor/,
+    );
     // A page at a time by owner/name; a key that isn't one reads from the start.
     const after = await getAs("/agents?aafter=acceptance/scout", SESSION);
     assert.doesNotMatch(after, /href="\/agents\/acceptance\/scout"/);

@@ -4,6 +4,10 @@ export const ZERO = "0000000000000000000000000000000000000000";
 export const isZero = (oid: string | null | undefined) =>
   oid === null || oid === undefined || oid === "" || /^0+$/.test(oid);
 
+/** A branch's or tag's short name, as git takes it in a ref: `refs/tags/v1` → `v1` (refName labels it "tag v1"). */
+export const shortRef = (ref: string) =>
+  ref.replace(/^refs\/(heads|tags)\//, "");
+
 /** `refs/heads/main` → `main`; tags and other refs keep enough to stay unambiguous. */
 export function refName(ref: string): string {
   if (ref.startsWith("refs/heads/")) return ref.slice(11);

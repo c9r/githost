@@ -50,9 +50,9 @@ const REPO_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/",
     accepts: [service(["repo"], "construct")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "Construct (RepoService's create, after the Tenant reserved and D1 claimed the name). 201, or 409 once constructed. The body must name this object.",
+      "Construct (RepoService's create, after the Tenant reserved and D1 claimed the name). 201, or 409 once constructed. The body must name this object. Its facts reach the owner's Tenant before the 201 (1), so the repository reads at once.",
   },
   {
     aspect: "repo",
