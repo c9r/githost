@@ -2557,7 +2557,8 @@ describe("lists", () => {
         const people: unknown = Reflect.get(Object(v), "people");
         if (!Array.isArray(people)) throw new Error("not a people answer");
         return people.find(
-          (p): boolean => Reflect.get(Object(p), "accountId") === A.stranger,
+          (p: unknown): boolean =>
+            Reflect.get(Object(p), "accountId") === A.stranger,
         );
       });
 
