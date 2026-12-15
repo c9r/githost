@@ -17,8 +17,28 @@ const info: Fixture<null, Service.SignInInfo> = {
   caller: { kind: "service", iss: "web", purpose: "sign-in", for: null },
   body: null,
   status: 200,
-  answer: { name: "githost", join: "invite", providers, claimOpen: false },
-  match: ["name", "join", "providers", "claimOpen"],
+  answer: {
+    name: "githost",
+    join: "invite",
+    providers,
+    claimOpen: false,
+    plans: [
+      {
+        id: "free",
+        label: "Free",
+        price: "Free",
+        description: null,
+        limits: {
+          ciMinutes: 2000,
+          storage: 1e9,
+          repositories: null,
+          agents: 10,
+        },
+      },
+    ],
+    billing: false,
+  },
+  match: ["name", "join", "providers", "claimOpen", "plans", "billing"],
 };
 
 const settings: Fixture<null, Service.SignInSettings> = {
