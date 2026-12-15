@@ -120,7 +120,11 @@ function stubOf(account: FixtureAccount) {
 async function serviceSeal(
   iss: "auth" | "api" | "web" | "mcp" | "git" | "repo",
   purpose: string,
-  acting: { readonly for: number } | { readonly anonymous: true },
+  acting:
+    | { readonly for: number }
+    | { readonly anonymous: true }
+    // A front acting on a principal: that principal's own seal.
+    | { readonly on: string },
 ): Promise<string> {
   const key = await importSigningKey(inject("rings")[iss], {
     iss,
@@ -138,10 +142,12 @@ async function serviceSeal(
 async function principalSeal(
   as: FixtureAccount,
   token: "session" | "full" | "fine-grained",
+  // A connector (an OAuth client) acting as this person.
+  connector = false,
 ): Promise<string> {
   const def = WORLD[as];
   const sub: Principal = {
-    kind: def.type === "Bot" ? "agent" : "user",
+    kind: connector ? "connector" : def.type === "Bot" ? "agent" : "user",
     id: def.accountId,
     login: def.login,
     owner: def.type === "Bot" ? def.ownerId : null,

@@ -563,7 +563,11 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "budget",
     method: "POST",
     path: "/budget/fund",
-    accepts: [principal, service(["auth"], "budget")],
+    accepts: [
+      principal,
+      service(["auth"], "budget"),
+      service(FRONTS, "budget"),
+    ],
     subrequests: 2,
     summary:
       "Fund this agent: its person owner, a person in its chain, an administrator (the caller's Account says it is one, 1), or its creator's allotment (auth `budget`, for the creator). Never itself; an org owner comes with whichMembers. One exhausted until now is told on its own Inbox (1), so its session goes on.",

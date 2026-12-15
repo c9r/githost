@@ -124,6 +124,10 @@ async function requireRunnerRole(
   const principal = AccountOps.principalOf(access);
   if (entity.type === "Bot") throw forbidden("An agent holds no runners");
   if (principal === undefined || principal.kind === "agent") throw forbidden();
+  // A runner's credential carries its owner's agents' session tokens: only the person itself
+  // registers, sizes or removes one, never a connector acting for them (an MCP client).
+  if (role === "owner" && principal.kind !== "user")
+    throw forbidden("Runners are changed by a person, not a connector");
   if (entity.type === "User") {
     if (!AccountOps.isSelf(access)) throw forbidden();
     return principal.id;
@@ -155,7 +159,8 @@ function requireLiveOwner(context: Account.Context): Account.Val {
       message: "Not Found",
     });
   context.entity = entity;
-  if (entity.revokedAt !== null) throw forbidden("The account is revoked");
+  if (entity.revokedAt !== null || entity.retiredAt !== null)
+    throw forbidden("The account is revoked or retired");
   return entity;
 }
 
@@ -283,7 +288,9 @@ async function verifyRunner(
   if (
     entity === undefined ||
     entity.type === "Bot" ||
-    entity.revokedAt !== null
+    entity.revokedAt !== null ||
+    // A retired owner's runners stop with it, as its tokens do (credential-ops liveToken).
+    entity.retiredAt !== null
   )
     throw badCredentials();
   context.entity = entity;
@@ -334,7 +341,8 @@ function pickRunner(
       type: "not-found",
       message: "Not an agent of this owner",
     });
-  if (context.entity.revokedAt !== null) return { picked: false, why: "none" };
+  if (context.entity.revokedAt !== null || context.entity.retiredAt !== null)
+    return { picked: false, why: "none" };
   const loads = RunnerSql.selectLoads(context.sql, context.entity.accountId);
   if (body.runner === null) return Runner.choose(loads, now);
   const named = loads.find((load) => load.runner.id === body.runner);
