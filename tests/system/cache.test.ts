@@ -25,9 +25,8 @@ const tmp = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "system-cache-"));
 const CODE = randomBytes(32).toString("base64url");
 const OWNER = "ada";
 const REPO = "kiosk";
-// A repository's page that web has ported to the system: its front page, /<owner>/<repo>, is still
-// on lib/pending-pages.ts's list at this tip and answers 404 to everyone until it comes off.
-const PAGE = `/${OWNER}/${REPO}/blob?ref=main&path=README.md`;
+// The repository's front page, which renders its README.
+const PAGE = `/${OWNER}/${REPO}`;
 let serve: ChildProcess | undefined;
 let idp: { close: () => Promise<unknown> } | undefined;
 let base = "";
