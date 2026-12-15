@@ -307,6 +307,34 @@ describe("the merged reads", () => {
     expect((await readRepos("person", "")).names).toEqual(["kiosk"]);
   });
 
+  it("says how many sources it left out past 16, and nothing when it read them all", async () => {
+    const answer = async (): Promise<Reads.ReposAnswer> => {
+      const res = await service(
+        "GET",
+        "/reads/repos?limit=30",
+        await readsClaim("member"),
+      );
+      expect(res.status).toBe(200);
+      return res.json<Reads.ReposAnswer>();
+    };
+    expect(await answer()).not.toHaveProperty("omitted");
+    // 16 more Tenants member reads, after the org by id: home, org and 14 of them are read.
+    await runInDurableObject(
+      env.TenantDomain.getByName("t" + String(A.member)),
+      (_: TenantDomain, state: DurableObjectState) => {
+        for (let i = 0; i < 16; i++)
+          state.storage.sql.exec(
+            "INSERT INTO sources (account_id, source_id, role) VALUES (?, ?, 'member')",
+            A.member,
+            950_000 + i,
+          );
+      },
+    );
+    const cut = await answer();
+    expect(cut.omitted).toBe(2);
+    expect(cut.repos.map((r) => r.name)).toEqual(["ledger"]);
+  });
+
   it("answers reviews merged, and refuses a filter it doesn't know", async () => {
     const res = await service(
       "GET",
@@ -390,6 +418,69 @@ describe("the merged reads", () => {
       await readsClaim("member"),
     );
     expect(long.status).toBe(400);
+  });
+
+  it("merges open pull requests across sources the longest waiting first, a page at a time", async () => {
+    const pullAt = (
+      repoId: number,
+      number: number,
+      at: number,
+    ): Ingest.StreamEvent => ({
+      type: "review/upsert",
+      seq: number + 1,
+      at,
+      entry: {
+        repoId,
+        number,
+        kind: "pull",
+        state: "open",
+        title: "Pull " + String(number),
+        authorId: A.person,
+        involved: [],
+        updatedAt: at,
+        comments: 0,
+        pull: {
+          baseRef: "main",
+          draft: false,
+          reviewState: "none",
+          mergeable: "clean",
+          waitingOn: { kind: "reviewers", accounts: [A.member] },
+          additions: 1,
+          deletions: 0,
+          changedFiles: 1,
+          revision: 1,
+          verdicts: [],
+        },
+      },
+    });
+    await deliver(A.org, { kind: "repo", id: REPOS.orgRepo }, [
+      pullAt(REPOS.orgRepo, 1, 300),
+      pullAt(REPOS.orgRepo, 2, 100),
+    ]);
+    await addRepo(A.member, 601, "notes", "public");
+    await deliver(A.member, { kind: "repo", id: 601 }, [pullAt(601, 1, 200)]);
+    const seen: [number, number][] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 5; i++) {
+      const res = await service(
+        "GET",
+        "/reads/reviews?filter=all&sort=waiting&limit=1" +
+          (cursor === null ? "" : "&cursor=" + cursor),
+        await readsClaim("member"),
+      );
+      expect(res.status).toBe(200);
+      const a = await res.json<Reads.ReviewsAnswer>();
+      seen.push(
+        ...a.reviews.map((r): [number, number] => [r.repoId, r.number]),
+      );
+      cursor = a.cursor;
+      if (cursor === null) break;
+    }
+    expect(seen).toEqual([
+      [REPOS.orgRepo, 2],
+      [601, 1],
+      [REPOS.orgRepo, 1],
+    ]);
   });
 
   it("pages events across sources newest first, then tails what arrives after", async () => {

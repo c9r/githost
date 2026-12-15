@@ -285,6 +285,7 @@ function outcomeOf(a: ReceiveAnswer): ReceiveOutcome {
     protect: a.protected ?? [],
     outside: a.paths_outside ?? [],
     forgotten: a.forgotten,
+    commits: a.commits,
   };
 }
 

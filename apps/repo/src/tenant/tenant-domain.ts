@@ -50,6 +50,7 @@ import {
   type AgentGrant,
   type BulkAccessBody,
   type InvitationCreate,
+  type InvitationsAnswer,
   type MemberRole,
   type MembersAnswer,
   type TeamsAnswer,
@@ -484,6 +485,7 @@ class TenantDomain extends DurableObject<Env> {
               repoId: optionalId(url, "repoId"),
               kind: optionalKind(url, "kind"),
               q: optionalQuery(url),
+              sort: oneOf(url, "sort", ["updated", "waiting"]),
               cursor: cursorParam(url),
               limit: limitParam(url, PAGE_LIMIT),
             },
@@ -690,7 +692,8 @@ class TenantDomain extends DurableObject<Env> {
         return json(ReachOps.which(context, idsOf(await readObject(request))));
       }
       case "GET /reach/members": {
-        TenantAuth.requireInside(access);
+        // auth's `members` pages an org's owners to deliver its account notices.
+        if (!isService(access.opened)) TenantAuth.requireInside(access);
         const limit = limitParam(url, PAGE);
         const role = url.searchParams.get("role");
         if (role !== null && role !== "" && !isMemberRole(role))
@@ -927,17 +930,22 @@ class TenantDomain extends DurableObject<Env> {
         );
       }
       case "GET /reach/invitations":
-        return json({ invitations: ReachOps.invitations(access, now) });
+        const answer: InvitationsAnswer = ReachOps.invitations(access, now);
+        return json(answer);
       case "POST /reach/invitations":
         return json(
           ReachOps.invite(access, invitationOf(await readObject(request)), now),
           201,
         );
       case "DELETE /reach/invitations/:inviteId":
-        ReachOps.removeInvitation(access, param(params, "inviteId"));
+        await ReachOps.removeInvitation(access, param(params, "inviteId"));
         return noContent();
       case "POST /reach/invitations/:inviteId/accept": {
-        const member = ReachOps.accept(access, param(params, "inviteId"), now);
+        const member = await ReachOps.accept(
+          access,
+          param(params, "inviteId"),
+          now,
+        );
         return member === null ? noContent() : json(member);
       }
       default:
@@ -1002,9 +1010,10 @@ class TenantDomain extends DurableObject<Env> {
           "repos",
           "recent",
           "reviews",
+          "waiting",
           "search",
         ]);
-        const reviews = kind === "reviews";
+        const reviews = kind === "reviews" || kind === "waiting";
         const filter = oneOf(url, "filter", ["all", "involved", "authored"]);
         const state = oneOf(url, "state", ["open", "closed", "all"]);
         return json(

@@ -505,6 +505,34 @@ async function fakeTenant(
         expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
       },
     };
+  // The person's received invitations at their home, and the inviting Tenant's accept and decline.
+  if (s.method === "GET" && s.path.startsWith("/views/invitations"))
+    return {
+      status: 200,
+      body: {
+        invitations: [
+          {
+            tenantId: 1,
+            inviteId: 12,
+            kind: "repo",
+            repoId: 501,
+            inviteeId: 102,
+            role: "read",
+            invitedBy: 101,
+            createdAt: 1_700_000_000_000,
+            expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
+          },
+        ],
+        cursor: null,
+      },
+    };
+  if (s.method === "POST" && s.path === "/reach/invitations/12/accept")
+    return {
+      status: 200,
+      body: { accountId: 102, role: "member", state: "active" },
+    };
+  if (s.method === "DELETE" && s.path === "/reach/invitations/12")
+    return { status: 204, body: null };
   const opened = await claimsOr(s, "repo", ACCEPTANCE);
   if (isAnswer(opened)) return opened;
   if (failures.left > 0) {
@@ -598,6 +626,41 @@ const RECORD_SUMMARY = {
   projectsTotal: 0,
   projectActivity: [],
   activityMore: false,
+  decisions: null,
+  issues: null,
+};
+
+/** The Repo's projects list: the root and one project below it, a page with more past it. */
+const RECORD_PROJECTS = {
+  projects: [
+    {
+      path: "",
+      name: "pin",
+      parent: null,
+      statusPath: "STATUS.md",
+      statusLine: null,
+      plan: null,
+      last: RECORD_COMMIT,
+      authors: [],
+      branch: null,
+      below: 1,
+    },
+    {
+      path: "web",
+      name: "web",
+      parent: "",
+      statusPath: "web/STATUS.md",
+      statusLine: "Shipping the header.",
+      plan: null,
+      last: null,
+      authors: [{ accountId: 101, name: "Mona" }],
+      branch: null,
+      below: 0,
+    },
+  ],
+  next: "web",
+  truncated: false,
+  pending: false,
 };
 
 /** A Repo object: `GET /` (anyone; the seal's as it came) and the acceptance log. */
@@ -614,6 +677,11 @@ async function fakeRepo(
     (s.path === "/record" || s.path.startsWith("/record?"))
   )
     return { status: 200, body: RECORD_SUMMARY };
+  if (
+    s.method === "GET" &&
+    (s.path === "/record/projects" || s.path.startsWith("/record/projects?"))
+  )
+    return { status: 200, body: RECORD_PROJECTS };
   if (s.method === "POST" && s.path === "/pulls")
     return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
   const pulls = fakePulls(s);
@@ -621,6 +689,33 @@ async function fakeRepo(
   const ci = fakeCi(s);
   if (ci !== undefined) return ci;
   const path = s.path.split("?")[0] ?? "";
+  // The ref log's pages (acceptance's whole-log format is answered elsewhere).
+  if (
+    s.method === "GET" &&
+    path === "/log" &&
+    !s.path.includes("format=acceptance")
+  )
+    return {
+      status: 200,
+      body: {
+        items: [
+          {
+            seq: 6,
+            ref: "refs/heads/main",
+            old: "0".repeat(40),
+            new: "a".repeat(40),
+            by: { accountId: 101, ownerId: null },
+            kind: "user",
+            reason: "push",
+            session: null,
+            chain: [],
+            at: 0,
+            kept: false,
+          },
+        ],
+        next: "6",
+      },
+    };
   if (s.method === "GET" && path === "/refs/kept")
     return {
       status: 200,

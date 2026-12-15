@@ -8,6 +8,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
 import * as TenantClient from "@githost/repo/tenant";
 import { signService } from "../sign.ts";
+import * as StreamOps from "../stream/stream-ops.ts";
 import * as SignInD1 from "../signin/signin-d1.ts";
 import type * as Account from "./account.ts";
 import * as Agents from "../agents/agents.ts";
@@ -389,12 +390,58 @@ function setProfile(
   context: Account.Context,
   change: Account.ProfileChange,
 ): Account.Val {
+  const before = context.entity;
   context.entity = AccountSql.update(context.sql, {
-    accountId: context.entity.accountId,
+    accountId: before.accountId,
     ...(change.name === undefined ? {} : { name: change.name }),
     ...(change.bio === undefined ? {} : { bio: change.bio }),
   });
+  // The name is what the Tenant shows; it hears a change in the same stretch.
+  if (context.entity.name !== before.name)
+    StreamOps.record(
+      context,
+      {
+        type: "account/profile",
+        accountId: before.accountId,
+        name: context.entity.name,
+      },
+      Date.now(),
+    );
   return context.entity;
+}
+
+/**
+ * May the caller change this profile? The account itself, never a session's token; or, for an
+ * organization, one of its owners (its Tenant says, 1), whose description (bio) and name it is.
+ */
+async function requireProfileEditor(
+  access: Account.ContextAccess,
+): Promise<void> {
+  requireNotSession(access);
+  if (isSelf(access)) return;
+  const { context } = access;
+  const { entity } = context;
+  const principal = principalOf(access);
+  if (
+    entity.type === "Organization" &&
+    principal !== undefined &&
+    principal.kind === "user"
+  ) {
+    const token = await signService({
+      keys: context.env.SERVICE_KEYS,
+      purpose: "members",
+      aud: ["repo"],
+      acting: { for: principal.id },
+      rid: access.rid,
+    });
+    const which = await TenantClient.membersWhich(
+      { TenantDomain: context.env.TenantDomain, token },
+      { tenantId: entity.accountId },
+      { ids: [principal.id] },
+    );
+    if (which.owners.includes(principal.id)) return;
+  }
+  throw FORBIDDEN_SELF();
 }
 
 /**
@@ -502,6 +549,7 @@ export {
   principalOf,
   publicView,
   readJson,
+  requireProfileEditor,
   requireSelf,
   requireSelfOwnerOrAdmin,
   setProfile,

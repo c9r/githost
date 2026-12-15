@@ -436,3 +436,39 @@ describe("an organization's agent's tokens", () => {
     ).toBe(403);
   });
 });
+
+describe("an organization's profile", () => {
+  it("is its owners' to change, its description bounded, and its Tenant hears a new name", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    for (const account of ["org", "stranger"] as const)
+      expect((await construct(account)).status).toBe(201);
+    const changed = await call(stubOf("org"), "person", "PATCH", "/", {
+      name: "Octo Org",
+      bio: "Where the octopuses work.",
+    });
+    expect(changed.status).toBe(200);
+    expect(field(changed.body, "bio")).toBe("Where the octopuses work.");
+    const facts = (await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.org)))
+      .filter((s) => s.path === "/replication/deliver")
+      .flatMap((s) => {
+        const events = field(s.body, "events");
+        if (!Array.isArray(events)) return [];
+        const list: unknown[] = events;
+        return list;
+      })
+      .filter((e) => field(e, "type") === "account/profile");
+    expect(facts.map((e) => field(e, "name"))).toEqual(["Octo Org"]);
+    expect(
+      (
+        await call(stubOf("org"), "person", "PATCH", "/", {
+          bio: "x".repeat(Account.MAX_BIO + 1),
+        })
+      ).status,
+    ).toBe(422);
+    // A member who isn't an owner can't.
+    expect(
+      (await call(stubOf("org"), "stranger", "PATCH", "/", { bio: "mine" }))
+        .status,
+    ).toBe(403);
+  });
+});

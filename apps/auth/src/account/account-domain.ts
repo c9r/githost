@@ -24,12 +24,16 @@ import type { Env } from "../cloudflare.ts";
 import * as AgentsDomain from "../agents/agents-domain.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
+import * as BillingOps from "../billing/billing-ops.ts";
+import * as BillingSql from "../billing/billing-sql.ts";
 import * as BudgetDomain from "../budget/budget-domain.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
 import * as ConnectorDomain from "../connector/connector-domain.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
 import * as CredentialDomain from "../credential/credential-domain.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
+import * as NoticeOps from "../notice/notice-ops.ts";
+import * as NoticeSql from "../notice/notice-sql.ts";
 import * as PlanOps from "../plan/plan-ops.ts";
 import * as PlanSql from "../plan/plan-sql.ts";
 import * as RateLimitDomain from "../ratelimit/ratelimit-domain.ts";
@@ -70,6 +74,8 @@ const MIGRATIONS: readonly Migration[] = [
   ...TranscriptSql.migrations,
   ...TreeSql.migrations,
   ...PlanSql.migrations,
+  ...BillingSql.migrations,
+  ...NoticeSql.migrations,
 ];
 
 const notFound = (): HttpError =>
@@ -342,6 +348,35 @@ class AccountDomain extends DurableObject<Env> {
             PlanOps.parseChange(await AccountOps.readJson(request), Date.now()),
           ),
         );
+      case "GET /billing":
+        return AccountOps.json(await BillingOps.view(access));
+      case "POST /billing/checkout":
+        return AccountOps.json(
+          await BillingOps.startCheckout(
+            access,
+            BillingOps.parseCheckout(await AccountOps.readJson(request)),
+          ),
+          201,
+        );
+      case "POST /billing/portal":
+        return AccountOps.json(
+          await BillingOps.startPortal(
+            access,
+            BillingOps.parsePortal(await AccountOps.readJson(request)),
+          ),
+          201,
+        );
+      case "POST /billing/stripe":
+        return AccountOps.json(
+          BillingOps.acceptEvent(
+            context,
+            BillingOps.parsePointer(await AccountOps.readJson(request)),
+          ),
+        );
+      case "GET /notice":
+        return AccountOps.json(await NoticeOps.current(access));
+      case "GET /notices":
+        return AccountOps.json(await NoticeOps.list(access, url));
       case "GET /whoami":
         return this.whoAmI(access);
       default:
@@ -424,14 +459,15 @@ class AccountDomain extends DurableObject<Env> {
     access: Account.ContextAccess,
     request: Request,
   ): Promise<Response> {
-    AccountOps.requireSelf(access);
-    AccountOps.requireNotSession(access);
+    await AccountOps.requireProfileEditor(access);
     const change = AccountOps.parseProfileChange(
       await AccountOps.readJson(request),
     );
     const context = this.initContext();
     if (context === undefined) throw notFound();
-    return AccountOps.json(AccountOps.setProfile(context, change));
+    const entity = AccountOps.setProfile(context, change);
+    await StreamOps.deliverNow(context, access.rid);
+    return AccountOps.json(entity);
   }
 
   /** The caller's own account, session and budget: itself only. */

@@ -247,7 +247,7 @@ interface Person {
 interface AssignableAnswer {
   /** By id; at most 500. */
   readonly ids: readonly number[];
-  /** The scan stopped at its bound with candidates left. */
+  /** The scan stopped at a bound (500 kept, or 2,000 ranked) with candidates left. */
   readonly more: boolean;
 }
 
@@ -310,7 +310,10 @@ interface PeopleQuery extends PageQuery {
 }
 
 interface InvitationsAnswer {
+  /** The first 100 by id the viewer may see. */
   readonly invitations: readonly Invitation[];
+  /** Whether more the viewer may see follow (the list isn't paged: answer or withdraw some). */
+  readonly more: boolean;
 }
 
 /** `POST /reach/teams`: a new team; the Tenant picks its id. */
