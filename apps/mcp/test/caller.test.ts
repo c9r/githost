@@ -103,6 +103,20 @@ describe("the seal cache", () => {
     expect(w.credentials.keys[0]).toMatch(/^cred:seal:/);
   });
 
+  it("verifies again, and goes on, when the agent's grant changed since its seal was cached", async () => {
+    const w = fakeWorld({ grantMoved: true });
+    const token = w.accounts.agent.token;
+    for (let i = 0; i < 2; i++)
+      expect((await rpc(w, { token, method: "tools/list" })).status).toBe(200);
+    expect(w.authCalls().map((s) => [s.to, s.path])).toEqual([
+      ["auth", "/service/credentials/verify"],
+      ["account", "/rate/charge"],
+      ["auth", "/service/credentials/verify"],
+    ]);
+    // It verified within the minute: its address isn't charged for it again.
+    expect(w.anon.keys).toHaveLength(1);
+  });
+
   it("asks auth with S(mcp, verify), the credential in the body and the meter of a tool call", async () => {
     const w = fakeWorld({ inbox: () => THREADS });
     await callTool(w, w.accounts.agent.token, "read_notification", { id: "7" });
