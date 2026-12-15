@@ -132,7 +132,12 @@ async function refs(
   const target = "refs/heads/" + entity.defaultBranch;
   return {
     head: { target, oid: RefsSql.select(sql, target)?.oid ?? null },
-    refs: GitSql.selectAdvertised(sql, req.refPrefixes, req.peel),
+    refs: GitSql.selectAdvertised(
+      sql,
+      entity.repoId,
+      req.refPrefixes,
+      req.peel,
+    ),
     capabilities: push ? [...RECEIVE_CAPABILITIES] : [],
   };
 }

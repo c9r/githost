@@ -51,6 +51,9 @@ import type * as Repo from "../src/repo/repo.ts";
 import type { Role } from "../src/repo/actions.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
+import * as GitSql from "../src/git/git-sql.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
 import { handleRepoService } from "../src/service.ts";
@@ -1799,8 +1802,8 @@ describe("RepoService POST /git/receive", () => {
     expect(raced.heads).toBeNull();
   });
 
-  it("refuses a branch at anything but a commit, and refs/for reviews, ref by ref", async () => {
-    const r = await repository("private");
+  it("refuses a branch, or a refs/for ref, at anything but a commit, ref by ref", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
     const { engine, calls } = fakeEngine((h) =>
       stored(h, { tips: [{ oid: TREE, kind: "tree", peeled: null }] }),
     );
@@ -1809,7 +1812,7 @@ describe("RepoService POST /git/receive", () => {
         await pushClaim(OWNER),
         r.name,
         [
-          { ref: "refs/for/main", old: ZERO_OID, new: A },
+          { ref: "refs/for/main", old: ZERO_OID, new: TREE },
           { ref: "refs/heads/odd", old: ZERO_OID, new: TREE },
         ],
         engine,
@@ -1820,16 +1823,194 @@ describe("RepoService POST /git/receive", () => {
         refs: [
           {
             ref: "refs/for/main",
-            error:
-              "refs/for/* reviews aren't served by this host yet; push a branch and open a pull request",
+            error: "a pull request must point to a commit",
           },
           { ref: "refs/heads/odd", error: "branch must point to a commit" },
         ],
       },
     });
     expect(calls[0]?.head.commands.map((c) => c.ref)).toEqual([
+      "refs/for/main",
       "refs/heads/odd",
     ]);
+  });
+
+  it("opens a pull request from a push to refs/for/<branch>, titled by the commit, and updates it on the next", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    const subjects = new Map([
+      [B, "Add the thing"],
+      [C, "Add the thing, again"],
+    ]);
+    const { engine } = fakeEngine((h) =>
+      stored(h, {
+        tips: h.commands.map((c) => ({
+          oid: c.new,
+          kind: "commit",
+          peeled: null,
+          subject: subjects.get(c.new),
+        })),
+      }),
+    );
+    const claim = await pushClaim(OWNER);
+    const forMain = (n: string) => [
+      { ref: "refs/for/main", old: ZERO_OID, new: n },
+    ];
+    expect(await push(claim, r.name, forMain(B), engine)).toEqual({
+      report: {
+        unpack: "ok",
+        refs: [{ ref: "refs/for/main", ok: true }],
+        links: [
+          { text: "Opened pull request #1 (refs/for/main)", path: "/pull/1" },
+        ],
+      },
+    });
+    const pull = () =>
+      sql(r.repoId, (s) => {
+        const row = PullsSql.selectRow(s, 1);
+        return {
+          headRef: row?.headRef,
+          headOid: row?.headOid,
+          baseRef: row?.baseRef,
+          baseOid: row?.baseOid,
+          topic: row?.topic,
+          revision: row?.revision,
+          title: IssuesSql.selectRow(s, 1)?.title,
+          stored: RefsSql.select(s, "refs/for/main"),
+          packs: PacksSql.select(s).length,
+          advertised: GitSql.selectAdvertised(s, r.repoId, undefined, false),
+        };
+      });
+    // No branch: refs/for/main isn't stored, the head is fetched at refs/pull/1/head, and the
+    // pack the proposal alone brought is kept.
+    expect(await pull()).toEqual({
+      headRef: "",
+      headOid: B,
+      baseRef: "main",
+      baseOid: A,
+      topic: "",
+      revision: 1,
+      title: "Add the thing",
+      stored: undefined,
+      packs: 1,
+      advertised: [
+        { name: "refs/heads/main", oid: A },
+        { name: "refs/pull/1/head", oid: B },
+      ],
+    });
+    // The same author, base and topic again: the same pull, a new revision; its title stays.
+    expect(await push(claim, r.name, forMain(C), engine)).toMatchObject({
+      report: {
+        refs: [{ ref: "refs/for/main", ok: true }],
+        links: [
+          { text: "Updated pull request #1 (refs/for/main)", path: "/pull/1" },
+        ],
+      },
+    });
+    expect(await pull()).toMatchObject({
+      headOid: C,
+      revision: 2,
+      title: "Add the thing",
+    });
+    // Another topic is another pull, by the ref's %topic= or the push's -o topic=; -o title= names it.
+    expect(
+      await push(
+        claim,
+        r.name,
+        [{ ref: "refs/for/main%topic=docs", old: ZERO_OID, new: B }],
+        engine,
+      ),
+    ).toMatchObject({ report: { links: [{ path: "/pull/2" }] } });
+    expect(
+      await push(claim, r.name, forMain(B), engine, false, [
+        "topic=tests",
+        "title=Tests first",
+        "description=Why: the suite.",
+      ]),
+    ).toMatchObject({ report: { links: [{ path: "/pull/3" }] } });
+    expect(
+      await sql(r.repoId, (s) => ({
+        topics: [2, 3].map((n) => PullsSql.selectRow(s, n)?.topic),
+        three: IssuesSql.selectRow(s, 3),
+      })),
+    ).toMatchObject({
+      topics: ["docs", "tests"],
+      three: { title: "Tests first", body: "Why: the suite." },
+    });
+    // Another author's push to the same base and topic opens their own.
+    const writer = await pushClaim(OTHER);
+    expect(await push(writer, r.name, forMain(C), engine)).toMatchObject({
+      report: { links: [{ text: "Opened pull request #4 (refs/for/main)" }] },
+    });
+  });
+
+  it("refuses a refs/for ref that names no branch, deletes, or proposes nothing, ref by ref; past 20, the push", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    const { engine } = fakeEngine((h) => stored(h));
+    const claim = await pushClaim(OWNER);
+    expect(
+      await push(
+        claim,
+        r.name,
+        [
+          { ref: "refs/for/%topic=x", old: ZERO_OID, new: B },
+          { ref: "refs/for/main", old: B, new: ZERO_OID },
+          { ref: "refs/for/nope", old: ZERO_OID, new: B },
+          { ref: "refs/for/refs/heads/main%topic=same", old: ZERO_OID, new: A },
+          { ref: "refs/pull/1/head", old: ZERO_OID, new: B },
+        ],
+        engine,
+      ),
+    ).toEqual({
+      report: {
+        unpack: "ok",
+        refs: [
+          {
+            ref: "refs/for/%topic=x",
+            error: "bad pull request ref; push to refs/for/<branch>",
+          },
+          {
+            ref: "refs/for/main",
+            error: "nothing to delete: refs/for/* is not stored",
+          },
+          {
+            ref: "refs/for/nope",
+            error: "pull request failed: base branch nope doesn't exist",
+          },
+          {
+            ref: "refs/for/refs/heads/main%topic=same",
+            error: "pull request failed: no commits between main and " + A,
+          },
+          {
+            ref: "refs/pull/1/head",
+            error:
+              "refs/pull/* is the pull requests': push to refs/for/<branch> to propose a change",
+          },
+        ],
+      },
+    });
+    // Nothing opened, so nothing was kept.
+    expect(
+      await sql(r.repoId, (s) => ({
+        pull: PullsSql.selectRow(s, 1),
+        packs: PacksSql.select(s).length,
+      })),
+    ).toEqual({ pull: undefined, packs: 0 });
+    const many = Array.from({ length: 21 }, (_, i) => ({
+      ref: "refs/for/main%topic=t" + String(i),
+      old: ZERO_OID,
+      new: B,
+    }));
+    const { engine: unused, calls } = fakeEngine((h) => stored(h));
+    const refused = await push(claim, r.name, many, unused);
+    expect(refused).toMatchObject({
+      report: {
+        refs: many.map((c) => ({
+          ref: c.ref,
+          error: "this host accepts at most 20 refs/for refs in one push",
+        })),
+      },
+    });
+    expect(calls).toHaveLength(0);
   });
 
   it("refuses before any byte: signed out, a reader, and a payer over its limit", async () => {

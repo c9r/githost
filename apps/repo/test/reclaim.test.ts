@@ -332,6 +332,12 @@ describe("reclaim", () => {
           oid(7),
           oid(8),
         );
+        // A proposal (refs/for): its head is in no ref, only the pull, and stays reachable by it.
+        c.sql.exec(
+          "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, topic, act) VALUES (2, '', ?, 9202, 'main', ?, '', 0)",
+          oid(14),
+          oid(7),
+        );
         c.sql.exec(
           "INSERT INTO merge_queue_entries (number, base, seq, head, state, enqueuer_id, enqueued_at, group_base, group_head, act) VALUES (1, 'main', 1, ?, 'building', 11, 1, ?, ?, 0)",
           oid(9),
@@ -379,7 +385,7 @@ describe("reclaim", () => {
     const first = rewriteOf(started[0]);
     expect(first.pack).toBe(pick);
     expect(rootsOf(first)).toEqual(
-      Array.from({ length: 13 }, (_, i) => oid(i + 1)),
+      Array.from({ length: 14 }, (_, i) => oid(i + 1)),
     );
 
     // Each aspect's root moves in turn while a rewrite runs: no swap, the same key started again

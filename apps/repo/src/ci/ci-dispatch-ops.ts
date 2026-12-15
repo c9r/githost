@@ -13,6 +13,7 @@ import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import type * as Events from "../events/events.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
+import * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
@@ -84,7 +85,8 @@ function pullDispatchFor(
       number,
       baseRef: short(row.baseRef),
       baseSha: OID.test(row.baseOid) ? row.baseOid : ZERO_OID,
-      headRef: short(row.headRef),
+      headRef:
+        row.topic === null ? short(row.headRef) : Pulls.proposalRef(number),
       action,
       ...(fork ? { fork: true } : {}),
       ...(title === "" ? {} : { title: title.slice(0, MAX_TITLE) }),

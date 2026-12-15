@@ -33,6 +33,7 @@ import {
   type FetchPlan,
   GIT_FETCH,
   GIT_PUSH,
+  type ProposeOptions,
   type ReceiveCommit,
   type ReceiveOutcome,
   type ReceiveStart,
@@ -256,6 +257,7 @@ async function postReceive(
           ? { kind: "stalled", error: PUSH_STALLED }
           : outcomeOf(engineAnswer),
       session,
+      propose: proposeOptions(head.options.pushOptions),
     })
   ).json<{ report: Report }>();
   return answer([line({ report: inOrder(head.commands, committed.report) })]);
@@ -275,6 +277,23 @@ function pushSession(
   if (named === undefined) return null;
   const v = validateSession(named);
   return v.ok ? v.href : { error: "session: " + sessionError(v.reason) };
+}
+
+/** A push's `-o title=`, `-o description=` and `-o topic=`: the last of each, null without. */
+function proposeOptions(options: readonly string[]): ProposeOptions {
+  const last = (key: string): string | null => {
+    const named = options
+      .filter((o) => o.startsWith(key + "="))
+      .map((o) => o.slice(key.length + 1))
+      .at(-1);
+    return named ?? null;
+  };
+  const title = last("title");
+  return {
+    title: title === "" ? null : title,
+    description: last("description"),
+    topic: last("topic"),
+  };
 }
 
 /** How long a push's engine call may go without taking a body chunk or answering. */
@@ -391,6 +410,7 @@ function inOrder(commands: readonly Command[], report: Report): Report {
     refs: [...report.refs].sort((a, b) => rank(a.ref) - rank(b.ref)),
     ...(report.messages === undefined ? {} : { messages: report.messages }),
     ...(report.link === undefined ? {} : { link: report.link }),
+    ...(report.links === undefined ? {} : { links: report.links }),
   };
 }
 
@@ -474,6 +494,4 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
-export {
-  watched,
-  STALLED, routeGitService, changedOf, outcomeOf };
+export { watched, STALLED, routeGitService, changedOf, outcomeOf };
