@@ -582,10 +582,12 @@ async function revokeAgent(c: V3Ctx): Promise<Response> {
   if (!(await list.ownsAgent(login))) ghFail(404, "Not Found");
   // The security-critical step first: the agent's credentials end before any list says so; with
   // them, everything below it (V2-2, accounts/cascade.ts): a small subtree before this answers.
+  // A site administrator's revoke is undone only by one (restoreAgent).
   await accountStubByLogin(c.env, login).revokeTree(
     by(c),
     CASCADE_BUDGET,
     true,
+    c.subject.siteAdmin,
   );
   await Promise.all([
     list.markAgent(login, true),
@@ -737,8 +739,15 @@ async function restoreAgent(c: V3Ctx): Promise<Response> {
   const list = accountStub(c.env, owner);
   if (!(await list.ownsAgent(login))) ghFail(404, "Not Found");
   const a =
-    (await accountStubByLogin(c.env, login).restore(by(c))) ??
-    ghFail(404, "Not Found");
+    (await accountStubByLogin(c.env, login).restore(
+      by(c),
+      c.subject.siteAdmin,
+    )) ?? ghFail(404, "Not Found");
+  if (a === "outranked")
+    return ghFail(
+      403,
+      "A site administrator revoked this agent: only one restores it",
+    );
   await Promise.all([
     list.markAgent(login, false),
     setRevoked(c.env, login, false),
