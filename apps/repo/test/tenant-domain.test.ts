@@ -1284,4 +1284,45 @@ describe("lists", () => {
     expect(bad.status).toBe(400);
     await bad.text();
   });
+
+  it("answers the org's totals from counts its writes keep, through a role change and a team's removal", async () => {
+    const o = tenantName("org");
+    const totals = async (): Promise<number[]> =>
+      Promise.all(
+        [
+          "/reach/members?limit=1",
+          "/reach/members?role=owner&limit=1",
+          "/reach/members?role=member&limit=1",
+          "/reach/teams?limit=1",
+        ].map(async (path) =>
+          Number(
+            Reflect.get(
+              Object(await ok(o, "GET", path, as("person"))),
+              "total",
+            ),
+          ),
+        ),
+      );
+    expect(await totals()).toEqual([2, 1, 1, 0]);
+    await ok(o, "PUT", "/reach/members/" + String(A.member), as("person"), {
+      role: "owner",
+    });
+    const team = await ok(o, "POST", "/reach/teams", as("person"), {
+      slug: "core",
+      name: "Core",
+    });
+    await ok(o, "POST", "/reach/teams", as("person"), {
+      slug: "docs",
+      name: "Docs",
+    });
+    expect(await totals()).toEqual([2, 2, 0, 2]);
+    await ok(
+      o,
+      "DELETE",
+      "/reach/teams/" + String(Reflect.get(Object(team), "teamId")),
+      as("person"),
+    );
+    await ok(o, "DELETE", "/reach/members/" + String(A.member), as("member"));
+    expect(await totals()).toEqual([1, 1, 0, 1]);
+  });
 });
