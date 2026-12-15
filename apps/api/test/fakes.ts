@@ -526,9 +526,101 @@ async function fakeRepo(
     return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
   const pulls = fakePulls(s);
   if (pulls !== undefined) return pulls;
+  const ci = fakeCi(s);
+  if (ci !== undefined) return ci;
   const issues = fakeIssues(s);
   if (issues !== undefined) return issues;
   return await fakeLog(s, log);
+}
+
+/** A Repo's check runs, statuses and protection rules, its writer the person. */
+function fakeCi(s: Sent): Answer | undefined {
+  const asked = (s.body ?? {}) as Record<string, unknown>;
+  const creator = { accountId: 101, ownerId: null };
+  if (s.method === "POST" && s.path === "/ci/checks")
+    return {
+      status: 201,
+      body: {
+        repoId: 501,
+        checkId: 3,
+        version: "1",
+        kind: "check",
+        runId: null,
+        attempt: null,
+        suiteId: 2,
+        key: null,
+        needs: [],
+        headOid: asked["headOid"],
+        headBranch: null,
+        name: asked["name"],
+        status: "completed",
+        conclusion: "success",
+        steps: [],
+        startedAt: null,
+        completedAt: null,
+        creator,
+        detailsUrl: null,
+        externalId: null,
+        output: {
+          title: null,
+          summary: null,
+          text: null,
+          annotations: 0,
+          annotationsDropped: 0,
+        },
+        log: "none",
+        logExpiresAt: null,
+        workflowName: null,
+        runEvent: null,
+        summaryBytes: null,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    };
+  if (s.method === "POST" && s.path.startsWith("/ci/statuses/"))
+    return {
+      status: 201,
+      body: {
+        repoId: 501,
+        statusId: 4,
+        oid: s.path.slice("/ci/statuses/".length),
+        context: asked["context"] ?? "default",
+        state: asked["state"],
+        description: null,
+        targetUrl: null,
+        creator,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    };
+  if (s.path.startsWith("/protection/")) {
+    if (s.method === "DELETE") return { status: 204, body: null };
+    return {
+      status: 200,
+      body: {
+        pattern:
+          "refs/heads/" +
+          decodeURIComponent(s.path.slice("/protection/".length)),
+        rule: {
+          reviews: null,
+          checks: null,
+          enforceAdmins: true,
+          linearHistory: false,
+          forcePushes: false,
+          deletions: false,
+          lock: false,
+          conversationResolution: false,
+          bypass: [],
+          bypassTeams: [],
+          mergeQueue: null,
+        },
+        migrated: false,
+        updatedBy: 101,
+        updatedAt: 0,
+      },
+    };
+  }
+  return undefined;
 }
 
 /** A Repo's pulls, reviews, line comments and merge queue, as the collab fixtures answer. */

@@ -173,6 +173,51 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/check-runs",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{name, head_sha, status?, conclusion?, details_url?, external_id?, started_at?, completed_at?, output?}: a check run at a commit, its creator the caller: rest createCheckRun (≤3). 201 with Location; 422 for annotations (not stored yet).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/statuses/:sha",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{state, context?, description?, target_url?}: a commit status: rest createCommitStatus (≤3). 201.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/branches/:branch/protection",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "GitHub's classic rule on a branch or pattern, written whole, bypass logins as ids: rest putProtection (≤3). 422 for restrictions or an unknown login.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/branches/:branch/protection",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A branch's rule as Repo shows the caller: rest getProtection (≤3). 404 when it isn't protected.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/branches/:branch/protection",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Unprotect a branch: rest deleteProtection (≤2). 204; 404 when it isn't protected.",
+  },
+  {
+    aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls",
     accepts: [raw, anonymous],
