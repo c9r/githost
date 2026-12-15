@@ -22,6 +22,8 @@ interface Entry {
   readonly head: Repo.Oid;
   readonly state: EntryState;
   readonly enqueuer: Repo.Actor;
+  /** The act that entered it: its group is built and landed within what that could do. */
+  readonly by: Acts.Val;
   readonly jump: boolean;
   readonly enqueuedAt: Repo.Millis;
   readonly gen: number;

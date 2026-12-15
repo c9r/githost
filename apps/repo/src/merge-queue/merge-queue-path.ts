@@ -43,6 +43,8 @@ interface LandAsk {
   readonly groupHead: Repo.Oid;
   readonly method: Pulls.MergeMethod;
   readonly enqueuer: Repo.Actor;
+  /** The act that entered it, which the landing goes on within (can.ts canStill). */
+  readonly by: Acts.Def;
 }
 
 /**
