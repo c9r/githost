@@ -13,6 +13,7 @@ import type {
   CodeActions,
   CodeResult,
   CodeStreams,
+  CheckResult,
   Job,
 } from "@githost/engine/contract";
 
@@ -355,3 +356,19 @@ export interface ReclaimState {
   error: string | null;
   why: string;
 }
+
+// --- RepoDomain POST /packs/check and GET /packs/check/:id: the connectivity check (api) ---
+
+/** A check asked for: its id, running; or, for a repository that stores nothing yet, nothing to check. */
+export type CheckStarted =
+  | { id: string; running: true }
+  | { id: null; empty: true };
+
+/**
+ * A check's state: running until its report swaps, then the engine's answer (every object the roots
+ * reach that no listed pack holds, the first CHECK_MISSING named with its root), or why it failed.
+ */
+export type CheckState =
+  | { id: string; running: true }
+  | { id: string; error: string }
+  | ({ id: string } & CheckResult);

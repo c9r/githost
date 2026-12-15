@@ -2,7 +2,14 @@
 // `/service/signin/links` routes with S(api, admin) acting for the caller, where auth decides who's
 // a site administrator. api refuses on sight what can't be one's own full credential.
 import { describe, expect, it } from "vitest";
-import { claimAt, fakeWorld, field, newToken, RECLAIM_STATE } from "./fakes.ts";
+import {
+  CHECKED,
+  claimAt,
+  fakeWorld,
+  field,
+  newToken,
+  RECLAIM_STATE,
+} from "./fakes.ts";
 import { call } from "./http.ts";
 
 const LINKS = "/api/admin/signin/links";
@@ -403,6 +410,61 @@ describe("an administrator's read of reclaim's state (GET /api/admin/repos/:repo
       expect([who, r.status]).toEqual([who, 403]);
     }
     expect((await call(w, "POST", RECLAIM, { auth })).status).toBe(405);
+    expect(w.sent.some((s) => s.to === "repo")).toBe(false);
+  });
+});
+
+describe("an administrator's connectivity check (GET /api/admin/repos/:repo/check)", () => {
+  const CHECK = "/api/admin/repos/pin/check";
+
+  it("starts one without an id, and reads it with one, through S(api, check) for a site administrator", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const started = await call(w, "GET", CHECK, { auth });
+    expect(started.status).toBe(202);
+    expect(started.body).toEqual({ id: "c-1", running: true });
+    expect(w.sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["auth", "POST", "/service/credentials/verify"],
+      ["auth", "GET", "/service/site-admin"],
+      ["directory", expect.any(String), expect.any(String)],
+      ["repo", "POST", "/packs/check"],
+    ]);
+    const asked = w.sent[3];
+    if (asked === undefined) throw new Error("no call");
+    expect(await claimAt(asked, "repo")).toEqual({
+      iss: "api",
+      purpose: "check",
+      acting: "for",
+    });
+
+    expect((await call(w, "GET", CHECK + "?id=c-1", { auth })).status).toBe(
+      202,
+    );
+    const done = await call(w, "GET", CHECK + "?id=done", { auth });
+    expect(done.status).toBe(200);
+    expect(done.body).toEqual({ id: "done", ...CHECKED });
+  });
+
+  it("refuses anyone but a site administrator, and an id that isn't a check's, before asking repo", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    expect((await call(w, "GET", CHECK)).status).toBe(401);
+    for (const who of ["person", "agent", "connector"] as const) {
+      const r = await call(w, "GET", CHECK, {
+        auth: "Bearer " + w.accounts[who].token,
+      });
+      expect([who, r.status]).toEqual([who, 403]);
+    }
+    for (const id of ["", "a/b", "a.b", "x".repeat(65), "%2E%2E"])
+      expect([
+        id,
+        (await call(w, "GET", CHECK + "?id=" + id, { auth })).status,
+      ]).toEqual([id, 400]);
+    expect(
+      (await call(w, "GET", "/api/admin/repos/nope/check", { auth })).status,
+    ).toBe(404);
+    expect((await call(w, "POST", CHECK, { auth })).status).toBe(405);
+    expect((await call(w, "HEAD", CHECK, { auth })).status).toBe(405);
     expect(w.sent.some((s) => s.to === "repo")).toBe(false);
   });
 });
