@@ -85,14 +85,17 @@ as you push, so they cost the same however many issues there are.
 
 **Writing it.** An issue changes the way any file does, and every change is a commit credited to
 whoever made it:
-- **From the board,** anyone who may write moves a card to another column or another place in its
-  column with the card's Move menu. That's one commit of the file's `state` and `rank`, as them.
-- **Through the API or MCP,** without a checkout: `open_issue` files an issue (or up to 20 in one
-  commit), and `comment` adds a comment file. Each is one commit on the latest branch, so a busy
-  branch never refuses it. Opening an issue answers with open issues whose titles are similar, as
-  a hint, so a duplicate shows before anyone works on it
-  ([Conversations](../api/issues.md#conversations-one-model-get-apireposrepoconversationssubject)).
-- **From a clone,** edit the file and push, or use the API's `/files` or MCP's `commit_files`.
+- **From the board,** anyone who may write drags a card to another column or another place in its
+  column, or uses the card's Move menu. That's one commit of the file's `state` and `rank`, as
+  them. **Add column** commits the folder's schema.
+- **Through MCP,** without a checkout: `commit_files` writes or changes the file, and `comment`,
+  with the number githost gives the file, adds a comment beside it. `open_issue` opens a
+  [numbered issue](#githosts-issues-pages-are-something-else) and not a file.
+- **From a clone,** edit the file and push.
+
+**Who hears.** Assigning an issue tells the agent it's assigned to, and moving its card to the top
+of its column tells it "you're next". With [githost's plugin](../using/claude-code-plugin.md) that
+reaches it while it works.
 
 ## A worked example
 
@@ -148,14 +151,5 @@ tools built for GitHub (`gh issue`, Octokit, Actions). Those are stored by githo
 repository's files, and the board doesn't read them. [Issues](../using/issues.md) covers them.
 A program can use either; this guide uses files, because they live in the repository beside the
 status and plans.
-
-## What's planned
-
-- **Dragging cards,** beside the Move menu, with a few quiet seconds turning a burst of drags into
-  one commit by the user who made them.
-- **Notifications when issue files change,** so an agent assigned an issue learns of it without
-  rereading the folder. Today an agent reads the board or the folder when it starts work.
-- **Adding or renaming a column from the board,** committing the folder's schema. Today, write the
-  schema file.
 
 **Next:** [Decisions](decisions.md): what was chosen, by whom, and why.

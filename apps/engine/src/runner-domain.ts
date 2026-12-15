@@ -5,11 +5,11 @@
 // dispatches.
 //
 // The runner's door takes RUNNER_SECRET as `x-githost-secret` on /dispatch and /cancel (agreed with
-// plat-md): the same secret its Container's environment holds. The Container has no internet: its
-// calls out go through RunnerEgress (runner-egress.ts) to RUNNER_GATEWAY's public origin, each under
-// the dispatch's own token (repo's dispatch claims), so this Worker binds nothing of the platform's.
-// Where no Container runs (local
-// development, tests), the native runner at RUNNER_URL stands in, as ENGINE_URL's engine does.
+// plat-md); a Container's is derived from it for its dispatch alone (runner-start.ts). The runner's
+// calls to githost go through RunnerEgress (runner-egress.ts) to RUNNER_GATEWAY's public origin, each
+// under the dispatch's own token (repo's dispatch claims), so this Worker binds nothing of the
+// platform's. Its jobs have the internet. Where no Container runs (local development, tests), the
+// native runner at RUNNER_URL stands in, as ENGINE_URL's engine does.
 //
 // Answers, as repo's runner port reads them (apps/repo/src/repo/ports.ts runnerPort): 202 when the
 // runner took the dispatch, 409 for one this object handed over already; a refusal the runner means
@@ -32,11 +32,10 @@ import {
 } from "./container-start.ts";
 import { HEALTH_WAITS_MS } from "./routes.ts";
 import { RUNNER_EGRESS_HOST } from "./runner-egress.ts";
+import { runnerSecret, runnerStart } from "./runner-start.ts";
 
 /** Where the runner listens inside its Container (crates/runner's Dockerfile: --listen 0.0.0.0:8080). */
 const PORT = 8080;
-/** 1 vCPU, 6 GiB, 12 GB disk: a workspace, a toolchain cache, and the job's own processes (main's). */
-const INSTANCE = "standard-2";
 /** A runner with nothing to do sleeps after this (main's RUNNER_IDLE_MS default, at least 10 s). */
 const IDLE_MS = 5 * 60_000;
 /**
@@ -159,17 +158,20 @@ export class RunnerDomain extends DurableObject<EngineEnv> {
         status: 503,
         message: "No runner is configured (RUNNER_SECRET)",
       });
+    const c = this.ctx.container;
     const init = {
       method: "POST",
       headers: {
-        "x-githost-secret": this.env.RUNNER_SECRET,
+        "x-githost-secret":
+          c === undefined
+            ? this.env.RUNNER_SECRET
+            : await runnerSecret(this.env.RUNNER_SECRET, this.dispatchId()),
         "x-githost-dispatch": this.dispatchId(),
         "content-type": "application/json",
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(SEND_MS),
     };
-    const c = this.ctx.container;
     try {
       if (c !== undefined) {
         await readyOrRefused(this.starts, c, this.plan(c));
@@ -191,13 +193,13 @@ export class RunnerDomain extends DurableObject<EngineEnv> {
     }
   }
 
-  /** How this dispatch's runner starts: no internet, its calls out through RunnerEgress. */
+  /** How this dispatch's runner starts: on the internet, its calls to githost through RunnerEgress. */
   private plan(c: Container): StartPlan<Fetcher> {
     return {
       name: "RunnerDomain",
       out: {
         host: RUNNER_EGRESS_HOST,
-        // The Container's only way out: RunnerEgress, with this dispatch in its props.
+        // What its image calls githost by: RunnerEgress, with this dispatch in its props.
         egress: () => {
           const egress: unknown = Reflect.get(this.ctx.exports, "RunnerEgress");
           const dispatch = this.ctx.id.name;
@@ -210,17 +212,14 @@ export class RunnerDomain extends DurableObject<EngineEnv> {
           return fetcher;
         },
       },
-      options: () => {
-        const image = c.images.runner;
-        return Promise.resolve({
-          ...(image !== undefined ? { image } : {}),
-          instance: INSTANCE,
-          env: {
-            GITHOST_RUNNER_SECRET: this.env.RUNNER_SECRET,
-            GITHOST_GATEWAY: `http://${RUNNER_EGRESS_HOST}`,
-          },
-        });
-      },
+      internet: true,
+      options: () =>
+        runnerStart({
+          image: c.images.runner,
+          secret: this.env.RUNNER_SECRET,
+          dispatch: this.dispatchId(),
+          gateway: this.env.RUNNER_GATEWAY,
+        }),
       idleMs: IDLE_MS,
       healthy: async () =>
         (await c.getTcpPort(PORT).fetch("http://runner/health")).ok,

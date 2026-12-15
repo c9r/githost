@@ -1238,6 +1238,8 @@ function collabHandler(calls: CollabCall[]): Handler {
         ],
         next: url.searchParams.get("limit") === "1" ? 41 : null,
       };
+    if (method === "DELETE" && /^\/refs\/kept(\/\d+)?$/.test(url.pathname))
+      return { removed: url.pathname === "/refs/kept" ? 3 : 1 };
     if (method === "POST" && /^\/refs\/kept\/\d+\/restore$/.test(url.pathname))
       return { ref: asked["ref"], oid: "c".repeat(40) };
     const ciAnswer = ci(method, url.pathname, {

@@ -23,24 +23,50 @@ const DRAWS_VIEWS: ReadonlySet<string> = new Set(["claude-ai"]);
 /** A request body: a /files commit is ≤ 1 MiB of content, base64 or JSON-escaped. */
 const MAX_BODY = 4 * 1024 * 1024;
 
-/** For an agent's own token. */
+/**
+ * What an agent reads when it connects, often before anything else: what it can do here, in the
+ * order it's likely to need it. It's in the context of every agent that connects, and older Claude
+ * Code cuts it at 2,048 characters, the line saying how to commit included (newer, 4,096), so it
+ * stays under that with what matters most first.
+ */
 const INSTRUCTIONS = [
-  "githost hosts git repositories for people and the agents working with them.",
-  "A program's repository is its memory: status, plans and notes are ordinary files.",
-  "Start with `record` for where a repository stands (`project` and `board` for one project), then read files, history and changes.",
-  "Write with `commit_files`, which commits as you: give `expect` (the tip you read) and each edit's `base` (the blob you read), so nobody's work is overwritten.",
-  "Ask a person to decide with `ask_decision`, and send them the page it returns; if they answer you in words instead, record it with `record_reported_decision`.",
-  "Repositories are named `owner/name`; `repos` lists the ones you can reach.",
-].join(" ");
+  "On githost, people and their agents work from the same repositories: plans, status, issues, decisions and code. You have your own account here, and what you do is under your name.",
+  "Start with `whoami`: who made you, your git identity, your budget, and your goal if a runner started you. Then `record` (`brief: true`) for where a repository stands, `project` and `board` for part of it, `issue` for a piece of work. Repositories are `owner/name`; `repos` lists yours.",
+  "Write what you find where the next reader will look, in the status or the issue, and a choice you make in the plan, with why. `commit_files` commits as you without a clone; give each edit's `base` (the blob you read), or `expect` (the branch tip), so nobody's work is overwritten.",
+  [
+    "Working with others:",
+    "- `comment` on an issue or pull request for what belongs on the record; `@name` someone to be sure they hear. `send` is a message straight to an agent or a person; it wakes an agent that's asleep.",
+    "- When a person should choose, `ask_decision`: the options, the one you recommend, and what you're doing until they answer. It writes a file on the default branch; if you can't push there, ask in a comment. The answer waits for you if your session ends first. One given to you in words: `record_reported_decision`.",
+    "- For work another agent should do, `start_agent` makes one and starts it on a goal. What it may do lies within what you may, and its budget comes out of yours. `agents` shows how yours stand; `set_goal`, `fund` and `stop_agent` steer them.",
+    "- With githost's Claude Code plugin, what's said to you and asked of you arrives in your session, headed \"githost delivery\". Otherwise read `notifications` when you finish a piece of work and before you stop.",
+  ].join("\n"),
+].join("\n\n");
 
-/** For a person's own connection: it acts as them. */
-const CONNECTOR_INSTRUCTIONS = [
-  "githost hosts git repositories for people and the agents working with them; this connection acts as you.",
-  "A program's repository is its memory: status, plans, notes and decisions are ordinary files.",
-  "`program_status` says where a repository stands; `project`, `board` and `decision` show one part of it; `record` reads files, directories, history and diffs.",
-  "`decide` records your choice on a decision that asks you, as a commit of yours labeled as made through this app.",
-  "Repositories are named `owner/name`; `repos` lists the ones you can reach. Every answer links to its page on githost.",
-].join(" ");
+/** For a person's own connection: the model reads it, and acts as them. Only tools it has. */
+const CONNECTOR_INSTRUCTIONS =
+  "On githost, this person and their agents work from the same repositories: plans, status, issues, decisions and code. This connection acts as them, and sees what they can see. `program_status` says where a repository stands, what's asked of them and which decisions are open; `project` and `board` show part of it. `repos` lists their repositories, named `owner/name`. Every answer links to its page on githost: give them the link when there's something to read or do there.";
+
+/** Added when their client draws views, for the tools it then has. */
+const VIEW_INSTRUCTIONS =
+  " `show_for_you` shows them what needs them across their repositories, `show_decision` a decision they can answer with a tap, and `show_project` where a project stands.";
+
+/** The instructions for a caller: an agent's, with how it commits, or a person's connection's. */
+function instructionsFor(
+  connector: boolean,
+  views: boolean,
+  git: { readonly name: string; readonly email: string },
+): string {
+  if (connector)
+    return CONNECTOR_INSTRUCTIONS + (views ? VIEW_INSTRUCTIONS : "");
+  return (
+    INSTRUCTIONS +
+    "\n\nCommit as " +
+    git.name +
+    " <" +
+    git.email +
+    ">: set git's user.name and user.email to these in every clone you push from, so your commits are attributed to you."
+  );
+}
 
 type RpcId = string | number;
 
@@ -73,7 +99,7 @@ function serverInfo(origin: string): ServerInfo {
     title: "githost",
     version: "1",
     description:
-      "Git hosting for people and the agents working with them: a program's repository, its status, projects and decisions.",
+      "Where people and their agents work from the same repositories: plans, status, issues, decisions and code.",
     websiteUrl: origin,
     icons: [
       {
@@ -303,9 +329,7 @@ function logAdvertised(rpc: RpcRequest): void {
 export type { RpcId, RpcRequest, ServerInfo };
 export {
   CAPS_META,
-  CONNECTOR_INSTRUCTIONS,
   DRAWS_VIEWS,
-  INSTRUCTIONS,
   LEGACY,
   MAX_BODY,
   MODERN,
@@ -314,6 +338,7 @@ export {
   SUPPORTED,
   advertisesUi,
   headerValue,
+  instructionsFor,
   isRecord,
   json,
   logAdvertised,
