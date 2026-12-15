@@ -802,23 +802,28 @@ async function agentHomeToLearn(
   return owners.get(accountId) ?? null;
 }
 
+/**
+ * `DELETE /reach/access/:repoId/:accountId`: a direct grant withdrawn. The grantee's home the
+ * change goes to (null: none), which the route delivers to before it answers, so the home stops
+ * listing the repository at once (main's hideRemoved).
+ */
 function removeAccess(
   access: Tenant.ContextAccess,
   repoId: number,
   accountId: number,
-): void {
+): number | null {
   const context = access.context;
   TenantAuth.requireRepoAdmin(access, repoId);
-  context.storage.transactionSync(() => {
+  return context.storage.transactionSync((): number | null => {
     if (ReachSql.removeAccess(context.sql, repoId, accountId) === undefined)
-      return;
+      return null;
     context.entity = {
       ...context.entity,
       epoch: TenantSql.bumpEpoch(context.sql),
     };
     const now = Date.now();
     ViewsOps.grantChanged(context, repoId, accountId, null, now);
-    ViewsOps.standingChanged(context, accountId, now);
+    return ViewsOps.standingChanged(context, accountId, now);
   });
 }
 
