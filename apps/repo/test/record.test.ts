@@ -13,6 +13,7 @@ import type {
   Granted,
 } from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
+import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
 import * as Record_ from "../src/record/record.ts";
@@ -1343,5 +1344,42 @@ describe("record: what a pass must not lose, second round (plat-actors)", () => 
     expect(calls[2]?.tips).toEqual([["refs/heads/main", B]]);
     expect(out).toEqual({ pin: undefined, armed: true });
     expect(calls[3]?.tips).toEqual([["refs/heads/main", C]]);
+  });
+});
+
+describe("record: the board's and similar issues' reads stay bounded (plat-actors, round 2)", () => {
+  it("reads a project's issues as a range of paths, and the recent issues down their index, never every issue", async () => {
+    const plans = await withCollab((access) => {
+      const plan = (query: string): string[] =>
+        access.context.sql
+          .exec<{ detail: string }>(
+            "EXPLAIN QUERY PLAN " + query,
+            ...Array.from(query.matchAll(/\?/g), () => null),
+          )
+          .toArray()
+          .map((r) => r.detail);
+      return {
+        cards: plan(RecordBoard.BOARD_CARDS),
+        outside: plan(RecordBoard.BOARD_OUTSIDE),
+        count: plan(RecordBoard.BOARD_COUNT),
+        recent: plan(RecordSql.RECENT_ISSUES),
+      };
+    });
+    for (const p of [plans.cards, plans.outside, plans.count]) {
+      // The range: a search of (kind, path), not a walk of every issue by kind.
+      expect(
+        p.some((d) =>
+          /SEARCH record_files USING (COVERING )?INDEX record_files_kind_path \(kind=\? AND path>\? AND path<\?\)/.test(
+            d,
+          ),
+        ),
+      ).toBe(true);
+      expect(p.filter((d) => /^SCAN record_files\b/.test(d))).toEqual([]);
+    }
+    // In the index's order: no sort of every issue before the limit.
+    expect(plans.recent.some((d) => d.includes("record_files_changed"))).toBe(
+      true,
+    );
+    expect(plans.recent.filter((d) => d.includes("TEMP B-TREE"))).toEqual([]);
   });
 });
