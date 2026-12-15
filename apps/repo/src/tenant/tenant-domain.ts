@@ -959,7 +959,7 @@ class TenantDomain extends DurableObject<Env> {
           ? oneOf(url, "kind", ["org", "repo"])
           : null;
         const repoId = intParam(url, "repoId", 0);
-        const answer: InvitationsAnswer = ReachOps.invitations(
+        const answer: InvitationsAnswer = await ReachOps.invitations(
           access,
           {
             ...(kind === null ? {} : { kind }),

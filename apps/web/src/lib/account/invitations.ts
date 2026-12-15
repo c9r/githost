@@ -16,7 +16,6 @@ import {
   repoByName,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
-import { gap } from "../gaps";
 import type { Services } from "../services/request";
 
 /** A pending invitation to join an org, for the viewer or one of their agents. */
@@ -159,27 +158,18 @@ async function pending(
     s.budget.spend("tenant invitations");
     return Tenant.invitations(await tenantAccess(s, on), { tenantId }, q);
   });
-  const mine = a.invitations.filter(
-    (i) => i.inviteeId === viewer || isAgentId(i.inviteeId),
-  );
+  // The Tenant marks what the viewer answers: their own, their agents', and those of the agents of
+  // an org they own (an org owner also reads every invitation the org has out, answered or not).
+  const mine = a.invitations.filter((i) => i.answerable);
   s.budget.spend("directory names by id");
   const n = await namedByIds(await s.directory(), [
     ...new Set(mine.flatMap((i) => [i.inviteeId, i.invitedBy])),
   ]);
   const login = (id: number): string | undefined =>
     isAgentId(id) ? n.agents.get(id)?.login : n.accounts.get(id)?.login;
-  // An org owner reads every invitation the org has out; the viewer answers only their own and
-  // those of the agents they own. An org's agents' wait on the Tenant knowing the org's owners.
-  const answers = (id: number): boolean => {
-    const agent = n.agents.get(id);
-    if (agent === undefined) return id === viewer;
-    if (agent.ownerType === "Organization")
-      return gap("invitation-agent-owner", false);
-    return agent.ownerId === viewer;
-  };
   const rows = mine.flatMap((i) => {
     const invitee = login(i.inviteeId);
-    return invitee === undefined || !answers(i.inviteeId)
+    return invitee === undefined
       ? []
       : [
           {
