@@ -57,10 +57,11 @@ export interface Services {
   /** The directory's reads (names for ids, display only), from the browser's read-your-writes bookmark. */
   directory(): Promise<Reads>;
   /**
-   * What @githost/rest's functions take, for this viewer: auth's and repo's objects with the
-   * viewer's seal, repo's merged reads with web's "reads" claim, the directory and the origin.
+   * What @githost/rest's functions take, for this viewer, on the seal `on` (withSeal's, so a grant
+   * refusal's retry builds them on the fresh one): auth's and repo's objects with that seal, repo's
+   * merged reads with web's "reads" claim on it, the directory and the origin. One build per seal.
    */
-  rest(): Promise<Rest.Deps>;
+  rest(on: string | null): Promise<Rest.Deps>;
   /** The code reads (lib/code/reads.ts) over repo's /code, with web's "code" claim. */
   code(): Promise<CodeReads>;
 }
@@ -100,7 +101,7 @@ export function services(init: ServicesInit): Services {
   const held = sealHolder(init.seal, reverify, (what) => budget.spend(what));
   const withSeal = held.withSeal.bind(held);
   let dir: Reads | undefined;
-  let deps: Promise<Rest.Deps> | undefined;
+  const deps = new Map<string | null, Promise<Rest.Deps>>();
   let info: Promise<Service.SignInInfo> | undefined;
   let code: Promise<CodeReads> | undefined;
   const claimOn = async (
@@ -139,10 +140,12 @@ export function services(init: ServicesInit): Services {
       })();
       return info;
     },
-    rest() {
-      deps ??= (async () => {
+    rest(on) {
+      let built = deps.get(on);
+      if (built !== undefined) return built;
+      built = (async () => {
         const e = await env();
-        const token = held.seal ?? undefined;
+        const token = on ?? undefined;
         const repo = { RepoDomain: e.RepoDomain, token };
         return {
           origin: e.PUBLIC_ORIGIN,
@@ -151,7 +154,7 @@ export function services(init: ServicesInit): Services {
           tenant: { TenantDomain: e.TenantDomain, token },
           reads: {
             RepoService: e.RepoService,
-            token: await claim("repo", "reads"),
+            token: await claimOn("repo", "reads", on),
           },
           repo: { get: (ref) => RepoClient.get(repo, ref.repoId) },
           collab: repo,
@@ -159,7 +162,8 @@ export function services(init: ServicesInit): Services {
           viewer: viewerId === null ? undefined : { accountId: viewerId },
         };
       })();
-      return deps;
+      deps.set(on, built);
+      return built;
     },
     code() {
       code ??= (async () => {

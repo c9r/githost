@@ -6,7 +6,11 @@ import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import { reads } from "@githost/directory/d1";
-import { putAgent, takeIdBlock } from "@githost/directory/accounts";
+import {
+  putAgent,
+  retireAgent,
+  takeIdBlock,
+} from "@githost/directory/accounts";
 import * as AccountClient from "../account/account-client.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as Account from "../account/account.ts";
@@ -251,7 +255,7 @@ async function getTree(access: Account.ContextAccess): Promise<Agents.Tree> {
     chain: tree.chain,
     retiredAt: entity.retiredAt,
     // A revocation running through its children; retirement's and stops come with their sagas.
-    cascade: cascadeOf(context.sql),
+    cascade: cascadeOf(context.sql, entity.retiredAt),
     stopped: null,
   };
   const caller = AccountOps.principalOf(access);
@@ -563,33 +567,53 @@ function resolveAgent(access: Account.ContextAccess, name: string): Agents.Key {
   return keyOf(access.context.entity, agent);
 }
 
-/** GET /tree's cascade: a revocation running through this account's children (TreeState). */
-function cascadeOf(sql: SqlStorage): Agents.Cascade | null {
+/**
+ * GET /tree's cascade (TreeState): a retirement's hand-back while it runs, else a revocation running
+ * through this account's children.
+ */
+function cascadeOf(
+  sql: SqlStorage,
+  retiredAt: number | null,
+): Agents.Cascade | null {
   const state = TreeSql.selectState(sql);
+  if (state.retirePhase !== null && retiredAt !== null)
+    return {
+      kind: "retire",
+      startedAt: retiredAt,
+      phase: state.retirePhase === "children" ? "children" : "work",
+      childrenMoved: state.moved,
+      itemsHanded: state.handed,
+    };
   return state.cascadeAt === null
     ? null
     : { kind: "revoke", startedAt: state.cascadeAt, revoked: state.reached };
 }
 
-/** PUT /agents/revoked's body: the agent's mark, as of `at` (its clock). */
-function parseRevokedMark(body: unknown): Agents.RevokedMark {
-  const revoked = AccountOps.isRecord(body) ? body["revoked"] : undefined;
-  const at = AccountOps.isRecord(body) ? body["at"] : undefined;
+const isId = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+
+/** PUT /agents/listed's body: the agent's row, as of `at` (its clock). */
+function parseListedMark(body: unknown): Agents.ListedMark {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { revoked, retired, creatorId, at } = body;
   if (typeof revoked !== "boolean") throw invalid("revoked: a boolean");
-  if (typeof at !== "number" || !Number.isSafeInteger(at) || at <= 0)
+  if (typeof retired !== "boolean") throw invalid("retired: a boolean");
+  if (!isId(creatorId)) throw invalid("creatorId: the agent's creator, by id");
+  if (!isId(at))
     throw invalid("at: the agent's time of the mark, in milliseconds");
-  return { revoked, at };
+  return { revoked, retired, creatorId, at };
 }
 
 /**
- * PUT /agents/revoked, at the owner: the agent auth acts for marks itself revoked or live in the
- * owner's list (its tree/step saga). An older mark than the last changes nothing; an agent the
- * owner hasn't made is 404.
+ * PUT /agents/listed, at the owner: the agent auth acts for marks its row in the owner's list (its
+ * tree/step saga). A retirement marks the directory's row first (1), so a front never resolves the
+ * name to it again, then frees the name here. An older mark than the last changes nothing; an agent
+ * the owner hasn't made is 404.
  */
-function markRevoked(
+async function markListed(
   access: Account.ContextAccess,
-  mark: Agents.RevokedMark,
-): Agents.RevokedMarked {
+  mark: Agents.ListedMark,
+): Promise<Agents.ListedMarked> {
   const { caller, context } = access;
   if (
     caller.kind !== "claims" ||
@@ -598,18 +622,22 @@ function markRevoked(
     caller.opened.claims.acting.kind !== "for"
   )
     throw forbidden();
-  const applied = AgentsSql.markRevoked(
-    context.sql,
-    caller.opened.claims.acting.id,
-    mark.revoked,
-    mark.at,
-  );
-  if (applied === undefined)
-    throw new HttpError({
-      status: 404,
-      type: "not-found",
-      message: "Not Found",
-    });
+  const agentId = caller.opened.claims.acting.id;
+  const notFound = (): HttpError =>
+    new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+  if (AgentsSql.selectOwned(context.sql, agentId) === undefined)
+    throw notFound();
+  if (mark.retired)
+    await retireAgent(
+      {
+        reads: reads(context.env.directory),
+        expected: DIRECTORY_MIGRATIONS.length,
+      },
+      agentId,
+      mark.at,
+    );
+  const applied = AgentsSql.markListed(context.sql, agentId, mark);
+  if (applied === undefined) throw notFound();
   return { applied };
 }
 
@@ -621,8 +649,8 @@ export {
   createAcceptanceAgent,
   createAgent,
   listAgents,
-  markRevoked,
-  parseRevokedMark,
+  markListed,
+  parseListedMark,
   parseAcceptanceAgentBody,
   parseAgentCreateBody,
   resolveAgent,
