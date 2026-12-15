@@ -144,6 +144,8 @@ async function principalSeal(
   token: "session" | "full" | "fine-grained",
   // A connector (an OAuth client) acting as this person.
   connector = false,
+  // The agent's session the seal is bound to (a runner-held `a` token's), or none.
+  session: string | null = null,
 ): Promise<string> {
   const def = WORLD[as];
   const sub: Principal = {
@@ -163,7 +165,7 @@ async function principalSeal(
             paths: null,
           }
         : null,
-    session: null,
+    session,
   };
   const key = await importSigningKey(inject("rings").principal, {
     iss: "auth",
