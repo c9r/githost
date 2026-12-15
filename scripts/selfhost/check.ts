@@ -162,7 +162,11 @@ try {
     return t.slice(0, 80);
   });
   await check("internal routes closed", async () => {
-    const r = await fetch(`${base}/internal/`);
+    // A real internal route: bare /internal/ is a page path the web UI answers (a login's page).
+    const r = await fetch(`${base}/internal/mirror/sync`, {
+      method: "POST",
+      redirect: "manual",
+    });
     await r.arrayBuffer();
     // A deploy answers 404; a local serve, with no engine binding, 403. Either is closed.
     if (r.status !== 404 && r.status !== 403)
