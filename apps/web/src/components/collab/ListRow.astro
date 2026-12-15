@@ -75,6 +75,10 @@ const s: { icon: IconName; tone: string; word: string } =
      with one (as CommitWho). */
   .lr-meta:has(> :global(.sep)) { --sep-gap: calc(var(--space-1) * 2 + 0.35em); column-gap: var(--sep-gap); overflow-x: clip; overflow-clip-margin: 3px; }
   .lr-meta > :global(.sep) { display: none; }
+  /* A linked ref in the meta line is a target 24px tall (WCAG 2.5.8), where a wrapped phone line
+     puts its neighbors close: transparent borders take the height, and the chip's background
+     stays its own 18px. */
+  .lr-meta :global(a.ref) { border-block: 3px solid transparent; background-clip: padding-box; }
   .lr-meta > :global(.sep + *) { position: relative; }
   .lr-meta > :global(.sep + *)::before { content: "·"; position: absolute; right: 100%; width: var(--sep-gap); text-align: center; color: var(--fg-subtle); text-decoration: none; }
   /* The meta line and its ink links are the library's (MetaLine); a link with an icon (a milestone)
