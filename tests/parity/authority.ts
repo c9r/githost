@@ -302,7 +302,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1171",
       check:
         "A pull from a fork head opens at the branch's tip as the fork has it, and its head reader is checked.",
-      system: "apps/repo/src/pulls/pulls-http.ts:79",
+      system: "apps/repo/src/pulls/pulls-http.ts:81",
       anchor:
         "/** A fork's branch as the head lent it: 422 when it has none, 409 when it moved off the oid given. */",
       status: "same",
@@ -315,7 +315,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/pulls/routes.ts:766",
       check: "A review's verdict is checked against the base ref.",
-      system: "apps/repo/src/pulls/pulls-http.ts:64",
+      system: "apps/repo/src/pulls/pulls-http.ts:66",
       anchor:
         "* Who may give a review: `pulls:review`, and for a verdict (approve or request changes) on the",
       status: "same",
@@ -329,7 +329,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:85",
       check:
         "Assignees and requested reviewers must be assignable (422 otherwise).",
-      system: "apps/repo/src/issues/issues-http.ts:81",
+      system: "apps/repo/src/issues/issues-http.ts:82",
       anchor: "422 naming those who aren't.",
       status: "same",
       how: "",
@@ -4663,7 +4663,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:221",
       check:
         'Every issue read route (GET /issues, /issues/:n, /issues/:n/page, /issues/:n/lists, /issues/:n/comments, /issues/comments/:id, reactions lists, /issues/:n/timeline, /labels, /milestones) runs can("issues:read") first: role >= read (visibility floor, grant, token repo list) and a token holding issues:read.',
-      system: "apps/repo/src/issues/issues-http.ts:156",
+      system: "apps/repo/src/issues/issues-http.ts:157",
       anchor: 'const thing = url.searchParams.get("thing");',
       status: "same",
       how: "",
@@ -4675,7 +4675,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:390",
       check:
         'Issue write routes (POST /issues, PATCH /issues/:n, POST /issues/:n/comments, PATCH/DELETE /issues/comments/:id, POST/DELETE reactions) require can("issues:write"): a signed-in caller (anonymous 401) with read role and a token/grant/job holding issues:write.',
-      system: "apps/repo/src/issues/issues-http.ts:152",
+      system: "apps/repo/src/issues/issues-http.ts:153",
       anchor: "access: Repo.ContextAccess,",
       status: "same",
       how: "",
@@ -4687,7 +4687,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:597",
       check:
         'Triage routes (PUT/DELETE /issues/:n/lock, POST/PUT/DELETE /issues/:n/labels, DELETE /issues/:n/labels/:name, POST/DELETE /issues/:n/assignees, POST/PATCH/DELETE /labels, POST/PATCH/DELETE /milestones) require can("issues:triage"): triage role and issues:write on the token.',
-      system: "apps/repo/src/issues/issues-http.ts:260",
+      system: "apps/repo/src/issues/issues-http.ts:261",
       anchor:
         "// under its base and computed again. In the edit's transaction.",
       status: "same",
@@ -4806,7 +4806,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:85",
       check:
         "Assignees (POST /issues, PATCH /issues/:n, POST /issues/:n/assignees) and requested reviewers (POST /pulls/:n/requested_reviewers) must be assignable in this repository (a direct collaborator or the caller); any other login is 422.",
-      system: "apps/repo/src/issues/issues-http.ts:201",
+      system: "apps/repo/src/issues/issues-http.ts:202",
       anchor: 'await mustAssign(access, "assignees", open.create.assignees);',
       status: "same",
       how: "",
@@ -5047,7 +5047,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/actions.ts:61",
       check:
         "Every pull read route (GET /pulls, /pulls/:n, /pulls/:n/page, /pulls/:n/reviews, /pulls/:n/comments, /pulls/:n/threads, /commits/:sha/pulls, /merge-queue, /pulls/comments/:id/reactions GET) requires pulls:read: read role and, for a fine-grained token, pull_requests:read.",
-      system: "apps/repo/src/pulls/pulls-http.ts:100",
+      system: "apps/repo/src/pulls/pulls-http.ts:169",
       anchor: "access: Repo.ContextAccess,",
       status: "same",
       how: "",
@@ -5059,7 +5059,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/actions.ts:66",
       check:
         "Every pull write route (POST /pulls, PATCH /pulls/:n, reviews, review comments, replies, threads resolution, suggestions, auto-merge, queue) requires pulls:write: read role and pull_requests:write on a fine-grained token; anonymous refused.",
-      system: "apps/repo/src/pulls/pulls-http.ts:134",
+      system: "apps/repo/src/pulls/pulls-http.ts:203",
       anchor: "items: page.items.map((p) => ({",
       status: "same",
       how: "",
@@ -5071,7 +5071,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1806",
       check:
         "POST /pulls/:n/reviews and POST /pulls/:n/reviews/:id/events with APPROVE or REQUEST_CHANGES require can(pulls:review, target): write role, pull_requests:write, and the target branch inside the caller's ref scope.",
-      system: "apps/repo/src/pulls/pulls-http.ts:75",
+      system: "apps/repo/src/pulls/pulls-http.ts:77",
       anchor:
         'const ref = "refs/heads/" + PullsOps.mustPull(access, number).base.ref;',
       status: "same",
@@ -5165,7 +5165,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1018",
       check:
         "Pending reviews and their comments are visible and changeable only by their author: GET/PUT/DELETE /pulls/:n/reviews/:id, GET …/reviews/:id/comments, GET/PATCH/DELETE /pulls/comments/:id resolve pending items by the caller's login; a submitted review cannot be deleted (422).",
-      system: "apps/repo/src/pulls/pulls-http.ts:268",
+      system: "apps/repo/src/pulls/pulls-http.ts:344",
       anchor: 'await allows(access, "pulls:read");',
       status: "same",
       how: "",
@@ -5392,7 +5392,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:863",
       check:
         "POST /pulls/:n/suggestions: for a branch pull, can(contents:write, headRef); for a refs/for pull, its author or can(pulls:review, target).",
-      system: "apps/repo/src/pulls/pulls-http.ts:320",
+      system: "apps/repo/src/pulls/pulls-http.ts:396",
       anchor: "? Parse.parseText(await readBody(request))",
       status: "same",
       how: "",
@@ -6978,7 +6978,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:745",
       check:
         "Every collab route mounted from issues/v3.ts (pulls/routes.ts + issues/routes.ts) and overlaps is refused by can(route.action) (issues:read/write/triage, pulls:read/write/triage, contents:read) before its handler runs.",
-      system: "apps/repo/src/issues/issues-http.ts:74",
+      system: "apps/repo/src/issues/issues-http.ts:75",
       anchor: "return actingOf(access, await can(access, action));",
       status: "different",
       how: "The gate moved from the router into each Repo handler, which calls can()/allows() with its action before its transaction (issues-http.ts:74,145,165; pulls-http.ts:75,100; overlap-http.ts:20; record-http.ts:247). As strong where a handler calls it; per-route coverage, and routes never ported, are in the collab-A/B rows.",
@@ -7074,10 +7074,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/ceilings.ts:7",
       check:
         "GraphQL collab operations (IssueCreate, CommentCreate, IssueClose, PullRequestCreate/Merge/ReviewAdd/AutoMerge, ...) are bounded by per-operation subrequest ceilings and the planner's caps (plan.ts MAX_NODES/MAX_DEPTH/MAX_PAGE/MAX_REPOS), on top of the REST routes' checks.",
-      system: null,
-      status: "missing",
-      how: "Route not ported: apps/api has no /api/graphql (apps/api/src/service.ts:1-4 'GraphQL comes later'); gh's GraphQL issue/PR commands fail rather than run unchecked.",
-      owner: "plat-fetch",
+      system: "apps/api/src/routes.ts:25",
+      anchor: "const GRAPHQL_SUBREQUESTS = 10;",
+      status: "different",
+      how: "One bound for every operation in place of main's per-operation ceilings: the plan refuses any query past GRAPHQL_SUBREQUESTS 10 before a call, with main's MAX_NODES, MAX_DEPTH, MAX_PAGE and MAX_REPOS (graphql-plan.ts), and apps/api/test/graphql.test.ts holds every gh text in tests/gh/catalog.json to its plan and the bound by counting calls. Each mutation is the Domain write REST's route makes, with its checks.",
+      owner: "plat-gql",
     },
     {
       id: "A-589",
@@ -7504,7 +7505,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:654",
+      system: "apps/api/src/service.ts:655",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",
@@ -7868,10 +7869,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/index.ts:88",
       check:
         "POST /api/graphql is metered on the graphql bucket at the plan's cost in points (GitHub's way), mutations counted as writes toward the secondary limit (index.ts:188-189), refusing 403/429 with X-RateLimit-* headers.",
-      system: null,
-      status: "missing",
-      how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-fetch",
+      system: "apps/api/src/graphql/graphql-ops.ts:199",
+      anchor: "const meter: Meter = {",
+      status: "same",
+      how: "",
+      owner: "plat-gql",
     },
     {
       id: "A-655",
@@ -7879,10 +7881,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/index.ts:122",
       check:
         "A GraphQL body over 64 KiB is refused 413 before parsing, and the parser stops at 20,000 tokens (index.ts:164).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-fetch",
+      system: "apps/api/src/graphql/graphql-ops.ts:138",
+      anchor: "\"Query is too large\"",
+      status: "same",
+      how: "",
+      owner: "plat-gql",
     },
     {
       id: "A-656",
@@ -7890,10 +7893,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/index.ts:168",
       check:
         "A query is validated against the static schema (graphql-js rules less OverlappingFieldsCanBeMerged) and refused before any Durable Object call.",
-      system: null,
-      status: "missing",
-      how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-fetch",
+      system: "apps/api/src/graphql/graphql-ops.ts:173",
+      anchor: "const invalid = validate(schema, doc, RULES);",
+      status: "same",
+      how: "",
+      owner: "plat-gql",
     },
     {
       id: "A-657",
@@ -7901,10 +7905,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/index.ts:210",
       check:
         "GraphQL refuses an anonymous caller 401 and a credential that doesn't verify 401 (index.ts:205).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-fetch",
+      system: "apps/api/src/graphql/graphql-ops.ts:188",
+      anchor: "if (bearerOf(request.headers.get(\"authorization\")) === undefined)",
+      status: "same",
+      how: "",
+      owner: "plat-gql",
     },
     {
       id: "A-658",
@@ -7912,10 +7917,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/index.ts:208",
       check:
         "A GraphQL mutation on a session cookie is refused 403 unless JSON and same-origin (crossSite).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-fetch",
+      system: "apps/api/src/graphql/graphql-ops.ts:188",
+      anchor: "if (bearerOf(request.headers.get(\"authorization\")) === undefined)",
+      status: "different",
+      how: "api reads only a bearer credential: a session cookie is never a credential on /api/graphql, so no request rides one and there is no cookie mutation to refuse.",
+      owner: "plat-gql",
     },
     {
       id: "A-659",
@@ -7923,10 +7929,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:426",
       check:
         "GraphQL query depth is at most MAX_DEPTH 12 (MAX_DEPTH_EXCEEDED).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-fetch",
+      system: "apps/api/src/graphql/graphql-plan.ts:496",
+      anchor: "\"MAX_DEPTH_EXCEEDED\"",
+      status: "same",
+      how: "",
+      owner: "plat-gql",
     },
     {
       id: "A-660",
@@ -7934,10 +7941,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:433",
       check:
         "GraphQL queries are refused past MAX_NODES 100,000 possible nodes (MAX_NODE_LIMIT_EXCEEDED).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-fetch",
+      system: "apps/api/src/graphql/graphql-plan.ts:507",
+      anchor: "\"MAX_NODE_LIMIT_EXCEEDED\"",
+      status: "same",
+      how: "",
+      owner: "plat-gql",
     },
     {
       id: "A-661",
@@ -7945,10 +7953,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:356",
       check:
         "Every GraphQL connection needs first or last (MISSING_PAGINATION_BOUNDARIES), each 0..100 (EXCESSIVE_PAGINATION, plan.ts:368).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-fetch",
+      system: "apps/api/src/graphql/graphql-plan.ts:394",
+      anchor: "\"MISSING_PAGINATION_BOUNDARIES\",",
+      status: "same",
+      how: "",
+      owner: "plat-gql",
     },
     {
       id: "A-662",
@@ -7956,10 +7965,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:440",
       check:
         "A GraphQL request may touch at most MAX_REPOS 3 repositories, counting every repository named anywhere in arguments, node ids included (scanIds, plan.ts:161-168).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-fetch",
+      system: "apps/api/src/graphql/graphql-plan.ts:510",
+      anchor: "if (repos.length > MAX_REPOS)",
+      status: "same",
+      how: "",
+      owner: "plat-gql",
     },
     {
       id: "A-663",
@@ -7967,10 +7977,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:449",
       check:
         "A GraphQL plan whose worst-case subrequests exceed MAX_PLAN 10 is refused; an unbatched source under a list is refused (plan.ts:254), and every `contexts` must share one cursor (plan.ts:300).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-fetch",
+      system: "apps/api/src/graphql/graphql-plan.ts:522",
+      anchor: "if (subrequests > MAX_PLAN)",
+      status: "same",
+      how: "",
+      owner: "plat-gql",
     },
     {
       id: "A-664",
@@ -7978,10 +7989,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/dispatch.ts:141",
       check:
         "Every GraphQL resolver reaches data only through the v3 route handlers, each checked with can(route.action) on the repository authorized up front (authorizeAll, index.ts:192), and only repositories the plan named (resolvers.ts:121-126: metadata:read or NOT_FOUND).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-fetch",
+      system: "apps/api/src/graphql/graphql-data.ts:162",
+      anchor: "async open(asked: readonly GraphqlRepoAsk[]): Promise<GraphqlScopes> {",
+      status: "different",
+      how: "api authorizes nothing itself: the repositories the plan named are opened on the caller's seal (each one's Repo GET /; one it refuses answers NOT_FOUND), a repository the plan didn't name is out of scope (NOT_FOUND), and every read and write is one Domain call on the seal, so each Domain decides as it does for REST.",
+      owner: "plat-gql",
     },
     {
       id: "A-665",
@@ -7989,10 +8001,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/dispatch.ts:152",
       check:
         "GraphQL's account-level writes (createRepository) apply the v3 router's fineGrainedWrite rule to the user route they call.",
-      system: null,
-      status: "missing",
-      how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-fetch",
+      system: "apps/api/src/graphql/graphql-data.ts:515",
+      anchor: "async createRepository(",
+      status: "different",
+      how: "createRepository is REST's createUserRepo on the caller's seal with an S(create) claim, as POST /user/repos makes it: repo's service and the Tenant decide who may create, the token's limits included.",
+      owner: "plat-gql",
     },
     {
       id: "A-666",
@@ -8000,10 +8013,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/resolvers.ts:149",
       check:
         "A GraphQL node id resolves only if its embedded repository id equals the authorized repository's current id (a reused name is another repository: NOT_FOUND).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-fetch",
+      system: "apps/api/src/graphql/graphql-resolvers.ts:343",
+      anchor: "const scope = ctx.scopes.byId.get(n.repoId);",
+      status: "different",
+      how: "Stronger: a node id resolves by the repository id it carries, opened through the directory by id, and the name in it is ignored, so a reused name never reaches another repository and a renamed repository's ids still resolve.",
+      owner: "plat-gql",
     },
     {
       id: "A-667",
