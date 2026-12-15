@@ -11,7 +11,7 @@ import {
 } from "@githost/directory/read";
 import { iso } from "@githost/github-shapes/time";
 import { HttpError } from "@githost/lib/http-error";
-import type * as Record_ from "@githost/repo/record";
+import * as Record_ from "@githost/repo/record";
 import * as RecordClient from "@githost/repo/record-client";
 import type { Deps } from "./deps.ts";
 import { notFound, signedIn } from "./names.ts";
@@ -22,6 +22,9 @@ export const BOUNDS = {
   getProjects: 3,
   createProject: 2,
   changeColumns: 2,
+  getIssueSchema: 2,
+  getValueCounts: 2,
+  openConversations: 2,
 } as const;
 
 /** An id's login, else its id as text (an account the directory no longer has). */
@@ -315,6 +318,38 @@ export async function getRecord(
   return recordShape(summary, named, pageOf(deps.origin, repo, project), brief);
 }
 
+/**
+ * `GET /api/repos/:owner/:repo/issues/schema?project=`: the schema a project's issues follow, its
+ * text, and where the project's own file goes (the Repo's GET /record/schema, contents:read there).
+ * 2 calls: the repository, the schema.
+ */
+export async function getIssueSchema(
+  deps: Deps,
+  owner: string,
+  name: string,
+  project: string,
+): Promise<Record_.Schema> {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return RecordClient.readSchema(deps.collab, repo.id, project);
+}
+
+/**
+ * `GET /api/repos/:owner/:repo/issues/counts?project=`: what a project's issues' front matter
+ * holds, counted (the Repo's GET /record/counts, contents:read there). 2 calls: the repository,
+ * the counts.
+ */
+export async function getValueCounts(
+  deps: Deps,
+  owner: string,
+  name: string,
+  project: string,
+): Promise<Record_.ValueCounts> {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return RecordClient.readCounts(deps.collab, repo.id, project);
+}
+
 /** A record page's URL: the repository's Record tab, or a project's. */
 export function pageOf(
   origin: string,
@@ -461,4 +496,99 @@ export async function changeColumns(
     ...(description !== undefined ? { description } : {}),
     ...(limit !== undefined ? { limit } : {}),
   });
+}
+
+/** One new issue as the gateway's POST /conversations takes it (markdown its body). */
+function newIssueOf(
+  v: unknown,
+): Pick<Record_.NewIssue, "title"> &
+  Partial<Omit<Record_.NewIssue, "project" | "title">> {
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    throw invalid("each of issues must be an object with a title");
+  const o = v as Readonly<Record<string, unknown>>;
+  const str = (k: string): string | undefined => {
+    const x = o[k];
+    if (x === undefined || x === null) return undefined;
+    if (typeof x !== "string") throw invalid(k + " must be a string");
+    return x;
+  };
+  const list = (k: string): string[] | undefined => {
+    const x = o[k];
+    if (x === undefined || x === null) return undefined;
+    if (!Array.isArray(x) || !x.every((n) => typeof n === "string"))
+      throw invalid(k + " must be a list of names");
+    return x as string[];
+  };
+  const title = (str("title") ?? "").trim();
+  if (title === "") throw invalid("title cannot be blank");
+  const state = str("state");
+  const parent = str("parent");
+  const assignees = list("assignees");
+  const labels = list("labels");
+  return {
+    title,
+    body: str("markdown") ?? "",
+    ...(state === undefined ? {} : { state }),
+    ...(parent === undefined ? {} : { parent }),
+    ...(assignees === undefined ? {} : { assignees }),
+    ...(labels === undefined ? {} : { labels }),
+  };
+}
+
+function invalid(message: string): HttpError {
+  return new HttpError({ status: 422, type: "validation", message });
+}
+
+/**
+ * The gateway's POST /api/repos/:repo/conversations: `{project?, title, markdown, assignees?,
+ * labels?, state?, parent?}` opens one issue file, `{project?, issues: [...]}` 1 to ISSUES_BATCH
+ * in one commit, as the caller (the Repo object decides contents:write on the default branch).
+ * `similar` is a hint the gateway gave; empty here.
+ */
+export async function openConversations(
+  deps: Deps,
+  owner: string,
+  name: string,
+  body: Readonly<Record<string, unknown>>,
+): Promise<
+  | { subject: string; commit: string; similar: [] }
+  | { subjects: string[]; commit: string; similar: [][] }
+> {
+  signedIn(deps);
+  const raw = body["project"] ?? "";
+  if (typeof raw !== "string")
+    throw invalid("project must be a project's path");
+  const project = raw.replace(/^\/+|\/+$/g, "");
+  const list = body["issues"];
+  if (
+    list !== undefined &&
+    (!Array.isArray(list) ||
+      list.length === 0 ||
+      list.length > Record_.ISSUES_BATCH)
+  )
+    throw invalid(
+      `issues must be a list of 1 to ${String(Record_.ISSUES_BATCH)} issues`,
+    );
+  const issues = Array.isArray(list) ? list.map(newIssueOf) : null;
+  const one = issues === null ? newIssueOf(body) : null;
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  if (one !== null) {
+    const w = await RecordClient.openIssueFile(deps.collab, repo.id, {
+      project,
+      ...one,
+    });
+    return { subject: "file:" + w.path, commit: w.commit, similar: [] };
+  }
+  const made = await RecordClient.openIssueFiles(
+    deps.collab,
+    repo.id,
+    project,
+    issues ?? [],
+  );
+  return {
+    subjects: made.issues.map((w) => "file:" + w.path),
+    commit: made.commit,
+    similar: made.issues.map((): [] => []),
+  };
 }

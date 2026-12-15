@@ -1679,6 +1679,26 @@ async function fakeRepo(
     (s.path === "/record/projects" || s.path.startsWith("/record/projects?"))
   )
     return { status: 200, body: RECORD_PROJECTS };
+  // A project's schema and counts, as the Repo answers them; an unknown project's 404.
+  if (s.method === "GET" && s.path.startsWith("/record/schema"))
+    return s.path.includes("project=nowhere")
+      ? NOT_FOUND
+      : {
+          status: 200,
+          body: { project: "", source: "issues/schema.yaml", text: "" },
+        };
+  if (s.method === "GET" && s.path.startsWith("/record/counts"))
+    return {
+      status: 200,
+      body: {
+        project: "web",
+        issues: 1,
+        keys: [],
+        keys_complete: true,
+        issues_complete: true,
+        pending: false,
+      },
+    };
   if (s.method === "POST" && s.path === "/pulls")
     return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
   // An administrator's read of reclaim's state: what repo's route answers.
