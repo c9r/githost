@@ -103,16 +103,33 @@ const BOARD_CARDS =
   ") SELECT path, project, number, title, front, changed_at, branch, diverged, raw, place, rnk, due, total " +
   "FROM n WHERE rn <= ? ORDER BY rn";
 
+/** What a sum counts as a number: a plain decimal (`-?digits[.digits]`). boardSums keeps the same rule. */
+const DECIMAL = /^-?\d+(\.\d+)?$/;
+
+/**
+ * A front-matter value as a number for a column's sums: a number, or text that's a plain decimal.
+ * A list, a boolean or anything else counts as nothing, here and in boardSums alike.
+ */
+function numberOf(v: unknown): number | null {
+  const t =
+    typeof v === "number" && Number.isFinite(v)
+      ? String(v)
+      : typeof v === "string"
+        ? v
+        : "";
+  return DECIMAL.test(t) ? Number(t) : null;
+}
+
 /**
  * Each column's sums of `n` number fields (1 to SUMS_MAX): BOARD_WITH's parameters, the listed and
- * outside states, then each field's JSON path twice. A value that isn't a plain decimal counts as
- * nothing.
+ * outside states, then each field's JSON path twice. Only a scalar counts, by numberOf's rule: a
+ * value that isn't a plain decimal, a list or a boolean counts as nothing.
  */
 function boardSums(n: number): string {
   const values = Array.from(
     { length: n },
     (_, i) =>
-      "CAST(COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS TEXT) AS v" +
+      "CASE WHEN json_type(front, ?) IN ('integer', 'real', 'text') THEN CAST(json_extract(front, ?) AS TEXT) END AS v" +
       String(i),
   ).join(", ");
   const sums = Array.from(
@@ -321,13 +338,7 @@ function readBoard(
       start: st !== null && DATE.test(st) ? st : null,
       fields: Object.fromEntries(
         sumKeys.flatMap((k) => {
-          const v = strings(front[k])[0] ?? front[k];
-          const n =
-            typeof v === "number"
-              ? v
-              : typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v.trim())
-                ? Number(v)
-                : null;
+          const n = numberOf(front[k]);
           return n === null ? [] : [[k, n]];
         }),
       ),
@@ -435,9 +446,6 @@ function gatherSql(
     }
   return { outsideRows, rows, sums, query: null };
 }
-
-/** A plain decimal, as a rank or a number field is compared. */
-const DECIMAL = /^-?\d+(\.\d+)?$/;
 
 /** A front-matter value's first string, as the board reads a key. */
 const first = (v: unknown): string | null => strings(v)[0] ?? null;
@@ -596,10 +604,7 @@ function gatherQueried(
         Object.fromEntries(
           o.sumKeys.map((key) => [
             key,
-            list.reduce((t, k) => {
-              const v = first(k.front[key]);
-              return v !== null && DECIMAL.test(v.trim()) ? t + Number(v) : t;
-            }, 0),
+            list.reduce((t, k) => t + (numberOf(k.front[key]) ?? 0), 0),
           ]),
         ),
       );

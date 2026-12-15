@@ -6,7 +6,7 @@
 // the documented default. The nearest file that reads wins whole; one that doesn't read is a warning,
 // and the next one up applies. Loose: front matter outside the schema is surfaced, never refused.
 import type { SqlStorage } from "@cloudflare/workers-types";
-import { parseDocument, parse as parseYaml } from "yaml";
+import { isMap, isScalar, parseDocument, parse as parseYaml } from "yaml";
 
 /**
  * The default, byte for byte as docs/api/record.md shows it (test/issue-schema.test.ts holds them
@@ -97,6 +97,7 @@ const SUMS_MAX = 5;
 /** `x-githost.columns`, read loosely: what doesn't fit is a warning, and that part is left out. */
 function looksOf(
   x: JsonObject,
+  values: readonly string[] | undefined,
   warn: (w: string) => void,
 ): ReadonlyMap<string, ColumnLook> {
   const out = new Map<string, ColumnLook>();
@@ -111,6 +112,8 @@ function looksOf(
       warn(`x-githost.columns.${value} isn't a mapping: it's ignored`);
       continue;
     }
+    if (values !== undefined && !values.includes(value))
+      warn(`x-githost.columns.${value} isn't one of the states: it's ignored`);
     const color = v["color"];
     const description = v["description"];
     const limit = v["limit"];
@@ -171,11 +174,15 @@ function keysOf(
       ].filter((v) => v !== "")
     : undefined;
   const rank = name(x["rank"], "rank");
-  // Every number field but the rank, in the order the schema lists them.
+  const parent = name(x["parent"], "parent");
+  const due = name(x["due"], "due");
+  const start = name(x["start"], "start");
+  // Every number field but the keys the board reads for itself, in the order the schema lists them.
+  const own = [state, rank, parent, due, start];
   const numbers = Object.entries(props)
     .filter(
       ([k, p]) =>
-        k !== rank &&
+        !own.includes(k) &&
         isObject(p) &&
         (p["type"] === "number" || p["type"] === "integer"),
     )
@@ -187,12 +194,12 @@ function keysOf(
   return {
     state,
     rank,
-    parent: name(x["parent"], "parent"),
-    due: name(x["due"], "due"),
-    start: name(x["start"], "start"),
+    parent,
+    due,
+    start,
     values,
     sums: numbers.slice(0, SUMS_MAX),
-    looks: looksOf(x, warn),
+    looks: looksOf(x, values, warn),
   };
 }
 
@@ -343,13 +350,15 @@ function columnsFile(
 /**
  * A schema file's text with `key`'s values set to `values` (the board's columns, in order), every
  * other line as it was: YAML keeps its comments and layout, the list written in flow style as the
- * default writes it; JSON is rewritten with two-space indents. Undefined when the text doesn't read.
+ * default writes it; JSON is rewritten with two-space indents. A rename also moves the column's look
+ * (`x-githost.columns.<from>`) to its new name. Undefined when the text doesn't read.
  */
 function withStates(
   path: string,
   text: string,
   key: string,
   values: readonly string[],
+  renamed?: { readonly from: string; readonly to: string },
 ): string | undefined {
   if (path.endsWith(".json")) {
     const r = parseSchema(path, text);
@@ -358,10 +367,27 @@ function withStates(
       ? r.schema["properties"]
       : {};
     const prop = isObject(props[key]) ? props[key] : {};
-    const schema = {
+    const schema: JsonObject = {
       ...r.schema,
       properties: { ...props, [key]: { ...prop, enum: [...values] } },
     };
+    const x = r.schema["x-githost"];
+    const cols = isObject(x) ? x["columns"] : undefined;
+    if (
+      renamed !== undefined &&
+      isObject(x) &&
+      isObject(cols) &&
+      renamed.from in cols
+    )
+      schema["x-githost"] = {
+        ...x,
+        columns: Object.fromEntries(
+          Object.entries(cols).map(([k, v]) => [
+            k === renamed.from ? renamed.to : k,
+            v,
+          ]),
+        ),
+      };
     return JSON.stringify(schema, null, 2) + "\n";
   }
   const doc = parseDocument(text);
@@ -370,6 +396,13 @@ function withStates(
     ["properties", key, "enum"],
     doc.createNode([...values], { flow: true }),
   );
+  const cols = doc.getIn(["x-githost", "columns"]);
+  if (renamed !== undefined && isMap(cols)) {
+    const pair = cols.items.find(
+      (it) => isScalar(it.key) && it.key.value === renamed.from,
+    );
+    if (pair !== undefined && isScalar(pair.key)) pair.key.value = renamed.to;
+  }
   return doc.toString({ flowCollectionPadding: false, lineWidth: 0 });
 }
 
