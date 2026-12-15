@@ -2,7 +2,7 @@
 // mark. Only this module writes them.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/runner-queue/outbox/0001-outbox.sql";
-import type { Migration } from "../../lib/migrate.ts";
+import type { Migration } from "@githost/lib/migrate";
 import type * as RunnerQueue from "../runner-queue.ts";
 import { readKept } from "../stored.ts";
 

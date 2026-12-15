@@ -3,7 +3,7 @@
 // left unread to break the next transaction.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/repo/0001-repo.sql";
-import type { Migration } from "../lib/migrate.ts";
+import type { Migration } from "@githost/lib/migrate";
 import type * as Repo from "./repo.ts";
 
 const repoMigrations: readonly Migration[] = [

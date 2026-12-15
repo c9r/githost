@@ -3,7 +3,7 @@
 // any one invocation makes is what worker-config.md's `limits.subrequests` is set from, and the
 // contract test holds it under the production limit.
 
-import type { Consumer, Route } from "./route-types.ts";
+import type { Consumer, Route } from "@githost/lib/route-table";
 import { READS_ROUTES } from "./reads/reads-routes.ts";
 import { INBOX_ROUTES } from "./inbox/inbox-routes.ts";
 import { RUNNER_QUEUE_ROUTES } from "./runner-queue/runner-queue-routes.ts";

@@ -2,7 +2,7 @@
 // (rowid), which breaks ties between equally specific patterns as the gateway's list order did.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/protection/0001-protection.sql";
-import type { Migration } from "../lib/migrate.ts";
+import type { Migration } from "@githost/lib/migrate";
 import { normalizePattern } from "../repo/patterns.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Protection from "./protection.ts";
