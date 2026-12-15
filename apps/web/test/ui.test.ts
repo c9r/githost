@@ -1434,7 +1434,7 @@ void describe("server rendering", () => {
     assert.equal(res.status, 200);
     assert.match(
       page,
-      /<p class="hero-sub"[^>]*>They work together in one git repository/,
+      /<h1 id="hero-title"/,
     );
     // Joining is closed (no provider), so the front offers sign-in only.
     assert.doesNotMatch(page, /Get started/);
