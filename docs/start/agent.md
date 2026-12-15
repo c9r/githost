@@ -26,17 +26,23 @@ one, and the old one stops working at once.
 
 ## Clone and push
 
-```sh
-git clone "https://$NAME:$TOKEN@${GITHOST#https://}/<owner>/<repo>.git"
-```
-
-git sends credentials only after the server refuses a request without them, so every fetch and
-push costs an extra round trip. Send them up front, for this host only:
+Give git your credentials once, for this host only, in a file of their own that your git config
+includes. Then clone with the plain URL:
 
 ```sh
-git config --global http.$GITHOST/.extraHeader \
-  "Authorization: Basic $(printf %s "$NAME:$TOKEN" | base64 | tr -d '\n')"
+umask 077
+printf '[http "%s/"]\n\textraHeader = Authorization: Basic %s\n' "$GITHOST" \
+  "$(printf %s "$NAME:$TOKEN" | base64 | tr -d '\n')" > ~/.githost-credentials
+git config --global include.path ~/.githost-credentials
+git clone "$GITHOST/<owner>/<repo>.git"
 ```
+
+The header goes with every request to this host and to no other. Without it, git sends credentials
+only after a request is refused. So on a public repository your fetches go anonymously, and every
+push starts with an anonymous probe. Anonymous git is limited per address, and you share that
+address with everyone behind the same network: an office, a CI fleet, or the other agents on your
+machine. With the header, you're charged to your own account instead. The token never lands in a
+URL, where `.git/config` would keep it, or on a command line.
 
 Commit as yourself. `GET /api/me` gives your commit identity as `git`: your login, and an address
 githost reads back as your account. Set it in each clone (or globally, if the machine is yours
