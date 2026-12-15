@@ -45,6 +45,7 @@ import core0004 from "../../migrations/core/0004-merged-oid.sql";
 import core0005 from "../../migrations/core/0005-pack-cuts.sql";
 import core0006 from "../../migrations/core/0006-pack-live.sql";
 import core0007 from "../../migrations/core/0007-ref-log-old.sql";
+import uploads0001 from "../../migrations/uploads/0001-uploads.sql";
 import decisions0002 from "../../migrations/decisions/0002-by-chain.sql";
 import decisions0003 from "../../migrations/decisions/0003-null-ids.sql";
 import record0001 from "../../migrations/record/0001-summary.sql";
@@ -314,4 +315,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
     sql: record0022,
   },
   { aspect: "collab", version: 8, name: "review-reach", sql: collab0008 },
+  { aspect: "uploads", version: 1, name: "uploads", sql: uploads0001 },
 ];

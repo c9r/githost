@@ -40,6 +40,7 @@ import { configOf } from "./record-config.ts";
 import * as RecordFeed from "./record-feed.ts";
 import * as RecordList from "./record-list.ts";
 import * as RecordPeople from "./record-people.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as RecordSchema from "./record-schema.ts";
 import type { Role } from "../repo/actions.ts";
 import * as RecordSql from "./record-sql.ts";
@@ -456,6 +457,51 @@ function rowOf(
     built_from: builtFrom,
     parent: f.kind === "issue" ? parentPathOf(f.path, f.front["parent"]) : null,
   };
+}
+
+/**
+ * The issue files a diff moved: each one it deletes is paired with one it adds (new to the index)
+ * that has the same title and whole body, which is what a move keeps; a body cut short isn't
+ * matched, since two issues can share the stored part. Read before the rows change; the diff's
+ * files are bounded by the engine's page, so this is too, and the added files are found by title.
+ * A file added where one was moved from takes the path back: the move no longer makes its links
+ * stale. Not recognized: a move whose delete and add fall in different pages of a cut diff, and
+ * any move inside a rebuild, which applies no diff.
+ */
+function renamesOf(
+  sql: SqlStorage,
+  files: readonly CodeRecordFile[],
+  sha: string,
+  now: number,
+): void {
+  const byTitle = new Map<string, PresentFile[]>();
+  for (const f of files) {
+    if (
+      "deleted" in f ||
+      f.kind !== "issue" ||
+      RecordSql.selectFileRow(sql, "record_files", f.path) !== undefined
+    )
+      continue;
+    RecordSql.deleteRenamesFrom(sql, f.path);
+    if (f.body_truncated) continue;
+    const same = byTitle.get(f.title);
+    if (same === undefined) byTitle.set(f.title, [f]);
+    else same.push(f);
+  }
+  if (byTitle.size === 0) return;
+  const taken = new Set<string>();
+  for (const f of files) {
+    if (!("deleted" in f) || f.kind !== "issue") continue;
+    const was = RecordSql.selectFileRow(sql, "record_files", f.path);
+    if (was === undefined || was.kind !== "issue" || was.body_truncated !== 0)
+      continue;
+    const to = byTitle
+      .get(was.title)
+      ?.find((a) => !taken.has(a.path) && a.body === was.body);
+    if (to === undefined) continue;
+    taken.add(to.path);
+    RecordSql.insertRename(sql, f.path, to.path, sha, now);
+  }
 }
 
 /**
@@ -979,6 +1025,7 @@ function applyIssues(
     const next = before ?? nextBefore(sql, i, schemaOf);
     // Who is told, read before the rows change: what each file names that it didn't.
     const tells = tellsOf(sql, i.files, people, schemaOf);
+    renamesOf(sql, i.files, i.built_from, now);
     // The decision feed's marks: each decision file the diff added, changed or deleted.
     const decisions: string[] = [];
     for (const f of i.files) {
@@ -1264,17 +1311,45 @@ function reachOf(stored: string | null): {
 }
 
 /** A decision file's facts, as the summary and the file read both give them. */
-function factsOf(r: RecordSql.ListedRow): Record_.DecisionFacts {
+/** Who pushed each decision's deciding commit, read once for a page of rows. */
+function decidedPushes(
+  sql: SqlStorage,
+  rows: readonly RecordSql.ListedRow[],
+): ReadonlyMap<string, ProvenanceSql.CommitPush> {
+  return ProvenanceSql.selectCommitPushes(
+    sql,
+    rows.flatMap((r) => (r.decided_sha === null ? [] : [r.decided_sha])),
+  );
+}
+
+function factsOf(
+  r: RecordSql.ListedRow,
+  pushes: ReadonlyMap<string, ProvenanceSql.CommitPush>,
+): Record_.DecisionFacts {
+  const signed = signedOf(r.decided_sha, r.decided_at, r.decided_by);
+  const push = signed === null ? undefined : pushes.get(signed.sha);
   return {
     oid: r.oid,
-    decided: signedOf(r.decided_sha, r.decided_at, r.decided_by),
+    decided:
+      signed === null
+        ? null
+        : {
+            ...signed,
+            pushedBy:
+              push === undefined || push.agentId === null
+                ? null
+                : { accountId: push.agentId, ownerId: push.ownerId },
+          },
     known: r.known !== 0,
     feedback: signedOf(r.feedback_sha, r.feedback_at, r.feedback_by),
   };
 }
 
-function decisionOf(r: RecordSql.ListedRow): Record_.Decision {
-  return { ...fileOf(r), decision: factsOf(r) };
+function decisionOf(
+  r: RecordSql.ListedRow,
+  pushes: ReadonlyMap<string, ProvenanceSql.CommitPush>,
+): Record_.Decision {
+  return { ...fileOf(r), decision: factsOf(r, pushes) };
 }
 
 /** A front value as a list: a string is one item. */
@@ -1317,18 +1392,21 @@ function decisionsOf(
   project: string,
   viewer: Record_.Viewer,
 ): Record_.Decisions {
-  const open = RecordSql.selectDecisions(
+  const openRows = RecordSql.selectDecisions(
     sql,
     project,
     true,
     Record_.DECISIONS_OPEN,
-  ).map(decisionOf);
-  const decided = RecordSql.selectDecisions(
+  );
+  const decidedRows = RecordSql.selectDecisions(
     sql,
     project,
     false,
     Record_.DECISIONS_DECIDED + 1,
-  ).map(decisionOf);
+  );
+  const pushes = decidedPushes(sql, [...openRows, ...decidedRows]);
+  const open = openRows.map((r) => decisionOf(r, pushes));
+  const decided = decidedRows.map((r) => decisionOf(r, pushes));
   return {
     open,
     openTotal: RecordSql.countOpenDecisions(sql, project),
@@ -1536,7 +1614,8 @@ function conversation(
       : [];
   return {
     file: fullOf(r),
-    decision: r.kind === "decision" ? factsOf(r) : null,
+    decision:
+      r.kind === "decision" ? factsOf(r, decidedPushes(sql, [r])) : null,
     comments: comments.slice(0, Record_.PAGE_COMMENTS).map(fullOf),
     commentsMore: comments.length > Record_.PAGE_COMMENTS,
     history: r.kind === "issue" ? RecordSql.selectHistory(sql, path) : [],
@@ -1579,12 +1658,19 @@ function familyOf(
     parentPath === null
       ? null
       : parentRow === undefined || parentRow.kind !== "issue"
-        ? { path: parentPath, found: false, title: null, state: null }
+        ? {
+            path: parentPath,
+            found: false,
+            title: null,
+            state: null,
+            movedTo: movedTo(sql, parentPath),
+          }
         : {
             path: parentPath,
             found: true,
             title: parentRow.title,
             state: openOf(one(fileOf(parentRow).front[stateKey])),
+            movedTo: null,
           };
   const direct = RecordSql.selectChildIssues(sql, r.path, Record_.CHILDREN + 1);
   const subtree = RecordSql.selectSubtree(
@@ -1650,8 +1736,27 @@ function familyOf(
         due: c.due,
       })),
       lateMore: late.length > Record_.LATE,
+      stale: RecordSql.selectStaleChildren(
+        sql,
+        r.path,
+        Record_.STALE_PATHS,
+        Record_.SUBTREE_ROWS,
+      ),
     },
   };
+}
+
+/** Where a dangling link's issue went: its moves followed (at most MOVES) to a file the index has. */
+function movedTo(sql: SqlStorage, path: string): string | null {
+  let at = path;
+  for (let n = 0; n < Record_.MOVES; n++) {
+    const next = RecordSql.selectRenamedTo(sql, at);
+    if (next === undefined || next === path) return null;
+    if (RecordSql.selectFileRow(sql, "record_files", next) !== undefined)
+      return next;
+    at = next;
+  }
+  return null;
 }
 
 /** The stored summary's issue folder; null without a pass or with issues turned off. */

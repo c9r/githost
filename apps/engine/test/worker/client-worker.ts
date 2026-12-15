@@ -14,7 +14,6 @@ import type {
   CodeRequest,
   ConcatRequest,
   DeleteRequest,
-  Granted,
   JobRequest,
   ListRequest,
   PutRequest,
@@ -58,7 +57,15 @@ export default {
                 "x-forgotten": JSON.stringify(r.forgotten),
               },
             });
-          return Response.json({ ...r, lines: [...r.lines] });
+          // The pack as the body, still streaming; the lines before it in a header.
+          return new Response(r.pack, {
+            headers: {
+              "x-kind": "stream",
+              "x-lines": JSON.stringify([...r.lines]),
+              "x-sideband": String(r.sideband),
+              "x-forgotten": JSON.stringify(r.forgotten),
+            },
+          });
         }
         case "code": {
           const r = await engineDomain.code(domain, head as CodeRequest);
@@ -73,10 +80,24 @@ export default {
           return new Response(
             await engineService.concat(service, head as ConcatRequest),
           );
-        case "tmp":
-          return new Response(
-            await engineService.tmp(service, head as Granted & { key: string }),
+        case "putFramed": {
+          // A put as the wire carries it, with the head's `bytes` as given: not the client's
+          // (which always declares the body's own length), so a wrong length reaches the route.
+          const json = new TextEncoder().encode(JSON.stringify(head));
+          const body = new Uint8Array(await req.arrayBuffer());
+          const framed = new Uint8Array(4 + json.byteLength + body.byteLength);
+          new DataView(framed.buffer).setUint32(0, json.byteLength);
+          framed.set(json, 4);
+          framed.set(body, 4 + json.byteLength);
+          const res = await env.EngineService.fetch(
+            "https://engine/packs/put",
+            {
+              method: "POST",
+              body: framed,
+            },
           );
+          return new Response(await res.arrayBuffer(), { status: res.status });
+        }
         case "list":
           return Response.json(
             await engineService.list(service, head as ListRequest),

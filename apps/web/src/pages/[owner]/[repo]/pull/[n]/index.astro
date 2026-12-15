@@ -27,13 +27,14 @@ import Locked from "../../../../../components/collab/Locked.astro";
 import SideParticipants from "../../../../../components/collab/SideParticipants.astro";
 import Icon from "../../../../../components/Icon.astro";
 import Layout from "../../../../../layouts/Layout.astro";
-import { abilities, checksFailing, kindOf, ms, ownersOf, type IssueEvent, type PullOverlap, type PullReview, type RequiredCheck, type User } from "../../../../../lib/collab";
+import { abilities, checksFailing, kindOf, ms, ownersOf, type IssueEvent, type PullReview, type RequiredCheck, type User } from "../../../../../lib/collab";
 import * as DecisionsClient from "@githost/repo/decisions-client";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as MergeClient from "@githost/repo/merge-client";
+import * as OverlapClient from "@githost/repo/overlap-client";
 import * as PullsClient from "@githost/repo/pulls-client";
 import { gap } from "../../../../../lib/gaps";
-import { bodies, decisionIds, decisionOf, labelOf, lineCommentOf, milestoneOf, onRepo, pendingOf, people as nameAll, provenanceOf, pullIds, pullOf, pullViewerOf, reactionsOf, reviewIds as reviewerIds, reviewOf, timelineIds, windowOf, withMergeBox } from "../../../../../lib/repo/collab";
+import { bodies, decisionIds, decisionOf, labelOf, lineCommentOf, milestoneOf, onRepo, overlapIds, overlapOf, pendingOf, people as nameAll, provenanceOf, pullIds, pullOf, pullViewerOf, reactionsOf, reviewIds as reviewerIds, reviewOf, timelineIds, windowOf, withMergeBox } from "../../../../../lib/repo/collab";
 import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../../lib/repo/page";
 import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
@@ -41,7 +42,7 @@ import Session from "../../../../../components/Session.astro";
 import { after, failure, issueAction, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
 import { commitPath, pullCommitsPath, pullFilesPath, pullPath, short, repoParam } from "../../../../../lib/format";
 import { flash, load } from "../../../../../lib/page";
-import { threads, withMore } from "../../../../../lib/threads";
+import { laterReplies, threads, withMore } from "../../../../../lib/threads";
 
 const name = repoParam(Astro.params);
 const n = Astro.params.n!;
@@ -77,17 +78,19 @@ const timelineAfter = timelineCursor(Astro.url.searchParams.get(TIMELINE_AFTER))
 // The repository (2); the pull's page read: its conversation, reviews, threads, pending review and
 // the first 100 labels and milestones (1); then, in parallel, its merge box (1), the decision the
 // viewer holds on it (1, signed in), each menu narrowed by what was typed (1 each, only then), and
-// GET pull for its newest sessions and queue standing (1); then the people all of it names (1) and
-// its bodies as HTML (at most 3: link facts, account kinds and the render). At most 13.
+// GET pull for its newest sessions and queue standing (1), and the other work changing its files
+// (1); then the people all of it names (1) and its bodies as HTML (at most 3: link facts, account
+// kinds and the render). At most 14.
 const data = await load(Astro, async () => {
   const page = await onRepo(s, "repo pull page", (a) => PullsClient.page(a, found.repoId, num, timelineAfter === undefined ? {} : { timelineAfter }));
   const narrowed = (q: string) => (q === "" ? null : onRepo(s, "repo triage lists", (a) => IssuesClient.readLists(a, found.repoId, num, q, 100)));
-  const [box, decisions, byLabel, byOther, whole] = await Promise.all([
+  const [box, decisions, byLabel, byOther, whole, overlaps] = await Promise.all([
     onRepo(s, "repo merge box", (a) => MergeClient.readMergeBox(a, found.repoId, num)),
     me === null ? null : onRepo(s, "repo decisions", (a) => DecisionsClient.listDecisions(a, found.repoId, { state: "open", holder: "me", subject: num, perPage: 50 })),
     narrowed(menuQ.labels),
     menuQ.milestones === menuQ.labels ? null : narrowed(menuQ.milestones),
     onRepo(s, "repo pull", (a) => PullsClient.get(a, found.repoId, num)),
+    onRepo(s, "repo overlaps", (a) => OverlapClient.overlapsOfPull(a, found.repoId, num)),
   ]);
   const held = decisions?.items.find((d) => d.kind === "review" || d.kind === "merge") ?? null;
   const sessions = whole.sessions ?? [];
@@ -102,6 +105,7 @@ const data = await load(Astro, async () => {
       ...(box.autoMerge === null ? [] : [box.autoMerge.enabledBy.accountId]),
       ...sessions.map((x) => x.agentId),
       ...page.verdicts.items.map((r) => r.author.accountId),
+      ...overlapIds(overlaps),
     ]),
     bodies(s, place, [page.pull.issue.body, ...comments.map((c) => c.body), ...page.reviews.map((r) => r.body), ...lineComments.map((c) => c.body)]),
   ]);
@@ -110,6 +114,7 @@ const data = await load(Astro, async () => {
     box,
     held,
     sessions,
+    overlaps,
     sessionsTotal: whole.sessionsTotal ?? sessions.length,
     queue: { required: whole.queueRequired, queued: whole.queue !== null },
     who,
@@ -162,8 +167,8 @@ const menuList = <T,>(items: T[], total: number) => ({ items, page: 1, next: tot
 const labels = menuList(data.labels.items.map(labelOf), data.labels.total);
 const milestones = menuList(data.milestones.items.map(milestoneOf), data.milestones.total);
 const people = gap("assignable", menuList<User>([], 0));
-// Other open work on this pull's files isn't served yet: no overlap row.
-const overlaps = gap<PullOverlap[]>("pull-overlaps", []);
+// Other open work on this pull's files: overlap's groups, one per other branch or pull.
+const overlaps = data.overlaps.groups.map((g) => overlapOf(g, who, name));
 // The conversation's window (lib/timeline.ts): its ends, the slice Load more asked for, and what's
 // between as a count and a link. What the page derives comes from the entries it holds.
 const heldEntries = windowEntries(win);
@@ -194,7 +199,7 @@ const checksMore = checksHidden > 0 ? { n: exactly(checksHidden), href: `${commi
 const checksRollup = gap<CommitCheckState | null>("commit-checks", null);
 // A thread with more comments than the page read holds says so, and Files changed reads it at
 // /threads' larger cap (?replies=1), at its last comment shown here.
-const ts = withMore(threads(reviewComments.items, head), new Set(page.threads.items.filter((t) => t.more).map((t) => t.threadId)));
+const ts = withMore(threads(reviewComments.items, head), laterReplies(page.threads.items));
 const moreOf = (t: (typeof ts)[number]) => `${here}/files?replies=1#discussion_r${t.comments.at(-1)?.id ?? t.root.id}`;
 const byReview = new Map<number, typeof ts>();
 for (const t of ts) {
@@ -308,7 +313,7 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
         <div class="gutter-item station">
           <span class:list={["station-icon", `tone-${tone}`]} aria-hidden="true"><Icon name={pull.merged ? "git-merge" : pull.state === "closed" ? "git-pull-request-closed" : tone === "draft" ? "git-pull-request-draft" : tone === "success" ? "check" : tone === "danger" ? "x" : "git-pull-request"} /></span>
           <div class="station-card">
-            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct} overlaps={overlaps} required={requiredChecks} canDraft={mayDraft}>
+            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct} overlaps={overlaps} overlapsMore={data.overlaps.more} required={requiredChecks} canDraft={mayDraft}>
               {pull.state === "open" && !pull.merged && ((checks?.check_runs.length ?? 0) + (status?.statuses.length ?? 0)) > 0 && <ChecksSummary slot="checks" row repo={name} checks={checks?.check_runs ?? []} more={checksMore} rollup={checksRollup} fold={{ href: `${commitPath(name, head)}#checks` }} statuses={status?.statuses ?? []} required={requiredChecks} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}
             </MergeBox>
             {(pull.state !== "open" || pull.merged) && <ChecksSummary repo={name} checks={checks?.check_runs ?? []} more={checksMore} rollup={checksRollup} fold={{ href: `${commitPath(name, head)}#checks` }} statuses={status?.statuses ?? []} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}

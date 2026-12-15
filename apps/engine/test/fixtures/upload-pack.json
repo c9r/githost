@@ -20,11 +20,10 @@
     "body": "the client's upload-pack request"
   },
   "response": {
-    "kind": "tmp",
+    "kind": "stream",
     "forgotten": [],
     "lines": "base64:MDAwZHBhY2tmaWxlCg==",
-    "key": "acme/9f2c/tmp/1700000300000-d4.pack",
-    "bytes": 20480,
+    "pack": "the raw pack, streamed as the engine writes it",
     "sideband": 2
   }
 }

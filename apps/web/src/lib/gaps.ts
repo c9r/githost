@@ -134,13 +134,6 @@ export const GAPS = {
       "Apply suggestion is refused with a 422 that says it can't be done here yet",
     closes: "collab-port (a route that commits a suggestion onto the head)",
   },
-  "pull-overlaps": {
-    missing:
-      "other open work changing a pull request's files (the gateway's overlap row)",
-    meanwhile: "the merge box shows no overlap row",
-    closes:
-      "plat-actors (an index of open pulls' changed paths, kept as heads move, answered with a cap and a count)",
-  },
   "queue-pulls": {
     missing:
       "each queued pull request's title and author on its merge-queue entry",
@@ -174,14 +167,6 @@ export const GAPS = {
     meanwhile:
       "the Actions tab's runs, and a run's jobs past 100, have no count, and page by Newest and Older",
     closes: "plat-actors (run and job totals on GET /ci/runs and a run's jobs)",
-  },
-  "ci-approve": {
-    missing:
-      "approving a run that waits for it (a fork's pull request, by someone who can't write)",
-    meanwhile:
-      "a waiting run's page has no Approve button, and a post to approve says it isn't available yet",
-    closes:
-      "plat-actors (run approval on repo's CI client, with the fork slice)",
   },
   "ci-live": {
     missing: "a running job's log as it's written",
@@ -254,12 +239,35 @@ export const GAPS = {
     closes:
       "plat-retire (a description on auth's Account profile, set by org owners)",
   },
+  "repo-people": {
+    missing:
+      "the teams granted a repository, for its maintainers (Tenant.repoTeams answers its admins only)",
+    meanwhile:
+      "a maintainer's Access page says the teams are there, not which; People, with its sources, teams and login paging, is the Tenant's own",
+    closes: "plat-git (Tenant.repoTeams for a repository's maintainers)",
+  },
   "token-repo-check": {
     missing:
       "which of a list of repositories the viewer can read, in one bounded read (to check a token's typed names)",
     meanwhile:
       "a token lists at most 8 repositories by name, each read as the viewer may see it",
     closes: "plat-git (a batched visibility read on repo's reads)",
+  },
+  "repo-row-facts": {
+    missing:
+      "a repository's last push (who and to which ref), its ref count and its open pull requests, on the directory's entry",
+    meanwhile:
+      "/repos rows say when a repository was last pushed, not who pushed or where, and no ref or pull request counts",
+    closes:
+      "plat-git (repo/facts into Directory.RepoEntry: lastPush, refs, openPulls)",
+  },
+  "repo-access-limits": {
+    missing:
+      "what caps a grant: an agent's cap by its owner's own role on the repository, and ref and path limits on a repository invitation",
+    meanwhile:
+      "Access doesn't say what caps an agent's grant, and a person's ref limits are set with Change once they accept",
+    closes:
+      "plat-git (an agent's owner cap in Tenant.people; refs and paths on InvitationCreate)",
   },
 } as const satisfies Record<
   string,

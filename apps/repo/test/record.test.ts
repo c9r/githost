@@ -16,6 +16,7 @@ import { applyAspectMigrations } from "@githost/lib/migrate";
 import { HttpError } from "@githost/lib/http-error";
 import migration0007 from "../migrations/record/0007-parent.sql";
 import { describe, expect, it } from "vitest";
+import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
@@ -2515,6 +2516,78 @@ describe("record: the decision feed's marks", () => {
   });
 });
 
+describe("record: who pushed a decision's deciding commit", () => {
+  it("names the first pusher of the commit that set decided:, on the file read and the page", async () => {
+    const D = "d".repeat(40);
+    const decision = (path: string, sha: string): CodeRecordFile => ({
+      path,
+      project: "",
+      kind: "decision",
+      title: "Ship it?",
+      front: { decided: "yes" },
+      oid: "e".repeat(40),
+      body: "Options.",
+      body_truncated: false,
+      decided_by: commit(sha, SECOND),
+      known: true,
+    });
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(
+              A,
+              index(A, [
+                decision("decisions/ship.md", C),
+                decision("decisions/wait.md", D),
+              ]),
+            ),
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      // The agent 21 (owned by 7) pushed C; nothing pushed D here.
+      ProvenanceSql.recordCommits(
+        access.context.sql,
+        [C],
+        {
+          by: { accountId: 21, ownerId: 7 },
+          kind: "agent",
+          reason: "push",
+          session: null,
+          chain: [7],
+        },
+        1,
+        T0,
+      );
+      const page = RecordOps.summary(access, "", {
+        owner: true,
+        accountId: 7,
+        login: "alice",
+      });
+      return {
+        ship: RecordOps.conversation(access, "decisions/ship.md", "admin")
+          .decision?.decided?.pushedBy,
+        wait: RecordOps.conversation(access, "decisions/wait.md", "admin")
+          .decision?.decided?.pushedBy,
+        page: (page.decisions?.decided ?? []).map((d) => [
+          d.path,
+          d.decision.decided?.pushedBy ?? null,
+        ]),
+      };
+    });
+    expect(out.ship).toEqual({ accountId: 21, ownerId: 7 });
+    expect(out.wait).toBeNull();
+    expect(out.page).toEqual([
+      ["decisions/ship.md", { accountId: 21, ownerId: 7 }],
+      ["decisions/wait.md", null],
+    ]);
+  });
+});
+
 describe("record: an issue file's parent and children", () => {
   it("resolves parent links, lists direct children, counts the subtree through a cycle, and lists the late", async () => {
     const out = await withCollab(async (plain) => {
@@ -2610,6 +2683,7 @@ describe("record: an issue file's parent and children", () => {
       found: true,
       title: "Epic",
       state: "open",
+      movedTo: null,
     });
     expect(out.c.parent?.path).toBe("issues/a.md");
     expect(out.c.children?.items.map((c) => c.path)).toEqual(["issues/f.md"]);
@@ -2618,6 +2692,7 @@ describe("record: an issue file's parent and children", () => {
       found: false,
       title: null,
       state: null,
+      movedTo: null,
     });
     expect(out.climb).toBeNull();
   });
@@ -2668,6 +2743,113 @@ describe("record: an issue file's parent and children", () => {
     expect(out.quiet).toBe(false);
     expect(out.armed).toBe(true);
     expect(out.after).toBe(1);
+  });
+
+  it("records a move as the diff applies it: a dangling parent says where it went, the moved issue lists its stale links", async () => {
+    const out = await withCollab(async (plain) => {
+      const epic = issue("issues/epic.md", {
+        title: "Epic",
+        body: "The plan.",
+      });
+      const child = issue("issues/a.md", {
+        title: "A",
+        front: { state: "open", parent: "epic.md" },
+      });
+      const other = issue("issues/other.md", { title: "Other", body: "Else." });
+      // Two long issues can share the stored part of their bodies: a cut body is never matched.
+      const long = issue("issues/long.md", {
+        title: "Long",
+        body: "The start.",
+        body_truncated: true,
+      });
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [epic, child, other, long])),
+            full(
+              B,
+              index(
+                B,
+                [
+                  {
+                    path: "issues/epic.md",
+                    project: "",
+                    kind: "issue",
+                    deleted: true,
+                  },
+                  { ...epic, path: "issues/plan/epic.md" },
+                  // Deleted with nothing like it added: not a move.
+                  {
+                    path: "issues/other.md",
+                    project: "",
+                    kind: "issue",
+                    deleted: true,
+                  },
+                  issue("issues/new.md", { title: "New", body: "Fresh." }),
+                  {
+                    path: "issues/long.md",
+                    project: "",
+                    kind: "issue",
+                    deleted: true,
+                  },
+                  { ...long, path: "issues/longer.md" },
+                ],
+                "diff",
+              ),
+            ),
+            // A new issue at the path the epic left: links to it resolve again, so none are stale.
+            full(
+              C,
+              index(
+                C,
+                [issue("issues/epic.md", { title: "Reborn", body: "Again." })],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      await RecordOps.compute(access, T0 + 1);
+      const renames = () =>
+        access.context.sql
+          .exec<{ o: string; n: string }>(
+            "SELECT old_path AS o, new_path AS n FROM record_renames ORDER BY old_path",
+          )
+          .toArray()
+          .map((r) => [r.o, r.n]);
+      const moved = {
+        parent: RecordOps.conversation(access, "issues/a.md", "admin").parent,
+        stale: RecordOps.conversation(access, "issues/plan/epic.md", "admin")
+          .children?.stale,
+        renames: renames(),
+      };
+      push(access, A, C, T0 + 2);
+      await RecordOps.compute(access, T0 + 3);
+      return {
+        ...moved,
+        renamesAfter: renames(),
+        staleAfter: RecordOps.conversation(
+          access,
+          "issues/plan/epic.md",
+          "admin",
+        ).children?.stale,
+      };
+    });
+    expect(out.renames).toEqual([["issues/epic.md", "issues/plan/epic.md"]]);
+    expect(out.parent).toEqual({
+      path: "issues/epic.md",
+      found: false,
+      title: null,
+      state: null,
+      movedTo: "issues/plan/epic.md",
+    });
+    expect(out.stale).toEqual({ count: 1, paths: ["issues/a.md"] });
+    expect(out.renamesAfter).toEqual([]);
+    expect(out.staleAfter).toEqual({ count: 0, paths: [] });
   });
 
   it("counts a state given as a list as no state", async () => {
