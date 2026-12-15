@@ -11,6 +11,7 @@ import type { Verified } from "@githost/auth/credential";
 import { verifyCredential } from "@githost/auth/service-client";
 import {
   createCache,
+  forget,
   getCached,
   putCached,
   sealCacheKey,
@@ -151,7 +152,7 @@ async function authenticate(
         caller: { sealKey, seal: cached, principal },
       };
     // A cached seal that no longer opens (a key rotated away): verify afresh, as a miss.
-    sealCache.entries.delete(sealKey);
+    await forget(sealCache, credential);
   }
   if (!(await chargeAddress(env.AnonLimiter, req.ip)))
     return { kind: "limited", retryAfter: ANON_PERIOD_S };
@@ -168,7 +169,7 @@ async function reverify(
   caller: Caller,
   req: CallerRequest,
 ): Promise<CallerOutcome> {
-  sealCache.entries.delete(caller.sealKey);
+  await forget(sealCache, credential);
   return await verify(env, credential, caller.sealKey, req);
 }
 

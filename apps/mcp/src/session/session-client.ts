@@ -4,6 +4,7 @@
 import {
   fetchDomain,
   formatAuthorization,
+  type DomainResponse,
   type DomainStub,
 } from "@githost/lib/domain-fetch";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
@@ -18,7 +19,7 @@ async function callSession(
   method: Method,
   path: string,
   body?: unknown,
-): Promise<Response> {
+): Promise<DomainResponse> {
   const stub: DomainStub = access.SessionDomain.getByName(ref.sessionId);
   const response = await fetchDomain(stub, "https://session.local" + path, {
     method,

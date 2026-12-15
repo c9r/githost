@@ -2,7 +2,8 @@
 // its path; /mcp reaches SessionDomain through its client. routes.ts MCP_ROUTES lists them, with
 // what each accepts and its bound.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { HttpError, toHttpErrorResponse } from "@githost/lib/http-error";
+import { HttpError } from "@githost/lib/http-error";
+import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Bindings, Env } from "./cloudflare.ts";
 import { getProtectedResource } from "./metadata/metadata.ts";
