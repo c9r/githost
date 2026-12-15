@@ -343,6 +343,14 @@ The gateway reaches the engine at `ENGINE_URL`, always through `engineFetch` (`s
 - `POST /engine/code/<action>` with `{repo, packs, ...}` in the body (the repo goes in the body because names may become `owner/name`; `engineFetch` routes it to the repo's container by the `x-githost-repo` header). See "Engine: code reads".
 - `GET /memory` → `{rss, rss_peak, anon, anon_peak}` in bytes: what the engine process holds now and at most since it started. `anon` leaves out mapped pack pages (Linux RssAnon; macOS phys_footprint); `anon_peak` is 0 on Linux. For measurement (program `projects/platform/tools/engine-measure.ts`).
 
+### Across a deploy
+
+A running engine container keeps its image until it stops, and a rollout or a rollback replaces the gateway first. So for a while after any deploy a gateway at one version talks to engines at the version before it, and after a rollback the reverse. The gateway and the engine therefore stay compatible across one deploy in both directions; a deploy doesn't restart running engines, which would cut off the pushes and clones they're serving.
+
+- A new header or body field the gateway sends is optional to the engine: an engine that doesn't know it serves the call as it did before. A new field in an engine's answer is optional to the gateway in the same way.
+- Removing a field, or changing what it means, takes two deploys: first nothing sends or reads it, then it goes.
+- The engine refuses only what it can't serve safely, and its refusals carry a JSON body naming why, so a refusal is never mistaken for a broken connection.
+
 ## Engine sizing and the awake set
 
 One Engine DO and one container per repository, sized by the repository at each start (`src/engine-size.ts`, `src/container.ts`): the instance type goes in `ctx.container.start({instance})`. Production uses the `durable_object` scheduling policy, which has no `max_instances`: what bounds the engines running at once is the account, 60 TiB of container memory and 15,000 vCPU (Cloudflare's defaults). Whichever runs out first bounds the engines awake; past it a start fails, and so does every engine call to a sleeping repository.
