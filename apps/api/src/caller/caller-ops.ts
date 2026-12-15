@@ -26,7 +26,8 @@ import {
 } from "@githost/lib/claims";
 import { statusOf } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
-import type { Meter } from "@githost/lib/ratelimit";
+import type { Meter, State as RateState } from "@githost/lib/ratelimit";
+import { chargeRate } from "@githost/auth/ratelimit-client";
 import { serviceClaim } from "../claims/service-claims.ts";
 import type { Bindings } from "../cloudflare.ts";
 import {
@@ -115,7 +116,9 @@ async function verify(
     throw error;
   }
   if (verified.seal === null)
-    return { kind: "limited", retryAfter: retryOf(verified) };
+    return verified.rate !== null && verified.rate.refused !== null
+      ? { kind: "over", rate: verified.rate, principal: undefined }
+      : { kind: "limited", retryAfter: retryOf(verified) };
   const principal = await principalOf(env, verified.seal, req.now);
   const exp = sealExpiry(verified.seal);
   if (principal === undefined || exp === undefined)
@@ -127,8 +130,37 @@ async function verify(
   putCached(sealCache, sealKey, { token: verified.seal, exp }, req.now);
   return {
     kind: "caller",
-    caller: { sealKey, seal: verified.seal, principal },
+    caller: { sealKey, seal: verified.seal, principal, rate: verified.rate },
   };
+}
+
+/**
+ * Charge a request served on a cached seal to its account, as verify charged the first (auth's
+ * POST /rate/charge, one subrequest): main charged every request, so the limits and an owner's caps
+ * hold however warm the cache is. Null when nothing is metered.
+ */
+async function charge(
+  env: Bindings,
+  seal: string,
+  accountId: number,
+  req: CallerRequest,
+): Promise<RateState | null> {
+  if (req.meter === null) return null;
+  const token = await serviceClaim(
+    env.SERVICE_KEYS,
+    {
+      callee: "auth",
+      purpose: "rate",
+      acting: { kind: "on", seal },
+      rid: req.rid,
+    },
+    req.now,
+  );
+  return await chargeRate(
+    { AccountDomain: env.AccountDomain, token },
+    { accountId },
+    req.meter,
+  );
 }
 
 /**
@@ -147,11 +179,15 @@ async function authenticate(
     if (!(await chargeCredential(env.CredentialLimiter, sealKey)))
       return { kind: "limited", retryAfter: CREDENTIAL_PERIOD_S };
     const principal = await principalOf(env, cached, req.now);
-    if (principal !== undefined)
+    if (principal !== undefined) {
+      const rate = await charge(env, cached, principal.id, req);
+      if (rate !== null && rate.refused !== null)
+        return { kind: "over", rate, principal };
       return {
         kind: "caller",
-        caller: { sealKey, seal: cached, principal },
+        caller: { sealKey, seal: cached, principal, rate },
       };
+    }
     // A cached seal that no longer opens (a key rotated away): verify afresh, as a miss.
     await forget(sealCache, credential);
   }

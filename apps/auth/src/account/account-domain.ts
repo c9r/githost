@@ -217,6 +217,8 @@ class AccountDomain extends DurableObject<Env> {
           access,
           params["tokenId"] ?? "",
         );
+      case "POST /rate/charge":
+        return await RateLimitDomain.postCharge(access, request);
       case "POST /rate/late":
         return await RateLimitDomain.postLate(access, request);
       case "GET /rate":

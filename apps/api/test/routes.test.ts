@@ -382,6 +382,7 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
   ["/api/v3/orgs/:org/teams", "/api/v3/orgs/acceptance/teams"],
   ["/api/v3/repos/:owner/:repo", "/api/v3/repos/acceptance/pin"],
   ["/api/v3/repositories/:id", "/api/v3/repositories/501"],
+  ["/api/v3/rate_limit", "/api/v3/rate_limit"],
 ];
 
 const CASES: readonly Case[] = [
@@ -682,6 +683,7 @@ describe("each route's subrequest bound", () => {
       "/api/v3/orgs/:org/teams": 3 + Orgs.BOUNDS.orgTeams,
       "/api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.getRepo,
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
+      "/api/v3/rate_limit": 3,
       "/api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
       "/api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
     });

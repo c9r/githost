@@ -1,9 +1,12 @@
-// The ratelimit aspect's routes (routes.ts: /rate, /rate/late). Verify charges the account itself
-// (credential); these read and set the caps, and take a front's late charge.
+// The ratelimit aspect's routes (routes.ts: /rate, /rate/charge, /rate/late). Verify charges the
+// account itself (credential); a front charges each later request on the seal verify gave
+// (/rate/charge), and a conditional one's cost once it's known (/rate/late); these also read and
+// set the caps.
 import { HttpError } from "@githost/lib/http-error";
 import type * as Rate from "@githost/lib/ratelimit";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
+import * as CredentialOps from "../credential/credential-ops.ts";
 import * as RateLimitOps from "./ratelimit-ops.ts";
 
 const RESOURCES: readonly string[] = ["core", "graphql", "web"];
@@ -57,6 +60,46 @@ async function postLate(
   return new Response(null, { status: 204 });
 }
 
+/**
+ * POST /rate/charge `{meter}`: a front's charge for a request it serves on a seal it already holds
+ * (its seal cache), as verify charges the first: the state to report, refused or not. On the
+ * seal's principal, who must be this account; the seal's token is the token charged beside it.
+ */
+async function postCharge(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const { caller, context } = access;
+  const acting =
+    caller.kind === "claims" && caller.opened.claims.kind === "service"
+      ? caller.opened.claims.acting
+      : undefined;
+  const principal =
+    acting?.kind === "on" &&
+    (acting.claims.kind === "user" ||
+      acting.claims.kind === "agent" ||
+      acting.claims.kind === "connector")
+      ? acting.claims
+      : undefined;
+  if (principal?.id !== context.entity.accountId)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "A charge is on a seal of the account it's sent to",
+    });
+  const body = await AccountOps.readJson(request);
+  const meter: unknown = AccountOps.isRecord(body) ? body.meter : undefined;
+  if (!CredentialOps.isMeter(meter))
+    throw new HttpError({ status: 422, type: "invalid", message: "meter" });
+  const state: Rate.State = RateLimitOps.charge(context.sql, {
+    accountId: context.entity.accountId,
+    meter,
+    tokenId: principal.token?.id ?? null,
+    now: Date.now(),
+  });
+  return AccountOps.json(state);
+}
+
 /** GET /rate: the caps and buckets, to a site administrator. */
 async function getRate(access: Account.ContextAccess): Promise<Response> {
   if (!(await AccountOps.isSiteAdmin(access)))
@@ -98,4 +141,4 @@ async function putRate(
   );
 }
 
-export { getRate, postLate, putRate };
+export { getRate, postCharge, postLate, putRate };
