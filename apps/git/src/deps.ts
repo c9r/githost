@@ -4,11 +4,7 @@
 import type { PacksClient } from "@githost/repo/packs";
 import * as ServiceClient from "@githost/auth/service-client";
 import { HttpError } from "@githost/lib/http-error";
-import {
-  chargeGit,
-  chargeVerify,
-  chargeCredential,
-} from "@githost/lib/shed";
+import { chargeGit, chargeVerify, chargeCredential } from "@githost/lib/shed";
 import {
   createCache,
   forget,
@@ -99,7 +95,12 @@ export function gitDeps(env: GitEnv, packs: PacksClient): GitDeps {
           ? { refused: "credential" }
           : { seal: v.seal, exp };
       } catch (e) {
-        if (e instanceof HttpError && e.status === 401)
+        // A credential auth can't read (422: past its length, say) is as refused as a wrong one:
+        // git's challenge, never a 500.
+        if (
+          e instanceof HttpError &&
+          (e.status === 400 || e.status === 401 || e.status === 422)
+        )
           return { refused: "credential" };
         if (e instanceof HttpError && e.status === 429)
           return { refused: "rate", retryAfter: 60 };

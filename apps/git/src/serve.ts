@@ -93,11 +93,23 @@ function text(status: number, body: string): Response {
   return new Response(`${body}\n`, { status, headers: NO_CACHE });
 }
 
-/** The credential in `Authorization: Basic`: the password, or the username when it's empty (a token alone). */
-export function basicCredential(req: Request): string | null {
+/**
+ * The credential a request presents, as main's credentials.ts reads one: `Authorization: Basic`'s
+ * password (or the username when it's empty: a token alone), `Bearer <t>` or `token <t>`. null:
+ * none, a signed-out caller. "malformed": a header nothing reads (another scheme, bad base64, a
+ * blank token, MALFORMED), challenged rather than taken as signed out.
+ */
+export const MALFORMED = Symbol("malformed");
+
+export function basicCredential(
+  req: Request,
+): string | null | typeof MALFORMED {
   const h = req.headers.get("authorization");
-  const m = h === null ? null : /^Basic\s+([A-Za-z0-9+/=]+)\s*$/i.exec(h);
-  if (m?.[1] === undefined) return null;
+  if (h === null || h.trim() === "") return null;
+  const bearer = /^(?:Bearer|token)\s+(\S+)\s*$/i.exec(h);
+  if (bearer?.[1] !== undefined) return bearer[1];
+  const m = /^Basic\s+([A-Za-z0-9+/=]+)\s*$/i.exec(h);
+  if (m?.[1] === undefined) return MALFORMED;
   let decoded: string;
   try {
     decoded = new TextDecoder("utf-8", {
@@ -105,7 +117,7 @@ export function basicCredential(req: Request): string | null {
       ignoreBOM: false,
     }).decode(Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0)));
   } catch {
-    return null;
+    return MALFORMED;
   }
   const colon = decoded.indexOf(":");
   const user = colon < 0 ? decoded : decoded.slice(0, colon);
@@ -368,6 +380,7 @@ async function identify(
   rid: string,
 ): Promise<Caller | Response> {
   const credential = basicCredential(req);
+  if (credential === MALFORMED) return challenge();
   const ip = req.headers.get("cf-connecting-ip");
   // Anonymous git has a bucket of its own per address (GitLimiter, 200 in 10 s), apart from the
   // API's and page views', so a clone, a CI box's fetches and an ls-remote loop never meet the
@@ -398,7 +411,10 @@ async function identify(
   return v.refused === "rate" ? tooMany(v.retryAfter) : challenge();
 }
 
-function tooMany(retryAfter: number, message = "rate limit exceeded"): Response {
+function tooMany(
+  retryAfter: number,
+  message = "rate limit exceeded",
+): Response {
   return new Response(message + "\n", {
     status: 429,
     headers: { "retry-after": String(retryAfter), ...NO_CACHE },
