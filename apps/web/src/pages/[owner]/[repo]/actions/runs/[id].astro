@@ -99,7 +99,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
   <div class="stack-lg">
     <div class="stack">
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
-      <div class="run-head"><PageHeader title={`${run.name} #${run.run_number}`}>
+      <PageHeader title={`${run.name} #${run.run_number}`}>
         <StateLabel kind="run" slot="status" state={st} label={waiting ? "not yet approved" : ciWord(st)} />
         <Fragment slot="actions">
           {writer && !attempt && (
@@ -118,7 +118,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
           )}
         </Fragment>
         <Fragment slot="description"><a class="run-path mono" href={actionsPath(name, { workflow: run.workflow_id })}>{run.path}</a></Fragment>
-      </PageHeader></div>
+      </PageHeader>
       {waiting && (
         <Flash variant="attention" title="This run is from a fork and hasn't started.">
           It comes from a pull request from a fork by <Who name={run.actor.login} kind={run.actor.type === "Bot" ? "Bot" : "User"} />, who can't write to this repository, so its workflows start once someone who can approves them.
@@ -240,12 +240,6 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
     .stages { grid-auto-flow: row; grid-auto-columns: auto; gap: var(--space-5); }
     .stage + .stage::before { top: calc(-1 * var(--space-5) + var(--space-1)); left: var(--space-4); width: 0; height: calc(var(--space-5) - var(--space-2)); border-top: 0; border-left: 1px solid var(--fg-subtle); }
     .stage + .stage::after { top: calc(-1 * var(--space-1) - 4px); left: calc(var(--space-4) - 3.5px); border: 4px solid transparent; border-top: 6px solid var(--fg-subtle); }
-  }
-  /* On a phone the re-run buttons take a line of their own: after the workflow's file, which says
-     what the run is, not between it and the title. */
-  @media (max-width: 47.99rem) {
-    .run-head :global(.page-header-desc) { order: 1; }
-    .run-head :global(.page-header-actions) { order: 2; margin-left: 0; }
   }
   .agent-ids .input-group { display: flex; align-items: center; gap: var(--space-2); max-width: 40rem; }
   .run-api { flex: 1 1 auto; min-width: 0; }
