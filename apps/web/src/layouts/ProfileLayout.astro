@@ -31,7 +31,7 @@ interface Props {
   /** The global section to highlight: Agents for a person's or an agent's profile (they're listed
    *  under /agents); none for an organization (it isn't in the agents directory). */
   section?: SectionKey | null;
-  /** An agent's person, whose it is: "for <person>" under the kind. */
+  /** An agent's person, whose it is: "for <person>" under the name, in place of "Works with <owner>". */
   person?: string | null;
   /** Labels after the kind (e.g. "administrator", "revoked"). */
   labels?: { text: string; variant?: "default" | "danger" | "attention" | "accent" }[];
@@ -49,14 +49,15 @@ const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organiz
         <div class="profile-names">
           <h1 class="profile-login">{name ?? login}</h1>
           {name && name !== login && <p class="profile-sub mono">{login}</p>}
-          {owner && <p class="profile-owner">Works with <a href={orgPath(owner)}>{owner}</a></p>}
+          {person ? (
+            <p class="profile-owner">for <a href={profilePath(person)}>{person}</a>{owner && owner !== person && <>, with <a href={orgPath(owner)}>{owner}</a></>}</p>
+          ) : owner && <p class="profile-owner">Works with <a href={orgPath(owner)}>{owner}</a></p>}
         </div>
       </div>
       <p class="profile-labels">
         <Label class={kindWord === "User" ? "kind-user" : kindWord === "Agent" ? "kind-agent" : undefined}>{kindWord}</Label>
         {labels.map((l) => <Label variant={l.variant ?? "default"}>{l.text}</Label>)}
       </p>
-      {person && <p class="profile-for">for <a href={profilePath(person)}>{person}</a></p>}
       {Astro.slots.has("facts") && <dl class="facts profile-facts"><slot name="facts" /></dl>}
       <slot name="aside" />
     </aside>
@@ -114,15 +115,6 @@ const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organiz
     color: var(--fg-muted);
   }
   .profile-owner a {
-    color: var(--fg-default);
-    font-weight: var(--fw-medium);
-  }
-  .profile-for {
-    margin: 0;
-    font-size: var(--text-sm);
-    color: var(--fg-muted);
-  }
-  .profile-for a {
     color: var(--fg-default);
     font-weight: var(--fw-medium);
   }
