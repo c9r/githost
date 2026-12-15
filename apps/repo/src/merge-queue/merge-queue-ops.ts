@@ -84,9 +84,15 @@ const API_STATE: Readonly<
   locked: "LOCKED",
 };
 
-function valOf(e: MergeQueue.Entry, position: number): MergeQueue.EntryVal {
+function valOf(
+  e: MergeQueue.Entry,
+  position: number,
+  headline: { readonly title: string; readonly author: Repo.Actor } | undefined,
+): MergeQueue.EntryVal {
   return {
     number: e.number,
+    title: headline?.title ?? null,
+    author: headline?.author ?? null,
     base: e.base,
     position,
     state: API_STATE[e.state],
@@ -113,7 +119,11 @@ function entryVal(
     MergeQueueSql.selectBase(sql, e.base).findIndex(
       (x) => x.number === number,
     ) + 1;
-  return valOf(e, position);
+  return valOf(
+    e,
+    position,
+    IssuesSql.selectHeadlines(sql, [number]).get(number),
+  );
 }
 
 /** A queue entry's state as a pull shows it. */
@@ -162,11 +172,16 @@ function readQueue(
 ): MergeQueue.QueueVal {
   const { sql } = access.context;
   const q = queueOf(sql, base);
+  const entries = MergeQueueSql.selectBase(sql, base);
+  const headlines = IssuesSql.selectHeadlines(
+    sql,
+    entries.map((e) => e.number),
+  );
   return {
     base,
     configuration:
       q === null ? null : { ...q.config, requiredChecks: q.contexts },
-    entries: MergeQueueSql.selectBase(sql, base).map((e, i) => valOf(e, i + 1)),
+    entries: entries.map((e, i) => valOf(e, i + 1, headlines.get(e.number))),
   };
 }
 
