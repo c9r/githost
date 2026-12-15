@@ -582,11 +582,13 @@ void describe("server rendering", () => {
         })
       ).text();
     const open = await get("");
-    // Both states' counts come with the page; an agent author reads as owner/name, for its owner.
+    // Both states' counts come with the page; an agent author reads by its own name, for its owner,
+    // and links to its full name.
     assert.match(open, /href="\/acceptance\/atlas\/pull\/3"/);
     assert.match(open, /href="\/acceptance\/atlas\/pull\/2"/);
     assert.doesNotMatch(open, /href="\/acceptance\/atlas\/pull\/1"/);
-    assert.match(open, /ada\/builder-1/);
+    assert.match(open, />builder-1<\/a>/);
+    assert.doesNotMatch(open, />ada\/builder-1<\/a>/);
     const closed = await get("?state=closed");
     assert.match(closed, /href="\/acceptance\/atlas\/pull\/1"/);
     assert.match(closed, /merged/);
@@ -629,7 +631,10 @@ void describe("server rendering", () => {
       page,
       /<p>On it: an empty file is zero rows, not an error\.<\/p>/,
     );
-    assert.match(page, /ada\/builder-1/);
+    // An agent with whom it acts for after it reads by its own name (design-head); alone, as an
+    // assignee, by its full one.
+    assert.match(page, />builder-1<\/a>/);
+    assert.match(page, /Assigned to builder-1 for ada\./);
     // The timeline draws the assignment, and the header counts the open pull requests.
     assert.match(page, /assigned/);
     assert.match(
@@ -668,12 +673,15 @@ void describe("server rendering", () => {
     // The labels and milestones come from repo.
     assert.match(form, /value="docs"/);
     assert.match(form, /v1\.0/);
+    // Until the assignable read is served, assignees are typed rather than picked.
+    assert.match(form, /id="assignees_text"/);
     const posted = await fetch(`${base}/acceptance/atlas/issues/new`, {
       method: "POST",
       body: new URLSearchParams({
         title: "Trailing commas",
         body: "See @ada",
         label: "bug",
+        assignees_text: "ada",
       }),
       headers: {
         origin: base,
