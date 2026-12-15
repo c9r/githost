@@ -2024,6 +2024,59 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("a branch rule reads and writes the Repo object's protection, keeping the rest of the rule", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: [string, string][]) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    const main = await get("/acceptance/atlas/settings/branches/main");
+    // Its own rule: test required, from githost's runner; build offered as a workflow job, lint
+    // (someone's report) isn't.
+    assert.match(main, /What a change must meet to land/);
+    assert.match(main, /name="check" value="test"/);
+    assert.match(main, /<option value="runner" selected/);
+    assert.match(main, /<option value="build"/);
+    assert.doesNotMatch(main, /<option value="lint"/);
+    // Adding build keeps the rule's reviews and bypass team (the stand-in refuses a rule that
+    // loses them) and starts build as githost's.
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings/branches/main", [
+          ["check", "test"],
+          ["source:test", "runner"],
+          ["context", "build"],
+          ["action", "add"],
+        ]),
+      ),
+      /done=build is required, and githost runs it/,
+    );
+    // A branch no rule covers: a new rule.
+    const fresh = await get("/acceptance/atlas/settings/branches/release/*");
+    assert.match(fresh, /Not protected yet/);
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings/branches/release/*", [
+          ["action", "save"],
+        ]),
+      ),
+      /done=release\/\* is protected\./,
+    );
+  });
+
   void test("a repository's Access settings read and change its owner's Tenant: grants, invitations, teams", async () => {
     const cookie = `githost_session=${SESSION}`;
     const get = async (path: string) =>
@@ -2223,8 +2276,13 @@ void describe("server rendering", () => {
     assert.match(page, />src\/</);
     assert.match(page, />Everything</);
     assert.match(page, /Last notified/);
-    // A watch whose repository is gone is listed last, unlinked, so it can still be ended.
-    assert.match(page, /Deleted repositories[\s\S]*value="w3"/);
+    // A watch whose repository is gone is listed last, unlinked, and goes with the repository's
+    // record: its Repo can't end it, so there's no Unwatch to press.
+    assert.match(
+      page,
+      /Deleted repositories[\s\S]*Goes when the repository is purged/,
+    );
+    assert.doesNotMatch(page, /value="w3"/);
     const gone = await fetch(`${base}/settings/watching`, {
       method: "POST",
       body: new URLSearchParams({
