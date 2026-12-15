@@ -1066,6 +1066,15 @@ const SERVICE_ROUTES: readonly Route[] = [
   },
   {
     aspect: "signin",
+    method: "GET",
+    path: "/service/signin/accounts/:login/identities",
+    accepts: [service(["web", "api"], "admin")],
+    subrequests: 2,
+    summary:
+      "A person's linked identities, as a backup carries them: administrators (1), the person by login in the directory (1), signin (1).",
+  },
+  {
+    aspect: "signin",
     method: "DELETE",
     path: "/service/signin/identities/:provider/:subject",
     accepts: [service(["web", "api"], "identities")],
