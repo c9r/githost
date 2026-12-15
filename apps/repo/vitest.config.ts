@@ -51,6 +51,8 @@ export default defineConfig({
         // The read caches the Repo DO keeps (code-cache.ts): KV here is strongly consistent, so the
         // tests check what's written and what's asked, never staleness.
         kvNamespaces: ["reads"],
+        // Auth's member-left queue (reach-actor.ts): nothing consumes it here; a send must land.
+        queueProducers: { MemberLeftQueue: "githost-member-left" },
         outboundService: (req: Request) => {
           throw new Error(`tests reach no network: ${req.method} ${req.url}`);
         },

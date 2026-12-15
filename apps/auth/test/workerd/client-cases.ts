@@ -109,6 +109,14 @@ const ACCOUNT_CASES: Readonly<Record<keyof typeof AccountF, Case>> = {
 };
 
 const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
+  theTokensALeavingMemberMadeEnd: {
+    f: CredentialF.theTokensALeavingMemberMadeEnd,
+    call: (sent) =>
+      CALLS["POST /tokens/made-by"](
+        CredentialF.theTokensALeavingMemberMadeEnd,
+        sent,
+      ),
+  },
   gitVerifiesAPersonalTokenThroughAuthService: {
     f: CredentialF.gitVerifiesAPersonalTokenThroughAuthService,
     call: (sent) =>
@@ -427,6 +435,10 @@ const SERVICE_CASES: Readonly<Record<keyof typeof ServiceF, Case>> = {
 };
 
 const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
+  memberLeft: {
+    f: AgentsF.memberLeft,
+    call: (sent) => CALLS["POST /agents/member-left"](AgentsF.memberLeft, sent),
+  },
   treeNear: {
     f: AgentsF.treeNear,
     call: (sent) => CALLS["GET /tree"](AgentsF.treeNear, sent),

@@ -18,6 +18,7 @@ async function receiveTenantMessage(
   // By the whole type, which narrows the message for each aspect's receiver.
   switch (message.type) {
     case "reach/logins":
+    case "reach/member-left":
       return ReachActor.receive(access, message);
     case "retention/prune":
       return RetentionActor.receive(access, message);

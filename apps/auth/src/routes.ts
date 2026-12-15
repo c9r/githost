@@ -720,6 +720,24 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     summary:
       "The account's notices, newest first, a page at a time (?before=&limit=). The person's own, or an organization's owners' (whichMembers, 1).",
   },
+  {
+    aspect: "agents",
+    method: "POST",
+    path: "/agents/member-left",
+    accepts: [service(["auth"], "member-left")],
+    subrequests: 0,
+    summary:
+      "At an organization: a member left (the githost-member-left consumer). The tokens they made for its agents end on its queue, a page of agents a step (agents/member-left, 1 each).",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/tokens/made-by",
+    accepts: [service(["auth"], "member-left")],
+    subrequests: 1,
+    summary:
+      "At an agent: the tokens `memberId` made here end, with the sessions they opened (the maker left the organization that owns it). Its grant version goes up and reaches its home Tenant (1) when any did.",
+  },
 ];
 
 /**
@@ -734,6 +752,7 @@ const NARROWING: readonly {
   { method: "PUT", path: "/grant" },
   { method: "DELETE", path: "/tokens/:tokenId" },
   { method: "POST", path: "/tokens/:tokenId/rotate" },
+  { method: "POST", path: "/tokens/made-by" },
   { method: "DELETE", path: "/session" },
   { method: "POST", path: "/revoke" },
   { method: "POST", path: "/retire" },
@@ -755,6 +774,13 @@ const CONSUMERS: readonly Consumer[] = [
     subrequestsPerMessage: 1,
     summary:
       "A session's move: the agent's Account applies it if its seq is newer.",
+  },
+  {
+    queue: "githost-member-left",
+    maxBatchSize: 10,
+    subrequestsPerMessage: 1,
+    summary:
+      "A member left an organization: its Account starts the walk that ends the tokens they made for its agents.",
   },
 ];
 
