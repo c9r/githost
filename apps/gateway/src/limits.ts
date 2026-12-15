@@ -44,4 +44,4 @@ export function capped(
 /** Git shows this text for a push refused for its size. */
 export const PUSH_TOO_LARGE =
   `push refused: the request body exceeds ${MAX_REQUEST_BODY / 1e6} MB, the most one HTTP request may carry.\n` +
-  `Push in steps of fewer commits (see docs/using/repositories.md, "Large pushes").\n`;
+  `Push in steps of under 95 MB, or import it in parts (docs/using/repositories.md, "Large pushes").\n`;
