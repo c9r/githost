@@ -40,8 +40,10 @@ import {
   type RoleQuery,
   type Source,
   type PeopleQuery,
-  type GranteesQuery,
-  type GranteesAnswer,
+  type UsersQuery,
+  type UsersAnswer,
+  type User,
+  type Standing,
   type InvitationsQuery,
   type RolesAnswer,
   type TeamsWhichAnswer,
@@ -887,32 +889,119 @@ async function ownersOf(
   return owners;
 }
 
+/** Repositories one Users row names above its standing, at most. */
+const USERS_REPOS = 5;
+/** Logins a Users page reads at a time within its window (and accounts it names in one read). */
+const USERS_STEP = 100;
+
 /**
- * `GET /reach/grantees`: the people in this Tenant's repositories, by login: everyone holding a
- * direct grant on one of them, with how many. For the person whose Tenant it is, or an org's
- * owners. One window of PEOPLE_WINDOW logins a page, so a page may be short, even empty, with
- * `next` to follow. No calls.
+ * `GET /reach/users`: the Users list, everyone the Tenant's logins hold, by login: its person and
+ * agents, an org's members (a team's included), and everyone with a direct grant here. Each row
+ * says where they stand (`all`) and up to USERS_REPOS repositories where a grant gives more.
+ *
+ * For whoever is inside: the Tenant's person and its agents; an org's members, its agents and its
+ * members' agents (anyone else 404). An owner sees every row whole. Anyone else sees only the repositories they
+ * can see themselves (with their chain), and someone whose every such repository they can't see
+ * doesn't appear. One window of PEOPLE_WINDOW logins a page, so a page may be short, even empty,
+ * with `next` to follow; each row reads two index ranges of at most USERS_REPOS + 1. No calls.
  */
-function grantees(
-  access: Tenant.ContextAccess,
-  q: GranteesQuery,
-): GranteesAnswer {
-  TenantAuth.requireOwner(access);
-  const { sql } = access.context;
+function users(access: Tenant.ContextAccess, q: UsersQuery): UsersAnswer {
+  const context = access.context;
+  const { sql } = context;
+  const tenant = context.entity;
+  const viewer = TenantAuth.principalOf(access);
+  const inside =
+    TenantAuth.isInside(access, viewer) ||
+    (tenant.kind === "Organization" &&
+      viewer.kind === "agent" &&
+      viewer.owner !== null &&
+      (viewer.owner === tenant.tenantId ||
+        ReachSql.selectMember(sql, viewer.owner) !== undefined));
+  if (!inside) refuse(404, "not-found", "No such account here");
+  const seen = TenantAuth.isOwner(access, viewer)
+    ? null
+    : ReachSql.lowestRank([viewer.id, ...viewer.chain], {
+        public: true,
+        direct: true,
+      });
   const after = loginKeyOf(q.after);
   const through = ReachSql.loginsWindowEnd(sql, after, PEOPLE_WINDOW);
-  const found = ReachSql.granteesByLogin(sql, after, through, q.limit + 1);
-  const page = found.slice(0, q.limit);
-  const last = page.at(-1);
-  return {
-    people: page.map((g) => ({ accountId: g.accountId, repos: g.repos })),
-    next:
-      found.length > q.limit && last !== undefined
-        ? cursorOf(last)
-        : through === null
-          ? null
-          : cursorOf(through),
-  };
+  const base = tenant.kind === "Organization" ? ReachSql.selectBase(sql) : null;
+  const users: User[] = [];
+  // The last login looked at, kept or not: where the next page starts once this one is full.
+  let looked = after;
+  for (;;) {
+    const keys = ReachSql.loginsBetween(sql, looked, through, USERS_STEP);
+    const accounts = new Map(
+      ReachSql.accountsOf(
+        sql,
+        keys.map((k) => k.accountId),
+      ).map((a) => [a.accountId, a]),
+    );
+    for (const key of keys) {
+      if (users.length === q.limit && looked !== null)
+        return { users, next: cursorOf(looked) };
+      looked = key;
+      const account = accounts.get(key.accountId);
+      const member = ReachSql.selectMember(sql, key.accountId);
+      const standing: Standing | null =
+        tenant.kind === "User" && key.accountId === tenant.tenantId
+          ? "person"
+          : account?.kind === "Bot" && account.ownerId === tenant.tenantId
+            ? "agent"
+            : (member?.role ?? null);
+      const all: Role | null =
+        standing === null ? null : standing === "member" ? base : "admin";
+      const above = all === null ? 0 : ReachSql.rankOf(all);
+      const found =
+        all === "admin"
+          ? []
+          : mergeGrants(
+              ReachSql.directAbove(
+                sql,
+                key.accountId,
+                above,
+                seen,
+                USERS_REPOS + 1,
+              ),
+              ReachSql.teamAbove(
+                sql,
+                key.accountId,
+                above,
+                seen,
+                USERS_REPOS + 1,
+              ),
+            );
+      if (standing === null && found.length === 0) continue;
+      users.push({
+        accountId: key.accountId,
+        standing,
+        all,
+        repos: found.slice(0, USERS_REPOS).flatMap((g) => {
+          const role = ReachSql.roleAt(g.rank);
+          return role === null ? [] : [{ repoId: g.repoId, role }];
+        }),
+        more: found.length > USERS_REPOS,
+      });
+    }
+    if (keys.length < USERS_STEP) break;
+  }
+  return { users, next: through === null ? null : cursorOf(through) };
+}
+
+/** Two sources' grants as one, each repository at its higher rank, highest first then by id. */
+function mergeGrants(
+  a: readonly ReachSql.RankedGrant[],
+  b: readonly ReachSql.RankedGrant[],
+): ReachSql.RankedGrant[] {
+  const best = new Map<number, number>();
+  for (const g of [...a, ...b])
+    best.set(g.repoId, Math.max(best.get(g.repoId) ?? 0, g.rank));
+  return [...best]
+    .map(([repoId, rank]) => ({ repoId, rank }))
+    .toSorted((x, y) =>
+      y.rank !== x.rank ? y.rank - x.rank : x.repoId - y.repoId,
+    );
 }
 
 /** Most assignable ids one read answers: what the directory's assignable() names in one query. */
@@ -1234,7 +1323,7 @@ export {
   invitations,
   invite,
   people,
-  grantees,
+  users,
   putAccess,
   putBase,
   putMember,

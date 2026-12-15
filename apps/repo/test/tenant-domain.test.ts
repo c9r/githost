@@ -1604,60 +1604,156 @@ describe("lists", () => {
     await bad.text();
   });
 
-  it("lists the people in a Tenant's repositories by login, with how many each, for its owners only", async () => {
+  it("lists the Users by login: where each stands, and the repositories a grant gives more on, filtered for a non-owner", async () => {
     const o = tenantName("org");
-    await grantByInvitation(o, REPOS.orgRepo, "stranger", { role: "read" });
+    // A second private repository, 503.
+    await deliver(o, { kind: "repo", id: 503 }, [
+      {
+        type: "repo/created",
+        seq: 1,
+        at: 0,
+        repoId: 503,
+        name: "annex",
+        ownerId: A.org,
+        visibility: "private",
+      },
+    ]);
+    // The member writes orgRepo through a team, with no direct grant (design-head's case).
+    const team = await ok(o, "POST", "/reach/teams", as("person"), {
+      slug: "core",
+      name: "Core",
+    });
+    const teamId = String(Reflect.get(Object(team), "teamId"));
     await ok(
       o,
       "PUT",
-      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.member),
+      "/reach/teams/" + teamId + "/members/" + String(A.member),
+      as("person"),
+    );
+    await ok(
+      o,
+      "PUT",
+      "/reach/teams/" + teamId + "/grants/" + String(REPOS.orgRepo),
       as("person"),
       { role: "write" },
     );
+    await grantByInvitation(o, REPOS.orgRepo, "stranger", { role: "read" });
     await addAccount(env.directory, { id: A.person, login: "mona" });
     await addAccount(env.directory, { id: A.member, login: "Lisa" });
     await addAccount(env.directory, { id: A.stranger, login: "hubot" });
     await runInDurableObject(
       env.TenantDomain.getByName(o),
       async (instance: TenantDomain, state: DurableObjectState) => {
-        // The stranger on a second repository too: counted from `holds`, not scanned.
-        ReachSql.putAccess(state.storage.sql, 503, A.stranger, {
-          role: "read",
-          refs: null,
-          paths: null,
-        });
-        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        const sql = state.storage.sql;
+        const grant = (repoId: number, who: number, role: Reach.Role): void => {
+          ReachSql.putAccess(sql, repoId, who, {
+            role,
+            refs: null,
+            paths: null,
+          });
+        };
+        // The stranger maintains 503, and reads four more (ids this Tenant has no row for).
+        grant(503, A.stranger, "maintain");
+        for (const repoId of [504, 505, 506, 507])
+          grant(repoId, A.stranger, "read");
+        // person's agent writes 503 only.
+        grant(503, A.agent, "write");
+        sql.exec("UPDATE actor_queue SET scheduled = 0");
         await instance.alarm();
       },
     );
-    // hubot, lisa: by login; mona is a member with no direct grant, so not here.
-    expect(await ok(o, "GET", "/reach/grantees", as("person"))).toEqual({
-      people: [
-        { accountId: A.stranger, repos: 2 },
-        { accountId: A.member, repos: 1 },
+    const agentRow = {
+      accountId: A.agent,
+      standing: null,
+      all: null,
+      repos: [{ repoId: 503, role: "write" }],
+      more: false,
+    };
+    const strangerRow = {
+      accountId: A.stranger,
+      standing: null,
+      all: null,
+      repos: [
+        { repoId: 503, role: "maintain" },
+        { repoId: REPOS.orgRepo, role: "read" },
+        { repoId: 504, role: "read" },
+        { repoId: 505, role: "read" },
+        { repoId: 506, role: "read" },
+      ],
+      more: true,
+    };
+    const memberRow = {
+      accountId: A.member,
+      standing: "member",
+      all: "read",
+      repos: [{ repoId: REPOS.orgRepo, role: "write" }],
+      more: false,
+    };
+    const ownerRow = {
+      accountId: A.person,
+      standing: "owner",
+      all: "admin",
+      repos: [],
+      more: false,
+    };
+    const orgAgentRow = {
+      accountId: A.orgAgent,
+      standing: "agent",
+      all: "admin",
+      repos: [],
+      more: false,
+    };
+    // By login: the foreign agent's isn't known (it sorts first), then hubot, lisa, mona and the
+    // org's own agent, whose login is the Tenant's own copy.
+    const whole = [agentRow, strangerRow, memberRow, ownerRow, orgAgentRow];
+    expect(await ok(o, "GET", "/reach/users", as("person"))).toEqual({
+      users: whole,
+      next: null,
+    });
+    // A page at a time.
+    const seen: unknown[] = [];
+    let after = "";
+    for (let i = 0; i < 10; i++) {
+      const page = await ok(
+        o,
+        "GET",
+        "/reach/users?limit=1" +
+          (after === "" ? "" : "&after=" + encodeURIComponent(after)),
+        as("person"),
+      );
+      const users: unknown = Reflect.get(Object(page), "users");
+      const count = Array.isArray(users) ? users.length : 0;
+      for (let k = 0; k < count; k++) seen.push(Reflect.get(Object(users), k));
+      const next: unknown = Reflect.get(Object(page), "next");
+      if (typeof next !== "string") break;
+      after = next;
+    }
+    expect(seen).toEqual(whole);
+    // A member, not an owner, sees only the repositories they can. With no base role, that's
+    // orgRepo through the team: 503 and those with no row here go, and so does the agent, whose
+    // only one is 503. The member stands with no role on every repository now, and the team's
+    // write shows.
+    await ok(o, "PUT", "/reach/base", as("person"), { base: null });
+    expect(await ok(o, "GET", "/reach/users", as("member"))).toEqual({
+      users: [
+        {
+          ...strangerRow,
+          repos: [{ repoId: REPOS.orgRepo, role: "read" }],
+          more: false,
+        },
+        { ...memberRow, all: null },
+        ownerRow,
+        orgAgentRow,
       ],
       next: null,
     });
-    const first = await ok(o, "GET", "/reach/grantees?limit=1", as("person"));
-    const next: unknown = Reflect.get(Object(first), "next");
-    expect(typeof next).toBe("string");
-    expect(
-      await ok(
-        o,
-        "GET",
-        "/reach/grantees?limit=1&after=" + encodeURIComponent(String(next)),
-        as("person"),
-      ),
-    ).toMatchObject({ people: [{ accountId: A.member }] });
-    // A member isn't an owner (403); to someone outside, the Tenant's people aren't there (404).
-    for (const [who, status] of [
-      ["member", 403],
-      ["stranger", 404],
-    ] as const) {
-      const refused = await call(o, "GET", "/reach/grantees", as(who));
-      expect(refused.status).toBe(status);
-      await refused.text();
-    }
+    // The org's own agent is inside too; someone outside isn't, and the list isn't there.
+    const byAgent = await call(o, "GET", "/reach/users", as("orgAgent"));
+    expect(byAgent.status).toBe(200);
+    await byAgent.text();
+    const refused = await call(o, "GET", "/reach/users", as("stranger"));
+    expect(refused.status).toBe(404);
+    await refused.text();
   });
 
   it("shows a person's repository's people to who reads it, and not to someone reading it only because it's public", async () => {
