@@ -54,12 +54,32 @@ export interface DeliveryFacts {
   readonly response: DeliveryHalfFacts;
 }
 
+/**
+ * What a Repo event is about: Repo's Events.SubjectKind, closed, so the mapping to GitHub's
+ * events below is exhaustive (a kind Repo adds fails to compile here until it's mapped).
+ */
+export type SubjectKind =
+  | "repo"
+  | "ref"
+  | "issue"
+  | "issue-comment"
+  | "pull"
+  | "review"
+  | "review-comment"
+  | "release"
+  | "run"
+  | "job"
+  | "suite"
+  | "check"
+  | "status"
+  | "webhook";
+
 /** The parts of Repo's Events.Val a delivery body reads. */
 export interface EventFacts {
-  /** `<aspect>.<action>`: `issues.opened`, `pulls.merged`. */
+  /** `<aspect>.<action>`: `issues.opened`, `pulls.merged`, `refs.pushed`. */
   readonly type: string;
   readonly actor: { readonly accountId: number } | null;
-  readonly subject: { readonly kind: string; readonly id: string };
+  readonly subject: { readonly kind: SubjectKind; readonly id: string };
   readonly payload: { readonly [key: string]: unknown };
 }
 
@@ -167,47 +187,65 @@ export interface WebhookEvent {
   readonly action: string | null;
 }
 
-const BY_KIND: Readonly<Record<string, string>> = {
-  issue: "issues",
-  comment: "issue_comment",
-  pull: "pull_request",
-  review: "pull_request_review",
-  release: "release",
-  run: "workflow_run",
-  job: "workflow_job",
-  check: "check_run",
-  repo: "repository",
-};
+/** An object id of all zeros: a ref's `old` when it was made, its `new` when it was deleted. */
+const isZero = (oid: unknown): boolean =>
+  typeof oid === "string" && /^0+$/.test(oid);
 
-const REF_EVENTS: Readonly<Record<string, string>> = {
-  pushed: "push",
-  created: "create",
-  deleted: "delete",
+type Mapping = (
+  action: string,
+  payload: EventFacts["payload"],
+) => WebhookEvent[];
+
+const as =
+  (event: string): Mapping =>
+  (action) => [{ event, action }];
+
+/** One mapping per subject kind: GitHub's events for Repo's, by the type's action. */
+const BY_KIND: Readonly<Record<SubjectKind, Mapping>> = {
+  // repo.forked is GitHub's `fork`, which has no action; the rest are `repository`'s.
+  repo: (action) =>
+    action === "forked"
+      ? [{ event: "fork", action: null }]
+      : [{ event: "repository", action }],
+  // One refs.pushed per ref moved: always a `push`, and a `create` or `delete` when it made or
+  // deleted the ref (GitHub sends both).
+  ref: (action, p) =>
+    action !== "pushed"
+      ? []
+      : [
+          { event: "push", action: null },
+          ...(isZero(p["old"]) ? [{ event: "create", action: null }] : []),
+          ...(isZero(p["new"]) ? [{ event: "delete", action: null }] : []),
+        ],
+  issue: as("issues"),
+  "issue-comment": as("issue_comment"),
+  // pulls.merged is `pull_request` `closed`, its pull's `merged` true.
+  pull: (action) => [
+    { event: "pull_request", action: action === "merged" ? "closed" : action },
+  ],
+  review: as("pull_request_review"),
+  "review-comment": as("pull_request_review_comment"),
+  release: as("release"),
+  run: as("workflow_run"),
+  job: as("workflow_job"),
+  suite: as("check_suite"),
+  check: as("check_run"),
+  status: () => [{ event: "status", action: null }],
+  // A hook's own changes are no delivery.
+  webhook: () => [],
 };
 
 /**
- * GitHub's event and action for one of Repo's events, by its subject's kind and its type's action
- * (`pulls.merged` is `pull_request` `closed`, its pull's `merged` true); undefined for an event no
- * webhook is sent for.
+ * GitHub's events and actions for one of Repo's events, by its subject's kind and its type's
+ * action: none for an event no webhook is sent for, and more than one for a ref made or deleted.
  */
-export function webhookEvent(
-  ev: Pick<EventFacts, "type" | "subject">,
-): WebhookEvent | undefined {
+export function webhookEvents(
+  ev: Pick<EventFacts, "type" | "subject" | "payload">,
+): readonly WebhookEvent[] {
   const dot = ev.type.indexOf(".");
   const action = dot < 0 ? "" : ev.type.slice(dot + 1);
-  if (action === "") return undefined;
-  const kind = ev.subject.kind;
-  if (kind === "status") return { event: "status", action: null };
-  if (kind === "ref") {
-    const event = REF_EVENTS[action];
-    return event === undefined ? undefined : { event, action: null };
-  }
-  const event = BY_KIND[kind];
-  if (event === undefined) return undefined;
-  return {
-    event,
-    action: kind === "pull" && action === "merged" ? "closed" : action,
-  };
+  if (action === "") return [];
+  return BY_KIND[ev.subject.kind](action, ev.payload);
 }
 
 /**
@@ -239,10 +277,11 @@ export function repositoryObject(s: Shaping, r: HookRepoFacts) {
 export function deliveryBody(
   s: Shaping,
   ev: EventFacts,
+  w: WebhookEvent,
   repo: HookRepoFacts,
   shaped?: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> {
-  const action = webhookEvent(ev)?.action ?? null;
+  const { action } = w;
   return {
     ...(shaped ?? {
       ...(action !== null ? { action } : {}),

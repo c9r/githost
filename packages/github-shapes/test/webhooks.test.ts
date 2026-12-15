@@ -16,17 +16,22 @@ import {
   pullRequestPayload,
   repositoryObject,
   reviewCommentPayload,
-  webhookEvent,
+  webhookEvents,
   type DeliveryFacts,
   type EventFacts,
   type HookFacts,
   type HookRepoFacts,
+  type SubjectKind,
+  type WebhookEvent,
 } from "../src/webhooks.ts";
 
 // Repo's fixtures (apps/repo/test/fixtures/repo-values.ts), as literals.
 const T0 = Date.UTC(2026, 11, 14, 12, 0, 0);
 const OWNER = { accountId: 11, ownerId: null };
+const OID_A = "a".repeat(40);
 const OID_M = "c".repeat(40);
+const ZERO = "0".repeat(40);
+const PULL_CLOSED: WebhookEvent = { event: "pull_request", action: "closed" };
 
 const PEOPLE = new Map<number, Account>([
   [11, { id: 11, login: "rita", type: "User" }],
@@ -161,48 +166,43 @@ void describe("hooks and deliveries", () => {
 });
 
 void describe("delivery bodies", () => {
-  void it("names GitHub's event and action for Repo's", () => {
-    assert.deepEqual(webhookEvent(event), {
-      event: "pull_request",
-      action: "closed",
-    });
-    assert.deepEqual(
-      webhookEvent({
+  void it("names GitHub's events and actions for Repo's", () => {
+    const of = (type: string, kind: SubjectKind, payload = {}) =>
+      webhookEvents({ type, subject: { kind, id: "1" }, payload });
+    assert.deepEqual(webhookEvents(event), [
+      { event: "pull_request", action: "closed" },
+    ]);
+    assert.deepEqual(of("issues.opened", "issue"), [
+      { event: "issues", action: "opened" },
+    ]);
+    assert.deepEqual(of("comments.created", "issue-comment"), [
+      { event: "issue_comment", action: "created" },
+    ]);
+    assert.deepEqual(of("comments.created", "review-comment"), [
+      { event: "pull_request_review_comment", action: "created" },
+    ]);
+    assert.deepEqual(of("suites.completed", "suite"), [
+      { event: "check_suite", action: "completed" },
+    ]);
+    assert.deepEqual(of("repo.forked", "repo"), [
+      { event: "fork", action: null },
+    ]);
+    assert.deepEqual(of("statuses.created", "status"), [
+      { event: "status", action: null },
+    ]);
+    assert.deepEqual(of("webhooks.created", "webhook"), []);
+  });
+
+  void it("sends a push for every ref moved, and a create or delete with it", () => {
+    const ref = (old: string, now: string) =>
+      webhookEvents({
         type: "refs.pushed",
         subject: { kind: "ref", id: "refs/heads/main" },
-      }),
-      {
-        event: "push",
-        action: null,
-      },
-    );
-    assert.deepEqual(
-      webhookEvent({
-        type: "issues.opened",
-        subject: { kind: "issue", id: "1" },
-      }),
-      {
-        event: "issues",
-        action: "opened",
-      },
-    );
-    assert.deepEqual(
-      webhookEvent({
-        type: "ci.created",
-        subject: { kind: "status", id: "1" },
-      }),
-      {
-        event: "status",
-        action: null,
-      },
-    );
-    assert.equal(
-      webhookEvent({
-        type: "webhooks.created",
-        subject: { kind: "webhook", id: "1" },
-      }),
-      undefined,
-    );
+        payload: { ref: "refs/heads/main", old, new: now, forced: false },
+      }).map((w) => w.event);
+    assert.deepEqual(ref(OID_A, OID_M), ["push"]);
+    assert.deepEqual(ref(ZERO, OID_M), ["push", "create"]);
+    assert.deepEqual(ref(OID_A, ZERO), ["push", "delete"]);
   });
 
   void it("adds repository and sender to the merged pull's payload", () => {
@@ -210,6 +210,7 @@ void describe("delivery bodies", () => {
     const body = deliveryBody(
       s,
       event,
+      PULL_CLOSED,
       repo,
       pullRequestPayload("closed", 3, pull),
     );
@@ -235,7 +236,7 @@ void describe("delivery bodies", () => {
   });
 
   void it("falls back to the event's own payload, and leaves out the sender of work done for no one", () => {
-    const body = deliveryBody(s, { ...event, actor: null }, repo);
+    const body = deliveryBody(s, { ...event, actor: null }, PULL_CLOSED, repo);
     assert.equal(body["action"], "closed");
     assert.equal(body["oid"], OID_M);
     assert.equal("sender" in body, false);
@@ -245,7 +246,7 @@ void describe("delivery bodies", () => {
     const edited: EventFacts = {
       type: "comments.edited",
       actor: OWNER,
-      subject: { kind: "comment", id: "1" },
+      subject: { kind: "issue-comment", id: "1" },
       payload: { comment: 1, number: 1, changes: { body: { from: "old" } } },
     };
     const changes = changesOf(edited);
@@ -302,6 +303,7 @@ void describe("delivery requests", () => {
       deliveryBody(
         s,
         event,
+        PULL_CLOSED,
         repo,
         pullRequestPayload("closed", 3, { number: 3 }),
       ),
