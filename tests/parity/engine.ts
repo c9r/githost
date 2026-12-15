@@ -394,6 +394,7 @@ const ADMIN: readonly Row[] = [
 /** A row of the engine part: main's location is under apps/gateway/src/ unless it names crates/. */
 /** Each helper-built row's anchor (parity.ts Row.anchor), by id: text at or near its system line. */
 const ANCHORS: Readonly<Record<string, string>> = {
+  "E-69": "PacksSql.selectCollect(sql) !== undefined",
   "E-72": "bytesOf(packs) > MAX_STREAM_BYTES",
   "E-71": "await this.pollJob(job, now);",
   "E-60": "pub(crate) const MAX_TREE_BYTES: usize = 7_000_000;",
@@ -861,9 +862,9 @@ const ENGINE: readonly Row[] = [
     "validation",
     "repo.ts:3227",
     "No repack starts while a rewrite is under way, across its 202 polls and re-collects (reclaim_job).",
-    null,
-    "missing",
-    "jobs-ops.ts:94 blocks only while a job runs or is reported; between a rewrite's re-collect steps a repack can start. E1's fix (the `older` check) keeps that safe, but the rewrite's output is then thrown away, and a busy repository can starve reclaim.",
+    "apps/repo/src/packs/jobs-ops.ts:111",
+    "same",
+    "",
     "plat-pack",
     "E1",
   ),
