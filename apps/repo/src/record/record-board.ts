@@ -324,7 +324,7 @@ function readBoard(
     day,
   );
   for (const r of rows) {
-    const front = JSON.parse(r.front) as Record<string, unknown>;
+    const front = frontJson(r.front);
     const c = col(r.place);
     c.count = r.total;
     const d = r.due !== null && DATE.test(r.due) ? r.due : null;
@@ -468,14 +468,9 @@ function familyOf(
     }>(BOARD_FAMILY, ...range)
     .toArray()) {
     titles.set(r.path, r.title);
-    const item = itemOf(
-      r,
-      JSON.parse(r.front) as Record<string, unknown>,
-      keysOf(schemaOf(r.project)),
-    );
+    const item = itemOf(r, frontJson(r.front), keysOf(schemaOf(r.project)));
     const written = item.parent?.path ?? null;
-    const parent =
-      written === null ? null : resolveParent(r.path, written);
+    const parent = written === null ? null : resolveParent(r.path, written);
     if (parent === null) continue;
     parents.set(r.path, parent);
     const c = children.get(parent) ?? { total: 0, closed: 0, late: 0 };
@@ -639,6 +634,17 @@ function resolveParent(from: string, value: string): string | null {
   return path.endsWith(".md") ? path : null;
 }
 
+/**
+ * A stored front matter (JSON the record wrote) as an object of unknown values: what the board reads
+ * by key, numbers included (a sum counts a typed one). Anything but an object reads as empty.
+ */
+function frontJson(json: string): Readonly<Record<string, unknown>> {
+  const v: unknown = JSON.parse(json);
+  return typeof v === "object" && v !== null && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v))
+    : {};
+}
+
 /** A front-matter value's first string, as the board reads a key. */
 const first = (v: unknown): string | null => strings(v)[0] ?? null;
 
@@ -660,7 +666,7 @@ function itemOf(
     readonly title: string;
     readonly changed_at: number | null;
   },
-  front: Record<string, unknown>,
+  front: Readonly<Record<string, unknown>>,
   o: ItemKeys,
 ): ViewQuery.Item {
   // Every key but those view-query reads by name: a schema's own rank, state, due, start or
@@ -734,7 +740,7 @@ function gatherQueried(
   });
   const keys = new Set<string>();
   const kept = all.flatMap((r) => {
-    const front = JSON.parse(r.front) as Record<string, unknown>;
+    const front = frontJson(r.front);
     for (const k of Object.keys(front)) keys.add(k);
     const item = itemOf(r, front, o);
     const raw = item.state;
@@ -878,9 +884,7 @@ function similar(
   const out: RecordSql.ListedRow[] = [];
   for (const r of rows) {
     // Open by the schema's own state key (`x-githost: {state: status}`), not front matter `state`.
-    const value = strings(
-      (JSON.parse(r.front) as Record<string, unknown>)[state.key],
-    )[0];
+    const value = strings(frontJson(r.front)[state.key])[0];
     if (state.closed !== null && value === state.closed) continue;
     const have = wordsOf(r.title);
     let shared = 0;
@@ -1001,6 +1005,7 @@ export {
   strings,
   today,
   readBoard,
+  frontJson,
   resolveParent,
   similar,
   columnIssues,

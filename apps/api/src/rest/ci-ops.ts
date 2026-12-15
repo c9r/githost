@@ -93,6 +93,9 @@ async function getJobLogs(
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
       "Content-Length": String(log.size),
+      // A log is the job's own output: never sniffed into anything that renders.
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-store",
     },
   });
 }

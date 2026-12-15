@@ -65,7 +65,7 @@ export async function seedDirectory(mf: Miniflare): Promise<void> {
     ),
     // hopper's private diary (9), which ada can't see: its Repo object refuses her; ada's notes (10).
     db.prepare(
-      "INSERT OR IGNORE INTO repos (id, owner_id, name, name_lc, created_at, state, at) VALUES (7, 1, 'atlas', 'atlas', 1, 'ready', 1), (8, 1, 'empty-repo', 'empty-repo', 1, 'ready', 1), (9, 103, 'diary', 'diary', 1, 'ready', 1), (10, 101, 'notes', 'notes', 1, 'ready', 1)",
+      "INSERT OR IGNORE INTO repos (id, owner_id, name, name_lc, created_at, state, at) VALUES (7, 1, 'atlas', 'atlas', 1, 'ready', 1), (8, 1, 'empty-repo', 'empty-repo', 1, 'ready', 1), (9, 103, 'diary', 'diary', 1, 'ready', 1), (10, 101, 'notes', 'notes', 1, 'ready', 1), (13, 1, 'legacy', 'legacy', 1, 'ready', 1)",
     ),
     // Deleted, in their restore window: ada's old-notes (11), two days ago, and the acceptance
     // org's retired (12), a day ago, whose delete is still settling.
