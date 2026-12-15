@@ -134,7 +134,8 @@ async function repository(
         }),
       },
       directory: {
-        markDeleting: async () => {},
+        restore: async () => {},
+        markDeleted: async () => {},
         release: async () => {},
         move: async () => {},
       },

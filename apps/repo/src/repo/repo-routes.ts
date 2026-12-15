@@ -54,7 +54,25 @@ const REPO_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "Delete (admin): 204 at once; the delete saga settles, unlists and releases from the alarm.",
+      "Delete (admin): 204 at once. Restorable for 90 days (POST /restore), then purged; the name stays held meanwhile.",
+  },
+  {
+    aspect: "repo",
+    method: "POST",
+    path: "/restore",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Restore a deleted repository within its window (admin: its owner, or an organization's admin): the payer reserves its slot, then it's live again. 409 while the delete is still settling; 404 once purged.",
+  },
+  {
+    aspect: "repo",
+    method: "POST",
+    path: "/purge",
+    accepts: [principal, service(["api"], "purge")],
+    subrequests: 1,
+    summary:
+      "Purge a deleted repository before its window ends (its admin, or a site admin through api's `purge` seal): 202, recorded as repo.purged; its name is freed when the purge's parts finish.",
   },
   {
     aspect: "repo",

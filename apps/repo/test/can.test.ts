@@ -150,7 +150,8 @@ async function decide(c: Case): Promise<Outcome> {
           }),
         },
         directory: {
-          markDeleting: async () => {},
+          markDeleted: async () => {},
+          restore: async () => {},
           release: async () => {},
           move: async () => {},
         },
@@ -579,7 +580,8 @@ describe("can: path grants", () => {
             }),
           },
           directory: {
-            markDeleting: async () => {},
+            markDeleted: async () => {},
+            restore: async () => {},
             release: async () => {},
             move: async () => {},
           },

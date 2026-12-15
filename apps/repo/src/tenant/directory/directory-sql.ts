@@ -84,6 +84,16 @@ function setVisibility(
 }
 
 /** Remove a repository and every fact about it the rule reads, in the caller's transaction. */
+/**
+ * A deleted repository leaves the listing (its restore window): only the repos row, so the lists and
+ * counts stop showing it, while its access, team grants and invitations wait for a restore.
+ */
+function unlistRepo(sql: SqlStorage, repoId: number): void {
+  sql
+    .exec("DELETE FROM repos WHERE repo_id = ? RETURNING repo_id", repoId)
+    .toArray();
+}
+
 function removeRepo(sql: SqlStorage, repoId: number): RepoRow | undefined {
   sql
     .exec("DELETE FROM team_grants WHERE repo_id = ? RETURNING repo_id", repoId)
@@ -283,6 +293,7 @@ export {
   renameRepo,
   setVisibility,
   removeRepo,
+  unlistRepo,
   selectRepo,
   repoPage,
   putAccount,

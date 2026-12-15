@@ -54,7 +54,8 @@ async function repo(failures = 0): Promise<{
       }),
     },
     directory: {
-      markDeleting: async () => {},
+      markDeleted: async () => {},
+      restore: async () => {},
       release: async () => {},
       move: async () => {},
     },

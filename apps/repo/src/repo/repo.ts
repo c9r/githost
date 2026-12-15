@@ -60,8 +60,11 @@ const MAX_PAGE = 100;
 
 type RepoVisibility = "public" | "private" | "internal";
 
-/** A repository's state. A deleting repository answers not-found to every route but its saga. */
-type RepoState = "live" | "deleting";
+/**
+ * A repository's state. `deleted`: in its restore window (RESTORE_WINDOW_DAYS), not-found to every
+ * route but restore and purge. `deleting`: purged, its saga releasing what it held, then the wipe.
+ */
+type RepoState = "live" | "deleted" | "deleting";
 
 interface RepoRef {
   readonly repoId: number;
