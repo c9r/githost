@@ -2,8 +2,8 @@
 // pull_reviewers, reviews, revisions, verdicts, review_threads, pending_reviews,
 // pending_comments. A pull's title, body, labels and comments are its issue part (the issues
 // aspect, same number).
-import type * as Issues from "../issues/issues";
-import type * as Repo from "../repo/repo";
+import type * as Issues from "../issues/issues.ts";
+import type * as Repo from "../repo/repo.ts";
 
 type PullMergeMethod = "merge" | "squash" | "rebase";
 
@@ -131,7 +131,12 @@ interface PullQuery extends Repo.PageParams {
   readonly state?: "open" | "closed" | "all" | undefined;
   readonly head?: string | undefined;
   readonly base?: string | undefined;
-  readonly sort?: "created" | "updated" | "popularity" | "long-running" | undefined;
+  readonly sort?:
+    | "created"
+    | "updated"
+    | "popularity"
+    | "long-running"
+    | undefined;
   readonly direction?: "asc" | "desc" | undefined;
 }
 
@@ -204,7 +209,10 @@ interface ReviewThreadVal {
   readonly threadId: number;
   readonly pull: number;
   readonly path: string;
-  readonly resolved: { readonly at: Repo.Millis; readonly by: Repo.Actor } | null;
+  readonly resolved: {
+    readonly at: Repo.Millis;
+    readonly by: Repo.Actor;
+  } | null;
   readonly outdated: boolean;
   readonly comments: readonly ReviewCommentVal[];
 }

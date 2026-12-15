@@ -12,7 +12,9 @@ export default defineConfig({
       miniflare: {
         compatibilityDate: "2026-12-01",
         compatibilityFlags: ["nodejs_compat"],
-        modulesRules: [{ type: "Text", include: ["**/*.sql"], fallthrough: true }],
+        modulesRules: [
+          { type: "Text", include: ["**/*.sql"], fallthrough: true },
+        ],
         durableObjects: {
           RepoDomain: { className: "RepoDomain", useSQLite: true },
         },

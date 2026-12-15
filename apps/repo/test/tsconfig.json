@@ -7,6 +7,7 @@
     "moduleResolution": "bundler",
     "lib": ["es2024"],
     "types": ["@cloudflare/vitest-plugin/types"],
+    "allowImportingTsExtensions": true,
     "noEmit": true
   },
   "include": [".", "../src", "../../gateway/src/runtime.d.ts", "../../gateway/src/runtime-modules.d.ts"]

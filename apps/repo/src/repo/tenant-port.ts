@@ -2,7 +2,7 @@
 // interface, so the shell codes against it while plat-git's tenant-client.ts is written. Every call
 // is one DO subrequest to `t<tenantId>`, inside the repo Worker, with service claims minted by repo.
 // When tenant-client lands, `tenantPort` delegates to it and this file keeps only the interface.
-import type * as Repo from "./repo";
+import type * as Repo from "./repo.ts";
 
 /** GET /reach/role: the principal's role on this repository by the Tenant's facts. */
 interface TenantRole {
@@ -20,7 +20,11 @@ interface TenantReserve {
 
 type TenantReserved =
   | { readonly ok: true; readonly reservationId: string }
-  | { readonly ok: false; readonly reason: "over-limit"; readonly message: string };
+  | {
+      readonly ok: false;
+      readonly reason: "over-limit";
+      readonly message: string;
+    };
 
 /** POST /usage/settle: a reservation's actual bytes, or a counter change, idempotent by id. */
 interface TenantSettle {

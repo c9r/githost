@@ -2,11 +2,11 @@
 // the union here, with its receiver and policies: a type without a policy doesn't compile
 // (Queue.Policies). And the request bodies the composing routes read, parsed once at the edge: a
 // body this deploy can't read is a 400 contract error, never a guess.
-import { HttpError } from "../lib/http-error";
-import type * as Queue from "../lib/queue";
-import * as RepoActor from "./repo-actor";
-import type * as Repo from "./repo";
-import type * as RepoSql from "./repo-sql";
+import { HttpError } from "../lib/http-error.ts";
+import type * as Queue from "../lib/queue.ts";
+import * as RepoActor from "./repo-actor.ts";
+import type * as Repo from "./repo.ts";
+import type * as RepoSql from "./repo-sql.ts";
 
 /** Every aspect's messages. Aspects add theirs to the union and to `receive` and `policies`. */
 type RepoDomainMessage = RepoActor.Message;
@@ -36,13 +36,19 @@ const contract = (message: string): never => {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-const VISIBILITIES: readonly Repo.Visibility[] = ["public", "private", "internal"];
+const VISIBILITIES: readonly Repo.Visibility[] = [
+  "public",
+  "private",
+  "internal",
+];
 
 const isVisibility = (v: unknown): v is Repo.Visibility =>
   typeof v === "string" && (VISIBILITIES as readonly string[]).includes(v);
 
 const int = (v: unknown, field: string): number =>
-  typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : contract(field + " must be a positive integer");
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0
+    ? v
+    : contract(field + " must be a positive integer");
 
 const str = (v: unknown, field: string): string =>
   typeof v === "string" ? v : contract(field + " must be a string");
@@ -57,7 +63,8 @@ const nullableStr = (v: unknown, field: string): string | null | undefined =>
 function parseConstruct(body: unknown): RepoSql.Insert {
   if (!isRecord(body)) return contract("Body must be an object");
   const visibility = body["visibility"];
-  if (!isVisibility(visibility)) return contract("visibility must be public, private or internal");
+  if (!isVisibility(visibility))
+    return contract("visibility must be public, private or internal");
   return {
     repoId: int(body["repoId"], "repoId"),
     ownerId: int(body["ownerId"], "ownerId"),
@@ -66,7 +73,10 @@ function parseConstruct(body: unknown): RepoSql.Insert {
     visibility,
     defaultBranch: optStr(body["defaultBranch"], "defaultBranch"),
     description: nullableStr(body["description"], "description"),
-    parentId: body["parentId"] === undefined || body["parentId"] === null ? null : int(body["parentId"], "parentId"),
+    parentId:
+      body["parentId"] === undefined || body["parentId"] === null
+        ? null
+        : int(body["parentId"], "parentId"),
   };
 }
 
@@ -96,7 +106,8 @@ function parseEdit(body: unknown): Repo.Edit {
     for (const key of SETTINGS) {
       const v = raw[key];
       if (v === undefined) continue;
-      if (typeof v !== "boolean") return contract(`settings.${key} must be a boolean`);
+      if (typeof v !== "boolean")
+        return contract(`settings.${key} must be a boolean`);
       settings[key] = v;
     }
   }
@@ -114,7 +125,8 @@ function parseEdit(body: unknown): Repo.Edit {
 function parseTransfer(body: unknown): Repo.Transfer {
   if (!isRecord(body)) return contract("Body must be an object");
   const reason = body["reason"];
-  if (reason !== "user" && reason !== "retire") return contract("reason must be user or retire");
+  if (reason !== "user" && reason !== "retire")
+    return contract("reason must be user or retire");
   return {
     from: int(body["from"], "from"),
     to: int(body["to"], "to"),

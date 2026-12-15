@@ -1,7 +1,7 @@
 // The ci aspect's types: workflows, runs, jobs, check runs and suites, commit statuses, artifacts
 // and caches. Its tables are listed in design/repo.md. Repo's own shapes: GitHub's `*_url`,
 // `node_id` and REST fields are built from these by @githost/github-shapes.
-import type * as Repo from "../repo/repo";
+import type * as Repo from "../repo/repo.ts";
 
 type CiStatus =
   | "queued"
@@ -72,6 +72,8 @@ interface RunVal extends RunRef, Repo.Versioned {
   readonly suiteId: number;
   readonly cancelRequested: boolean;
   readonly approved: CiApproval | null;
+  /** Why its latest attempt's jobs get no secrets and a read-only token; null when they have both. */
+  readonly noSecrets: string | null;
   readonly dispatch: CiDispatchState | null;
   /** The pulls whose head this run is for (numbers). */
   readonly pulls: readonly number[];

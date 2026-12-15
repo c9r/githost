@@ -1,7 +1,7 @@
 // The issues aspect: issues (and the issue part of every pull request), comments, labels,
 // milestones, reactions and the timeline. Its tables: issues, comments, labels, milestones,
 // issue_labels, issue_assignees, issue_events, reactions.
-import type * as Repo from "../repo/repo";
+import type * as Repo from "../repo/repo.ts";
 
 const REACTIONS = [
   "+1",
@@ -183,7 +183,11 @@ interface IssueEventVal {
 type IssueTimelineItem =
   | { readonly kind: "comment"; readonly comment: CommentVal }
   | { readonly kind: "event"; readonly event: IssueEventVal }
-  | { readonly kind: "review"; readonly reviewId: number; readonly at: Repo.Millis };
+  | {
+      readonly kind: "review";
+      readonly reviewId: number;
+      readonly at: Repo.Millis;
+    };
 
 export type {
   IssueReaction as Reaction,

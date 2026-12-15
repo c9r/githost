@@ -4,7 +4,7 @@
 // runner verify mints, meeting the notebook's five conditions. The fetch path makes no outside
 // call: moves go to the outbox, and only the alarm's drain sends them.
 
-import { principal, runner, service, type Route } from "../route-types";
+import { principal, runner, service, type Route } from "../route-types.ts";
 
 const RUNNER_QUEUE_ROUTES: readonly Route[] = [
   {

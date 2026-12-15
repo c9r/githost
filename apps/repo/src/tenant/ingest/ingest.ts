@@ -4,9 +4,9 @@
 // answers how far it has applied, or where to resend from when the batch doesn't follow on. The
 // sender's retention never prunes an event the Tenant hasn't acked.
 
-import type * as Directory from "../directory/directory";
-import type * as Reviews from "../reviews/reviews";
-import type * as Usage from "../usage/usage";
+import type * as Directory from "../directory/directory.ts";
+import type * as Reviews from "../reviews/reviews.ts";
+import type * as Usage from "../usage/usage.ts";
 
 /** Whose stream: a repository's, or an account's (a person, an org, or an agent the owner owns). */
 type StreamKind = "repo" | "account";

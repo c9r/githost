@@ -5,7 +5,7 @@
 // Issuers: `auth` is Account (construct, its stream, delete, list, which, usage) and the principal
 // seals fronts carry; `repo` is the repo Worker's own code (Repo, another Tenant, the merge).
 
-import { principal, service, type Route } from "../route-types";
+import { principal, service, type Route } from "../route-types.ts";
 
 const TENANT_ROUTES: readonly Route[] = [
   // tenant
