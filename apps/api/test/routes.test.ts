@@ -2,11 +2,15 @@
 // fakes, makes no more calls than the table says (resources.ts declares the table's most).
 import { describe, expect, it } from "vitest";
 import * as Orgs from "@githost/rest/orgs";
+import * as Ci from "@githost/rest/ci";
+import * as Issues from "@githost/rest/issues";
+import * as Protection from "@githost/rest/protection";
 import * as Pulls from "@githost/rest/pulls";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
+import * as Reach from "../src/rest/reach-ops.ts";
 import { API_ROUTES, REST_ROUTES, apiMaxSubrequests } from "../src/routes.ts";
-import { fakeWorld, update, type FakeWorld } from "./fakes.ts";
+import { SCOUT_ID, fakeWorld, update, type FakeWorld } from "./fakes.ts";
 import { ADMIN_AUTH, call } from "./http.ts";
 
 function boundOf(method: string, path: string): number {
@@ -25,8 +29,165 @@ interface Case {
 }
 
 /** Each principal route, a path that reaches it, and its body: each reaches its bound. */
+/** A route of the issues area: issues, their comments and reactions, labels, milestones. */
+const issuesRoute = (path: string): boolean =>
+  /\/repos\/:owner\/:repo\/(issues|labels|milestones)/.test(path);
+
+const PIN_ = "/api/v3/repos/acceptance/pin";
+const R_ = "/api/v3/repos/:owner/:repo";
+
+/** A route of the pulls area: pull requests, their reviews and comments, the merge queue. */
+const pullsRoute = (path: string): boolean =>
+  /\/repos\/:owner\/:repo\/(pulls|merge-queue)/.test(path);
+
+/** A route of the CI and protection area. */
+const ciRoute = (path: string): boolean =>
+  /\/repos\/:owner\/:repo\/(check-runs|statuses|branches)/.test(path);
+
+const SHA_ = "e".repeat(40);
+
+/** The CI and protection area's routes, each called by a person. */
+const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
+  [
+    "POST",
+    R_ + "/check-runs",
+    PIN_ + "/check-runs",
+    { name: "gate", head_sha: SHA_ },
+  ],
+  [
+    "POST",
+    R_ + "/statuses/:sha",
+    PIN_ + "/statuses/" + SHA_,
+    { state: "success", context: "ci" },
+  ],
+  [
+    "PUT",
+    R_ + "/branches/:branch/protection",
+    PIN_ + "/branches/main/protection",
+    {
+      required_pull_request_reviews: {
+        bypass_pull_request_allowances: { users: ["mona"] },
+      },
+      enforce_admins: true,
+      restrictions: null,
+    },
+  ],
+  [
+    "GET",
+    R_ + "/branches/:branch/protection",
+    PIN_ + "/branches/main/protection",
+    undefined,
+  ],
+  [
+    "DELETE",
+    R_ + "/branches/:branch/protection",
+    PIN_ + "/branches/main/protection",
+    undefined,
+  ],
+];
+
+/** The pulls area's routes (POST /pulls has its own case), each called by a person. */
+const PULL_CALLS: readonly (readonly [string, string, string, unknown])[] = [
+  ["GET", R_ + "/pulls", PIN_ + "/pulls?state=all", undefined],
+  ["GET", R_ + "/pulls/:number", PIN_ + "/pulls/5", undefined],
+  ["PATCH", R_ + "/pulls/:number", PIN_ + "/pulls/5", { body: "b" }],
+  [
+    "PUT",
+    R_ + "/pulls/:number/merge",
+    PIN_ + "/pulls/5/merge",
+    { merge_method: "squash" },
+  ],
+  [
+    "POST",
+    R_ + "/pulls/:number/reviews",
+    PIN_ + "/pulls/5/reviews",
+    {
+      event: "COMMENT",
+      body: "b",
+      comments: [{ path: "a", line: 1, body: "c" }],
+    },
+  ],
+  [
+    "GET",
+    R_ + "/pulls/:number/comments",
+    PIN_ + "/pulls/5/comments",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/pulls/:number/comments",
+    PIN_ + "/pulls/5/comments",
+    { body: "b", path: "a", line: 1 },
+  ],
+  [
+    "POST",
+    R_ + "/pulls/:number/comments/:comment_id/replies",
+    PIN_ + "/pulls/5/comments/7/replies",
+    { body: "b" },
+  ],
+  ["PUT", R_ + "/pulls/:number/queue", PIN_ + "/pulls/5/queue", {}],
+  ["GET", R_ + "/merge-queue", PIN_ + "/merge-queue?branch=main", undefined],
+];
+
+/** The issues area's routes, each called by a person on acceptance/pin. */
+const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
+  [
+    "POST",
+    "/api/v3/repos/:owner/:repo/issues",
+    "/api/v3/repos/acceptance/pin/issues",
+    { title: "t", assignees: ["mona", "mona/scout"] },
+  ],
+  [
+    "GET",
+    "/api/v3/repos/:owner/:repo/issues/:number",
+    "/api/v3/repos/acceptance/pin/issues/1",
+    undefined,
+  ],
+  [
+    "PATCH",
+    "/api/v3/repos/:owner/:repo/issues/:number",
+    "/api/v3/repos/acceptance/pin/issues/1",
+    { state: "closed" },
+  ],
+  [
+    "POST",
+    "/api/v3/repos/:owner/:repo/issues/:number/comments",
+    "/api/v3/repos/acceptance/pin/issues/1/comments",
+    { body: "b" },
+  ],
+  [
+    "POST",
+    "/api/v3/repos/:owner/:repo/issues/:number/reactions",
+    "/api/v3/repos/acceptance/pin/issues/1/reactions",
+    { content: "rocket" },
+  ],
+  [
+    "POST",
+    "/api/v3/repos/:owner/:repo/issues/comments/:comment_id/reactions",
+    "/api/v3/repos/acceptance/pin/issues/comments/1/reactions",
+    { content: "heart" },
+  ],
+  [
+    "POST",
+    "/api/v3/repos/:owner/:repo/labels",
+    "/api/v3/repos/acceptance/pin/labels",
+    { name: "bug" },
+  ],
+  [
+    "POST",
+    "/api/v3/repos/:owner/:repo/milestones",
+    "/api/v3/repos/acceptance/pin/milestones",
+    { title: "v1" },
+  ],
+];
+
 const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
   ["/api/v3/admin/users", "/api/v3/admin/users", { login: "octo" }],
+  [
+    "/api/v3/admin/users/:username/authorizations",
+    "/api/v3/admin/users/mona/authorizations",
+    { scopes: ["repo"], note: "seed" },
+  ],
   [
     "/api/v3/admin/organizations",
     "/api/v3/admin/organizations",
@@ -151,6 +312,49 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/v3/users/:agent/reach",
+    name: "its person's read, the goal's title fetched (the worst case)",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        reach: {
+          session: {
+            state: "running",
+            goal: { repo: "acceptance/pin", number: 7 },
+          },
+          exhausted: false,
+          roles: { 101: "admin", [SCOUT_ID]: "write" },
+        },
+      });
+      await call(
+        w,
+        "GET",
+        "/api/v3/users/mona%2Fscout/reach?repo=acceptance/pin",
+        {
+          auth: "Bearer " + w.accounts.admin.token,
+        },
+      );
+      return w;
+    },
+  },
+  ...[...ISSUE_CALLS, ...PULL_CALLS, ...CI_CALLS].map(
+    ([method, route, path, body]): Case => ({
+      method,
+      route,
+      name: "a person's issue call",
+      exact: false,
+      async run() {
+        const w = fakeWorld();
+        await call(w, method, path, {
+          auth: "Bearer " + w.accounts.person.token,
+          ...(body === undefined ? {} : { body }),
+        });
+        return w;
+      },
+    }),
+  ),
   ...PRINCIPAL_CALLS.map(([route, path, body]): Case => ({
     method: "POST",
     route,
@@ -198,9 +402,15 @@ describe("each route's subrequest bound", () => {
 
   it("REST's bounds are the caller's 3 and rest's own BOUNDS", () => {
     expect(
-      Object.fromEntries(REST_ROUTES.map((r) => [r.path, r.subrequests])),
+      Object.fromEntries(
+        REST_ROUTES.filter(
+          (r) =>
+            !issuesRoute(r.path) && !pullsRoute(r.path) && !ciRoute(r.path),
+        ).map((r) => [r.path, r.subrequests]),
+      ),
     ).toEqual({
       "/api/v3/users/:username": 3 + Users.BOUNDS.getUser,
+      "/api/v3/users/:agent/reach": 3 + Reach.BOUNDS.getReach,
       "/api/v3/users/:username/repos": 3 + Users.BOUNDS.userRepos,
       "/api/v3/user/repos": 3 + Users.BOUNDS.accountRepos,
       "/api/v3/user/orgs": 3 + Orgs.BOUNDS.userOrgs,
@@ -210,7 +420,66 @@ describe("each route's subrequest bound", () => {
       "/api/v3/orgs/:org/teams": 3 + Orgs.BOUNDS.orgTeams,
       "/api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.getRepo,
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
-      "/api/v3/repos/:owner/:repo/pulls": 3 + Pulls.BOUNDS.createPull,
+    });
+    const P = "/api/v3/repos/:owner/:repo";
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => pullsRoute(r.path)).map((r) => [
+          r.method + " " + r.path.slice(P.length),
+          r.subrequests,
+        ]),
+      ),
+    ).toEqual({
+      "POST /pulls": 3 + Pulls.BOUNDS.createPull,
+      "GET /pulls": 3 + Pulls.BOUNDS.listPulls,
+      "GET /pulls/:number": 3 + Pulls.BOUNDS.getPull,
+      "PATCH /pulls/:number": 3 + Pulls.BOUNDS.editPull,
+      "PUT /pulls/:number/merge": 3 + Pulls.BOUNDS.mergePull,
+      "POST /pulls/:number/reviews": 3 + Pulls.BOUNDS.createReview,
+      "GET /pulls/:number/comments": 3 + Pulls.BOUNDS.listReviewComments,
+      "POST /pulls/:number/comments": 3 + Pulls.BOUNDS.createReviewComment,
+      "POST /pulls/:number/comments/:comment_id/replies":
+        3 + Pulls.BOUNDS.createReply,
+      "PUT /pulls/:number/queue": 3 + Pulls.BOUNDS.enqueuePull,
+      "GET /merge-queue": 3 + Pulls.BOUNDS.mergeQueue,
+    });
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => ciRoute(r.path)).map((r) => [
+          r.method + " " + r.path.slice(P.length),
+          r.subrequests,
+        ]),
+      ),
+    ).toEqual({
+      "POST /check-runs": 3 + Ci.BOUNDS.createCheckRun,
+      "POST /statuses/:sha": 3 + Ci.BOUNDS.createStatus,
+      "PUT /branches/:branch/protection": 3 + Protection.BOUNDS.putProtection,
+      "GET /branches/:branch/protection": 3 + Protection.BOUNDS.getProtection,
+      "DELETE /branches/:branch/protection":
+        3 + Protection.BOUNDS.deleteProtection,
+    });
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => issuesRoute(r.path)).map((r) => [
+          r.method + " " + r.path,
+          r.subrequests,
+        ]),
+      ),
+    ).toEqual({
+      "POST /api/v3/repos/:owner/:repo/issues": 3 + Issues.BOUNDS.createIssue,
+      "GET /api/v3/repos/:owner/:repo/issues/:number":
+        3 + Issues.BOUNDS.getIssue,
+      "PATCH /api/v3/repos/:owner/:repo/issues/:number":
+        3 + Issues.BOUNDS.editIssue,
+      "POST /api/v3/repos/:owner/:repo/issues/:number/comments":
+        3 + Issues.BOUNDS.createComment,
+      "POST /api/v3/repos/:owner/:repo/issues/:number/reactions":
+        3 + Issues.BOUNDS.createReaction,
+      "POST /api/v3/repos/:owner/:repo/issues/comments/:comment_id/reactions":
+        3 + Issues.BOUNDS.createReaction,
+      "POST /api/v3/repos/:owner/:repo/labels": 3 + Issues.BOUNDS.createLabel,
+      "POST /api/v3/repos/:owner/:repo/milestones":
+        3 + Issues.BOUNDS.createMilestone,
     });
   });
 

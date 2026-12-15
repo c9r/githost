@@ -9,7 +9,8 @@
 // containing "ready" once web answers.
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token), GITHOST_STATE_DIR
-// (default: a fresh temporary directory per run, removed when serve stops).
+// (default: a fresh temporary directory per run, removed when serve stops),
+// GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts).
 //
 // RunnerDomain is still a placeholder, so no runner stands in yet.
 import { type ChildProcess, spawn } from "node:child_process";
@@ -37,9 +38,13 @@ import {
 import { env } from "./env.ts";
 import { RESOURCES } from "../config/all-resources.ts";
 import { LOCAL_ORIGIN } from "../config/resources.ts";
-import { type Role, WORKERS } from "../config/workers.ts";
-import { applyD1Migrations } from "./d1-migrations.ts";
-import { buildSystem, systemProjects, systemRoles } from "./system.ts";
+import type { Role } from "../config/workers.ts";
+import {
+  buildSystem,
+  migrateSystem,
+  systemProjects,
+  systemRoles,
+} from "./system.ts";
 import { startWorkers } from "./workers.ts";
 
 const port = Number(env("PORT") ?? 8787);
@@ -226,6 +231,7 @@ try {
     onLog: (l) => {
       process.stderr.write(`[workers] ${l.replace(/ready/gi, "up")}\n`);
     },
+    count: env("GITHOST_COUNT_SUBREQUESTS") === "1",
   });
 } catch (e) {
   log(`the Workers didn't start: ${String(e)}`);
@@ -235,19 +241,7 @@ log(`Workers up (${since()})`);
 
 // Each D1 a system Worker owns, migrated as a deploy migrates it: a local D1 starts empty.
 try {
-  for (const role of systemRoles()) {
-    const dir = WORKERS.find((w) => w.role === role)?.dir ?? "";
-    for (const d of RESOURCES[role]("local").d1) {
-      const db = await miniflare?.getD1Database(d.binding, `githost-${role}`);
-      if (db === undefined) continue;
-      const applied = await applyD1Migrations(
-        db,
-        join(import.meta.dirname, "..", dir, d.migrationsDir),
-      );
-      if (applied.length > 0)
-        log(`${role}'s ${d.binding}: applied ${applied.join(", ")}`);
-    }
-  }
+  if (miniflare !== undefined) await migrateSystem(miniflare, log);
 } catch (e) {
   log(`migrating the D1 databases failed: ${String(e)}`);
   await shutdown(1);

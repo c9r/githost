@@ -119,12 +119,47 @@ function limitOf(url: URL): number {
     : contract("limit must be 1 to " + String(PAGE_LIMIT));
 }
 
+/** A search's words (`q`, at most MAX_QUERY characters); null when absent or blank. */
+function optionalSearch(url: URL): string | null {
+  const q = url.searchParams.get("q");
+  if (q === null || q.trim() === "") return null;
+  return q.length <= MAX_QUERY
+    ? q
+    : contract("q is at most " + String(MAX_QUERY) + " characters");
+}
+
+/** `sort`: name (the default) or updated, newest first. */
+function optionalSort(url: URL): "name" | "updated" {
+  const v = url.searchParams.get("sort");
+  if (v === null || v === "" || v === "name") return "name";
+  return v === "updated" ? v : contract("sort must be name or updated");
+}
+
 function optionalReviewKind(url: URL): Reviews.Query["kind"] {
   const v = url.searchParams.get("kind");
   if (v === null || v === "") return null;
   return v === "issue" || v === "pull"
     ? v
     : contract("kind must be issue or pull");
+}
+
+/** An optional id filter in the query (repoId, actorId); null when absent. */
+function optionalId(url: URL, name: string): number | null {
+  const v = url.searchParams.get(name);
+  if (v === null || v === "") return null;
+  const n = Number(v);
+  return Number.isSafeInteger(n) && n > 0
+    ? n
+    : contract(name + " must be an id");
+}
+
+/** An optional id filter in a sources body; null when absent. */
+function optionalBodyId(v: object, name: string): number | null {
+  const id: unknown = Reflect.get(v, name);
+  if (id === undefined || id === null) return null;
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0
+    ? id
+    : contract(name + " must be an id or null");
 }
 
 function waitOf(url: URL): number {
@@ -173,6 +208,13 @@ const REPOS_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
   sourceCursor: (p) => p,
 };
 
+const RECENT_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
+  pick: (p) => p.repos,
+  merge: (pages, before, limit) =>
+    Merge.mergePages(Merge.RECENT, pages, before, limit),
+  sourceCursor: (p) => p,
+};
+
 const REVIEWS_KIND: Kind<Reviews.Listed, Reviews.Listed> = {
   pick: (p) => p.reviews,
   merge: (pages, before, limit) =>
@@ -205,6 +247,8 @@ async function mergedPage<T, R>(
     readonly state: Reviews.Query["state"] | null;
     readonly q: string | null;
     readonly reviewKind: Reviews.Query["kind"];
+    readonly repoId: number | null;
+    readonly actorId: number | null;
   },
   kind: Kind<T, R>,
 ): Promise<{
@@ -234,6 +278,8 @@ async function mergedPage<T, R>(
       state: q.state,
       q: q.q,
       reviewKind: q.reviewKind,
+      repoId: q.repoId,
+      actorId: q.actorId,
       sources,
     },
   );
@@ -299,7 +345,13 @@ async function tailRead(
   env: Env,
   ports: ReadsPorts,
   reader: Reader,
-  q: { readonly after: string; readonly limit: number; readonly wait: number },
+  q: {
+    readonly after: string;
+    readonly limit: number;
+    readonly wait: number;
+    readonly repoId: number | null;
+    readonly actorId: number | null;
+  },
 ): Promise<Reads.EventsAnswer> {
   let positions: Merge.Positions = Merge.decodeCursor(q.after);
   const { ids, sigs } = await sourcesOf(env, reader);
@@ -325,6 +377,8 @@ async function tailRead(
         state: null,
         q: null,
         reviewKind: null,
+        repoId: q.repoId,
+        actorId: q.actorId,
         sources,
       },
     );
@@ -439,6 +493,8 @@ async function childPages(
                 after: Number(s.cursor),
                 q: null,
                 reviewKind: null,
+                repoId: body.repoId,
+                actorId: body.actorId,
               }
             : {
                 kind: body.kind,
@@ -449,6 +505,8 @@ async function childPages(
                 after: null,
                 q: body.q,
                 reviewKind: body.reviewKind,
+                repoId: body.repoId,
+                actorId: body.actorId,
               },
         );
         const ranked =
@@ -479,11 +537,12 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
     return contract("mode must be page or probe");
   if (
     kind !== "repos" &&
+    kind !== "recent" &&
     kind !== "reviews" &&
     kind !== "events" &&
     kind !== "search"
   )
-    return contract("kind must be repos, reviews, events or search");
+    return contract("kind must be repos, recent, reviews, events or search");
   const q: unknown = Reflect.get(v, "q");
   if (!(q === null || (typeof q === "string" && q.length <= MAX_QUERY)))
     return contract(
@@ -540,7 +599,24 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
   const reviewKind: unknown = Reflect.get(v, "reviewKind");
   if (!(reviewKind === null || reviewKind === "issue" || reviewKind === "pull"))
     return contract("reviewKind must be issue, pull or null");
-  return { mode, kind, limit, filter, state, q, reviewKind, sources: refs };
+  const repoId = optionalBodyId(v, "repoId");
+  const actorId = optionalBodyId(v, "actorId");
+  if (kind !== "events" && actorId !== null)
+    return contract("actorId filters events only");
+  if (kind !== "events" && kind !== "reviews" && repoId !== null)
+    return contract("repoId filters events and reviews only");
+  return {
+    mode,
+    kind,
+    limit,
+    filter,
+    state,
+    q,
+    reviewKind,
+    repoId,
+    actorId,
+    sources: refs,
+  };
 }
 
 /** `/reads/*` in repo's service scope. */
@@ -565,20 +641,23 @@ async function routeReadsService(
   switch (segment) {
     case "repos": {
       const reader = readerOf(opened, FRONTS, "reads");
+      const recent = optionalSort(url) === "updated";
       const page = await mergedPage(
         env,
         ports,
         reader,
         {
-          kind: "repos",
+          kind: recent ? "recent" : "repos",
           cursor: url.searchParams.get("cursor"),
           limit: limitOf(url),
           filter: null,
           state: null,
           q: null,
           reviewKind: null,
+          repoId: null,
+          actorId: null,
         },
-        REPOS_KIND,
+        recent ? RECENT_KIND : REPOS_KIND,
       );
       const answer: Reads.ReposAnswer = {
         repos: page.items,
@@ -598,8 +677,10 @@ async function routeReadsService(
           limit: limitOf(url),
           filter: oneOf(url, "filter", FILTERS),
           state: oneOf(url, "state", STATES),
-          q: null,
+          q: optionalSearch(url),
           reviewKind: optionalReviewKind(url),
+          repoId: optionalId(url, "repoId"),
+          actorId: null,
         },
         REVIEWS_KIND,
       );
@@ -626,6 +707,8 @@ async function routeReadsService(
           state: null,
           q,
           reviewKind: null,
+          repoId: null,
+          actorId: null,
         },
         SEARCH_KIND,
       );
@@ -659,6 +742,8 @@ async function routeReadsService(
             after,
             limit: limitOf(url),
             wait: waitOf(url),
+            repoId: optionalId(url, "repoId"),
+            actorId: optionalId(url, "actorId"),
           }),
         );
       const page = await mergedPage(
@@ -673,6 +758,8 @@ async function routeReadsService(
           state: null,
           q: null,
           reviewKind: null,
+          repoId: optionalId(url, "repoId"),
+          actorId: optionalId(url, "actorId"),
         },
         EVENTS_KIND,
       );

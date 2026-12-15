@@ -258,6 +258,51 @@ describe("the merged reads", () => {
     expect(seen).toEqual(["abacus", "ledger", "notes", "zeta"]);
   });
 
+  it("pages across sources by last update, newest first, for a reader's recent repositories", async () => {
+    const updated = async (
+      tenantId: number,
+      repoId: number,
+      updatedAt: number,
+    ): Promise<void> => {
+      await deliver(tenantId, { kind: "repo", id: repoId }, [
+        {
+          type: "repo/facts",
+          seq: 2,
+          at: updatedAt,
+          repoId,
+          description: null,
+          defaultBranch: "main",
+          parentId: null,
+          updatedAt,
+          pushedAt: null,
+        },
+      ]);
+    };
+    await addRepo(A.member, 601, "notes", "public");
+    await addRepo(A.org, 602, "zeta", "private");
+    await updated(A.member, 601, 300);
+    await updated(A.org, 602, 500);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 10; i++) {
+      const page = await readRepos(
+        "member",
+        "?sort=updated&limit=1" + (cursor === null ? "" : "&cursor=" + cursor),
+      );
+      seen.push(...page.names);
+      cursor = page.cursor;
+      if (cursor === null) break;
+    }
+    // ledger was never updated past its creation, so it's oldest.
+    expect(seen).toEqual(["zeta", "notes", "ledger"]);
+    const bad = await service(
+      "GET",
+      "/reads/repos?sort=stars",
+      await readsClaim("member"),
+    );
+    expect(bad.status).toBe(400);
+  });
+
   it("reads only the home when the reader has no sources", async () => {
     expect((await readRepos("person", "")).names).toEqual(["kiosk"]);
   });
@@ -275,6 +320,76 @@ describe("the merged reads", () => {
       await readsClaim("member"),
     );
     expect(bad.status).toBe(400);
+    const one = await service(
+      "GET",
+      "/reads/reviews?filter=all&repoId=" + String(REPOS.orgRepo),
+      await readsClaim("member"),
+    );
+    expect(await one.json()).toEqual({ reviews: [], cursor: null });
+    const badRepo = await service(
+      "GET",
+      "/reads/reviews?repoId=x",
+      await readsClaim("member"),
+    );
+    expect(badRepo.status).toBe(400);
+  });
+
+  it("searches issue and pull request titles across sources, and in one repository", async () => {
+    const upsert = (
+      repoId: number,
+      number: number,
+      title: string,
+      updatedAt: number,
+    ): Ingest.StreamEvent => ({
+      type: "review/upsert",
+      seq: number + 1,
+      at: updatedAt,
+      entry: {
+        repoId,
+        number,
+        kind: "issue",
+        state: "open",
+        title,
+        authorId: A.person,
+        involved: [],
+        updatedAt,
+        comments: 0,
+        pull: null,
+      },
+    });
+    await deliver(A.org, { kind: "repo", id: REPOS.orgRepo }, [
+      upsert(REPOS.orgRepo, 1, "Login fails", 100),
+      upsert(REPOS.orgRepo, 2, "Faster merges", 200),
+    ]);
+    await addRepo(A.member, 601, "notes", "public");
+    await deliver(A.member, { kind: "repo", id: 601 }, [
+      upsert(601, 1, "Remember the login", 300),
+    ]);
+    const search = async (q: string): Promise<[number, number][]> => {
+      const res = await service(
+        "GET",
+        "/reads/reviews?filter=all&state=all&" + q,
+        await readsClaim("member"),
+      );
+      expect(res.status).toBe(200);
+      return (await res.json<Reads.ReviewsAnswer>()).reviews.map((r) => [
+        r.repoId,
+        r.number,
+      ]);
+    };
+    expect(await search("q=login")).toEqual([
+      [601, 1],
+      [REPOS.orgRepo, 1],
+    ]);
+    expect(await search("q=login&repoId=" + String(REPOS.orgRepo))).toEqual([
+      [REPOS.orgRepo, 1],
+    ]);
+    const long = await service(
+      "GET",
+      "/reads/reviews?q=" + "x".repeat(257),
+      await readsClaim("member"),
+    );
+    expect(long.status).toBe(400);
   });
 
   it("pages events across sources newest first, then tails what arrives after", async () => {
@@ -292,6 +407,8 @@ describe("the merged reads", () => {
       kind: "issues.opened",
       payload: { n: seq },
       involved: [],
+      subject: null,
+      title: null,
     });
     const orgAts = [100, 300, 200, 500];
     await deliver(
@@ -367,6 +484,78 @@ describe("the merged reads", () => {
     expect(waited.events).toEqual([]);
     expect(waited.tail).toBe(rest.tail);
     expect(Date.now() - started).toBeGreaterThanOrEqual(1500);
+  });
+
+  it("reads one repository's events, or one actor's, across sources", async () => {
+    const feed = (
+      seq: number,
+      at: number,
+      repoId: number,
+      actorId: number,
+    ): Ingest.StreamEvent => ({
+      type: "feed/event",
+      seq,
+      at,
+      repoId,
+      actorId,
+      kind: "issues.opened",
+      payload: { n: seq },
+      involved: [],
+      subject: null,
+      title: null,
+    });
+    await deliver(A.org, { kind: "repo", id: REPOS.orgRepo }, [
+      feed(2, 100, REPOS.orgRepo, A.person),
+      feed(3, 300, REPOS.orgRepo, A.member),
+    ]);
+    await addRepo(A.member, 601, "notes", "public");
+    await deliver(A.member, { kind: "repo", id: 601 }, [
+      feed(2, 200, 601, A.member),
+    ]);
+    const read = async (q: string): Promise<Reads.EventsAnswer> => {
+      const res = await service(
+        "GET",
+        "/reads/events?" + q,
+        await readsClaim("member"),
+      );
+      expect(res.status).toBe(200);
+      return res.json<Reads.EventsAnswer>();
+    };
+    const inNotes = await read("repoId=601");
+    expect(inNotes.events.map((e) => [e.tenantId, e.at])).toEqual([
+      [A.member, 200],
+    ]);
+    const mine = await read("actorId=" + String(A.member));
+    expect(mine.events.map((e) => [e.tenantId, e.at])).toEqual([
+      [A.org, 300],
+      [A.member, 200],
+    ]);
+    // The tail keeps the filter: only the member's new event in notes shows.
+    await deliver(A.member, { kind: "repo", id: 601 }, [
+      feed(3, 400, 601, A.person),
+      feed(4, 500, 601, A.member),
+    ]);
+    await deliver(A.org, { kind: "repo", id: REPOS.orgRepo }, [
+      feed(4, 600, REPOS.orgRepo, A.member),
+    ]);
+    const after = await read(
+      "repoId=601&actorId=" +
+        String(A.member) +
+        "&after=" +
+        encodeURIComponent(inNotes.tail ?? ""),
+    );
+    expect(after.events.map((e) => [e.tenantId, e.at])).toEqual([
+      [A.member, 500],
+    ]);
+    expect(
+      (
+        await service(
+          "GET",
+          "/reads/events?repoId=x",
+          await readsClaim("member"),
+        )
+      ).status,
+    ).toBe(400);
   });
 
   it("names who the org's repository can be assigned to, and refuses one who can't see it", async () => {
@@ -480,6 +669,8 @@ describe("the merged reads", () => {
       state: null,
       q: null,
       reviewKind: null,
+      repoId: null,
+      actorId: null,
       sources: ids.map((tenantId) => ({
         tenantId,
         sig: null,
@@ -574,6 +765,8 @@ describe("the merge", () => {
           actorId: null,
           kind: "k",
           payload: {},
+          subject: null,
+          title: null,
         }));
         return { tenantId, items };
       });
@@ -659,6 +852,8 @@ describe("the merge", () => {
           actorId: null,
           kind: "k",
           payload: {},
+          subject: null,
+          title: null,
         })),
       }));
       const pull = (tenantId: number, after: number, limit: number) => {

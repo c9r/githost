@@ -135,6 +135,8 @@ function listRepos(
   q: Directory.ListReposQuery,
   now: number,
 ): Directory.ListReposAnswer {
+  const count =
+    q.ownerId === null ? null : repoCount(context, reader, q.ownerId);
   const direction = q.direction ?? DEFAULT_DIRECTION[q.sort];
   const granted = grantedIds(reader, now);
   const rank = rankSql(reader);
@@ -158,9 +160,9 @@ function listRepos(
       if (visible(r, granted)) repos.push(entry(reader, r));
       if (repos.length === q.limit) break;
     }
-    if (last === undefined) return { repos, next: null };
+    if (last === undefined) return { repos, next: null, count };
     if (rows.length < MAX_LIST_REPOS && repos.length < q.limit)
-      return { repos, next: null };
+      return { repos, next: null, count };
     after = {
       key: q.sort === "name" ? last.nameLc : timeKey(q.sort, last),
       repoId: last.repoId,
@@ -169,7 +171,47 @@ function listRepos(
   return {
     repos,
     next: last === undefined ? null : cursorOf(q.sort, direction, last),
+    count,
   };
+}
+
+/**
+ * Whether `accountId` sees every repository here: the Tenant's own account, an org owner, a member
+ * under a base role, or an agent of the Tenant's person.
+ */
+function seesAll(context: Tenant.Context, accountId: number): boolean {
+  const tenantId = context.entity.tenantId;
+  if (accountId === tenantId) return true;
+  const member = ReachSql.selectMember(context.sql, accountId);
+  if (member !== undefined)
+    return member.role === "owner" || ReachSql.selectBase(context.sql) !== null;
+  const account = DirectorySql.selectAccount(context.sql, accountId);
+  return (
+    context.entity.kind === "User" &&
+    account?.kind === "Bot" &&
+    account.ownerId === tenantId
+  );
+}
+
+/**
+ * An owner's repository count as the reader may count it (Directory.RepoCount): two row reads and at
+ * most two per link of the reader's chain, however many repositories the owner has.
+ */
+function repoCount(
+  context: Tenant.Context,
+  reader: Directory.Reader,
+  ownerId: number,
+): Directory.RepoCount {
+  const counts = DirectorySql.selectRepoCounts(context.sql, ownerId);
+  const all =
+    reader.kind === "all" ||
+    (reader.kind === "account" &&
+      reader.grant === null &&
+      reader.tokenRepos === null &&
+      reader.accounts.every((a) => seesAll(context, a)));
+  return all
+    ? { n: counts.total, of: "all" }
+    : { n: counts.public, of: "public" };
 }
 
 /** Rows by a condition, ranked for the reader (≤ `limit`; the caller's condition bounds them). */

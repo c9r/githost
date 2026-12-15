@@ -156,11 +156,19 @@ export async function startWorkers({
   port,
   persist,
   onLog,
+  count = false,
 }: {
   workers: readonly (Project | WorkerOptions)[];
   port: number;
   persist: string;
   onLog: (line: string) => void;
+  /**
+   * Record every invocation and every subrequest it makes: workerd's own trace, each call a span
+   * under the invocation that made it, kept by Miniflare's collector and read back by SQL at
+   * COUNT_QUERY on the serve's port (tests/system/subrequests.ts holds each to its route's bound).
+   * For tests: the query answers anyone who reaches the port.
+   */
+  count?: boolean | undefined;
 }): Promise<Miniflare> {
   const options = await Promise.all(
     workers.map(async (w) =>
@@ -190,10 +198,15 @@ export async function startWorkers({
     // Nothing reads Miniflare's per-request lines; the Workers' own console output still comes through.
     logRequests: false,
     log: new LineLog(onLog),
+    ...(count ? { unsafeObservability: true, unsafeLocalExplorer: true } : {}),
   });
   await mf.ready;
   return mf;
 }
+
+/** Where a counting serve answers SQL over its trace (Miniflare's local explorer): POST {sql, params}. */
+export const COUNT_QUERY =
+  "/cdn-cgi/local/explorer/api/local/observability/query";
 
 /** Miniflare's log, one line at a time to `onLog`. */
 class LineLog extends Log {
