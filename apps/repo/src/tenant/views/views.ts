@@ -3,6 +3,7 @@
 // the `(sig, epoch)` the merge's page cache keys on. Each sending Tenant tells a home in order,
 // through its outbox (`views/deliver`), when one of the home's accounts gains or loses reach there.
 
+import type * as Feed from "../feed/feed.ts";
 import type * as Reach from "../reach/reach.ts";
 
 /**
@@ -49,6 +50,12 @@ type ViewItem =
       readonly kind: "ungranted";
       readonly accountId: number;
       readonly repoId: number;
+    }
+  | {
+      /** The account (an agent homed there) acted in the sending Tenant: the feed row, as kept there. */
+      readonly kind: "acted";
+      readonly accountId: number;
+      readonly event: Feed.Item;
     };
 
 /** Most items one receive carries. */
@@ -142,6 +149,32 @@ interface AgentReposAnswer {
   readonly next: string | null;
 }
 
+/** `GET /views/activity`: an agent's activity, at its home, newest first. */
+interface ActivityQuery {
+  readonly accountId: number;
+  /** The last page's `cursor`; null for the newest. */
+  readonly cursor: string | null;
+  /** 1–100. */
+  readonly limit: number;
+}
+
+/** An event an agent acted in, with the Tenant whose feed it's from. */
+interface ActivityEvent extends Feed.Item {
+  readonly tenantId: number;
+}
+
+interface ActivityAnswer {
+  /** Newest first, by (at, tenantId, seq). */
+  readonly events: readonly ActivityEvent[];
+  /** The next page, older; null at the end of what's kept. */
+  readonly cursor: string | null;
+  /**
+   * What's kept starts here (ms): activity older than this is gone, so the list ends here, not at
+   * the agent's first act. A page says "activity since" this.
+   */
+  readonly retainedSince: number;
+}
+
 export { MAX_RECEIVE_ITEMS };
 export type {
   ViewItem as Item,
@@ -156,4 +189,7 @@ export type {
   AgentReposQuery,
   AgentRepo,
   AgentReposAnswer,
+  ActivityQuery,
+  ActivityEvent,
+  ActivityAnswer,
 };

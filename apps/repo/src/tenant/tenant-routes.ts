@@ -513,6 +513,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "views",
     method: "GET",
+    path: "/views/activity",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "An agent's activity, at its home (?accountId=&cursor=&limit=): every event it acted in at any Tenant, newest first, from the last 90 days (retainedSince); for the agent, its person or an org's owners.",
+  },
+  {
+    aspect: "views",
+    method: "GET",
     path: "/views/sources",
     accepts: [principal, service(["repo"], "reads")],
     subrequests: 1,
