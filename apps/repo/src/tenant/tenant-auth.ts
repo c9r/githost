@@ -186,16 +186,35 @@ function rankWithin(
   return rank;
 }
 
-/** An owner, or 403 (404 when the principal isn't inside at all, so the Tenant's existence stays private). */
-function requireOwner(access: Tenant.ContextAccess): ClaimsPrincipal {
+/**
+ * An owner, or 403 (404 when the principal isn't inside at all, so the Tenant's existence stays
+ * private). A change (`write`) is the owner's own act, on a full credential: never a fine-grained
+ * token or a connector, as main's fineGrainedWrite refused every org-level write. A read takes a
+ * token and grant for every repository, with administration:read.
+ */
+function requireOwner(
+  access: Tenant.ContextAccess,
+  level: "read" | "write",
+): ClaimsPrincipal {
   const p = principalOf(access);
   if (isOwner(access, p)) {
-    // An org-wide change: a restricted token or grant isn't enough.
-    requireWithin(access, p, null, "administration", "write");
+    if (level === "write") requireFullCredential(p);
+    else requireWithin(access, p, null, "administration", "read");
     return p;
   }
   if (!isInside(access, p)) return notFound();
   return forbidden("Only an owner may do this");
+}
+
+/**
+ * The principal acts on its own full credential: a session or a full token, never a fine-grained
+ * token or a connector (main's fineGrainedWrite and connectors' /mcp-only reach). 403 otherwise.
+ */
+function requireFullCredential(p: ClaimsPrincipal): void {
+  if (p.token !== null || p.kind === "connector")
+    forbidden(
+      "This takes your own full credential, not a fine-grained token or a connector",
+    );
 }
 
 function requireInside(access: Tenant.ContextAccess): ClaimsPrincipal {
@@ -336,6 +355,7 @@ export {
   notFound,
   principalOf,
   readerOf,
+  requireFullCredential,
   requireInside,
   requireOwnCredential,
   requireOwner,

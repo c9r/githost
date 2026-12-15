@@ -254,8 +254,8 @@ function idsOf(body: Json): readonly number[] {
 function teamOf(body: Json): { readonly slug: string; readonly name: string } {
   if (!isStr(body.slug) || !/^[a-z0-9][a-z0-9-]{0,99}$/.test(body.slug))
     return contract("slug must be lowercase letters, digits and dashes");
-  if (!isStr(body.name) || body.name.trim() === "" || body.name.length > 200)
-    return contract("name must be 1–200 characters");
+  if (!isStr(body.name) || body.name.trim() === "" || body.name.length > 100)
+    return contract("name must be 1–100 characters");
   return { slug: body.slug, name: body.name };
 }
 
@@ -820,7 +820,12 @@ class TenantDomain extends DurableObject<Env> {
         const body = await readObject(request);
         if (!isStrs(body.slugs))
           return contract("slugs must be a list of slugs");
-        return json(ReachOps.expandTeams(context, body.slugs));
+        if (
+          typeof body.actorId !== "number" ||
+          !Number.isSafeInteger(body.actorId)
+        )
+          return contract("actorId must be an account id");
+        return json(ReachOps.expandTeams(context, body.slugs, body.actorId));
       }
       case "GET /reach/teams": {
         TenantAuth.requireInside(access);
@@ -841,12 +846,17 @@ class TenantDomain extends DurableObject<Env> {
       }
       case "POST /reach/teams": {
         const t = teamOf(await readObject(request));
-        return json(ReachOps.createTeam(access, t.slug, t.name), 201);
+        return json(await ReachOps.createTeam(access, t.slug, t.name), 201);
       }
       case "PUT /reach/teams/:teamId": {
         const t = teamOf(await readObject(request));
         return json(
-          ReachOps.putTeam(access, param(params, "teamId"), t.slug, t.name),
+          await ReachOps.putTeam(
+            access,
+            param(params, "teamId"),
+            t.slug,
+            t.name,
+          ),
         );
       }
       case "DELETE /reach/teams/:teamId":
@@ -1216,7 +1226,7 @@ class TenantDomain extends DurableObject<Env> {
         return noContent();
       }
       case "GET /usage":
-        if (!isService(access.opened)) TenantAuth.requireOwner(access);
+        if (!isService(access.opened)) TenantAuth.requireOwner(access, "read");
         return json(UsageOps.usage(sql, now));
       default:
         return notFound();

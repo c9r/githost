@@ -210,23 +210,25 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["repo"], "teams")],
     subrequests: 0,
     summary:
-      "{slugs ≤16} to {teams: [{slug, teamId, members ≤100, truncated}]}, read live (notify's team mentions, one call per event). 422 too-many-slugs.",
+      "{slugs ≤10, actorId} to {teams: [{slug, teamId, members ≤50, truncated}]}, read live (notify's team mentions, one call per event); none unless actorId is the org's member. 422 too-many-slugs.",
   },
   {
     aspect: "reach",
     method: "POST",
     path: "/reach/teams",
     accepts: [principal],
-    subrequests: 1,
-    summary: "Create a team (an org owner); the Tenant picks its id.",
+    subrequests: 2,
+    summary:
+      "Create a team (an org owner); the Tenant picks its id, never one used before. 409 slug-taken for another team's slug or one of the org's agents' names (the directory, 1).",
   },
   {
     aspect: "reach",
     method: "PUT",
     path: "/reach/teams/:teamId",
     accepts: [principal],
-    subrequests: 1,
-    summary: "Create or rename a team (an org owner).",
+    subrequests: 2,
+    summary:
+      "Rename a team (an org owner); 404 for a team that isn't. 409 slug-taken as for create (the directory, 1).",
   },
   {
     aspect: "reach",
@@ -268,7 +270,7 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/reach/teams/:teamId/grants/:repoId",
     accepts: [principal],
     subrequests: 1,
-    summary: "Grant a team a role on a repository (a repository admin).",
+    summary: "Grant a team a role on a repository (an org owner).",
   },
   {
     aspect: "reach",
@@ -348,7 +350,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 0,
     summary:
-      "The Users list (?after=&limit=), by login: the Tenant's person and agents, an org's members, and everyone with a direct grant here, each with its standing, its role on every repository, and up to 5 repositories where a grant gives more; for whoever is inside (an org member's agent too), filtered to what a non-owner can see.",
+      "The Users list (?after=&limit=), by login: the Tenant's person and agents, an org's members, and everyone with a direct grant here, each with its standing, its role on every repository, and up to 5 repositories where a grant gives more; for whoever is inside (an org's own agent too, never a member's), filtered to what a non-owner can see and to the viewer's token and grant.",
   },
   {
     aspect: "reach",
