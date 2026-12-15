@@ -255,7 +255,7 @@ describe("a person's token", () => {
         .body,
     ).toMatchObject({
       type: "sign-in-required",
-      message: expect.stringContaining("Settings → Tokens"),
+      message: expect.stringContaining("Settings → Tokens") as unknown,
     });
     // Signed in, they rotate it, and its limits carry over.
     const rotated = await call(

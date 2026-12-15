@@ -21,6 +21,11 @@ const TOKEN_VIEW = {
   createdAt: 1_700_000_000_000,
 };
 
+const field = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null
+    ? Reflect.get(value, key)
+    : undefined;
+
 function tokenAccount(s: Sent): Answer | undefined {
   if (s.path === "/tokens" && s.method === "GET")
     return { status: 200, body: { tokens: [TOKEN_VIEW], more: true } };
@@ -33,12 +38,9 @@ function tokenAccount(s: Sent): Answer | undefined {
         view: {
           ...TOKEN_VIEW,
           name: "new",
-          agentsOrg: Reflect.get(Object(s.body), "agentsOrg") ?? null,
+          agentsOrg: field(s.body, "agentsOrg") ?? null,
           expiresAt:
-            Reflect.get(
-              Object(Reflect.get(Object(s.body), "expires")),
-              "kind",
-            ) === "never"
+            field(field(s.body, "expires"), "kind") === "never"
               ? null
               : TOKEN_VIEW.expiresAt,
         },
