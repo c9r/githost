@@ -892,12 +892,17 @@ function collabHandler(calls: CollabCall[]): Handler {
     }
     // A parent's forks, newest first: Mona's public one, and one whose owner the directory hasn't
     // (named ghost); the first page says there's more, the page after it doesn't.
-    // A fork's sync: `behind` is fast-forwarded from web's, any other branch is level.
+    // A fork's sync: `behind` is fast-forwarded from web's, `diverged` merged, any other is level.
     if (method === "POST" && url.pathname === "/forks/merge-upstream") {
       const b = asked.branch;
       const branch = typeof b === "string" ? b : "";
       return {
-        mergeType: branch === "behind" ? "fast-forward" : "none",
+        mergeType:
+          branch === "behind"
+            ? "fast-forward"
+            : branch === "diverged"
+              ? "merge"
+              : "none",
         branch,
         parentId: WEB,
       };

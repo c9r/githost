@@ -153,7 +153,7 @@ void describe("forks", () => {
     );
   });
 
-  void it("syncs a fork's branch: fast-forwarded or already level, named as GitHub's upstream owner:branch", async () => {
+  void it("syncs a fork's branch: fast-forwarded, merged or already level, named as GitHub's upstream owner:branch", async () => {
     const { deps, counts, collabCalls } = world(mona);
     assert.deepEqual(
       await mergeUpstream(deps, "mona", "kiosk", { branch: "behind" }),
@@ -173,6 +173,15 @@ void describe("forks", () => {
       (await mergeUpstream(deps, "mona", "kiosk", { branch: "main" }))
         .merge_type,
       "none",
+    );
+    assert.deepEqual(
+      await mergeUpstream(deps, "mona", "kiosk", { branch: "diverged" }),
+      {
+        message:
+          "Successfully fetched and merged from upstream hubber:diverged.",
+        merge_type: "merge",
+        base_branch: "hubber:diverged",
+      },
     );
   });
 
