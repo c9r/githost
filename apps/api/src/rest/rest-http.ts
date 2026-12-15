@@ -224,6 +224,7 @@ function bodyTooLarge(max: number = MAX_BODY_BYTES): HttpError {
 }
 
 export {
+  CACHE_HEADERS,
   MAX_BODY_BYTES,
   bodyTooLarge,
   boundedText,

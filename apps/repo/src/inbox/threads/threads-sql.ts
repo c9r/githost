@@ -299,6 +299,10 @@ function listThreads(
     where.push("t.repo_id = ?");
     args.push(q.repoId);
   }
+  if (q.reason !== undefined) {
+    where.push("t.reason = ?");
+    args.push(q.reason);
+  }
   if (q.place === "repository") where.push("t.repo_id IS NOT NULL");
   if (q.place === "account") where.push("t.repo_id IS NULL");
   if (after !== null) {

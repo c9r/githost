@@ -57,6 +57,7 @@ const BOUNDS = {
   putMembership: 2,
   deleteMember: 2,
   postTeam: 2,
+  deleteTeam: 3,
   deleteTeamMembership: 3,
   putTeamMembership: 3,
   teamRepos: Orgs.BOUNDS.orgTeamRepos,
@@ -243,6 +244,25 @@ async function postTeam(call: RestCall, orgLogin: string): Promise<Response> {
       return unprocessable(error.message);
     throw error;
   }
+}
+
+/** @route DELETE /api/v3/orgs/:org/teams/:team_slug */
+async function deleteTeam(
+  call: RestCall,
+  orgLogin: string,
+  slug: string,
+): Promise<Response> {
+  if (!TEAM_SLUG.test(slug)) return notFound();
+  const deps = await depsOf(call, WRITE_METER);
+  const org = await orgNamed(deps, orgLogin);
+  const ref = { tenantId: org.id };
+  const { teams } = await TenantClient.teamsWhich(deps.tenant, ref, {
+    slugs: [slug],
+  });
+  const team = teams.find((t) => t.slug === slug);
+  if (team === undefined) return notFound();
+  await TenantClient.deleteTeam(deps.tenant, ref, team.teamId);
+  return new Response(null, { status: 204 });
 }
 
 /**
@@ -543,6 +563,7 @@ export {
   getUserMemberships,
   userMembership,
   deleteMember,
+  deleteTeam,
   deleteTeamMembership,
   getOrgPlan,
   getTeamRepos,

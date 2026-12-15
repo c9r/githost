@@ -64,6 +64,7 @@ import type { Bindings, Env } from "./cloudflare.ts";
 import { Budget, budgeted } from "@githost/lib/subrequest-budget";
 import { apiMaxSubrequests } from "./routes.ts";
 import { planLimitResponse } from "./rest/rest-http.ts";
+import { asRead, conventional, withoutBody } from "./rest/conventions.ts";
 
 /** An import's id (repo's imports.ts IMPORT_ID). */
 const IMPORT_ID =
@@ -686,7 +687,9 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       const e = s[4];
       const f = s[5];
       if (s.length === 4)
-        return await get(() => RestOps.getOrgTeam(call, b, d));
+        return method === "DELETE"
+          ? await OrgV3Ops.deleteTeam(call, b, d)
+          : await get(() => RestOps.getOrgTeam(call, b, d));
       if (s.length === 5 && e === "members")
         return await get(() => RestOps.getOrgTeamMembers(call, b, d));
       if (s.length === 5 && e === "repos")
@@ -2065,9 +2068,9 @@ async function routeApiService(routing: ApiRouting): Promise<Response> {
   }
 }
 
-/** One request to api's host, `env` its bindings: what the entrypoint runs, and what tests call. */
 /**
- * One request, answered. The API shares the instance's own origin with people's sessions
+ * One request to api's host, `env` its bindings, answered: what the entrypoint runs, and what tests
+ * call. The API shares the instance's own origin with people's sessions
  * (config/workers.ts `apex`), so no answer may be read as a type it doesn't name.
  */
 async function handleApiRequest(
@@ -2075,7 +2078,9 @@ async function handleApiRequest(
   env: Bindings,
   after: (work: Promise<void>) => void,
 ): Promise<Response> {
-  const answer = await answerApiRequest(request, env, after);
+  const read = asRead(request, new URL(request.url));
+  const whole = await answerApiRequest(read, env, after);
+  const answer = read === request ? whole : await withoutBody(whole);
   // A copy: a response passed on from another Worker has headers that can't be set.
   const out = new Response(answer.body, answer);
   out.headers.set("X-Content-Type-Options", "nosniff");
@@ -2095,10 +2100,14 @@ async function answerApiRequest(
     // A stranger's JSON leaves out what's about people (rest/strangers.ts), for every route.
     return settleRate(
       request,
-      await answerStranger(
+      await conventional(
         request,
         url,
-        await routeApiService({ env, url, path: url.pathname, request }),
+        await answerStranger(
+          request,
+          url,
+          await routeApiService({ env, url, path: url.pathname, request }),
+        ),
       ),
       after,
     );
@@ -2109,9 +2118,13 @@ async function answerApiRequest(
       console.error(error);
     return settleRate(
       request,
-      error instanceof HttpError && error.planLimit !== undefined
-        ? planLimitResponse(error, error.planLimit, url.origin)
-        : toHttpErrorResponse(error),
+      await conventional(
+        request,
+        url,
+        error instanceof HttpError && error.planLimit !== undefined
+          ? planLimitResponse(error, error.planLimit, url.origin)
+          : toHttpErrorResponse(error),
+      ),
       after,
     );
   } finally {

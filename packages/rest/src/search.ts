@@ -234,6 +234,7 @@ export async function searchCode(
   const listed = s.several
     ? items.slice((s.page - 1) * s.per, s.page * s.per)
     : items;
+  const pathOnly = found.reduce((n, { a }) => n + (a.path_only ?? 0), 0);
   const unindexed = found
     .filter(({ a }) => a.indexed === null && a.behind)
     .map(({ full }) => full);
@@ -245,6 +246,8 @@ export async function searchCode(
     incomplete_results: found.some(({ a }) => a.incomplete_results),
     // Ours: named repositories with code their index doesn't cover yet.
     ...(unindexed.length > 0 ? { unindexed } : {}),
+    // Ours: files among those searched whose content isn't, only their path.
+    ...(pathOnly > 0 ? { path_only_files: pathOnly } : {}),
     items: listed.map(({ full, ref, it }) =>
       itemShape(deps.origin, full, ref, it, query.textMatch),
     ),
@@ -460,13 +463,19 @@ function itemShape(
       url: api,
       owner: { login: owner },
     },
+    ...(it.content_indexed === false ? { path_only: true } : {}),
     ...(textMatch
       ? {
+          // Ours: matching lines past those listed.
+          ...(it.match_lines > it.matches.length
+            ? { text_matches_omitted: it.match_lines - it.matches.length }
+            : {}),
           text_matches: it.matches.map((m) => ({
             object_url: api + "/contents/" + path + "?ref=" + ref,
             object_type: "FileContent",
             property: "content",
             fragment: m.text,
+            line: m.line,
             matches: m.ranges.map(([s, e]) => ({
               text: m.text.slice(s, e),
               indices: [s, e],
