@@ -379,14 +379,36 @@ export function headChecksChanged(
 
 // ---- requested reviewers ----
 
+/** Review requests a pull request holds at once (people and teams); a new one past it is refused. */
+export const MAX_REVIEW_REQUESTS = 100;
+
+/** The requests a pull request can still take before MAX_REVIEW_REQUESTS. */
+export function reviewRequestRoom(sql: SqlStorage, n: number): number {
+  const had =
+    sql
+      .exec<{ n: number }>(
+        "SELECT count(*) AS n FROM pull_reviewers WHERE pull = ?",
+        n,
+      )
+      .toArray()[0]?.n ?? 0;
+  return Math.max(0, MAX_REVIEW_REQUESTS - had);
+}
+
+const tooManyRequests = (): never =>
+  refuse(
+    422,
+    `a pull request has at most ${MAX_REVIEW_REQUESTS} requested reviewers: remove one first`,
+  );
+
 export function requestedReviewers(
   sql: SqlStorage,
   n: number,
 ): { login: string; kind: Kind }[] {
   return sql
     .exec<{ login: string; kind: Kind }>(
-      "SELECT login, kind FROM pull_reviewers WHERE pull = ? ORDER BY login",
+      "SELECT login, kind FROM pull_reviewers WHERE pull = ? ORDER BY login LIMIT ?",
       n,
+      MAX_REVIEW_REQUESTS,
     )
     .toArray();
 }
@@ -418,6 +440,7 @@ export function requestReviewers(
       .toArray()[0];
     if (remove ? stored === undefined : stored !== undefined) continue;
     const w = stored ?? given;
+    if (!remove && reviewRequestRoom(db.sql, n) === 0) tooManyRequests();
     if (remove)
       db.sql.exec(
         "DELETE FROM pull_reviewers WHERE pull = ? AND login = ?",
@@ -537,6 +560,7 @@ export function swapReviewer(
       .toArray().length > 0
   )
     return;
+  if (reviewRequestRoom(db.sql, n) === 0) tooManyRequests();
   db.sql.exec(
     "INSERT INTO pull_reviewers (pull, login, kind) VALUES (?, ?, ?)",
     n,

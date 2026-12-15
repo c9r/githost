@@ -10,6 +10,7 @@ import { repoStub } from "../src/env";
 import { MAX_REVIEWERS } from "../src/pulls/gate";
 import { MAX_RULES } from "../src/pulls/protection";
 import { MAX_TRACKING } from "../src/issues/store";
+import { MAX_REVIEW_REQUESTS } from "../src/pulls/store";
 
 const ADMIN = { authorization: "Bearer test-admin" };
 
@@ -250,5 +251,51 @@ describe("caps a decision reads past", () => {
           .one().n,
       ).toBe(0);
     });
+  });
+
+  it("a pull request holds at most MAX_REVIEW_REQUESTS review requests: refused past it, all of them read", async () => {
+    const { owner, full, stub } = await repoOf("dc-rr");
+    await runInDurableObject(stub, (_r, s) => {
+      const sql = s.storage.sql;
+      pulls(sql, 1, "open");
+      for (let i = 0; i < MAX_REVIEW_REQUESTS; i++)
+        sql.exec(
+          "INSERT INTO pull_reviewers (pull, login, kind) VALUES (1, ?, 'user')",
+          `r${String(i).padStart(3, "0")}`,
+        );
+    });
+    const path = `/api/v3/repos/${full}/pulls/1/requested_reviewers`;
+    const ask = () =>
+      call<{ message: string }>(
+        "POST",
+        path,
+        { reviewers: [owner.login] },
+        owner.auth,
+      );
+    const refused = await ask();
+    expect(refused.status).toBe(422);
+    expect(refused.json.message).toContain(
+      `at most ${MAX_REVIEW_REQUESTS} requested reviewers`,
+    );
+    const listed = await call<{ users: { login: string }[] }>(
+      "GET",
+      path,
+      undefined,
+      owner.auth,
+    );
+    expect(listed.json.users).toHaveLength(MAX_REVIEW_REQUESTS);
+    // One removed: room for the one refused.
+    expect(
+      (await call("DELETE", path, { reviewers: ["r000"] }, owner.auth)).status,
+    ).toBe(200);
+    expect((await ask()).status).toBe(201);
+    const after = await call<{ users: { login: string }[] }>(
+      "GET",
+      path,
+      undefined,
+      owner.auth,
+    );
+    expect(after.json.users).toHaveLength(MAX_REVIEW_REQUESTS);
+    expect(after.json.users.map((u) => u.login)).toContain(owner.login);
   });
 });

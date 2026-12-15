@@ -2159,6 +2159,10 @@ export class Repo extends CountedDurableObject<Env> {
               .toArray()
           : [];
       const full = repoIdentity(this.sql)?.full_name;
+      // As many owners as the pull request has room for (MAX_REVIEW_REQUESTS): a push never fails
+      // for having more code owners than that; the rest can be asked by hand.
+      const room = pulls.reviewRequestRoom(this.sql, id);
+      who.splice(room);
       if (who.length > 0 && full !== undefined) {
         const author: Actor = {
           repo: parseRepo(full)?.handle ?? full,
