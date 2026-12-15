@@ -5555,9 +5555,10 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:257",
       check:
         "GET /pulls/:n as diff/patch is capped at 300 files or 3 MB (406 past either), streamed without buffering.",
-      system: null,
-      status: "missing",
-      how: "Repo's half is built: POST /code/rawdiff with the body's `pull` is a stream action whose plan fixes maxFiles 300 and maxBytes 3 MiB (code-ops planRawdiff), piped by RepoService without buffering, the engine's 406 counts passed on whole. Missing until api serves GET /pulls/:n with the diff and patch media types on it (plat-fetch).",
+      system: "packages/rest/src/pull-code.ts:74",
+      anchor: "if (got.status === 406) {",
+      status: "same",
+      how: "GET /pulls/:n with `application/vnd.github[.v3].diff` or `.patch` asks POST /code/rawdiff with the body's `pull`, whose plan fixes maxFiles 300 and maxBytes 3 MiB (code-ops planRawdiff), so no caller widens them; RepoService pipes the engine's text and api streams it on (text/plain), held nowhere. Past either cap, the engine's 406 counts become GitHub's 406 message naming the cap passed.",
       owner: "plat-fetch",
     },
     {
@@ -5566,9 +5567,10 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1490",
       check:
         "GET /pulls/:n/commits lists at most PULL_COMMITS (250) commits, truncation flagged; GET /pulls/:n/files builds only one page (≤100) of files in the engine.",
-      system: null,
-      status: "missing",
-      how: "Repo's half is built: POST /code/diff and /code/compare with the body's `pull` and no sides read the pull's own (code-ops pullSides), at most 100 a page, 3000 files and PULL_COMMITS = 250 commits, with truncated. Missing until api serves GET /pulls/:n/files and /commits on them (plat-fetch).",
+      system: "packages/rest/src/commits.ts:36",
+      anchor: "export const PULL_COMMITS_MAX = 250;",
+      status: "different",
+      how: "GET /pulls/:n/files and /commits ask POST /code/diff and /code/compare with the body's `pull` and no sides, which read the pull's own (code-ops pullSides): the engine builds only the asked page of files (per_page ≤100), at most 3000 files and PULL_COMMITS = 250 commits, pages past them empty. Paged by GitHub's numbers, as the engine pages, with Link's next while the capped count goes on. Not flagged in the answer: GitHub's list carries no truncation field, and the Link stops at the cap.",
       owner: "plat-fetch",
     },
     {
@@ -7485,7 +7487,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:790",
+      system: "apps/api/src/service.ts:794",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7534,7 +7536,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:723",
+      system: "apps/api/src/service.ts:727",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",

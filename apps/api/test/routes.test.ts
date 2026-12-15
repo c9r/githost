@@ -5,6 +5,7 @@ import * as Orgs from "@githost/rest/orgs";
 import * as Archived from "@githost/rest/archived";
 import * as Ci from "@githost/rest/ci";
 import * as Activity from "@githost/rest/activity";
+import * as Commits from "@githost/rest/commits";
 import * as Collaborators from "@githost/rest/collaborators";
 import * as Forks from "@githost/rest/forks";
 import * as Invitations from "@githost/rest/invitations";
@@ -354,6 +355,8 @@ const PULL_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     { body: "b" },
   ],
   ["PUT", R_ + "/pulls/:number/queue", PIN_ + "/pulls/5/queue", {}],
+  ["GET", R_ + "/pulls/:number/files", PIN_ + "/pulls/5/files", undefined],
+  ["GET", R_ + "/pulls/:number/commits", PIN_ + "/pulls/5/commits", undefined],
   ["GET", R_ + "/merge-queue", PIN_ + "/merge-queue?branch=main", undefined],
 ];
 
@@ -966,6 +969,8 @@ describe("each route's subrequest bound", () => {
       "POST /pulls/:number/comments/:comment_id/replies":
         3 + Pulls.BOUNDS.createReply,
       "PUT /pulls/:number/queue": 3 + Pulls.BOUNDS.enqueuePull,
+      "GET /pulls/:number/files": 3 + Commits.BOUNDS.listPullFiles,
+      "GET /pulls/:number/commits": 3 + Commits.BOUNDS.listPullCommits,
       "GET /merge-queue": 3 + Pulls.BOUNDS.mergeQueue,
     });
     expect(

@@ -677,6 +677,24 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/files",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "?page=&per_page= (≤100): a page of the pull request's files, the engine building only that page (POST /code/diff with `pull`, ≤1); at most 3000, past which pages are empty. Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/commits",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "?page=&per_page= (≤100): a page of the pull request's commits, oldest first (POST /code/compare with `pull`, 1), their authors' accounts (2), the provenance chains' names (1); at most 250. Link rel=next.",
+  },
+  {
+    aspect: "rest",
     method: "PATCH",
     path: "/api/v3/repos/:owner/:repo/pulls/:number",
     accepts: [raw],

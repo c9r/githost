@@ -618,6 +618,94 @@ const NEW_REPO_ID = 601;
 
 /** repo's `POST /repos`: S(api, acceptance) for the acceptance org; `taken` 422, `deleted` 409. */
 async function fakeRepoService(s: Sent): Promise<Answer> {
+  // A pull request's files and commits (POST /code/diff and /code/compare with `pull`): 31 files
+  // in all, and 2 commits, each page as asked.
+  if (s.method === "POST" && s.path === "/code/diff") {
+    const params = (field(s.body, "params") ?? {}) as Record<string, unknown>;
+    const page = Number(params["page"] ?? 1);
+    const perPage = Number(params["perPage"] ?? 100);
+    const all = Array.from({ length: 31 }, (_, i) => ({
+      path: "f" + String(i).padStart(2, "0"),
+      oldPath: null,
+      status: "modified",
+      additions: 1,
+      deletions: 1,
+      changes: 2,
+      binary: false,
+      patch: "@@ -1 +1 @@\n-x\n+y",
+      sha: "d".repeat(40),
+    }));
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        value: {
+          mergeBase: "a".repeat(40),
+          files: all.slice((page - 1) * perPage, page * perPage),
+          totalFiles: all.length,
+        },
+      },
+    };
+  }
+  if (s.method === "POST" && s.path === "/code/compare") {
+    const sig = { name: "Mona", email: "mona@example.com", at: 1_700_000_000 };
+    const commit = (oid: string, parents: string[]) => ({
+      oid,
+      parents,
+      author: sig,
+      committer: sig,
+      message: "Pins " + oid.slice(0, 1) + "\n",
+      pushedBy: null,
+      provenance: { pushed_by: null, chain: [], chain_ids: [], sessions: [] },
+    });
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        value: {
+          base: "a".repeat(40),
+          head: "c".repeat(40),
+          baseRef: "main",
+          headRef: "topic",
+          mergeBase: "a".repeat(40),
+          status: "ahead",
+          aheadBy: 2,
+          behindBy: 0,
+          countsCapped: false,
+          totalCommits: 2,
+          page: 1,
+          perPage: 30,
+          commits: [
+            commit("b".repeat(40), ["a".repeat(40)]),
+            commit("c".repeat(40), ["b".repeat(40)]),
+          ],
+          files: null,
+          filesTruncated: false,
+          totalFiles: null,
+        },
+      },
+    };
+  }
+  // A pull request as text (POST /code/rawdiff with `pull`): pull 5's diff, streamed with its head's
+  // oid; pull 6 past GitHub's 300 files, the engine's 406 with its counts.
+  if (s.method === "POST" && s.path === "/code/rawdiff") {
+    const pull = field(s.body, "pull");
+    if (pull === 6)
+      return {
+        status: 200,
+        body: {
+          ok: false,
+          status: 406,
+          value: { error: "too_large", files: 301, maxFiles: 300 },
+        },
+      };
+    return {
+      status: 200,
+      body: null,
+      text: "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-x\n+y\n",
+      headers: { "x-githost-oid": "e".repeat(40) },
+    };
+  }
   // The merged reads' `readable`: acceptance/pin (501) is public, and every reader reads it.
   if (s.method === "POST" && s.path === "/reads/readable") {
     const ids = field(s.body, "ids");
