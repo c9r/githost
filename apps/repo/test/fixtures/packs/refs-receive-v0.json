@@ -1,0 +1,32 @@
+{
+  "call": "RepoDomain POST /git/refs",
+  "request": {
+    "repo": "acme/9f2c",
+    "service": "receive-pack",
+    "protocol": 0,
+    "symrefs": true,
+    "peel": true,
+    "unborn": false
+  },
+  "response": {
+    "head": {
+      "target": "refs/heads/main",
+      "oid": "2222222222222222222222222222222222222222"
+    },
+    "refs": [
+      {
+        "name": "refs/heads/main",
+        "oid": "2222222222222222222222222222222222222222"
+      },
+      {
+        "name": "refs/tags/v1",
+        "oid": "5555555555555555555555555555555555555555",
+        "peeled": "1111111111111111111111111111111111111111"
+      }
+    ],
+    "capabilities": [
+      "atomic",
+      "push-options"
+    ]
+  }
+}

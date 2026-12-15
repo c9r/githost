@@ -1,0 +1,19 @@
+{
+  "call": "RepoDomain POST /git/refs",
+  "request": {
+    "repo": "acme/9f2c",
+    "service": "upload-pack",
+    "protocol": 2,
+    "symrefs": true,
+    "peel": true,
+    "unborn": true
+  },
+  "response": {
+    "head": {
+      "target": "refs/heads/main",
+      "oid": null
+    },
+    "refs": [],
+    "capabilities": []
+  }
+}

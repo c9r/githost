@@ -1,0 +1,38 @@
+{
+  "call": "RepoDomain POST /git/receive",
+  "request": {
+    "head": {
+      "repo": "acme/9f2c",
+      "commands": [
+        {
+          "ref": "refs/heads/main",
+          "old": "1111111111111111111111111111111111111111",
+          "new": "2222222222222222222222222222222222222222"
+        }
+      ],
+      "options": {
+        "atomic": false,
+        "pushOptions": [],
+        "quiet": false,
+        "agent": "git/2.50.0"
+      }
+    },
+    "body": "the raw pack"
+  },
+  "response": [
+    {
+      "progress": "Resolving deltas: 100% (2/2), done.\n"
+    },
+    {
+      "report": {
+        "unpack": "ok",
+        "refs": [
+          {
+            "ref": "refs/heads/main",
+            "ok": true
+          }
+        ]
+      }
+    }
+  ]
+}
