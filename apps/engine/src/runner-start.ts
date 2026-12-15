@@ -1,0 +1,59 @@
+// What a CI runner's Container starts with (RunnerDomain), apart from the Durable Object so a test
+// can read it.
+//
+// A job has the internet, as on GitHub: the Container's, and the runner's own sandbox's where
+// bubblewrap starts, which cuts each job off unless GITHOST_RUNNER_NETWORK is 1 (crates/runner
+// main.rs). The Container binds nothing, and what its runner calls githost for is RunnerEgress's to
+// allow. Each job is a user of its own, to keep the runner's environment and memory from it; whether
+// that holds in a deployed Container isn't proven. Cloudflare's docs say every process there has
+// root's capabilities, whatever its user (docs/using/ci.md, Isolation).
+import type { ContainerStartupOptions } from "@cloudflare/workers-types";
+import { RUNNER_EGRESS_HOST } from "./runner-egress.ts";
+
+/** 1 vCPU, 6 GiB, 12 GB disk: a workspace, a toolchain cache, and the job's own processes (main's). */
+const INSTANCE = "standard-2";
+
+/**
+ * The secret one dispatch's Container takes at its door, derived from RUNNER_SECRET, which no
+ * Container holds: read by a job, it would open no other dispatch's runner (main's dispatchtoken.ts
+ * runnerSecret).
+ */
+async function runnerSecret(secret: string, dispatch: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    enc.encode(`githost-runner/${dispatch}`),
+  );
+  return [...new Uint8Array(mac)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/** `gateway`: the instance's public origin, which a job's GITHUB_SERVER_URL says. */
+async function runnerStart(of: {
+  image: string | undefined;
+  secret: string;
+  dispatch: string;
+  gateway: string;
+}): Promise<ContainerStartupOptions> {
+  return {
+    ...(of.image !== undefined ? { image: of.image } : {}),
+    instance: INSTANCE,
+    env: {
+      GITHOST_RUNNER_SECRET: await runnerSecret(of.secret, of.dispatch),
+      GITHOST_GATEWAY: `http://${RUNNER_EGRESS_HOST}`,
+      GITHOST_PUBLIC_URL: of.gateway,
+      GITHOST_RUNNER_NETWORK: "1",
+    },
+  };
+}
+
+export { runnerSecret, runnerStart };

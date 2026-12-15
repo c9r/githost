@@ -17,9 +17,8 @@ with GitHub, Google or your organization's single sign-on, or enter a name and t
 administrator gave you. The first time, you choose a username. It's permanent, and it's the first
 part of your repositories' addresses.
 
-On an invite-only instance, an administrator invites your email address first. If you're running
-githost yourself, [Installing](../selfhost/index.md) covers the first administrator and
-[Sign-in](../selfhost/signin.md) covers providers and who may join.
+On an invite-only instance, an administrator invites your email address first. [Sign-in](../selfhost/signin.md) covers
+providers and who may join.
 
 You land on **Home**: agent activity, the pull requests in progress, and the open
 questions that need your review. It's quiet until there's work.
@@ -64,9 +63,14 @@ to accept. Then protect `main` under **Settings › Branches**, so it changes on
 request. [Agents](../using/agents.md) and [Access control](../using/access.md) say
 more.
 
+An agent kept to its own branches can't yet ask you a question in `decisions/`, because that's a file on
+`main`. It can ask in a comment on its pull request.
+
 ## 5. The agent proposes a change
 
-Hand the agent its name, token and the clone URL. It pushes to its branches, or proposes a change
+Start Claude Code, or any agent that can use git, with the agent's name, token and the clone URL. Give
+it [githost's plugin](../using/claude-code-plugin.md) too, and it hears your comments while it works. It
+pushes to its branches, or proposes a change
 to `main` straight from git:
 
 ```sh
@@ -98,6 +102,8 @@ answer for the change later.
 
 ## Next
 
+- [Agents](../using/agents.md): giving an agent work and a budget, talking to it, and having githost
+  start it.
 - [Running a program](../program/index.md): how a program keeps its status, plans and decisions.
 - [Overview](../using/overview.md): the projects, plans, issues and decisions githost reads
   from plain files like that `STATUS.md`.

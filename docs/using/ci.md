@@ -356,9 +356,11 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
 `${{ github.token }}`. As on GitHub it is not in the environment unless a step puts it there
 (`env: GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}`).
 
-**In production, a step can't use it yet.** A job there reaches nothing but what its runner does for
-it (see [Isolation](#isolation)), so a step's `git push`, and its calls to the API, are refused. What
-follows is what the token allows where a step can reach githost.
+**In production, use githost's public address for now.** A step reaches githost over the internet, as
+anything else does. But `github.server_url` and `github.api_url` there still say
+`http://gateway.internal`, the runner's own way in, which refuses a step's calls to the API and its
+pushes (see [Isolation](#isolation)). So write the address out until the next runner image gives the
+real one.
 
 - It acts as the `github-actions` Bot on **this repository only**, with write access capped by
   `permissions:` (the job's, else the workflow's). Without either it may read contents and
@@ -435,9 +437,9 @@ no core files, CPU time per process bounded by the job's timeout, 8 GiB per file
 files (on Linux also address space and process count where configured). An OS sandbox
 (macOS `sandbox-exec`, Linux `bwrap`) keeps jobs writing only inside their directory, unable
 to read home directories, the runner's data or other jobs' workspaces, or (on Linux) the
-runner's processes, and reaching only loopback; each job log's first lines say which isolation
-it ran under. Production runs each dispatch in its own Container with egress only to the
-gateway.
+runner's processes, and reaching only loopback unless the runner was started with
+`GITHOST_RUNNER_NETWORK=1`; each job log's first lines say which isolation it ran under.
+Production runs each dispatch in its own Container, and its jobs have the internet, as on GitHub.
 
 **A runner without a working sandbox runs no jobs.** Each run fails with a job, *No sandbox on
 this runner*, whose log says why: without one, a job could read other jobs' files and the
@@ -462,11 +464,11 @@ log's isolation line names them.
 gateway takes it only on `/internal/ci/*`, only for that repository, and only for that dispatch's
 own runs, jobs and artifacts, while the dispatch is live (until 15 minutes after its last run
 completes, and never past 24 hours). The runner's own door (`POST /dispatch`, `/cancel`) takes
-`GITHOST_RUNNER_SECRET`, which the gateway derives from `INTERNAL_SECRET`; it opens nothing in the
-gateway. So a job that escaped its sandbox would find only its own dispatch's reach.
+`GITHOST_RUNNER_SECRET`, which opens nothing in githost. So a job that escaped its sandbox would
+find only its own dispatch's reach.
 
-**In production, the container can be the boundary.** Whether Cloudflare Containers allow
-bubblewrap's user namespaces isn't known yet. The runner's image sets
+**In production, the container can be the boundary.** bubblewrap starts in Cloudflare's Containers
+(seen on githost.ai, 2026-12-15), so each job has that sandbox too. The runner's image sets
 `GITHOST_RUNNER_ISOLATION=container`, so where bubblewrap can't start, the runner still runs jobs,
 with the container as their boundary, and each job's log says so. This is never the native
 runner's fallback: it needs the runner to start as root, and refuses jobs otherwise.
@@ -474,27 +476,34 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
   the dispatch id (`ci/runner.ts`, `idFromName(dispatchId)`), so each dispatch gets its own
   container. A re-run is a new dispatch, so a new container. The container sleeps 5 minutes after
   its last request, and its disk goes with it.
-- **No way out but the gateway.** It has no internet (`enableInternet: false`), not even DNS, so a
-  step can't install packages from a registry. Its only egress is `http://gateway.internal`, which
-  passes on two kinds of call, to this githost alone: this dispatch's own
-  (`/api/runner/ci/dispatches/<id>/*`), and a checkout's fetch (`POST /<owner>/<name>/git-upload-pack`).
-  Anything else gets a 403 that says so, another dispatch's path and a push included.
-- **Each job is a user of its own.** The runner runs as root and starts each job's processes as a
-  user of its own (20000 and up), with the job's directory handed to that user and closed to
-  others. So a job can't read the runner's environment, memory or files: not its door secret and
-  not the dispatch's token. Nor can it read another job's processes, environment or workspace,
-  which also covers their `GITHUB_TOKEN`s and secrets. The data directory lets jobs through to
-  their own directory and lists nothing.
-- **The runner's secret is this dispatch's own.** It is derived from `INTERNAL_SECRET` and
-  the dispatch id, so even if read it would open no other dispatch's container. The gateway
-  doesn't take it at all.
+- **The internet, as on GitHub.** A step can install packages, call any service and connect on any
+  port. So a job can send out anything its workflow was given, its secrets included, as on GitHub:
+  give a workflow only what you'd trust everyone who can change it with. A pull request from a fork
+  gets no secrets. The log's isolation line still says "no internet" until the next runner image.
+- **One address for githost's own calls.** The runner reaches githost at `http://gateway.internal`,
+  which passes on two kinds of call: this dispatch's own (`/api/runner/ci/dispatches/<id>/*`), and a
+  checkout's fetch (`POST /<owner>/<name>/git-upload-pack`). Anything else there gets a 403 that says
+  so, another dispatch's path and a push included.
+- **Treat any job as able to read all its repository's secrets,** not only those its workflow names.
+  The runner is root and writes into directories the job owns, following links, so a job that sets
+  out to could have it read or write elsewhere, reach the dispatch's token, and through that the
+  secrets. Where bubblewrap doesn't start there's less still: Cloudflare says that in a deployed
+  container every process has root's capabilities, whatever its user. A pull request from a fork
+  gets no secrets.
+- **Each job is a user of its own,** against accidents. The runner runs as root and starts each job's
+  processes as a user of its own (20000 and up), with the job's directory handed to that user and
+  closed to others. That's meant to keep the runner's environment, memory and files from it, and
+  other jobs' processes and workspaces.
+- **The runner's secret is this dispatch's own.** It is derived from `RUNNER_SECRET`, which no
+  container holds, and the dispatch id, so even if read it would open no other dispatch's
+  container. githost doesn't take it at all.
 - **What jobs of one dispatch still share:** the container's CPU, memory and disk, its loopback
   network and its `/tmp`. Two jobs of one run can reach each other's listening ports, as on one
   GitHub runner machine.
 - **What a job can do is what its own `GITHUB_TOKEN` allows,** as on GitHub. Logs, artifacts,
   caches and check runs are written by the runner, through the gateway, with the dispatch's
-  token, which jobs can't read. So a job can't write another run's records, or its own run's
-  except through its steps' output.
+  token, which isn't given to jobs. It's good for this dispatch alone, so even a job that took it
+  couldn't write another dispatch's records.
 
 ### Differences from GitHub, in short
 

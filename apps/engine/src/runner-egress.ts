@@ -1,14 +1,12 @@
-// RunnerEgress: a runner Container's only way out (the gateway's RunnerEgress, ported; docs/using/ci.md,
-// "No way out but the gateway"). A runner runs anyone's jobs, and where its image can't start
-// bubblewrap the Container is their only boundary, so it has no internet: its image calls
-// http://gateway.internal, which RunnerDomain intercepts for this, with the dispatch it serves in the
-// props. What the runner itself calls (crates/runner gateway.rs and git.rs) goes on to RUNNER_GATEWAY,
-// the instance's public origin, and nothing else does:
+// RunnerEgress: a runner Container's way to githost (the gateway's RunnerEgress, ported; docs/using/ci.md,
+// "One address for githost's own calls"). Its image calls http://gateway.internal, which RunnerDomain
+// intercepts for this, with the dispatch it serves in the props. What the runner itself calls
+// (crates/runner gateway.rs and git.rs) goes on to RUNNER_GATEWAY, the instance's public origin, and
+// nothing else does. A job reaches the rest of the world, githost's public address included, over the
+// internet, with whatever its own token allows there:
 //   /api/runner/ci/dispatches/<this dispatch>/…   its reports, logs, artifacts and caches
 //   POST /<owner>/<name>/git-upload-pack          its checkout
-// Another dispatch's path is refused whatever token comes with it: a job can hold a token its author
-// put there, and writing to that author's own dispatch would carry a secret out. For the same reason
-// nothing here pushes.
+// Another dispatch's path is refused whatever token comes with it: a runner has no business there.
 //
 // One subrequest a request, both ways streamed; a redirect is handed back, never followed.
 import { HttpError } from "@githost/lib/http-error";
@@ -63,7 +61,7 @@ async function runnerEgress(
         status: 403,
         type: "runner-egress",
         message:
-          "A CI job has no internet access: its runner reaches only githost, for its own run's reports and checkouts",
+          "gateway.internal takes only a CI runner's own calls, for its own run's reports and checkouts; call githost by its public address",
       }),
     );
   }

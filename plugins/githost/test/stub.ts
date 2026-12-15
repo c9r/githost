@@ -42,6 +42,8 @@ export interface Stub {
   settle(line: StubLine, now: string): void;
   /** What the `session` tool answers: the agent's live session (as githost shapes it), or null. */
   setSession(session: Record<string, unknown> | null): void;
+  /** The budget report_usage answers with, as githost shapes it; null: none. */
+  setBudget(budget: Record<string, unknown> | null): void;
   /** Every report_usage, in order. */
   readonly usage: { session: string; turns: unknown[] }[];
   /** Every ack_delivery, in order. */
@@ -61,6 +63,7 @@ export async function startStub(
   const acks: string[] = [];
   const usage: { session: string; turns: unknown[] }[] = [];
   let live: Record<string, unknown> | null = null;
+  let budget: Record<string, unknown> | null = null;
   const taken: { id: string; threads: string[] }[] = [];
   /** Each delivery's (thread, now) pairs, for its ack. */
   const deliveries = new Map<string, [string, string][]>();
@@ -204,7 +207,7 @@ export async function startStub(
         if (m.params?.name === "report_usage") {
           const turns = Array.isArray(a.turns) ? (a.turns as unknown[]) : [];
           usage.push({ session: String(a.session), turns });
-          return text({ recorded: turns.length, repeats: 0 });
+          return text({ recorded: turns.length, repeats: 0, budget });
         }
         return {
           content: [{ type: "text", text: "unknown tool" }],
@@ -274,6 +277,9 @@ export async function startStub(
     settle,
     setSession: (v) => {
       live = v;
+    },
+    setBudget: (v) => {
+      budget = v;
     },
     acks,
     usage,

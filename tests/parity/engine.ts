@@ -430,7 +430,7 @@ const ANCHORS: Readonly<Record<string, string>> = {
     "const inbound = await engineInbound(engineSecrets(this.env.SERVICE_KEYS));",
   "E-45": "const v = await verifyGranted(body, keys, PURPOSES[route] ?? []);",
   "E-46": "fn secret_eq(sent: &[u8], secret: &[u8]) -> bool {",
-  "E-47": "options.enableInternet = false;",
+  "E-47": "options.enableInternet = plan.internet;",
   "E-50": "export function classFor(",
   "E-51": "const needs = countOf(res.headers.get(NEEDS_OBJECTS));",
   "E-52": "private ingest(n: number, c: Container): void {",
@@ -537,7 +537,7 @@ const ENGINE: readonly Row[] = [
     "A CI dispatch token opens /internal/ci/ only.",
     "apps/engine/src/runner-domain.ts:88",
     "different",
-    "As strong: no /internal/ci door. RunnerDomain takes only repo's runner.dispatch seal, and the runner's own door RUNNER_SECRET; the dispatch's claims (kind dispatch, for api and repo) are the runner's only key out, to api's /api/runner/ci routes for that dispatch.",
+    "As strong: no /internal/ci door. RunnerDomain takes only repo's runner.dispatch seal, and the runner's own door a secret derived from RUNNER_SECRET for its dispatch; the dispatch's claims (kind dispatch, for api and repo) are the runner's only key out, to api's /api/runner/ci routes for that dispatch.",
   ),
   e(
     35,
@@ -652,9 +652,9 @@ const ENGINE: readonly Row[] = [
     "authorization",
     "container.ts:97",
     "The Container has no internet, and only derived keys in its environment.",
-    "apps/engine/src/container-start.ts:54",
+    "apps/engine/src/container-start.ts:58",
     "same",
-    "As strong, and the CI runner's too (main's ci/runner.ts:255): every Container's start turns the internet off, whatever its plan says. The runner's only way out is RunnerEgress, tighter than main's: its own dispatch's path, not any dispatch token's.",
+    "As strong for the engine, whose plan says no internet. The CI runner's has it on purpose, where main's ci/runner.ts:255 turned it off: a job reaches the internet as GitHub's do (runner-start.ts). gateway.internal is tighter than main's: its own dispatch's path, not any dispatch token's.",
   ),
   // ---- sizing, sheds and timeouts ----
   e(

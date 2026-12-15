@@ -59,6 +59,7 @@ function plan(c: FakeContainer, healthy = true): StartPlan<string> {
   return {
     name: "Engine",
     out: { host: "egress.internal", egress: () => "egress" },
+    internet: false,
     // Deriving the keys yields, as engineInbound's crypto does.
     options: async () => {
       await tick();
@@ -71,11 +72,16 @@ function plan(c: FakeContainer, healthy = true): StartPlan<string> {
 }
 
 void describe("a Container's start (container-start.ts)", () => {
-  void it("starts with no internet, its calls out intercepted", async () => {
-    const c = new FakeContainer();
-    await readyOrRefused(new StartOnce(), c, plan(c));
-    assert.deepEqual(c.options, { instance: "basic", enableInternet: false });
-    assert.equal(c.intercepts, 1);
+  void it("starts with the internet only when its plan says so, its calls out intercepted either way", async () => {
+    for (const internet of [false, true]) {
+      const c = new FakeContainer();
+      await readyOrRefused(new StartOnce(), c, { ...plan(c), internet });
+      assert.deepEqual(c.options, {
+        instance: "basic",
+        enableInternet: internet,
+      });
+      assert.equal(c.intercepts, 1);
+    }
   });
 
   void it("answers a start that never becomes healthy with 503 and Retry-After, not a bare 500", async () => {
