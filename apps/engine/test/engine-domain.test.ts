@@ -499,7 +499,11 @@ void describe("engine clients", () => {
       forget: [],
     };
     const key = `${REPO}/1700000000002-0000-merge.pack`;
-    const merge = async (g: string, k: string): Promise<Response> =>
+    const merge = async (
+      g: string,
+      k: string,
+      extra: Record<string, unknown> = {},
+    ): Promise<Response> =>
       domain(
         "/code/merge",
         JSON.stringify({
@@ -517,10 +521,16 @@ void describe("engine clients", () => {
             message: "Merge",
             name: "octo",
             email: "octo@example.com",
+            ...extra,
           },
         }),
       );
     assert.equal((await merge(await grant("code", scope), key)).status, 403);
+    // Nor through params: EngineDomain sets `write` after them, from the grant alone.
+    assert.equal(
+      (await merge(await grant("code", scope), key, { write: REPO })).status,
+      403,
+    );
     // A push grant's write is its own repository, so no key elsewhere.
     const push = await grant("push", scope, REPO);
     assert.equal((await merge(push, "r999999/merge.pack")).status, 403);
