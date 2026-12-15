@@ -1,6 +1,7 @@
 // The viewer's watches, as Settings → Watching reads and ends them: their Inbox's watches (repo's
 // InboxClient, on the viewer's seal), each named by the directory. The Inbox lists them by watch id,
-// a page at a time; the page groups each page's by repository.
+// a page at a time; the page groups each page's by repository, those whose repository is gone
+// last.
 //
 // Bounds, in subrequests: myWatches 2 (the Inbox's page, then the directory's names for its
 // repositories, at most WATCH_PAGE of them); unwatch 1.

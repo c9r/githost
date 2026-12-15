@@ -18,6 +18,7 @@ interface Env {
   readonly ACCOUNT: string;
   readonly RUNNER: string;
   readonly AGENTS: string;
+  readonly TOKENS: string;
 }
 
 const json = (body: string): Response =>
@@ -39,6 +40,8 @@ export class AccountDomain {
       return json(this.env.VERIFIED);
     const runners = await runnerRoutes(this, request.method, path, request);
     if (runners !== undefined) return runners;
+    const tokens = await tokenRoutes(this, request.method, path, request);
+    if (tokens !== undefined) return tokens;
     const agents = await agentRoutes(this, request.method, path, request);
     if (agents !== undefined) return agents;
     if (request.method === "GET" && path === "/")
@@ -119,6 +122,38 @@ async function runnerRoutes(
       JSON.stringify({ type: "not-found", message: "No such runner" }),
       { status: 404, headers: { "content-type": "application/json" } },
     );
+  return undefined;
+}
+
+/**
+ * A tokens answer, as auth's credential routes give it: ada's own (a101), or her agent
+ * builder-1's (she's its person owner); any other account's answer 403, as auth refuses them.
+ */
+async function tokenRoutes(
+  at: AccountDomain,
+  method: string,
+  path: string,
+  request: Request,
+): Promise<Response | undefined> {
+  if (path !== "/tokens" && !path.startsWith("/tokens/")) return undefined;
+  const fixture = record(JSON.parse(at.env.TOKENS));
+  const list = record(record(fixture.lists)[at.name]);
+  if (Object.keys(list).length === 0)
+    return refused(403, "forbidden", "Not allowed");
+  if (method === "GET" && path === "/tokens") return json(JSON.stringify(list));
+  if (method === "POST" && path === "/tokens") {
+    const b = record(await request.json());
+    const created = record(fixture.created);
+    return new Response(
+      JSON.stringify({
+        token: "ghp_tokenonce",
+        view: { ...record(created.view), ...b, tokenId: "t9" },
+      }),
+      { status: 201, headers: { "content-type": "application/json" } },
+    );
+  }
+  if (method === "DELETE" && path.startsWith("/tokens/"))
+    return new Response(null, { status: 204 });
   return undefined;
 }
 

@@ -114,6 +114,9 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/orgs/acceptance/settings/runners", "Acceptance"],
   ["/orgs/acceptance/agents", "Acceptance"],
   ["/settings/watching", "Watching"],
+  ["/settings/tokens", "Tokens"],
+  ["/settings/tokens?new=1", "Tokens"],
+  ["/settings/tokens?for=ada/builder-1", "Tokens for ada/builder-1"],
   ["/orgs/acceptance/agents?new=1", "Acceptance"],
   ["/orgs/acceptance/settings/runners/r2", "Acceptance"],
   ["/settings/agents", "Agents"],
@@ -923,6 +926,9 @@ void describe("server rendering", () => {
     const page = await made.text();
     assert.match(page, /ada\/deployer/);
     assert.match(page, /ghp_shownonce/);
+    // What it can do, in words; its expiry, and where to change it.
+    assert.match(page, /It can do whatever ada\/deployer is granted\./);
+    assert.match(page, /Expires[\s\S]*change it in Tokens/);
     // A name in use is the form's error, as auth refuses it.
     const taken = await post("/settings/agents", {
       action: "create",
@@ -949,6 +955,72 @@ void describe("server rendering", () => {
     assert.match(await restored.text(), /ghp_shownonce/);
   });
 
+  void test("the tokens page reads and writes auth's tokens, an owned agent's too, and shows a new one once", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = (path: string) =>
+      fetch(`${base}${path}`, { headers: { cookie } });
+    const post = (path: string, form: Record<string, string>) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const mine = await (await get("/settings/tokens")).text();
+    assert.match(mine, /laptop/);
+    // A fine-grained token's repositories, named through the directory.
+    assert.match(mine, /acceptance\/atlas/);
+    // An ended token stays listed, marked.
+    assert.match(mine, /old-laptop/);
+    assert.match(mine, />revoked</);
+    assert.doesNotMatch(mine, /No expiration/);
+    assert.match(
+      await (await get("/settings/tokens?for=ada/builder-1")).text(),
+      /deploy/,
+    );
+    // An agent the viewer doesn't own: auth refuses, so the page isn't found.
+    assert.equal(
+      (await get("/settings/tokens?for=acceptance/scout")).status,
+      404,
+    );
+    const made = await post("/settings/tokens", {
+      action: "create",
+      name: "deploy",
+      "perm-contents": "write",
+      repositories: "selected",
+      repos: "acceptance/atlas",
+      expires: "30",
+    });
+    assert.equal(made.status, 200);
+    assert.match(await made.text(), /ghp_tokenonce/);
+    // A repository that isn't there is the form's error, before auth is asked.
+    const missing = await post("/settings/tokens", {
+      action: "create",
+      name: "deploy",
+      "perm-contents": "read",
+      repositories: "selected",
+      repos: "acceptance/nowhere",
+      expires: "30",
+    });
+    assert.match(
+      await missing.text(),
+      /No repository named acceptance\/nowhere/,
+    );
+    const revoked = await post("/settings/tokens", {
+      action: "revoke",
+      id: "t2",
+    });
+    assert.equal(revoked.status, 303);
+    assert.match(
+      revoked.headers.get("location") ?? "",
+      /done=The\+token\+is\+revoked/,
+    );
+  });
+
   void test("Watching lists the viewer's Inbox watches by repository, and unwatches one", async () => {
     const cookie = `githost_session=${SESSION}`;
     const page = await (
@@ -959,8 +1031,8 @@ void describe("server rendering", () => {
     assert.match(page, />src\/</);
     assert.match(page, />Everything</);
     assert.match(page, /Last notified/);
-    // A repository the directory no longer has is left out.
-    assert.doesNotMatch(page, /value="w3"/);
+    // A watch whose repository is gone is listed last, unlinked, so it can still be ended.
+    assert.match(page, /Deleted repositories[\s\S]*value="w3"/);
     const gone = await fetch(`${base}/settings/watching`, {
       method: "POST",
       body: new URLSearchParams({

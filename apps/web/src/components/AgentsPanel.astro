@@ -72,9 +72,11 @@ const QUIET_MS = 90 * 86_400_000;
   <Flash variant="success" title={shown.why === "created" ? `${shown.agent} is created.` : `${shown.agent} is restored.`} focus>
     <span class="ap-once">
       {shown.why === "created" ? "Its token is below." : "Its old tokens and sessions stay ended; here is its new token."}
-      {" "}Copy it now: it's shown only this once, and not again if you reload. It reaches {shown.view.repositories === "all" ? "whatever the agent is granted" : plural(shown.view.repositories.length, "repository", "repositories") + " of what the agent is granted"}{shown.view.expiresAt === null ? " and doesn't expire" : <> until <Time at={shown.view.expiresAt} format="long" /></>}. Next, add the agent to a repository or a team.
+      {" "}Copy it now: it's shown only this once, and not again if you reload. {shown.view.full ? `It can do whatever ${shown.agent} is granted.` : shown.view.repositories === "all" ? `It can do some of what ${shown.agent} is granted.` : `It can do some of what ${shown.agent} is granted, in ${plural(shown.view.repositories.length, "repository", "repositories")}.`} Next, add the agent to a repository or a team.
     </span>
     <CloneUrl id="agent-token" url={shown.secret} label={`Token for ${shown.agent}`} labelHidden copyLabel="Copy token" />
+    {/* Its expiry, and where to change what it may do: making an agent in one step mustn't leave a stronger token than two (design-head). */}
+    <span class="ap-terms">{shown.view.expiresAt !== null ? <>Expires <Time at={shown.view.expiresAt} format="long" /></> : "Expires in 90 days"} · <a href={tokensFor(shown.agent)}>change it in Tokens</a></span>
   </Flash>
 )}
 
@@ -160,6 +162,7 @@ const QUIET_MS = 90 * 86_400_000;
 </section>
 <style>
   .ap-once { display: block; margin-bottom: var(--space-2); }
+  .ap-terms { display: block; margin-top: var(--space-2); font-size: var(--text-meta); }
   .ap-name {
     font-weight: var(--fw-normal);
     color: var(--fg-muted);
