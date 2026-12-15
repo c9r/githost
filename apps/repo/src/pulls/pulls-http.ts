@@ -512,8 +512,16 @@ async function routePulls(
       );
     }
     case "GET /pulls/:number(\\d+)/reviews/:reviewId(\\d+)/comments": {
-      await allows(access, "pulls:read");
+      const answer = await can(access, "pulls:read");
       PullsOps.mustPull(access, number());
+      // The caller's own pending review: its drafts, at most MAX_REVIEW_COMMENTS, in one page.
+      const drafts = PullsOps.draftsOf(
+        access,
+        readerOf(access, answer),
+        number(),
+        reviewId(),
+      );
+      if (drafts !== undefined) return json({ items: drafts, next: null });
       return json(
         PullsSql.selectReviewCommentsOf(
           sql,
@@ -607,9 +615,10 @@ async function routePulls(
       );
     }
     case "GET /pulls/comments/:commentId(\\d+)": {
-      await allows(access, "pulls:read");
+      const answer = await can(access, "pulls:read");
       return json(
         PullsSql.selectReviewComment(sql, repoId, commentId()) ??
+          PullsOps.draft(access, readerOf(access, answer), commentId()) ??
           notFound("comment not found"),
       );
     }
