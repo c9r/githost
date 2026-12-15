@@ -15,10 +15,8 @@
 import type { R2Bucket } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as AgentGithost from "./agent-githost.ts";
+import { GATEWAY_HOST } from "./agent-start.ts";
 import * as Door from "./door.ts";
-
-/** The host the container calls: GITHOST_GATEWAY's. */
-const GATEWAY_HOST = "gateway.internal";
 
 /** The runner protocol, without CI's part, and without `claude`, which is the engine's own question. */
 const RUNNER_CALLS: Door.Place["calls"] = [
@@ -97,6 +95,7 @@ async function runner(
       search: url.search,
       add: await AgentGithost.claimOf(egress.githost, egress.of),
       using: "container-claim",
+      hide: [],
     },
     egress.githost.send,
   );
@@ -153,6 +152,7 @@ async function claude(
       search: url.search,
       add: { "x-api-key": spend.key },
       using: "claude-key",
+      hide: [spend.key],
     },
     egress.githost.send,
   );
@@ -216,7 +216,6 @@ async function agentEgress(
   request: Request,
   egress: AgentEgress,
 ): Promise<Response> {
-  // Parsing has resolved any dots, so what's matched here is what's sent.
   const url = new URL(request.url);
   try {
     if (url.hostname !== GATEWAY_HOST) throw notServed();
@@ -232,4 +231,4 @@ async function agentEgress(
 }
 
 export type { AgentEgress as Egress };
-export { GATEWAY_HOST, agentEgress, diskPrefix };
+export { agentEgress, diskPrefix };

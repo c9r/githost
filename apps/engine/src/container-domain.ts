@@ -11,11 +11,7 @@
 //
 // The container is on the internet, as its agent would be on a person's computer, and holds no
 // lasting secret: what needs one goes through ContainerEgress (agent-egress.ts).
-import type {
-  ContainerStartupOptions,
-  DurableObjectState,
-  Fetcher,
-} from "@cloudflare/workers-types";
+import type { DurableObjectState, Fetcher } from "@cloudflare/workers-types";
 import { DurableObject } from "cloudflare:workers";
 import {
   getAuthClaims,
@@ -24,9 +20,9 @@ import {
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import { GATEWAY_HOST } from "./agent-egress.ts";
 import type * as AgentGithost from "./agent-githost.ts";
 import type { EngineEnv } from "./cloudflare.ts";
+import { GATEWAY_HOST, agentStart } from "./agent-start.ts";
 import { StartOnce } from "./container-start.ts";
 import * as ContainerLife from "./container-life.ts";
 
@@ -34,8 +30,6 @@ import * as ContainerLife from "./container-life.ts";
 const BOOT = { iss: ["repo"], purpose: "container.boot" } as const;
 /** The life's record, in the object's storage. */
 const RECORD = "container";
-/** Half a vCPU, 4 GiB, 8 GB disk: what Claude Code asks for at least (program hosted.md). */
-const AGENT_INSTANCE = "standard-1";
 
 const isId = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
@@ -44,23 +38,6 @@ const isFetcher = (v: unknown): v is Fetcher =>
   (typeof v === "object" || typeof v === "function") &&
   v !== null &&
   typeof Reflect.get(v, "fetch") === "function";
-
-/** What an agent's container starts with (crates/githostd/Dockerfile): nothing that's a secret. */
-function agentStart(
-  image: string | undefined,
-  origin: string,
-): ContainerStartupOptions {
-  return {
-    ...(image !== undefined ? { image } : {}),
-    instance: AGENT_INSTANCE,
-    env: {
-      GITHOST_URL: origin,
-      GITHOST_GATEWAY: "http://" + GATEWAY_HOST,
-      // githostd sends one with each call, and ContainerEgress drops it.
-      GITHOSTD_TOKEN: "added-outside",
-    },
-  };
-}
 
 /** The Worker's own calls out: to githost's public origin, and to Claude. */
 function githostOf(env: EngineEnv): AgentGithost.Githost {
@@ -214,4 +191,4 @@ class ContainerDomain extends DurableObject<EngineEnv> {
   }
 }
 
-export { ContainerDomain, agentStart, githostOf };
+export { ContainerDomain, githostOf };

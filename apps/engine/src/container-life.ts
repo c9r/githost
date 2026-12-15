@@ -77,6 +77,7 @@ const textOf = (error: unknown): string =>
 class ContainerLife {
   readonly #ports: LifePorts;
   #booting: Promise<LifeBooted> | null = null;
+  #telling: Promise<boolean> | null = null;
 
   constructor(ports: LifePorts) {
     this.#ports = ports;
@@ -87,6 +88,7 @@ class ContainerLife {
     const record = this.#ports.read();
     if (record === undefined || !this.#ports.container.running) return;
     this.#watch(record.start);
+    // A restarted object starts without one; the interception stays in place (Cloudflare's docs).
     await this.#ports.container.setInactivityTimeout(INACTIVE_MS);
   }
 
@@ -171,8 +173,18 @@ class ContainerLife {
     await this.#tellEnd(last);
   }
 
-  /** Tell githost the container is gone; false when it didn't hear, and the alarm tries again. */
-  async #tellEnd(record: LifeRecord): Promise<boolean> {
+  /**
+   * Tell githost the container is gone; false when it didn't hear, and the alarm tries again. Shared
+   * while one is under way, so that none is still on its way when the next container starts.
+   */
+  #tellEnd(record: LifeRecord): Promise<boolean> {
+    this.#telling ??= this.#tell(record).finally(() => {
+      this.#telling = null;
+    });
+    return this.#telling;
+  }
+
+  async #tell(record: LifeRecord): Promise<boolean> {
     const ports = this.#ports;
     ports.forget();
     let heard = false;
