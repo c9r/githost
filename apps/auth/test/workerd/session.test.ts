@@ -743,6 +743,72 @@ describe("goal and role", () => {
     expect(await guideText()).toBe("Lead it better.");
   });
 
+  it("a resumed session keeps its role, read again; a start afresh has none", async () => {
+    await world();
+    const stopped = async (): Promise<void> => {
+      const live = await inAccount(
+        AGENT,
+        (c) => SessionSql.selectLive(c.sql, AGENT)?.id ?? "",
+      );
+      await move(moveOf(live, 1, "running"));
+      await move(moveOf(live, 2, "ended", { why: "stopped" }));
+    };
+    await started({ role: role("lead") });
+    await stopped();
+    await program({ lead: "Lead it on." });
+    await started({ resume: true });
+    expect(await guideText()).toBe("Lead it on.");
+    await stopped();
+    await started();
+    expect(await guideText()).toBeUndefined();
+  });
+
+  it("a role set while a renew reads the old one is the one it keeps", async () => {
+    await world();
+    const first = await started({ role: role("lead") });
+    await move(moveOf(first, 1, "running"));
+    const bearer = await seal("person");
+    await inAccount(AGENT, async (context) => {
+      const access = { context, caller: await callerOf(bearer), rid: "test" };
+      // The renew reads the Repo first; the recast lands before its read comes back.
+      let recast = false;
+      const meanwhile = new Proxy(context.env.RepoDomain, {
+        get(target, key) {
+          if (key !== "getByName") return Reflect.get(target, key) as unknown;
+          return (name: string) => {
+            const stub = target.getByName(name);
+            return {
+              fetch: async (...args: Parameters<typeof stub.fetch>) => {
+                const answer = await stub.fetch(...args);
+                if (!recast) {
+                  recast = true;
+                  await SessionOps.setRole(
+                    access,
+                    { role: role("scout") },
+                    Date.now(),
+                  );
+                }
+                return answer;
+              },
+            };
+          };
+        },
+      });
+      await SessionOps.startSession(
+        {
+          ...access,
+          context: {
+            ...context,
+            env: { ...context.env, RepoDomain: meanwhile },
+          },
+        },
+        startBody({ fresh: true, goal: null }),
+        Date.now(),
+      );
+    });
+    expect(await guideText()).toBe("Scout ahead.");
+  });
+
   it("a role that can't be read refuses the start and the recast, saying why, and changes nothing", async () => {
     await world();
     const refusals: readonly [

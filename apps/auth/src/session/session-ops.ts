@@ -20,6 +20,7 @@
 // `goal`), so a running agent hears it in its channel and an asleep one may be woken by it. It's
 // queued in the change's transaction (session/line) and sent from the agent's queue after the
 // request, so the request's calls stay as its row says.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { reads } from "@githost/directory/d1";
 import { isAgentId, repoByName } from "@githost/directory/read";
 import { gitIdentity } from "@githost/lib/git-identity";
@@ -724,6 +725,24 @@ function writeGuide(
   });
 }
 
+/** The last session, if a start asking to resume goes on from it: stopped, on a runner it may use. */
+function resumable(
+  sql: SqlStorage,
+  accountId: number,
+  body: Session.StartBody,
+): Session.Val | undefined {
+  const last = body.resume
+    ? SessionSql.list(sql, accountId, null, 1)[0]
+    : undefined;
+  return last !== undefined &&
+    last.state === "ended" &&
+    last.endedWhy === "stopped" &&
+    last.nativeId !== null &&
+    (body.runner === null || body.runner === last.runner)
+    ? last
+    : undefined;
+}
+
 /**
  * POST /session: start the agent's session (`fresh`: renew its live one, in the same folder on the
  * same runner; `resume`: resume its last stopped session's conversation, on that runner, if it
@@ -739,13 +758,14 @@ async function startSession(
   const by = await requireMayRun(access);
   const { context } = access;
   const asked = body.goal === null ? null : await keptDays(access, body.goal);
-  // The role asked, else a renewed session's, read again as its program has it now.
-  const was = body.fresh
-    ? (SessionSql.selectLive(context.sql, context.entity.accountId)?.guide ??
-      null)
-    : null;
-  const role = body.role ?? was;
-  const guide =
+  // The role asked, else the one the renewed or resumed session has, read again as its program has
+  // it now: a resumed conversation still needs its instructions after its next compaction.
+  const self = context.entity.accountId;
+  const held = body.fresh
+    ? SessionSql.selectLive(context.sql, self)
+    : resumable(context.sql, self, body);
+  const role = body.role ?? held?.guide ?? null;
+  const read =
     role === null
       ? null
       : await readGuide(access, { program: role.program, role: role.role });
@@ -766,17 +786,7 @@ async function startSession(
     renewed = live;
   } else {
     if (live !== undefined) throw busy();
-    const last = body.resume
-      ? SessionSql.list(sql, accountId, null, 1)[0]
-      : undefined;
-    if (
-      last !== undefined &&
-      last.state === "ended" &&
-      last.endedWhy === "stopped" &&
-      last.nativeId !== null &&
-      (body.runner === null || body.runner === last.runner)
-    )
-      resumes = last;
+    resumes = resumable(sql, accountId, body);
   }
   let runner = renewed?.runner ?? resumes?.runner ?? body.runner;
   if (runner === null) {
@@ -788,6 +798,14 @@ async function startSession(
     if (live !== undefined) throw busy();
   }
   const ref = { accountId, id: newSessionId() };
+  // A role set anew while this one's guide was read is the session's now, its guide just read too.
+  const current = renewed ?? resumes;
+  const guide =
+    body.role !== null
+      ? read
+      : current?.id === held?.id && current?.guide?.setAt === held?.guide?.setAt
+        ? read
+        : (renewed?.guide ?? null);
   // A renew keeps its session's goal unless given one; a role likewise.
   const goal = body.goal ?? renewed?.goal ?? null;
   // A goal's repository says how long the transcript is kept; without one, a renewed or resumed

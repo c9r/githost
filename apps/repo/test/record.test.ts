@@ -4122,7 +4122,7 @@ describe("a role's guide (GET /record/guide)", () => {
       expect(folder(bad), String(bad)).toBeNull();
   });
 
-  it("imports the first few @paths on their own lines: none in a fence, none outside the repository", () => {
+  it("imports the first few @paths on their own lines: each once, none in a fence, none outside the repository", () => {
     const paths = RecordGuide.importLines(
       [
         "@a.md",
@@ -4139,7 +4139,7 @@ describe("a role's guide (GET /record/guide)", () => {
         "@i.md",
       ].join("\n"),
     ).flatMap((l) => (l.path === undefined ? [] : [l.path]));
-    expect(paths).toEqual(["a.md", "f.md", "g.md", "a.md", "h.md"]);
+    expect(paths).toEqual(["a.md", "f.md", "g.md", "h.md"]);
   });
 
   it("is cut on a line, never inside a character, with the note saying so", () => {

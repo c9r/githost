@@ -47,7 +47,11 @@ function importOf(line: string): string | undefined {
     : path;
 }
 
-/** `md`'s lines, each with the path it imports: none inside a fence, and only the first MAX_IMPORTS. */
+/**
+ * `md`'s lines, each with the path it imports: none inside a fence, only the first MAX_IMPORTS, and
+ * each once, where it's first named. A repeat stays the line it is: read in place every time, one
+ * large file named on thousands of lines would outgrow the object's memory before the cut.
+ */
 function importLines(
   md: string,
 ): readonly { readonly line: string; readonly path: string | undefined }[] {
@@ -57,7 +61,7 @@ function importLines(
     if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
     const path = fenced ? undefined : importOf(line);
     if (path === undefined) return { line, path };
-    if (!taken.has(path) && taken.size >= MAX_IMPORTS)
+    if (taken.has(path) || taken.size >= MAX_IMPORTS)
       return { line, path: undefined };
     taken.add(path);
     return { line, path };
@@ -145,9 +149,7 @@ async function guide(
   if (program !== null) {
     files.push("CLAUDE.md");
     const lines = importLines(program);
-    const wanted = [
-      ...new Set(lines.flatMap((l) => (l.path === undefined ? [] : [l.path]))),
-    ];
+    const wanted = lines.flatMap((l) => (l.path === undefined ? [] : [l.path]));
     const texts = await textsAt(access, answer, commit, wanted);
     const read = new Map(wanted.map((p, i) => [p, texts[i] ?? null]));
     files.push(...wanted.filter((p) => read.get(p) !== null));
