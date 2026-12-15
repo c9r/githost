@@ -25,6 +25,7 @@ import {
   type RoleAnswer,
   type RoleQuery,
   type Via,
+  type TeamsWhichAnswer,
   type WhichAnswer,
 } from "./reach.ts";
 
@@ -135,6 +136,23 @@ function which(context: Tenant.Context, ids: readonly number[]): WhichAnswer {
     members: rows.map((r) => r.accountId),
     owners: rows.filter((r) => r.role === "owner").map((r) => r.accountId),
   };
+}
+
+/**
+ * `POST /reach/teams/which`: ≤ MAX_WHICH slugs to the teams this org has (Repo's code owners,
+ * resolved once per CODEOWNERS blob). An unknown slug is left out.
+ */
+function teamsWhich(
+  context: Tenant.Context,
+  slugs: readonly string[],
+): TeamsWhichAnswer {
+  if (slugs.length > MAX_WHICH)
+    refuse(
+      422,
+      "too-many-slugs",
+      "At most " + String(MAX_WHICH) + " team slugs",
+    );
+  return { teams: ReachSql.teamsBySlugs(context.sql, slugs) };
 }
 
 // ---- members ----
@@ -567,6 +585,7 @@ function accept(
 }
 
 export {
+  teamsWhich,
   INVITATION_MS,
   accept,
   createTeam,

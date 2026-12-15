@@ -67,6 +67,10 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         limit: 100,
       }),
   },
+  repoResolvesTeamSlugs: {
+    f: F.repoResolvesTeamSlugs,
+    call: (a) => TenantClient.teamsWhich(a, org, F.repoResolvesTeamSlugs.body),
+  },
   repoAsksAMembersRoleOn: {
     f: F.repoAsksAMembersRoleOn,
     call: (a) =>
