@@ -270,23 +270,26 @@ async function borrowedFor(
   )
     return [];
   // The author offered the head to this repository's readers, and lends it only while they read it.
-  return headKeys(context, pull.headRepoId, null, {
-    accountId: issue.authorId,
-    ownerId: issue.authorOwnerId,
-  });
+  return (
+    await headKeys(context, pull.headRepoId, null, {
+      accountId: issue.authorId,
+      ownerId: issue.authorOwnerId,
+    })
+  ).keys;
 }
 
 /**
  * Head repository `headRepoId`'s live keys, lent to this one for `reader` (a pull's author); 422
  * outside this network or once the reader can't read the head. `track`: the branch a pull is
- * opening from, which the head records for its pushes to tell this repository.
+ * opening from, which the head records for its pushes to tell this repository, and whose tip the
+ * loan carries (`tip`, null when the head has no such branch).
  */
 async function headKeys(
   context: Repo.Context,
   headRepoId: number,
   track: string | null,
   reader: Repo.Actor,
-): Promise<readonly string[]> {
+): Promise<Forks.Lent> {
   const networkId = ForksSql.selectNetwork(context.sql);
   const keys =
     networkId === undefined

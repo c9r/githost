@@ -77,6 +77,26 @@ async function reviewer(
   return actingOf(access, await can(access, "pulls:review", { ref }));
 }
 
+/** A fork's branch as the head lent it: 422 when it has none, 409 when it moved off the oid given. */
+function forkHead(
+  asked: Pulls.BranchAsked,
+  tip: Repo.Oid | null,
+): Pulls.BranchAsked {
+  if (tip === null)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "head branch " + asked.ref + " doesn't exist",
+    });
+  if (asked.oid !== undefined && asked.oid !== tip)
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message: "head " + asked.ref + " moved: it's at " + tip + " now",
+    });
+  return { ...asked, oid: tip };
+}
+
 async function routePulls(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -134,16 +154,26 @@ async function routePulls(
     case "POST /pulls": {
       const parsed = PullsParse.parsePullOpen(await readBody(request));
       const acting = await writer(access, "pulls:write");
-      // A head in another repository must be in this one's fork network: the head says so (1).
-      if (parsed.create.head.repoId !== repoId)
-        await ForksOps.headKeys(
-          access.context,
-          parsed.create.head.repoId,
-          parsed.create.head.ref,
-          acting.actor,
-        );
+      // A head in another repository must be in this one's fork network, readable by the author,
+      // and its branch there must exist at the oid given (main's check): the head says so (1).
+      const asked = parsed.create.head;
+      const head =
+        asked.repoId === repoId
+          ? asked
+          : forkHead(
+              asked,
+              (
+                await ForksOps.headKeys(
+                  access.context,
+                  asked.repoId,
+                  asked.ref,
+                  acting.actor,
+                )
+              ).tip ?? null,
+            );
       const open = {
         ...parsed,
+        create: { ...parsed.create, head },
         teamMentions: await NotifyTeams.expand(access.context, parsed.teams),
       };
       // The pull and its compute in one transaction: a compute is never lost to a failure between.
