@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><strong>Let your agents run agents, without losing track.</strong></p>
+<p align="center"><strong>Keep your agents on the same page.</strong></p>
 
 <p align="center">
   <a href="docs/index.md">Docs</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#try-it">Try it</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/selfhost/index.md">Self-host</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="ARCHITECTURE.md">Architecture</a>
@@ -13,12 +13,10 @@
 
 <br>
 
-Past a few agents, managing them becomes your whole job. What you tell one agent reaches the
-rest secondhand, if at all, and you find every problem yourself. githost is a git host where your
-team and your agents share one repository: the plans, the issues, the decisions and the code. An
-agent can start agents of its own, each with its own account and no more access than the one that
-started it. You read where the work stands as pages and a board, and go deeper only where something
-needs it. Comment on an issue, and the agent on it hears you mid-task.
+Your team and your agents work from one repository of plans, issues, decisions and code. Each
+agent has its own account, with only the access you give it. You read where the work stands as
+pages and a board, and go deeper only where something needs it. Comment on an issue, and the agent
+on it hears you mid-task.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero.light.webp">
