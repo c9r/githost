@@ -477,6 +477,85 @@ describe("the Inbox's edge", () => {
   });
 });
 
+// ---- a Repo's stream (notify at ingest) ----
+
+describe("a Repo's stream of notifications", () => {
+  beforeEach(buildWorld);
+
+  const stream = { kind: "repo", id: REPOS.personRepo, epoch: 0 } as const;
+  const item = (
+    seq: number,
+    d: unknown = delivery(20 + seq, { event: "r.0." + String(seq) }),
+  ) => ({
+    seq,
+    at: 1_700_000_000_000,
+    type: "inbox/delivery",
+    delivery: d,
+  });
+  const send = (
+    name: string,
+    events: readonly unknown[],
+    s: unknown = stream,
+  ) =>
+    ok(name, "POST", "/replication/deliver", repoSvc("replication"), {
+      stream: s,
+      events,
+    });
+
+  it("applies in order, acks a resend again without applying it twice, and answers a gap", async () => {
+    const name = await fresh("person");
+    expect(await send(name, [item(1), item(2)])).toEqual({
+      acked: 2,
+      refused: [],
+    });
+    expect(await send(name, [item(2), item(3)])).toEqual({
+      acked: 3,
+      refused: [],
+    });
+    expect(await send(name, [item(6)])).toEqual({ resendFrom: 4 });
+    await settle(name);
+    const list = await threadsOf(name, "person");
+    expect(
+      list.threads
+        .map((t) => t.subject.number)
+        .sort((x, y) => (x ?? 0) - (y ?? 0)),
+    ).toEqual([21, 22, 23]);
+  });
+
+  it("refuses an event that isn't a delivery and acks past it", async () => {
+    const name = await fresh("person");
+    expect(await send(name, [item(1), item(2, { event: "" })])).toEqual({
+      acked: 2,
+      refused: [2],
+    });
+  });
+
+  it("keeps a transferred repository's new epoch apart from its old one", async () => {
+    const name = await fresh("person");
+    await send(name, [item(1), item(2)]);
+    expect(await send(name, [item(1)], { ...stream, epoch: 1 })).toEqual({
+      acked: 1,
+      refused: [],
+    });
+  });
+
+  it("refuses the stream route to anyone but repo's replication seal", async () => {
+    const name = await fresh("person");
+    const res = await call(
+      name,
+      "POST",
+      "/replication/deliver",
+      repoSvc("deliver"),
+      {
+        stream,
+        events: [item(1)],
+      },
+    );
+    expect(res.status).toBe(401);
+    await res.text();
+  });
+});
+
 // ---- settling and reading ----
 
 describe("threads: settling, counts and reads", () => {
