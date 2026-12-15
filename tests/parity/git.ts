@@ -1801,7 +1801,7 @@ const RELEASES: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/releases/routes.ts:141",
     check: "per_page clamped to 1..100.",
-    system: "apps/repo/src/issues/issues-parse.ts:142",
+    system: "apps/repo/src/issues/issues-parse.ts:175",
     anchor: "if (limit < 1 || limit > MAX_PAGE)",
     status: "same",
     how: "[G-release-13] Refused rather than clamped.",
