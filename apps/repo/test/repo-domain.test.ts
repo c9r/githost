@@ -109,6 +109,10 @@ function fakes(
         codeOwners: async () => ({ owner: null, ids: new Map() }),
         logins: async () => new Map(),
         move: async () => {},
+        rename: async (repoId, name) => {
+          calls.push(`rename ${String(repoId)} ${name}`);
+          return name === "taken" ? "taken" : "renamed";
+        },
       },
     },
   };
@@ -274,6 +278,72 @@ describe("Repo shell", () => {
     });
     expect(edit.status).toBe(403);
     expect((await edit.json<Repo.Error>()).type).toBe("forbidden");
+  });
+
+  it("renames by claiming the name in the directory first, and refuses a name the owner already uses", async () => {
+    const f = fakes();
+    const { stub, repoId } = await repo("private", f);
+    const patch = async (
+      headers: Record<string, string>,
+      body: unknown,
+    ): Promise<Response> =>
+      stub.fetch("https://repo/", {
+        method: "PATCH",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const renamed = await patch(await as(OWNER), { name: "tools" });
+    expect(renamed.status).toBe(200);
+    expect((await renamed.json<Repo.Val>()).name).toBe("tools");
+    expect(f.calls).toEqual([`rename ${String(repoId)} tools`]);
+
+    // Taken: refused before the row changes.
+    const taken = await patch(await as(OWNER), { name: "taken" });
+    expect(taken.status).toBe(422);
+    expect((await taken.json<Repo.Error>()).type).toBe("validation");
+    const view = await stub.fetch("https://repo/", {
+      headers: await as(OWNER),
+    });
+    expect((await view.json<Repo.View>()).repo.name).toBe("tools");
+
+    // No rename, no directory call.
+    f.calls.length = 0;
+    const described = await patch(await as(OWNER), {
+      name: "tools",
+      description: "Our tools",
+    });
+    expect(described.status).toBe(200);
+    expect(f.calls).toEqual([]);
+  });
+
+  it("takes a front's edit on its caller's seal, and refuses a front's claim for another purpose", async () => {
+    const f = fakes();
+    const { stub } = await repo("private", f);
+    const sealed = (await as(OWNER))["Authorization"]?.slice("Bearer ".length);
+    const front = async (purpose: string): Promise<Record<string, string>> => ({
+      Authorization:
+        "Bearer " +
+        (await testSeal({
+          iss: "api",
+          key: TEST_KEYS.apiPrivate,
+          sub: { kind: "service", purpose, on: sealed ?? "" },
+        })),
+      "Content-Type": "application/json",
+    });
+    const edit = await stub.fetch("https://repo/", {
+      method: "PATCH",
+      headers: await front("collab"),
+      body: JSON.stringify({ description: "from the web" }),
+    });
+    expect(edit.status).toBe(200);
+    expect((await edit.json<Repo.Val>()).description).toBe("from the web");
+    const other = await stub.fetch("https://repo/", {
+      method: "PATCH",
+      headers: await front("reads"),
+      body: JSON.stringify({ description: "not this way" }),
+    });
+    expect(other.status).toBe(401);
+    await other.text();
   });
 
   it("refuses a seal addressed to another Worker", async () => {
