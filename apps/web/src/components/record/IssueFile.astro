@@ -29,7 +29,7 @@ import EventRow from "../collab/EventRow.astro";
 import type { Readme } from "../../lib/api";
 import type { IssueEvent, User } from "../../lib/collab";
 import { fileEntries } from "../../lib/entries";
-import { titleOf } from "../../lib/board-order";
+import { assigneeNames, titleOf } from "../../lib/board-order";
 import { blobPath, commitsPath, plural, repoIssuesPath } from "../../lib/format";
 import { outline } from "../../lib/doc";
 import { nested } from "../../lib/nest";
@@ -71,6 +71,8 @@ const closing = subject.state === "closed" ? comments.findLast((c) => c.author?.
 const doneWhen = /^#{1,6}\s+done when\b/im.test(opening?.markdown ?? "");
 // Children: the open ones first, as on the board; then the done.
 const kids = children !== null ? [...children.items.filter((k) => k.state === "open"), ...children.items.filter((k) => k.state === "closed")] : [];
+// One name for each account the children name (`builder-7` and `ines/builder-7` are one), as the board's lanes.
+const named = assigneeNames(kids.flatMap((k) => k.assignees));
 const done = children?.closed ?? 0;
 const total = children?.total ?? 0;
 // A child's date has passed once it's before today in UTC, as the API reads `past_due`.
@@ -177,7 +179,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
                   {/* Whose it is and when it's due, one piece that wraps whole. */}
                   {(k.assignees.length > 0 || (k.due !== null && k.state === "open")) && (
                     <span class="kid-m small muted">
-                      {k.assignees.map((a, i) => <>{i > 0 && ", "}<Who name={login(a)} size={16} link={false} /></>)}
+                      {[...new Set(k.assignees.map((a) => named.name(a)))].map((a, i) => <>{i > 0 && ", "}<Who name={a} size={16} link={false} /></>)}
                       {k.due !== null && k.state === "open" && <>{k.assignees.length > 0 && " · "}<Due date={k.due} past={k.due < today} /></>}
                     </span>
                   )}
