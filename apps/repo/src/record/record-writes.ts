@@ -154,6 +154,8 @@ function note(
       };
       RecordOps.put(sql, "record_files", file, "noted", who, now);
     }
+    // A new issue can be the parent another names from the top.
+    RecordSql.settleParents(sql);
   });
 }
 
