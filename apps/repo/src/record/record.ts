@@ -149,6 +149,38 @@ interface Summary extends Stored {
   readonly projectActivity: readonly Activity[];
   /** A project page: more commits than PAGE_ACTIVITY (the rest are in its git log). */
   readonly activityMore: boolean;
+  /** Decision files in the page's project and below; null without `decisions:` in the config. */
+  readonly decisions: Decisions | null;
+  /** The viewer's open issues in the page's project and below; null without `issues:`. */
+  readonly issues: Issues | null;
+}
+
+/** A decision file on a page, with its facts (who decided, whether that's known, feedback). */
+interface Decision extends RecordFile {
+  readonly decision: DecisionFacts;
+}
+
+/**
+ * A page's decisions. Open ones are those whose `decided:` is empty, newest first; `forYou` is the
+ * open ones waiting on the viewer: `for:` names them (or names nobody and they administer the
+ * repository), or they asked it (added the file) and someone else has left feedback.
+ */
+interface Decisions {
+  readonly open: readonly Decision[];
+  readonly openTotal: number;
+  readonly forYou: readonly Decision[];
+  /** Most recently decided first, at most DECISIONS_DECIDED; `decidedMore` past them. */
+  readonly decided: readonly Decision[];
+  readonly decidedMore: boolean;
+}
+
+/**
+ * The viewer's open issues: `assignees:` names their login (case aside, an "@" allowed) and
+ * `state:` isn't the closed value. Newest first, at most ASSIGNED; `forYouMore` past them.
+ */
+interface Issues {
+  readonly forYou: readonly RecordFile[];
+  readonly forYouMore: boolean;
 }
 
 /** A project on a page: with how many projects are below it, at any depth. */
@@ -156,9 +188,15 @@ interface ProjectPage extends Project {
   readonly below: number;
 }
 
-/** Who reads a page: a repository admin sees its for-you lines. */
+/**
+ * Who reads a page: a repository admin (`owner`) sees its for-you lines and the decisions `for:`
+ * leaves to nobody; `accountId` and `login` (owner/name for an agent) find what's theirs. Anonymous:
+ * null both.
+ */
 interface Viewer {
   readonly owner: boolean;
+  readonly accountId: Repo.AccountId | null;
+  readonly login: string | null;
 }
 
 type FileKind =
@@ -254,6 +292,12 @@ const PAGE_PROJECTS = 100;
 const PAGE_ACTIVITY = 30;
 const PAGE_COMMENTS = 100;
 const PAGE_FILES = 100;
+/** Open decisions a page lists, decided ones, and the viewer's assigned issues (the gateway's). */
+const DECISIONS_OPEN = 20;
+const DECISIONS_DECIDED = 10;
+const ASSIGNED = 20;
+/** An issue's `state:` that closes it, while issue schemas aren't ported (the gateway's default). */
+const CLOSED_STATE = "done";
 /** History kept per issue file. */
 const HISTORY_KEEP = 50;
 /** Branch tips one pass reads, at most (record.rs MAX_TIPS). */
@@ -283,6 +327,9 @@ export type {
   RecordFile as File,
   RecordFileFull as FileFull,
   DecisionFacts,
+  Decision,
+  Decisions,
+  Issues,
   HistoryEntry,
   Conversation,
   FilesQuery,
@@ -293,6 +340,10 @@ export {
   PAGE_ACTIVITY,
   PAGE_COMMENTS,
   PAGE_FILES,
+  DECISIONS_OPEN,
+  DECISIONS_DECIDED,
+  ASSIGNED,
+  CLOSED_STATE,
   HISTORY_KEEP,
   MAX_TIPS,
   COMPUTE_DELAY_MS,
