@@ -14,7 +14,6 @@ const CEILING: readonly string[] = [
   // main's reach line, which came with the sync from main (2026-12-15).
   // web-collab's, approved by platform-lead (2026-12-15).
   // Added with platform-lead's approval (2026-12-14), for web-home's pages.
-  "code-search",
   // design-head's, on the release pages, approved by platform-lead.
   "uploading-assets",
   "ci-live",

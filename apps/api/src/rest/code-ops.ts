@@ -3,7 +3,7 @@
 // read and resolves the ref.
 //
 // Subrequests: the caller (CALLER_CALLS), then rest's own (BOUNDS.getCommit 4, getProvenance 2,
-// searchCode 5: one a named repository).
+// searchCode and searchCommits 5: one a named repository).
 import * as Code from "@githost/rest/code";
 import * as Commits from "@githost/rest/commits";
 import * as Search from "@githost/rest/search";
@@ -70,6 +70,23 @@ async function searchCode(call: RestCall): Promise<Response> {
       textMatch: (call.request.headers.get("accept") ?? "")
         .split(",")
         .some((t) => t.trim().split(";")[0] === TEXT_MATCH),
+    }),
+  );
+}
+
+/** @route GET /api/v3/search/commits */
+async function searchCommits(call: RestCall): Promise<Response> {
+  const p = call.url.searchParams;
+  const q = p.get("q") ?? "";
+  // Each repository searched is charged, as main's did.
+  const deps = await depsOf(call, { ...READ_METER, cost: Search.chargeOf(q) });
+  return json(
+    await Search.searchCommits(deps, {
+      q,
+      page: p.get("page"),
+      perPage: p.get("per_page"),
+      sort: p.get("sort"),
+      order: p.get("order"),
     }),
   );
 }
@@ -267,4 +284,5 @@ export {
   getReadme,
   listCommits,
   searchCode,
+  searchCommits,
 };

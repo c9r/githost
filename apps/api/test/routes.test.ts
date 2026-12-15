@@ -515,6 +515,10 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
     "/api/v3/search/code",
     "/api/v3/search/code?q=wrap+repo:a/b+repo:a/c+repo:a/d+repo:a/e+repo:a/f",
   ],
+  [
+    "/api/v3/search/commits",
+    "/api/v3/search/commits?q=wrap+repo:a/b+repo:a/c+repo:a/d+repo:a/e+repo:a/f",
+  ],
 ];
 
 const CASES: readonly Case[] = [
@@ -1022,6 +1026,7 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
       "/api/v3/rate_limit": 3,
       "/api/v3/search/code": 3 + Search.BOUNDS.searchCode,
+      "/api/v3/search/commits": 3 + Search.BOUNDS.searchCommits,
       "/api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
       "/api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
     });

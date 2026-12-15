@@ -9,6 +9,7 @@
 // - packs/repack and packs/swap: a Container job's start and end (jobs-ops.ts).
 // - packs/reclaim: reclaim's scan or rewrite, started as a Container job (reclaim-ops.ts).
 // - packs/index: code search's index build, started as a Container job (search/search-ops.ts).
+// - packs/commits: a step of commit search's walk, one engine log page (search/commits-ops.ts).
 // - packs/collect: garbage packs deleted from R2 past their grace, a page at a time (collect-ops.ts).
 // - packs/orphans: packs a job stored and never listed, found a page at a time (orphans-ops.ts).
 import * as ForksSql from "../forks/forks-sql.ts";
@@ -23,6 +24,7 @@ import * as PacksSql from "./packs-sql.ts";
 import * as CollectOps from "./collect-ops.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
+import * as CommitsOps from "../search/commits-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 
 interface PacksReceiveExpireMessage {
@@ -51,6 +53,7 @@ type PacksMessage =
   | PacksSettleMessage
   | CollectOps.CollectMessage
   | OrphansOps.OrphansMessage
+  | Jobs.CommitsMessage
   | Jobs.IndexMessage
   | Jobs.ReclaimMessage
   | Jobs.RepackMessage
@@ -156,6 +159,8 @@ async function receivePacksMessage(
       return ReclaimOps.reclaim(access.context);
     case "packs/index":
       return SearchOps.index(access.context);
+    case "packs/commits":
+      return CommitsOps.walk(access.context);
     case "packs/collect":
       return CollectOps.collect(access.context);
     case "packs/orphans":
@@ -314,6 +319,11 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
   "packs/index": {
     kind: "may-be-dropped",
     why: "A code index build, marked by a push to HEAD's branch or a query that found the index behind: ordered against the pack jobs, one at a time. Lost, its mark stays set and the next job's end, push or query sends it again; only the index's freshness waits. Its one call starts the Container job; a failed start is recorded and marked again, never thrown.",
+    cost: 1,
+  },
+  "packs/commits": {
+    kind: "may-be-dropped",
+    why: "A step of commit search's walk, marked by a push to HEAD's branch, by the step before, or by a query that found the index behind. Lost, its mark stays set, and the next push, or a query once it's overdue, sends it again; only the index's freshness waits. Its one call is the engine's log page; a failure is logged and marked again, never thrown.",
     cost: 1,
   },
   "packs/collect": {

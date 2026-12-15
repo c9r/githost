@@ -8,13 +8,6 @@
 // A page whose gaps are all closed goes to design-head for review.
 
 export const GAPS = {
-  "code-search": {
-    missing: "commit search in one repository (code search is served)",
-    meanwhile:
-      "a repository's Commits search shows no results and says it isn't available yet",
-    closes:
-      "plat-pack (repo's commit index over the engine's log, beside code search)",
-  },
   "uploading-assets": {
     missing:
       "a release's assets still uploading, shown to whoever may write it (repo answers them; the page leaves them out)",

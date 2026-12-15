@@ -697,6 +697,19 @@ function fakeCode(s: Sent): Answer | undefined {
 
 async function fakeRepoService(s: Sent): Promise<Answer> {
   // A code search: each repository's index read, found empty at its indexed commit.
+  if (s.method === "POST" && s.path === "/code/searchCommits")
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        value: {
+          total_count: 0,
+          incomplete_results: false,
+          items: [],
+          indexed: "c".repeat(40),
+        },
+      },
+    };
   if (s.method === "POST" && s.path === "/code/search")
     return {
       status: 200,
