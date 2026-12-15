@@ -332,6 +332,19 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     !readerHeader &&
     !scopedSearch
   ) {
+    // Our JSON reads (pages/-/read/) answer a script, which can't follow a sign-in page: a 401 it
+    // handles (the Activity island goes to sign in itself).
+    if (path.startsWith("/-/read/")) {
+      const res = new Response(
+        JSON.stringify({ message: "Requires authentication" }),
+        {
+          status: 401,
+          headers: { "content-type": "application/json; charset=utf-8" },
+        },
+      );
+      res.headers.set("x-githost-web-subrequests", String(budget.used));
+      return res;
+    }
     const back = path + ctx.url.search;
     const res = ctx.redirect(
       `/signin${back === "/" ? "" : `?next=${encodeURIComponent(back)}`}`,

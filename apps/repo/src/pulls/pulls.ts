@@ -117,8 +117,10 @@ interface PullStored extends PullDef, Repo.Versioned {
   readonly reviewComments: number;
   /** 1 at opening, one more each time the head moves ("revision N"). */
   readonly revision: number;
-  /** Read by GET /pulls/:n only (null in lists). */
+  /** Read by GET /pulls/:n only (null in lists): the newest 20 (provenance-sql.ts MAX_PULL_SESSIONS). */
   readonly sessions: readonly PullSession[] | null;
+  /** How many sessions the pull has been given, all told, beside `sessions`; null in lists. */
+  readonly sessionsTotal: number | null;
 }
 
 /** A pull as GET /pulls lists it: its stored part, and where it stands in its base's queue. */
