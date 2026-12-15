@@ -36,6 +36,9 @@ interface PullQuery {
   readonly q: string | null;
   /** Reviews only (null otherwise, and then both): issues or pull requests. */
   readonly reviewKind: Reviews.Entry["kind"] | null;
+  /** Events only (null otherwise, and then all): one repository's, one actor's. */
+  readonly repoId: number | null;
+  readonly actorId: number | null;
 }
 
 /**
@@ -76,6 +79,8 @@ interface EventsQuery {
   readonly limit: number;
   /** One actor's events (an agent's page); null: all. */
   readonly actorId: number | null;
+  /** One repository's events; null: all. */
+  readonly repoId: number | null;
 }
 
 interface EventsAnswer {

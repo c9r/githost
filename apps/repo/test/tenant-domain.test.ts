@@ -1811,6 +1811,34 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
   });
 
+  it("filters events and the tail to one repository or one actor", async () => {
+    const t = await fill();
+    const kinds = async (q: string): Promise<string[]> =>
+      eventsOf(
+        await ok(t, "GET", "/feed/events?" + q, as("member")),
+      ).events.map((e) => e.kind);
+    expect(await kinds("repoId=" + String(REPOS.orgRepo))).toEqual([
+      "pulls.opened",
+      "issues.commented",
+      "issues.opened",
+    ]);
+    expect(await kinds("repoId=" + String(REPOS.orgRepo + 999))).toEqual([]);
+    expect(
+      await kinds(
+        "repoId=" + String(REPOS.orgRepo) + "&actorId=" + String(A.person),
+      ),
+    ).toEqual(["pulls.opened", "issues.opened"]);
+    const tail = eventsOf(
+      await ok(
+        t,
+        "GET",
+        "/feed/pull?kind=events&after=1&actorId=" + String(A.member),
+        as("member"),
+      ),
+    );
+    expect(tail.events.map((e) => e.kind)).toEqual(["issues.commented"]);
+  });
+
   it("answers a cursor past a full scan that found nothing the reader sees, never a false end", async () => {
     const t = tenantName("org");
     // 2,100 events on org's private repository: the stranger sees none of them.
