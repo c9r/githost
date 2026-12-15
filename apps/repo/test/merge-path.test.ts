@@ -9,6 +9,7 @@ import type {
 } from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
 import * as MergeActor from "../src/merge/merge-actor.ts";
+import * as MergeQueueSql from "../src/merge-queue/merge-queue-sql.ts";
 import { computeNow } from "../src/merge/merge-compute.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
 import { MAX_CONFLICT_PATHS } from "../src/merge/merge.ts";
@@ -24,11 +25,13 @@ import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import { pathGate, type PathScope } from "../src/repo/path-gate.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import type * as Reach from "../src/tenant/reach/reach.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { unusedForks } from "./fixtures/forks-port.ts";
 import * as ForksSql from "../src/forks/forks-sql.ts";
 import {
   AGENT,
+  OTHER,
   OWNER,
   acting,
   queued,
@@ -755,6 +758,35 @@ describe("MergePath", () => {
     if (!out.ok) expect(out.message).toMatch(/src\/x\.ts/);
   });
 
+  it("refuses a path-limited caller the queue for a change outside its grant, and asks nothing of a full writer", async () => {
+    const gate = (scopes: PathScope[]) =>
+      pathGate(scopes, "write", (ref) => ref === "refs/heads/main", false);
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged(), {
+        ...CLEAN,
+        paths: { paths: ["docs/a.md", "src/x.ts"], truncated: false },
+      });
+      const n = openPull(w.access);
+      return {
+        docs: await MergePath.queuePathsRefusal(
+          w.access,
+          gate([{ source: "helper's grant", paths: ["docs/"] }]),
+          n,
+        ),
+        both: await MergePath.queuePathsRefusal(
+          w.access,
+          gate([{ source: "helper's grant", paths: ["docs/", "src/"] }]),
+          n,
+        ),
+        full: await MergePath.queuePathsRefusal(w.access, gate([]), n),
+      };
+    });
+    expect(out.docs).toMatchObject({ ok: false, status: 403, type: "paths" });
+    expect(out.docs?.message).toMatch(/src\/x\.ts/);
+    expect(out.both).toBeNull();
+    expect(out.full).toBeNull();
+  });
+
   it("refuses a base with no branch, before the engine (the gate's blocker)", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base, () => merged());
@@ -767,6 +799,79 @@ describe("MergePath", () => {
     expect(out.r).toMatchObject({ ok: false, status: 405 });
     expect(out.calls).toBe(0);
     expect(out.tenant).toEqual([]);
+  });
+
+  it("merge/auto doesn't queue a path-limited enabler's change outside its grant: auto-merge turns off with why", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged(), {
+        ...CLEAN,
+        paths: { paths: ["docs/a.md", "src/x.ts"], truncated: false },
+      });
+      const limited: Reach.RoleAnswer = {
+        role: "write",
+        epoch: 1,
+        refs: [],
+        paths: [{ accountId: OTHER, login: "helper", patterns: ["docs/"] }],
+        hooks: false,
+        grantVersion: null,
+        grant: null,
+        teams: [],
+      };
+      const { context } = w.access;
+      const access: Repo.ContextAccess = {
+        ...w.access,
+        context: {
+          ...context,
+          ports: {
+            ...context.ports,
+            tenant: { ...context.ports.tenant, role: async () => limited },
+          },
+        },
+      };
+      ProtectionSql.put(
+        context.sql,
+        "main",
+        {
+          ...Protection.MIGRATED,
+          reviews: null,
+          mergeQueue: {
+            timeout: 60,
+            grouping: "ALLGREEN",
+            maxBuild: 5,
+            maxMerge: 5,
+            minMerge: 1,
+            minWait: 0,
+            method: "SQUASH",
+          },
+        },
+        OWNER,
+        T0,
+      );
+      const n = openPull(access);
+      MergeSql.putAutoMerge(
+        context.sql,
+        n,
+        {
+          method: "squash",
+          commitTitle: null,
+          commitMessage: null,
+          enabledBy: { accountId: OTHER, ownerId: null },
+        },
+        T0,
+      );
+      await MergeActor.receive(
+        { context: access.context },
+        { type: "merge/auto", number: n },
+      );
+      return {
+        entry: MergeQueueSql.selectEntry(context.sql, n),
+        auto: MergeSql.selectAutoMerge(context.sql, n),
+        dry: w.calls.map((c) => c.action),
+      };
+    });
+    expect(out.entry).toBeUndefined();
+    expect(out.auto).toBeNull();
+    expect(out.dry).toEqual(["mergeability"]);
   });
 
   it("merge/auto merges as the enabler once the gate passes", async () => {

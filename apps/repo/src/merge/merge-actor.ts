@@ -127,6 +127,26 @@ async function receiveMergeAuto(
     if (queued === null) return;
     const enabler = await enablerOf(access, message.number, pull.baseRef, now);
     if (enabler === null) return;
+    // The enabler queues only what their path grants cover, as PUT /pulls/:n/queue checks it.
+    const paths = await MergePath.queuePathsRefusal(
+      access,
+      enabler.paths,
+      message.number,
+    );
+    if (paths !== null) {
+      if (paths.type === "paths")
+        MergeOps.autoMergeRefused(
+          access,
+          message.number,
+          { refused: "paths", reason: paths.message },
+          Date.now(),
+        );
+      else
+        console.info(
+          `merge/auto: pull ${String(message.number)} waits: ${paths.message}`,
+        );
+      return;
+    }
     try {
       MergeQueueOps.enqueue(
         access,
@@ -234,7 +254,7 @@ const mergePolicies: Queue.Policies<MergeMessage> = {
   },
   "merge/auto": {
     kind: "may-be-dropped",
-    why: "Queued when a pull with auto-merge may have become mergeable (a check, a review, a compute), coalesced by its mark: a lost attempt waits for the next such cause. can() as the enabler 1, then MergePath's ≤9 (merge-path.ts).",
+    why: "Queued when a pull with auto-merge may have become mergeable (a check, a review, a compute), coalesced by its mark: a lost attempt waits for the next such cause. can() as the enabler 1, then MergePath's ≤9 (merge-path.ts), or on a queue's base the path check's ≤2 (forks/lend, the dry run).",
     cost: 10,
   },
   "merge/sweep": {
