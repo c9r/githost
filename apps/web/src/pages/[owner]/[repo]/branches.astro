@@ -5,8 +5,8 @@
  * and whether it merges only by pull request. Then the branches deleted in the last 90 days, whose
  * tips are still kept (docs/api/archived-refs.md): who deleted each and when, until when it can be
  * restored, its history, and Restore… (`?confirm=restore&archive=`, posting here; lib/restore.ts).
- * The repository (2 calls), then a page of branches; the deleted branches wait on repo's kept tips
- * (gap kept-tips).
+ * The repository (2 calls), then a page of branches and, on repo's kept tips, a page of deleted
+ * branches and the people who deleted them (2, lib/repo/kept.ts); a restore is 1 more.
  */
 import Button from "../../../components/Button.astro";
 import Flash from "../../../components/Flash.astro";
@@ -24,8 +24,8 @@ import Layout from "../../../layouts/Layout.astro";
 import { branchesPath, cloneUrl, commitPath, commitsPath, comparePath, longDate, plural, pullPath, refLogPath, refName, repoParam, treePath } from "../../../lib/format";
 import { viewerCan } from "../../../lib/can";
 import { flash, load } from "../../../lib/page";
-import { keptTip, RESTORE_WINDOW_DAYS, type Refusal } from "../../../lib/restore";
-import { gap } from "../../../lib/gaps";
+import { keptTip, restoreAction, RESTORE_WINDOW_DAYS, type Refusal } from "../../../lib/restore";
+import { readDeleted, repoRestore } from "../../../lib/repo/kept";
 import { repoPage } from "../../../lib/repo/page";
 import type { ArchivedRef, Kind } from "../../../lib/api";
 
@@ -39,16 +39,17 @@ const repo = found.detail;
 const code = await Astro.locals.services.code();
 const list = await load(Astro, () => code.branches(name, { page: pageNo }));
 if (list instanceof Response) return list;
-// Until repo reads kept tips, no branch shows as deleted, and none can be restored.
-const deleted = gap("kept-tips", { items: [] as ArchivedRef[], next: null as string | null });
 const canWrite = viewerCan(repo, "contents:write");
 let refusal: Refusal | null = null;
 if (Astro.request.method === "POST") {
   if (!canWrite) return Astro.rewrite("/404");
-  // Nothing to restore until repo restores kept tips.
-  const r = gap("kept-tips", { refusal: { status: 404, text: "Restoring a branch isn't available yet." } as Refusal });
+  const done = (_to: string, note: string) => `${branchesPath(name)}?${new URLSearchParams({ done: note })}`;
+  const r = await restoreAction(repoRestore(Astro.locals.services, found.repoId), name, await Astro.request.formData(), done, canWrite);
+  if ("redirect" in r) return Astro.redirect(r.redirect, 303);
   refusal = r.refusal;
 }
+const deleted = await load(Astro, () => readDeleted(Astro.locals.services, found.repoId, deletedBefore));
+if (deleted instanceof Response) return deleted;
 const here = (extra: Record<string, string> = {}) => {
   const p = new URLSearchParams();
   if (pageNo > 1) p.set("page", String(pageNo));
