@@ -27,9 +27,6 @@
         "peeled": "1111111111111111111111111111111111111111"
       }
     ],
-    "capabilities": [
-      "atomic",
-      "push-options"
-    ]
+    "capabilities": ["atomic", "push-options"]
   }
 }

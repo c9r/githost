@@ -7,16 +7,12 @@
         "name": "widgets"
       },
       "protocol": 2,
-      "wants": [
-        "9999999999999999999999999999999999999999"
-      ],
+      "wants": ["9999999999999999999999999999999999999999"],
       "haves": [],
       "shallow": [],
       "deepen": null,
       "deepenSince": null,
-      "deepenNot": [
-        "nope"
-      ],
+      "deepenNot": ["nope"],
       "filter": null,
       "done": true,
       "caps": []
