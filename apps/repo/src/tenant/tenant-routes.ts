@@ -462,7 +462,8 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/feed/agents",
     accepts: [principal],
     subrequests: 1,
-    summary: "Per-agent activity counts, for the owner's agents page.",
+    summary:
+      "Per-agent activity counts, for the agents page: the owner's, and an org's members' (read-only).",
   },
   // reviews
   {

@@ -3715,7 +3715,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     await bad.text();
   });
 
-  it("counts the owner's agents' events, pushes and grants at any Tenant, for the owner only", async () => {
+  it("counts the owner's agents' events, pushes and grants at any Tenant, for whoever's inside", async () => {
     const t = tenantName("person");
     await deliver(t, { kind: "repo", id: REPOS.personRepo }, [
       {
@@ -3800,6 +3800,14 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect((await call(t, "GET", "/feed/agents", as("stranger"))).status).toBe(
       404,
     );
+    // An org's members read its agents' page, as they read its people; outside it, nothing.
+    const org = tenantName("org");
+    expect(await ok(org, "GET", "/feed/agents", as("member"))).toMatchObject({
+      agents: [{ agentId: A.orgAgent, events: 0 }],
+    });
+    const outside = await call(org, "GET", "/feed/agents", as("stranger"));
+    expect(outside.status).toBe(404);
+    await outside.text();
   });
 });
 
