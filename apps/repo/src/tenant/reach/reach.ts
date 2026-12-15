@@ -404,11 +404,28 @@ interface InvitationsQuery {
   readonly repoId?: number;
 }
 
+/** An invitation as GET /reach/invitations lists it: whether the viewer may answer it. */
+interface InvitationListed extends Invitation {
+  /**
+   * The viewer accepts or declines it: the invitee itself, the person who owns an invited agent, or
+   * an owner of the organization that owns it.
+   */
+  readonly answerable: boolean;
+}
+
+/** Most organizations owning invited agents that one GET /reach/invitations asks about (1 each). */
+const MAX_OWNING_ORGS_ASKED = 4;
+
 interface InvitationsAnswer {
   /** The first 100 by id the viewer may see. */
-  readonly invitations: readonly Invitation[];
+  readonly invitations: readonly InvitationListed[];
   /** Whether more the viewer may see follow (the list isn't paged: answer or withdraw some). */
   readonly more: boolean;
+  /**
+   * Whether some invited agents' organizations went unasked (past MAX_OWNING_ORGS_ASKED, or past
+   * the directory's lookup): an owner of one of those may be missing its agents' invitations here.
+   */
+  readonly omitted: boolean;
 }
 
 /** `POST /reach/teams`: a new team; the Tenant picks its id. */
@@ -443,6 +460,7 @@ export type {
   UsersAnswer,
   InvitationsQuery,
   InvitationsAnswer,
+  InvitationListed,
   Role,
   MemberRole,
   RoleQuery,
@@ -485,6 +503,7 @@ export {
   MAX_ROLES_ACCOUNTS,
   MAX_ROLES_REPOS,
   MAX_WHICH,
+  MAX_OWNING_ORGS_ASKED,
   ROLES,
   isRole,
 };

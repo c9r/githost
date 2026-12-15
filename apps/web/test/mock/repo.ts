@@ -3257,6 +3257,7 @@ const TENANTS: Record<
             paths: null,
             invitedBy: 101,
             createdAt: now - 2 * H,
+            answerable: false,
             expiresAt: now + 7 * 24 * H,
           },
           // ada's agent builder-1's, which only a person could accept; and scout's, an agent
@@ -3271,6 +3272,7 @@ const TENANTS: Record<
             paths: null,
             invitedBy: 102,
             createdAt: now - H,
+            answerable: true,
             expiresAt: now + 7 * 24 * H,
           },
           {
@@ -3283,6 +3285,7 @@ const TENANTS: Record<
             paths: null,
             invitedBy: 101,
             createdAt: now - H,
+            answerable: false,
             expiresAt: now + 7 * 24 * H,
           },
           // atlas's: builder-1 to write (ada answers for it), and hopper to read (not hers).
@@ -3294,6 +3297,7 @@ const TENANTS: Record<
             role: "write",
             invitedBy: 102,
             createdAt: now - 3 * H,
+            answerable: true,
             expiresAt: now + 4 * 24 * H,
           },
           {
@@ -3304,6 +3308,7 @@ const TENANTS: Record<
             role: "read",
             invitedBy: 101,
             createdAt: now - 3 * H,
+            answerable: false,
             expiresAt: now + 4 * 24 * H,
           },
         ].filter(
@@ -3314,6 +3319,7 @@ const TENANTS: Record<
               String(x.repoId) === url.searchParams.get("repoId")),
         ),
         more: false,
+        omitted: false,
       });
     // An accepted repository invitation leaves no member behind (204).
     if (method === "POST" && url.pathname === "/reach/invitations/10/accept")

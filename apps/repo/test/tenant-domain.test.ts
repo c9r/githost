@@ -2419,6 +2419,127 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     });
   });
 
+  describe("an org's agent invited elsewhere: the org's owners answer for it", () => {
+    const lab = 510;
+
+    /** stranger's repository, and an invitation there for org's agent, its owner in the directory. */
+    async function invited(): Promise<number> {
+      await applyDirectory(env.directory);
+      await env.directory.batch([
+        env.directory
+          .prepare(
+            "INSERT OR REPLACE INTO accounts (id, login, login_lc, type, created_at) VALUES (?, 'octo-org', 'octo-org', 'Organization', 1)",
+          )
+          .bind(A.org),
+        env.directory
+          .prepare(
+            "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'octo-bot', 'octo-bot')",
+          )
+          .bind(A.orgAgent, A.org),
+        env.directory
+          .prepare(
+            "INSERT OR REPLACE INTO id_blocks (b, owner_id) VALUES (?, ?)",
+          )
+          .bind(blockOf(A.orgAgent), A.org),
+      ]);
+      await deliver(home(), { kind: "account", id: A.stranger }, [
+        created("stranger", "User", null),
+      ]);
+      await deliver(home(), { kind: "repo", id: lab }, [
+        {
+          type: "repo/created",
+          seq: 1,
+          at: 0,
+          repoId: lab,
+          name: "lab",
+          ownerId: A.stranger,
+          visibility: "private",
+        },
+      ]);
+      const made = await ok(
+        home(),
+        "POST",
+        "/reach/invitations",
+        as("stranger"),
+        {
+          kind: "repo",
+          repoId: lab,
+          inviteeId: A.orgAgent,
+          role: "write",
+          refs: null,
+          paths: null,
+        },
+      );
+      return Number(Reflect.get(Object(made), "inviteId"));
+    }
+
+    it("lists it to an owner of the org as answerable, and not to a member", async () => {
+      const inviteId = await invited();
+      expect(
+        await ok(home(), "GET", "/reach/invitations", as("person")),
+      ).toEqual({
+        invitations: [
+          expect.objectContaining({
+            inviteId,
+            inviteeId: A.orgAgent,
+            answerable: true,
+          }),
+        ],
+        more: false,
+        omitted: false,
+      });
+      expect(
+        await ok(home(), "GET", "/reach/invitations", as("member")),
+      ).toEqual({ invitations: [], more: false, omitted: false });
+      // The inviter sees it as the Tenant's owner, and doesn't answer for the agent.
+      expect(
+        await ok(home(), "GET", "/reach/invitations", as("stranger")),
+      ).toMatchObject({
+        invitations: [{ inviteId, answerable: false }],
+      });
+    });
+
+    it("lets an owner of the org accept for it, and refuses a member", async () => {
+      const inviteId = await invited();
+      const path = "/reach/invitations/" + String(inviteId);
+      const refused = await call(
+        home(),
+        "POST",
+        path + "/accept",
+        as("member"),
+      );
+      expect(refused.status).toBe(403);
+      await ok(home(), "POST", path + "/accept", as("person"));
+      // The grant is the agent's.
+      const roles = await runInDurableObject(
+        env.TenantDomain.getByName(home()),
+        (_: TenantDomain, state: DurableObjectState) =>
+          state.storage.sql
+            .exec<{ role: string }>(
+              "SELECT role FROM access WHERE repo_id = ? AND account_id = ?",
+              lab,
+              A.orgAgent,
+            )
+            .toArray()
+            .map((r) => r.role),
+      );
+      expect(roles).toEqual(["write"]);
+    });
+
+    it("lets an owner of the org decline for it", async () => {
+      const inviteId = await invited();
+      await ok(
+        home(),
+        "DELETE",
+        "/reach/invitations/" + String(inviteId),
+        as("person"),
+      );
+      expect(
+        await ok(home(), "GET", "/reach/invitations", as("stranger")),
+      ).toMatchObject({ invitations: [] });
+    });
+  });
+
   it("lists a person's repositories at their home: every one to them and their agents, what a viewer can see to anyone else", async () => {
     const at = tenantName("person");
     // A private repository of the person's, and a direct grant at org's (told to their home).
@@ -3662,13 +3783,16 @@ describe("the feed and reviews, as a reader sees them", () => {
           kind: "org",
           inviteeId: A.stranger,
           invitedBy: A.person,
+          answerable: true,
         }),
       ],
       more: false,
+      omitted: false,
     });
     expect(await ok(t, "GET", "/reach/invitations", as("member"))).toEqual({
       invitations: [],
       more: false,
+      omitted: false,
     });
   });
 
@@ -3732,9 +3856,14 @@ describe("the feed and reviews, as a reader sees them", () => {
     const mine = await ok(t, "GET", "/reach/invitations", as("stranger"));
     expect(mine).toEqual({
       invitations: [
-        expect.objectContaining({ inviteId: 10000, inviteeId: A.stranger }),
+        expect.objectContaining({
+          inviteId: 10000,
+          inviteeId: A.stranger,
+          answerable: true,
+        }),
       ],
       more: false,
+      omitted: false,
     });
     const all: unknown = await ok(t, "GET", "/reach/invitations", as("person"));
     expect(Reflect.get(Object(all), "more")).toBe(true);
