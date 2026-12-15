@@ -1498,6 +1498,146 @@ describe("an ownerless organization", () => {
   });
 });
 
+describe("sources: what a home reads, told by each Tenant in order", () => {
+  beforeEach(async () => {
+    await buildWorld();
+    // stranger's home: the world builds only person's and org's.
+    await ok(tenantName("stranger"), "POST", "/", auth("construct"), {
+      tenantId: A.stranger,
+      kind: "User",
+      firstOwner: null,
+    });
+  });
+
+  const org = (): string => tenantName("org");
+  const home = (): string => tenantName("stranger");
+  const views: Caller = {
+    kind: "service",
+    iss: "repo",
+    purpose: "views",
+    for: null,
+  };
+
+  /** The org's queued deliveries, run now. */
+  async function drainOrg(): Promise<void> {
+    await runInDurableObject(
+      env.TenantDomain.getByName(org()),
+      async (instance: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        await instance.alarm();
+      },
+    );
+  }
+
+  const sources = (): Promise<unknown> =>
+    ok(home(), "GET", "/views/sources", as("stranger"));
+
+  it("makes an org a source at its new member's home, with the role, and signs it after a miss", async () => {
+    await ok(org(), "POST", "/reach/invitations/1/accept", as("stranger"));
+    expect(await sources()).toEqual({ sources: [] });
+    await drainOrg();
+    expect(await sources()).toEqual({
+      sources: [{ sourceId: A.org, role: "member", sig: null, epoch: 0 }],
+    });
+    await ok(home(), "PUT", "/views/sources/" + String(A.org), as("stranger"), {
+      sig: "s1",
+      epoch: 4,
+    });
+    expect(await sources()).toEqual({
+      sources: [{ sourceId: A.org, role: "member", sig: "s1", epoch: 4 }],
+    });
+    // A role change clears what it signed: the next read asks the org again.
+    await ok(
+      org(),
+      "PUT",
+      "/reach/members/" + String(A.stranger),
+      as("person"),
+      { role: "owner" },
+    );
+    // No drain: the role change delivered it before it answered.
+    expect(await sources()).toEqual({
+      sources: [{ sourceId: A.org, role: "owner", sig: null, epoch: 0 }],
+    });
+    expect(
+      (
+        await call(home(), "PUT", "/views/sources/999", as("stranger"), {
+          sig: "s",
+          epoch: 0,
+        })
+      ).status,
+    ).toBe(404);
+  });
+
+  it("tells the home of a removal before the removal answers", async () => {
+    await ok(org(), "POST", "/reach/invitations/1/accept", as("stranger"));
+    await drainOrg();
+    await ok(
+      org(),
+      "DELETE",
+      "/reach/members/" + String(A.stranger),
+      as("person"),
+    );
+    // No drain: the removal delivered it itself.
+    expect(await sources()).toEqual({ sources: [] });
+  });
+
+  it("makes a direct grant a source with no role, until the last grant goes", async () => {
+    const access =
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.stranger);
+    await ok(org(), "PUT", access, as("person"), { role: "read" });
+    await drainOrg();
+    expect(await sources()).toEqual({
+      sources: [{ sourceId: A.org, role: null, sig: null, epoch: 0 }],
+    });
+    await ok(org(), "DELETE", access, as("person"));
+    await drainOrg();
+    expect(await sources()).toEqual({ sources: [] });
+  });
+
+  it("applies a sender's items once each, in order, and asks for what it missed", async () => {
+    const item = (role: "owner" | "member") => ({
+      kind: "source" as const,
+      accountId: A.stranger,
+      role,
+    });
+    expect(
+      await ok(home(), "POST", "/views/receive", views, {
+        from: 77,
+        first: 2,
+        items: [item("member")],
+      }),
+    ).toEqual({ resendFrom: 1 });
+    expect(
+      await ok(home(), "POST", "/views/receive", views, {
+        from: 77,
+        first: 1,
+        items: [item("member"), item("owner")],
+      }),
+    ).toEqual({ applied: 2 });
+    // A resend of what's applied changes nothing.
+    expect(
+      await ok(home(), "POST", "/views/receive", views, {
+        from: 77,
+        first: 1,
+        items: [item("member")],
+      }),
+    ).toEqual({ applied: 2 });
+    expect(await sources()).toEqual({
+      sources: [{ sourceId: 77, role: "owner", sig: null, epoch: 0 }],
+    });
+    // Only repo's views claim delivers.
+    expect(
+      (
+        await call(home(), "POST", "/views/receive", as("stranger"), {
+          from: 77,
+          first: 3,
+          items: [],
+        })
+      ).status,
+    ).toBe(401);
+  });
+});
+
 describe("acceptance's grants in bulk", () => {
   beforeEach(buildWorld);
 
@@ -1590,6 +1730,8 @@ describe("the feed and reviews, as a reader sees them", () => {
       authorId: A.person,
       involved: [],
       updatedAt: T0 + seq,
+      comments: 0,
+      pull: null,
       ...over,
     },
   });
@@ -1615,7 +1757,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     if (!Array.isArray(reviews)) throw new Error("not a reviews answer");
     return {
       reviews: reviews.filter(
-        (e): e is Reviews.Entry => typeof e === "object" && e !== null,
+        (e): e is Reviews.Listed => typeof e === "object" && e !== null,
       ),
       cursor: typeof cursor === "string" ? cursor : null,
     };
@@ -1667,6 +1809,34 @@ describe("the feed and reviews, as a reader sees them", () => {
       events: [],
       cursor: null,
     });
+  });
+
+  it("filters events and the tail to one repository or one actor", async () => {
+    const t = await fill();
+    const kinds = async (q: string): Promise<string[]> =>
+      eventsOf(
+        await ok(t, "GET", "/feed/events?" + q, as("member")),
+      ).events.map((e) => e.kind);
+    expect(await kinds("repoId=" + String(REPOS.orgRepo))).toEqual([
+      "pulls.opened",
+      "issues.commented",
+      "issues.opened",
+    ]);
+    expect(await kinds("repoId=" + String(REPOS.orgRepo + 999))).toEqual([]);
+    expect(
+      await kinds(
+        "repoId=" + String(REPOS.orgRepo) + "&actorId=" + String(A.person),
+      ),
+    ).toEqual(["pulls.opened", "issues.opened"]);
+    const tail = eventsOf(
+      await ok(
+        t,
+        "GET",
+        "/feed/pull?kind=events&after=1&actorId=" + String(A.member),
+        as("member"),
+      ),
+    );
+    expect(tail.events.map((e) => e.kind)).toEqual(["issues.commented"]);
   });
 
   it("answers a cursor past a full scan that found nothing the reader sees, never a false end", async () => {
@@ -1751,6 +1921,68 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toEqual([1]);
   });
 
+  it("lists only pull requests or only issues, with a pull's own state and the reader's role", async () => {
+    const t = tenantName("org");
+    const pull: Reviews.Pull = {
+      baseRef: "main",
+      draft: true,
+      reviewState: "changes_requested",
+      mergeable: "conflicting",
+      waitingOn: { kind: "author", accounts: [A.person] },
+      additions: 12,
+      deletions: 3,
+      changedFiles: 2,
+    };
+    await deliver(t, orgStream, [
+      review(2, 1, { kind: "issue", comments: 4 }),
+      review(3, 2, { pull, comments: 1 }),
+    ]);
+    const pulls = reviewsOf(
+      await ok(t, "GET", "/reviews?kind=pull", as("member")),
+    );
+    expect(pulls.reviews).toEqual([
+      expect.objectContaining({
+        number: 2,
+        kind: "pull",
+        comments: 1,
+        pull,
+        role: "read",
+      }),
+    ]);
+    const issues = reviewsOf(
+      await ok(t, "GET", "/reviews?kind=issue", as("member")),
+    );
+    expect(issues.reviews).toEqual([
+      expect.objectContaining({
+        number: 1,
+        kind: "issue",
+        comments: 4,
+        pull: null,
+      }),
+    ]);
+    expect(
+      (await call(t, "GET", "/reviews?kind=epic", as("member"))).status,
+    ).toBe(400);
+  });
+
+  it("lists an invitee's own pending invitations at the org, and no one else's", async () => {
+    const t = tenantName("org");
+    const mine = await ok(t, "GET", "/reach/invitations", as("stranger"));
+    expect(mine).toEqual({
+      invitations: [
+        expect.objectContaining({
+          inviteId: 1,
+          kind: "org",
+          inviteeId: A.stranger,
+          invitedBy: A.person,
+        }),
+      ],
+    });
+    expect(await ok(t, "GET", "/reach/invitations", as("member"))).toEqual({
+      invitations: [],
+    });
+  });
+
   it("counts the owner's agents' events, for the owner only", async () => {
     const t = tenantName("person");
     await deliver(t, { kind: "repo", id: REPOS.personRepo }, [
@@ -1826,7 +2058,7 @@ describe("retention", () => {
     const queued = await inOrg((sql) =>
       sql
         .exec<{ type: string; scheduled: number }>(
-          "SELECT type, scheduled FROM actor_queue",
+          "SELECT type, scheduled FROM actor_queue WHERE type LIKE 'retention/%'",
         )
         .toArray(),
     );
@@ -1872,6 +2104,8 @@ describe("retention", () => {
           authorId: A.person,
           involved: [],
           updatedAt: old,
+          comments: 0,
+          pull: null,
         },
       },
       {
@@ -1887,6 +2121,8 @@ describe("retention", () => {
           authorId: A.person,
           involved: [],
           updatedAt: old,
+          comments: 0,
+          pull: null,
         },
       },
     ]);
@@ -1901,7 +2137,9 @@ describe("retention", () => {
         .toArray()
         .map((r) => r.title),
       queued: sql
-        .exec<{ type: string }>("SELECT type FROM actor_queue")
+        .exec<{ type: string }>(
+          "SELECT type FROM actor_queue WHERE type LIKE 'retention/%'",
+        )
         .toArray()
         .map((r) => r.type),
     }));
@@ -1965,7 +2203,9 @@ describe("retention", () => {
         .toArray()
         .map((r) => r.lowSeq),
       queued: sql
-        .exec<{ type: string }>("SELECT type FROM actor_queue")
+        .exec<{ type: string }>(
+          "SELECT type FROM actor_queue WHERE type LIKE 'retention/%'",
+        )
         .toArray()
         .map((r) => r.type),
     }));
@@ -2112,6 +2352,112 @@ describe("the fed-views pull, and the reader's signature", () => {
     expect(
       (await call(t(), "GET", "/feed/pull?kind=teams", as("member"))).status,
     ).toBe(400);
+  });
+});
+
+describe("team mentions, expanded live", () => {
+  beforeEach(buildWorld);
+
+  const t = (): string => tenantName("org");
+  const notify: Caller = {
+    kind: "service",
+    iss: "repo",
+    purpose: "teams",
+    for: null,
+  };
+
+  async function team(slug: string): Promise<string> {
+    const made = await ok(t(), "POST", "/reach/teams", as("person"), {
+      slug,
+      name: slug,
+    });
+    return String(Reflect.get(Object(made), "teamId"));
+  }
+
+  it("answers a team's members as they stand, a member who just joined included", async () => {
+    const core = await team("core");
+    await team("empty");
+    expect(
+      await ok(t(), "POST", "/reach/teams/expand", notify, {
+        slugs: ["core", "empty", "nobody"],
+      }),
+    ).toEqual({
+      teams: [
+        { slug: "core", teamId: Number(core), members: [], truncated: false },
+        {
+          slug: "empty",
+          teamId: Number(core) + 1,
+          members: [],
+          truncated: false,
+        },
+      ],
+    });
+    // Joined, then mentioned at once: the next expansion has them, with nothing to wait for.
+    await ok(
+      t(),
+      "PUT",
+      "/reach/teams/" + core + "/members/" + String(A.member),
+      as("person"),
+    );
+    expect(
+      await ok(t(), "POST", "/reach/teams/expand", notify, { slugs: ["core"] }),
+    ).toEqual({
+      teams: [
+        {
+          slug: "core",
+          teamId: Number(core),
+          members: [A.member],
+          truncated: false,
+        },
+      ],
+    });
+  });
+
+  it("answers at most 100 members a team, truncated, and refuses more than 16 teams", async () => {
+    const big = await team("big");
+    // 101 members, written directly: the routes would take 202 calls to make them.
+    await runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      (_i: unknown, state: DurableObjectState) => {
+        for (let i = 1; i <= 101; i++) {
+          state.storage.sql.exec(
+            "INSERT INTO members (account_id, role) VALUES (?, 'member')",
+            9000 + i,
+          );
+          state.storage.sql.exec(
+            "INSERT INTO team_members (team_id, account_id) VALUES (?, ?)",
+            Number(big),
+            9000 + i,
+          );
+        }
+      },
+    );
+    const answer: unknown = await ok(
+      t(),
+      "POST",
+      "/reach/teams/expand",
+      notify,
+      {
+        slugs: ["big"],
+      },
+    );
+    const teams: unknown = Reflect.get(Object(answer), "teams");
+    if (!Array.isArray(teams)) throw new Error("not an expansion");
+    const only: unknown = teams[0];
+    expect(only).toMatchObject({ slug: "big", truncated: true });
+    expect(Reflect.get(Object(only), "members")).toHaveLength(100);
+    const tooMany = await call(t(), "POST", "/reach/teams/expand", notify, {
+      slugs: Array.from({ length: 17 }, (_, i) => "t" + String(i)),
+    });
+    expect(tooMany.status).toBe(422);
+    // A principal can't ask: it's notify's.
+    expect(
+      (
+        await call(t(), "POST", "/reach/teams/expand", as("person"), {
+          slugs: ["big"],
+        })
+      ).status,
+    ).toBe(401);
   });
 });
 

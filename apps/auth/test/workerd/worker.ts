@@ -92,6 +92,62 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         owners: asked.filter((id) => owners.includes(Number(id))),
       });
     }
+    // The Tenant's repository listing, from what a test stored (`repos`: {repoId, ownerId}),
+    // filtered by ?ownerId= and paged by ?limit=, the cursor an index.
+    if (request.method === "GET" && url.pathname === "/directory/repos") {
+      const all =
+        (await this.ctx.storage.get<{ repoId: number; ownerId: number }[]>(
+          "repos",
+        )) ?? [];
+      const owner = url.searchParams.get("ownerId");
+      const mine = all.filter(
+        (r) => owner === null || r.ownerId === Number(owner),
+      );
+      const from = Number(url.searchParams.get("cursor") ?? "0");
+      const limit = Number(url.searchParams.get("limit") ?? "100");
+      const page = mine.slice(from, from + limit);
+      const next = from + limit < mine.length ? String(from + limit) : null;
+      return Response.json({ repos: page, next });
+    }
+    // A repository's transfer: the row, as Repo answers it (the fake keeps no row).
+    if (request.method === "POST" && url.pathname === "/transfer")
+      return Response.json(sent.body);
+    // RunnerQueue's enqueue: a job id, or the refusal a test set (`refuse`, a refusal's type; or
+    // `status`, any status), once.
+    if (request.method === "POST" && url.pathname === "/jobs") {
+      if ((await this.ctx.storage.get<boolean>("down")) === true) {
+        await this.ctx.storage.delete("down");
+        return Response.json(
+          { type: "unavailable", message: "The queue is down" },
+          { status: 503 },
+        );
+      }
+      const status = await this.ctx.storage.get<number>("status");
+      if (status !== undefined) {
+        await this.ctx.storage.delete("status");
+        return Response.json(
+          {
+            type: "status-" + String(status),
+            message: "Answered " + String(status),
+          },
+          { status },
+        );
+      }
+      const refusal = await this.ctx.storage.get<string>("refuse");
+      if (refusal !== undefined) {
+        await this.ctx.storage.delete("refuse");
+        return Response.json(
+          { type: refusal, message: "Refused: " + refusal },
+          { status: 409 },
+        );
+      }
+      return Response.json(
+        { jobId: "j" + String(before.length) },
+        {
+          status: 201,
+        },
+      );
+    }
     return new Response(null, { status: 204 });
   }
 }

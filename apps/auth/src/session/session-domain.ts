@@ -1,0 +1,150 @@
+// The session aspect's routes (backend-routing): at an agent's own object its sessions, their goal,
+// role and wake, its runner's token, and what the queue consumers tell it; at an owner's, an agent's
+// compact state as told.
+import { HttpError } from "@githost/lib/http-error";
+import * as Inbound from "@githost/lib/inbound";
+import type * as Account from "../account/account.ts";
+import * as AccountOps from "../account/account-ops.ts";
+import * as SessionOps from "./session-ops.ts";
+
+/** POST /session: start the agent's session (or renew it). */
+async function postSession(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = SessionOps.parseStartBody(await AccountOps.readJson(request));
+  return AccountOps.json(
+    await SessionOps.startSession(access, body, Date.now()),
+    201,
+  );
+}
+
+/** DELETE /session: stop it. */
+async function deleteSession(access: Account.ContextAccess): Promise<Response> {
+  await SessionOps.stopSession(access, Date.now());
+  return new Response(null, { status: 204 });
+}
+
+/** PUT /session/goal. */
+async function putGoal(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = SessionOps.parseGoalBody(await AccountOps.readJson(request));
+  return AccountOps.json(await SessionOps.setGoal(access, body, Date.now()));
+}
+
+/** PUT /session/role. */
+async function putRole(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = SessionOps.parseRoleBody(await AccountOps.readJson(request));
+  return AccountOps.json(await SessionOps.setRole(access, body, Date.now()));
+}
+
+/** POST /session/wake. */
+async function postWake(access: Account.ContextAccess): Promise<Response> {
+  await SessionOps.wakeSession(access);
+  return new Response(null, { status: 204 });
+}
+
+/** POST /session/undo. */
+async function postUndo(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = SessionOps.parseUndoBody(await AccountOps.readJson(request));
+  SessionOps.undoStart(access, body, Date.now());
+  return new Response(null, { status: 204 });
+}
+
+/** GET /session. */
+function getSession(access: Account.ContextAccess): Response {
+  return AccountOps.json(SessionOps.getSession(access));
+}
+
+/** GET /session/list?before=&limit=. */
+function getList(access: Account.ContextAccess, url: URL): Response {
+  return AccountOps.json(SessionOps.listSessions(access, url.searchParams));
+}
+
+/** GET /session/token?session=. */
+async function getToken(
+  access: Account.ContextAccess,
+  url: URL,
+): Promise<Response> {
+  const session = url.searchParams.get("session");
+  if (session === null || session === "" || session.length > 128)
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "session: a session's id",
+    });
+  return AccountOps.json(
+    await SessionOps.sessionToken(access, session, Date.now()),
+  );
+}
+
+/** POST /session/moved: the githost-session-moved message, as its consumer passes it on. */
+async function postMoved(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = await AccountOps.readJson(request);
+  if (!Inbound.isSessionMovedMessage(body))
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "A session/moved message",
+    });
+  await SessionOps.sessionMoved(access, body, Date.now());
+  return new Response(null, { status: 204 });
+}
+
+/** POST /session/wake-check. */
+async function postWakeCheck(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = SessionOps.parseWakeCheckBody(
+    await AccountOps.readJson(request),
+  );
+  return AccountOps.json(await SessionOps.wakeCheck(access, body, Date.now()));
+}
+
+/** POST /session/heard. */
+async function postHeard(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = SessionOps.parseHeardBody(await AccountOps.readJson(request));
+  SessionOps.sessionHeard(access, body);
+  return new Response(null, { status: 204 });
+}
+
+/** PUT /session/listed, at the owner. */
+async function putListed(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = SessionOps.parseListedBody(await AccountOps.readJson(request));
+  SessionOps.putListed(access, body, Date.now());
+  return new Response(null, { status: 204 });
+}
+
+export {
+  deleteSession,
+  getList,
+  getSession,
+  getToken,
+  postHeard,
+  postMoved,
+  postSession,
+  postUndo,
+  postWake,
+  postWakeCheck,
+  putGoal,
+  putListed,
+  putRole,
+};

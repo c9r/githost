@@ -437,6 +437,14 @@ const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
     f: AgentsF.child,
     call: (sent) => CALLS["POST /tree/children"](AgentsF.child, sent),
   },
+  rechain: {
+    f: AgentsF.rechain,
+    call: (sent) => CALLS["POST /tree/rechain"](AgentsF.rechain, sent),
+  },
+  markListed: {
+    f: AgentsF.markListed,
+    call: (sent) => CALLS["PUT /agents/listed"](AgentsF.markListed, sent),
+  },
   code: {
     f: AgentsF.code,
     call: (sent) => CALLS["POST /connector/codes"](AgentsF.code, sent),
@@ -526,6 +534,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   wakeCheck: {
     f: SessionF.wakeCheck,
     call: (sent) => CALLS["POST /session/wake-check"](SessionF.wakeCheck, sent),
+  },
+  listed: {
+    f: SessionF.listed,
+    call: (sent) => CALLS["PUT /session/listed"](SessionF.listed, sent),
   },
   sessionToken: {
     f: SessionF.sessionToken,

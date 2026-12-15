@@ -72,6 +72,7 @@ const ports: Repo.Ports = {
     reserve: () => Promise.reject(new Error("collab ops never reserve")),
     settle: () => Promise.reject(new Error("collab ops never settle")),
     teamIds: () => Promise.resolve([]),
+    expandTeams: () => Promise.resolve([]),
     deliver: () => Promise.reject(new Error("collab ops never deliver")),
     unlist: () => Promise.reject(new Error("collab ops never unlist")),
   },
@@ -86,6 +87,7 @@ const ports: Repo.Ports = {
     codeOwners: () => Promise.resolve({ owner: null, ids: new Map() }),
     logins: async () => new Map(),
     move: () => Promise.reject(new Error("unused")),
+    rename: () => Promise.resolve("renamed" as const),
   },
 };
 

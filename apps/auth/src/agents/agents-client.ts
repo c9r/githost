@@ -149,6 +149,22 @@ async function setCreator(
   await Client.callAccount(access, ref, "PUT", "/creator", { json: body });
 }
 
+/** `PUT /agents/listed`, at the owner: an agent's row in its owner's list (auth `tree`, for the agent). */
+async function markAgentListed(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.ListedMark,
+): Promise<Agents.ListedMarked> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "PUT",
+    "/agents/listed",
+    { json: body },
+  );
+  return response.json<Agents.ListedMarked>();
+}
+
 /** `POST /tree/children`: a creator records a child (auth `tree`). */
 async function addChild(
   access: Client.AccountAccess,
@@ -156,6 +172,17 @@ async function addChild(
   body: Agents.ChildBody,
 ): Promise<void> {
   await Client.callAccount(access, ref, "POST", "/tree/children", {
+    json: body,
+  });
+}
+
+/** `POST /tree/rechain`: a retiring creator moves its child up (auth `tree`, for the creator). */
+async function rechainAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.RechainBody,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/tree/rechain", {
     json: body,
   });
 }
@@ -184,6 +211,8 @@ export {
   createAgent,
   listAgents,
   revokeAccount,
+  markAgentListed,
+  rechainAgent,
   restoreAgent,
   retireAgent,
   setCreator,

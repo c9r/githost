@@ -58,14 +58,15 @@ export const resources: ResourcesOf = (mode) => ({
   queues: {
     producers: [],
     consumers: [
-      // Wakes are worth nothing late: no dead letters.
+      // A failed wake is retried after 2, 10, then 30 s (src/session/session-queue.ts), then
+      // dead-lettered to githost-dead, which logs it; notify's producer re-wakes while nothing takes.
       consumer(
         mode,
         "githost-wake",
         batch("githost-wake"),
         batch("githost-wake"),
         3,
-        undefined,
+        DEAD,
       ),
       consumer(
         mode,

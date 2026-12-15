@@ -26,7 +26,7 @@ async function postVerify(
   request: Request,
 ): Promise<Response> {
   const credential = credentialOf(access);
-  const body = CredentialOps.parseAccountVerifyBody(
+  const body = CredentialOps.parseVerifyBody(
     await AccountOps.readJson(request),
   );
   return AccountOps.json(
@@ -35,6 +35,22 @@ async function postVerify(
       credential,
       now: Date.now(),
     }),
+  );
+}
+
+/**
+ * POST /verify/front: auth's service scope verifying a credential for the front `via` (only auth's
+ * own service claim reaches it). The credential rides in the body; the seal is minted as at /verify.
+ */
+async function postVerifyFront(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = CredentialOps.parseFrontVerifyBody(
+    await AccountOps.readJson(request),
+  );
+  return AccountOps.json(
+    await CredentialOps.verify(access.context, { ...body, now: Date.now() }),
   );
 }
 
@@ -107,7 +123,10 @@ async function postTokens(
   const { caller } = access;
   const issued =
     caller.kind === "claims" && caller.opened.claims.kind === "service";
-  if (!issued) await AccountOps.requireSelfOwnerOrAdmin(access);
+  if (!issued) {
+    AccountOps.requireNotSession(access);
+    await AccountOps.requireSelfOwnerOrAdmin(access);
+  }
   const now = Date.now();
   const body = CredentialOps.parseTokenBody(
     await AccountOps.readJson(request),
@@ -124,6 +143,7 @@ async function deleteToken(
   access: Account.ContextAccess,
   tokenId: string,
 ): Promise<Response> {
+  AccountOps.requireNotSession(access);
   await AccountOps.requireSelfOwnerOrAdmin(access);
   if (CredentialOps.revokeToken(access.context, tokenId, Date.now()))
     await AgentsOps.deliverGrantChange(access, "The token is revoked");
@@ -140,6 +160,7 @@ async function postTokenRotate(
   access: Account.ContextAccess,
   tokenId: string,
 ): Promise<Response> {
+  AccountOps.requireNotSession(access);
   await AccountOps.requireSelfOwnerOrAdmin(access);
   const { rotated, bumped } = await CredentialOps.rotateToken(
     access.context,
@@ -163,4 +184,5 @@ export {
   postTokenRotate,
   postTokens,
   postVerify,
+  postVerifyFront,
 };

@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { HttpError } from "@githost/lib/http-error";
+import {
+  BOUNDS,
+  createComment,
+  createIssue,
+  createLabel,
+  createMilestone,
+  createReaction,
+  editIssue,
+  getIssue,
+} from "../src/issues.ts";
+import { AGENT, KIOSK, MONA, ORIGIN, mona, within, world } from "./fakes.ts";
+
+const status = (n: number) => (e: unknown) =>
+  e instanceof HttpError && e.status === n;
+
+void describe("issues", () => {
+  void it("opens an issue, its assignees' logins (a person, an agent) sent as ids", async () => {
+    const { deps, counts, collabCalls } = world(mona);
+    const i = await createIssue(deps, "mona", "kiosk", {
+      title: "The header overlaps on narrow screens",
+      labels: ["bug", { name: "ui" }],
+      assignees: ["Mona", "mona/helper"],
+    });
+    assert.deepEqual(
+      collabCalls.map((c) => [c.object, c.method, c.path]),
+      [["r" + String(KIOSK), "POST", "/issues"]],
+    );
+    assert.deepEqual(collabCalls[0]?.body, {
+      title: "The header overlaps on narrow screens",
+      labels: ["bug", "ui"],
+      assignees: [MONA, AGENT],
+    });
+    assert.equal(i.number, 1);
+    assert.equal(i.user.login, "mona");
+    assert.equal(i.url, ORIGIN + "/api/v3/repos/mona/kiosk/issues/1");
+    assert.deepEqual(
+      i.labels.map((l) => l.name),
+      ["bug"],
+    );
+    within(counts, BOUNDS.createIssue, 3);
+  });
+
+  void it("refuses a missing title, an unknown login and a bad milestone 422, Repo unasked", async () => {
+    const { deps, counts } = world(mona);
+    await assert.rejects(createIssue(deps, "mona", "kiosk", {}), status(422));
+    await assert.rejects(
+      createIssue(deps, "mona", "kiosk", { title: "t", assignees: ["nobody"] }),
+      status(422),
+    );
+    await assert.rejects(
+      createIssue(deps, "mona", "kiosk", { title: "t", milestone: "one" }),
+      status(422),
+    );
+    assert.equal(counts.repo, 0);
+    await assert.rejects(
+      createIssue(deps, "mona", "nope", { title: "t" }),
+      status(404),
+    );
+  });
+
+  void it("reads and edits an issue: state and state_reason in GitHub's words", async () => {
+    const { deps, collabCalls } = world(mona);
+    const got = await getIssue(deps, "mona", "kiosk", 1);
+    assert.equal(got.title, "The header overlaps on narrow screens");
+    const closed = await editIssue(deps, "mona", "kiosk", 1, {
+      state: "closed",
+      state_reason: "completed",
+      assignees: ["mona"],
+    });
+    assert.equal(closed.state, "closed");
+    assert.equal(closed.state_reason, "completed");
+    assert.deepEqual(collabCalls.at(-1)?.body, {
+      state: "closed",
+      stateReason: "completed",
+      assignees: [MONA],
+    });
+    await assert.rejects(
+      editIssue(deps, "mona", "kiosk", 1, { state: "done" }),
+      status(422),
+    );
+  });
+
+  void it("comments, and reacts to an issue and a comment", async () => {
+    const { deps, collabCalls } = world(mona);
+    const c = await createComment(deps, "mona", "kiosk", 1, {
+      body: "Reproduced on 390 px.",
+    });
+    assert.equal(c.body, "Reproduced on 390 px.");
+    assert.equal(c.issue_url, ORIGIN + "/api/v3/repos/mona/kiosk/issues/1");
+    const r = await createReaction(deps, "mona", "kiosk", "issue-comment", 1, {
+      content: "rocket",
+    });
+    assert.deepEqual([r.content, r.user.login], ["rocket", "mona"]);
+    assert.equal(collabCalls.at(-1)?.path, "/issues/comments/1/reactions");
+    await assert.rejects(
+      createReaction(deps, "mona", "kiosk", "issue", 1, { content: "wave" }),
+      status(422),
+    );
+  });
+
+  void it("makes a label and a milestone", async () => {
+    const { deps, counts } = world(mona);
+    const l = await createLabel(deps, "mona", "kiosk", {
+      name: "needs-human",
+      color: "#fbca04",
+    });
+    assert.deepEqual([l.name, l.color], ["needs-human", "fbca04"]);
+    within(counts, BOUNDS.createLabel, 2);
+    const m = await createMilestone(deps, "mona", "kiosk", {
+      title: "v0.2",
+    });
+    assert.deepEqual([m.number, m.title, m.creator.login], [1, "v0.2", "mona"]);
+  });
+});

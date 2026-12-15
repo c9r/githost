@@ -28,6 +28,12 @@ interface InboundWakeMessage {
   readonly authors: readonly number[];
   /** Why it's waiting ("message", "mention", …): each may carry its own rule for who may wake it. */
   readonly reasons: readonly string[];
+  /**
+   * Authors of what waits who can write where the agent can too (teammates, program design.md "Who
+   * may reach whose agent"): any one wakes it, as its tree does. Absent from a producer that doesn't
+   * judge it yet (at most WAKE_AUTHORS).
+   */
+  readonly writers?: readonly number[] | undefined;
   /** The Inbox's clock when it found nothing taking. */
   readonly at: number;
 }
@@ -115,7 +121,11 @@ function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
     Array.isArray(v["authors"]) &&
     v["authors"].length <= WAKE_AUTHORS &&
     v["authors"].every(isId) &&
-    isStrings(v["reasons"])
+    isStrings(v["reasons"]) &&
+    (v["writers"] === undefined ||
+      (Array.isArray(v["writers"]) &&
+        v["writers"].length <= WAKE_AUTHORS &&
+        v["writers"].every(isId)))
   );
 }
 
