@@ -173,10 +173,27 @@ async function postTokens(
     await AccountOps.readJson(request),
     now,
   );
-  if (body.full && issued === undefined && !AccountOps.isSelf(access))
-    throw CredentialOps.fullIsTheAccounts();
+  if (body.full && issued === undefined)
+    throw CredentialOps.fullIsMadeInASession();
   return AccountOps.json(
     await CredentialOps.createToken(access.context, body, now, madeBy),
+    201,
+  );
+}
+
+/** POST /tokens/full: the person's full-access token, on their session's own text. */
+async function postTokensFull(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const credential = credentialOf(access);
+  const now = Date.now();
+  const body = CredentialOps.parseFullTokenBody(
+    await AccountOps.readJson(request),
+    now,
+  );
+  return AccountOps.json(
+    await CredentialOps.createFullToken(access.context, credential, body, now),
     201,
   );
 }
@@ -262,6 +279,7 @@ export {
   postSessionsOidc,
   postTokenRotate,
   postTokens,
+  postTokensFull,
   postTokensMadeBy,
   postVerify,
   postVerifyFront,

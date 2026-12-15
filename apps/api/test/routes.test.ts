@@ -1900,7 +1900,7 @@ const CASES: readonly Case[] = [
   {
     method: "POST",
     route: "/api/principals",
-    name: "a site administrator's person, an administrator with a token",
+    name: "a site administrator's person, an administrator",
     exact: false,
     async run() {
       const w = fakeWorld();
@@ -3397,7 +3397,7 @@ describe("each route's subrequest bound", () => {
       "DELETE /api/principals/:name/token": 6,
       "PUT /api/admin/accounts/:login/grant": 7,
       "POST /api/orgs": 7,
-      "POST /api/principals": 7,
+      "POST /api/principals": 6,
       "POST /api/admin/pitr": 7,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,

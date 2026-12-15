@@ -4,6 +4,7 @@
 // outbox, with the actor's own look beside them. It makes no call. Its writes are bounded by the
 // item's caps: the author, MAX_ASSIGNEES assignees, one named account and the mentions one text
 // resolved (MAX_LOOKUP at most), so no event needs a page.
+import * as ActorRef from "../inbox/actor-ref.ts";
 import type * as Events from "../events/events.ts";
 import type * as Inbox from "../inbox/inbox.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -122,11 +123,7 @@ function recordFile(
     actor:
       event.actor === null
         ? null
-        : {
-            accountId: event.actor.accountId,
-            kind: event.actor.ownerId === null ? "User" : "Bot",
-            ownerId: event.actor.ownerId,
-          },
+        : ActorRef.actorRef(event.actor.accountId, event.actor.ownerId),
     retiredMentionId: null,
     watch: null,
     state: null,
@@ -198,11 +195,7 @@ function record(
     actor:
       event.actor === null
         ? null
-        : {
-            accountId: event.actor.accountId,
-            kind: event.actor.ownerId === null ? "User" : "Bot",
-            ownerId: event.actor.ownerId,
-          },
+        : ActorRef.actorRef(event.actor.accountId, event.actor.ownerId),
     retiredMentionId: null,
     watch: null,
     state: null,

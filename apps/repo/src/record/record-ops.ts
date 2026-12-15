@@ -1245,6 +1245,7 @@ function applyIssues(
         context,
         {
           type: "record.file_changed",
+          // The commit's author, by id: an agent's owner isn't known here (inbox/actor-ref.ts).
           actor:
             t.actor === null ? null : { accountId: t.actor, ownerId: null },
           subject: { kind: "file", id: path },

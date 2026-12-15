@@ -18,6 +18,8 @@
 //   push of the measured commit folded later adds nothing the measure left out.
 // - A pull request closed or merged forgets its head's rows (IssuesOps.setState), its branch's only
 //   when no other open pull request has that head; a branch with no push for STALE_MS is swept.
+import * as Acts from "../acts/acts.ts";
+import * as ActorRef from "../inbox/actor-ref.ts";
 import type { CodeActions } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -279,13 +281,7 @@ function watchedPage(
   const paths = OverlapSql.strings(row.paths);
   const box = ReplicationOps.inboxOutbox(context, entity, now);
   const actor: Inbox.ActorRef | null =
-    row.actor === null
-      ? null
-      : {
-          accountId: row.actor,
-          kind: row.actorOwner === null ? "User" : "Bot",
-          ownerId: row.actorOwner,
-        };
+    row.actor === null ? null : ActorRef.actorRef(row.actor, row.actorOwner);
   for (const agentId of agents) {
     if (agentId === row.actor) continue;
     const delivery: Inbox.Delivery = {
@@ -422,13 +418,7 @@ function announce(
     agentId: number | null,
     ownerId: number | null,
   ): Inbox.ActorRef | null =>
-    agentId === null
-      ? null
-      : {
-          accountId: agentId,
-          kind: ownerId === null ? "User" : "Bot",
-          ownerId,
-        };
+    agentId === null ? null : ActorRef.actorRef(agentId, ownerId);
   const tell = (
     accountId: number,
     title: string,

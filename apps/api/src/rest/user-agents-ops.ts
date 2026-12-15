@@ -7,7 +7,13 @@
 // `:login` is the agent's name or `owner/name` (one segment, `owner%2Fname`). The owner's Account
 // decides who may. Subrequests: the caller (CALLER_CALLS), then rest's (its BOUNDS, 3).
 import * as Agents from "@githost/rest/agents";
-import { READ_METER, WRITE_METER, bodyOf, depsOf, type RestCall } from "./rest-ops.ts";
+import {
+  READ_METER,
+  WRITE_METER,
+  bodyOf,
+  depsOf,
+  type RestCall,
+} from "./rest-ops.ts";
 import { json, pageQueryOf, pageResponse } from "./rest-http.ts";
 
 /** @route GET /api/v3/user/agents */

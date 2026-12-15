@@ -16,6 +16,9 @@ import { applyAspectMigrations } from "@githost/lib/migrate";
 import { HttpError } from "@githost/lib/http-error";
 import migration0007 from "../migrations/record/0007-parent.sql";
 import { describe, expect, it } from "vitest";
+import * as EventsSql from "../src/events/events-sql.ts";
+import type * as Inbox from "../src/inbox/inbox.ts";
+import * as NotifyRecord from "../src/notify/notify-record.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordCounts from "../src/record/record-counts.ts";
@@ -1245,7 +1248,12 @@ describe("record: the board, similar issues, and decision files", () => {
         card("issues/w.md", "Waiting on someone", { state: "waiting" }),
       ]),
     );
-    const billing = { ...answer.projects[0]!, path: "billing", name: "billing", parent: "" };
+    const billing = {
+      ...answer.projects[0]!,
+      path: "billing",
+      name: "billing",
+      parent: "",
+    };
     const out = await withCollab(async (plain) => {
       const access = withEngine(
         plain,
@@ -1617,7 +1625,12 @@ describe("record: the board, similar issues, and decision files", () => {
     );
     expect(cleared).not.toContain("todo:");
     // A deleted column's look goes with it.
-    const dropped = RecordSchema.withLook("issues/schema.yaml", yaml, "doing", null);
+    const dropped = RecordSchema.withLook(
+      "issues/schema.yaml",
+      yaml,
+      "doing",
+      null,
+    );
     expect(dropped).not.toContain("doing:");
     expect(dropped).toContain("done: {color: green}");
     const json = RecordSchema.withLook(
@@ -1858,6 +1871,71 @@ describe("record: the board, similar issues, and decision files", () => {
         { accountId: 14, reason: "decision" },
         { accountId: 7, reason: "state_change" },
       ],
+    ]);
+  });
+
+  it("a decision an agent asks for is delivered as an agent's, though the commit names no owner", async () => {
+    const asker = 2 ** 40 + 1;
+    const by = commit(
+      B,
+      SECOND,
+      String(asker) + "+acme/scout@noreply.127.0.0.1",
+    );
+    const deliveries = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(
+              B,
+              index(
+                B,
+                [
+                  {
+                    path: "decisions/ship.md",
+                    project: "",
+                    kind: "decision",
+                    title: "Ship it?",
+                    front: { for: ["dave"] },
+                    oid: "e".repeat(40),
+                    body: "Options.",
+                    body_truncated: false,
+                    decided_by: null,
+                    known: true,
+                    asked_by: by,
+                    changed_by: by,
+                  },
+                ],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+        (_owner, names) =>
+          Promise.resolve({
+            owner: { login: "acme", organization: true },
+            ids: new Map(names.includes("dave") ? [["dave", 13]] : []),
+          }),
+      );
+      push(access, ZERO, A, T0);
+      for (let i = 0; i < 2; i += 1) await RecordOps.compute(access, T0 + i);
+      const out: Inbox.Delivery[] = [];
+      for (const event of EventsSql.selectAfter(access.context.sql, 0, 100))
+        NotifyRecord.record(access.context, event, {
+          put: (_dest, item) => {
+            if (item.type === "inbox/delivery") out.push(item.delivery);
+          },
+        });
+      return out;
+    });
+    expect(deliveries).toMatchObject([
+      {
+        reason: "decision",
+        subject: { type: "File", path: "decisions/ship.md" },
+        actor: { accountId: asker, kind: "Bot" },
+      },
     ]);
   });
 });
