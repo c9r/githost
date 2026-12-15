@@ -375,7 +375,7 @@ const TENANT_FIXTURES = {
         {
           accountId: ACCOUNTS.orgAgent,
           standing: "agent",
-          all: "admin",
+          all: null,
           repos: [],
           more: false,
         },

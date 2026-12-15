@@ -407,9 +407,9 @@ interface User {
   readonly accountId: number;
   readonly standing: Standing | null;
   /**
-   * The role the standing gives on every repository here: admin for the person, an org's owner
-   * and an agent of the Tenant's account (a person's agent administers the person's repositories;
-   * one its sibling agent owns, only by a grant), the base role for an org's member, else null.
+   * The role the standing gives on every repository here: admin for the person and an org's owner,
+   * the base role for an org's member, else null. An agent of the Tenant's account holds none from
+   * its owner: only its grants, in `repos`.
    */
   readonly all: Role | null;
   /**

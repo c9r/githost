@@ -1303,7 +1303,12 @@ function users(access: Tenant.ContextAccess, q: UsersQuery): UsersAnswer {
             ? "agent"
             : (member?.role ?? null);
       const all: Role | null =
-        standing === null ? null : standing === "member" ? base : "admin";
+        standing === "person" || standing === "owner"
+          ? "admin"
+          : standing === "member"
+            ? base
+            : // An agent of this account's holds only what it's granted (the owner term, A-339).
+              null;
       const above = all === null ? 0 : ReachSql.rankOf(all);
       const found =
         all === "admin"

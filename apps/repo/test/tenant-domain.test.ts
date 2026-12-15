@@ -2144,6 +2144,8 @@ describe("lists", () => {
           grant(repoId, A.stranger, "read");
         // person's agent writes 503 only.
         grant(503, A.agent, "write");
+        // The org's own agent holds what it's granted, and nothing from the org owning it.
+        grant(503, A.orgAgent, "triage");
         sql.exec("UPDATE actor_queue SET scheduled = 0");
         await instance.alarm();
       },
@@ -2185,8 +2187,8 @@ describe("lists", () => {
     const orgAgentRow = {
       accountId: A.orgAgent,
       standing: "agent",
-      all: "admin",
-      repos: [],
+      all: null,
+      repos: [{ repoId: 503, role: "triage" }],
       more: false,
     };
     // By login: the foreign agent's isn't known (it sorts first), then hubot, lisa, mona and the
@@ -2229,7 +2231,7 @@ describe("lists", () => {
         },
         { ...memberRow, all: null },
         ownerRow,
-        orgAgentRow,
+        { ...orgAgentRow, repos: [] },
       ],
       next: null,
     });

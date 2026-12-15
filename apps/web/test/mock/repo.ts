@@ -3962,7 +3962,7 @@ const TENANTS: Record<
           {
             accountId: SCOUT,
             standing: "agent",
-            all: "admin",
+            all: null,
             repos: [],
             more: false,
           },
@@ -4251,7 +4251,7 @@ const TENANTS: Record<
           {
             accountId: BUILDER,
             standing: "agent",
-            all: "admin",
+            all: null,
             repos: [],
             more: false,
           },
