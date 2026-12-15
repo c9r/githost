@@ -21,6 +21,8 @@ let login = "";
 let fullName = "";
 let base: BaseRole = "read";
 let formError: string | null = null;
+// The name is what's wrong (taken, reserved, invalid): the field is marked and focused too.
+let badName = false;
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
@@ -31,6 +33,7 @@ if (Astro.request.method === "POST") {
   const r = await createOrg(api, { login, fullName, base, owner: me.name });
   if ("login" in r) return Astro.redirect(orgPath(r.login), 303);
   formError = r.formError;
+  badName = r.badName;
 }
 ---
 <Layout title="New organization">
@@ -39,11 +42,11 @@ if (Astro.request.method === "POST") {
   </PageHeader>
   <div class="no">
     <form method="post" action={newOrgPath()} class="no-sheet">
-      {formError !== null && <Flash variant="danger" title="Couldn't create it." focus>{formError}</Flash>}
+      {formError !== null && <div id="org-error"><Flash variant="danger" title="Couldn't create it." focus={!badName} live>{formError}</Flash></div>}
       <div class="field">
         <label for="org-login">Organization name</label>
-        <input id="org-login" name="login" type="text" required maxlength="39" autocomplete="off" spellcheck="false" autocapitalize="off" value={login} pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" aria-describedby="org-login-hint" class="mono" />
-        <span class="hint" id="org-login-hint">Its login, and the first part of its repositories' URLs. Letters, digits, “.”, “-” and “_”, starting with a letter or digit; it can't be changed.</span>
+        <input id="org-login" name="login" type="text" required maxlength="39" autocomplete="off" spellcheck="false" autocapitalize="off" value={login} pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" aria-describedby={badName ? "org-error org-login-hint" : "org-login-hint"} class="mono" {...(badName ? { "aria-invalid": "true", "data-focus-on-load": "" } : {})} />
+        <span class="hint" id="org-login-hint">Used in its URLs. Letters, digits, <code>.</code>, <code>-</code> and <code>_</code>, starting with a letter or digit. It can't be changed later.</span>
       </div>
       <div class="field">
         <label for="org-name">Display name <span class="hint">(optional)</span></label>
@@ -78,6 +81,7 @@ if (Astro.request.method === "POST") {
   /* The form takes the column beside its notes (ui.md, "Widths"), as /new does. */
   .no { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 20rem); gap: var(--space-6); align-items: start; }
   .no-sheet { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--card-pad); border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .no-sheet input[aria-invalid="true"] { border-color: var(--border-danger); }
   .no-base { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2) var(--space-3); }
   .no-base legend { padding: 0; margin-bottom: var(--space-1); font-size: var(--text-sm); font-weight: var(--fw-medium); }
   .no-base-hint { grid-column: 1 / -1; margin: 0 0 var(--space-1); }

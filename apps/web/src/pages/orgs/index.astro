@@ -12,16 +12,20 @@ import { loadMyOrgs } from "../../lib/orgs";
 
 if (!FEATURES.orgs) return Astro.rewrite("/404");
 const orgs = await loadMyOrgs(Astro.locals.api);
-// People create organizations; the administrator token and agents don't.
+// People create organizations; the administrator token and agents don't. With none yet, the
+// empty state offers it instead of the header.
 const creates = Astro.locals.me?.kind === "user";
 ---
 <Layout title="Your organizations">
   <PageHeader title="Your organizations">
     <Fragment slot="description">Organizations you belong to, and your role in each</Fragment>
-    {creates && <Button slot="actions" variant="primary" href={newOrgPath()} icon="organization">New organization</Button>}
+    {creates && orgs.length > 0 && <Button slot="actions" variant="primary" href={newOrgPath()} icon="organization">New organization</Button>}
   </PageHeader>
   {orgs.length === 0 ? (
-    <Blankslate level={2} icon="organization" title="You don't belong to any organizations">An organization's owners add users and agents as members.</Blankslate>
+    <Blankslate level={2} icon="organization" title="You don't belong to any organizations">
+      An organization's owners add users and agents as members.{creates && " Create one to own repositories and agents together."}
+      {creates && <Button slot="action" variant="primary" href={newOrgPath()} icon="organization">New organization</Button>}
+    </Blankslate>
   ) : (
     <ul class="oi-sheet">
       {orgs.map((o) => (

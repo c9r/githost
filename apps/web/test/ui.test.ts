@@ -337,6 +337,8 @@ void describe("server rendering", () => {
     assert.equal(taken.status, 200);
     const again = await taken.text();
     assert.match(again, /taken is taken: choose another name/);
+    // The name is what's wrong: its field says so too, and takes focus.
+    assert.match(again, /id="org-login"[^>]*aria-invalid="true"/);
     // What was typed stays.
     assert.match(again, /value="Our lab"/);
     assert.match(again, /value="write" checked/);
