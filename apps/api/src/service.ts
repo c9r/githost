@@ -16,6 +16,11 @@ import * as PullsOps from "./rest/pulls-ops.ts";
 import * as CodeOps from "./rest/code-ops.ts";
 import * as ProvenanceOps from "./rest/provenance-ops.ts";
 import * as RecordOps from "./rest/record-ops.ts";
+import { importsRoute } from "./rest/imports-ops.ts";
+
+/** An import's id (repo's imports.ts IMPORT_ID). */
+const IMPORT_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
@@ -416,8 +421,10 @@ async function routeReleases(
 ): Promise<Response> {
   const [, b, c] = s;
   if (s.length === 1) {
-    if (method === "GET") return await ReleasesOps.getReleases(call, owner, name);
-    if (method === "POST") return await ReleasesOps.postRelease(call, owner, name);
+    if (method === "GET")
+      return await ReleasesOps.getReleases(call, owner, name);
+    if (method === "POST")
+      return await ReleasesOps.postRelease(call, owner, name);
     return notAllowed();
   }
   if (b === undefined) return notFound();
@@ -434,7 +441,8 @@ async function routeReleases(
         })
       : notAllowed();
   if (b === "assets" && s.length === 3 && c !== undefined) {
-    if (method === "GET") return await ReleasesOps.getAsset(call, owner, name, c);
+    if (method === "GET")
+      return await ReleasesOps.getAsset(call, owner, name, c);
     if (method === "PATCH")
       return await ReleasesOps.patchAsset(call, owner, name, c);
     if (method === "DELETE")
@@ -451,8 +459,10 @@ async function routeReleases(
     return notAllowed();
   }
   if (s.length === 3 && c === "assets") {
-    if (method === "GET") return await ReleasesOps.getAssets(call, owner, name, b);
-    if (method === "POST") return await ReleasesOps.postAsset(call, owner, name, b);
+    if (method === "GET")
+      return await ReleasesOps.getAssets(call, owner, name, b);
+    if (method === "POST")
+      return await ReleasesOps.postAsset(call, owner, name, b);
     return notAllowed();
   }
   return notFound();
@@ -514,17 +524,32 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
   const s = segmentsOf(routing.path);
   if (s === undefined) return notFound();
   const [owner, name, area] = s;
+  const call = {
+    env: routing.env,
+    request: routing.request,
+    url: routing.url,
+  };
+  // Imports: /api/repos/:owner/:repo/imports/…, or /api/repos/:repo/imports/… for an acceptance
+  // repository (an import's id is a UUID, so a repository named "imports" stays the owner form).
+  if (
+    owner !== undefined &&
+    name === "imports" &&
+    (s[2] === undefined || IMPORT_ID.test(s[2]))
+  )
+    return await importsRoute(
+      call,
+      Acceptance.ACCEPTANCE_OWNER,
+      owner,
+      s.slice(2),
+    );
+  if (owner !== undefined && name !== undefined && area === "imports")
+    return await importsRoute(call, owner, name, s.slice(3));
   if (
     s.length === 3 &&
     owner !== undefined &&
     name !== undefined &&
     (area === "record" || area === "projects")
   ) {
-    const call = {
-      env: routing.env,
-      request: routing.request,
-      url: routing.url,
-    };
     if (area === "projects" && routing.request.method === "POST")
       return await RecordOps.postProject(call, owner, name);
     if (routing.request.method !== "GET") return notAllowed();
