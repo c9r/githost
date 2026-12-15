@@ -445,7 +445,7 @@ interface FakeWorld {
   readonly sent: Sent[];
   readonly anon: FakeLimiter;
   readonly credentials: FakeLimiter;
-  /** Subrequests a tool makes: calls to repo (the Repo, Inbox and reads) and directory reads, in order. */
+  /** Subrequests a tool makes: calls to auth's Account, to repo (the Repo, Inbox and reads), and directory reads, in order. */
   repoCalls(): readonly Sent[];
   authCalls(): readonly Sent[];
 }
@@ -454,6 +454,7 @@ interface FakeOptions {
   readonly inbox?: Responder | undefined;
   readonly reads?: Responder | undefined;
   readonly repo?: Responder | undefined;
+  readonly account?: Responder | undefined;
   readonly anonAllow?: number | undefined;
   readonly credentialAllow?: number | undefined;
 }
@@ -469,6 +470,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     options.reads ??
     (() => ({ status: 200, body: { repos: [], cursor: null } }));
   const repo = options.repo ?? (() => NO_CONTENT);
+  const account = options.account ?? (() => NO_CONTENT);
   const accounts = newAccounts();
   const known = Object.values(accounts);
   return {
@@ -476,6 +478,9 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     bindings: {
       SessionDomain: env.SessionDomain,
       AuthService: fakeStub("auth", "", sent, (s) => fakeVerify(s, known)),
+      AccountDomain: {
+        getByName: (name: string) => fakeStub("account", name, sent, account),
+      },
       RepoDomain: {
         getByName: (name: string) => fakeStub("repo", name, sent, repo),
       },
@@ -498,6 +503,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     repoCalls: () =>
       sent.filter(
         (s) =>
+          s.to === "account" ||
           s.to === "repo" ||
           s.to === "inbox" ||
           s.to === "reads" ||
