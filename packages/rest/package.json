@@ -10,7 +10,8 @@
     "./repos": "./src/repos.ts",
     "./notifications": "./src/notifications.ts",
     "./watches": "./src/watches.ts",
-    "./bodies": "./src/bodies.ts"
+    "./bodies": "./src/bodies.ts",
+    "./deleted": "./src/deleted.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

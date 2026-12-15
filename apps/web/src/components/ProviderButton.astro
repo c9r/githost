@@ -2,7 +2,9 @@
 /**
  * "Continue with GitHub": one sign-in provider as a full-width button with its mark in ink,
  * never the provider's colors (they'd outshout the page, and three of them would be three
- * primaries). Posts to the gateway's /signin/<id>, which starts the flow.
+ * primaries). Posts to auth's /signin/<id>, which starts the flow. `within` renders the button alone,
+ * for a form of the page's own that carries the fields (/join/claim's typed code): it posts that
+ * form to /signin/<id>.
  *
  * @example <ProviderButton id="github" name="GitHub" next="/" />
  */
@@ -16,14 +18,27 @@ interface Props {
   intent?: string;
   /** The button's words; default "Continue with <name>". */
   label?: string;
+  /** Hidden fields beside `next` and `intent` (/join/claim's code from its link). */
+  fields?: Record<string, string>;
+  /** Only the button, submitting the form it's in to /signin/<id>. */
+  within?: boolean;
 }
-const { id, name, next, intent, label } = Astro.props;
+const { id, name, next, intent, label, fields = {}, within = false } = Astro.props;
+const action = `/signin/${encodeURIComponent(id)}`;
 ---
-<form method="post" action={`/signin/${encodeURIComponent(id)}`} class="provider-form">
-  {next && <input type="hidden" name="next" value={next} />}
-  {intent && <input type="hidden" name="intent" value={intent} />}
-  <button class="btn btn-lg provider-btn" type="submit">
+{within ? (
+  <button class="btn btn-lg provider-btn" type="submit" formaction={action}>
     <ProviderMark id={id} />
     <span>{label ?? `Continue with ${name}`}</span>
   </button>
-</form>
+) : (
+  <form method="post" action={action} class="provider-form">
+    {next && <input type="hidden" name="next" value={next} />}
+    {intent && <input type="hidden" name="intent" value={intent} />}
+    {Object.entries(fields).map(([k, v]) => <input type="hidden" name={k} value={v} />)}
+    <button class="btn btn-lg provider-btn" type="submit">
+      <ProviderMark id={id} />
+      <span>{label ?? `Continue with ${name}`}</span>
+    </button>
+  </form>
+)}

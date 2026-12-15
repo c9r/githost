@@ -11,7 +11,10 @@ import type { Claims, Token as ClaimsToken } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import type * as Protection from "../protection/protection.ts";
-import { summary as protectionSummary } from "../protection/protection.ts";
+import {
+  summary as protectionSummary,
+  type Summary as ProtectionSummary,
+} from "../protection/protection.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
 import {
   ACTIONS,
@@ -31,6 +34,8 @@ interface CanParams {
   readonly delete?: boolean | undefined;
   /** The ref doesn't exist yet (a push's old id is zero): what `refs/heads/ended/*` takes. */
   readonly create?: boolean | undefined;
+  /** A deleted repository's own routes (restore, purge): its `deleted` state passes the gate. */
+  readonly deleted?: boolean | undefined;
   /** The write replaces the ref's tip with one that doesn't contain it (allow_force_pushes). */
   readonly force?: boolean | undefined;
 }
@@ -437,8 +442,9 @@ function checkRef(
       "not permitted: outside this agent's ref scope",
       `push to ${outside.join(" or ")}, or open a pull request (git push origin HEAD:refs/for/<branch>)`,
     );
-  if (rule.ref !== "write") return null;
+  if (rule.ref !== "write" && rule.ref !== "merge") return null;
   const rules = ProtectionSql.list(access.context.sql).map(protectionSummary);
+  if (rule.ref === "merge") return mergeBypass(f, role, rules, ref);
   if (queueOwns(rules, ref))
     refuse(
       403,
@@ -492,6 +498,35 @@ function checkRef(
 }
 
 /**
+ * A merge into `ref` (pulls:merge): the branch's rule, when the caller may bypass it (listed, in a
+ * listed team, or an admin where admins aren't enforced), so the gate shows its blockers as
+ * bypassed; null otherwise, and the gate enforces them. A locked branch takes no merge at all.
+ */
+function mergeBypass(
+  f: CanFacts,
+  role: Role,
+  rules: readonly ProtectionSummary[],
+  ref: string,
+): string | null {
+  const p = mostSpecific(ref, rules);
+  if (p === null) return null;
+  if (p.lock)
+    refuse(
+      403,
+      "forbidden",
+      "protected: the branch is locked",
+      "a maintainer unlocks it in its protection rule (lock_branch)",
+    );
+  const id = f.subject.accountId;
+  const teams = f.reach?.teams ?? [];
+  const bypass =
+    (id !== null && p.bypass.includes(id)) ||
+    p.bypassTeams.some((t) => teams.includes(t)) ||
+    (role === "admin" && !p.enforceAdmins);
+  return bypass ? p.pattern : null;
+}
+
+/**
  * Whether the caller may do `action` here, or an HttpError: not-found, unauthenticated, forbidden, or
  * an agent's grant refused (401 grant-stale, grant-expired). 0 subrequests for a person who owns the
  * repository and for anonymous reads; 1 otherwise. A route that writes calls it before its
@@ -503,6 +538,40 @@ async function can(
   action: Action,
   params: CanParams = {},
 ): Promise<CanAnswer> {
+  return canAs(access, subjectOf(access), action, params);
+}
+
+/**
+ * can() for an account that isn't the caller: queued work acting as whoever armed it (merge/auto as
+ * its enabler). `access` carries no claims, so no token or seal's grant version is checked (they
+ * were when it was armed); the role, the Tenant's grant and protection are, as they stand now.
+ */
+function canStill(
+  access: Repo.ContextAccess,
+  act: Acts.Def,
+  action: Action,
+  params: CanParams = {},
+): Promise<CanAnswer> {
+  return canAs(
+    { ...access, claims: undefined, iss: undefined },
+    {
+      accountId: act.accountId,
+      ownerId: act.ownerId,
+      login: act.login,
+      kind: act.ownerId === null ? "user" : "agent",
+      chain: [],
+    },
+    action,
+    params,
+  );
+}
+
+async function canAs(
+  access: Repo.ContextAccess,
+  subject: CanSubject,
+  action: Action,
+  params: CanParams,
+): Promise<CanAnswer> {
   // Own keys only: a cast string ("constructor", say) is no action and finds no rule.
   const rule: ActionRule | undefined = Object.hasOwn(ACTIONS, action)
     ? ACTIONS[action]
@@ -510,8 +579,11 @@ async function can(
   if (rule === undefined)
     return refuse(403, "forbidden", `unknown action ${action}`);
   const repo = access.context.entity;
-  if (repo.state !== "live") return notFound();
-  const subject = subjectOf(access);
+  if (
+    repo.state !== "live" &&
+    !(repo.state === "deleted" && params.deleted === true)
+  )
+    return notFound();
   const f = await factsOf(access, subject);
   checkGrantVersion(f);
   // An agent's grant bounds what it reaches before its chain does.
@@ -601,4 +673,15 @@ export type {
   CanAnswer as Answer,
   CanFacts as Facts,
 };
-export { can, subjectOf, decidingClaims };
+export {
+  allows,
+  callerOf,
+  can,
+  canAsCaller,
+  canNow,
+  canStill,
+  arrangementEnded,
+  sameCaller,
+  subjectOf,
+  decidingClaims,
+};
