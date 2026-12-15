@@ -530,7 +530,7 @@ export function agentsPageQuery(
   const name = slash === -1 ? "" : key.slice(slash + 1);
   return {
     sql:
-      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, g.revoked, g.created_at " +
+      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, g.revoked, g.created_at, g.repos " +
       "FROM accounts a JOIN agents g ON g.owner_id = a.id " +
       // A range on login_lc (its index walks the owners in order), then past the key's name.
       "WHERE a.login_lc >= ? AND (a.login_lc > ? OR g.name_lc > ?) AND g.retired_at IS NULL " +
@@ -683,6 +683,8 @@ interface AgentRow {
   retired_at: number | null;
   revoked: number;
   created_at: number | null;
+  /** How many repositories it reaches, as its home last counted (null until counted). */
+  repos?: number | null;
 }
 
 const agent = (x: AgentRow): DirectoryAgent => ({

@@ -90,6 +90,7 @@ import * as Tenant from "./tenant.ts";
 import * as UsageOps from "./usage/usage-ops.ts";
 import * as UsageSql from "./usage/usage-sql.ts";
 import * as FactsOps from "./facts/facts-ops.ts";
+import * as AgentReachOps from "./views/agent-reach-ops.ts";
 import * as FactsSql from "./facts/facts-sql.ts";
 import * as ViewsOps from "./views/views-ops.ts";
 import * as ViewsSql from "./views/views-sql.ts";
@@ -401,9 +402,12 @@ class TenantDomain extends DurableObject<Env> {
       return toHttpErrorResponse(error);
     } finally {
       if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
-      // Arm the alarm from the queue (backend-actor): what a request queued runs after it.
-      if (this.context !== undefined)
+      // Arm the alarm from the queue (backend-actor): what a request queued runs after it, the
+      // directory's copy of its agents' counts too when its grants changed.
+      if (this.context !== undefined) {
+        AgentReachOps.queueIfMarked(this.context, Date.now());
         await QueueOps.scheduleNextAlarm(this.context, Date.now());
+      }
     }
   }
 
@@ -424,6 +428,8 @@ class TenantDomain extends DurableObject<Env> {
           Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
       });
     } finally {
+      // A delivery's received grants mark agents too.
+      AgentReachOps.queueIfMarked(context, Date.now());
       await QueueOps.scheduleNextAlarm(context, Date.now());
     }
   }
