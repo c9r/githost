@@ -890,6 +890,11 @@ function touch(sql: SqlStorage, n: number, now: number): void {
 }
 
 /** Add labels (creating unknown names, as GitHub does), or replace the set (`set`). */
+/** Labels one issue or pull request carries at once; a change that would pass it is refused. */
+export const MAX_ISSUE_LABELS = 100;
+
+const tooManyLabels = `an issue or pull request has at most ${MAX_ISSUE_LABELS} labels`;
+
 export function labelIssue(
   db: Db,
   a: Actor,
@@ -899,6 +904,9 @@ export function labelIssue(
   now: number,
 ): void {
   const issue = mustIssue(db.sql, n);
+  // Checked before any label is made: a list past the cap is refused whole.
+  if (mode !== "remove" && new Set(names).size > MAX_ISSUE_LABELS)
+    refuse(422, tooManyLabels);
   const want =
     mode === "remove"
       ? labelIds(db.sql, names, false, now)
@@ -921,6 +929,8 @@ export function labelIssue(
         : [];
   if (mode === "remove" && drop.length === 0)
     refuse(404, "label not on this issue");
+  if (have.length + add.length - drop.length > MAX_ISSUE_LABELS)
+    refuse(422, tooManyLabels);
   for (const l of add) {
     db.sql.exec(
       "INSERT OR IGNORE INTO issue_labels (issue, label) VALUES (?, ?)",
