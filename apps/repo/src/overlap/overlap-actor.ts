@@ -21,7 +21,7 @@ interface OverlapSweepMessage {
 type OverlapMessage = OverlapFoldMessage | OverlapSweepMessage;
 
 /** Each step keeps its throw in: the mark stays set, so the step re-queues itself. */
-function receiveOverlapMessage(
+async function receiveOverlapMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
   message: OverlapMessage,
 ): Promise<void> {
@@ -33,7 +33,7 @@ function receiveOverlapMessage(
     iss: undefined,
   };
   try {
-    if (message.type === "overlap/fold") OverlapOps.foldStep(self, now);
+    if (message.type === "overlap/fold") await OverlapOps.foldStep(self, now);
     else OverlapOps.sweep(self, now);
   } catch (error) {
     console.error(
@@ -45,14 +45,13 @@ function receiveOverlapMessage(
       scheduled: now + RETRY_MS,
     });
   }
-  return Promise.resolve();
 }
 
 const overlapPolicies: Queue.Policies<OverlapMessage> = {
   "overlap/fold": {
     kind: "must-not-be-lost",
-    why: "The fold mark stays set while a step is queued, so nothing else re-enqueues it: a lost step would leave every later push out of the index and untold. Local SQL and ≤ 2 × NOTICE_REFS outbox puts a push; no subrequest.",
-    cost: 0,
+    why: "The fold mark stays set while a step is queued, so nothing else re-enqueues it: a lost step would leave every later push out of the index and untold. Local SQL and ≤ 2 × NOTICE_REFS outbox puts a push; one engine read for a rewrite's measure, at most one a step.",
+    cost: 1,
   },
   "overlap/sweep": {
     kind: "must-not-be-lost",

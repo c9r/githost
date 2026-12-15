@@ -4,7 +4,10 @@
 //
 // - The index holds active work only: branches here other than the default (the merge queue's
 //   groups aside) and refs/pull/<n>/head. A ref update (RefsOps.apply, inside its transaction)
-//   writes one pending row and arms overlap/fold; a deleted branch's rows go at once.
+//   writes one pending row and arms overlap/fold: O(1), whatever it is. A deleted branch, a closed
+//   pull request and a stale branch are forgotten by the fold, a page at a time; a rewrite (a
+//   force-push, a reset) is measured again by it, against the default branch, so a dropped
+//   commit's paths leave.
 // - overlap/fold folds ≤ STEP_ROWS pushes: their paths join the ref's rows (≤ REF_PATHS), the ones
 //   set back to the default branch leave, and each other ref that now shares paths it didn't when
 //   last told is told of, once: the agents on both sides get a notice on the outbox (people see it
@@ -13,10 +16,12 @@
 // - Once a pull request exists, its head's paths are what it changes against its base: merge/compute
 //   asks the engine for them in the call it makes anyway (+0), and `measured` replaces the rows. A
 //   push of the measured commit folded later adds nothing the measure left out.
-// - A pull request closed or merged forgets its head's rows (IssuesOps.setState); a branch with no
-//   push for STALE_MS is swept, a page at a time.
+// - A pull request closed or merged forgets its head's rows (IssuesOps.setState), its branch's only
+//   when no other open pull request has that head; a branch with no push for STALE_MS is swept.
+import type { CodeActions } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import { codeGrant } from "../code/code-ops.ts";
 import type * as Inbox from "../inbox/inbox.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as Notify from "../notify/notify.ts";
@@ -40,8 +45,16 @@ const LOOKUP_ROWS = 200;
 const SHARED_ROWS = 200;
 /** Other refs checked for one line of work per question; past it, a ref counts as separate work. */
 const LINE_REFS = 50;
-/** Refs one sweep step forgets (each ≤ REF_PATHS rows). */
+/** Refs one sweep step queues to forget. */
 const STALE_REFS = 20;
+/** Told overlaps one forget step removes per side. */
+const FORGET_PAGE = 200;
+/** Engine reads a measure may fail before it folds as a push. */
+const MAX_ATTEMPTS = 5;
+/** The pause before a failed engine read is tried again. */
+const ENGINE_RETRY_MS = 30_000;
+/** Notices one push sends at most: one to the pusher and one to the other side, per other ref. */
+const NOTICES = 2 * Overlap.NOTICE_REFS;
 
 type Context = Repo.Context;
 
@@ -134,8 +147,10 @@ function lineOf(context: Context, ref: string): (other: string) => boolean {
   };
 }
 
-/** Still active work: the branch exists, or the pull request is open. */
+/** Still active work: the branch exists and isn't the default, or the pull request is open. */
 function live(context: Context, ref: string): boolean {
+  // The default branch moved here (a rename, a change of default) is no longer work in progress.
+  if (ref === HEADS + context.entity.defaultBranch) return false;
   const n = pullOfRef(ref);
   if (n !== undefined) return isOpen(context, n);
   return RefsSql.select(context.sql, ref) !== undefined;
@@ -155,9 +170,32 @@ function enqueue(
   );
 }
 
+/** A row for the fold, and the fold armed. O(1). */
+function queueFold(
+  context: Context,
+  row: Omit<OverlapSql.PendingInsert, "reverted"> & {
+    readonly reverted?: readonly string[];
+  },
+): void {
+  OverlapSql.insertPending(context.sql, { reverted: [], ...row });
+  if (OverlapSql.armFold(context.sql)) enqueue(context, "overlap/fold");
+}
+
+/** `ref` forgotten by the fold, a page at a time. O(1) here. */
+function queueForget(context: Context, ref: string, at: number): void {
+  queueFold(context, {
+    kind: "forget",
+    ref,
+    oid: ZERO_OID,
+    paths: null,
+    actor: null,
+    at,
+  });
+}
+
 /**
- * A ref moved (RefsOps.apply, inside its transaction). An indexed ref deleted forgets its rows
- * (≤ REF_PATHS); one that moved writes one pending row and arms overlap/fold. O(1) otherwise.
+ * A ref moved (RefsOps.apply, inside its transaction): one pending row, O(1). A deleted ref is
+ * forgotten; a rewrite (not a known fast-forward) is measured again; a fast-forward's paths join.
  */
 function refMoved(
   access: Repo.ContextAccess,
@@ -168,12 +206,14 @@ function refMoved(
   const { context } = access;
   if (!indexed(context, command.name)) return;
   if (command.new === ZERO_OID) {
-    OverlapSql.forgetRef(context.sql, command.name);
+    queueForget(context, command.name, now);
     return;
   }
   const changed = command.changed ?? null;
   const reverted = new Set(changed?.reverted ?? []);
-  OverlapSql.insertPending(context.sql, {
+  const rewrite = command.old !== ZERO_OID && command.forced !== false;
+  queueFold(context, {
+    kind: rewrite ? "measure" : "push",
     ref: command.name,
     oid: command.new,
     paths:
@@ -186,7 +226,6 @@ function refMoved(
     actor: Acts.actorOf(write.act),
     at: now,
   });
-  if (OverlapSql.armFold(context.sql)) enqueue(context, "overlap/fold");
 }
 
 /** One push into the index: fresh, its set-back paths gone, its paths in (≤ REF_PATHS); what it holds of them. */
@@ -196,6 +235,19 @@ function fold(
   paths: readonly string[] | null,
 ): string[] {
   const { sql } = context;
+  // A measure answered: the branch is exactly what it changes against the default branch now.
+  if (row.kind === "replace" && paths !== null) {
+    const held = paths.slice(0, Overlap.REF_PATHS);
+    OverlapSql.replaceRef(
+      sql,
+      row.ref,
+      held,
+      { agentId: row.actor, ownerId: row.actorOwner },
+      row.at,
+    );
+    OverlapSql.touchRef(sql, row.ref, row.at);
+    return held.toSorted();
+  }
   OverlapSql.touchRef(sql, row.ref, row.at);
   const reverted = OverlapSql.strings(row.reverted);
   if (reverted.length > 0) OverlapSql.deletePaths(sql, row.ref, reverted);
@@ -301,7 +353,9 @@ function announce(
       delivery,
     });
   };
+  let told = 0;
   for (const [i, other] of others.entries()) {
+    if (told >= NOTICES) break;
     const shared = OverlapSql.selectShared(sql, row.ref, other, SHARED_ROWS);
     const first = shared[0];
     if (first === undefined) continue;
@@ -323,7 +377,8 @@ function announce(
     const event =
       "r" + String(entity.repoId) + ".o" + String(row.seq) + "." + String(i);
     // The pusher, if an agent, hears of the other ref, in its own ref's thread.
-    if (row.actor !== null && row.actorOwner !== null)
+    if (row.actor !== null && row.actorOwner !== null) {
+      told += 1;
       tell(
         row.actor,
         lead + " also changed on " + whereOf(other, prOf(context, other)),
@@ -331,6 +386,7 @@ function announce(
         actorRef(first.agentId, first.ownerId),
         event,
       );
+    }
     // The other ref's agents hear of the push, in theirs.
     const agents = new Set(
       shared
@@ -341,7 +397,8 @@ function announce(
         .map((s) => s.agentId),
     );
     for (const agentId of agents)
-      if (agentId !== null)
+      if (agentId !== null && told < NOTICES) {
+        told += 1;
         tell(
           agentId,
           lead + " also changed on " + whereOf(row.ref, pr),
@@ -349,32 +406,127 @@ function announce(
           actorRef(row.actor, row.actorOwner),
           event,
         );
+      }
   }
 }
 
+/** The engine's answer for a measure: mergeability's `paths` (merge base..the new tip). */
+type PathsAnswer = CodeActions["mergeability"]["answer"];
+
 /**
- * overlap/fold: ≤ STEP_ROWS pushes folded, with their notices, in one transaction; the next step
- * queued while any wait, else the mark clears. The stale sweep is armed by the index's oldest push.
+ * A rewrite's measure (one engine read): the branch's paths against the default branch now. In
+ * its own transaction after: answered, the row replaces the ref's rows; refused, or failed
+ * MAX_ATTEMPTS times, it folds as the push it was; failed, the step waits ENGINE_RETRY_MS.
+ * Returns whether the step must wait.
  */
-function foldStep(access: Repo.ContextAccess, now: number): boolean {
+async function measure(
+  context: Context,
+  row: OverlapSql.PendingRow,
+  now: number,
+): Promise<boolean> {
+  const { sql } = context;
+  const ours =
+    RefsSql.select(sql, HEADS + context.entity.defaultBranch)?.oid ?? null;
+  let answer: { paths: readonly string[] } | "refused" | null = null;
+  if (ours === null) answer = "refused";
+  else
+    try {
+      const a = await context.ports.engine.code<PathsAnswer>(
+        await codeGrant(context, null),
+        "mergeability",
+        { ours, theirs: row.oid, methods: [], paths: Overlap.REF_PATHS },
+      );
+      // A truncated list isn't the branch's whole change: fold the push's paths instead.
+      answer =
+        a.ok && a.value.paths !== undefined && !a.value.paths.truncated
+          ? { paths: a.value.paths.paths }
+          : "refused";
+    } catch (error) {
+      console.error(
+        "overlap/fold: the engine's paths failed:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  return context.storage.transactionSync(() => {
+    if (answer === "refused") OverlapSql.setPendingPush(sql, row.seq);
+    else if (answer !== null)
+      OverlapSql.setPendingReplace(sql, row.seq, answer.paths);
+    else if (OverlapSql.countPendingAttempt(sql, row.seq) >= MAX_ATTEMPTS)
+      OverlapSql.setPendingPush(sql, row.seq);
+    else {
+      enqueue(context, "overlap/fold", now + ENGINE_RETRY_MS);
+      return true;
+    }
+    return false;
+  });
+}
+
+/** One pending row, in its own transaction: a forget's page, or a push folded with its notices. */
+function foldRow(
+  context: Context,
+  row: OverlapSql.PendingRow,
+  now: number,
+): void {
+  const { sql } = context;
+  context.storage.transactionSync(() => {
+    if (row.kind === "forget") {
+      if (OverlapSql.forgetPage(sql, row.ref, FORGET_PAGE))
+        OverlapSql.deletePending(sql, row.seq);
+      return;
+    }
+    OverlapSql.deletePending(sql, row.seq);
+    if (!live(context, row.ref)) return;
+    let paths = row.paths === null ? null : OverlapSql.strings(row.paths);
+    // Its pull request's pass already measured this commit against its base: keep to those paths.
+    if (
+      row.kind === "push" &&
+      paths !== null &&
+      OverlapSql.selectMeasured(sql, row.ref) === row.oid
+    ) {
+      const kept = OverlapSql.selectKnown(sql, row.ref, paths);
+      paths = paths.filter((p) => kept.has(p));
+    }
+    const held = fold(context, row, paths);
+    if (held.length > 0) announce(context, row, held, now);
+  });
+}
+
+/**
+ * overlap/fold: ≤ STEP_ROWS pending rows, each in its own transaction, with at most one engine
+ * read (a rewrite's measure, which waits after a failure). A row that throws is dropped, logged,
+ * so it can't hold up the rest. Then the next step queued while any wait, else the mark clears;
+ * the stale sweep is armed by the index's oldest push. Returns whether more is left.
+ */
+async function foldStep(
+  access: Repo.ContextAccess,
+  now: number,
+): Promise<boolean> {
   const { context } = access;
   const { sql } = context;
-  return context.storage.transactionSync(() => {
-    for (const row of OverlapSql.selectPending(sql, STEP_ROWS)) {
-      OverlapSql.deletePending(sql, row.seq);
-      if (!live(context, row.ref)) continue;
-      let paths = row.paths === null ? null : OverlapSql.strings(row.paths);
-      // Its pull request's pass already measured this commit against its base: keep to those paths.
-      if (
-        paths !== null &&
-        OverlapSql.selectMeasured(sql, row.ref) === row.oid
-      ) {
-        const kept = OverlapSql.selectKnown(sql, row.ref, paths);
-        paths = paths.filter((p) => kept.has(p));
-      }
-      const held = fold(context, row, paths);
-      if (held.length > 0) announce(context, row, held, now);
+  let measuredOne = false;
+  for (const row of OverlapSql.selectPending(sql, STEP_ROWS)) {
+    let current = row;
+    if (row.kind === "measure") {
+      if (measuredOne) break;
+      measuredOne = true;
+      if (await measure(context, row, now)) return true;
+      const again = OverlapSql.selectPending(sql, 1)[0];
+      if (again?.seq !== row.seq) continue;
+      current = again;
     }
+    try {
+      foldRow(context, current, now);
+    } catch (error) {
+      console.error(
+        "overlap/fold: dropping " + current.kind + " of " + current.ref + ":",
+        error instanceof Error ? error.message : String(error),
+      );
+      context.storage.transactionSync(() => {
+        OverlapSql.deletePending(sql, current.seq);
+      });
+    }
+  }
+  return context.storage.transactionSync(() => {
     const oldest = OverlapSql.selectOldestPush(sql);
     if (oldest !== null && OverlapSql.armSweep(sql, oldest + Overlap.STALE_MS))
       enqueue(context, "overlap/sweep", oldest + Overlap.STALE_MS);
@@ -427,16 +579,30 @@ function measured(
   else OverlapSql.setMeasured(context.sql, ref, head);
 }
 
-/** Pull request `number` closed or merged (IssuesOps.setState): its own ref's rows go. In the caller's transaction. */
-function pullClosed(access: Repo.ContextAccess, number: number): void {
+/**
+ * Pull request `number` closed or merged (IssuesOps.setState, after its state is written): its
+ * refs/pull head is forgotten, and its branch here unless another open pull request has that head
+ * (it's still that one's work). Queued for the fold: O(1) here. In the caller's transaction.
+ */
+function pullClosed(
+  access: Repo.ContextAccess,
+  number: number,
+  now: number,
+): void {
   const { context } = access;
-  OverlapSql.forgetRef(context.sql, "refs/pull/" + String(number) + "/head");
+  queueForget(context, "refs/pull/" + String(number) + "/head", now);
   const row = PullsSql.selectRow(context.sql, number);
-  if (row !== undefined && row.headRepoId === context.entity.repoId)
-    OverlapSql.forgetRef(context.sql, HEADS + row.headRef);
+  if (row === undefined || row.headRepoId !== context.entity.repoId) return;
+  const others = PullsSql.selectOpenPullsWithHead(
+    context.sql,
+    context.entity.repoId,
+    row.headRef,
+    1,
+  );
+  if (others.length === 0) queueForget(context, HEADS + row.headRef, now);
 }
 
-/** overlap/sweep: forget ≤ STALE_REFS refs with no push for STALE_MS; the next due time, or null. */
+/** overlap/sweep: ≤ STALE_REFS refs with no push for STALE_MS queued to forget; the next due time, or null. */
 function sweep(access: Repo.ContextAccess, now: number): number | null {
   const { context } = access;
   const { sql } = context;
@@ -446,8 +612,10 @@ function sweep(access: Repo.ContextAccess, now: number): number | null {
       sql,
       cutoff,
       Overlap.REF_PATHS,
-    ).slice(0, STALE_REFS))
-      OverlapSql.forgetRef(sql, ref);
+    ).slice(0, STALE_REFS)) {
+      OverlapSql.deleteRefRows(sql, ref);
+      queueForget(context, ref, now);
+    }
     const oldest = OverlapSql.selectOldestPush(sql);
     const next =
       oldest === null
@@ -471,7 +639,10 @@ function hitsOf(
   const prs = new Map<string, number | null>();
   for (const r of rows)
     if (!prs.has(r.ref)) prs.set(r.ref, prOf(context, r.ref));
+  // A ref that became the default branch keeps rows until its next fold or forget: not shown.
+  const main = HEADS + context.entity.defaultBranch;
   return rows
+    .filter((r) => r.ref !== main)
     .map((r) => ({ ...r, pull: prs.get(r.ref) ?? null }))
     .toSorted((a, b) =>
       a.pushedAt !== b.pushedAt
