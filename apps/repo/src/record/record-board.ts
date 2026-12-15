@@ -102,6 +102,42 @@ const BOARD_CARDS =
   ") SELECT path, project, number, title, front, changed_at, branch, diverged, raw, place, rnk, due, total " +
   "FROM n WHERE rn <= ? ORDER BY rn";
 
+/**
+ * Each column's sums of `n` number fields (1 to SUMS_MAX): BOARD_WITH's parameters, the listed and
+ * outside states, then each field's JSON path twice. A value that isn't a plain decimal counts as
+ * nothing.
+ */
+function boardSums(n: number): string {
+  const values = Array.from(
+    { length: n },
+    (_, i) =>
+      "CAST(COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS TEXT) AS v" +
+      String(i),
+  ).join(", ");
+  const sums = Array.from(
+    { length: n },
+    (_, i) =>
+      "SUM(CASE WHEN v" +
+      String(i) +
+      " IS NOT NULL AND " +
+      NUMERIC("v" + String(i)) +
+      " THEN CAST(v" +
+      String(i) +
+      " AS REAL) END) AS s" +
+      String(i),
+  ).join(", ");
+  return (
+    BOARD_WITH +
+    ", p AS (" +
+    "SELECT *, COALESCE(col, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END) AS place FROM c" +
+    "), v AS (SELECT place, " +
+    values +
+    " FROM p) SELECT place, " +
+    sums +
+    " FROM v GROUP BY place"
+  );
+}
+
 /** Whether the project has more issue files than the board reads (count to BOARD_SCAN + 1). */
 const BOARD_COUNT =
   "SELECT COUNT(*) AS n FROM (SELECT 1 " + BOARD_RANGE + " LIMIT ?)";
@@ -123,8 +159,8 @@ type CardRow = {
 };
 
 /**
- * A project's board: two bounded queries (the unlisted states, the cards a column shows) and one for
- * the shown cards' comment counts. `project` must be a project ("" the root); `due`, YYYY-MM-DD.
+ * A project's board: three bounded queries (the unlisted states, the cards a column shows, and the
+ * columns' sums when the schema has number fields) and one for the shown cards' comment counts. `project` must be a project ("" the root); `due`, YYYY-MM-DD.
  */
 function readBoard(
   sql: SqlStorage,
@@ -151,6 +187,8 @@ function readBoard(
   const column = keyOr(schema.state.key, "state");
   const order = keyOr(schema.rank, "rank");
   const dueKey = keyOr(schema.due, "due");
+  const startKey = keyOr(schema.start, "start");
+  const sumKeys = schema.sums.filter((k) => KEY.test(k));
   const listed = schema.state.values;
   const under = project === "" ? "" : project + "/";
   const args = [
@@ -200,6 +238,38 @@ function readBoard(
       Record_.PAGE_CARDS,
     )
     .toArray();
+  // Each column's sums, over every card the board read in it.
+  const sums = new Map<string | null, Record<string, number>>();
+  if (sumKeys.length > 0)
+    for (const r of sql
+      .exec(
+        boardSums(sumKeys.length),
+        ...args,
+        JSON.stringify(outside.map((o) => o.value)),
+        ...sumKeys.flatMap((k) => [pathOf(k), pathOf(k)]),
+      )
+      .toArray()) {
+      const place = r["place"];
+      sums.set(
+        typeof place === "string" ? place : null,
+        Object.fromEntries(
+          sumKeys.map((k, i) => {
+            const v = r["s" + String(i)];
+            return [k, typeof v === "number" ? v : 0];
+          }),
+        ),
+      );
+    }
+  const zero = Object.fromEntries(sumKeys.map((k) => [k, 0]));
+  const look = (v: string | null) => {
+    const l = v === null ? undefined : schema.looks.get(v);
+    return {
+      color: l?.color ?? null,
+      description: l?.description ?? null,
+      limit: l?.limit ?? null,
+      sums: sums.get(v) ?? zero,
+    };
+  };
   const talk = new Map(
     sql
       .exec<{ issue: string; n: number }>(
@@ -211,11 +281,9 @@ function readBoard(
   );
   const byValue = new Map<
     string | null,
-    {
-      value: string | null;
+    Omit<Record_.Column, "count" | "cards"> & {
       count: number;
       cards: Record_.Card[];
-      unlisted: boolean;
     }
   >();
   const col = (v: string | null) => {
@@ -226,6 +294,7 @@ function readBoard(
         count: 0,
         cards: [],
         unlisted: v !== null && !listed.includes(v),
+        ...look(v),
       };
       byValue.set(v, c);
     }
@@ -237,6 +306,7 @@ function readBoard(
     const c = col(r.place);
     c.count = r.total;
     const d = r.due !== null && DATE.test(r.due) ? r.due : null;
+    const st = strings(front[startKey])[0] ?? null;
     c.cards.push({
       path: r.path,
       project: r.project,
@@ -256,6 +326,19 @@ function readBoard(
         d !== null &&
         d < day &&
         (schema.state.closed === null || r.raw !== schema.state.closed),
+      start: st !== null && DATE.test(st) ? st : null,
+      fields: Object.fromEntries(
+        sumKeys.flatMap((k) => {
+          const v = strings(front[k])[0] ?? front[k];
+          const n =
+            typeof v === "number"
+              ? v
+              : typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v.trim())
+                ? Number(v)
+                : null;
+          return n === null ? [] : [[k, n]];
+        }),
+      ),
     });
   }
   const columns: Record_.Column[] = [];
@@ -271,7 +354,13 @@ function readBoard(
   listed.forEach((v, i) => {
     if (i === closedAt) columns.push(...extra);
     columns.push(
-      byValue.get(v) ?? { value: v, count: 0, cards: [], unlisted: false },
+      byValue.get(v) ?? {
+        value: v,
+        count: 0,
+        cards: [],
+        unlisted: false,
+        ...look(v),
+      },
     );
   });
   if (closedAt < 0) columns.push(...extra);
@@ -283,6 +372,8 @@ function readBoard(
       column,
       order,
       due: dueKey,
+      start: startKey,
+      sums: sumKeys,
       states: listed,
       closed: schema.state.closed,
     },
@@ -387,6 +478,7 @@ function columnIssues(
 }
 
 export {
+  boardSums,
   readBoard,
   similar,
   columnIssues,
