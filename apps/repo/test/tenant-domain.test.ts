@@ -5787,6 +5787,26 @@ describe("search facts", () => {
     await deliver(t(), stream, [facts(2, "A kiosk")]);
     await settle();
     expect(await row()).toMatchObject({ description: "A kiosk", stateV: 2 });
+    // Ranked on D1's own FTS5: the row's token counts are its index's, and fts_stats sums them.
+    expect(
+      await env.facts
+        .prepare(
+          "SELECT f.name_tokens AS n, f.description_tokens AS d FROM repos_fts " +
+            "JOIN repo_facts f ON f.id = repos_fts.rowid WHERE repos_fts MATCH 'kiosk' AND f.id = ?",
+        )
+        .bind(REPOS.personRepo)
+        .first(),
+    ).toEqual({ n: 1, d: 2 });
+    const sums = () =>
+      env.facts
+        .prepare(
+          "SELECT (SELECT docs FROM fts_stats) - count(*) AS docs, " +
+            "(SELECT name_tokens FROM fts_stats) - coalesce(sum(name_tokens), 0) AS names, " +
+            "(SELECT description_tokens FROM fts_stats) - coalesce(sum(description_tokens), 0) AS descriptions " +
+            "FROM repo_facts WHERE public = 1",
+        )
+        .first();
+    expect(await sums()).toEqual({ docs: 0, names: 0, descriptions: 0 });
     // The owner renamed: no repository version moves, and its rows are written afresh.
     await deliver(t(), { kind: "account", id: A.person }, [
       {
@@ -5799,6 +5819,7 @@ describe("search facts", () => {
     ]);
     await settle();
     expect(await row()).toMatchObject({ fullName: "octo/kiosk", stateV: 2 });
+    expect(await sums()).toEqual({ docs: 0, names: 0, descriptions: 0 });
     // Made private: the row stays as the mark, with nothing search shows.
     await deliver(t(), stream, [
       {
@@ -5828,6 +5849,7 @@ describe("search facts", () => {
     ]);
     await settle();
     expect(await row()).toMatchObject({ name: "", fullName: "/", stateV: 4 });
+    expect(await sums()).toEqual({ docs: 0, names: 0, descriptions: 0 });
     // Removed from this Tenant: its row goes.
     await deliver(t(), stream, [
       { type: "repo/removed", seq: 5, at: 0, repoId: REPOS.personRepo },

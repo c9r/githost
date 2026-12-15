@@ -3521,7 +3521,7 @@ export const area: Area = {
       main: "apps/gateway/src/directory/repos-d1.ts:103",
       check:
         "Directory search facts exist only for public repositories; a privatized repository's facts row is dropped (facts-d1.ts:61), so global search never shows private repositories.",
-      system: "packages/directory/src/facts.ts:146",
+      system: "packages/directory/src/facts.ts:156",
       anchor:
         "/** A public repository the store hasn't seen. A private one gets no row. */",
       status: "same",
