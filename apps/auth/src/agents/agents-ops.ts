@@ -13,6 +13,7 @@ import {
 } from "@githost/directory/accounts";
 import * as TenantClient from "@githost/repo/tenant";
 import * as AccountClient from "../account/account-client.ts";
+import * as PlanOps from "../plan/plan-ops.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as Account from "../account/account.ts";
 import {
@@ -472,6 +473,7 @@ async function makeOwned(
   if (held === undefined) {
     if (AgentsSql.selectLiveCount(context.sql) >= Agents.MAX_AGENTS)
       throw invalid("An owner has at most " + Agents.MAX_AGENTS + " agents");
+    PlanOps.requireAgentRoom(context);
     const accountId = await nextId(context);
     // After the await: the name may have been taken meanwhile.
     if (AgentsSql.selectLiveByName(context.sql, body.name) !== undefined)

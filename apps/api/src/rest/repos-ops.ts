@@ -65,6 +65,33 @@ async function postUserRepo(call: RestCall): Promise<Response> {
   return json(made.repository, 201, { Location: made.repository.url });
 }
 
+/** @route POST /api/v3/orgs/:org/repos */
+async function postOrgRepo(call: RestCall, org: string): Promise<Response> {
+  const caller = await callerOf(call, WRITE_METER);
+  const seal = caller.seal;
+  if (seal === undefined) throw unauthenticated();
+  const body = await bodyOf(call.request);
+  const deps = await depsFor(call, caller);
+  const token = await serviceClaim(
+    call.env.SERVICE_KEYS,
+    {
+      callee: "repo",
+      purpose: "create",
+      acting: { kind: "on", seal },
+      rid: caller.rid,
+    },
+    caller.now,
+  );
+  const made = await Repos.createOrgRepo(
+    deps,
+    async (create) =>
+      await createRepo({ RepoService: call.env.RepoService, token }, create),
+    org,
+    body,
+  );
+  return json(made.repository, 201, { Location: made.repository.url });
+}
+
 /** @route PUT /api/v3/repos/:owner/:repo/collaborators/:username */
 async function putCollaborator(
   call: RestCall,
@@ -145,6 +172,7 @@ async function postRestoreArchived(
 export {
   getArchivedRefs,
   patchUser,
+  postOrgRepo,
   postRestoreArchived,
   postUserRepo,
   putCollaborator,

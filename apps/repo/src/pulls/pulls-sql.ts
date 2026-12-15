@@ -16,7 +16,7 @@ import migration0003 from "../../migrations/pulls/0003-review-delegated.sql";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
-import type * as Pulls from "./pulls.ts";
+import * as Pulls from "./pulls.ts";
 
 const pullsMigrations: readonly Migration[] = [
   { aspect: "pulls", version: 1, name: "pulls", sql: migration0001 },
@@ -728,12 +728,23 @@ function selectReviewers(sql: SqlStorage, number: number): Reviewers {
   const teams: number[] = [];
   for (const row of sql
     .exec<{ kind: string; reviewerId: number }>(
-      "SELECT kind, reviewer_id AS reviewerId FROM pull_reviewers WHERE number = ? ORDER BY kind, reviewer_id",
+      "SELECT kind, reviewer_id AS reviewerId FROM pull_reviewers WHERE number = ? ORDER BY kind, reviewer_id LIMIT ?",
       number,
+      Pulls.MAX_REQUESTED,
     )
     .toArray())
     (row.kind === "team" ? teams : accounts).push(row.reviewerId);
   return { accounts, teams };
+}
+
+/** How many reviewers and teams pull `number` has requested: a range of the primary key. */
+function countReviewers(sql: SqlStorage, number: number): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM pull_reviewers WHERE number = ?",
+      number,
+    )
+    .one().n;
 }
 
 function insertReviewer(
@@ -900,6 +911,9 @@ function selectStanding(
     .map((r) => ({ ...r, teams: numbersIn(r.teams) }));
 }
 
+/** The most reviewers' verdicts the gate weighs; selectVerdicts answers one more to say "past it". */
+const MAX_VERDICTS = 1000;
+
 /**
  * Each reviewer's latest verdict (approve, request changes, or a dismissal of either), at any
  * revision: the gate's input. At most one row per reviewer, and reviewers per pull are bounded by
@@ -928,7 +942,10 @@ function selectVerdicts(
       "SELECT r.author_id AS authorId, r.author_owner_id AS authorOwnerId, a.chain AS authorChain, " +
         "a.role_from AS roleFrom, a.role_from_login AS roleFromLogin, r.state, r.revision, r.teams " +
         "FROM reviews r JOIN acts a ON a.id = r.act JOIN (SELECT MAX(review_id) AS id FROM reviews " +
+        "WHERE number = ? AND state IN ('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED') GROUP BY author_id) v " +
+        "ON r.review_id = v.id ORDER BY r.author_id LIMIT ?",
       number,
+      MAX_VERDICTS + 1,
     )
     .toArray()
     .map(({ roleFrom, roleFromLogin, ...r }) => ({
@@ -1648,6 +1665,7 @@ export {
   insertRevision,
   selectLastPushAt,
   selectReviewers,
+  countReviewers,
   insertReviewer,
   deleteReviewer,
   insertReview,
@@ -1655,6 +1673,7 @@ export {
   selectReviews,
   selectReview,
   selectDraft,
+  MAX_VERDICTS,
   selectVerdicts,
   selectPusher,
   countUnresolvedThreads,

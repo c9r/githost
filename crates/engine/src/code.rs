@@ -33,7 +33,13 @@ const COMPARE_COMMITS: usize = 300_000;
 const INLINE: u64 = 1 << 20;
 /// Largest blob `object` returns (GitHub's git blobs API: 100 MB; past it, 403 `too_large`).
 /// The gateway streams the answer through, so this bounds the engine, not the Worker.
-const MAX_BLOB: u64 = 100 << 20;
+pub(crate) const MAX_BLOB: u64 = 100 << 20;
+/// Largest file blame reads (GitHub's: 1 MB), sized from the object's header before any walk.
+const MAX_BLAME_BYTES: u64 = 1 << 20;
+/// An archive's caps, checked from the tree's object headers before it is built: past either,
+/// 413 and nothing written. The check stops at the first cap, so its own work is bounded too.
+const MAX_ARCHIVE_ENTRIES: usize = 100_000;
+const MAX_ARCHIVE_BYTES: u64 = 1 << 30;
 /// How long a cached archive's marker is trusted. Must stay under the R2 lifecycle rule that
 /// expires `tmp/` (docs/selfhost/deploy.md: 1 day); the gateway rebuilds (`force`) if the object is gone.
 const ARCHIVE_TTL: std::time::Duration = std::time::Duration::from_secs(12 * 3600);
@@ -123,6 +129,12 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
             // CI's dispatch: a commit's workflow files, read here so the runner fetches nothing
             // for a push without any (LANDING #107).
             "workflows" => Out::Json(200, workflows(&g, o)?),
+            // Repo's reads, which the gateway sent to /repos/:r/ (api.rs) and the port sends here,
+            // as every other code action (EngineDomain's /code). Never "merge": it writes a pack,
+            // and a code grant only reads (NOT_HERE in the tests).
+            "tags" => Out::Json(200, super::tags::tags(&g, o)?),
+            "dirs" => super::mirror::dirs(&g, o)?,
+            "mergeability" => api::mergeability(g, o)?,
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
     })() {
@@ -925,6 +937,14 @@ fn git_tree_json(api: &str, sha: &gix::oid, entries: &[TreeEntry], truncated: bo
 fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
     let id = api::oid(o, "oid")?;
     let kind = o.get("kind").and_then(Value::as_str).unwrap_or("");
+    // A blob past MAX_BLOB is refused from its header, before it is inflated.
+    if kind == "blob"
+        && let Ok(h) = g.find_header(id)
+        && h.kind() == gix::object::Kind::Blob
+        && h.size() > MAX_BLOB
+    {
+        return Ok(Out::Json(413, json!({"error": "blob too large", "size": h.size()})));
+    }
     let Ok(obj) = g.find_object(id) else { return Ok(api::not_found("object")) };
     match kind {
         "blob" => {
@@ -932,9 +952,6 @@ fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
                 return Ok(api::not_found("blob"));
             }
             let size = obj.data.len();
-            if size as u64 > MAX_BLOB {
-                return Ok(Out::Json(413, json!({"error": "blob too large", "size": size})));
-            }
             let data = match o.get("encoding").and_then(Value::as_str) {
                 Some("base64") => base64(&obj.data).into_bytes(),
                 _ => obj.detach().data,
@@ -1102,9 +1119,15 @@ fn blame(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
         return Ok(Out::Json(200, v));
     }
     let root = g.find_commit(commit)?.tree()?;
-    match root.lookup_entry_by_path(&path)? {
-        Some(e) if e.mode().is_blob() => {}
+    let size = match root.lookup_entry_by_path(&path)? {
+        Some(e) if e.mode().is_blob() => g.find_header(e.object_id())?.size(),
         _ => return Ok(api::not_found("file")),
+    };
+    if size > MAX_BLAME_BYTES {
+        return Ok(Out::Json(422, json!({
+            "error": format!("Too large: {path} is {size} bytes, and blame reads files up to {MAX_BLAME_BYTES} bytes."),
+            "cap": "size", "size": size,
+        })));
     }
     let mut opts = gix::repository::blame_file::Options { rewrites: Some(Default::default()), ..Default::default() };
     if !ranges.is_empty() {
@@ -1280,6 +1303,9 @@ fn archive(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
     {
         return Ok(Out::Json(200, json!({"key": key, "bytes": bytes, "cached": true})));
     }
+    if let Some(over) = archive_over(g, tree, MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_BYTES)? {
+        return Ok(Out::Json(413, over));
+    }
     // Streamed to R2 in parts as it is written (`Upload`): no copy on disk.
     let bytes = {
         let (stream, _index) = g.worktree_stream(tree)?;
@@ -1295,6 +1321,32 @@ fn archive(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
     };
     write_atomic(&marker, bytes.to_string().as_bytes())?;
     Ok(Out::Json(200, json!({"key": key, "bytes": bytes, "cached": false})))
+}
+
+/// The 413 body when a tree is past an archive's caps (entries or bytes, from object headers), or
+/// None. Stops at the first cap passed, so it reads at most `max_entries` + 1 entries.
+fn archive_over(g: &gix::Repository, tree: ObjectId, max_entries: usize, max_bytes: u64) -> Res<Option<Value>> {
+    let (mut entries, mut bytes) = (0usize, 0u64);
+    let mut stack = vec![tree];
+    while let Some(tid) = stack.pop() {
+        let t = g.find_tree(tid)?;
+        for e in t.decode()?.entries.iter() {
+            entries += 1;
+            if e.mode.is_tree() {
+                stack.push(e.oid.to_owned());
+            } else if e.mode.is_blob() || e.mode.is_link() {
+                bytes += g.find_header(e.oid)?.size();
+            }
+            if entries > max_entries || bytes > max_bytes {
+                return Ok(Some(json!({
+                    "error": format!("Too large: an archive holds at most {max_entries} entries and {max_bytes} bytes; clone the repository instead."),
+                    "cap": if entries > max_entries { "entries" } else { "bytes" },
+                    "entriesRead": entries,
+                })));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// A writer gix's archive call accepts (it asks for `Seek`, for zip) that only goes forward:
@@ -1344,6 +1396,58 @@ fn base64(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `CodeAction` names (apps/engine/src/engine.ts) that code::handle doesn't serve, each with
+    /// why. Adding a name to the union means an arm, or a line here.
+    const NOT_HERE: &[(&str, &str)] = &[
+        ("search", "its own route, /repos/:r/search/:op (main.rs)"),
+        ("merge", "writes a pack: needs a write-scoped grant checked here first, and has none"),
+        ("suggest", "writes a commit: the same as merge"),
+        ("rawdiff", "no caller in the new system yet: the gateway's /repos/:r/ only"),
+        ("hunks", "no caller in the new system yet: the gateway's /repos/:r/ only"),
+        ("tree-delta", "the mirror's, served by api::handle only"),
+        ("push-hooks", "receive-pack's, served by api::handle only"),
+    ];
+
+    /// Every name in the `CodeAction` union has an arm in code::handle or a reason in NOT_HERE: a
+    /// missing arm answers 404 "unknown action" to callers whose unit suites see only a fake engine
+    /// (dirs, mergeability and tags once did).
+    #[test]
+    fn every_code_action_has_an_arm_or_a_reason() {
+        let ts = include_str!("../../../apps/engine/src/engine.ts");
+        let start = ts.find("export type CodeAction =").expect("CodeAction in engine.ts");
+        let union = &ts[start + "export type CodeAction =".len()..];
+        let union = &union[..union.find(';').expect("CodeAction's end")];
+        let names: Vec<&str> = union.split('|').map(|s| s.trim().trim_matches('"')).filter(|s| !s.is_empty()).collect();
+        assert!(
+            names.iter().all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase() || c == '-')),
+            "CodeAction parsed as plain names: {names:?}"
+        );
+        assert!(names.contains(&"tree") && names.contains(&"dirs"), "read the union: {names:?}");
+        for (n, _) in NOT_HERE {
+            assert!(names.contains(n), "NOT_HERE names {n}, which CodeAction doesn't");
+        }
+        let cfg = Cfg {
+            data: std::env::temp_dir().join(format!("code-arms-{}", std::process::id())),
+            gateway: String::new(),
+            inbound: String::new(),
+            egress: String::new(),
+            grants: std::sync::Arc::default(),
+            fill: std::sync::Arc::default(),
+        };
+        // An empty repository and no params: each action may refuse its input, but none may be
+        // unknown.
+        let unknown = |n: &str| match handle(&cfg, n, br#"{"repo":"arms","packs":[]}"#) {
+            Out::Json(404, v) => v["error"] == "unknown action",
+            _ => false,
+        };
+        assert!(unknown("no-such-action"), "the check itself sees an unknown action");
+        let missing: Vec<&&str> = names.iter().filter(|n| !NOT_HERE.iter().any(|(m, _)| m == *n) && unknown(n)).collect();
+        let served: Vec<&&str> = NOT_HERE.iter().map(|(n, _)| n).filter(|n| !unknown(n)).collect();
+        std::fs::remove_dir_all(&cfg.data).ok();
+        assert!(missing.is_empty(), "CodeAction names with no arm in code::handle and no reason: {missing:?}");
+        assert!(served.is_empty(), "NOT_HERE names code::handle serves: {served:?}");
+    }
 
     #[test]
     fn patch_hl_follows_both_sides() {
@@ -1653,6 +1757,32 @@ mod tests {
         assert_eq!((status, v["cap"].as_str()), (422, Some("commits")), "{v}");
         assert!(v["error"].as_str().unwrap().starts_with(&format!("Timeout: finding the merge base of {main} and {side} took too long")), "{v}");
         assert_eq!(merge_base_capped(&g, main, side, std::time::Duration::ZERO, 1000).unwrap_err()["cap"], "time");
+    }
+
+    #[test]
+    fn archives_and_blame_refuse_past_their_caps_before_the_work() {
+        let r = crate::merge::tests::Repo::new("archive-caps");
+        for i in 0..5 {
+            r.write(&format!("d/f{i}.txt"), &format!("{i}\n"));
+        }
+        let c = r.commit("big.txt", &"x".repeat((MAX_BLAME_BYTES + 1) as usize), "files");
+        let g = r.open();
+        let tree = g.find_commit(c).unwrap().tree_id().unwrap().detach();
+        // 7 entries (d, its 5 files, big.txt): within the caps, None.
+        assert_eq!(archive_over(&g, tree, 100, 1 << 30).unwrap(), None);
+        // Past 3 entries it stops at the 4th: what it read is bounded by the cap, not the tree.
+        let v = archive_over(&g, tree, 3, 1 << 30).unwrap().expect("over");
+        assert_eq!((v["cap"].as_str(), v["entriesRead"].as_u64()), (Some("entries"), Some(4)));
+        let v = archive_over(&g, tree, 100, MAX_BLAME_BYTES).unwrap().expect("over");
+        assert_eq!(v["cap"].as_str(), Some("bytes"));
+        // Blame refuses a file past MAX_BLAME_BYTES from its header, with no walk.
+        let cfg = Cfg { data: r.dir.join("data"), ..crate::upload_tests::cfg("http://127.0.0.1:9") };
+        let o = json!({"commit": c.to_string(), "path": "big.txt"});
+        let Out::Json(422, v) = blame(&cfg, "o/r", &g, &o).unwrap() else { panic!("blame of a big file") };
+        assert_eq!((v["cap"].as_str(), v["size"].as_u64()), (Some("size"), Some(MAX_BLAME_BYTES + 1)));
+        assert!(v["error"].as_str().unwrap().starts_with("Too large: big.txt"), "{v}");
+        let o = json!({"commit": c.to_string(), "path": "d/f1.txt"});
+        assert!(matches!(blame(&cfg, "o/r", &g, &o).unwrap(), Out::Json(200, _)));
     }
 
     #[test]

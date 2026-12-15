@@ -16,17 +16,28 @@ import { viewerCan } from "../../../../lib/can";
 import { abilities, kindOf } from "../../../../lib/collab";
 import { failure } from "../../../../lib/collab-forms";
 import { issuePath, repoIssuesPath, repoParam, repoPath } from "../../../../lib/format";
+import { gap } from "../../../../lib/gaps";
+import type { User } from "../../../../lib/collab";
 import { load } from "../../../../lib/page";
-import { issueFilePath, loadRecord } from "../../../../lib/record";
+import { labelOf, milestoneOf, onRepo } from "../../../../lib/repo/collab";
+import { openIssue } from "../../../../lib/repo/collab-writes";
+import { repoPage } from "../../../../lib/repo/page";
+import * as IssuesClient from "@githost/repo/issues-client";
 
 const name = repoParam(Astro.params);
-const { api, me } = Astro.locals;
+const s = Astro.locals.services;
+const { me } = Astro.locals;
 // Writing takes an account: signed out, sign in and come back here.
 if (me === null) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`, 303);
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
 // An issue file's text sets out where it's done: whoever takes it judges by that.
 const DONE_WHEN = "\n\n## Done when\n\n- ";
 // The form for an issue file says so in its action (?kind=file), so filing needs no read first.
-const asFile = Astro.url.searchParams.get("kind") === "file";
+// Until repo's record reads are served, no form here files one: a post asking for it opens a
+// database issue.
+const asFile = gap("issue-files", false) && Astro.url.searchParams.get("kind") === "file";
 let error: string | null = null;
 let values = { title: "", body: "", project: Astro.url.searchParams.get("project") ?? "", labels: "", assignees: [] as string[] };
 
@@ -42,46 +53,36 @@ if (Astro.request.method === "POST") {
   values = { title: text("title").trim(), body: text("body"), project: text("project"), labels: text("labels"), assignees: [...all("assignee"), ...listed("assignees_text")] };
   if (values.title === "") error = "Give the issue a title.";
   else if (asFile) {
-    const labels = values.labels.split(",").map((l) => l.trim()).filter((l) => l !== "");
-    try {
-      const made = await api.openIssue(name, {
-        title: values.title,
-        markdown: values.body.trim(),
-        ...(values.project !== "" ? { project: values.project } : {}),
-        ...(values.assignees.length > 0 ? { assignees: values.assignees } : {}),
-        ...(labels.length > 0 ? { labels } : {}),
-      });
-      const done = new URLSearchParams({ done: `Opened “${values.title}”.` });
-      // `file:<path>`, or `issue:<n>` where the repository turns out to have no `issues:`.
-      const file = /^file:(.+)$/.exec(made.subject)?.[1];
-      const number = Number(/^issue:(\d+)$/.exec(made.subject)?.[1]);
-      if (file !== undefined) return Astro.redirect(`${issueFilePath(name, file)}?${done}`, 303);
-      if (Number.isInteger(number)) return Astro.redirect(`${issuePath(name, number)}?${done}`, 303);
-      return Astro.redirect(`${repoIssuesPath(name)}?${done}`, 303);
-    } catch (e) {
-      error = failure(e);
-    }
+    error = "Issue files can't be filed here yet.";
   } else {
     const labels = [...all("label"), ...values.labels.split(",").map((l) => l.trim()).filter((l) => l !== "")];
     const milestone = Number(text("milestone")) || undefined;
     try {
-      const i = await api.createIssue(name, { title: values.title, body: values.body, ...(labels.length ? { labels } : {}), ...(values.assignees.length ? { assignees: values.assignees } : {}), ...(milestone ? { milestone } : {}) });
-      return Astro.redirect(`${issuePath(name, i.number)}?${new URLSearchParams({ done: `Opened issue #${i.number}.` })}`, 303);
+      const number = await openIssue(s, { repoId: found.repoId, full: repo.name }, { title: values.title, body: values.body, labels, assignees: values.assignees, milestone });
+      return Astro.redirect(`${issuePath(name, number)}?${new URLSearchParams({ done: `Opened issue #${number}.` })}`, 303);
     } catch (e) {
       error = failure(e);
     }
   }
 }
 
-const repo = await load(Astro, () => api.repo(name));
-if (repo instanceof Response) return repo;
-// A repository that keeps issue files (`issues:`) files one; any other, a database issue.
-const record = repo.record === true ? await loadRecord(api, name) : null;
-const files = record !== null && record.issues !== null;
-// Issue files take no labels or milestone: those calls aren't made.
-const data = await load(Astro, () => Promise.all([api.assignees(name), files ? undefined : api.labels(name), files ? undefined : api.milestones(name)]));
+// Where the repository keeps issue files, it files one: not known until repo's record reads are
+// served (the repo-record gap), so a database issue.
+const record = gap<{ projects: { path: string }[] } | null>("repo-record", null);
+const files = record !== null;
+// The first 100 labels and open milestones (2, in parallel); who can be assigned is a gap.
+const data = await load(Astro, () =>
+  Promise.all([
+    onRepo(s, "repo labels", (a) => IssuesClient.listLabels(a, found.repoId, { limit: 100 })),
+    onRepo(s, "repo milestones", (a) => IssuesClient.listMilestones(a, found.repoId, "open", { limit: 100 })),
+  ]),
+);
 if (data instanceof Response) return data;
-const [people, labels, milestones] = data;
+const labels = { items: data[0].items.map(labelOf), next: data[0].next };
+const milestones = { items: data[1].items.map(milestoneOf), next: data[1].next };
+// Until the assignable read is served, no one is listed and the field takes logins typed, so an
+// issue can still be assigned as it opens.
+const people = gap<{ items: User[]; next: string | null }>("assignable", { items: [], next: "" });
 // Each choice is its first 100. Past that it's a field to type in, the first 100 as suggestions:
 // what isn't listed can still be named, and the API says if a name is wrong.
 const moreLabels = labels !== undefined && labels.next !== null;
@@ -98,7 +99,7 @@ const places = record === null ? [] : [{ path: "", label: `${rootName}, the root
 if (values.project !== "" && !places.some((p) => p.path === values.project)) places.push({ path: values.project, label: values.project });
 const body = values.body !== "" || Astro.request.method === "POST" ? values.body : DONE_WHEN;
 ---
-<Layout title={`New issue · ${name}`} repo={{ name, tab: "issues", detail: repo }}>
+<Layout title={`New issue · ${name}`} repo={{ name, tab: "issues", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg narrow-form">
     <PageHeader title="New issue" description={files ? "An issue file in a project's issue folder, so people and agents read it on the board and in git alike." : "Describe the problem or the request. Users and agents read the same page."} />
     {error && <Flash variant="danger" title="Not opened." focus>{error}</Flash>}

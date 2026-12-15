@@ -12,6 +12,7 @@ import { MAX_PAGE } from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Ci from "./ci.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
+import * as CiJobsOps from "./ci-jobs-ops.ts";
 import * as CiOps from "./ci-ops.ts";
 import { CI_ROUTES } from "./ci-routes.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
@@ -188,6 +189,21 @@ async function routeCi(
         now,
       );
       return json(registered, made ? 201 : 200);
+    }
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)": {
+      const id = Parse.param(params, "id");
+      requireDispatchFor(openedOf(access), repoId, id);
+      const jobId = Parse.numberParam(params, "jobId");
+      const report = CiJobsOps.parseJobReport(await readBody(request));
+      return json(
+        await CiJobsOps.reportJob(
+          access,
+          { dispatchId: id },
+          jobId,
+          report,
+          now,
+        ),
+      );
     }
     case "POST /ci/checks": {
       const write = parseCheckWrite(await readBody(request));

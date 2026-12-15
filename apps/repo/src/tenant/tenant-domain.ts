@@ -299,11 +299,14 @@ function reserveOf(body: Json): Usage.ReserveBody {
     return contract("reserve takes {repoId, bytes, use, repo?}");
   if (body.repo !== undefined && typeof body.repo !== "boolean")
     return contract("repo must be a boolean");
+  if (body.creator !== undefined && !isInt(body.creator))
+    return contract("creator must be an id");
   return {
     repoId: body.repoId,
     bytes: body.bytes,
     use: body.use,
     repo: body.repo,
+    creator: body.creator,
   };
 }
 
@@ -558,8 +561,13 @@ class TenantDomain extends DurableObject<Env> {
           message: "This tenant is already constructed.",
         });
       const entity = TenantSql.insert(storage.sql, def, Date.now());
-      if (firstOwner !== null)
+      // A founded organization's members read its repositories until an owner says otherwise,
+      // as on GitHub (and main); the built-in ownerless org grants nothing by membership.
+      // (Only an organization has a first owner.)
+      if (firstOwner !== null) {
         ReachSql.putMember(storage.sql, firstOwner, "owner");
+        ReachSql.putBase(storage.sql, "read");
+      }
       return entity;
     });
     const context = this.initContext();
@@ -763,10 +771,13 @@ class TenantDomain extends DurableObject<Env> {
           return contract("repos and accounts must be lists of ids");
         const answer = ReachOps.roles(context, body.repos, body.accounts);
         // A front's reach read sees only what its viewer may (repo's authorize sees all).
+        if (access.opened?.iss !== "api") return json(answer);
+        const viewer = TenantAuth.principalOf(access);
         return json(
-          access.opened?.iss === "api"
-            ? ReachOps.rolesSeen(answer, TenantAuth.principalOf(access).id)
-            : answer,
+          ReachOps.rolesSeen(context, answer, {
+            id: viewer.id,
+            chain: viewer.kind === "agent" ? viewer.chain : [],
+          }),
         );
       }
       case "POST /reach/teams/which": {
@@ -1057,6 +1068,15 @@ class TenantDomain extends DurableObject<Env> {
     switch (key) {
       case "POST /usage/reserve": {
         const body = reserveOf(await readObject(request));
+        if (
+          body.creator !== undefined &&
+          !ReachOps.mayCreate(access.context, body.creator)
+        )
+          throw new HttpError({
+            status: 403,
+            type: "forbidden",
+            message: "You can't create repositories under this account",
+          });
         return json(
           storage.transactionSync(() => {
             UsageOps.prune(sql, now);

@@ -40,6 +40,59 @@ import type {
 } from "./engine.ts";
 import { NEEDS_OBJECTS } from "./engine-size.ts";
 
+/** A code action's JSON answer, at most: past it, the caller's Worker would hold it whole (twice, parsed). */
+export const MAX_CODE_JSON_BYTES = 16 * 1024 * 1024;
+
+/** A stream read's bytes, or null at its end (a byte stream's chunks are Uint8Array). */
+function chunkOf(read: unknown): Uint8Array | null {
+  if (typeof read !== "object" || read === null) return null;
+  const value: unknown = Reflect.get(read, "value");
+  return Reflect.get(read, "done") !== true && value instanceof Uint8Array
+    ? value
+    : null;
+}
+
+/**
+ * A JSON body read up to `max` bytes, else a 502: refused on a declared length past it, or as soon
+ * as the stream crosses it, before parsing.
+ */
+export async function jsonWithin(res: Response, max: number): Promise<unknown> {
+  const tooLarge = (): never => {
+    throw new HttpError({
+      status: 502,
+      type: "engine",
+      message:
+        "engine: the answer is over " + String(max / 1024 / 1024) + " MiB",
+    });
+  };
+  const declared = Number(res.headers.get("content-length") ?? NaN);
+  if (Number.isFinite(declared) && declared > max) {
+    await res.body?.cancel();
+    return tooLarge();
+  }
+  if (res.body === null) return null;
+  const reader = res.body.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const value = chunkOf(await reader.read());
+    if (value === null) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel();
+      return tooLarge();
+    }
+    parts.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let at = 0;
+  for (const p of parts) {
+    bytes.set(p, at);
+    at += p.byteLength;
+  }
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
 type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -265,7 +318,11 @@ export const engineDomain: Pick<
     );
     const type = res.headers.get("content-type") ?? "";
     if (type.startsWith("application/json"))
-      return { kind: "json", status: res.status, value: await res.json() };
+      return {
+        kind: "json",
+        status: res.status,
+        value: await jsonWithin(res, MAX_CODE_JSON_BYTES),
+      };
     if (!res.ok) throw await fromHttpErrorResponse(res);
     const size = res.headers.get("x-githost-size");
     return {

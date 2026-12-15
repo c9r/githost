@@ -1,6 +1,7 @@
 // The ci aspect's dispatches: what Repo asks the engine's Runner to do (design/repo.md, ci). The
 // wire shape is the runner's own (crates/runner reads it unchanged, the gateway's `Dispatch`), so
 // the runner's port to the engine needs no translation.
+import type { JobPerms } from "@githost/lib/claims";
 import type * as Repo from "../repo/repo.ts";
 
 /** A pull request's part of a dispatch, as the runner reads it (GitHub's `pull_request` context). */
@@ -105,6 +106,8 @@ interface RegisterJob {
   readonly key: string;
   readonly name: string;
   readonly needs: readonly string[];
+  /** The job's `permissions:` as the runner read them, capped to what a job's claims carry; null for the default. */
+  readonly perms: JobPerms | null;
 }
 
 /** `POST /ci/dispatches/:id/runs`: the run the runner made of one workflow of the dispatch. */
