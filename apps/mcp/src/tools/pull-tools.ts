@@ -1,0 +1,416 @@
+// The pull request tools (program design/mcp.md, "Pulls"): pull_request, open_pull_request,
+// update_pull_request and review_pull_request, onto the repository object's pulls routes
+// (repo/pulls-client.ts) with S(mcp, collab) on the caller's seal. A pull's conversation is its
+// issue part: `issue` reads it and `comment` adds to it, with the pull's number.
+//
+// Not yet here, with what they wait on: pull_files and line comments on a review (the engine's
+// diffs, through plat-pack's code aspect), merge_pull_request and cancel_merge (the merge aspect's
+// routes, collab-port/3 and the merge path).
+//
+// open_pull_request names its branches: POST /pulls reads this repository's tips itself, in its
+// transaction, so a head can't move between reading it and opening (collab-port/4). A fork's head
+// (`owner:branch`) is read here, from the fork's own object, and a base change on
+// update_pull_request likewise, since PATCH takes the base's commit.
+import { namedByIds, type Named } from "@githost/directory/read";
+import * as InboxClient from "@githost/repo/inbox";
+import type * as Pulls from "@githost/repo/pulls";
+import * as PullsClient from "@githost/repo/pulls-client";
+import * as RefsClient from "@githost/repo/refs-client";
+import {
+  COLLAB_PURPOSE,
+  S,
+  WRITE_ONCE,
+  collab,
+  isResult,
+  iso,
+  loginOf,
+  mentionIds,
+  mentionLogins,
+  pageOf,
+  positive,
+  repoName,
+  resolve,
+  type Resolved,
+} from "./collab-kit.ts";
+import {
+  READ,
+  badArguments,
+  object,
+  str,
+  toolResult,
+  type Tool,
+  type ToolArgs,
+  type ToolContext,
+} from "./tool.ts";
+
+const VERDICTS = ["APPROVE", "REQUEST_CHANGES", "COMMENT"] as const;
+
+/** A git branch name as a tool takes it: no spaces, no `..`, no leading `refs/` or `-`. */
+const BRANCH = /^(?!refs\/)(?!-)(?!.*\.\.)[^\s~^:?*[\\]+$/;
+
+/** A commit id: 40 hex digits (SHA-1) or 64 (SHA-256). */
+const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** The ids a pull names, for one directory batch. */
+function pullIds(p: Pulls.Stored): number[] {
+  return [
+    p.issue.author.accountId,
+    ...p.issue.assignees,
+    ...p.requestedReviewers,
+    ...p.waitingOn.accounts,
+    ...(p.merged === null ? [] : [p.merged.by.accountId]),
+  ];
+}
+
+function pullView(
+  p: Pulls.Stored,
+  named: Named,
+  url: string,
+): Record<string, unknown> {
+  return {
+    number: p.number,
+    title: p.issue.title,
+    body: p.issue.body,
+    state: p.issue.state,
+    draft: p.draft,
+    author: loginOf(named, p.issue.author.accountId),
+    head: { ref: p.head.ref, sha: p.head.oid, repo_id: p.head.repoId },
+    base: { ref: p.base.ref, sha: p.base.oid },
+    merged:
+      p.merged === null
+        ? null
+        : {
+            at: iso(p.merged.at),
+            by: loginOf(named, p.merged.by.accountId),
+            sha: p.merged.oid,
+            method: p.merged.method,
+          },
+    mergeable: p.mergeable,
+    review_state: p.reviewState,
+    waiting_on: {
+      kind: p.waitingOn.kind,
+      who: p.waitingOn.accounts.map((id) => loginOf(named, id)),
+    },
+    requested_reviewers: p.requestedReviewers.map((id) => loginOf(named, id)),
+    assignees: p.issue.assignees.map((id) => loginOf(named, id)),
+    labels: p.issue.labels.map((l) => l.name),
+    commits: p.commits,
+    additions: p.additions,
+    deletions: p.deletions,
+    changed_files: p.changedFiles,
+    comments: p.issue.comments,
+    review_comments: p.reviewComments,
+    created_at: iso(p.issue.createdAt),
+    updated_at: iso(p.issue.updatedAt),
+    url,
+  };
+}
+
+/** A branch argument; the message when it's missing or isn't a branch name. */
+function branchArg(a: ToolArgs, k: string): string | { readonly bad: string } {
+  const v = str(a, k);
+  if (v === undefined) return { bad: k + " is required" };
+  return BRANCH.test(v) ? v : { bad: k + " must be a branch name" };
+}
+
+/**
+ * The head as the Repo takes it: this repository's branch by name (the Repo reads its tip), or a
+ * fork's `owner:branch` with its tip read from the fork's object. Two subrequests for a fork (the
+ * directory, the fork's refs), none for a branch here. A tool error's message when it can't be.
+ */
+async function headOf(
+  ctx: ToolContext,
+  base: Resolved,
+  head: string,
+): Promise<Pulls.BranchAsked | string> {
+  const colon = head.indexOf(":");
+  if (colon < 0)
+    return BRANCH.test(head)
+      ? { ref: head, repoId: base.repo.id }
+      : "head must be a branch name, or owner:branch for a fork";
+  const owner = head.slice(0, colon);
+  const ref = head.slice(colon + 1);
+  if (owner === "" || owner.includes("/") || !BRANCH.test(ref))
+    return "head must be a branch name, or owner:branch for a fork";
+  const fork = await resolve(ctx, owner, base.repo.name, []);
+  if (isResult(fork))
+    return "no fork " + owner + "/" + base.repo.name + " you can see";
+  const oid = await ctx.call("repo", (token) =>
+    RefsClient.branchTip(collab(ctx, token), fork.repo.id, ref),
+  );
+  if (oid === undefined)
+    return "no branch " + ref + " in " + owner + "/" + base.repo.name;
+  return { ref, oid, repoId: fork.repo.id };
+}
+
+const pullRequest: Tool = {
+  name: "pull_request",
+  title: "A pull request",
+  description:
+    "A pull request: title, body, state, head and base, mergeability, reviews so far and whose move it is, requested reviewers, and the size of its diff. Its conversation is `issue` with the same number. Reading it marks its notification read, if you have one.",
+  inputSchema: object({ repo: S.repo, number: S.number }, ["repo", "number"]),
+  annotations: { title: "A pull request", ...READ },
+  purpose: COLLAB_PURPOSE,
+  // The directory batch, the pull, the names, the Inbox's mark.
+  bound: 4,
+  write: false,
+  async handler(a, ctx) {
+    const r = repoName(a);
+    if (typeof r === "string") return badArguments(r);
+    const number = positive(a, "number");
+    if (typeof number === "string") return badArguments(number);
+    const names = await resolve(ctx, r.owner, r.name, []);
+    if (isResult(names)) return names;
+    const repoId = names.repo.id;
+    const pull = await ctx.call("repo", (token) =>
+      PullsClient.get(collab(ctx, token), repoId, number),
+    );
+    const named = await namedByIds(ctx.directory, pullIds(pull));
+    await ctx.call("repo", (token) =>
+      InboxClient.markSubjectsRead(
+        { InboxDomain: ctx.bindings.InboxDomain, token },
+        { accountId: ctx.principal.id },
+        {
+          subjects: [{ repoId, type: "PullRequest", number, path: null }],
+        },
+      ),
+    );
+    return toolResult(
+      false,
+      pullView(pull, named, pageOf(ctx, names, number, true)),
+    );
+  },
+};
+
+const openPullRequest: Tool = {
+  name: "open_pull_request",
+  title: "Open a pull request",
+  description:
+    "Opens a pull request as you, from a branch of this repository (`head`: push it first) into `base`. `head` may be `owner:branch` for a branch of your fork. `draft` opens it as a draft, which can't merge until marked ready (update_pull_request). Refused if one is already open for the same branches, or a branch doesn't exist. @mentions in the body notify who they name.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      head: {
+        type: "string",
+        description:
+          "The branch with the changes (or `owner:branch` in a fork).",
+      },
+      base: {
+        type: "string",
+        description: "The branch to merge into, usually the default branch.",
+      },
+      title: { type: "string" },
+      body: { type: "string", description: "The description, in Markdown." },
+      draft: { type: "boolean" },
+    },
+    ["repo", "head", "base", "title"],
+  ),
+  annotations: { title: "Open a pull request", ...WRITE_ONCE },
+  purpose: COLLAB_PURPOSE,
+  // The directory batch, the write; a fork's head adds its directory read and its tip.
+  bound: 4,
+  write: true,
+  async handler(a, ctx) {
+    const r = repoName(a);
+    if (typeof r === "string") return badArguments(r);
+    const title = str(a, "title");
+    if (title === undefined) return badArguments("title is required");
+    const base = branchArg(a, "base");
+    if (typeof base !== "string") return badArguments(base.bad);
+    const headArg = str(a, "head");
+    if (headArg === undefined) return badArguments("head is required");
+    if (a.draft !== undefined && typeof a.draft !== "boolean")
+      return badArguments("draft must be true or false");
+    const body = str(a, "body");
+    const full = r.owner + "/" + r.name;
+    const names = await resolve(
+      ctx,
+      r.owner,
+      r.name,
+      mentionLogins(body, full),
+    );
+    if (isResult(names)) return names;
+    const head = await headOf(ctx, names, headArg);
+    if (typeof head === "string") return badArguments(head);
+    const repoId = names.repo.id;
+    const opened = await ctx.call("repo", (token) =>
+      PullsClient.open(collab(ctx, token), repoId, {
+        title,
+        body,
+        head,
+        base: { ref: base, repoId },
+        draft: a.draft === true ? true : undefined,
+        mentions: mentionIds(names, body, full),
+      }),
+    );
+    return toolResult(
+      false,
+      {
+        number: opened.number,
+        head: { ref: opened.head.ref, sha: opened.head.oid },
+        base: { ref: opened.base.ref, sha: opened.base.oid },
+        draft: opened.draft,
+        url: pageOf(ctx, names, opened.number, true),
+      },
+      "opened #" + String(opened.number),
+    );
+  },
+};
+
+const updatePullRequest: Tool = {
+  name: "update_pull_request",
+  title: "Update a pull request",
+  description:
+    "Changes a pull request's title, body, base branch or draft state, or closes or reopens it: only what you give. `draft: false` marks a draft ready for review; `draft: true` converts it back to a draft. Its author, or someone with triage access.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      number: S.number,
+      title: { type: "string" },
+      body: {
+        type: "string",
+        description: "The new description, in Markdown.",
+      },
+      base: { type: "string", description: "A new branch to merge into." },
+      draft: { type: "boolean" },
+      state: { type: "string", enum: ["open", "closed"] },
+    },
+    ["repo", "number"],
+  ),
+  annotations: {
+    title: "Update a pull request",
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  purpose: COLLAB_PURPOSE,
+  // The directory batch, the write; a new base adds its tip.
+  bound: 3,
+  write: true,
+  async handler(a, ctx) {
+    const r = repoName(a);
+    if (typeof r === "string") return badArguments(r);
+    const number = positive(a, "number");
+    if (typeof number === "string") return badArguments(number);
+    if (a.draft !== undefined && typeof a.draft !== "boolean")
+      return badArguments("draft must be true or false");
+    const state = str(a, "state");
+    if (state !== undefined && state !== "open" && state !== "closed")
+      return badArguments("state must be open or closed");
+    const baseArg = a.base === undefined ? undefined : branchArg(a, "base");
+    if (baseArg !== undefined && typeof baseArg !== "string")
+      return badArguments(baseArg.bad);
+    const title = str(a, "title");
+    // An empty body clears it, so it's passed as given, "" included.
+    const body = typeof a.body === "string" ? a.body : undefined;
+    const draft = typeof a.draft === "boolean" ? a.draft : undefined;
+    if ([title, body, baseArg, draft, state].every((x) => x === undefined))
+      return badArguments(
+        "give at least one of title, body, base, draft or state",
+      );
+    const full = r.owner + "/" + r.name;
+    const names = await resolve(
+      ctx,
+      r.owner,
+      r.name,
+      mentionLogins(body, full),
+    );
+    if (isResult(names)) return names;
+    const repoId = names.repo.id;
+    let base: Pulls.Branch | undefined;
+    if (baseArg !== undefined) {
+      const oid = await ctx.call("repo", (token) =>
+        RefsClient.branchTip(collab(ctx, token), repoId, baseArg),
+      );
+      if (oid === undefined)
+        return badArguments("no branch " + baseArg + " in " + full);
+      base = { ref: baseArg, oid, repoId };
+    }
+    const updated = await ctx.call("repo", (token) =>
+      PullsClient.edit(collab(ctx, token), repoId, number, {
+        title,
+        body,
+        state,
+        base,
+        draft,
+        mentions: mentionIds(names, body, full),
+      }),
+    );
+    return toolResult(
+      false,
+      {
+        number,
+        state: updated.issue.state,
+        draft: updated.draft,
+        base: { ref: updated.base.ref, sha: updated.base.oid },
+        url: pageOf(ctx, names, number, true),
+      },
+      "updated #" + String(number),
+    );
+  },
+};
+
+const reviewPullRequest: Tool = {
+  name: "review_pull_request",
+  title: "Review a pull request",
+  description:
+    "Reviews a pull request as you: `event` APPROVE, REQUEST_CHANGES or COMMENT, with a `body` (REQUEST_CHANGES and COMMENT need one). Approving and requesting changes need review rights on the base branch, and the author can't approve their own. `commit_id` is the head you reviewed (pull_request's head.sha): a review of an older head is refused.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      number: S.number,
+      event: { type: "string", enum: [...VERDICTS] },
+      body: { type: "string" },
+      commit_id: {
+        type: "string",
+        description:
+          "The head commit you reviewed (pull_request's head.sha). Default: the current head.",
+      },
+    },
+    ["repo", "number", "event"],
+  ),
+  annotations: { title: "Review a pull request", ...WRITE_ONCE },
+  purpose: COLLAB_PURPOSE,
+  // The directory batch, the review.
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const r = repoName(a);
+    if (typeof r === "string") return badArguments(r);
+    const number = positive(a, "number");
+    if (typeof number === "string") return badArguments(number);
+    const event = VERDICTS.find((v) => v === a.event);
+    if (event === undefined)
+      return badArguments("event must be APPROVE, REQUEST_CHANGES or COMMENT");
+    const body = str(a, "body");
+    if (event !== "APPROVE" && body === undefined)
+      return badArguments(event + " needs a body");
+    const commit = str(a, "commit_id");
+    if (commit !== undefined && !OID.test(commit))
+      return badArguments("commit_id must be a full commit id");
+    const names = await resolve(ctx, r.owner, r.name, []);
+    if (isResult(names)) return names;
+    const repoId = names.repo.id;
+    const review = await ctx.call("repo", (token) =>
+      PullsClient.submitReview(collab(ctx, token), repoId, number, {
+        event,
+        body,
+        commitOid: commit,
+      }),
+    );
+    return toolResult(
+      false,
+      {
+        id: review.reviewId,
+        state: review.state,
+        commit_id: review.commitOid,
+        submitted_at: iso(review.submittedAt),
+        url: pageOf(ctx, names, number, true),
+      },
+      "reviewed: " + review.state.toLowerCase().replace("_", " "),
+    );
+  },
+};
+
+export { openPullRequest, pullRequest, reviewPullRequest, updatePullRequest };

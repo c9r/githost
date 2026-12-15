@@ -49,10 +49,11 @@ import {
   readObject,
   type Json,
 } from "../tenant/tenant-parse.ts";
+import * as ChainSql from "./chain/chain-sql.ts";
 import * as DecisionsSql from "./decisions/decisions-sql.ts";
 import * as InboxActor from "./inbox-actor.ts";
 import type * as Ctx from "./inbox-context.ts";
-import { deliveryOf } from "./inbox-json.ts";
+import { deliveryOf, isIdList } from "./inbox-json.ts";
 import { portsFromEnv } from "./inbox-ports.ts";
 import { INBOX_ROUTES } from "./inbox-routes.ts";
 import * as InboxSql from "./inbox-sql.ts";
@@ -88,10 +89,21 @@ const MIGRATIONS: readonly Migration[] = [
   ...PushSql.migrations,
   ...RetentionSql.migrations,
   ...StreamSql.migrations,
+  ...ChainSql.migrations,
 ];
 
 /** The alarm's subrequests, by declared cost: settle 1, judge 1, drain 8. */
 const ALARM_BUDGET = 10;
+/** `PUT /chain`'s body: the agent's person, and the agents above it (≤ MAX_CHAIN), at a version. */
+function chainOf(body: Json): Inbox.Chain | string {
+  const { owner, chain, version } = body;
+  if (!isInt(owner) || owner < 1) return "owner must be an account id";
+  if (!isIdList(chain) || chain.length > Inbox.MAX_CHAIN)
+    return "chain must be at most " + String(Inbox.MAX_CHAIN) + " ids";
+  if (!isInt(version) || version < 0) return "version must be a count";
+  return { owner, chain: [...chain], version };
+}
+
 /** A page of a list. */
 const PAGE = 100;
 /** A watch's id, as the caller names it. */
@@ -431,6 +443,14 @@ class InboxDomain extends DurableObject<Env> {
         return this.threads(access, key, url, params, request, principal);
       case "stream":
         return json(StreamOps.deliver(context, await readObject(request)));
+      case "chain": {
+        const c = chainOf(await readObject(request));
+        if (typeof c === "string") return contract(c);
+        const version = context.storage.transactionSync(() =>
+          ChainSql.put(context.sql, c),
+        );
+        return json(ChainSql.select(context.sql) ?? { ...c, version });
+      }
       case "decisions":
         return this.decisions(context, key, url, request);
       case "channel":

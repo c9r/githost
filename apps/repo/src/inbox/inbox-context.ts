@@ -8,6 +8,7 @@ import type {
 } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare.ts";
 import type { OpenedClaims } from "@githost/lib/claims";
+import type * as Reach from "../tenant/reach/reach.ts";
 import type * as Inbox from "./inbox.ts";
 
 /** A browser's PushSubscription as a device keeps it (its keys flat). */
@@ -52,8 +53,11 @@ interface WakePort {
 interface InboxTenantPort {
   /** An agent's grant version at its home Tenant; 403 `no-grant` when the home holds none (fail closed). */
   grantVersion(homeId: number, accountId: number): Promise<number>;
-  /** Whether the account reads the repository now (settle's readability check). */
-  readable(repo: Inbox.RepoRef, accountId: number): Promise<boolean>;
+  /**
+   * `POST /reach/roles` at one Tenant: each (repository, account) pair's role, for a settle turn's
+   * readability and who's asking. A pair with no role is left out.
+   */
+  roles(tenantId: number, body: Reach.RolesBody): Promise<Reach.RolesAnswer>;
 }
 
 /** What the Inbox reaches outside its storage. The Worker wires the real ones; tests give fakes. */

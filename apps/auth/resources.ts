@@ -40,6 +40,7 @@ export const resources: ResourcesOf = (mode) => ({
   crons: [
     {
       schedule: "17 * * * *",
+      subrequests: 2,
       summary:
         "The sweep of abandoned joins (src/signin/signin-sweep.ts): frees logins claimed by joins that never finished, a day on.",
     },
