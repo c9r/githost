@@ -3,8 +3,11 @@
 // check is the route's: GET /record/board and GET /record/schema read with contents:read, and
 // POST /record/promote writes with contents:write, as one commit by the caller.
 //
-// board and schema are the directory batch and one Repo read. promote reads the issue file first
-// (its blob, the write's base), then promotes against it: a file changed in between is refused (409).
+// board and schema are the directory batch and one Repo read. promote takes an issue by number in
+// one write (POST /issues/:n/promote, issues:write, the author or triage); for an issue file by path
+// it reads the file first (its blob, the write's base), then promotes against it: a file changed in
+// between is refused (409).
+import * as IssuesClient from "@githost/repo/issues-client";
 import * as RecordClient from "@githost/repo/record-client";
 import {
   COLLAB_PURPOSE,
@@ -12,6 +15,9 @@ import {
   WRITE_ONCE,
   collab,
   isResult,
+  mentionIds,
+  mentionLogins,
+  pageOf,
   repoName,
   resolve,
   type Resolved,
@@ -115,21 +121,46 @@ const schema: Tool = {
 /** An issue file's path from `subject` (`file:<path>`, or the path itself); the message when not. */
 function issueFileOf(subject: string | undefined): string {
   if (subject === undefined) return "";
-  if (/^issue:/.test(subject)) return "";
   return subject.replace(/^file:/, "").replace(/^\/+|\/+$/g, "");
+}
+
+/** The child file a promote opened, as the tool answers it. */
+const promotedFile = (
+  ctx: ToolContext,
+  names: Resolved,
+  made: { readonly number: number | null; readonly commit: string | null },
+  path: string,
+): ReturnType<typeof toolResult> =>
+  toolResult(
+    false,
+    {
+      path,
+      commit: made.commit,
+      number: made.number,
+      subject: "file:" + path,
+      page: repoPage(ctx, names) + "/issues/" + segments(path),
+    },
+    "opened file:" + path,
+  );
+
+/** An issue's number from `subject` (`issue:12`, `#12` or `12`); undefined for a file's path. */
+function issueNumberOf(subject: string | undefined): number | undefined {
+  const digits = /^(?:issue:|#)?([1-9]\d{0,14})$/.exec(subject ?? "")?.[1];
+  return digits === undefined ? undefined : Number(digits);
 }
 
 const promote: Tool = {
   name: "promote",
   title: "Make a checklist item a child issue",
   description:
-    "Makes an unticked checklist item (- [ ] text) of an issue file a child issue, in one commit as you: a new issue file beside it whose parent: names it, and the item made a plain link to the child (- [text](child.md)): the child carries its own state. `item` is the item's text as written; `title` defaults to it. Issue files only: a database issue's checklist isn't promoted.",
+    "Makes an unticked checklist item (- [ ] text) of an issue an issue of its own, as you, and the item a plain line naming it: the child carries its own state. An issue's item becomes `- text (#12)`, for its author or triage and up. An issue file's child is a new file beside it whose parent: names it, the item a link to it (- [text](child.md)), in one commit. `item` is the item's text as written; `title` defaults to it.",
   inputSchema: object(
     {
       repo: S.repo,
       subject: {
         type: "string",
-        description: "The issue file: `file:<path>` (issues/<slug>.md).",
+        description:
+          "The issue: its number (`issue:12`), or an issue file's path (`file:issues/<slug>.md`).",
       },
       item: { type: "string", minLength: 1, maxLength: 1024 },
       title: { type: "string", minLength: 1, maxLength: 256 },
@@ -142,24 +173,56 @@ const promote: Tool = {
     ...WRITE_ONCE,
   },
   purpose: COLLAB_PURPOSE,
-  // The directory batch, the file read, the promote.
+  // The directory batch, the file read (by path only), the promote.
   bound: 3,
   write: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
-    const path = issueFileOf(str(a, "subject"));
-    if (path === "")
+    const subject = str(a, "subject");
+    const number = issueNumberOf(subject);
+    const path = issueFileOf(subject);
+    if (path === "" || (number === undefined && /^(issue:|#)/.test(path)))
       return badArguments(
-        "subject is required: an issue file, `file:<path>` (a database issue's checklist isn't promoted)",
+        "subject is required: an issue's number, `issue:12`, or an issue file, `file:<path>`",
       );
     const item = str(a, "item");
     if (item === undefined) return badArguments("item is required");
     const title = str(a, "title");
     const body = str(a, "markdown");
-    const names = await resolve(ctx, r.owner, r.name, []);
+    const full = r.owner + "/" + r.name;
+    const names = await resolve(
+      ctx,
+      r.owner,
+      r.name,
+      number === undefined ? [] : mentionLogins(body, full),
+    );
     if (isResult(names)) return names;
     const repoId = names.repo.id;
+    const given = {
+      item,
+      ...(title !== undefined ? { title } : {}),
+      ...(body !== undefined ? { body } : {}),
+    };
+    if (number !== undefined) {
+      const made = await ctx.call("repo", (token) =>
+        IssuesClient.promote(collab(ctx, token), repoId, number, {
+          ...given,
+          mentions: mentionIds(names, body, full),
+        }),
+      );
+      if (made.path !== null) return promotedFile(ctx, names, made, made.path);
+      const n = made.number ?? 0;
+      return toolResult(
+        false,
+        {
+          number: n,
+          subject: "issue:" + String(n),
+          page: pageOf(ctx, names, n, false),
+        },
+        "opened #" + String(n),
+      );
+    }
     const read = await ctx.call("repo", (token) =>
       RecordClient.readRecordFile(collab(ctx, token), repoId, path),
     );
@@ -170,20 +233,10 @@ const promote: Tool = {
       RecordClient.promoteItem(collab(ctx, token), repoId, {
         path,
         base,
-        item,
-        ...(title !== undefined ? { title } : {}),
-        ...(body !== undefined ? { body } : {}),
+        ...given,
       }),
     );
-    return toolResult(
-      false,
-      {
-        ...written,
-        subject: "file:" + written.path,
-        page: repoPage(ctx, names) + "/issues/" + segments(written.path),
-      },
-      "opened file:" + written.path,
-    );
+    return promotedFile(ctx, names, written, written.path);
   },
 };
 

@@ -586,6 +586,41 @@ async function readComment(
   return commentAt(context, commentRow(context.sql, id).path);
 }
 
+/** `POST /issues/:n/promote`: POST /record/promote against the file's blob as indexed. */
+async function promote(
+  access: Repo.ContextAccess,
+  f: Numbered,
+  promotion: Issues.Promotion,
+  now: number,
+): Promise<Issues.Promoted> {
+  const answer = await writer(access);
+  const row = RecordSql.selectFileRow(
+    access.context.sql,
+    "record_files",
+    f.path,
+  );
+  if (row === undefined || row.oid === null)
+    return gone("issue " + String(f.number));
+  const item = promotion.item.trim();
+  const title = (promotion.title ?? item).trim();
+  for (const [name, value, max] of [
+    ["item", item, Issues.MAX_ITEM],
+    ["title", title, 256],
+  ] as const)
+    if (value === "" || value.length > max)
+      throw new HttpError({
+        status: 422,
+        type: "validation",
+        message: `${name} is 1 to ${String(max)} characters`,
+      });
+  return RecordWrites.promote(
+    access,
+    answer,
+    { path: f.path, base: row.oid, item, title, body: promotion.body ?? "" },
+    now,
+  );
+}
+
 async function editComment(
   access: Repo.ContextAccess,
   id: number,
@@ -715,6 +750,7 @@ export {
   edit,
   label,
   change,
+  promote,
   readComment,
   editComment,
   deleteComment,

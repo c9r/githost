@@ -157,6 +157,25 @@ interface IssuePatch {
   readonly milestone?: number | null | undefined;
 }
 
+/** A checklist item's longest text, in characters. */
+const MAX_ITEM = 1024;
+
+/** POST /issues/:n/promote: the issue's unticked checklist item `item` made an issue of its own. */
+interface IssuePromotion {
+  readonly item: string;
+  /** The new issue's title; the item's text when not given. */
+  readonly title?: string | undefined;
+  readonly body?: string | undefined;
+}
+
+/** The issue an item became: an issue by number, or beside an issue file, a file and its commit. */
+interface IssuePromoted {
+  /** Null for a file the index hasn't numbered. */
+  readonly number: number | null;
+  readonly path: string | null;
+  readonly commit: string | null;
+}
+
 /** PUT/DELETE /issues/:n/lock. */
 interface IssueLock {
   readonly locked: boolean;
@@ -640,6 +659,8 @@ export type {
   IssueVal as Val,
   IssueCreate as Create,
   IssuePatch as Patch,
+  IssuePromotion as Promotion,
+  IssuePromoted as Promoted,
   IssueLock as Lock,
   IssueQuery as Query,
   CommentRef,
@@ -678,6 +699,7 @@ export {
   NOBODY,
   MAX_ASSIGNEES,
   MAX_BODY,
+  MAX_ITEM,
   MAX_LABELS,
   MAX_LINK_NUMBERS,
   MAX_TITLE,

@@ -288,6 +288,22 @@ function parseIssuePatch(body: unknown): {
   };
 }
 
+/** POST /issues/:n/promote. */
+function parsePromotion(body: unknown): {
+  readonly promotion: Issues.Promotion;
+  readonly mentions: readonly Repo.AccountId[];
+} {
+  const b = record(body);
+  return {
+    promotion: {
+      item: str(b["item"], "item"),
+      title: optStr(b["title"], "title"),
+      body: optStr(b["body"], "body"),
+    },
+    mentions: mentionIds(b["mentions"], "mentions") ?? [],
+  };
+}
+
 /** POST /issues/:n/cross-references: the source as another Repo sends it (issues-xref.ts). */
 function parseCrossReference(body: unknown): CrossRefsPort.Source {
   const b = record(body);
@@ -473,6 +489,7 @@ export {
   timelineCursor,
   parseIssueOpen,
   parseIssuePatch,
+  parsePromotion,
   parseCrossReference,
   parseLock,
   parseText,

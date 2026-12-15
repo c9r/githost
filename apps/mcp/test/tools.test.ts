@@ -622,6 +622,13 @@ function repoAnswer(s: Sent): Answer {
       status: 200,
       body: { file: { path: "issues/a.md", oid: "f".repeat(40) } },
     };
+  if (s.path === "/issues/7/promote")
+    return { status: 201, body: { number: 12, path: null, commit: null } };
+  if (s.path === "/issues/8/promote")
+    return {
+      status: 201,
+      body: { number: 13, path: "issues/do-it.md", commit: "c".repeat(40) },
+    };
   if (s.path === "/record/promote")
     return {
       status: 201,
@@ -2339,14 +2346,41 @@ describe("board, schema, promote, overlaps, session", () => {
     expect(at(r.body, "result", "structuredContent", "subject")).toBe(
       "file:issues/do-it.md",
     );
-    const db = fakeWorld({ repo: repoAnswer });
-    const refused = await callTool(db, db.accounts.agent.token, "promote", {
-      repo: "mona/kiosk",
-      subject: "issue:7",
-      item: "Do it",
+  });
+
+  it("promote takes an issue by number in one write, whichever kind holds it", async () => {
+    const promoted = async (subject: string) => {
+      const w = fakeWorld({ repo: repoAnswer });
+      const r = await callTool(w, w.accounts.agent.token, "promote", {
+        repo: "mona/kiosk",
+        subject,
+        item: "Do it",
+        markdown: "For @mona",
+      });
+      return {
+        sent: repoSent(w).map((c) => [c.method, c.path, c.body]),
+        result: at(r.body, "result"),
+      };
+    };
+    const body = { item: "Do it", body: "For @mona", mentions: [101] };
+    for (const subject of ["issue:7", "#7", "7"]) {
+      const { sent, result } = await promoted(subject);
+      expect(sent).toEqual([["POST", "/issues/7/promote", body]]);
+      expect(at(result, "structuredContent")).toMatchObject({
+        number: 12,
+        subject: "issue:12",
+      });
+      expect(at(result, "structuredContent", "page")).toMatch(
+        /\/mona\/kiosk\/issues\/12$/,
+      );
+    }
+    const file = await promoted("issue:8");
+    expect(at(file.result, "structuredContent")).toMatchObject({
+      number: 13,
+      subject: "file:issues/do-it.md",
     });
-    expect(at(refused.body, "result", "isError")).toBe(true);
-    expect(repoSent(db)).toEqual([]);
+    const bad = await promoted("issue:x");
+    expect([at(bad.result, "isError"), bad.sent]).toEqual([true, []]);
   });
 
   it("overlaps names who pushed, and needs a ref or a path", async () => {
