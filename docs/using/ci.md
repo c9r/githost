@@ -45,8 +45,10 @@ checks that never come.
 
 ## Read the results
 
-The repository's **Actions** tab lists runs. A run's page shows its jobs; a job's page, its steps
-and log, live while it runs. **Re-run failed jobs** keeps the passing jobs' results.
+The repository's **Actions** tab lists runs. A run's page shows its jobs and the artifacts
+they uploaded, each a ZIP to download. A job's page shows its steps and log, live while it runs, and
+the summary it wrote to `$GITHUB_STEP_SUMMARY`. **Re-run failed jobs** keeps the passing jobs'
+results.
 
 ![A failed run](../shots/run-failed.webp)
 
@@ -66,6 +68,13 @@ curl -sH "$H" -X POST "$A/actions/runs/<run>/rerun-failed-jobs"
 ```
 
 Read only the failed job's log, not the whole run's.
+
+## Run it by hand
+
+A workflow with `workflow_dispatch` under `on:` has a **Run workflow** button: choose it on the
+**Actions** tab. The button asks for the branch or tag to run on, and for the workflow's `inputs`,
+as the workflow's file on the default branch lists them. It takes write access. From a script, use
+`gh workflow run` or the dispatch call above.
 
 ## Require a check
 

@@ -36,9 +36,9 @@ export const CEILINGS: Record<string, number> = {
   "429.astro": 2, // the page-view limit's answer, a rewrite from the middleware; requested directly, a 404
   "500.astro": 2,
   "[org].astro": 5,
-  "[owner]/[repo]/actions/index.astro": 6,
-  "[owner]/[repo]/actions/jobs/[id].astro": 7,
-  "[owner]/[repo]/actions/runs/[id].astro": 7,
+  "[owner]/[repo]/actions/index.astro": 8, // +1 one workflow's file, for Run workflow (writers); a run by hand +1
+  "[owner]/[repo]/actions/jobs/[id].astro": 11, // +4 for a job that wrote a step summary: the summary, then its Markdown rendered as a comment's is (at most 3: link facts, accounts, the render)
+  "[owner]/[repo]/actions/runs/[id].astro": 8, // +1 the run's artifacts (one page)
   "[owner]/[repo]/actions/runs/[id]/job/[job].ts": 2,
   "[owner]/[repo]/actions/workflows/[file].ts": 2,
   "[owner]/[repo]/branches.astro": 8, // 6 with the deleted branches (…/archived-refs?deleted=1); a restore's post +1, and +1 more only when it's refused for a taken name

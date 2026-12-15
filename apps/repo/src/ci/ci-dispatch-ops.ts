@@ -668,8 +668,9 @@ function triggerEventOf(body: Dispatch.Body): CiTriggers.TriggerEvent {
  * A dispatch's placeholders (ci/0018-placeholders): a queued run for each workflow it will start,
  * as GitHub's runs are queued the moment a push lands. A workflow_dispatch names its one workflow;
  * a re-run has its run already; any other event reads the commit's workflow files (one engine
- * call) and keeps those whose `on:` it passes (CiTriggers). Made once: when the engine can't read
- * them, the next try reads again.
+ * call) and keeps those whose `on:` it passes (CiTriggers). A push to the default branch also lists
+ * its other workflows, as GitHub does, so one that only runs by hand can be found before it has.
+ * Made once: when the engine can't read them, the next try reads again.
  */
 async function placehold(
   context: Repo.Context,
@@ -678,6 +679,7 @@ async function placehold(
 ): Promise<void> {
   const { sql } = context;
   let found: { readonly path: string; readonly name: string | null }[];
+  let listed: typeof found = [];
   if (d.body.rerun !== undefined) found = [];
   else if (d.body.event === "workflow_dispatch")
     found =
@@ -704,15 +706,28 @@ async function placehold(
     }
     // Past the engine's caps the runner starts none, and says so: nothing to hold a place for.
     const e = triggerEventOf(d.body);
-    found = files.truncated
+    const all = files.truncated
       ? []
-      : files.files.flatMap((f) => {
-          const t = CiTriggers.triggerOf(f.content, e);
-          return t.starts ? [{ path: f.path, name: t.name }] : [];
-        });
+      : files.files.map((f) => ({
+          path: f.path,
+          ...CiTriggers.triggerOf(f.content, e),
+        }));
+    found = all.filter((f) => f.starts);
+    if (
+      d.body.event === "push" &&
+      d.body.ref === "refs/heads/" + context.entity.defaultBranch
+    )
+      listed = all.filter((f) => !f.starts);
   }
   context.storage.transactionSync(() => {
     const now2 = Math.max(now, Date.now());
+    for (const f of listed)
+      CiRunsSql.registerWorkflow(
+        sql,
+        context.entity.repoId,
+        { path: f.path, name: f.name ?? f.path },
+        now2,
+      );
     if (d.actorId !== null && CiDispatchSql.select(sql, d)?.state === "pending")
       for (const f of found) {
         const run = insertQueued(context, d, f, now2);

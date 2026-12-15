@@ -2,9 +2,9 @@
 // A job: its state, its run, and its log step by step. A finished job's whole log renders on
 // the server; a running job's first live page does, and the JobLog island tails the rest (without
 // JavaScript, reload for more). On repo's CI client (lib/ci/read.ts): the repository (2), the job,
-// then its run (2), and the people the run names (1); beside them one range of its stored log (1),
-// and for a job whose log isn't stored its live log's first page (1):
-// the first, drawn by step, or the one `?log=<byte>` names, drawn as numbered lines from
+// then its run (2), and the people the run names (1); for a job whose log
+// isn't stored, its live log's first page (1); for one that wrote a step summary, that and its
+// Markdown rendered (at most 4); and one range of its stored log (1): the first, drawn by step, or the one `?log=<byte>` names, drawn as numbered lines from
 // `log_line`. A longer log ends in "Show more of the log", a link to the next range (MoreRow: in
 // place with JavaScript, the page itself without), and a later range links back to the start. The
 // ranges go from the start, not the tail: the steps are found by their group lines, which a tail
@@ -16,12 +16,13 @@ import Ref from "../../../../../components/Ref.astro";
 import StateLabel from "../../../../../components/StateLabel.astro";
 import Time from "../../../../../components/Time.astro";
 import JobLog, { Lines } from "../../../../../islands/JobLog";
+import Body from "../../../../../components/collab/Body.astro";
 import MoreRow from "../../../../../components/MoreRow.astro";
 import { lines as logLines, LOG_CUT, LOG_END_BYTES, logProgress, tailText } from "../../../../../lib/joblog";
 import Layout from "../../../../../layouts/Layout.astro";
 import { bytes, ciState, ciWord, commitPath, jobPath, ms, runPath, settledSteps, took as tookOf, DIDNT_START, repoParam } from "../../../../../lib/format";
 import { load } from "../../../../../lib/page";
-import { jobLiveLog, jobLogRange, jobPage, type JobLogRange } from "../../../../../lib/ci/read";
+import { jobLiveLog, jobLogRange, jobPage, jobSummary, type JobLogRange } from "../../../../../lib/ci/read";
 import { repoPage } from "../../../../../lib/repo/page";
 
 const name = repoParam(Astro.params);
@@ -44,6 +45,9 @@ const [{ job, run }, read] = data;
 if (at > 0 && read.state !== "stored") return Astro.redirect(Astro.url.pathname);
 // A check that isn't a workflow job has no job page.
 if (run === null) return Astro.rewrite("/404");
+// Its step summary, above the steps; a later range of the log leaves it out, as it does the steps.
+const summary = at === 0 ? await load(Astro, () => jobSummary(s, { repoId: found.repoId, full: name }, job)) : null;
+if (summary instanceof Response) return summary;
 const jobTook = tookOf(job.started_at, job.completed_at, job.status === "completed", job.conclusion);
 type Stored = Extract<JobLogRange, { state: "stored" }>;
 const range: Stored | null = read.state === "stored" ? read : null;
@@ -73,6 +77,7 @@ const emptyNote = cut ? undefined : read.state === "expired" ? "Its log has expi
 const steps = settledSteps(job);
 // The whole log as text, streamed by web with the viewer's seal (./[id]/logs.ts).
 const raw = `${Astro.url.pathname.replace(/\/$/, "")}/logs`;
+const summaryRaw = `${Astro.url.pathname.replace(/\/$/, "")}/summary`;
 ---
 <Layout title={`${job.name} · ${run.name} #${run.run_number} · ${name}`} repo={{ name, tab: "actions", detail: found.detail, openPulls: found.openPulls }}>
   <div class="stack-lg">
@@ -90,6 +95,13 @@ const raw = `${Astro.url.pathname.replace(/\/$/, "")}/logs`;
         <div><dt>Log</dt><dd>{job.log.expired_at ? <span class="muted">expired <Time at={ms(job.log.expired_at)!} /></span> : live ? <span class="muted">{done ? "being stored" : "still being written"}</span> : cut ? <span class="muted">ends early</span> : range !== null ? <Fragment><a class="link" href={raw}>View the raw log</a>{endAt !== null && <Fragment> · <a class="link" href={`${Astro.url.pathname}?log=${endAt}&log_end=1#log-chunk`}>Go to the end</a></Fragment>}</Fragment> : <span class="muted">{read.state === "expired" ? "expired" : done ? "none stored" : "stored when it ends"}</span>}</dd></div>
       </dl>
     </div>
+    {summary !== null && (
+      <section aria-labelledby="summary-h" class="stack">
+        <h2 id="summary-h">Summary</h2>
+        {"tooLong" in summary ? <p class="empty">This job wrote a {bytes(summary.tooLong)} summary, too long to show here. <a href={summaryRaw}>View its Markdown</a>.</p>
+          : <div class="panel job-summary"><Body text={summary.text} html={summary.html} /></div>}
+      </section>
+    )}
     <section aria-labelledby="log-h" class="stack">
       <h2 id="log-h">{more === null ? "Steps" : atEnd ? "The end of the log" : "Log"}</h2>
       {more !== null && atEnd && <p class="job-log-bar muted small">The last {bytes(more.size - more.from)} of a {bytes(more.size)} log. Its lines are numbered from where this part starts.</p>}
@@ -117,6 +129,7 @@ const raw = `${Astro.url.pathname.replace(/\/$/, "")}/logs`;
 <style>
   /* The job at a glance: a row of facts, small labels over values (as the run page). */
   .sum { padding: var(--space-4) var(--card-pad); }
+  .job-summary { padding: var(--space-4) var(--card-pad); overflow-x: auto; }
   .back a { color: var(--fg-muted); text-decoration: none; }
   .back a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
 </style>

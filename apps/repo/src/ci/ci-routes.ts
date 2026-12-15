@@ -107,6 +107,15 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "GET",
+    path: "/ci/:repoId(\\d+)/jobs/:jobId(\\d+)/summary",
+    accepts: read,
+    subrequests: 2,
+    summary:
+      "A job's step summary, markdown (actions:read): the Repo's plan (1; 404 when it wrote none), then R2's get (1), with its Content-Length, at most MAX_SUMMARY (1 MiB).",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
     path: "/ci/:repoId(\\d+)/runs/:runId(\\d+)/logs",
     accepts: read,
     subrequests: 4,
@@ -624,6 +633,15 @@ const CI_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Re-run the latest attempt's failed, cancelled and timed-out jobs and the jobs that need them (actions:write); the rest keep their results. As /rerun; 422 when none failed.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/jobs/:id(\\d+)/summary",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "Where a job's step summary is, for RepoService's download (actions:read through allows()): {key, size}. 404 while it wrote none.",
   },
   {
     aspect: "ci",

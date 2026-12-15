@@ -816,6 +816,8 @@ export interface CiJob {
   started_at: string | null;
   completed_at: string | null;
   workflow_name: string | null;
+  /** What the job wrote to GITHUB_STEP_SUMMARY, in bytes; null when it wrote none. */
+  summary_bytes: number | null;
   steps: CiStep[];
   log: {
     complete: boolean;

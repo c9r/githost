@@ -381,6 +381,12 @@ export const runPath = (repo: string, id: string | number, attempt?: number) =>
 /** The GitHub-shaped API of a repository (`/api/v3/repos/<owner>/<name>`); flat names are acceptance's. */
 export const ciApiPath = (repo: string) =>
   `/api/v3/repos/${repo.includes("/") ? repoSeg(repo) : `acceptance/${seg(repo)}`}`;
+/** An artifact's ZIP, from its run's page (GitHub's URL). */
+export const artifactPath = (
+  repo: string,
+  run: string | number,
+  id: string | number,
+) => `${runPath(repo, run)}/artifacts/${seg(String(id))}`;
 /** A job and its log. Target: `/<owner>/<repo>/actions/runs/<run>/job/<id>`. */
 export const jobPath = (repo: string, id: string | number) =>
   `${repoActionsPath(repo)}/jobs/${seg(String(id))}`;
