@@ -283,6 +283,29 @@ describe("merge: the gate", () => {
     expect(passing.mergeableState).toBe("unstable");
   });
 
+  it("counts only githost's runner for a context the rule wants it to produce: a report blocks as its source", () => {
+    const rule = protectedBy({
+      ...Protection.MIGRATED,
+      reviews: null,
+      checks: { strict: false, contexts: ["ci/test"], runner: ["ci/test"] },
+    });
+    const reported = evaluate({
+      ...base,
+      protection: rule,
+      checks: [{ context: "ci/test", state: "reported" }],
+    });
+    expect(reported.blockers.map((b) => b.rule)).toEqual([
+      "required_check_source",
+    ]);
+    expect(reported.mergeableState).toBe("blocked");
+    const ran = evaluate({
+      ...base,
+      protection: rule,
+      checks: [{ context: "ci/test", state: "success" }],
+    });
+    expect(ran.blockers).toEqual([]);
+  });
+
   it("lets a listed bypasser skip the reviews but never a conflict", () => {
     const conflict: Merge.MethodState = {
       state: "conflict",

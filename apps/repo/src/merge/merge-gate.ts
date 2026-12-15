@@ -4,8 +4,9 @@
 // check), so it costs no subrequests and runs as a dry run on every page read, and again inside
 // MergePath's transaction before the ref moves. Ported from the gateway's pulls/gate.ts.
 //
-// Not yet ported: approvals given under delegation (the decisions aspect's), and the required
-// check source (a context githost's runner must produce): both wait on their aspects.
+// Not yet ported: approvals given under delegation (the decisions aspect's), which waits on its
+// aspect. The required check source (a context githost's runner must produce) is read by
+// CiSql.checkStates: a report of such a context is "reported", and blocks as required_check_source.
 import type * as Protection from "../protection/protection.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Merge from "./merge.ts";
@@ -76,19 +77,24 @@ const REVIEW_RULES: ReadonlySet<Merge.BlockerRule> = new Set([
   "require_code_owner_reviews",
 ]);
 
-/** Required contexts by state at the head: failed, still pending, or never reported. */
+/**
+ * Required contexts by state at the head: failed, still pending or never reported, or reported by
+ * someone where the rule wants githost's runner.
+ */
 function requiredChecks(
   required: readonly string[],
   checks: readonly Merge.CheckState[],
-): { failing: string[]; waiting: string[] } {
+): { failing: string[]; waiting: string[]; reported: string[] } {
   const failing: string[] = [];
   const waiting: string[] = [];
+  const reported: string[] = [];
   for (const context of required) {
     const found = checks.find((c) => c.context === context);
     if (found === undefined || found.state === "pending") waiting.push(context);
     else if (found.state === "failure") failing.push(context);
+    else if (found.state === "reported") reported.push(context);
   }
-  return { failing, waiting };
+  return { failing, waiting, reported };
 }
 
 /** Owner sets that no counted approval meets: an account in the set, or a team the approver was in. */
@@ -275,6 +281,15 @@ function evaluate(input: GateInput): Merge.Gate {
         rule: "required_status_checks",
         reason: "checks pending",
         hint: `waiting for required checks at ${short(pull.head)}: ${c.waiting.join(", ")}`,
+        scope: "pull",
+      });
+    // The rule wants githost's runner and only a report of the context exists: someone posted it
+    // through the API. It's shown, and it doesn't count.
+    if (c.failing.length === 0 && c.reported.length > 0)
+      add({
+        rule: "required_check_source",
+        reason: "reported, not run by githost",
+        hint: `${c.reported.join(", ")} must be run by githost at ${short(pull.head)}: a reported result doesn't count for ${plural(c.reported.length, "this check", "these checks")}. Push, and the workflow runs it`,
         scope: "pull",
       });
   }

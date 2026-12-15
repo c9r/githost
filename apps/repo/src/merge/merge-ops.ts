@@ -112,6 +112,7 @@ function gate(
       sql,
       pull.headOid,
       protection?.rule.checks?.contexts ?? [],
+      protection?.rule.checks?.runner ?? [],
     ),
     unresolvedThreads: PullsSql.countUnresolvedThreads(sql, number),
     check: MergeSql.selectCheck(sql, number),
