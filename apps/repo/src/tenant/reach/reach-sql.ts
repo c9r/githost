@@ -845,14 +845,29 @@ const INVITATION_COLUMNS =
   "invite_id AS inviteId, kind, repo_id AS repoId, invitee_id AS inviteeId, role, " +
   "invited_by AS invitedBy, created_at AS createdAt, expires_at AS expiresAt";
 
-/** An invitation, replacing an earlier one for the same invitee and target. */
+/**
+ * An invitation, replacing an earlier one for the same invitee and target; undefined, and nothing
+ * written, when the Tenant already holds `max` live invitations besides the one it replaces.
+ */
 function putInvitation(
   sql: SqlStorage,
   i: Reach.InvitationCreate,
   invitedBy: number,
   now: number,
   expiresAt: number,
-): InvitationRow {
+  max: number,
+): InvitationRow | undefined {
+  const live = sql
+    .exec<{ readonly n: number }>(
+      "SELECT COUNT(*) AS n FROM invitations WHERE expires_at > ? AND " +
+        "NOT (invitee_id = ? AND kind = ? AND COALESCE(repo_id, 0) = ?)",
+      now,
+      i.inviteeId,
+      i.kind,
+      i.repoId ?? 0,
+    )
+    .one().n;
+  if (live >= max) return undefined;
   sql
     .exec(
       "DELETE FROM invitations WHERE invitee_id = ? AND kind = ? AND COALESCE(repo_id, 0) = ? " +
@@ -875,7 +890,7 @@ function putInvitation(
       now,
       expiresAt,
     )
-    .one();
+    .toArray()[0];
 }
 
 function selectInvitation(
@@ -917,20 +932,25 @@ function removeInvitation(
 }
 
 /** Open invitations, oldest first (≤ 100), optionally one repository's. */
+/** Live invitations after `after` by id, at most `limit` (on `repoId` alone, when given). */
 function listInvitations(
   sql: SqlStorage,
   repoId: number | null,
   now: number,
+  after: number,
+  limit: number,
 ): InvitationRow[] {
   return sql
     .exec<InvitationRow>(
       "SELECT " +
         INVITATION_COLUMNS +
-        " FROM invitations WHERE expires_at > ? AND (? IS NULL OR repo_id = ?) " +
-        "ORDER BY invite_id LIMIT 100",
+        " FROM invitations WHERE expires_at > ? AND (? IS NULL OR repo_id = ?) AND invite_id > ? " +
+        "ORDER BY invite_id LIMIT ?",
       now,
       repoId,
       repoId,
+      after,
+      limit,
     )
     .toArray();
 }

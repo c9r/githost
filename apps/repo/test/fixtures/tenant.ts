@@ -677,8 +677,8 @@ const TENANT_FIXTURES = {
     caller: { kind: "seal", as: "person" },
     body: null,
     status: 200,
-    answer: { sources: [] },
-    match: ["sources"],
+    answer: { sources: [], total: 0 },
+    match: ["sources", "total"],
   } satisfies Fixture<null, Views.SourcesAnswer>,
   theMergeSignsASourceItDoesntHold: {
     name: "the merge can't sign a source the reader doesn't read",

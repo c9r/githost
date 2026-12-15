@@ -50,6 +50,7 @@ import {
   type AgentGrant,
   type BulkAccessBody,
   type InvitationCreate,
+  type InvitationsAnswer,
   type MemberRole,
   type MembersAnswer,
   type TeamsAnswer,
@@ -928,7 +929,8 @@ class TenantDomain extends DurableObject<Env> {
         );
       }
       case "GET /reach/invitations":
-        return json({ invitations: ReachOps.invitations(access, now) });
+        const answer: InvitationsAnswer = ReachOps.invitations(access, now);
+        return json(answer);
       case "POST /reach/invitations":
         return json(
           ReachOps.invite(access, invitationOf(await readObject(request)), now),

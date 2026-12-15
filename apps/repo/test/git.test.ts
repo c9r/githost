@@ -172,6 +172,31 @@ describe("RepoService POST /git/refs", () => {
     });
   });
 
+  it("reads each prefix as a range of names, a part of a name too, and past 64 prefixes advertises all", async () => {
+    const refsOf = async (refPrefixes: string[]): Promise<unknown> =>
+      Reflect.get(
+        Object(
+          (
+            await postRefs(await gitClaim("fetch", true), {
+              ...refsRequest("widgets", "upload-pack", { refPrefixes }),
+              peel: false,
+            })
+          ).body,
+        ),
+        "refs",
+      );
+    expect(await refsOf(["refs/heads/ma", "refs/tags/v"])).toEqual([
+      { name: "refs/heads/main", oid: MAIN },
+      { name: "refs/tags/v1", oid: TAG },
+    ]);
+    expect(await refsOf(["refs/heads/mainline", "refs/notes/"])).toEqual([]);
+    const many = Array.from({ length: 65 }, (_, i) => "refs/x" + String(i));
+    expect(await refsOf(many)).toEqual([
+      { name: "refs/heads/main", oid: MAIN },
+      { name: "refs/tags/v1", oid: TAG },
+    ]);
+  });
+
   it("answers a push's advertisement with repo's capabilities", async () => {
     const got = await postRefs(
       await gitClaim("push", true),
