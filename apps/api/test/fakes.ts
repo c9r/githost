@@ -660,6 +660,9 @@ const REPO_VIEW: Repo.View = {
   empty: false,
   protectedRefs: [],
   openPulls: 0,
+  inside: false,
+  record: false,
+  usage: null,
 };
 
 /** A record page as the Repo object answers it: one branch listed of two, one project. */
