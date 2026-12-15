@@ -1844,6 +1844,8 @@ export class RepoDomain {
         entries: [
           {
             number: 2,
+            title: "Document the parse API",
+            author: { accountId: ADA, ownerId: null },
             base: "main",
             position: 1,
             state: "QUEUED",
@@ -2213,7 +2215,8 @@ export class RepoDomain {
             oid(0xc2),
           ),
         ],
-        commentsMore: false,
+        commentsMore: true,
+        commentsTotal: 3,
         // Oldest first, as repo's history is; two commits in one second, moved then labeled.
         history: [
           {
@@ -2331,6 +2334,7 @@ export class RepoDomain {
         },
         comments: [],
         commentsMore: false,
+        commentsTotal: 0,
         history: [],
         parent: null,
         children: null,
@@ -2719,8 +2723,19 @@ export class RepoDomain {
         next: null,
       });
     }
+    // Each listed pull with its place in its base's queue: #2 is first in main's (as /merge-queue says).
     if (url.pathname === "/pulls")
-      return listed(pulls, (p) => p.issue.state, url.searchParams.get("state"));
+      return listed(
+        pulls.map((p) => ({
+          ...p,
+          queue:
+            p.number === 2
+              ? { position: 1, state: "queued", enqueuedAt: now - H }
+              : null,
+        })),
+        (p) => p.issue.state,
+        url.searchParams.get("state"),
+      );
     const one = /^\/pulls\/(\d+)$/.exec(url.pathname);
     if (one !== null && request.method === "GET") {
       const p = pulls.find((x) => x.number === Number(one[1]));

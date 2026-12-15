@@ -1214,6 +1214,15 @@ void describe("server rendering", () => {
     assert.doesNotMatch(open, /href="\/acceptance\/atlas\/pull\/1"/);
     assert.match(open, />builder-1<\/a>/);
     assert.doesNotMatch(open, />ada\/builder-1<\/a>/);
+    // #2 is first in main's queue, from the list's own items: its row says so, and the head links
+    // the queue.
+    assert.match(open, /In the merge queue · 1st/);
+    assert.match(
+      open,
+      /href="\/acceptance\/atlas\/queue\/main"[^>]*>[\s\S]*?View the main queue/,
+    );
+    // An agent in a sentence is its bare name.
+    assert.doesNotMatch(open, /ada\/builder-1 needs/);
     const closed = await get("?state=closed");
     assert.match(closed, /href="\/acceptance\/atlas\/pull\/1"/);
     assert.match(closed, /merged/);
@@ -1431,8 +1440,15 @@ void describe("server rendering", () => {
       });
     const page = await (await get("main")).text();
     assert.match(page, /Merges by squash/);
-    assert.match(page, /Pull request #2/);
-    assert.match(page, /queued by/);
+    // Each entry is its pull: its title and who opened it; who queued it only when that's someone
+    // else (ada opened #2 and queued it).
+    assert.match(page, /Document the parse API/);
+    assert.doesNotMatch(page, /Pull request #2/);
+    assert.match(
+      page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
+      /Document the parse API #2 · (?:a )?ada · \d+ d ago/,
+    );
+    assert.doesNotMatch(page, /queued by/);
     assert.equal((await get("docs")).status, 404);
   });
 
@@ -1445,6 +1461,8 @@ void describe("server rendering", () => {
     assert.match(page, /Backslash escapes/);
     assert.match(page, /1 of 2 done/);
     assert.match(page, /Started on the field splitter\./);
+    // Repo reads the first page of comments, and says how many there are.
+    assert.match(page, /2 more in <a[^>]*>its folder<\/a>/);
     // The opening's unticked box, in its label, with its Convert to issue form after it.
     assert.match(
       page,

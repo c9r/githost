@@ -22,6 +22,7 @@ import * as IssuesClient from "@githost/repo/issues-client";
 import * as PullsClient from "@githost/repo/pulls-client";
 import type * as Pulls from "@githost/repo/pulls";
 import type * as Merge from "@githost/repo/merge";
+import type * as MergeQueue from "@githost/repo/merge-queue";
 import type * as Overlap from "@githost/repo/overlap";
 import type * as Decisions from "@githost/repo/decisions";
 import type * as Repo from "@githost/repo/repo";
@@ -39,6 +40,7 @@ import type {
   PullOverlap,
   PullProvenance,
   PullReview,
+  QueueEntry,
   Reactions,
   ReviewComment,
   User,
@@ -589,6 +591,47 @@ export function issueOf(
     reactions: reactionsOf(i.reactions),
     viewer: viewerOf(viewer),
   };
+}
+
+/**
+ * One entry of a base's merge queue (MergeQueueClient.readQueue) as the queue page and a pull's merge
+ * box draw it: its place and state, who queued it, its pull's title and author, and its group. The
+ * group's required checks are CI's (commit-checks).
+ */
+export function queueEntryOf(
+  e: MergeQueue.EntryVal,
+  base: string,
+  who: People,
+): QueueEntry {
+  return {
+    pull_number: e.number,
+    position: e.position,
+    state: e.state,
+    enqueued_at: iso(e.enqueuedAt),
+    enqueuer: who(e.enqueuer.accountId),
+    base_ref: base,
+    head_sha: e.head,
+    merge_group:
+      e.group === null
+        ? null
+        : {
+            head_sha: e.group.head,
+            head_ref: e.group.ref,
+            base_sha: e.group.base,
+          },
+    // The pull's title and who opened it; null when its row is gone.
+    title: e.title,
+    user: e.author === null ? null : who(e.author.accountId),
+    checks: gap("commit-checks", null),
+  };
+}
+
+/** The account ids a queue's entries name: who queued each, and who opened its pull. */
+export function queueIds(entries: readonly MergeQueue.EntryVal[]): number[] {
+  return entries.flatMap((e) => [
+    e.enqueuer.accountId,
+    ...(e.author === null ? [] : [e.author.accountId]),
+  ]);
 }
 
 /** A pull request as its pages' header reads it: GET /pulls/:n (1), then its people (1). */
