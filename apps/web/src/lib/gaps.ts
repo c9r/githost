@@ -261,6 +261,13 @@ export const GAPS = {
     closes:
       "plat-git (repo/facts into Directory.RepoEntry: lastPush, refs, openPulls)",
   },
+  "deleted-by": {
+    missing: "who deleted a repository, on the Directory's deleted record",
+    meanwhile:
+      "a deleted repository's row says when it was deleted, not by whom",
+    closes:
+      "plat-actors (markDeleted takes the deleter; deletedRepos returns it)",
+  },
   "watch-purge": {
     missing:
       "ending a watch whose repository was deleted: its Repo answers 404, and nothing drops the Inbox's copy when the repository is purged",

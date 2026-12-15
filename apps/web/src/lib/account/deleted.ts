@@ -11,6 +11,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
 import * as RepoClient from "@githost/repo/repo-client";
 import type { Services } from "../services/request";
+import { gap } from "../gaps";
 
 /** Deleted repositories a page lists. */
 export const DELETED_PAGE = 50;
@@ -24,6 +25,8 @@ export interface DeletedRow {
   readonly id: number;
   readonly name: string;
   readonly deletedAt: number;
+  /** Who deleted it, by login; null until the Directory says (gap deleted-by). */
+  readonly deletedBy: string | null;
   /** When it's purged, and can't be restored any more. */
   readonly until: number;
 }
@@ -52,6 +55,7 @@ export async function deletedOf(
       id: r.id,
       name: r.name,
       deletedAt: r.deletedAt,
+      deletedBy: gap("deleted-by", null),
       until: r.deletedAt + RESTORE_WINDOW_MS,
     })),
     next: page.next === undefined ? null : keyOf(page.next),
@@ -98,12 +102,14 @@ export async function restorePost(
     return to({ restored: `${owner}/${name}` });
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
+    // Still settling is an expected state, not a failure: the page says it as attention. The
+    // Directory lists a repository once it's marked, before its Repo has drained, so the list
+    // can't tell a settling one apart.
+    if (e.status === 409) return to({ settling: "1" });
     const why =
       e.status === 404
         ? "It can't be restored: its 90 days are over, and it's gone for good."
-        : e.status === 409
-          ? "It's still being deleted. Try again in a minute."
-          : `That didn't work: ${e.message}.`;
+        : `That didn't work: ${e.message}.`;
     return to({ failed: why });
   }
 }

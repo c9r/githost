@@ -53,6 +53,7 @@ const CEILING: readonly string[] = [
   "token-repo-check",
   "repo-row-facts",
   "watch-purge",
+  "deleted-by",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
