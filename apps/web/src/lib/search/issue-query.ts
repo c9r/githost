@@ -25,6 +25,13 @@ export interface IssueQuery {
   readonly mentions: string | null;
   readonly commenter: string | null;
   readonly involves: string | null;
+  /**
+   * label: each qualifier's names (label:a,b is either), of which an entry carries one; it
+   * carries one of every qualifier's. At most MAX_LABELS qualifiers of as many names.
+   */
+  readonly labels: readonly (readonly string[])[];
+  /** no:label: none carried. */
+  readonly noLabel: boolean;
   /** repo: `owner/name`; null for none. */
   readonly repo: string | null;
   /** is:merged (true) or is:unmerged (false); undefined for either. */
@@ -40,10 +47,20 @@ export interface IssueQuery {
 
 const DAY = 86_400_000;
 
+/** The most label: qualifiers a search narrows by, and names in one (repo's MAX_NARROW_LABELS). */
+export const MAX_LABELS = 10;
+
+/**
+ * A word, or a qualifier whose value has quoted pieces (label:"good first issue",docs), spaces
+ * and all.
+ */
+const TOKEN = /[^\s:"]+:(?:"[^"]*"|[^\s"])+|\S+/g;
+
 /**
  * `q` as repo's reviews read takes it: is:open, is:closed, is:merged, is:unmerged, is:issue,
  * is:pr and is:draft, author:, assignee:, review-requested:, mentions:, commenter: and involves:
- * (a login or @me; author:@me is `filter`), no:assignee, repo:, draft:,
+ * (a login or @me; author:@me is `filter`), no:assignee, label: (a name, quoted when it has
+ * spaces, or names joined by commas for any of them) and no:label, repo:, draft:,
  * comments: and updated: (GitHub's ranges: >n, >=n, <n, <=n, a..b with * for open, or n; a bare
  * date is its whole day, in UTC) narrow the read; any other qualifier, or one whose value doesn't
  * read, is ignored (and said so). `base` is the page's own narrowing: Involving you starts from
@@ -61,6 +78,8 @@ export function issueQuery(
   let mentions: string | null = null;
   let commenter: string | null = null;
   let involves: string | null = null;
+  const labels: string[][] = [];
+  let noLabel = false;
   let repo: string | null = null;
   let merged: boolean | undefined;
   let draft: boolean | undefined;
@@ -68,14 +87,15 @@ export function issueQuery(
   let updated: Range | undefined;
   const words: string[] = [];
   const ignored: string[] = [];
-  for (const t of q.split(/\s+/).filter((w) => w !== "")) {
+  for (const t of q.match(TOKEN) ?? []) {
     const m = /^(-?[a-z-]+):(.+)$/i.exec(t);
     if (m === null) {
       words.push(t);
       continue;
     }
     const k = (m[1] ?? "").toLowerCase();
-    const raw = m[2] ?? "";
+    const quoted = m[2] ?? "";
+    const raw = quoted.replaceAll('"', "");
     const v = raw.toLowerCase();
     if (k === "is" && (v === "open" || v === "closed")) state = v;
     else if (k === "is" && (v === "merged" || v === "unmerged")) {
@@ -100,6 +120,13 @@ export function issueQuery(
       commenter = raw;
     else if (k === "involves" && (v === "@me" || LOGIN.test(raw)))
       involves = raw;
+    else if (k === "no" && v === "label") noLabel = true;
+    else if (
+      k === "label" &&
+      labelsOf(quoted) !== undefined &&
+      labels.length < MAX_LABELS
+    )
+      labels.push(labelsOf(quoted) ?? []);
     else if (k === "repo" && /^[\w.-]+\/[\w.-]+$/.test(raw)) repo = raw;
     else if (k === "comments" && rangeOf(raw, countOf) !== undefined)
       comments = rangeOf(raw, countOf);
@@ -119,6 +146,8 @@ export function issueQuery(
     mentions,
     commenter,
     involves,
+    labels,
+    noLabel,
     repo,
     merged,
     draft,
@@ -126,6 +155,19 @@ export function issueQuery(
     updated,
     ignored,
   };
+}
+
+/**
+ * label:'s names: one, or several joined by commas (a quoted one may hold commas and spaces);
+ * undefined when one is blank or there are too many.
+ */
+function labelsOf(v: string): string[] | undefined {
+  const names = (v.match(/(?:"[^"]*"|[^,"])+|(?<=^|,)(?=,|$)/g) ?? []).map(
+    (n) => n.replaceAll('"', "").trim(),
+  );
+  return names.length > MAX_LABELS || names.some((n) => n === "")
+    ? undefined
+    : names;
 }
 
 /** A person's login, or an agent's `owner/name`. */

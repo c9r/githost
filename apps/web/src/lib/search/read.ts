@@ -125,6 +125,8 @@ export async function searchIssues(
       mentionedId: named.ids.mentions,
       commenterId: named.ids.commenter,
       involvesId: named.ids.involves,
+      labels: q.labels.length > 0 ? q.labels : undefined,
+      noLabel: q.noLabel ? true : undefined,
       merged: q.merged,
       draft: q.draft,
       comments: q.comments,
@@ -157,7 +159,7 @@ export async function searchIssues(
                 ? null
                 : { login: author.forWhom, type: null },
           },
-          labels: gap("issue-search-body", []),
+          labels: e.labels.map((l) => ({ name: l.name, color: l.color })),
           comments: e.comments,
           created_at: iso(e.updatedAt),
           updated_at: iso(e.updatedAt),

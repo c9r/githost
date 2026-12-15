@@ -231,13 +231,13 @@ describe("replication: recording", () => {
         authorId: OWNER,
         assignees: [],
         requested: [],
+        labelIds: [],
       },
       // Opening it mentions no one, and isn't a comment.
       added: { mentioned: [], commenter: null },
       // What search finds words in: the body as it was opened (the comment's own update follows).
       text: "It crashes on start",
     });
-    // The comment's update carries the body, then the comment.
     // The comment's update carries the body, then the comment; and who the comment adds: its author
     // and its mentions.
     expect(out.commented).toMatchObject({
@@ -245,6 +245,60 @@ describe("replication: recording", () => {
       text: "It crashes on start\nOnly on Safari @mona",
       added: { mentioned: [OWNER], commenter: AGENT },
     });
+  });
+
+  it("sends each label once per change, and an entry its labels by id", async () => {
+    const out = await withRepo((access) => {
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
+      const admin = acting(OWNER, "admin");
+      // An unknown name is created as the issue takes it: the label's own event comes first.
+      IssuesOps.openIssue(
+        access,
+        admin,
+        {
+          create: { title: "Broken", body: "", labels: ["Bug"] },
+          mentions: [],
+        },
+        T0 + 1,
+      );
+      const opened = ReplicationSql.selectPending(
+        access.context.sql,
+        DEST,
+        0,
+        parseEvent,
+      );
+      const from = pending(access).length;
+      // A rename and a delete are one event each, whatever carries the label.
+      IssuesOps.saveLabel(
+        access,
+        admin,
+        { name: "Bug", newName: "Defect", color: "d73a4a" },
+        T0 + 2,
+      );
+      IssuesOps.deleteLabel(access, admin, "Defect", T0 + 3);
+      const later = ReplicationSql.selectPending(
+        access.context.sql,
+        DEST,
+        0,
+        parseEvent,
+      ).slice(from);
+      return {
+        label: opened.find((e) => isObject(e) && e.type === "repo/label"),
+        review: opened.findLast(
+          (e) => isObject(e) && e.type === "review/upsert",
+        ),
+        later: later.map((e) => (e.type === "repo/label" ? e.label : e.type)),
+      };
+    });
+    const label = { labelId: 1, name: "Bug", color: "ededed", deleted: false };
+    expect(out.label).toMatchObject({ type: "repo/label", label });
+    expect(out.review).toMatchObject({ entry: { labelIds: [1] } });
+    expect(out.later).toEqual([
+      "feed/event",
+      { ...label, name: "Defect", color: "d73a4a" },
+      "feed/event",
+      { ...label, name: "Defect", color: "d73a4a", deleted: true },
+    ]);
   });
 
   it("records a rename and a visibility change, and the facts after every edit (its updatedAt moved)", async () => {

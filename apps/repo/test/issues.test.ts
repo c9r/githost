@@ -59,8 +59,10 @@ describe("issues: opening", () => {
     expect(out.a.authorRelation).toBe("owner");
     expect(out.b.labels).toEqual([]);
     expect(out.b.authorRelation).toBe("collaborator");
+    // A label named for the first time is created, with its own event.
     expect(out.types).toEqual([
       "issues.opened",
+      "issues.label_created",
       "issues.labeled",
       "issues.assigned",
       "issues.opened",

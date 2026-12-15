@@ -150,6 +150,9 @@ function review(
     involved: [...new Set([...assignees, ...requested])],
     assignees,
     requested,
+    labelIds: IssuesSql.selectIssueLabels(sql, repoId, number).map(
+      (l) => l.labelId,
+    ),
     updatedAt: row.updatedAt,
     comments: row.comments,
     pull: row.isPull !== 0 ? pullOf(sql, repoId, number) : null,
@@ -160,6 +163,28 @@ function review(
     added,
     text: searchText(sql, number, row.body),
   };
+}
+
+/**
+ * A label as it stands after its event (created, edited, deleted or restored): one event for the
+ * label, never one per issue carrying it. Nothing when the row is gone.
+ */
+function label(sql: SqlStorage, repoId: number, labelId: number): Outgoing[] {
+  const row = IssuesSql.selectLabelRow(sql, labelId);
+  return row === undefined
+    ? []
+    : [
+        {
+          type: "repo/label",
+          repoId,
+          label: {
+            labelId,
+            name: row.name,
+            color: row.color,
+            deleted: row.deletedAt !== null,
+          },
+        },
+      ];
 }
 
 /** A feed payload, without its fields when they'd outgrow a feed row. */
@@ -252,9 +277,14 @@ function translate(
         ? (event.actor?.accountId ?? null)
         : null,
   };
+  const labelId = Number(event.subject.id);
   const out: Outgoing[] = about
     ? [feed, review(sql, repoId, number, added)]
-    : [feed];
+    : event.subject.kind === "label" &&
+        Number.isSafeInteger(labelId) &&
+        labelId > 0
+      ? [feed, ...label(sql, repoId, labelId)]
+      : [feed];
   if (OPEN_PULL_EVENTS.has(event.type)) out.push(facts(sql, repo));
   return out;
 }
