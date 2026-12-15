@@ -681,6 +681,37 @@ describe("ingest", () => {
     expect(res.status).toBe(400);
   });
 
+  it("restarts a repository's stream at a newer epoch, and refuses an older one with 410", async () => {
+    const t = tenantName("person");
+    const renamed = (seq: number, name: string): Ingest.StreamEvent => ({
+      type: "repo/renamed",
+      seq,
+      at: 0,
+      repoId: REPOS.personRepo,
+      name,
+    });
+    const stream = { kind: "repo" as const, id: REPOS.personRepo };
+    await deliver(t, stream, [renamed(1, "a"), renamed(2, "b")]);
+    expect(
+      await deliver(t, { ...stream, epoch: 1 }, [renamed(1, "after")]),
+    ).toEqual({ acked: 1, refused: [] });
+    const old = await call(
+      t,
+      "POST",
+      "/replication/deliver",
+      repoSvc("replication"),
+      { stream, events: [renamed(3, "late")] },
+    );
+    expect(old.status).toBe(410);
+    const list = await ok(
+      t,
+      "GET",
+      "/directory/repos?after=0&limit=100",
+      auth("list"),
+    );
+    expect(list).toMatchObject({ repos: [{ name: "after" }] });
+  });
+
   it("bumps the epoch when a repository's visibility changes", async () => {
     const t = tenantName("person");
     const before = await ok(
