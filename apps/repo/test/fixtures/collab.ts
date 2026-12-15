@@ -113,6 +113,7 @@ const pullTwoStored: Pulls.Stored = {
   reviewComments: 0,
   revision: 1,
   sessions: [],
+  sessionsTotal: 0,
   version: "1.1",
 };
 

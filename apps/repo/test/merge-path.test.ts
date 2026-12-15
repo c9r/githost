@@ -290,7 +290,7 @@ describe("MergePath", () => {
     );
   });
 
-  it("keeps a pull's sessions: the open pulls at a head, each URL once, at most MAX_PULL_SESSIONS", async () => {
+  it("keeps a pull's newest sessions, each URL once, and counts every one it was given", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base, () => merged());
       const n = openPull(w.access);
@@ -299,41 +299,50 @@ describe("MergePath", () => {
         sql,
         w.access.context.entity.repoId,
         [A, B],
+        0,
       );
-      const urls = Array.from(
-        { length: ProvenanceSql.MAX_PULL_SESSIONS + 3 },
-        (_, i) => "https://claude.ai/code/session_" + String(i),
-      );
+      const url = (i: number) =>
+        "https://claude.ai/code/session_" + String(i).padStart(2, "0");
+      // The first, twice in one push: once. Then 22 more and the first again, newer.
+      ProvenanceSql.addPullSessions(sql, at, [url(0), url(0)], AGENT, T0);
       ProvenanceSql.addPullSessions(
         sql,
         at,
-        [urls[0] ?? "", urls[0] ?? ""],
-        AGENT,
-        T0,
+        Array.from({ length: 23 }, (_, i) => url(i)),
+        OWNER,
+        T0 + 1,
       );
-      ProvenanceSql.addPullSessions(sql, at, urls, OWNER, T0 + 1);
       return {
         n,
         at,
-        sessions:
-          PullsSql.selectRow(sql, n) === undefined
-            ? null
-            : sql
-                .exec<{ session_id: string; agent_id: number }>(
-                  "SELECT session_id, agent_id FROM pull_sessions WHERE number = ? ORDER BY attached_at, session_id",
-                  n,
-                )
-                .toArray()
-                .map((r) => ({ ...r })),
+        after: ProvenanceSql.selectOpenPullsAt(
+          sql,
+          w.access.context.entity.repoId,
+          [B],
+          n,
+        ),
+        pull: PullsSql.selectRow(sql, n),
+        listed: sql
+          .exec<{ session_id: string }>(
+            "SELECT session_id FROM pull_sessions WHERE number = ? ORDER BY session_id",
+            n,
+          )
+          .toArray()
+          .map((r) => r.session_id),
+        total: ProvenanceSql.pullSessionsTotal(sql, n),
       };
     });
     expect(out.at).toEqual([out.n]);
-    expect(out.sessions).toHaveLength(20);
-    // The first, attached once by the agent, keeps its attacher.
-    expect(out.sessions?.[0]).toEqual({
-      session_id: "https://claude.ai/code/session_0",
-      agent_id: AGENT,
-    });
+    expect(out.after).toEqual([]);
+    // 23 given in all; the newest 20 listed, the oldest (the agent's first, then the lowest) dropped.
+    expect(out.total).toBe(23);
+    expect(out.listed).toEqual(
+      Array.from(
+        { length: 20 },
+        (_, i) =>
+          "https://claude.ai/code/session_" + String(i + 3).padStart(2, "0"),
+      ),
+    );
   });
 
   it("records a rebase's commits as the merger's, each with its original's session and origin", async () => {
