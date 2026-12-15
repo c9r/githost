@@ -591,26 +591,29 @@ function moveHead(
           now,
         );
       }
-    if (move.forced && row.headOid !== move.head)
-      happened(
-        access,
-        by,
-        move.number,
-        {
-          event: "head_ref_force_pushed",
-          before: row.headOid,
-          after: move.head,
-        },
-        "pulls.synchronized",
-        now,
-      );
-    else
+    // The feed's synchronize names the revision the push made ("revision N").
+    if (move.forced && row.headOid !== move.head) {
+      const data: Issues.EventData = {
+        event: "head_ref_force_pushed",
+        before: row.headOid,
+        after: move.head,
+      };
+      IssuesSql.insertEvent(sql, move.number, by?.actor ?? null, data, now);
       IssuesOps.emit(
         access,
         by,
         "pulls.synchronized",
         pullSubject(move.number),
-        { before: row.headOid, after: move.head },
+        { ...data, revision },
+        now,
+      );
+    } else
+      IssuesOps.emit(
+        access,
+        by,
+        "pulls.synchronized",
+        pullSubject(move.number),
+        { before: row.headOid, after: move.head, revision },
         now,
       );
     touch(access, move.number, now);
@@ -1051,8 +1054,12 @@ function settleReview(
     authorRelation: acting.relation,
     state,
     body,
-    // A review of an older head counts at that head's revision, so it never decides the current one.
-    revision: commitOid === row.headOid ? row.revision : 0,
+    // A review of an older head counts at that head's revision, so it never decides the current one
+    // (0 for a head no revision recorded).
+    revision:
+      commitOid === row.headOid
+        ? row.revision
+        : (PullsSql.selectRevisionOf(sql, row.number, commitOid) ?? 0),
     commitOid,
     teams,
     chain: acting.chain ?? [],
@@ -1238,6 +1245,7 @@ function pendingVal(
     state: "PENDING",
     body: p.body,
     commitOid: p.commitOid,
+    revision: null,
     submittedAt: null,
     delegatedBy: [],
     version: String(p.updatedAt),

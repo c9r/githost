@@ -323,6 +323,7 @@ const COLLAB_FIXTURES = {
       state: "APPROVED",
       body: "",
       commitOid: HEAD,
+      revision: 1,
       submittedAt: 0,
       delegatedBy: [],
       version: "1",

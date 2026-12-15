@@ -12,7 +12,6 @@
 
 import * as ReadsClient from "@githost/repo/reads";
 import type { GitEvent, LogEntry } from "../api";
-import { gap } from "../gaps";
 import { people, type People } from "../repo/collab";
 import { namedOf, repoNames, type RepoNames } from "../reviews/read";
 import type { Services } from "../services/request";
@@ -242,7 +241,7 @@ export function gitEvent(
         ...about,
         type: "pull_request",
         action: "synchronize",
-        revision: gap("pull-revision", 0),
+        revision: num(p.revision) ?? 0,
       };
     case "pulls.closed":
       return { ...base, ...about, type: "pull_request", action: "closed" };

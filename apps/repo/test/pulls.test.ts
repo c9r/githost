@@ -29,6 +29,7 @@ const reader = acting(OTHER, "read");
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const C = "c".repeat(40);
+const D = "d".repeat(40);
 
 /** A pending comment's new text, naming no one. */
 function drafted(body: string): {
@@ -218,6 +219,64 @@ describe("pulls: opening by branch name", () => {
 });
 
 describe("pulls: reviews", () => {
+  it("gives each review the revision of the head it was given at, and the synchronize its own", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const move = (head: string, forced: boolean, now: number): void =>
+        PullsOps.moveHead(
+          access,
+          agent,
+          {
+            number: n,
+            head,
+            base: A,
+            forced,
+            pastPaths: false,
+            changedPaths: [],
+            keepApprovals: false,
+            act: agent.act,
+          },
+          now,
+        );
+      move(C, false, T0 + 1);
+      move(D, true, T0 + 2);
+      const at = (commitOid: string, now: number): number | null =>
+        PullsOps.submitReview(
+          access,
+          owner,
+          n,
+          { event: "COMMENT", body: "Seen.", commitOid },
+          now,
+        ).revision;
+      return {
+        current: at(D, T0 + 3),
+        first: at(B, T0 + 4),
+        second: at(C, T0 + 5),
+        unknown: at(A, T0 + 6),
+        listed: PullsSql.selectReviews(access.context.sql, 1001, n, 0, 10).items.map(
+          (r) => r.revision,
+        ),
+        feed: access.context.sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = 'pulls.synchronized' ORDER BY rowid",
+          )
+          .toArray()
+          .map((r): unknown => JSON.parse(r.payload)),
+      };
+    });
+    // "revision N" on a review names the head it saw, read back the same way it was written.
+    expect(out.current).toBe(3);
+    expect(out.first).toBe(1);
+    expect(out.second).toBe(2);
+    expect(out.unknown).toBeNull();
+    expect(out.listed).toEqual([3, 1, 2, null]);
+    // The feed's synchronize names the revision each push made, forced or not.
+    expect(out.feed).toEqual([
+      { before: B, after: C, revision: 2 },
+      { event: "head_ref_force_pushed", before: C, after: D, revision: 3 },
+    ]);
+  });
+
   it("decides on approval, waits on a merger, and dismisses the approval when the head moves", async () => {
     const out = await withCollab((access) => {
       const n = open(access).number;
