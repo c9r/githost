@@ -359,7 +359,7 @@ function receive(
   });
 }
 
-/** `GET /views/sources`: the account's sources, at most MAX_SOURCES. */
+/** `GET /views/sources`: the account's sources, at most MAX_SOURCES, and how many it has. */
 function sources(
   context: Tenant.Context,
   accountId: number,
@@ -373,6 +373,7 @@ function sources(
         epoch: s.epoch,
       }),
     ),
+    total: ViewsSql.countSources(context.sql, accountId),
   };
 }
 
