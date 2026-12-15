@@ -614,7 +614,13 @@ async function changeColumns(
       `${path} is too large to rewrite here: change it with git`,
     );
   const text =
-    RecordSchema.withStates(path, base, schema.state.key, next) ??
+    RecordSchema.withStates(
+      path,
+      base,
+      schema.state.key,
+      next,
+      "from" in change ? change : undefined,
+    ) ??
     fail(
       422,
       "validation",
