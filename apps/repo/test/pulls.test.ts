@@ -788,4 +788,69 @@ describe("pulls: reach on reviews and line comments", () => {
     expect(out.mentioned).toEqual([21, 22, 23, 24]);
     expect(out.draft).toBe(422);
   });
+
+  it("tells at most fifty accounts a review, each at the strongest reach any of its texts asked", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = open(access).number;
+      const ids = (from: number) =>
+        Array.from({ length: 30 }, (_, i) => 100 + from + i);
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        {
+          event: "COMMENT",
+          body: "@a",
+          mentions: [21],
+          reach: new Map([[21, "now" as const]]),
+          comments: [
+            { path: "a.ts", body: "@a", line: 1, mentions: [21, ...ids(0)] },
+            { path: "a.ts", body: "x", line: 2, mentions: ids(30) },
+          ],
+        },
+        T0 + 1,
+      );
+      const rows = sql
+        .exec<{ type: string; mentions: string | null; payload: string }>(
+          "SELECT type, mentions, payload FROM repo_events WHERE type IN ('pulls.review_comment_created', 'pulls.review_submitted') ORDER BY seq",
+        )
+        .toArray();
+      const told = rows.flatMap((r) =>
+        r.mentions === null ? [] : (JSON.parse(r.mentions) as number[]),
+      );
+      const firstReach = (
+        JSON.parse(rows[0]?.payload ?? "{}") as {
+          reach?: Record<string, string>;
+        }
+      ).reach;
+      // A pending review refuses mentions on its summary, and on a draft added to it.
+      const summary = thrown(() =>
+        PullsOps.submitReview(
+          access,
+          owner,
+          n,
+          { body: "@a", mentions: [21] },
+          T0 + 2,
+        ),
+      ).status;
+      PullsOps.submitReview(access, owner, n, { body: "draft" }, T0 + 3);
+      const added = thrown(() =>
+        PullsOps.addPendingComment(
+          access,
+          owner,
+          n,
+          { path: "a.ts", body: "@a", line: 4, mentions: [21] },
+          T0 + 4,
+        ),
+      ).status;
+      return { told, firstReach, summary, added };
+    });
+    expect(new Set(out.told).size).toBe(50);
+    expect(out.told).toHaveLength(50);
+    // The comment named 21 without a reach; the summary asked "now", and the strongest stands.
+    expect(out.firstReach).toEqual({ "21": "now" });
+    expect(out.summary).toBe(422);
+    expect(out.added).toBe(422);
+  });
 });
