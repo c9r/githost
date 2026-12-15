@@ -43,44 +43,76 @@ function claimOf(email: string, host: string): Claim {
   return id === undefined ? { login } : { id: Number(id) };
 }
 
+/** Authors as accounts, and the accounts @names name. */
+interface People {
+  readonly who: (a: GitAuthor) => Record_.Who;
+  /** A mentioned or assigned name's account: a bare name is the owner's agent of that name first, then the login. */
+  readonly account: (name: string) => Repo.AccountId | null;
+}
+
 /**
- * Authors → accounts: the ids emails carry, and the logins they name looked up in one directory
- * batch (none when no email names a login without an id). At most MAX_OWNER_NAMES logins; past
- * them an author is unknown (null), never guessed.
+ * Authors and names → accounts: the ids emails carry, then one directory batch for the logins emails
+ * and names name (with the repository's owner, read in the same batch), then, when any name is bare,
+ * one more for the owner's agents of those names. At most MAX_OWNER_NAMES names a batch; past them a
+ * name is unknown (null), never guessed. 0 to 2 subrequests.
  */
 async function people(
   context: Repo.Context,
   emails: readonly string[],
-): Promise<(a: GitAuthor) => Record_.Who> {
+  names: readonly string[] = [],
+): Promise<People> {
   const host = hostOf(context.env.PUBLIC_ORIGIN);
   const claims = new Map<string, Claim>();
   for (const e of emails) {
     const k = e.trim().toLowerCase();
     if (!claims.has(k)) claims.set(k, claimOf(k, host));
   }
+  const named = [...new Set(names.map((n) => n.toLowerCase()))];
   const logins = [
-    ...new Set(
-      [...claims.values()].flatMap((c) =>
+    ...new Set([
+      ...[...claims.values()].flatMap((c) =>
         c !== null && "login" in c ? [c.login] : [],
       ),
-    ),
+      ...named,
+    ]),
   ].slice(0, DirectoryPort.MAX_OWNER_NAMES);
-  const ids =
+  const first =
     logins.length === 0
+      ? { owner: null, ids: new Map<string, number>() }
+      : await context.ports.directory.codeOwners(
+          context.entity.ownerId,
+          logins,
+        );
+  const bare = named.filter((n) => !n.includes("/"));
+  const owner = first.owner?.login.toLowerCase();
+  const agents =
+    bare.length === 0 || owner === undefined
       ? new Map<string, number>()
       : (
           await context.ports.directory.codeOwners(
             context.entity.ownerId,
-            logins,
+            bare
+              .map((n) => owner + "/" + n)
+              .slice(0, DirectoryPort.MAX_OWNER_NAMES),
           )
         ).ids;
-  return (a) => {
-    const c = claims.get(a.email.trim().toLowerCase()) ?? null;
-    const accountId =
-      c === null ? null : "id" in c ? c.id : (ids.get(c.login) ?? null);
-    return { accountId, name: a.name };
+  return {
+    who: (a) => {
+      const c = claims.get(a.email.trim().toLowerCase()) ?? null;
+      const accountId =
+        c === null ? null : "id" in c ? c.id : (first.ids.get(c.login) ?? null);
+      return { accountId, name: a.name };
+    },
+    account: (name) => {
+      const n = name.toLowerCase();
+      if (!n.includes("/") && owner !== undefined) {
+        const agent = agents.get(owner + "/" + n);
+        if (agent !== undefined) return agent;
+      }
+      return first.ids.get(n) ?? null;
+    },
   };
 }
 
-export type { GitAuthor };
+export type { GitAuthor, People };
 export { people, claimOf };

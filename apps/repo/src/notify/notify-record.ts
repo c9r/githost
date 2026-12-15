@@ -36,6 +36,9 @@ const TOLD_REASONS: readonly Inbox.Reason[] = [
   "delegated",
   "review_requested",
   "mention",
+  "team_mention",
+  "assign",
+  "comment",
   "state_change",
 ];
 
@@ -62,6 +65,80 @@ function toldOf(
   return out;
 }
 
+/**
+ * An issue file's event (the record pass's diff, record-ops.ts): it has no issue row, so it tells
+ * exactly whom its payload names, never the actor, with the file as its subject.
+ */
+function recordFile(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  event: Events.Val,
+  outbox: Notify.Outbox,
+): void {
+  const { entity } = context;
+  const path = event.subject.id;
+  const title =
+    typeof event.payload.title === "string" ? event.payload.title : path;
+  const number =
+    typeof event.payload.number === "number" ? event.payload.number : undefined;
+  const recipients = NotifyRecipients.recipients({
+    type: event.type,
+    actorId: event.actor?.accountId ?? null,
+    authorId: 0,
+    assignees: [],
+    mentions: [],
+    named: null,
+    told: toldOf(event),
+  });
+  const base: Inbox.Delivery = {
+    event: "r" + String(entity.repoId) + "." + String(event.seq),
+    repo: {
+      repoId: entity.repoId,
+      tenantId: entity.tenantId,
+      visibility: entity.visibility,
+    },
+    subject: {
+      type: "File",
+      number,
+      path,
+      title,
+      url:
+        "/repos/" +
+        String(entity.repoId) +
+        "/record/file?path=" +
+        encodeURIComponent(path),
+    },
+    reason: null,
+    involved: {
+      kind: "file",
+      key: path,
+      title,
+      body: "",
+      authorId: null,
+      updatedAt: event.at,
+    },
+    actor:
+      event.actor === null
+        ? null
+        : {
+            accountId: event.actor.accountId,
+            kind: event.actor.ownerId === null ? "User" : "Bot",
+            ownerId: event.actor.ownerId,
+          },
+    retiredMentionId: null,
+    watch: null,
+    state: null,
+    look: false,
+    admin: false,
+    at: event.at,
+  };
+  for (const [accountId, reason] of recipients)
+    outbox.put(Notify.inboxDest(accountId), {
+      type: "inbox/delivery",
+      at: event.at,
+      delivery: { ...base, reason },
+    });
+}
+
 /** Notify each recipient of `event` through `outbox`; nothing for a type that notifies no one. */
 function record(
   context: Pick<Repo.Context, "sql" | "entity">,
@@ -69,6 +146,10 @@ function record(
   outbox: Notify.Outbox,
 ): void {
   if (!NotifyRecipients.notifies(event.type)) return;
+  if (event.subject.kind === "file") {
+    recordFile(context, event, outbox);
+    return;
+  }
   const number = itemNumber(event);
   if (number === null) return;
   const { sql, entity } = context;
