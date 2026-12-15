@@ -794,8 +794,11 @@ void describe("server rendering", () => {
     assert.match(page, /A CSV toolkit written by agents\./);
     assert.match(page, /empty-repo/);
     assert.match(page, />Owner</);
-    // identify, the unread count, the org (3), its repositories.
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "6");
+    // A member reads the base role, and the Tenant's count of every repository.
+    assert.match(page, /base role<\/dt>\s*<dd[^>]*>Read</);
+    assert.match(page, /Repositories[\s\S]{0,200}?>2</);
+    // identify, the unread count, the org (3, and a member's base role), its repositories.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "7");
     // An edited cursor is the first page, not an error.
     const edited = await fetch(`${base}/acceptance?cursor=nope`, {
       headers: { cookie: `githost_session=${SESSION}` },

@@ -812,6 +812,7 @@ const TENANTS: Record<
           },
         ],
         next: null,
+        count: { n: 2, of: "all" },
       });
     }
     return undefined;

@@ -238,7 +238,11 @@ export async function orgRepos(
   s: Services,
   org: OrgRef,
   cursor: string | null,
-): Promise<CursorPage<Tenant.Directory.RepoEntry>> {
+): Promise<
+  CursorPage<Tenant.Directory.RepoEntry> & {
+    readonly count: Tenant.Directory.RepoCount | null;
+  }
+> {
   const answer = await s.withSeal(async (on) => {
     s.budget.spend("tenant directory repos");
     return Tenant.listRepos(
@@ -254,7 +258,7 @@ export async function orgRepos(
       },
     );
   });
-  return { items: answer.repos, next: answer.next };
+  return { items: answer.repos, next: answer.next, count: answer.count };
 }
 
 /** What kind of account `login` names; undefined for none. */

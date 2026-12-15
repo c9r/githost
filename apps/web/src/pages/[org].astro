@@ -12,16 +12,15 @@ import { orgTabs } from "../lib/nav";
 import { accountType, orgRepos, readOrg } from "../lib/account/orgs";
 import Count from "../components/Count.astro";
 import Pagination from "../components/Pagination.astro";
-import { gap } from "../lib/gaps";
 import { load } from "../lib/page";
 import { withParam } from "../lib/paging";
 
-// Calls: the org (lib/account/orgs.ts readOrg: 3), then a page of its repositories (1). A login
+// Calls: the org (lib/account/orgs.ts readOrg: 3, 4 with a member's base role), then a page of its repositories (1). A login
 // that isn't an org asks the directory what it is (1) and renders that account's page.
 const login = loginParam(Astro.params.org);
 const s = Astro.locals.services;
 const found = await load(Astro, async () => {
-  const org = await readOrg(s, login);
+  const org = await readOrg(s, login, { base: true });
   if (org === null) return { org, repoPage: null, account: await accountType(s, login) };
   // A cursor the Tenant refuses (edited, or stale) reads as the first page.
   const asked = Astro.url.searchParams.get("cursor");
@@ -41,7 +40,8 @@ if (o === null) {
 const repoPage = found.repoPage;
 const repos = repoPage?.items ?? null;
 const cursor = Astro.url.searchParams.get("cursor");
-const total = gap("org-repo-count", null);
+// The Tenant's count: every repository to a reader who sees them all, else the public ones.
+const count = repoPage?.count ?? null;
 const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "overview" }));
 /** Repository pages route acceptance's repositories by name, the rest by owner/name. */
 const href = (fullName: string, name: string) => repoPath(fullName.startsWith("acceptance/") ? name : fullName);
@@ -55,7 +55,7 @@ const roles = { none: "No access", read: "Read", write: "Write", admin: "Admin" 
   </Fragment>
   {o.description && <p class="prose">{o.description}</p>}
   <section aria-labelledby="org-repos-h" class="stack-sm">
-    <div class="sec-head"><h2 id="org-repos-h">Repositories {total !== null && <Count n={total} quiet />}</h2></div>
+    <div class="sec-head"><h2 id="org-repos-h">Repositories {count !== null && count.n > 0 && (count.of === "public" ? <Count n={count.n} quiet why="Public repositories" /> : <Count n={count.n} quiet />)}</h2></div>
     {!repos?.length ? (
       <Blankslate icon="repo" title="No repositories you can see">{o.login} has no repository you can read.</Blankslate>
     ) : (
