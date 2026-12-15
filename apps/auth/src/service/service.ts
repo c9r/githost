@@ -254,9 +254,13 @@ interface ServiceConnection {
   readonly id: string;
   readonly clientId: string;
   readonly clientName: string;
+  /** Where the client's browser returns: "returning to <host>". */
+  readonly redirectUri: string;
   readonly scopes: readonly string[];
   readonly createdAt: number;
   readonly lastUsedAt: number | null;
+  /** When it ends unless used again first: the idle limit, or the grant's own end if sooner. */
+  readonly endsAt: number;
 }
 
 /** GET /connections. */
