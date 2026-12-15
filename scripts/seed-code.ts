@@ -206,14 +206,24 @@ if (!pulled.ok)
     `no pull request: POST /api/v3/repos/acceptance/atlas/pulls -> ${pulled.status} ${await pulled.text()}`,
   );
 
-/** The login an agent signs in with: the host's own name for it (whoami), else its name. */
+/**
+ * The login an agent signs in with, found by signing in ("Use a token") as each candidate: its
+ * name on main, `acceptance-agents/<name>` on the target. The first that the host accepts (303) wins.
+ */
 async function login(who: Agent): Promise<string> {
-  const res = await fetch(`${BASE}/api/v3/user`, {
-    headers: { authorization: `Bearer ${who.token}` },
-  });
-  if (!res.ok) return who.name;
-  const u = (await res.json()) as { login?: unknown };
-  return typeof u.login === "string" ? u.login : who.name;
+  for (const candidate of [who.name, `acceptance-agents/${who.name}`]) {
+    const res = await fetch(`${BASE}/signin`, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        origin: BASE,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({ name: candidate, token: who.token }),
+    });
+    if (res.status === 303) return candidate;
+  }
+  throw new Error(`neither login signs ${who.name} in at ${BASE}/signin`);
 }
 const logins = await Promise.all([builder, reader].map(login));
 
