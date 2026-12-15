@@ -114,7 +114,15 @@ function homeRow(r: ReviewRow): HomeRow | null {
     conflicts: null,
     conflictCount: 0,
     revision: gap("pull-revision", 1),
-    myVerdict: gap("review-my-verdict", undefined),
+    // Only a verdict at the current head counts: a push since asks for the viewer's review again.
+    myVerdict:
+      pull.myVerdict === null || !pull.myVerdict.current
+        ? undefined
+        : pull.myVerdict.state === "approved"
+          ? "approve"
+          : pull.myVerdict.state === "changes_requested"
+            ? "reject"
+            : undefined,
     size: {
       files: pull.changedFiles,
       adds: pull.additions,

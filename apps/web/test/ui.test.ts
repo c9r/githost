@@ -322,12 +322,12 @@ void describe("server rendering", () => {
     assert.equal(res.headers.get("x-githost-web-subrequests"), "8");
     const section = (id: string) =>
       html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
-    // Ready to merge waits on the viewer's own verdict (gap review-my-verdict).
-    assert.equal(section("ready-h"), "");
+    // Approved by the viewer at its current head, clean: theirs to merge, not to review again.
     assert.match(
-      section("await-h"),
-      /Parse quoted fields[\s\S]*Review<span class="sr-only"[^>]*> on Parse quoted fields/,
+      section("ready-h"),
+      /Parse quoted fields[\s\S]*Merge<span class="sr-only"[^>]*> Parse quoted fields/,
     );
+    assert.doesNotMatch(section("await-h"), /Parse quoted fields/);
     // A conflict's paths come from its merge box: the first kept, and how many more.
     assert.match(
       section("blocked-h"),
