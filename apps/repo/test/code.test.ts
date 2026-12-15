@@ -38,6 +38,7 @@ import type * as Repo from "../src/repo/repo.ts";
 import { handleRepoService } from "../src/service.ts";
 import { addRepo } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
+import { listPack } from "./fixtures/packs.ts";
 import { testSeal } from "./seal.ts";
 
 const MAIN = "2".repeat(40);
@@ -137,7 +138,7 @@ async function repository(
           oid,
           peeled,
         );
-      PacksSql.insert(
+      listPack(
         sql,
         {
           key: `r${String(repoId)}/1700000000001-p1.pack`,
@@ -148,7 +149,6 @@ async function repository(
           cut: null,
           merged: null,
         },
-        null,
         1,
       );
       ProtectionSql.put(sql, "main", null, 11, 1);

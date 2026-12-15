@@ -13,6 +13,8 @@ import { describe, expect, it } from "vitest";
 import { parseCommit } from "../src/commits/commits-http.ts";
 import * as CommitsOps from "../src/commits/commits-ops.ts";
 import type * as Commits from "../src/commits/commits.ts";
+import * as PacksSql from "../src/packs/packs-sql.ts";
+import { planClone } from "../src/packs/plan.ts";
 import * as RecordProjects from "../src/record/record-projects.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type { Answer as CanAnswer } from "../src/repo/can.ts";
@@ -235,6 +237,34 @@ describe("POST /commits", () => {
     expect(out.settles.every((b) => b > 0)).toBe(true);
     expect(out.events).toHaveLength(2);
     expect(out.reasons).toEqual(["push", "push"]);
+  });
+
+  it("marks a commit's pack as overlapping the listed ones, with the repack that clears it queued", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const { sql } = w.access.context;
+      const one = await first(w);
+      const repacks = (): number =>
+        sql
+          .exec("SELECT 1 FROM actor_queue WHERE type = 'packs/repack'")
+          .toArray().length;
+      const alone = { packs: PacksSql.select(sql), repacks: repacks() };
+      // The same bytes at another path: the second pack holds README.md's blob again.
+      await CommitsOps.commitFiles(w.access, owner(), {
+        branch: "main",
+        expect: one.commit,
+        message: "Copy README.md\n",
+        edits: [edit("COPY.md", "# web\n")],
+      });
+      const packs = PacksSql.select(sql);
+      return { alone, packs, repacks: repacks(), stream: planClone(packs) };
+    });
+    // The first pack has nothing to overlap, so a clone streams it.
+    expect(out.alone.packs.map((p) => p.duplicates)).toEqual([0]);
+    expect(out.alone.repacks).toBe(0);
+    expect(out.packs.map((p) => p.duplicates)).toEqual([0, 1]);
+    expect(out.repacks).toBe(1);
+    expect(out.stream).toBeUndefined();
   });
 
   it("refuses a file changed since its base, naming it, and releases the reservation without storing", async () => {

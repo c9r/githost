@@ -400,12 +400,16 @@ function swapRewrite(
         key: x.key,
         objects: x.objects,
         bytes: x.bytes,
-        duplicates: 0,
         agent: "githost",
         cut: null,
         merged: [pick],
       },
-      null,
+      // Only what the old pack alone held.
+      {
+        kind: "counted",
+        duplicates: 0,
+        against: PacksSql.select(sql).map((p) => p.key),
+      },
       now,
     );
   PacksSql.insertGarbage(sql, pick, "rewritten", now);

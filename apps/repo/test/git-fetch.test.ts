@@ -26,12 +26,13 @@ import { readPrefixes } from "../src/git/git-fetch.ts";
 import type { EnginePort } from "../src/packs/engine-port.ts";
 import { frame } from "../src/packs/packs-client.ts";
 import type { FetchHead } from "../src/packs/packs.ts";
-import * as PacksSql from "../src/packs/packs-sql.ts";
+import type * as PacksSql from "../src/packs/packs-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { handleRepoService } from "../src/service.ts";
 import { addRepo } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
+import { type Listed, listPack } from "./fixtures/packs.ts";
 import { testSeal } from "./seal.ts";
 
 const BASE = "1".repeat(40);
@@ -65,7 +66,7 @@ async function repository(
   name: string,
   visibility: Repo.Visibility,
   refs: readonly (readonly [string, string, string | null])[],
-  packs: readonly PacksSql.Def[],
+  packs: readonly Listed[],
   forget: readonly string[] = [],
 ): Promise<void> {
   await addRepo(env.directory, { ownerId: 11, owner: "acme", repoId, name });
@@ -100,7 +101,7 @@ async function repository(
           oid,
           peeled,
         );
-      for (const p of packs) PacksSql.insert(sql, p, null, 1);
+      for (const p of packs) listPack(sql, p, 1);
       if (forget.length > 0)
         sql.exec(
           "INSERT INTO pack_work (name, due_at, cursor) VALUES ('forget', 0, ?)",
@@ -115,7 +116,7 @@ function pack(
   n: number,
   cut: PacksSql.Cut | null,
   duplicates = 0,
-): PacksSql.Def {
+): Listed {
   return {
     key: `r${String(repoId)}/170000000000${String(n)}-p${String(n)}.pack`,
     objects: 10 * n,
