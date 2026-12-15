@@ -66,6 +66,16 @@ export interface GhCtx {
     path: string,
     body?: unknown,
   ) => Promise<T>;
+  /**
+   * A call as the repository's administrator: the acceptance token on main's gateway, `agent` on
+   * the split system, where it must be among the repository's `admins`.
+   */
+  repoAdmin: <T = unknown>(
+    agent: Agent,
+    method: string,
+    path: string,
+    body?: unknown,
+  ) => Promise<T>;
   mkAgent: (name: string) => Promise<Agent>;
   ghUser: (agent: Agent) => GhUser;
   check: (name: string, fn: () => unknown) => Promise<void>;

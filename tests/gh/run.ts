@@ -300,10 +300,33 @@ async function admin<T = unknown>(
   path: string,
   body?: unknown,
 ): Promise<T> {
+  return await callAs(TOKEN, method, path, body);
+}
+
+/**
+ * A call as the repository's administrator: on main's gateway the acceptance token, its built-in
+ * site admin; on the split system `agent`, made one of the repository's admins (POST
+ * /acceptance/repos's `admins`), since there the acceptance token is no caller of the REST API.
+ */
+async function repoAdmin<T = unknown>(
+  agent: Agent,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  return await callAs(SYSTEM ? agent.token : TOKEN, method, path, body);
+}
+
+async function callAs<T>(
+  token: string,
+  method: string,
+  path: string,
+  body: unknown,
+): Promise<T> {
   const r = await fetch(BASE + path, {
     method,
     headers: {
-      authorization: `Bearer ${TOKEN}`,
+      authorization: `Bearer ${token}`,
       "content-type": "application/json",
     },
     body: body !== undefined ? JSON.stringify(body) : null,
@@ -529,6 +552,7 @@ const ctx: GhCtx = {
   GH_VERSION: VERSION,
   tmp,
   admin,
+  repoAdmin,
   mkAgent,
   ghUser,
   check,
