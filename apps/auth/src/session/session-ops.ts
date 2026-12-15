@@ -10,11 +10,12 @@
 // nothing nearer settles it). Reads: the agent itself, its person owner or its chain (reads make no
 // call). Anyone else is answered 404, as if there were no such agent.
 //
-// Interleaving: the awaits are an administrator's check, the owner's pick, a seal's signing, the
-// RunnerQueue's enqueue, the home Tenant's grant delivery and the Inbox's asleep. After each, what
-// a write rests on is read again, and the writes run in one synchronous transaction. A start is
-// recorded before its enqueue and undone here when the enqueue fails (POST /session/undo is the
-// same undo, for a start whose request didn't live to do it).
+// Interleaving: the awaits are an administrator's check, the owner's pick, a role's guide read from
+// its program (the guide aspect, ≤ 2), a seal's signing, the RunnerQueue's enqueue, the home
+// Tenant's grant delivery and the Inbox's asleep. After each, what a write rests on is read again,
+// and the writes run in one synchronous transaction. A start is recorded before its enqueue and
+// undone here when the enqueue fails (POST /session/undo is the same undo, for a start whose
+// request didn't live to do it).
 //
 // A goal or role set anew by someone else is a line in the agent's Inbox (the gateway's, reason
 // `goal`), so a running agent hears it in its channel and an asleep one may be woken by it. It's
@@ -39,6 +40,8 @@ import * as BudgetOps from "../budget/budget-ops.ts";
 import * as BudgetSpendOps from "../budget/budget-spend-ops.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
+import type * as Guide from "../guide/guide.ts";
+import * as GuideOps from "../guide/guide-ops.ts";
 import * as RunnerClient from "../runner/runner-client.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
 import { signService } from "../sign.ts";
@@ -595,47 +598,62 @@ async function wakeIfAsleep(
 
 // ---- Routes at the agent
 
-/** The guide a start runs with: the role asked, else a renewed session's. */
-function guideFor(
+/**
+ * The role a start reads: the one asked, else a renewed session's, read again at its program's tip
+ * (the gateway's renew re-reads its old session's role).
+ */
+function roleToRead(
   role: SessionRoleAsk | null,
   renewed: Session.Val | undefined,
-): Session.Guide | SessionRoleAsk | null {
+): SessionRoleAsk | null {
+  if (role !== null) return role;
   const prior = renewed?.guide ?? null;
-  if (role === null) return prior;
-  if (
-    prior !== null &&
-    prior.role === role.role &&
-    prior.program === role.program
-  )
-    return prior;
-  return role;
+  return prior === null ? null : { role: prior.role, program: prior.program };
 }
 
-/** Record a role's guide on a session. Its text is read from its program by whoever serves it. */
+/** Record a role's guide, as read from its program, on a session. */
 function writeGuide(
   context: Account.Context,
   ref: Session.Ref,
-  guide: Session.Guide | SessionRoleAsk,
+  guide: Guide.Read,
   by: number,
   now: number,
 ): void {
   SessionSql.upsertGuide(context.sql, ref, {
     role: guide.role,
     program: guide.program,
-    commit: "commit" in guide ? guide.commit : "",
-    files: "files" in guide ? guide.files : [],
-    cut: "cut" in guide ? guide.cut : false,
-    text: "text" in guide ? guide.text : "",
+    commit: guide.commit,
+    files: guide.files,
+    cut: guide.cut,
+    text: guide.text,
     by,
     now,
   });
 }
 
 /**
+ * After an await, the live session is still the one a start found: none for a start, else the one
+ * it renews (409 busy, or 404 no-session when that one is gone), as it stands now.
+ */
+function requireStillLive(
+  context: Account.Context,
+  renewed: Session.Val | undefined,
+): Session.Val | undefined {
+  const live = SessionSql.selectLive(context.sql, context.entity.accountId);
+  if (renewed === undefined) {
+    if (live !== undefined) throw busy();
+    return undefined;
+  }
+  if (live?.id !== renewed.id || live.state === "starting") throw noSession();
+  return live;
+}
+
+/**
  * POST /session: start the agent's session (`fresh`: renew its live one, in the same folder on the
  * same runner; `resume`: resume its last stopped session's conversation, on that runner, if it
  * can). Recorded here as starting, then queued on the runner; a failed enqueue is undone. Named no
- * runner and resuming or renewing none, the owner picks one (1 call).
+ * runner and resuming or renewing none, the owner picks one (1 call). Its role (asked, or a renewed
+ * session's) has its guide read from its program at its tip first (≤ 2 calls).
  */
 async function startSession(
   access: Account.ContextAccess,
@@ -647,7 +665,7 @@ async function startSession(
   let agent = requireRunnable(refreshAgent(context));
   const { sql } = context;
   const accountId = agent.accountId;
-  let live = SessionSql.selectLive(sql, accountId);
+  const live = SessionSql.selectLive(sql, accountId);
   let renewed: Session.Val | undefined;
   let resumes: Session.Val | undefined;
   if (body.fresh) {
@@ -679,13 +697,25 @@ async function startSession(
     // After the await: what the record holds now decides. A revoke or retire meanwhile refuses,
     // and nothing has been recorded yet, so nothing is left live.
     agent = requireRunnable(refreshAgent(context));
-    live = SessionSql.selectLive(sql, accountId);
-    if (live !== undefined) throw busy();
+    requireStillLive(context, renewed);
   }
   const ref = { accountId, id: newSessionId() };
-  // A renew keeps its session's goal unless given one; a role likewise.
+  // A renew keeps its session's goal unless given one; a role likewise, read again.
   const goal = body.goal ?? renewed?.goal ?? null;
-  const guide = guideFor(body.role, renewed);
+  const role = roleToRead(body.role, renewed);
+  const read =
+    role === null
+      ? null
+      : await GuideOps.readGuide(
+          await GuideOps.codeAccess(access, ref.id),
+          role,
+        );
+  if (read !== null) {
+    // After the reads, as after the pick.
+    agent = requireRunnable(refreshAgent(context));
+    renewed = requireStillLive(context, renewed);
+  }
+  const guide = read?.guide ?? null;
   const prior: SessionRenewed | null =
     renewed === undefined
       ? null
@@ -908,8 +938,9 @@ async function setGoal(
 }
 
 /**
- * PUT /session/role: its live session's role set anew, or cleared (null). Set anew, its setAt is
- * strictly later than the last, so each recast is said. An asleep session is woken to hear it (1).
+ * PUT /session/role: its live session's role set anew, or cleared (null). Set anew, its guide is
+ * read from its program at its tip (≤ 2 calls) and its setAt is strictly later than the last, so
+ * each recast is said. An asleep session is woken to hear it (1).
  */
 async function setRole(
   access: Account.ContextAccess,
@@ -919,12 +950,21 @@ async function setRole(
   const by = await requireMayRun(access);
   const { context } = access;
   const agent = refreshAgent(context);
+  const found = SessionSql.selectLive(context.sql, agent.accountId);
+  if (found === undefined) throw noSession();
+  const read =
+    body.role === null
+      ? null
+      : await GuideOps.readGuide(
+          await GuideOps.codeAccess(access, found.id),
+          body.role,
+        );
+  // After the reads: the live session is still the one the role is for.
   const live = SessionSql.selectLive(context.sql, agent.accountId);
-  if (live === undefined) throw noSession();
-  const role = body.role;
+  if (live?.id !== found.id) throw noSession();
   const after = context.storage.transactionSync(() => {
-    if (role === null) SessionSql.clearGuide(context.sql, live);
-    else writeGuide(context, live, guideFor(role, live) ?? role, by.id, now);
+    if (read === null) SessionSql.clearGuide(context.sql, live);
+    else writeGuide(context, live, read.guide, by.id, now);
     const set = SessionSql.select(context.sql, live);
     if (set !== undefined && by.id !== agent.accountId)
       enqueueLine(context, {

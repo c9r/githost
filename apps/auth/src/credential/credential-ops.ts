@@ -259,7 +259,7 @@ async function verify(
 async function signPrincipal(
   context: Account.Context,
   principal: Principal,
-  params: CredentialVerifyParams,
+  params: Pick<CredentialVerifyParams, "aud" | "rid" | "now">,
 ): Promise<string> {
   const key = await importSigningKey(context.env.PRINCIPAL_KEYS, {
     iss: "auth",
@@ -352,6 +352,42 @@ async function verifySessionToken(
     params,
   );
   return { seal, ...answer };
+}
+
+/** What the agent's own seal for its session's reads takes: the session, the request, now. */
+interface CredentialAgentSealParams {
+  readonly session: string;
+  readonly rid: string;
+  readonly now: number;
+}
+
+/**
+ * The agent's own principal seal, for repo, as its session token's would be (its owner, chain and
+ * grant version, no token limits): what the session aspect's reads of its files act on (S(auth,
+ * session) on this seal), so repo decides them as for the agent itself. 401 grant-expired for an
+ * agent whose grant has expired.
+ */
+async function sealAgent(
+  context: Account.Context,
+  params: CredentialAgentSealParams,
+): Promise<string> {
+  const entity = context.entity;
+  if (entity.type !== "Bot")
+    throw new HttpError({ status: 500, message: "Only an agent is sealed" });
+  return await signPrincipal(
+    context,
+    {
+      kind: "agent",
+      id: entity.accountId,
+      login: entity.login,
+      owner: entity.ownerId,
+      chain: AgentsSql.selectTree(context.sql, entity.accountId)?.chain ?? [],
+      grantVersion: AgentsOps.sealGrantVersion(context, params.now),
+      token: null,
+      session: params.session,
+    },
+    { aud: ["repo"], rid: params.rid, now: params.now },
+  );
 }
 
 /** What a session token is minted for: the agent's session the runner holds, now. */
@@ -852,6 +888,7 @@ function retain(
 }
 
 export type {
+  CredentialAgentSealParams as AgentSealParams,
   CredentialRunnerSeal as RunnerSeal,
   CredentialMint as Mint,
   CredentialMinted as Minted,
@@ -868,6 +905,7 @@ export {
   retain,
   revokeToken,
   rotateToken,
+  sealAgent,
   sealRunner,
   mintSessionToken,
   signIn,

@@ -6,6 +6,7 @@
 // each route's calls counted against its row in routes.ts.
 import type {
   DurableObjectNamespace,
+  Fetcher,
   Message,
   MessageBatch,
 } from "@cloudflare/workers-types";
@@ -32,6 +33,7 @@ import * as Session from "../../src/session/session.ts";
 import * as SessionOps from "../../src/session/session-ops.ts";
 import * as SessionQueue from "../../src/session/session-queue.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
+import { REPO_FILES } from "../fixtures/repo-files.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import {
   ACCOUNTS,
@@ -832,6 +834,138 @@ describe("goal and role", () => {
         )
         .toArray();
     });
+  });
+});
+
+describe("a role's guide", () => {
+  it("is read from its program's tip on the agent's own seal, and pinned to that commit", async () => {
+    await world();
+    const claims: string[] = [];
+    const id = await inAccount(AGENT, async (context) => {
+      const repo = context.env.RepoService;
+      const RepoService: Fetcher = {
+        fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+          claims.push(new Headers(init?.headers).get("Authorization") ?? "");
+          return repo.fetch(input, init);
+        },
+        connect: (...args: Parameters<Fetcher["connect"]>) =>
+          repo.connect(...args),
+      };
+      const view = await SessionOps.startSession(
+        {
+          context: { ...context, env: { ...context.env, RepoService } },
+          caller: {
+            kind: "claims",
+            opened: await open(await seal("person")),
+          },
+          rid: "test",
+        },
+        startBody({ role: { role: "lead", program: "mona/program" } }),
+        Date.now(),
+      );
+      return view.id;
+    });
+    const program = REPO_FILES["mona/program"];
+    expect(field(await newest(), "guide")).toMatchObject({
+      role: "lead",
+      program: "mona/program",
+      commit: program?.commit,
+      files: ["roles/lead.md", "CLAUDE.md", "notes/style.md"],
+      cut: false,
+    });
+    const guide = text(await newest(), "guide", "text");
+    expect(
+      guide.startsWith(
+        "# Lead\n\nYou lead the program.\n\n# Working on githost\n",
+      ),
+    ).toBe(true);
+    expect(
+      guide.endsWith("# The program\n\nWrite plainly.\n\nKeep the record.\n"),
+    ).toBe(true);
+    // Each read: auth's session claim on the agent's own seal, for this session, to repo.
+    expect(claims).toHaveLength(2);
+    const keys = await importIssuerKeys(
+      env.PRINCIPAL_PUBLIC_KEYS,
+      env.SERVICE_PUBLIC_KEYS,
+    );
+    for (const claim of claims)
+      expect(
+        await getAuthClaims(
+          new Request("https://repo/", { headers: { Authorization: claim } }),
+          { keys, self: "repo" },
+        ),
+      ).toMatchObject({
+        iss: "auth",
+        claims: {
+          kind: "service",
+          purpose: "session",
+          acting: {
+            kind: "on",
+            claims: {
+              kind: "agent",
+              id: AGENT,
+              owner: ACCOUNTS.person,
+              chain: [ACCOUNTS.person],
+              session: id,
+            },
+          },
+        },
+      });
+  });
+
+  it("refuses a start whose role or program isn't there, recording nothing; reads a role where the config keeps them", async () => {
+    await world();
+    const before = (await jobs()).length;
+    const noRole = await start({
+      role: { role: "nobody", program: "mona/program" },
+    });
+    expect(noRole).toMatchObject({ status: 422, body: { type: "no-role" } });
+    const noProgram = await start({
+      role: { role: "lead", program: "mona/hidden" },
+    });
+    expect(noProgram).toMatchObject({
+      status: 422,
+      body: { type: "no-program" },
+    });
+    expect(await jobs()).toHaveLength(before);
+    expect(
+      (await call(AGENT, await seal("person"), "GET", "/session", null)).status,
+    ).toBe(404);
+    // Its config keeps the crew's roles in crew/, and it has no CLAUDE.md.
+    await started({ role: { role: "lead", program: "mona/crew" } });
+    expect(field(await newest(), "guide")).toMatchObject({
+      commit: REPO_FILES["mona/crew"]?.commit,
+      files: ["crew/lead.md"],
+    });
+    // Set anew: read again, from its program.
+    const set = await call(
+      AGENT,
+      await seal("person"),
+      "PUT",
+      "/session/role",
+      {
+        role: { role: "scout", program: "mona/program" },
+      },
+    );
+    expect(set.status).toBe(200);
+    expect(field(set.body, "guide")).toMatchObject({
+      role: "scout",
+      commit: REPO_FILES["mona/program"]?.commit,
+      files: ["roles/scout.md", "CLAUDE.md", "notes/style.md"],
+    });
+    expect(text(set.body, "guide", "text")).toMatch(/^# Scout\n/);
+    // A role that isn't there leaves the one it has.
+    const none = await call(
+      AGENT,
+      await seal("person"),
+      "PUT",
+      "/session/role",
+      {
+        role: { role: "nobody", program: "mona/program" },
+      },
+    );
+    expect(none).toMatchObject({ status: 422, body: { type: "no-role" } });
+    expect(field(await newest(), "guide")).toMatchObject({ role: "scout" });
   });
 });
 
@@ -1692,6 +1826,26 @@ function counting(
   });
 }
 
+/** A service binding that counts each fetch as `name`. */
+function countingService(
+  fetcher: Fetcher,
+  name: string,
+  calls: string[],
+): Fetcher {
+  return new Proxy(fetcher, {
+    get(target, prop): unknown {
+      if (prop !== "fetch") {
+        const value: unknown = Reflect.get(target, prop);
+        return value;
+      }
+      return (...args: Parameters<typeof target.fetch>) => {
+        calls.push(name);
+        return target.fetch(...args);
+      };
+    },
+  });
+}
+
 /** A bearer's seal, opened as the edge opens it. */
 async function open(bearer: string) {
   const keys = await importIssuerKeys(
@@ -1723,6 +1877,7 @@ async function counted(
       InboxDomain: counting(context.env.InboxDomain, calls),
       RepoDomain: counting(context.env.RepoDomain, calls),
       RunnerQueueDomain: counting(context.env.RunnerQueueDomain, calls),
+      RepoService: countingService(context.env.RepoService, "repo", calls),
     };
     await run({
       context: { ...context, env: countedEnv },
@@ -1734,7 +1889,7 @@ async function counted(
 }
 
 describe("each route's calls, within its row", () => {
-  it("a site administrator's acts: its own Account's check, then the owner's pick, the home and the runner", async () => {
+  it("a site administrator's acts: its own Account's check, then the owner's pick, the program, the home and the runner", async () => {
     await world();
     const admin = await seal("admin");
     const self = "a" + String(ACCOUNTS.admin);
@@ -1750,9 +1905,13 @@ describe("each route's calls, within its row", () => {
       [
         "POST /session",
         async (a) => {
-          id = (await SessionOps.startSession(a, startBody(), Date.now())).id;
+          // A role whose CLAUDE.md imports a note: the program's two reads.
+          const role = { role: "lead", program: "mona/program" };
+          id = (
+            await SessionOps.startSession(a, startBody({ role }), Date.now())
+          ).id;
         },
-        [self, owner, runner],
+        [self, owner, "repo", "repo", runner],
       ],
       [
         "PUT /session/goal",
@@ -1774,7 +1933,7 @@ describe("each route's calls, within its row", () => {
             Date.now(),
           );
         },
-        [self, runner],
+        [self, "repo", "repo", runner],
       ],
       ["POST /session/wake", (a) => SessionOps.wakeSession(a), [self, runner]],
       [
