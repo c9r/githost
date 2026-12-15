@@ -77,6 +77,19 @@ async function routeProvenance(
       req.commits,
       req.session,
     );
+    // Open pulls whose head is one of the commits keep the session (the gateway's attach).
+    if (r.ok && actor !== null)
+      ProvenanceSql.addPullSessions(
+        context.sql,
+        ProvenanceSql.selectOpenPullsAt(
+          context.sql,
+          context.entity.repoId,
+          r.commits,
+        ),
+        [r.session],
+        actor.accountId,
+        now,
+      );
     // The gateway's `provenance` event: who attached which session to which commits.
     if (r.ok)
       RecordEvent.event(
