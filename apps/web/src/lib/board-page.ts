@@ -363,7 +363,8 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
       default:
         return said("That isn't something the view menu does.");
     }
-    const fresh = await readBlob(viewsPath);
+    // The read this request already made is fresh: a write that races it is the commit's 409 (`base`).
+    const fresh = ownViews;
     // A project writing its first file keeps the views it showed (its parent's), then changes them.
     const inherited = fresh === null && upViews?.content != null ? parseViews(upViews.content).views : [];
     const w = writeViews(fresh?.content ?? null, change, fresh === null && inherited.length === 0 && viewsFile.views.length === 0 && op !== "view-add" ? [cur] : inherited);
