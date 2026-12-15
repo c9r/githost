@@ -1,0 +1,163 @@
+// Authenticating a request, once (program design/api.md; system-design.md "Claims on a call"):
+// - a bearer with a cached seal is charged to its own bucket and opened from the cache;
+// - any other is charged to its address first (shed.ts), then verified at auth's
+//   `POST /service/credentials/verify` with S(api, verify), and its seal cached until 10 s before
+//   its exp (lib's claims-cache), keyed by the credential's sha256;
+// - a Domain's 401 `grant-stale` (once api calls Domains on the seal) forgets the cached seal and
+//   verifies once more; the acceptance and administrators' routes here call none on it.
+// The cache holds identity only. A revoked credential still works until its seal goes, within the
+// seal's 60 s, as system-design.md accepts.
+import type { Verified } from "@githost/auth/credential";
+import { verifyCredential } from "@githost/auth/service-client";
+import {
+  createCache,
+  forget,
+  getCached,
+  putCached,
+  sealCacheKey,
+  type Cache,
+} from "@githost/lib/claims-cache";
+import {
+  importIssuerKeys,
+  openClaims,
+  sealExpiry,
+  type Principal,
+} from "@githost/lib/claims";
+import { statusOf } from "@githost/lib/domain-fetch";
+import { HttpError } from "@githost/lib/http-error";
+import type { Meter } from "@githost/lib/ratelimit";
+import { serviceClaim } from "../claims/service-claims.ts";
+import type { Bindings } from "../cloudflare.ts";
+import {
+  ANON_PERIOD_S,
+  CREDENTIAL_PERIOD_S,
+  chargeAddress,
+  chargeCredential,
+} from "./shed.ts";
+import { VERIFY_AUD, type CallerOutcome } from "./caller.ts";
+
+/** Seals per isolate; past it the least recently used goes. */
+const SEAL_CACHE_MAX = 10_000;
+
+const sealCache: Cache = createCache(SEAL_CACHE_MAX);
+
+/** What authenticating needs besides the credential: the request's address, id, meter and clock. */
+interface CallerRequest {
+  /** CF-Connecting-IP. */
+  readonly ip: string | null;
+  readonly rid: string;
+  /** What auth charges the account for this request; null charges nothing. */
+  readonly meter: Meter | null;
+  readonly now: number;
+}
+
+const REFUSED: CallerOutcome = { kind: "refused" };
+
+/** `seal`'s principal, opened at api (its aud names api); undefined when it doesn't open as one. */
+async function principalOf(
+  env: Bindings,
+  seal: string,
+  now: number,
+): Promise<Principal | undefined> {
+  const keys = await importIssuerKeys(
+    env.PRINCIPAL_PUBLIC_KEYS,
+    env.SERVICE_PUBLIC_KEYS,
+  );
+  try {
+    const opened = await openClaims(seal, { keys, self: "api", now });
+    const { claims } = opened;
+    return opened.iss === "auth" &&
+      (claims.kind === "user" ||
+        claims.kind === "agent" ||
+        claims.kind === "connector")
+      ? claims
+      : undefined;
+  } catch (error) {
+    if (statusOf(error) === 401) return undefined;
+    throw error;
+  }
+}
+
+/** Seconds a refused verify says to wait: its own retryAfter, or a minute. */
+function retryOf(verified: Verified): number {
+  const after = verified.rate?.retryAfter ?? 0;
+  return after > 0 ? after : ANON_PERIOD_S;
+}
+
+/** Ask auth who `credential` is, and cache the seal it answers. One subrequest. */
+async function verify(
+  env: Bindings,
+  credential: string,
+  sealKey: string,
+  req: CallerRequest,
+): Promise<CallerOutcome> {
+  const token = await serviceClaim(
+    env.SERVICE_KEYS,
+    {
+      callee: "auth",
+      purpose: "verify",
+      acting: { kind: "anonymous" },
+      rid: req.rid,
+    },
+    req.now,
+  );
+  let verified: Verified;
+  try {
+    verified = await verifyCredential(
+      { AuthService: env.AuthService, token },
+      { credential, aud: VERIFY_AUD, rid: req.rid, meter: req.meter },
+    );
+  } catch (error) {
+    const status = statusOf(error);
+    if (status === 401) return REFUSED;
+    if (status === 429) return { kind: "limited", retryAfter: ANON_PERIOD_S };
+    throw error;
+  }
+  if (verified.seal === null)
+    return { kind: "limited", retryAfter: retryOf(verified) };
+  const principal = await principalOf(env, verified.seal, req.now);
+  const exp = sealExpiry(verified.seal);
+  if (principal === undefined || exp === undefined)
+    throw new HttpError({
+      status: 500,
+      type: "claims-invalid",
+      message: "auth answered a seal api can't open",
+    });
+  putCached(sealCache, sealKey, { token: verified.seal, exp }, req.now);
+  return {
+    kind: "caller",
+    caller: { sealKey, seal: verified.seal, principal },
+  };
+}
+
+/**
+ * Who presents `credential`: from the seal cache, charged to the credential's bucket; or, charged
+ * to the address first, from auth. Each await is a limiter, auth or crypto: none touches state but
+ * the per-isolate caches, which hold only what any request could put there.
+ */
+async function authenticate(
+  env: Bindings,
+  credential: string,
+  req: CallerRequest,
+): Promise<CallerOutcome> {
+  const sealKey = await sealCacheKey(credential);
+  const cached = getCached(sealCache, sealKey, req.now);
+  if (cached !== undefined) {
+    if (!(await chargeCredential(env.CredentialLimiter, sealKey)))
+      return { kind: "limited", retryAfter: CREDENTIAL_PERIOD_S };
+    const principal = await principalOf(env, cached, req.now);
+    if (principal !== undefined)
+      return {
+        kind: "caller",
+        caller: { sealKey, seal: cached, principal },
+      };
+    // A cached seal that no longer opens (a key rotated away): verify afresh, as a miss.
+    await forget(sealCache, credential);
+  }
+  if (!(await chargeAddress(env.AnonLimiter, req.ip)))
+    return { kind: "limited", retryAfter: ANON_PERIOD_S };
+  return await verify(env, credential, sealKey, req);
+}
+
+export type { CallerRequest };
+export { authenticate };
