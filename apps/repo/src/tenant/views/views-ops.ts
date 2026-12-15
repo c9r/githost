@@ -853,6 +853,7 @@ export {
   receive,
   received,
   repoGone,
+  requireAgentReader,
   sources,
   standingChanged,
   uninvited,

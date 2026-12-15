@@ -48,6 +48,7 @@ import * as ReposOps from "./rest/repos-ops.ts";
 import * as RunnersOps from "./rest/runners-ops.ts";
 import * as MessagesOps from "./rest/messages-ops.ts";
 import * as SessionsOps from "./rest/sessions-ops.ts";
+import * as StatusesOps from "./rest/statuses-ops.ts";
 import * as TokensOps from "./rest/tokens-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import {
@@ -313,6 +314,7 @@ function segmentsOf(path: string): string[] | undefined {
 /** What an account's path may name past its login (`/users/<login>/<what>/…`). */
 const UNDER_USER = new Set([
   "sessions",
+  "statuses",
   "tokens",
   "retire",
   "repository_invitations",
@@ -471,6 +473,12 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     const { login, what, rest } = under;
     if (what === "sessions" && login.includes("/") && rest.length <= 3)
       return await SessionsOps.sessionsRoute(call, login, rest);
+    if (what === "statuses" && rest.length === 0)
+      return await get(() => StatusesOps.getStatuses(call, login));
+    if (what === "statuses" && rest.length === 1 && rest[0] === "agents")
+      return await get(() => StatusesOps.getAgentsStatuses(call, login));
+    if (what === "statuses" && rest.length === 1 && rest[0] === "latest")
+      return await get(() => StatusesOps.getLatestStatuses(call, login));
     if (what === "tokens" && rest.length <= 1)
       return await TokensOps.tokensRoute(
         call,
@@ -527,6 +535,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     s[3] === "usage"
   )
     return await SessionsOps.ownUsage(call, c);
+  if (s.length === 2 && a === "user" && b === "statuses")
+    return await post(() => StatusesOps.postStatus(call));
   if (s.length === 2 && a === "user" && b === "repos") {
     if (routing.request.method === "POST")
       return await ReposOps.postUserRepo(call);
