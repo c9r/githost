@@ -428,9 +428,9 @@ export async function run(t: Helpers) {
         writer,
       );
       eq(
-        again.json.entry,
-        `issues/cache-miss/${day}-${writer.name}-2.md`,
-        "a second the same day takes the next name",
+        String(again.json.entry).replace(/-\d{6}(?:-[0-9a-f]{8})?\.md$/, ""),
+        `issues/cache-miss/${day}-${writer.name}`,
+        `a second the same day takes the time too: ${String(again.json.entry)}`,
       );
     },
   );
@@ -1910,6 +1910,24 @@ export async function run(t: Helpers) {
         [undefined, [{ agent: "kin", act: "now" }], undefined],
         "the database conversation's entries",
       );
+    },
+  );
+
+  await check(
+    // Last in the part: old-thing.md's count is the earlier checks'.
+    "conversations: ten comments a day by one login all land, each under its own name",
+    async () => {
+      const made: string[] = [];
+      for (let i = 0; i < 10; i++) {
+        const r = await post(
+          `/${enc("file:issues/old-thing.md")}/entries`,
+          { markdown: `Note ${i}.` },
+          other,
+        );
+        eq(r.status, 201, `comment ${i + 1}: ${r.text}`);
+        made.push(String(r.json.entry));
+      }
+      eq(new Set(made).size, 10, `ten names: ${made.join(", ")}`);
     },
   );
 }
