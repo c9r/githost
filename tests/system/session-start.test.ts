@@ -265,6 +265,24 @@ void describe("a session's start on serve:system", () => {
     }
   });
 
+  void it("tells its runner to clone the repositories named, and refuses two of one folder", async () => {
+    const { job } = await started("c1", {
+      repos: ["ines/one", "ines/two"],
+    });
+    const repos = field(job, "repos");
+    ok(Array.isArray(repos), JSON.stringify(job));
+    strictEqual(
+      repos.map((r) => String(field(r, "url"))).join(" "),
+      `${base}/ines/one.git ${base}/ines/two.git`,
+    );
+    await made("/api/v3/user/agents", { name: "c2" });
+    const refused = await call("POST", "/api/v3/users/ines%2Fc2/sessions", {
+      runner: runner.id,
+      repos: ["ines/one", "hubot/one"],
+    });
+    strictEqual(refused.status, 422, JSON.stringify(refused.body));
+  });
+
   void it("keeps no transcript when the goal's repository says transcripts: off", async () => {
     await repository("quiet", {
       ".githost/config": "status: MARK.md\ntranscripts: off\n",
