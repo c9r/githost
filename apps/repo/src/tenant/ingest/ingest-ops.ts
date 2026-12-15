@@ -7,6 +7,7 @@ import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as FactsOps from "../facts/facts-ops.ts";
+import { ZERO_OID } from "../../refs/refs.ts";
 import * as FeedSql from "../feed/feed-sql.ts";
 import { grantOf } from "../reach/reach-grant.ts";
 import * as ReachOps from "../reach/reach-ops.ts";
@@ -317,6 +318,7 @@ function parseEvent(v: unknown): StreamEvent | null {
     }
     case "repo/deleted":
     case "repo/removed":
+    case "repo/tags-replaced":
       return isInt(v.repoId)
         ? { ...base, type: v.type, repoId: v.repoId }
         : null;
@@ -429,6 +431,7 @@ function applyEvent(
     case "repo/label":
     case "repo/deleted":
     case "repo/removed":
+    case "repo/tags-replaced":
     case "feed/event":
     case "review/removed":
       if (stream.kind !== "repo" || stream.id !== e.repoId) return false;
@@ -540,8 +543,25 @@ function applyEvent(
       ReviewsSql.removeRepoReviews(sql, e.repoId);
       TenantSql.bumpEpoch(sql);
       return true;
+    case "repo/tags-replaced":
+      FeedSql.markReplaced(
+        sql,
+        e.repoId,
+        FeedSql.ALL_TAGS,
+        FeedSql.selectHead(sql).seq,
+      );
+      // The feed's head doesn't move, so a page read before this mustn't answer for one after it.
+      TenantSql.bumpEpoch(sql);
+      return true;
     case "feed/event": {
       const seq = FeedSql.insertEvent(sql, e);
+      const { ref } = e.payload;
+      if (
+        e.kind === "refs.pushed" &&
+        typeof ref === "string" &&
+        (e.payload["forced"] === true || e.payload["new"] === ZERO_OID)
+      )
+        FeedSql.markReplaced(sql, e.repoId, ref, seq);
       const now = Date.now();
       RetentionOps.written(context, now);
       // An agent's act: its home keeps a copy for its activity, wherever it acted.

@@ -144,9 +144,10 @@ const REPO_ROUTES: readonly Route[] = [
     aspect: "events",
     method: "GET",
     path: "/events",
-    accepts: [anonymous, principal],
+    accepts: [principal],
     subrequests: 1,
-    summary: "The repository's events after `after`, oldest first.",
+    summary:
+      "The repository's events after `after`, oldest first, as recorded (contents:write).",
   },
   // refs
   {

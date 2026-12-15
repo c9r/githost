@@ -683,8 +683,9 @@ export type GitEvent = EventBase &
     | ({
         type: "ref.updated";
         ref: string;
-        old: string;
-        new: string;
+        /** Null: a commit the repository took back, for a reader who can't write there. */
+        old: string | null;
+        new: string | null;
         reason: LogEntry["reason"];
         /** It rewrote history: the tip it replaced isn't in the new one's (absent: not known). */
         forced?: boolean;

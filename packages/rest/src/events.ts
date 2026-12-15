@@ -110,17 +110,19 @@ function typed(
   const [area, action] = e.kind.split(".", 2);
   if (e.kind === "refs.pushed") {
     const ref = str(p["ref"]);
-    const before = str(p["old"]);
-    const head = str(p["new"]);
-    if (ref === null || before === null || head === null) return null;
+    // Null where the repository took the commit back and the reader can't write there (the feed's).
+    const before = p["old"] === null ? null : str(p["old"]);
+    const head = p["new"] === null ? null : str(p["new"]);
+    if (ref === null || p["old"] === undefined || p["new"] === undefined)
+      return null;
     const tag = ref.startsWith("refs/tags/");
     const short = ref.replace(/^refs\/(heads|tags)\//, "");
-    if (ZERO.test(before))
+    if (before !== null && ZERO.test(before))
       return {
         type: "CreateEvent",
         payload: { ref: short, ref_type: tag ? "tag" : "branch" },
       };
-    if (ZERO.test(head))
+    if (head !== null && ZERO.test(head))
       return {
         type: "DeleteEvent",
         payload: { ref: short, ref_type: tag ? "tag" : "branch" },

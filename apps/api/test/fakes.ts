@@ -1183,6 +1183,12 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
             old: "0".repeat(40),
             new: "c".repeat(40),
           }),
+          // As the feed answers one whose commits were taken back, to who can't write.
+          event(4, 2, "refs.pushed", {
+            ref: "refs/heads/main",
+            old: null,
+            new: null,
+          }),
           event(3, 3, "pulls.opened", {}, { kind: "pull", id: "5" }, "Pins"),
           event(2, 4, "pulls.thread_resolved", { pull: 5 }),
           event(1, 100, "issues.opened", {}, { kind: "issue", id: "1" }, "Old"),

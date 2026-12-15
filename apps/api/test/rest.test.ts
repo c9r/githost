@@ -784,6 +784,10 @@ describe("a repository's events", () => {
       },
       { type: "CreateEvent", payload: { ref: "topic", ref_type: "branch" } },
       {
+        type: "PushEvent",
+        payload: { ref: "refs/heads/main", before: null, head: null },
+      },
+      {
         type: "PullRequestEvent",
         payload: {
           action: "opened",
@@ -794,7 +798,7 @@ describe("a repository's events", () => {
     ]);
     // The resolved thread has no GitHub event, and the 100-day-old one is past the window, which
     // also ends the list.
-    expect(r.body).toHaveLength(3);
+    expect(r.body).toHaveLength(4);
     expect(r.headers.get("link")).toBeNull();
     const asked = w.sent.find((s) => s.path.startsWith("/reads/events?"));
     expect(asked?.path).toContain("repoId=501");

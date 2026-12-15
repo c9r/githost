@@ -342,7 +342,7 @@ describe("releases", () => {
           .map((r) => r.reason),
       ),
     ).toEqual(["release"]);
-    const events = await call(stub, null, "GET", "/events");
+    const events = await as(stub, OWNER, "GET", "/events");
     expect(
       (events.body as { items: { type: string }[] }).items.map((e) => e.type),
     ).toEqual(
