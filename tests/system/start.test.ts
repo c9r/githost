@@ -13,10 +13,12 @@ import { makeKeys } from "../../config/keys.ts";
 import { localRoutes, PENDING, WORKERS } from "../../config/workers.ts";
 import {
   buildSystem,
+  migrateSystem,
   systemProjects,
   systemRoles,
   textFor,
 } from "../../scripts/system.ts";
+import { lock } from "../../scripts/build.ts";
 import { startWorkers } from "../../scripts/workers.ts";
 
 const keys = makeKeys();
@@ -103,13 +105,22 @@ void describe("the system in one Miniflare", () => {
   const persist = mkdtempSync(join(tmpdir(), "githost-system-"));
   let mf: Miniflare;
   before(async () => {
-    buildSystem();
+    // Under the checkout's build lock, as serve:system builds: the other system suites start
+    // their own serve alongside this one, and two Astro builds in one dist delete each other's chunks.
+    const unlock = await lock();
+    try {
+      buildSystem();
+    } finally {
+      unlock();
+    }
     mf = await startWorkers({
       workers: systemProjects({ acceptanceToken: "t", keys }),
       port: 0,
       persist,
       onLog: () => {},
     });
+    // As serve:system does, so a missing table fails here rather than hiding as a logged error.
+    await migrateSystem(mf);
   });
   after(async () => {
     await mf.dispose();

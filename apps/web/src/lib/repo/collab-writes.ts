@@ -1,0 +1,113 @@
+// The shared conversation forms' writes (lib/collab-forms.ts IssueWrites) on repo's issues client,
+// with the viewer's seal. A write resolves the people it names (assignees, a body's @mentions) to
+// account ids in one directory batch, then makes one call to repo: at most 2 subrequests for each
+// write. Close or reopen with a comment makes two writes, so 4. A body's mentions are capped by
+// rest's candidates (MAX_MENTIONS, MAX_SLASHED), and assignees at repo's 10, so a lookup never
+// passes the directory's MAX_LOOKUP.
+
+import { candidates } from "@githost/rest/bodies";
+import { HttpError } from "@githost/lib/http-error";
+import * as IssuesClient from "@githost/repo/issues-client";
+import type * as Issues from "@githost/repo/issues";
+import type { IssueUpdate, IssueWrites, ReactTarget } from "../collab-forms";
+import type { Services } from "../services/request";
+import { accountIds, onRepo } from "./collab";
+
+/** Repo's cap on one issue's assignees (GitHub's). */
+const MAX_ASSIGNEES = 10;
+
+const refused = (message: string): HttpError =>
+  new HttpError({ status: 422, type: "contract", message });
+
+/** A positive integer from a form's id, or a 422. */
+function idOf(raw: string, what: string): number {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n <= 0) throw refused(`Unknown ${what}.`);
+  return n;
+}
+
+export function repoIssueWrites(
+  s: Services,
+  repo: { readonly repoId: number; readonly full: string },
+  number: number,
+): IssueWrites {
+  // The ids a body mentions: none asked when it names no one.
+  const mentions = async (text: string): Promise<number[]> => {
+    const logins = candidates(text, repo.full).logins;
+    if (logins.length === 0) return [];
+    return [...(await accountIds(s, logins)).values()];
+  };
+  return {
+    async comment(body) {
+      const ids = await mentions(body);
+      const c = await onRepo(s, "repo comment", (a) =>
+        IssuesClient.commentOn(a, repo.repoId, number, {
+          body,
+          mentions: ids,
+        }),
+      );
+      return { id: c.commentId };
+    },
+    async update(u: IssueUpdate) {
+      const logins = u.assignees ?? [];
+      if (logins.length > MAX_ASSIGNEES)
+        throw refused(`At most ${MAX_ASSIGNEES} people can be assigned`);
+      const named =
+        u.body === undefined ? [] : candidates(u.body, repo.full).logins;
+      const asked = [...new Set([...logins, ...named])];
+      const ids =
+        asked.length === 0
+          ? new Map<string, number>()
+          : await accountIds(s, asked);
+      const missing = logins.filter((l) => !ids.has(l.toLowerCase()));
+      if (missing.length > 0)
+        throw refused(`No one goes by ${missing.join(", ")}`);
+      const mentioned = named.flatMap((l) => ids.get(l.toLowerCase()) ?? []);
+      const patch: Issues.Patch & IssuesClient.Mentions = {
+        ...(u.title === undefined ? {} : { title: u.title }),
+        ...(u.body === undefined ? {} : { body: u.body, mentions: mentioned }),
+        ...(u.state === undefined ? {} : { state: u.state }),
+        ...(u.state_reason === undefined
+          ? {}
+          : { stateReason: u.state_reason }),
+        ...(u.labels === undefined ? {} : { labels: u.labels }),
+        ...(u.assignees === undefined
+          ? {}
+          : {
+              assignees: logins.flatMap((l) => ids.get(l.toLowerCase()) ?? []),
+            }),
+        ...(u.milestone === undefined ? {} : { milestone: u.milestone }),
+      };
+      await onRepo(s, "repo issue edit", (a) =>
+        IssuesClient.edit(a, repo.repoId, number, patch),
+      );
+    },
+    async changeComment(entry, markdown) {
+      const id = idOf(entry, "comment");
+      if (markdown === null) {
+        await onRepo(s, "repo comment delete", (a) =>
+          IssuesClient.deleteComment(a, repo.repoId, id),
+        );
+        return;
+      }
+      const ids = await mentions(markdown);
+      await onRepo(s, "repo comment edit", (a) =>
+        IssuesClient.editComment(a, repo.repoId, id, {
+          body: markdown,
+          mentions: ids,
+        }),
+      );
+    },
+    async react(target: ReactTarget, content) {
+      if ("reviewComment" in target)
+        throw refused("Reactions on line comments are the pull request page's");
+      const [subject, id] =
+        "comment" in target
+          ? (["issue-comment", idOf(target.comment, "comment")] as const)
+          : (["issue", idOf(target.issue, "issue")] as const);
+      await onRepo(s, "repo react", (a) =>
+        IssuesClient.react(a, repo.repoId, subject, id, content),
+      );
+    },
+  };
+}

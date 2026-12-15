@@ -352,9 +352,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/agents",
     accepts: [principal, service(FRONTS, "agents")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "A page of the owner's agents with their session, usage and budget; for an org, whichMembers marks creators who left. ?creator= narrows it to one creator's, and a creator may read its own (an agent its children, a member what they made).",
+      "A page of the owner's agents with their session, usage and budget, to the owner and an organization's members (whichMembers, 1); for an org, whichMembers marks creators who left. ?creator= narrows it to one creator's, and a creator may read its own (an agent its children, a member what they made).",
   },
   {
     aspect: "runner",

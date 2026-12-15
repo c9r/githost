@@ -265,6 +265,21 @@ async function pull(
       );
       return { repos: page.repos, cursor: page.next, ...ranked };
     }
+    case "recent": {
+      const page = DirectoryOps.listRepos(
+        context,
+        reader,
+        {
+          ownerId: null,
+          sort: "updated",
+          direction: "desc",
+          cursor: q.cursor,
+          limit: q.limit,
+        },
+        now,
+      );
+      return { repos: page.repos, cursor: page.next, ...ranked };
+    }
     case "search": {
       // By repo id: ids are global, so the merge orders every source's matches the same way.
       const page = DirectoryOps.search(
@@ -287,6 +302,7 @@ async function pull(
           state: q.state ?? "open",
           repoId: q.repoId,
           kind: q.reviewKind,
+          q: q.q,
           cursor: q.cursor,
           limit: q.limit,
         },
