@@ -81,7 +81,10 @@ export interface Home {
   readonly seen: number | undefined;
 }
 
-const STATE: Record<"none" | "commented" | "approved" | "changes_requested", ReviewState> = {
+const STATE: Record<
+  "none" | "commented" | "approved" | "changes_requested",
+  ReviewState
+> = {
   none: "open",
   commented: "open",
   approved: "approved",
@@ -221,7 +224,6 @@ export async function firstRunOf(
   return (
     !repos.repos.some(
       (r) => r.role === "write" || r.role === "maintain" || r.role === "admin",
-    ) &&
-    agents.items.length === 0
+    ) && agents.items.length === 0
   );
 }
