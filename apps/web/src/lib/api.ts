@@ -1383,6 +1383,17 @@ export function api(
     },
     /** The organizations the signed-in account belongs to (lib/orgs.ts reads it). */
     myOrgs: () => call<unknown[]>("GET", "/me/orgs"),
+    /** Creates an organization the signed-in person owns (POST /api/orgs; lib/orgs.ts createOrg). */
+    createOrg: (b: {
+      login: string;
+      fullName: string | null;
+      baseRole: "none" | "read" | "write" | "admin";
+      owners: string[];
+    }) =>
+      call<{ login: string; id: number }>("POST", "/orgs", undefined, {
+        ...b,
+        fullName: b.fullName ?? undefined,
+      }),
     /** A GitHub-shaped read from /api/v3 (lib/orgs.ts and other adapters own the shapes). */
     v3: <T>(path: string) => call<T>("GET", `/v3${path}`),
     /** `v3` with the answer's headers, for a list that says it was cut (x-githost-truncated). */
@@ -1782,7 +1793,12 @@ export function api(
     ) => call<SubjectPage>("GET", `${repo(r)}/conversations`, q),
     /** Every project, the root first, in path order, at most 100 (docs/api/projects.md): one Repo DO read. */
     projects: (r: string) =>
-      call<{ projects: RecordProject[]; next: string | null; truncated: boolean; pending: boolean }>("GET", `${repo(r)}/projects`),
+      call<{
+        projects: RecordProject[];
+        next: string | null;
+        truncated: boolean;
+        pending: boolean;
+      }>("GET", `${repo(r)}/projects`),
     /** A project's board (docs/api/record.md): 404 without `issues:` and `board:`, or when `project` names none. */
     board: (r: string, project = "", due?: string) =>
       call<Board>("GET", `${repo(r)}/record/board`, {

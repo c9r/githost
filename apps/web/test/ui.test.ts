@@ -99,6 +99,8 @@ const PAGES: readonly (readonly [
   ["/signin", "You're already signed in"],
   ["/", "Home"],
   ["/repos", "Repositories"],
+  ["/orgs", "Your organizations"],
+  ["/organizations/new", "Create a new organization"],
   ["/pulls", "Pull requests"],
   ["/agents", "Users and agents"],
   ["/agents/builder-1", "builder-1"],
@@ -303,6 +305,43 @@ void describe("server rendering", () => {
       /revoked/,
     );
     assert.match(await get("/agents/old-bot"), /Issue a new token/);
+  });
+
+  void test("a person creates an organization they own, and a refused name is the form's error", async () => {
+    const cookie = "githost_session=s-ada";
+    const create = (login: string, extra: Record<string, string> = {}) =>
+      fetch(`${base}/organizations/new`, {
+        method: "POST",
+        body: new URLSearchParams({ login, name: "", base: "write", ...extra }),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const form = await (
+      await fetch(`${base}/organizations/new`, { headers: { cookie } })
+    ).text();
+    assert.match(form, /will be its owner/);
+    assert.match(form, /value="read" checked/);
+    // The "+" menu offers it, and so does /orgs.
+    const home = await (
+      await fetch(`${base}/`, { headers: { cookie } })
+    ).text();
+    assert.match(home, /href="\/organizations\/new"/);
+    const made = await create("lab");
+    assert.equal(made.status, 303);
+    assert.equal(made.headers.get("location"), "/lab");
+    const taken = await create("taken", { name: "Our lab" });
+    assert.equal(taken.status, 200);
+    const again = await taken.text();
+    assert.match(again, /taken is taken: choose another name/);
+    // What was typed stays.
+    assert.match(again, /value="Our lab"/);
+    assert.match(again, /value="write" checked/);
+    const reserved = await (await create("settings")).text();
+    assert.match(reserved, /is reserved/);
   });
 
   void test("signed out, a repository the API refuses is not found; other pages redirect to sign-in", async () => {

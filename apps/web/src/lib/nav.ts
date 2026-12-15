@@ -18,6 +18,7 @@ import {
   orgAgentsPath,
   orgSettingsPath,
   yourOrgsPath,
+  newOrgPath,
   newRepoPath,
   profilePath,
   repoActionsPath,
@@ -80,14 +81,18 @@ export function createMenu(me: Me): MenuLink[] {
     },
     {
       label: "New organization",
-      href: "/organizations/new",
+      href: newOrgPath(),
       icon: "organization",
-      enabled: false,
+      enabled: FEATURES.orgs,
     },
   ];
-  // The administrator token owns nothing: people and agents create repositories (POST /user/repos).
+  // The administrator token owns nothing: people and agents create repositories (POST /user/repos),
+  // and only people create organizations (POST /api/orgs makes its creator the owner).
   return all.filter(
-    (l) => l.enabled && (l.href !== newRepoPath() || me.kind !== "admin"),
+    (l) =>
+      l.enabled &&
+      (l.href !== newRepoPath() || me.kind !== "admin") &&
+      (l.href !== newOrgPath() || me.kind === "user"),
   );
 }
 
@@ -322,6 +327,7 @@ export const TOP_LEVEL = [
   "manifest.webmanifest",
   "notifications",
   "oauth",
+  "organizations",
   "orgs",
   "pulls",
   "r",
