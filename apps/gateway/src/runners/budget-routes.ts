@@ -28,7 +28,11 @@ async function read(c: V3Ctx): Promise<Response> {
   const limit = Number(c.url.searchParams.get("per_page") ?? "30");
   const before = Number(c.url.searchParams.get("before") ?? "");
   const out = await accountStubByLogin(c.env, c.params.agent ?? "").budgetView(
-    { login: a?.login ?? "", siteAdmin: c.subject.siteAdmin },
+    {
+      login: a?.login ?? "",
+      id: a?.id ?? null,
+      siteAdmin: c.subject.siteAdmin,
+    },
     Number.isInteger(limit) && limit > 0 ? Math.min(limit, MAX_PAGE) : 30,
     Number.isInteger(before) && before > 0 ? before : null,
   );
