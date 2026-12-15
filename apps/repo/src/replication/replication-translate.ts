@@ -123,9 +123,18 @@ function searchText(sql: SqlStorage, number: number, body: string): string {
 }
 
 /** An issue or pull request as the Tenant's review index keeps it; removed once it's gone. */
-function review(sql: SqlStorage, repoId: number, number: number): Outgoing {
+function review(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+  added: Reviews.PeopleAdded,
+): Outgoing {
   const row = IssuesSql.selectRow(sql, number);
   if (row === undefined) return { type: "review/removed", repoId, number };
+  const assignees = IssuesSql.selectAssignees(sql, number);
+  // An account asked to review; a team's request names no one account.
+  const requested =
+    row.isPull !== 0 ? PullsSql.selectReviewers(sql, number).accounts : [];
   const entry: Reviews.Entry = {
     repoId,
     number,
@@ -138,7 +147,9 @@ function review(sql: SqlStorage, repoId: number, number: number): Outgoing {
           : "closed",
     title: row.title,
     authorId: row.authorId,
-    involved: IssuesSql.selectAssignees(sql, number),
+    involved: [...new Set([...assignees, ...requested])],
+    assignees,
+    requested,
     updatedAt: row.updatedAt,
     comments: row.comments,
     pull: row.isPull !== 0 ? pullOf(sql, repoId, number) : null,
@@ -146,6 +157,7 @@ function review(sql: SqlStorage, repoId: number, number: number): Outgoing {
   return {
     type: "review/upsert",
     entry,
+    added,
     text: searchText(sql, number, row.body),
   };
 }
@@ -232,7 +244,17 @@ function translate(
     // The title as it stands at the event, so every row names what it's about.
     title: about ? (IssuesSql.selectRow(sql, number)?.title ?? null) : null,
   };
-  const out: Outgoing[] = about ? [feed, review(sql, repoId, number)] : [feed];
+  // What this event adds to the entry's people: its mentions, and a new comment's author.
+  const added: Reviews.PeopleAdded = {
+    mentioned: event.mentions ?? [],
+    commenter:
+      event.type === "issues.comment_created"
+        ? (event.actor?.accountId ?? null)
+        : null,
+  };
+  const out: Outgoing[] = about
+    ? [feed, review(sql, repoId, number, added)]
+    : [feed];
   if (OPEN_PULL_EVENTS.has(event.type)) out.push(facts(sql, repo));
   return out;
 }

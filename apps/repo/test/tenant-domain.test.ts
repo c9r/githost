@@ -2620,6 +2620,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     over: Partial<Reviews.Entry> = {},
   ): Ingest.StreamEvent => ({
     type: "review/upsert",
+    added: { mentioned: [], commenter: null },
     seq,
     at: T0 + seq,
     entry: {
@@ -2630,6 +2631,8 @@ describe("the feed and reviews, as a reader sees them", () => {
       title: "PR " + String(number),
       authorId: A.person,
       involved: [],
+      assignees: [],
+      requested: [],
       updatedAt: T0 + seq,
       comments: 0,
       pull: null,
@@ -2671,7 +2674,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       feed(2, A.person, "issues.opened"),
       feed(3, A.member, "issues.commented"),
       feed(4, A.person, "pulls.opened"),
-      review(5, 1, { involved: [A.member] }),
+      review(5, 1, { involved: [A.member], assignees: [A.member] }),
       review(6, 2, { authorId: A.member }),
       review(7, 3, { state: "merged" }),
     ]);
@@ -3077,7 +3080,12 @@ describe("the feed and reviews, as a reader sees them", () => {
       verdicts: [],
     });
     await deliver(t, orgStream, [
-      review(2, 1, { kind: "issue", comments: 4, involved: [A.member] }),
+      review(2, 1, {
+        kind: "issue",
+        comments: 4,
+        involved: [A.member],
+        assignees: [A.member],
+      }),
       review(3, 2, { pull: pull(true), authorId: A.member, comments: 1 }),
       review(4, 3, { pull: pull(false), state: "merged", comments: 9 }),
       review(5, 4, { pull: pull(false), state: "closed" }),
@@ -3131,6 +3139,69 @@ describe("the feed and reviews, as a reader sees them", () => {
     ])
       expect(
         (await call(t, "GET", "/reviews?state=all" + bad, as("member"))).status,
+      ).toBe(400);
+  });
+
+  it("narrows by who an entry involves: assigned, asked to review, mentioned, commented, ever", async () => {
+    const t = tenantName("org");
+    const added = (
+      e: Ingest.StreamEvent,
+      mentioned: readonly number[],
+      commenter: number | null,
+    ): Ingest.StreamEvent =>
+      e.type === "review/upsert"
+        ? { ...e, added: { mentioned, commenter } }
+        : e;
+    await deliver(t, orgStream, [
+      review(2, 1, {
+        kind: "issue",
+        involved: [A.member],
+        assignees: [A.member],
+      }),
+      review(3, 2, {
+        authorId: A.member,
+        involved: [A.person],
+        requested: [A.person],
+      }),
+      // A comment on #2: its author and its mentions join, and stay.
+      added(
+        review(4, 2, {
+          authorId: A.member,
+          involved: [A.person],
+          requested: [A.person],
+          comments: 1,
+        }),
+        [A.stranger],
+        A.member,
+      ),
+    ]);
+    const numbers = async (q: string, who: Account = "person") =>
+      reviewsOf(
+        await ok(t, "GET", "/reviews?state=all" + q, as(who)),
+      ).reviews.map((r) => r.number);
+    expect(await numbers("&involvedId=" + String(A.member))).toEqual([1]);
+    expect(await numbers("&requestedId=" + String(A.person))).toEqual([2]);
+    expect(await numbers("&mentionedId=" + String(A.stranger))).toEqual([2]);
+    expect(await numbers("&commenterId=" + String(A.member))).toEqual([2]);
+    expect(await numbers("&involvesId=" + String(A.member))).toEqual([2, 1]);
+    // A reader's own "involved" list: assigned or asked to review.
+    expect(await numbers("&filter=involved")).toEqual([2]);
+    // #1 unassigned, #2's reviewer request withdrawn by a later update without a comment: the whole
+    // lists are replaced, what only grows stays.
+    await deliver(t, orgStream, [
+      review(5, 1, { kind: "issue" }),
+      review(6, 2, { authorId: A.member, comments: 1 }),
+    ]);
+    expect(await numbers("&involvedId=" + String(A.member))).toEqual([]);
+    expect(await numbers("&noAssignee=true")).toEqual([2, 1]);
+    expect(await numbers("&requestedId=" + String(A.person))).toEqual([]);
+    expect(await numbers("&mentionedId=" + String(A.stranger))).toEqual([2]);
+    expect(await numbers("&commenterId=" + String(A.member))).toEqual([2]);
+    // involves: is the author too.
+    expect(await numbers("&involvesId=" + String(A.person))).toEqual([1]);
+    for (const bad of ["&requestedId=x", "&noAssignee=yes"])
+      expect(
+        (await call(t, "GET", "/reviews?state=all" + bad, as("person"))).status,
       ).toBe(400);
   });
 
@@ -3759,6 +3830,7 @@ describe("retention", () => {
       },
       {
         type: "review/upsert",
+        added: { mentioned: [], commenter: null },
         seq: 4,
         at: old,
         entry: {
@@ -3769,6 +3841,8 @@ describe("retention", () => {
           title: "old and closed",
           authorId: A.person,
           involved: [],
+          assignees: [],
+          requested: [],
           updatedAt: old,
           comments: 0,
           pull: null,
@@ -3776,6 +3850,7 @@ describe("retention", () => {
       },
       {
         type: "review/upsert",
+        added: { mentioned: [], commenter: null },
         seq: 5,
         at: old,
         entry: {
@@ -3786,6 +3861,8 @@ describe("retention", () => {
           title: "old and open",
           authorId: A.person,
           involved: [],
+          assignees: [],
+          requested: [],
           updatedAt: old,
           comments: 0,
           pull: null,
