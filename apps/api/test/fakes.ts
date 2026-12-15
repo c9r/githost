@@ -2100,8 +2100,7 @@ function fakeIssues(s: Sent): Answer | undefined {
     return { status: 200, body: { ...issue, labels: [label] } };
   if (/^\/issues\/\d+\/assignees$/.test(s.path))
     return { status: 200, body: issue };
-  if (/^\/issues\/\d+\/lock$/.test(s.path))
-    return { status: 204, body: null };
+  if (/^\/issues\/\d+\/lock$/.test(s.path)) return { status: 204, body: null };
   if (s.method === "GET" && /^\/issues\/\d+\/events(\?|$)/.test(s.path))
     return { status: 200, body: { items: [event], next: null } };
   if (s.method === "GET" && /^\/issues\/\d+\/timeline(\?|$)/.test(s.path))

@@ -1396,7 +1396,8 @@ export const area: Area = {
       check:
         "Backup export routes (GET /api/admin/export/accounts, /api/admin/repos, /api/admin/accounts[/:login] with identities and rate caps) are site-admin only.",
       system: "apps/api/src/admin/admin-lists.ts:89",
-      anchor: "async function getAccountsExport(call: AdminCall): Promise<Response> {",
+      anchor:
+        "async function getAccountsExport(call: AdminCall): Promise<Response> {",
       status: "same",
       how: "GET /api/admin/export/accounts (admin-lists.ts:89) and GET /api/admin/repos (:59) answer only after siteAdmin: an administrator's own full credential (no agent, connector or fine-grained token), which auth confirms is a site administrator (403 otherwise). GET /api/admin/accounts/:name with its identities and grant is the backup area's B-17, B-21 and B-22, where it's held until it's served.",
       owner: "plat-fetch",
@@ -2848,7 +2849,7 @@ export const area: Area = {
       check:
         "GET/POST/GET/:id/POST/:id /api/v3/repos/:o/:r/decisions are reachable on the public REST API (token and agent callers), each behind authorize()+can(action).",
       system: "apps/repo/src/decisions/decisions-http.ts:118",
-      anchor: "const answer = await can(access, \"issues:read\");",
+      anchor: 'const answer = await can(access, "issues:read");',
       status: "different",
       how: "GET and POST /api/v3/repos/:o/:r/decisions and /decisions/:id are served on REST (apps/api rest/decisions-ops.ts, @githost/rest decisions.ts) for any credential the caller layer admits, tokens and agents included. Each goes to the Repo on the caller's seal, where decisions-http.ts runs can() at the edge. A read asks can(issues:read) (:118, :140), where main asked metadata:read, so a token without issues:read is refused. An ask or act asks can(issues:write), and approving a merge asks can(pulls:merge) on the base (:150-152). Whom an ask names must read the repository and not be revoked. So it's as strong as main, and stronger for tokens and merges. Anonymous gets 401 on the writes before any Domain.",
       owner: "plat-fetch",
@@ -3503,7 +3504,7 @@ export const area: Area = {
       check:
         "createRepo ownedBy (threat review H6): grants named when a repository is made (POST /api/repos writers) may only be agents the creator or the owner owns (ownerless agents only for site admins); others must be invited later (422).",
       system: "apps/repo/src/repo/repo-messages.ts:340",
-      anchor: "description: description(body[\"description\"]) ?? null,",
+      anchor: 'description: description(body["description"]) ?? null,',
       status: "different",
       how: "No creation route in the system takes grants: repo's parseCreate reads only owner, name, visibility and description. So nobody is added at once when a repository is made, and every grant goes through PUT /collaborators, where a person who holds no role is invited (201). H6 holds for everyone, not only for agents someone else owns, which is stronger. If a creation route ever takes writers again, it must bring the ownedBy rule with it.",
       owner: "plat-fetch",
@@ -3986,7 +3987,8 @@ export const area: Area = {
       check:
         "GET /repos/:o/:r/collaborators/:u and /collaborators/:u/permission (metadata:read): any login's effective role, chain-capped (roleOfLogin, can.ts chainCap).",
       system: "apps/api/src/rest/collaborator-ops.ts:155",
-      anchor: "message: \"Must have push access to view collaborator permission.\",",
+      anchor:
+        'message: "Must have push access to view collaborator permission.",',
       status: "different",
       how: "GET /collaborators/:username and /permission (roleOfLogin) give an agent the lowest role over it and its chain, as main's chainCap does. The viewer must read the repository: by a granted role, or else the Repo's GET / judges its visibility on the caller's seal. Anyone else's role needs push access (403), as GitHub requires, where main showed any login's to a metadata:read caller. That makes it stronger. The Tenant's roles answer to api is filtered by what the viewer may see (rolesSeen).",
       owner: "plat-fetch",
@@ -5051,7 +5053,8 @@ export const area: Area = {
       check:
         "Every /api/v3 issue route is metered: 1 core unit per request, writes counted toward the secondary limit.",
       system: "apps/api/src/rest/rest-ops.ts:234",
-      anchor: "async function depsOf(call: RestCall, meter = READ_METER): Promise<Deps> {",
+      anchor:
+        "async function depsOf(call: RestCall, meter = READ_METER): Promise<Deps> {",
       status: "same",
       how: "Every REST v3 route reaches the Repo through depsOf, which charges the caller's meter: READ_METER, 1 core unit, or WRITE_METER, 1 core unit counted toward the write limit. A conditional request is charged 1 where main charged 0, which is stricter. The issue routes not yet served are A-417's, and they are built on depsOf too.",
       owner: "plat-fetch",
