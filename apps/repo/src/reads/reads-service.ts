@@ -14,6 +14,8 @@ import {
   type OpenedClaims,
 } from "@githost/lib/claims";
 import type { DomainStub } from "@githost/lib/domain-fetch";
+import { reads } from "@githost/directory/d1";
+import * as DirectoryRead from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { FRONTS } from "@githost/lib/route-table";
 import { nextPathSegment, type Routing } from "@githost/lib/routing";
@@ -330,6 +332,40 @@ async function tailRead(
   }
 }
 
+// ---- the assignee picker ----
+
+/**
+ * `GET /reads/assignable`: the repository by name from the directory, its Tenant's assignable ids
+ * on the reader's seal (the Tenant refuses a reader who can't see it, as 404), then the directory's
+ * names for them by login prefix. An agent's repository lives in its person's Tenant.
+ */
+async function assignablePage(
+  env: Env,
+  reader: Reader,
+  q: Reads.AssignableQuery,
+): Promise<Reads.AssignableAnswer> {
+  const directory = reads(env.directory);
+  const repo =
+    (await DirectoryRead.repoByName(directory, q.owner, q.name)) ?? notFound();
+  const tenantId = DirectoryRead.isAgentId(repo.ownerId)
+    ? ((await DirectoryRead.namedByIds(directory, [repo.ownerId])).agents.get(
+        repo.ownerId,
+      )?.ownerId ?? notFound())
+    : repo.ownerId;
+  const { ids, more } = await TenantClient.assignable(
+    {
+      TenantDomain: env.TenantDomain,
+      token: await onSeal(env, reader, "reads"),
+    },
+    { tenantId },
+    repo.id,
+  );
+  return {
+    assignees: await DirectoryRead.assignable(directory, ids, q.q, q.limit),
+    more,
+  };
+}
+
 // ---- the child ----
 
 /**
@@ -528,6 +564,21 @@ async function routeReadsService(
         cursor: page.cursor,
       };
       return json(answer);
+    }
+    case "assignable": {
+      const reader = readerOf(opened, FRONTS, "reads");
+      const owner = url.searchParams.get("owner") ?? "";
+      const name = url.searchParams.get("name") ?? "";
+      if (owner === "" || name === "")
+        return contract("owner and name are required");
+      return json(
+        await assignablePage(env, reader, {
+          owner,
+          name,
+          q: url.searchParams.get("q") ?? "",
+          limit: limitOf(url),
+        }),
+      );
     }
     case "events": {
       const reader = readerOf(opened, FRONTS, "reads");

@@ -305,6 +305,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "GET",
+    path: "/reach/assignable",
+    accepts: [principal, service(["repo"], "reads")],
+    subrequests: 0,
+    summary:
+      "Who an issue or pull request may be assigned to (?repoId=): ids, at most 500, for the directory to name.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
     path: "/reach/people",
     accepts: [principal],
     subrequests: 1,

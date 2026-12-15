@@ -5,6 +5,7 @@
 // ≤ 4 sources or splits into ≤ 4 grandchildren. The cursor is compound (one position per source)
 // and opaque to the reader; one outside the window answers 410 `cursor-gone`.
 
+import type * as DirectoryRead from "@githost/directory/read";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import type * as Directory from "../tenant/directory/directory.ts";
 import type * as Feed from "../tenant/feed/feed.ts";
@@ -87,6 +88,23 @@ interface SearchAnswer {
   readonly cursor: string | null;
 }
 
+/** `GET /reads/assignable`: a repository's assignee picker, by login prefix. */
+interface AssignableQuery {
+  readonly owner: string;
+  readonly name: string;
+  /** A login prefix, any case; "" for everyone. */
+  readonly q: string;
+  /** 1–100. */
+  readonly limit: number;
+}
+
+interface AssignableAnswer {
+  /** By login: people as their login, owned agents as `owner/name`. */
+  readonly assignees: readonly DirectoryRead.Assignable[];
+  /** The repository's Tenant stopped at its bound (500 candidates): some may be missing. */
+  readonly more: boolean;
+}
+
 /** One source as the root hands it to a child: the org's Tenant and the (sig, epoch) the home holds for the reader. */
 interface SourceRef {
   readonly tenantId: number;
@@ -132,6 +150,8 @@ export type {
   EventsAnswer,
   SearchQuery,
   SearchAnswer,
+  AssignableQuery,
+  AssignableAnswer,
   SourceRef,
   SourcesBody,
   SourcesAnswer,
