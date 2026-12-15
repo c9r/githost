@@ -22,6 +22,7 @@ import * as IssuesClient from "@githost/repo/issues-client";
 import * as PullsClient from "@githost/repo/pulls-client";
 import type * as Pulls from "@githost/repo/pulls";
 import type * as Merge from "@githost/repo/merge";
+import type * as Overlap from "@githost/repo/overlap";
 import type * as Decisions from "@githost/repo/decisions";
 import type * as Repo from "@githost/repo/repo";
 import type {
@@ -35,6 +36,7 @@ import type {
   PendingReview,
   Pull,
   PullFile,
+  PullOverlap,
   PullProvenance,
   PullReview,
   Reactions,
@@ -44,7 +46,7 @@ import type {
   WaitingOn,
 } from "../collab";
 import type { Decision, DiffFile } from "../api";
-import { sessionPath } from "../format";
+import { pullPath, sessionPath } from "../format";
 import type { Commented, TimelineEntry, TimelineWindow } from "../timeline";
 import type { Subject } from "../conversations-model";
 import { gap } from "../gaps";
@@ -965,4 +967,36 @@ export function provenanceOf(
     agents,
     truncated: total > sessions.length,
   };
+}
+
+/**
+ * One other branch or pull request changing this pull's files (GET /overlaps?pull=), as the merge
+ * box's "Other branches changing these files" draws it: who pushed there last, and whom they act for.
+ */
+export function overlapOf(
+  g: Overlap.Group,
+  who: People,
+  repo: string,
+): PullOverlap {
+  const agent = g.agentId === null ? null : who(g.agentId);
+  return {
+    ref: g.ref,
+    branch: g.branch,
+    pull_request:
+      g.pull === null
+        ? null
+        : { number: g.pull, html_url: pullPath(repo, g.pull) },
+    agent: agent === null ? null : { login: agent.login, type: agent.type },
+    on_behalf_of: g.ownerId === null ? null : { login: who(g.ownerId).login },
+    pushed_at: iso(g.pushedAt),
+    paths: [...g.paths],
+  };
+}
+
+/** The account ids an overlap read names: each group's pusher and whom they act for. */
+export function overlapIds(o: Overlap.Groups): number[] {
+  return o.groups.flatMap((g) => [
+    ...(g.agentId === null ? [] : [g.agentId]),
+    ...(g.ownerId === null ? [] : [g.ownerId]),
+  ]);
 }
