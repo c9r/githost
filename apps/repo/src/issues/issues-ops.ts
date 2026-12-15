@@ -433,7 +433,8 @@ function setState(
     updatedAt: now,
   });
   // A pull request closed or merged is no longer active work: its rows leave the overlap index.
-  if (closing && row.isPull !== 0) OverlapOps.pullClosed(access, row.number);
+  if (closing && row.isPull !== 0)
+    OverlapOps.pullClosed(access, row.number, now);
   happened(
     access,
     acting,

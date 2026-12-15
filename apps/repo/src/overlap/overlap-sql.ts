@@ -31,16 +31,42 @@ const PATH_COLUMNS =
 
 // --- the index ---
 
-/** A ref's rows go, and what's waiting or told of it (branch deleted; pull request closed). */
-function forgetRef(sql: SqlStorage, ref: string): void {
-  for (const statement of [
-    "DELETE FROM branch_paths WHERE ref = ? RETURNING ref",
-    "DELETE FROM overlap_pending WHERE ref = ? RETURNING ref",
-    "DELETE FROM overlap_measured WHERE ref = ? RETURNING ref",
-    "DELETE FROM overlap_seen WHERE a = ? RETURNING a",
-    "DELETE FROM overlap_seen WHERE b = ? RETURNING b",
-  ])
-    sql.exec(statement, ref).toArray();
+/**
+ * A page of forgetting `ref` (a branch deleted, a pull request closed): its rows (≤ REF_PATHS by
+ * construction), its measure, and ≤ `page` of the overlaps told of it on each side. True when
+ * nothing of it is left. Its later pushes, still waiting, stay: they fold after.
+ */
+function forgetPage(sql: SqlStorage, ref: string, page: number): boolean {
+  sql
+    .exec("DELETE FROM branch_paths WHERE ref = ? RETURNING ref", ref)
+    .toArray();
+  sql
+    .exec("DELETE FROM overlap_measured WHERE ref = ? RETURNING ref", ref)
+    .toArray();
+  let gone = 0;
+  for (const side of ["a", "b"])
+    gone += sql
+      .exec(
+        "DELETE FROM overlap_seen WHERE (a, b) IN (SELECT a, b FROM overlap_seen WHERE " +
+          side +
+          " = ? LIMIT ?) RETURNING a",
+        ref,
+        page,
+      )
+      .toArray().length;
+  return (
+    gone < page &&
+    sql
+      .exec("SELECT 1 FROM overlap_seen WHERE a = ? OR b = ? LIMIT 1", ref, ref)
+      .toArray().length === 0
+  );
+}
+
+/** `ref`'s rows (≤ REF_PATHS by construction): a stale branch's, its told overlaps forgotten after. */
+function deleteRefRows(sql: SqlStorage, ref: string): void {
+  sql
+    .exec("DELETE FROM branch_paths WHERE ref = ? RETURNING ref", ref)
+    .toArray();
 }
 
 /** Every row of `ref` is as fresh as its last push. */
@@ -237,7 +263,7 @@ function selectOnPath(sql: SqlStorage, path: string, limit: number): PathRow[] {
     .exec<PathRow>(
       "SELECT " +
         PATH_COLUMNS +
-        " FROM branch_paths INDEXED BY branch_paths_path WHERE path = ? LIMIT ?",
+        " FROM branch_paths INDEXED BY branch_paths_path WHERE path = ? ORDER BY last_push_at DESC LIMIT ?",
       path,
       limit,
     )
@@ -296,8 +322,13 @@ function putSeen(
 
 // --- pending pushes ---
 
+/** What a pending row asks of the fold (the migration's overlap_pending). */
+type PendingKind = "push" | "measure" | "replace" | "forget";
+
 type PendingRow = {
   readonly seq: number;
+  readonly kind: PendingKind;
+  readonly attempts: number;
   readonly ref: string;
   readonly oid: string;
   readonly paths: string | null;
@@ -308,6 +339,7 @@ type PendingRow = {
 };
 
 interface PendingInsert {
+  readonly kind: PendingKind;
   readonly ref: string;
   readonly oid: string;
   readonly paths: readonly string[] | null;
@@ -319,8 +351,9 @@ interface PendingInsert {
 function insertPending(sql: SqlStorage, p: PendingInsert): void {
   sql
     .exec(
-      "INSERT INTO overlap_pending (ref, oid, paths, reverted, actor, actor_owner, at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+      "INSERT INTO overlap_pending (kind, ref, oid, paths, reverted, actor, actor_owner, at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+      p.kind,
       p.ref,
       p.oid,
       p.paths === null ? null : JSON.stringify(p.paths),
@@ -336,11 +369,48 @@ function insertPending(sql: SqlStorage, p: PendingInsert): void {
 function selectPending(sql: SqlStorage, limit: number): PendingRow[] {
   return sql
     .exec<PendingRow>(
-      "SELECT seq, ref, oid, paths, reverted, actor, actor_owner AS actorOwner, at " +
+      "SELECT seq, kind, attempts, ref, oid, paths, reverted, actor, actor_owner AS actorOwner, at " +
         "FROM overlap_pending ORDER BY seq LIMIT ?",
       limit,
     )
     .toArray();
+}
+
+/** A measure answered: the branch's paths, to replace its rows with. */
+function setPendingReplace(
+  sql: SqlStorage,
+  seq: number,
+  paths: readonly string[],
+): void {
+  sql
+    .exec(
+      "UPDATE overlap_pending SET kind = 'replace', paths = ? WHERE seq = ? RETURNING seq",
+      JSON.stringify(paths),
+      seq,
+    )
+    .toArray();
+}
+
+/** A measure the engine refused, or kept failing: it folds as the push it was. */
+function setPendingPush(sql: SqlStorage, seq: number): void {
+  sql
+    .exec(
+      "UPDATE overlap_pending SET kind = 'push' WHERE seq = ? RETURNING seq",
+      seq,
+    )
+    .toArray();
+}
+
+/** One more failed engine read for a measure; how many so far. */
+function countPendingAttempt(sql: SqlStorage, seq: number): number {
+  return (
+    sql
+      .exec<{ attempts: number }>(
+        "UPDATE overlap_pending SET attempts = attempts + 1 WHERE seq = ? RETURNING attempts",
+        seq,
+      )
+      .toArray()[0]?.attempts ?? 0
+  );
 }
 
 function deletePending(sql: SqlStorage, seq: number): void {
@@ -419,11 +489,12 @@ function setSweepDue(sql: SqlStorage, due: number | null): void {
     .toArray();
 }
 
-export type { PathRow, PendingRow, Pusher };
+export type { PathRow, PendingInsert, PendingKind, PendingRow, Pusher };
 export {
   overlapMigrations as migrations,
   strings,
-  forgetRef,
+  forgetPage,
+  deleteRefRows,
   touchRef,
   deletePaths,
   countRef,
@@ -443,6 +514,9 @@ export {
   insertPending,
   selectPending,
   deletePending,
+  setPendingReplace,
+  setPendingPush,
+  countPendingAttempt,
   anyPending,
   selectStaleRefs,
   selectOldestPush,

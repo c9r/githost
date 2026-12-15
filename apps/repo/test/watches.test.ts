@@ -717,6 +717,7 @@ describe("watches: what a push says changed", () => {
       const n = Watches.CHANGED_MAX + 5;
       push(access, OTHER, MAIN, A, B, {
         paths: Array.from({ length: n }, (_, i) => "f/" + String(i)),
+        reverted: [],
         oids: Array.from({ length: n }, (): readonly [string, string] => [
           B,
           C,
