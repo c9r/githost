@@ -1,0 +1,322 @@
+// Record files as text: front matter read the way the engine reads it (crates/engine record/issues.rs
+// front_matter), and written line for line (keys a write sets change; every other line passes
+// through). Ported from the gateway's repo/front-matter.ts, conversations/shape.ts and repo/record.ts.
+import type * as Record_ from "./record.ts";
+
+type Front = Record_.Front;
+/** A value as the engine's front-matter reader reads it back (issues.rs front_matter): plain, or in quotes where it would be misread. */
+function yamlValue(v: string): string {
+  return /^[|>{&*![\]"'#%@`-]|^\s|\s$|^$/.test(v) || v.startsWith("- ")
+    ? `"${v}"`
+    : v;
+}
+/** A file's front matter: where it ends, and its lines. Null without one (issues.rs front_matter's rule). */
+function frontOf(
+  text: string,
+): { open: number; end: number; lines: string[] } | null {
+  const open = text.startsWith("---\n")
+    ? 4
+    : text.startsWith("---\r\n")
+      ? 5
+      : -1;
+  if (open < 0) return null;
+  const rest = text.slice(open);
+  const end = rest.startsWith("---")
+    ? 0
+    : rest.indexOf("\n---") >= 0
+      ? rest.indexOf("\n---") + 1
+      : -1;
+  if (end < 0) return null;
+  return {
+    open,
+    end: open + end,
+    lines: rest
+      .slice(0, end)
+      .split("\n")
+      .filter((l, i, all) => i < all.length - 1 || l !== ""),
+  };
+}
+const unquote = (v: string) =>
+  v.length >= 2 &&
+  ((v[0] === '"' && v.endsWith('"')) || (v[0] === "'" && v.endsWith("'")))
+    ? v.slice(1, -1)
+    : v;
+/** A front-matter line's key: the text before its first colon, if it has one. */
+const keyOf = (l: string): string | undefined => {
+  const at = l.indexOf(":");
+  return at < 0 ? undefined : l.slice(0, at).trim();
+};
+/** A top-level key's value: a string, a list, or undefined; as the engine reads it. */
+function frontValue(
+  lines: string[],
+  key: string,
+): string | string[] | undefined {
+  const i = lines.findIndex((l) => !/^\s/.test(l) && keyOf(l) === key);
+  const line = lines[i];
+  if (line === undefined) return undefined;
+  const v = line.slice(line.indexOf(":") + 1).trim();
+  if (v.startsWith("[") && v.endsWith("]"))
+    return v
+      .slice(1, -1)
+      .split(",")
+      .map((x) => unquote(x.trim()))
+      .filter((x) => x !== "");
+  if (v !== "") return unquote(v);
+  const items: string[] = [];
+  for (const l of lines.slice(i + 1)) {
+    const item = /^(?:\s+|)- (.*)$/.exec(l.trimEnd())?.[1];
+    if (item === undefined || !(l.startsWith(" ") || l.startsWith("-"))) break;
+    items.push(unquote(item.trim()));
+  }
+  return items;
+}
+/** The lines with top-level `keys` (and any list or nested lines under them) removed. */
+function withoutKeys(lines: string[], keys: string[]): string[] {
+  const out: string[] = [];
+  let dropping = false;
+  for (const l of lines) {
+    const top = !/^\s/.test(l) && !l.startsWith("- ");
+    if (top) {
+      const k = keyOf(l);
+      dropping = k !== undefined && keys.includes(k);
+    }
+    if (!dropping) out.push(l);
+  }
+  return out;
+}
+
+/** A file name's slug for a title: lowercase words joined by hyphens, at most 60 characters. */
+function slugOf(title: string): string {
+  const s = title
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60)
+    .replace(/-+$/, "");
+  // A README describes its folder, so an issue is never named one.
+  return s === "" || s === "readme" ? `${s === "" ? "" : "readme-"}issue` : s;
+}
+
+/** The `n`th name tried for a new file (`-2`, `-3` … when the plain one is taken). */
+const nth = (stem: string, n: number) => `${n > 1 ? `${stem}-${n}` : stem}.md`;
+
+/** A new issue's path in `dir`, the `n`th try. */
+const issuePath = (dir: string, title: string, n: number): string =>
+  `${dir}/${nth(slugOf(title), n)}`;
+
+/** A comment's path beside `issue` (`issues/x.md` → `issues/x/<date>-<login>.md`), the `n`th try. */
+function commentPath(
+  issue: string,
+  login: string,
+  at: Date,
+  n: number,
+): string {
+  const date = at.toISOString().slice(0, 10);
+  const clean = login
+    .replace(/[^A-Za-z0-9_.-]+/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "");
+  const who = clean !== "" ? clean : "someone";
+  return `${issue.replace(/\.md$/, "")}/${nth(`${date}-${who}`, n)}`;
+}
+
+/** A list or a value as a front-matter line's value, as the engine reads it back. */
+const valueOf = (v: string | string[]): string =>
+  typeof v === "string" ? yamlValue(v) : `[${v.map(yamlValue).join(", ")}]`;
+
+const ensureNewline = (s: string) => (s.endsWith("\n") ? s : `${s}\n`);
+
+/** A comment file: the Markdown as written, no front matter (who and when are the commit's). */
+const commentText = (markdown: string): string =>
+  ensureNewline(markdown.trim());
+
+/** A new issue file: front matter for the keys given (none when all are empty), the title, the body. */
+function issueText(
+  title: string,
+  markdown: string,
+  front: Record<string, string | string[] | undefined>,
+): string {
+  const lines = Object.entries(front)
+    .filter(
+      (e): e is [string, string | string[]] =>
+        e[1] !== undefined && e[1].length > 0,
+    )
+    .map(([k, v]) => `${k}: ${valueOf(v)}`);
+  const head = lines.length > 0 ? `---\n${lines.join("\n")}\n---\n` : "";
+  const body = markdown.trim();
+  return `${head}# ${title.trim()}\n${body !== "" ? `\n${body}\n` : ""}`;
+}
+
+/**
+ * `text` with front-matter keys set (a value) or removed (undefined), each in place where it was,
+ * new ones at the end; every other line as it was. Adds front matter to a file without any.
+ */
+function withFront(
+  text: string,
+  set: Record<string, string | string[] | undefined>,
+): string {
+  const front = frontOf(text);
+  const lines = front?.lines ?? [];
+  const out: string[] = [];
+  const done = new Set<string>();
+  let skipping = false;
+  for (const l of lines) {
+    const top = !/^\s/.test(l) && !l.startsWith("- ");
+    if (top) {
+      const k = l.includes(":") ? l.slice(0, l.indexOf(":")).trim() : undefined;
+      skipping = k !== undefined && k in set;
+      if (skipping && k !== undefined && !done.has(k)) {
+        done.add(k);
+        const v = set[k];
+        if (v !== undefined) out.push(`${k}: ${valueOf(v)}`);
+      }
+    }
+    if (!skipping) out.push(l);
+  }
+  for (const [k, v] of Object.entries(set))
+    if (!done.has(k) && v !== undefined) out.push(`${k}: ${valueOf(v)}`);
+  if (front === null)
+    return out.length > 0 ? `---\n${out.join("\n")}\n---\n${text}` : text;
+  return `${text.slice(0, front.open)}${out.length > 0 ? `${out.join("\n")}\n` : ""}${text.slice(front.end)}`;
+}
+
+/** A front-matter key's value as the board reads it: a list's first item; undefined without it. */
+function frontFirst(text: string, key: string): string | undefined {
+  const v = frontValue(frontOf(text)?.lines ?? [], key);
+  return typeof v === "string" ? v : v?.[0];
+}
+
+const FRONT_KEYS = 50;
+const VALUE_CHARS = 500;
+const BODY_BYTES = 16 * 1024;
+
+/** record.rs `truncate`: at most `n` characters, with "…" when cut. */
+function truncateChars(s: string, n: number): string {
+  // Code points, as Rust's chars are (not grapheme clusters).
+  const cs = Array.from(s);
+  return cs.length > n ? `${cs.slice(0, n).join("")}…` : s;
+}
+const unquoted = (s: string): string =>
+  s.length >= 2 &&
+  ((s.startsWith('"') && s.endsWith('"')) ||
+    (s.startsWith("'") && s.endsWith("'")))
+    ? s.slice(1, -1)
+    : s;
+
+/**
+ * A file's front matter and the rest, read exactly as issues.rs `front_matter` reads it: top-level
+ * strings, `[a, b]` and `- item` lists; nested maps, inline maps and block scalars skipped; at most
+ * FRONT_KEYS keys of VALUE_CHARS characters; a bare key with no items an empty list, unless
+ * indented lines under it make it a map (skipped).
+ */
+function frontMatter(text: string): { front: Front; body: string } {
+  const out: Record<string, string | string[]> = {};
+  const rest = text.startsWith("---\n")
+    ? text.slice(4)
+    : text.startsWith("---\r\n")
+      ? text.slice(5)
+      : undefined;
+  if (rest === undefined) return { front: {}, body: text };
+  const found = rest.indexOf("\n---");
+  const end = found >= 0 ? found + 1 : rest.startsWith("---") ? 0 : -1;
+  if (end < 0) return { front: {}, body: text };
+  const nl = rest.indexOf("\n", end);
+  const bodyAt = nl < 0 ? rest.length : nl + 1;
+  let listKey: string | undefined;
+  const lines = rest.slice(0, end).split(/\r?\n/);
+  if (lines.at(-1) === "") lines.pop();
+  for (const line of lines) {
+    const l = line.trimEnd();
+    if (l.trim() === "" || l.trimStart().startsWith("#")) continue;
+    const start = l.trimStart();
+    if (start.startsWith("- ") && (l.startsWith(" ") || l.startsWith("-"))) {
+      const list = listKey === undefined ? undefined : out[listKey];
+      if (Array.isArray(list))
+        list.push(truncateChars(unquoted(start.slice(2).trim()), VALUE_CHARS));
+      continue;
+    }
+    if (l.startsWith(" ") || l.startsWith("\t")) {
+      // Nested: not ours, and a bare key above it opened a map, not an empty list.
+      const open = listKey === undefined ? undefined : out[listKey];
+      if (listKey !== undefined && Array.isArray(open) && open.length === 0)
+        delete out[listKey];
+      listKey = undefined;
+      continue;
+    }
+    listKey = undefined;
+    const at = l.indexOf(":");
+    if (at < 0) continue;
+    const k = l.slice(0, at).trim();
+    const v = l.slice(at + 1).trim();
+    if (k === "" || Object.keys(out).length >= FRONT_KEYS) continue;
+    if (v === "") {
+      out[k] = [];
+      listKey = k;
+    } else if (v.startsWith("[") && v.endsWith("]")) {
+      out[k] = v
+        .slice(1, -1)
+        .split(",")
+        .map((x) => unquoted(x.trim()))
+        .filter((x) => x !== "")
+        .map((x) => truncateChars(x, VALUE_CHARS));
+    } else if (!"|>{&*!".includes(v.charAt(0))) {
+      out[k] = truncateChars(unquoted(v), VALUE_CHARS);
+    }
+  }
+  // A key with no value and no items under it is kept as an empty list (issues.rs).
+  return { front: out, body: rest.slice(Math.min(bodyAt, rest.length)) };
+}
+
+/** issues.rs `title`: `title`, else the first heading, else the file name without `.md`. */
+function titleOf(front: Front, body: string, path: string): string {
+  const t = front["title"];
+  const heading = body
+    .split("\n")
+    .map((l) => l.trim())
+    .find((l) => l.startsWith("#"))
+    ?.replace(/^#+/, "")
+    .trim();
+  const name = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
+  return truncateChars(
+    typeof t === "string"
+      ? t
+      : heading !== undefined && heading !== ""
+        ? heading
+        : name,
+    VALUE_CHARS,
+  );
+}
+
+/** issues.rs `body`: the text after the front matter, at most BODY_BYTES, and whether it was cut. */
+function bodyOf(text: string): { body: string; cut: boolean } {
+  const body = frontMatter(text).body;
+  const bytes = new TextEncoder().encode(body);
+  if (bytes.length <= BODY_BYTES) return { body, cut: false };
+  // A cut inside a character drops it, as floor_char_boundary does.
+  return {
+    body: new TextDecoder()
+      .decode(bytes.slice(0, BODY_BYTES))
+      .replace(/�$/, ""),
+    cut: true,
+  };
+}
+
+/** A commit githost made on someone's behalf, and the index files it wrote. */
+
+export type { Front };
+export {
+  yamlValue,
+  frontOf,
+  frontValue,
+  withoutKeys,
+  slugOf,
+  issuePath,
+  commentPath,
+  commentText,
+  issueText,
+  withFront,
+  frontFirst,
+  frontMatter,
+  titleOf,
+  bodyOf,
+};

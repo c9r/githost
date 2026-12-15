@@ -232,7 +232,10 @@ async function commentOn(
   access: CollabAccess,
   repoId: number,
   number: number,
-  comment: { readonly body: string } & Mentions,
+  comment: { readonly body: string } & Mentions & {
+    /** How mentioned agents hear it: account id to "now" or "send" (judged by the Repo). */
+    readonly reach?: { readonly [accountId: string]: Issues.ReachChoice };
+  },
 ): Promise<Issues.CommentVal> {
   return (
     await callRepo(

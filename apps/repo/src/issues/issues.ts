@@ -165,11 +165,24 @@ interface CommentDef {
   readonly body: string;
 }
 
+/** How a mentioned agent hears a comment: interrupted or woken now, or at its next pause. */
+type ReachChoice = "now" | "send";
+/** A comment's judged reach choices, by mentioned account, in mention order (issues-reach.ts). */
+type ReachChoices = ReadonlyMap<Repo.AccountId, ReachChoice>;
+
+/** An agent a comment asked to look now, as its reads show it. */
+interface ReachMark {
+  readonly accountId: Repo.AccountId;
+  readonly act: "now";
+}
+
 interface CommentVal extends CommentRef, CommentDef, Repo.Versioned {
   readonly authorRelation: IssueAuthorRelation;
   readonly reactions: IssueReactionCounts;
   readonly createdAt: Repo.Millis;
   readonly updatedAt: Repo.Millis | null;
+  /** The agents it asked to look now; absent when it asked none. */
+  readonly reach?: readonly ReachMark[];
 }
 
 interface LabelRef extends Repo.Ref {
@@ -571,6 +584,9 @@ interface ReactionCursor {
 }
 
 export type {
+  ReachChoice,
+  ReachChoices,
+  ReachMark,
   ReactionCursor,
   IssueReaction as Reaction,
   IssueReactionCounts as ReactionCounts,
