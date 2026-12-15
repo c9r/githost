@@ -49,8 +49,15 @@ async function readCapped(request: Request, max: number): Promise<ArrayBuffer> {
   const chunks: Uint8Array[] = [];
   let length = 0;
   for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
+    const read = await reader.read();
+    if (read.done) break;
+    const value: unknown = read.value;
+    if (!(value instanceof Uint8Array))
+      throw new HttpError({
+        status: 422,
+        type: "invalid",
+        message: "An append's body is bytes",
+      });
     length += value.byteLength;
     if (length > max) {
       await reader.cancel();
