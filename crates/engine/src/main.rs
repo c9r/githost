@@ -152,6 +152,7 @@ fn main() {
     let inbound = std::env::var("GITHOST_ENGINE_SECRET").expect("GITHOST_ENGINE_SECRET");
     let proxy = std::env::var("GITHOST_PROXY_KEY").expect("GITHOST_PROXY_KEY");
     std::fs::create_dir_all(&data).expect("data dir");
+    sweep_tmp(&data);
     markdown::init_proxy(&proxy).expect("GITHOST_PROXY_KEY: 64 hex digits");
     let cfg = Cfg { data, gateway, inbound, egress: String::new(), grants: Arc::default(), fill: Arc::default() };
     highlight::warm();
@@ -832,7 +833,89 @@ impl Using {
         let seq = u.next;
         u.next += 1;
         u.live.insert(seq);
+        // The repository's first use in this process: what an earlier process left behind goes,
+        // under the lock, so no request here retires or lists a pack meanwhile.
+        if first_use(&dir) {
+            sweep_leftovers(&dir, u);
+        }
         Using { dir, seq }
+    }
+}
+
+/// Whether this is the first time this process uses the repository at `dir`.
+fn first_use(dir: &Path) -> bool {
+    static SEEN: std::sync::OnceLock<Mutex<HashSet<PathBuf>>> = std::sync::OnceLock::new();
+    SEEN.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_owned())
+}
+
+/// How old a pack file no marker names must be before the sweep takes it: older than any pack
+/// another process (or a writer here that holds no `Using`, such as a fork's adopt) can still be
+/// writing and indexing before it records the pack's marker.
+const LEFTOVER_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Delete what an earlier process left in the repository's pack cache (`dir`: the repository's):
+/// a retired pack whose deletion waited for requests that the process didn't outlive (its hidden
+/// `.idx.retired` and its data, unless a marker names it again), and a pack's files that no marker
+/// names, an hour old or more (killed between indexing and `record`). Never a pack this process
+/// has retired or unmarked and still waits on (`u`), nor one a marker names. One listing of the
+/// pack and marker directories: nothing that grows with history. → bytes freed.
+fn sweep_leftovers(dir: &Path, u: &InUse) -> u64 {
+    let pack_dir = dir.join("objects").join("pack");
+    let Ok(entries) = std::fs::read_dir(&pack_dir) else { return 0 };
+    let mut held: HashSet<String> = std::fs::read_dir(dir.join("keys"))
+        .map(|d| d.flatten().filter_map(|e| std::fs::read_to_string(e.path()).ok().map(|n| n.trim().to_owned())).collect())
+        .unwrap_or_default();
+    held.extend(u.doomed.iter().map(|(_, r)| r.name.clone()));
+    held.extend(u.unmarked.iter().map(|(_, _, n)| n.clone()));
+    let old = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a >= LEFTOVER_MIN_AGE);
+    let mut freed = 0;
+    let mut remove = |f: &Path| {
+        let len = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+        if std::fs::remove_file(f).is_ok() {
+            freed += len;
+        }
+    };
+    for e in entries.flatten() {
+        let file = e.file_name().to_string_lossy().into_owned();
+        let Some(rest) = file.strip_prefix("pack-") else { continue };
+        let (name, retired) = if let Some(n) = rest.strip_suffix(".idx.retired") {
+            (n, true)
+        } else if let Some(n) = rest.strip_suffix(".pack").or_else(|| rest.strip_suffix(".idx")) {
+            (n, false)
+        } else {
+            continue;
+        };
+        if held.contains(name) {
+            continue;
+        }
+        let p = e.path();
+        // A retired index from an earlier process: nothing here can be reading it. Otherwise the
+        // file must be old enough that no writer is still on its way to marking it.
+        if retired || old(&p) {
+            remove(&p);
+        }
+    }
+    if freed > 0 {
+        eprintln!("sweep {}: {freed} bytes an earlier process left in the pack cache", dir.display());
+    }
+    freed
+}
+
+/// Delete what an earlier process left in `<data>/tmp` (a pack it was writing, a search segment's
+/// scratch), an hour old or more. At startup, before any request: one listing.
+fn sweep_tmp(data: &Path) {
+    let Ok(entries) = std::fs::read_dir(data.join("tmp")) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        let old = std::fs::symlink_metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a >= LEFTOVER_MIN_AGE);
+        if !old {
+            continue;
+        }
+        if p.is_dir() {
+            std::fs::remove_dir_all(&p).ok();
+        } else {
+            std::fs::remove_file(&p).ok();
+        }
     }
 }
 
@@ -2680,6 +2763,104 @@ mod read_commands_tests {
 #[cfg(test)]
 mod drop_merged_tests {
     use super::*;
+
+    /// Back-date a file, as one an earlier process left.
+    fn age(p: &Path) {
+        let t = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        std::fs::File::options().write(true).open(p).unwrap().set_modified(t).unwrap();
+    }
+
+    fn files(cfg: &Cfg, repo: &str, name: &str) -> [PathBuf; 3] {
+        let pack = objects_dir(cfg, repo).join("pack");
+        ["pack", "idx", "idx.retired"].map(|e| pack.join(format!("pack-{name}.{e}")))
+    }
+
+    /// A repository's first use in a process sweeps what an earlier one left: a retired pack it
+    /// didn't live to delete, and an old pack no marker names. A marked pack stays, and so does an
+    /// unmarked one younger than an hour: another process may be indexing it before its marker.
+    #[test]
+    fn first_use_sweeps_an_earlier_process_leftovers_only() {
+        let data = std::env::temp_dir().join(format!("leftovers-{}", std::process::id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        put(&cfg, r, &k("live"), "aaaa");
+        put(&cfg, r, &k("gone"), "bbbb");
+        put(&cfg, r, &k("indexing"), "cccc");
+        put(&cfg, r, &k("retired"), "dddd");
+        for n in ["gone", "indexing", "retired"] {
+            std::fs::remove_file(marker(&cfg, r, &k(n))).unwrap();
+        }
+        let [_, d_idx, d_retired] = files(&cfg, r, "dddd");
+        std::fs::rename(&d_idx, &d_retired).unwrap();
+        for n in ["aaaa", "bbbb", "dddd"] {
+            for f in files(&cfg, r, n) {
+                if f.exists() {
+                    age(&f);
+                }
+            }
+        }
+        let using = Using::new(&cfg, r);
+        let exists = |n: &str| files(&cfg, r, n).map(|f| f.exists());
+        assert_eq!(exists("aaaa"), [true, true, false], "a marked pack stays, however old");
+        assert_eq!(exists("bbbb"), [false, false, false], "an old pack no marker names goes");
+        assert_eq!(exists("cccc"), [true, true, false], "a fresh unmarked pack may be mid-index: it stays");
+        assert_eq!(exists("dddd"), [false, false, false], "an earlier process's retired pack goes");
+        // Only the first use sweeps: a later one lists nothing.
+        put(&cfg, r, &k("later"), "eeee");
+        std::fs::remove_file(marker(&cfg, r, &k("later"))).unwrap();
+        for f in files(&cfg, r, "eeee").into_iter().filter(|f| f.exists()) {
+            age(&f);
+        }
+        drop(Using::new(&cfg, r));
+        assert_eq!(exists("eeee"), [true, true, false], "a later use doesn't sweep");
+        drop(using);
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    /// The sweep never takes a pack this process retired and still waits on: a request that began
+    /// before the retire may read it.
+    #[test]
+    fn the_sweep_spares_what_a_live_request_holds() {
+        let data = std::env::temp_dir().join(format!("leftovers-live-{}", std::process::id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        let first = Using::new(&cfg, r);
+        put(&cfg, r, &k("held"), "ffff");
+        let reader = Using::new(&cfg, r);
+        assert!(unmark(&cfg, r, &marker(&cfg, r, &k("held")), "ffff"));
+        retire_pack(&cfg, r, "ffff");
+        for f in files(&cfg, r, "ffff").into_iter().filter(|f| f.exists()) {
+            age(&f);
+        }
+        let freed = {
+            let m = in_use().lock().unwrap();
+            sweep_leftovers(&data.join(r), m.get(&data.join(r)).unwrap())
+        };
+        assert_eq!(freed, 0);
+        assert_eq!(files(&cfg, r, "ffff").map(|f| f.exists()), [true, false, true], "held while the reader lives");
+        drop(reader);
+        drop(first);
+        assert_eq!(files(&cfg, r, "ffff").map(|f| f.exists()), [false, false, false], "gone once it ends");
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    /// At startup, `<data>/tmp` loses what an earlier process left an hour ago or more.
+    #[test]
+    fn startup_sweeps_old_tmp_only() {
+        let data = std::env::temp_dir().join(format!("leftovers-tmp-{}", std::process::id()));
+        let tmp = data.join("tmp");
+        std::fs::create_dir_all(tmp.join("segw-old")).unwrap();
+        for f in ["new-old.pack", "segw-old/run-0", "new-fresh.pack"] {
+            std::fs::write(tmp.join(f), "x").unwrap();
+        }
+        age(&tmp.join("new-old.pack"));
+        let t = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        std::fs::File::open(tmp.join("segw-old")).unwrap().set_modified(t).unwrap();
+        sweep_tmp(&data);
+        assert!(!tmp.join("new-old.pack").exists() && !tmp.join("segw-old").exists(), "old leftovers go");
+        assert!(tmp.join("new-fresh.pack").exists(), "a file being written stays");
+        std::fs::remove_dir_all(data).ok();
+    }
 
     fn put(cfg: &Cfg, repo: &str, key: &str, name: &str) {
         let pack = objects_dir(cfg, repo).join("pack");
