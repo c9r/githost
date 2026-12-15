@@ -52,8 +52,10 @@ interface Props {
   change?: { may: (login: string) => boolean; here: string; editing: string | null; deleting: string | null } | undefined;
   /** Where a thread cut short (`thread.more`) is read further; absent, it only says it's cut. */
   moreHref?: string | undefined;
+  /** What the `moreHref` link says: where the rest is read. */
+  moreLabel?: string | undefined;
 }
-const { thread: t, canReply, canApply, context = false, original, head, author, tokensAt, owners, rootNamed = false, pending = null, change, moreHref } = Astro.props;
+const { thread: t, canReply, canApply, context = false, original, head, author, tokensAt, owners, rootNamed = false, pending = null, change, moreHref, moreLabel = "See them on Files changed" } = Astro.props;
 // Its ⋯ menu: a posted comment its viewer may change.
 const mayChange = (c: { user: { login: string }; pull_request_review_id: number | null }) => change !== undefined && !(pending !== null && c.pull_request_review_id === pending) && change.may(c.user.login);
 // The page with `edit-line` or `delete-line` set (its own query kept: the Files tab's page).
@@ -163,7 +165,7 @@ const replyId = `reply-${t.id}`;
       </li>
     ))}
   </ol>
-  {t.more === true && <p class="tc-more small muted">{moreHref !== undefined ? <>Later replies aren't shown here. <a href={moreHref}>See them on Files changed</a>.</> : "Later replies past these aren't shown."}</p>}
+  {t.more === true && <p class="tc-more small muted">{moreHref !== undefined ? <>Later replies aren't shown here. <a href={moreHref}>{moreLabel}</a>.</> : "Later replies past these aren't shown."}</p>}
   {draftThread ? null : canReply.ok ? (
     <details class="thread-reply">
       <summary><Icon name="reply" /> Reply…</summary>

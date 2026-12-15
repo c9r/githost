@@ -6,7 +6,7 @@ import type { CheckRun, CommitCheckState, CommitStatus } from "../../../../../li
 // actions (approve, reject, merge, comment with `return`).
 import { pullEntries } from "../../../../../lib/entries";
 import MoreRow from "../../../../../components/MoreRow.astro";
-import { windowRows, windowEntries, windowRuns, chunkAttrs, isCommented, isReviewed, TIMELINE_FROM, TIMELINE_CHUNK, type Reviewed } from "../../../../../lib/timeline";
+import { windowRows, windowEntries, windowRuns, chunkAttrs, isCommented, isReviewed, TIMELINE_AFTER, TIMELINE_CHUNK, timelineCursor, type Reviewed } from "../../../../../lib/timeline";
 import Box from "../../../../../components/Box.astro";
 import Button from "../../../../../components/Button.astro";
 import IdentityMark from "../../../../../components/IdentityMark.astro";
@@ -21,7 +21,7 @@ import ChecksSummary from "../../../../../components/ChecksSummary.astro";
 import PullHeader from "../../../../../components/collab/PullHeader.astro";
 import ReviewForm from "../../../../../components/collab/ReviewForm.astro";
 import ReviewThread from "../../../../../components/collab/ReviewThread.astro";
-import { exactly, intParam, menuQuery, menusOf, withParam } from "../../../../../lib/paging";
+import { exactly, menuQuery, menusOf, withParam } from "../../../../../lib/paging";
 import Sidebar from "../../../../../components/collab/Sidebar.astro";
 import Locked from "../../../../../components/collab/Locked.astro";
 import SideParticipants from "../../../../../components/collab/SideParticipants.astro";
@@ -73,7 +73,7 @@ if (Astro.request.method === "POST") {
 }
 
 const menuQ = menuQuery(Astro.url);
-const timelineFrom = intParam(Astro.url, TIMELINE_FROM);
+const timelineAfter = timelineCursor(Astro.url.searchParams.get(TIMELINE_AFTER));
 // The repository (2); the pull's page read: its conversation, reviews, threads, pending review and
 // the first 100 labels and milestones (1); then, in parallel, its merge box (1), the decision the
 // viewer holds on it (1, signed in), each menu narrowed by what was typed (1 each, only then), and
@@ -81,7 +81,7 @@ const timelineFrom = intParam(Astro.url, TIMELINE_FROM);
 // verdicts (1); then the people all of it names (1) and its bodies as HTML (at most 3: link facts,
 // account kinds and the render). At most 14.
 const data = await load(Astro, async () => {
-  const page = await onRepo(s, "repo pull page", (a) => PullsClient.page(a, found.repoId, num, timelineFrom === null ? {} : { timelineFrom }));
+  const page = await onRepo(s, "repo pull page", (a) => PullsClient.page(a, found.repoId, num, timelineAfter === undefined ? {} : { timelineAfter }));
   const narrowed = (q: string) => (q === "" ? null : onRepo(s, "repo triage lists", (a) => IssuesClient.readLists(a, found.repoId, num, q, 100)));
   const [box, decisions, byLabel, byOther, whole, firstReviews] = await Promise.all([
     onRepo(s, "repo merge box", (a) => MergeClient.readMergeBox(a, found.repoId, num)),
@@ -229,7 +229,7 @@ const counting = [...latest.values()].filter((r) => r.state === "CHANGES_REQUEST
 const withThreads = new Set(byReview.keys());
 // The page read carries the first threads only: past them, the conversation says so.
 const threadsCut = page.threads.next !== null;
-const timeline = windowRuns(windowRows(win, (f) => withParam(Astro.url, TIMELINE_FROM, f, TIMELINE_CHUNK)), (run, i, count) => {
+const timeline = windowRuns(windowRows(win, (f) => withParam(Astro.url, TIMELINE_AFTER, f, TIMELINE_CHUNK)), (run, i, count) => {
   const times = run.map((e) => ms(isReviewed(e) ? e.submitted_at : e.created_at));
   const lo = i === 0 ? -Infinity : Math.min(...times);
   const hi = i === count - 1 ? Infinity : Math.max(...times);

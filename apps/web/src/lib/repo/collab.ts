@@ -531,6 +531,8 @@ export function windowOf(
           sliceEnd: (w.middle?.from ?? 0) + (w.middle?.items.length ?? 0),
           tail: w.tailFrom,
           headEnd: w.head.length,
+          headNext: w.headNext,
+          sliceNext: w.middle?.next ?? null,
         },
   };
 }
@@ -825,7 +827,10 @@ export function withMergeBox(
       : q.queued
         ? { reason: "queued", hint: "it's in the merge queue" }
         : waiting
-          ? { reason: "waiting", hint: "it joins the merge queue once it's ready" }
+          ? {
+              reason: "waiting",
+              hint: "it joins the merge queue once it's ready",
+            }
           : !q.mayMerge
             ? { reason: "not permitted", hint: "you can't merge here" }
             : pull.draft === true
@@ -838,9 +843,13 @@ export function withMergeBox(
                 : null;
   if (enqueue !== null) reasons.can_enqueue = enqueue;
   const by =
-    box.autoMerge === null ? undefined : who(box.autoMerge.enabledBy.accountId).login;
+    box.autoMerge === null
+      ? undefined
+      : who(box.autoMerge.enabledBy.accountId).login;
   const same = (x: string | undefined) =>
-    x !== undefined && q.me !== undefined && x.toLowerCase() === q.me.toLowerCase();
+    x !== undefined &&
+    q.me !== undefined &&
+    x.toLowerCase() === q.me.toLowerCase();
   const dequeue =
     !q.queued && !waiting
       ? { reason: "not queued", hint: "it isn't in the merge queue" }

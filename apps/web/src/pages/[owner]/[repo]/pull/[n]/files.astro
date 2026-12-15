@@ -31,7 +31,7 @@ import { bodies, lineCommentOf, onRepo, pendingOf, people as named, pullFileOf, 
 import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../../lib/repo/page";
 import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
-import { threads, withMore } from "../../../../../lib/threads";
+import { threads, withMore, type Thread } from "../../../../../lib/threads";
 
 const name = repoParam(Astro.params);
 const n = Astro.params.n!;
@@ -44,17 +44,6 @@ if (found instanceof Response) return found;
 const repo = found.detail;
 const place = { repoId: found.repoId, full: name };
 
-if (Astro.request.method === "POST") {
-  const form = await Astro.request.formData();
-  try {
-    const r = (await pullAction(repoPullWrites(s, found.repoId, num), form)) ?? (await issueAction(repoIssueWrites(s, { repoId: found.repoId, full: name }, num), form, "pull request"));
-    return Astro.redirect(after(here, r ?? { failed: "Unknown action." }), 303);
-  } catch (e) {
-    return Astro.redirect(after(here, { failed: failure(e) }), 303);
-  }
-}
-
-const code = await s.code();
 // Threads come a page at a time, oldest first as repo pages them: the page read's first, or the
 // page `?cursor=` asks for. Past the first, a line in the file tree pages through the rest.
 // `?replies=1` (from the conversation, for a thread cut short) reads the first page from /threads,
@@ -78,7 +67,26 @@ const view = (file: string | undefined) => {
   return withCursor(query === "" ? path : `${path}?${query}`, at.cursor, at.trail);
 };
 const here = view(loaded);
+// A thread cut at the page read's cap is read whole on this page with `?replies=1`.
+const withReplies = (t: Thread) => {
+  const q = new URLSearchParams();
+  if (pageNo > 1) q.set("page", String(pageNo));
+  q.set("replies", "1");
+  if (loaded !== undefined) q.set("file", loaded);
+  return `${withCursor(`${path}?${q.toString()}`, at.cursor, at.trail)}#discussion_r${t.comments.at(-1)?.id ?? t.root.id}`;
+};
 const filesPage = (k: number) => (k > 1 ? `${path}?page=${k}` : path);
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  try {
+    const r = (await pullAction(repoPullWrites(s, found.repoId, num), form)) ?? (await issueAction(repoIssueWrites(s, { repoId: found.repoId, full: name }, num), form, "pull request"));
+    return Astro.redirect(after(here, r ?? { failed: "Unknown action." }), 303);
+  } catch (e) {
+    return Astro.redirect(after(here, { failed: failure(e) }), 303);
+  }
+}
+
+const code = await s.code();
 const data = await load(Astro, async () => {
   const page = await onRepo(s, "repo pull page", (a) => PullsClient.page(a, found.repoId, num));
   const later = at.cursor;
@@ -141,7 +149,7 @@ const total = data.files.total;
         <section class="files" aria-labelledby="files-h">
           <h2 id="files-h" class="sr-only">Changed files</h2>
           {files.map((f, i) => (
-            <FileDiff change={lineChange} file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} annotations={notesOf(f.filename)} pending={draft?.id ?? null} owners={owners} load={`${view(f.filename)}#f${i}`} />
+            <FileDiff change={lineChange} file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} annotations={notesOf(f.filename)} pending={draft?.id ?? null} owners={owners} load={`${view(f.filename)}#f${i}`} moreOf={replies ? undefined : withReplies} />
           ))}
           {data.files.last > 1 && <Pagination label="Changed file pages" page={pageNo} last={data.files.last} href={filesPage} />}
           <ReviewForm pull={pull} can={can} me={me?.name} pending={draft} />
