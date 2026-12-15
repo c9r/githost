@@ -1143,9 +1143,32 @@ function listSessions(
   );
   const page = rows.slice(0, limit);
   return {
-    sessions: page.map(Session.viewOf),
+    sessions: page.map((row) => detailOf(context, row)),
     next: rows.length > limit ? (page.at(-1)?.startedAt ?? null) : null,
   };
+}
+
+/** GET /session/:id: one of the agent's sessions with its usage, for who may read GET /session. */
+function sessionById(
+  access: Account.ContextAccess,
+  id: string,
+): Session.Detail {
+  requireReader(access);
+  const { context } = access;
+  const session =
+    id === "" || id.length > 128
+      ? undefined
+      : SessionSql.select(context.sql, {
+          accountId: context.entity.accountId,
+          id,
+        });
+  if (session === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "no-session",
+      message: "No such session",
+    });
+  return detailOf(context, session);
 }
 
 /**
@@ -1519,6 +1542,7 @@ export {
   currentSession,
   getSession,
   listSessions,
+  sessionById,
   parseGoalBody,
   parseHeardBody,
   parseListedBody,
