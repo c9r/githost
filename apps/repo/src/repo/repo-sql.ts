@@ -81,6 +81,15 @@ function selectRepo(sql: SqlStorage): Repo.Val | undefined {
   return row === undefined ? undefined : fromRepoRow(row);
 }
 
+/** Whether the object still holds a repository: false after construction never ran, or after the wipe. */
+function repoExists(sql: SqlStorage): boolean {
+  return (
+    sql
+      .exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'repo'")
+      .one().n > 0 && selectRepo(sql) !== undefined
+  );
+}
+
 /** What construction takes: the defining fields, and optionally the rest (a fork's parent). */
 type RepoInsert = Repo.Def & {
   readonly defaultBranch?: string | undefined;
@@ -254,6 +263,7 @@ export {
   DEFAULT_SETTINGS,
   fromRepoRow as fromRow,
   selectRepo as select,
+  repoExists as exists,
   insertRepo as insert,
   updateRepo as update,
   updateRepoOwner as updateOwner,
