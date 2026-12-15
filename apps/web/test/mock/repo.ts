@@ -567,6 +567,21 @@ function legacyCode(action: string, p: Record<string, unknown>): Response {
       });
     case "markdown":
       return code(action, p);
+    // The README at the top, rendered; no other folder has one.
+    case "readme":
+      return path === ""
+        ? answered({
+            ref,
+            commit: legacy[0]!.oid,
+            path: "README.md",
+            name: "README.md",
+            oid: oid(0xd1),
+            size: 40,
+            markup: "markdown",
+            html: "<h1>almanac</h1>\n<p>Tides, moons and eclipses.</p>\n",
+            truncated: false,
+          })
+        : failed(404, "no README in this directory");
     case "blame": {
       // tides.md's rows: the table's first lines from the start, Tuesday's, then Wednesday's.
       const shown = [legacy[4]!, legacy[3]!, legacy[1]!];
@@ -679,6 +694,44 @@ function legacyRepo(request: Request): Response {
   }
   if (url.pathname === "/issues" || url.pathname === "/pulls")
     return json({ items: [], next: null, counts: { open: 0, closed: 0 } });
+  // Its record: no .githost/config and no status or plan file, so no project; its pushes are
+  // the latest changes.
+  if (url.pathname === "/record")
+    return (url.searchParams.get("project") ?? "") !== ""
+      ? json({ type: "not-found", message: "no project here" }, 404)
+      : json({
+          config: {
+            status: ["status.md"],
+            plan: ["plan.md"],
+            include: [],
+            exclude: [],
+            branch: null,
+            issues: "issues",
+            decisions: "decisions",
+          },
+          ref: "refs/heads/main",
+          builtFrom: legacy[0]!.oid,
+          configError: null,
+          configWarnings: [],
+          status: null,
+          plan: null,
+          projectsTruncated: false,
+          notes: [],
+          branches: [],
+          branchesTotal: 0,
+          activity: [],
+          forYou: [],
+          pending: false,
+          computedAt: LEGACY_PUSH,
+          project: null,
+          projects: [],
+          projectsTotal: 0,
+          branchesTruncated: false,
+          projectActivity: [],
+          activityMore: false,
+          decisions: null,
+          issues: null,
+        });
   return json({ items: [], next: null });
 }
 
@@ -1635,6 +1688,71 @@ function ciAnswer(url: URL): Response | undefined {
 }
 
 /** The repository's object: its view and its refs, to a caller with a seal. */
+/** One update in atlas's ref log (Repo.RefUpdate). */
+const update = (
+  seq: number,
+  ref: string,
+  old: string,
+  next: string,
+  by: number,
+  reason: string,
+  at: number,
+) => ({
+  seq,
+  ref,
+  old,
+  new: next,
+  by: { accountId: by, ownerId: by === BUILDER ? ADA : null },
+  kind: by === BUILDER ? "agent" : "user",
+  reason,
+  session: null,
+  chain: by === BUILDER ? [ADA] : [],
+  at,
+  kept: false,
+});
+
+/**
+ * atlas's ref log, newest first, timed from the clock so a push stays recent: ada's new branch
+ * topic/000 an hour ago, with no pull request (Compare & pull request offers it); builder-1's push
+ * to agents/builder-1/csv, the head of #3, and #3's own ref; then main's merge, the tag and main.
+ */
+function atlasLog() {
+  const t = Date.now();
+  const zero = "0".repeat(40);
+  return [
+    update(6, "refs/heads/topic/000", zero, oid(0xa0), ADA, "push", t - H),
+    update(
+      5,
+      "refs/reviews/3",
+      oid(0xa2),
+      oid(0xa1),
+      BUILDER,
+      "review",
+      t - 2 * H,
+    ),
+    update(
+      4,
+      "refs/heads/agents/builder-1/csv",
+      oid(0xa2),
+      oid(0xa1),
+      BUILDER,
+      "push",
+      t - 2 * H,
+    ),
+    update(
+      3,
+      "refs/heads/main",
+      oid(0x9f),
+      oid(0xa0),
+      ADA,
+      "merge",
+      t - 30 * H,
+    ),
+    update(2, "refs/tags/v0.1", zero, oid(0x9f), ADA, "push", t - 48 * H),
+    update(1, "refs/heads/main", zero, oid(0x9f), ADA, "push", t - 72 * H),
+  ];
+}
+
 export class RepoDomain {
   /** Which repository this object is: `r7` is atlas, `r8` empty-repo (no refs, no collab), `r9`
    * hopper's private diary, which refuses the viewer as a stranger's private repository does. */
@@ -2862,6 +2980,20 @@ export class RepoDomain {
                 }
               : { queue: null, queueEntry: null, queueRequired: false }),
           });
+    }
+    // The ref log, newest first below `before` (one ref's with `ref`), as repo's GET /log pages it:
+    // a full page's `next` is its last seq.
+    if (request.method === "GET" && url.pathname === "/log") {
+      const before = Number(url.searchParams.get("before") ?? Infinity);
+      const limit = Number(url.searchParams.get("limit") ?? "100");
+      const ref = url.searchParams.get("ref");
+      const items = atlasLog()
+        .filter((u) => u.seq < before && (ref === null || u.ref === ref))
+        .slice(0, limit);
+      return json({
+        items,
+        next: items.length === limit ? String(items.at(-1)!.seq) : null,
+      });
     }
     if (url.pathname === "/refs") {
       // A page of refs under the prefix, by name, as repo pages them: past `limit`, `next` names the last.

@@ -18,10 +18,12 @@ import { waitOf } from "../../../../lib/pull-row";
 import { comparePath, pullPath, queuePath, repoIssuesPath, repoPullsPath, repoParam } from "../../../../lib/format";
 import { viewerCan } from "../../../../lib/can";
 import { cursorAt, cursorLinks, withCursor } from "../../../../lib/cursor-trail";
-import { gap } from "../../../../lib/gaps";
+import { OPEN_PULLS_LISTED } from "../../../../lib/code-home";
+import { recentPushes } from "../../../../lib/propose";
 import { flash, load } from "../../../../lib/page";
 import { onRepo, people, pullIds, pullOf } from "../../../../lib/repo/collab";
 import { repoPage } from "../../../../lib/repo/page";
+import { logEntryOf, logIds, logTips, proposedTips, readLog } from "../../../../lib/repo/ref-log";
 import * as PullsClient from "@githost/repo/pulls-client";
 
 const name = repoParam(Astro.params);
@@ -32,26 +34,35 @@ const state = sp.get("state") === "closed" ? "closed" : sp.get("state") === "all
 // The page, by repo's cursor, with the cursors of the pages before it (lib/cursor-trail.ts).
 const pageAt = cursorAt(Astro.url);
 const cursor = pageAt.cursor;
-// The repository (2), a page of its pull requests with both states' counts (1), and the people
-// they name (1): 4 subrequests, whatever the repository's size.
+// The repository (2); side by side a page of its pull requests with both states' counts (1) and,
+// for a viewer who may open one, the newest ref updates (1) and the open pull requests (1, their
+// heads: a branch already proposed isn't offered); then the people they name (1). 4 subrequests,
+// or 6 for a writer, whatever the repository's size.
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const repo = found.detail;
+const canOpen = viewerCan(repo, "contents:write");
 const data = await load(Astro, async () => {
-  const page = await onRepo(s, "repo pulls", (a) => PullsClient.list(a, found.repoId, { state, sort: "updated", direction: "desc", cursor, limit: 25 }));
-  const who = await people(s, page.items.flatMap(pullIds));
+  const [page, log, open] = await Promise.all([
+    onRepo(s, "repo pulls", (a) => PullsClient.list(a, found.repoId, { state, sort: "updated", direction: "desc", cursor, limit: 25 })),
+    canOpen ? readLog(s, found.repoId) : [],
+    canOpen ? onRepo(s, "repo open pulls", (a) => PullsClient.list(a, found.repoId, { state: "open", sort: "updated", direction: "desc", limit: OPEN_PULLS_LISTED })) : null,
+  ]);
+  const who = await people(s, [...page.items.flatMap(pullIds), ...logIds(log)]);
   return {
     page,
     items: page.items.map((p) => pullOf(p, who)),
+    log: log.map((u) => logEntryOf(u, who)),
+    openHeads: (open?.items ?? []).map((p) => p.head.ref),
     // Each queued pull's place in its base's queue, as the list carries it.
     places: new Map(page.items.flatMap((p): [number, number][] => (p.queue === null ? [] : [[p.number, p.queue.position]]))),
   };
 });
 if (data instanceof Response) return data;
 const list = data.items;
-const canOpen = viewerCan(repo, "contents:write");
-// "Compare & pull request" offers the viewer's recent pushes, read from the ref log newest first.
-const pushes = gap("recent-pushes", { shown: [], more: 0 });
+// "Compare & pull request" offers the viewer's recent pushes, read from the ref log newest first;
+// the page reads no refs, so each branch's tip is its newest update in the log (logTips).
+const pushes = canOpen ? recentPushes(me?.name, data.log, proposedTips(logTips(data.log), data.log), data.openHeads, repo.defaultBranch) : { shown: [], more: 0 };
 const nOpen = data.page.counts.open;
 const nClosed = data.page.counts.closed;
 const note = flash(Astro.url);
