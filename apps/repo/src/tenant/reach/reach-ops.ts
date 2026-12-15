@@ -3,12 +3,14 @@
 // Each write checks its invariant in the same transaction that writes it (last owner, a member must
 // be a person, a team member must be an org member, only the invitee accepts), and bumps the epoch
 // when it changes a rule input, so every older cached signature misses.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Principal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { reads } from "@githost/directory/d1";
 import {
   isAgentId,
   MAX_LOOKUP,
+  agentNamed,
   namedByIds,
   ownersOfAgents,
 } from "@githost/directory/read";
@@ -350,12 +352,14 @@ function teamsWhich(
 
 /**
  * `POST /reach/teams/expand`: ≤ MAX_MENTION_TEAMS slugs to each team's members as they stand now,
- * read live from team_members (never a copy, so a member who just joined is there). An unknown
+ * read live from team_members (never a copy, so a member who just joined is there), for a writer
+ * who is the org's member (none for anyone else). An unknown
  * slug is left out; a team past MAX_TEAM_MENTION_MEMBERS answers its first ones, truncated.
  */
 function expandTeams(
   context: Tenant.Context,
   slugs: readonly string[],
+  actorId: number,
 ): TeamsExpandAnswer {
   if (slugs.length > MAX_MENTION_TEAMS)
     refuse(
@@ -363,6 +367,9 @@ function expandTeams(
       "too-many-slugs",
       "At most " + String(MAX_MENTION_TEAMS) + " team slugs",
     );
+  // Only the org's member reaches its teams by a mention (main's readersOf).
+  if (ReachSql.selectMember(context.sql, actorId) === undefined)
+    return { teams: [] };
   return {
     teams: ReachSql.teamsBySlugs(context.sql, slugs).map((t) => {
       const members = ReachSql.listTeamMembers(
@@ -401,7 +408,7 @@ function putMember(
 ): { readonly member: Member; readonly home: number | null } {
   const context = access.context;
   requireOrg(context);
-  const p = TenantAuth.requireOwner(access);
+  const p = TenantAuth.requireOwner(access, "write");
   // An account this Tenant holds is known by kind (the org's own agents live here). Any other is
   // invited, and only a person's seal can accept, so every member is a person either way.
   const known = DirectorySql.selectAccount(context.sql, accountId);
@@ -410,6 +417,7 @@ function putMember(
   return context.storage.transactionSync(() => {
     const current = ReachSql.selectMember(context.sql, accountId);
     if (current === undefined) {
+      underDailyLimit(context.sql, 0, now);
       const made = written(
         ReachSql.putInvitation(
           context.sql,
@@ -467,7 +475,9 @@ function removeMember(
   const context = access.context;
   requireOrg(context);
   const p = TenantAuth.principalOf(access);
-  if (p.id !== accountId) TenantAuth.requireOwner(access);
+  // Leaving is the member's own act, on their own full credential (main refused a token here too).
+  if (p.id === accountId) TenantAuth.requireFullCredential(p);
+  else TenantAuth.requireOwner(access, "write");
   return context.storage.transactionSync((): number | null => {
     const current = ReachSql.selectMember(context.sql, accountId);
     if (current === undefined) return null;
@@ -491,7 +501,7 @@ function removeMember(
 function putBase(access: Tenant.ContextAccess, base: Role | null): void {
   const context = access.context;
   requireOrg(context);
-  TenantAuth.requireOwner(access);
+  TenantAuth.requireOwner(access, "write");
   context.storage.transactionSync(() => {
     ReachSql.putBase(context.sql, base);
     context.entity = {
@@ -513,39 +523,64 @@ function slugTaken(
     refuse(409, "slug-taken", "Another team has that slug");
 }
 
-function createTeam(
+/**
+ * A team's slug isn't one of the org's agents' names: `@org/x` names either in CODEOWNERS and in
+ * mentions, so a team sharing an agent's name would be satisfied by the agent alone (main's
+ * createTeam). One directory read.
+ */
+async function agentHasSlug(
+  context: Tenant.Context,
+  slug: string,
+): Promise<void> {
+  if (
+    await agentNamed(
+      reads(context.env.directory),
+      context.entity.tenantId,
+      slug,
+    )
+  )
+    refuse(409, "slug-taken", "One of the organization's agents has that name");
+}
+
+async function createTeam(
   access: Tenant.ContextAccess,
   slug: string,
   name: string,
-): ReachSql.TeamRow {
+): Promise<ReachSql.TeamRow> {
   const context = access.context;
   requireOrg(context);
-  TenantAuth.requireOwner(access);
+  TenantAuth.requireOwner(access, "write");
+  await agentHasSlug(context, slug);
   return context.storage.transactionSync(() => {
     slugTaken(context, slug, null);
     return ReachSql.insertTeam(context.sql, slug, name);
   });
 }
 
-function putTeam(
+/** `PUT /reach/teams/:teamId`: a team's slug and name; 404 for a team that isn't (ids are handed out, never chosen). */
+async function putTeam(
   access: Tenant.ContextAccess,
   teamId: number,
   slug: string,
   name: string,
-): ReachSql.TeamRow {
+): Promise<ReachSql.TeamRow> {
   const context = access.context;
   requireOrg(context);
-  TenantAuth.requireOwner(access);
+  TenantAuth.requireOwner(access, "write");
+  await agentHasSlug(context, slug);
   return context.storage.transactionSync(() => {
     slugTaken(context, slug, teamId);
-    return ReachSql.putTeam(context.sql, teamId, slug, name);
+    return (
+      ReachSql.putTeam(context.sql, teamId, slug, name) ??
+      refuse(404, "not-found", "No such team")
+    );
   });
 }
 
 function removeTeam(access: Tenant.ContextAccess, teamId: number): void {
   const context = access.context;
   requireOrg(context);
-  TenantAuth.requireOwner(access);
+  TenantAuth.requireOwner(access, "write");
   context.storage.transactionSync(() => {
     if (ReachSql.removeTeam(context.sql, teamId) !== undefined)
       context.entity = {
@@ -562,7 +597,7 @@ function putTeamMember(
 ): void {
   const context = access.context;
   requireOrg(context);
-  TenantAuth.requireOwner(access);
+  TenantAuth.requireOwner(access, "write");
   context.storage.transactionSync(() => {
     if (ReachSql.selectTeam(context.sql, teamId) === undefined)
       refuse(404, "not-found", "No such team");
@@ -591,7 +626,7 @@ function removeTeamMember(
 ): void {
   const context = access.context;
   requireOrg(context);
-  TenantAuth.requireOwner(access);
+  TenantAuth.requireOwner(access, "write");
   context.storage.transactionSync(() => {
     if (ReachSql.removeTeamMember(context.sql, teamId, accountId))
       context.entity = {
@@ -606,6 +641,10 @@ function requireRepo(context: Tenant.Context, repoId: number): void {
     refuse(404, "not-found", "No such repository here");
 }
 
+/**
+ * `PUT /reach/teams/:teamId/grants/:repoId`: an org owner's, as main's needOwner had it: a team is
+ * the owners' to arrange, so a repository's admin from outside the org can't hand one a role.
+ */
 function putTeamGrant(
   access: Tenant.ContextAccess,
   teamId: number,
@@ -615,7 +654,7 @@ function putTeamGrant(
   const context = access.context;
   requireOrg(context);
   requireRepo(context, repoId);
-  TenantAuth.requireRepoAdmin(access, repoId);
+  TenantAuth.requireOwner(access, "write");
   context.storage.transactionSync(() => {
     if (ReachSql.selectTeam(context.sql, teamId) === undefined)
       refuse(404, "not-found", "No such team");
@@ -634,7 +673,7 @@ function removeTeamGrant(
 ): void {
   const context = access.context;
   requireOrg(context);
-  TenantAuth.requireRepoAdmin(access, repoId);
+  TenantAuth.requireOwner(access, "write");
   context.storage.transactionSync(() => {
     if (ReachSql.removeTeamGrant(context.sql, repoId, teamId))
       context.entity = {
@@ -763,23 +802,28 @@ async function agentHomeToLearn(
   return owners.get(accountId) ?? null;
 }
 
+/**
+ * `DELETE /reach/access/:repoId/:accountId`: a direct grant withdrawn. The grantee's home the
+ * change goes to (null: none), which the route delivers to before it answers, so the home stops
+ * listing the repository at once (main's hideRemoved).
+ */
 function removeAccess(
   access: Tenant.ContextAccess,
   repoId: number,
   accountId: number,
-): void {
+): number | null {
   const context = access.context;
   TenantAuth.requireRepoAdmin(access, repoId);
-  context.storage.transactionSync(() => {
+  return context.storage.transactionSync((): number | null => {
     if (ReachSql.removeAccess(context.sql, repoId, accountId) === undefined)
-      return;
+      return null;
     context.entity = {
       ...context.entity,
       epoch: TenantSql.bumpEpoch(context.sql),
     };
     const now = Date.now();
     ViewsOps.grantChanged(context, repoId, accountId, null, now);
-    ViewsOps.standingChanged(context, accountId, now);
+    return ViewsOps.standingChanged(context, accountId, now);
   });
 }
 
@@ -843,10 +887,14 @@ async function people(
     );
   const owner = ReachSql.repoOwner(sql, q.repoId);
   const orgOwned = owner?.kind === "Organization";
+  // Untrimmed for the org's members, and for a writer whose token and grant can write contents
+  // too (main's can(contents:write)).
+  const writes =
+    own >= ReachSql.rankOf("write") &&
+    TenantAuth.refusalWithin(access, reader, q.repoId, "contents", "write") ===
+      null;
   const trimmed =
-    orgOwned &&
-    ReachSql.selectMember(sql, reader.id) === undefined &&
-    own < ReachSql.rankOf("write");
+    orgOwned && ReachSql.selectMember(sql, reader.id) === undefined && !writes;
   if (trimmed && q.affiliation === "outside")
     refuse(
       403,
@@ -1003,14 +1051,16 @@ function users(access: Tenant.ContextAccess, q: UsersQuery): UsersAnswer {
   const { sql } = context;
   const tenant = context.entity;
   const viewer = TenantAuth.principalOf(access);
+  // A member with a role, or an agent the org owns (main's principals()): never a member's own
+  // agent, which isn't the org's.
   const inside =
     TenantAuth.isInside(access, viewer) ||
     (tenant.kind === "Organization" &&
       viewer.kind === "agent" &&
-      viewer.owner !== null &&
-      (viewer.owner === tenant.tenantId ||
-        ReachSql.selectMember(sql, viewer.owner) !== undefined));
+      viewer.owner === tenant.tenantId);
   if (!inside) refuse(404, "not-found", "No such account here");
+  // The repositories listed are only those the viewer's token and grant reach (main's only()).
+  const within = TenantAuth.reposWithin(access, viewer);
   const seen = TenantAuth.isOwner(access, viewer)
     ? null
     : ReachSql.lowestRank([viewer.id, ...viewer.chain], {
@@ -1065,16 +1115,20 @@ function users(access: Tenant.ContextAccess, q: UsersQuery): UsersAnswer {
                 USERS_REPOS + 1,
               ),
             );
-      if (standing === null && found.length === 0) continue;
+      const reached =
+        within === null
+          ? found
+          : found.filter((g) => within.includes(g.repoId));
+      if (standing === null && reached.length === 0) continue;
       users.push({
         accountId: key.accountId,
         standing,
         all,
-        repos: found.slice(0, USERS_REPOS).flatMap((g) => {
+        repos: reached.slice(0, USERS_REPOS).flatMap((g) => {
           const role = ReachSql.roleAt(g.rank);
           return role === null ? [] : [{ repoId: g.repoId, role }];
         }),
-        more: found.length > USERS_REPOS,
+        more: reached.length > USERS_REPOS,
       });
     }
     if (keys.length < USERS_STEP) break;
@@ -1198,7 +1252,7 @@ async function invite(
   const context = access.context;
   const inviter = (): Principal =>
     i.kind === "org"
-      ? (requireOrg(context), TenantAuth.requireOwner(access))
+      ? (requireOrg(context), TenantAuth.requireOwner(access, "write"))
       : (requireRepo(context, i.repoId ?? 0),
         TenantAuth.requireRepoAdmin(access, i.repoId ?? 0));
   inviter();
@@ -1210,6 +1264,7 @@ async function invite(
     // After the await: the inviter's standing is read again, with the write.
     const p = inviter();
     if (home !== null) ReachSql.putAgentHome(context.sql, i.inviteeId, home);
+    underDailyLimit(context.sql, i.repoId ?? 0, now);
     const made = toInvitation(
       written(
         ReachSql.putInvitation(
@@ -1225,6 +1280,29 @@ async function invite(
     ViewsOps.invited(context, made, now);
     return made;
   });
+}
+
+/** New invitations one repository, or the org, makes in a day at most (main's INVITATIONS_PER_DAY). */
+const INVITATIONS_PER_DAY = 50;
+
+/**
+ * 422 `invitation-limit` once `scope` (a repository's id, or 0 for the org) has made
+ * INVITATIONS_PER_DAY invitations in the last day; else it's noted as making one more. Inside the
+ * invitation's transaction.
+ */
+function underDailyLimit(sql: SqlStorage, scope: number, now: number): void {
+  if (
+    ReachSql.invitationsMadeToday(sql, scope, now, INVITATIONS_PER_DAY) >=
+    INVITATIONS_PER_DAY
+  )
+    refuse(
+      422,
+      "invitation-limit",
+      "At most " +
+        String(INVITATIONS_PER_DAY) +
+        " invitations a day from here; try again tomorrow",
+    );
+  ReachSql.noteInvitationMade(sql, scope, now);
 }
 
 /** An invitation as written, or 422 when the Tenant holds MAX_INVITATIONS already. */
@@ -1263,7 +1341,7 @@ async function invitations(
   // change asks); otherwise as an admin of each repository its token and grant reach.
   const owner =
     TenantAuth.isOwner(access, p) &&
-    TenantAuth.refusalWithin(access, p, null, "administration", "read") ===
+    TenantAuth.refusalWithin(access, p, null, "administration", "write") ===
       null;
   const rows: ReachSql.InvitationRow[] = [];
   let after = 0;
@@ -1297,11 +1375,19 @@ async function invitations(
     if (r.repoId === null) return false;
     let is = admin.get(r.repoId);
     if (is === undefined) {
+      // main's can(members:admin): admin, on a token and grant with administration:write.
       is =
         TenantAuth.rankWithin(access, p, r.repoId, {
           public: false,
           direct: true,
-        }) >= ReachSql.rankOf("admin");
+        }) >= ReachSql.rankOf("admin") &&
+        TenantAuth.refusalWithin(
+          access,
+          p,
+          r.repoId,
+          "administration",
+          "write",
+        ) === null;
       admin.set(r.repoId, is);
     }
     return is;
@@ -1328,7 +1414,7 @@ async function removeInvitation(
   const p = TenantAuth.principalOf(access);
   if (p.id === row.inviteeId || (await answersFor(access, p, row.inviteeId)))
     TenantAuth.requireOwnCredential(p);
-  else if (row.kind === "org") TenantAuth.requireOwner(access);
+  else if (row.kind === "org") TenantAuth.requireOwner(access, "write");
   else TenantAuth.requireRepoAdmin(access, row.repoId ?? 0);
   context.storage.transactionSync(() => {
     ReachSql.removeInvitation(context.sql, inviteId);

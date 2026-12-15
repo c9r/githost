@@ -230,13 +230,33 @@ function dropHome(sql: SqlStorage, home: number): void {
 
 // ---- a home's received invitations ----
 
-/** The sender invited the account: it replaces any for the same target from the same sender. */
+/** The most invitations a home holds for one account, waiting (main's MAX_HELD_INVITATIONS). */
+const MAX_HELD_INVITATIONS = 100;
+
+/**
+ * The sender invited the account: it replaces any for the same target from the same sender. Past
+ * MAX_HELD_INVITATIONS waiting, a new one isn't kept: the account sees it once some are answered or
+ * lapse and the sender invites again, so no number of senders can pile invitations on one person.
+ */
 function putReceived(
   sql: SqlStorage,
   accountId: number,
   tenantId: number,
   i: Reach.Invitation,
 ): void {
+  const held = sql
+    .exec<{ readonly n: number }>(
+      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM received_invitations WHERE account_id = ? " +
+        "AND expires_at > ? AND NOT (tenant_id = ? AND kind = ? AND COALESCE(repo_id, 0) = ?) LIMIT ?)",
+      accountId,
+      i.createdAt,
+      tenantId,
+      i.kind,
+      i.repoId ?? 0,
+      MAX_HELD_INVITATIONS,
+    )
+    .one().n;
+  if (held >= MAX_HELD_INVITATIONS) return;
   sql
     .exec(
       "DELETE FROM received_invitations WHERE account_id = ? AND tenant_id = ? AND kind = ? " +

@@ -142,12 +142,12 @@ function tenantPort(env: Env): Tenant.Port {
       );
       return answer.teams;
     },
-    async expandTeams(orgId, slugs) {
+    async expandTeams(orgId, slugs, actorId) {
       const ref = { tenantId: orgId };
       const answer = await TenantClient.expandTeams(
         await tenantAccess(env, ref, "teams"),
         ref,
-        { slugs },
+        { slugs, actorId },
       );
       return answer.teams;
     },

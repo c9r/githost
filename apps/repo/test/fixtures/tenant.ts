@@ -485,7 +485,7 @@ const TENANT_FIXTURES = {
     path: "/reach/teams/expand",
     object: tenant("org"),
     caller: { kind: "service", iss: "repo", purpose: "teams", for: null },
-    body: { slugs: ["no-such-team"] },
+    body: { slugs: ["no-such-team"], actorId: ACCOUNTS.member },
     status: 200,
     answer: { teams: [] },
     match: ["teams"],

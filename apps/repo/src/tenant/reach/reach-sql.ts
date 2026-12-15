@@ -17,6 +17,8 @@ import migration0006 from "../../../migrations/reach/0006-people-logins.sql";
 import migration0007 from "../../../migrations/reach/0007-invitation-limits.sql";
 import migration0008 from "../../../migrations/reach/0008-agent-homes.sql";
 import migration0009 from "../../../migrations/reach/0009-users.sql";
+import migration0010 from "../../../migrations/reach/0010-team-ids.sql";
+import migration0011 from "../../../migrations/reach/0011-invitations-made.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
 
@@ -35,6 +37,13 @@ const reachMigrations: readonly Migration[] = [
   },
   { aspect: "reach", version: 8, name: "agent-homes", sql: migration0008 },
   { aspect: "reach", version: 9, name: "users", sql: migration0009 },
+  { aspect: "reach", version: 10, name: "team-ids", sql: migration0010 },
+  {
+    aspect: "reach",
+    version: 11,
+    name: "invitations-made",
+    sql: migration0011,
+  },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -455,35 +464,40 @@ type TeamRow = {
 const TEAM_COLUMNS = "team_id AS teamId, slug, name, members";
 
 /** A new team; its id is the next after the highest ever used (ids aren't reused while rows hold them). */
+/** A new team, under the next id team_ids hands out: an id is never used twice. */
 function insertTeam(sql: SqlStorage, slug: string, name: string): TeamRow {
+  const { last } = sql
+    .exec<{ readonly last: number }>(
+      "UPDATE team_ids SET last = last + 1 WHERE k = 0 RETURNING last",
+    )
+    .one();
   return sql
     .exec<TeamRow>(
-      "INSERT INTO teams (team_id, slug, name) " +
-        "VALUES ((SELECT COALESCE(MAX(team_id), 0) + 1 FROM teams), ?, ?) RETURNING " +
+      "INSERT INTO teams (team_id, slug, name) VALUES (?, ?, ?) RETURNING " +
         TEAM_COLUMNS,
+      last,
       slug,
       name,
     )
     .one();
 }
 
+/** A team's slug and name changed; undefined when there's no such team. */
 function putTeam(
   sql: SqlStorage,
   teamId: number,
   slug: string,
   name: string,
-): TeamRow {
+): TeamRow | undefined {
   return sql
     .exec<TeamRow>(
-      "INSERT INTO teams (team_id, slug, name) VALUES (?, ?, ?) " +
-        "ON CONFLICT (team_id) DO UPDATE SET slug = excluded.slug, name = excluded.name " +
-        "RETURNING " +
+      "UPDATE teams SET slug = ?, name = ? WHERE team_id = ? RETURNING " +
         TEAM_COLUMNS,
-      teamId,
       slug,
       name,
+      teamId,
     )
-    .one();
+    .toArray()[0];
 }
 
 function selectTeam(sql: SqlStorage, teamId: number): TeamRow | undefined {
@@ -1234,6 +1248,43 @@ function putInvitation(
     .toArray()[0];
 }
 
+/** A day, for invitationsMadeSince. */
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How many invitations `scope` (a repository's id, or 0 for the org) made in the day before `now`,
+ * counting no further than `cap`.
+ */
+function invitationsMadeToday(
+  sql: SqlStorage,
+  scope: number,
+  now: number,
+  cap: number,
+): number {
+  return sql
+    .exec<{ readonly n: number }>(
+      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM invitations_made WHERE scope = ? AND at > ? LIMIT ?)",
+      scope,
+      now - DAY_MS,
+      cap,
+    )
+    .one().n;
+}
+
+/** Note an invitation `scope` made at `now`, and drop what's older than a day. */
+function noteInvitationMade(sql: SqlStorage, scope: number, now: number): void {
+  sql.exec(
+    "DELETE FROM invitations_made WHERE scope = ? AND at <= ?",
+    scope,
+    now - DAY_MS,
+  );
+  sql.exec(
+    "INSERT INTO invitations_made (scope, at) VALUES (?, ?)",
+    scope,
+    now,
+  );
+}
+
 function selectInvitation(
   sql: SqlStorage,
   inviteId: number,
@@ -1388,6 +1439,8 @@ export {
   whichMembers,
   putBase,
   insertTeam,
+  invitationsMadeToday,
+  noteInvitationMade,
   putTeam,
   selectTeam,
   selectTeamBySlug,

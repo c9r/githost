@@ -199,7 +199,11 @@ async function routeIssues(
       const open = Parse.parseIssueOpen(await readBody(request));
       const acting = await writer(access, "issues:write");
       await mustAssign(access, "assignees", open.create.assignees);
-      const teamMentions = await NotifyTeams.expand(access.context, open.teams);
+      const teamMentions = await NotifyTeams.expand(
+        access.context,
+        open.teams,
+        acting.actor.accountId,
+      );
       return json(
         IssuesOps.openIssue(access, acting, { ...open, teamMentions }, now),
         201,
@@ -378,7 +382,11 @@ async function routeIssues(
         access,
         issueAction("issues:write", "pulls:write"),
       );
-      const teamMentions = await NotifyTeams.expand(access.context, teams);
+      const teamMentions = await NotifyTeams.expand(
+        access.context,
+        teams,
+        acting.actor.accountId,
+      );
       const n = number();
       // A pull's comment is a turn: stamped strictly after its latest (PullsOps.turnAt). No await
       // between the stamp, the write and the refresh, so nothing interleaves.
