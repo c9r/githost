@@ -24,7 +24,7 @@ import ProjectMap from "./ProjectMap.astro";
 import BoardColumns from "./BoardColumns.astro";
 import type { Readme, Watch } from "../../lib/api";
 import { findWatch, folderGlob } from "../../lib/watch";
-import { blobPath, commitsPath } from "../../lib/format";
+import { blobPath, commitsPath, repoIssuesPath } from "../../lib/format";
 import { boardPath, docName, recordPath, shortRef, whoName, type Board, type Record } from "../../lib/record";
 
 interface Props {
@@ -160,6 +160,7 @@ const crumbs = path
       <slot name="before" />
       {hasForYou ? <ForYou repo={name} rows={forYou} decisions={asks} issues={assigned} project={path} me={Astro.locals.me?.name} id="foryou-h" />
         : !path && (record.status !== null || record.plan !== null) && <p class="small muted nothing">Nothing for you in the status or plans.</p>}
+      {record.issues?.for_you_more === true && <p class="small muted">More issues are assigned to you than these: <a href={repoIssuesPath(name, { assignee: Astro.locals.me?.name })}>all of them</a>.</p>}
       {config.status.length > 0 ? (<section class="stack" aria-labelledby="stands-h">
         <div class="section-head">
           <h2 id="stands-h">Status</h2>
@@ -172,7 +173,7 @@ const crumbs = path
             {record.status.last && <p class="small muted pad">Written by <Who name={whoName(record.status.last.author)} kind={record.status.last.author.kind === "unknown" ? undefined : record.status.last.author.kind} forWhom={record.status.last.author.owner ?? undefined} link={false} size={16} />{elsewhere(record.status.branch) && <> on {elsewhere(record.status.branch)}</>}{steering ? <> <Time at={at(record.status.last)} format="words" />{since > 0 && <> · <a href={boardPath(name, path)}>{since === 1 ? "1 card" : `${since} cards`} changed since</a></>}</> : <> · changed <Time at={at(record.status.last)} /></>} · <a class="status-file" href={blobPath(name, shortRef(record.status.branch), record.status.path)}><code>{record.status.path}</code></a></p>}
                         {statusHtml ? <article class:list={["markdown status-body", { long: statusLead === undefined && (long || steering), thin: steering && statusLead === undefined }]} set:html={nested(statusLead ?? statusBody, 2)} /> : record.status.markdown != null ? <pre class:list={["status-body", { long }]}>{record.status.markdown}</pre> : <p class="small muted pad">{record.status.too_large !== undefined ? `${record.status.path} is over 1 MiB, too long to show here.` : "Too long to show here."}</p>}
             {record.plan && !steering && <p class="small status-more"><span class="muted">Plan:</span> <a href={blobPath(name, ref, record.plan.path)}>{docName(record.plan.heading, record.plan.path)}</a></p>}
-            {(long || steering || record.status.markdown == null) && <p class="small status-more"><a href={blobPath(name, shortRef(record.status.branch), record.status.path)}>Read the whole status</a></p>}
+            {(long || steering || record.status.markdown == null || statusHtml?.truncated === true) && <p class="small status-more"><a href={blobPath(name, shortRef(record.status.branch), record.status.path)}>Read the whole status</a></p>}
           </div>
         )}
       </section>) : <Unset what="Status: the file that says where the work stands" step="Write a STATUS.md at the top of the repository to show it here." />}
@@ -232,6 +233,7 @@ const crumbs = path
               </>
             ) : path ? <ChangePeople repo={name} rows={shown} where={allOn ? () => null : elsewhere} /> : <Changes repo={name} rows={record.activity} base={ref} root={rootName} />}
           </div>
+          {record.activity_more && <p class="small muted">There are more changes than these: <a href={commitsPath(name, { path: path || undefined })}>the whole history</a>.</p>}
         </section>
       )}
 

@@ -3061,6 +3061,9 @@ function tieOrder(path: string): string {
 
 /** Comments a conversation page holds at most. */
 export const CONVERSATION_PAGE = 50;
+/** How deep the REST comment list of an issue file reads: a file's comments are read through its
+ *  conversation, CONVERSATION_PAGE at a time, so the list stops here and the cursor reads on. */
+export const MAX_FILE_COMMENTS = 1000;
 
 /** One entry of a conversation: the issue's opening text, or a comment. */
 export type Entry = {
