@@ -439,7 +439,7 @@ describe("merge: mergeability", () => {
                 conflicts: ["a.txt"],
                 conflictsTotal: 1,
               },
-              size: { files: 2, additions: 5, deletions: 1 },
+              size: { commits: 3, files: 2, additions: 5, deletions: 1 },
             },
           },
           calls,
@@ -449,9 +449,32 @@ describe("merge: mergeability", () => {
       MergeOps.requestCompute(access, n, T0);
       MergeOps.requestCompute(access, n, T0);
       const computes = queued(access).filter((m) => m.type === "merge/compute");
+      const counts = () => {
+        const p = PullsSql.selectRow(access.context.sql, n);
+        return [p?.commits, p?.changedFiles, p?.additions, p?.deletions];
+      };
+      const opened = counts();
       await receive(access, n);
       const pull = PullsSql.selectRow(access.context.sql, n);
+      const counted = counts();
+      // A push: the counts were the old head's.
+      PullsOps.moveHead(
+        access,
+        null,
+        {
+          number: n,
+          head: "d".repeat(40),
+          base: A,
+          forced: false,
+          changedPaths: [],
+          keepApprovals: true,
+        },
+        T0,
+      );
       return {
+        opened,
+        counted,
+        pushed: counts(),
         computes: computes.length,
         check: MergeSql.selectCheck(access.context.sql, n),
         facts: [pull?.mergeable, pull?.rebaseable, pull?.changedFiles],
@@ -472,6 +495,11 @@ describe("merge: mergeability", () => {
     ]);
     expect(out.check?.methods.rebase.state).toBe("conflict");
     expect(out.facts).toEqual(["clean", 0, 2]);
+    // Unknown until the engine answers, and again after a push: never 0.
+    const unknown = [null, null, null, null];
+    expect(out.opened).toEqual(unknown);
+    expect(out.counted).toEqual([3, 2, 5, 1]);
+    expect(out.pushed).toEqual(unknown);
   });
 
   it("records nothing when the engine throws, and a refusal as unavailable", async () => {

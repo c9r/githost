@@ -356,6 +356,10 @@ endpoint computes mergeability and size now (three engine calls, one dry run for
 methods); lists show what was computed on write when the head or base last moved (`null` /
 `"unknown"` while that check is pending).
 
+`commits`, `additions`, `deletions` and `changed_files` are the size of the pull against its base. They are
+`null` until githost has counted them, a moment after it opens, its head moves or its base changes, so
+0 always means none.
+
 **As text** (GitHub's; what `gh pr diff` and `gh pr diff --patch` ask for): with `Accept: application/vnd.github.v3.diff` (or `.diff`), the pull request's unified diff, merge-base..head as `git diff` writes it; with `application/vnd.github.v3.patch` (or `.patch`), one `git format-patch` mail per non-merge commit, oldest first, which `git am` applies. `text/plain; charset=utf-8`. The engine writes the text and the Worker streams it (3 subrequests after auth). Past 300 changed files, 250 commits or 3 MB the answer is GitHub's `406` (`Sorry, the diff exceeded the maximum number of files (300). …`, `errors: [{resource: "PullRequest", field: "diff", code: "too_large"}]`): list the files with `GET …/pulls/:number/files` or clone.
 
 **Viewer** (ours, on `GET …/pulls/:number` and `GET …/issues/:number` only): what the caller may

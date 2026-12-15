@@ -796,7 +796,8 @@ fn store_pack(cfg: &Cfg, repo: &str, o: &Value, tips: &[ObjectId], common: &[Obj
 /// when a merge does (same merged tree), so they share one tree merge. With `owners: true`, also
 /// `owners`: the code owners the change needs, from CODEOWNERS at ours (see `owners.rs`). With
 /// `paths: N`, also `paths: {paths, truncated}`: the paths the change makes, at most N. With
-/// `size: true`, also `size: {files, additions, deletions}`: merge-base(ours, theirs)..theirs.
+/// `size: true`, also `size: {commits?, files, additions, deletions}`: merge-base(ours, theirs)..theirs
+/// (`commits` left out when they're too many to count).
 /// A merge's error as the answer: past the merge base's caps, compare's 422 with what to do
 /// (a clear, final answer, not a failure to retry); anything else stays an error.
 fn too_far(e: Box<dyn std::error::Error + Send + Sync>) -> Res<Out> {
@@ -850,6 +851,9 @@ pub(crate) fn mergeability(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value,
         let d = diff_paged(&g, old_tree, new_tree, Some((0, 0)), true, None)?;
         let (a, del, partial) = d.stats.unwrap_or((0, 0, false));
         let mut size = json!({"files": d.total, "additions": a, "deletions": del});
+        if let Some(n) = super::code::commits_ahead(&g, ours, theirs)? {
+            size["commits"] = json!(n);
+        }
         // Only when the sums don't cover the whole change (past the list or the read budget).
         if partial || d.more {
             size["partial"] = json!(true);

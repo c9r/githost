@@ -16,9 +16,9 @@ interface ReviewPull {
     readonly kind: "author" | "reviewers" | "merger" | "nobody";
     readonly accounts: readonly number[];
   };
-  readonly additions: number;
-  readonly deletions: number;
-  readonly changedFiles: number;
+  readonly additions: number | null;
+  readonly deletions: number | null;
+  readonly changedFiles: number | null;
   /** The pull's current revision: a verdict given at it is current. */
   readonly revision: number;
   /**

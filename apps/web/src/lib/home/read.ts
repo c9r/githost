@@ -83,7 +83,8 @@ export interface HomeRow {
   readonly revision: number;
   /** The viewer's verdict at the current head, if any. */
   readonly myVerdict: "approve" | "reject" | undefined;
-  readonly size: { files: number; adds: number; dels: number };
+  /** Null until the engine has counted it. */
+  readonly size: { files: number; adds: number; dels: number } | null;
   readonly checks: Review["checks"];
   readonly waitingOn: Review["waitingOn"];
   readonly draft: boolean;
@@ -163,11 +164,16 @@ function homeRow(r: ReviewRow): HomeRow | null {
           : pull.myVerdict.state === "changes_requested"
             ? "reject"
             : undefined,
-    size: {
-      files: pull.changedFiles,
-      adds: pull.additions,
-      dels: pull.deletions,
-    },
+    size:
+      pull.changedFiles === null ||
+      pull.additions === null ||
+      pull.deletions === null
+        ? null
+        : {
+            files: pull.changedFiles,
+            adds: pull.additions,
+            dels: pull.deletions,
+          },
     // The head's failing required checks, kept on the review entry by repo: they put it on its
     // author. A head with none shows no state (the overall roll-up isn't on the entry).
     checks:
