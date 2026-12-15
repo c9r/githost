@@ -1034,6 +1034,9 @@ function lineDelivery(
   const actor: InboxClient.ActorRef = {
     accountId: line.by,
     kind: byAgent ? "Bot" : "User",
+    // An agent sets this agent's goal or role from its chain (mayRun), and a chain lives under one
+    // owner, so the setter's owner is this agent's. The exception is an administrator that is an
+    // agent: it's labeled with this agent's owner, since its own isn't known here without a call.
     ownerId: byAgent ? agent.ownerId : null,
   };
   const common = {
