@@ -13,6 +13,7 @@ import {
   infoRefsBody,
   isFetchLine,
   isReceiveLine,
+  ListTooLong,
   lsRefsBody,
   readReceive,
   readUpload,
@@ -20,9 +21,10 @@ import {
   refsForLsRefs,
   renderFetch,
   renderReceive,
+  sidebandMax,
   type Service,
 } from "./protocol.ts";
-import { WireError } from "./wire/wire.ts";
+import { reportStatus, WireError } from "./wire/wire.ts";
 import {
   ANON_PERIOD_S,
   CREDENTIAL_PERIOD_S,
@@ -312,6 +314,15 @@ export async function serveGit(
     );
   } catch (e) {
     if (counted.over()) return pushTooLarge();
+    if (e instanceof ListTooLong && e.capabilities.includes("report-status"))
+      return result(
+        "receive-pack",
+        reportStatus({
+          unpack_error: e.message,
+          results: [],
+          sideband: sidebandMax(false, e.capabilities),
+        }),
+      );
     if (e instanceof WireError) return text(400, `bad request: ${e.message}`);
     throw e;
   }

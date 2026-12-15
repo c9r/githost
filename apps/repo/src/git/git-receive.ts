@@ -45,7 +45,7 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "../refs/refs.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
-import { ZERO_OID } from "../refs/refs.ts";
+import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
@@ -204,11 +204,13 @@ async function startReceive(
   const bypass: string[] = [];
   const seen = new Set<string>();
   for (const c of req.commands) {
-    const checked = seen.has(c.ref)
-      ? { error: "duplicate ref" }
-      : c.ref.startsWith("refs/for/")
-        ? { error: REVIEWS_NOT_YET }
-        : await refCheck(once, c);
+    const checked = !isRefName(c.ref)
+      ? { error: "funny refname" }
+      : seen.has(c.ref)
+        ? { error: "duplicate ref" }
+        : c.ref.startsWith("refs/for/")
+          ? { error: REVIEWS_NOT_YET }
+          : await refCheck(once, c);
     seen.add(c.ref);
     if ("error" in checked) refused.push({ ref: c.ref, error: checked.error });
     else {
