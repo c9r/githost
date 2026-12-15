@@ -184,6 +184,14 @@ describe("connecting an OAuth client to mcp", () => {
     );
     const connections = field(listed.body, "connections");
     expect(Array.isArray(connections) ? connections.length : -1).toBe(1);
+    const shown: unknown = Array.isArray(connections)
+      ? connections[0]
+      : undefined;
+    expect(field(shown, "redirectUri")).toBe(CLIENT_REDIRECT);
+    // Unused, it ends 30 days after it was last used (a year's grant ends later).
+    expect(field(shown, "endsAt")).toBe(
+      Number(field(shown, "lastUsedAt")) + 30 * 24 * 60 * 60 * 1000,
+    );
   });
 
   it("refuses a replayed code, and revokes what its first use made", async () => {
