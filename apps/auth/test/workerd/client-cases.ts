@@ -3,12 +3,12 @@
 
 import { CALLS } from "./client-calls.ts";
 import type { AnyFixture, Sent } from "./client-replay.ts";
-import { ACCOUNT_FIXTURES as AccountF } from "./fixtures/account.ts";
-import { CREDENTIAL_FIXTURES as CredentialF } from "./fixtures/credential.ts";
-import { RATELIMIT_FIXTURES as RatelimitF } from "./fixtures/ratelimit.ts";
-import { SERVICE_FIXTURES as ServiceF } from "./fixtures/service.ts";
-import { AGENTS_FIXTURES as AgentsF } from "./fixtures/agents.ts";
-import { SESSION_FIXTURES as SessionF } from "./fixtures/session.ts";
+import { ACCOUNT_FIXTURES as AccountF } from "../fixtures/account.ts";
+import { CREDENTIAL_FIXTURES as CredentialF } from "../fixtures/credential.ts";
+import { RATELIMIT_FIXTURES as RatelimitF } from "../fixtures/ratelimit.ts";
+import { SERVICE_FIXTURES as ServiceF } from "../fixtures/service.ts";
+import { AGENTS_FIXTURES as AgentsF } from "../fixtures/agents.ts";
+import { SESSION_FIXTURES as SessionF } from "../fixtures/session.ts";
 
 interface Case {
   readonly f: AnyFixture;
