@@ -1,11 +1,9 @@
 // The pack aspect's typed client, for git over RepoService (packs.ts's PacksClient; backend-client).
 // One function per route, each one subrequest. A refusal (packs.ts's Refused) is an answer, not an
-// error: refs returns it, and fetch and receive answer it as their stream's one line, whatever
-// status repo sent it with, so git renders every refusal one way. Anything else not ok throws
-// HttpError. fetch and receive send a framed body: a 4-byte big-endian length, the JSON head, then
-// the client's bytes, streamed through untouched.
+// error, so repo sends it 200: refs' whole body, or the first NDJSON line of fetch's and receive's
+// streams. Anything not 2xx throws HttpError. fetch and receive send a framed body: a 4-byte
+// big-endian length, the JSON head, then the client's bytes, piped natively (no JS per chunk).
 
-import type { Response } from "@cloudflare/workers-types";
 import { fetchDomainStream } from "@githost/lib/domain-fetch-stream";
 import { formatAuthorization } from "@githost/lib/domain-fetch";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
@@ -20,18 +18,6 @@ import type {
 } from "./packs.ts";
 
 const ORIGIN = "https://repo.local";
-const REFUSALS = ["auth", "not-found", "forbidden", "grant-stale"] as const;
-
-function isRefused(value: unknown): value is Refused {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "refused" in value &&
-    REFUSALS.some((r) => r === value.refused) &&
-    "message" in value &&
-    typeof value.message === "string"
-  );
-}
 
 /** `POST /git/refs`: the advertisement's refs, HEAD and repo's capabilities, or a refusal. */
 async function refs(
@@ -50,14 +36,12 @@ async function refs(
       body: JSON.stringify(req),
     },
   );
-  const refusal = await refusalOf(response);
-  if (refusal !== null) return refusal;
-  if (response.ok) return response.json<RefsResult>();
-  throw await fromHttpErrorResponse(response);
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return response.json<RefsResult | Refused>();
 }
 
 /** `POST /git/fetch`: the whole fetch, its NDJSON head lines then the pack, as they come. */
-function fetch(
+function fetchPack(
   access: GitAccess,
   head: FetchHead,
   request: ReadableStream<Uint8Array>,
@@ -74,79 +58,70 @@ function receive(
   return framed(access, "/git/receive", head, pack);
 }
 
+/**
+ * The call with a framed body. When the fetch fails because the client's own stream failed (a push
+ * aborted mid-pack), that failure is what's thrown. Once repo answers, the pipe's fate is repo's: a
+ * refusal leaves the rest unread, and the runtime cancels it with the subrequest.
+ */
 async function framed(
   access: GitAccess,
   path: string,
   head: FetchHead | ReceiveHead,
   rest: ReadableStream<Uint8Array> | null,
 ): Promise<ReadableStream<Uint8Array>> {
-  const response = await fetchDomainStream(access.RepoService, ORIGIN + path, {
-    method: "POST",
-    headers: {
-      ...formatAuthorization(access.claim),
-      "Content-Type": "application/octet-stream",
-    },
-    body: frame(head, rest),
-  });
-  if (response.ok && response.body !== null) return response.body;
-  if (!response.ok) {
-    const refusal = await refusalOf(response);
-    if (refusal !== null) return lines(refusal);
-  }
-  throw await fromHttpErrorResponse(response);
-}
-
-/** The refusal a not-ok answer carries, or null when it's an error. */
-async function refusalOf(response: Response): Promise<Refused | null> {
+  const { body, piped } = frame(head, rest);
+  const pipeFailure = piped.then(
+    () => undefined,
+    (e: unknown) => ({ e }),
+  );
+  let response;
   try {
-    const body: unknown = await response.clone().json();
-    return isRefused(body) ? body : null;
-  } catch {
-    return null;
+    response = await fetchDomainStream(access.RepoService, ORIGIN + path, {
+      method: "POST",
+      headers: {
+        ...formatAuthorization(access.claim),
+        "Content-Type": "application/octet-stream",
+      },
+      body,
+    });
+  } catch (error) {
+    const failed = await Promise.race([
+      pipeFailure,
+      Promise.resolve(undefined),
+    ]);
+    throw failed === undefined ? error : failed.e;
   }
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  if (response.body === null)
+    throw new Error("RepoService answered " + path + " with no body");
+  return response.body;
 }
 
 const encoder = new TextEncoder();
 
-/** The framed body: the head's length (4 bytes, big-endian), the head, then `rest` as it comes. */
+/**
+ * The framed body: the head's length (4 bytes, big-endian), the head, then `rest` piped natively.
+ * `piped` settles when `rest` has gone through, or rejects with why it couldn't.
+ */
 function frame(
   head: FetchHead | ReceiveHead,
   rest: ReadableStream<Uint8Array> | null,
-): ReadableStream<Uint8Array> {
+): { body: ReadableStream<Uint8Array>; piped: Promise<void> } {
   const json = encoder.encode(JSON.stringify(head));
   const prefix = new Uint8Array(4 + json.byteLength);
   new DataView(prefix.buffer).setUint32(0, json.byteLength);
   prefix.set(json, 4);
-  const reader = rest?.getReader();
-  let sentHead = false;
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      if (!sentHead) {
-        sentHead = true;
-        controller.enqueue(prefix);
-        return;
-      }
-      if (reader === undefined) return controller.close();
-      const next = await reader.read();
-      if (next.done) controller.close();
-      else controller.enqueue(next.value);
-    },
-    async cancel(reason) {
-      await reader?.cancel(reason);
-    },
-  });
+  const { readable, writable } = new IdentityTransformStream();
+  const piped = (async () => {
+    const writer = writable.getWriter();
+    await writer.write(prefix);
+    writer.releaseLock();
+    if (rest === null) await writable.close();
+    else await rest.pipeTo(writable);
+  })();
+  return { body: readable, piped };
 }
 
-/** A stream of one NDJSON line. */
-function lines(value: Refused): ReadableStream<Uint8Array> {
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(encoder.encode(JSON.stringify(value) + "\n"));
-      controller.close();
-    },
-  });
-}
+const packsClient: PacksClient = { refs, fetch: fetchPack, receive };
 
-const packsClient: PacksClient = { refs, fetch, receive };
-
-export { fetch, frame, packsClient, receive, refs };
+export { fetchPack as fetch, frame, packsClient, receive, refs };

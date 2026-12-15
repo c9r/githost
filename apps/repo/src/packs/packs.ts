@@ -40,7 +40,9 @@ export interface RepoName {
  * `forbidden` → 403 (a reader pushing). `grant-stale`: the claim's principal seal is older than
  * the principal's current state (auth's), so the caller gets a fresh seal from auth and makes the
  * call once more; a second one is the client's 401. Any call can answer it, since access can change
- * between the advertisement and the fetch or push; in a stream, only as the first line.
+ * between the advertisement and the fetch or push; in a stream, only as the first line. A refusal
+ * is an answer, so RepoService sends it 200 (refs' whole body, or a stream's first line); anything
+ * not 2xx is an error, which the client throws as HttpError.
  */
 export interface Refused {
   refused: "auth" | "not-found" | "forbidden" | "grant-stale";

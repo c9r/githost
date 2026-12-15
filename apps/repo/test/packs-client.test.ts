@@ -1,7 +1,7 @@
 // The packs client against the pack aspect's git fixtures (test/fixtures/packs/), over a fake
 // RepoService: the client must send each fixture's request (its path, git's claim as the bearer, the
-// framed head and the bytes after it, untouched) and hand back its answer. A refusal comes back the
-// same whether repo sends it with 200 or with an error status.
+// framed head and the bytes after it, untouched) and hand back its answer. Refusals are answers, sent
+// 200; anything not 2xx is HttpError.
 
 import type { Fetcher, RequestInit } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
@@ -203,20 +203,6 @@ describe("the packs client's refs", () => {
       expect(JSON.parse(decoder.decode(sent[0]?.body))).toEqual(f.request);
     });
 
-  it("returns a refusal sent with an error status as the refusal", async () => {
-    const refusal = { refused: "not-found", message: "Repository not found." };
-    const got = await PacksClient.refs(
-      access(
-        [],
-        404,
-        encoder.encode(JSON.stringify(refusal)),
-        "application/json",
-      ),
-      refsRequest(refsNotFound.request),
-    );
-    expect(got).toEqual(refusal);
-  });
-
   it("throws any other failure as HttpError", async () => {
     const error = { type: "unavailable", message: "the engine is down" };
     await expect(
@@ -308,21 +294,28 @@ describe("the packs client's fetch and receive", () => {
     });
   });
 
-  it("answers a refusal sent with an error status as the stream's one line", async () => {
-    const refusal = { refused: "forbidden", message: "no push" };
-    const stream = await PacksClient.receive(
-      access(
-        [],
-        403,
-        encoder.encode(JSON.stringify(refusal)),
-        "application/json",
+  it("throws a client's stream failing mid-pack as that failure", async () => {
+    const aborted = new Error("the client hung up");
+    const pack = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode("half a pack"));
+      },
+      pull(controller) {
+        controller.error(aborted);
+      },
+    });
+    await expect(
+      PacksClient.receive(
+        access(
+          [],
+          200,
+          answerBytes(receiveOk.response),
+          "application/x-ndjson",
+        ),
+        receiveOk.request.head,
+        pack,
       ),
-      receiveOk.request.head,
-      bytesOf("the raw pack"),
-    );
-    expect(decoder.decode(await readAll(stream))).toBe(
-      JSON.stringify(refusal) + "\n",
-    );
+    ).rejects.toBe(aborted);
   });
 
   it("throws any other failure as HttpError", async () => {
