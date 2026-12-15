@@ -3,7 +3,7 @@
  * A branch's merge queue (GitHub's /<owner>/<repo>/queue/<branch>): its pull requests in line,
  * each with who opened and queued it, where it stands, and how its merge group's checks are doing;
  * the rule's method and required checks above. The repository (2), the queue (1), and the people
- * who queued (1): 4 calls.
+ * who opened and queued them (1): 4 calls.
  */
 import * as MergeQueueClient from "@githost/repo/merge-queue-client";
 import Blankslate from "../../../../components/Blankslate.astro";
@@ -14,11 +14,10 @@ import ListRow from "../../../../components/collab/ListRow.astro";
 import ListSheet from "../../../../components/collab/ListSheet.astro";
 import type { IconName } from "../../../../components/icons";
 import Layout from "../../../../layouts/Layout.astro";
-import { kindOf, ms, ownersOf, type QueueEntry, type User } from "../../../../lib/collab";
+import { kindOf, ms, ownersOf, type QueueEntry } from "../../../../lib/collab";
 import { commitPath, pullPath, repoParam, short } from "../../../../lib/format";
-import { gap } from "../../../../lib/gaps";
 import { load } from "../../../../lib/page";
-import { onRepo, people as named } from "../../../../lib/repo/collab";
+import { onRepo, people as named, queueEntryOf, queueIds } from "../../../../lib/repo/collab";
 import { repoPage } from "../../../../lib/repo/page";
 
 const name = repoParam(Astro.params);
@@ -29,32 +28,17 @@ const repo = found.detail;
 const s = Astro.locals.services;
 const data = await load(Astro, async () => {
   const queue = await onRepo(s, "repo merge queue", (a) => MergeQueueClient.readQueue(a, found.repoId, branch));
-  const who = await named(s, queue.entries.map((e) => e.enqueuer.accountId));
+  const who = await named(s, queueIds(queue.entries));
   return { queue, who };
 });
 if (data instanceof Response) return data;
 const { queue, who } = data;
 // A branch without a queue has no queue page, as on GitHub.
 if (queue.configuration === null) return Astro.rewrite("/404");
-// Each queued pull's title and author aren't on its entry yet (queue-pulls); its group's checks
-// are CI's (commit-checks).
-const pullOf = gap<(n: number) => { title: string | null; user: User | null }>("queue-pulls", () => ({ title: null, user: null }));
-const groupChecks = gap<Exclude<QueueEntry["checks"], undefined>>("commit-checks", null);
 const q = {
   branch: queue.base.replace(/^refs\/heads\//, ""),
   configuration: { merge_method: queue.configuration.method, required_checks: [...queue.configuration.requiredChecks] },
-  entries: queue.entries.map((e): QueueEntry => ({
-    pull_number: e.number,
-    position: e.position,
-    state: e.state,
-    enqueued_at: new Date(e.enqueuedAt).toISOString(),
-    enqueuer: who(e.enqueuer.accountId),
-    base_ref: queue.base,
-    head_sha: e.head,
-    merge_group: e.group === null ? null : { head_sha: e.group.head, head_ref: e.group.ref, base_sha: e.group.base },
-    ...pullOf(e.number),
-    checks: groupChecks,
-  })),
+  entries: queue.entries.map((e) => queueEntryOf(e, queue.base, who)),
 };
 const method = { MERGE: "merge commit", SQUASH: "squash", REBASE: "rebase" }[q.configuration.merge_method];
 const checks = q.configuration.required_checks;

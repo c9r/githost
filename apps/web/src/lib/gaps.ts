@@ -60,10 +60,10 @@ export const GAPS = {
   },
   "pull-queue": {
     missing:
-      "each listed pull request's merge-queue entry (Pulls.Stored in a list has none)",
+      "a pull's whole merge-queue entry on GET /pulls/:n (its state, who queued it, its group), and a queue place on /pulls' items",
     meanwhile:
-      'no "View the <branch> queue" button on Pull requests, and no queue place in a row',
-    closes: "collab-port (the queue entry on GET /pulls items)",
+      "a queued pull's merge box doesn't show its place, state or group, and /pulls rows don't say a pull is queued",
+    closes: "collab-port (the queue entry on PullVal)",
   },
   "recent-pushes": {
     missing:
@@ -140,13 +140,7 @@ export const GAPS = {
       "Apply suggestion is refused with a 422 that says it can't be done here yet",
     closes: "collab-port (a route that commits a suggestion onto the head)",
   },
-  "queue-pulls": {
-    missing:
-      "each queued pull request's title and author on its merge-queue entry",
-    meanwhile:
-      'a merge queue lists each entry as "Pull request #n", with no author',
-    closes: "collab-port (title and author on MergeQueue.EntryVal)",
-  },
+
   "pending-comments": {
     missing: "one comment of a pending review, by id, to edit or delete",
     meanwhile:
@@ -281,13 +275,6 @@ export const GAPS = {
       "Watching lists a deleted repository's watches with no Unwatch, and they stay after the purge",
     closes:
       "collab-watches-port (watch-delete on purge, or the Inbox ending its own copy)",
-  },
-  "issue-comment-total": {
-    missing:
-      "how many comments an issue file has, past the first page repo's record reads",
-    meanwhile:
-      'an issue file with more comments than one page shows no comment count, and says "More in its folder"',
-    closes: "collab-port (commentsTotal on record-client's Conversation)",
   },
 } as const satisfies Record<
   string,
