@@ -535,6 +535,45 @@ describe("RepoService POST /git/receive", () => {
     expect(pushReservation(0)).toBe(UNDECLARED_PUSH_BYTES);
   });
 
+  it("reserves the rest when a pack is stored bigger than its start reserved, and refuses it whole past the storage left", async () => {
+    const r = await repository("private");
+    const big = UNDECLARED_PUSH_BYTES + 1000;
+    const claim = await pushClaim(OWNER);
+    const branch = (ref: string) => [
+      { ref: "refs/heads/" + ref, old: ZERO_OID, new: A },
+    ];
+    const { engine } = fakeEngine((h) => stored(h, { bytes: big }));
+    expect(
+      await push(claim, r.name, branch("a"), engine, false, [], null),
+    ).toEqual({
+      report: { unpack: "ok", refs: [{ ref: "refs/heads/a", ok: true }] },
+    });
+    expect(r.tenant.reserved).toEqual([UNDECLARED_PUSH_BYTES, 1000]);
+    // The whole pack is charged; the second hold is released.
+    await drain(r.repoId);
+    expect(r.tenant.settles.map((x) => x.bytes)).toEqual([big, 0]);
+    expect(r.tenant.settles[1]?.id).toMatch(/^receive-more:/);
+
+    const { engine: refusing } = fakeEngine((h) => {
+      r.tenant.overLimit = true;
+      return stored(h, { bytes: big });
+    });
+    expect(
+      await push(claim, r.name, branch("b"), refusing, false, [], null),
+    ).toEqual({
+      report: {
+        unpack: "acme is over its storage limit",
+        refs: [{ ref: "refs/heads/b", error: "storage limit" }],
+      },
+    });
+    expect(
+      await sql(r.repoId, (s) => ({
+        b: RefsSql.select(s, "refs/heads/b"),
+        garbage: s.exec("SELECT reason FROM pack_garbage").toArray(),
+      })),
+    ).toEqual({ b: undefined, garbage: [{ reason: "storage limit" }] });
+  });
+
   it("refuses a push of more than MAX_REF_UPDATES updates whole, before checking or reserving", async () => {
     const r = await repository("private");
     const { engine, calls } = fakeEngine((h) => stored(h));
