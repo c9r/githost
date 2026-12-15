@@ -15,25 +15,16 @@ import type {
   ReadableStream,
 } from "@cloudflare/workers-types";
 
-/** What a grant is for: one call's kind of work. */
-export type Purpose = "fetch" | "push" | "code" | "job";
+import type { Packs, PacksPurpose } from "@githost/lib/claims";
+
+/** What a grant is for: one call's kind of work (lib's PACKS_PURPOSES). */
+export type Purpose = PacksPurpose;
 
 /**
  * The seal's subject (lib's "packs" kind; issuer repo, audience engine). Lifetime: a job's ≤ 6 h,
  * any other ≤ 10 min, which the engine checks beyond the verifier's cap.
  */
-export interface PacksClaim {
-  kind: "packs";
-  purpose: Purpose;
-  /** The principal the call serves; null for repo's own work (jobs, collection). */
-  for: number | null;
-  /** The repository's storage key: the prefix its packs live under. */
-  repo: string;
-  /** The one prefix the call may write under (the repository's own), or null: read only. */
-  write: string | null;
-  /** b64url SHA-256 of the scope's canonical JSON (grantDigest): binds the lists to the seal. */
-  digest: string;
-}
+export type PacksClaim = Packs;
 
 /** The grant's lists, in the body beside the seal. */
 export interface GrantScope {
