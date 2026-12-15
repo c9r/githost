@@ -236,6 +236,18 @@ interface Takeable {
 }
 
 /** A frame on `GET /channel`'s WebSocket. Taking stays idempotent and leased in `slots`. */
+/**
+ * The repositories a narrowed token sees (lib's claims, `token.repos`); null: every one. A line
+ * with no repository (a goal, a message, an account notice) is outside any narrowed scope: a token
+ * limited to some repositories sees only their notifications (design/inbox.md).
+ */
+type RepoScope = readonly number[] | null;
+
+/** `POST /deliveries/take`: what was ready, leased to the taker; empty when nothing is. */
+interface TakeAnswer {
+  readonly deliveries: readonly Takeable[];
+}
+
 type ChannelFrame =
   | { readonly kind: "ready"; readonly deliveries: readonly Takeable[] }
   | { readonly kind: "hello"; readonly pending: number };
@@ -507,6 +519,8 @@ export type {
   SubjectsReadBody,
   Takeable,
   ChannelFrame,
+  RepoScope,
+  TakeAnswer,
   AsleepBody,
   WatchPut,
   Watch,
