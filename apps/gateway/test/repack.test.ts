@@ -4,6 +4,7 @@ import {
   MAX_STREAM_PACKS,
   REPACK_MAX_BYTES,
   reclaimPick,
+  reclaimVerdict,
   repackMax,
   repackPlan,
 } from "../src/packstore";
@@ -200,13 +201,53 @@ describe("reclaimPick (the rewrite's trigger)", () => {
     const packs = [l("a", 100, 10), l("b", 3 * GiB, GiB), l("c", GiB, GiB)];
     expect(reclaimPick(packs, 4 * GiB)).toBe("b");
   });
-  it("then the most duplicated pack once duplication passes half the cap", () => {
+  it("then the most duplicated pack once duplication passes an eighth of the live bytes", () => {
     const packs = [
       l("a", 2 * GiB, 1.5 * GiB),
       l("b", 2 * GiB, 1.4 * GiB),
       l("c", 2 * GiB, 2 * GiB),
     ];
+    // 1.1 GiB duplicated of 4.9 GiB live: over 4.9 / 8, whatever the merge cap.
     expect(reclaimPick(packs, 2 * GiB)).toBe("b");
-    expect(reclaimPick(packs, 4 * GiB)).toBe(undefined);
+    expect(reclaimPick(packs, 64 * GiB)).toBe("b");
+    const under = [l("a", 2 * GiB, 1.8 * GiB), l("c", 2 * GiB, 2 * GiB)];
+    expect(reclaimPick(under, 4 * GiB)).toBe(undefined);
+    expect(reclaimVerdict(under, 4 * GiB).why).toMatch(/^under threshold: /);
+    expect(reclaimVerdict([], 4 * GiB)).toEqual({
+      key: undefined,
+      why: "nothing scanned",
+    });
+  });
+  it("keeps up to the floor's duplication in a small repository, and no more", () => {
+    const MiB = 2 ** 20;
+    const kept = [l("a", 100 * MiB, 100 * MiB), l("b", 60 * MiB, 40 * MiB)];
+    expect(reclaimPick(kept, 4 * GiB)).toBe(undefined);
+    const taken = [l("a", 100 * MiB, 100 * MiB), l("b", 200 * MiB, 120 * MiB)];
+    expect(reclaimPick(taken, 4 * GiB)).toBe("b");
+  });
+  it("in r1's shape (an old 1.2 GB pack, newer packs over half live that repeat part of it), converges to 9/8 of the content", () => {
+    // r1 on the dogfood: 2.46 GB stored. Under the old trigger (rMax / 2 = 2 GiB of duplication)
+    // none of this was taken; under max(live / 8, 64 MiB) the newer packs are, the most duplicated
+    // first, until what's left is under the threshold.
+    const G = 1e9;
+    let packs = [
+      l("old", 1.2 * G, 1.2 * G),
+      ...Array.from({ length: 6 }, (_, i) =>
+        l(`new${i}`, 0.21 * G, (0.11 + i * 0.001) * G),
+      ),
+    ];
+    expect(packs.reduce((a, p) => a + p.bytes, 0)).toBeCloseTo(2.46 * G);
+    const content = packs.reduce((a, p) => a + p.live, 0);
+    let rewrites = 0;
+    for (;;) {
+      const k = reclaimPick(packs, 4 * GiB);
+      if (k === undefined) break;
+      rewrites++;
+      packs = packs.map((p) => (p.key === k ? l(k, p.live, p.live) : p));
+    }
+    expect(rewrites).toBeGreaterThan(0);
+    expect(packs.reduce((a, p) => a + p.bytes, 0)).toBeLessThanOrEqual(
+      content * (9 / 8),
+    );
   });
 });

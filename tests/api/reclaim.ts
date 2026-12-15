@@ -589,6 +589,26 @@ async function main() {
           !(await cloneHolds(name, rita, a)),
           "a clone no longer holds what only a kept tip reached",
         );
+        // The measurement: what it stores against what it holds, and why reclaim rests.
+        const state = await ok<{
+          packs_total: number;
+          bytes_total: number;
+          live_total: number | null;
+          scanned_at: string | null;
+          why: string;
+        }>("GET", `/api/admin/repos/${name}/reclaim`);
+        eq(state.packs_total, packsAfter, "every live pack counted");
+        expect(state.scanned_at !== null, "scanned");
+        expect(
+          state.live_total !== null && state.live_total <= state.bytes_total,
+          `live ${String(state.live_total)} of ${state.bytes_total} stored`,
+        );
+        expect(
+          /^(under threshold|nothing scanned|next rewrites|a rewrite)/.test(
+            state.why,
+          ),
+          `why: ${state.why}`,
+        );
       },
     );
 
