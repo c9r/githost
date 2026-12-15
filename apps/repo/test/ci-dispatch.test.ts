@@ -13,7 +13,7 @@ import { importIssuerKeys, openClaims } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
 import type * as Dispatch from "../src/ci/ci-dispatch.ts";
-import type { LogPut } from "../src/ci/ci-service.ts";
+import type { LogGet, LogPut } from "../src/ci/ci-service.ts";
 import * as CiControlOps from "../src/ci/ci-control-ops.ts";
 import * as CiDispatchOps from "../src/ci/ci-dispatch-ops.ts";
 import * as CiDispatchSql from "../src/ci/ci-dispatch-sql.ts";
@@ -1383,6 +1383,99 @@ describe("job logs", () => {
       ).status,
     ).toBe(403);
     expect(puts).toHaveLength(1);
+  });
+
+  it("RepoService downloads a stored log whole, streamed with its length, to readers only", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const stored = new Map<string, Uint8Array>();
+    const logPut: LogPut = async (_access, req, log) => {
+      const bytes = new Uint8Array(await new Response(log).arrayBuffer());
+      stored.set(req.key, bytes);
+      return { key: req.key, bytes: bytes.byteLength };
+    };
+    const gets: string[] = [];
+    const logGet: LogGet = async (_access, req) => {
+      gets.push(req.key);
+      const bytes = stored.get(req.key);
+      if (bytes === undefined)
+        throw new HttpError({ status: 404, message: req.key });
+      return {
+        body: new Response(bytes).body as ReadableStream<Uint8Array>,
+        size: bytes.byteLength,
+      };
+    };
+    const ports = { logPut, logGet };
+    const download = (authorization: string | null) =>
+      handleRepoService(
+        new Request(
+          "https://repo/ci/" +
+            String(w.repoId) +
+            "/jobs/" +
+            String(r.build) +
+            "/log",
+          {
+            headers: authorization === null ? {} : { authorization },
+          },
+        ),
+        env,
+        ports,
+      );
+    const ownerSeal =
+      "Bearer " +
+      (await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          kind: "user",
+          id: OWNER,
+          login: "acme",
+          owner: null,
+          chain: [],
+          token: null,
+          grantVersion: null,
+          session: null,
+        },
+      }));
+    // No log yet: 404, and the engine isn't asked.
+    expect((await download(ownerSeal)).status).toBe(404);
+    expect(gets).toEqual([]);
+    const text = "step 1\nstep 2 \u2713\n";
+    const sent = new TextEncoder().encode(text);
+    const up = await handleRepoService(
+      new Request(
+        "https://repo/ci/" +
+          String(w.repoId) +
+          "/dispatches/" +
+          r.id +
+          "/jobs/" +
+          String(r.build) +
+          "/log",
+        {
+          method: "POST",
+          headers: {
+            authorization: "Bearer " + r.seal,
+            "content-length": String(sent.byteLength),
+          },
+          body: sent,
+        },
+      ),
+      env,
+      ports,
+    );
+    expect(up.status, await up.clone().text()).toBe(200);
+    // The owner gets it whole, with its length; the engine is asked once, for the job's own key.
+    const res = await download(ownerSeal);
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(res.headers.get("content-length")).toBe(String(sent.byteLength));
+    expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(await res.text()).toBe(text);
+    expect(gets).toEqual([
+      "ci/r" + String(w.repoId) + "/logs/" + String(r.build),
+    ]);
+    // A private repository's log isn't anyone's: an anonymous caller is refused before the engine.
+    expect((await download(null)).status).not.toBe(200);
+    expect(gets).toHaveLength(1);
   });
 
   it("grants the runner its job's one log key, records it stored, and reads it a bounded range at a time", async () => {
