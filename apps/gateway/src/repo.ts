@@ -2511,6 +2511,45 @@ export class Repo extends CountedDurableObject<Env> {
     return { ...v, commentIds };
   }
 
+  /**
+   * An issue file's comments [offset, offset + limit), read through its conversation's pages
+   * (50 a page), with their ids and the true total. Reads at most MAX_FILE_COMMENTS deep: the
+   * route refuses a page past it. Null when the number names no issue file. DO SQL only.
+   */
+  numberedIssueComments(
+    n: number,
+    offset: number,
+    limit: number,
+  ): {
+    entries: conv.Entry[];
+    ids: Record<string, number>;
+    total: number;
+  } | null {
+    record.recordFirst(this.sql);
+    const path = record.numberedFile(this.sql, n);
+    if (path === null) return null;
+    const want = Math.min(offset + limit, record.MAX_FILE_COMMENTS);
+    const comments: conv.Entry[] = [];
+    let cursor: string | null = "";
+    let total = 0;
+    while (cursor !== null && comments.length < want) {
+      const v = convRead.readConversation(
+        this.sql,
+        { kind: "file", path },
+        cursor,
+      );
+      if (v === null)
+        return cursor === "" ? null : { entries: [], ids: {}, total };
+      if (cursor === "") total = v.count;
+      comments.push(...(cursor === "" ? v.entries.slice(1) : v.entries));
+      cursor = v.next;
+    }
+    const entries = comments.slice(offset, want);
+    const ids: Record<string, number> = {};
+    for (const e of entries) ids[e.id] = record.commentFileId(this.sql, e.id);
+    return { entries, ids, total };
+  }
+
   /** The id of the comment file at `path` (record.ts commentFileId): given now if it has none. DO SQL only. */
   async commentFileId(path: string): Promise<number> {
     return record.commentFileId(this.sql, path);
@@ -6207,6 +6246,8 @@ export class Repo extends CountedDurableObject<Env> {
     n: number,
     include: {
       reviews?: { page: number; perPage: number } | undefined;
+      /** Each reviewer's latest review that isn't a comment (pulls/store.ts latestVerdicts). */
+      latest?: boolean | undefined;
       reviewComments?: { page: number; perPage: number } | undefined;
       /** The pull's conversation comments (the issues store's, as GET …/issues/:n/comments). */
       comments?: { perPage: number } | undefined;
@@ -6246,6 +6287,9 @@ export class Repo extends CountedDurableObject<Env> {
               include.reviews.perPage,
             ),
           }
+        : {}),
+      ...(include.latest === true
+        ? { latest: pulls.latestVerdicts(this.sql, n) }
         : {}),
       // The pull request page's review comments (GET …/pulls/:n/page), in the same call.
       ...(include.reviewComments !== undefined

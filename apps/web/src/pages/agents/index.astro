@@ -24,8 +24,10 @@ const { api } = Astro.locals;
 const orgs = ((await api.myOrgs().catch(() => [])) as { org: string }[]).map((o) => o.org);
 const asked = Astro.url.searchParams.get("org");
 const org = asked && orgs.some((o) => o.toLowerCase() === asked.toLowerCase()) ? orgs.find((o) => o.toLowerCase() === asked.toLowerCase())! : null;
-const [people, recent, started] = await Promise.all([
-  api.agents(org ?? undefined),
+// A page of identities (the API's page): past it, the counts say "+" and the page links the next.
+const after = Astro.url.searchParams.get("after") ?? undefined;
+const [{ items: people, next }, recent, started] = await Promise.all([
+  api.agentsPage(org ?? undefined, after),
   api.events({ last: 200 }).catch((): EventPage => ({ events: [], cursor: "" })),
   // The agents you (or the org) started carry their compact session state: running, asleep,
   // unreachable. One call; anyone else's agents show none.
@@ -83,7 +85,7 @@ const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.r
     )}
     {groups.map((g) => (
       <section aria-labelledby={`${g.id}-h`} class="ag-sec">
-        <h2 id={`${g.id}-h`} class="ag-h">{g.title} <span class="ag-n">{g.list.length}</span></h2>
+        <h2 id={`${g.id}-h`} class="ag-h">{g.title} <span class="ag-n">{g.list.length}{next !== null ? "+" : ""}</span></h2>
         {g.list.length === 0 ? <Blankslate icon={g.icon} title={g.none} level={3}>{g.why}</Blankslate> : (
           <ul class="ag-sheet">
             {g.list.map((p) => (
@@ -118,9 +120,16 @@ const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.r
         )}
       </section>
     ))}
+    {(next !== null || after !== undefined) && (
+      <nav class="ag-pages" aria-label="Pages of agents and users">
+        {after !== undefined && <a href={`/agents${org !== null ? `?org=${encodeURIComponent(org)}` : ""}`}>First page</a>}
+        {next !== null && <a href={`/agents?${new URLSearchParams({ ...(org !== null ? { org } : {}), after: next }).toString()}`}>Next page</a>}
+      </nav>
+    )}
   </div>
 </Layout>
 <style>
+  .ag-pages { display: flex; gap: var(--space-4); justify-content: center; }
   .ag {
     display: flex;
     flex-direction: column;

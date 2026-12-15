@@ -501,6 +501,8 @@ export interface Runner {
     doneAt: number | null;
     error: string | null;
   }[];
+  /** There are more jobs than `jobs` (the newest) shows. */
+  jobsTruncated: boolean;
 }
 
 export function runnerOf(r: Json): Runner {
@@ -528,6 +530,7 @@ export function runnerOf(r: Json): Runner {
       bytes: Number(f.bytes ?? 0),
       at: time(f.at),
     })),
+    jobsTruncated: r.jobs_truncated === true,
     jobs: arr(r.jobs).map((j) => {
       const result = (
         typeof j.result === "object" && j.result !== null ? j.result : {}
