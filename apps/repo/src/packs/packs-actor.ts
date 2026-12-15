@@ -308,8 +308,8 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
   },
   "packs/reclaim": {
     kind: "must-not-be-lost",
-    why: "Reclaim's next step (a scan, or a rewrite of the pack it picked): how a pushed-away object leaves storage. Lost, its mark stays set and nothing sends it again until the next deletion or forced update. Its one call starts the Container job; a failed start is recorded and retried by itself, never thrown.",
-    cost: 1,
+    why: "Reclaim's next step (a scan, or a rewrite of the pack it picked): how a pushed-away object leaves storage. Lost, its mark stays set and nothing sends it again until the next deletion or forced update. Two calls: the job's roots stored (EngineService put), then the Container job started; a failed start is recorded and retried by itself, never thrown.",
+    cost: 2,
   },
   "packs/index": {
     kind: "may-be-dropped",
