@@ -18,5 +18,8 @@
   "exports": {
     "./contract": "./src/contract.ts",
     "./client": "./src/client.ts"
+  },
+  "dependencies": {
+    "@githost/lib": "workspace:*"
   }
 }

@@ -12,5 +12,8 @@
     "cf": "catalog:",
     "typescript": "catalog:",
     "wrangler": "catalog:"
+  },
+  "dependencies": {
+    "@githost/lib": "workspace:*"
   }
 }
