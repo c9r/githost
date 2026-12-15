@@ -10,7 +10,7 @@
 
 import * as RunnerClient from "@githost/auth/runner-client";
 import type * as AuthRunner from "@githost/auth/runner";
-import { namedByIds } from "@githost/directory/read";
+import { MAX_LOOKUP, namedByIds } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as RunnerQueueClient from "@githost/repo/runner-queue";
 import type { Runner } from "../sessions";
@@ -53,7 +53,7 @@ function runnerOf(
   };
 }
 
-/** The owner's runners, by name. A revoked runner is gone from the list. */
+/** The owner's runners. A revoked runner is gone from the list. */
 export async function listRunners(
   s: Services,
   owner: RunnersOwner,
@@ -64,10 +64,10 @@ export async function listRunners(
       accountId: owner.id,
     });
   });
+  // In auth's order, by name then id, as the gateway listed them.
   return list.runners
     .filter((r) => r.revokedAt === null)
-    .map((r) => runnerOf(r, owner.login, null))
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    .map((r) => runnerOf(r, owner.login, null));
 }
 
 /** One of the owner's runners with what it last reported; 404 (HttpError) when it isn't theirs. */
@@ -100,11 +100,14 @@ export async function loadRunner(
       type: "not-found",
       message: "Not Found",
     });
+  // The directory names at most MAX_LOOKUP at once: a busy runner's ids past that go unnamed.
   const ids = [
-    row.createdBy,
-    ...view.sessions.map((x) => x.agentId),
-    ...view.jobs.map((j) => j.agentId),
-  ];
+    ...new Set([
+      row.createdBy,
+      ...view.sessions.map((x) => x.agentId),
+      ...view.jobs.map((j) => j.agentId),
+    ]),
+  ].slice(0, MAX_LOOKUP);
   s.budget.spend("directory names by id");
   const named = await namedByIds(await s.directory(), ids);
   const name = (id: number): string =>
