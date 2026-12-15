@@ -153,11 +153,7 @@ const RULES: readonly Rule[] = [
     suites: ["ui"],
   },
   {
-    paths: [
-      "tests/selfhost/",
-      "scripts/selfhost.ts",
-      "scripts/selfhost/",
-    ],
+    paths: ["tests/selfhost/", "scripts/selfhost.ts", "scripts/selfhost/"],
     suites: ["selfhost"],
   },
   { paths: ["scripts/backup.ts"], suites: ["upgrade", "api"] },
