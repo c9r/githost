@@ -234,8 +234,13 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       return again.kind === "viewer" ? again.seal : null;
     },
   });
-  // A page still written against the gateway's API isn't served yet (lib/pending-pages.ts).
-  if (pendingPage(ctx.routePattern)) {
+  // A page still written against the gateway's API isn't served yet (lib/pending-pages.ts). A
+  // stranger at / gets the front page (below), which is its own route.
+  const strangerAtRoot =
+    ctx.locals.me === null &&
+    path === "/" &&
+    (ctx.request.method === "GET" || ctx.request.method === "HEAD");
+  if (!strangerAtRoot && pendingPage(ctx.routePattern)) {
     const res = await status("/404");
     // Which page isn't ported yet, for whoever is looking (and ui.test.ts, which skips it).
     res.headers.set("x-githost-pending", ctx.routePattern);
@@ -293,10 +298,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     ctx.locals.services.signInInfo().catch(() => undefined);
   }
   // Signed out at /: the instance's public front page (pages/-/front.astro, under "-", which no login can be), served at / itself.
-  const front =
-    ctx.locals.me === null &&
-    path === "/" &&
-    (ctx.request.method === "GET" || ctx.request.method === "HEAD");
+  const front = strangerAtRoot;
   // Signed out, /search?repo=…: the header's scope, which only redirects to that repository's own
   // search (no call), where the repository's read applies. Unscoped search stays behind sign-in.
   const scopedSearch =

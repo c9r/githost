@@ -41,7 +41,12 @@ async function readRepos(
     await callReads(
       access,
       "GET",
-      "/reads/repos" + query({ cursor: q.cursor, limit: q.limit }),
+      "/reads/repos" +
+        query({
+          sort: q.sort === "updated" ? q.sort : null,
+          cursor: q.cursor,
+          limit: q.limit,
+        }),
     )
   ).json<Reads.ReposAnswer>();
 }
@@ -59,6 +64,8 @@ async function readReviews(
         query({
           filter: q.filter,
           state: q.state,
+          kind: q.kind,
+          repoId: q.repoId,
           cursor: q.cursor,
           limit: q.limit,
         }),
@@ -81,6 +88,8 @@ async function readEvents(
           limit: q.limit,
           after: q.after,
           wait: q.wait === 0 ? null : q.wait,
+          repoId: q.repoId,
+          actorId: q.actorId,
         }),
     )
   ).json<Reads.EventsAnswer>();

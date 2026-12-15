@@ -635,10 +635,13 @@ const AGENT: Principal = {
 
 /** A fixture's caller as auth signs it: its session claim on the agent's seal, or for its id. */
 async function authClaim(caller: Caller): Promise<string> {
-  if (caller.kind !== "service" || caller.for !== "agent")
+  if (
+    caller.kind !== "service" ||
+    (caller.on !== "agent" && caller.for !== "agent")
+  )
     throw new Error("the code fixtures' callers are auth's, for the agent");
   const acting =
-    caller.on === true
+    caller.on === "agent"
       ? {
           on: await testSeal({
             iss: "auth",

@@ -1,0 +1,428 @@
+// The ci aspect's workflows, runs and a run's jobs (migrations/ci/0002-runs.sql). A job is a ci_checks
+// row of kind `job`, written through CiSql.insertCheck so the newest per name at its head counts as a
+// check does. Every read is bounded: by primary key, by one index range, or by RUN_WINDOW index entries.
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
+import type { SqlStorage } from "@cloudflare/workers-types";
+import type * as Repo from "../repo/repo.ts";
+import type * as Ci from "./ci.ts";
+import * as CiSql from "./ci-sql.ts";
+
+/** The most index entries one runs page walks when it filters by more than one key. */
+const RUN_WINDOW = 1000;
+
+/** A job page's most jobs (GitHub's 256 jobs per workflow run fit in three). */
+const MAX_JOBS_PAGE = 100;
+
+const STATUSES: readonly string[] = [
+  "queued",
+  "in_progress",
+  "completed",
+  "waiting",
+  "requested",
+  "pending",
+];
+
+type WorkflowRow = {
+  readonly workflowId: number;
+  readonly path: string;
+  readonly name: string;
+  readonly state: "active" | "disabled_manually";
+  readonly createdAt: number;
+  readonly updatedAt: number;
+};
+
+const WORKFLOW_COLUMNS =
+  "workflow_id AS workflowId, path, name, state, created_at AS createdAt, updated_at AS updatedAt";
+
+const fromWorkflowRow = (repoId: number, r: WorkflowRow): Ci.WorkflowVal => ({
+  repoId,
+  ...r,
+});
+
+/** What a workflow is when a run first comes from it: its file and its `name:`. */
+interface WorkflowInsert {
+  readonly path: string;
+  readonly name: string;
+}
+
+/** The workflow at `path`, made the first time a run comes from it; its name follows the file. */
+function registerWorkflow(
+  sql: SqlStorage,
+  repoId: number,
+  w: WorkflowInsert,
+  now: number,
+): Ci.WorkflowVal {
+  const row = sql
+    .exec<WorkflowRow>(
+      "INSERT INTO ci_workflows (path, name, created_at, updated_at) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT (path) DO UPDATE SET name = excluded.name, " +
+        "updated_at = CASE WHEN ci_workflows.name = excluded.name THEN ci_workflows.updated_at " +
+        "ELSE excluded.updated_at END RETURNING " +
+        WORKFLOW_COLUMNS,
+      w.path,
+      w.name,
+      now,
+      now,
+    )
+    .one();
+  return fromWorkflowRow(repoId, row);
+}
+
+function selectWorkflow(
+  sql: SqlStorage,
+  repoId: number,
+  workflowId: number,
+): Ci.WorkflowVal | undefined {
+  const row = sql
+    .exec<WorkflowRow>(
+      "SELECT " + WORKFLOW_COLUMNS + " FROM ci_workflows WHERE workflow_id = ?",
+      workflowId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromWorkflowRow(repoId, row);
+}
+
+/** Workflows by id after `after`, at most `limit`. */
+function selectWorkflows(
+  sql: SqlStorage,
+  repoId: number,
+  after: number,
+  limit: number,
+): Ci.WorkflowVal[] {
+  return sql
+    .exec<WorkflowRow>(
+      "SELECT " +
+        WORKFLOW_COLUMNS +
+        " FROM ci_workflows WHERE workflow_id > ? ORDER BY workflow_id LIMIT ?",
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => fromWorkflowRow(repoId, r));
+}
+
+type RunRow = {
+  readonly runId: number;
+  readonly workflowId: number;
+  readonly workflowPath: string;
+  readonly workflowName: string;
+  readonly runNumber: number;
+  readonly attempt: number;
+  readonly title: string | null;
+  readonly event: string;
+  readonly headOid: string;
+  readonly headBranch: string | null;
+  readonly actorId: number;
+  readonly actorOwnerId: number | null;
+  readonly triggeringActorId: number;
+  readonly triggeringActorOwnerId: number | null;
+  readonly status: Ci.Status;
+  readonly conclusion: Ci.Conclusion | null;
+  readonly suiteId: number;
+  readonly cancelRequested: number;
+  readonly approvedById: number | null;
+  readonly approvedByOwnerId: number | null;
+  readonly approvedAt: number | null;
+  readonly noSecrets: string | null;
+  readonly pulls: string;
+  readonly version: number;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly startedAt: number;
+};
+
+const RUN_COLUMNS =
+  "r.run_id AS runId, r.workflow_id AS workflowId, w.path AS workflowPath, w.name AS workflowName, " +
+  "r.run_number AS runNumber, r.attempt AS attempt, r.title AS title, r.event AS event, " +
+  "r.head_oid AS headOid, r.head_branch AS headBranch, r.actor_id AS actorId, " +
+  "r.actor_owner_id AS actorOwnerId, r.triggering_actor_id AS triggeringActorId, " +
+  "r.triggering_actor_owner_id AS triggeringActorOwnerId, r.status AS status, " +
+  "r.conclusion AS conclusion, r.suite_id AS suiteId, r.cancel_requested AS cancelRequested, " +
+  "r.approved_by_id AS approvedById, r.approved_by_owner_id AS approvedByOwnerId, " +
+  "r.approved_at AS approvedAt, r.no_secrets AS noSecrets, r.pulls AS pulls, r.version AS version, r.created_at AS createdAt, " +
+  "r.updated_at AS updatedAt, r.started_at AS startedAt";
+
+const RUN_FROM =
+  " FROM ci_runs r JOIN ci_workflows w ON w.workflow_id = r.workflow_id";
+
+const numbers = (json: string): number[] => {
+  const v: unknown = JSON.parse(json);
+  return Array.isArray(v)
+    ? v.filter((x): x is number => typeof x === "number")
+    : [];
+};
+
+function fromRunRow(repoId: number, r: RunRow): Ci.RunVal {
+  return {
+    repoId,
+    runId: r.runId,
+    version: String(r.version),
+    workflowId: r.workflowId,
+    workflowPath: r.workflowPath,
+    workflowName: r.workflowName,
+    runNumber: r.runNumber,
+    attempt: r.attempt,
+    title: r.title,
+    event: r.event,
+    headOid: r.headOid,
+    headBranch: r.headBranch,
+    actor: { accountId: r.actorId, ownerId: r.actorOwnerId },
+    triggeringActor: {
+      accountId: r.triggeringActorId,
+      ownerId: r.triggeringActorOwnerId,
+    },
+    status: r.status,
+    conclusion: r.conclusion,
+    suiteId: r.suiteId,
+    cancelRequested: r.cancelRequested !== 0,
+    approved:
+      r.approvedById === null || r.approvedAt === null
+        ? null
+        : {
+            by: { accountId: r.approvedById, ownerId: r.approvedByOwnerId },
+            at: r.approvedAt,
+          },
+    // Dispatch joins with ci_dispatches in its own migration.
+    dispatch: null,
+    pulls: numbers(r.pulls),
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+    startedAt: r.startedAt,
+  };
+}
+
+/** What a new run is: its workflow, what triggered it and where, and who. */
+interface RunInsert {
+  readonly workflowId: number;
+  readonly title: string | null;
+  readonly event: string;
+  readonly headOid: Repo.Oid;
+  readonly headBranch: string | null;
+  readonly actor: Repo.Actor;
+  readonly triggeringActor: Repo.Actor;
+  readonly status: Ci.Status;
+  readonly pulls: readonly number[];
+}
+
+/** A run, its suite, and its number: the workflow's next. */
+function insertRun(
+  sql: SqlStorage,
+  repoId: number,
+  run: RunInsert,
+  now: number,
+): Ci.RunVal {
+  const { suiteId } = sql
+    .exec<{ suiteId: number }>(
+      "INSERT INTO ci_suites (head_oid, head_branch, creator_id, creator_owner_id, created_at, updated_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?) RETURNING suite_id AS suiteId",
+      run.headOid,
+      run.headBranch,
+      run.actor.accountId,
+      run.actor.ownerId,
+      now,
+      now,
+    )
+    .one();
+  const { runId } = sql
+    .exec<{ runId: number }>(
+      "INSERT INTO ci_runs (workflow_id, run_number, title, event, head_oid, head_branch, actor_id, " +
+        "actor_owner_id, triggering_actor_id, triggering_actor_owner_id, status, suite_id, pulls, created_at, " +
+        "updated_at, started_at) VALUES (?1, (SELECT COALESCE(MAX(run_number), 0) + 1 FROM ci_runs " +
+        "WHERE workflow_id = ?1), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13) " +
+        "RETURNING run_id AS runId",
+      run.workflowId,
+      run.title,
+      run.event,
+      run.headOid,
+      run.headBranch,
+      run.actor.accountId,
+      run.actor.ownerId,
+      run.triggeringActor.accountId,
+      run.triggeringActor.ownerId,
+      run.status,
+      suiteId,
+      JSON.stringify(run.pulls),
+      now,
+    )
+    .one();
+  sql.exec(
+    "UPDATE ci_suites SET run_id = ? WHERE suite_id = ?",
+    runId,
+    suiteId,
+  );
+  const made = selectRun(sql, repoId, runId);
+  if (made === undefined) throw new Error("run missing after insert");
+  return made;
+}
+
+function selectRun(
+  sql: SqlStorage,
+  repoId: number,
+  runId: number,
+): Ci.RunVal | undefined {
+  const row = sql
+    .exec<RunRow>(
+      "SELECT " + RUN_COLUMNS + RUN_FROM + " WHERE r.run_id = ?",
+      runId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromRunRow(repoId, row);
+}
+
+/** GET /ci/runs' filters, each optional. `status` is a status or a conclusion, as GitHub's. */
+interface RunFilter {
+  readonly workflowId?: number | undefined;
+  readonly headOid?: Repo.Oid | undefined;
+  readonly branch?: string | undefined;
+  readonly event?: string | undefined;
+  readonly status?: Ci.Status | Ci.Conclusion | undefined;
+}
+
+/** One filter's column, its index, and its value. */
+interface RunKey {
+  readonly column: string;
+  readonly index: string;
+  readonly value: string | number;
+}
+
+/** The filters as keys, most selective first: the first leads the walk through its index. */
+function runKeys(f: RunFilter): RunKey[] {
+  const keys: RunKey[] = [];
+  if (f.workflowId !== undefined)
+    keys.push({
+      column: "workflow_id",
+      index: "ci_runs_workflow",
+      value: f.workflowId,
+    });
+  if (f.headOid !== undefined)
+    keys.push({ column: "head_oid", index: "ci_runs_head", value: f.headOid });
+  if (f.branch !== undefined)
+    keys.push({
+      column: "head_branch",
+      index: "ci_runs_branch",
+      value: f.branch,
+    });
+  if (f.event !== undefined)
+    keys.push({ column: "event", index: "ci_runs_event", value: f.event });
+  if (f.status !== undefined)
+    keys.push(
+      STATUSES.includes(f.status)
+        ? { column: "status", index: "ci_runs_status", value: f.status }
+        : {
+            column: "conclusion",
+            index: "ci_runs_conclusion",
+            value: f.status,
+          },
+    );
+  return keys;
+}
+
+/**
+ * Runs newest first, before run `before` (a page's cursor), at most `limit`. The first filter walks
+ * its index; any others filter a window of at most RUN_WINDOW of its entries. When a window ends
+ * before the page fills, the page is short and its `next` continues after the window, so a page never
+ * reads more than RUN_WINDOW rows however few of them match.
+ */
+function selectRuns(
+  sql: SqlStorage,
+  repoId: number,
+  f: RunFilter,
+  before: number | null,
+  limit: number,
+): Repo.Page<Ci.RunVal> {
+  const [lead, ...rest] = runKeys(f);
+  const below = before ?? Number.MAX_SAFE_INTEGER;
+  const window = rest.length === 0 ? limit : RUN_WINDOW;
+  const leadSql =
+    lead === undefined
+      ? "SELECT run_id FROM ci_runs WHERE run_id < ? ORDER BY run_id DESC LIMIT ?"
+      : "SELECT run_id FROM ci_runs INDEXED BY " +
+        lead.index +
+        " WHERE " +
+        lead.column +
+        " = ? AND run_id < ? ORDER BY run_id DESC LIMIT ?";
+  const leadArgs: (string | number)[] =
+    lead === undefined ? [below, window] : [lead.value, below, window];
+  const restSql = rest.map((k) => " AND r." + k.column + " = ?").join("");
+  const rows = sql
+    .exec<RunRow>(
+      "SELECT " +
+        RUN_COLUMNS +
+        " FROM (" +
+        leadSql +
+        ") x JOIN ci_runs r ON r.run_id = x.run_id JOIN ci_workflows w ON w.workflow_id = r.workflow_id" +
+        " WHERE 1 = 1" +
+        restSql +
+        " ORDER BY r.run_id DESC LIMIT ?",
+      ...leadArgs,
+      ...rest.map((k) => k.value),
+      limit,
+    )
+    .toArray();
+  const items = rows.map((r) => fromRunRow(repoId, r));
+  const last = items.at(-1);
+  if (items.length === limit && last !== undefined)
+    return { items, next: String(last.runId) };
+  if (rest.length === 0) return { items, next: null };
+  const walked = sql
+    .exec<{ n: number; low: number | null }>(
+      "SELECT COUNT(*) AS n, MIN(run_id) AS low FROM (" + leadSql + ")",
+      ...leadArgs,
+    )
+    .one();
+  return {
+    items,
+    next:
+      walked.n === window && walked.low !== null ? String(walked.low) : null,
+  };
+}
+
+/** A run's jobs at `attempt`, in the order they were made, after job `after`, at most `limit`. */
+function selectJobs(
+  sql: SqlStorage,
+  repoId: number,
+  runId: number,
+  attempt: number,
+  after: number,
+  limit: number,
+): Ci.CheckVal[] {
+  return sql
+    .exec<CiSql.CheckRow>(
+      "SELECT " +
+        CiSql.CHECK_COLUMNS +
+        " FROM ci_checks c" +
+        CiSql.CHECK_RUN_JOIN +
+        " WHERE c.run_id = ? AND c.attempt = ? AND c.check_id > ? ORDER BY c.check_id LIMIT ?",
+      runId,
+      attempt,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => CiSql.fromCheckRow(repoId, r));
+}
+
+/** A workflow job by id: undefined for an app's check run, which isn't a job. */
+function selectJob(
+  sql: SqlStorage,
+  repoId: number,
+  jobId: number,
+): Ci.CheckVal | undefined {
+  const found = CiSql.selectCheck(sql, repoId, jobId);
+  return found?.kind === "job" ? found : undefined;
+}
+
+export type { WorkflowInsert, RunInsert, RunFilter };
+export {
+  RUN_WINDOW,
+  MAX_JOBS_PAGE,
+  registerWorkflow,
+  selectWorkflow,
+  selectWorkflows,
+  insertRun,
+  selectRun,
+  selectRuns,
+  selectJobs,
+  selectJob,
+};

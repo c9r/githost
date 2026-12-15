@@ -229,13 +229,13 @@ const CALLS = {
     const ref = refOf(f);
     return AgentsClient.setCreator(access, ref, f.body);
   },
-  "PUT /agents/revoked": (
-    f: Fixture<Agents.RevokedMark, unknown>,
+  "PUT /agents/listed": (
+    f: Fixture<Agents.ListedMark, unknown>,
     sent: Sent[],
   ) => {
     const access = account(f, sent);
     const ref = refOf(f);
-    return AgentsClient.markAgentRevoked(access, ref, f.body);
+    return AgentsClient.markAgentListed(access, ref, f.body);
   },
   "POST /tree/children": (
     f: Fixture<Agents.ChildBody, unknown>,
@@ -244,6 +244,14 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return AgentsClient.addChild(access, ref, f.body);
+  },
+  "POST /tree/rechain": (
+    f: Fixture<Agents.RechainBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.rechainAgent(access, ref, f.body);
   },
   "DELETE /tree/children/:id": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
@@ -334,6 +342,11 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return SessionClient.getSession(access, ref);
+  },
+  "GET /session/reach": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.getReach(access, ref);
   },
   "GET /session/list": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);

@@ -9,6 +9,7 @@ import { matchRoute } from "../src/route-guard.ts";
 import * as Routes from "../src/routes.ts";
 import type { Caller, Fixture } from "./fixtures/fixture.ts";
 import { CI_FIXTURES } from "./fixtures/ci.ts";
+import { CI_RUN_FIXTURES } from "./fixtures/ci-runs.ts";
 import { CODE_FIXTURES } from "./fixtures/code.ts";
 import { PROTECTION_FIXTURES } from "./fixtures/protection.ts";
 import { COMMITS_FIXTURES } from "./fixtures/commits.ts";
@@ -27,6 +28,7 @@ const OBJECT_FIXTURES: Readonly<
     ...Object.values(REPO_FIXTURES),
     ...Object.values(COLLAB_FIXTURES),
     ...Object.values(CI_FIXTURES),
+    ...Object.values(CI_RUN_FIXTURES),
     ...Object.values(PROTECTION_FIXTURES),
     ...Object.values(COMMITS_FIXTURES),
   ],

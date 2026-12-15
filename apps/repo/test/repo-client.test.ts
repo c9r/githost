@@ -3,6 +3,7 @@
 
 import { describe, it } from "vitest";
 import type { DomainStub } from "@githost/lib/domain-fetch";
+import * as RefsClient from "../src/refs/refs-client.ts";
 import * as RepoClient from "../src/repo/repo-client.ts";
 import type { CollabAccess } from "../src/issues/issues-client.ts";
 import { replay } from "./client-replay.ts";
@@ -17,6 +18,23 @@ interface Case {
 const R = REPOS.personRepo;
 
 const CASES: readonly Case[] = [
+  {
+    f: F.aReaderPagesTheHistory,
+    call: (a) => RefsClient.logBefore(a, R, { limit: 1 }),
+  },
+  {
+    f: F.webListsOneRefsKeptTips,
+    call: (a) =>
+      RefsClient.listKept(a, R, { ref: "refs/heads/topic", limit: 30 }),
+  },
+  {
+    f: F.webListsDeletedBranches,
+    call: (a) => RefsClient.listDeleted(a, R, { limit: 30 }),
+  },
+  {
+    f: F.aWriterRestoresABranch,
+    call: (a) => RefsClient.restoreKept(a, R, 3, {}),
+  },
   {
     f: F.anyoneReadsAPublicRepository,
     call: (a) => RepoClient.get(a, R),

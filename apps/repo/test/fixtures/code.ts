@@ -22,8 +22,8 @@ const onAgent = {
   kind: "service",
   iss: "auth",
   purpose: "session",
-  for: "agent",
-  on: true,
+  for: null,
+  on: "agent",
 } as const;
 
 const programFiles = {

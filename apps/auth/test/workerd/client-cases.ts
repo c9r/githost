@@ -437,9 +437,13 @@ const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
     f: AgentsF.child,
     call: (sent) => CALLS["POST /tree/children"](AgentsF.child, sent),
   },
-  markRevoked: {
-    f: AgentsF.markRevoked,
-    call: (sent) => CALLS["PUT /agents/revoked"](AgentsF.markRevoked, sent),
+  rechain: {
+    f: AgentsF.rechain,
+    call: (sent) => CALLS["POST /tree/rechain"](AgentsF.rechain, sent),
+  },
+  markListed: {
+    f: AgentsF.markListed,
+    call: (sent) => CALLS["PUT /agents/listed"](AgentsF.markListed, sent),
   },
   code: {
     f: AgentsF.code,
@@ -515,6 +519,14 @@ const RUNNER_CASES: Readonly<Record<keyof typeof RunnerF, Case>> = {
 };
 
 const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
+  reach: {
+    f: SessionF.reach,
+    call: (sent) => CALLS["GET /session/reach"](SessionF.reach, sent),
+  },
+  reachStranger: {
+    f: SessionF.reachStranger,
+    call: (sent) => CALLS["GET /session/reach"](SessionF.reachStranger, sent),
+  },
   start: {
     f: SessionF.start,
     call: (sent) => CALLS["POST /session"](SessionF.start, sent),

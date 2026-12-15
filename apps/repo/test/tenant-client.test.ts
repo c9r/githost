@@ -71,6 +71,16 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.anInboxAsksWhoCanDoWhat,
     call: (a) => TenantClient.roles(a, org, F.anInboxAsksWhoCanDoWhat.body),
   },
+  apiReachSeesWhatItsViewerMay: {
+    f: F.apiReachSeesWhatItsViewerMay,
+    call: (a) =>
+      TenantClient.roles(a, org, F.apiReachSeesWhatItsViewerMay.body),
+  },
+  apiReachLearnsNothingForAStranger: {
+    f: F.apiReachLearnsNothingForAStranger,
+    call: (a) =>
+      TenantClient.roles(a, org, F.apiReachLearnsNothingForAStranger.body),
+  },
   acceptanceGrantsWritersAndReaders: {
     f: F.acceptanceGrantsWritersAndReaders,
     call: (a) =>
@@ -88,6 +98,7 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         cursor: null,
         limit: 10,
         actorId: null,
+        repoId: null,
       }),
   },
   aMemberAsksWhoCanBeAssigned: {
@@ -105,6 +116,9 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         state: null,
         after: null,
         q: null,
+        reviewKind: null,
+        repoId: null,
+        actorId: null,
       }),
   },
   theMergeReadsTheHead: {
@@ -122,6 +136,7 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         filter: "all",
         state: "open",
         repoId: null,
+        kind: null,
         cursor: null,
         limit: 10,
       }),
@@ -153,6 +168,26 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         ACCOUNTS.org,
         F.theMergeSignsASourceItDoesntHold.body,
       ),
+  },
+  authWakeAsksItsAgentsRole: {
+    f: F.authWakeAsksItsAgentsRole,
+    call: (a) =>
+      TenantClient.role(a, org, {
+        repoId: REPOS.orgRepo,
+        accountId: ACCOUNTS.member,
+        chain: [],
+        homeId: null,
+      }),
+  },
+  authWakeIsRefusedAnothersRole: {
+    f: F.authWakeIsRefusedAnothersRole,
+    call: (a) =>
+      TenantClient.role(a, org, {
+        repoId: REPOS.orgRepo,
+        accountId: ACCOUNTS.member,
+        chain: [],
+        homeId: null,
+      }),
   },
   repoAsksAMembersRoleOn: {
     f: F.repoAsksAMembersRoleOn,

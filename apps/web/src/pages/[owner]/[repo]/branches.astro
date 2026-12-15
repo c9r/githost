@@ -2,7 +2,7 @@
 /**
  * Code → Branches: a page of branches (the default first, then the most recently committed), each
  * with its tip's author and age, ahead/behind against the default, the open pull request from it,
- * and whether it merges only by pull request. One API call (GET /api/repos/:repo/branches).
+ * and whether it merges only by pull request. The repository (2 calls), then a page of branches.
  */
 import Button from "../../../components/Button.astro";
 import DataTable from "../../../components/DataTable.astro";
@@ -33,7 +33,7 @@ const url = cloneUrl(repo.url, Astro.url.origin);
 const base = list.default ? refName(list.default) : null;
 const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
 ---
-<Layout title={`Branches · ${name}`} repo={{ name, tab: "code", code: "branches" }}>
+<Layout title={`Branches · ${name}`} repo={{ name, tab: "code", code: "branches", detail: repo, openPulls: found.openPulls }}>
   <PageHeader title="Branches" named><Fragment slot="description">{plural(total, "branch", "branches")}{base && <> · default <span class="ref"><span class="ref-t">{base}</span></span></>}{pages > 1 && ` · page ${pageNo} of ${pages}`}</Fragment></PageHeader>
   {total === 0 ? (
     <div class="empty stack"><p>No branches yet. A writer creates the first one by pushing:</p><pre class="cmd"><code>git push {url} HEAD:main</code></pre></div>

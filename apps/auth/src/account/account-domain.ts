@@ -216,7 +216,7 @@ class AccountDomain extends DurableObject<Env> {
       case "POST /acceptance/agents":
         return await AgentsDomain.postAcceptanceAgents(access, request);
       case "GET /agents":
-        return AgentsDomain.getAgents(access, url);
+        return await AgentsDomain.getAgents(access, url);
       case "GET /agents/:name":
         return AgentsDomain.getAgent(access, params["name"] ?? "");
       case "GET /tree":
@@ -225,12 +225,16 @@ class AccountDomain extends DurableObject<Env> {
         return await TreeDomain.postRevoke(access);
       case "POST /restore":
         return await TreeDomain.postRestore(access);
+      case "POST /retire":
+        return await TreeDomain.postRetire(access, request);
+      case "POST /tree/rechain":
+        return await TreeDomain.postRechain(access, request);
       case "POST /tree/children":
         return await TreeDomain.postChild(access, request);
       case "DELETE /tree/children/:id":
         return TreeDomain.deleteChild(access, params["id"] ?? "");
-      case "PUT /agents/revoked":
-        return await AgentsDomain.putRevoked(access, request);
+      case "PUT /agents/listed":
+        return await AgentsDomain.putListed(access, request);
       case "GET /grant":
         return AgentsDomain.getGrant(access);
       case "PUT /grant":
@@ -267,6 +271,8 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postUndo(access, request);
       case "GET /session":
         return SessionDomain.getSession(access);
+      case "GET /session/reach":
+        return SessionDomain.getReach(access);
       case "GET /session/list":
         return SessionDomain.getList(access, url);
       case "GET /session/token":

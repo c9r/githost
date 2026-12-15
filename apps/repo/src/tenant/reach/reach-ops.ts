@@ -19,6 +19,7 @@ import {
   MAX_WHICH,
   MAX_MENTION_TEAMS,
   MAX_TEAM_MENTION_MEMBERS,
+  ROLES,
   type BulkAccessBody,
   type GrantAnswer,
   type GrantScope,
@@ -180,6 +181,44 @@ function roles(
       if (role !== null) out.push({ repoId, accountId, role });
     }
   return { roles: out };
+}
+
+/**
+ * `POST /reach/roles` for a front acting on a viewer's seal (api `reach`): only what the viewer may
+ * see, as GitHub's collaborator permission says it. Their own role on a repository they read, and
+ * anyone's on one they write; every other pair is left out, as a pair with no role is.
+ */
+function rolesSeen(answer: RolesAnswer, viewer: number): RolesAnswer {
+  const write = ROLES.indexOf("write");
+  const own = new Map(
+    answer.roles
+      .filter((r) => r.accountId === viewer)
+      .map((r) => [r.repoId, ROLES.indexOf(r.role)]),
+  );
+  return {
+    roles: answer.roles.filter(
+      (r) => r.accountId === viewer || (own.get(r.repoId) ?? -1) >= write,
+    ),
+  };
+}
+
+/**
+ * `GET /reach/role` for auth's wake check (auth `wake`, for an agent): only that agent's own role.
+ * 403 for anyone else's.
+ */
+function requireOwnRole(access: Tenant.ContextAccess, accountId: number): void {
+  const claims = access.opened?.claims;
+  if (
+    claims === undefined ||
+    claims.kind !== "service" ||
+    claims.acting.kind !== "for" ||
+    claims.acting.id !== accountId
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "auth's wake check asks only its agent's own role",
+    });
 }
 
 /**
@@ -679,18 +718,25 @@ function invitations(
   now: number,
 ): readonly Invitation[] {
   const p = TenantAuth.principalOf(access);
+  const sql = access.context.sql;
   if (TenantAuth.isOwner(access, p))
-    return ReachSql.listInvitations(access.context.sql, null, now).map(
-      toInvitation,
-    );
-  return ReachSql.listInvitations(access.context.sql, null, now)
+    return ReachSql.listInvitations(sql, null, now).map(toInvitation);
+  // The invitee sees its own here, and a person their agents' (they answer for them); a
+  // repository admin sees the repository's.
+  const mine = (inviteeId: number): boolean => {
+    if (inviteeId === p.id) return true;
+    const a = DirectorySql.selectAccount(sql, inviteeId);
+    return a?.kind === "Bot" && a.ownerId === p.id;
+  };
+  return ReachSql.listInvitations(sql, null, now)
     .filter(
       (r) =>
-        r.repoId !== null &&
-        ReachSql.rankOn(access.context.sql, r.repoId, p.id, {
-          public: false,
-          direct: true,
-        }) >= 5,
+        mine(r.inviteeId) ||
+        (r.repoId !== null &&
+          ReachSql.rankOn(sql, r.repoId, p.id, {
+            public: false,
+            direct: true,
+          }) >= 5),
     )
     .map(toInvitation);
 }
@@ -766,7 +812,9 @@ function accept(
 export {
   assignable,
   bulkAccess,
+  requireOwnRole,
   roles,
+  rolesSeen,
   teamsWhich,
   expandTeams,
   INVITATION_MS,

@@ -7,6 +7,7 @@ import * as CiClient from "../src/ci/ci-client.ts";
 import type { CollabAccess } from "../src/issues/issues-client.ts";
 import { replay } from "./client-replay.ts";
 import { CI_FIXTURES as F } from "./fixtures/ci.ts";
+import { CI_RUN_FIXTURES as G } from "./fixtures/ci-runs.ts";
 import { REPOS, type Fixture } from "./fixtures/fixture.ts";
 
 interface Case {
@@ -17,7 +18,7 @@ interface Case {
 const R = REPOS.personRepo;
 const HEAD = "d".repeat(40);
 
-const CASES: Readonly<Record<keyof typeof F, Case>> = {
+const CASES: Readonly<Record<keyof typeof F | keyof typeof G, Case>> = {
   anAgentReportsACheckRun: {
     f: F.anAgentReportsACheckRun,
     call: (a) => CiClient.createCheck(a, R, F.anAgentReportsACheckRun.body),
@@ -47,6 +48,43 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
   anyoneReadsTheCombinedStatus: {
     f: F.anyoneReadsTheCombinedStatus,
     call: (a) => CiClient.combinedStatus(a, R, HEAD),
+  },
+  anyoneListsWorkflows: {
+    f: G.anyoneListsWorkflows,
+    call: (a) => CiClient.listWorkflows(a, R, {}),
+  },
+  anyoneListsRunsByBranchAndEvent: {
+    f: G.anyoneListsRunsByBranchAndEvent,
+    call: (a) =>
+      CiClient.listRuns(a, R, {
+        branch: "wrap-header",
+        event: "pull_request",
+        limit: 30,
+      }),
+  },
+  anyoneListsAWorkflowsRuns: {
+    f: G.anyoneListsAWorkflowsRuns,
+    call: (a) => CiClient.listRuns(a, R, { workflowId: 1, status: "queued" }),
+  },
+  aSignedInPersonReadsARun: {
+    f: G.aSignedInPersonReadsARun,
+    call: (a) => CiClient.getRun(a, R, 1),
+  },
+  anyoneListsARunsJobs: {
+    f: G.anyoneListsARunsJobs,
+    call: (a) => CiClient.listJobs(a, R, 1, {}),
+  },
+  anyoneListsAnAttemptsJobs: {
+    f: G.anyoneListsAnAttemptsJobs,
+    call: (a) => CiClient.listJobs(a, R, 1, { attempt: 1, limit: 1 }),
+  },
+  anyoneReadsAJob: {
+    f: G.anyoneReadsAJob,
+    call: (a) => CiClient.getJob(a, R, 3),
+  },
+  aCheckRunIsNotAJob: {
+    f: G.aCheckRunIsNotAJob,
+    call: (a) => CiClient.getJob(a, R, 1),
   },
 };
 

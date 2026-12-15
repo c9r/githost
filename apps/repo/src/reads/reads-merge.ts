@@ -100,8 +100,26 @@ const REPOS: Order<Directory.RepoEntry> = {
   after: (r) => "name.asc." + String(r.repoId) + "." + r.name.toLowerCase(),
 };
 
+/** Repositories by last update, newest first (each source's `updated.desc.<id>.<updatedAt>`). */
+const RECENT: Order<Directory.RepoEntry> = {
+  desc: true,
+  key: (r) => [r.updatedAt, r.repoId],
+  at(cursor) {
+    const [sort, direction, id, at] = cursor.split(".");
+    const repoId = Number(id);
+    const updatedAt = Number(at);
+    return sort === "updated" &&
+      direction === "desc" &&
+      Number.isSafeInteger(repoId) &&
+      Number.isSafeInteger(updatedAt)
+      ? [updatedAt, repoId]
+      : gone();
+  },
+  after: (r) => "updated.desc." + String(r.repoId) + "." + String(r.updatedAt),
+};
+
 /** Reviews by last update, newest first (each source's keyset: `<updatedAt>.<repoId>.<number>`). */
-const REVIEWS: Order<Reviews.Entry> = {
+const REVIEWS: Order<Reviews.Listed> = {
   desc: true,
   key: (r) => [r.updatedAt, r.repoId, r.number],
   at(cursor) {
@@ -326,6 +344,7 @@ function itemsOf<T>(
 export type { Order, Position, Positions, SourcePage };
 export {
   END,
+  RECENT,
   REPOS,
   REVIEWS,
   SEARCH,
