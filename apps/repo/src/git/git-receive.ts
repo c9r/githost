@@ -1,0 +1,369 @@
+// A push's two halves in the repository's RepoDomain (system-design.md's Push): RepoService calls
+// start before the engine sees a byte, and commit with what the engine answered. No byte of the
+// pack passes through here.
+//
+// - start: authorize the write and each ref (can(): the role, ref scopes, protection's lock and
+//   deletions, the merge queue's refs), reserve the bytes at the Tenant, open the receive (its row
+//   and its expiry, in one transaction), and grant the engine the push. ≤ 2 subrequests: the
+//   Tenant's role (once, however many refs) and the reservation.
+// - commit: in one transactionSync, with no call: the receive taken (gone or past `exp`: the
+//   client is told to push again), the engine's answer checked (packs it relied on still live,
+//   branches at commits, protection's force and merge rules, path grants), the refs applied per
+//   ref (or all, atomic) with their compare-and-swap, the pack recorded, `refs.pushed` events, and
+//   the usage settle enqueued. A push that applied nothing leaves its pack to collection.
+//
+// Not yet here, each refused or skipped plainly: refs/for/* reviews (the pulls aspect's), push hooks
+// (no registration yet: no HookSpec, no hooks call), and `-o session=` provenance.
+//
+// Interleaving: start awaits the Tenant twice. Requests run meanwhile; nothing here is read across
+// those awaits except the live packs and HEAD, read after the last one.
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
+import type {
+  GrantScope,
+  Command as EngineCommand,
+} from "@githost/engine/contract";
+import { requireService } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import * as EventsSql from "../events/events-sql.ts";
+import type { Command } from "../packs/packs.ts";
+import * as PacksActor from "../packs/packs-actor.ts";
+import * as PacksSql from "../packs/packs-sql.ts";
+import * as Protection from "../protection/protection.ts";
+import * as ProtectionSql from "../protection/protection-sql.ts";
+import { can, subjectOf } from "../repo/can.ts";
+import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
+import type * as Repo from "../repo/repo.ts";
+import type * as Refs from "../refs/refs.ts";
+import { ZERO_OID } from "../refs/refs.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
+import { readPrefixes, storageKey } from "./git-fetch.ts";
+import { updateRefusal, type PushFacts } from "./git-push-checks.ts";
+import {
+  anonymous,
+  GIT_PUSH,
+  opened,
+  type ReceiveCommit,
+  type ReceiveStart,
+  type ReceiveStarted,
+  type RefReport,
+  type Report,
+  refusalOf,
+} from "./git.ts";
+
+/** refs/for/<branch> opens a pull request: the pulls aspect's, which hasn't joined the push yet. */
+const REVIEWS_NOT_YET =
+  "refs/for/* reviews aren't served by this host yet; push a branch and open a pull request";
+
+const PUSH_AGAIN = "push again";
+
+/** The Tenant's role, asked once per request however many refs can() checks. */
+function roleOnce(access: Repo.ContextAccess): Repo.ContextAccess {
+  const ports = access.context.ports;
+  let asked: ReturnType<typeof ports.tenant.role> | undefined;
+  const tenant: typeof ports.tenant = {
+    ...ports.tenant,
+    role: (tenantId, q) => (asked ??= ports.tenant.role(tenantId, q)),
+  };
+  return {
+    ...access,
+    context: { ...access.context, ports: { ...ports, tenant } },
+  };
+}
+
+/** can()'s refusal of one ref, in the client's words; null: allowed (with its bypass). */
+async function refCheck(
+  access: Repo.ContextAccess,
+  c: Command,
+): Promise<{ error: string } | { bypass: boolean }> {
+  try {
+    const answer = await can(access, "contents:write", {
+      ref: c.ref,
+      delete: c.new === ZERO_OID,
+      create: c.old === ZERO_OID,
+    });
+    return { bypass: answer.bypass !== null };
+  } catch (error) {
+    if (error instanceof HttpError && error.status < 500)
+      return { error: error.message };
+    throw error;
+  }
+}
+
+/** Every command reported refused: its own refusal, or `rest`'s. */
+function refusedAll(
+  commands: readonly Command[],
+  refused: readonly RefReport[],
+  rest: string,
+  unpack = "ok",
+): Report {
+  const own = new Map(refused.map((r) => [r.ref, r]));
+  return {
+    unpack,
+    refs: [
+      ...refused,
+      ...commands
+        .filter((c) => !own.has(c.ref))
+        .map((c) => ({ ref: c.ref, error: rest })),
+    ],
+  };
+}
+
+async function startReceive(
+  access: Repo.ContextAccess,
+  req: ReceiveStart,
+): Promise<ReceiveStarted> {
+  const once = roleOnce(access);
+  let paths;
+  try {
+    requireService(opened(access), GIT_PUSH);
+    paths = (await can(once, "contents:write")).paths;
+  } catch (error) {
+    const refusal = refusalOf(error, anonymous(access));
+    if (refusal === undefined) throw error;
+    return refusal;
+  }
+  const refused: RefReport[] = [];
+  const allowed: EngineCommand[] = [];
+  const bypass: string[] = [];
+  const seen = new Set<string>();
+  for (const c of req.commands) {
+    const checked = seen.has(c.ref)
+      ? { error: "duplicate ref" }
+      : c.ref.startsWith("refs/for/")
+        ? { error: REVIEWS_NOT_YET }
+        : await refCheck(once, c);
+    seen.add(c.ref);
+    if ("error" in checked) refused.push({ ref: c.ref, error: checked.error });
+    else {
+      allowed.push({ ref: c.ref, old: c.old, new: c.new });
+      if (checked.bypass) bypass.push(c.ref);
+    }
+  }
+  if (allowed.length === 0 || (req.atomic && refused.length > 0))
+    return {
+      report: refusedAll(req.commands, refused, "atomic push failed"),
+    };
+
+  const { context } = access;
+  const repo = context.entity;
+  const held = await context.ports.tenant.reserve(repo.tenantId, {
+    repoId: repo.repoId,
+    bytes: req.bytes,
+    use: "push",
+  });
+  if (!held.ok) return { refused: "forbidden", message: held.message };
+
+  const now = Date.now();
+  const id = crypto.randomUUID();
+  const prefix = storageKey(repo.repoId);
+  const key = `${prefix}/${String(now)}-${crypto.randomUUID()}.pack`;
+  const exp = now + REQUEST_GRANT_MS;
+  const packs = context.storage.transactionSync(() => {
+    PacksSql.insertReceive(context.sql, {
+      id,
+      packKey: key,
+      reservation: held.reservationId,
+      exp,
+    });
+    QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
+      context.sql,
+      { type: "packs/receive-expire", id },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: exp },
+    );
+    return PacksSql.select(context.sql);
+  });
+  const keys = packs.map((p) => p.key);
+  const live = new Set(keys);
+  const scope: GrantScope = {
+    read: readPrefixes(keys, prefix),
+    keys,
+    forget: PacksSql.selectForget(context.sql).filter((k) => !live.has(k)),
+  };
+  const grant = await mintPacksGrant(context.env.SERVICE_KEYS, {
+    purpose: "push",
+    for: subjectOf(access).accountId,
+    repo: prefix,
+    write: prefix,
+    scope,
+    rid: crypto.randomUUID(),
+  });
+  const headRef = "refs/heads/" + context.entity.defaultBranch;
+  const headOid = RefsSql.select(context.sql, headRef)?.oid;
+  return {
+    started: {
+      id,
+      engine: {
+        grant,
+        scope,
+        key,
+        commands: allowed,
+        objects: packs.reduce((n, p) => n + p.objects, 0),
+        bytes: packs.reduce((n, p) => n + p.bytes, 0),
+        head: headOid === undefined ? null : { ref: headRef, oid: headOid },
+        hooks: null,
+        pathGrant: paths.limited
+          ? { s: paths.scopes.map((s) => [...s.paths]) }
+          : null,
+      },
+      refused,
+      bypass,
+      scopes: paths.scopes,
+    },
+  };
+}
+
+function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
+  requireService(opened(access), GIT_PUSH);
+  const { context } = access;
+  const { sql } = context;
+  const subject = subjectOf(access);
+  return context.storage.transactionSync((): Report => {
+    const now = Date.now();
+    // The engine retired the grant's forget keys before it checked anything, whatever it answered.
+    if (req.outcome.kind === "received")
+      PacksSql.dropForgotten(sql, req.outcome.forgotten);
+    const receive = PacksSql.takeReceive(sql, req.id);
+    // Gone: the expiry ran first, and released it.
+    if (receive === undefined)
+      return refusedAll(
+        req.commands,
+        req.refused,
+        PUSH_AGAIN,
+        "githost: this push took too long; push again",
+      );
+    const end = (
+      reason: string,
+      rest: string,
+      unpack = "ok",
+      refusals: readonly RefReport[] = [],
+    ): Report => {
+      PacksActor.expireReceive(context, receive, reason, now);
+      return refusedAll(
+        req.commands,
+        [...req.refused, ...refusals],
+        rest,
+        unpack,
+      );
+    };
+    if (now > receive.exp)
+      return end(
+        "receive expired",
+        PUSH_AGAIN,
+        "githost: this push took too long; push again",
+      );
+    const o = req.outcome;
+    if (o.kind === "too-large")
+      return end("engine class too small", PUSH_AGAIN, o.error);
+    if (o.error !== null)
+      return end("unpack failed", "unpacker error", o.error);
+    const packs = PacksSql.select(sql);
+    const live = new Set(packs.map((p) => p.key));
+    if (!o.used.every((k) => live.has(k)))
+      return end(
+        "packs rewritten during the push",
+        "githost: the repository was repacked during this push; push again",
+      );
+
+    const facts: PushFacts = {
+      tips: new Map(o.tips.map((t) => [t.oid, t])),
+      protect: new Map(o.protect.map((p) => [p.ref, p])),
+      outside: new Map(o.outside.map((p) => [p.ref, p])),
+    };
+    const rules = ProtectionSql.list(sql).map(Protection.summary);
+    const refusals: RefReport[] = [];
+    const going: Refs.Command[] = [];
+    const bypass = new Set(req.bypass);
+    for (const c of req.commands) {
+      const error = updateRefusal(
+        c,
+        facts,
+        rules,
+        req.scopes,
+        bypass.has(c.ref),
+      );
+      if (error !== null) refusals.push({ ref: c.ref, error });
+      else
+        going.push({
+          name: c.ref,
+          old: c.old,
+          new: c.new,
+          peeled: facts.tips.get(c.new)?.peeled ?? null,
+          forced: facts.protect.get(c.ref)?.forced,
+          ...(bypass.has(c.ref) ? { reason: "bypass" as const } : {}),
+        });
+    }
+    if (going.length === 0 || (req.atomic && refusals.length > 0))
+      return end("push refused", "atomic push failed", "ok", refusals);
+
+    const actor: Repo.Actor | null =
+      subject.accountId === null
+        ? null
+        : { accountId: subject.accountId, ownerId: subject.ownerId };
+    const results = RefsSql.apply(
+      sql,
+      going,
+      {
+        by: actor,
+        kind: subject.kind === "agent" ? "agent" : "user",
+        reason: "push",
+        session: null,
+        chain: subject.chain,
+      },
+      now,
+      req.atomic,
+    );
+    const applied = going.filter((_, i) => results[i]?.ok === true);
+    for (const u of applied)
+      EventsSql.append(
+        sql,
+        {
+          type: "refs.pushed",
+          actor,
+          subject: { kind: "ref", id: u.name },
+          payload: {
+            ref: u.name,
+            old: u.old,
+            new: u.new,
+            forced: u.forced ?? null,
+          },
+        },
+        now,
+      );
+    if (applied.length > 0 && o.stored) {
+      PacksSql.insert(
+        sql,
+        {
+          key: receive.packKey,
+          objects: o.objects,
+          bytes: o.bytes,
+          duplicates: o.duplicates,
+          agent: subject.login ?? "anonymous",
+          cut: o.cut,
+          merged: null,
+        },
+        o.used,
+        now,
+      );
+      PacksActor.enqueueSettle(context, receive, o.bytes);
+    } else {
+      if (o.stored)
+        PacksSql.insertGarbage(sql, receive.packKey, "no ref applied", now);
+      PacksActor.enqueueSettle(context, receive, 0);
+    }
+    return {
+      unpack: "ok",
+      refs: [
+        ...req.refused,
+        ...refusals,
+        ...results.map((r): RefReport =>
+          r.ok ? { ref: r.name, ok: true } : { ref: r.name, error: r.reason },
+        ),
+      ],
+    };
+  });
+}
+
+export { commitReceive, startReceive };

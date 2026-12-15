@@ -186,6 +186,9 @@ async function issuerKeys() {
   );
 }
 
+/** Seals signed so far: each carries its own rid, so two signed in one millisecond still differ. */
+let sealsSigned = 0;
+
 /** A principal seal as auth signs it, for `aud`. */
 async function sealFor(
   principal: Principal,
@@ -200,7 +203,7 @@ async function sealFor(
     sub: principal,
     aud,
     exp: now + 60_000,
-    rid: "test",
+    rid: "test-" + String(++sealsSigned),
   });
 }
 
@@ -293,7 +296,10 @@ const DIRECTORY = {
     { id: 102, login: "hubot", type: "User" },
   ],
   agents: [{ id: 2 ** 40 + 1, owner_id: 101, name: "scout" }],
-  repos: [{ id: 501, owner_id: 101, name: "kiosk" }],
+  repos: [
+    { id: 501, owner_id: 101, name: "kiosk" },
+    { id: 502, owner_id: 102, name: "kiosk" },
+  ],
 } as const;
 
 function accountRow(a: (typeof DIRECTORY.accounts)[number]) {

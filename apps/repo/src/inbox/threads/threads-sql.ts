@@ -3,6 +3,7 @@
 // writing the rows. A thread's change and a message's text are its slot's, read by a join.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/threads/0001-threads.sql";
+import migration0002 from "../../../migrations/threads/0002-who.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { scopeTerm } from "../inbox-scope.ts";
 import {
@@ -14,10 +15,12 @@ import {
   subjectOf,
   watchMatchOf,
 } from "../inbox-json.ts";
+import type { Role } from "../../repo/actions.ts";
 import type * as Inbox from "../inbox.ts";
 
 const threadsMigrations: readonly Migration[] = [
   { aspect: "threads", version: 1, name: "threads", sql: migration0001 },
+  { aspect: "threads", version: 2, name: "who", sql: migration0002 },
 ];
 
 /** How long an event is remembered as seen: far past any queue's retries. */
@@ -44,6 +47,8 @@ type ThreadRow = {
   readonly updatedAt: number;
   readonly lastReadAt: number | null;
   readonly actor: string | null;
+  readonly relation: string | null;
+  readonly role: string | null;
   readonly retiredMentionId: number | null;
   readonly watch: string | null;
   readonly change: string | null;
@@ -54,9 +59,23 @@ type ThreadRow = {
 // message, which a read keeps.
 const COLUMNS =
   "t.thread_id AS threadId, t.repo, t.subject, t.reason, t.unread, t.updated_at AS updatedAt, " +
-  "t.last_read_at AS lastReadAt, t.actor, t.retired_mention_id AS retiredMentionId, t.watch, " +
+  "t.last_read_at AS lastReadAt, t.actor, t.relation, t.role, t.retired_mention_id AS retiredMentionId, t.watch, " +
   "s.change, CASE WHEN t.repo_id IS NULL THEN json_extract(s.now_facets, '$.message[0]') END AS text " +
   "FROM threads t LEFT JOIN slots s ON s.key = t.key";
+
+const RELATIONS: readonly Inbox.Relation[] = [
+  "person",
+  "tree",
+  "teammate",
+  "reader",
+];
+const ROLES: readonly Role[] = ["read", "triage", "write", "maintain", "admin"];
+
+/** A stored relation, or null for none (or one this version doesn't know). */
+const relationOf = (v: string | null): Inbox.Relation | null =>
+  RELATIONS.find((r) => r === v) ?? null;
+const roleOf = (v: string | null): Role | null =>
+  ROLES.find((r) => r === v) ?? null;
 
 /** A row as the contract answers it; undefined when its stored JSON doesn't read. */
 function threadOf(r: ThreadRow): Inbox.Thread | undefined {
@@ -72,6 +91,8 @@ function threadOf(r: ThreadRow): Inbox.Thread | undefined {
     updatedAt: r.updatedAt,
     lastReadAt: r.lastReadAt,
     actor: stored(r.actor, actorOf) ?? null,
+    relation: relationOf(r.relation),
+    role: roleOf(r.role),
     retiredMentionId: r.retiredMentionId,
     watch: stored(r.watch, watchMatchOf) ?? null,
     change: unread ? (stored(r.change, netChangeOf) ?? null) : null,
@@ -152,6 +173,9 @@ interface ThreadWrite {
   readonly reason: string;
   readonly at: number;
   readonly actor: Inbox.ActorRef | null;
+  /** Who's asking, as the turn read it (null: not an agent's line, or no actor). */
+  readonly relation: Inbox.Relation | null;
+  readonly role: Role | null;
   readonly retiredMentionId: number | null;
   readonly watch: Inbox.WatchMatch | null;
 }
@@ -163,10 +187,10 @@ const json = (v: unknown): string | null =>
 function ringThread(sql: SqlStorage, w: ThreadWrite): number {
   return sql
     .exec<{ threadId: number }>(
-      "INSERT INTO threads (key, repo_id, repo, subject, reason, unread, done, updated_at, actor, retired_mention_id, watch) " +
-        "VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?) " +
+      "INSERT INTO threads (key, repo_id, repo, subject, reason, unread, done, updated_at, actor, relation, role, retired_mention_id, watch) " +
+        "VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (key) DO UPDATE SET subject = excluded.subject, reason = excluded.reason, unread = 1, done = 0, " +
-        "actor = excluded.actor, retired_mention_id = excluded.retired_mention_id, watch = excluded.watch, " +
+        "actor = excluded.actor, relation = excluded.relation, role = excluded.role, retired_mention_id = excluded.retired_mention_id, watch = excluded.watch, " +
         "updated_at = MAX(threads.updated_at, excluded.updated_at) " +
         "RETURNING thread_id AS threadId",
       w.key,
@@ -176,6 +200,8 @@ function ringThread(sql: SqlStorage, w: ThreadWrite): number {
       w.reason,
       w.at,
       json(w.actor),
+      w.relation,
+      w.role,
       w.retiredMentionId,
       json(w.watch),
     )
@@ -186,9 +212,11 @@ function ringThread(sql: SqlStorage, w: ThreadWrite): number {
 function foldThread(sql: SqlStorage, w: ThreadWrite): void {
   sql
     .exec(
-      "UPDATE threads SET subject = ?, actor = ?, retired_mention_id = ?, watch = ? WHERE key = ? RETURNING thread_id",
+      "UPDATE threads SET subject = ?, actor = ?, relation = ?, role = ?, retired_mention_id = ?, watch = ? WHERE key = ? RETURNING thread_id",
       JSON.stringify(w.subject),
       json(w.actor),
+      w.relation,
+      w.role,
       w.retiredMentionId,
       json(w.watch),
       w.key,
