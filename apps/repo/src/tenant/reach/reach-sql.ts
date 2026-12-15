@@ -9,7 +9,7 @@
 // So the rule's SQL reads the rows as they are: no tombstones, no `present` flags.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/reach/0001-reach.sql";
-import type { Migration } from "../../lib/migrate.ts";
+import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
 
 const reachMigrations: readonly Migration[] = [

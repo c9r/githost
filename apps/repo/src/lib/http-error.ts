@@ -7,34 +7,14 @@
 //
 // This is the Domains' error. The v3 API's own HttpError (api/http.ts) answers outside callers in
 // GitHub's shapes and doesn't cross a Domain's edge.
+//
+// HttpError itself is lib's, one class, so `instanceof` holds for what lib throws. This file keeps
+// only the client side, fromHttpErrorResponse over the structural DomainResponse that web's DOM
+// typecheck needs, until lib-3 carries it.
 
+import { HttpError } from "@githost/lib/http-error";
 import type { DomainResponse } from "./domain-fetch.ts";
 
-interface HttpErrorInit {
-  readonly status: number;
-  /** A stable name the contracts list and callers match (`no-runner`, `unavailable`); undefined when the status says it all. */
-  readonly type?: string | undefined;
-  readonly message: string;
-}
-
-/** The error's body on the wire. */
-interface HttpErrorBody {
-  readonly type?: string | undefined;
-  readonly message: string;
-}
-
-class HttpError extends Error {
-  readonly status: number;
-  readonly type: string | undefined;
-  constructor(init: HttpErrorInit) {
-    super(init.message);
-    this.name = "HttpError";
-    this.status = init.status;
-    this.type = init.type;
-  }
-}
-
-/** The HttpError a non-2xx response stands for (the client side of toHttpErrorResponse). */
 async function fromHttpErrorResponse(
   response: DomainResponse,
 ): Promise<HttpError> {
@@ -62,5 +42,5 @@ async function fromHttpErrorResponse(
   });
 }
 
-export type { HttpErrorInit, HttpErrorBody };
+export type { HttpErrorBody, HttpErrorInit } from "@githost/lib/http-error";
 export { HttpError, fromHttpErrorResponse };

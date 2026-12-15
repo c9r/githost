@@ -29,10 +29,10 @@ import {
 } from "../lib/claims.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { toHttpErrorResponse } from "../lib/http-error-response.ts";
-import { applyAspectMigrations, type Migration } from "../lib/migrate.ts";
-import type * as Queue from "../lib/queue.ts";
-import * as QueueOps from "../lib/queue-ops.ts";
-import * as QueueSql from "../lib/queue-sql.ts";
+import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
+import type * as Queue from "@githost/lib/queue";
+import * as QueueOps from "@githost/lib/queue-ops";
+import * as QueueSql from "@githost/lib/queue-sql";
 import { isService, matchRoute, requireAccepted } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
 import * as JobsOps from "./jobs/jobs-ops.ts";

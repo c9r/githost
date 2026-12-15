@@ -2,7 +2,7 @@
 // them from the Repo and Account streams; nothing else does.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/directory/0001-directory.sql";
-import type { Migration } from "../../lib/migrate.ts";
+import type { Migration } from "@githost/lib/migrate";
 import type * as Directory from "./directory.ts";
 
 const directoryMigrations: readonly Migration[] = [

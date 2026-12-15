@@ -4,7 +4,7 @@
 // half of it; ops check the rest (owner, member, admin) against the Domain's own rows.
 import type { OpenedClaims } from "./lib/claims.ts";
 import { HttpError } from "./lib/http-error.ts";
-import type { Accepts, Route } from "./route-types.ts";
+import type { Accepts, Route } from "@githost/lib/route-table";
 
 /** The route a request matched, and its path parameters by name (percent-decoded). */
 interface Matched {
@@ -107,6 +107,11 @@ function accepted(a: Accepts, opened: OpenedClaims | undefined): boolean {
         a.iss.includes(opened.iss) &&
         opened.claims.purpose === a.purpose
       );
+    // A raw credential is auth's alone, and no repo route takes a pack grant yet: neither is ever
+    // accepted here.
+    case "raw":
+    case "packs":
+      return false;
   }
 }
 

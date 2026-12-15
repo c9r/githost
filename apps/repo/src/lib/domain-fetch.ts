@@ -3,7 +3,7 @@
 // Domain from its Ref (`access.AccountDomain.getByName(ref.accountId)`), spreads
 // formatAuthorization(access.token) into its headers, checks `response.ok` and throws
 // fromHttpErrorResponse, as the skill has it; it fetches through fetchDomain.
-import { isNamed } from "./crossed.ts";
+import { isNamed } from "@githost/lib/domain-fetch";
 import { HttpError } from "./http-error.ts";
 
 /**

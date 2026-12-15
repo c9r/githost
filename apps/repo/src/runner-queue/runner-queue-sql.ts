@@ -1,7 +1,7 @@
 // The runner-queue aspect's table: the one runner this queue is. Only this module writes it.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/runner-queue/runner/0001-runner.sql";
-import type { Migration } from "../lib/migrate.ts";
+import type { Migration } from "@githost/lib/migrate";
 import type * as RunnerQueue from "./runner-queue.ts";
 
 const runnerMigrations: readonly Migration[] = [

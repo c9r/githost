@@ -6,7 +6,8 @@
 // Fixtures name their caller, not a credential: the replay mints the claims each one stands for,
 // so a fixture never holds a secret or a time.
 
-import type { Issuer, Method } from "../../src/route-types.ts";
+import type { IssuerName } from "@githost/lib/claims";
+import type { Method } from "@githost/lib/route-table";
 
 /** The accounts every fixture's world has; the replay creates them first. */
 const FIXTURE_ACCOUNTS = {
@@ -46,7 +47,7 @@ type FixtureCaller =
     }
   | {
       readonly kind: "service";
-      readonly iss: Issuer;
+      readonly iss: IssuerName;
       readonly purpose: string;
       readonly for: FixtureAccount | null;
     };

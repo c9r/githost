@@ -10,7 +10,7 @@
 import { HttpError } from "../lib/http-error.ts";
 import type { OpenedClaims } from "../lib/claims.ts";
 import { requireService } from "../lib/claims.ts";
-import { isPathEnd, nextPathSegment, type Routing } from "../lib/routing.ts";
+import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";

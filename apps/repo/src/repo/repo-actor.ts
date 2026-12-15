@@ -9,8 +9,8 @@
 //   answers not-found on the tombstone, so nothing writes. After: the job row is re-read before the
 //   next step.
 // - The wipe (deleteAll) is last, after every external resource is gone (backend-domain).
-import * as Queue from "../lib/queue.ts";
-import * as QueueSql from "../lib/queue-sql.ts";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Repo from "./repo.ts";
 import * as RepoSql from "./repo-sql.ts";
 

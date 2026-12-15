@@ -526,6 +526,9 @@ importers:
       '@githost/engine':
         specifier: workspace:*
         version: link:../engine
+      '@githost/lib':
+        specifier: workspace:*
+        version: link:../../packages/lib
     devDependencies:
       '@cloudflare/vitest-plugin':
         specifier: 'catalog:'

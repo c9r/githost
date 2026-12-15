@@ -1,7 +1,7 @@
 // The feed aspect's table: the Tenant's repositories' events, as ingest writes them.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/feed/0001-feed.sql";
-import type { Migration } from "../../lib/migrate.ts";
+import type { Migration } from "@githost/lib/migrate";
 import type * as Ingest from "../ingest/ingest.ts";
 
 const feedMigrations: readonly Migration[] = [
