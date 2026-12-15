@@ -25,9 +25,6 @@ import {
 import { WireError } from "./wire/wire.ts";
 import type { Fetcher } from "@cloudflare/workers-types";
 
-/** The acceptance interface's repositories (`/<name>.git`) belong to this org (charter, "Acceptance"). */
-const ACCEPTANCE_OWNER = "acceptance";
-
 /** RepoService calls per request at most: the first, then grant-pending's waits and grant-stale's one retry. */
 export const MAX_REPO_CALLS = 3;
 
@@ -39,7 +36,7 @@ export const MAX_UPLOAD_REQUEST = 16 * 1024 * 1024;
 
 /** `/<name>.git/…` (the acceptance org's) or `/<owner>/<name>.git/…`; `.git` optional. */
 const GIT_PATH =
-  /^\/([^/]+?)(?:\/([^/]+?))?(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/;
+  /^\/([^/]+?)\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/;
 
 /** What auth's verify answered for a credential: a seal, or a refusal (bad credential or rate). */
 export type Verified =
@@ -118,24 +115,22 @@ export function gitRoute(url: URL): {
   const [, a, b, rest] = m;
   if (
     a === undefined ||
+    b === undefined ||
     (rest !== "info/refs" &&
       rest !== "git-upload-pack" &&
       rest !== "git-receive-pack")
   )
     return null;
   let first: string;
-  let second: string | undefined;
+  let second: string;
   try {
     first = decodeURIComponent(a);
-    second = b === undefined ? undefined : decodeURIComponent(b);
+    second = decodeURIComponent(b);
   } catch {
     return null;
   }
   return {
-    repo:
-      second === undefined
-        ? { owner: ACCEPTANCE_OWNER, name: first }
-        : { owner: first, name: second },
+    repo: { owner: first, name: second },
     rest,
   };
 }

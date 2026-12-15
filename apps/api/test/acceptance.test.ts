@@ -137,7 +137,10 @@ describe("POST /acceptance/repos", () => {
       auth: ADMIN_AUTH,
       body: { name: "acc-pin", writers: ["w"], readers: ["R", "W"] },
     });
-    expect([r.status, r.body]).toEqual([201, { url: ORIGIN + "/acc-pin.git" }]);
+    expect([r.status, r.body]).toEqual([
+      201,
+      { url: ORIGIN + "/acceptance/acc-pin.git" },
+    ]);
     expect(w.sent.map((s) => [s.to, s.name, s.method, s.path])).toEqual([
       [
         "directory",
@@ -178,7 +181,7 @@ describe("POST /acceptance/repos", () => {
     });
     expect([r.status, r.body]).toEqual([
       201,
-      { url: ORIGIN + "/acc-retry.git" },
+      { url: ORIGIN + "/acceptance/acc-retry.git" },
     ]);
     expect(w.sent.filter((s) => s.to === "tenant")).toHaveLength(2);
     expect(w.subrequests()).toBeLessThanOrEqual(4);

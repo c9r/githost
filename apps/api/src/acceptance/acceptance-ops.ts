@@ -211,7 +211,13 @@ async function postRepos(call: AcceptanceCall): Promise<Response> {
     }
   }
   const answer: Acceptance.RepoAnswer = {
-    url: publicOrigin(env, call.url) + "/" + name + ".git",
+    url:
+      publicOrigin(env, call.url) +
+      "/" +
+      Acceptance.ACCEPTANCE_OWNER +
+      "/" +
+      name +
+      ".git",
   };
   return Acceptance.json(answer, 201);
 }
