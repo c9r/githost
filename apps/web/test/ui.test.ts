@@ -229,7 +229,8 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/issues/issues/csv/quoting.md", "Quote-aware fields"],
   ["/acceptance/atlas/issues/issues/csv/nope.md", "Page not found"],
   ["/acceptance/atlas/projects", "Every project: board"],
-  ["/acceptance/atlas/projects?view=list", "Every project: list"],
+  ["/acceptance/atlas/projects?layout=table", "Every project: table"],
+  ["/acceptance/atlas/projects?layout=roadmap", "Every project: roadmap"],
   ["/acceptance/atlas/projects/csv", "csv: board"],
   ["/acceptance/atlas/projects/csv/overview", "csv"],
   ["/acceptance/atlas/projects/nope/overview", "Page not found"],
@@ -2469,10 +2470,11 @@ void describe("server rendering", () => {
     assert.match(board, /Part of Quote-aware fields Backslash escapes/);
     assert.match(board, /Quote-aware fields Due Dec 20 1 of 2 done/);
     assert.match(board, /Add column/);
-    // An empty column still stands, saying so.
+    // An empty column still stands, with its head menu (old main's): its limit, its details, and,
+    // being empty, a delete.
     assert.match(
       board,
-      /Review 0 Rename column Renames the column, as a commit by you\. Rename None/,
+      /Review 0 Set limit None Most issues in Review .* Edit details .* Delete column Review goes from the board and the schema/,
     );
     // A reader (builder-1 reads atlas) sees the board without its forms.
     const read = text(
@@ -2484,7 +2486,7 @@ void describe("server rendering", () => {
     );
     assert.match(read, /Quote-aware fields/);
     assert.match(read, /reader/);
-    assert.doesNotMatch(read, /Add column|Move to top|Rename column/);
+    assert.doesNotMatch(read, /Add column|Move to top|Set limit|Edit details/);
     const overview = text(await (await get("csv/overview")).text());
     assert.match(
       overview,
@@ -2529,6 +2531,15 @@ void describe("server rendering", () => {
     );
     assert.equal(renamed.get("renamed"), "todo");
     assert.equal(renamed.get("n"), "2");
+    // The column menu's other writes: a limit, the details, and a delete, each through repo.
+    const limited = moved(await send({ op: "limit", from: "doing", limit: "3" }));
+    assert.equal(limited.get("edited"), "doing");
+    assert.equal(limited.get("limit"), "3");
+    const detailed = moved(
+      await send({ op: "details", from: "doing", value: "doing", color: "green", description: "In hand" }),
+    );
+    assert.equal(detailed.get("edited"), "doing");
+    assert.equal(moved(await send({ op: "delete", from: "review" })).get("deleted"), "review");
     const started = await fetch(`${base}/acceptance/atlas/projects`, {
       method: "POST",
       body: new URLSearchParams({ op: "start", name: "parsers", parent: "" }),
