@@ -533,10 +533,15 @@ its GitHub route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issu
 permissions. Each is the repository's `authorize`, one Repo DO read and at most 4 more calls (8
 subrequests at most).
 
-- `POST …/conversations` with `{title, markdown?, project?, assignees?, labels?}` opens an issue:
+- `POST …/conversations` with `{title, markdown?, project?, assignees?, labels?, state?, parent?}` opens an issue:
   `<project>/<issues folder>/<slug>.md` (`-2`, `-3` when the name is taken), front matter with the
   state's first value in the project's schema (`todo` by default; none when the schema lists none), the assignees and labels, then `# Title` and the body, on the project's branch when it has one,
   with the message `Issue: <title>`. A repository without `issues:` opens a database issue.
+  `state` puts it in that column instead: one of the project's schema's state values, else 422
+  naming them. `parent` makes it a child of an issue file: its path from the repository's top
+  (`projects/web/issues/launch.md`; a leading `/` is fine), written as `parent: /<path>` under the
+  schema's parent key; 422 when the index holds no issue there. Both are refused (422) where issue
+  files are off. Each of `issues` takes them too.
   201 `{subject, commit, similar}` (`commit` null for a database issue).
   `{issues: [{title, markdown?, assignees?, labels?}], project?}` opens up to 20 in one commit as
   the caller (`Issues: <title>; <title>…`), each named as above (two with one title take `-2`), and
