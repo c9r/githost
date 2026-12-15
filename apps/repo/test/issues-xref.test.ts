@@ -89,6 +89,30 @@ describe("cross-references: what a body names", () => {
     ]);
   });
 
+  it("doesn't read references in code spans or fenced blocks", () => {
+    expect(
+      IssuesXref.crossRefsOf(
+        "In `acme/api#1`, and\n```\nacme/api#2\n```\nbut acme/api#3.",
+      ),
+    ).toEqual([{ owner: "acme", name: "api", number: 3 }]);
+  });
+
+  it("seeks a target's cross-references by source, not by reading every event", async () => {
+    await withCollab((access) => {
+      const plan = access.context.sql
+        .exec<{ detail: string }>(
+          "EXPLAIN QUERY PLAN SELECT 1 FROM issue_events WHERE event = 'cross-referenced' AND number = ? " +
+            "AND json_extract(data, '$.sourceRepoId') = ? AND json_extract(data, '$.sourceNumber') = ? LIMIT 1",
+          1,
+          2,
+          3,
+        )
+        .toArray()
+        .map((r) => r.detail);
+      expect(plan.join("\n")).toMatch(/USING INDEX issue_events_xref/);
+    });
+  });
+
   it("names at most MAX_CROSS_REFS", () => {
     const text = Array.from(
       { length: 15 },
