@@ -44,7 +44,9 @@ type FixtureCaller =
         | "session"
         | "fine-grained"
         | "revoked"
-        | "runner";
+        | "runner"
+        /** `as`'s real token with its tail changed to the called account's id. */
+        | "tail-swapped";
     }
   | {
       readonly kind: "runner";

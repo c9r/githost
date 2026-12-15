@@ -1,21 +1,14 @@
 // The credential aspect's contract fixtures: verify, sign-in, sessions and tokens.
 
-import type * as Account from "../../src/account/account.ts";
 import type * as Credential from "../../src/credential/credential.ts";
 import type * as Rate from "../../src/ratelimit/ratelimit.ts";
 import { ACCOUNTS, type Fixture } from "./fixture.ts";
 
-const person: Account.Val = {
+const principal: Credential.Principal = {
   accountId: ACCOUNTS.person,
   login: "mona",
   type: "User",
-  name: "Mona",
-  siteAdmin: false,
   ownerId: null,
-  bio: "",
-  createdAt: 0,
-  revokedAt: null,
-  retiredAt: null,
 };
 
 const bucket = (limit: number, used: number): Rate.Bucket => ({
@@ -40,6 +33,15 @@ const coreMeter: Rate.Meter = {
   write: false,
   conditional: false,
 };
+
+const gitMeter: Rate.Meter = {
+  resource: "core",
+  cost: 1,
+  write: false,
+  conditional: false,
+};
+
+const chargedGit: Rate.State = { ...charged, core: bucket(5000, 2) };
 
 const fullToken: Credential.View = {
   accountId: ACCOUNTS.person,
@@ -71,16 +73,18 @@ const CREDENTIAL_FIXTURES: readonly (
     path: "/verify",
     account: "person",
     caller: { kind: "raw", as: "person", token: "personal" },
-    body: { aud: ["r7", "t101"], rid: "req-1", meter: coreMeter },
+    body: { aud: ["repo", "auth"], rid: "req-1", meter: coreMeter },
     status: 200,
     answer: {
       seal: "v2.…",
-      account: person,
+      principal,
       kind: "p",
-      token: fullToken,
+      limits: null,
+      scopes: null,
+      expiresAt: null,
       rate: charged,
     },
-    match: ["account", "kind", "rate"],
+    match: ["principal", "kind", "limits", "scopes", "rate"],
   },
   {
     name: "verify a session: no token limits",
@@ -89,16 +93,50 @@ const CREDENTIAL_FIXTURES: readonly (
     path: "/verify",
     account: "person",
     caller: { kind: "raw", as: "person", token: "session" },
-    body: { aud: ["a101"], rid: "req-2", meter: null },
+    body: { aud: ["auth"], rid: "req-2", meter: null },
     status: 200,
     answer: {
       seal: "v2.…",
-      account: person,
+      principal,
       kind: "s",
-      token: null,
+      limits: null,
+      scopes: null,
+      expiresAt: 0,
       rate: null,
     },
-    match: ["kind", "token", "rate"],
+    match: ["principal", "kind", "limits", "scopes", "rate"],
+  },
+  {
+    name: "git verifies a token for repo: the seal names the Worker, not an object",
+    method: "POST",
+    route: "/verify",
+    path: "/verify",
+    account: "person",
+    caller: { kind: "raw", as: "person", token: "personal" },
+    body: { aud: ["repo"], rid: "req-6", meter: gitMeter },
+    status: 200,
+    answer: {
+      seal: "v2.…",
+      principal,
+      kind: "p",
+      limits: null,
+      scopes: null,
+      expiresAt: null,
+      rate: chargedGit,
+    },
+    match: ["principal", "kind"],
+  },
+  {
+    name: "a token whose tail was changed to another account's id is refused there",
+    method: "POST",
+    route: "/verify",
+    path: "/verify",
+    account: "stranger",
+    caller: { kind: "raw", as: "person", token: "tail-swapped" },
+    body: { aud: ["repo"], rid: "req-7", meter: coreMeter },
+    status: 401,
+    answer: { type: "bad_credentials", message: "Bad credentials" },
+    match: ["type", "message"],
   },
   {
     name: "a revoked token is the one 401",
@@ -107,7 +145,7 @@ const CREDENTIAL_FIXTURES: readonly (
     path: "/verify",
     account: "person",
     caller: { kind: "raw", as: "person", token: "revoked" },
-    body: { aud: ["r7"], rid: "req-3", meter: coreMeter },
+    body: { aud: ["repo"], rid: "req-3", meter: coreMeter },
     status: 401,
     answer: { type: "bad_credentials", message: "Bad credentials" },
     match: ["type", "message"],
@@ -119,25 +157,25 @@ const CREDENTIAL_FIXTURES: readonly (
     path: "/verify",
     account: "person",
     caller: { kind: "seal", as: "person", token: "full" },
-    body: { aud: ["r7"], rid: "req-4", meter: null },
+    body: { aud: ["repo"], rid: "req-4", meter: null },
     status: 401,
     answer: { type: "bad_credentials", message: "Bad credentials" },
     match: ["type"],
   },
   {
-    name: "an aud that isn't 1 to 5 object names is the caller's error",
+    name: "an aud that isn't 1 to 5 Workers is the caller's error",
     method: "POST",
     route: "/verify",
     path: "/verify",
     account: "person",
     caller: { kind: "raw", as: "person", token: "personal" },
     body: {
-      aud: ["a1", "a2", "a3", "a4", "a5", "a6"],
+      aud: ["repo", "auth", "api", "mcp", "web", "git"],
       rid: "req-5",
       meter: null,
     },
     status: 422,
-    answer: { type: "invalid", message: "aud: 1 to 5 object names" },
+    answer: { type: "invalid", message: "aud: 1 to 5 Workers" },
     match: ["type"],
   },
   {
