@@ -3,7 +3,6 @@
 // 404, never a page (githost.ai's deploy check found it answering 200).
 import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type { Env } from "../src/env";
 import worker from "../src/index";
 import { envWith } from "./env-with";
 
@@ -15,7 +14,7 @@ const bound: {
   get: () => ({
     fetch: () => Promise.resolve(new Response("engine", { status: 200 })),
   }),
-} as unknown as NonNullable<Env["EngineDomain"]>;
+};
 
 describe("/internal/ with the EngineDomain binding", () => {
   for (const path of [
