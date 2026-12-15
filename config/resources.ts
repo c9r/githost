@@ -176,7 +176,6 @@ export interface WorkerResources {
 /** A Worker's resources module: `resources(mode)`. */
 export type ResourcesOf = (mode: Mode) => WorkerResources;
 
-/** Nothing: a start for a Worker's resources. */
 /**
  * A Worker's production `limits.subrequests`: its declared bound plus a margin (program
  * system-design.md, "Depth and subrequests, by construction"). The bound is what its route table

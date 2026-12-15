@@ -178,14 +178,14 @@ export function edgesIn(spec: WorkerSpec, mode: Mode): readonly Edge[] {
   return spec.binds.filter((e) => e.mode === undefined || e.mode === mode);
 }
 
+/** repo's queues' consumers, still to port: none has a queue() handler in apps/repo yet. */
+const PORT = "repo has no queue() handler for it yet";
+
 /**
  * Who may send to each queue, and who consumes it: the queue binding is the authority (program
  * design/secrets.md: messages between Workers go unsigned), so the check holds every Worker's
  * built queue bindings to this. A queue's consumer declares it in its resources.ts.
  */
-/** repo's queues' consumers, still to port: none has a queue() handler in apps/repo yet. */
-const PORT = "repo has no queue() handler for it yet";
-
 export const QUEUES: Readonly<
   Record<
     string,
