@@ -63,7 +63,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
     key,
   );
 
@@ -116,6 +116,8 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     undefined,
   ],
   ["GET", R_ + "/collaborators", PIN_ + "/collaborators", undefined],
+  ["PATCH", R_, PIN_, { description: "Pins." }],
+  ["DELETE", R_, PIN_, undefined],
   ["GET", R_ + "/activity", PIN_ + "/activity?direction=asc", undefined],
   ["POST", R_ + "/forks", PIN_ + "/forks", { name: "pin-fork" }],
   ["GET", R_ + "/forks", PIN_ + "/forks?per_page=10", undefined],
@@ -734,7 +736,13 @@ const CASES: readonly Case[] = [
         body: {
           query:
             "query($id:ID!){ node(id:$id){ ...on PullRequest{ number title commits(last:1){ nodes{ commit{ statusCheckRollup{ state } } } } } } }",
-          variables: { id: nodeId("PullRequest", { id: 501, owner: "acceptance", name: "pin" }, 5) },
+          variables: {
+            id: nodeId(
+              "PullRequest",
+              { id: 501, owner: "acceptance", name: "pin" },
+              5,
+            ),
+          },
         },
       });
       return w;
@@ -879,6 +887,8 @@ describe("each route's subrequest bound", () => {
         3 + Collaborators.BOUNDS.putCollaborator,
       "DELETE /api/v3/repos/:owner/:repo/collaborators/:username":
         3 + Collaborators.BOUNDS.deleteCollaborator,
+      "PATCH /api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.editRepo,
+      "DELETE /api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.deleteRepo,
       "GET /api/v3/repos/:owner/:repo/collaborators":
         3 + Collaborators.BOUNDS.listCollaborators,
       "GET /api/v3/repos/:owner/:repo/activity":

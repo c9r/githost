@@ -930,6 +930,10 @@ function collabHandler(calls: CollabCall[]): Handler {
       body,
     });
     const asked = (body ?? {}) as Record<string, unknown>;
+    // The repository itself: an edit answers the row as edited; a delete, nothing.
+    if (url.pathname === "/" && method === "PATCH")
+      return { ...repoFixture, ...asked };
+    if (url.pathname === "/" && method === "DELETE") return null;
     // The caller's watches: one, `agents`, on the default branch; `none` isn't one.
     if (url.pathname === "/watches" && method === "GET")
       return { watches: [REPO_WATCH] };

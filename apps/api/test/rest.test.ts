@@ -105,11 +105,19 @@ describe("GET /api/v3/repos/:owner/:repo", () => {
     expect(r.status).toBe(404);
   });
 
-  it("is GET only, and nothing else under /api/v3 answers", async () => {
+  it("takes GET, PATCH and DELETE, and nothing else under /api/v3 answers", async () => {
     const w = fakeWorld();
+    expect((await call(w, "PUT", "/api/v3/repos/acceptance/pin")).status).toBe(
+      405,
+    );
+    const auth = "Bearer " + w.accounts.person.token;
     expect(
-      (await call(w, "DELETE", "/api/v3/repos/acceptance/pin")).status,
-    ).toBe(405);
+      (await call(w, "DELETE", "/api/v3/repos/acceptance/pin", { auth }))
+        .status,
+    ).toBe(204);
+    expect(
+      (await call(w, "PATCH", "/api/v3/repos/acceptance/pin")).status,
+    ).toBe(401);
     expect((await call(w, "GET", "/api/v3/nothing/here")).status).toBe(404);
   });
 });
