@@ -191,6 +191,85 @@ fn main() {
     }
 }
 
+/// How long one write to a client may make no progress before it fails. A reader that stays
+/// connected and stops reading otherwise holds its request's thread, and the `Using` that keeps
+/// every pack retired after it from being deleted, for as long as it likes. A slow but live
+/// client moves some bytes within this; one that moves none for two minutes is gone or stalled.
+#[cfg(not(test))]
+const SEND_STALL: std::time::Duration = std::time::Duration::from_secs(120);
+#[cfg(test)]
+const SEND_STALL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Set SO_SNDTIMEO to `stall` on this process's TCP connection whose peer is `peer`. tiny_http
+/// owns the accepted sockets and exposes none of them, and macOS doesn't copy a listening
+/// socket's SO_SNDTIMEO to the sockets `accept` returns (Linux does), so the connection is found
+/// among the process's descriptors by its peer address: unique, since the peer's port is its own
+/// for this connection. One listing of the descriptors. → whether it was found and set.
+fn send_stall_timeout(peer: std::net::SocketAddr, stall: std::time::Duration) -> bool {
+    let tv = libc::timeval { tv_sec: stall.as_secs() as libc::time_t, tv_usec: stall.subsec_micros() as libc::suseconds_t };
+    for fd in socket_fds() {
+        if sock_addr(fd, true) != Some(peer) {
+            continue;
+        }
+        // SAFETY: an open socket descriptor of this process, and a timeval of the size given.
+        let rc = unsafe { libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_SNDTIMEO, (&raw const tv).cast(), std::mem::size_of::<libc::timeval>() as libc::socklen_t) };
+        return rc == 0;
+    }
+    false
+}
+
+/// The address at one end of socket `fd`: its peer's, or its own.
+fn sock_addr(fd: libc::c_int, peer: bool) -> Option<std::net::SocketAddr> {
+    // SAFETY: zeroed sockaddr_storage is a valid value; the length says how much the call may write.
+    let mut ss: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
+    let at = (&raw mut ss).cast::<libc::sockaddr>();
+    // SAFETY: `at` points to `len` writable bytes.
+    let rc = unsafe { if peer { libc::getpeername(fd, at, &raw mut len) } else { libc::getsockname(fd, at, &raw mut len) } };
+    if rc != 0 {
+        return None;
+    }
+    match libc::c_int::from(ss.ss_family) {
+        libc::AF_INET => {
+            // SAFETY: the family says the storage holds a sockaddr_in.
+            let a: libc::sockaddr_in = unsafe { std::ptr::read((&raw const ss).cast()) };
+            let ip = std::net::Ipv4Addr::from(u32::from_be(a.sin_addr.s_addr));
+            Some(std::net::SocketAddr::from((ip, u16::from_be(a.sin_port))))
+        }
+        libc::AF_INET6 => {
+            // SAFETY: the family says the storage holds a sockaddr_in6.
+            let a: libc::sockaddr_in6 = unsafe { std::ptr::read((&raw const ss).cast()) };
+            let ip = std::net::Ipv6Addr::from(a.sin6_addr.s6_addr);
+            Some(std::net::SocketAddr::from((ip, u16::from_be(a.sin6_port))))
+        }
+        _ => None,
+    }
+}
+
+/// This process's open descriptors (Linux: /proc/self/fd).
+#[cfg(target_os = "linux")]
+fn socket_fds() -> Vec<libc::c_int> {
+    std::fs::read_dir("/proc/self/fd").map(|d| d.flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect()).unwrap_or_default()
+}
+
+/// This process's open socket descriptors (macOS: proc_pidinfo's descriptor list).
+#[cfg(target_os = "macos")]
+fn socket_fds() -> Vec<libc::c_int> {
+    let pid = std::process::id() as libc::c_int;
+    let item = std::mem::size_of::<libc::proc_fdinfo>();
+    // SAFETY: a null buffer asks only for the size the list needs.
+    let need = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+    if need <= 0 {
+        return Vec::new();
+    }
+    // Room for some opened meanwhile.
+    let mut list = vec![libc::proc_fdinfo { proc_fd: 0, proc_fdtype: 0 }; need as usize / item + 16];
+    // SAFETY: the buffer holds `list.len()` entries, and the call writes at most its size.
+    let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, list.as_mut_ptr().cast(), (list.len() * item) as libc::c_int) };
+    list.truncate(got.max(0) as usize / item);
+    list.into_iter().filter(|f| f.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32).map(|f| f.proc_fd).collect()
+}
+
 /// Read what's left of a request's body, so a refusal reaches a client still sending it. A server
 /// that answers before reading the whole body leaves the client writing into a closed connection:
 /// git then reports a broken pipe or "unexpected disconnect" and never reads the refusal (a push
@@ -489,6 +568,11 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                 .filter(|k| !k.is_empty())
                 .map(str::to_owned)
                 .collect();
+            // A reader that stops reading fails the response's writes after SEND_STALL, so it can't
+            // hold this thread, or the packs below, for as long as it stays connected.
+            if let Some(peer) = req.remote_addr().copied() {
+                send_stall_timeout(peer, SEND_STALL);
+            }
             // Held while the response streams: no pack it lists is deleted under it.
             let _using = match ensure_packs(cfg, &repo, &keys) {
                 Ok(u) => u,
@@ -2890,6 +2974,48 @@ mod read_commands_tests {
 #[cfg(test)]
 mod drop_merged_tests {
     use super::*;
+
+    /// A reader that connects, asks for a large response and never reads it: once its connection
+    /// has upload-pack's send timeout, the write fails after making no progress for SEND_STALL, the
+    /// request's thread ends, and a pack retired while it was streaming goes with it.
+    #[test]
+    fn a_stalled_reader_releases_its_thread_and_the_retires_it_held() {
+        let data = std::env::temp_dir().join(format!("stalled-{}", std::process::id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        put(&cfg, r, &k("old"), "abab");
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let addr = server.server_addr().to_ip().unwrap();
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        client.write_all(b"POST /repos/r/upload-pack HTTP/1.1\r\nHost: e\r\nContent-Length: 0\r\n\r\n").unwrap();
+        let (serve_cfg, done) = (cfg.clone(), std::sync::mpsc::channel());
+        let serving = thread::spawn(move || {
+            let req = server.recv().unwrap();
+            // As upload-pack: the send timeout set, the packs held while the response streams.
+            let set = send_stall_timeout(*req.remote_addr().unwrap(), SEND_STALL);
+            let using = Using::new(&serve_cfg, r);
+            let mut socket = req.into_writer();
+            let chunk = vec![0u8; 1 << 16];
+            let started = std::time::Instant::now();
+            let failed = (0..(1 << 14)).find_map(|_| socket.write_all(&chunk).and_then(|()| socket.flush()).err());
+            drop(using);
+            done.0.send((set, failed.is_some(), started.elapsed())).unwrap();
+        });
+        // The response is streaming, and the pack is retired under it: held, not deleted.
+        thread::sleep(std::time::Duration::from_millis(300));
+        assert!(unmark(&cfg, r, &marker(&cfg, r, &k("old")), "abab"));
+        retire_pack(&cfg, r, "abab");
+        let pack = objects_dir(&cfg, r).join("pack/pack-abab.pack");
+        assert!(pack.exists(), "held while the response streams");
+        let (set, failed, took) = done.1.recv_timeout(std::time::Duration::from_secs(30)).expect("the stalled write never failed");
+        assert!(set, "the connection's send timeout was set");
+        assert!(failed, "the stalled write fails");
+        assert!(took < std::time::Duration::from_secs(20), "within a few stall timeouts: {took:?}");
+        serving.join().unwrap();
+        assert!(!pack.exists(), "the retire it held goes once the request ends");
+        drop(client);
+        std::fs::remove_dir_all(data).ok();
+    }
 
     /// Back-date a file, as one an earlier process left.
     fn age(p: &Path) {
