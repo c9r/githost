@@ -4462,6 +4462,47 @@ export class Account extends CountedDurableObject<Env> {
   }
 
   /**
+   * What a comment box shows about this agent (runners/reach-routes.ts): its owner, creator and
+   * chain, its live session's state and goal, and whether its budget is spent. A pure read, for
+   * anyone who may see the agent (the route judges the viewer); null for an account that isn't a
+   * live agent. No calls.
+   */
+  reachOf(): {
+    login: string;
+    id: number;
+    owner: string;
+    ownerType: AccountType | null;
+    creator: string | null;
+    chain: string[];
+    session: {
+      state: SessionsSql.SessionRow["state"];
+      goal: Goal | null;
+    } | null;
+    exhausted: boolean;
+  } | null {
+    const a = this.info();
+    if (
+      a === undefined ||
+      a.type !== "Bot" ||
+      a.owner === null ||
+      a.revokedAt !== null ||
+      a.retiredAt !== null
+    )
+      return null;
+    const s = SessionsSql.live(this.sql);
+    return {
+      login: a.login,
+      id: a.id,
+      owner: a.owner,
+      ownerType: a.ownerType,
+      creator: a.creator?.login ?? null,
+      chain: a.chain.map((l) => l.login),
+      session: s === undefined ? null : { state: s.state, goal: s.goal },
+      exhausted: BudgetSql.get(this.sql).exhaustedAt !== null,
+    };
+  }
+
+  /**
    * notify says this agent has a delivery waiting and nothing is taking (events/wake.ts). Wake it
    * only for an author inside its tree (V7): its chain, its person, an agent it made, or
    * `trusted` (an author the consumer found further below it, by that author's chain, or a teammate
