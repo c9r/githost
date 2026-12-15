@@ -4,9 +4,10 @@
 // first few pull requests that conflict, from each one's merge box.
 //
 // Bounds, in subrequests: 6 (reviews, events, the marker, the decisions asked; people,
-// repositories), plus at most
-// CONFLICTS_LISTED merge boxes, plus 2 on a first run (the viewer's repositories and agents), asked
-// only when nothing waits on them.
+// repositories), plus at most CONFLICTS_LISTED merge boxes, plus 2 on a first run (the viewer's
+// repositories and agents), asked only when nothing waits on them; then the feed's older pages,
+// back toward the marker (./feed.ts): at most 4, and only as many as the page's budget leaves
+// after what's still to come. The depth gives way, never the budget.
 
 import { HttpError } from "@githost/lib/http-error";
 import type * as Merge from "@githost/repo/merge";
@@ -29,6 +30,7 @@ import {
   type EventsAsk,
 } from "../events/read";
 import { gap } from "../gaps";
+import { HOME_EVENTS, feedSince } from "./feed";
 import {
   cardOf,
   decisionsAsked,
@@ -53,8 +55,8 @@ import type { Services } from "../services/request";
 
 /** The open pull requests Home reads. */
 export const HOME_PULLS = 30;
-/** The feed Home reads: the merged reads' largest page. */
-export const HOME_EVENTS = 100;
+/** Subrequests a page keeps spare after the feed's pages: whatever else a render asks. */
+const FEED_SPARE = 1;
 /** The conflicting pull requests whose paths Home shows; past them, the list of conflicts. */
 export const CONFLICTS_LISTED = 5;
 /** The repositories a first-run check reads: one page. */
@@ -95,11 +97,11 @@ export interface Home {
   readonly rows: readonly HomeRow[];
   /** More open pull requests than HOME_PULLS. */
   readonly truncated: boolean;
-  /** The feed's newest HOME_EVENTS, oldest first. */
+  /** The feed back to the marker (./feed.ts), oldest first. */
   readonly events: readonly GitEvent[];
   /** Where the viewer's feed marker stands; undefined when never set. */
   readonly seen: number | undefined;
-  /** The feed holds more than this page read, which reaches back to `oldest` (before filtering). */
+  /** The feed holds more than Home read, which reaches back to `oldest` (before filtering). */
   readonly feedMore: boolean;
   readonly oldest: number | null;
   /** Owners' repositories the merged reads left out (past their 16 sources), in either read. */
@@ -173,10 +175,9 @@ export async function readHome(s: Services): Promise<Home> {
     cursor: null,
     after: null,
     wait: 0,
-    // Main read 500 since the marker (200 without one); the merged reads page 100 at most.
-    limit: gap("feed-depth", HOME_EVENTS),
+    limit: HOME_EVENTS,
   };
-  const [reviews, feed, seen, decisions] = await Promise.all([
+  const [reviews, first, seen, decisions] = await Promise.all([
     readReviews(s, {
       filter: "all",
       state: "open",
@@ -191,6 +192,19 @@ export async function readHome(s: Services): Promise<Home> {
     feedSeen(s),
     decisionsAsked(s),
   ]);
+  // Still to come once the feed is read: the people and repositories it names, a merge box per
+  // conflict listed, and a first run's two (asked only when nothing waits, so never with boxes).
+  const conflicts = reviews.reviews.filter(
+    (e) =>
+      e.pull !== null && !e.pull.draft && e.pull.mergeable === "conflicting",
+  ).length;
+  const after = 2 + Math.max(Math.min(conflicts, CONFLICTS_LISTED), 2);
+  const feed = await feedSince(
+    first,
+    seen,
+    s.budget.limit - s.budget.used - after - FEED_SPARE,
+    (cursor) => readEvents(s, { ...ask, cursor }),
+  );
   const kept = shownEvents(feed, ask);
   const held = decisions.decisions.map((entry) => ({
     entry,
