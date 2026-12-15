@@ -13,7 +13,7 @@ interface EnginePort {
     EngineDomainClient,
     "receivePack" | "uploadPack" | "code"
   >;
-  readonly service: Pick<EngineServiceClient, "concat" | "tmp">;
+  readonly service: Pick<EngineServiceClient, "concat">;
 }
 
 /** The Worker's own engine port: EngineDomain addressed by each grant's repository, and EngineService. */

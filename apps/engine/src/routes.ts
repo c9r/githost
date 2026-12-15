@@ -54,15 +54,6 @@ const SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "packs",
     method: "POST",
-    path: "/packs/tmp",
-    accepts: [packs],
-    subrequests: 3,
-    summary:
-      "A tmp object streamed and dropped: its get, then its delete (twice when a cancel races a failing pull).",
-  },
-  {
-    aspect: "packs",
-    method: "POST",
     path: "/packs/delete",
     accepts: [packs],
     subrequests: 1,
