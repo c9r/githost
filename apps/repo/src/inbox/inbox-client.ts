@@ -3,7 +3,11 @@
 // passes the seal for the route (its purpose there, `aud: ["i<id>"]`), or the owner's.
 
 import { pathSegment as seg, queryString as query } from "../client-url.ts";
-import { fetchDomain, formatAuthorization } from "../lib/domain-fetch.ts";
+import {
+  fetchDomain,
+  formatAuthorization,
+  type DomainResponse,
+} from "../lib/domain-fetch.ts";
 import { fromHttpErrorResponse } from "../lib/http-error.ts";
 import type * as Inbox from "./inbox.ts";
 import { objectName } from "./inbox.ts";
@@ -17,7 +21,7 @@ async function callInbox(
   method: Method,
   path: string,
   body?: unknown,
-): Promise<Response> {
+): Promise<DomainResponse> {
   const stub = access.InboxDomain.getByName(objectName(ref));
   const response = await fetchDomain(stub, "https://inbox.local" + path, {
     method,
