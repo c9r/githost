@@ -1,5 +1,6 @@
 // A harness for collab's aspects (issues, pulls) over real DO SQL: each case borrows a fresh
-// RepoDomain's storage (never constructed), applies only the queue, events, issues, pulls, stored, repo, replication, ci and packs migrations,
+// RepoDomain's storage (never constructed), applies the migrations collab's aspects and their shell
+// neighbors need (queue, events, issues, pulls, merge, merge queue, decisions, protection, ci, refs, …),
 // and builds a Context around the repository fixture. Ops take the route's can() answer as
 // Issues.Acting, so no claims or ports are exercised here.
 import { runInDurableObject } from "cloudflare:test";
@@ -17,7 +18,9 @@ import { HttpError } from "@githost/lib/http-error";
 import * as StoredSql from "../../src/stored/stored-sql.ts";
 import * as PullsSql from "../../src/pulls/pulls-sql.ts";
 import * as CiSql from "../../src/ci/ci-sql.ts";
+import * as DecisionsSql from "../../src/decisions/decisions-sql.ts";
 import * as MergeSql from "../../src/merge/merge-sql.ts";
+import * as MergeQueueSql from "../../src/merge-queue/merge-queue-sql.ts";
 import * as PacksSql from "../../src/packs/packs-sql.ts";
 import * as ProtectionSql from "../../src/protection/protection-sql.ts";
 import * as RefsSql from "../../src/refs/refs-sql.ts";
@@ -109,6 +112,8 @@ async function withCollab<T>(
         ...ReplicationSql.migrations,
         ...CiSql.migrations,
         ...MergeSql.migrations,
+        ...MergeQueueSql.migrations,
+        ...DecisionsSql.migrations,
         ...ProtectionSql.migrations,
         ...PacksSql.migrations,
       ]);

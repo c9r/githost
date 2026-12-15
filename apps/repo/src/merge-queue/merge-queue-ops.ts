@@ -1,0 +1,1069 @@
+// The merge queue's ops (ported from the gateway's pulls/queue.ts). A base's entries are ordered by
+// seq; entry k's group is its head merged onto entry k-1's group (or the base's tip), built one at
+// a time; an entry lands when its group's required checks pass and it's first. Everything here is
+// sync SQL over at most MAX_ENTRIES rows; the steps that call out (merge-queue/build and /land) go
+// through the queue's Path (plat-actors' MergePath) from the actor.
+//
+// `schedule` drives it and is idempotent: it starts at most one step, and every path that changes
+// an entry ends in it, so it also arms the base's next deadline (check timeout, stalled step,
+// minimum wait) as a scheduled merge-queue/tick. (The gateway armed its alarm on some paths only,
+// so a build started from a check or a base move could stall unseen.)
+import { HttpError } from "@githost/lib/http-error";
+import * as Queue from "@githost/lib/queue";
+import * as CiSql from "../ci/ci-sql.ts";
+import * as QueueSql from "@githost/lib/queue-sql";
+import type * as Issues from "../issues/issues.ts";
+import * as DecisionsOps from "../decisions/decisions-ops.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
+import * as MergeOps from "../merge/merge-ops.ts";
+import type * as Merge from "../merge/merge.ts";
+import type * as Protection from "../protection/protection.ts";
+import type * as PullsOps from "../pulls/pulls-ops.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
+import type * as Pulls from "../pulls/pulls.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
+import type * as Repo from "../repo/repo.ts";
+import * as MergeQueueSql from "./merge-queue-sql.ts";
+import type * as MergeQueue from "./merge-queue.ts";
+import type * as Path from "./merge-queue-path.ts";
+
+/** A build or land step not answered in this long is queued again (lost or dropped messages). */
+const STEP_STALL_MS = 10 * 60_000;
+/** Failed builds of one group before its entry leaves (UNKNOWN_REMOVAL_REASON). */
+const BUILD_ATTEMPTS = 3;
+/** Entries one tick removes (failed or timed out) before it schedules the next. */
+const TICK_PAGE = 10;
+/** Conflicting paths a MERGE_CONFLICT removal names. */
+const CONFLICT_PATHS = 5;
+
+function fail(status: number, type: string, message: string): never {
+  throw new HttpError({ status, type, message });
+}
+
+const refOf = (base: string): string => "refs/heads/" + base;
+
+/** The group's ref: GitHub's gh-readonly-queue namespace. */
+function groupRefOf(base: string, number: number, head: Repo.Oid): string {
+  return `refs/heads/gh-readonly-queue/${base}/pr-${String(number)}-${head}`;
+}
+
+const METHODS: Readonly<
+  Record<Protection.QueueConfig["method"], Pulls.MergeMethod>
+> = { MERGE: "merge", SQUASH: "squash", REBASE: "rebase" };
+
+interface QueueRule {
+  readonly config: Protection.QueueConfig;
+  /** The rule's required contexts: what a group waits for. */
+  readonly contexts: readonly string[];
+}
+
+/** The base's merge queue, from its protection rule, or null when it has none. */
+function queueOf(sql: Repo.Context["sql"], base: string): QueueRule | null {
+  const found = MergeOps.ruleFor(sql, base);
+  const config = found?.rule.mergeQueue ?? null;
+  if (found === null || config === null) return null;
+  return { config, contexts: found.rule.checks?.contexts ?? [] };
+}
+
+/** Whether pull `number`'s base merges through a queue. */
+function hasQueue(sql: Repo.Context["sql"], baseRef: string): boolean {
+  return queueOf(sql, baseRef) !== null;
+}
+
+// ---- reading ----
+
+const API_STATE: Readonly<
+  Record<MergeQueue.EntryState, MergeQueue.EntryVal["state"]>
+> = {
+  queued: "QUEUED",
+  building: "QUEUED",
+  awaiting_checks: "AWAITING_CHECKS",
+  mergeable: "MERGEABLE",
+  failed: "UNMERGEABLE",
+  locked: "LOCKED",
+};
+
+function valOf(e: MergeQueue.Entry, position: number): MergeQueue.EntryVal {
+  return {
+    number: e.number,
+    base: e.base,
+    position,
+    state: API_STATE[e.state],
+    enqueuer: e.enqueuer,
+    jump: e.jump,
+    enqueuedAt: e.enqueuedAt,
+    head: e.head,
+    group:
+      e.groupBase !== null && e.groupHead !== null && e.groupRef !== null
+        ? { base: e.groupBase, head: e.groupHead, ref: e.groupRef }
+        : null,
+  };
+}
+
+/** Pull `number`'s entry with its position, or null when it isn't queued. */
+function entryVal(
+  access: Repo.ContextAccess,
+  number: number,
+): MergeQueue.EntryVal | null {
+  const { sql } = access.context;
+  const e = MergeQueueSql.selectEntry(sql, number);
+  if (e === undefined) return null;
+  const position =
+    MergeQueueSql.selectBase(sql, e.base).findIndex(
+      (x) => x.number === number,
+    ) + 1;
+  return valOf(e, position);
+}
+
+/** Pulls.Val's queue part: where the pull stands, as the pull page shows it. */
+function pullEntry(
+  access: Repo.ContextAccess,
+  number: number,
+): Pulls.QueueEntry | null {
+  const e = MergeQueueSql.selectEntry(access.context.sql, number);
+  const val = e === undefined ? null : entryVal(access, number);
+  if (e === undefined || val === null) return null;
+  return {
+    position: val.position,
+    state:
+      e.state === "queued"
+        ? "queued"
+        : e.state === "failed"
+          ? "failed"
+          : e.state === "locked"
+            ? "landing"
+            : "building",
+    enqueuedAt: e.enqueuedAt,
+  };
+}
+
+/** GET /merge-queue?branch=: the base's configuration and entries. */
+function readQueue(
+  access: Repo.ContextAccess,
+  base: string,
+): MergeQueue.QueueVal {
+  const { sql } = access.context;
+  const q = queueOf(sql, base);
+  return {
+    base,
+    configuration:
+      q === null ? null : { ...q.config, requiredChecks: q.contexts },
+    entries: MergeQueueSql.selectBase(sql, base).map((e, i) => valOf(e, i + 1)),
+  };
+}
+
+// ---- the timeline ----
+
+function said(
+  access: Repo.ContextAccess,
+  by: Pick<Issues.Acting, "actor" | "act"> | null,
+  number: number,
+  data: Issues.EventData,
+  type: "merge_queue.added" | "merge_queue.removed",
+  now: number,
+): void {
+  IssuesSql.insertEvent(
+    access.context.sql,
+    number,
+    by?.actor ?? null,
+    data,
+    now,
+  );
+  IssuesSql.update(access.context.sql, { number, updatedAt: now });
+  MergeOps.emitFor(access, by, type, number, { ...data }, now);
+}
+
+// ---- entering and leaving ----
+
+/**
+ * Who enters a pull: the caller as can() answered (bypass decides a jump and skips what it may), or
+ * an auto-merge's enabler (no bypass). The gate judges them as the merger, so the rule's
+ * merger-approval applies to whoever enters it.
+ */
+interface Enterer {
+  readonly acting: Issues.Acting;
+  readonly bypass: boolean;
+}
+
+/** The gate's blockers that don't keep a pull out of the queue: the queue itself decides them. */
+const QUEUE_DECIDES: ReadonlySet<Merge.BlockerRule> = new Set([
+  "merge_queue",
+  "strict",
+  "unknown",
+  "required_status_checks",
+]);
+
+/**
+ * PUT /pulls/:n/queue (or auto-merge as its enabler): the pull enters its base's queue at the back,
+ * or the front for a jump. Idempotent: a pull already queued answers its entry.
+ */
+function enqueue(
+  access: Repo.ContextAccess,
+  path: Path.Path,
+  by: Enterer,
+  number: number,
+  ask: MergeQueue.Enqueue,
+  now: number,
+): MergeQueue.EntryVal {
+  const { context } = access;
+  return context.storage.transactionSync(() => {
+    const { sql } = context;
+    const pull =
+      PullsSql.selectRow(sql, number) ??
+      fail(404, "not-found", "pull request " + String(number) + " not found");
+    const issue = IssuesSql.selectRow(sql, number);
+    if (pull.mergedAt !== null)
+      fail(422, "validation", "this pull request is already merged");
+    if (issue?.state !== "open")
+      fail(422, "validation", "this pull request is closed");
+    if (ask.expectedHead !== undefined && ask.expectedHead !== pull.headOid)
+      fail(
+        409,
+        "conflict",
+        `the head moved: it's at ${pull.headOid}, not ${ask.expectedHead}`,
+      );
+    const existing = entryVal(access, number);
+    if (existing !== null) return existing;
+    const q = queueOf(sql, pull.baseRef);
+    if (q === null)
+      fail(422, "validation", `${pull.baseRef} has no merge queue`);
+    if (q.config.grouping !== "ALLGREEN")
+      fail(
+        422,
+        "validation",
+        `${pull.baseRef}'s merge queue groups ${q.config.grouping}, which githost doesn't support: each entry lands on its own group's checks (ALLGREEN). Change the rule's grouping to ALLGREEN.`,
+      );
+    const jump = ask.jump === true;
+    if (jump && !by.bypass)
+      fail(
+        403,
+        "forbidden",
+        `only someone who may bypass ${pull.baseRef}'s rule can jump its queue`,
+      );
+    const gate = MergeOps.gate(
+      access,
+      { acting: by.acting, bypass: by.bypass },
+      number,
+    );
+    const blockers = gate.blockers.filter((b) => !QUEUE_DECIDES.has(b.rule));
+    if (blockers.length > 0)
+      fail(
+        422,
+        "validation",
+        "not ready for the merge queue: " +
+          blockers.map((b) => b.hint).join("; "),
+      );
+    if (MergeQueueSql.countBase(sql, pull.baseRef) >= MergeQueueSql.MAX_ENTRIES)
+      fail(
+        422,
+        "validation",
+        `${pull.baseRef}'s merge queue is full (${String(MergeQueueSql.MAX_ENTRIES)} entries)`,
+      );
+    const seq = MergeQueueSql.nextSeq(sql, pull.baseRef, jump);
+    MergeQueueSql.insertEntry(sql, {
+      number,
+      base: pull.baseRef,
+      seq,
+      head: pull.headOid,
+      enqueuer: by.acting.actor,
+      jump,
+      at: now,
+    });
+    said(
+      access,
+      by.acting,
+      number,
+      { event: "added_to_merge_queue" },
+      "merge_queue.added",
+      now,
+    );
+    // A jump goes ahead of every group: each is rebuilt on top of it.
+    if (jump) invalidateFrom(access, path, pull.baseRef, seq);
+    schedule(access, pull.baseRef, now);
+    return entryVal(access, number) ?? fail(500, "internal", "entry lost");
+  });
+}
+
+interface Removal {
+  readonly code: MergeQueue.Removal;
+  readonly detail: string | null;
+  /** Who removed it (DELETE /pulls/:n/queue), or null for the queue itself. */
+  readonly by: Pick<Issues.Acting, "actor" | "act"> | null;
+  /** Leave auto-merge on (a push, a base change, a merge outside the queue). */
+  readonly keepAuto?: boolean | undefined;
+}
+
+/**
+ * Pull `number` leaves its queue: its group and every group behind it are dropped (rebuilt on what
+ * remains), and auto-merge, which entered it, is turned off with the reason unless `keepAuto`.
+ * A no-op when it isn't queued.
+ */
+function remove(
+  access: Repo.ContextAccess,
+  path: Path.Path,
+  number: number,
+  removal: Removal,
+  now: number,
+): void {
+  const { context } = access;
+  context.storage.transactionSync(() => {
+    const e = MergeQueueSql.selectEntry(context.sql, number);
+    if (e === undefined) return;
+    invalidateFrom(access, path, e.base, e.seq);
+    MergeQueueSql.deleteEntry(context.sql, number);
+    said(
+      access,
+      removal.by,
+      number,
+      {
+        event: "removed_from_merge_queue",
+        code: removal.code,
+        detail: removal.detail,
+      },
+      "merge_queue.removed",
+      now,
+    );
+    if (removal.keepAuto !== true)
+      MergeOps.disableAutoMerge(
+        access,
+        null,
+        number,
+        `removed from the merge queue (${removal.code}${removal.detail === null ? "" : ": " + removal.detail})`,
+        now,
+      );
+    schedule(access, e.base, now);
+  });
+}
+
+/** Every group of `base` from `seq` back (all when null) is dropped and its entry queued again. */
+function invalidateFrom(
+  access: Repo.ContextAccess,
+  path: Path.Path,
+  base: string,
+  seq: number | null,
+): void {
+  const { sql } = access.context;
+  const entries = MergeQueueSql.selectBase(sql, base);
+  const dropped = MergeQueueSql.invalidate(sql, base, seq);
+  // The refs go as each one's enqueuer wrote them.
+  for (const d of dropped) {
+    const by = entries.find((e) => e.groupRef === d.ref)?.by;
+    if (by !== undefined)
+      path.writeRefs(access, [{ ref: d.ref, old: d.oid, new: null }], by);
+  }
+}
+
+// ---- the driver ----
+
+/**
+ * Start the next step of `base`'s queue, if any, and arm its next deadline. Lands the first entry
+ * once it's mergeable; otherwise builds the first queued entry whose predecessor has a group, while
+ * fewer than maxBuild groups are outstanding and no build runs. Holds while a failed entry waits for
+ * its tick (which removes it), and the first group waits minWait for minMerge entries.
+ */
+function schedule(access: Repo.ContextAccess, base: string, now: number): void {
+  const { sql } = access.context;
+  const q = queueOf(sql, base);
+  const entries = MergeQueueSql.selectBase(sql, base);
+  if (entries.length === 0) return;
+  start(access, q, base, entries, now);
+  armNext(access, q, base, now);
+}
+
+function start(
+  access: Repo.ContextAccess,
+  q: QueueRule | null,
+  base: string,
+  entries: readonly MergeQueue.Entry[],
+  now: number,
+): void {
+  const { sql } = access.context;
+  if (q === null) return; // the tick clears a queue whose rule went
+  if (entries.some((e) => e.state === "failed")) return; // the tick removes it first
+  const first = entries[0];
+  if (first === undefined) return;
+  if (first.state === "mergeable") {
+    if (
+      MergeQueueSql.setState(
+        sql,
+        first.number,
+        first.gen,
+        "mergeable",
+        "locked",
+        now,
+      )
+    )
+      step(access, {
+        type: "merge-queue/land",
+        number: first.number,
+        gen: first.gen,
+      });
+    return;
+  }
+  if (entries.some((e) => e.state === "building" || e.state === "locked"))
+    return;
+  const outstanding = entries.filter((e) => e.state !== "queued").length;
+  if (outstanding >= Math.max(1, q.config.maxBuild)) return;
+  const i = entries.findIndex((e) => e.state === "queued");
+  const next = entries[i];
+  if (next === undefined) return;
+  const prev = i > 0 ? entries[i - 1] : undefined;
+  if (prev !== undefined && prev.groupHead === null) return;
+  if (
+    i === 0 &&
+    q.config.minMerge > 1 &&
+    entries.length < q.config.minMerge &&
+    first.enqueuedAt + q.config.minWait * 60_000 > now
+  )
+    return;
+  const onto = prev?.groupHead ?? RefsSql.select(sql, refOf(base))?.oid;
+  if (onto === undefined) return;
+  if (MergeQueueSql.markBuilding(sql, next.number, next.gen, onto, now))
+    step(access, {
+      type: "merge-queue/build",
+      number: next.number,
+      gen: next.gen,
+    });
+}
+
+function step(
+  access: Repo.ContextAccess,
+  message:
+    | {
+        readonly type: "merge-queue/build";
+        readonly number: number;
+        readonly gen: number;
+      }
+    | {
+        readonly type: "merge-queue/land";
+        readonly number: number;
+        readonly gen: number;
+      },
+): void {
+  QueueSql.enqueue(access.context.sql, message, {
+    priority: Queue.PRIORITY_BACKGROUND,
+  });
+}
+
+/** The base's next deadline: a check timeout, a stalled step, the first group's minimum wait. */
+function nextDeadline(
+  q: QueueRule | null,
+  entries: readonly MergeQueue.Entry[],
+  baseGone: boolean,
+  now: number,
+): number | null {
+  if (entries.length === 0) return null;
+  if (q === null || baseGone || entries.some((e) => e.state === "failed"))
+    return now;
+  const times: number[] = [];
+  for (const e of entries) {
+    if (e.state === "awaiting_checks" && e.checksAt !== null)
+      times.push(e.checksAt + q.config.timeout * 60_000);
+    if ((e.state === "building" || e.state === "locked") && e.stepAt !== null)
+      times.push(e.stepAt + STEP_STALL_MS);
+  }
+  const first = entries[0];
+  if (
+    first !== undefined &&
+    q.config.minMerge > 1 &&
+    entries.every((e) => e.state === "queued")
+  )
+    times.push(first.enqueuedAt + q.config.minWait * 60_000);
+  return times.length === 0 ? null : Math.min(...times);
+}
+
+function armNext(
+  access: Repo.ContextAccess,
+  q: QueueRule | null,
+  base: string,
+  now: number,
+): void {
+  const { sql } = access.context;
+  const due = nextDeadline(
+    q,
+    MergeQueueSql.selectBase(sql, base),
+    RefsSql.select(sql, refOf(base)) === undefined,
+    now,
+  );
+  if (due !== null && MergeQueueSql.armTick(sql, base, due, now))
+    QueueSql.enqueue(
+      sql,
+      { type: "merge-queue/tick", base, due },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
+    );
+}
+
+// ---- a group built ----
+
+/** merge-queue/build's ask: null when the step is stale (the entry moved on). */
+function buildAsk(
+  access: Repo.ContextAccess,
+  ref: MergeQueue.StepRef,
+): Path.GroupAsk | null {
+  const { sql } = access.context;
+  const e = MergeQueueSql.selectEntry(sql, ref.number);
+  if (e?.gen !== ref.gen || e.state !== "building" || e.groupBase === null)
+    return null;
+  const q = queueOf(sql, e.base);
+  const pull = PullsSql.selectRow(sql, e.number);
+  if (q === null || pull === undefined) return null;
+  const title = IssuesSql.selectRow(sql, e.number)?.title ?? "";
+  const method = METHODS[q.config.method];
+  return {
+    number: e.number,
+    base: e.base,
+    onto: e.groupBase,
+    head: e.head,
+    method,
+    message:
+      method === "squash"
+        ? `${title} (#${String(e.number)})`
+        : `Merge pull request #${String(e.number)} from ${pull.headRef}\n\n${title}\n\nMerged by the merge queue into ${e.base}.`,
+    enqueuer: e.enqueuer,
+  };
+}
+
+/** What the build answered: the group's ref and its checks, or the entry leaves, or another try. */
+function built(
+  access: Repo.ContextAccess,
+  path: Path.Path,
+  ref: MergeQueue.StepRef,
+  answer: Path.GroupAnswer,
+  now: number,
+): void {
+  const { context } = access;
+  context.storage.transactionSync(() => {
+    const { sql } = context;
+    const e = MergeQueueSql.selectEntry(sql, ref.number);
+    if (e?.gen !== ref.gen || e.state !== "building") return;
+    if (answer.ok) {
+      const groupRef = groupRefOf(e.base, e.number, e.head);
+      path.writeRefs(
+        access,
+        [{ ref: groupRef, old: null, new: answer.oid }],
+        e.enqueuer,
+      );
+      MergeQueueSql.markBuilt(
+        sql,
+        e.number,
+        e.gen,
+        { head: answer.oid, ref: groupRef },
+        now,
+      );
+      settle(access, e.number);
+      schedule(access, e.base, now);
+      return;
+    }
+    if ("conflict" in answer) {
+      remove(
+        access,
+        path,
+        e.number,
+        {
+          code: "MERGE_CONFLICT",
+          detail:
+            "conflicts in " +
+            answer.conflict.slice(0, CONFLICT_PATHS).join(", "),
+          by: null,
+        },
+        now,
+      );
+      return;
+    }
+    if ("refused" in answer) {
+      remove(
+        access,
+        path,
+        e.number,
+        {
+          code: "BRANCH_PROTECTIONS",
+          detail: answer.lines.join("\n"),
+          by: null,
+        },
+        now,
+      );
+      return;
+    }
+    if (e.attempts + 1 >= BUILD_ATTEMPTS) {
+      remove(
+        access,
+        path,
+        e.number,
+        {
+          code: "UNKNOWN_REMOVAL_REASON",
+          detail: "the group couldn't be built: " + answer.failed,
+          by: null,
+        },
+        now,
+      );
+      return;
+    }
+    MergeQueueSql.markBuildFailed(sql, e.number, e.gen);
+    schedule(access, e.base, now);
+  });
+}
+
+// ---- checks ----
+
+/** A group's verdict on the rule's required contexts at its head. */
+function verdictOf(
+  contexts: readonly string[],
+  states: readonly Merge.CheckState[],
+): "success" | "failure" | "pending" {
+  if (contexts.length === 0) return "success";
+  let pending = false;
+  for (const c of contexts) {
+    const s = states.find((x) => x.context === c)?.state;
+    if (s === "failure") return "failure";
+    if (s !== "success") pending = true;
+  }
+  return pending ? "pending" : "success";
+}
+
+/**
+ * Settle an entry on its group's checks as they stand: waiting or mergeable (or, at landing,
+ * locked) becomes mergeable, failed, or waiting again. A check that fails or reruns after the
+ * group passed takes it back, so nothing lands on a verdict that no longer holds.
+ */
+function settle(access: Repo.ContextAccess, number: number): void {
+  const { sql } = access.context;
+  const e = MergeQueueSql.selectEntry(sql, number);
+  if (e === undefined || e.groupHead === null) return;
+  if (
+    e.state !== "awaiting_checks" &&
+    e.state !== "mergeable" &&
+    e.state !== "locked"
+  )
+    return;
+  const q = queueOf(sql, e.base);
+  if (q === null) return;
+  const verdict = verdictOf(
+    q.contexts,
+    CiSql.checkStates(sql, e.groupHead, q.contexts),
+  );
+  const to: MergeQueue.EntryState =
+    verdict === "success"
+      ? e.state === "locked"
+        ? "locked"
+        : "mergeable"
+      : verdict === "failure"
+        ? "failed"
+        : "awaiting_checks";
+  if (to !== e.state)
+    MergeQueueSql.setState(sql, e.number, e.gen, e.state, to, e.stepAt);
+}
+
+/**
+ * A check changed at `oid` (the ci aspect calls this, in its transaction): queue groups there are
+ * settled, and auto-merges at a head there reconsidered (MergeOps.checksChanged).
+ */
+function checksChanged(
+  access: Repo.ContextAccess,
+  path: Path.Path,
+  oid: Repo.Oid,
+  now: number,
+): void {
+  MergeOps.checksChanged(access, oid, now);
+  const bases = new Set<string>();
+  for (const e of MergeQueueSql.selectGroupsAt(access.context.sql, oid)) {
+    settle(access, e.number);
+    bases.add(e.base);
+  }
+  for (const base of bases) schedule(access, base, now);
+}
+
+// ---- the tick ----
+
+/**
+ * merge-queue/tick: removes what can't land (the rule's queue gone, a failed group, a timed-out
+ * one), a page at a time, queues a stalled step again, and schedules. Ignored unless it's the tick
+ * due now for `base` (an earlier deadline superseded it).
+ */
+function tick(
+  access: Repo.ContextAccess,
+  path: Path.Path,
+  base: string,
+  due: number,
+  now: number,
+): void {
+  const { context } = access;
+  context.storage.transactionSync(() => {
+    const { sql } = context;
+    if (!MergeQueueSql.tickDue(sql, base, due)) return;
+    MergeQueueSql.clearTick(sql, base);
+    const q = queueOf(sql, base);
+    const gone = RefsSql.select(sql, refOf(base)) === undefined;
+    let removed = 0;
+    for (const listed of MergeQueueSql.selectBase(sql, base)) {
+      if (removed >= TICK_PAGE) break;
+      // Each removal requeues the groups behind it, so judge each entry as it stands now.
+      const e = MergeQueueSql.selectEntry(sql, listed.number);
+      if (e === undefined) continue;
+      const removal: Removal | null =
+        q === null || gone
+          ? {
+              code: "QUEUE_CLEARED",
+              detail: gone
+                ? `${base} was deleted`
+                : `${base} no longer has a merge queue`,
+              by: null,
+            }
+          : e.state === "failed"
+            ? {
+                code: "CI_FAILURE",
+                detail: `required checks failed at ${(e.groupHead ?? e.head).slice(0, 8)}`,
+                by: null,
+              }
+            : e.state === "awaiting_checks" &&
+                e.checksAt !== null &&
+                e.checksAt + q.config.timeout * 60_000 <= now
+              ? {
+                  code: "CI_TIMEOUT",
+                  detail: `required checks didn't finish within ${String(q.config.timeout)} minutes`,
+                  by: null,
+                }
+              : null;
+      if (removal !== null) {
+        remove(access, path, e.number, removal, now);
+        removed += 1;
+      }
+    }
+    for (const listed of MergeQueueSql.selectBase(sql, base)) {
+      // A removal above or in this loop resets the entries behind it: judge each as it is now.
+      const e = MergeQueueSql.selectEntry(sql, listed.number);
+      if (e === undefined || e.gen !== listed.gen || e.state !== listed.state)
+        continue;
+      if (
+        (e.state === "building" || e.state === "locked") &&
+        e.stepAt !== null &&
+        e.stepAt + STEP_STALL_MS <= now
+      ) {
+        // A step that keeps throwing (or keeps getting lost) has as many tries as a build.
+        if (e.attempts + 1 >= BUILD_ATTEMPTS) {
+          if (removed >= TICK_PAGE) continue;
+          remove(
+            access,
+            path,
+            e.number,
+            {
+              code: "UNKNOWN_REMOVAL_REASON",
+              detail: `the queue's ${e.state === "building" ? "build" : "landing"} didn't finish after ${String(BUILD_ATTEMPTS)} tries`,
+              by: null,
+            },
+            now,
+          );
+          removed += 1;
+          continue;
+        }
+        MergeQueueSql.retryStep(sql, e.number, e.gen, now);
+        step(access, {
+          type:
+            e.state === "building" ? "merge-queue/build" : "merge-queue/land",
+          number: e.number,
+          gen: e.gen,
+        });
+      }
+    }
+    // More to remove than a page: the next tick is due at once.
+    if (removed >= TICK_PAGE && MergeQueueSql.armTick(sql, base, now, now))
+      QueueSql.enqueue(
+        sql,
+        { type: "merge-queue/tick", base, due: now },
+        { priority: Queue.PRIORITY_BACKGROUND },
+      );
+    schedule(access, base, now);
+  });
+}
+
+// ---- landing ----
+
+/** merge-queue/land's ask: null when the step is stale. */
+function landAsk(
+  access: Repo.ContextAccess,
+  ref: MergeQueue.StepRef,
+): Path.LandAsk | null {
+  const { sql } = access.context;
+  const e = MergeQueueSql.selectEntry(sql, ref.number);
+  if (
+    e?.gen !== ref.gen ||
+    e.state !== "locked" ||
+    e.groupBase === null ||
+    e.groupHead === null
+  )
+    return null;
+  const q = queueOf(sql, e.base);
+  if (q === null) return null;
+  return {
+    number: e.number,
+    base: e.base,
+    head: e.head,
+    groupBase: e.groupBase,
+    groupHead: e.groupHead,
+    method: METHODS[q.config.method],
+    enqueuer: e.enqueuer,
+  };
+}
+
+/** The gate's reason while code owners for the head and tip aren't known yet (merge-gate.ts). */
+const OWNERS_PENDING = "code owners pending";
+
+/** The gate's rules that still apply at landing: the queue settled checks and mergeability. */
+const LANDING_SKIPS: ReadonlySet<Merge.BlockerRule> = new Set([
+  ...QUEUE_DECIDES,
+  "conflict",
+]);
+
+/**
+ * Land after MergePath's prepare re-judged the enqueuer (`verdict`): in one transaction, the pull
+ * is checked again (merged, head moved, the rule's reviews), the base compared with the group's base
+ * (moved: every group rebuilds), and MergePath's apply moves it and records the merge.
+ */
+function land(
+  access: Repo.ContextAccess,
+  path: Path.Path,
+  ask: Path.LandAsk,
+  ref: MergeQueue.StepRef,
+  verdict: Path.LandVerdict,
+  now: number,
+): void {
+  const { context } = access;
+  context.storage.transactionSync(() => {
+    const { sql } = context;
+    const e = MergeQueueSql.selectEntry(sql, ref.number);
+    if (e?.gen !== ref.gen || e.state !== "locked") return;
+    const leave = (code: MergeQueue.Removal, detail: string): void => {
+      remove(access, path, e.number, { code, detail, by: null }, now);
+    };
+    const pull = PullsSql.selectRow(sql, e.number);
+    if (pull === undefined || pull.mergedAt !== null) {
+      leave("ALREADY_MERGED", "it was merged outside the queue");
+      return;
+    }
+    if (pull.headOid !== e.head) {
+      leave("UNKNOWN_REMOVAL_REASON", "its head changed");
+      return;
+    }
+    if (!verdict.ok) {
+      leave(
+        "BRANCH_PROTECTIONS",
+        `the enqueuer, who added it: ${verdict.reason}`,
+      );
+      return;
+    }
+    // The group's checks as they stand now: one that failed or reran since it passed holds it.
+    settle(access, e.number);
+    if (MergeQueueSql.selectEntry(sql, e.number)?.state !== "locked") {
+      schedule(access, e.base, now);
+      return;
+    }
+    // Judged as the enqueuer, with the role and bypass MergePath's can() answered just now.
+    const blockers = MergeOps.gate(
+      access,
+      { acting: verdict.acting, bypass: verdict.bypass },
+      e.number,
+    ).blockers.filter((b) => !LANDING_SKIPS.has(b.rule));
+    // Code owners not worked out for the base's new tip yet (the entry ahead just landed): wait
+    // for merge/compute, which lands it again (computed), rather than remove it.
+    if (
+      blockers.length > 0 &&
+      blockers.every(
+        (b) =>
+          b.rule === "require_code_owner_reviews" &&
+          b.reason === OWNERS_PENDING,
+      )
+    ) {
+      MergeOps.requestCompute(access, e.number, now);
+      return;
+    }
+    if (blockers.length > 0) {
+      leave("BRANCH_PROTECTIONS", blockers.map((b) => b.hint).join("; "));
+      return;
+    }
+    if (RefsSql.select(sql, refOf(e.base))?.oid !== ask.groupBase) {
+      invalidateFrom(access, path, e.base, null);
+      schedule(access, e.base, now);
+      return;
+    }
+    // The entry goes first, so the base's move finds the next group built on the new tip.
+    MergeQueueSql.deleteEntry(sql, e.number);
+    if (path.applyLand(access, ask) === "moved") {
+      throw new Error("the base moved inside the landing's transaction");
+    }
+    MergeOps.merged(access, e.number);
+    if (e.groupRef !== null)
+      path.writeRefs(
+        access,
+        [{ ref: e.groupRef, old: ask.groupHead, new: null }],
+        e.enqueuer,
+      );
+    schedule(access, e.base, now);
+  });
+}
+
+// ---- what the rest of the Domain calls ----
+
+/**
+ * A branch moved (RefsOps.apply, for refs/heads/* outside the queue's namespace): mergeability is
+ * recomputed for its pulls (MergeOps.baseMoved), and its queue rebuilds on the new tip, or clears
+ * when the branch was deleted.
+ */
+function baseMoved(
+  access: Repo.ContextAccess,
+  path: Path.Path,
+  base: string,
+  tip: Repo.Oid | null,
+  now: number,
+): void {
+  MergeOps.baseMoved(access, base, now);
+  const { sql } = access.context;
+  const entries = MergeQueueSql.selectBase(sql, base);
+  if (entries.length === 0) return;
+  // Deleted: every group drops in one statement here, and the tick removes the entries a page at
+  // a time (QUEUE_CLEARED), so the push's transaction doesn't grow with the queue.
+  if (tip === null) {
+    invalidateFrom(access, path, base, null);
+    schedule(access, base, now);
+    return;
+  }
+  const built = entries.find((e) => e.groupBase !== null);
+  if (built !== undefined && built.groupBase !== tip)
+    invalidateFrom(access, path, base, null);
+  schedule(access, base, now);
+}
+
+/**
+ * merge/compute recorded pull `number`'s mergeability: a landing that waited on it (code owners for
+ * the new tip) goes again.
+ */
+function computed(
+  access: Repo.ContextAccess,
+  number: number,
+  now: number,
+): void {
+  const { sql } = access.context;
+  const e = MergeQueueSql.selectEntry(sql, number);
+  if (e?.state !== "locked") return;
+  MergeQueueSql.retryStep(sql, e.number, e.gen, now, false);
+  step(access, { type: "merge-queue/land", number: e.number, gen: e.gen });
+}
+
+/**
+ * The base's protection rule changed (ProtectionOps, in its transaction): every built group is
+ * settled again on the rule's required contexts as they now stand, and the queue scheduled (a queue
+ * the rule dropped is cleared by its tick).
+ */
+function ruleChanged(
+  access: Repo.ContextAccess,
+  base: string,
+  now: number,
+): void {
+  for (const e of MergeQueueSql.selectBase(access.context.sql, base))
+    settle(access, e.number);
+  schedule(access, base, now);
+}
+
+/**
+ * The push path's head move (plat-d1's refs/for code calls this): the pull's new revision, its
+ * compute and auto-merge (MergeOps.headMoved), and it leaves the queue, which merges only the head
+ * it entered with (auto-merge, if it stays on, enters it again).
+ */
+function headMoved(
+  access: Repo.ContextAccess,
+  path: Path.Path,
+  by: Issues.Acting | null,
+  move: PullsOps.HeadMove,
+  now: number,
+): void {
+  access.context.storage.transactionSync(() => {
+    MergeOps.headMoved(access, by, move, now);
+    // A merge decision approved another head: it opens again for its holder.
+    DecisionsOps.headMoved(access, move.number, now);
+    remove(
+      access,
+      path,
+      move.number,
+      {
+        code: "UNKNOWN_REMOVAL_REASON",
+        detail: "new commits were pushed",
+        by: null,
+        keepAuto: true,
+      },
+      now,
+    );
+  });
+}
+
+/**
+ * A pull's edit, in its transaction (the PATCH routes): closing turns auto-merge off and takes it
+ * out of the queue; turning it draft or moving its base takes it out (auto-merge stays for a new
+ * base); reopening or a new base lists it for mergeability and computes it.
+ */
+function pullEdited(
+  access: Repo.ContextAccess,
+  path: Path.Path,
+  number: number,
+  change: {
+    readonly state?: "open" | "closed" | undefined;
+    readonly draft?: boolean | undefined;
+    readonly baseChanged: boolean;
+  },
+  baseRef: string,
+  now: number,
+): void {
+  const leave = (detail: string, keepAuto: boolean): void => {
+    remove(
+      access,
+      path,
+      number,
+      { code: "MANUAL", detail, by: null, keepAuto },
+      now,
+    );
+  };
+  if (change.state === "closed") {
+    leave("the pull request was closed", false);
+    MergeOps.closed(access, number, now);
+    return;
+  }
+  if (change.draft === true) leave("it was converted to a draft", false);
+  if (change.baseChanged) leave("its base changed", true);
+  if (change.state === "open" || change.baseChanged)
+    MergeOps.opened(access, number, baseRef, now);
+}
+
+/** GET /pulls/:n: the stored pull with the merge aspects' parts (auto-merge, queue). */
+function pullVal(access: Repo.ContextAccess, pull: Pulls.Stored): Pulls.Val {
+  return {
+    ...MergeOps.pullVal(access, pull),
+    queue: pullEntry(access, pull.number),
+  };
+}
+
+export type { Enterer, Removal as RemovalAsk };
+export {
+  STEP_STALL_MS,
+  BUILD_ATTEMPTS,
+  groupRefOf,
+  queueOf,
+  hasQueue,
+  entryVal,
+  pullEntry,
+  readQueue,
+  enqueue,
+  remove,
+  schedule,
+  nextDeadline,
+  buildAsk,
+  built,
+  verdictOf,
+  settle,
+  checksChanged,
+  tick,
+  landAsk,
+  land,
+  baseMoved,
+  computed,
+  ruleChanged,
+  headMoved,
+  pullEdited,
+  pullVal,
+};

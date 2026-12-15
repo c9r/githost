@@ -79,6 +79,8 @@ interface IssueActingFacts {
   readonly role: Role | null;
   /** The caller's relation, kept on what they write. */
   readonly relation: IssueAuthorRelation;
+  /** An agent's chain as can() answered it, creator first, ending at a person; absent or [] for a person. */
+  readonly chain?: readonly Repo.AccountId[] | undefined;
 }
 
 interface IssueRef extends Repo.Ref {
@@ -331,6 +333,28 @@ type IssueEventData =
       readonly state: "COMMENTED" | "APPROVED" | "CHANGES_REQUESTED";
     }
   | {
+      /**
+       * A decision on it moved (the decisions aspect's, read by id for its chain): asked of its
+       * holder, handed on (`from` gave it to `holder`), taken back, decided, reopened by a new head,
+       * or withdrawn by its flow (the review request removed, the item closed).
+       */
+      readonly event: "decision";
+      readonly decision: number;
+      readonly action:
+        | "asked"
+        | "delegated"
+        | "taken_back"
+        | "decided"
+        | "reopened"
+        | "withdrawn"
+        | "restored";
+      readonly kind: "review" | "merge" | "run_approval" | "ask";
+      readonly holder: Repo.AccountId;
+      readonly from: Repo.AccountId | null;
+      readonly outcome: "approved" | "feedback" | null;
+      readonly note: string | null;
+    }
+  | {
       /** A prior version was restored from the history (undo). */
       readonly event: "restored";
       readonly thing: string;
@@ -448,6 +472,20 @@ interface IssuePageRead {
   readonly milestones: IssuePicker<MilestoneVal>;
 }
 
+/**
+ * GET /issues/:n/lists: the triage pickers narrowed by `q`, with what the issue has picked now.
+ * Assignee candidates aren't here: who may be assigned is the Tenant's (its collaborators).
+ */
+interface IssueLists {
+  readonly labels: IssuePicker<LabelVal>;
+  readonly milestones: IssuePicker<MilestoneVal>;
+  readonly picked: {
+    readonly labels: readonly string[];
+    readonly milestone: number | null;
+    readonly assignees: readonly Repo.AccountId[];
+  };
+}
+
 /** GET /issues/:n/page's parameters. */
 interface IssuePageParams {
   /** A middle slice of the timeline from this offset. */
@@ -528,6 +566,7 @@ export type {
   IssueViewer as Viewer,
   IssuePicker as Picker,
   IssuePageRead as PageRead,
+  IssueLists as Lists,
   IssuePageParams as PageParams,
   IssueCounts as Counts,
   IssueList as List,

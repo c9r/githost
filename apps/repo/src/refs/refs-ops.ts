@@ -3,7 +3,8 @@
 // transaction re-reads the kept tip and the ref and moves it with RefsSql.apply. What the restore
 // replaces is kept in turn, so a restore is undone the same way.
 import { HttpError } from "@githost/lib/http-error";
-import * as MergeOps from "../merge/merge-ops.ts";
+import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
+import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import { can, decidingClaims } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
@@ -33,11 +34,25 @@ function applyRefs(
     now,
     atomic,
   );
-  // A branch that moved (or was deleted) recomputes its pulls' mergeability (MergeOps.baseMoved,
-  // one queued merge/base step each); the merge queue's own refs aren't bases.
-  for (const r of results)
-    if (r.ok && r.name.startsWith(HEADS) && !r.name.startsWith(QUEUE_REFS))
-      MergeOps.baseMoved(access, r.name.slice(HEADS.length), now);
+  // A branch that moved (or was deleted) recomputes its pulls' mergeability and rebuilds (or, when
+  // deleted, clears) its merge queue (MergeQueueOps.baseMoved); the queue's own refs aren't bases.
+  const byName = new Map(commands.map((c) => [c.name, c]));
+  for (const r of results) {
+    const c = byName.get(r.name);
+    if (
+      r.ok &&
+      c !== undefined &&
+      r.name.startsWith(HEADS) &&
+      !r.name.startsWith(QUEUE_REFS)
+    )
+      MergeQueueOps.baseMoved(
+        access,
+        MergeQueuePath.domainPath,
+        r.name.slice(HEADS.length),
+        c.new === ZERO_OID ? null : c.new,
+        now,
+      );
+  }
   return results;
 }
 
