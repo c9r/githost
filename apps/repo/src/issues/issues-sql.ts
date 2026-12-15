@@ -367,6 +367,22 @@ function selectFileNumber(sql: SqlStorage, path: string): number | undefined {
     .toArray()[0]?.number;
 }
 
+/** Which of `numbers` an issue file holds (issue_numbers' kind 'file' with a path). One read. */
+function selectFileNumbers(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): Set<number> {
+  return new Set(
+    sql
+      .exec<{ number: number }>(
+        "SELECT number FROM issue_numbers WHERE kind = 'file' AND path IS NOT NULL AND number IN (SELECT value FROM json_each(?))",
+        JSON.stringify(numbers),
+      )
+      .toArray()
+      .map((r) => r.number),
+  );
+}
+
 /** An issue file renamed (it keeps its number), or deleted (`to` null frees the path). */
 function moveFileNumber(
   sql: SqlStorage,
@@ -2211,6 +2227,7 @@ export {
   decodeCursor,
   allocateNumber,
   selectFileNumber,
+  selectFileNumbers,
   moveFileNumber,
   insertIssue as insert,
   updateIssue as update,

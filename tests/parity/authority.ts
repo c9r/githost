@@ -6906,9 +6906,10 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/close.ts:26",
       check:
         "'Closes #n' on a push closes at most 20 issue files per job envelope (CLOSE_BATCH), committing as the pusher.",
-      system: null,
-      status: "missing",
-      how: "Feature not ported: issues-closing.ts closes database issues only and nothing closes numbered issue files. With no route, nothing is exposed.",
+      system: "apps/repo/src/issues/issues-closing.ts:196",
+      anchor: "numbers: numbers.slice(i, i + Record_.CLOSE_BATCH)",
+      status: "same",
+      how: "The closing pass sends the issue-file numbers a commit names as record/close jobs of at most CLOSE_BATCH = 20, each one engine read and one commit as the pusher or the pull's merger, judged by canStill as they stand now (RecordWrites.closeFiles). It closes the default branch's issue files; one living only on another branch is left open, where the gateway committed on that branch too. closing.test and record-writes.test \"closes the issue files a push names\".",
       owner: "collab-port",
     },
     {
