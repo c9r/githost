@@ -26,10 +26,13 @@ const directoryMigrations = await readD1Migrations(
   "../../packages/directory/migrations/directory",
 );
 
+/** auth's own D1 `signin` schema, applied the same way. */
+const signinMigrations = await readD1Migrations("migrations/d1-signin");
+
 export default defineConfig({
   test: {
     include: ["test/workerd/**/*.test.ts"],
-    provide: { rings, directoryMigrations },
+    provide: { rings, directoryMigrations, signinMigrations },
   },
   plugins: [
     cloudflareTest({
@@ -62,6 +65,9 @@ export default defineConfig({
           PRINCIPAL_PUBLIC_KEYS: keys.principalPublic,
           SERVICE_PUBLIC_KEYS: keys.servicePublic,
           PUBLIC_ORIGIN: "http://127.0.0.1:8787",
+          // GitHub is the one provider on, as the service fixtures list it.
+          GITHUB_CLIENT_ID: "fixture-github-client",
+          GITHUB_CLIENT_SECRET: "fixture-github-secret",
           AUTH_GITHUB_URL: "",
           AUTH_GITHUB_API_URL: "",
           AUTH_OIDC_ISSUER: "",

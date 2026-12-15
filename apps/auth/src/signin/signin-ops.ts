@@ -1,0 +1,347 @@
+// The signin aspect's rules, over auth's D1 `signin` (signin-d1.ts): the instance's settings and
+// who may join (its policy over the provider's verified emails), linking and unlinking identities
+// (never a person's last working one), the first-administrator claim, and invitations.
+import { batch, query, type Reads } from "@githost/directory/d1";
+import { HttpError } from "@githost/lib/http-error";
+import type * as Service from "../service/service.ts";
+import * as SignInD1 from "./signin-d1.ts";
+
+/** A fresh instance lets nobody join until its administrator says otherwise (the claim aside). */
+const DEFAULT_JOIN: Service.JoinMode = "invite";
+const MAX_DOMAINS = 50;
+const DEFAULT_NAME = "githost";
+const MAX_INSTANCE_NAME = 60;
+
+/** The instance's sign-in settings, as stored. */
+interface Settings extends Service.SignInPolicy {
+  readonly name: string;
+  readonly claimed: { readonly accountId: number; readonly at: number } | null;
+}
+
+/** Who the provider says signed in. `emails` are the verified ones, lowercased. */
+interface External extends SignInD1.IdentityRef {
+  /** The verified email to show and record (primary if verified), or null. */
+  readonly email: string | null;
+  readonly emails: readonly string[];
+  readonly name: string;
+  /** A login to suggest: GitHub's login, preferred_username, or the email's local part. */
+  readonly suggest: string;
+}
+
+/** Why a new person may not join. */
+type Refusal = "email_unverified" | "domain" | "invite" | "email_in_use";
+
+type Admission =
+  | { readonly ok: true; readonly email: string | null }
+  | { readonly ok: false; readonly reason: Refusal };
+
+const invalid = (message: string): HttpError =>
+  new HttpError({ status: 422, type: "invalid", message });
+
+function parseStored(text: string): unknown {
+  try {
+    const value: unknown = JSON.parse(text);
+    return value;
+  } catch {
+    return undefined;
+  }
+}
+
+function isClaim(
+  value: unknown,
+): value is { readonly accountId: number; readonly at: number } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof Reflect.get(value, "accountId") === "number" &&
+    typeof Reflect.get(value, "at") === "number"
+  );
+}
+
+/** The settings from their stored rows; a missing or unreadable one is its default. */
+function settingsFrom(
+  rows: readonly { readonly key: string; readonly value: string }[],
+): Settings {
+  const stored = new Map(rows.map((r) => [r.key, parseStored(r.value)]));
+  const join = stored.get("join");
+  const domains = stored.get("domains");
+  const name = stored.get("name");
+  const claimed = stored.get("claimed");
+  const list: readonly unknown[] = Array.isArray(domains) ? domains : [];
+  return {
+    join:
+      join === "open" || join === "domains" || join === "invite"
+        ? join
+        : DEFAULT_JOIN,
+    domains: list.filter((d): d is string => typeof d === "string"),
+    verifiedEmail: stored.get("verifiedEmail") === true,
+    name: typeof name === "string" ? name : DEFAULT_NAME,
+    claimed: isClaim(claimed) ? claimed : null,
+  };
+}
+
+/** The settings. One subrequest. */
+async function readSettings(reads: Reads): Promise<Settings> {
+  return settingsFrom(await query(reads, SignInD1.settingsQuery()));
+}
+
+/** An instance name: trimmed, 1 to 60 characters, none that would make it read as something else. */
+function normalizeName(name: string): string | undefined {
+  const s = name.trim().replace(/\s+/g, " ");
+  return s.length >= 1 &&
+    s.length <= MAX_INSTANCE_NAME &&
+    !/[\p{Cc}​-‏‪-‮⁠-⁩﻿]/u.test(s)
+    ? s
+    : undefined;
+}
+
+/** A domain as an administrator lists it: `example.com`, lowercased; undefined when it isn't one. */
+function normalizeDomain(domain: string): string | undefined {
+  const s = domain.trim().toLowerCase().replace(/^@/, "");
+  return /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(
+    s,
+  )
+    ? s
+    : undefined;
+}
+
+/** An email: trimmed, lowercased, ASCII, at a valid domain; undefined when it isn't one. */
+function normalizeEmail(email: string): string | undefined {
+  const s = email.trim().toLowerCase();
+  const at = s.lastIndexOf("@");
+  // ASCII only: Unicode lookalikes (U+212A lowercases to "k") must not match a domain or an invite.
+  return at > 0 &&
+    s.length <= 254 &&
+    /^[\x21-\x7e]+$/.test(s) &&
+    normalizeDomain(s.slice(at + 1)) !== undefined
+    ? s
+    : undefined;
+}
+
+/** PUT /service/signin/settings' body. */
+function parsePolicy(body: unknown): Service.SignInPolicy {
+  if (typeof body !== "object" || body === null)
+    throw invalid("Expected an object");
+  const join: unknown = Reflect.get(body, "join");
+  const domains: unknown = Reflect.get(body, "domains");
+  const verifiedEmail: unknown = Reflect.get(body, "verifiedEmail");
+  if (join !== "open" && join !== "domains" && join !== "invite")
+    throw invalid("join: open, domains or invite");
+  const given: readonly unknown[] = Array.isArray(domains) ? domains : [];
+  const normalized = given.map((d) =>
+    typeof d === "string" ? normalizeDomain(d) : undefined,
+  );
+  const valid = normalized.filter((d): d is string => d !== undefined);
+  if (
+    !Array.isArray(domains) ||
+    valid.length !== given.length ||
+    valid.length > MAX_DOMAINS
+  )
+    throw invalid("domains: at most " + MAX_DOMAINS + " domains");
+  if (join === "domains" && valid.length === 0)
+    throw invalid("domains: at least one, to join by domain");
+  if (typeof verifiedEmail !== "boolean") throw invalid("verifiedEmail");
+  return { join, domains: [...new Set(valid)], verifiedEmail };
+}
+
+/** Set the join policy. One subrequest. */
+async function setPolicy(
+  reads: Reads,
+  policy: Service.SignInPolicy,
+): Promise<void> {
+  await SignInD1.write(SignInD1.writer(reads), [
+    SignInD1.upsertSettingQuery("join", policy.join),
+    SignInD1.upsertSettingQuery("domains", policy.domains),
+    SignInD1.upsertSettingQuery("verifiedEmail", policy.verifiedEmail),
+  ]);
+}
+
+/** PUT /service/signin/instance's body: the name, normalized. */
+function parseInstanceName(body: unknown): Service.InstanceName {
+  const name: unknown =
+    typeof body === "object" && body !== null
+      ? Reflect.get(body, "name")
+      : undefined;
+  const normalized = typeof name === "string" ? normalizeName(name) : undefined;
+  if (normalized === undefined)
+    throw invalid("name: 1 to " + MAX_INSTANCE_NAME + " characters");
+  return { name: normalized };
+}
+
+/** Name the instance. One subrequest. */
+async function setInstanceName(reads: Reads, name: string): Promise<void> {
+  await SignInD1.write(SignInD1.writer(reads), [
+    SignInD1.upsertSettingQuery("name", name),
+  ]);
+}
+
+/** POST /service/signin/invites' body: the email, normalized. */
+function parseInviteBody(body: unknown): Service.InviteBody {
+  const email: unknown =
+    typeof body === "object" && body !== null
+      ? Reflect.get(body, "email")
+      : undefined;
+  const normalized =
+    typeof email === "string" ? normalizeEmail(email) : undefined;
+  if (normalized === undefined) throw invalid("email: an email address");
+  return { email: normalized };
+}
+
+/** Invite an email (again: the first invitation stands). One subrequest. */
+async function invite(
+  reads: Reads,
+  email: string,
+  invitedBy: number,
+  now: number,
+): Promise<Service.Invite> {
+  const [[row]] = await SignInD1.write(SignInD1.writer(reads), [
+    SignInD1.insertInviteQuery(email, invitedBy, now),
+  ]);
+  if (row === undefined) throw new Error("invite: no row returned");
+  return SignInD1.fromInviteRow(row);
+}
+
+/** Withdraw an unused invitation: 404 when there's none. One subrequest. */
+async function withdrawInvite(reads: Reads, email: string): Promise<void> {
+  const [rows] = await SignInD1.write(SignInD1.writer(reads), [
+    SignInD1.deleteInviteQuery(email),
+  ]);
+  if (rows.length === 0)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No unused invitation for that email",
+    });
+}
+
+/** The settings and the invitations, for the settings page. One subrequest. */
+async function readSettingsAndInvites(
+  reads: Reads,
+): Promise<{ settings: Settings; invites: Service.Invite[] }> {
+  const [settings, invites] = await batch(reads, [
+    SignInD1.settingsQuery(),
+    SignInD1.invitesQuery(),
+  ]);
+  return {
+    settings: settingsFrom(settings),
+    invites: invites.map(SignInD1.fromInviteRow),
+  };
+}
+
+/**
+ * May this new person join? Never with a verified email another person already signs in with (they
+ * sign in as before and link instead); then the claim, or the instance's policy. One subrequest.
+ */
+async function admit(
+  reads: Reads,
+  external: External,
+  claim: boolean,
+): Promise<Admission> {
+  const [inUse, settingRows, open] = await batch(reads, [
+    SignInD1.emailInUseQuery(external.emails),
+    SignInD1.settingsQuery(),
+    SignInD1.openInviteQuery(external.emails),
+  ]);
+  if (external.emails.length > 0 && inUse.length > 0)
+    return { ok: false, reason: "email_in_use" };
+  if (claim) return { ok: true, email: external.email };
+  const s = settingsFrom(settingRows);
+  if (s.join === "open" && !s.verifiedEmail)
+    return { ok: true, email: external.email };
+  if (external.emails.length === 0)
+    return { ok: false, reason: "email_unverified" };
+  if (s.join === "open") return { ok: true, email: external.email };
+  if (s.join === "domains") {
+    const hit = external.emails.find((e) =>
+      s.domains.includes(e.slice(e.lastIndexOf("@") + 1)),
+    );
+    return hit !== undefined
+      ? { ok: true, email: hit }
+      : { ok: false, reason: "domain" };
+  }
+  const [invitation] = open;
+  return invitation !== undefined
+    ? { ok: true, email: invitation.email }
+    : { ok: false, reason: "invite" };
+}
+
+/** The person an identity signs in as, recording the sign-in; undefined when it's nobody's. One subrequest. */
+async function lookup(
+  reads: Reads,
+  external: External,
+  now: number,
+): Promise<number | undefined> {
+  const [[row]] = await SignInD1.write(SignInD1.writer(reads), [
+    SignInD1.touchIdentityQuery(external, external.email, now),
+  ]);
+  return row?.account_id;
+}
+
+/** The person's linked identities. One subrequest. */
+async function identitiesOf(
+  reads: Reads,
+  accountId: number,
+): Promise<Service.Identity[]> {
+  return (await SignInD1.selectIdentitiesOf(reads, accountId)).map((i) => ({
+    provider: i.provider,
+    issuer: i.issuer,
+    subject: i.subject,
+    email: i.email,
+    createdAt: i.createdAt,
+    lastUsedAt: i.lastUsedAt,
+  }));
+}
+
+/**
+ * Unlink one of the person's identities, never the last that still works: an identity at a
+ * provider that's off (or now trusts another issuer) is no way in. `enabled`: the providers on now,
+ * with their issuers. Two subrequests: the read, and the write that re-checks it.
+ */
+async function unlink(
+  reads: Reads,
+  accountId: number,
+  ref: { readonly provider: string; readonly subject: string },
+  enabled: readonly { readonly provider: string; readonly issuer: string }[],
+): Promise<void> {
+  const usable = (i: SignInD1.IdentityVal): boolean =>
+    enabled.some((e) => e.provider === i.provider && e.issuer === i.issuer);
+  const mine = await SignInD1.selectIdentitiesOf(reads, accountId);
+  const it = mine.find(
+    (i) => i.provider === ref.provider && i.subject === ref.subject,
+  );
+  if (it === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No such linked identity",
+    });
+  if (usable(it) && !mine.some((i) => i !== it && usable(i)))
+    throw new HttpError({
+      status: 409,
+      type: "last",
+      message: "This is the only way to sign in to this account",
+    });
+  await SignInD1.write(
+    SignInD1.writer(reads),
+    SignInD1.deleteIdentityQuery(it, accountId, mine.length),
+  );
+}
+
+export type { Admission, External, Refusal, Settings };
+export {
+  DEFAULT_NAME,
+  admit,
+  identitiesOf,
+  invite,
+  lookup,
+  normalizeEmail,
+  parseInstanceName,
+  parseInviteBody,
+  parsePolicy,
+  readSettings,
+  readSettingsAndInvites,
+  setInstanceName,
+  setPolicy,
+  unlink,
+  withdrawInvite,
+};
