@@ -91,10 +91,11 @@ and the resulting state over REST:
 - `gh api`: REST (GET, `--paginate`, `-f`/`-F` fields, `-X PATCH`, `--jq`; 401 and 404 refusals) and
   `gh api graphql` (variables; an outsider gets GitHub's `NOT_FOUND`);
 - `gh repo view` (also `--json`), `gh repo clone`, `gh repo create --private [--clone]`;
-- `gh issue create`, `list` (also `--state`, `--json`), `view` (also `--comments`), `comment`, `close`;
+- `gh issue create`, `list` (also `--state`, `--json`), `view` (also `--comments`), `comment`, `close`, `reopen`;
 - `gh pr create -H -B` (also from a fork, `-H <owner>:<branch>`), `list` (also `--json`), `view`, `checks --watch`, `diff` (also `--patch`,
-  `--name-only`), `review --approve`,
-  `merge --merge | --squash --delete-branch | --auto` (auto-merge waits on a required check);
+  `--name-only`), `checkout`, `comment`, `review --approve | --comment | --request-changes`,
+  `merge --merge | --squash --delete-branch | --auto | --disable-auto` (auto-merge waits on a required
+  check), `close`;
 - `gh run list` (also `--json`), `view` (also `--log`), `watch --exit-status`, `rerun`.
 
 **The query catalog.** `tests/gh/catalog.json` lists every GraphQL operation (by a hash of its
@@ -119,9 +120,7 @@ depends on something githost doesn't have.
   and `gh issue edit` / `gh pr edit` in general.
 - `gh repo create --template`, `--add-readme`, `--gitignore`, `--license`; `gh repo fork`,
   `gh repo edit`, `gh repo delete`, `gh repo list`, `gh repo sync`.
-- `gh pr merge --disable-auto` (`PullRequestAutoMergeDisable`), `gh pr checkout`, `gh pr ready`,
-  `gh pr close` / `reopen`, `gh pr comment`, `gh pr review --request-changes` / `--comment`,
-  and PR and issue templates (`Repository_fields`).
+- `gh pr ready`, `gh pr reopen`, and PR and issue templates (`Repository_fields`).
 - `gh run download` (artifacts), `gh run cancel`, `gh run delete`, `gh workflow …`, `gh cache …`,
   `gh secret …`, `gh variable …`, `gh ruleset …`, `gh release …`, `gh label …`.
   Several of these have REST endpoints here, but gh's use of them isn't tested.

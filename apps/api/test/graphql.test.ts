@@ -126,10 +126,12 @@ function graphqlRepo(s: Sent): Answer | undefined {
       status: 200,
       body: { items: [ISSUE], next: null, counts: { open: 1, closed: 0 } },
     };
-  if (s.method === "GET" && path === "/issues/1") return { status: 200, body: ISSUE };
+  if (s.method === "GET" && path === "/issues/1")
+    return { status: 200, body: ISSUE };
   if (s.method === "GET" && /^\/issues\/\d+\/comments$/.test(path))
     return { status: 200, body: { items: [COMMENT], next: null } };
-  if (s.method === "GET" && path === pull + "/view") return { status: 200, body: VIEW };
+  if (s.method === "GET" && path === pull + "/view")
+    return { status: 200, body: VIEW };
   if (s.method === "GET" && path === pull + "/reviews")
     return { status: 200, body: { items: [REVIEW], next: null } };
   if (s.method === "GET" && path === "/ci/commits/" + HEAD + "/rollup")
@@ -144,7 +146,19 @@ function graphqlRepo(s: Sent): Answer | undefined {
       status: 200,
       body: { ...PULL_VAL, issue: { ...PULL.issue, state: "closed" } },
     };
-  if (s.method === "DELETE" && (path === pull + "/auto-merge" || path === pull + "/queue"))
+  if (s.method === "PUT" && path === pull + "/auto-merge") {
+    const am: Pulls.AutoMerge = {
+      enabledBy: MONA,
+      method: "merge",
+      commitTitle: null,
+      commitMessage: null,
+    };
+    return { status: 200, body: am };
+  }
+  if (
+    s.method === "DELETE" &&
+    (path === pull + "/auto-merge" || path === pull + "/queue")
+  )
     return { status: 204, body: null };
   return undefined;
 }
@@ -184,7 +198,8 @@ async function gql(
 /** What an answer's `data` holds, and its errors' types and messages. */
 function answerOf(r: Gql): { data: unknown; errors: unknown[] } {
   const b = r.body;
-  if (typeof b !== "object" || b === null) return { data: undefined, errors: [] };
+  if (typeof b !== "object" || b === null)
+    return { data: undefined, errors: [] };
   const data: unknown = "data" in b ? b.data : undefined;
   const errors: unknown = "errors" in b ? b.errors : [];
   return { data, errors: Array.isArray(errors) ? errors : [] };
@@ -199,17 +214,30 @@ function bounded(r: Gql): void {
 const PR_ID = nodeId("PullRequest", PIN, PULL.issue.number);
 const ISSUE_ID = nodeId("Issue", PIN, 1);
 
+/** A gh text's variable, pointed at acceptance/pin: its node ids, at any depth. */
+function pinned(x: unknown): unknown {
+  if (typeof x === "string") {
+    if (/^PR_/.test(x)) return PR_ID;
+    if (/^I_/.test(x)) return ISSUE_ID;
+    if (/^R_/.test(x)) return nodeId("Repository", PIN);
+    return x;
+  }
+  if (Array.isArray(x)) return x.map(pinned);
+  if (typeof x === "object" && x !== null)
+    return Object.fromEntries(
+      Object.entries(x).map(([k, v]) => [k, pinned(v)]),
+    );
+  return x;
+}
+
 /** A gh text's variables, pointed at acceptance/pin: its repository names and node ids. */
 function onPin(v: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, x] of Object.entries(v)) {
     if (k === "owner") out[k] = PIN.owner;
     else if (k === "repo" || k === "name") out[k] = PIN.name;
-    else if (typeof x === "string" && /^PR_/.test(x)) out[k] = PR_ID;
-    else if (typeof x === "string" && /^I_/.test(x)) out[k] = ISSUE_ID;
-    else if (typeof x === "string" && /^R_/.test(x)) out[k] = nodeId("Repository", PIN);
     else if (k === "pr_number" || k === "number") out[k] = PULL.issue.number;
-    else out[k] = x;
+    else out[k] = pinned(x);
   }
   return out;
 }
@@ -219,7 +247,7 @@ describe("gh's recorded GraphQL texts", () => {
     expect(catalog.graphql.length).toBeGreaterThan(0);
   });
   for (const g of catalog.graphql)
-    it(`${g.operation ?? "(anonymous)"} ${g.sha256} plans within the bound, and keeps to its plan`, async () => {
+    it(`${g.operation ?? "(anonymous)"} ${g.sha256} plans within the bound, keeps to its plan, and answers`, async () => {
       const doc = parse(g.query);
       const op = getOperationAST(doc) ?? undefined;
       expect(op).toBeDefined();
@@ -231,6 +259,8 @@ describe("gh's recorded GraphQL texts", () => {
       const r = await gql(w, g.query, onPin(g.variables));
       expect(r.status).toBe(200);
       bounded(r);
+      // Answered on acceptance/pin's data, with nothing refused.
+      expect(answerOf(r).errors).toEqual([]);
     });
 });
 
@@ -252,7 +282,9 @@ describe("POST /api/graphql", () => {
     const r = await gql(w, "{ viewer { login } }");
     const meters = w.sent.flatMap((s) => {
       const b = s.body;
-      return typeof b === "object" && b !== null && "meter" in b ? [b.meter] : [];
+      return typeof b === "object" && b !== null && "meter" in b
+        ? [b.meter]
+        : [];
     });
     expect(meters).toEqual([
       { resource: "graphql", cost: 1, write: false, conditional: false },
@@ -307,7 +339,13 @@ describe("POST /api/graphql", () => {
                   statusCheckRollup: {
                     state: "FAILURE",
                     contexts: {
-                      nodes: [{ name: "build", conclusion: "FAILURE", isRequired: true }],
+                      nodes: [
+                        {
+                          name: "build",
+                          conclusion: "FAILURE",
+                          isRequired: true,
+                        },
+                      ],
                     },
                   },
                 },
@@ -327,7 +365,7 @@ describe("POST /api/graphql", () => {
   it("lists issues and pages them with a cursor that reads back", async () => {
     const w = world();
     const q =
-      "query($a:String){ repository(owner:\"acceptance\",name:\"pin\"){ issues(first:1,after:$a){ totalCount nodes{ number } pageInfo{ hasNextPage endCursor } } } }";
+      'query($a:String){ repository(owner:"acceptance",name:"pin"){ issues(first:1,after:$a){ totalCount nodes{ number } pageInfo{ hasNextPage endCursor } } } }';
     const r = await gql(w, q, { a: null });
     const page = answerOf(r);
     expect(page.errors).toEqual([]);
@@ -359,7 +397,7 @@ describe("POST /api/graphql", () => {
     const w = fakeWorld({ repo: graphqlRepo, hidden: true });
     const r = await gql(
       w,
-      "{ repository(owner:\"acceptance\",name:\"pin\"){ issue(number:1){ title } } }",
+      '{ repository(owner:"acceptance",name:"pin"){ issue(number:1){ title } } }',
     );
     const a = answerOf(r);
     expect(a.data).toEqual({ repository: null });
@@ -370,8 +408,15 @@ describe("POST /api/graphql", () => {
   it("answers a node id by its repository's id, so a renamed repository's ids still resolve", async () => {
     const w = world();
     const stale = nodeId("Issue", { ...PIN, name: "old-name" }, 1);
-    const r = await gql(w, "query($id:ID!){ node(id:$id){ ...on Issue{ title } } }", { id: stale });
-    expect(answerOf(r)).toEqual({ data: { node: { title: ISSUE.title } }, errors: [] });
+    const r = await gql(
+      w,
+      "query($id:ID!){ node(id:$id){ ...on Issue{ title } } }",
+      { id: stale },
+    );
+    expect(answerOf(r)).toEqual({
+      data: { node: { title: ISSUE.title } },
+      errors: [],
+    });
     bounded(r);
   });
 });
@@ -397,11 +442,18 @@ describe("a fork head's repository", () => {
     fakeWorld({
       repos: [FORK],
       repo: (s) => {
-        if (s.name === "r" + String(FORK.id) && s.method === "GET" && s.path === "/")
+        if (
+          s.name === "r" + String(FORK.id) &&
+          s.method === "GET" &&
+          s.path === "/"
+        )
           return fork === "seen"
             ? { status: 200, body: FORK_VIEW }
             : { status: 404, body: { message: "Not Found" } };
-        if (s.method === "GET" && (s.path.split("?")[0] ?? "").endsWith("/view"))
+        if (
+          s.method === "GET" &&
+          (s.path.split("?")[0] ?? "").endsWith("/view")
+        )
           return { status: 200, body: { ...VIEW, pull: FORK_PULL } };
         return graphqlRepo(s);
       },
@@ -415,7 +467,11 @@ describe("a fork head's repository", () => {
 
   it("answers its visibility and description from its own view, read on the caller's seal", async () => {
     const w = forkWorld("seen");
-    const r = await gql(w, q("nameWithOwner isPrivate visibility description"), { id: PR_ID });
+    const r = await gql(
+      w,
+      q("nameWithOwner isPrivate visibility description"),
+      { id: PR_ID },
+    );
     expect(answerOf(r)).toEqual({
       data: {
         node: {
@@ -437,11 +493,17 @@ describe("a fork head's repository", () => {
 
   it("reads nothing more for its names alone, as gh asks them", async () => {
     const w = forkWorld("seen");
-    const r = await gql(w, q("name nameWithOwner owner { login }"), { id: PR_ID });
+    const r = await gql(w, q("name nameWithOwner owner { login }"), {
+      id: PR_ID,
+    });
     expect(answerOf(r).data).toEqual({
       node: {
         isCrossRepository: true,
-        headRepository: { name: "pin", nameWithOwner: "mona/pin", owner: { login: "mona" } },
+        headRepository: {
+          name: "pin",
+          nameWithOwner: "mona/pin",
+          owner: { login: "mona" },
+        },
       },
     });
     bounded(r);
@@ -462,7 +524,7 @@ describe("a fork head's repository", () => {
     const w = forkWorld("seen");
     const r = await gql(
       w,
-      "{ repository(owner:\"acceptance\",name:\"pin\"){ pullRequests(first:5){ nodes{ headRepository{ isPrivate } } } } }",
+      '{ repository(owner:"acceptance",name:"pin"){ pullRequests(first:5){ nodes{ headRepository{ isPrivate } } } } }',
     );
     expect(JSON.stringify(r.body)).toContain("RESOURCE_LIMITS_EXCEEDED");
     expect(r.measured).toBe(0);
@@ -484,32 +546,41 @@ describe("POST /api/graphql refuses before any call", () => {
     const w = world();
     const r = await gql(w, "{ viewer { login } }", {}, { auth: undefined });
     expect(r.status).toBe(401);
-    expect(JSON.stringify(r.body)).toContain("requires you to be authenticated");
+    expect(JSON.stringify(r.body)).toContain(
+      "requires you to be authenticated",
+    );
     expect(r.measured).toBe(0);
   });
 
   it("a bad credential: 401 Bad credentials", async () => {
     const w = world();
-    const r = await gql(w, "{ viewer { login } }", {}, { auth: "Bearer ghp_nope" });
+    const r = await gql(
+      w,
+      "{ viewer { login } }",
+      {},
+      { auth: "Bearer ghp_nope" },
+    );
     expect(r.status).toBe(401);
     expect(JSON.stringify(r.body)).toContain("Bad credentials");
   });
 
   it("a query too deep, too wide, or paging past 100", async () => {
     const deep =
-      "{ repository(owner:\"a\",name:\"b\"){" +
+      '{ repository(owner:"a",name:"b"){' +
       " issue(number:1){ repository{ issue(number:1){ repository{ issue(number:1){ repository{ issue(number:1){ repository{ issue(number:1){ repository{ issue(number:1){ repository{ name } } } } } } } } } } } } } }";
     expect(JSON.stringify((await refusedBeforeCalls(deep)).body)).toContain(
       "MAX_DEPTH_EXCEEDED",
     );
     const wide =
-      "{ repository(owner:\"a\",name:\"b\"){ issues(first:100){ nodes{ labels(first:100){ nodes{ name } } assignees(first:100){ nodes{ login } } comments(first:100){ nodes{ body } } } } } }";
+      '{ repository(owner:"a",name:"b"){ issues(first:100){ nodes{ labels(first:100){ nodes{ name } } assignees(first:100){ nodes{ login } } comments(first:100){ nodes{ body } } } } } }';
     expect(JSON.stringify((await refusedBeforeCalls(wide)).body)).toMatch(
       /MAX_NODE_LIMIT_EXCEEDED|RESOURCE_LIMITS_EXCEEDED/,
     );
     const far =
-      "{ repository(owner:\"a\",name:\"b\"){ issues(first:101){ nodes{ number } } } }";
-    expect(JSON.stringify((await refusedBeforeCalls(far)).body)).toContain("101");
+      '{ repository(owner:"a",name:"b"){ issues(first:101){ nodes{ number } } } }';
+    expect(JSON.stringify((await refusedBeforeCalls(far)).body)).toContain(
+      "101",
+    );
   });
 
   it("more than three repositories, or more calls than the bound", async () => {
@@ -523,7 +594,7 @@ describe("POST /api/graphql refuses before any call", () => {
       .map((n) => `i${String(n)}: issue(number:${String(n)}){ title }`)
       .join(" ");
     const r = await refusedBeforeCalls(
-      "{ repository(owner:\"o\",name:\"r\"){ " + many + " } }",
+      '{ repository(owner:"o",name:"r"){ ' + many + " } }",
     );
     expect(JSON.stringify(r.body)).toContain("RESOURCE_LIMITS_EXCEEDED");
     expect(r.planned).toBeGreaterThan(GRAPHQL_SUBREQUESTS);
@@ -531,7 +602,7 @@ describe("POST /api/graphql refuses before any call", () => {
 
   it("a source under a list, which would grow with the list", async () => {
     const r = await refusedBeforeCalls(
-      "{ repository(owner:\"o\",name:\"r\"){ pullRequests(first:5){ nodes{ reviews(first:1){ nodes{ state } } } } } }",
+      '{ repository(owner:"o",name:"r"){ pullRequests(first:5){ nodes{ reviews(first:1){ nodes{ state } } } } } }',
     );
     expect(JSON.stringify(r.body)).toContain("RESOURCE_LIMITS_EXCEEDED");
   });
@@ -540,7 +611,10 @@ describe("POST /api/graphql refuses before any call", () => {
     const w = world();
     const r = await call(w, "POST", "/api/graphql", {
       auth: "Bearer " + w.accounts.admin.token,
-      raw: JSON.stringify({ query: "{ viewer { login } }", pad: "x".repeat(MAX_QUERY_BYTES) }),
+      raw: JSON.stringify({
+        query: "{ viewer { login } }",
+        pad: "x".repeat(MAX_QUERY_BYTES),
+      }),
     });
     expect(r.status).toBe(413);
     expect(w.subrequests()).toBe(0);
