@@ -77,6 +77,16 @@ function selectWatchesOf(
     .map(watchOf);
 }
 
+/** Every watch here, as refs (≤ REPO_GLOBS: each has at least one glob): one read, for the purge. */
+function selectAllWatchRefs(sql: SqlStorage): Watches.Ref[] {
+  return sql
+    .exec<{ accountId: number; watchId: string }>(
+      "SELECT account_id AS accountId, watch_id AS watchId FROM watches ORDER BY account_id, watch_id LIMIT ?",
+      Watches.REPO_GLOBS,
+    )
+    .toArray();
+}
+
 /** Globs the repository holds, over every watcher. */
 function countGlobs(sql: SqlStorage): number {
   return sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM watch_globs").one()
@@ -362,6 +372,7 @@ export {
   VERSIONS_TABLE,
   selectWatch as select,
   selectWatchesOf as selectOf,
+  selectAllWatchRefs as selectAllRefs,
   countGlobs,
   putWatch as put,
   deleteWatch as delete,
