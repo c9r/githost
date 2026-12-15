@@ -1191,17 +1191,26 @@ export default {
     if (request.method === "POST" && url.pathname === "/reads/readable") {
       const body = (await request.json()) as {
         names: { owner: string; name: string }[];
+        ids?: number[];
       };
+      const byId = [atlasEntry, notesEntry, notesOfGrace].flatMap((e) =>
+        (body.ids ?? []).includes(e.repoId)
+          ? [{ asked: e.ownerLogin + "/" + e.name, repo: e }]
+          : [],
+      );
       return json({
-        found: body.names.flatMap((n) =>
-          n.owner === "acceptance" && n.name === "atlas"
-            ? [{ asked: "acceptance/atlas", repo: atlasEntry }]
-            : n.owner === "ada" && n.name === "notes"
-              ? [{ asked: "ada/notes", repo: notesEntry }]
-              : n.owner === "grace" && n.name === "notes"
-                ? [{ asked: "grace/notes", repo: notesOfGrace }]
-                : [],
-        ),
+        found: [
+          ...body.names.flatMap((n) =>
+            n.owner === "acceptance" && n.name === "atlas"
+              ? [{ asked: "acceptance/atlas", repo: atlasEntry }]
+              : n.owner === "ada" && n.name === "notes"
+                ? [{ asked: "ada/notes", repo: notesEntry }]
+                : n.owner === "grace" && n.name === "notes"
+                  ? [{ asked: "grace/notes", repo: notesOfGrace }]
+                  : [],
+          ),
+          ...byId,
+        ],
       });
     }
     const action = /^\/code\/([A-Za-z]+)$/.exec(url.pathname)?.[1];
@@ -2904,6 +2913,36 @@ export class RepoDomain {
             source: null,
           },
         },
+        // Mentions from other repositories: ada/notes, which the reader reads, and one they can't
+        // (no such id in the readable read), which the page leaves out (cross-repo-titles).
+        ...[
+          { eventId: 3, repoId: 10, number: 3, title: "Notes link to parse" },
+          { eventId: 4, repoId: 999, number: 9, title: "A hidden mention" },
+        ].map((x) => ({
+          kind: "event",
+          event: {
+            eventId: x.eventId,
+            issue: it.number,
+            actor: null,
+            at: now - 2.2 * H,
+            data: {
+              event: "cross-referenced",
+              sourceRepoId: x.repoId,
+              sourceNumber: x.number,
+              sourceTitle: x.title,
+              sourceIsPull: false,
+            },
+            source: {
+              repoId: x.repoId,
+              number: x.number,
+              title: x.title,
+              isPull: false,
+              state: null,
+              draft: null,
+              mergedAt: null,
+            },
+          },
+        })),
         {
           kind: "comment",
           comment: {

@@ -23,7 +23,6 @@ const CEILING: readonly string[] = [
   "code-search",
   "search-ranking",
   "pull-checks",
-  "cross-repo-titles",
   "milestone-search",
   "pull-suggestions",
   "pending-comments",
