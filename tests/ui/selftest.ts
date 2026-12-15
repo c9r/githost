@@ -126,6 +126,18 @@ export async function selfTest(browser: Browser): Promise<string[]> {
       fails.push(
         "planted a 32px pill hanging under its heading's descenders: not caught by the seat rule",
       );
+    // A label beside a list row's 16px name, centered on its own words, passes: it can't fit inside
+    // the name's line and stay legible (rule.ts, seatRule).
+    await p.setContent(
+      page(
+        `<main><p style="margin:0;font-size:16px;line-height:24px"><a href="#">orbit</a> <span class="label" style="display:inline-flex;align-items:baseline;padding:0 8px;min-height:20px;border:1px solid #999;border-radius:999px;font-size:12px;line-height:18px">admin</span></p></main>`,
+      ),
+    );
+    const row = await p.evaluate(seatRule, {});
+    if (row.length > 0)
+      fails.push(
+        `seat rule on a label beside a list row's name: ${JSON.stringify(row)}`,
+      );
     // The visual diff: an unchanged reshoot passes, a box moved 1px down fails.
     const shot = async (shift: number): Promise<Buffer> => {
       await p.setContent(

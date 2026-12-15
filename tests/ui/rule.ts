@@ -1240,7 +1240,10 @@ export function widthRule({ slack = 96 } = {}): Inset[] {
 // `tolerance`. Its words can be on the h1's baseline while its box hangs below it: a 32px state
 // beside a 24px h1 reached 11px under the baseline and 4px over the caps, and read as sitting low.
 // The larger words are the nearest text node ending at most 48px before the pill, on its baseline
-// (within 1px), at least 1.25 times its font size. Metrics come from a canvas: cap height from
+// (within 1px), at least 1.25 times its font size, in a heading. Beside a list row's 16px name a
+// 20px label can't fit inside the line and stay legible: centered on its words (equal padding),
+// 2.5px over the name's caps and 1.7px under its descenders, it reads as seated, as GitHub's labels
+// do, and baselineRule already holds its words to the line. Metrics come from a canvas: cap height from
 // "H", descenders from "gjpqy". The 2px tolerance passes a repository's 20px "Private" beside its
 // 20px name, 1.7px under the slash's descenders (GitHub's "Public" sits the same way).
 export function seatRule({ tolerance = 2 } = {}): Inset[] {
@@ -1302,7 +1305,8 @@ export function seatRule({ tolerance = 2 } = {}): Inset[] {
       if (best !== null && gap >= best.gap) continue;
       best = { gap, top: last.top, el: n.parentElement };
     }
-    if (best === null) continue;
+    if (best === null || best.el.closest("h1, h2, h3, h4, h5, h6") === null)
+      continue;
     const nf = fontOf(best.el);
     if (nf.size < pf.size * 1.25) continue;
     const nbase = best.top + nf.ascent;
