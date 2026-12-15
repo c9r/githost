@@ -800,6 +800,16 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
     return await restoreRoute(call, full[0] ?? "", full[1] ?? "", s.slice(2));
   if (owner !== undefined && name !== undefined && area === "restore")
     return await restoreRoute(call, owner, name, s.slice(3));
+  // A board's columns, as main served them: /board/columns, and its older /record/board/columns.
+  const at = area === "record" ? 4 : 3;
+  if (
+    owner !== undefined &&
+    name !== undefined &&
+    (area === "board" || (area === "record" && s[3] === "board")) &&
+    s[at] === "columns" &&
+    s.length <= at + 2
+  )
+    return await RecordOps.columns(call, owner, name, s[at + 1]);
   if (
     s.length === 3 &&
     owner !== undefined &&

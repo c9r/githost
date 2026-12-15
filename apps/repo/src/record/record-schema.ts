@@ -404,9 +404,73 @@ function withStates(
   return doc.toString({ flowCollectionPadding: false, lineWidth: 0 });
 }
 
+/**
+ * A schema file's text with column `column`'s look (`x-githost.columns.<column>`) changed: each
+ * detail `set` names set, null clearing it, and the column's entry gone once it holds nothing;
+ * `set` null removes the entry (a deleted column). Every other line as it was, as withStates keeps
+ * them. Undefined when the text doesn't read.
+ */
+function withLook(
+  path: string,
+  text: string,
+  column: string,
+  set: {
+    readonly color?: string | null;
+    readonly description?: string | null;
+    readonly limit?: number | null;
+  } | null,
+): string | undefined {
+  const changes = Object.entries(set ?? {}).filter(([, v]) => v !== undefined);
+  if (path.endsWith(".json")) {
+    const r = parseSchema(path, text);
+    if ("error" in r) return undefined;
+    const x = isObject(r.schema["x-githost"]) ? r.schema["x-githost"] : {};
+    const cols = isObject(x["columns"]) ? x["columns"] : {};
+    const was = isObject(cols[column]) ? cols[column] : {};
+    const look: JsonObject = { ...was };
+    for (const [k, v] of changes)
+      if (v === null) delete look[k];
+      else look[k] = v as string | number;
+    const { [column]: _, ...rest } = cols;
+    const columns =
+      set === null || Object.keys(look).length === 0
+        ? rest
+        : { ...cols, [column]: look };
+    if (set === null && !(column in cols)) return text;
+    return (
+      JSON.stringify(
+        { ...r.schema, "x-githost": { ...x, columns } },
+        null,
+        2,
+      ) + "\n"
+    );
+  }
+  const doc = parseDocument(text);
+  if (doc.errors.length > 0 || !isObject(doc.toJS())) return undefined;
+  const cols = doc.getIn(["x-githost", "columns"]);
+  // Keys compared as text: YAML reads `1:` as a number.
+  const pair = isMap(cols)
+    ? cols.items.find((it) => isScalar(it.key) && String(it.key.value) === column)
+    : undefined;
+  if (set === null) {
+    if (isMap(cols) && pair !== undefined)
+      cols.items = cols.items.filter((it) => it !== pair);
+  } else {
+    const key = pair !== undefined && isScalar(pair.key) ? pair.key.value : column;
+    for (const [k, v] of changes)
+      if (v === null) doc.deleteIn(["x-githost", "columns", key, k]);
+      else doc.setIn(["x-githost", "columns", key, k], v);
+    const look = doc.getIn(["x-githost", "columns", key]);
+    if (isMap(look) && look.items.length === 0)
+      doc.deleteIn(["x-githost", "columns", key]);
+  }
+  return doc.toString({ flowCollectionPadding: false, lineWidth: 0 });
+}
+
 export {
   chain,
   COLUMN_COLORS,
+  withLook,
   DEFAULT_SCHEMA_TEXT,
   columnsFile,
   effectiveSchema,
