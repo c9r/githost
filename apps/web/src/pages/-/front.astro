@@ -13,7 +13,7 @@
 // the same story as text.
 //
 // The same page on every instance, in that instance's name; sign-in and joining follow its join
-// policy, and plans show only when the operator configured PLANS. One API call: GET /api/instance.
+// policy, and plans show only when the operator configured PLANS. One call: auth's sign-in info.
 import "@fontsource/red-hat-text/latin-400.css";
 import "@fontsource/red-hat-text/latin-500.css";
 import "@fontsource/red-hat-text/latin-600.css";
@@ -26,7 +26,8 @@ import IdentityMark from "../../components/IdentityMark.astro";
 import { icon } from "../../lib/icons";
 import { individual } from "../../lib/critters/colony";
 import { deepStills } from "../../lib/front-colony";
-import type { PublicPlan, SignInInfo } from "../../lib/api";
+import type * as Service from "@githost/auth/service";
+import { noSignInInfo } from "../../lib/signin";
 // The shared lockup (as AppHeader inlines it), so the brand has one source; each theme its own drawing.
 import lockupPaper from "../../assets/brand/lockup.svg?raw";
 import lockupInk from "../../assets/brand/lockup-on-dark.svg?raw";
@@ -38,17 +39,13 @@ const HERO = {
 const SCENE_STORY =
   "A week in a program called orbit. Four agents, planner, scout, builder-7 and ledger-bot, work in one repository. A card moves to Doing on the board. On her phone, ines answers builder-7’s question about cache lifetimes; her answer becomes a commit in her name, and builder-7 pulls it.";
 
-let info: SignInInfo & { name: string } = { name: "githost", join: "invite", providers: [], claim: false, plans: null };
-try {
-  info = { ...info, ...(await Astro.locals.api.signInInfo()) };
-} catch {
-  // A gateway without /api/instance: githost under its own name, sign-in only.
-}
-const name = (info.name ?? "").trim() || "githost";
+// Auth unreachable: githost under its own name, sign-in only.
+const info: Service.SignInInfo = await Astro.locals.services.signInInfo().catch(() => noSignInInfo);
+const name = info.name.trim() || "githost";
 const own = name.toLowerCase() !== "githost";
 // Joining happens by signing in with a provider, so it's offered only when one is enabled.
 const canJoin = info.providers.length > 0 && info.join !== "invite";
-const plans = info.plans?.length ? info.plans : null;
+const plans = info.plans !== null && info.plans.length > 0 ? info.plans : null;
 
 // The instance's own documentation (pages/docs).
 const SELFHOST_DOC = "/docs/selfhost";
@@ -59,15 +56,15 @@ function storage(n: number): string {
   return `${n} bytes`;
 }
 const count = (n: number) => n.toLocaleString("en-US");
-const everyUnlimited = (k: keyof PublicPlan["limits"]) => !!plans && plans.every((p) => p.limits[k] === undefined);
-function rows(p: PublicPlan): { k: string; v: string }[] {
+const everyUnlimited = (k: keyof Service.PublicPlan["limits"]) => !!plans && plans.every((p) => p.limits[k] === null);
+function rows(p: Service.PublicPlan): { k: string; v: string }[] {
   const l = p.limits;
   const out = [
-    { k: "CI minutes", v: l.ciMinutes === undefined ? "Unlimited" : `${count(l.ciMinutes)} a month` },
-    { k: "Storage", v: l.storage === undefined ? "Unlimited" : storage(l.storage) },
+    { k: "CI minutes", v: l.ciMinutes === null ? "Unlimited" : `${count(l.ciMinutes)} a month` },
+    { k: "Storage", v: l.storage === null ? "Unlimited" : storage(l.storage) },
   ];
-  if (!everyUnlimited("repositories")) out.push({ k: "Repositories", v: l.repositories === undefined ? "Unlimited" : count(l.repositories) });
-  if (!everyUnlimited("agents")) out.push({ k: "Agents", v: l.agents === undefined ? "Unlimited" : count(l.agents) });
+  if (!everyUnlimited("repositories")) out.push({ k: "Repositories", v: l.repositories === null ? "Unlimited" : count(l.repositories) });
+  if (!everyUnlimited("agents")) out.push({ k: "Agents", v: l.agents === null ? "Unlimited" : count(l.agents) });
   return out;
 }
 const DEEP = deepStills();

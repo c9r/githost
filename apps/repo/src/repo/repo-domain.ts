@@ -20,7 +20,10 @@ import { routeCi } from "../ci/ci-http.ts";
 import { routeProtection } from "../protection/protection-http.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
+import { routeRecord } from "../record/record-http.ts";
+import * as RecordSql from "../record/record-sql.ts";
 import { routeCode } from "../code/code-routes.ts";
+import { routePacks } from "../packs/jobs-routes.ts";
 import { ownsCommitsPath, routeCommits } from "../commits/commits-http.ts";
 import * as CiSql from "../ci/ci-sql.ts";
 import * as EventsSql from "../events/events-sql.ts";
@@ -76,6 +79,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...MergeSql.migrations,
   ...MergeQueueSql.migrations,
   ...DecisionsSql.migrations,
+  ...RecordSql.migrations,
   ...CiSql.migrations,
   ...StoredSql.migrations,
   ...ReplicationSql.migrations,
@@ -107,6 +111,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
         : routePulls(access, routing),
   "merge-queue": routeMergeQueue,
   decisions: routeDecisions,
+  record: routeRecord,
   // POST /commits is the commits aspect's; GET /commits/:oid/pulls is the pulls aspect's.
   commits: (access, routing) =>
     ownsCommitsPath(routing.request.method, routing.url.pathname)
@@ -115,6 +120,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   git: GitRoutes.routeGit,
   code: routeCode,
   ci: routeCi,
+  packs: routePacks,
   protection: routeProtection,
 };
 

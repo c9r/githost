@@ -305,6 +305,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "GET",
+    path: "/reach/assignable",
+    accepts: [principal, service(["repo"], "reads")],
+    subrequests: 0,
+    summary:
+      "Who an issue or pull request may be assigned to (?repoId=): ids, at most 500, for the directory to name.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
     path: "/reach/people",
     accepts: [principal],
     subrequests: 1,
@@ -318,7 +327,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "The Tenant's open invitations (an org owner or a repository admin sees theirs).",
+      "The Tenant's open invitations: an org owner sees all, a repository admin the repository's, an invitee their own and a person their agents'.",
   },
   {
     aspect: "reach",
@@ -462,15 +471,6 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary: "Hide an item, at the reader's own home only.",
-  },
-  {
-    aspect: "views",
-    method: "GET",
-    path: "/views/invitations",
-    accepts: [principal],
-    subrequests: 1,
-    summary:
-      "The invitations the home's principal has received, from its pushed view.",
   },
   {
     aspect: "views",

@@ -1,8 +1,9 @@
 // test/mock/repo.ts as a Worker beside web, for ui.test and the review serve (review-serve.ts):
 // its types stripped and named like repo, so web's RepoService and Repo objects reach it. With it,
 // the directory web reads names the repository: seedDirectory migrates web's local D1 as a deploy
-// does and adds acceptance/atlas, the stand-in's one repository, and the acceptance org's people
-// (ada, its owner; grace; hopper, invited; the agent acceptance/scout).
+// does and adds acceptance/atlas, the stand-in's one repository, grace, who writes to ada's Inbox,
+// and the acceptance org's people (ada, its owner; grace; hopper, invited; the agent
+// acceptance/scout).
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
@@ -60,10 +61,14 @@ export async function seedDirectory(mf: Miniflare): Promise<void> {
     ),
     // The acceptance org's agent, acceptance/scout (test/mock/repo.ts SCOUT).
     db.prepare(
-      "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (1099511627777, 1, 'scout', 'scout')",
+      "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (1099511627778, 1, 'scout', 'scout')",
     ),
     db.prepare(
-      "INSERT OR IGNORE INTO repos (id, owner_id, name, name_lc, created_at, state, at) VALUES (7, 1, 'atlas', 'atlas', 1, 'ready', 1)",
+      "INSERT OR IGNORE INTO repos (id, owner_id, name, name_lc, created_at, state, at) VALUES (7, 1, 'atlas', 'atlas', 1, 'ready', 1), (8, 1, 'empty-repo', 'empty-repo', 1, 'ready', 1)",
+    ),
+    // ada's agent builder-1, who opens pull requests in the repo stand-in's collab answers.
+    db.prepare(
+      "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (1099511627777, 101, 'builder-1', 'builder-1')",
     ),
   ]);
 }

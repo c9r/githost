@@ -3,6 +3,7 @@
 // deliver here with an ack in the answer: `acked` lets the sender prune, `resendFrom` says where to
 // pick up after a gap. An event the Tenant can't apply (a contract bug between versions) is
 // recorded in `refused` and acked past, never retried.
+import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as FeedSql from "../feed/feed-sql.ts";
@@ -83,6 +84,8 @@ function parseReview(v: unknown): Reviews.Entry | null {
     !isInt(v.updatedAt)
   )
     return null;
+  // `comments` and `pull` came later: an entry sent without them is still one.
+  const pull = v.kind === "pull" ? ReviewsOps.parsePull(v.pull) : null;
   return {
     repoId: v.repoId,
     number: v.number,
@@ -92,6 +95,8 @@ function parseReview(v: unknown): Reviews.Entry | null {
     authorId: v.authorId,
     involved: v.involved,
     updatedAt: v.updatedAt,
+    comments: isInt(v.comments) ? v.comments : 0,
+    pull,
   };
 }
 
