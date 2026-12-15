@@ -114,6 +114,11 @@ const WAIVERS: Readonly<Record<string, { cause: string; owner: string }>> = {
       "the Repo's alarm sending the next CI dispatch (sendDue: admitCi at the Tenant, the placeholder, RunnerDomain) while the first one's runner reads its workflows; the read itself makes 1 call",
     owner: "sys-battery",
   },
+  "repo POST /ci/dispatches/:id/settled": {
+    cause:
+      "the same alarm's sendDue (the directory's logins, admitCi at the Tenant, RunnerDomain) while the first dispatch's runner says which workflows it starts; the route itself only writes the object's own SQL",
+    owner: "sys-battery",
+  },
 };
 
 /** A request over its bound that a waiver covers, with an alarm of its Worker running during it. */
