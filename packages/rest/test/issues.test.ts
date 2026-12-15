@@ -43,7 +43,7 @@ void describe("issues", () => {
     within(counts, BOUNDS.createIssue, 3);
   });
 
-  void it("refuses a missing title, an unknown login and a bad milestone 422, Repo unasked", async () => {
+  void it("refuses a missing title, an unknown login and a bad milestone 422, Repo asked only to read the repository for the login", async () => {
     const { deps, counts } = world(mona);
     await assert.rejects(createIssue(deps, "mona", "kiosk", {}), status(422));
     await assert.rejects(
@@ -54,7 +54,9 @@ void describe("issues", () => {
       createIssue(deps, "mona", "kiosk", { title: "t", milestone: "one" }),
       status(422),
     );
-    assert.equal(counts.repo, 0);
+    // The unknown login's 422 reads the repository to the caller first (names.ts writeNames), so a
+    // stranger gets the 404 a missing repository gets; nothing else asks Repo.
+    assert.equal(counts.repo, 1);
     await assert.rejects(
       createIssue(deps, "mona", "nope", { title: "t" }),
       status(404),

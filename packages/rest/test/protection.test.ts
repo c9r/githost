@@ -84,7 +84,7 @@ void describe("branch protection", () => {
     within(counts, BOUNDS.putProtection, 3);
   });
 
-  void it("refuses restrictions, an unknown app and an unknown login, Repo unasked", async () => {
+  void it("refuses restrictions, an unknown app and an unknown login, Repo asked only to read the repository for the login", async () => {
     const { deps, counts } = world(mona);
     const bad = [
       { restrictions: { users: [], teams: [] } },
@@ -106,7 +106,8 @@ void describe("branch protection", () => {
         putProtection(deps, "mona", "kiosk", "main", b),
         status(422),
       );
-    assert.equal(counts.repo, 0);
+    // The unknown login's 422 reads the repository to the caller first (names.ts writeNames).
+    assert.equal(counts.repo, 1);
   });
 
   void it("reads and deletes a rule; 404 for a branch that isn't protected", async () => {

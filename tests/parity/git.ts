@@ -1899,8 +1899,8 @@ const RELEASES: readonly Row[] = [
     check:
       "Single upload: Content-Length required (411) and ≤100 MB (MAX_REQUEST_BODY) per request; larger assets via multipart.",
     system: null,
-    status: "missing",
-    how: "[G-release-20] Weaker: one upload request may declare up to 2 GiB (packages/rest/src/releases.ts, releases-service.ts) where main refused a request body over 100 MB and sent larger assets through multipart. The owner's reserve and the exact-length stream still bound it; to be declined, the owner's reason is needed. A 0-byte asset gets 422 (main 201), and Content-Type is required.",
+    status: "declined",
+    how: "[G-release-20] Declined (plat-fetch): GitHub's upload-a-release-asset contract is one request per asset, up to 2 GiB, which the system keeps (packages/rest/src/releases.ts MAX_ASSET_BYTES) with Content-Length required (411) and the exact-length stream and the owner's reserve bounding what it stores. What one request may carry in production is the zone's Maximum Upload Size, a deploy setting (100 MB Free and Pro, 200 MB Business, up to 5 GB Enterprise: developers.cloudflare.com/workers/platform/limits, read 2026-12-15), and the edge answers 413 past it. Main's 100 MB cap and multipart path for larger assets were githost's own, not GitHub's; porting multipart is feature work, not parity. A 0-byte asset stays 422 (main 201), and Content-Type is required, as GitHub's docs require it.",
     owner: "plat-fetch",
   },
   {
@@ -2004,7 +2004,7 @@ const RELEASES: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/releases/routes.ts:121",
     check: "JSON body must be an object, else 400.",
-    system: "apps/api/src/rest/rest-ops.ts:247",
+    system: "apps/api/src/rest/rest-ops.ts:253",
     anchor: "return pageResponse(deps.origin, call.url, page);",
     status: "same",
     how: "[G-release-29] ",
@@ -2159,10 +2159,11 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/api.ts:201",
     check: "CI REST body capped at 1 MiB.",
-    system: null,
-    status: "missing",
-    how: "[G-ci-11] Weaker: since ci-bounds-1 repo refuses a CI body over 1 MiB (ci-http.ts readBody), but api reads the REST body whole with request.json() (rest-ops.ts bodyOf) and forwards only the fields it knows, so POST check-runs with a 50 MB unknown field is parsed in api and the check run made (201) where main answered 413.",
-    owner: "plat-md",
+    system: "apps/api/src/rest/rest-ops.ts:319",
+    anchor: "if (text === undefined) throw bodyTooLarge();",
+    status: "same",
+    how: "",
+    owner: "plat-fetch",
   },
   {
     id: "G-182",
@@ -3896,9 +3897,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/index.ts:615",
     check:
       "Request body over 100 MB (Content-Length) -> 413 before routing, in every mode.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-50] api reads bodies with request.json() and no cap (apps/api/src/rest/rest-ops.ts bodyOf); production relies on Cloudflare's edge refusing bodies over 100 MB, but the system's own code makes no check, so local and serve:system buffer a 500 MB JSON body where main answered 413.",
+    system: "apps/api/src/rest/rest-ops.ts:319",
+    anchor: "if (text === undefined) throw bodyTooLarge();",
+    status: "different",
+    how: "[G-rest-50] Stricter: every REST JSON body api reads (bodyOf) is read as it streams and refused 413 past 1 MiB (rest-http.ts MAX_BODY_BYTES), a declared Content-Length unread; main's general cap was 100 MB. Asset uploads and job logs stream apart under their own bounds, and the edge's zone Maximum Upload Size still caps everything in production.",
     owner: "plat-fetch",
   },
   {
@@ -4201,7 +4203,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:386",
     check: "GET collaborators: signed-in only (401 anonymous)",
-    system: "packages/rest/src/collaborators.ts:164",
+    system: "packages/rest/src/collaborators.ts:173",
     anchor:
       "* `GET /repos/:owner/:repo/collaborators?affiliation=`: who holds a role on the repository, by",
     status: "same",
@@ -4326,9 +4328,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:667",
     check:
       "PUT collaborator: login must be a valid account login and not an Organization (404)",
-    system: null,
-    status: "missing",
-    how: "[G-rest-88] Weaker: PUT collaborators/some-org creates an invitation to an organization (writeNames resolves orgs too), which no seal can accept and which sits in the Tenant's 1,000-invitation budget until it expires; main answered 404.",
+    system: "packages/rest/src/collaborators.ts:100",
+    anchor: "if (found.orgs.has(username.toLowerCase())) {",
+    status: "same",
+    how: "",
     owner: "plat-fetch",
   },
   {
@@ -4375,8 +4378,8 @@ const REST: readonly Row[] = [
     check:
       "PUT collaborator: a person who already holds the role or more is changed AT ONCE (incl. downgrades); only raises need an invitation.",
     system: null,
-    status: "missing",
-    how: "[G-rest-92] Weaker still, though rest-parity-2 (77dc78c99) made changes direct: the Tenant (reach-ops.ts putAccess) changes any existing direct grant at once, a demotion included as main did, but a raise too (read to admin with no invitation), and grants an org member new to the repository directly at any role; main applied only a change to the role held or lower and invited for every raise, so a raise main left to the invitee's acceptance takes effect without it.",
+    status: "declined",
+    how: "[G-rest-92] Declined (plat-fetch, per platform-lead's rule that GitHub's API is the contract): GitHub's PUT /repos/:owner/:repo/collaborators/:username \"can also be used to change the permissions of an existing collaborator without first removing and re-adding the collaborator\", answered 204 with no invitation, a raise included; and an organization member added as an individual collaborator is 204 too (docs.github.com/en/rest/collaborators/collaborators, read 2026-12-15). The system does exactly that (packages/rest/src/collaborators.ts putCollaborator, the Tenant's putAccess); main's invitation for a raise was githost's own rule, not GitHub's.",
     owner: "plat-fetch",
   },
   {
@@ -5524,7 +5527,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/pulls/protection.ts:934",
     check: "PUT .../branches/*rest/protection requires settings:write.",
-    system: "packages/rest/src/names.ts:195",
+    system: "packages/rest/src/names.ts:200",
     anchor: "await deps.repo.get({ repoId: found.repo.id });",
     status: "different",
     how: "[G-rest-198] As strong since 77dc78c99 (rest-parity-2): an unknown bypass login is answered only after the Repo has read the repository to the caller, so a stranger gets 404 whether or not the private repository exists, as on main; settings:write is then the Repo's (G-472). Only a reader without settings:write who names an unknown login gets 422 where main said 403: refused either way, and nothing they can't read is disclosed.",
@@ -5992,7 +5995,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:738",
     check:
       "PUT collaborators/:username: authorize()+can(members:admin) run before any lookup of the login, so a caller who can't read the repo gets 404 whatever the body.",
-    system: "packages/rest/src/names.ts:195",
+    system: "packages/rest/src/names.ts:200",
     anchor: "await deps.repo.get({ repoId: found.repo.id });",
     status: "different",
     how: "[G-rest-241] Since rest-parity-2 (77dc78c99, 050e33d13), as strong: every answer that depends on the repository existing comes after a read to the caller: an unknown login and an agent-owned repository are read by the Repo first (404 to a stranger), and a known login reaches the Tenant's requireRepoAdmin, rank 0 is 404. Only a malformed body is refused (422) before any lookup, the same for a missing repository, so it reveals nothing; main answered that 404 to a stranger.",
