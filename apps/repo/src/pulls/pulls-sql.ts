@@ -13,6 +13,8 @@ import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/pulls/0001-pulls.sql";
 import migration0002 from "../../migrations/pulls/0002-sweep.sql";
 import migration0003 from "../../migrations/pulls/0003-review-delegated.sql";
+import migration0004 from "../../migrations/pulls/0004-reach.sql";
+import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -22,6 +24,7 @@ const pullsMigrations: readonly Migration[] = [
   { aspect: "pulls", version: 1, name: "pulls", sql: migration0001 },
   { aspect: "pulls", version: 2, name: "sweep", sql: migration0002 },
   { aspect: "pulls", version: 3, name: "review-delegated", sql: migration0003 },
+  { aspect: "pulls", version: 4, name: "reach", sql: migration0004 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -79,12 +82,13 @@ type ReviewRow = {
   readonly delegatedBy: string;
   readonly submittedAt: number;
   readonly version: number;
+  readonly reach: string | null;
 };
 
 const REVIEW_COLUMNS =
   "review_id AS reviewId, number, author_id AS authorId, author_owner_id AS authorOwnerId, " +
   "author_relation AS authorRelation, state, body, revision, commit_oid AS commitOid, teams, " +
-  "delegated_by AS delegatedBy, submitted_at AS submittedAt, version";
+  "delegated_by AS delegatedBy, submitted_at AS submittedAt, version, reach";
 
 type ReviewCommentRow = {
   readonly commentId: number;
@@ -109,6 +113,7 @@ type ReviewCommentRow = {
   readonly updatedAt: number | null;
   readonly deletedAt: number | null;
   readonly version: number;
+  readonly reach: string | null;
 };
 
 const COMMENT_COLUMNS =
@@ -117,7 +122,7 @@ const COMMENT_COLUMNS =
   "start_line AS startLine, start_side AS startSide, commit_oid AS commitOid, " +
   "original_commit_oid AS originalCommitOid, original_line AS originalLine, " +
   "original_start_line AS originalStartLine, diff_hunk AS diffHunk, in_reply_to AS inReplyTo, " +
-  "created_at AS createdAt, updated_at AS updatedAt, deleted_at AS deletedAt, version";
+  "created_at AS createdAt, updated_at AS updatedAt, deleted_at AS deletedAt, version, reach";
 
 type PendingReviewRow = {
   readonly reviewId: number;
@@ -233,7 +238,16 @@ function fromReviewRow(repoId: number, row: ReviewRow): Pulls.ReviewVal {
     submittedAt: row.submittedAt,
     delegatedBy: numbersIn(row.delegatedBy),
     version: String(row.version),
+    ...reachField(row.reach),
   };
+}
+
+/** A review's or comment's `reach`: present only when it asked an agent to look now. */
+function reachField(stored: string | null): {
+  readonly reach?: readonly Issues.ReachMark[];
+} {
+  const reach = IssuesReach.marksOf(stored);
+  return reach.length === 0 ? {} : { reach };
 }
 
 function fromCommentRow(
@@ -268,6 +282,7 @@ function fromCommentRow(
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     version: String(row.version),
+    ...reachField(row.reach),
   };
 }
 
@@ -793,12 +808,15 @@ type ReviewInsert = {
   /** Who delegated it, when it was given through a decision. */
   readonly delegatedBy: readonly Repo.AccountId[];
   readonly at: Repo.Millis;
+  /** As judged (IssuesReach.storedReach). */
+  readonly reach: string | null;
 };
 
 function insertReview(sql: SqlStorage, review: ReviewInsert): void {
   sql
     .exec(
       "INSERT INTO reviews (review_id, number, author_id, author_owner_id, author_relation, state, body, " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING review_id",
         "revision, commit_oid, teams, delegated_by, act, submitted_at, updated_at, reach) " +
       review.reviewId,
       review.number,
@@ -813,6 +831,7 @@ function insertReview(sql: SqlStorage, review: ReviewInsert): void {
       JSON.stringify(review.delegatedBy),
       review.at,
       review.at,
+      review.reach,
     )
     .toArray();
 }
@@ -1078,6 +1097,8 @@ type ReviewCommentInsert = {
   readonly diffHunk: string;
   readonly inReplyTo: number | null;
   readonly at: Repo.Millis;
+  /** As judged (IssuesReach.storedReach). */
+  readonly reach: string | null;
 };
 
 function insertReviewComment(sql: SqlStorage, c: ReviewCommentInsert): void {
@@ -1085,7 +1106,7 @@ function insertReviewComment(sql: SqlStorage, c: ReviewCommentInsert): void {
     .exec(
       "INSERT INTO review_comments (comment_id, number, review_id, author_id, author_owner_id, author_relation, body, " +
         "path, line, side, start_line, start_side, commit_oid, original_commit_oid, original_line, original_start_line, " +
-        "diff_hunk, in_reply_to, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING comment_id",
+        "diff_hunk, in_reply_to, created_at, reach) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING comment_id",
       c.commentId,
       c.number,
       c.reviewId,
@@ -1105,6 +1126,7 @@ function insertReviewComment(sql: SqlStorage, c: ReviewCommentInsert): void {
       c.diffHunk,
       c.inReplyTo,
       c.at,
+      c.reach,
     )
     .toArray();
   if (c.inReplyTo === null)

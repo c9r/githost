@@ -18,6 +18,7 @@ import * as StoredSql from "../stored/stored-sql.ts";
 import type * as Events from "../events/events.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
+import * as IssuesReach from "../issues/issues-reach.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Repo from "../repo/repo.ts";
@@ -851,6 +852,13 @@ function writeComments(
         invalid("in_reply_to names no comment on this pull request");
     }
     const commentId = ids[i] ?? PullsSql.nextId(sql, "review-comment");
+    const mentions = c.mentions ?? [];
+    // Judged against what it names; `now` stands only from someone who can write here.
+    const reach = IssuesReach.judgeReach(
+      mentions,
+      c.reach ?? new Map(),
+      IssuesOps.atLeast(acting, "write"),
+    );
     PullsSql.insertReviewComment(sql, {
       commentId,
       number,
@@ -867,14 +875,24 @@ function writeComments(
       diffHunk: c.diffHunk ?? "",
       inReplyTo,
       at: now,
+      reach: IssuesReach.storedReach(reach),
     });
+    const told = IssuesReach.payloadReach(reach);
     IssuesOps.emit(
       access,
       acting,
       "pulls.review_comment_created",
       { kind: "review-comment", id: String(commentId) },
-      { pull: number, path: c.path, line: c.line, inReplyTo },
+      {
+        pull: number,
+        path: c.path,
+        line: c.line,
+        inReplyTo,
+        // How each mentioned agent hears it, for notify: {"<account id>": "now" | "send"}.
+        ...(told === undefined ? {} : { reach: told }),
+      },
       now,
+      mentions,
     );
   });
 }
@@ -889,10 +907,20 @@ function settleReview(
   body: string,
   commitOid: Repo.Oid,
   teams: readonly number[],
+  /** Whom its summary mentions, and how the agents among them hear it, as asked. */
+  asked: {
+    readonly mentions: readonly Repo.AccountId[];
+    readonly reach: Issues.ReachChoices;
+  },
   now: number,
   delegatedBy: readonly Repo.AccountId[] = [],
 ): void {
   const { sql } = access.context;
+  const reach = IssuesReach.judgeReach(
+    asked.mentions,
+    asked.reach,
+    IssuesOps.atLeast(acting, "write"),
+  );
   PullsSql.insertReview(sql, {
     reviewId,
     number: row.number,
@@ -907,10 +935,12 @@ function settleReview(
     chain: acting.chain ?? [],
     delegatedBy,
     at: now,
+    reach: IssuesReach.storedReach(reach),
   });
   // Reviewing answers the request, as on GitHub.
   PullsSql.deleteReviewer(sql, row.number, "account", acting.actor.accountId);
   decide(access, row.number);
+  const told = IssuesReach.payloadReach(reach);
   // The review's place in the timeline: the page reads the review itself by this id.
   IssuesSql.insertEvent(
     sql,
@@ -924,8 +954,14 @@ function settleReview(
     acting,
     "pulls.review_submitted",
     { kind: "review", id: String(reviewId) },
-    { pull: row.number, state, commitOid },
+    {
+      pull: row.number,
+      state,
+      commitOid,
+      ...(told === undefined ? {} : { reach: told }),
+    },
     now,
+    asked.mentions,
   );
   touch(access, row.number, now);
   refreshWaiting(access, row.number);
@@ -1008,6 +1044,7 @@ function submitReview(
       body,
       commitOid,
       create.teams ?? [],
+      { mentions: create.mentions ?? [], reach: create.reach ?? new Map() },
       now,
       delegatedBy,
     );
@@ -1119,6 +1156,11 @@ function submitPending(
   event: Pulls.ReviewVerdict,
   body: string | undefined,
   clock: number,
+  /** Whom the review mentions and how they hear it: asked at submit, for the whole review. */
+  asked: {
+    readonly mentions: readonly Repo.AccountId[];
+    readonly reach: Issues.ReachChoices;
+  } = { mentions: [], reach: new Map() },
 ): Pulls.ReviewVal {
   const { context } = access;
   return context.storage.transactionSync(() => {
@@ -1159,6 +1201,7 @@ function submitPending(
       text,
       p.commitOid,
       [],
+      asked,
       now,
     );
     return mustReview(access, number, p.reviewId);

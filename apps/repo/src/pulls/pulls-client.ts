@@ -141,12 +141,26 @@ async function listReviews(
   ).json<Repo.Page<Pulls.ReviewVal>>();
 }
 
+/** Reach as the wire carries it: account id to "now" or "send" (issues-reach.ts parseReach). */
+type WireReach = { readonly [accountId: string]: Issues.ReachChoice };
+
+/** A line comment as sent: its `reach` on the wire. */
+type WireLineComment = Omit<Pulls.ReviewCommentCreate, "reach"> & {
+  readonly reach?: WireReach;
+};
+
+/** A review as sent: its and its comments' `reach` on the wire. */
+type WireReview = Omit<Pulls.ReviewCreate, "reach" | "comments"> & {
+  readonly reach?: WireReach;
+  readonly comments?: readonly WireLineComment[];
+};
+
 /** `POST /pulls/:n/reviews`: submitted with an event, else the caller's pending review. */
 async function submitReview(
   access: CollabAccess,
   repoId: number,
   number: number,
-  review: Pulls.ReviewCreate,
+  review: WireReview,
 ): Promise<Pulls.ReviewVal> {
   return (
     await callRepo(
@@ -170,12 +184,12 @@ async function pendingReview(
   ).json<Pulls.PendingReviewVal>();
 }
 
-/** `POST /pulls/:n/reviews/pending/comments`. */
+/** `POST /pulls/:n/reviews/pending/comments`. Mentions and reach are asked at submit. */
 async function addPendingComment(
   access: CollabAccess,
   repoId: number,
   number: number,
-  comment: Pulls.ReviewCommentCreate,
+  comment: Omit<Pulls.ReviewCommentCreate, "mentions" | "reach">,
 ): Promise<Pulls.PendingReviewVal> {
   return (
     await callRepo(
@@ -193,7 +207,13 @@ async function submitPending(
   access: CollabAccess,
   repoId: number,
   number: number,
-  submit: { readonly event: Pulls.ReviewVerdict; readonly body?: string },
+  submit: {
+    readonly event: Pulls.ReviewVerdict;
+    readonly body?: string;
+    /** Whom the whole review mentions, and how they hear it. */
+    readonly mentions?: readonly number[];
+    readonly reach?: WireReach;
+  },
 ): Promise<Pulls.ReviewVal> {
   return (
     await callRepo(
@@ -284,7 +304,7 @@ async function commentOnLine(
   access: CollabAccess,
   repoId: number,
   number: number,
-  comment: Pulls.ReviewCommentCreate,
+  comment: WireLineComment,
 ): Promise<Pulls.ReviewCommentVal> {
   return (
     await callRepo(
@@ -455,6 +475,7 @@ async function restoreVersion(
   await callRepo(access, repoId, "POST", "/pulls/versions/restore", restore);
 }
 
+export type { WireReach, WireLineComment, WireReview };
 export {
   listPulls as list,
   openPull as open,

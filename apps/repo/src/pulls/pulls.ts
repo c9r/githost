@@ -198,6 +198,8 @@ interface ReviewVal extends ReviewRef, Repo.Versioned {
   readonly submittedAt: Repo.Millis | null;
   /** The accounts that handed the review on, in order, when it was given through a decision. */
   readonly delegatedBy: readonly Repo.AccountId[];
+  /** The agents its summary asked to look now; absent when it asked none. */
+  readonly reach?: readonly Issues.ReachMark[];
 }
 
 /** POST /pulls/:n/reviews. Without `event`, the review stays pending (the author's draft). */
@@ -208,6 +210,9 @@ interface ReviewCreate {
   readonly comments?: readonly ReviewCommentCreate[] | undefined;
   /** The reviewer's teams (code owners), resolved by the route. */
   readonly teams?: readonly number[] | undefined;
+  /** The accounts the summary mentions, and how the agents among them hear it (issues-reach.ts). */
+  readonly mentions?: readonly Repo.AccountId[] | undefined;
+  readonly reach?: Issues.ReachChoices | undefined;
 }
 
 type DiffSide = "LEFT" | "RIGHT";
@@ -223,6 +228,9 @@ interface ReviewCommentCreate {
   readonly diffHunk?: string | undefined;
   /** A reply: the comment it answers (its thread's root or any reply in it). */
   readonly inReplyTo?: number | undefined;
+  /** The accounts it mentions, and how the agents among them hear it (issues-reach.ts). */
+  readonly mentions?: readonly Repo.AccountId[] | undefined;
+  readonly reach?: Issues.ReachChoices | undefined;
 }
 
 /** A comment on a line of the diff. A thread is a root comment and its replies. */
@@ -248,6 +256,8 @@ interface ReviewCommentVal extends Repo.Ref, Repo.Versioned {
   readonly reactions: Issues.ReactionCounts;
   readonly createdAt: Repo.Millis;
   readonly updatedAt: Repo.Millis | null;
+  /** The agents it asked to look now; absent when it asked none. */
+  readonly reach?: readonly Issues.ReachMark[];
 }
 
 interface ReviewThreadVal {
