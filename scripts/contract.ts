@@ -8,9 +8,9 @@
 //
 //   node scripts/contract.ts --other <commit> [--shard acceptance,core]
 //
-// `--other`: CI passes the previous release tag (gate.yml); a deploy passes the commit it is
-// replacing (scripts/selfhost, which knows what it last deployed) and refuses to go out if this
-// fails. `--shard`: the tests/api parts to run each way (default `acceptance`: a real clone and
+// `--other`: CI passes what githost.ai runs, `deployed/githost.ai`, else the newest release tag
+// (gate.yml); a deploy passes the commit its instance last deployed, from its own record
+// (scripts/selfhost), and refuses to go out if this fails. `--shard`: the tests/api parts to run each way (default `acceptance`: a real clone and
 // push through the engine, plus the subrequest and budget checks every --serve run ends with).
 //
 // The other commit is unpacked with `git archive` (no worktree), installed offline from the pnpm
