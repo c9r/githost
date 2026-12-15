@@ -154,6 +154,7 @@ const PULL: Pulls.Stored = {
   deletions: 1,
   changedFiles: 1,
   reviewComments: 0,
+  revision: 1,
   sessions: null,
   sessionsTotal: null,
 };
