@@ -68,23 +68,8 @@ const decision: Inbox.DecisionEntry = {
   card: { title: "Ship the kiosk build?" },
 };
 
-const INBOX_FIXTURES: readonly (
-  | Fixture<null, Inbox.Val>
-  | Fixture<Inbox.Ref, Inbox.Val>
-  | Fixture<null, null>
-  | Fixture<Inbox.Delivery, null>
-  | Fixture<Inbox.FeedBody, null>
-  | Fixture<null, Inbox.ThreadsAnswer>
-  | Fixture<null, Inbox.CountAnswer>
-  | Fixture<Inbox.ReadBody, null>
-  | Fixture<Inbox.AsleepBody, null>
-  | Fixture<Inbox.WatchPut, Inbox.Watch>
-  | Fixture<null, Inbox.DecisionsAnswer>
-  | Fixture<null, Inbox.InvolvedAnswer>
-  | Fixture<null, Inbox.Mute>
-  | Fixture<Inbox.DevicePut, Inbox.Device>
-)[] = [
-  {
+const INBOX_FIXTURES = {
+  accountConstructsAPersonsInbox: {
     name: "Account constructs a person's Inbox",
     method: "POST",
     route: "/",
@@ -95,8 +80,8 @@ const INBOX_FIXTURES: readonly (
     status: 201,
     answer: { accountId: ACCOUNTS.stranger, createdAt: 0 },
     match: ["accountId"],
-  },
-  {
+  } satisfies Fixture<Inbox.Ref, Inbox.Val>,
+  constructingTwiceIsRefused: {
     name: "constructing twice is refused",
     method: "POST",
     route: "/",
@@ -107,8 +92,8 @@ const INBOX_FIXTURES: readonly (
     status: 409,
     answer: { type: "constructed", message: "This Inbox exists." },
     match: ["type"],
-  },
-  {
+  } satisfies Fixture<Inbox.Ref, Inbox.Val>,
+  accountDeletesAnInbox: {
     name: "Account deletes an Inbox",
     method: "DELETE",
     route: "/",
@@ -119,8 +104,8 @@ const INBOX_FIXTURES: readonly (
     status: 204,
     answer: null,
     match: [],
-  },
-  {
+  } satisfies Fixture<null, null>,
+  theNotifydeliverConsumerDeliversAMention: {
     name: "the notify-deliver consumer delivers a mention",
     method: "POST",
     route: "/deliver",
@@ -131,8 +116,8 @@ const INBOX_FIXTURES: readonly (
     status: 204,
     answer: null,
     match: [],
-  },
-  {
+  } satisfies Fixture<Inbox.Delivery, null>,
+  accountDeliversAnAccountNotice: {
     name: "Account delivers an account notice",
     method: "POST",
     route: "/deliver",
@@ -154,8 +139,8 @@ const INBOX_FIXTURES: readonly (
     status: 204,
     answer: null,
     match: [],
-  },
-  {
+  } satisfies Fixture<Inbox.Delivery, null>,
+  repoFeedsAnOpenDecision: {
     name: "Repo feeds an open decision",
     method: "POST",
     route: "/feed",
@@ -166,8 +151,8 @@ const INBOX_FIXTURES: readonly (
     status: 204,
     answer: null,
     match: [],
-  },
-  {
+  } satisfies Fixture<Inbox.FeedBody, null>,
+  theOwnerListsUnreadThreads: {
     name: "the owner lists unread threads",
     method: "GET",
     route: "/threads",
@@ -178,8 +163,8 @@ const INBOX_FIXTURES: readonly (
     status: 200,
     answer: { threads: [thread], next: null },
     match: ["threads", "next"],
-  },
-  {
+  } satisfies Fixture<null, Inbox.ThreadsAnswer>,
+  theOwnerReadsTheUnreadCount: {
     name: "the owner reads the unread count",
     method: "GET",
     route: "/threads/count",
@@ -190,8 +175,8 @@ const INBOX_FIXTURES: readonly (
     status: 200,
     answer: { unread: 1 },
     match: ["unread"],
-  },
-  {
+  } satisfies Fixture<null, Inbox.CountAnswer>,
+  theOwnerMarksOneRepositoryRead: {
     name: "the owner marks one repository read",
     method: "POST",
     route: "/threads/read",
@@ -202,8 +187,8 @@ const INBOX_FIXTURES: readonly (
     status: 204,
     answer: null,
     match: [],
-  },
-  {
+  } satisfies Fixture<Inbox.ReadBody, null>,
+  theSessionConsumerSaysTheAgent: {
     name: "the session consumer says the agent is asleep",
     method: "POST",
     route: "/asleep",
@@ -214,8 +199,8 @@ const INBOX_FIXTURES: readonly (
     status: 204,
     answer: null,
     match: [],
-  },
-  {
+  } satisfies Fixture<Inbox.AsleepBody, null>,
+  theAgentAcksATakenDelivery: {
     name: "the agent acks a taken delivery",
     method: "POST",
     route: "/deliveries/:deliveryId/ack",
@@ -226,8 +211,8 @@ const INBOX_FIXTURES: readonly (
     status: 204,
     answer: null,
     match: [],
-  },
-  {
+  } satisfies Fixture<null, null>,
+  theOwnerWatchesAPath: {
     name: "the owner watches a path",
     method: "PUT",
     route: "/watches/:watchId",
@@ -250,8 +235,8 @@ const INBOX_FIXTURES: readonly (
       lastRangAt: null,
     },
     match: ["watchId", "repoId", "ref", "paths"],
-  },
-  {
+  } satisfies Fixture<Inbox.WatchPut, Inbox.Watch>,
+  theOwnerReadsOpenDecisions: {
     name: "the owner reads open decisions",
     method: "GET",
     route: "/decisions",
@@ -262,8 +247,8 @@ const INBOX_FIXTURES: readonly (
     status: 200,
     answer: { decisions: [decision], total: 1 },
     match: ["total"],
-  },
-  {
+  } satisfies Fixture<null, Inbox.DecisionsAnswer>,
+  retireReadsTheAgentsOpenWork: {
     name: "retire reads the agent's open work",
     method: "GET",
     route: "/open-work",
@@ -274,20 +259,20 @@ const INBOX_FIXTURES: readonly (
     status: 200,
     answer: { items: [], next: null },
     match: ["items", "next"],
-  },
-  {
+  } satisfies Fixture<null, Inbox.InvolvedAnswer>,
+  theOwnerMutesARepository: {
     name: "the owner mutes a repository",
     method: "PUT",
     route: "/mutes/:kind/:key",
     path: "/mutes/repo/501",
     object: inbox("person"),
     caller: { kind: "seal", as: "person" },
-    body: null,
+    body: { until: null },
     status: 200,
     answer: { kind: "repo", key: "501", until: null },
     match: ["kind", "key", "until"],
-  },
-  {
+  } satisfies Fixture<Inbox.MutePut, Inbox.Mute>,
+  theOwnerRegistersAPushDevice: {
     name: "the owner registers a push device",
     method: "PUT",
     route: "/devices/:deviceId",
@@ -308,7 +293,7 @@ const INBOX_FIXTURES: readonly (
       lastUsedAt: null,
     },
     match: ["deviceId", "name", "enabled"],
-  },
-];
+  } satisfies Fixture<Inbox.DevicePut, Inbox.Device>,
+};
 
 export { INBOX_FIXTURES };

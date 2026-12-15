@@ -62,7 +62,12 @@ interface AgentStats {
   readonly lastAt: number | null;
 }
 
+interface AgentsAnswer {
+  readonly agents: readonly AgentStats[];
+}
+
 export type {
+  AgentsAnswer,
   FeedItem as Item,
   PullKind,
   PullQuery,
