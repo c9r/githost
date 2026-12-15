@@ -62,12 +62,6 @@ export interface WorkerSpec {
    * the default entrypoint stays uncached. Each is exported by name from the Worker's entry.
    */
   readonly cached?: readonly string[] | undefined;
-  /**
-   * Its `fetch` reaches the instance's own host as the internet does. Without it, Cloudflare sends
-   * a Worker's request to its own zone past every route (`apex`), to the custom domain's Worker
-   * (compatibility flag global_fetch_strictly_public).
-   */
-  readonly fetchesOwnHost?: boolean | undefined;
 }
 
 /** repo's Domains, as the Workers that call them directly bind them. */
@@ -171,8 +165,6 @@ export const WORKERS: readonly WorkerSpec[] = [
     dir: "apps/engine",
     defines: ["EngineDomain", "RunnerDomain"],
     binds: [],
-    // RunnerEgress passes a CI runner's calls to /api and git on the instance's host.
-    fetchesOwnHost: true,
   },
 ];
 

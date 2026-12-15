@@ -379,10 +379,10 @@ function groupIsGone(sql: Repo.Context["sql"], d: Dispatch.Val): boolean {
   );
 }
 
-/** Queue ci/dispatch for `due` unless one is queued for no later. */
+/** Queue ci/dispatch for `due`, in place of any waiting, unless one is queued for no later. */
 function armDispatch(sql: Repo.Context["sql"], due: number): void {
   if (CiDispatchSql.arm(sql, due))
-    QueueSql.enqueue(
+    QueueSql.replace(
       sql,
       { type: "ci/dispatch" },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
@@ -396,6 +396,10 @@ function armDispatch(sql: Repo.Context["sql"], due: number): void {
  */
 async function sendDue(context: Repo.Context, now: number): Promise<void> {
   const { sql, ports } = context;
+  // Only the message the mark names goes on. Arming replaces the one waiting, but not one that threw
+  // and is held: that one ends here if a sooner step has run since.
+  const armed = CiDispatchSql.selectArmed(sql);
+  if (armed !== null && armed > now) return;
   const swept = sweep(context, now);
   const { due, room } = context.storage.transactionSync(() => {
     CiDispatchSql.disarm(sql);
@@ -508,20 +512,21 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
     }
   }
   context.storage.transactionSync(() => {
+    const at: number[] = [];
     const next = CiDispatchSql.selectNextDue(sql);
     // At the cap (this step took the last room), look again in a while rather than at once.
     if (next !== null)
-      armDispatch(
-        sql,
+      at.push(
         Math.max(next, room > due.length ? now : now + IN_FLIGHT_WAIT_MS),
       );
     // And when the longest silent runner will have been silent too long (at once past a full batch).
     const seen = CiDispatchSql.selectFirstSeen(sql);
     if (seen !== null)
-      armDispatch(
-        sql,
+      at.push(
         swept ? now : Math.max(now, seen + CiDispatchSql.DISPATCH_GRACE_MS),
       );
+    // Once, for the sooner: armed for the later first, both would be queued.
+    if (at.length > 0) armDispatch(sql, Math.min(...at));
   });
 }
 
