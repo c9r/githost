@@ -1631,7 +1631,7 @@ describe("pulls: what a closed, merged or draft pull keeps", () => {
         access,
         Path.domainPath,
         n,
-        { draft: true, baseChanged: false },
+        { draft: true },
         "main",
         T0 + 1,
       );
