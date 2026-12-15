@@ -44,6 +44,14 @@ export function recordPeople(s: Record_.Summary): number[] {
   const authors = [
     ...commits.flatMap((c) => (c === null ? [] : [c.author])),
     ...signed.flatMap((x) => (x === null ? [] : [x.author])),
+    // The deciding commits' pushers (decisionOf names them).
+    ...(s.decisions === null
+      ? []
+      : [...s.decisions.open, ...s.decisions.forYou, ...s.decisions.decided]
+          .flatMap((d) => {
+            const p = d.decision.decided?.pushedBy ?? null;
+            return p === null ? [] : [{ accountId: p.accountId }];
+          })),
     ...[s.project, ...s.projects].flatMap((p) => (p === null ? [] : p.authors)),
   ];
   return authors.flatMap((a) => (a.accountId === null ? [] : [a.accountId]));
