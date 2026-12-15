@@ -8,6 +8,7 @@ import * as DirectorySql from "../directory/directory-sql.ts";
 import * as TenantAuth from "../tenant-auth.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
+import * as ViewsOps from "../views/views-ops.ts";
 import { storedGrant } from "./reach-grant.ts";
 import * as ReachSql from "./reach-sql.ts";
 import {
@@ -16,6 +17,8 @@ import {
   MAX_ROLES_ACCOUNTS,
   MAX_ROLES_REPOS,
   MAX_WHICH,
+  MAX_MENTION_TEAMS,
+  MAX_TEAM_MENTION_MEMBERS,
   type BulkAccessBody,
   type GrantAnswer,
   type GrantScope,
@@ -24,6 +27,7 @@ import {
   type Member,
   type MemberRole,
   type PeopleAnswer,
+  type AssignableAnswer,
   type Person,
   type Role,
   type RoleAnswer,
@@ -31,6 +35,7 @@ import {
   type Via,
   type RolesAnswer,
   type TeamsWhichAnswer,
+  type TeamsExpandAnswer,
   type WhichAnswer,
 } from "./reach.ts";
 
@@ -193,13 +198,16 @@ function bulkAccess(
       "too-many-grants",
       "At most " + String(MAX_BULK_GRANTS) + " grants",
     );
+  const now = Date.now();
   context.storage.transactionSync(() => {
-    for (const g of grants)
+    for (const g of grants) {
       ReachSql.putAccess(context.sql, repoId, g.id, {
         role: g.role,
         refs: null,
         paths: null,
       });
+      ViewsOps.standingChanged(context, g.id, now);
+    }
     if (grants.length > 0)
       context.entity = {
         ...context.entity,
@@ -225,6 +233,38 @@ function teamsWhich(
   return { teams: ReachSql.teamsBySlugs(context.sql, slugs) };
 }
 
+/**
+ * `POST /reach/teams/expand`: ≤ MAX_MENTION_TEAMS slugs to each team's members as they stand now,
+ * read live from team_members (never a copy, so a member who just joined is there). An unknown
+ * slug is left out; a team past MAX_TEAM_MENTION_MEMBERS answers its first ones, truncated.
+ */
+function expandTeams(
+  context: Tenant.Context,
+  slugs: readonly string[],
+): TeamsExpandAnswer {
+  if (slugs.length > MAX_MENTION_TEAMS)
+    refuse(
+      422,
+      "too-many-slugs",
+      "At most " + String(MAX_MENTION_TEAMS) + " team slugs",
+    );
+  return {
+    teams: ReachSql.teamsBySlugs(context.sql, slugs).map((t) => {
+      const members = ReachSql.listTeamMembers(
+        context.sql,
+        t.teamId,
+        0,
+        MAX_TEAM_MENTION_MEMBERS + 1,
+      );
+      return {
+        ...t,
+        members: members.slice(0, MAX_TEAM_MENTION_MEMBERS),
+        truncated: members.length > MAX_TEAM_MENTION_MEMBERS,
+      };
+    }),
+  };
+}
+
 // ---- members ----
 
 function requireOrg(context: Tenant.Context): void {
@@ -235,14 +275,15 @@ function requireOrg(context: Tenant.Context): void {
 /**
  * `PUT /reach/members/:accountId`: a member's role, or an invitation for an account that isn't
  * one (pending until it accepts). Refuses the last owner's demotion, and an account known here
- * that isn't a person.
+ * that isn't a person. With the member, the home a role change goes to (null: none), which the
+ * route delivers to before it answers.
  */
 function putMember(
   access: Tenant.ContextAccess,
   accountId: number,
   memberRole: MemberRole,
   now: number,
-): Member {
+): { readonly member: Member; readonly home: number | null } {
   const context = access.context;
   requireOrg(context);
   const p = TenantAuth.requireOwner(access);
@@ -251,7 +292,7 @@ function putMember(
   const known = DirectorySql.selectAccount(context.sql, accountId);
   if (known !== undefined && known.kind !== "User")
     refuse(422, "not-a-user", "Only a person can be an organization's member");
-  return context.storage.transactionSync((): Member => {
+  return context.storage.transactionSync(() => {
     const current = ReachSql.selectMember(context.sql, accountId);
     if (current === undefined) {
       ReachSql.putInvitation(
@@ -261,7 +302,8 @@ function putMember(
         now,
         now + INVITATION_MS,
       );
-      return { accountId, role: memberRole, state: "pending" };
+      const member: Member = { accountId, role: memberRole, state: "pending" };
+      return { member, home: null };
     }
     if (
       current.role === "owner" &&
@@ -270,24 +312,39 @@ function putMember(
     )
       refuse(409, "last-owner", "An organization needs an owner");
     const row = ReachSql.putMember(context.sql, accountId, memberRole);
-    if (current.role !== memberRole)
+    let home: number | null = null;
+    if (current.role !== memberRole) {
       context.entity = {
         ...context.entity,
         epoch: TenantSql.bumpEpoch(context.sql),
       };
-    return { accountId: row.accountId, role: row.role, state: "active" };
+      home = ViewsOps.standingChanged(context, accountId, now);
+    }
+    const member: Member = {
+      accountId: row.accountId,
+      role: row.role,
+      state: "active",
+    };
+    return { member, home };
   });
 }
 
-/** `DELETE /reach/members/:accountId`: an owner removes a member, or a member leaves. */
-function removeMember(access: Tenant.ContextAccess, accountId: number): void {
+/**
+ * `DELETE /reach/members/:accountId`: an owner removes a member, or a member leaves. The home the
+ * change goes to (null: none), which the route delivers to before it answers.
+ */
+function removeMember(
+  access: Tenant.ContextAccess,
+  accountId: number,
+  now: number,
+): number | null {
   const context = access.context;
   requireOrg(context);
   const p = TenantAuth.principalOf(access);
   if (p.id !== accountId) TenantAuth.requireOwner(access);
-  context.storage.transactionSync(() => {
+  return context.storage.transactionSync((): number | null => {
     const current = ReachSql.selectMember(context.sql, accountId);
-    if (current === undefined) return;
+    if (current === undefined) return null;
     if (current.role === "owner" && ReachSql.countOwners(context.sql) <= 1)
       refuse(409, "last-owner", "An organization needs an owner");
     ReachSql.removeMember(context.sql, accountId);
@@ -295,6 +352,7 @@ function removeMember(access: Tenant.ContextAccess, accountId: number): void {
       ...context.entity,
       epoch: TenantSql.bumpEpoch(context.sql),
     };
+    return ViewsOps.standingChanged(context, accountId, now);
   });
 }
 
@@ -471,6 +529,7 @@ function putAccess(
       ...context.entity,
       epoch: TenantSql.bumpEpoch(context.sql),
     };
+    ViewsOps.standingChanged(context, accountId, Date.now());
   });
 }
 
@@ -482,11 +541,13 @@ function removeAccess(
   const context = access.context;
   TenantAuth.requireRepoAdmin(access, repoId);
   context.storage.transactionSync(() => {
-    if (ReachSql.removeAccess(context.sql, repoId, accountId) !== undefined)
-      context.entity = {
-        ...context.entity,
-        epoch: TenantSql.bumpEpoch(context.sql),
-      };
+    if (ReachSql.removeAccess(context.sql, repoId, accountId) === undefined)
+      return;
+    context.entity = {
+      ...context.entity,
+      epoch: TenantSql.bumpEpoch(context.sql),
+    };
+    ViewsOps.standingChanged(context, accountId, Date.now());
   });
 }
 
@@ -531,6 +592,51 @@ function people(
     }
   }
   return { people: out, next: cursor };
+}
+
+/** Most assignable ids one read answers: what the directory's assignable() names in one query. */
+const MAX_ASSIGNABLE_IDS = 500;
+
+/**
+ * `GET /reach/assignable`: who an issue or pull request here may be assigned to, as GitHub has it:
+ * anyone the rule ranks write or above, and the org's members who can read it. Ids only, by id:
+ * the directory names them (one query), so no login is copied here. `more` when the scan stopped
+ * at MAX_ASSIGNABLE_IDS. The reader must see the repository.
+ */
+function assignable(
+  access: Tenant.ContextAccess,
+  repoId: number,
+): AssignableAnswer {
+  const context = access.context;
+  requireRepo(context, repoId);
+  const reader = TenantAuth.principalOf(access);
+  if (
+    ReachSql.rankOn(context.sql, repoId, reader.id, {
+      public: true,
+      direct: true,
+    }) === 0
+  )
+    refuse(404, "not-found", "No such repository here");
+  const ids: number[] = [];
+  const write = ReachSql.rankOf("write");
+  let cursor = 0;
+  for (;;) {
+    const page = ReachSql.candidates(context.sql, repoId, cursor, 100);
+    for (const id of page) {
+      cursor = id;
+      const rank = ReachSql.rankOn(context.sql, repoId, id, {
+        public: false,
+        direct: true,
+      });
+      // An organization is never assigned work, even its own repository's.
+      if (DirectorySql.selectAccount(context.sql, id)?.kind === "Organization")
+        continue;
+      const member = ReachSql.selectMember(context.sql, id) !== undefined;
+      if (rank >= write || (member && rank > 0)) ids.push(id);
+      if (ids.length === MAX_ASSIGNABLE_IDS) return { ids, more: true };
+    }
+    if (page.length < 100) return { ids, more: false };
+  }
 }
 
 // ---- invitations ----
@@ -642,22 +748,27 @@ function accept(
     if (row.kind === "org") {
       const memberRole: MemberRole = row.role === "owner" ? "owner" : "member";
       const m = ReachSql.putMember(context.sql, p.id, memberRole);
+      ViewsOps.standingChanged(context, p.id, now);
       return { accountId: m.accountId, role: m.role, state: "active" };
     }
-    if (row.repoId !== null && row.role !== "owner" && row.role !== "member")
+    if (row.repoId !== null && row.role !== "owner" && row.role !== "member") {
       ReachSql.putAccess(context.sql, row.repoId, p.id, {
         role: row.role,
         refs: null,
         paths: null,
       });
+      ViewsOps.standingChanged(context, p.id, now);
+    }
     return null;
   });
 }
 
 export {
+  assignable,
   bulkAccess,
   roles,
   teamsWhich,
+  expandTeams,
   INVITATION_MS,
   accept,
   createTeam,

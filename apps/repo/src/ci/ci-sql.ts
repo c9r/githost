@@ -330,6 +330,64 @@ function selectChecksAt(
     .map((r) => fromCheckRow(repoId, r));
 }
 
+/**
+ * The newest check run per name at `head`, failing first, then pending, then passing, each by name,
+ * after (`rank`, `name`): ci_check_latest_rank's order, so a page is one index range.
+ */
+function selectChecksByState(
+  sql: SqlStorage,
+  repoId: number,
+  head: Repo.Oid,
+  after: { readonly rank: number; readonly name: string } | null,
+  limit: number,
+): Ci.CheckVal[] {
+  const rank = after?.rank ?? -1;
+  const name = after?.name ?? "";
+  return sql
+    .exec<CheckRow>(
+      "SELECT " +
+        CHECK_COLUMNS +
+        " FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id " +
+        "WHERE l.head_oid = ?1 AND (l.rank > ?2 OR (l.rank = ?2 AND l.name > ?3)) " +
+        "ORDER BY l.rank, l.name LIMIT ?4",
+      head,
+      rank,
+      name,
+      limit,
+    )
+    .toArray()
+    .map((r) => fromCheckRow(repoId, r));
+}
+
+/**
+ * Each of `oids`' rolled-up state (at most MAX_COMBINED commits): the lowest rank over its newest
+ * check runs and statuses, two index seeks per commit (the `_rank` indexes lead with the commit).
+ */
+function commitStates(
+  sql: SqlStorage,
+  oids: readonly Repo.Oid[],
+): Ci.CommitState[] {
+  return oids.slice(0, MAX_COMBINED).map((oid) => {
+    const worst = sql
+      .exec<{ rank: number | null }>(
+        "SELECT MIN(rank) AS rank FROM (" +
+          "SELECT MIN(rank) AS rank FROM ci_check_latest WHERE head_oid = ?1 " +
+          "UNION ALL SELECT MIN(rank) AS rank FROM ci_status_latest WHERE oid = ?1)",
+        oid,
+      )
+      .one().rank;
+    const state: Ci.StatusState | null =
+      worst === null
+        ? null
+        : worst === 0
+          ? "failure"
+          : worst === 2
+            ? "success"
+            : "pending";
+    return { oid, state };
+  });
+}
+
 type StatusRow = {
   readonly statusId: number;
   readonly oid: string;
@@ -510,6 +568,9 @@ export {
   selectCheck,
   updateCheck,
   selectChecksAt,
+  selectChecksByState,
+  commitStates,
+  MAX_COMBINED,
   insertStatus,
   selectStatusesAt,
   combinedStatus,

@@ -16,8 +16,9 @@ import {
   type Principal,
 } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
-import type { DomainStub } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
+import type * as Refs from "@githost/repo/refs";
+import { COLLAB_FIXTURES } from "../../repo/test/fixtures/collab.ts";
 import type * as Repo from "@githost/repo/repo";
 import {
   TEST_PRINCIPAL_KEYS,
@@ -71,7 +72,7 @@ function fakeStub(
   name: string,
   sent: Sent[],
   responder: (s: Sent) => Answer | Promise<Answer>,
-): DomainStub {
+): { fetch(input: string, init?: FakeInit): Promise<Response> } {
   return {
     async fetch(input: string, init?: FakeInit): Promise<Response> {
       const url = new URL(input);
@@ -368,8 +369,61 @@ async function fakeAuth(
     return await fakeAcceptanceAgent(s);
   if (s.path.startsWith("/service/signin/links"))
     return await fakeSignInLinks(s);
+  if (s.method === "POST" && s.path === "/service/accounts") {
+    const opened = await claimsOr(s, "auth", {
+      iss: ["api"],
+      purpose: "create",
+    });
+    if (isAnswer(opened)) return opened;
+    return {
+      status: 201,
+      body: { accountId: MADE_ACCOUNT_ID, login: field(s.body, "login") },
+    };
+  }
   return { status: 404, body: { message: "Not Found" } };
 }
+
+/** The account auth's fake makes. */
+const MADE_ACCOUNT_ID = 701;
+
+/** An agent as the Account fake knows it: `name` under `owner`. */
+const agentKey = (owner: string, ownerId: number, name: string) => ({
+  accountId: 2 ** 40 + 77,
+  ownerId,
+  name,
+  login: owner + "/" + name,
+  revoked: false,
+});
+
+/**
+ * An Account object, on whatever seal it's given: `POST /agents` makes the agent, `GET
+ * /agents/:name` names it, and the agent's own `POST /revoke` and `POST /restore`.
+ */
+function fakeAccount(s: Sent): Answer {
+  const token = { token: "ghp_agentnew", view: {} };
+  if (s.method === "POST" && s.path === "/agents")
+    return {
+      status: 201,
+      body: {
+        agent: agentKey("owner", 0, String(field(s.body, "name"))),
+        token,
+      },
+    };
+  const m = /^\/agents\/([^/]+)$/.exec(s.path);
+  if (s.method === "GET" && m?.[1] !== undefined)
+    return { status: 200, body: agentKey("acceptance", 1, m[1]) };
+  if (s.method === "POST" && s.path === "/revoke")
+    return { status: 200, body: { started: true } };
+  if (s.method === "POST" && s.path === "/restore")
+    return {
+      status: 200,
+      body: { agent: agentKey("acceptance", 1, "w"), token },
+    };
+  return NOT_FOUND;
+}
+
+/** What a fake answers for a route it doesn't have. */
+const NOT_FOUND: Answer = { status: 404, body: { message: "Not Found" } };
 
 // ---- repo ----
 
@@ -410,39 +464,81 @@ async function fakeTenant(
   return { status: 204, body: null };
 }
 
-/** A Repo's `GET /log?after=&limit=` over `log`: S(api, acceptance). */
+/** The repository every fake Repo object is, as its `GET /` answers (the version is its ETag's). */
+const REPO_VIEW: Repo.View = {
+  repo: {
+    repoId: 501,
+    ownerId: 1,
+    tenantId: 1,
+    name: "pin",
+    visibility: "public",
+    version: "v7",
+    description: null,
+    homepage: null,
+    defaultBranch: "main",
+    state: "live",
+    generation: 0,
+    parentId: null,
+    settings: {
+      hasIssues: true,
+      hasProjects: false,
+      hasWiki: false,
+      archived: false,
+      allowMergeCommit: true,
+      allowSquashMerge: true,
+      allowRebaseMerge: true,
+      allowAutoMerge: false,
+      deleteBranchOnMerge: false,
+    },
+    createdAt: 1,
+    updatedAt: 2,
+    pushedAt: null,
+  },
+  permission: null,
+  empty: false,
+  protectedRefs: [],
+  openPulls: 0,
+};
+
+/** A Repo object: `GET /` (anyone; the seal's as it came) and the acceptance log. */
+async function fakeRepo(
+  s: Sent,
+  log: readonly Refs.AcceptanceLogEntry[],
+): Promise<Answer> {
+  if (s.method === "GET" && s.path === "/")
+    return { status: 200, body: REPO_VIEW };
+  if (s.method === "POST" && s.path === "/pulls")
+    return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
+  return await fakeLog(s, log);
+}
+
+/** A Repo's `GET /log?format=acceptance` over `log`, already named: S(api, acceptance). */
 async function fakeLog(
   s: Sent,
-  log: readonly Repo.RefUpdate[],
+  log: readonly Refs.AcceptanceLogEntry[],
 ): Promise<Answer> {
   const opened = await claimsOr(s, "repo", ACCEPTANCE);
   if (isAnswer(opened)) return opened;
-  const url = new URL("https://repo.local" + s.path);
-  if (url.pathname !== "/log")
+  if (s.path !== "/log?format=acceptance")
     return { status: 404, body: { message: "Not Found" } };
-  const after = Number(url.searchParams.get("after"));
-  const limit = Number(url.searchParams.get("limit"));
-  const items = log.filter((u) => u.seq > after).slice(0, limit);
-  const last = items.at(-1);
-  const page: Repo.Page<Repo.RefUpdate> = {
-    items,
-    next:
-      items.length === limit && last !== undefined ? String(last.seq) : null,
-  };
-  return { status: 200, body: page };
+  return { status: 200, body: log };
 }
 
 // ---- the directory ----
 
-/** The acceptance org (1), a person, the acceptance agents, another owner's agent, a repository. */
+/**
+ * The acceptance org (1), the acceptance agents' holder (2), a person, the acceptance agents,
+ * another owner's agent, a repository.
+ */
 const DIRECTORY = {
   accounts: [
     { id: 1, login: "acceptance", type: "Organization" },
+    { id: 2, login: "acceptance-agents", type: "User" },
     { id: 101, login: "mona", type: "User" },
   ],
   agents: [
-    { id: 2 ** 40 + 1, owner_id: 1, name: "w" },
-    { id: 2 ** 40 + 2, owner_id: 1, name: "r" },
+    { id: 2 ** 40 + 1, owner_id: 2, name: "w" },
+    { id: 2 ** 40 + 2, owner_id: 2, name: "r" },
     { id: 2 ** 40 + 1025, owner_id: 101, name: "scout" },
   ],
   repos: [{ id: 501, owner_id: 1, name: "pin" }],
@@ -509,6 +605,29 @@ function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
         : [];
     });
   }
+  if (
+    sql.includes("FROM repos r JOIN accounts a") &&
+    sql.includes("json_each")
+  ) {
+    const ids = jsonParam(params);
+    return DIRECTORY.repos.flatMap((r) => {
+      const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
+      return o !== undefined && ids.includes(r.id)
+        ? [
+            {
+              id: r.id,
+              owner_id: r.owner_id,
+              owner: o.login,
+              owner_type: o.type,
+              name: r.name,
+              created_at: 1,
+              login_v: 0,
+              redirected: 0,
+            },
+          ]
+        : [];
+    });
+  }
   if (sql.includes("FROM json_each(?) p"))
     return jsonParam(params).flatMap((pair) => {
       if (!Array.isArray(pair)) return [];
@@ -521,6 +640,12 @@ function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
           : [];
       });
     });
+  if (sql.startsWith("WITH asked (lc)")) {
+    const asked = jsonParam(params).map(lc);
+    return DIRECTORY.accounts
+      .filter((a) => asked.includes(a.login))
+      .map((a) => ({ ...accountRow(a), asked: a.login }));
+  }
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
     const ids = jsonParam(params);
     return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);
@@ -595,8 +720,8 @@ interface FakeWorld {
 }
 
 interface FakeOptions {
-  /** The repository's ref log, for its `GET /log`. */
-  readonly log?: readonly Repo.RefUpdate[] | undefined;
+  /** The repository's acceptance log, as repo names it, for its `GET /log?format=acceptance`. */
+  readonly log?: readonly Refs.AcceptanceLogEntry[] | undefined;
   /** ACCEPTANCE_TOKEN; the pool's by default. */
   readonly acceptanceToken?: string | undefined;
   readonly anonAllow?: number | undefined;
@@ -617,13 +742,21 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     bindings: {
       AuthService: fakeStub("auth", "", sent, (s) => fakeAuth(s, known)),
       RepoService: fakeStub("repo-service", "", sent, fakeRepoService),
+      AccountDomain: {
+        getByName: (name: string) =>
+          fakeStub("account", name, sent, fakeAccount),
+      },
+      InboxDomain: {
+        getByName: (name: string) =>
+          fakeStub("inbox", name, sent, () => NOT_FOUND),
+      },
       TenantDomain: {
         getByName: (name: string) =>
           fakeStub("tenant", name, sent, (s) => fakeTenant(s, grantFailures)),
       },
       RepoDomain: {
         getByName: (name: string) =>
-          fakeStub("repo", name, sent, (s) => fakeLog(s, log)),
+          fakeStub("repo", name, sent, (s) => fakeRepo(s, log)),
       },
       directory: fakeDirectory(sent),
       AnonLimiter: anon,
@@ -648,20 +781,13 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
   };
 }
 
-/** A ref update made by `accountId` (null: no one), the n-th of the log. */
-function update(n: number, accountId: number | null): Repo.RefUpdate {
+/** The n-th update of an acceptance log, made by `agent` ("" for no one). */
+function update(n: number, agent: string): Refs.AcceptanceLogEntry {
   return {
-    seq: n,
+    agent,
     ref: "refs/heads/main",
     old: n === 1 ? "0".repeat(40) : String(n - 1).padStart(40, "a"),
     new: String(n).padStart(40, "a"),
-    by: accountId === null ? null : { accountId, ownerId: null },
-    kind: "agent",
-    reason: "push",
-    session: null,
-    chain: [],
-    at: n,
-    kept: false,
   };
 }
 
@@ -688,7 +814,9 @@ export type { AccountName, Answer, FakeWorld, Sent };
 export {
   ADMIN,
   DIRECTORY,
+  MADE_ACCOUNT_ID,
   NEW_REPO_ID,
+  REPO_VIEW,
   READER_ID,
   SCOUT_ID,
   TAKEN_AGENT,

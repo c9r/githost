@@ -194,6 +194,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "POST",
+    path: "/reach/teams/expand",
+    accepts: [service(["repo"], "teams")],
+    subrequests: 0,
+    summary:
+      "{slugs ≤16} to {teams: [{slug, teamId, members ≤100, truncated}]}, read live (notify's team mentions, one call per event). 422 too-many-slugs.",
+  },
+  {
+    aspect: "reach",
+    method: "POST",
     path: "/reach/teams",
     accepts: [principal],
     subrequests: 1,
@@ -292,6 +301,15 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "Withdraw a direct grant; a non-member's home is told in the request (1), so it's gone at once.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/assignable",
+    accepts: [principal, service(["repo"], "reads")],
+    subrequests: 0,
+    summary:
+      "Who an issue or pull request may be assigned to (?repoId=): ids, at most 500, for the directory to name.",
   },
   {
     aspect: "reach",
@@ -396,7 +414,7 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "feed",
     method: "GET",
     path: "/feed/pull",
-    accepts: [principal],
+    accepts: [principal, service(["repo"], "reads")],
     subrequests: 1,
     summary:
       "One page ranked for the reader (?kind=&cursor=&limit=), scanning ≤2,000 rows, with the reader's (sig, epoch).",
@@ -467,7 +485,7 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "views",
     method: "GET",
     path: "/views/sources",
-    accepts: [principal],
+    accepts: [principal, service(["repo"], "reads")],
     subrequests: 1,
     summary:
       "The orgs the home reads, with their (sig, epoch) and the home account's role in each.",
@@ -476,7 +494,7 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "views",
     method: "PUT",
     path: "/views/sources/:sourceId",
-    accepts: [principal],
+    accepts: [principal, service(["repo"], "reads")],
     subrequests: 1,
     summary: "Record the (sig, epoch) a source answered, after a miss.",
   },

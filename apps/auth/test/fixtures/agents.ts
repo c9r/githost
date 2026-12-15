@@ -131,6 +131,19 @@ const child = {
   match: [],
 } satisfies Fixture<Agents.ChildBody, null>;
 
+const markRevoked = {
+  name: "an agent marks itself revoked in its owner's list, which must have made it",
+  method: "PUT",
+  route: "/agents/revoked",
+  path: "/agents/revoked",
+  account: "person",
+  caller: { kind: "service", iss: "auth", purpose: "tree", for: "agent" },
+  body: { revoked: true, at: 1_700_000_000_000 },
+  status: 404,
+  answer: { type: "not-found", message: "Not Found" },
+  match: [],
+} satisfies Fixture<Agents.RevokedMark, unknown>;
+
 const code = {
   name: "auth's consent makes a code at the person",
   method: "POST",
@@ -251,6 +264,7 @@ const AGENTS_FIXTURES = {
   list,
   retire,
   child,
+  markRevoked,
   code,
 };
 

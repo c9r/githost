@@ -1,0 +1,220 @@
+// The viewer's Inbox as the notification pages read and act on it: @githost/rest's notifications
+// (GitHub's thread shape, the one the pages render) over repo's Inbox, each call carrying the seal
+// withSeal holds, so a stale grant re-makes it with the fresh one. The feed's read marker and a
+// message's reply are the Inbox's own calls.
+//
+// Bounds, in subrequests: threads 2 (the Inbox's threads, the directory batch of their names), or 4
+// for one repository's (the directory's name lookup and the Repo object's view first); thread 2;
+// read, done and mark 1; mute 2; read all 1, or 3 for one repository's; reply 2 (the directory's
+// name lookup, the Inbox's message).
+
+import { accountByLogin, agentsByLogins } from "@githost/directory/read";
+import { HttpError } from "@githost/lib/http-error";
+import * as InboxClient from "@githost/repo/inbox";
+import * as Notifications from "@githost/rest/notifications";
+import { issuePath, pullPath, repoPath } from "../format";
+import { FEED_MARK } from "../page";
+import type { Services } from "../services/request";
+
+export type Thread = Notifications.NotificationThread;
+
+/** The subject's number, from its URL (…/pulls/7, …/issues/7); null when it has none. */
+export const numberOf = (t: Thread): string | null =>
+  /\/(?:pulls|issues)\/(\d+)$/.exec(t.subject.url)?.[1] ?? null;
+
+/** The UI names acceptance repositories by their bare name (lib/format.ts); goes when web drops them (plat-fetch's acceptance-urls). */
+const handleOf = (full: string): string =>
+  full.startsWith("acceptance/") ? full.slice("acceptance/".length) : full;
+
+/** The page a thread with a repository opens: its pull, its issue, or else its repository's. */
+export function pageOf(
+  t: Thread & { repository: NonNullable<Thread["repository"]> },
+): string {
+  const r = handleOf(t.repository.full_name);
+  const n = numberOf(t);
+  if (n !== null && t.subject.type === "PullRequest") return pullPath(r, n);
+  // An issue file with its number opens as the issue it is (its subject URL is the issue's).
+  if (n !== null && (t.subject.type === "Issue" || t.subject.type === "File"))
+    return issuePath(r, n);
+  // GitHub's URL for accepting or declining (design-pages builds the page).
+  if (t.subject.type === "RepositoryInvitation")
+    return `${repoPath(r)}/invitations`;
+  return repoPath(r);
+}
+
+/** The most threads one read lists (GitHub's default page of notifications). */
+export const THREADS_LISTED = Notifications.NOTIFICATIONS_LIMIT;
+
+/** `owner/name` as the pages name a repository; a bare name is the acceptance org's. */
+function split(handle: string): { owner: string; name: string } {
+  const i = handle.indexOf("/");
+  return i < 0
+    ? { owner: "acceptance", name: handle }
+    : { owner: handle.slice(0, i), name: handle.slice(i + 1) };
+}
+
+/** A thread id from a path or a form; 404 for one that can't be (no call made). */
+function threadId(id: string): number {
+  const n = Number(id);
+  if (!/^\d+$/.test(id) || !Number.isSafeInteger(n) || n <= 0)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  return n;
+}
+
+export interface ThreadsQuery {
+  readonly all: boolean;
+  readonly participating: boolean;
+  /** One repository's threads (`owner/name`), or every thread. */
+  readonly repo: string | null;
+  readonly cursor: string | undefined;
+  readonly limit: number;
+}
+
+/** A page of the viewer's threads, newest first, and the cursor of the next. */
+export async function threads(
+  s: Services,
+  q: ThreadsQuery,
+): Promise<{ items: readonly Thread[]; next: string | null }> {
+  const query: Notifications.NotificationsQuery = {
+    all: q.all,
+    participating: q.participating,
+    cursor: q.cursor,
+    limit: q.limit,
+  };
+  return s.withSeal(async (on) => {
+    const deps = await s.rest(on);
+    if (q.repo === null) {
+      s.budget.spend("inbox threads");
+      s.budget.spend("directory names");
+      return Notifications.listNotifications(deps, query);
+    }
+    const { owner, name } = split(q.repo);
+    s.budget.spend("directory repo by name");
+    s.budget.spend("repo view");
+    s.budget.spend("inbox threads");
+    s.budget.spend("directory names");
+    return Notifications.repoNotifications(deps, owner, name, query);
+  });
+}
+
+/** One thread; 404 when the Inbox hasn't it. */
+export function thread(s: Services, id: string): Promise<Thread> {
+  const n = threadId(id);
+  return s.withSeal(async (on) => {
+    s.budget.spend("inbox thread");
+    s.budget.spend("directory names");
+    return Notifications.getThread(await s.rest(on), n);
+  });
+}
+
+/** Mark one thread read. */
+export function markRead(s: Services, id: string): Promise<void> {
+  const n = threadId(id);
+  return s.withSeal(async (on) => {
+    s.budget.spend("inbox thread read");
+    return Notifications.markThreadRead(await s.rest(on), n);
+  });
+}
+
+/** Done with one thread: it leaves the inbox until something new happens. */
+export function markDone(s: Services, id: string): Promise<void> {
+  const n = threadId(id);
+  return s.withSeal(async (on) => {
+    s.budget.spend("inbox thread done");
+    return Notifications.markThreadDone(await s.rest(on), n);
+  });
+}
+
+/** Mute one thread (labeled with its subject's title). */
+export async function mute(s: Services, id: string): Promise<void> {
+  const n = threadId(id);
+  await s.withSeal(async (on) => {
+    s.budget.spend("inbox thread");
+    s.budget.spend("inbox mute");
+    return Notifications.setThreadSubscription(await s.rest(on), n, true);
+  });
+}
+
+/** Mark everything read, or everything in one repository (`owner/name`). */
+export function markAllRead(s: Services, repo: string | null): Promise<void> {
+  return s.withSeal(async (on) => {
+    const deps = await s.rest(on);
+    if (repo === null) {
+      s.budget.spend("inbox read all");
+      return Notifications.markAllRead(deps, {});
+    }
+    const { owner, name } = split(repo);
+    s.budget.spend("directory repo by name");
+    s.budget.spend("repo view");
+    s.budget.spend("inbox read all");
+    return Notifications.markRepoRead(deps, owner, name, {});
+  });
+}
+
+/** Who a message came from, as its thread names them: an agent carries its owner's login. */
+export interface Sender {
+  readonly login: string;
+  readonly owner?: string | undefined;
+}
+
+/**
+ * Send `text` to `to` as a message to their Inbox. 404 when the directory hasn't the name (an
+ * account gone, an agent retired); the Inbox refuses someone the viewer may not message.
+ */
+export async function message(
+  s: Services,
+  to: Sender,
+  text: string,
+): Promise<void> {
+  const [e, dir] = await Promise.all([s.env(), s.directory()]);
+  s.budget.spend("directory account by login");
+  const accountId =
+    to.owner === undefined
+      ? (await accountByLogin(dir, to.login))?.id
+      : (await agentsByLogins(dir, [`${to.owner}/${to.login}`])).get(
+          `${to.owner}/${to.login}`.toLowerCase(),
+        )?.id;
+  if (accountId === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  await s.withSeal((on) => {
+    s.budget.spend("inbox message");
+    return InboxClient.message(
+      { InboxDomain: e.InboxDomain, token: on ?? undefined },
+      { accountId },
+      { text, repoId: null },
+    );
+  });
+}
+
+/**
+ * Move the viewer's feed marker (FEED_MARK) to `at`, the newest event they were shown; it never
+ * moves back. 401 for a stranger, before any call.
+ */
+export async function markFeedSeen(s: Services, at: number): Promise<void> {
+  const deps = await s.rest(s.seal);
+  if (deps.viewer === undefined)
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "Requires authentication",
+    });
+  const e = await s.env();
+  const accountId = deps.viewer.accountId;
+  await s.withSeal((on) => {
+    s.budget.spend("inbox feed mark");
+    return InboxClient.mark(
+      { InboxDomain: e.InboxDomain, token: on ?? undefined },
+      { accountId },
+      FEED_MARK,
+      { at },
+    );
+  });
+}

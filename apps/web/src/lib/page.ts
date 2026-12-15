@@ -1,5 +1,6 @@
 import type { AstroGlobal } from "astro";
-import { ApiError } from "./api";
+import { HttpError } from "@githost/lib/http-error";
+import { ApiError } from "./api-error";
 
 /**
  * Run API loads; a 404 (or "not visible to you") renders the not-found page. Signed out, a 401 is
@@ -13,8 +14,11 @@ export async function load<T>(
   try {
     return await fn();
   } catch (e) {
-    if (e instanceof ApiError && e.status === 404) return Astro.rewrite("/404");
-    if (e instanceof ApiError && e.status === 401)
+    // ApiError is the gateway client's; HttpError is the target clients' (lib's), read alike.
+    const status =
+      e instanceof ApiError || e instanceof HttpError ? e.status : undefined;
+    if (status === 404) return Astro.rewrite("/404");
+    if (status === 401)
       return Astro.locals.me === null
         ? Astro.rewrite("/404")
         : Astro.redirect("/signin", 303);

@@ -64,6 +64,15 @@ function getAgent(access: Account.ContextAccess, name: string): Response {
   return AccountOps.json(AgentsOps.resolveAgent(access, name));
 }
 
+/** PUT /agents/revoked, at the owner: an agent's mark in the owner's list. */
+async function putRevoked(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const mark = AgentsOps.parseRevokedMark(await AccountOps.readJson(request));
+  return AccountOps.json(AgentsOps.markRevoked(access, mark));
+}
+
 export {
   getAgent,
   getAgents,
@@ -72,4 +81,5 @@ export {
   postAcceptanceAgents,
   postAgents,
   putGrant,
+  putRevoked,
 };

@@ -80,6 +80,9 @@ import * as TenantSql from "./tenant-sql.ts";
 import * as Tenant from "./tenant.ts";
 import * as UsageOps from "./usage/usage-ops.ts";
 import * as UsageSql from "./usage/usage-sql.ts";
+import * as ViewsOps from "./views/views-ops.ts";
+import * as ViewsSql from "./views/views-sql.ts";
+import type * as Views from "./views/views.ts";
 import type * as Usage from "./usage/usage.ts";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
@@ -93,6 +96,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ReviewsSql.migrations,
   ...UsageSql.migrations,
   ...RetentionSql.migrations,
+  ...ViewsSql.migrations,
 ];
 
 /** One page of a principal's list: 100, as every Tenant page. */
@@ -137,6 +141,16 @@ function oneOf<T extends string>(
 function cursorParam(url: URL): string | null {
   const v = url.searchParams.get("cursor");
   return v === null || v === "" ? null : v;
+}
+
+/** An optional seq in the query (0 or more); null when absent. */
+function optionalSeq(url: URL, name: string): number | null {
+  const v = url.searchParams.get(name);
+  if (v === null || v === "") return null;
+  const n = Number(v);
+  return Number.isSafeInteger(n) && n >= 0
+    ? n
+    : contract(name + " must be a seq, 0 or more");
 }
 
 /** An optional id in the query; null when absent. */
@@ -190,6 +204,23 @@ function teamOf(body: Json): { readonly slug: string; readonly name: string } {
   if (!isStr(body.name) || body.name.trim() === "" || body.name.length > 200)
     return contract("name must be 1–200 characters");
   return { slug: body.slug, name: body.name };
+}
+
+/** A `views/receive` body: its items checked one by one (a bad one refuses the batch). */
+function receiveOf(body: Json): Views.ReceiveBody {
+  if (!isInt(body.from) || !isInt(body.first) || body.first < 1)
+    return contract("from and first must be ids");
+  if (!Array.isArray(body.items)) return contract("items must be a list");
+  const items = body.items.map((v: unknown): Views.Item => {
+    if (!isObject(v) || !isInt(v.accountId))
+      return contract("each item names an accountId");
+    if (v.kind === "unsource")
+      return { kind: "unsource", accountId: v.accountId };
+    if (v.kind === "source" && (v.role === null || isMemberRole(v.role)))
+      return { kind: "source", accountId: v.accountId, role: v.role };
+    return contract("an item is a source or an unsource");
+  });
+  return { from: body.from, first: body.first, items };
 }
 
 function roleOf(v: unknown): Role {
@@ -391,6 +422,8 @@ class TenantDomain extends DurableObject<Env> {
         return this.usage(access, key, request);
       case "feed":
         return this.feed(access, key, url);
+      case "views":
+        return this.views(access, key, params, request);
       case "reviews":
         return json(
           ReviewsOps.list(
@@ -628,18 +661,27 @@ class TenantDomain extends DurableObject<Env> {
         const body = await readObject(request);
         if (!isMemberRole(body.role))
           return contract("role must be owner or member");
-        return json(
-          ReachOps.putMember(
-            access,
-            param(params, "accountId"),
-            body.role,
-            now,
-          ),
+        const put = ReachOps.putMember(
+          access,
+          param(params, "accountId"),
+          body.role,
+          now,
         );
+        // A role change reaches the member's home before this answers, as a removal does.
+        if (put.home !== null) await ViewsOps.deliver(access.context, put.home);
+        return json(put.member);
       }
-      case "DELETE /reach/members/:accountId":
-        ReachOps.removeMember(access, param(params, "accountId"));
+      case "DELETE /reach/members/:accountId": {
+        const home = ReachOps.removeMember(
+          access,
+          param(params, "accountId"),
+          now,
+        );
+        // The removed account's home hears it before this answers (one call; the queue retries a
+        // failure), so a cached page can't outlive the membership.
+        if (home !== null) await ViewsOps.deliver(access.context, home);
         return noContent();
+      }
       case "PUT /reach/base": {
         const body = await readObject(request);
         if (body.base !== null && !isRole(body.base))
@@ -658,6 +700,12 @@ class TenantDomain extends DurableObject<Env> {
         if (!isStrs(body.slugs))
           return contract("slugs must be a list of slugs");
         return json(ReachOps.teamsWhich(context, body.slugs));
+      }
+      case "POST /reach/teams/expand": {
+        const body = await readObject(request);
+        if (!isStrs(body.slugs))
+          return contract("slugs must be a list of slugs");
+        return json(ReachOps.expandTeams(context, body.slugs));
       }
       case "GET /reach/teams": {
         TenantAuth.requireInside(access);
@@ -775,6 +823,10 @@ class TenantDomain extends DurableObject<Env> {
           param(params, "accountId"),
         );
         return noContent();
+      case "GET /reach/assignable":
+        return json(
+          ReachOps.assignable(access, requiredIntParam(url, "repoId")),
+        );
       case "GET /reach/people": {
         const via = url.searchParams.get("via");
         if (via !== null && via !== "" && !isVia(via))
@@ -808,6 +860,40 @@ class TenantDomain extends DurableObject<Env> {
     }
   }
 
+  /** A home's sources, and what other Tenants send it. */
+  async views(
+    access: Tenant.ContextAccess,
+    key: string,
+    params: Readonly<Record<string, string>>,
+    request: Request,
+  ): Promise<Response> {
+    const context = access.context;
+    switch (key) {
+      case "POST /views/receive":
+        return json(
+          ViewsOps.receive(context, receiveOf(await readObject(request))),
+        );
+      case "GET /views/sources":
+        return json(
+          ViewsOps.sources(context, TenantAuth.principalOf(access).id),
+        );
+      case "PUT /views/sources/:sourceId": {
+        const body = await readObject(request);
+        if (!isStr(body.sig) || !isInt(body.epoch) || body.epoch < 0)
+          return contract("sig must be a string and epoch an integer");
+        const done = ViewsSql.setSignature(
+          context.sql,
+          TenantAuth.principalOf(access).id,
+          param(params, "sourceId"),
+          { sig: body.sig, epoch: body.epoch },
+        );
+        return done ? noContent() : notFound();
+      }
+      default:
+        return notYet();
+    }
+  }
+
   /** The feed's reads, and the fed-views pull. */
   async feed(
     access: Tenant.ContextAccess,
@@ -817,7 +903,12 @@ class TenantDomain extends DurableObject<Env> {
     const context = access.context;
     switch (key) {
       case "GET /feed/pull": {
-        const kind = oneOf(url, "kind", ["events", "repos", "reviews"]);
+        const kind = oneOf(url, "kind", [
+          "events",
+          "repos",
+          "reviews",
+          "search",
+        ]);
         const reviews = kind === "reviews";
         const filter = oneOf(url, "filter", ["all", "involved", "authored"]);
         const state = oneOf(url, "state", ["open", "closed", "all"]);
@@ -831,6 +922,8 @@ class TenantDomain extends DurableObject<Env> {
               limit: limitParam(url, PAGE_LIMIT),
               filter: reviews ? filter : null,
               state: reviews ? state : null,
+              after: kind === "events" ? optionalSeq(url, "after") : null,
+              q: kind === "search" ? (url.searchParams.get("q") ?? "") : null,
             },
             Date.now(),
           ),

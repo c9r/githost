@@ -16,7 +16,7 @@ interface FeedItem {
   readonly payload: Readonly<Record<string, unknown>>;
 }
 
-type PullKind = "repos" | "reviews" | "events";
+type PullKind = "repos" | "reviews" | "events" | "search";
 
 interface PullQuery {
   readonly kind: PullKind;
@@ -27,6 +27,13 @@ interface PullQuery {
   readonly filter: Reviews.Query["filter"] | null;
   /** Reviews only (null otherwise, and then "open"): which state. */
   readonly state: Reviews.Query["state"] | null;
+  /**
+   * Events only: the tail. Non-null reads the events after this seq, oldest first, instead of a
+   * page newest first; `cursor` is then unused.
+   */
+  readonly after: number | null;
+  /** Search only (null otherwise): the words a repository's name contains. */
+  readonly q: string | null;
 }
 
 /**
@@ -44,6 +51,11 @@ interface PullAnswer {
   readonly reviews?: readonly Reviews.Entry[] | undefined;
   readonly events?: readonly FeedItem[] | undefined;
   readonly cursor: string | null;
+  /**
+   * Events only: the seq a tail resumes after. A page gives the feed's newest; a tail, the last row
+   * it scanned (its `cursor` is non-null only when it stopped with more to read).
+   */
+  readonly head?: number | undefined;
   /** The reader's role signature in this Tenant, as the rule computed it now; NO_SIG: never cache. */
   readonly sig: string;
   readonly epoch: number;

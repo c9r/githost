@@ -14,8 +14,13 @@ import * as Agents from "../agents/agents.ts";
 import * as AccountClient from "./account-client.ts";
 import * as AccountSql from "./account-sql.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
+import * as CredentialSql from "../credential/credential-sql.ts";
 import { MAX_BIO, MAX_NAME } from "./account.ts";
-import { validAcceptanceLogin, validAccountLogin } from "./names.ts";
+import {
+  ACCEPTANCE_AGENTS,
+  validAcceptanceLogin,
+  validAccountLogin,
+} from "./names.ts";
 
 const FORBIDDEN_SELF = (): HttpError =>
   new HttpError({
@@ -129,6 +134,22 @@ function requireSelf(access: Account.ContextAccess): Principal {
   return principal;
 }
 
+/**
+ * Not a session's principal (an agent's runner-held `a` token, which ends with its session): what
+ * outlasts a session (a token made, rotated or revoked; the account's own profile) is never done
+ * by one, or a session could mint a credential that outlives it. 403 otherwise.
+ */
+function requireNotSession(access: Account.ContextAccess): void {
+  const principal = principalOf(access);
+  if (principal !== undefined && principal.session !== null)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "A session's token makes no lasting change to the account or its tokens",
+    });
+}
+
 /** Self, its person owner, or a site administrator: 403 otherwise. */
 async function requireSelfOwnerOrAdmin(
   access: Account.ContextAccess,
@@ -211,9 +232,14 @@ function parseCreateBody(body: unknown): Account.CreateBody {
   const { creatorId, chain } = body;
   if (!isId(accountId)) throw invalid("accountId: a positive integer");
   // The directory claimed the login first (its rules); this is the shape check a forged body meets.
+  // The acceptance agents' holder takes its reserved login, which no one else may.
   if (
     typeof login !== "string" ||
-    !(validAccountLogin(login) || validAcceptanceLogin(login))
+    !(
+      validAccountLogin(login) ||
+      validAcceptanceLogin(login) ||
+      login.toLowerCase() === ACCEPTANCE_AGENTS
+    )
   )
     throw invalid("login");
   if (typeof name !== "string" || name.length > MAX_NAME)
@@ -337,22 +363,31 @@ function setProfile(
 }
 
 /**
- * End this account: revoked or retired, with every connection it gave an OAuth client and the tokens
- * those issued, in one transaction. verify and the token endpoint already refuse an ended account
- * at read time; this makes the end durable, so nothing that later reopens the account (a restore)
- * brings a client's connection back with it. The tree's POST /revoke and /retire come through here.
+ * End this account: revoked or retired, with its personal tokens and web sessions, every connection
+ * it gave an OAuth client and the tokens those issued, in one transaction. verify and the token
+ * endpoint already refuse an ended account at read time; this makes the end durable, so nothing that
+ * later reopens the account (a restore) brings a credential back with it. The tree's POST /revoke
+ * and /retire come through here.
  */
 function endAccount(
   context: Account.Context,
   end: { readonly revokedAt: number } | { readonly retiredAt: number },
   now: number,
 ): Account.Val {
-  context.entity = context.storage.transactionSync(() => {
-    ConnectorSql.revokeAll(context.sql, now);
-    return AccountSql.update(context.sql, {
-      accountId: context.entity.accountId,
-      ...end,
-    });
+  return context.storage.transactionSync(() => endAccountIn(context, end, now));
+}
+
+/** endAccount's writes, in the caller's transaction (one that also queues what the end owes). */
+function endAccountIn(
+  context: Account.Context,
+  end: { readonly revokedAt: number } | { readonly retiredAt: number },
+  now: number,
+): Account.Val {
+  CredentialSql.revokeAll(context.sql, context.entity.accountId, now);
+  ConnectorSql.revokeAll(context.sql, now);
+  context.entity = AccountSql.update(context.sql, {
+    accountId: context.entity.accountId,
+    ...end,
   });
   return context.entity;
 }
@@ -416,8 +451,10 @@ async function putSiteAdmin(
 }
 
 export {
+  requireNotSession,
   constructExternal,
   endAccount,
+  endAccountIn,
   isPersonOwner,
   isRecord,
   isSelf,

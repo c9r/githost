@@ -65,17 +65,14 @@ function keepInvolved(
       item.updatedAt,
     )
     .one().involvedId;
-  sql
-    .exec("DELETE FROM involved_fts WHERE rowid = ? RETURNING rowid", id)
-    .toArray();
-  sql
-    .exec(
-      "INSERT INTO involved_fts (rowid, title, body) VALUES (?, ?, ?) RETURNING rowid",
-      id,
-      item.title,
-      item.body,
-    )
-    .toArray();
+  // No RETURNING on the index: SQLite refuses it on a DELETE from a virtual table (FTS5).
+  sql.exec("DELETE FROM involved_fts WHERE rowid = ?", id);
+  sql.exec(
+    "INSERT INTO involved_fts (rowid, title, body) VALUES (?, ?, ?)",
+    id,
+    item.title,
+    item.body,
+  );
 }
 
 /** The query's words, each quoted, so FTS5's syntax in them is only text. Empty: every item. */
