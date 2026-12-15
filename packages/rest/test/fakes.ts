@@ -889,6 +889,30 @@ function collabHandler(calls: CollabCall[]): Handler {
       if (method === "GET") return REPO_WATCH;
       if (method === "DELETE") return null;
     }
+    // A parent's forks, newest first: Mona's public one, and one whose owner the directory hasn't
+    // (named ghost); the first page says there's more, the page after it doesn't.
+    if (method === "GET" && url.pathname === "/forks")
+      return url.searchParams.get("cursor") === null
+        ? {
+            forks: [
+              {
+                repoId: 4001,
+                ownerId: MONA,
+                name: "web",
+                visibility: "public",
+                createdAt: Date.UTC(2026, 11, 15, 8, 0, 0),
+              },
+              {
+                repoId: 4002,
+                ownerId: 9999,
+                name: "web",
+                visibility: "private",
+                createdAt: Date.UTC(2026, 11, 14, 8, 0, 0),
+              },
+            ],
+            next: "1797235200000.4002",
+          }
+        : { forks: [], next: null };
     // The ref log: Mona's agent makes a branch, then Mona merges into main; a page of 2 has more.
     if (method === "GET" && url.pathname === "/log")
       return {

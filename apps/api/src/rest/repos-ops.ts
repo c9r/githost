@@ -7,10 +7,12 @@
 // Subrequests: the caller (CALLER_CALLS), then the rest function's own bound, each route's sum in
 // routes.ts.
 import { HttpError } from "@githost/lib/http-error";
+import { createFork } from "@githost/repo/forks-client";
 import { createRepo } from "@githost/repo/repo-service-client";
 import * as Activity from "@githost/rest/activity";
 import * as Archived from "@githost/rest/archived";
 import * as Collaborators from "@githost/rest/collaborators";
+import * as Forks from "@githost/rest/forks";
 import * as Invitations from "@githost/rest/invitations";
 import type { Deps } from "@githost/rest/deps";
 import * as Repos from "@githost/rest/repos";
@@ -65,6 +67,59 @@ async function postUserRepo(call: RestCall): Promise<Response> {
     body,
   );
   return json(made.repository, 201, { Location: made.repository.url });
+}
+
+/**
+ * @route POST /api/v3/repos/:owner/:repo/forks
+ *
+ * 202 with the fork, as GitHub answers: its refs past the first page may still be copying.
+ */
+async function postFork(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const caller = await callerOf(call, WRITE_METER);
+  const seal = caller.seal;
+  if (seal === undefined) throw unauthenticated();
+  const body = await bodyOf(call.request);
+  const deps = await depsFor(call, caller);
+  const token = await serviceClaim(
+    call.env.SERVICE_KEYS,
+    {
+      callee: "repo",
+      purpose: "create",
+      acting: { kind: "on", seal },
+      rid: caller.rid,
+    },
+    caller.now,
+  );
+  const made = await Forks.createFork(
+    deps,
+    async (fork) =>
+      await createFork({ RepoService: call.env.RepoService, token }, fork),
+    owner,
+    name,
+    body,
+  );
+  return json(made.repository, 202);
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/forks */
+async function getForks(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const page = await Forks.listForks(
+    deps,
+    owner,
+    name,
+    call.url.searchParams.get("sort") ?? undefined,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
 }
 
 /** @route POST /api/v3/orgs/:org/repos */
@@ -256,8 +311,10 @@ export {
   getActivity,
   getArchivedRefs,
   getCollaborators,
+  getForks,
   getReceivedInvitations,
   patchUser,
+  postFork,
   postOrgRepo,
   postRestoreArchived,
   postUserRepo,
