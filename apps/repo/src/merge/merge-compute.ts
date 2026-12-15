@@ -3,6 +3,7 @@
 // (engine-port.ts): a refusal is an answer, recorded and shown; a transient failure throws, and
 // nothing is recorded.
 import type { CodeActions } from "@githost/engine/contract";
+import { codeGrant } from "../code/code-ops.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as MergeOps from "./merge-ops.ts";
 import * as MergeOwners from "./merge-owners.ts";
@@ -69,16 +70,14 @@ async function computeNow(
   const { context } = access;
   const params = MergeOps.computeParams(access, number);
   if (params === null) return;
-  const answer = await context.ports.engine.code(
-    "mergeability",
-    {
-      ours: params.tip,
-      theirs: params.head,
-      owners: params.owners,
-      size: true,
-    },
-    "code",
-  );
+  const answer = await context.ports.engine.code<
+    CodeActions["mergeability"]["answer"]
+  >(await codeGrant(context, null), "mergeability", {
+    ours: params.tip,
+    theirs: params.head,
+    owners: params.owners,
+    size: true,
+  });
   if (!answer.ok) {
     MergeOps.recordCheck(
       access,

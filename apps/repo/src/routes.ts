@@ -5,6 +5,7 @@
 
 import type { Consumer, Route } from "@githost/lib/route-table";
 import { CI_ROUTES } from "./ci/ci-routes.ts";
+import { CODE_OBJECT_ROUTES, CODE_SERVICE_ROUTES } from "./code/code-table.ts";
 import { GIT_OBJECT_ROUTES, GIT_SERVICE_ROUTES } from "./git/git-table.ts";
 import { ISSUES_ROUTES } from "./issues/issues-routes.ts";
 import { MERGE_ROUTES } from "./merge/merge-routes.ts";
@@ -22,6 +23,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...ISSUES_ROUTES,
     ...PULLS_ROUTES,
     ...GIT_OBJECT_ROUTES,
+    ...CODE_OBJECT_ROUTES,
     ...MERGE_ROUTES,
     ...CI_ROUTES,
   ],
@@ -35,6 +37,7 @@ const SERVICE_ROUTES: readonly Route[] = [
   ...READS_ROUTES,
   ...REPO_SERVICE_ROUTES,
   ...GIT_SERVICE_ROUTES,
+  ...CODE_SERVICE_ROUTES,
 ];
 
 /** The queues the Worker consumes. */
