@@ -108,12 +108,13 @@ function framed(head: unknown, rest: Uint8Array): Uint8Array {
 async function domain(
   path: string,
   body: string | Uint8Array,
+  repo = REPO,
 ): Promise<Response> {
   const ns = await mf.getDurableObjectNamespace(
     "EngineDomain",
     "githost-engine",
   );
-  const stub = ns.get(ns.idFromName(REPO));
+  const stub = ns.get(ns.idFromName(repo));
   const res = await stub.fetch(`http://engine${path}`, {
     method: "POST",
     body,
@@ -968,5 +969,78 @@ void describe("engine clients", () => {
     assert.equal(other.status, 403);
     await other.body?.cancel();
     await r2.delete(`tmp/imports/${object}`);
+  });
+
+  void it("adopts what a head reaches in another repository of the network into a pack of its own, and refuses a source its grant doesn't name", async () => {
+    // Another repository's (r2's) adoption of main from REPO's imported pack, as a base adopts a
+    // deleted fork's pull head (repo's forks/adopt): its push grant reads REPO's pack.
+    const bucket = await mf.getR2Bucket("packs", "githost-engine");
+    const TARGET = "r2";
+    const source = `${REPO}/1700000000004-0000-import.pack`;
+    assert.ok((await bucket.head(`packs/${source}`)) !== null, "the source");
+    const main = git(work, "rev-parse", "main");
+    const scope: GrantScope = {
+      read: [TARGET, REPO],
+      keys: [source],
+      forget: [],
+    };
+    const adopt = async (
+      key: string,
+      have: string[],
+      from = [source],
+      purpose: Purpose = "push",
+    ): Promise<Response> =>
+      client("adopt", {
+        grant: await grant(purpose, scope, TARGET, TARGET),
+        scope,
+        objects: 0,
+        bytes: 0,
+        source: REPO,
+        from,
+        head: [main],
+        have,
+        ancestor: null,
+        key,
+      });
+    const key = `${TARGET}/1700000000005-0000-adopt.pack`;
+    const res = await adopt(key, []);
+    assert.equal(res.status, 200, await res.clone().text());
+    const v = record(await res.json());
+    assert.equal(v.key, key);
+    assert.ok(typeof v.objects === "number" && v.objects > 0, "objects");
+    assert.ok(Array.isArray(v.commits) && v.commits.includes(main));
+    assert.equal(v.fastForward, true);
+    assert.ok((await bucket.head(`packs/${key}`)) !== null, "the pack");
+    // The target reads its own pack now, under a code grant naming it alone.
+    const own: GrantScope = { read: [TARGET], keys: [key], forget: [] };
+    const tree = await domain(
+      "/code/tree",
+      JSON.stringify({
+        grant: await grant("code", own, null, TARGET),
+        scope: own,
+        action: "tree",
+        params: { commit: main, path: "" },
+      }),
+      TARGET,
+    );
+    assert.equal(tree.status, 200, await tree.clone().text());
+    const entries = record(await tree.json()).entries;
+    assert.ok(Array.isArray(entries));
+    assert.ok(
+      entries.some((e: unknown) => record(e).name === "README.md"),
+      "README.md",
+    );
+    // What the target holds already: nothing new, nothing stored.
+    const none = `${TARGET}/1700000000006-0000-adopt.pack`;
+    const held = record(await (await adopt(none, [main])).json());
+    assert.equal(held.objects, 0);
+    assert.equal(await bucket.head(`packs/${none}`), null);
+    // A source pack the grant doesn't name, and a grant that writes nothing, are refused.
+    const outside = await adopt(none, [], [`${REPO}/1-unnamed.pack`]);
+    assert.equal(outside.status, 403);
+    await outside.body?.cancel();
+    const reading = await adopt(none, [], [source], "code");
+    assert.equal(reading.status, 403);
+    await reading.body?.cancel();
   });
 });
