@@ -2,6 +2,9 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/reviews/0001-reviews.sql";
 import migration0002 from "../../../migrations/reviews/0002-details.sql";
+import migration0003 from "../../../migrations/reviews/0003-search.sql";
+import migration0004 from "../../../migrations/reviews/0004-text.sql";
+import migration0005 from "../../../migrations/reviews/0005-verdicts.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Reviews from "./reviews.ts";
@@ -9,18 +12,24 @@ import type * as Reviews from "./reviews.ts";
 const reviewsMigrations: readonly Migration[] = [
   { aspect: "reviews", version: 1, name: "reviews", sql: migration0001 },
   { aspect: "reviews", version: 2, name: "details", sql: migration0002 },
+  { aspect: "reviews", version: 3, name: "search", sql: migration0003 },
+  { aspect: "reviews", version: 4, name: "text", sql: migration0004 },
+  { aspect: "reviews", version: 5, name: "verdicts", sql: migration0005 },
 ];
 
-/** Write an entry unless a newer one is already here (deliveries may arrive late). */
-function upsertReview(sql: SqlStorage, e: Reviews.Entry): void {
-  sql
-    .exec(
+/**
+ * Write an entry unless a newer one is already here (deliveries may arrive late), and index its
+ * title and `text` (its body and comments) for search.
+ */
+function upsertReview(sql: SqlStorage, e: Reviews.Entry, text: string): void {
+  const row = sql
+    .exec<{ readonly rowid: number }>(
       "INSERT INTO reviews (repo_id, number, kind, state, title, author_id, involved, updated_at, comments, pull) " +
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repo_id, number) DO UPDATE SET " +
         "kind = excluded.kind, state = excluded.state, title = excluded.title, " +
         "author_id = excluded.author_id, involved = excluded.involved, updated_at = excluded.updated_at, " +
         "comments = excluded.comments, pull = excluded.pull " +
-        "WHERE excluded.updated_at >= reviews.updated_at RETURNING number",
+        "WHERE excluded.updated_at >= reviews.updated_at RETURNING rowid",
       e.repoId,
       e.number,
       e.kind,
@@ -30,12 +39,43 @@ function upsertReview(sql: SqlStorage, e: Reviews.Entry): void {
       JSON.stringify(e.involved),
       e.updatedAt,
       e.comments,
-      e.pull === null ? null : JSON.stringify(e.pull),
+      e.pull === null ? null : JSON.stringify({ ...e.pull, verdicts: [] }),
     )
-    .toArray();
+    .toArray()[0]?.rowid;
+  // The index entry follows the row it indexes (an older delivery wrote nothing).
+  if (row === undefined) return;
+  sql.exec("DELETE FROM reviews_fts WHERE rowid = ?", row);
+  sql.exec(
+    "INSERT INTO reviews_fts (rowid, title, text) VALUES (?, ?, ?)",
+    row,
+    e.title,
+    text,
+  );
+  // The verdicts that changed most recently; the rest are held from earlier entries.
+  for (const v of e.pull?.verdicts ?? [])
+    sql.exec(
+      "INSERT INTO review_verdicts (repo_id, number, account_id, state, revision) VALUES (?, ?, ?, ?, ?) " +
+        "ON CONFLICT (repo_id, number, account_id) DO UPDATE SET state = excluded.state, revision = excluded.revision",
+      e.repoId,
+      e.number,
+      v.accountId,
+      v.state,
+      v.revision,
+    );
 }
 
 function removeReview(sql: SqlStorage, repoId: number, number: number): void {
+  sql.exec(
+    "DELETE FROM review_verdicts WHERE repo_id = ? AND number = ?",
+    repoId,
+    number,
+  );
+  // The index entry first: its subquery reads the row about to go.
+  sql.exec(
+    "DELETE FROM reviews_fts WHERE rowid IN (SELECT rowid FROM reviews WHERE repo_id = ? AND number = ?)",
+    repoId,
+    number,
+  );
   sql
     .exec(
       "DELETE FROM reviews WHERE repo_id = ? AND number = ? RETURNING number",
@@ -46,6 +86,11 @@ function removeReview(sql: SqlStorage, repoId: number, number: number): void {
 }
 
 function removeRepoReviews(sql: SqlStorage, repoId: number): void {
+  sql.exec("DELETE FROM review_verdicts WHERE repo_id = ?", repoId);
+  sql.exec(
+    "DELETE FROM reviews_fts WHERE rowid IN (SELECT rowid FROM reviews WHERE repo_id = ?)",
+    repoId,
+  );
   sql
     .exec("DELETE FROM reviews WHERE repo_id = ? RETURNING number", repoId)
     .toArray();
@@ -64,6 +109,9 @@ type ReviewRow = {
   readonly comments: number;
   readonly pull: string | null;
   readonly rank: number;
+  /** The reader's own verdict on it (review_verdicts), null for none. */
+  readonly myState: Reviews.Verdict["state"] | null;
+  readonly myRevision: number | null;
 };
 
 /** Where a page resumes: below the last row's (updatedAt, repoId, number). */
@@ -82,13 +130,23 @@ function reviewsPage(
     readonly kind: Reviews.Entry["kind"] | null;
     readonly authorId: number | null;
     readonly involvedId: number | null;
+    /** The reader, whose own verdict each row carries; null: none. */
+    readonly self: number | null;
+    /** Words every title must hold (matchOf's), or null: no search. */
+    readonly match: string | null;
     readonly after: ReviewKeyset | null;
     readonly rank: ReachSql.RankSql;
     readonly limit: number;
   },
 ): ReviewRow[] {
   const where: string[] = [];
-  const args: number[] = [];
+  const args: (number | string)[] = [];
+  if (q.match !== null) {
+    where.push(
+      "v.rowid IN (SELECT rowid FROM reviews_fts WHERE reviews_fts MATCH ?)",
+    );
+    args.push(q.match);
+  }
   if (q.state === "open") where.push("v.state = 'open'");
   if (q.state === "closed") where.push("v.state IN ('closed', 'merged')");
   if (q.repoId !== null) {
@@ -114,22 +172,55 @@ function reviewsPage(
       "SELECT v.repo_id AS repoId, v.number, v.kind, v.state, v.title, v.author_id AS authorId, " +
         "v.involved, v.updated_at AS updatedAt, v.comments, v.pull, COALESCE((SELECT " +
         q.rank.sql +
-        " FROM repos AS r WHERE r.repo_id = v.repo_id), 0) AS rank FROM reviews AS v" +
+        " FROM repos AS r WHERE r.repo_id = v.repo_id), 0) AS rank, " +
+        "mv.state AS myState, mv.revision AS myRevision FROM reviews AS v " +
+        "LEFT JOIN review_verdicts AS mv ON mv.repo_id = v.repo_id AND mv.number = v.number AND mv.account_id = ?" +
         (where.length === 0 ? "" : " WHERE " + where.join(" AND ")) +
         " ORDER BY v.updated_at DESC, v.repo_id DESC, v.number DESC LIMIT ?",
       ...q.rank.args,
+      q.self ?? 0,
       ...args,
       q.limit,
     )
     .toArray();
 }
 
+/**
+ * A search's words for MATCH, each quoted so FTS5's syntax in them is only text (at most
+ * MAX_WORDS); null when there are none, so the list doesn't search.
+ */
+function matchOf(q: string): string | null {
+  const words = q
+    .split(/\s+/)
+    .filter((w) => w !== "")
+    .slice(0, MAX_WORDS)
+    .map((w) => '"' + w.replace(/"/g, '""') + '"');
+  return words.length === 0 ? null : words.join(" ");
+}
+
+const MAX_WORDS = 16;
+
 /** Prune closed and merged entries last updated before `cutoff`, at most `limit`. How many went. */
 function pruneClosed(sql: SqlStorage, cutoff: number, limit: number): number {
+  // The same rows both times (ordered to the rowid), the index entries first.
+  const chosen =
+    "SELECT rowid FROM reviews WHERE updated_at < ? AND state IN ('closed', 'merged') " +
+    "ORDER BY updated_at, rowid LIMIT ?";
+  sql.exec(
+    "DELETE FROM reviews_fts WHERE rowid IN (" + chosen + ")",
+    cutoff,
+    limit,
+  );
+  sql.exec(
+    "DELETE FROM review_verdicts WHERE (repo_id, number) IN (SELECT repo_id, number FROM reviews WHERE rowid IN (" +
+      chosen +
+      "))",
+    cutoff,
+    limit,
+  );
   return sql
     .exec(
-      "DELETE FROM reviews WHERE rowid IN (SELECT rowid FROM reviews " +
-        "WHERE updated_at < ? AND state IN ('closed', 'merged') ORDER BY updated_at LIMIT ?) RETURNING number",
+      "DELETE FROM reviews WHERE rowid IN (" + chosen + ") RETURNING number",
       cutoff,
       limit,
     )
@@ -149,6 +240,7 @@ export type { ReviewKeyset, ReviewRow };
 export {
   reviewsMigrations as migrations,
   anyClosed,
+  matchOf,
   pruneClosed,
   reviewsPage,
   upsertReview,

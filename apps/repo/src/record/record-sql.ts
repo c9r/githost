@@ -183,20 +183,35 @@ function selectProject(
   return r === undefined ? undefined : parseProject(r);
 }
 
+/**
+ * Everything strictly below project `p`, as a range on the path key (the root: every other path):
+ * `p/` sorts just before its descendants and `p0` (the code point after '/') just after them.
+ */
+function belowRange(p: string): {
+  readonly where: string;
+  readonly args: string[];
+} {
+  return p === ""
+    ? { where: "path != ''", args: [] }
+    : { where: "path > ? AND path < ?", args: [p + "/", p + "0"] };
+}
+
 /** The projects directly below `parent`, most recently active first, at most `limit`, and how many. */
 function selectChildren(
   sql: SqlStorage,
   parent: string,
   limit: number,
-): { readonly items: Record_.Project[]; readonly total: number } {
+): { readonly items: Record_.ProjectPage[]; readonly total: number } {
   const items = sql
-    .exec<ProjectRow>(
-      "SELECT body, doc, activity FROM record_projects WHERE parent = ? ORDER BY last_at DESC NULLS LAST, path LIMIT ?",
+    .exec<ProjectRow & { readonly below: number }>(
+      "SELECT body, doc, activity, " +
+        "(SELECT COUNT(*) FROM record_projects d WHERE d.path > c.path || '/' AND d.path < c.path || '0') AS below " +
+        "FROM record_projects c WHERE parent = ? ORDER BY last_at DESC NULLS LAST, path LIMIT ?",
       parent,
       limit,
     )
     .toArray()
-    .map((r) => parseProject(r).project);
+    .map((r) => ({ ...parseProject(r).project, below: r.below }));
   const total = sql
     .exec<{ n: number }>(
       "SELECT COUNT(*) AS n FROM record_projects WHERE parent = ?",
@@ -204,6 +219,55 @@ function selectChildren(
     )
     .one().n;
   return { items, total };
+}
+
+/** Projects at and below `under` (the root: every one), by path after `after` (null: from the first), at most `limit`. */
+function selectProjects(
+  sql: SqlStorage,
+  under: string,
+  after: string | null,
+  limit: number,
+): Record_.ProjectPage[] {
+  const b = belowRange(under);
+  return sql
+    .exec<ProjectRow & { readonly below: number }>(
+      "SELECT body, doc, activity, " +
+        "(SELECT COUNT(*) FROM record_projects d WHERE CASE WHEN c.path = '' THEN d.path != '' " +
+        "ELSE d.path > c.path || '/' AND d.path < c.path || '0' END) AS below " +
+        "FROM record_projects c WHERE (c.path = ? OR (" +
+        b.where.replaceAll("path", "c.path") +
+        ")) AND (? IS NULL OR c.path > ?) ORDER BY c.path LIMIT ?",
+      under,
+      ...b.args,
+      after,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => ({ ...parseProject(r).project, below: r.below }));
+}
+
+/** How many projects are below `p`, at any depth (at most 500, record.rs MAX_PROJECTS). */
+function countBelow(sql: SqlStorage, p: string): number {
+  const b = belowRange(p);
+  return sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM record_projects WHERE " + b.where,
+      ...b.args,
+    )
+    .one().n;
+}
+
+/** The activity of the projects below `p` (each project's own, at most 20 commits). */
+function selectActivityBelow(sql: SqlStorage, p: string): Record_.Activity[] {
+  const b = belowRange(p);
+  return sql
+    .exec<{ activity: string }>(
+      "SELECT activity FROM record_projects WHERE " + b.where,
+      ...b.args,
+    )
+    .toArray()
+    .flatMap((r) => JSON.parse(r.activity) as Record_.Activity[]);
 }
 
 // ---- files ----
@@ -356,11 +420,98 @@ function selectFiles(sql: SqlStorage, q: Record_.FilesQuery): ListedRow[] {
     .toArray();
 }
 
-/** Issue files not in `closed` (the schema's closed state), most recently changed first, at most `limit`. */
 /** The `limit` issue files changed last (record_files_changed), newest first. */
 function selectRecentIssues(sql: SqlStorage, limit: number): ListedRow[] {
   return sql
     .exec<ListedRow & Record<string, SqlStorageValue>>(RECENT_ISSUES, limit)
+    .toArray();
+}
+
+/** `f.project` is `project` or below it: the clause and its arguments (the root's is everything). */
+function underProject(project: string): {
+  readonly where: string;
+  readonly args: (string | number)[];
+} {
+  const under = project === "" ? "" : project + "/";
+  return {
+    where: "(f.project = ? OR substr(f.project, 1, ?) = ?)",
+    args: [project, under.length, under],
+  };
+}
+
+/** A decision is open while its `decided:` is empty (a list's first item read as its value). */
+const OPEN_DECISION =
+  "TRIM(COALESCE(json_extract(f.front, '$.decided[0]'), json_extract(f.front, '$.decided'), '')) = ''";
+
+/**
+ * Decisions in `project` and below, open or decided: open ones newest first, decided ones most
+ * recently decided first (unknown last). At most `limit`.
+ */
+function selectDecisions(
+  sql: SqlStorage,
+  project: string,
+  open: boolean,
+  limit: number,
+): ListedRow[] {
+  const u = underProject(project);
+  return sql
+    .exec<ListedRow & Record<string, SqlStorageValue>>(
+      LISTED +
+        " WHERE f.kind = 'decision' AND " +
+        u.where +
+        (open
+          ? " AND " +
+            OPEN_DECISION +
+            " ORDER BY f.changed_at IS NULL, f.changed_at DESC, f.path"
+          : " AND NOT " +
+            OPEN_DECISION +
+            " ORDER BY f.decided_at IS NULL, f.decided_at DESC, f.path") +
+        " LIMIT ?",
+      ...u.args,
+      limit,
+    )
+    .toArray();
+}
+
+/** How many decisions in `project` and below are open. */
+function countOpenDecisions(sql: SqlStorage, project: string): number {
+  const u = underProject(project);
+  return sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM record_files f WHERE f.kind = 'decision' AND " +
+        u.where +
+        " AND " +
+        OPEN_DECISION,
+      ...u.args,
+    )
+    .one().n;
+}
+
+/**
+ * Open issues in `project` and below that `assignees:` gives `login` (case aside, an "@" allowed),
+ * `state:` not `closed`: newest first, at most `limit`.
+ */
+function selectAssigned(
+  sql: SqlStorage,
+  project: string,
+  login: string,
+  closed: string,
+  limit: number,
+): ListedRow[] {
+  const u = underProject(project);
+  return sql
+    .exec<ListedRow & Record<string, SqlStorageValue>>(
+      LISTED +
+        " WHERE f.kind = 'issue' AND " +
+        u.where +
+        " AND COALESCE(f.state, '') != ? " +
+        "AND EXISTS (SELECT 1 FROM json_each(f.front, '$.assignees') a WHERE lower(ltrim(a.value, '@')) = ?) " +
+        "ORDER BY f.changed_at IS NULL, f.changed_at DESC, f.path LIMIT ?",
+      ...u.args,
+      closed,
+      login.toLowerCase(),
+      limit,
+    )
     .toArray();
 }
 
@@ -518,7 +669,20 @@ function selectHistory(
 }
 
 export type { FileRow, FileInput, ListedRow, Table, StoredProject, MetaKey };
+
+/** The schema files the index holds for a project (kind issue_schema), whether or not they read. */
+function schemaFilesIn(sql: SqlStorage, project: string): string[] {
+  return sql
+    .exec<{ path: string }>(
+      "SELECT path FROM record_files WHERE kind = 'issue_schema' AND project = ?",
+      project,
+    )
+    .toArray()
+    .map((r) => r.path);
+}
+
 export {
+  schemaFilesIn,
   migrations,
   metaGet,
   metaSet,
@@ -529,6 +693,9 @@ export {
   replaceProjects,
   selectProject,
   selectChildren,
+  selectProjects,
+  countBelow,
+  selectActivityBelow,
   putFile,
   deleteFile,
   selectFileRow,
@@ -538,6 +705,9 @@ export {
   pruneHistory,
   selectListed,
   selectFiles,
+  selectDecisions,
+  countOpenDecisions,
+  selectAssigned,
   selectComments,
   selectRecentIssues,
   RECENT_ISSUES,

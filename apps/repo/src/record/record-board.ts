@@ -338,4 +338,60 @@ function similar(
   return out;
 }
 
-export { readBoard, similar, BOARD_OUTSIDE, BOARD_CARDS, BOARD_COUNT };
+/** The issue files in one state, within the board's capped read: their paths and projects. */
+const COLUMN_ISSUES =
+  "SELECT path, project FROM (SELECT path, project, " +
+  "CAST(COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS TEXT) AS raw " +
+  BOARD_RANGE +
+  " ORDER BY path LIMIT ?) WHERE raw = ? ORDER BY path";
+
+/**
+ * A project's issue files in state `value` of `key` (a column a rename moves), among the first
+ * BOARD_SCAN under it; `truncated` when there are more issue files under it than that.
+ */
+function columnIssues(
+  sql: SqlStorage,
+  project: string,
+  key: string,
+  value: string,
+): {
+  readonly issues: readonly {
+    readonly path: string;
+    readonly project: string;
+  }[];
+  readonly truncated: boolean;
+} {
+  const under = project === "" ? "" : project + "/";
+  const range = [
+    under,
+    project === "" ? PATH_END : project + "0",
+    project,
+    under.length,
+    under,
+  ];
+  const k = pathOf(keyOr(key, "state"));
+  const issues = sql
+    .exec<{ path: string; project: string }>(
+      COLUMN_ISSUES,
+      k,
+      k,
+      ...range,
+      Record_.BOARD_SCAN,
+      value,
+    )
+    .toArray();
+  const truncated =
+    sql.exec<{ n: number }>(BOARD_COUNT, ...range, Record_.BOARD_SCAN + 1).one()
+      .n > Record_.BOARD_SCAN;
+  return { issues, truncated };
+}
+
+export {
+  readBoard,
+  similar,
+  columnIssues,
+  BOARD_OUTSIDE,
+  BOARD_CARDS,
+  BOARD_COUNT,
+  COLUMN_ISSUES,
+};

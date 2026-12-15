@@ -39,7 +39,13 @@ import { mergeQueue } from "./queue.ts";
 import { pendingReviews } from "./pending.ts";
 import { bypassTeams } from "./bypass-teams.ts";
 import { overlap } from "./overlap.ts";
-import { auditCheck, budgetChecks, installRecorder } from "./budget.ts";
+import {
+  auditCheck,
+  budgetChecks,
+  CEILINGS,
+  installRecorder,
+  PLANS_EXTRA,
+} from "./budget.ts";
 import { unthrottle } from "./unthrottle.ts";
 import {
   must,
@@ -564,7 +570,8 @@ async function serve() {
       // Notifications without settling: these tests read them right after acting (slots: apps/gateway/test/slots.test.ts).
       GITHOST_NOTIFY_SETTLE: "0",
       GITHOST_AUDIT: "1",
-      WEBHOOK_PRIVATE_TARGETS: "allow",
+      // Webhook receivers at r<port>.receiver.test (scripts/serve.ts testReceivers).
+      GITHOST_TEST_RECEIVERS: "1",
       // The connector's tests serve their client document and redirect on loopback (tests/api/oauth.ts).
       OAUTH_CIMD_ALLOW_LOOPBACK: "1",
       CI_MAX_INFLIGHT_DISPATCHES: "0",
@@ -1151,6 +1158,20 @@ async function main() {
         [1, c1, alice.name],
         "commits",
       );
+      // The file list's last commits (tree/commits): each row's, given once, attributed.
+      const tc = await ok<{
+        entries: Record<string, string>;
+        commits: Record<string, { pushedBy: { agent: string } | null }>;
+        complete: boolean;
+        before: number | null;
+      }>("GET", `/api/repos/${R}/tree/commits?ref=main`, {
+        auth: bearer(rita),
+      });
+      eq(
+        [tc.entries, tc.complete, tc.before, tc.commits[c1]?.pushedBy?.agent],
+        [{ "a.txt": c1 }, true, null, alice.name],
+        "tree/commits",
+      );
       const c = await ok<{
         files: { path: string; status: string; additions: number }[];
       }>("GET", `/api/repos/${R}/commits/${c1}`, { auth: bearer(rita) });
@@ -1432,7 +1453,8 @@ async function main() {
         });
         await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
         try {
-          const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/hook`;
+          // Reached through scripts/serve.ts testReceivers: delivery refuses loopback.
+          const url = `http://r${(srv.address() as AddressInfo).port}.receiver.test/hook`;
           const H = `/api/v3/repos/acceptance/${R}/hooks`;
           eq(
             (await call("GET", H, { auth: bearer(rita) })).status,
@@ -1864,9 +1886,12 @@ async function main() {
           body: { name: "p" },
         });
         eq(made.status, 201, "a repository");
+        // Plans off costs the route's ceiling less what plans add (tests/api/budget.ts).
+        const route = "POST /api/v3/user/repos";
+        const off = (CEILINGS[route] ?? 0) - (PLANS_EXTRA[route] ?? 0);
         expect(
-          Number(made.headers.get("x-githost-subrequests")) <= 4,
-          `no extra call for plans: ${made.headers.get("x-githost-subrequests")}`,
+          Number(made.headers.get("x-githost-subrequests")) <= off,
+          `no extra call for plans: ${made.headers.get("x-githost-subrequests")} (at most ${off})`,
         );
       },
     );

@@ -111,6 +111,7 @@ const pullTwoStored: Pulls.Stored = {
   deletions: 0,
   changedFiles: 0,
   reviewComments: 0,
+  revision: 1,
   sessions: [],
   version: "1.1",
 };

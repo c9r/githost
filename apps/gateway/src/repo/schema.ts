@@ -44,6 +44,7 @@ import core0003 from "../../migrations/core/0003-author-chain.sql";
 import core0004 from "../../migrations/core/0004-merged-oid.sql";
 import core0005 from "../../migrations/core/0005-pack-cuts.sql";
 import core0006 from "../../migrations/core/0006-pack-live.sql";
+import core0007 from "../../migrations/core/0007-ref-log-old.sql";
 import decisions0002 from "../../migrations/decisions/0002-by-chain.sql";
 import decisions0003 from "../../migrations/decisions/0003-null-ids.sql";
 import record0001 from "../../migrations/record/0001-summary.sql";
@@ -74,6 +75,9 @@ import record0018 from "../../migrations/record/0018-activity-project.sql";
 import record0019 from "../../migrations/record/0019-file-comment-ids.sql";
 import record0020 from "../../migrations/record/0020-activity-holding.sql";
 import record0021 from "../../migrations/record/0021-convention.sql";
+import record0022 from "../../migrations/record/0022-file-comment-reach.sql";
+import collab0007 from "../../migrations/collab/0007-comment-reach.sql";
+import collab0008 from "../../migrations/collab/0008-review-reach.sql";
 import { ACCESS_SCHEMA, migrateAccess } from "./access";
 import { migrateDecisions } from "./decisions";
 
@@ -190,9 +194,6 @@ function core(storage: DurableObjectStorage): void {
   ])
     tryExec(sql, stmt);
   sql.exec("CREATE INDEX IF NOT EXISTS ref_log_new ON ref_log(new)");
-  // Who replaced a kept tip (repo.ts archivedBy): the update whose old it was. An index only:
-  // no state an older release, rolled back to, has to understand.
-  sql.exec("CREATE INDEX IF NOT EXISTS ref_log_old ON ref_log(old)");
 }
 
 /**
@@ -304,4 +305,13 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
     sql: pushhooks0004,
   },
   { aspect: "record", version: 21, name: "convention", sql: record0021 },
+  { aspect: "core", version: 7, name: "ref-log-old", sql: core0007 },
+  { aspect: "collab", version: 7, name: "comment-reach", sql: collab0007 },
+  {
+    aspect: "record",
+    version: 22,
+    name: "file-comment-reach",
+    sql: record0022,
+  },
+  { aspect: "collab", version: 8, name: "review-reach", sql: collab0008 },
 ];

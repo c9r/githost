@@ -393,19 +393,20 @@ async function pickLabels(
   ).json<Issues.Picker<Issues.LabelVal>>();
 }
 
-/** `GET /milestones?q=`: open milestones whose title contains `q`, with the total. */
+/** `GET /milestones?q=&state=`: milestones in `state` (open unless given) whose title contains `q`, with the total. */
 async function pickMilestones(
   access: CollabAccess,
   repoId: number,
   q: string,
   limit?: number,
+  state?: "open" | "closed" | "all",
 ): Promise<Issues.Picker<Issues.MilestoneVal>> {
   return (
     await callRepo(
       access,
       repoId,
       "GET",
-      "/milestones" + query({ q, limit: limit ?? null }),
+      "/milestones" + query({ q, limit: limit ?? null, state: state ?? null }),
     )
   ).json<Issues.Picker<Issues.MilestoneVal>>();
 }

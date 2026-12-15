@@ -27,6 +27,12 @@ import {
 import { issueRoutes } from "../issues/routes";
 import type { CommitResult, FileEdit } from "../repo";
 import {
+  type Choices,
+  judgeReach,
+  parseReach,
+  reachTrailers,
+} from "../issues/reach";
+import {
   commentPath,
   linkItem,
   commentText,
@@ -147,6 +153,7 @@ async function commitAs(
   t: Target,
   edits: FileEdit[],
   message: string,
+  reach?: Choices,
 ): Promise<CommitResult> {
   const refused = c.paths.check(
     edits.map((e) => e.path),
@@ -159,6 +166,7 @@ async function commitAs(
     expect: t.tip,
     edits,
     message: `${message}\n`,
+    ...(reach !== undefined ? { reach } : {}),
   });
 }
 
@@ -169,6 +177,7 @@ async function create(
   name: (n: number) => string,
   content: string,
   message: string,
+  reach?: Choices,
 ): Promise<{ path: string; commit: string }> {
   for (let n = 1; n <= 3; n++) {
     const path = name(n);
@@ -177,6 +186,7 @@ async function create(
       t,
       [{ path, content: enc.encode(content), base: null }],
       message,
+      reach,
     );
     if ("ok" in r) return { path, commit: r.ok.commit };
     if (r.conflict?.paths.some((p) => p.path === path) !== true)
@@ -753,20 +763,27 @@ export const conversationRoutes: Route[] = [
       const v = await body(c.req);
       const markdown = str(v.markdown, "markdown");
       if (markdown.trim() === "") fail(422, "markdown cannot be blank");
+      // How each mentioned agent hears it (issues/reach.ts): judged where it's written.
+      const asked = parseReach(v.reach);
+      if (typeof asked === "string") return fail(422, asked);
       if (id.kind === "issue") {
         const o = await viaIssues(c, "POST", `/issues/${id.number}/comments`, {
           body: markdown,
+          ...(Object.keys(asked).length > 0 ? { reach: asked } : {}),
         });
         return reply({ entry: String(o.id), commit: null }, 201);
       }
       const t = await writable(c, { path: id.path });
       const now = new Date();
+      const reach = judgeReach(markdown, asked, c.can("contents:write"));
+      const trailers = reachTrailers(reach);
       const made = await create(
         c,
         t,
         (n) => commentPath(id.path, c.actor.name, now, n),
         commentText(markdown),
-        `Comment on ${t.title}`,
+        `Comment on ${t.title}${trailers === "" ? "" : `\n\n${trailers}`}`,
+        reach,
       );
       return reply({ entry: made.path, commit: made.commit }, 201);
     },

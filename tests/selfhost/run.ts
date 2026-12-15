@@ -516,7 +516,7 @@ await check(
     for (const c of gw.containers)
       assert(
         c.name.startsWith("acme-") &&
-          /^registry\.cloudflare\.com\/[0-9a-f]{32}\/acme-[a-z]+@sha256:[0-9a-f]{64}$/.test(
+          /^registry\.cloudflare\.com\/[0-9a-f]{32}\/githost-(engine|runner)@sha256:[0-9a-f]{64}$/.test(
             c.image ?? "",
           ),
         `${c.className}/${c.key}: ${c.name} ${String(c.image)}`,
@@ -827,28 +827,6 @@ await check(
 );
 
 await check(
-  "private images: GITHOST_GHCR_TOKEN reaches the source registry's token endpoint, and nothing keeps it",
-  () => {
-    const token = "ghp_dryrunonly0123456789";
-    const r = selfhost("acme-private", acmeArgs, {
-      GITHOST_GHCR_TOKEN: token,
-      GITHOST_GHCR_USER: "acme-bot",
-    });
-    eqSet(r.put, ["SETUP_TOKEN", ...SIGNIN_PUT], "secrets set");
-    for (const f of [
-      acmeCfg,
-      acmeState,
-      join(secretsFolder(acmeState), "githost-gateway.prod.env"),
-      instanceFile(),
-    ])
-      assert(
-        !readFileSync(f, "utf8").includes(token),
-        `the token was written to ${f}`,
-      );
-  },
-);
-
-await check(
   "secrets folder: the gateway's keys kept in its env file, private; the README a table of every file; no value printed",
   () => {
     const folder = secretsFolder(acmeState);
@@ -950,22 +928,147 @@ await check(
 );
 
 await check(
-  "settings: defaults stay in the code, never saved; a GHCR token needs its user; each instance has its own instance file",
+  "staging: --env staging reads githost-auth.staging.env and keeps its keys in githost-gateway.staging.env, with its host; another environment's files for a host are refused; a profile on another account is refused before anything is made",
+  () => {
+    const state = join(dir, "staging-state.json");
+    const folder = secretsFolder(state);
+    writeAuth(folder, {
+      GITHUB_CLIENT_ID: "Iv1.prod",
+      GITHUB_CLIENT_SECRET: fake(),
+    });
+    const google = `${fake()}.apps.googleusercontent.com`;
+    writeFileSync(
+      join(folder, "githost-auth.staging.env"),
+      `GOOGLE_CLIENT_ID=${google}\nGOOGLE_CLIENT_SECRET=${fake()}\n`,
+      { mode: 0o600 },
+    );
+    const prodAuth = readFileSync(
+      join(folder, "githost-auth.prod.env"),
+      "utf8",
+    );
+    const args = (
+      extra: string[],
+      { st = state, host = "staging.example.com", env = "staging" } = {},
+    ) => [
+      "--host",
+      host,
+      "--prefix",
+      "stg",
+      "--acceptance",
+      "--env",
+      env,
+      "--config",
+      join(dir, "staging.jsonc"),
+      "--state",
+      st,
+      ...extra,
+    ];
+    const r = selfhost("staging", args([]));
+    assert(
+      r.put.includes("AUTH_GOOGLE_CLIENT_ID") &&
+        !r.put.some((k) => k.startsWith("AUTH_GITHUB_")),
+      `staging's sign-in isn't its own file's (Google only): ${r.put.join(", ")}`,
+    );
+    const kept = readFileSync(
+      join(folder, "githost-gateway.staging.env"),
+      "utf8",
+    );
+    assert(
+      /^HOST=staging\.example\.com$/m.test(kept) &&
+        /^ACCEPTANCE_TOKEN=/m.test(kept) &&
+        /^AUTH_SECRET=/m.test(kept),
+      "staging's keys and host aren't in githost-gateway.staging.env",
+    );
+    assert(
+      !existsSync(join(folder, "githost-gateway.prod.env")) &&
+        readFileSync(join(folder, "githost-auth.prod.env"), "utf8") ===
+          prodAuth,
+      "a staging run wrote production's files",
+    );
+    assert(
+      !r.stdout.includes(google) && !/0123456789abcdef0123/.test(r.stdout),
+      "the run printed a client id or the whole account id",
+    );
+    assert(
+      /through cf's profile githost/.test(r.stdout) &&
+        /▸ Checks\n {2}a dry run deploys nothing to check; the real run ends with: node scripts\/selfhost\/check\.ts --host staging\.example\.com --env staging/.test(
+          r.stdout,
+        ),
+      "the run doesn't name its profile, or doesn't end with the checks",
+    );
+    assert(
+      /engine src-[0-9a-f]+: would build \(docker build --platform linux\/amd64 --provenance=false -f crates\/engine\/Dockerfile \.\) and push/.test(
+        r.stdout,
+      ) && !/ghcr/i.test(r.stdout),
+      "the images aren't built with Docker into the account's registry",
+    );
+    const refused = (
+      name: string,
+      opts: { host?: string; env?: string },
+      st?: object,
+    ) => {
+      const f = join(dir, `${name}-state.json`);
+      if (st !== undefined)
+        writeFileSync(
+          f,
+          JSON.stringify({
+            account: {
+              id: "0123456789abcdef0123456789abcdef",
+              name: "Dry run",
+            },
+            d1: [],
+            r2: {},
+            queues: [],
+            workers: {},
+            ...st,
+          }),
+        );
+      try {
+        selfhost(name, args(["--secrets-dir", folder], { st: f, ...opts }));
+        return "";
+      } catch (e) {
+        return (e as Error).message;
+      }
+    };
+    const asProd = refused("staging-as-prod", { env: "prod" });
+    assert(
+      /staging\.example\.com's files are githost-\*\.staging\.env .*expects githost-auth\.prod\.env: pass --env staging/.test(
+        asProd,
+      ),
+      `staging's host with prod's files: ${asProd}`,
+    );
+    const other = refused("staging-other-host", { host: "www.example.com" });
+    assert(
+      /githost-auth\.staging\.env and githost-gateway\.staging\.env are staging\.example\.com's .*not www\.example\.com's/.test(
+        other,
+      ),
+      `another host with staging's files: ${other}`,
+    );
+    const foreign = refused(
+      "staging-foreign",
+      {},
+      { otherZones: ["example.com"] },
+    );
+    assert(
+      /cf's profile githost reaches no zone for staging\.example\.com/.test(
+        foreign,
+      ) && /`cf auth create githost`/.test(foreign),
+      `a profile on another account: ${foreign}`,
+    );
+    assert(
+      stateOf(join(dir, "staging-foreign-state.json")).d1.length === 0,
+      "something was made before the refusal",
+    );
+  },
+);
+
+await check(
+  "settings: defaults stay in the code, never saved; each instance has its own instance file",
   () => {
     const saved = readFileSync(acmeCfg, "utf8");
     assert(
-      !/ghcr\.io|"from"|"acceptance": false/.test(saved),
+      !/"images"|"acceptance": false/.test(saved),
       `defaults were saved into the instance's config:\n${saved}`,
-    );
-    let refused = "";
-    try {
-      selfhost("ghcr-no-user", acmeArgs, { GITHOST_GHCR_TOKEN: "x" });
-    } catch (e) {
-      refused = (e as Error).message;
-    }
-    assert(
-      /GITHOST_GHCR_TOKEN is set without GITHOST_GHCR_USER/.test(refused),
-      `a token without its user: ${refused}`,
     );
     const base = join(root, ".cloudflare/selfhost-dry-run");
     assert(
@@ -1032,6 +1135,11 @@ await check(
       db.exec(
         "CREATE TABLE IF NOT EXISTS accounts (login TEXT, login_lc TEXT, type TEXT); DELETE FROM accounts",
       );
+      // A directory made in the D1 epoch, as every one this release deploys over is (epoch.ts).
+      db.exec(
+        "CREATE TABLE IF NOT EXISTS instance_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL); " +
+          "INSERT OR IGNORE INTO instance_meta (k, v) VALUES ('storage_epoch', 'd1')",
+      );
       const ins = db.prepare(
         "INSERT INTO accounts (login, login_lc, type) VALUES (?, ?, ?)",
       );
@@ -1075,6 +1183,64 @@ await check(
       "warned with no reserved login held",
     );
     seed([]);
+  },
+);
+
+await check(
+  "the storage epoch: a directory from before the D1 epoch is refused before anything is built or deployed; one marked 'd1' deploys",
+  () => {
+    // The dry run's D1 is a real SQLite file per database (dry-api.ts): set its epoch there.
+    const sql = new DatabaseSync(d1File(acmeState, "acme-accounts"));
+    const had = sql
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('accounts', 'instance_meta')",
+      )
+      .all()
+      .map((r) => String(r.name));
+    sql.exec("CREATE TABLE IF NOT EXISTS accounts (id INTEGER PRIMARY KEY)");
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS instance_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)",
+    );
+    const kept = sql
+      .prepare("SELECT v FROM instance_meta WHERE k = 'storage_epoch'")
+      .all()
+      .map((r) => String(r.v));
+    sql.exec("DELETE FROM instance_meta WHERE k = 'storage_epoch'");
+    let refused: string | null = null;
+    let r: ReturnType<typeof selfhost> | undefined;
+    try {
+      r = selfhost("epoch-before", acmeArgs);
+    } catch (e) {
+      refused = (e as Error).message;
+    }
+    sql.exec("INSERT INTO instance_meta (k, v) VALUES ('storage_epoch', 'd1')");
+    try {
+      assert(
+        r === undefined &&
+          refused !== null &&
+          /no upgrade in place/.test(refused) &&
+          /pnpm backup/.test(refused) &&
+          /Nothing was built, applied or deployed/.test(refused),
+        `not refused, or not said plainly: ${refused}`,
+      );
+      const ok = selfhost("epoch-d1", acmeArgs);
+      assert(
+        ok.log.some((l) => l.effect === "deploy"),
+        "a directory in the D1 epoch wasn't deployed",
+      );
+    } finally {
+      // Leave the database as the earlier checks made it.
+      sql.exec("DELETE FROM instance_meta WHERE k = 'storage_epoch'");
+      for (const v of kept)
+        sql
+          .prepare(
+            "INSERT INTO instance_meta (k, v) VALUES ('storage_epoch', ?)",
+          )
+          .run(v);
+      if (!had.includes("instance_meta")) sql.exec("DROP TABLE instance_meta");
+      if (!had.includes("accounts")) sql.exec("DROP TABLE accounts");
+      sql.close();
+    }
   },
 );
 
@@ -1129,8 +1295,8 @@ await check(
       commit: rev("HEAD~1"),
     });
     selfhost("stop-at", acmeArgs, stops);
-    // A new instance passes whatever it deploys. (Its hooks are off: the instance file says so.)
-    writeFileSync(join(dir, "fresh.jsonc"), JSON.stringify({ hooks: false }));
+    // A new instance passes whatever it deploys.
+    writeFileSync(join(dir, "fresh.jsonc"), JSON.stringify({}));
     selfhost(
       "stop-new",
       [
@@ -1922,24 +2088,28 @@ await check(
 );
 
 await check(
-  "the images workflow builds every image the gateway's resources name, tagged by scripts/selfhost/images.ts",
+  "the images workflow builds every image the gateway's resources name, for linux/amd64, into the account's registry under images.ts's tag",
   () => {
     const wf = readFileSync(join(root, ".github/workflows/images.yml"), "utf8");
     for (const img of production.containers) {
       const df = img.dockerfile.replace(/^\.\.\/\.\.\//, "");
       assert(
-        wf.includes(`dockerfile: ${df}`) &&
-          wf.includes(`name: githost-${img.key}`),
+        wf.includes(`key: ${img.key}`) && wf.includes(`dockerfile: ${df}`),
         `images.yml doesn't build ${img.key} (${df})`,
       );
     }
     assert(
-      wf.includes("node scripts/selfhost/images.ts tag"),
-      "images.yml doesn't tag with images.ts",
+      wf.includes("node scripts/selfhost/images.ts tag") &&
+        wf.includes(
+          "registry.cloudflare.com/${CLOUDFLARE_ACCOUNT_ID}/githost-${{ matrix.key }}:${src}",
+        ),
+      "images.yml doesn't push to the account's registry under images.ts's tag",
     );
     assert(
-      /platforms:\s*linux\/amd64/.test(wf),
-      "images.yml doesn't build linux/amd64",
+      /platforms:\s*linux\/amd64/.test(wf) &&
+        /provenance:\s*false/.test(wf) &&
+        !/ghcr/i.test(wf),
+      "images.yml doesn't build one plain linux/amd64 manifest, or names GHCR",
     );
   },
 );
