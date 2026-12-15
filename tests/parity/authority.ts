@@ -2668,7 +2668,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:5081",
       check:
         "Funding (POST /users/:agent/budget): its creator, someone in its chain (org membership checked), its owner, an owner of the owning org, or a site admin; an agent funds only agents it made, out of its own headroom; never the agent itself (budget-routes.ts:64).",
-      system: "apps/auth/src/budget/budget-ops.ts:344",
+      system: "apps/auth/src/budget/budget-ops.ts:347",
       anchor:
         "async function requireFunder(access: Account.ContextAccess): Promise<number> {",
       status: "different",
@@ -2681,7 +2681,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/grant.ts:34",
       check:
         "amount_usd is a number >0 and at most MAX_BUDGET_USD ($1,000,000), else 422.",
-      system: "apps/auth/src/budget/budget-ops.ts:46",
+      system: "apps/auth/src/budget/budget-ops.ts:49",
       anchor: "function isAmount(value: unknown): value is number {",
       status: "same",
       how: "",
@@ -2693,10 +2693,10 @@ export const area: Area = {
       main: "apps/gateway/src/runners/budget-sql.ts:188",
       check:
         "An agent funding (or budgeting a new) agent allots from its own headroom first; an amount past its headroom is refused 422.",
-      system: "apps/auth/src/budget/budget-ops.ts:459",
+      system: "apps/auth/src/budget/budget-ops.ts:462",
       anchor: "if (headroom !== null && amount > headroom)",
-      status: "same",
-      how: "",
+      status: "different",
+      how: "Out of its own headroom. Past it nothing moves, and the answer says how much it could.",
       owner: "plat-retire",
     },
     {
@@ -2704,7 +2704,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/accounts/account.ts:5098",
       check: "A retired agent can't be funded (422).",
-      system: "apps/auth/src/budget/budget-ops.ts:389",
+      system: "apps/auth/src/budget/budget-ops.ts:392",
       anchor:
         'if (context.entity.retiredAt !== null) throw invalid("This agent is retired");',
       status: "same",
@@ -2716,7 +2716,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/runners/budget-routes.ts:36",
       check: "Budget ledger page is at most MAX_PAGE (100) rows.",
-      system: "apps/auth/src/budget/budget-ops.ts:120",
+      system: "apps/auth/src/budget/budget-ops.ts:123",
       anchor: "if (limit > Budget.MAX_LEDGER_PAGE)",
       status: "different",
       how: "Over 100 is refused 422 instead of clamped; same bound.",
@@ -3407,7 +3407,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:1532",
       check:
         "receive(): a view item from another tenant computed before a removal's hide (within HIDE_MS) is not applied, so a late item cannot restore access the removal took.",
-      system: "apps/repo/src/tenant/views/views-ops.ts:506",
+      system: "apps/repo/src/tenant/views/views-ops.ts:539",
       anchor:
         "if (body.first > applied + 1) return { resendFrom: applied + 1 };",
       status: "different",
@@ -3480,7 +3480,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:195",
       check:
         "A delivery to another tenant's home carries at most DELIVER_ITEMS 300 items / DELIVER_BYTES 200 KiB, DELIVER_HOMES 8 homes per round.",
-      system: "apps/repo/src/tenant/views/views.ts:64",
+      system: "apps/repo/src/tenant/views/views.ts:76",
       anchor: "const MAX_RECEIVE_ITEMS = 100;",
       status: "different",
       how: "POST /views/receive refuses more than MAX_RECEIVE_ITEMS 100 items (views-ops.ts:497); deliver sends at most that many per call.",
@@ -5258,7 +5258,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/pulls/store.ts:431",
       check: "The pull's author cannot be requested as a reviewer (422).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:858",
+      system: "apps/repo/src/pulls/pulls-ops.ts:862",
       anchor:
         'invalid("review cannot be requested from the pull request\'s author");',
       status: "same",
@@ -5271,7 +5271,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:443",
       check:
         "A pull holds at most MAX_REVIEW_REQUESTS (100) requested reviewers (422 past it); a request names at most 100 logins of ≤100 chars (strList, issues/http.ts:282).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:900",
+      system: "apps/repo/src/pulls/pulls-ops.ts:904",
       anchor:
         "PullsSql.countReviewers(sql, change.number) > Pulls.MAX_REQUESTED",
       status: "same",
@@ -5321,7 +5321,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1171",
       check:
         "POST /pulls: title non-blank ≤1024; head branch must exist (422); base branch must exist (422); head ≠ base tip ('No commits between'); head ≠ base branch.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:338",
+      system: "apps/repo/src/pulls/pulls-ops.ts:342",
       anchor: "const title = IssuesOps.checkTitle(create.title);",
       status: "same",
       how: "",
@@ -5333,7 +5333,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:796",
       check:
         "POST /pulls refuses a second open pull for the same head and base (422).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:359",
+      system: "apps/repo/src/pulls/pulls-ops.ts:363",
       anchor: 'invalid("a pull request already exists for " + head.ref);',
       status: "same",
       how: "",
@@ -5418,7 +5418,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1591",
       check:
         "A reply's in_reply_to must name a review comment on the same pull (404 otherwise); replies anchor to the thread root.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1088",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1092",
       anchor: 'invalid("in_reply_to names no comment on this pull request");',
       status: "same",
       how: "",
@@ -5570,7 +5570,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1261",
       check:
         "GET /pulls/:n/page includes the base's required checks only when the caller has checks:read.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:2607",
+      system: "apps/repo/src/pulls/pulls-ops.ts:2611",
       anchor:
         "* GET /pulls/:n/page: the pull, what the caller may do, the issue part's timeline window with the",
       status: "different",
@@ -6427,7 +6427,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:166",
       check:
         "Every conversation, column and project commit runs the caller's path check over all edited paths: path grants (a token's, a grant's or an ancestor's paths) and, on the default branch, .githost/register.ts only for an admin (auth/can.ts:441).",
-      system: "apps/repo/src/commits/commits-ops.ts:244",
+      system: "apps/repo/src/commits/commits-ops.ts:255",
       anchor: 'if (!paths.ok) fail(403, "forbidden", paths.reason);',
       status: "different",
       how: "commitFiles runs answer.paths.check on every edit (path-gate.ts:97). The scope check is the same. The hooks rule (path-gate.ts:103) also lets a writer whose own Tenant grant names the hooks through. Main's own refusal text names that case ('or a grant naming .githost/'), and only an admin can give such a grant. Path-limited callers are checked exactly as in main.",
@@ -6622,7 +6622,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:5458",
       check:
         "Conversation, column and project commits are judged by the repository's push hooks (writeJudged/judgeWrite) as a push of that commit would be, and refused when a hook refuses.",
-      system: "apps/repo/src/commits/commits-ops.ts:359",
+      system: "apps/repo/src/commits/commits-ops.ts:370",
       anchor: ": await PushHooksWrite.judgeWrite(access, {",
       status: "same",
       how: "Same since rev-git's hooks-wire: record, schema, column and project commits all go through CommitsOps.commitFiles, which judges each as a push of it by the caller (PushHooksWrite.judgeWrite, main's judgeWrite), refusing with a 422 and the hooks' lines when a hook refuses; the runs and any registration land in the ref's transaction (commitWrite). Merges are judged in merge-path.ts (A-473).",
@@ -7467,7 +7467,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:319",
       check:
         "Legacy /api/* (index.ts:424), /api/billing/* writes (index.ts:415) and git smart HTTP (index.ts:448) run under limited(): a core meter charged 1 per request (writes toward the secondary limit for /api), refusing 403/429 with Retry-After and X-RateLimit-* headers.",
-      system: "apps/git/src/serve.ts:515",
+      system: "apps/git/src/serve.ts:519",
       anchor: "const charged = await deps.chargeSeal(credential, cached, rid);",
       status: "different",
       how: "Every request is charged to its account's core meter, 1 each, as main's limited() does. api and mcp charge every request on a cached seal at the Account (apps/api/src/caller/caller-ops.ts:190, apps/mcp/src/caller/caller-ops.ts:189); api's writes count toward the secondary limit and it answers X-RateLimit-* headers. git charges every request it serves on a cached seal through auth's POST /service/rate/charge (apps/auth/src/ratelimit/ratelimit-service.ts), on S(git, rate) acting on that seal, because git holds no Account binding. A request on a cache miss is charged inside verify. A git refusal is 429 with the account's Retry-After. A credential revoked or expired since git cached its seal answers 401: git drops the seal and challenges, so it stops on its very next request. This is as strong as main. Git doesn't send X-RateLimit-* headers, which git clients don't read, and it answers 429 where main's git path could answer 403.",
@@ -7502,7 +7502,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:433",
       check:
         "/internal/* answers 404 on the public route whenever the EngineDomain container binding exists (production), so the engine/runner door is unreachable from outside.",
-      system: "config/workers.ts:87",
+      system: "config/workers.ts:93",
       anchor: "export const WORKERS: readonly WorkerSpec[] = [",
       status: "different",
       how: "No public route exists for /internal at all: api, mcp and auth take only their listed paths (config/workers.ts:101-141) and everything else is web's pages; the engine is reached only by service binding (repo binds engine, config/workers.ts:145-150). As strong.",
@@ -7831,7 +7831,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/budget-routes.ts:119",
       check:
         "POST /api/v3/users/:agent/budget (fund) refuses a fine-grained token.",
-      system: "apps/auth/src/budget/budget-ops.ts:366",
+      system: "apps/auth/src/budget/budget-ops.ts:369",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "same",
       how: "",
@@ -8111,7 +8111,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:302",
       check:
         "/mcp takes credentials only in Authorization (no session cookie reaches a tool); none is 401 with the RFC 9728 resource_metadata challenge.",
-      system: "apps/mcp/src/transport/transport-ops.ts:481",
+      system: "apps/mcp/src/transport/transport-ops.ts:489",
       anchor:
         'const credential = bearerOf(request.headers.get("authorization"));',
       status: "same",
@@ -8161,7 +8161,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:463",
       check:
         "tools/list answers only after the bearer verifies (401 otherwise); initialize/server/discover/ping need only an Authorization header.",
-      system: "apps/mcp/src/transport/transport-ops.ts:506",
+      system: "apps/mcp/src/transport/transport-ops.ts:514",
       anchor: "const who = await authenticate(env, credential, req);",
       status: "different",
       how: "Every method, initialize and ping included, is answered only after the credential verifies (401 'bad credentials', :501-502). Stronger.",
@@ -8186,7 +8186,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:553",
       check:
         "resources/list and resources/read (the views' pages) answer only a connector; others get method not found.",
-      system: "apps/mcp/src/transport/transport-ops.ts:398",
+      system: "apps/mcp/src/transport/transport-ops.ts:406",
       anchor: "if (!isConnector(call.caller.principal) || !drawsViews(call))",
       status: "different",
       how: "Only a connector whose client draws views (stricter).",
@@ -8198,7 +8198,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:218",
       check:
         "A 2025 client's view capability is remembered in Mcp-Session-Id sealed with AUTH_SECRET (purpose 'githost mcp-session v1', 30 days); a missing or bad id means no views, and an agent's token never gets one (mcp.ts:432).",
-      system: "apps/mcp/src/transport/transport-ops.ts:444",
+      system: "apps/mcp/src/transport/transport-ops.ts:452",
       anchor: "async function sessionOf(",
       status: "different",
       how: "A random 32-byte id in SessionDomain, read on the caller's seal; an id opened by another principal answers 404 (apps/mcp/src/session/session-domain.ts:302-303); agents get none (transport-ops.ts:198). As strong (bound to its principal, not just sealed).",
@@ -8751,7 +8751,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2138",
       check:
         "An agent's page lists, to someone other than the agent, its chain and its home's owners, the repositories it shares with them in their own home (Tenant.principals, `only`): their repositories the agent holds a role on, with the role.",
-      system: "apps/repo/src/tenant/views/views-ops.ts:634",
+      system: "apps/repo/src/tenant/views/views-ops.ts:672",
       anchor: "function requireAgentReader(",
       status: "different",
       how: "Stronger: an agent's home lists its repositories only to the agent, its chain and the home's owners; anyone else is answered as if there were no such agent (404), and its page shows them its activity, not its repositories. Main showed a stranger the agent's role on the stranger's own repositories, which the stranger's grants page already shows them. /agents keeps main's naming for the owner's agents (the Tenant's /feed/agents, those the viewer sees). platform-lead's call, 2026-12-15.",

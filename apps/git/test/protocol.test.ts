@@ -327,11 +327,71 @@ describe("receive", () => {
     ]);
   });
 
+  it("reads a shallow clone's push, and the capabilities behind its boundary when its list is too long", async () => {
+    const shallow = pkt(`shallow ${"c".repeat(40)}`);
+    const first = pkt(`${cmd.old} ${cmd.new} refs/heads/a\0report-status\n`);
+    const body = answer(
+      ["c"],
+      () => new Uint8Array([...shallow, ...first, ...enc.encode("0000")]),
+    );
+    const call = await readReceive(repo, new Framed(body));
+    expect(call.shallow).toBe(true);
+    expect(call.head.commands.map((c) => c.ref)).toEqual(["refs/heads/a"]);
+    const line = pkt(`${cmd.old} ${cmd.new} refs/heads/${"x".repeat(900)}\n`);
+    const many = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(shallow);
+        c.enqueue(first);
+        for (let n = 0; n <= MAX_RECEIVE_HEAD / line.length + 1; n++)
+          c.enqueue(line);
+        c.close();
+      },
+    });
+    const refused = await readReceive(repo, new Framed(many)).catch(
+      (e: unknown) => e,
+    );
+    expect(refused instanceof ListTooLong ? refused.capabilities : []).toEqual([
+      "report-status",
+    ]);
+  });
+
+  it("tells a shallow clone how to push history the repository doesn't have", async () => {
+    const render = async (shallow: boolean): Promise<string> =>
+      dec.decode(
+        await all(
+          renderReceive(
+            new Framed(
+              answer(
+                [
+                  {
+                    report: {
+                      unpack: `missing object ${"b".repeat(40)}`,
+                      refs: [{ ref: "refs/heads/a", error: "unpacker error" }],
+                    },
+                  },
+                ],
+                raw,
+              ),
+            ),
+            {
+              max: 65515,
+              quiet: false,
+              shallow,
+              site: "https://githost.example/acme/kiosk",
+            },
+          ),
+        ),
+      );
+    expect(await render(true)).toContain("git fetch --unshallow");
+    expect(await render(false)).not.toContain("shallow");
+  });
+
   it("renders progress on band 2 and the report as report-status", async () => {
     const out = await all(
       renderReceive(new Framed(answer(receiveOk.response, raw)), {
         max: 65515,
         quiet: false,
+        shallow: false,
         site: "https://githost.example/acme/kiosk",
       }),
     );
@@ -377,7 +437,12 @@ describe("receive", () => {
             raw,
           ),
         ),
-        { max: 65515, quiet: true, site: "https://githost.example/acme/kiosk" },
+        {
+          max: 65515,
+          quiet: true,
+          shallow: false,
+          site: "https://githost.example/acme/kiosk",
+        },
       ),
     );
     const lines = pkts(out, true);
@@ -415,6 +480,7 @@ describe("receive", () => {
         {
           max: 65515,
           quiet: false,
+          shallow: false,
           site: "https://githost.example/acme/kiosk",
         },
       ),

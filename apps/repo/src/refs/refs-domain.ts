@@ -23,7 +23,7 @@ import type { OpenedClaims } from "@githost/lib/claims";
 import { requireService } from "@githost/lib/claims";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
-import { allows } from "../repo/can.ts";
+import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
@@ -228,7 +228,7 @@ function parseKeptExpire(body: unknown, now: number): number {
   return Math.min(before, now);
 }
 
-/** `/refs/kept`, `/refs/kept/expire`, `/refs/kept/:seq/restore`. */
+/** `/refs/kept`, `/refs/kept/expire`, `/refs/kept/:seq`, `/refs/kept/:seq/restore`. */
 async function routeKept(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -264,9 +264,16 @@ async function routeKept(
     };
     return Response.json(answer, { status: 202 });
   }
+  if (segment === undefined && routing.request.method === "DELETE") {
+    const removed = await RefsOps.removeAllKept(access, Date.now());
+    return Response.json({ removed } satisfies Refs.KeptRemoved, {
+      status: 202,
+    });
+  }
   if (segment === undefined) {
     if (routing.request.method !== "GET") return notAllowed();
-    await allows(access, "contents:read");
+    // A list of what was taken back: for whoever could put it back.
+    await can(access, "contents:write");
     const url = routing.url;
     const limit = intParam(url, "limit", MAX_PAGE) ?? MAX_PAGE;
     if (limit < 1 || limit > MAX_PAGE)
@@ -301,6 +308,17 @@ async function routeKept(
         items.length === limit && last !== undefined ? String(last.seq) : null,
     };
     return Response.json(page);
+  }
+  if (
+    /^\d+$/.test(segment) &&
+    isPathEnd(rest) &&
+    routing.request.method === "DELETE"
+  ) {
+    const name = routing.url.searchParams.get("name") ?? undefined;
+    await RefsOps.removeKept(access, Number(segment), name, Date.now());
+    return Response.json({ removed: 1 } satisfies Refs.KeptRemoved, {
+      status: 202,
+    });
   }
   const [action, end] = nextPathSegment(rest);
   if (!/^\d+$/.test(segment) || action !== "restore" || !isPathEnd(end))

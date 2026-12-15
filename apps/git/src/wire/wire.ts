@@ -101,6 +101,8 @@ export interface Commands {
   capabilities: string[];
   /** Push options (`git push -o`); empty without any. */
   options: string[];
+  /** A shallow clone's boundary commits; empty from a full clone. */
+  shallow: string[];
   /** Bytes of the request the command list used, its flush included; the pack follows. */
   consumed: number;
 }
@@ -121,6 +123,7 @@ function isCommands(v: unknown): v is Commands {
     v.commands.every(isCommand) &&
     isStrings(v.capabilities) &&
     isStrings(v.options) &&
+    isStrings(v.shallow) &&
     typeof v.consumed === "number"
   );
 }

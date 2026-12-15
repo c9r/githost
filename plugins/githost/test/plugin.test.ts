@@ -5,7 +5,7 @@
 //   node --test plugins/githost/test/*.test.ts
 
 import assert from "node:assert/strict";
-import { after, describe, test } from "node:test";
+import { after, describe, mock, test } from "node:test";
 import {
   Courier,
   type Budget,
@@ -117,7 +117,11 @@ function host(stub: Stub, session: Session, logs: string[] = []): Host {
     session: {
       messages: async () => session.transcript.map((text) => ({ text })),
     },
-    clock: { every: () => undefined, sleep },
+    clock: {
+      every: () => undefined,
+      // A wait left over once its call was answered keeps nothing alive.
+      sleep: (ms) => new Promise((r) => void setTimeout(r, ms).unref()),
+    },
     env: { get: async () => undefined },
     ui: { log: (t) => void logs.push(t) },
   };
@@ -1018,16 +1022,44 @@ void describe("metering", () => {
     assert.equal(m.waiting.length, 0);
   });
 
-  void test("however long githost is away, one report holds at most the newest turns", async () => {
+  void test("however long githost is away, nothing used is dropped or counted twice", async () => {
+    const seen = new Map<string, Turn>();
+    let mode: "down" | "lost" | "up" = "down";
     const m = new Meter(
-      () => Promise.reject(new Error("down")),
+      async (_session, turns) => {
+        if (mode === "down") throw new Error("down");
+        assert.ok(turns.length <= MAX_TURNS);
+        const models = turns.flatMap((t) => t.usage.map((u) => u.model));
+        assert.ok(new Set(models).size <= 8, "githost refuses more, whole");
+        // githost counts an id once, by what it said the first time.
+        for (const t of turns) if (!seen.has(t.turn)) seen.set(t.turn, t);
+        if (mode === "lost") throw new Error("the answer never came back");
+        return undefined;
+      },
       () => "s1",
     );
-    for (let i = 0; i < MAX_TURNS + 5; i++) {
-      m.add(used("claude-opus-5-5"), undefined);
-      await m.completed();
-    }
-    assert.equal(m.waiting.length, MAX_TURNS);
+    let went = 0;
+    const turns = async (n: number) => {
+      for (let i = 0; i < n; i++, went++) {
+        await m.started();
+        m.add(used(`m${went % 11}`), undefined);
+        await m.completed();
+      }
+    };
+    await turns(200);
+    assert.equal(m.waiting.length, MAX_TURNS + 1);
+    assert.equal(m.unreported, 200 * 6);
+    mode = "lost";
+    await turns(30);
+    mode = "down";
+    await turns(30);
+    mode = "up";
+    await m.started();
+    assert.equal(m.waiting.length, 0);
+    const counted = [...seen.values()]
+      .flatMap((t) => t.usage)
+      .reduce((sum, u) => sum + u.input_tokens, 0);
+    assert.equal(counted, 260);
   });
 
   void test("a session no runner started reports nothing, and keeps nothing", async () => {
@@ -1093,6 +1125,23 @@ void describe("the budget", () => {
     assert.equal(said.length, 1);
     assert.match(said[0] ?? "", /about \$2\.00 of your \$10\.00 is left/);
     assert.match(said[0] ?? "", /commit and push what you have/);
+  });
+
+  void test("githost away for the rest of it: the session's own count still stops it", async () => {
+    const { g, p, ask, done } = purse(100);
+    let went = 0;
+    for (; went < 300; went++) {
+      await p.meter.started();
+      if ((await ask(false)) !== undefined) break;
+      done(false, 1);
+      await p.meter.completed();
+      g.down = true;
+    }
+    assert.equal(went, 100);
+    // Back again, it hears all of it.
+    g.down = false;
+    await p.meter.started();
+    assert.equal(g.spent, 100);
   });
 
   void test("raised, it goes on, and is told again when that nears its end", async () => {
@@ -1172,6 +1221,15 @@ void describe("the budget", () => {
     await run(0.5, 4);
     g.down = true;
     assert.equal(await run(0.5), 16);
+  });
+
+  void test("by its own count too, the last cent is the last: what rounding leaves over buys nothing", async () => {
+    for (const cost of [0.1, 0.3, 0.5001, 0.7, 1.1]) {
+      const { g, run } = purse(cost * 20);
+      await run(cost, 16);
+      g.down = true;
+      assert.equal(await run(cost), 4, `at $${cost} a request`);
+    }
   });
 
   void test("githost never heard: a runner's session waits and goes on when it answers; a person's own goes on", async () => {
@@ -1380,6 +1438,114 @@ void describe("in Claude Code", () => {
       assert.equal(sent, 0);
     } finally {
       await s.close();
+    }
+  });
+
+  // Claude Code drops a hook after 10 seconds of its own time, and the request would go.
+  void test("a githost that takes calls and never answers: each request is held, never let through, and it recovers", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    try {
+      // A copy of its own: the module keeps one courier and one purse.
+      const copy = "../hooks/register.ts?silent";
+      const { register: start } = (await import(copy)) as {
+        register: typeof register;
+      };
+      const hooks = new Map<string, Hook>();
+      let step: StepHook | undefined;
+      const on = ((event: string, a: unknown, b?: unknown) => {
+        if (event === "turn.step") step = a as StepHook;
+        else hooks.set(event, (b ?? a) as Hook);
+      }) as Parameters<typeof register>[0];
+      start(on);
+      assert.ok(step !== undefined);
+
+      const silent = new Set(["session", "report_usage", "take_delivery"]);
+      const answers: Record<string, unknown> = {
+        session: {
+          session: { id: "s1", started_at: "2026-12-15T10:00:00Z" },
+        },
+        report_usage: {
+          budget: { budget_usd: 10, spent_usd: 0, headroom_usd: 10 },
+        },
+        take_delivery: { delivery: null },
+      };
+      const said: string[] = [];
+      const ticks: (() => unknown)[] = [];
+      const h: Host = {
+        mcp: {
+          call: (_server, tool) =>
+            silent.has(tool)
+              ? new Promise(() => undefined)
+              : Promise.resolve({
+                  content: [],
+                  isError: false,
+                  structuredContent: answers[tool],
+                }),
+        },
+        prompt: {
+          submit: async ({ text }) => {
+            said.push(text);
+            return {};
+          },
+        },
+        session: { messages: async () => [] },
+        env: { get: async () => "a-runner-started-this" },
+        clock: { every: (_ms, fn) => void ticks.push(fn), sleep },
+        ui: { log: () => undefined },
+      };
+      /** Lets `ms` pass, a quarter second at a time, with the plugin's own loop running. */
+      const pass = async (ms: number) => {
+        for (let t = 0; t < ms; t += 250) {
+          mock.timers.tick(250);
+          if (t % 1000 === 0) for (const tick of ticks) void tick();
+          await new Promise((r) => setImmediate(r));
+        }
+      };
+      let sent = 0;
+      async function* model(): Step {
+        sent++;
+        yield { kind: "text", index: 0, text: "…" };
+        return {};
+      }
+      /** What a request was answered with, and how long it waited. */
+      const request = async (agentId?: string) => {
+        const from = Date.now();
+        const run = step?.(h, { model: "m", agentId }, model);
+        let answer: unknown;
+        void run?.next().then((r) => {
+          answer = isObj(r.value) ? r.value.text : undefined;
+        });
+        while (answer === undefined && Date.now() - from < 12_000)
+          await pass(250);
+        for (let r = await run?.next(); r?.done === false;)
+          r = await run?.next();
+        return { answer, waited: Date.now() - from };
+      };
+
+      const next = (e: unknown) => Promise.resolve(e);
+      void hooks.get("session.start")?.(h, {}, next);
+      await pass(250);
+      // Nothing answers; then only the budget doesn't.
+      for (const hushed of [undefined, "session"]) {
+        if (hushed !== undefined) {
+          silent.delete(hushed);
+          await pass(6_000);
+        }
+        for (const agentId of [undefined, "sub"]) {
+          const { answer, waited } = await request(agentId);
+          assert.equal(answer, UNKNOWN);
+          assert.ok(waited < 9_000, `waited ${waited} ms`);
+        }
+      }
+      assert.equal(sent, 0);
+
+      silent.delete("report_usage"); // the long-poll still isn't answered
+      await pass(20_000);
+      assert.ok(said.some((t) => t.includes("go on from where you stopped")));
+      assert.equal((await request()).answer, "…");
+      assert.equal(sent, 1);
+    } finally {
+      mock.timers.reset();
     }
   });
 });

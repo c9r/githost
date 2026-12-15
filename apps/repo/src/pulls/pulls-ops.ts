@@ -5,7 +5,6 @@
 // As in issues-ops (see its header for the reason), each op is one transactionSync and takes the
 // route's can() answer as `Issues.Acting`. A pull request's issue part is edited through
 // IssuesOps.applyIssueEdit and IssuesOps.setState inside the same transaction.
-import { excerptOf } from "../events/excerpt.ts";
 import {
   readVersion,
   recordVersion,
@@ -16,6 +15,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as StoredSql from "../stored/stored-sql.ts";
+import * as DecisionsSql from "../decisions/decisions-sql.ts";
 import type * as Events from "../events/events.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
@@ -92,7 +92,7 @@ function keep(
   prior: unknown,
   reason: string,
   now: number,
-): void {
+): number {
   const kept = recordVersion(access.context.sql, PullsSql.VERSIONS_TABLE, {
     thingId,
     prior: JSON.stringify(prior),
@@ -110,6 +110,7 @@ function keep(
       { type: "pulls/sweep" },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
     );
+  return kept.version;
 }
 
 /** A timeline event on the pull's issue part, and its Repo event. */
@@ -1143,7 +1144,6 @@ function writeComments(
         path: at.path,
         line: at.line,
         inReplyTo,
-        excerpt: excerptOf(c.body),
         // How each mentioned agent hears it, for notify: {"<account id>": "now" | "send"}.
         ...(told === undefined ? {} : { reach: told }),
       },
@@ -1223,7 +1223,6 @@ function settleReview(
       pull: row.number,
       state,
       commitOid,
-      excerpt: excerptOf(body),
       ...(told === undefined ? {} : { reach: told }),
     },
     now,
@@ -1646,7 +1645,7 @@ function editReview(
     if (r.authorId !== acting.actor.accountId)
       forbidden("only the review's author can edit it");
     if (r.body !== text) {
-      keep(
+      const version = keep(
         access,
         acting,
         "review/" + String(reviewId),
@@ -1655,12 +1654,13 @@ function editReview(
         now,
       );
       PullsSql.updateReview(context.sql, reviewId, r.state, text, now);
+      DecisionsSql.renote(context.sql, number, r, text);
       IssuesOps.emit(
         access,
         acting,
         "pulls.review_edited",
         { kind: "review", id: String(reviewId) },
-        { pull: number, changes: { body: { from: r.body } } },
+        { pull: number, changes: { body: { version } } },
         now,
       );
     }
@@ -1882,7 +1882,7 @@ function editLineComment(
     )
       forbidden("only the comment's author or someone with triage access");
     if (row.body !== text) {
-      keep(
+      const version = keep(
         access,
         acting,
         "review-comment/" + String(commentId),
@@ -1902,7 +1902,7 @@ function editLineComment(
         acting,
         "pulls.review_comment_edited",
         { kind: "review-comment", id: String(commentId) },
-        { pull: row.number, changes: { body: { from: row.body } } },
+        { pull: row.number, changes: { body: { version } } },
         now,
       );
       touch(access, row.number, now);
@@ -2210,6 +2210,7 @@ function restoreVersion(
         typeof body === "string" ? body : r.body,
         now,
       );
+      if (typeof body === "string") DecisionsSql.renote(sql, number, r, body);
       decide(access, number);
       IssuesOps.emit(
         access,

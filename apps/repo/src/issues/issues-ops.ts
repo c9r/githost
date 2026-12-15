@@ -11,7 +11,9 @@
 // request's issue part), and passes its answer as `Issues.Acting`. The op decides the per-field
 // rules (an author edits their own; labels need triage) from it, inside the transaction. Mentions
 // arrive resolved to account ids, for the same reason: logins resolve through the directory.
-import { excerptOf } from "../events/excerpt.ts";
+import type { SqlStorage } from "@cloudflare/workers-types";
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
 import {
   readVersion,
   recordVersion,
@@ -124,7 +126,7 @@ function keep(
   prior: unknown,
   reason: string,
   now: number,
-): void {
+): number {
   const kept = recordVersion(access.context.sql, IssuesSql.VERSIONS_TABLE, {
     thingId,
     prior: JSON.stringify(prior),
@@ -142,6 +144,7 @@ function keep(
       { type: "issues/sweep" },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
     );
+  return kept.version;
 }
 
 /** The row of what `acting` does, or nobody's for githost's own. */
@@ -750,7 +753,7 @@ function applyIssueEdit(
       changes.title = { from: row.title };
     }
     if (body !== undefined && body !== row.body) {
-      keep(
+      const version = keep(
         access,
         acting,
         "issue/" + String(row.number) + "/body",
@@ -774,7 +777,8 @@ function applyIssueEdit(
         body,
         now,
       );
-      changes.body = { from: row.body };
+      // The version it kept, never the words: anyone who reads here reads the event.
+      changes.body = { version };
     }
     if (Object.keys(changes).length > 0)
       emit(
@@ -1001,7 +1005,6 @@ function commentOn(
       {
         issue: post.number,
         isPull: row.isPull !== 0,
-        excerpt: excerptOf(body),
         // How each mentioned agent hears it, for notify: {"<account id>": "now" | "send"}.
         ...(told === undefined ? {} : { reach: told }),
       },
@@ -1044,7 +1047,7 @@ function editComment(
     if (!isAuthor(acting, row.authorId) && !atLeast(acting, "triage"))
       forbidden("only the comment's author or someone with triage access");
     if (row.body !== body) {
-      keep(
+      const version = keep(
         access,
         acting,
         "comment/" + String(row.commentId),
@@ -1078,7 +1081,7 @@ function editComment(
         acting,
         "issues.comment_edited",
         { kind: "issue-comment", id: String(row.commentId) },
-        { issue: row.number, changes: { body: { from: row.body } } },
+        { issue: row.number, changes: { body: { version } } },
         now,
         edit.mentions,
       );
