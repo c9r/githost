@@ -1,4 +1,4 @@
-// tests/gh: gh issue create / list / view / comment / close.
+// tests/gh: gh issue create / list / view / comment / close / reopen.
 import type { GhCtx } from "./types.ts";
 
 /** The fields of an issue these checks read. */
@@ -171,6 +171,11 @@ export default async function issue(t: GhCtx) {
       );
     },
   );
+  await check("gh issue reopen: open again, its reason cleared", async () => {
+    await gina.gh(["issue", "reopen", String(n), "-R", full]);
+    const j = await rest<Issue>(`repos/${full}/issues/${n}`);
+    eq(j.state, "open", "reopened");
+  });
   await check(
     "gh issue: an outsider can neither see nor open issues",
     async () => {

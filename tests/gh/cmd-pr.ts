@@ -1,4 +1,5 @@
-// tests/gh: gh pr create (also from a fork) / list / view / checks / diff / review --approve / merge (and --auto).
+// tests/gh: gh pr create (also from a fork) / list / view / checks / diff / comment / review / merge (and --auto,
+// --disable-auto) / close.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { STEP_STALL_MS } from "../../apps/gateway/src/pulls/queue-stall.ts";
@@ -263,6 +264,49 @@ export default async function pr(t: GhCtx) {
     );
   });
   await check(
+    "gh pr comment, review --comment and --request-changes: each lands as REST shows it",
+    async () => {
+      await gina.gh(["pr", "comment", String(n), "-R", full, "-b", "From gh"]);
+      const cs = await rest<{ body: string }[]>(
+        `repos/${full}/issues/${n}/comments`,
+      );
+      expect(
+        cs.some((c) => c.body === "From gh"),
+        `comments: ${JSON.stringify(cs)}`,
+      );
+      await will.gh([
+        "pr",
+        "review",
+        String(n),
+        "-R",
+        full,
+        "--comment",
+        "-b",
+        "A note",
+      ]);
+      await will.gh([
+        "pr",
+        "review",
+        String(n),
+        "-R",
+        full,
+        "--request-changes",
+        "-b",
+        "Not yet",
+      ]);
+      // Approved again, so the merge below reads as it did.
+      await will.gh(["pr", "review", String(n), "-R", full, "--approve"]);
+      const reviews = await rest<{ state: string }[]>(
+        `repos/${full}/pulls/${n}/reviews`,
+      );
+      eq(
+        reviews.map((x) => x.state),
+        ["APPROVED", "COMMENTED", "CHANGES_REQUESTED", "APPROVED"],
+        "reviews",
+      );
+    },
+  );
+  await check(
     "gh pr merge --merge: merged, attributed to the merger",
     async () => {
       await gina.gh(["pr", "merge", String(n), "-R", full, "--merge"]);
@@ -366,6 +410,42 @@ export default async function pr(t: GhCtx) {
           (await rest<Pull>(`repos/${full}/pulls/${m}`)).merged || undefined,
         "auto-merge",
       );
+    },
+  );
+  await check(
+    "gh pr merge --disable-auto, then gh pr close: auto-merge off, the pull closed unmerged",
+    async () => {
+      git("fetch", "-q", "origin");
+      // main's workflow sleeps (the --auto check's), so the required check is still pending here.
+      branch("closeme", "e.txt", "e\n");
+      const r = await gina.gh([
+        "pr",
+        "create",
+        "-R",
+        full,
+        "-H",
+        "closeme",
+        "-B",
+        "main",
+        "-t",
+        "Close me",
+        "-b",
+        "",
+      ]);
+      const m = Number(/\/pull\/(\d+)/.exec(r.stdout)![1]);
+      await gina.gh([
+        "pr",
+        "merge",
+        String(m),
+        "-R",
+        full,
+        "--auto",
+        "--merge",
+      ]);
+      await gina.gh(["pr", "merge", String(m), "-R", full, "--disable-auto"]);
+      await gina.gh(["pr", "close", String(m), "-R", full]);
+      const j = await rest<Pull>(`repos/${full}/pulls/${m}`);
+      eq([j.state, j.merged], ["closed", false], "closed unmerged");
     },
   );
   await check(
