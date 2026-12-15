@@ -481,7 +481,7 @@ describe("reclaim", () => {
     });
   });
 
-  it("waits for a running job, and leaves a fork network's packs alone", async () => {
+  it("waits for a running job, and in a fork network rewrites only its own packs", async () => {
     const started: JobRequest[] = [];
     await repository(9204, 9, started);
     // Nine packs: a repack is due, and runs.
@@ -504,15 +504,80 @@ describe("reclaim", () => {
     await inRepo(9204, (c) => ReclaimOps.reclaim(c));
     expect(started.map((r) => r.job.kind)).toEqual(["repack", "scan"]);
 
+    // A fork: its parent's pack borrowed, listed first, holding the most unreachable bytes. The
+    // rewrite takes the fork's own pack: the borrowed one is its owner's to rewrite.
     const forked: JobRequest[] = [];
-    await repository(9205, 2, forked);
+    const [own] = await repository(9205, 1, forked);
+    if (own === undefined) throw new Error("one pack");
+    const borrowed = "r9105/1700000000000-parent.pack";
     await inRepo(9205, (c) => {
       c.storage.transactionSync(() => {
         ForksSql.setNetwork(c.sql, 7);
+        c.sql.exec("UPDATE packs SET seq = seq + 1");
+        c.sql.exec(
+          "INSERT INTO packs (seq, key, objects, bytes, duplicates, agent, at) VALUES (1, ?, 10, 1000, 0, 'acme', 1)",
+          borrowed,
+        );
+        PacksSql.replaceLive(
+          c.sql,
+          [
+            {
+              key: borrowed,
+              bytes: 1000,
+              live: 0,
+              unreachable: 1000,
+              duplicates: 0,
+            },
+            {
+              key: own,
+              bytes: 1000,
+              live: 900,
+              unreachable: 100,
+              duplicates: 0,
+            },
+          ],
+          1,
+        );
       });
     });
     await step(9205);
-    expect(forked).toHaveLength(0);
+    expect(rewriteOf(forked[0]).pack).toBe(own);
+    expect(forked[0]?.scope.keys).toEqual([borrowed, own]);
+
+    // Only the borrowed pack holds unreachable bytes: a scan, never its rewrite.
+    const alone: JobRequest[] = [];
+    const [mine] = await repository(9207, 1, alone);
+    if (mine === undefined) throw new Error("one pack");
+    await inRepo(9207, (c) => {
+      c.storage.transactionSync(() => {
+        ForksSql.setNetwork(c.sql, 8);
+        c.sql.exec(
+          "INSERT INTO packs (key, objects, bytes, duplicates, agent, at) VALUES ('r9105/old.pack', 10, 1000, 0, 'acme', 1)",
+        );
+        PacksSql.replaceLive(
+          c.sql,
+          [
+            {
+              key: "r9105/old.pack",
+              bytes: 1000,
+              live: 0,
+              unreachable: 1000,
+              duplicates: 0,
+            },
+            {
+              key: mine,
+              bytes: 1000,
+              live: 1000,
+              unreachable: 0,
+              duplicates: 0,
+            },
+          ],
+          1,
+        );
+      });
+    });
+    await step(9207);
+    expect(alone.map((r) => r.job.kind)).toEqual(["scan"]);
   });
 
   it("scans once kept tips expire", async () => {
