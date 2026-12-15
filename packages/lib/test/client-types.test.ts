@@ -14,6 +14,7 @@ const SRC = new URL("../src/", import.meta.url);
 /** The modules a client (web, a browser) may import. */
 const CLIENT_MODULES = [
   "bytes.ts",
+  "client-ip.ts",
   "http-error.ts",
   "domain-fetch.ts",
   "claims.ts",

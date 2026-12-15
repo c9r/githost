@@ -1,18 +1,4 @@
-// The mcp Worker, before its port: a placeholder its port owner replaces (system-design.md,
-// "Who"). It exports what config/workers.ts says it defines, so its config builds and the
-// binding check can read it, and it answers 503 to everything.
-import { DurableObject } from "cloudflare:workers";
-
-const NOT_PORTED = "githost-mcp isn't ported yet\n";
-
-export class SessionDomain extends DurableObject {
-  override fetch(): Response {
-    return new Response(NOT_PORTED, { status: 503 });
-  }
-}
-
-export default {
-  fetch(): Response {
-    return new Response(NOT_PORTED, { status: 503 });
-  },
-};
+// The mcp Worker (program design/mcp.md): githost's MCP endpoint on its own host. It exports what
+// config/workers.ts says it defines (SessionDomain) and its WorkerEntrypoint as the default.
+export { SessionDomain } from "./session/session-domain.ts";
+export { McpService as default } from "./service.ts";

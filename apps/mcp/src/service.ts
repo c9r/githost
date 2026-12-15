@@ -1,0 +1,95 @@
+// mcp's service scope (backend-service): every public route is here, since none enters a Domain by
+// its path; /mcp reaches SessionDomain through its client. routes.ts MCP_ROUTES lists them, with
+// what each accepts and its bound.
+import { WorkerEntrypoint } from "cloudflare:workers";
+import { HttpError } from "@githost/lib/http-error";
+import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
+import type { Bindings, Env } from "./cloudflare.ts";
+import { getProtectedResource } from "./metadata/metadata.ts";
+import { postMcp } from "./transport/transport-ops.ts";
+
+type McpRouting = Routing<Bindings>;
+
+const notFound = (): never => {
+  throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+};
+
+/**
+ * @route /mcp
+ */
+async function routeMcp(routing: McpRouting): Promise<Response> {
+  if (!isPathEnd(routing.path)) return notFound();
+  if (routing.request.method === "POST")
+    return await postMcp(routing.env, routing.request, routing.url);
+  // GET (an SSE stream) and DELETE (ending a session) aren't offered: plain JSON, sessions expire.
+  return new Response(
+    JSON.stringify({
+      error:
+        "githost's MCP server takes POST only (Streamable HTTP, JSON responses)",
+    }),
+    {
+      status: 405,
+      headers: { allow: "POST", "content-type": "application/json" },
+    },
+  );
+}
+
+/**
+ * @route /.well-known
+ */
+function routeWellKnown(routing: McpRouting): Response {
+  const [segment, path] = nextPathSegment(routing.path);
+  if (segment !== "oauth-protected-resource") return notFound();
+  const [rest, end] = nextPathSegment(path);
+  if (!(rest === undefined || (rest === "mcp" && isPathEnd(end))))
+    return notFound();
+  if (routing.request.method !== "GET")
+    throw new HttpError({
+      status: 405,
+      type: "method",
+      message: "use GET",
+    });
+  return getProtectedResource(routing.env, routing.url);
+}
+
+/**
+ * @route /
+ */
+async function routeMcpService(routing: McpRouting): Promise<Response> {
+  const [segment, path] = nextPathSegment(routing.path);
+  switch (segment) {
+    case "mcp":
+      return await routeMcp({ ...routing, path });
+    case ".well-known":
+      return routeWellKnown({ ...routing, path });
+    default:
+      return notFound();
+  }
+}
+
+/** One request to mcp's host, `env` its bindings: what the entrypoint runs, and what tests call. */
+async function handleMcpRequest(
+  request: Request,
+  env: Bindings,
+): Promise<Response> {
+  const url = new URL(request.url);
+  try {
+    return await routeMcpService({ env, url, path: url.pathname, request });
+  } catch (error) {
+    if (!(error instanceof HttpError) || error.status === 500)
+      console.error(error);
+    return toHttpErrorResponse(error);
+  } finally {
+    // An unread body holds resources whether the route answered or threw.
+    if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
+  }
+}
+
+class McpService extends WorkerEntrypoint<Env> {
+  override async fetch(request: Request): Promise<Response> {
+    return await handleMcpRequest(request, this.env);
+  }
+}
+
+export { McpService, handleMcpRequest };

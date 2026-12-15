@@ -15,6 +15,7 @@
   "files": [
     "uses.ts",
     "../../src/bytes.ts",
+    "../../src/client-ip.ts",
     "../../src/http-error.ts",
     "../../src/domain-fetch.ts",
     "../../src/claims.ts",

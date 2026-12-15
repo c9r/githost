@@ -1,0 +1,469 @@
+// `POST /mcp` (program design/mcp.md): one JSON-RPC request, authenticated once. In order:
+// - refusals that need no one: the Origin and Host (403), no bearer (401, after charging the
+//   address), the body's content type, size and shape, notifications (202), the protocol revision;
+// - the caller (caller-ops.ts): the seal cache, or the address's shed and auth's verify;
+// - the session, when the request names one: SessionDomain's read, 404 when it isn't this
+//   caller's (a session never authenticates; the bearer did);
+// - the method. tools/call runs the tool with its client calls signed S(mcp, purpose) on the seal,
+//   and a Domain's 401 `grant-stale` re-verifies once and retries once.
+//
+// Subrequests: the limiter, auth (≤), the session (≤), the tool's bound, and on grant-stale one
+// verify and one retried call (routes.ts MCP_FIXED_CALLS).
+import { statusOf } from "@githost/lib/domain-fetch";
+import { HttpError } from "@githost/lib/http-error";
+import type { Meter } from "@githost/lib/ratelimit";
+import {
+  authenticate,
+  reverify,
+  type CallerRequest,
+} from "../caller/caller-ops.ts";
+import { bearerOf, isConnector, type Caller } from "../caller/caller.ts";
+import { chargeAddress, ANON_PERIOD_S } from "../caller/shed.ts";
+import { serviceClaim } from "../claims/service-claims.ts";
+import type { Bindings } from "../cloudflare.ts";
+import { publicOrigin, wwwAuthenticate } from "../metadata/metadata.ts";
+import * as SessionClient from "../session/session-client.ts";
+import * as Session from "../session/session.ts";
+import { ALL_TOOLS, describe, toolsFor } from "../tools/tools.ts";
+import { failed, type Tool, type ToolContext } from "../tools/tool.ts";
+import { viewAt, viewResources, VIEW_MIME, VIEW_META } from "../ui/ui.ts";
+import {
+  CAPS_META,
+  CONNECTOR_INSTRUCTIONS,
+  DRAWS_VIEWS,
+  INSTRUCTIONS,
+  LEGACY,
+  SERVER_INFO_META,
+  SUPPORTED,
+  advertisesUi,
+  isRecord,
+  json,
+  logAdvertised,
+  readMessage,
+  refusedOrigin,
+  rpcError,
+  serverInfo,
+  versionOf,
+  type RpcId,
+  type RpcRequest,
+} from "./transport.ts";
+
+/** The header a 2025 client sends its session id back in. */
+const SESSION_HEADER = "mcp-session-id";
+
+/** A 401 that says where to sign in (RFC 9728). */
+function unauthorized(
+  env: Bindings,
+  url: URL,
+  id: RpcId | null,
+  message: string,
+): Response {
+  const r = rpcError(401, id, -32001, message);
+  r.headers.set("www-authenticate", wwwAuthenticate(env, url));
+  return r;
+}
+
+/** A 429: shed, or auth's meter refused. */
+function limited(id: RpcId | null, retryAfter: number): Response {
+  const r = rpcError(429, id, -32029, "rate limited: try again later");
+  r.headers.set("retry-after", String(retryAfter));
+  return r;
+}
+
+/** The meter auth charges on a verify: the tool calls and listings, as the gateway's limited() did. */
+function meterOf(rpc: RpcRequest): Meter | null {
+  if (rpc.method === "tools/list")
+    return { resource: "core", cost: 1, write: false, conditional: false };
+  if (rpc.method !== "tools/call") return null;
+  const name = rpc.params.name;
+  const tool = ALL_TOOLS.find((t) => t.name === name);
+  return {
+    resource: "core",
+    cost: 1,
+    write: tool?.write ?? false,
+    conditional: false,
+  };
+}
+
+/** What one request carries through its method: who, and what it said. */
+interface McpCall {
+  readonly env: Bindings;
+  readonly url: URL;
+  readonly credential: string;
+  readonly caller: Caller;
+  readonly rpc: RpcRequest;
+  readonly modern: boolean;
+  readonly session: Session.Val | undefined;
+  readonly req: CallerRequest;
+}
+
+/** A successful answer: 2026's carries its resultType and the server's info. */
+function ok(
+  call: McpCall,
+  result: Readonly<Record<string, unknown>>,
+): Response {
+  return json(200, {
+    jsonrpc: "2.0",
+    id: call.rpc.id,
+    result: call.modern
+      ? {
+          resultType: "complete",
+          ...result,
+          _meta: {
+            [SERVER_INFO_META]: serverInfo(publicOrigin(call.env, call.url)),
+          },
+        }
+      : result,
+  });
+}
+
+function methodNotFound(call: McpCall): Response {
+  return rpcError(
+    call.modern ? 404 : 200,
+    call.rpc.id,
+    -32601,
+    "method not found: " + call.rpc.method,
+  );
+}
+
+/** mcp's service claim for its own session, on the caller's seal. */
+async function sessionAccess(
+  call: Pick<McpCall, "env" | "caller" | "req">,
+): Promise<Session.DomainAccess> {
+  return {
+    SessionDomain: call.env.SessionDomain,
+    token: await serviceClaim(
+      call.env.SERVICE_KEYS,
+      {
+        callee: "mcp",
+        purpose: "session",
+        acting: { kind: "on", seal: call.caller.seal },
+        rid: call.req.rid,
+      },
+      call.req.now,
+    ),
+  };
+}
+
+/** Whether this request's client draws views: its 2026 `_meta` says so, or its 2025 session did. */
+function drawsViews(call: McpCall): boolean {
+  return (
+    advertisesUi(call.rpc.meta[CAPS_META]) ||
+    (call.session?.drawsViews ?? false)
+  );
+}
+
+/** The host commit emails are under: the public origin's hostname, or `localhost` without one. */
+function noreplyHost(env: Bindings): string {
+  try {
+    return new URL(env.PUBLIC_ORIGIN).hostname.toLowerCase();
+  } catch {
+    return "localhost";
+  }
+}
+
+/**
+ * @route POST /mcp initialize
+ */
+async function initialize(call: McpCall): Promise<Response> {
+  const connector = isConnector(call.caller.principal);
+  const { principal } = call.caller;
+  // An agent's own token gets its git identity in the instructions (the gateway's gitIdentity:
+  // `<id>+<login>@noreply.<host>`, a scoped agent's `/` as `.`), from the seal at no call.
+  const said = connector
+    ? CONNECTOR_INSTRUCTIONS
+    : INSTRUCTIONS +
+      " Commit as " +
+      principal.login +
+      " <" +
+      String(principal.id) +
+      "+" +
+      principal.login.replace(/\//g, ".") +
+      "@noreply." +
+      noreplyHost(call.env) +
+      ">: set git's user.name and user.email to these in every clone you push from, so your commits are attributed to you.";
+  const askedRaw = call.rpc.params.protocolVersion;
+  const asked = typeof askedRaw === "string" ? askedRaw : "";
+  const answer = ok(call, {
+    protocolVersion: LEGACY.includes(asked) ? asked : LEGACY[0],
+    capabilities: connector
+      ? { tools: { listChanged: false }, resources: {} }
+      : { tools: { listChanged: false } },
+    serverInfo: serverInfo(publicOrigin(call.env, call.url)),
+    instructions: said,
+  });
+  // A person's connection only (an agent's token never gets one, as today): what its client
+  // advertised, kept in a session whose random id it sends back on every request.
+  if (!connector) return answer;
+  const client = isRecord(call.rpc.params.clientInfo)
+    ? call.rpc.params.clientInfo
+    : {};
+  const clientName = typeof client.name === "string" ? client.name : "";
+  const sessionId = Session.newSessionId();
+  // One call: the session's construction.
+  await SessionClient.open(
+    await sessionAccess(call),
+    { sessionId },
+    {
+      clientName: clientName.slice(0, Session.MAX_CLIENT_NAME),
+      drawsViews:
+        advertisesUi(call.rpc.params.capabilities) ||
+        DRAWS_VIEWS.has(clientName),
+    },
+  );
+  answer.headers.set(SESSION_HEADER, sessionId);
+  return answer;
+}
+
+/**
+ * The refusal a Domain's client threw: lib's HttpError, which repo's and auth's clients both build
+ * from the answer (fromHttpErrorResponse), with a status in 400–599. Anything else is a bug.
+ */
+function refusalOf(error: unknown): HttpError | undefined {
+  return error instanceof HttpError && statusOf(error) !== undefined
+    ? error
+    : undefined;
+}
+
+/** A Domain's 401 that says the seal's grant version is older than the agent's grant. */
+function isGrantStale(error: unknown): boolean {
+  const refusal = refusalOf(error);
+  return refusal?.status === 401 && refusal.type === "grant-stale";
+}
+
+/** Thrown when a credential that verified in this request is refused on its re-verify. */
+class Reverified extends Error {
+  readonly outcome: "refused" | "limited";
+  constructor(outcome: "refused" | "limited") {
+    super("re-verify " + outcome);
+    this.name = "Reverified";
+    this.outcome = outcome;
+  }
+}
+
+/**
+ * The tool's context: its one way to call a Domain, signing S(mcp, purpose) on the seal. A
+ * `grant-stale` refusal forgets the seal, re-verifies once and retries the call once; a second
+ * one, from any call of this tool, is thrown.
+ */
+function toolContext(call: McpCall, tool: Tool): ToolContext {
+  let seal = call.caller.seal;
+  let current = call.caller;
+  let reverified = false;
+  const attempt = async <T>(
+    callee: Parameters<ToolContext["call"]>[0],
+    fn: (token: string) => Promise<T>,
+  ): Promise<T> =>
+    await fn(
+      await serviceClaim(
+        call.env.SERVICE_KEYS,
+        {
+          callee,
+          purpose: tool.purpose,
+          acting: { kind: "on", seal },
+          rid: call.req.rid,
+        },
+        Date.now(),
+      ),
+    );
+  return {
+    bindings: call.env,
+    principal: call.caller.principal,
+    links: publicOrigin(call.env, call.url),
+    async call(callee, fn) {
+      try {
+        return await attempt(callee, fn);
+      } catch (error) {
+        if (!isGrantStale(error) || reverified) throw error;
+        reverified = true;
+        const again = await reverify(call.env, call.credential, current, {
+          ...call.req,
+          now: Date.now(),
+        });
+        if (again.kind !== "caller") throw new Reverified(again.kind);
+        current = again.caller;
+        seal = again.caller.seal;
+        return await attempt(callee, fn);
+      }
+    },
+  };
+}
+
+/**
+ * @route POST /mcp tools/call
+ */
+async function callTool(call: McpCall): Promise<Response> {
+  const nameRaw = call.rpc.params.name;
+  const name = typeof nameRaw === "string" ? nameRaw : "";
+  const connector = isConnector(call.caller.principal);
+  const tool = toolsFor(connector, connector && drawsViews(call)).find(
+    (t) => t.name === name,
+  );
+  if (tool === undefined)
+    return rpcError(
+      200,
+      call.rpc.id,
+      -32602,
+      "unknown tool: " + (name !== "" ? name : "(none)"),
+    );
+  const args = isRecord(call.rpc.params.arguments)
+    ? call.rpc.params.arguments
+    : {};
+  try {
+    return ok(call, { ...(await tool.handler(args, toolContext(call, tool))) });
+  } catch (error) {
+    if (error instanceof Reverified)
+      return error.outcome === "refused"
+        ? unauthorized(call.env, call.url, call.rpc.id, "bad credentials")
+        : limited(call.rpc.id, ANON_PERIOD_S);
+    if (isGrantStale(error))
+      return rpcError(
+        200,
+        call.rpc.id,
+        -32003,
+        "your access changed while this call ran: call the tool again",
+        { type: "grant-stale" },
+      );
+    // A Domain's refusal (an unavailable one included) is the tool's answer, for the model to act on.
+    const refusal = refusalOf(error);
+    if (refusal !== undefined)
+      return ok(call, {
+        ...failed(refusal.status, refusal.type, refusal.message, tool.name),
+      });
+    throw error;
+  }
+}
+
+/**
+ * @route POST /mcp resources/list, resources/read
+ */
+function resources(call: McpCall): Response {
+  // The views' pages: static, the same for everyone, for a person's connection that draws views.
+  if (!isConnector(call.caller.principal) || !drawsViews(call))
+    return methodNotFound(call);
+  if (call.rpc.method === "resources/list")
+    return ok(call, { resources: viewResources() });
+  const uriRaw = call.rpc.params.uri;
+  const uri = typeof uriRaw === "string" ? uriRaw : "";
+  const view = viewAt(uri);
+  if (view === undefined)
+    return rpcError(200, call.rpc.id, -32002, "resource not found: " + uri);
+  return ok(call, {
+    contents: [{ uri, mimeType: VIEW_MIME, text: view.text, _meta: VIEW_META }],
+  });
+}
+
+/** The method, for a request whose caller and session are known. */
+async function dispatch(call: McpCall): Promise<Response> {
+  const connector = isConnector(call.caller.principal);
+  switch (call.rpc.method) {
+    case "initialize":
+      return await initialize(call);
+    case "server/discover":
+      return ok(call, {
+        supportedVersions: SUPPORTED,
+        capabilities: connector ? { tools: {}, resources: {} } : { tools: {} },
+        instructions: connector ? CONNECTOR_INSTRUCTIONS : INSTRUCTIONS,
+        ttlMs: 3_600_000,
+        cacheScope: "public",
+      });
+    case "ping":
+      return ok(call, {});
+    case "tools/list":
+      return ok(call, {
+        tools: toolsFor(connector, connector && drawsViews(call)).map(describe),
+        ...(call.modern ? { ttlMs: 300_000, cacheScope: "private" } : {}),
+      });
+    case "tools/call":
+      return await callTool(call);
+    case "resources/list":
+    case "resources/read":
+      return resources(call);
+    default:
+      return methodNotFound(call);
+  }
+}
+
+/** The session the request names, read for this caller; a Response when it names none of theirs. */
+async function sessionOf(
+  call: Omit<McpCall, "session">,
+  request: Request,
+): Promise<Session.Val | undefined | Response> {
+  const id = request.headers.get(SESSION_HEADER);
+  if (id === null || call.rpc.method === "initialize") return undefined;
+  const gone = rpcError(
+    404,
+    call.rpc.id,
+    -32001,
+    "session not found: initialize again",
+  );
+  if (!Session.isSessionId(id)) return gone;
+  try {
+    // One call: the session's read, which also marks it used.
+    return await SessionClient.seen(await sessionAccess(call), {
+      sessionId: id,
+    });
+  } catch (error) {
+    if (statusOf(error) === 404) return gone;
+    throw error;
+  }
+}
+
+/**
+ * @route POST /mcp
+ */
+async function postMcp(
+  env: Bindings,
+  request: Request,
+  url: URL,
+): Promise<Response> {
+  const refused = refusedOrigin(request, env, url);
+  if (refused !== null) return rpcError(403, null, -32600, refused);
+  const ip = request.headers.get("cf-connecting-ip");
+  // Credentials come only in Authorization: a session cookie never reaches a tool (no cross-site
+  // writes through a signed-in browser).
+  const credential = bearerOf(request.headers.get("authorization"));
+  if (credential === undefined) {
+    // No credential is one that hasn't verified: the address is charged (the limiter, one call).
+    if (!(await chargeAddress(env.AnonLimiter, ip)))
+      return limited(null, ANON_PERIOD_S);
+    return unauthorized(
+      env,
+      url,
+      null,
+      "authentication required: send your githost token as Authorization: Bearer <token>",
+    );
+  }
+  // The body: the request's own stream, read once.
+  const rpc = await readMessage(request);
+  if (rpc instanceof Response) return rpc;
+  logAdvertised(rpc);
+  const version = versionOf(request, rpc);
+  if (version instanceof Response) return version;
+  const req: CallerRequest = {
+    ip,
+    rid: request.headers.get("cf-ray") ?? crypto.randomUUID(),
+    meter: meterOf(rpc),
+    now: Date.now(),
+  };
+  // The limiter and, on a miss, auth: who is asking, once.
+  const who = await authenticate(env, credential, req);
+  if (who.kind === "refused")
+    return unauthorized(env, url, rpc.id, "bad credentials");
+  if (who.kind === "limited") return limited(rpc.id, who.retryAfter);
+  const base = {
+    env,
+    url,
+    credential,
+    caller: who.caller,
+    rpc,
+    modern: version.modern,
+    req,
+  };
+  // The session, when the request names one: SessionDomain, one call.
+  const session = await sessionOf(base, request);
+  if (session instanceof Response) return session;
+  return await dispatch({ ...base, session });
+}
+
+export { postMcp };

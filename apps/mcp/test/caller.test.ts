@@ -1,0 +1,175 @@
+// Authentication, once per request (design/mcp.md): the 401 and the resource metadata it names,
+// the seal cache, the shed with a fresh random credential each time, and a Domain's grant-stale
+// re-verified once and never more.
+import { describe, expect, it } from "vitest";
+import { handleMcpRequest } from "../src/service.ts";
+import { fakeWorld, newToken } from "./fakes.ts";
+import { at, callTool, ORIGIN, rpc } from "./rpc.ts";
+
+const WWW_AUTHENTICATE =
+  'Bearer realm="githost", resource_metadata="http://localhost:7800/.well-known/oauth-protected-resource/mcp", scope="mcp"';
+
+const GRANT_STALE = {
+  status: 401,
+  body: { type: "grant-stale", message: "The seal's grant version is older" },
+};
+
+const THREADS = { status: 200, body: { threads: [], next: null } };
+
+describe("the 401 and the metadata", () => {
+  it("no Authorization is 401 with the WWW-Authenticate claude.ai starts its flow from", async () => {
+    const w = fakeWorld();
+    const r = await rpc(w, { token: null, method: "tools/list" });
+    expect([
+      r.status,
+      r.headers.get("www-authenticate"),
+      at(r.body, "error", "code"),
+    ]).toEqual([401, WWW_AUTHENTICATE, -32001]);
+    expect(w.authCalls()).toHaveLength(0);
+  });
+
+  it("ignores cookies: a cookie alone is no credential", async () => {
+    const w = fakeWorld();
+    const r = await rpc(w, {
+      token: null,
+      method: "tools/list",
+      headers: { cookie: "gs_101_secret" },
+    });
+    expect(r.status).toBe(401);
+    expect(w.authCalls()).toHaveLength(0);
+  });
+
+  it("a credential auth refuses is 401 with the same header", async () => {
+    const w = fakeWorld();
+    const r = await rpc(w, { token: newToken("p", 999), method: "tools/list" });
+    expect([r.status, r.headers.get("www-authenticate")]).toEqual([
+      401,
+      WWW_AUTHENTICATE,
+    ]);
+    expect(w.authCalls()).toHaveLength(1);
+  });
+
+  it("serves the protected resource's metadata at both paths, naming auth's server", async () => {
+    const w = fakeWorld();
+    for (const path of [
+      "/.well-known/oauth-protected-resource",
+      "/.well-known/oauth-protected-resource/mcp",
+    ]) {
+      const r = await handleMcpRequest(new Request(ORIGIN + path), w.bindings);
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({
+        resource: "http://localhost:7800/mcp",
+        authorization_servers: ["http://localhost:7800"],
+        scopes_supported: ["mcp", "offline_access"],
+        bearer_methods_supported: ["header"],
+        resource_name: "githost",
+      });
+    }
+    const other = await handleMcpRequest(
+      new Request(ORIGIN + "/.well-known/oauth-protected-resource/x"),
+      w.bindings,
+    );
+    expect(other.status).toBe(404);
+  });
+});
+
+describe("the seal cache", () => {
+  it("verifies a credential once, then serves its seal from the cache", async () => {
+    const w = fakeWorld();
+    const token = w.accounts.person.token;
+    for (let i = 0; i < 3; i++)
+      expect((await rpc(w, { token, method: "tools/list" })).status).toBe(200);
+    const verifies = w.authCalls();
+    expect(verifies).toHaveLength(1);
+    // The seal is asked for the Workers this request may call: mcp itself and repo.
+    expect(at(verifies[0]?.body, "aud")).toEqual(["mcp", "repo"]);
+    expect(at(verifies[0]?.body, "credential")).toBe(token);
+    // The miss was charged to the address; the hits to the credential's own bucket.
+    expect(w.anon.keys).toEqual(["anon:203.0.113.7"]);
+    expect(w.credentials.keys).toHaveLength(2);
+    expect(w.credentials.keys[0]).toMatch(/^cred:seal:/);
+  });
+
+  it("asks auth with S(mcp, verify), the credential in the body and the meter of a tool call", async () => {
+    const w = fakeWorld({ inbox: () => THREADS });
+    await callTool(w, w.accounts.agent.token, "read_notification", { id: "7" });
+    expect(at(w.authCalls()[0]?.body, "meter")).toEqual({
+      resource: "core",
+      cost: 1,
+      write: true,
+      conditional: false,
+    });
+  });
+});
+
+describe("the shed", () => {
+  it("charges a fresh random credential to the address each time, and asks auth nothing once it's over", async () => {
+    const w = fakeWorld({ anonAllow: 3 });
+    const statuses: number[] = [];
+    for (let i = 0; i < 5; i++)
+      statuses.push(
+        (await rpc(w, { token: newToken("p", 101), method: "tools/list" }))
+          .status,
+      );
+    expect(statuses).toEqual([401, 401, 401, 429, 429]);
+    expect(w.anon.keys).toEqual(Array<string>(5).fill("anon:203.0.113.7"));
+    // No random credential earned a bucket of its own.
+    expect(w.credentials.keys).toEqual([]);
+    expect(w.authCalls()).toHaveLength(3);
+    const over = await rpc(w, {
+      token: newToken("p", 101),
+      method: "tools/list",
+    });
+    expect([over.status, over.headers.get("retry-after")]).toEqual([429, "60"]);
+  });
+
+  it("counts an IPv6 address by its /64", async () => {
+    const w = fakeWorld();
+    await rpc(w, { token: null, method: "ping", ip: "2001:db8:0:1:aaaa::1" });
+    expect(w.anon.keys).toEqual(["anon:2001:db8:0:1::/64"]);
+  });
+
+  it("sheds a verified credential on its own bucket", async () => {
+    const w = fakeWorld({ credentialAllow: 1 });
+    const token = w.accounts.person.token;
+    const statuses: number[] = [];
+    for (let i = 0; i < 3; i++)
+      statuses.push((await rpc(w, { token, method: "ping" })).status);
+    expect(statuses).toEqual([200, 200, 429]);
+  });
+});
+
+describe("grant-stale", () => {
+  it("forgets the seal, re-verifies once and retries the call once", async () => {
+    let calls = 0;
+    const w = fakeWorld({
+      inbox: () => (++calls === 1 ? GRANT_STALE : THREADS),
+    });
+    const r = await callTool(w, w.accounts.agent.token, "notifications", {});
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      threads: [],
+      next: false,
+    });
+    expect(w.authCalls()).toHaveLength(2);
+    expect(w.repoCalls()).toHaveLength(2);
+    // The retry carried a claim on the new seal, not the forgotten one.
+    const [first, second] = w.repoCalls();
+    expect(first?.authorization).not.toBe(second?.authorization);
+    // The next request uses the re-verified seal from the cache.
+    await rpc(w, { token: w.accounts.agent.token, method: "ping" });
+    expect(w.authCalls()).toHaveLength(2);
+  });
+
+  it("returns a second grant-stale as an MCP error, without asking again", async () => {
+    const w = fakeWorld({ inbox: () => GRANT_STALE });
+    const r = await callTool(w, w.accounts.agent.token, "watches", {});
+    expect([
+      r.status,
+      at(r.body, "error", "code"),
+      at(r.body, "error", "data", "type"),
+    ]).toEqual([200, -32003, "grant-stale"]);
+    expect(w.authCalls()).toHaveLength(2);
+    expect(w.repoCalls()).toHaveLength(2);
+  });
+});
