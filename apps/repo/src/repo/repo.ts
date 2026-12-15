@@ -114,6 +114,8 @@ interface RepoView {
   readonly empty: boolean;
   /** The protected ref patterns, in the order they were protected (our `protected_refs`). */
   readonly protectedRefs: readonly string[];
+  /** Open pull requests (the header's count): one aggregate over the issues table. */
+  readonly openPulls: number;
 }
 
 /** PATCH / takes any of these. */

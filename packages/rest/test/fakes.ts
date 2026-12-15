@@ -377,7 +377,13 @@ export const SECRET_ERROR = new HttpError({
 const repoViews = new Map<number, RepoView>([
   [
     WEB,
-    { repo: repoFixture, permission: "write", empty: false, protectedRefs: [] },
+    {
+      repo: repoFixture,
+      permission: "write",
+      empty: false,
+      protectedRefs: [],
+      openPulls: 0,
+    },
   ],
 ]);
 
