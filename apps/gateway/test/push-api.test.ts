@@ -3,7 +3,7 @@ import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { Inbox } from "../src/events/inbox";
 import { queuePushes, drainPushes, type Settled } from "../src/events/channels";
-import { isMuted } from "../src/events/mutes";
+import { isMuted, MAX_MUTES } from "../src/events/mutes";
 
 const ADMIN = {
   authorization: "Bearer test-admin",
@@ -302,6 +302,64 @@ describe("mutes", () => {
     expect(
       await (await call(as, "GET", "/user/mutes")).json<unknown[]>(),
     ).toHaveLength(1);
+  });
+
+  it("at most MAX_MUTES at write; GET /user/mutes pages them with their total", async () => {
+    const as = await person("pa-max");
+    for (const name of ["pa-max-a", "pa-max-b"]) {
+      const made = await SELF.fetch("http://h/acceptance/repos", {
+        method: "POST",
+        headers: ADMIN,
+        body: JSON.stringify({ name, writers: [], readers: ["pa-max"] }),
+      });
+      expect(made.status).toBe(201);
+    }
+    // One short of the cap, written straight to the Inbox DO.
+    await runInDurableObject(inbox("pa-max"), (_: Inbox, state) => {
+      for (let i = 0; i < MAX_MUTES - 1; i++)
+        state.storage.sql.exec(
+          "INSERT INTO mutes (kind, target, repo_name, label, created_at) VALUES ('thread', ?, 'acme/many', ?, ?)",
+          `acme/many|Issue|${i}`,
+          `Many ${i}`,
+          i + 1,
+        );
+    });
+    const put = (repo: string) =>
+      call(as, "PUT", `/repos/acceptance/${repo}/subscription`, {
+        ignored: true,
+      });
+    // The last one fits; a new one past it is refused, saying why; muting again is still fine.
+    expect((await put("pa-max-a")).status).toBe(200);
+    const refused = await put("pa-max-b");
+    expect(refused.status).toBe(422);
+    expect((await refused.json<{ message: string }>()).message).toContain(
+      `at most ${MAX_MUTES} mutes`,
+    );
+    expect((await put("pa-max-a")).status).toBe(200);
+
+    // Pages of 100, newest first, with the true total and GitHub's Link.
+    const first = await call(as, "GET", "/user/mutes?per_page=100");
+    const items = await first.json<{ target: string }[]>();
+    expect(items).toHaveLength(100);
+    expect(items[0]?.target).toBe("acceptance/pa-max-a");
+    expect(first.headers.get("x-total-count")).toBe(String(MAX_MUTES));
+    expect(first.headers.get("link")).toContain('rel="last"');
+    const last = await call(as, "GET", "/user/mutes?per_page=100&page=10");
+    expect(await last.json<unknown[]>()).toHaveLength(100);
+    expect(last.headers.get("link")).not.toContain('rel="next"');
+    const past = await call(as, "GET", "/user/mutes?per_page=100&page=11");
+    expect(await past.json<unknown[]>()).toHaveLength(0);
+    // Unmuting one makes room for the refused one.
+    expect(
+      (
+        await call(
+          as,
+          "DELETE",
+          `/user/mutes?${new URLSearchParams({ kind: "thread", target: "acme/many|Issue|0" }).toString()}`,
+        )
+      ).status,
+    ).toBe(204);
+    expect((await put("pa-max-b")).status).toBe(200);
   });
 
   it("a repository's subscription, in GitHub's shape", async () => {

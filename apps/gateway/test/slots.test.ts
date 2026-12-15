@@ -962,7 +962,7 @@ describe("slots with mutes and the people channels (events/mutes.ts, channels.ts
       );
     });
     const m = await stub.setRepoMute("ACME/Web", true);
-    expect(m?.target).toBe("acme/web");
+    expect(m !== "full" ? m?.target : m).toBe("acme/web");
     await run((sql) =>
       expect(sql.exec("SELECT 1 FROM slots").toArray()).toEqual([]),
     );

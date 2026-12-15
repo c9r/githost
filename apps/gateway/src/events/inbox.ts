@@ -83,7 +83,15 @@ import stats0001 from "../../migrations/stats/0001-counts.sql";
 import kinds0001 from "../../migrations/kinds/0001-inbox.sql";
 import { readStats, type StatsHour } from "./stats";
 import { markViewing } from "../push/presence";
-import { getMute, isMuted, mute, mutes, unmute, type Mute } from "./mutes";
+import {
+  getMute,
+  isMuted,
+  mute,
+  mutesPage,
+  unmute,
+  type Mute,
+  type MutePage,
+} from "./mutes";
 import { drainPushes, queuePushes } from "./channels";
 import {
   CHANNELS,
@@ -781,9 +789,13 @@ export class Inbox extends CountedDurableObject<Env> {
     return removeDevice(this.sql, id);
   }
 
-  /** What this principal muted, newest first (Settings › Notifications). */
-  mutes(): Mute[] {
-    return mutes(this.sql);
+  /** A page of what this principal muted, newest first, and the total (Settings › Notifications). */
+  mutes(
+    offset: number,
+    limit: number,
+    repos: readonly string[] | undefined,
+  ): MutePage {
+    return mutesPage(this.sql, offset, limit, repos);
   }
 
   /** A thread's key and repository (its mute's target), if it's this principal's. */
@@ -809,11 +821,11 @@ export class Inbox extends CountedDurableObject<Env> {
       : undefined;
   }
 
-  /** Mute or unmute a thread's subject; undefined: no such thread. */
+  /** Mute or unmute a thread's subject; undefined: no such thread; "full": past MAX_MUTES. */
   setThreadMute(
     id: number,
     on: boolean,
-  ): { muted: Mute | undefined } | undefined {
+  ): { muted: Mute | undefined } | "full" | undefined {
     const t = this.threadTarget(id);
     if (t === undefined) return undefined;
     if (!on) {
@@ -829,14 +841,15 @@ export class Inbox extends CountedDurableObject<Env> {
         created_at: Date.now(),
       }),
     );
-    return { muted: m };
+    return m === "full" ? m : { muted: m };
   }
 
   repoMute(repo: string): Mute | undefined {
     return getMute(this.sql, "repo", repo);
   }
 
-  setRepoMute(repo: string, on: boolean): Mute | undefined {
+  /** Mute or unmute a repository; "full": a new mute past MAX_MUTES. */
+  setRepoMute(repo: string, on: boolean): Mute | "full" | undefined {
     if (!on) {
       unmute(this.sql, "repo", repo);
       return undefined;

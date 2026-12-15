@@ -1,6 +1,7 @@
 ---
 import Count from "../../components/Count.astro";
-import type { Tally } from "../../lib/paging";
+import { pageParam, tallyText, withParam, type Paged, type Tally } from "../../lib/paging";
+import Pagination from "../../components/Pagination.astro";
 import Button from "../../components/Button.astro";
 import Confirm from "../../components/Confirm.astro";
 import Flash from "../../components/Flash.astro";
@@ -80,10 +81,16 @@ let enabled: boolean;
 let key: string | null;
 let max: number;
 let watches: Tally;
-let muted: Mute[];
+let mutePage: Paged<Mute>;
 try {
-  const [info, list, w, m] = await Promise.all([api.pushInfo(), api.pushDevices(), api.myWatches(1, 100), api.mutes()]);
-  muted = m;
+  // One page of mutes (100, newest first) and their total: a person keeps at most 1,000.
+  const [info, list, w, m] = await Promise.all([
+    api.pushInfo(),
+    api.pushDevices(),
+    api.myWatches(1, 100),
+    api.mutes(pageParam(Astro.url, "mutes_page")),
+  ]);
+  mutePage = m;
   devices = list;
   enabled = info.enabled;
   key = info.application_server_key;
@@ -97,6 +104,7 @@ const note = flash(Astro.url);
 const editing = devices.find((d) => d.id === Astro.url.searchParams.get("edit"));
 const confirming =
   Astro.url.searchParams.get("confirm") === "remove" ? devices.find((d) => d.id === Astro.url.searchParams.get("id")) : undefined;
+const muted = mutePage.items;
 // Subjects first: muting one is what the notifications page offers; a repository is GitHub parity.
 const mutedSubjects = muted.filter((m) => m.kind === "thread");
 const mutedRepos = muted.filter((m) => m.kind === "repo");
@@ -214,7 +222,7 @@ const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test
     <section aria-labelledby="muted-h" class="set-sec">
       <div class="set-head">
         <h2 id="muted-h">Muted</h2>
-        {muted.length > 0 && <p class="set-count">{muted.length}</p>}
+        {mutePage.total.n > 0 && <p class="set-count">{tallyText(mutePage.total)}</p>}
       </div>
       <div class="set-sheet">
         {muted.length === 0 ? (
@@ -249,6 +257,7 @@ const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test
           </ul>
         )}
       </div>
+      <Pagination label="Muted pages" page={mutePage.page} last={mutePage.last} next={mutePage.next} href={(n) => withParam(Astro.url, "mutes_page", n)} />
     </section>
 
     <section aria-labelledby="watch-h" class="set-sec">

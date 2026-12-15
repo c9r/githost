@@ -1633,7 +1633,15 @@ export function api(
     },
 
     pushInfo: () => call<PushInfo>("GET", "/v3/user/push"),
-    mutes: () => call<Mute[]>("GET", "/v3/user/mutes"),
+    /** A page of what the viewer muted, newest first, with its total (at most 1,000 mutes exist). */
+    mutes: async (page = 1, perPage = 100): Promise<Paged<Mute>> => {
+      const { data, headers } = await send<Mute[] | null>(
+        "GET",
+        "/v3/user/mutes",
+        { per_page: perPage, page },
+      );
+      return paged(data ?? [], headers, page, perPage);
+    },
     unmute: (kind: Mute["kind"], target: string) =>
       call<void>("DELETE", "/v3/user/mutes", { kind, target }),
     pushDevices: () => call<PushDevice[]>("GET", "/v3/user/push/devices"),
