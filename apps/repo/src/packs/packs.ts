@@ -152,6 +152,8 @@ export interface Command {
 export interface ReceiveHead {
   repo: RepoName;
   commands: Command[];
+  /** The client's Content-Length (commands and pack), or null when it sent the body chunked. */
+  declared: number | null;
   options: {
     atomic: boolean;
     pushOptions: string[];

@@ -26,8 +26,18 @@ import {
   openClaims,
   packsDigest,
   type Principal,
+  sealExpiry,
 } from "@githost/lib/claims";
 import { updateRefusal } from "../src/git/git-push-checks.ts";
+import {
+  MAX_PUSH_BYTES,
+  MAX_REF_UPDATES,
+  pushReservation,
+  pushWindowMs,
+  TOO_MANY_UPDATES,
+  tookTooLong,
+  UNDECLARED_PUSH_BYTES,
+} from "../src/git/git-receive.ts";
 import type { EnginePort } from "../src/packs/engine-port.ts";
 import { frame } from "../src/packs/packs-client.ts";
 import type { ReceiveHead } from "../src/packs/packs.ts";
@@ -74,6 +84,8 @@ function user(id: number, login: string): Principal {
 /** The Tenant as the Repo sees it: roles by account, a reservation, and every settle. */
 interface Tenant {
   readonly settles: { id: string; reservationId?: string; bytes: number }[];
+  /** Each reservation's bytes, in order. */
+  readonly reserved: number[];
   overLimit: boolean;
   role: Role | null;
   paths: readonly string[];
@@ -90,6 +102,7 @@ async function repository(
   const name = "push-" + String(repoId);
   const tenant: Tenant = {
     settles: [],
+    reserved: [],
     overLimit: false,
     role: "write",
     paths: [],
@@ -122,14 +135,16 @@ async function repository(
           teams: [],
         }),
         grant: () => Promise.reject(new Error("no grant reads here")),
-        reserve: async () =>
-          tenant.overLimit
+        reserve: async (_t, r) => {
+          tenant.reserved.push(r.bytes);
+          return tenant.overLimit
             ? {
                 ok: false,
                 reason: "over-limit",
                 message: "acme is over its storage limit",
               }
-            : { ok: true, reservationId: "res-" + String(repoId) },
+            : { ok: true, reservationId: "res-" + String(repoId) };
+        },
         admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, s) => {
           tenant.settles.push({
@@ -366,10 +381,12 @@ async function push(
   engine: EnginePort,
   atomic = false,
   pushOptions: readonly string[] = [],
+  declared: number | null = 2048,
 ): Promise<unknown> {
   const head: ReceiveHead = {
     repo: { owner: "acme", name },
     commands,
+    declared,
     options: {
       atomic,
       pushOptions: [...pushOptions],
@@ -466,6 +483,71 @@ describe("RepoService POST /git/receive", () => {
       report: { unpack: "ok", refs: [{ ref: "refs/heads/main", ok: true }] },
     });
     expect(late).toBe(401);
+  });
+
+  it("reserves what the client declared (a chunked push a guess, not the cap), and sizes the window to it", async () => {
+    const r = await repository("private");
+    const { engine } = fakeEngine((h) => stored(h));
+    const claim = await pushClaim(OWNER);
+    const exps: number[] = [];
+    const grantsLeft: number[] = [];
+    const watched: EnginePort = {
+      ...engine,
+      domain: {
+        ...engine.domain,
+        receivePack: async (access, head, pack) => {
+          grantsLeft.push((sealExpiry(head.grant) ?? Infinity) - Date.now());
+          const [row] = await sql(r.repoId, (q) =>
+            q
+              .exec<{
+                exp: number;
+                started_at: number;
+              }>("SELECT exp, started_at FROM receives")
+              .toArray(),
+          );
+          if (row !== undefined) exps.push(row.exp - row.started_at);
+          return engine.domain.receivePack(access, head, pack);
+        },
+      },
+    };
+    const branch = (ref: string) => [
+      { ref: "refs/heads/" + ref, old: ZERO_OID, new: A },
+    ];
+    await push(claim, r.name, branch("a"), watched, false, [], 2048);
+    await push(claim, r.name, branch("b"), watched, false, [], null);
+    await push(claim, r.name, branch("c"), watched, false, [], 1 << 30);
+    expect(r.tenant.reserved).toEqual([
+      2048,
+      UNDECLARED_PUSH_BYTES,
+      MAX_PUSH_BYTES,
+    ]);
+    // 10 minutes for a small push; a chunked or capped one as long as the cap takes at 256 kbit/s.
+    expect(exps).toEqual([600_000, 3_200_000, 3_200_000]);
+    // The grant stays a call's: the engine refuses one lasting past 10 minutes (grants.ts).
+    expect(grantsLeft.every((ms) => ms > 0 && ms <= 600_000)).toBe(true);
+    expect(pushWindowMs(null)).toBe(3_200_000);
+    expect(pushReservation(0)).toBe(UNDECLARED_PUSH_BYTES);
+  });
+
+  it("refuses a push of more than MAX_REF_UPDATES updates whole, before checking or reserving", async () => {
+    const r = await repository("private");
+    const { engine, calls } = fakeEngine((h) => stored(h));
+    const commands = Array.from({ length: MAX_REF_UPDATES + 1 }, (_, i) => ({
+      ref: "refs/tags/v" + String(i),
+      old: ZERO_OID,
+      new: A,
+    }));
+    const answered = await push(
+      await pushClaim(OWNER),
+      r.name,
+      commands,
+      engine,
+    );
+    expect(answered).toMatchObject({
+      report: { unpack: TOO_MANY_UPDATES },
+    });
+    expect(r.tenant.reserved).toEqual([]);
+    expect(calls).toEqual([]);
   });
 
   it("creates a branch: the engine is granted the push, the ref and the pack are recorded, and the usage settles", async () => {
@@ -1315,7 +1397,7 @@ describe("RepoService POST /git/receive", () => {
     expect(JSON.stringify(got)).not.toContain('"ok":true');
   });
 
-  it("releases a receive no commit took when it expires, and a late commit is told to push again", async () => {
+  it("releases a receive no commit took when it expires, and a late commit is told its window passed", async () => {
     const r = await repository("private");
     const { engine } = fakeEngine((h) => stored(h));
     // The engine answers only after the receive expired: the expiry runs first.
@@ -1338,8 +1420,8 @@ describe("RepoService POST /git/receive", () => {
       ),
     ).toEqual({
       report: {
-        unpack: "githost: this push took too long; push again",
-        refs: [{ ref: "refs/heads/main", error: "push again" }],
+        unpack: tookTooLong(),
+        refs: [{ ref: "refs/heads/main", error: "upload window passed" }],
       },
     });
     expect(
