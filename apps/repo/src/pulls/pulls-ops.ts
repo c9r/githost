@@ -2200,7 +2200,7 @@ function withDrafts(
     middle:
       timeline.middle === null
         ? null
-        : { from: timeline.middle.from, items: fill(timeline.middle.items) },
+        : { ...timeline.middle, items: fill(timeline.middle.items) },
     tail: fill(timeline.tail),
   };
 }
