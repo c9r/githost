@@ -89,7 +89,7 @@ function findChrome() {
 }
 
 const PAGES: readonly (readonly [path: string, heading: string])[] = [
-  ["/signin", "Sign in"],
+  ["/signin", "You're already signed in"],
   ["/", "Home"],
   ["/repos", "Repositories"],
   ["/pulls", "Pull requests"],

@@ -13,15 +13,17 @@ import { errorText, shownAs } from "../../lib/signin";
 const q = Astro.url.searchParams;
 const err = q.get("error");
 const login = shownAs(q.get("for"));
-let info: SignInInfo = { providers: [], claim: false };
-try {
-  info = await Astro.locals.api.signInInfo();
-} catch {
-  // no gateway: no providers to offer
-}
-const dead = err === "link";
 // Signed in already, as anyone: a link signs in, and nobody signs in twice. Sign out first.
+// (Then the providers aren't needed: one call either way.)
 const me = Astro.locals.session !== null ? await Astro.locals.api.me().catch(() => null) : null;
+let info: SignInInfo = { providers: [], claim: false };
+if (me === null)
+  try {
+    info = await Astro.locals.api.signInInfo();
+  } catch {
+    // no gateway: no providers to offer
+  }
+const dead = err === "link";
 const error = dead ? null : errorText(err);
 if (dead) Astro.response.status = 410;
 ---
