@@ -36,6 +36,11 @@ interface ReposQuery {
 interface ReposAnswer {
   readonly repos: readonly Directory.RepoEntry[];
   readonly cursor: string | null;
+  /**
+   * Sources the read left out: past its 16 (the reader's home first), their items aren't here.
+   * Absent when every source was read.
+   */
+  readonly omitted?: number;
 }
 
 interface ReviewsQuery {
@@ -47,6 +52,8 @@ interface ReviewsQuery {
   readonly q?: string | null;
   /** One repository's; null: every source's. */
   readonly repoId: number | null;
+  /** Newest update first (absent: the default), or open pull requests the longest waiting first. */
+  readonly sort?: "updated" | "waiting";
   readonly cursor: string | null;
   readonly limit: number;
 }
@@ -54,6 +61,11 @@ interface ReviewsQuery {
 interface ReviewsAnswer {
   readonly reviews: readonly Reviews.Listed[];
   readonly cursor: string | null;
+  /**
+   * Sources the read left out: past its 16 (the reader's home first), their items aren't here.
+   * Absent when every source was read.
+   */
+  readonly omitted?: number;
 }
 
 /**
@@ -86,6 +98,11 @@ interface EventsAnswer {
    * past what it answered. Null when a source didn't answer, so the reader asks again.
    */
   readonly tail: string | null;
+  /**
+   * Sources the read left out: past its 16 (the reader's home first), their items aren't here.
+   * Absent when every source was read.
+   */
+  readonly omitted?: number;
 }
 
 interface SearchQuery {
@@ -97,6 +114,11 @@ interface SearchQuery {
 interface SearchAnswer {
   readonly repos: readonly Directory.RepoEntry[];
   readonly cursor: string | null;
+  /**
+   * Sources the read left out: past its 16 (the reader's home first), their items aren't here.
+   * Absent when every source was read.
+   */
+  readonly omitted?: number;
 }
 
 /** `GET /reads/assignable`: a repository's assignee picker, by login prefix. */

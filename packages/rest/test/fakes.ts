@@ -13,7 +13,7 @@ import type { Key as AgentKey, Tree } from "@githost/auth/agents";
 import { reads, type D1Like } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import type { View as RepoView } from "@githost/repo/repo";
+import type * as Repo from "@githost/repo/repo";
 import type {
   Answer as TenantAnswer,
   Directory,
@@ -320,6 +320,7 @@ const sources = new Map<number, Views.SourcesAnswer>([
         { sourceId: ACME, sig: "s", epoch: 1, role: "member" },
         { sourceId: ORG, sig: "s", epoch: 1, role: "owner" },
       ],
+      total: 2,
     },
   ],
 ]);
@@ -343,6 +344,58 @@ function tenantHandler(
       createdAt: 1_700_000_000_000,
       expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
     };
+  // What stranger has received: Mona's invitation to kiosk (12, at her Tenant), and the org's
+  // invitation to join it (not GitHub's repository list).
+  if (path === "GET /views/invitations" && id === STRANGER)
+    return {
+      invitations: [
+        {
+          tenantId: MONA,
+          inviteId: 12,
+          kind: "repo",
+          repoId: KIOSK,
+          inviteeId: STRANGER,
+          role: "read",
+          invitedBy: MONA,
+          createdAt: 1_700_000_000_000,
+          expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
+        },
+        {
+          tenantId: ORG,
+          inviteId: 3,
+          kind: "org",
+          repoId: null,
+          inviteeId: STRANGER,
+          role: "member",
+          invitedBy: MONA,
+          createdAt: 1_700_000_000_000,
+          expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
+        },
+      ],
+      cursor: "next",
+    } satisfies Views.ReceivedAnswer;
+  // Accepting or declining at the inviting Tenant: only Mona's invitation 12 is the caller's.
+  const invitation = /^\/reach\/invitations\/(\d+)(\/accept)?$/.exec(
+    url.pathname,
+  );
+  if (
+    invitation !== null &&
+    (method === "DELETE" || invitation[2] !== undefined)
+  ) {
+    if (id !== MONA || invitation[1] !== "12")
+      throw new HttpError({
+        status: 403,
+        type: "not-the-invitee",
+        message: "this invitation is someone else's",
+      });
+    return method === "DELETE"
+      ? null
+      : ({
+          accountId: STRANGER,
+          role: "member",
+          state: "active",
+        } satisfies Reach.Member);
+  }
   // The org's Tenant, with a base role of read; a person's has none.
   if (path === "GET /")
     return {
@@ -415,7 +468,10 @@ function tenantHandler(
     } satisfies Reach.TeamsAnswer;
   }
   if (path === "GET /views/sources")
-    return sources.get(id) ?? ({ sources: [] } satisfies Views.SourcesAnswer);
+    return (
+      sources.get(id) ??
+      ({ sources: [], total: 0 } satisfies Views.SourcesAnswer)
+    );
   throw notFound();
 }
 
@@ -442,7 +498,7 @@ export const SECRET_ERROR = new HttpError({
   type: "not-found",
   message: "Not Found",
 });
-const repoViews = new Map<number, RepoView>([
+const repoViews = new Map<number, Repo.View>([
   [
     WEB,
     {
@@ -527,6 +583,7 @@ const inboxMutes: readonly Inbox.Mute[] = [
     kind: "subject",
     label: "Your plan",
     key: "0|AccountNotice|plan",
+    target: "0|AccountNotice|plan",
     repoId: null,
     until: null,
     createdAt: 0,
@@ -600,6 +657,11 @@ function inboxHandler(calls: InboxCall[]): Handler {
       return {
         kind,
         key: p[2],
+        // A thread's subject key, as the Inbox keeps it; a repository's id or a subject's key as is.
+        target:
+          kind === "thread"
+            ? String(THREAD.repo?.repoId ?? 0) + "|Issue|" + p[2]
+            : p[2],
         label: put,
         repoId:
           kind === "repo"
@@ -635,6 +697,8 @@ export interface CollabCall {
   readonly object: string;
   readonly method: string;
   readonly path: string;
+  /** The query string, `?…` or "". */
+  readonly search: string;
   readonly body: unknown;
 }
 
@@ -729,8 +793,47 @@ function ci(
 
 function collabHandler(calls: CollabCall[]): Handler {
   return (object, method, url, body) => {
-    calls.push({ object, method, path: url.pathname, body });
+    calls.push({
+      object,
+      method,
+      path: url.pathname,
+      search: url.search,
+      body,
+    });
     const asked = (body ?? {}) as Record<string, unknown>;
+    // The ref log: Mona's agent makes a branch, then Mona merges into main; a page of 2 has more.
+    if (method === "GET" && url.pathname === "/log")
+      return {
+        items: [
+          {
+            seq: 6,
+            ref: "refs/heads/topic",
+            old: "0".repeat(40),
+            new: "a".repeat(40),
+            by: { accountId: AGENT, ownerId: MONA },
+            kind: "agent",
+            reason: "push",
+            session: null,
+            chain: [MONA],
+            at: Date.UTC(2026, 11, 14, 9, 0, 0),
+            kept: false,
+          },
+          {
+            seq: 7,
+            ref: "refs/heads/main",
+            old: "b".repeat(40),
+            new: "c".repeat(40),
+            by: { accountId: MONA, ownerId: null },
+            kind: "user",
+            reason: "merge",
+            session: null,
+            chain: [],
+            at: Date.UTC(2026, 11, 14, 9, 5, 0),
+            kept: false,
+          },
+        ],
+        next: url.searchParams.get("limit") === "2" ? "7" : null,
+      } satisfies Repo.Page<Repo.RefUpdate>;
     // Kept tips: one, replaced by Mona's force push, and its restore.
     if (method === "GET" && url.pathname === "/refs/kept")
       return {

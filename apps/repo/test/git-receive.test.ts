@@ -611,6 +611,148 @@ describe("RepoService POST /git/receive", () => {
     ]);
   });
 
+  it("attributes the pack's commits to the push that moved a ref, first pusher kept, a session written once", async () => {
+    const r = await repository("private");
+    const X = "e".repeat(40);
+    const S1 = "https://claude.ai/code/session_01First";
+    const S2 = "https://claude.ai/code/session_01Second";
+    const first = fakeEngine((h) => stored(h, { commits: [A, X] }));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      first.engine,
+      false,
+      ["session=" + S1],
+    );
+    // X again in the next pack (a pack can carry commits githost has): it keeps its first session.
+    const second = fakeEngine((h) => stored(h, { commits: [B, X] }));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: A, new: B }],
+      second.engine,
+      false,
+      ["session=" + S2],
+    );
+    // A push that moves nothing (stale) attributes nothing.
+    const stale = fakeEngine((h) => stored(h, { commits: [C] }));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: A, new: C }],
+      stale.engine,
+    );
+    const rows = await sql(r.repoId, (s) =>
+      s
+        .exec<{
+          oid: string;
+          agent_id: number | null;
+          login: string | null;
+          session: string | null;
+          session_via: string | null;
+          seq: number;
+        }>(
+          "SELECT oid, agent_id, kind, session, session_via, seq FROM commit_pushes ORDER BY oid",
+        )
+        .toArray()
+        .map((x) => ({ ...x })),
+    );
+    expect(rows).toEqual([
+      {
+        oid: A,
+        agent_id: OWNER_ID,
+        login: "acme",
+        session: S1,
+        session_via: "push",
+        seq: 1,
+      },
+      {
+        oid: B,
+        agent_id: OWNER_ID,
+        login: "acme",
+        session: S2,
+        session_via: "push",
+        seq: 2,
+      },
+      {
+        oid: X,
+        agent_id: OWNER_ID,
+        login: "acme",
+        session: S1,
+        session_via: "push",
+        seq: 1,
+      },
+    ]);
+  });
+
+  it("attaches a session by API to the pusher's commits once, refusing others' and unknown ones by name", async () => {
+    const r = await repository("private");
+    const S = "https://claude.ai/code/session_01Later";
+    const { engine } = fakeEngine((h) => stored(h, { commits: [A] }));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      engine,
+    );
+    const attach = async (
+      who: Principal,
+      commits: readonly string[],
+    ): Promise<unknown> => {
+      const res = await domain(r.repoId).fetch(
+        "https://repo/provenance/sessions",
+        {
+          method: "POST",
+          headers: {
+            authorization:
+              "Bearer " +
+              (await testSeal({
+                iss: "auth",
+                key: TEST_KEYS.authPrivate,
+                sub: who,
+              })),
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ commits, session: S }),
+        },
+      );
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    expect(await attach(OWNER, [A, B])).toMatchObject({
+      ok: false,
+      status: 422,
+      commits: [B],
+    });
+    expect(await attach(OTHER, [A])).toMatchObject({
+      ok: false,
+      status: 403,
+      commits: [A],
+    });
+    expect(await attach(OWNER, [A.toUpperCase()])).toEqual({
+      ok: true,
+      session: S,
+      via: "api",
+      commits: [A],
+    });
+    expect(await attach(OWNER, [A])).toMatchObject({
+      ok: false,
+      status: 422,
+      commits: [A],
+    });
+    expect(
+      await sql(r.repoId, (s) =>
+        s
+          .exec<{ session: string | null; session_via: string | null }>(
+            "SELECT session, session_via FROM commit_pushes WHERE oid = ?",
+            A,
+          )
+          .one(),
+      ),
+    ).toMatchObject({ session: S, session_via: "api" });
+  });
+
   it("records no session for a person's push without one", async () => {
     const r = await repository("private");
     const { engine } = fakeEngine((h) => stored(h));

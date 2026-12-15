@@ -13,6 +13,7 @@ import * as PrincipalsOps from "./rest/principals-ops.ts";
 import * as CiOps from "./rest/ci-ops.ts";
 import * as IssuesOps from "./rest/issues-ops.ts";
 import * as PullsOps from "./rest/pulls-ops.ts";
+import * as ProvenanceOps from "./rest/provenance-ops.ts";
 import * as RecordOps from "./rest/record-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
@@ -213,6 +214,19 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await ReposOps.putSiteAdmin(call, b, m === "PUT");
     return notAllowed();
   }
+  if (s.length === 2 && a === "user" && b === "repository_invitations")
+    return await get(() => ReposOps.getReceivedInvitations(call));
+  if (
+    s.length === 3 &&
+    a === "user" &&
+    b === "repository_invitations" &&
+    c !== undefined
+  ) {
+    const m = routing.request.method;
+    if (m === "PATCH" || m === "DELETE")
+      return await ReposOps.answerInvitation(call, c, m === "PATCH");
+    return notAllowed();
+  }
   if (s.length === 2 && a === "user" && b === "orgs")
     return await get(() => RestOps.getViewerOrgs(call));
   if (a === "orgs" && b !== undefined) {
@@ -234,6 +248,10 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     const tail = s.slice(3);
     if (tail[0] === "pulls" || tail[0] === "merge-queue")
       return await routePulls(call, routing.request.method, b, c, tail);
+    if (tail.length === 1 && tail[0] === "activity")
+      return await get(() => ReposOps.getActivity(call, b, c));
+    if (tail.length === 2 && tail[0] === "provenance" && tail[1] === "sessions")
+      return await post(() => ProvenanceOps.postSessions(call, b, c));
     if (tail.length === 1 && tail[0] === "archived-refs")
       return await get(() => ReposOps.getArchivedRefs(call, b, c));
     if (
@@ -242,12 +260,13 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       tail[1] === "restore"
     )
       return await post(() => ReposOps.postRestoreArchived(call, b, c));
+    // An agent's `owner/name` is one segment (%2F) or two, as GitHub's clients send it either way.
     if (
-      tail.length === 2 &&
+      (tail.length === 2 || tail.length === 3) &&
       tail[0] === "collaborators" &&
       tail[1] !== undefined
     ) {
-      const who = tail[1];
+      const who = tail.slice(1).join("/");
       return routing.request.method === "PUT"
         ? await ReposOps.putCollaborator(call, b, c, who)
         : notAllowed();
@@ -400,7 +419,7 @@ async function routeIssues(
 /**
  * @route /api
  */
-/** `/api/repos/:owner/:repo/…`: githost's own reads beside REST v3 (the record). */
+/** `/api/repos/:owner/:repo/…`: githost's own reads beside REST v3 (the record, its projects). */
 async function routeRepos(routing: ApiRouting): Promise<Response> {
   const s = segmentsOf(routing.path);
   if (s === undefined) return notFound();
@@ -409,15 +428,20 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
     s.length === 3 &&
     owner !== undefined &&
     name !== undefined &&
-    area === "record"
-  )
-    return routing.request.method === "GET"
-      ? await RecordOps.getRecord(
-          { env: routing.env, request: routing.request, url: routing.url },
-          owner,
-          name,
-        )
-      : notAllowed();
+    (area === "record" || area === "projects")
+  ) {
+    const call = {
+      env: routing.env,
+      request: routing.request,
+      url: routing.url,
+    };
+    if (area === "projects" && routing.request.method === "POST")
+      return await RecordOps.postProject(call, owner, name);
+    if (routing.request.method !== "GET") return notAllowed();
+    return area === "record"
+      ? await RecordOps.getRecord(call, owner, name)
+      : await RecordOps.getProjects(call, owner, name);
+  }
   return notFound();
 }
 

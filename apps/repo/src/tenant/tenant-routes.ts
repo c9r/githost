@@ -138,7 +138,7 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/members",
-    accepts: [principal],
+    accepts: [principal, service(["auth"], "members")],
     subrequests: 1,
     summary:
       "The org's members by account id, paged (?after=&limit=), only owners or only members with ?role= (an index, in the read), and the total of the role asked (a trigger-kept count).",
@@ -353,17 +353,18 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/invitations/:inviteId",
     accepts: [principal],
-    subrequests: 1,
-    summary: "Revoke an invitation, or decline it as the invitee.",
+    subrequests: 2,
+    summary:
+      "Revoke an invitation, or decline it as the invitee or the person who owns the invited agent (a directory read when the Tenant doesn't hold the agent).",
   },
   {
     aspect: "reach",
     method: "POST",
     path: "/reach/invitations/:inviteId/accept",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Accept as the invitee: the invitation goes and the membership or grant is written, in one transaction.",
+      "Accept as the invitee, or for an agent as the person who owns it (a directory read when the Tenant doesn't hold the agent): the invitation goes and the membership or grant is the invitee's, written in one transaction.",
   },
   // usage
   {

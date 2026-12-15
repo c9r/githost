@@ -152,8 +152,17 @@ describe("replication: recording", () => {
       IssuesOps.openIssue(
         access,
         acting(OWNER, "admin"),
-        { create: { title: "Broken", labels: [] }, mentions: [] },
+        {
+          create: { title: "Broken", body: "It crashes on start", labels: [] },
+          mentions: [],
+        },
         T0 + 1,
+      );
+      IssuesOps.commentOn(
+        access,
+        acting(OWNER, "admin"),
+        { number: 1, body: "Only on Safari", mentions: [] },
+        T0 + 2,
       );
       const events = ReplicationSql.selectPending(
         access.context.sql,
@@ -166,6 +175,9 @@ describe("replication: recording", () => {
         facts: events[1],
         feed: events[2],
         review: events[3],
+        commented: events.findLast(
+          (e) => isObject(e) && e.type === "review/upsert",
+        ),
       };
     });
     expect(out.types).toEqual([
@@ -173,6 +185,8 @@ describe("replication: recording", () => {
       "repo/facts#2",
       "feed/event#3",
       "review/upsert#4",
+      "feed/event#5",
+      "review/upsert#6",
     ]);
     expect(out.facts).toMatchObject({
       type: "repo/facts",
@@ -197,6 +211,13 @@ describe("replication: recording", () => {
         title: "Broken",
         authorId: OWNER,
       },
+      // What search finds words in: the body as it was opened (the comment's own update follows).
+      text: "It crashes on start",
+    });
+    // The comment's update carries the body, then the comment.
+    expect(out.commented).toMatchObject({
+      type: "review/upsert",
+      text: "It crashes on start\nOnly on Safari",
     });
   });
 

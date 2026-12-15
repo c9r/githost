@@ -172,7 +172,10 @@ interface StatusVal extends Repo.Ref {
 interface CombinedStatus extends Repo.Versioned {
   readonly oid: Repo.Oid;
   readonly state: StatusState;
+  /** The newest per context, failing first, at most MAX_COMBINED of them. */
   readonly statuses: readonly StatusVal[];
+  /** Every context reported at the commit: more than `statuses` holds past MAX_COMBINED. */
+  readonly totalCount: number;
 }
 
 /**

@@ -20,6 +20,34 @@ async function readRecord(
   ).json<Record_.Summary>();
 }
 
+/** `GET /record/projects`: the projects at and below `under`, a page after `after`. */
+async function listProjects(
+  access: CollabAccess,
+  repoId: number,
+  under: string,
+  after: string | null,
+): Promise<Record_.ProjectList> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/record/projects" + query({ under: under === "" ? null : under, after }),
+    )
+  ).json<Record_.ProjectList>();
+}
+
+/** `POST /record/projects`: a new project's status file, one commit by the caller. Refusals throw. */
+async function createProject(
+  access: CollabAccess,
+  repoId: number,
+  req: Record_.NewProject,
+): Promise<Record_.ProjectMade> {
+  return (
+    await callRepo(access, repoId, "POST", "/record/projects", req)
+  ).json<Record_.ProjectMade>();
+}
+
 /** `GET /record/files`. */
 async function listRecordFiles(
   access: CollabAccess,
@@ -60,4 +88,10 @@ async function readRecordFile(
   ).json<Record_.Conversation>();
 }
 
-export { readRecord, listRecordFiles, readRecordFile };
+export {
+  readRecord,
+  listProjects,
+  createProject,
+  listRecordFiles,
+  readRecordFile,
+};

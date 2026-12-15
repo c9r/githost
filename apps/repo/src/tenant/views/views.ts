@@ -76,7 +76,10 @@ interface Source {
 }
 
 interface SourcesAnswer {
+  /** The first 16 by id. */
   readonly sources: readonly Source[];
+  /** How many the account has: more than `sources` holds when it reads more than 16 Tenants. */
+  readonly total: number;
 }
 
 /** An invitation the home's account holds at another Tenant, where it's accepted or declined. */

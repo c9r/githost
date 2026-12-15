@@ -10,7 +10,8 @@
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token), GITHOST_STATE_DIR
 // (default: a fresh temporary directory per run, removed when serve stops),
-// GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts).
+// GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts),
+// ADMIN_CLAIM and AUTH_* (sign-in's providers, as acceptance:serve takes them).
 //
 // RunnerDomain is still a placeholder, so no runner stands in yet.
 import { type ChildProcess, spawn } from "node:child_process";
@@ -206,6 +207,26 @@ vars.engine = {
   ...vars.engine,
   ENGINE_URL: `http://127.0.0.1:${String(enginePort)}`,
 };
+// Sign-in (docs/selfhost/signin.md), passed through as serve.ts passes it: ADMIN_CLAIM, each
+// provider's AUTH_<P>_CLIENT_ID and _SECRET (auth's <P>_CLIENT_ID and _SECRET), and the provider
+// origins auth declares. tests/signin's mock IdP gives them all (scripts/demo-system.ts uses it).
+const fromEnv = (name: string): Record<string, string> => {
+  const v = process.env[name] ?? "";
+  return v === "" ? {} : { [name]: v };
+};
+const signIn: Record<string, string> = {
+  ...fromEnv("ADMIN_CLAIM"),
+  ...fromEnv("AUTH_GITHUB_URL"),
+  ...fromEnv("AUTH_GITHUB_API_URL"),
+  ...fromEnv("AUTH_OIDC_ISSUER"),
+  ...fromEnv("AUTH_OIDC_NAME"),
+};
+for (const p of ["GITHUB", "GOOGLE", "OIDC"])
+  for (const part of ["CLIENT_ID", "CLIENT_SECRET"]) {
+    const v = process.env[`AUTH_${p}_${part}`] ?? "";
+    if (v !== "") signIn[`${p}_${part}`] = v;
+  }
+vars.auth = { ...vars.auth, ...signIn };
 const projects = systemProjects({ acceptanceToken: token, keys, vars }).map(
   (p) =>
     p.dir.endsWith("/apps/engine")

@@ -493,7 +493,10 @@ interface HeadMove {
   readonly base: Repo.Oid;
   /** The head was rewritten, not fast-forwarded. */
   readonly forced: boolean;
-  /** The files the push changed, from the engine's bounded diff summary: their comments go stale. */
+  /**
+   * Files whose comments go stale now. A push passes none: it can't read the engine in its
+   * transaction, so pulls/outdate reads the pushed paths after it (PullsActor).
+   */
   readonly changedPaths: readonly string[];
   /** The base's protection keeps approvals across pushes (dismiss_stale_reviews off). */
   readonly keepApprovals: boolean;
@@ -723,6 +726,16 @@ function requestReviewers(
       ...change.accounts.map((a) => each("account", a)),
       ...change.teams.map((t) => each("team", t)),
     ];
+    // Refused whole (the transaction rolls back) past the pull's cap, so its reads stay bounded.
+    if (
+      change.mode === "add" &&
+      PullsSql.countReviewers(sql, change.number) > Pulls.MAX_REQUESTED
+    )
+      invalid(
+        "a pull request requests at most " +
+          String(Pulls.MAX_REQUESTED) +
+          " reviewers and teams",
+      );
     if (results.includes(true)) {
       keep(
         access,
@@ -1552,6 +1565,7 @@ function threads(
     after,
     limit,
     THREAD_COMMENTS,
+    Pulls.MAX_THREAD_BYTES,
   );
 }
 
@@ -1836,7 +1850,9 @@ function restoreVersion(
         const want = (key: string): number[] => {
           const v = fieldOf(prior, key);
           return Array.isArray(v)
-            ? v.filter((x): x is number => typeof x === "number")
+            ? v
+                .filter((x): x is number => typeof x === "number")
+                .slice(0, Pulls.MAX_REQUESTED)
             : [];
         };
         for (const a of before.accounts)
@@ -2099,6 +2115,7 @@ function readPullPage(
       0,
       Pulls.PAGE_THREADS,
       Pulls.PAGE_THREAD_COMMENTS,
+      Pulls.MAX_THREAD_BYTES,
     ),
     pending: own ?? null,
     labels: page.labels,
