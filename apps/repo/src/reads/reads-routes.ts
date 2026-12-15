@@ -21,7 +21,8 @@ const READS_ROUTES: readonly Route[] = [
     path: "/reads/reviews",
     accepts: [service(FRONTS, "reads")],
     subrequests: 4,
-    summary: "The reader's reviews, merged (?filter=&state=&cursor=&limit=).",
+    summary:
+      "The reader's reviews, merged (?filter=&state=&cursor=&limit=), narrowed by a search's qualifiers as the Tenant's /reviews takes them; ?count=1 sums each source's count on a first page.",
   },
   {
     aspect: "reads",

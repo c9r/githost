@@ -57,6 +57,8 @@ interface PullQuery {
   readonly repoId: number | null;
   /** Events only (null otherwise, and then all): one actor's. */
   readonly actorId: number | null;
+  /** Reviews only (null otherwise): a search's qualifiers. */
+  readonly narrow: Reviews.Narrow | null;
 }
 
 /**
@@ -72,6 +74,8 @@ const MAX_PULL_SCAN = 2000;
 interface PullAnswer {
   readonly repos?: readonly Directory.RepoEntry[] | undefined;
   readonly reviews?: readonly Reviews.Listed[] | undefined;
+  /** Reviews only: the matches, when the narrowing asked to count and this was a first page. */
+  readonly total?: Reviews.Total | undefined;
   readonly events?: readonly FeedItem[] | undefined;
   readonly cursor: string | null;
   /**

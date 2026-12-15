@@ -2956,6 +2956,78 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toEqual([1]);
   });
 
+  it("narrows reviews by a search's qualifiers, and counts what the reader sees on a first page", async () => {
+    const t = tenantName("org");
+    const pull = (draft: boolean): Reviews.Pull => ({
+      baseRef: "main",
+      draft,
+      reviewState: "none",
+      mergeable: "clean",
+      waitingOn: { kind: "reviewers", accounts: [] },
+      additions: 1,
+      deletions: 0,
+      changedFiles: 1,
+      revision: 1,
+      verdicts: [],
+    });
+    await deliver(t, orgStream, [
+      review(2, 1, { kind: "issue", comments: 4, involved: [A.member] }),
+      review(3, 2, { pull: pull(true), authorId: A.member, comments: 1 }),
+      review(4, 3, { pull: pull(false), state: "merged", comments: 9 }),
+      review(5, 4, { pull: pull(false), state: "closed" }),
+    ]);
+    const answer = async (q: string, who: Account = "member") => {
+      const v = await ok(t, "GET", "/reviews?state=all" + q, as(who));
+      const total: unknown =
+        typeof v === "object" && v !== null
+          ? Reflect.get(v, "total")
+          : undefined;
+      return { numbers: reviewsOf(v).reviews.map((r) => r.number), total };
+    };
+    const numbers = async (q: string) => (await answer(q)).numbers;
+    expect(await numbers("&authorId=" + String(A.member))).toEqual([2]);
+    expect(await numbers("&involvedId=" + String(A.member))).toEqual([1]);
+    expect(await numbers("&merged=true")).toEqual([3]);
+    expect(await numbers("&merged=false")).toEqual([4]);
+    expect(await numbers("&draft=true")).toEqual([2]);
+    expect(await numbers("&draft=false")).toEqual([4, 3]);
+    expect(await numbers("&comments=4..")).toEqual([3, 1]);
+    expect(await numbers("&comments=1..4")).toEqual([2, 1]);
+    expect(await numbers("&updated=.." + String(T0 + 3))).toEqual([2, 1]);
+    // Counted only when asked, and only on a first page; the stranger's count is what they see.
+    expect((await answer("")).total).toBeUndefined();
+    expect(await answer("&count=1&limit=1")).toEqual({
+      numbers: [4],
+      total: { count: 4, capped: false },
+    });
+    expect((await answer("&count=1&comments=..1")).total).toEqual({
+      count: 2,
+      capped: false,
+    });
+    expect((await answer("&count=1", "stranger")).total).toEqual({
+      count: 0,
+      capped: false,
+    });
+    const next = reviewsOf(
+      await ok(t, "GET", "/reviews?state=all&count=1&limit=1", as("member")),
+    ).cursor;
+    expect(
+      (await answer("&count=1&cursor=" + encodeURIComponent(String(next))))
+        .total,
+    ).toBeUndefined();
+    // A value that isn't one is the caller's contract broken.
+    for (const bad of [
+      "&authorId=x",
+      "&merged=yes",
+      "&comments=5..2",
+      "&updated=..",
+      "&count=2",
+    ])
+      expect(
+        (await call(t, "GET", "/reviews?state=all" + bad, as("member"))).status,
+      ).toBe(400);
+  });
+
   it("lists only pull requests or only issues, with a pull's own state, the reader's verdict and role", async () => {
     const t = tenantName("org");
     const pull: Reviews.Pull = {

@@ -1,6 +1,12 @@
 // An issue search's query as repo's reviews read takes it (lib/search/read.ts searchIssues): no
 // imports, so its unit test runs without the Workers runtime.
 
+/** An inclusive range; null leaves a side open (repo's Reviews.Range). */
+export interface Range {
+  readonly min: number | null;
+  readonly max: number | null;
+}
+
 /** An issue search as repo answers it: words in titles, bodies and comments, and the qualifiers it maps onto filters. */
 export interface IssueQuery {
   /** The words, without qualifiers; null for none. */
@@ -8,23 +14,45 @@ export interface IssueQuery {
   readonly state: "open" | "closed" | "all";
   readonly kind: "issue" | "pull" | null;
   readonly filter: "involved" | "authored" | "all";
-  /** is:merged: only merged pull requests (repo's "closed" holds both). */
-  readonly merged: boolean;
-  /** Qualifiers repo doesn't answer yet, as typed: searched without them. */
+  /** author: someone's login (author:@me is `filter`); null for none. */
+  readonly author: string | null;
+  /** assignee: a login, or "@me"; null for none. */
+  readonly assignee: string | null;
+  /** repo: `owner/name`; null for none. */
+  readonly repo: string | null;
+  /** is:merged (true) or is:unmerged (false); undefined for either. */
+  readonly merged: boolean | undefined;
+  /** is:draft or draft:true (true), draft:false (false); undefined for either. */
+  readonly draft: boolean | undefined;
+  readonly comments: Range | undefined;
+  /** updated: in ms since the epoch. */
+  readonly updated: Range | undefined;
+  /** Qualifiers repo doesn't answer yet, or whose value didn't read, as typed: searched without them. */
   readonly ignored: readonly string[];
 }
 
+const DAY = 86_400_000;
+
 /**
- * `q` as repo's reviews read takes it: is:open, is:closed, is:merged, is:issue, is:pr,
- * author:@me and involves:@me narrow the read; any other qualifier is ignored (and said so).
- * `base` is the page's own narrowing: Involving you starts from involves:@me.
+ * `q` as repo's reviews read takes it: is:open, is:closed, is:merged, is:unmerged, is:issue,
+ * is:pr and is:draft, author: and assignee: (a login or @me), involves:@me, repo:, draft:,
+ * comments: and updated: (GitHub's ranges: >n, >=n, <n, <=n, a..b with * for open, or n; a bare
+ * date is its whole day, in UTC) narrow the read; any other qualifier, or one whose value doesn't
+ * read, is ignored (and said so). `base` is the page's own narrowing: Involving you starts from
+ * involves:@me.
  */
 export function issueQuery(
   q: string,
   base: Pick<IssueQuery, "filter" | "kind" | "state">,
 ): IssueQuery {
   let { state, kind, filter } = base;
-  let merged = false;
+  let author: string | null = null;
+  let assignee: string | null = null;
+  let repo: string | null = null;
+  let merged: boolean | undefined;
+  let draft: boolean | undefined;
+  let comments: Range | undefined;
+  let updated: Range | undefined;
   const words: string[] = [];
   const ignored: string[] = [];
   for (const t of q.split(/\s+/).filter((w) => w !== "")) {
@@ -34,16 +62,28 @@ export function issueQuery(
       continue;
     }
     const k = (m[1] ?? "").toLowerCase();
-    const v = (m[2] ?? "").toLowerCase();
+    const raw = m[2] ?? "";
+    const v = raw.toLowerCase();
     if (k === "is" && (v === "open" || v === "closed")) state = v;
-    else if (k === "is" && v === "merged") {
+    else if (k === "is" && (v === "merged" || v === "unmerged")) {
       state = "closed";
       kind = "pull";
-      merged = true;
+      merged = v === "merged";
     } else if (k === "is" && v === "issue") kind = "issue";
     else if (k === "is" && (v === "pr" || v === "pull")) kind = "pull";
+    else if (k === "is" && v === "draft") draft = true;
+    else if (k === "draft" && (v === "true" || v === "false"))
+      draft = v === "true";
     else if (k === "author" && v === "@me") filter = "authored";
+    else if (k === "author" && LOGIN.test(raw)) author = raw;
+    else if (k === "assignee" && (v === "@me" || LOGIN.test(raw)))
+      assignee = raw;
     else if (k === "involves" && v === "@me") filter = "involved";
+    else if (k === "repo" && /^[\w.-]+\/[\w.-]+$/.test(raw)) repo = raw;
+    else if (k === "comments" && rangeOf(raw, countOf) !== undefined)
+      comments = rangeOf(raw, countOf);
+    else if (k === "updated" && rangeOf(raw, dayOf) !== undefined)
+      updated = rangeOf(raw, dayOf);
     else ignored.push(t);
   }
   return {
@@ -51,7 +91,70 @@ export function issueQuery(
     state,
     kind,
     filter,
+    author,
+    assignee,
+    repo,
     merged,
+    draft,
+    comments,
+    updated,
     ignored,
   };
+}
+
+/** A person's login, or an agent's `owner/name`. */
+const LOGIN = /^[a-z\d](?:[a-z\d-]*[a-z\d])?(?:\/[\w.-]+)?$/i;
+
+/** A value's bounds: the first and last of what it names (a count is one number, a day 24 hours). */
+type Bounds = { readonly first: number; readonly last: number };
+
+const countOf = (v: string): Bounds | undefined =>
+  /^\d{1,9}$/.test(v) ? { first: Number(v), last: Number(v) } : undefined;
+
+/** A date (its whole day, UTC) or a date and time (that instant). */
+function dayOf(v: string): Bounds | undefined {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+    const at = Date.parse(v + "T00:00:00Z");
+    return Number.isNaN(at) ? undefined : { first: at, last: at + DAY - 1 };
+  }
+  if (/^\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:\d{2})?$/.test(v)) {
+    const at = Date.parse(
+      v.endsWith("Z") || /[+-]\d{2}:\d{2}$/.test(v) ? v : v + "Z",
+    );
+    return Number.isNaN(at) ? undefined : { first: at, last: at };
+  }
+  return undefined;
+}
+
+/** GitHub's range syntax over `of`'s values; undefined when it doesn't read. */
+function rangeOf(
+  v: string,
+  of: (v: string) => Bounds | undefined,
+): Range | undefined {
+  const side = (s: string): Bounds | null | undefined =>
+    s === "*" ? null : of(s);
+  const two = /^(.+?)\.\.(.+)$/.exec(v);
+  if (two !== null) {
+    const a = side(two[1] ?? "");
+    const b = side(two[2] ?? "");
+    if (a === undefined || b === undefined || (a === null && b === null))
+      return undefined;
+    const r = { min: a?.first ?? null, max: b?.last ?? null };
+    return r.min !== null && r.max !== null && r.min > r.max ? undefined : r;
+  }
+  const op = /^(>=|<=|>|<)?(.+)$/.exec(v);
+  const b = of(op?.[2] ?? "");
+  if (b === undefined) return undefined;
+  switch (op?.[1]) {
+    case ">":
+      return { min: b.last + 1, max: null };
+    case ">=":
+      return { min: b.first, max: null };
+    case "<":
+      return b.first === 0 ? undefined : { min: null, max: b.first - 1 };
+    case "<=":
+      return { min: null, max: b.last };
+    default:
+      return { min: b.first, max: b.last };
+  }
 }

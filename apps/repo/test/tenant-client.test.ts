@@ -133,6 +133,7 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         reviewKind: null,
         repoId: null,
         actorId: null,
+        narrow: null,
       }),
   },
   theMergeReadsTheHead: {

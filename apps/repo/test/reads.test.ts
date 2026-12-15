@@ -469,6 +469,38 @@ describe("the merged reads", () => {
     expect(await search("q=login&repoId=" + String(REPOS.orgRepo))).toEqual([
       [REPOS.orgRepo, 1],
     ]);
+    // A search's qualifiers reach every source, and a first page's count sums theirs.
+    const counted = async (q: string) =>
+      (
+        await (
+          await service(
+            "GET",
+            "/reads/reviews?filter=all&state=all&count=1&" + q,
+            await readsClaim("member"),
+          )
+        ).json<Reads.ReviewsAnswer>()
+      ).total;
+    expect(await counted("q=login&limit=1")).toEqual({
+      count: 2,
+      capped: false,
+    });
+    expect(await search("updated=150..")).toEqual([
+      [601, 1],
+      [REPOS.orgRepo, 2],
+    ]);
+    expect(await counted("authorId=" + String(A.member))).toEqual({
+      count: 0,
+      capped: false,
+    });
+    expect(
+      (
+        await service(
+          "GET",
+          "/reads/reviews?draft=maybe",
+          await readsClaim("member"),
+        )
+      ).status,
+    ).toBe(400);
     const long = await service(
       "GET",
       "/reads/reviews?q=" + "x".repeat(257),
@@ -910,6 +942,7 @@ describe("the merged reads", () => {
       reviewKind: null,
       repoId: null,
       actorId: null,
+      narrow: null,
       sources: ids.map((tenantId) => ({
         tenantId,
         sig: null,

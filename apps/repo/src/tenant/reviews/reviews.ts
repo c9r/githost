@@ -75,6 +75,42 @@ interface ReviewListed extends Omit<ReviewEntry, "pull"> {
   readonly waitingSince: number | null;
 }
 
+/** An inclusive range of whole numbers; null leaves a side open. */
+interface ReviewRange {
+  readonly min: number | null;
+  readonly max: number | null;
+}
+
+/**
+ * What an issue and pull request search narrows to beyond the list's own filters (those of main's
+ * qualifiers the reviews table answers exactly; reviews-narrow.ts carries it on the wire).
+ */
+interface ReviewNarrow {
+  /** author: the entry's author. */
+  readonly authorId?: number | undefined;
+  /** assignee: one of the entry's assignees (`involved`, which translate fills with them). */
+  readonly involvedId?: number | undefined;
+  /** is:merged (true) or is:unmerged (false): pull requests, merged or closed without it. */
+  readonly merged?: boolean | undefined;
+  /** draft: or is:draft: pull requests that are (or aren't) drafts. */
+  readonly draft?: boolean | undefined;
+  /** comments: how many comments on the conversation. */
+  readonly comments?: ReviewRange | undefined;
+  /** updated: the last update, in ms since the epoch. */
+  readonly updated?: ReviewRange | undefined;
+  /** Count the matches on a first page (the answer's `total`). */
+  readonly count?: boolean | undefined;
+}
+
+/** The matches a first page counted: at most MAX_COUNT, past which `capped`. */
+interface ReviewTotal {
+  readonly count: number;
+  readonly capped: boolean;
+}
+
+/** The most matches a source counts: past it, the total says "at least". */
+const MAX_COUNT = 1000;
+
 interface ReviewsQuery {
   readonly filter: "involved" | "authored" | "all";
   readonly state: "open" | "closed" | "all";
@@ -89,6 +125,8 @@ interface ReviewsQuery {
    * only, by since when each has waited on whom it waits on.
    */
   readonly sort?: "updated" | "waiting";
+  /** A search's qualifiers; absent: none. */
+  readonly narrow?: ReviewNarrow | undefined;
   readonly cursor: string | null;
   readonly limit: number;
 }
@@ -96,6 +134,8 @@ interface ReviewsQuery {
 interface ReviewsAnswer {
   readonly reviews: readonly ReviewListed[];
   readonly cursor: string | null;
+  /** The matches the reader sees, when the narrowing asked to count and this was a first page. */
+  readonly total?: ReviewTotal | undefined;
 }
 
 export type {
@@ -106,5 +146,8 @@ export type {
   ReviewPull as Pull,
   ReviewVerdict as Verdict,
   ReviewsQuery as Query,
+  ReviewNarrow as Narrow,
+  ReviewRange as Range,
+  ReviewTotal as Total,
 };
-export { MAX_VERDICTS };
+export { MAX_COUNT, MAX_VERDICTS };
