@@ -54,7 +54,10 @@ interface ProjectBranch {
   readonly sha: string;
   readonly ahead: number;
   readonly behind: number;
+  /** Either count stopped at the engine's walk cap. */
   readonly capped: boolean;
+  readonly aheadCapped: boolean;
+  readonly behindCapped: boolean;
   readonly last: RecordCommit;
   readonly statusLine: string | null;
 }
@@ -78,7 +81,10 @@ interface Branch {
   readonly sha: string;
   readonly ahead: number;
   readonly behind: number;
+  /** Either count stopped at the engine's walk cap. */
   readonly capped: boolean;
+  readonly aheadCapped: boolean;
+  readonly behindCapped: boolean;
   readonly last: RecordCommit;
 }
 
@@ -92,11 +98,23 @@ interface ForYou {
   readonly last: RecordCommit | null;
 }
 
+/**
+ * `.githost/config` as the pass read it: the status and plan file names, the projects' include and
+ * exclude patterns, the project branch pattern (null: off) and the issue and decision folders.
+ */
+interface Config {
+  readonly status: readonly string[];
+  readonly plan: readonly string[];
+  readonly include: readonly string[];
+  readonly exclude: readonly string[];
+  readonly branch: string | null;
+  readonly issues: string | null;
+  readonly decisions: string | null;
+}
+
 /** What one pass stores whole (record_summary.body). */
 interface Stored {
-  /** The issue and decision folders (`issues:`, `decisions:` in .githost/config, else the convention); null when off. */
-  readonly issuesFolder: string | null;
-  readonly decisionsFolder: string | null;
+  readonly config: Config;
   readonly ref: string | null;
   readonly builtFrom: string | null;
   readonly configError: string | null;
@@ -123,10 +141,25 @@ interface Stored {
 interface Summary extends Stored {
   readonly pending: boolean;
   readonly computedAt: number | null;
-  readonly project: Project | null;
-  readonly projects: readonly Project[];
+  readonly project: ProjectPage | null;
+  readonly projects: readonly ProjectPage[];
   readonly projectsTotal: number;
+  /** The root's branches past the ones listed (branchesTotal is all of them). */
+  readonly branchesTruncated: boolean;
+  /** A project page: its activity and its sub-projects', on any branch, newest first. */
   readonly projectActivity: readonly Activity[];
+  /** A project page: more commits than PAGE_ACTIVITY (the rest are in its git log). */
+  readonly activityMore: boolean;
+}
+
+/** A project on a page: with how many projects are below it, at any depth. */
+interface ProjectPage extends Project {
+  readonly below: number;
+}
+
+/** Who reads a page: a repository admin sees its for-you lines. */
+interface Viewer {
+  readonly owner: boolean;
 }
 
 type FileKind =
@@ -339,6 +372,8 @@ const BOARD_SCAN = 2_000;
 const SIMILAR_MAX = 5;
 /** Projects a page lists, at most; comments a conversation reads, at most; files a page lists. */
 const PAGE_PROJECTS = 100;
+/** A project page's activity, at most (the gateway's PAGE_ACTIVITY). */
+const PAGE_ACTIVITY = 30;
 const PAGE_COMMENTS = 100;
 const PAGE_FILES = 100;
 /** History kept per issue file. */
@@ -361,8 +396,11 @@ export type {
   ProjectBranch,
   Branch,
   ForYou,
+  Config,
   Stored,
   Summary,
+  ProjectPage,
+  Viewer,
   FileKind,
   RecordFile as File,
   RecordFileFull as FileFull,
@@ -388,6 +426,7 @@ export {
   BOARD_SCAN,
   SIMILAR_MAX,
   PAGE_PROJECTS,
+  PAGE_ACTIVITY,
   PAGE_COMMENTS,
   PAGE_FILES,
   HISTORY_KEEP,

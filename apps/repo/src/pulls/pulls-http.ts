@@ -343,15 +343,15 @@ async function routePulls(
     case "GET /pulls/comments/:commentId(\\d+)/reactions": {
       await can(access, "pulls:read");
       PullsOps.mustReviewComment(access, commentId());
-      return json({
-        items: IssuesSql.selectReactions(
+      return json(
+        IssuesSql.selectReactions(
           sql,
           "review-comment",
           commentId(),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          Parse.reactionsCursor(url),
         ),
-        next: null,
-      });
+      );
     }
     case "POST /pulls/comments/:commentId(\\d+)/reactions": {
       const content = Parse.parseReaction(await readBody(request));

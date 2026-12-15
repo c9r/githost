@@ -35,6 +35,7 @@ import * as IssuesReach from "../issues/issues-reach.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RecordBoard from "./record-board.ts";
+import { configOf } from "./record-config.ts";
 import * as RecordPeople from "./record-people.ts";
 import * as RecordSchema from "./record-schema.ts";
 import * as RecordSql from "./record-sql.ts";
@@ -208,28 +209,6 @@ function docOf(
   };
 }
 
-/**
- * An index folder as record.rs reads it: the convention's when the config doesn't name it, the first
- * non-empty name (slashes trimmed) when it does; null when it's turned off (`issues: []`) or the
- * config doesn't parse.
- */
-function folderOf(
-  parsed: Extract<CodeRecordAnswer, { config: unknown }>["config"]["parsed"],
-  key: "issues" | "decisions",
-): string | null {
-  if ("error" in parsed) return null;
-  const v = parsed.keys[key];
-  if (v === undefined) return key;
-  const list = typeof v === "string" ? [v] : Array.isArray(v) ? v : [];
-  return (
-    list
-      .flatMap((x) =>
-        typeof x === "string" ? [x.replace(/^\/+|\/+$/g, "")] : [],
-      )
-      .find((f) => f !== "") ?? null
-  );
-}
-
 /** The summary and projects one full answer stores. */
 function shape(
   raw: Extract<CodeRecordAnswer, { config: unknown }>,
@@ -247,8 +226,7 @@ function shape(
   const top = (p: string | null): string | null => (p === "" ? null : p);
   return {
     body: {
-      issuesFolder: folderOf(parsed, "issues"),
-      decisionsFolder: folderOf(parsed, "decisions"),
+      config: configOf(parsed),
       ref: raw.ref,
       builtFrom: raw.built_from,
       configError: "error" in parsed ? parsed.error : null,
@@ -268,6 +246,8 @@ function shape(
         ahead: b.ahead,
         behind: b.behind,
         capped: b.capped,
+        aheadCapped: b.ahead_capped,
+        behindCapped: b.behind_capped,
         last: commit(b.last),
       })),
       branchesTotal: raw.branches_total,
@@ -301,6 +281,8 @@ function shape(
                 ahead: p.branch.ahead,
                 behind: p.branch.behind,
                 capped: p.branch.capped,
+                aheadCapped: p.branch.ahead_capped,
+                behindCapped: p.branch.behind_capped,
                 last: commit(p.branch.last),
                 statusLine: p.branch.status_line,
               },
@@ -931,7 +913,38 @@ function fullOf(r: RecordSql.ListedRow): Record_.FileFull {
 }
 
 /** GET /record (?project=): the root's page or one project's. Fixed reads. */
-function summary(access: Repo.ContextAccess, project: string): Record_.Summary {
+/** Newest first, each commit once (a commit on two projects' branches counts once). */
+function newestOnce(activity: readonly Record_.Activity[]): Record_.Activity[] {
+  const seen = new Set<string>();
+  const out: Record_.Activity[] = [];
+  for (const a of [...activity].sort((x, y) => y.at - x.at)) {
+    if (seen.has(a.sha)) continue;
+    seen.add(a.sha);
+    out.push(a);
+  }
+  return out;
+}
+
+/** What a pass read of `.githost/config` before any pass: nothing yet. */
+const NO_CONFIG: Record_.Config = {
+  status: [],
+  plan: [],
+  include: [],
+  exclude: [],
+  branch: null,
+  issues: null,
+  decisions: null,
+};
+
+/**
+ * GET /record (?project=): the root's page or a project's. The for-you lines are an owner's to read
+ * (a repository admin's, `viewer.owner`); everyone else's page has none.
+ */
+function summary(
+  access: Repo.ContextAccess,
+  project: string,
+  viewer: Record_.Viewer,
+): Record_.Summary {
   const { sql } = access.context;
   const row = RecordSql.selectSummary(sql);
   const stored: Record_.Stored | null =
@@ -951,11 +964,21 @@ function summary(access: Repo.ContextAccess, project: string): Record_.Summary {
     Record_.PAGE_PROJECTS,
   );
   const root = project === "";
+  const within = (p: string | null): boolean =>
+    root || p === project || (p?.startsWith(project + "/") ?? false);
+  const branches = root ? (stored?.branches ?? []) : [];
+  const branchesTotal = root ? (stored?.branchesTotal ?? 0) : 0;
+  // A project page: its own work and its sub-projects', on any branch.
+  const projectActivity = root
+    ? []
+    : newestOnce([
+        ...(here?.activity ?? []),
+        ...RecordSql.selectActivityBelow(sql, project),
+      ]);
   return {
     pending: row === undefined,
     computedAt: row?.computed_at ?? null,
-    issuesFolder: stored?.issuesFolder ?? null,
-    decisionsFolder: stored?.decisionsFolder ?? null,
+    config: stored?.config ?? NO_CONFIG,
     ref: stored?.ref ?? null,
     builtFrom: stored?.builtFrom ?? null,
     configError: stored?.configError ?? null,
@@ -963,25 +986,22 @@ function summary(access: Repo.ContextAccess, project: string): Record_.Summary {
     status: root ? (stored?.status ?? null) : (here?.doc ?? null),
     plan: root ? (stored?.plan ?? null) : (here?.project.plan ?? null),
     projectsTruncated: stored?.projectsTruncated ?? false,
-    notes: (stored?.notes ?? []).filter(
-      (n) =>
-        root ||
-        n.project === project ||
-        (n.project?.startsWith(project + "/") ?? false),
-    ),
-    branches: root ? (stored?.branches ?? []) : [],
-    branchesTotal: root ? (stored?.branchesTotal ?? 0) : 0,
+    notes: (stored?.notes ?? []).filter((n) => within(n.project)),
+    branches,
+    branchesTotal,
+    branchesTruncated: branchesTotal > branches.length,
     activity: root ? (stored?.activity ?? []) : [],
-    forYou: (stored?.forYou ?? []).filter(
-      (f) =>
-        root ||
-        f.project === project ||
-        (f.project?.startsWith(project + "/") ?? false),
-    ),
-    project: here?.project ?? null,
+    forYou: viewer.owner
+      ? (stored?.forYou ?? []).filter((f) => within(f.project))
+      : [],
+    project:
+      here === undefined
+        ? null
+        : { ...here.project, below: RecordSql.countBelow(sql, project) },
     projects: children.items,
     projectsTotal: children.total,
-    projectActivity: here?.activity ?? [],
+    projectActivity: projectActivity.slice(0, Record_.PAGE_ACTIVITY),
+    activityMore: projectActivity.length > Record_.PAGE_ACTIVITY,
   };
 }
 
@@ -1039,7 +1059,7 @@ function conversation(
 function issuesFolderOf(sql: SqlStorage): string | null {
   const row = RecordSql.selectSummary(sql);
   if (row === undefined || row.githost === 0) return null;
-  return (JSON.parse(row.body) as Record_.Stored).issuesFolder;
+  return (JSON.parse(row.body) as Record_.Stored).config.issues;
 }
 
 /** GET /record/board: 404 for a project the record doesn't have. */

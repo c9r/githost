@@ -92,8 +92,9 @@ function isChainMember(access: Account.ContextAccess): boolean {
 }
 
 /**
- * Who may revoke this account: an agent's person owner, or a site administrator (asked of their own
- * Account, 1, only when the owner check doesn't settle it); or, in a cascade, auth acting for the
+ * Who may revoke this account: an agent's person owner, an owner of its organization (its Tenant,
+ * 1), or a site administrator (asked of their own Account, 1), each asked only when nothing nearer
+ * settles it; or, in a cascade, auth acting for the
  * agent's creator. Never a session's principal: a revoke outlasts it.
  */
 async function requireRevoker(access: Account.ContextAccess): Promise<void> {
@@ -106,6 +107,7 @@ async function requireRevoker(access: Account.ContextAccess): Promise<void> {
   }
   AccountOps.requireNotSession(access);
   if (AccountOps.isPersonOwner(access)) return;
+  if (await AccountOps.isOrgOwner(access)) return;
   if (await AccountOps.isSiteAdmin(access)) return;
   throw forbidden(
     "Only an agent's owner or a site administrator revokes an account",
@@ -154,12 +156,14 @@ async function revoke(
 }
 
 /**
- * Who may restore an agent: its person owner, an account in its chain, or a site administrator
- * (asked of their own Account, 1, only when nothing nearer settles it). Never a session's principal.
+ * Who may restore an agent: its person owner, an account in its chain, an owner of its organization
+ * (its Tenant, 1) or a site administrator (their own Account, 1), each asked only when nothing
+ * nearer settles it. Never a session's principal.
  */
 async function requireRestorer(access: Account.ContextAccess): Promise<void> {
   AccountOps.requireNotSession(access);
   if (AccountOps.isPersonOwner(access) || isChainMember(access)) return;
+  if (await AccountOps.isOrgOwner(access)) return;
   if (await AccountOps.isSiteAdmin(access)) return;
   throw forbidden(
     "Only an agent's owner, its chain or a site administrator restores it",
@@ -223,13 +227,15 @@ async function restore(
 }
 
 /**
- * Who may retire an agent: its person owner, an account in its chain (its creator first), or a site
- * administrator (asked of their own Account, 1, only when nothing nearer settles it). A session's
+ * Who may retire an agent: its person owner, an account in its chain (its creator first), an owner
+ * of its organization (its Tenant, 1) or a site administrator (their own Account, 1), each asked
+ * only when nothing nearer settles it. A session's
  * principal may: retiring ends things and mints nothing that outlasts the session, and an agent
  * retiring the helpers it made is the usual case.
  */
 async function requireRetirer(access: Account.ContextAccess): Promise<void> {
   if (AccountOps.isPersonOwner(access) || isChainMember(access)) return;
+  if (await AccountOps.isOrgOwner(access)) return;
   if (await AccountOps.isSiteAdmin(access)) return;
   throw forbidden(
     "Only an agent's owner, its chain or a site administrator retires it",

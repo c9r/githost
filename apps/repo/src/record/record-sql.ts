@@ -183,20 +183,35 @@ function selectProject(
   return r === undefined ? undefined : parseProject(r);
 }
 
+/**
+ * Everything strictly below project `p`, as a range on the path key (the root: every other path):
+ * `p/` sorts just before its descendants and `p0` (the code point after '/') just after them.
+ */
+function belowRange(p: string): {
+  readonly where: string;
+  readonly args: string[];
+} {
+  return p === ""
+    ? { where: "path != ''", args: [] }
+    : { where: "path > ? AND path < ?", args: [p + "/", p + "0"] };
+}
+
 /** The projects directly below `parent`, most recently active first, at most `limit`, and how many. */
 function selectChildren(
   sql: SqlStorage,
   parent: string,
   limit: number,
-): { readonly items: Record_.Project[]; readonly total: number } {
+): { readonly items: Record_.ProjectPage[]; readonly total: number } {
   const items = sql
-    .exec<ProjectRow>(
-      "SELECT body, doc, activity FROM record_projects WHERE parent = ? ORDER BY last_at DESC NULLS LAST, path LIMIT ?",
+    .exec<ProjectRow & { readonly below: number }>(
+      "SELECT body, doc, activity, " +
+        "(SELECT COUNT(*) FROM record_projects d WHERE d.path > c.path || '/' AND d.path < c.path || '0') AS below " +
+        "FROM record_projects c WHERE parent = ? ORDER BY last_at DESC NULLS LAST, path LIMIT ?",
       parent,
       limit,
     )
     .toArray()
-    .map((r) => parseProject(r).project);
+    .map((r) => ({ ...parseProject(r).project, below: r.below }));
   const total = sql
     .exec<{ n: number }>(
       "SELECT COUNT(*) AS n FROM record_projects WHERE parent = ?",
@@ -204,6 +219,29 @@ function selectChildren(
     )
     .one().n;
   return { items, total };
+}
+
+/** How many projects are below `p`, at any depth (at most 500, record.rs MAX_PROJECTS). */
+function countBelow(sql: SqlStorage, p: string): number {
+  const b = belowRange(p);
+  return sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM record_projects WHERE " + b.where,
+      ...b.args,
+    )
+    .one().n;
+}
+
+/** The activity of the projects below `p` (each project's own, at most 20 commits). */
+function selectActivityBelow(sql: SqlStorage, p: string): Record_.Activity[] {
+  const b = belowRange(p);
+  return sql
+    .exec<{ activity: string }>(
+      "SELECT activity FROM record_projects WHERE " + b.where,
+      ...b.args,
+    )
+    .toArray()
+    .flatMap((r) => JSON.parse(r.activity) as Record_.Activity[]);
 }
 
 // ---- files ----
@@ -529,6 +567,8 @@ export {
   replaceProjects,
   selectProject,
   selectChildren,
+  countBelow,
+  selectActivityBelow,
   putFile,
   deleteFile,
   selectFileRow,

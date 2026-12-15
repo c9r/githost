@@ -7,11 +7,7 @@
 // Each write: the repository and the logins it names (1), the Repo object (1), the answer's names
 // (1).
 
-import {
-  repoAndLogins,
-  repoByName,
-  type DirectoryRepo,
-} from "@githost/directory/read";
+import { repoByName, type DirectoryRepo } from "@githost/directory/read";
 import {
   commentShape,
   issueShape,
@@ -23,11 +19,11 @@ import {
 import type { Shaping } from "@githost/github-shapes/people";
 import { simpleUser, type Account } from "@githost/github-shapes/users";
 import { iso } from "@githost/github-shapes/time";
-import { HttpError } from "@githost/lib/http-error";
 import * as IssuesClient from "@githost/repo/issues-client";
 import type * as Issues from "@githost/repo/issues";
 import type { Deps } from "./deps.ts";
-import { namesOf, notFound } from "./names.ts";
+import { invalid, oneOf, text, texts, type Body } from "./body.ts";
+import { namesOf, notFound, writeNames } from "./names.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -40,36 +36,7 @@ export const BOUNDS = {
   createMilestone: 3,
 } as const;
 
-/** A GitHub request body: a JSON object, its fields unchecked. */
-export type Body = Readonly<Record<string, unknown>>;
-
-const invalid = (message: string): HttpError =>
-  new HttpError({ status: 422, type: "validation", message });
-
-function text(b: Body, key: string): string | undefined {
-  const v = b[key];
-  if (v === undefined || v === null) return undefined;
-  if (typeof v !== "string") throw invalid(key + " must be a string");
-  return v;
-}
-
-function texts(b: Body, key: string): string[] | undefined {
-  const v = b[key];
-  if (v === undefined || v === null) return undefined;
-  if (!Array.isArray(v)) throw invalid(key + " must be a list");
-  return v.map((x: unknown) => {
-    // GitHub takes a label as its name or as an object with one.
-    if (typeof x === "string") return x;
-    if (
-      typeof x === "object" &&
-      x !== null &&
-      "name" in x &&
-      typeof x.name === "string"
-    )
-      return x.name;
-    throw invalid(key + " must be a list of names");
-  });
-}
+export type { Body } from "./body.ts";
 
 /** `milestone`: a number, or null to clear; undefined when absent. */
 function milestoneOf(b: Body): number | null | undefined {
@@ -86,31 +53,6 @@ function assigneeLogins(b: Body): string[] | undefined {
   const one = text(b, "assignee");
   if (list === undefined && one === undefined) return undefined;
   return [...(list ?? []), ...(one === undefined ? [] : [one])];
-}
-
-/**
- * The repository and the account ids of `logins` (people, organizations, owned agents as
- * `owner/name`), in one directory batch. 404 for no repository; 422 for a login nobody has.
- */
-async function writeNames(
-  deps: Deps,
-  owner: string,
-  name: string,
-  logins: readonly string[],
-): Promise<{
-  readonly repo: DirectoryRepo;
-  readonly ids: Map<string, number>;
-}> {
-  const found = await repoAndLogins(deps.directory, owner, name, logins);
-  if (found.repo === undefined) throw notFound();
-  const ids = new Map<string, number>();
-  for (const l of logins) {
-    const k = l.toLowerCase();
-    const id = found.accounts.get(k)?.id ?? found.agents.get(k)?.id;
-    if (id === undefined) throw invalid("no such account: " + l);
-    ids.set(k, id);
-  }
-  return { repo: found.repo, ids };
 }
 
 const idsOf = (
@@ -190,19 +132,6 @@ export async function getIssue(
 
 const STATES = ["open", "closed"] as const;
 const REASONS = ["completed", "not_planned", "reopened", "duplicate"] as const;
-
-function oneOf<T extends string>(
-  b: Body,
-  key: string,
-  values: readonly T[],
-): T | undefined {
-  const v = text(b, key);
-  if (v === undefined) return undefined;
-  const found = values.find((x) => x === v);
-  if (found === undefined)
-    throw invalid(key + " must be one of " + values.join(", "));
-  return found;
-}
 
 /**
  * `PATCH /repos/:owner/:repo/issues/:number {title?, body?, state?, state_reason?, labels?,

@@ -1,11 +1,14 @@
 // Restoring a kept tip: the one write the refs aspect makes itself. Checked as a push of that tip
 // would be (contents:write on the ref; a create, or a force over the tip there now), then one
 // transaction re-reads the kept tip and the ref and moves it with RefsSql.apply. What the restore
-// replaces is kept in turn, so a restore is undone the same way.
+// replaces is kept in turn, so a restore is undone the same way. It records refs.pushed as a push
+// does, so the feed, notify, webhooks and CI see the branch come back.
 import { HttpError } from "@githost/lib/http-error";
+import * as RecordEvent from "../events/record.ts";
 import * as RecordOps from "../record/record-ops.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
+import { recordedSession } from "../provenance/session.ts";
 import { can, decidingClaims } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
@@ -110,9 +113,13 @@ async function restoreKept(
     });
   if (current?.oid === kept.oid) return { ref: target, oid: kept.oid };
   const claims = decidingClaims(access.claims);
-  const session =
-    claims !== undefined && "session" in claims ? claims.session : null;
   const subject = answer.subject;
+  const session = recordedSession(
+    context.env.PUBLIC_ORIGIN,
+    null,
+    subject.login,
+    claims !== undefined && "session" in claims ? claims.session : null,
+  );
   return context.storage.transactionSync(() => {
     // Re-read both after the await: expiry, a push or another restore may have run.
     if (RefsSql.selectKept(context.sql, seq) === undefined) notKept();
@@ -123,6 +130,10 @@ async function restoreKept(
         type: "conflict",
         message: `${target} moved while restoring: it's at ${now2} now`,
       });
+    const by: Repo.Actor | null =
+      subject.accountId === null
+        ? null
+        : { accountId: subject.accountId, ownerId: subject.ownerId };
     const [result] = applyRefs(
       access,
       [
@@ -135,10 +146,7 @@ async function restoreKept(
         },
       ],
       {
-        by:
-          subject.accountId === null
-            ? null
-            : { accountId: subject.accountId, ownerId: subject.ownerId },
+        by,
         kind: subject.kind === "agent" ? "agent" : "user",
         reason: answer.bypass !== null ? "bypass" : "restore",
         session,
@@ -154,6 +162,23 @@ async function restoreKept(
         type: "conflict",
         message: `${target} moved while restoring`,
       });
+    RecordEvent.event(
+      context,
+      {
+        type: "refs.pushed",
+        actor: by,
+        subject: { kind: "ref", id: target },
+        payload: {
+          ref: target,
+          old: now2,
+          new: kept.oid,
+          forced: now2 !== ZERO_OID,
+          session,
+          restored: seq,
+        },
+      },
+      now,
+    );
     return { ref: target, oid: kept.oid };
   });
 }

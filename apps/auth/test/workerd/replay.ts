@@ -331,9 +331,11 @@ async function authorizationOf(
         (await serviceSeal(
           caller.iss === "engine" ? "repo" : caller.iss,
           caller.purpose,
-          caller.for === null
-            ? { anonymous: true }
-            : { for: ACCOUNTS[caller.for] },
+          caller.on !== undefined
+            ? { on: await principalSeal(caller.on, "session") }
+            : caller.for === null
+              ? { anonymous: true }
+              : { for: ACCOUNTS[caller.for] },
         ))
       );
     case "raw":
@@ -478,6 +480,8 @@ async function makeWorld(f: AnyFixture): Promise<void> {
     accounts.add(f.caller.as);
   if (f.caller.kind === "service" && f.caller.for !== null)
     accounts.add(f.caller.for);
+  if (f.caller.kind === "service" && f.caller.on !== undefined)
+    accounts.add(f.caller.on);
   const carried = bodyCredential(f);
   if (carried !== null) accounts.add(carried.as);
   if (f.account !== null && unmade) accounts.delete(f.account);

@@ -79,6 +79,11 @@ export interface Line {
   range: Range | undefined;
   /** A message (reason `message`): who sent it, and its text, whole. */
   message: Message | undefined;
+  /**
+   * How the commenter asked to be heard (a mention's reach): "now", or "send", for the agent's
+   * next pause. Undefined: no choice was made.
+   */
+  reach: "now" | "send" | undefined;
 }
 
 export interface Message {
@@ -142,6 +147,7 @@ function parseLine(x: unknown): Line | undefined {
     change: str(x, "change") ?? "",
     range,
     message: parseMessage(x),
+    reach: x.reach === "now" || x.reach === "send" ? x.reach : undefined,
   };
 }
 
@@ -287,7 +293,13 @@ function unbroken(line: string): string {
 export function renderLine(l: Line): string {
   if (l.message !== undefined) return renderMessage(l.message);
   const change = flat(l.change, 120);
-  const reason = why(l.reason);
+  const reason =
+    why(l.reason) +
+    (l.reach === "now"
+      ? " (asked you to look now)"
+      : l.reach === "send"
+        ? " (sent for your next pause)"
+        : "");
   // githost's change may already say why ("assigned to you by ana"): say it once.
   const said = change.toLowerCase().startsWith(reason.toLowerCase())
     ? change
@@ -296,6 +308,13 @@ export function renderLine(l: Line): string {
       : `${reason}; ${change}`;
   return `- ${subjectRef(l.subject)}: ${said}. Read: ${readAt(l)}`;
 }
+
+/**
+ * A delivery whose every line was only sent (reach "send") waits for the agent's next pause: it
+ * neither enters a running turn at its next step nor starts a turn of its own.
+ */
+export const forAPause = (d: Delivery): boolean =>
+  d.lines.length > 0 && d.lines.every((l) => l.reach === "send");
 
 /** The message a delivery becomes: a header naming githost and the delivery, then its lines. */
 export function render(d: Delivery): string {
@@ -648,6 +667,11 @@ export class Courier {
   /** The session refused the goal (a Stop stands): offered again when a turn ends, not each tick. */
   private goalRefused = false;
   private busy = false;
+  /**
+   * A turn ended and a delivery only sent may go in at this pause: set by turn.complete, cleared
+   * by the next turn.start, honored by the next tick when retry found the courier busy.
+   */
+  pause = false;
   private failures = 0;
   private skip = 0;
   private readonly warned = new Set<string>();
@@ -671,6 +695,11 @@ export class Courier {
       // A woken session hears its new goal before anything that waited.
       if (this.goalRefused) return;
       if (!this.begun && !(await this.begin())) return;
+      const sent = this.held;
+      if (this.pause && sent !== undefined && forAPause(sent)) {
+        this.pause = false;
+        await this.deliver(sent, true);
+      }
       const d = parseDelivery(await this.port.take(WAIT_S));
       this.failures = 0;
       if (d === undefined)
@@ -678,7 +707,7 @@ export class Courier {
           "shape",
           "take_delivery answered in a shape this plugin doesn't know",
         );
-      else if (d !== null) await this.deliver(d);
+      else if (d !== null) await this.deliver(d, false);
     } catch (err) {
       // githost isn't reachable, or the session hasn't connected it yet: back
       // off, doubling to a minute, and try again.
@@ -735,15 +764,19 @@ export class Courier {
     return !this.goalRefused;
   }
 
-  /** When a turn ends: say a goal the session refused, and offer a held delivery again. */
+  /**
+   * When a turn ends: say a goal the session refused, and offer a held delivery again (one only
+   * sent, for this pause, goes in now).
+   */
   async retry(): Promise<void> {
     const d = this.held;
     if ((d === undefined && this.begun) || this.busy) return;
     this.busy = true;
+    this.pause = false;
     this.goalRefused = false;
     try {
       if (!this.begun && !(await this.begin())) return;
-      if (d !== undefined) await this.deliver(d);
+      if (d !== undefined) await this.deliver(d, true);
     } catch {
       // Still held, or re-offered by githost once the lease runs out.
     } finally {
@@ -751,8 +784,14 @@ export class Courier {
     }
   }
 
-  private async deliver(d: Delivery): Promise<void> {
+  private async deliver(d: Delivery, pause: boolean): Promise<void> {
     if (this.held !== undefined && this.held.id !== d.id) this.held = undefined;
+    // Only sent: held, unacknowledged, for the turn's end (retry). githost never wakes the agent
+    // for it, and a re-offer after the lease has the same id, so it stays held, said once.
+    if (!pause && forAPause(d)) {
+      this.held = d;
+      return;
+    }
     // The goal may have changed while this waited: say it first.
     if (!(await this.begin())) {
       this.held = d;
@@ -945,13 +984,17 @@ export function register(on: On): void {
   });
 
   on("turn.start", async (_$, e, next) => {
-    if (isMain(e)) void meter?.started();
+    if (isMain(e)) {
+      void meter?.started();
+      if (courier !== undefined) courier.pause = false;
+    }
     return next(e);
   });
 
   on("turn.complete", async (_$, e, next) => {
     if (isMain(e)) {
       void meter?.completed();
+      if (courier !== undefined) courier.pause = true;
       if (courier !== undefined) void courier.retry();
     }
     return next(e);

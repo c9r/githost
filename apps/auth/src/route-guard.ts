@@ -154,6 +154,7 @@ function accepted(a: Accepts, caller: Caller): boolean {
         caller.opened.iss === "repo" &&
         caller.opened.claims.kind === "job"
       );
+    case "dispatch":
     case "packs":
       return false;
     case "service":

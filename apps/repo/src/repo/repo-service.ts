@@ -78,27 +78,34 @@ async function routeReposService(
   return await postRepos(routing, tenant);
 }
 
-/** Who may create under `ownerId`: the acceptance administrator for anyone, a caller for itself. */
-function checkOwner(opened: OpenedClaims | undefined, ownerId: number): void {
+/**
+ * Who creates under `ownerId`: undefined for the acceptance administrator (anyone) and for a caller
+ * under its own account; otherwise the caller, whom the owner's Tenant checks as it reserves the
+ * slot (an org's member creating in it), in the same call.
+ */
+function creatorOf(
+  opened: OpenedClaims | undefined,
+  ownerId: number,
+): number | undefined {
   if (
     opened?.claims.kind === "service" &&
     opened.claims.purpose === ACCEPTANCE.purpose
   ) {
     requireService(opened, ACCEPTANCE);
-    return;
+    return undefined;
   }
   const claims = requireService(opened, CREATE);
   const acting = claims.acting;
-  const own =
-    acting.kind === "on" &&
-    (acting.claims.kind === "user" || acting.claims.kind === "agent") &&
-    acting.claims.id === ownerId;
-  if (!own)
+  if (
+    acting.kind !== "on" ||
+    (acting.claims.kind !== "user" && acting.claims.kind !== "agent")
+  )
     throw new HttpError({
       status: 403,
       type: "forbidden",
-      message: "You can create repositories only under your own account",
+      message: "A repository is created by a person or an agent",
     });
+  return acting.claims.id === ownerId ? undefined : acting.claims.id;
 }
 
 async function postRepos(
@@ -113,7 +120,7 @@ async function postRepos(
   const opened = await getAuthClaims(request, { keys, self: "repo" });
   const body: unknown = await readJson(request);
   const create = parseCreate(body);
-  checkOwner(opened, create.ownerId);
+  const creator = creatorOf(opened, create.ownerId);
   if (!validName(create.name))
     throw new HttpError({
       status: 422,
@@ -155,6 +162,7 @@ async function postRepos(
       bytes: 0,
       use: "push",
       repo: true,
+      creator,
     });
   } catch (error) {
     await releaseRepo(w, repoId);
