@@ -611,6 +611,21 @@ function pullsAt(context: Repo.Context, oid: Repo.Oid): PullAtFacts[] {
   });
 }
 
+/** This repository as a run's body has it: its names, links and description. */
+function runRepository(s: PullShaping, r: Repo.Val) {
+  const whole = repositoryObject(s, r);
+  return {
+    ...repoNamedShape(r, {
+      origin: s.origin,
+      owner: s.people(r.ownerId),
+      cloneUrl: whole.clone_url,
+    }),
+    private: whole.private,
+    description: whole.description,
+    fork: whole.fork,
+  };
+}
+
 async function workflowRun(
   access: Repo.ContextAccess,
   ev: Events.Val,
@@ -624,7 +639,18 @@ async function workflowRun(
   const pulls = pullsAt(context, run.headOid);
   const commit = await commitOf(context, run.headOid);
   const was = { ...run, ...progressAsOf(ev.payload) };
-  return (s) => workflowRunPayload(s, was, workflow, { commit, pulls });
+  return (s) => {
+    const body = workflowRunPayload(s, was, workflow, { commit, pulls });
+    const repository = runRepository(s, entity);
+    return {
+      ...body,
+      workflow_run: {
+        ...body.workflow_run,
+        repository,
+        head_repository: repository,
+      },
+    };
+  };
 }
 
 async function checkSuite(
