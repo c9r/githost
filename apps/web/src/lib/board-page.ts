@@ -926,30 +926,32 @@ export async function boardPage(
         said = "Give the column a name.";
       else {
         try {
-          // The repo writes a column's name (renameBoardColumn); deleting one, its limit, color
-          // and description aren't among its routes yet, so those say so rather than half-work.
+          if (op === "delete") {
+            await onRepo(s, "repo delete column", (a) =>
+              RecordClient.deleteBoardColumn(a, repoId, project, from),
+            );
+            return Astro.redirect(back([["deleted", from]]), 303);
+          }
+          if (op === "limit") {
+            await onRepo(s, "repo column limit", (a) =>
+              RecordClient.editBoardColumn(a, repoId, project, { from, limit }),
+            );
+            return Astro.redirect(
+              back([
+                ["edited", from],
+                ["limit", limit === null ? "none" : String(limit)],
+              ]),
+              303,
+            );
+          }
           const hue: ColumnColor | null =
             COLUMN_COLORS.find((k) => k === color) ?? null;
-          const was = drawn?.columns.find((c) => c.value === from);
-          const detailsChanged =
-            op === "details" &&
-            (hue !== (was?.color ?? null) ||
-              (description === "" ? null : description) !==
-                (was?.description ?? null));
-          if (op === "delete" || op === "limit" || detailsChanged)
-            throw new HttpError({
-              status: 501,
-              message:
-                op === "delete"
-                  ? "Deleting a column isn't on this host yet: remove its state from the schema file."
-                  : op === "limit"
-                    ? "A column's limit isn't on this host yet: set it in the schema file's x-githost.columns."
-                    : "A column's color and description aren't on this host yet: set them in the schema file's x-githost.columns.",
-            });
-          const done = await onRepo(s, "repo rename column", (a) =>
-            RecordClient.renameBoardColumn(a, repoId, project, {
+          const done = await onRepo(s, "repo edit column", (a) =>
+            RecordClient.editBoardColumn(a, repoId, project, {
               from,
-              to: value,
+              ...(value !== from ? { to: value } : {}),
+              color: hue,
+              description: description === "" ? null : description,
             }),
           );
           return Astro.redirect(
@@ -966,7 +968,7 @@ export async function boardPage(
           );
         } catch (e) {
           if (!(e instanceof ApiError) && !(e instanceof HttpError)) throw e;
-          said = e.status === 501 ? e.message : columnSaid(e);
+          said = columnSaid(e);
         }
       }
       columnForm = {
