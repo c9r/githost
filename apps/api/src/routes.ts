@@ -89,6 +89,15 @@ const ADMIN_ROUTES: readonly Route[] = [
   },
   {
     aspect: "admin",
+    method: "POST",
+    path: "/api/admin/repos",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{owner, name}: an empty private repository made under any person or organization, for a backup to be restored into; the administrator gets no role on it. After the caller and auth's site-admin (1): the owner from the directory's primary (1), RepoService's create on S(api, admin) (1). 201 {name, full_name, id}; 400 a malformed body; 403 over the owner's limit; 404 no such owner; 409 a deleted repository holds the name; 422 a name taken or invalid.",
+  },
+  {
+    aspect: "admin",
     method: "GET",
     path: "/api/admin/export/accounts",
     accepts: [raw],

@@ -1565,7 +1565,11 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       status: 201,
       body: { repoId: 501, name: field(s.body, "name"), owner: { id: 1 } },
     };
-  const opened = await claimsOr(s, "repo", ACCEPTANCE);
+  // The acceptance administrator's, or a site administrator's for a restore.
+  const restoring = await claimsOr(s, "repo", EXPORT_ADMIN);
+  const opened = isAnswer(restoring)
+    ? await claimsOr(s, "repo", ACCEPTANCE)
+    : restoring;
   if (isAnswer(opened)) return opened;
   const name = field(s.body, "name");
   if (name === "taken")

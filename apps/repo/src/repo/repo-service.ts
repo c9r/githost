@@ -43,6 +43,8 @@ import {
 const CREATE = { iss: ["api", "mcp", "web"], purpose: "create" } as const;
 /** The acceptance battery's administrator, through api: under any owner (the built-in org, id 1). */
 const ACCEPTANCE = { iss: ["api"], purpose: "acceptance" } as const;
+/** A site administrator restoring a backup, whom api has asked auth about: under any owner. */
+const ADMIN = { iss: ["api"], purpose: "admin" } as const;
 
 const json = (body: unknown, status: number): Response =>
   new Response(JSON.stringify(body), {
@@ -66,18 +68,19 @@ async function routeReposService(
 }
 
 /**
- * How the caller makes a repository under `ownerId` (creator.ts): the acceptance administrator may
- * under anyone; whom or what the owner's Tenant checks, it checks as it reserves the slot, in the
+ * How the caller makes a repository under `ownerId` (creator.ts): the acceptance administrator and a
+ * site administrator may under anyone, who then owns it as if they'd made it; whom or what the owner's Tenant checks, it checks as it reserves the slot, in the
  * same call.
  */
 function makingOf(opened: OpenedClaims | undefined, ownerId: number): Making {
-  if (
-    opened?.claims.kind === "service" &&
-    opened.claims.purpose === ACCEPTANCE.purpose
-  ) {
-    requireService(opened, ACCEPTANCE);
-    return OWN_MAKING;
-  }
+  for (const anyone of [ACCEPTANCE, ADMIN])
+    if (
+      opened?.claims.kind === "service" &&
+      opened.claims.purpose === anyone.purpose
+    ) {
+      requireService(opened, anyone);
+      return OWN_MAKING;
+    }
   const claims = requireService(opened, CREATE);
   const acting = claims.acting;
   if (

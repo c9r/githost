@@ -17,7 +17,7 @@ interface RepoServiceAccess {
 
 /**
  * `POST /repos`: a new repository. S(api|mcp|web, create) on the caller's seal for its own
- * account, or S(api, acceptance) for any owner. 422 a name taken or invalid, 409 a deleted
+ * account, or S(api, acceptance) or S(api, admin) for any owner. 422 a name taken or invalid, 409 a deleted
  * repository holds the name (`restorable_until`), 403 another's account or over the limit, 404 no
  * such owner.
  */

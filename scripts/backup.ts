@@ -438,6 +438,36 @@ export async function verifyExport(dir: string): Promise<string[]> {
   return problems;
 }
 
+/**
+ * An empty repository made as GitHub makes one: the caller's own, or an organization's it may create
+ * in. Nobody makes one in another person's namespace but an administrator (restoreRepo).
+ */
+async function makeOwn(
+  c: Client,
+  owner: string,
+  name: string,
+  full: string,
+): Promise<void> {
+  const me = await c.json<{ login: string }>("GET", "/api/v3/user");
+  const mine = me.login.toLowerCase() === owner.toLowerCase();
+  await c
+    .json(
+      "POST",
+      mine
+        ? "/api/v3/user/repos"
+        : `/api/v3/orgs/${encodeURIComponent(owner)}/repos`,
+      { body: { name } },
+    )
+    .catch((e: unknown) => {
+      throw new Error(
+        `${full} can't be made by ${me.login}: ${e instanceof Error ? e.message : String(e)}` +
+          (mine
+            ? ""
+            : `. A repository is made by its owner, or in an organization by its members; if ${owner} is a person, they restore it themselves.`),
+      );
+    });
+}
+
 /** Restore the export in `dir` into `full` (made if it doesn't exist; it must be empty). */
 export async function restoreRepo(c: Client, dir: string, full: string) {
   const problems = await verifyExport(dir);
@@ -459,26 +489,19 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
   });
   await exists.arrayBuffer();
   if (exists.status === 404) {
-    // Made empty, as GitHub makes one: the caller's own, or an organization's it may create in.
-    // Nobody makes a repository in another person's namespace; that person restores their own.
-    const me = await c.json<{ login: string }>("GET", "/api/v3/user");
-    const mine = me.login.toLowerCase() === owner.toLowerCase();
-    await c
-      .json(
-        "POST",
-        mine
-          ? "/api/v3/user/repos"
-          : `/api/v3/orgs/${encodeURIComponent(owner)}/repos`,
-        { body: { name } },
-      )
-      .catch((e: unknown) => {
-        throw new Error(
-          `${full} can't be made by ${me.login}: ${e instanceof Error ? e.message : String(e)}` +
-            (mine
-              ? ""
-              : `. A repository is made by its owner, or in an organization by its members; if ${owner} is a person, they restore it themselves.`),
-        );
+    const admin = await c.req("GET", "/api/admin/repos?limit=1", {
+      ok: [200, 403],
+    });
+    await admin.arrayBuffer();
+    if (admin.status === 200) {
+      // An administrator makes it under any owner. 422: it exists, unseen by one with no role there,
+      // and the restore refuses it unless it's empty.
+      const made = await c.req("POST", "/api/admin/repos", {
+        body: { owner, name },
+        ok: [201, 422],
       });
+      await made.arrayBuffer();
+    } else await makeOwn(c, owner, name, full);
   }
   const { id } = await c.json<{ id: string }>("POST", `${api}/restore`, {
     body: { manifest: m },

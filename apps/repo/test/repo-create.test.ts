@@ -182,6 +182,32 @@ const isCreated = (v: unknown): v is Created =>
   typeof v === "object" && v !== null && "repoId" in v;
 
 describe("POST /repos", () => {
+  it("makes one under any owner for a site administrator's restore, whom the owner's Tenant isn't asked about", async () => {
+    await applyDirectory(env.directory);
+    await addAccount(env.directory, { id: 4203, login: "restored" });
+    const tenant = fakeTenant();
+    const claim = () =>
+      testSeal({
+        iss: "api",
+        key: TEST_KEYS.apiPrivate,
+        sub: { kind: "service", purpose: "admin", for: OTHER },
+      });
+    const body = { owner: { id: 4203 }, name: "notes", visibility: "private" };
+    const res = await create(await claim(), body, tenant);
+    expect(res.status).toBe(201);
+    if (!isCreated(res.body)) throw new Error("not a create's answer");
+    const { repoId } = res.body;
+    expect(await row(4203, "notes")).toMatchObject({
+      id: repoId,
+      state: "ready",
+    });
+    // No creator to judge, and no maker given a role: it's the owner's.
+    expect(tenant.reserves.map((r) => r.body)).toEqual([
+      { repoId, bytes: 0, use: "push", repo: true },
+    ]);
+    expect((await create(await claim(), body, tenant)).status).toBe(422);
+  });
+
   it("creates under the acceptance org: claimed, reserved, constructed, settled, its slot counted", async () => {
     await applyDirectory(env.directory);
     const tenant = fakeTenant();

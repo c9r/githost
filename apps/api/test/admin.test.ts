@@ -310,11 +310,48 @@ describe("an administrator's instance lists (GET /api/admin/repos, /export/accou
     expect(w.sent.some((s) => s.to === "directory")).toBe(false);
     expect(
       (
-        await call(w, "POST", "/api/admin/repos", {
+        await call(w, "DELETE", "/api/admin/repos", {
           auth: "Bearer " + w.accounts.admin.token,
         })
       ).status,
     ).toBe(405);
+  });
+
+  it("makes an empty private repository under any owner for a restore, on S(api, admin); no one else may", async () => {
+    const w = fakeWorld();
+    const make = async (who: "admin" | "person" | "agent", body: unknown) =>
+      await call(w, "POST", "/api/admin/repos", {
+        auth: "Bearer " + w.accounts[who].token,
+        body,
+      });
+    const made = await make("admin", { owner: "mona", name: "notes" });
+    expect(made).toMatchObject({
+      status: 201,
+      body: { name: "notes", full_name: "mona/notes" },
+    });
+    const [sent, ...more] = w.sent.filter((s) => s.to === "repo-service");
+    if (sent === undefined) throw new Error("no create");
+    expect(more).toEqual([]);
+    expect(sent.body).toEqual({
+      owner: { id: 101 },
+      name: "notes",
+      visibility: "private",
+    });
+    expect(await claimAt(sent, "repo")).toEqual({
+      iss: "api",
+      purpose: "admin",
+      acting: "for",
+    });
+    const before = w.sent.filter((s) => s.to === "repo-service").length;
+    for (const [who, body, status] of [
+      ["person", { owner: "mona", name: "notes" }, 403],
+      ["agent", { owner: "mona", name: "notes" }, 403],
+      ["admin", { owner: "nobody-here", name: "notes" }, 404],
+      ["admin", { name: "notes" }, 400],
+      ["admin", { owner: "mona", name: "notes", visibility: "public" }, 400],
+    ] as const)
+      expect([who, (await make(who, body)).status]).toEqual([who, status]);
+    expect(w.sent.filter((s) => s.to === "repo-service")).toHaveLength(before);
   });
 });
 
