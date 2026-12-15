@@ -113,14 +113,13 @@ describe("cross-references: what a body names", () => {
     });
   });
 
-  it("names at most MAX_CROSS_REFS", () => {
+  it("names at most MAX_CROSS_REFS, 3", () => {
     const text = Array.from(
       { length: 15 },
       (_, i) => `acme/r${String(i)}#1`,
     ).join(" ");
-    expect(IssuesXref.crossRefsOf(text)).toHaveLength(
-      IssuesXref.MAX_CROSS_REFS,
-    );
+    // The gateway's MAX_FOREIGN_REFS: 3 other repositories per write.
+    expect(IssuesXref.crossRefsOf(text)).toHaveLength(3);
   });
 });
 

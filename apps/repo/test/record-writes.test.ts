@@ -915,6 +915,68 @@ describe("record: writes", () => {
     expect(out.states).toEqual(["active", "active", "todo"]);
   });
 
+  it("refuses a rename while issue files in the column live on other branches, naming them", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const w = await RecordWrites.openIssue(
+        access,
+        owner(),
+        {
+          project: "",
+          title: "Wrap the header",
+          body: "",
+          state: "doing",
+          parent: null,
+          assignees: [],
+          labels: [],
+        },
+        T0 + 2_000,
+      );
+      await keep(
+        fake,
+        w.path,
+        RecordText.issueText("Wrap the header", "", { state: "doing" }),
+      );
+      await caughtUp(access, fake, T0 + 2_100);
+      // The index has it on a branch of its own: the default branch's commit can't move it.
+      access.context.sql.exec(
+        "UPDATE record_files SET branch = 'feature' WHERE path = ?",
+        w.path,
+      );
+      fake.calls.length = 0;
+      try {
+        await RecordWrites.changeColumns(
+          access,
+          owner(),
+          "",
+          { from: "doing", to: "active" },
+          T0 + 2_200,
+        );
+      } catch (error) {
+        if (!(error instanceof HttpError)) throw error;
+        return {
+          status: error.status,
+          message: error.message,
+          calls: [...fake.calls],
+        };
+      }
+      throw new Error("expected a refusal");
+    });
+    expect(out.status).toBe(422);
+    expect(out.message).toBe(
+      "1 issue in doing is on feature: a rename here would leave it in doing. Rename it there too, or with git",
+    );
+    expect(out.calls).not.toContain("put");
+  });
+
   it("refuses a column change when the branch moves while it reads, or the index was cut short", async () => {
     const fake: Fake = {
       files: new Map([

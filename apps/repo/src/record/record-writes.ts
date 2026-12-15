@@ -590,7 +590,11 @@ async function changeColumns(
     );
   const values = schema.state.values;
   let next: string[];
-  let moving: { readonly path: string; readonly project: string }[] = [];
+  let moving: {
+    readonly path: string;
+    readonly project: string;
+    readonly branch: string | null;
+  }[] = [];
   if ("add" in change) {
     if (values.includes(change.add))
       fail(422, "validation", `${change.add} is already a column`);
@@ -636,6 +640,21 @@ async function changeColumns(
       }
       return g;
     });
+    // The column's issues on other branches: the default branch's commit can't move them, and a
+    // rename here would leave them in a column that no longer exists. Refused, naming where.
+    const elsewhere = moving.filter((f) => f.branch !== null);
+    if (elsewhere.length > 0) {
+      const branches = [...new Set(elsewhere.map((f) => f.branch))];
+      const n = elsewhere.length;
+      const one = n === 1;
+      const others =
+        branches.length > 3 ? ` and ${String(branches.length - 3)} more` : "";
+      fail(
+        422,
+        "validation",
+        `${String(n)} ${one ? "issue" : "issues"} in ${change.from} ${one ? "is" : "are"} on ${branches.slice(0, 3).join(", ")}${others}: a rename here would leave ${one ? "it" : "them"} in ${change.from}. Rename it there too, or with git`,
+      );
+    }
     if (moving.length > Record_.COLUMN_MOVES)
       fail(
         422,

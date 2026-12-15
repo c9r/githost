@@ -992,6 +992,22 @@ describe("triage and branch reads over HTTP", () => {
       milestones: { items: [], total: 0 },
       picked: { labels: ["bug", "header"], milestone: 1, assignees: [] },
     });
+    // A picker's q is cut to 100 characters, as the gateway's was: a longer one still finds the
+    // label its first 100 name.
+    const long = "b".repeat(100);
+    await call(stub, OWNER, "POST", "/issues", {
+      title: "Long",
+      labels: [long],
+    });
+    const cut = await call(
+      stub,
+      null,
+      "GET",
+      "/issues/" + n + "/lists?q=" + long + "zzz",
+    );
+    expect(cut.body).toMatchObject({
+      labels: { items: [{ name: long }], total: 1 },
+    });
     const picked = await call(stub, null, "GET", "/milestones?q=spr");
     expect(picked.body).toMatchObject({
       items: [{ title: "Spring release" }],
