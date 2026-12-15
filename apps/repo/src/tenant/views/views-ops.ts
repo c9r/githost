@@ -6,11 +6,13 @@ import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import { excerptIn } from "../../events/excerpt.ts";
 import { mintRepoSeal } from "../../repo/mint.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as MadeOps from "../reach/made-ops.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import type * as Feed from "../feed/feed.ts";
+import type * as Ingest from "../ingest/ingest.ts";
 import * as Reach from "../reach/reach.ts";
 import * as RetentionOps from "../retention/retention-ops.ts";
 import * as TenantAuth from "../tenant-auth.ts";
@@ -146,6 +148,24 @@ function acted(
   scheduleDelivery(context, home, now, 0);
 }
 
+/**
+ * What an agent homed at `home` wrote here was edited, deleted or restored: the copy its home keeps
+ * takes the words as they stand, the way `acted` sent it, so it can't arrive before the copy does.
+ */
+function reworded(
+  context: Tenant.Context,
+  home: number,
+  r: Omit<Views.Reworded, "kind">,
+  now: number,
+): void {
+  if (home === context.entity.tenantId) {
+    ViewsSql.rewordActed(context.sql, r);
+    return;
+  }
+  ViewsSql.append(context.sql, home, { kind: "reworded", ...r });
+  scheduleDelivery(context, home, now, 0);
+}
+
 const isInt = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v);
 const MEMBER_ROLES: readonly string[] = ["owner", "member"];
@@ -216,6 +236,16 @@ function patternsOf(v: unknown): readonly string[] | null | undefined {
   return list;
 }
 
+/** A feed row's subject as an item carries it; undefined when it doesn't read as one. */
+function subjectIn(v: unknown): Ingest.Subject | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const kind: unknown = Reflect.get(v, "kind");
+  const id: unknown = Reflect.get(v, "id");
+  return typeof kind === "string" && typeof id === "string"
+    ? { kind, id }
+    : undefined;
+}
+
 /** A feed row as an `acted` item carries it; null when it doesn't read as one. */
 function feedItemOf(v: unknown): Feed.Item | null {
   if (typeof v !== "object" || v === null) return null;
@@ -240,14 +270,8 @@ function feedItemOf(v: unknown): Feed.Item | null {
     !(title === null || typeof title === "string")
   )
     return null;
-  let about: Feed.Item["subject"] = null;
-  if (subject !== null) {
-    if (typeof subject !== "object") return null;
-    const sk: unknown = Reflect.get(subject, "kind");
-    const sid: unknown = Reflect.get(subject, "id");
-    if (typeof sk !== "string" || typeof sid !== "string") return null;
-    about = { kind: sk, id: sid };
-  }
+  const about = subject === null ? null : subjectIn(subject);
+  if (about === undefined) return null;
   return {
     seq,
     at,
@@ -305,6 +329,14 @@ function parseItem(v: unknown): Views.Item | null {
     case "acted": {
       const event = feedItemOf(Reflect.get(v, "event"));
       return event === null ? null : { kind, accountId, event };
+    }
+    case "reworded": {
+      const repoId: unknown = Reflect.get(v, "repoId");
+      const subject = subjectIn(Reflect.get(v, "subject"));
+      const excerpt = excerptIn(Reflect.get(v, "excerpt"));
+      return isInt(repoId) && subject !== undefined && excerpt !== null
+        ? { kind, accountId, repoId, subject, excerpt }
+        : null;
     }
     default:
       return null;
@@ -545,6 +577,9 @@ function receive(
         case "acted":
           ViewsSql.putActed(sql, item.accountId, body.from, item.event);
           RetentionOps.written(context, Date.now());
+          break;
+        case "reworded":
+          ViewsSql.rewordActed(sql, item);
           break;
       }
       at = seq;
@@ -859,6 +894,7 @@ function agentRepos(
 export {
   MAX_SOURCES,
   acted,
+  reworded,
   activity,
   agentRepos,
   deliver,

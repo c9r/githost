@@ -417,7 +417,6 @@ type IssueEventData =
       readonly holder: Repo.AccountId;
       readonly from: Repo.AccountId | null;
       readonly outcome: "approved" | "feedback" | null;
-      readonly note: string | null;
     }
   | {
       /** A prior version was restored from the history (undo). */
