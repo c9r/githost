@@ -106,10 +106,13 @@ async function world(): Promise<World> {
       forks: unusedForks,
       tenant: {
         roles: () => Promise.reject(new Error("no roles batch here")),
+        // The lowest role over the principal and every link of its chain, as the Tenant answers.
         role: (_t, q) =>
           w.roles.has(q.accountId)
             ? Promise.resolve({
-                role: w.roles.get(q.accountId) ?? null,
+                role: q.chain.some((id) => w.roles.get(id) === null)
+                  ? null
+                  : (w.roles.get(q.accountId) ?? null),
                 epoch: 1,
                 refs: [],
                 paths: [],
@@ -482,6 +485,7 @@ describe("ci/dispatch", () => {
             draft: false,
             maintainerCanModify: true,
             waitingOn: { kind: "reviewers", accounts: [] },
+            authorChain: [],
           });
           return number;
         };
@@ -1740,8 +1744,15 @@ describe("a fork's runs", () => {
   const STRANGER: Repo.Actor = { accountId: 77, ownerId: null };
   const WRITER: Repo.Actor = { accountId: 78, ownerId: null };
 
-  /** A pull from another repository's `fix`, by `author`, opened: its dispatch sent. Its dispatch id. */
-  async function forkPull(w: World, author: Repo.Actor): Promise<string> {
+  /**
+   * A pull from another repository's `fix`, by `author` (an agent with its `chain`), opened: its
+   * dispatch sent. Its dispatch id.
+   */
+  async function forkPull(
+    w: World,
+    author: Repo.Actor,
+    chain: readonly number[] = [],
+  ): Promise<string> {
     await runInDurableObject(
       w.stub,
       (instance: RepoDomain, state: DurableObjectState) => {
@@ -1768,6 +1779,7 @@ describe("a fork's runs", () => {
             draft: false,
             maintainerCanModify: false,
             waitingOn: { kind: "reviewers", accounts: [] },
+            authorChain: chain,
           });
           RecordEvent.event(
             context,
@@ -1929,5 +1941,20 @@ describe("a fork's runs", () => {
         }),
       ),
     ).toEqual([]);
+  });
+
+  it("holds a writing agent's fork run when a link of its chain can't write here", async () => {
+    const w = await world();
+    const agent: Repo.Actor = { accountId: 79, ownerId: WRITER.accountId };
+    w.roles.set(agent.accountId, "write");
+    w.roles.set(STRANGER.accountId, null);
+    const id = await forkPull(w, agent, [agent.accountId, STRANGER.accountId]);
+    const res = await register(w, id, [{ key: "build", name: "build" }]);
+    expect(res.status, await res.clone().text()).toBe(201);
+    // Held, as a stranger's would be: the agent writes here, its chain doesn't.
+    expect(await res.json<Dispatch.Registered>()).toMatchObject({
+      jobs: [],
+      cancelled: true,
+    });
   });
 });

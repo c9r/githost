@@ -316,13 +316,15 @@ type PullInsert = {
   readonly draft: boolean;
   readonly maintainerCanModify: boolean;
   readonly waitingOn: Pulls.WaitingOn;
+  /** The author's agent chain as it opened the pull ([] for a person). */
+  readonly authorChain: readonly Repo.AccountId[];
 };
 
 function insertPull(sql: SqlStorage, pull: PullInsert): void {
   sql
     .exec(
       "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, draft, " +
-        "maintainer_can_modify, waiting_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING number",
+        "maintainer_can_modify, waiting_on, act, topic) " +
       pull.number,
       pull.head.ref,
       pull.head.oid,
@@ -332,8 +334,18 @@ function insertPull(sql: SqlStorage, pull: PullInsert): void {
       pull.draft ? 1 : 0,
       pull.maintainerCanModify ? 1 : 0,
       JSON.stringify(pull.waitingOn),
+      JSON.stringify(pull.authorChain),
     )
     .toArray();
+}
+
+/** The act that opened pull `number`; nobody's for no such pull. */
+function selectAct(sql: SqlStorage, number: number): Acts.Id {
+  return (
+    sql
+      .exec<{ act: number }>("SELECT act FROM pulls WHERE number = ?", number)
+      .toArray()[0]?.act ?? Acts.NOBODY
+  );
 }
 
 type PullRowKey = { readonly number: number };
@@ -1990,6 +2002,7 @@ export {
   VERSIONS_TABLE,
   nextId,
   insertPull as insert,
+  selectAct,
   updatePull as update,
   selectPullRow as selectRow,
   selectPull as select,
