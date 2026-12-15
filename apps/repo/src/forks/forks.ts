@@ -65,6 +65,18 @@ interface ForkInit {
 /** POST /forks/lend's answer: the head's live pack keys, for one call's grant at the base. */
 interface ForkLent {
   readonly keys: readonly string[];
+  /** When the loan named a branch (`ref`): its tip here, or null when there's no such branch. */
+  readonly tip?: Repo.Oid | null | undefined;
+  /** When the loan named a branch: the packs whole, which a fork lists for good (merge-upstream). */
+  readonly packs?: readonly ForkPack[] | undefined;
+}
+
+/** POST /forks/merge-upstream's answer: what moved the fork's branch to its parent's. */
+interface ForkMergedUpstream {
+  /** "none": the branch already has the parent's. "fast-forward": it moved to the parent's tip. */
+  readonly mergeType: "none" | "fast-forward";
+  readonly branch: string;
+  readonly parentId: number;
 }
 
 /** POST /forks/synchronized's body, from a head repository whose branch moved, to a base. */
@@ -121,6 +133,7 @@ export type {
   ForkCreated as Created,
   ForkInit as Init,
   ForkLent as Lent,
+  ForkMergedUpstream as MergedUpstream,
   ForkList as List,
   ForkPack as Pack,
   ForkRef as Ref,

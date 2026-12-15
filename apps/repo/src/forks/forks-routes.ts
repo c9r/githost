@@ -41,7 +41,16 @@ const FORKS_ROUTES: readonly Route[] = [
     accepts: [FORK],
     subrequests: 0,
     summary:
-      "In a pull's head repository, for its base's read ({base, networkId, track?} → {keys}): its live pack keys, for one grant over both (forks.md, fork reads). 403 when it isn't in that network. Checked on every loan, never cached. `track`: a branch the base opens a pull from; its pushes then tell the base (forks/sync-outgoing).",
+      "In a pull's head repository (or a fork's parent), for the other's read ({base, networkId, track?, ref?} → {keys, tip?, packs?}): its live pack keys, for one grant over both (forks.md, fork reads). 403 when it isn't in that network. Checked on every loan, never cached. `track`: a branch the base opens a pull from; its pushes then tell the base (forks/sync-outgoing). `ref`: a branch whose tip it answers, with its packs whole (merge-upstream).",
+  },
+  {
+    aspect: "forks",
+    method: "POST",
+    path: "/forks/merge-upstream",
+    accepts: [principal, COLLAB],
+    subrequests: 4,
+    summary:
+      "In a fork ({branch} → {mergeType, branch, parentId}), GitHub's merge-upstream: bring the branch up to its parent's. can(contents:write on the branch) 1, the parent's loan of its keys and tip 1, the ledger's borrow of packs not listed yet 1, the engine's mergeability 1. \"none\" when it has them, \"fast-forward\" when it moved; 409 when it diverged (no merge commit here yet), 422 not a fork or no such branch upstream, 404 no such branch here.",
   },
   {
     aspect: "forks",
