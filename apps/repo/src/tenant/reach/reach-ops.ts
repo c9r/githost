@@ -62,6 +62,7 @@ import {
   type Standing,
   type InvitationsQuery,
   type RolesAnswer,
+  type Team,
   type TeamsWhichAnswer,
   type TeamsExpandAnswer,
   type WhichAnswer,
@@ -473,6 +474,53 @@ function putMember(
  * `DELETE /reach/members/:accountId`: an owner removes a member, or a member leaves. The home the
  * change goes to (null: none), which the route delivers to before it answers.
  */
+/**
+ * `PUT /reach/members/:accountId/restore` (S(api, admin), a site administrator's restore from a
+ * backup): the member written with its role as it was, with no invitation (main's restored add).
+ * An open invitation to the org for them goes. Only a person is a member, as putMember has it, and
+ * the last owner isn't demoted. The home a change goes to (null: none), which the route delivers to
+ * before it answers.
+ */
+function restoreMember(
+  context: Tenant.Context,
+  accountId: number,
+  memberRole: MemberRole,
+  now: number,
+): { readonly member: Member; readonly home: number | null } {
+  requireOrg(context);
+  const known = DirectorySql.selectAccount(context.sql, accountId);
+  if (isAgentId(accountId) || (known !== undefined && known.kind !== "User"))
+    refuse(422, "not-a-user", "Only a person can be an organization's member");
+  return context.storage.transactionSync(() => {
+    const current = ReachSql.selectMember(context.sql, accountId);
+    if (
+      current?.role === "owner" &&
+      memberRole !== "owner" &&
+      ReachSql.countOwners(context.sql) <= 1
+    )
+      refuse(409, "last-owner", "An organization needs an owner");
+    const invite = ReachSql.removeOrgInvitationOf(context.sql, accountId);
+    if (invite !== undefined)
+      ViewsOps.uninvited(context, accountId, invite, now);
+    const row = ReachSql.putMember(context.sql, accountId, memberRole);
+    let home: number | null = null;
+    if (current?.role !== memberRole) {
+      context.entity = {
+        ...context.entity,
+        epoch: TenantSql.bumpEpoch(context.sql),
+      };
+      home = ViewsOps.standingChanged(context, accountId, now);
+      if (current === undefined) ReachLoginsOps.joined(context, now);
+    }
+    const member: Member = {
+      accountId: row.accountId,
+      role: row.role,
+      state: "active",
+    };
+    return { member, home };
+  });
+}
+
 function removeMember(
   access: Tenant.ContextAccess,
   accountId: number,
@@ -555,7 +603,7 @@ async function createTeam(
 ): Promise<ReachSql.TeamRow> {
   const context = access.context;
   requireOrg(context);
-  TenantAuth.requireOwner(access, "write");
+  TenantAuth.requireOwnerOrAdmin(access);
   await agentHasSlug(context, slug);
   return context.storage.transactionSync(() => {
     slugTaken(context, slug, null);
@@ -603,7 +651,7 @@ function putTeamMember(
 ): void {
   const context = access.context;
   requireOrg(context);
-  TenantAuth.requireOwner(access, "write");
+  TenantAuth.requireOwnerOrAdmin(access);
   context.storage.transactionSync(() => {
     if (ReachSql.selectTeam(context.sql, teamId) === undefined)
       refuse(404, "not-found", "No such team");
@@ -649,7 +697,8 @@ function requireRepo(context: Tenant.Context, repoId: number): void {
 
 /**
  * `PUT /reach/teams/:teamId/grants/:repoId`: an org owner's, as main's needOwner had it: a team is
- * the owners' to arrange, so a repository's admin from outside the org can't hand one a role.
+ * the owners' to arrange, so a repository's admin from outside the org can't hand one a role. A site
+ * administrator through api too, as main counted one an owner (a restore's team grants).
  */
 function putTeamGrant(
   access: Tenant.ContextAccess,
@@ -660,7 +709,7 @@ function putTeamGrant(
   const context = access.context;
   requireOrg(context);
   requireRepo(context, repoId);
-  TenantAuth.requireOwner(access, "write");
+  TenantAuth.requireOwnerOrAdmin(access);
   context.storage.transactionSync(() => {
     if (ReachSql.selectTeam(context.sql, teamId) === undefined)
       refuse(404, "not-found", "No such team");
@@ -670,6 +719,35 @@ function putTeamGrant(
       epoch: TenantSql.bumpEpoch(context.sql),
     };
   });
+}
+
+/** The team `slug` names, or 404: GitHub's paths name a team by its slug. */
+function teamBySlug(context: Tenant.Context, slug: string): Team {
+  requireOrg(context);
+  return (
+    ReachSql.selectTeamBySlug(context.sql, slug) ??
+    refuse(404, "not-found", "No such team")
+  );
+}
+
+/**
+ * `GET /reach/team-slugs/:slug/grants/:repoId`: the team and its role on the repository, for anyone
+ * inside the org (who read its teams); 404 for no such team, repository or grant.
+ */
+function teamGrantBySlug(
+  access: Tenant.ContextAccess,
+  slug: string,
+  repoId: number,
+): { readonly team: Team; readonly role: Role } {
+  const context = access.context;
+  requireOrg(context);
+  TenantAuth.requireInside(access);
+  requireRepo(context, repoId);
+  const team = teamBySlug(context, slug);
+  const role =
+    ReachSql.selectTeamGrant(context.sql, repoId, team.teamId) ??
+    refuse(404, "not-found", "The team has no grant on this repository");
+  return { team, role };
 }
 
 function removeTeamGrant(
@@ -1613,6 +1691,7 @@ async function accept(
 }
 
 export {
+  restoreMember,
   assignable,
   bulkAccess,
   requireOwnRole,
@@ -1633,6 +1712,8 @@ export {
   putMember,
   putTeam,
   putTeamGrant,
+  teamBySlug,
+  teamGrantBySlug,
   putTeamMember,
   removeAccess,
   restoreAccess,

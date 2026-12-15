@@ -122,6 +122,10 @@ interface RegisterBody {
   readonly jobs: readonly RegisterJob[];
   /** The run's display title (a push's head commit subject), when the dispatch has none. */
   readonly title?: string | undefined;
+  /** The workflow's `concurrency:`, as the runner evaluated it (ci-concurrency-ops.ts). */
+  readonly concurrency?:
+    | { readonly group: string; readonly cancelInProgress: boolean }
+    | undefined;
 }
 
 /** What a registration made, or made before: the run and each job's id by key. */
@@ -138,6 +142,8 @@ interface Registered {
    * none for a fork's pull, nor for a run that waits.
    */
   readonly secrets?: { readonly [name: string]: string } | undefined;
+  /** With `concurrency` asked: the run's place in its group (pending: ask again before starting). */
+  readonly concurrency?: "running" | "pending" | "cancelled" | undefined;
 }
 
 export type {

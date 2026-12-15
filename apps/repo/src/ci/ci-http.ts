@@ -10,6 +10,7 @@ import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Ci from "./ci.ts";
+import * as CiConcurrencyOps from "./ci-concurrency-ops.ts";
 import * as CiControlOps from "./ci-control-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
@@ -107,6 +108,43 @@ async function readBody(request: Request): Promise<unknown> {
   } catch {
     return Parse.contract("Body is not JSON");
   }
+}
+
+/** A concurrency ask's group: the body when it names one; `{}` (or none) asks again. */
+function groupOf(body: unknown): unknown {
+  return typeof body === "object" &&
+    body !== null &&
+    Object.keys(body).length > 0
+    ? body
+    : undefined;
+}
+
+/** A 422 for a body GitHub's validation refuses. */
+function invalid(message: string): HttpError {
+  return new HttpError({ status: 422, type: "validation", message });
+}
+
+/** POST /ci/workflows/dispatches' body: a workflow, a ref, and inputs of strings, numbers or booleans. */
+function parseWorkflowDispatch(body: unknown): Ci.WorkflowDispatchAsk {
+  const b = Parse.record(body);
+  const workflow = Parse.str(b.workflow, "workflow");
+  if (workflow === "") Parse.contract("workflow is required");
+  const ref = typeof b.ref === "string" ? b.ref : "";
+  if (ref === "") throw invalid("ref is required");
+  const raw: unknown = b.inputs ?? {};
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    throw invalid("inputs must be an object");
+  const inputs: { [key: string]: string | number | boolean } = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (
+      typeof v !== "string" &&
+      typeof v !== "number" &&
+      typeof v !== "boolean"
+    )
+      throw invalid("input " + k + " must be a string, a number or a boolean");
+    inputs[k] = v;
+  }
+  return { workflow, ref, inputs };
 }
 
 /** POST /ci/checks' and PATCH /ci/checks/:id's body. Unknown fields are ignored. */
@@ -333,6 +371,22 @@ async function routeCi(
           ? registered
           : { ...registered, secrets },
         made ? 201 : 200,
+      );
+    }
+    case "POST /ci/dispatches/:id/runs/:runId(\\d+)/concurrency":
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/concurrency": {
+      const id = liveDispatch(access, params, now);
+      const body = await readBody(request);
+      const run = route.path.includes("/runs/");
+      return json(
+        CiConcurrencyOps.ask(
+          access,
+          { dispatchId: id },
+          run ? "run" : "job",
+          Parse.numberParam(params, run ? "runId" : "jobId"),
+          run ? undefined : CiConcurrencyOps.parseGroup(groupOf(body)),
+          now,
+        ),
       );
     }
     case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)": {
@@ -773,6 +827,11 @@ async function routeCi(
       return json(
         CiRunsSql.selectJob(sql, repoId, id) ?? notFoundAs("job", id),
       );
+    }
+    case "POST /ci/workflows/dispatches": {
+      const ask = parseWorkflowDispatch(await readBody(request));
+      const answer = await can(access, "actions:write");
+      return json(CiControlOps.workflowDispatch(access, answer, ask, now), 201);
     }
     case "POST /ci/runs/:id(\\d+)/rerun":
     case "POST /ci/runs/:id(\\d+)/rerun-failed-jobs": {
