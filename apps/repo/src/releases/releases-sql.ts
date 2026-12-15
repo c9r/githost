@@ -1,5 +1,6 @@
 // The releases and release_assets tables. A release's value carries its uploaded assets (at most
-// LISTED_ASSETS each), read for a whole page in one query. Every write to a release or its assets
+// LISTED_ASSETS each), and to a caller who may write its uploading ones too, read for a whole page
+// in one query. Every write to a release or its assets
 // bumps the release's version.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/releases/0001-releases.sql";
@@ -92,10 +93,14 @@ function fromReleaseRow(
   };
 }
 
-/** The uploaded assets of `releaseIds`, at most LISTED_ASSETS each, by id. */
-function listUploaded(
+/**
+ * The assets of `releaseIds`, at most LISTED_ASSETS each, by id: the uploaded ones, and the
+ * uploading ones too when `uploading` (the caller may write).
+ */
+function listAssetsOf(
   sql: SqlStorage,
   releaseIds: readonly number[],
+  uploading: boolean,
 ): Releases.AssetVal[] {
   if (releaseIds.length === 0) return [];
   return sql
@@ -105,9 +110,10 @@ function listUploaded(
         " FROM (SELECT asset_id, repo_id, release_id, name, label, content_type, bytes, state, " +
         "uploader_id, uploader_owner_id, downloads, created_at, updated_at, " +
         "ROW_NUMBER() OVER (PARTITION BY release_id ORDER BY asset_id) AS n " +
-        "FROM release_assets WHERE state = 'uploaded' AND release_id IN (" +
+        "FROM release_assets WHERE (state = 'uploaded' OR ? = 1) AND release_id IN (" +
         releaseIds.map(() => "?").join(", ") +
         ")) WHERE n <= ? ORDER BY release_id, asset_id",
+      uploading ? 1 : 0,
       ...releaseIds,
       LISTED_ASSETS,
     )
@@ -115,14 +121,16 @@ function listUploaded(
     .map(fromAssetRow);
 }
 
-/** Each row as its value, with its uploaded assets (one query for them all). */
+/** Each row as its value, with its assets (one query for them all; uploading ones when `uploading`). */
 function withAssets(
   sql: SqlStorage,
   rows: readonly ReleaseRow[],
+  uploading: boolean,
 ): Releases.Val[] {
-  const assets = listUploaded(
+  const assets = listAssetsOf(
     sql,
     rows.map((r) => r.releaseId),
+    uploading,
   );
   return rows.map((r) =>
     fromReleaseRow(
@@ -188,10 +196,14 @@ function selectLatestRow(sql: SqlStorage): ReleaseRow | undefined {
     .toArray()[0];
 }
 
-/** A release by `which`, with its assets; undefined when there's none. Drafts included. */
+/**
+ * A release by `which`, with its assets (uploading ones when `uploading`); undefined when there's
+ * none. Drafts included.
+ */
 function selectRelease(
   sql: SqlStorage,
   which: Releases.Which,
+  uploading: boolean,
 ): Releases.Val | undefined {
   const row =
     which.kind === "id"
@@ -199,13 +211,13 @@ function selectRelease(
       : which.kind === "tag"
         ? selectReleaseRowByTag(sql, which.tag)
         : selectLatestRow(sql);
-  return row === undefined ? undefined : withAssets(sql, [row])[0];
+  return row === undefined ? undefined : withAssets(sql, [row], uploading)[0];
 }
 
 interface ReleasePageQuery {
   readonly before: number | undefined;
   readonly limit: number;
-  /** Whether drafts are listed (the caller may write). */
+  /** Whether drafts and uploading assets are listed (the caller may write). */
   readonly drafts: boolean;
 }
 
@@ -222,7 +234,7 @@ function listReleases(sql: SqlStorage, q: ReleasePageQuery): Releases.Val[] {
       q.limit,
     )
     .toArray();
-  return withAssets(sql, rows);
+  return withAssets(sql, rows, q.drafts);
 }
 
 interface ReleaseInsert {
@@ -318,7 +330,8 @@ function updateRelease(
       releaseId,
     )
     .toArray()[0];
-  return row === undefined ? undefined : withAssets(sql, [row])[0];
+  // Only a writer updates, so its answer has the uploading assets too.
+  return row === undefined ? undefined : withAssets(sql, [row], true)[0];
 }
 
 /**
@@ -548,5 +561,5 @@ export {
   deleteAsset,
   bumpRelease as bump,
   branchAt,
-  listUploaded,
+  listAssetsOf,
 };
