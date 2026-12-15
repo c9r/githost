@@ -3204,6 +3204,11 @@ void describe("server rendering", () => {
     // ada's agents, the revoked one marked; acceptance's scout, granted one of her repositories,
     // by its short name for its owner; grace, granted two, under Users, with no epoch join date.
     assert.match(page, /href="\/agents\/ada\/builder-1"/);
+    // Which of her repositories each works in, by what it may do (main's rows), with more beyond.
+    assert.match(
+      page,
+      />builder-1<\/a>[\s\S]*?Writes <a href="\/ada\/notes"[^>]*>ada\/notes<\/a>[\s\S]*?>and more</,
+    );
     assert.match(page, /ada\/old-bot[\s\S]*?revoked/);
     // Revoked last: after the other owners' agents too.
     const scoutAt = page.indexOf(">scout</a>");
