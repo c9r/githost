@@ -14,6 +14,7 @@ import * as RecordOps from "../record/record-ops.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import { recordedSession } from "../provenance/session.ts";
+import * as ReclaimOps from "../packs/reclaim-ops.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import { pusherOf } from "../repo/acting.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
@@ -152,6 +153,38 @@ const notKept = (): never => {
     message: "no kept tip with that id: it was never kept, or it expired",
   });
 };
+
+/**
+ * Remove kept tip `seq` for good, by an administrator of the repository: gone from the list now, and
+ * reclaim is due now. Its commits are served by SHA until reclaim has rewritten the packs holding
+ * them, and after that only if something else reaches them. `name` guards against another tip's seq.
+ */
+async function removeKept(
+  access: Repo.ContextAccess,
+  seq: number,
+  name: string | undefined,
+  now: number,
+): Promise<void> {
+  await can(access, "members:admin");
+  const { sql, storage } = access.context;
+  storage.transactionSync(() => {
+    const kept = RefsSql.selectKept(sql, seq);
+    if (kept === undefined || (name !== undefined && keptName(kept) !== name))
+      return notKept();
+    RefsSql.deleteKept(sql, seq);
+    ReclaimOps.markReclaim(sql, now);
+  });
+}
+
+/** Remove every tip kept so far, as removeKept, a page at a time from the queue. → how many. */
+async function removeAllKept(
+  access: Repo.ContextAccess,
+  now: number,
+): Promise<number> {
+  await can(access, "members:admin");
+  const { sql, storage } = access.context;
+  return storage.transactionSync(() => RefsSql.askExpireKept(sql, now, now));
+}
 
 /**
  * Put kept tip `seq` back at its ref, or at `restore.ref`. To its own ref it replaces whatever is
@@ -558,5 +591,7 @@ export {
   deleteMergedHead,
   deleteRef,
   recordPushed,
+  removeAllKept,
+  removeKept,
   restoreKept,
 };

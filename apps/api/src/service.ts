@@ -938,8 +938,11 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       if (routing.request.method !== "DELETE") return notAllowed();
       return await ReposOps.deleteGitRef(call, b, c, tail.slice(2).join("/"));
     }
-    if (tail.length === 1 && tail[0] === "archived-refs")
+    if (tail.length === 1 && tail[0] === "archived-refs") {
+      if (routing.request.method === "DELETE")
+        return await ReposOps.deleteArchivedRefs(call, b, c);
       return await get(() => ReposOps.getArchivedRefs(call, b, c));
+    }
     if (
       tail.length === 2 &&
       tail[0] === "archived-refs" &&

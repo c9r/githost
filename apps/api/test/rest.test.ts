@@ -347,6 +347,26 @@ describe("rate limits", () => {
     ).toBe(true);
   });
 
+  it("goes on with a fresh seal when the agent's grant changed since its seal was cached", async () => {
+    const w = fakeWorld({
+      account: (s) =>
+        s.path === "/rate/charge"
+          ? { status: 401, body: { type: "grant-stale", message: "stale" } }
+          : undefined,
+    });
+    const auth = "Bearer " + w.accounts.agent.token;
+    const first = await call(w, "GET", PIN, { auth });
+    const before = w.sent.length;
+    const again = await call(w, "GET", PIN, { auth });
+    expect([first.status, again.status]).toEqual([200, 200]);
+    expect(
+      w.sent
+        .slice(before)
+        .map((s) => s.path)
+        .slice(0, 2),
+    ).toEqual(["/rate/charge", "/service/credentials/verify"]);
+  });
+
   it("refuses past the primary limit 403 and the secondary 429, in GitHub's words", async () => {
     for (const [refused, status, message] of [
       ["primary", 403, /^API rate limit exceeded for user ID \d+\./],

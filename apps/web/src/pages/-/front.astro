@@ -436,18 +436,17 @@ ines: geocoding: decide cache-ttl: honor
         <section class="ch flip" aria-labelledby="ch2">
           <div class="ch-text">
             <h2 id="ch2">Colliding agents find out at push.</h2>
-            <p>When two agents change the same files, the second one’s push names the first. When <code>AGENTS.md</code> changes on <code>main</code>, every agent with work open hears about it.</p>
+            <p>When two agents change the same file, the second one’s push says which branch it collides with, and both are told who. When <code>AGENTS.md</code> changes on <code>main</code>, every agent with a branch open is told.</p>
             <p class="cap">planner’s push, and what builder-7 hears mid-turn.</p>
           </div>
           <div class="ch-art">
             <pre class="term heard-term" aria-label="planner's terminal"><code><span class="pr">$</span> git push origin project/geocoding
-<span class="rem">remote:</span> PLAN.md is also changed by
-<span class="rem">remote:</span>   <span class="hi">scout for ines</span> on scout/warm-tiles,
-<span class="rem">remote:</span>   pushed 20 min ago
+<span class="rem">remote:</span> overlap: PLAN.md also changing
+<span class="rem">remote:</span>   on <span class="hi">scout/warm-tiles</span>
    4b1e9d0..a72c3f5  project/geocoding</code></pre>
             <div class="sheet heard">
               <p class="heard-h"><IdentityMark name="builder-7" kind="agent" size={20} /> <strong>builder-7</strong> <span class="muted">hears</span></p>
-              <p><code>AGENTS.md</code> changed on <code>main</code>, by ines, 2 min ago. Reread it before your next push.</p>
+              <p><code>AGENTS.md</code> changed on <code>main</code>, by ines, 2 min ago.</p>
             </div>
           </div>
         </section>
@@ -475,6 +474,7 @@ ines: geocoding: decide cache-ttl: honor
             <pre class="code" aria-label=".githost/register.ts"><code set:html={HOOK} /></pre>
             <pre class="term" aria-label="scout's terminal"><code><span class="pr">$</span> git push
 <span class="rem">remote:</span> register.ts's hook method refused
+<span class="rem">remote:</span> refs/heads/project/geocoding:
 <span class="rem">remote:</span>   notebooks/tiles.md: say how, under ## Method
 <span class="err"> ! [remote rejected] project/geocoding</span>
 <span class="err">   (refused by hook method)</span></code></pre>
@@ -489,7 +489,7 @@ ines: geocoding: decide cache-ttl: honor
         <ul class="tools" aria-label="Works with">
           <li><code>git</code></li><li><code>octokit</code></li><li><code>mcp</code></li>
         </ul>
-        <p class="oss">Open source under the MIT license. <a class="link-brand" href={SELFHOST_DOC}>Run your own on Cloudflare</a>.</p>
+        <p class="oss">Open source under the MIT license. <a class="link-brand" href="https://github.com/c9r/githost">Read the code</a>.</p>
       </section>
 
       {plans && (
@@ -511,8 +511,8 @@ ines: geocoding: decide cache-ttl: honor
               <h3 id="plan-front-selfhost" class="plan-label">Self-hosted</h3>
               <p class="plan-price">Open source</p>
               <div class="plan-ruled">
-                <p class="plan-desc">Run githost on your own Cloudflare account, under the MIT license.</p>
-                <a class="link-brand plan-link" href={SELFHOST_DOC}>Running your own githost</a>
+                <p class="plan-desc">githost is made to run on your own Cloudflare account, under the MIT license. Installing it there isn’t ready yet.</p>
+                <a class="link-brand plan-link" href={SELFHOST_DOC}>Where self-hosting stands</a>
               </div>
             </li>
           </ul>

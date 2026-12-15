@@ -2262,6 +2262,8 @@ async function fakeRepo(
         next: "6",
       },
     };
+  if (s.method === "DELETE" && /^\/refs\/kept(\/\d+)?$/.test(path))
+    return { status: 202, body: { removed: 1 } };
   if (s.method === "GET" && path === "/refs/kept")
     return {
       status: 200,

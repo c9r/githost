@@ -14,7 +14,8 @@ import {
 /**
  * An authenticated caller's fixed calls before its route's own: the limiter (two when a cached seal
  * no longer opens: its credential's bucket, then its address's), then auth's verify on a cache miss,
- * which charges the account's rate, or auth's POST /rate/charge on a hit (never both). A conditional
+ * which charges the account's rate, or auth's POST /rate/charge on a hit; and both, with the one
+ * limiter, when an agent's grant changed since its seal was cached. A conditional
  * read (If-None-Match, If-Modified-Since) that doesn't answer 304 makes one more, past its route's
  * number: its late charge, auth's POST /rate/late (rate-http.ts settleRate).
  */
@@ -854,7 +855,16 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "?ref= or ?deleted=1: kept tips (ours), newest first, each named refs/archive/<ref>/<ts>Z-<seq>: rest archivedRefs (≤3). Link rel=next.",
+      "?ref= or ?deleted=1: kept tips (ours), newest first, each named refs/archive/<ref>/<ts>Z-<seq>: rest archivedRefs (≤3). Link rel=next. Who can write there only (the Repo decides).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/archived-refs",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?archive= (one kept tip) or ?all=1 (every one), removed for good by the repository's administrator: rest removeArchived (≤2). 202 {removed}; 404 for a name that isn't kept, 422 for neither or both.",
   },
   {
     aspect: "rest",

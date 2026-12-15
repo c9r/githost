@@ -121,7 +121,8 @@ deleted ([Deploying](../selfhost/deploy.md)).
 
 ### Kept tips (`…/archived-refs`)
 Every tip a force push or a deletion replaces is kept for 90 days, hidden from git and the ref
-lists, and anyone who can push the branch can put it back: [Kept tips](archived-refs.md).
+lists. Anyone who can push the branch can put it back, and an administrator of the repository can
+remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](archived-refs.md).
 
 ### Branch protection (GitHub's shapes; under `/api/repos/:repo` and `/api/v3/repos/:owner/:name`)
 - `GET|PUT|DELETE …/branches/{branch}/protection` (maintainers and admins). `{branch}` may be

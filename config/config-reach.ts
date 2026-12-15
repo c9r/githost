@@ -16,7 +16,7 @@ export const CONFIG_SAFE: readonly string[] = [
   "apps/web/src/lib/budget.ts",
   // The service claim repo's pack-job routes accept, which their table names.
   "apps/repo/src/packs/jobs.ts",
-  // How many repositories a change of access tells at once, in repo's Tenant routes' bounds.
+  // How long a role may be held and how many are told at once, which repo's routes state bounds by.
   "apps/repo/src/tenant/reach/reach-askers.ts",
 ];
 

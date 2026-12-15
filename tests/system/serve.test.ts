@@ -1,4 +1,4 @@
-// `pnpm serve:system` (scripts/serve-system.ts), as acceptance:serve will be at the switch: it
+// `pnpm serve:system` (scripts/serve-system.ts), which acceptance:serve runs too: it
 // builds and starts the whole system with the native engine standing in for the Container, says
 // "ready" only once web answers, and on SIGTERM stops everything it started and removes
 // its state.
