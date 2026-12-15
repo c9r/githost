@@ -59,6 +59,17 @@ void describe("received invitations", () => {
     within(declining.counts, BOUNDS.declineReceivedInvitation, 1);
   });
 
+  void it("keeps a refusal of the caller's credential 403, with its reason: it isn't about whose invitation it is", async () => {
+    const { deps } = world(stranger);
+    await assert.rejects(
+      acceptReceivedInvitation(deps, invitationId(MONA, 14)),
+      (e: unknown) =>
+        e instanceof HttpError &&
+        e.status === 403 &&
+        e.message.includes("not by an agent or a token"),
+    );
+  });
+
   void it("answers 404 for someone else's invitation or a number that isn't one, 401 signed out", async () => {
     const { deps, counts } = world(stranger);
     await assert.rejects(

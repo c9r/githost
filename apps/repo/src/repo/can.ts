@@ -250,8 +250,7 @@ async function factsOf(
   );
   // An owner's agent holds no role from ownership, as on main: the Tenant's answer, what it was
   // granted (rev-authority's A-339), or the visibility's floor.
-  const role: Role | null =
-    rank(reach.role) > rank(floor) ? reach.role : floor;
+  const role: Role | null = rank(reach.role) > rank(floor) ? reach.role : floor;
   return {
     ...base,
     role,
@@ -281,6 +280,11 @@ const heldBy = new WeakMap<object, Map<string, HeldReach>>();
  * before until the held answer expires, since both name the old version. Without it each request
  * by a member or collaborator asked the Tenant again (program
  * projects/platform/notebooks/choke-points.md).
+ *
+ * Only an answer that lets the caller in is held. A refusal is asked again every time: someone
+ * just granted (an invitation accepted, a member added) reads at once, where a held "no role"
+ * would answer 404 for up to a minute after the grant. Holding is for the many reads of those who
+ * may read; a stranger's 404 costs the one call its route counts anyway.
  */
 async function reachOf(
   access: Repo.ContextAccess,
@@ -316,6 +320,10 @@ async function reachOf(
     chain: subject.chain,
     homeId: subject.ownerId,
   });
+  if (answer.role === null) {
+    held.delete(key);
+    return answer;
+  }
   if (held.size >= REACH_HELD) held.clear();
   held.set(key, { at: now, answer });
   return answer;

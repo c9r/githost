@@ -397,7 +397,8 @@ function tenantHandler(
       ],
       cursor: "next",
     } satisfies Views.ReceivedAnswer;
-  // Accepting or declining at the inviting Tenant: only Mona's invitation 12 is the caller's.
+  // Accepting or declining at the inviting Tenant: only Mona's invitation 12 is the caller's; her 14
+  // refuses the caller's credential (an agent's own, or a fine-grained token), as the Tenant does.
   const invitation = /^\/reach\/invitations\/(\d+)(\/accept)?$/.exec(
     url.pathname,
   );
@@ -405,6 +406,13 @@ function tenantHandler(
     invitation !== null &&
     (method === "DELETE" || invitation[2] !== undefined)
   ) {
+    if (id === MONA && invitation[1] === "14")
+      throw new HttpError({
+        status: 403,
+        type: "forbidden",
+        message:
+          "An invitation is answered by a person signed in, not by an agent or a token",
+      });
     if (id !== MONA || invitation[1] !== "12")
       throw new HttpError({
         status: 403,
