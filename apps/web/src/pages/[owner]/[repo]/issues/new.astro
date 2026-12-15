@@ -28,7 +28,8 @@ const DONE_WHEN = "\n\n## Done when\n\n- ";
 // The form for an issue file says so in its action (?kind=file), so filing needs no read first.
 const asFile = Astro.url.searchParams.get("kind") === "file";
 let error: string | null = null;
-let values = { title: "", body: "", project: Astro.url.searchParams.get("project") ?? "", labels: "", assignees: [] as string[] };
+// A board or table's "Add item" sets what its group already says: the project, who it's for.
+let values = { title: "", body: "", project: Astro.url.searchParams.get("project") ?? "", labels: "", assignees: Astro.url.searchParams.getAll("assignee").map((a) => a.replace(/^@/, "")).filter((a) => a !== "") };
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();

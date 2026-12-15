@@ -19,13 +19,14 @@ import SubNav from "../SubNav.astro";
 import BoardAddColumn from "./BoardAddColumn.astro";
 import BoardColumns from "./BoardColumns.astro";
 import BoardDrag from "./BoardDrag.astro";
-import BoardList from "./BoardList.astro";
+import BoardTable from "./BoardTable.astro";
 import ProjectPicker from "./ProjectPicker.astro";
 import StartProject from "./StartProject.astro";
 import Unset from "./Unset.astro";
 import { nested } from "../../lib/nest";
 import { titleOf } from "../../lib/board-order";
-import { filtering, type BoardPage, type Group, type Lanes, type Sort } from "../../lib/board-page";
+import { arrangementParams, filtering, type BoardPage, type Group, type Lanes } from "../../lib/board-page";
+import { FIELDS, fieldOf, type FieldKey } from "../../lib/table-fields";
 import { blobPath, repoPath, shortDate, treePath } from "../../lib/format";
 import { recordPath, shortRef } from "../../lib/record";
 
@@ -55,18 +56,22 @@ const startId = p.canStart ? "start-project" : undefined;
 const folders = p.projects.map((x) => x.path).filter((x) => x !== "");
 const LANES: [Lanes, string][] = [["none", "None"], ["assignee", "Assignee"], ["project", "Project"], ["parent", "Goal"]];
 const GROUPS: [Group, string][] = [["state", "State"], ["assignee", "Assignee"], ["project", "Project"], ["parent", "Goal"], ["none", "None"]];
-const SORTS: [Sort, string][] = [["priority", "Priority"], ["due", "Due date"], ["updated", "Last updated"], ["title", "Title"]];
+// Sorting: priority (the board's own order), or any field that sorts, either way.
+const SORTS: ["priority" | FieldKey, string][] = [["priority", "Priority"], ...FIELDS.filter((x) => x.sort !== undefined && x.key !== "state").map((x): [FieldKey, string] => [x.key, x.label])];
+// Display › Fields: the ones shown, in order, then the rest; title always.
+const fieldList: FieldKey[] = [...a.fields, ...FIELDS.map((x) => x.key).filter((k) => !a.fields.includes(k))];
+const toggled = (k: FieldKey): FieldKey[] => (a.fields.includes(k) ? a.fields.filter((x) => x !== k) : [...a.fields, k]);
 const title = `${project !== "" ? `${p.projectName} · ` : ""}Projects · ${p.repo.name}`;
 const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "file", ...(project !== "" ? { project } : {}) })}`;
-const keep = (skip: string) => Object.entries({ view: list ? "list" : "", lanes: !list && a.lanes !== "none" ? a.lanes : "", group: list && a.group !== "state" ? a.group : "", sort: list && a.sort !== "priority" ? a.sort : "", assignee: f.assignee ?? "", label: f.label ?? "", project: f.project ?? "", due: f.due ?? "" }).filter(([k, v]) => v !== "" && k !== skip);
+const keep = (skip: string) => arrangementParams(a).filter(([k]) => k !== skip);
 ---
 <Layout title={title} repo={{ name, tab: "projects", detail: p.repo }}>
   <div class="projects stack">
-    <h1 class="sr-only">{project !== "" ? `${p.projectName}: ${list ? "list" : "board"}` : `Every project: ${list ? "list" : "board"}`}</h1>
+    <h1 class="sr-only">{project !== "" ? `${p.projectName}: ${list ? "table" : "board"}` : `Every project: ${list ? "table" : "board"}`}</h1>
     <div class="pj-bar">
       <div class="pj-where">
         <ProjectPicker current={project} name={p.projectName} projects={p.projects} more={p.projectsMore} href={p.scopeHref} all={`${repoPath(name)}#projects`} start={startId} />
-        <SubNav label="View" class="pj-views" items={[{ label: "Board", icon: "project", href: p.href({ view: "board" }), current: !list }, { label: "List", icon: "list-unordered", href: p.href({ view: "list" }), current: list }]} />
+        <SubNav label="View" class="pj-views" items={[{ label: "Board", icon: "project", href: p.href({ view: "board" }), current: !list }, { label: "Table", icon: "table", href: p.href({ view: "list" }), current: list }]} />
       </div>
       {board !== null && (
         <div class="pj-tools">
@@ -108,8 +113,10 @@ const keep = (skip: string) => Object.entries({ view: list ? "list" : "", lanes:
                 <p class="menu-head">Group by</p>
                 <ul class="menu-list">{GROUPS.map(([v, l]) => <li><a href={p.href({ group: v })} aria-current={a.group === v ? "true" : undefined}><Icon name="check" class="pj-check" />{l}</a></li>)}</ul>
                 <p class="menu-head">Sort by</p>
-                <ul class="menu-list">{SORTS.map(([v, l]) => <li><a href={p.href({ sort: v })} aria-current={a.sort === v ? "true" : undefined}><Icon name="check" class="pj-check" />{l}</a></li>)}</ul>
-                {(a.group !== "state" || a.sort !== "priority") && <p class="menu-note small muted">Grouped by state and sorted by priority, rows drag into place. In this order they don't.</p>}
+                <ul class="menu-list">{SORTS.map(([v, l]) => <li><a href={p.href({ sort: { key: v, desc: a.sort.key === v && v !== "priority" ? !a.sort.desc : false } })} aria-current={a.sort.key === v ? "true" : undefined}><Icon name="check" class="pj-check" />{l}{a.sort.key === v && v !== "priority" && <Icon name={a.sort.desc ? "arrow-down" : "arrow-up"} class="pj-dir" />}<span class="sr-only">{a.sort.key === v && v !== "priority" ? (a.sort.desc ? ", descending; choose for ascending" : ", ascending; choose for descending") : ""}</span></a></li>)}</ul>
+                {(a.group !== "state" || a.sort.key !== "priority") && <p class="menu-note small muted">Grouped by state and sorted by priority, rows drag into place. In this order they don't.</p>}
+                <p class="menu-head">Fields</p>
+                <ul class="menu-list">{fieldList.map((k) => k === "title" ? <li><span class="menu-item pj-fixed" aria-current="true"><Icon name="check" class="pj-check" />Title</span></li> : <li><a href={p.href({ fields: toggled(k) })} aria-current={a.fields.includes(k) ? "true" : undefined}><Icon name="check" class="pj-check" />{fieldOf(k)?.label}<span class="sr-only">{a.fields.includes(k) ? ", shown; choose to hide" : ", hidden; choose to show"}</span></a></li>)}</ul>
               </>
             ) : (
               <>
@@ -180,7 +187,7 @@ const keep = (skip: string) => Object.entries({ view: list ? "list" : "", lanes:
             No issue here passes these filters. <a href={p.href({ filters: { assignee: null, label: null, project: null, q: "", due: undefined } })}>Clear filters</a>
           </Blankslate>
         ) : list ? (
-          <BoardList repo={name} board={board} base={p.base} group={a.group} sort={a.sort} steer={steer} />
+          <BoardTable repo={name} board={board} group={a.group} sort={a.sort} fields={a.fields} href={p.href} steer={steer} file={p.canSteer ? { project } : undefined} />
         ) : (
           <BoardColumns repo={name} board={board} base={p.base} me={p.me} lanes={a.lanes} steer={steer} file={p.canSteer ? { project } : undefined} more={(s) => p.href({ view: "list" }) + (s !== null ? `#${encodeURIComponent(s)}` : "")} edit={p.canColumns && a.lanes === "none" ? { action: p.action, open: p.columnForm } : undefined} />
         )}
@@ -210,6 +217,9 @@ const keep = (skip: string) => Object.entries({ view: list ? "list" : "", lanes:
   .pj-q input { width: 13rem; min-height: 28px; padding-left: calc(var(--space-2) + 20px); font-size: var(--text-sm); }
   .pj-on { background: var(--bg-neutral-muted, var(--bg-subtle)); border-color: var(--border-control); font-weight: var(--fw-semibold); }
   :global(.pj-check) { visibility: hidden; }
+  :global(.pj-display-panel .pj-dir) { margin-inline-start: auto; color: var(--fg-muted); }
+  :global(.pj-display-panel .pj-fixed) { color: var(--fg-muted); }
+  :global(.pj-display-panel .pj-fixed .pj-check) { visibility: visible; }
   :global(.pj-display-panel a[aria-current] .pj-check) { visibility: visible; }
   :global(.pj-display-panel) { min-width: 14rem; }
   :global(.pj-display-panel .menu-note) { max-width: 14rem; margin: var(--space-1) var(--space-3) var(--space-2); }

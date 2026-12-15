@@ -35,6 +35,16 @@
   const boardOf = (el: Element) => el.closest<HTMLElement>("[data-board]");
   const laneOf = (el: Element) => el.closest<HTMLElement>("[data-lane]");
   const listsIn = (lane: Element) => [...lane.querySelectorAll<HTMLElement>(LIST)];
+  /** Where a list's cards end: before its `[data-list-end]` (a table group's Add item row), else its end. */
+  const tail = (list: Element) => list.querySelector<HTMLElement>(":scope > [data-list-end]");
+  /** The card before this one in its list, skipping rows that aren't cards (a table group's head). */
+  const prevItem = (item: Element) => { let p = item.previousElementSibling; while (p !== null && !p.matches(ITEM)) p = p.previousElementSibling; return p as HTMLElement | null; };
+  /** A folded group opens to take a card: a `<details>` (the board's done column) or a table group's fold button. */
+  const unfold = (list: Element) => {
+    const d = list.closest("details");
+    if (d !== null && !d.open) d.open = true;
+    list.querySelector<HTMLButtonElement>(":scope > * [data-fold][aria-expanded='false']")?.click();
+  };
   const items = (list: Element) => [...list.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c.matches("[data-path]"));
   const nameOf = (list: Element) => {
     // The column's own heading: the first id (in lanes the lane's name follows it).
@@ -90,10 +100,23 @@
           }
         }
       }
-      ghost.style.width = `${r.width}px`;
-      ghost.style.height = `${r.height}px`;
-      document.body.append(ghost);
-      drag.ghost = ghost;
+      // A table row away from its table loses its columns: carry it in a one-row table of its own,
+      // each cell as wide as the original's.
+      let lifted: HTMLElement = ghost;
+      if (item instanceof HTMLTableRowElement) {
+        const cells = [...item.cells];
+        [...(ghost as HTMLTableRowElement).cells].forEach((c, i) => { c.style.width = `${cells[i]?.getBoundingClientRect().width ?? 0}px`; c.style.boxSizing = "border-box"; });
+        ghost.classList.remove("board-ghost");
+        const table = document.createElement("table");
+        table.className = `${item.closest("table")?.className ?? ""} board-ghost board-ghost-row`;
+        table.setAttribute("aria-hidden", "true");
+        table.createTBody().append(ghost);
+        lifted = table;
+      }
+      lifted.style.width = `${r.width}px`;
+      lifted.style.height = `${r.height}px`;
+      document.body.append(lifted);
+      drag.ghost = lifted;
       follow(x, y);
     }
     item.style.setProperty("--slot-h", `${r.height}px`);
@@ -136,7 +159,7 @@
     if (drag === null) return;
     const { item, from, keyboard } = drag;
     const list = item.parentElement as HTMLElement;
-    const prev = item.previousElementSibling as HTMLElement | null;
+    const prev = prevItem(item);
     const same = list === from.list && item.nextElementSibling === from.next;
     const board = boardOf(item);
     end();
@@ -162,8 +185,7 @@
     let list = hit.closest<HTMLElement>(LIST) ?? col?.querySelector<HTMLElement>(LIST) ?? null;
     if (list === null || (drag.lane !== null && laneOf(list) !== drag.lane) || boardOf(list) !== boardOf(drag.item)) return;
     // A folded column (done) opens to take it, at its top.
-    const fold = list.closest("details");
-    if (fold !== null && !fold.open) fold.open = true;
+    unfold(list);
     document.querySelectorAll(".is-over").forEach((e) => e !== col && e.classList.remove("is-over"));
     col?.classList.add("is-over");
     const others = items(list).filter((i) => i !== drag!.item);
@@ -172,8 +194,8 @@
       return y < r.top + r.height / 2;
     }) ?? null;
     if (drag.item.parentElement === list && drag.item.nextElementSibling === before) return;
-    if (before === null && drag.item.parentElement === list && drag.item === list.lastElementChild) return;
-    list.insertBefore(drag.item, before);
+    if (before === null && drag.item.parentElement === list && others.length === items(list).length - 1 && items(list).at(-1) === drag.item) return;
+    list.insertBefore(drag.item, before ?? tail(list));
   }
 
   /** The keyboard's moves: by one within the list, or to the list beside. */
@@ -187,19 +209,18 @@
     const i = here.indexOf(item);
     if (key === "ArrowUp") {
       if (i > 0) list.insertBefore(item, here[i - 1]!);
-      else if (at > 0) lists[at - 1]!.append(item);
+      else if (at > 0) lists[at - 1]!.insertBefore(item, tail(lists[at - 1]!));
       else return say("At the top of the first column.");
     } else if (key === "ArrowDown") {
       if (i < here.length - 1) list.insertBefore(item, here[i + 1]!.nextElementSibling);
-      else if (at < lists.length - 1) lists[at + 1]!.prepend(item);
+      else if (at < lists.length - 1) lists[at + 1]!.insertBefore(item, items(lists[at + 1]!)[0] ?? tail(lists[at + 1]!));
       else return say("At the end of the last column.");
     } else {
       const to = lists[at + (key === "ArrowLeft" ? -1 : 1)];
       if (to === undefined) return say(key === "ArrowLeft" ? "This is the first column." : "This is the last column.");
-      const fold = to.closest("details");
-      if (fold !== null && !fold.open) fold.open = true;
+      unfold(to);
       const there = items(to);
-      to.insertBefore(item, there[Math.min(i, there.length)] ?? null);
+      to.insertBefore(item, there[Math.min(i, there.length)] ?? tail(to));
     }
     refocus(item);
     item.scrollIntoView({ block: "nearest", inline: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
@@ -208,7 +229,7 @@
 
   /** Moving a focused card through the page drops its focus: give it back, once the move has settled. */
   function refocus(item: HTMLElement) {
-    const link = item.querySelector<HTMLElement>(".board-card-t, .blist-title a, a");
+    const link = item.querySelector<HTMLElement>(".board-card-t, .bt-title a, a");
     link?.focus({ preventScroll: true });
     requestAnimationFrame(() => { if (document.activeElement !== link) link?.focus({ preventScroll: true }); });
   }
