@@ -212,6 +212,19 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await ReposOps.putSiteAdmin(call, b, m === "PUT");
     return notAllowed();
   }
+  if (s.length === 2 && a === "user" && b === "repository_invitations")
+    return await get(() => ReposOps.getReceivedInvitations(call));
+  if (
+    s.length === 3 &&
+    a === "user" &&
+    b === "repository_invitations" &&
+    c !== undefined
+  ) {
+    const m = routing.request.method;
+    if (m === "PATCH" || m === "DELETE")
+      return await ReposOps.answerInvitation(call, c, m === "PATCH");
+    return notAllowed();
+  }
   if (s.length === 2 && a === "user" && b === "orgs")
     return await get(() => RestOps.getViewerOrgs(call));
   if (a === "orgs" && b !== undefined) {
