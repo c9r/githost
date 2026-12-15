@@ -83,7 +83,11 @@ function fakes(
             roles: body.repos.flatMap((repoId) =>
               body.accounts
                 .filter((accountId) => !unassignable.has(accountId))
-                .map((accountId) => ({ repoId, accountId, role: "write" as const })),
+                .map((accountId) => ({
+                  repoId,
+                  accountId,
+                  role: "write" as const,
+                })),
             ),
           };
         },
@@ -422,11 +426,17 @@ describe("team mentions over HTTP", () => {
         `${String(OTHER)} look`,
       ].sort(),
     );
-    const tooMany = await call(stub, OWNER, "POST", "/issues/1/comments", {
+    // Past ten teams, the rest are left out (main's readersOf), and the write goes ahead.
+    f.calls.length = 0;
+    const many = await call(stub, OWNER, "POST", "/issues/1/comments", {
       body: "Everyone",
-      teams: Array.from({ length: 17 }, (_, i) => "t" + String(i)),
+      teams: Array.from({ length: 12 }, (_, i) => "t" + String(i)),
     });
-    expect(tooMany.status).toBe(400);
+    expect(many.status).toBe(201);
+    expect(f.calls.filter((c) => c.startsWith("expandTeams"))).toEqual([
+      "expandTeams " +
+        Array.from({ length: 10 }, (_, i) => "t" + String(i)).join(","),
+    ]);
   });
 
   it("goes ahead without team mentions when they can't be expanded, and asks nothing in an agent's repository", async () => {
@@ -454,7 +464,12 @@ describe("team mentions over HTTP", () => {
 
 describe("pulls over HTTP", () => {
   it("assigns and asks to review only whom the Tenant says may be assigned here, as main did", async () => {
-    const f = fakes(new Map([[MEMBER, "write"]]), new Map(), new Map(), new Set([OTHER]));
+    const f = fakes(
+      new Map([[MEMBER, "write"]]),
+      new Map(),
+      new Map(),
+      new Set([OTHER]),
+    );
     const { stub, repoId } = await repo("public", f);
     const refusal = "cannot be assigned in this repository";
     const opened = await call(stub, OWNER, "POST", "/issues", {
@@ -462,7 +477,9 @@ describe("pulls over HTTP", () => {
       assignees: [OTHER],
     });
     expect(opened.status).toBe(422);
-    expect(JSON.stringify(opened.body)).toContain("assignees: account 22 " + refusal);
+    expect(JSON.stringify(opened.body)).toContain(
+      "assignees: account 22 " + refusal,
+    );
     const issue = await call(stub, OWNER, "POST", "/issues", {
       title: "Wrap",
       assignees: [MEMBER],
@@ -474,30 +491,43 @@ describe("pulls over HTTP", () => {
         .status,
     ).toBe(422);
     expect(
-      (await call(stub, OWNER, "POST", "/issues/" + n + "/assignees", {
-        assignees: [MEMBER, OTHER],
-      })).status,
+      (
+        await call(stub, OWNER, "POST", "/issues/" + n + "/assignees", {
+          assignees: [MEMBER, OTHER],
+        })
+      ).status,
     ).toBe(422);
     // Taking someone off asks nothing.
     const asked = f.calls.filter((c) => c.startsWith("assignable")).length;
     expect(
-      (await call(stub, OWNER, "DELETE", "/issues/" + n + "/assignees", {
-        assignees: [OTHER],
-      })).status,
+      (
+        await call(stub, OWNER, "DELETE", "/issues/" + n + "/assignees", {
+          assignees: [OTHER],
+        })
+      ).status,
     ).toBe(200);
-    expect(f.calls.filter((c) => c.startsWith("assignable")).length).toBe(asked);
+    expect(f.calls.filter((c) => c.startsWith("assignable")).length).toBe(
+      asked,
+    );
     const pull = await call(stub, OWNER, "POST", "/pulls", {
       title: "Wrap the header",
       head: { ref: "wrap", oid: B, repoId },
       base: { ref: "main", oid: A, repoId },
     });
     const reviewers =
-      "/pulls/" + String((pull.body as Pulls.Stored).issue.number) + "/requested_reviewers";
-    const refused = await call(stub, OWNER, "POST", reviewers, { reviewers: [OTHER] });
+      "/pulls/" +
+      String((pull.body as Pulls.Stored).issue.number) +
+      "/requested_reviewers";
+    const refused = await call(stub, OWNER, "POST", reviewers, {
+      reviewers: [OTHER],
+    });
     expect(refused.status).toBe(422);
-    expect(JSON.stringify(refused.body)).toContain("reviewers: account 22 " + refusal);
+    expect(JSON.stringify(refused.body)).toContain(
+      "reviewers: account 22 " + refusal,
+    );
     expect(
-      (await call(stub, OWNER, "POST", reviewers, { reviewers: [MEMBER] })).status,
+      (await call(stub, OWNER, "POST", reviewers, { reviewers: [MEMBER] }))
+        .status,
     ).toBe(200);
   });
 
@@ -514,20 +544,32 @@ describe("pulls over HTTP", () => {
       base: { ref: "main", oid: A, repoId },
     });
     const reviews =
-      "/pulls/" + String((opened.body as Pulls.Stored).issue.number) + "/reviews";
+      "/pulls/" +
+      String((opened.body as Pulls.Stored).issue.number) +
+      "/reviews";
     const approve = await call(stub, MEMBER, "POST", reviews, {
       event: "APPROVE",
     });
     expect(approve.status).toBe(403);
     expect(JSON.stringify(approve.body)).toContain("ref scope");
-    const changes = await call(stub, MEMBER, "POST", reviews + "/pending/events", {
-      event: "REQUEST_CHANGES",
-      body: "No.",
-    });
+    const changes = await call(
+      stub,
+      MEMBER,
+      "POST",
+      reviews + "/pending/events",
+      {
+        event: "REQUEST_CHANGES",
+        body: "No.",
+      },
+    );
     expect(changes.status).toBe(403);
     expect(
-      (await call(stub, MEMBER, "POST", reviews, { event: "COMMENT", body: "Hm." }))
-        .status,
+      (
+        await call(stub, MEMBER, "POST", reviews, {
+          event: "COMMENT",
+          body: "Hm.",
+        })
+      ).status,
     ).toBe(201);
   });
 
@@ -816,7 +858,12 @@ describe("requested reviewers' bound", () => {
 
 describe("decisions over HTTP", () => {
   it("asks and hands on only to a person or agent who reads here, as main did", async () => {
-    const f = fakes(new Map([[MEMBER, "write"]]), new Map(), new Map(), new Set([OTHER]));
+    const f = fakes(
+      new Map([[MEMBER, "write"]]),
+      new Map(),
+      new Map(),
+      new Set([OTHER]),
+    );
     const { stub, repoId } = await repo("public", f);
     const opened = await call(stub, OWNER, "POST", "/pulls", {
       title: "Wrap the header",
@@ -1140,7 +1187,9 @@ describe("merge routes for someone who can't read", () => {
     expect(there.status).toBe(404);
     expect(missing).toEqual(there);
     // A reader still learns it isn't there.
-    expect((await call(stub, OWNER, "GET", "/pulls/999/merge")).body).toMatchObject({
+    expect(
+      (await call(stub, OWNER, "GET", "/pulls/999/merge")).body,
+    ).toMatchObject({
       message: "pull request 999 not found",
     });
   });

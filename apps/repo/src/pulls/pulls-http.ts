@@ -175,7 +175,11 @@ async function routePulls(
       const open = {
         ...parsed,
         create: { ...parsed.create, head },
-        teamMentions: await NotifyTeams.expand(access.context, parsed.teams),
+        teamMentions: await NotifyTeams.expand(
+          access.context,
+          parsed.teams,
+          acting.actor.accountId,
+        ),
       };
       // The pull and its compute in one transaction: a compute is never lost to a failure between.
       const pull = tx(() => {
