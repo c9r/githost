@@ -87,9 +87,11 @@ line is the total.
 `BATTERY_FLOWS=real` drives the host as a stranger and an operator do, and never calls `/acceptance`.
 With `--serve` the battery starts a mock IdP (`tests/signin/claim.ts`), passes its settings and a
 fresh `ADMIN_CLAIM` to serve, and claims the first site administrator through it. That
-administrator makes an owner (`POST /api/v3/admin/users` and a token for them). The owner makes
-the agents (`POST /api/v3/user/agents`; an agent's name is `owner/name`) and private repositories
-(`POST /api/v3/user/repos`), and grants writers `push` and readers `pull` as collaborators. The ref
+administrator makes two people (`POST /api/v3/admin/users` and a token for each): an owner and a
+crew. The crew makes the agents (`POST /api/v3/user/agents`; an agent's name is `crew/name`). They
+aren't the owner's, because an owner's agent acts with the owner's access, and a reader or outsider
+must have only what the repository grants it. The owner makes private repositories
+(`POST /api/v3/user/repos`) and grants writers `push` and readers `pull` as collaborators. The ref
 log is the repository's activity (`GET /api/v3/repos/<o>/<r>/activity?direction=asc`, followed by
 `Link: rel="next"`), with `actor.login`, `before` and `after` as agent, old and new. The checks are the
 same either way. Refusals of administration go to `/api/v3/admin/users`, `/api/v3/user/agents`,
