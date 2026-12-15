@@ -10,6 +10,7 @@ import * as Forks from "@githost/rest/forks";
 import * as Invitations from "@githost/rest/invitations";
 import * as Issues from "@githost/rest/issues";
 import * as Protection from "@githost/rest/protection";
+import * as Webhooks from "@githost/rest/webhooks";
 import * as Pulls from "@githost/rest/pulls";
 import * as Releases from "@githost/rest/releases";
 import * as CommitsRest from "@githost/rest/commits";
@@ -80,6 +81,50 @@ const releasesRoute = (path: string): boolean =>
   /\/repos\/:owner\/:repo\/releases/.test(path);
 
 const SHA_ = "e".repeat(40);
+
+/** A route of the webhooks area. */
+const hooksRoute = (path: string): boolean =>
+  /\/repos\/:owner\/:repo\/hooks/.test(path);
+
+/** Webhooks and their deliveries, each called by a person. */
+const HOOK_CALLS: readonly (readonly [string, string, string, unknown])[] = [
+  ["GET", R_ + "/hooks", PIN_ + "/hooks", undefined],
+  [
+    "POST",
+    R_ + "/hooks",
+    PIN_ + "/hooks",
+    { config: { url: "https://hooks.example.com/", secret: "s" } },
+  ],
+  ["GET", R_ + "/hooks/:hook_id", PIN_ + "/hooks/1", undefined],
+  ["PATCH", R_ + "/hooks/:hook_id", PIN_ + "/hooks/1", { active: false }],
+  ["DELETE", R_ + "/hooks/:hook_id", PIN_ + "/hooks/1", undefined],
+  ["GET", R_ + "/hooks/:hook_id/config", PIN_ + "/hooks/1/config", undefined],
+  [
+    "PATCH",
+    R_ + "/hooks/:hook_id/config",
+    PIN_ + "/hooks/1/config",
+    { content_type: "json" },
+  ],
+  ["POST", R_ + "/hooks/:hook_id/pings", PIN_ + "/hooks/1/pings", undefined],
+  [
+    "GET",
+    R_ + "/hooks/:hook_id/deliveries",
+    PIN_ + "/hooks/1/deliveries?per_page=10",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/hooks/:hook_id/deliveries/:delivery_id",
+    PIN_ + "/hooks/1/deliveries/1",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/hooks/:hook_id/deliveries/:delivery_id/attempts",
+    PIN_ + "/hooks/1/deliveries/1/attempts",
+    undefined,
+  ],
+];
 
 /** Repository writes, the caller's profile, site administrators and collaborators. */
 const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
@@ -692,6 +737,7 @@ const CASES: readonly Case[] = [
     ...PULL_CALLS,
     ...CI_CALLS,
     ...RELEASE_CALLS,
+    ...HOOK_CALLS,
     ...ACCOUNT_CALLS,
   ].map(([method, route, path, body]): Case => ({
     method,
@@ -734,7 +780,13 @@ const CASES: readonly Case[] = [
         body: {
           query:
             "query($id:ID!){ node(id:$id){ ...on PullRequest{ number title commits(last:1){ nodes{ commit{ statusCheckRollup{ state } } } } } } }",
-          variables: { id: nodeId("PullRequest", { id: 501, owner: "acceptance", name: "pin" }, 5) },
+          variables: {
+            id: nodeId(
+              "PullRequest",
+              { id: 501, owner: "acceptance", name: "pin" },
+              5,
+            ),
+          },
         },
       });
       return w;
@@ -779,6 +831,7 @@ describe("each route's subrequest bound", () => {
             !pullsRoute(r.path) &&
             !ciRoute(r.path) &&
             !releasesRoute(r.path) &&
+            !hooksRoute(r.path) &&
             !importsRoute(r.path) &&
             !accountRoute(r.method + " " + r.path),
         ).map((r) => [r.path, r.subrequests]),
@@ -840,6 +893,28 @@ describe("each route's subrequest bound", () => {
       "GET /branches/:branch/protection": 3 + Protection.BOUNDS.getProtection,
       "DELETE /branches/:branch/protection":
         3 + Protection.BOUNDS.deleteProtection,
+    });
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => hooksRoute(r.path)).map((r) => [
+          r.method + " " + r.path.slice(P.length),
+          r.subrequests,
+        ]),
+      ),
+    ).toEqual({
+      "GET /hooks": 3 + Webhooks.BOUNDS.listHooks,
+      "POST /hooks": 3 + Webhooks.BOUNDS.createHook,
+      "GET /hooks/:hook_id": 3 + Webhooks.BOUNDS.getHook,
+      "PATCH /hooks/:hook_id": 3 + Webhooks.BOUNDS.updateHook,
+      "DELETE /hooks/:hook_id": 3 + Webhooks.BOUNDS.deleteHook,
+      "GET /hooks/:hook_id/config": 3 + Webhooks.BOUNDS.getHookConfig,
+      "PATCH /hooks/:hook_id/config": 3 + Webhooks.BOUNDS.updateHookConfig,
+      "POST /hooks/:hook_id/pings": 3 + Webhooks.BOUNDS.pingHook,
+      "GET /hooks/:hook_id/deliveries": 3 + Webhooks.BOUNDS.listDeliveries,
+      "GET /hooks/:hook_id/deliveries/:delivery_id":
+        3 + Webhooks.BOUNDS.getDelivery,
+      "POST /hooks/:hook_id/deliveries/:delivery_id/attempts":
+        3 + Webhooks.BOUNDS.redeliver,
     });
     expect(
       Object.fromEntries(
