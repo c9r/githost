@@ -8,6 +8,7 @@ import {
   type DomainResponse,
 } from "@githost/lib/domain-fetch";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
+import * as ReviewsNarrow from "../tenant/reviews/reviews-narrow.ts";
 import type * as Reads from "./reads.ts";
 
 async function callReads(
@@ -68,6 +69,9 @@ async function readReviews(
           q: q.q ?? null,
           repoId: q.repoId,
           sort: q.sort ?? null,
+          ...(q.narrow === undefined
+            ? {}
+            : ReviewsNarrow.narrowParams(q.narrow)),
           cursor: q.cursor,
           limit: q.limit,
         }),

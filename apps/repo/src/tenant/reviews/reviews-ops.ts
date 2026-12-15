@@ -194,25 +194,47 @@ function list(
   now: number,
 ): Reviews.ReviewsAnswer {
   const self = reader.kind === "account" ? (reader.accounts[0] ?? null) : null;
-  if (q.filter !== "all" && self === null) return { reviews: [], cursor: null };
+  if (q.filter !== "all" && self === null)
+    return {
+      reviews: [],
+      cursor: null,
+      ...(q.narrow?.count === true ? { total: totalOf(0) } : {}),
+    };
   const rank = DirectoryOps.readerRank(reader);
   const granted = DirectoryOps.readerGrants(reader, now);
   const order = q.sort ?? "updated";
   const waiting = order === "waiting";
   let after = q.cursor === null ? null : keysetOf(q.cursor, order);
   const match = q.q === null ? null : ReviewsSql.matchOf(q.q);
+  const narrow = q.narrow ?? {};
+  // Waiting is a pull request's, and only while it's open.
+  const filters: ReviewsSql.ReviewFilters = {
+    state: waiting ? "open" : q.state,
+    repoId: q.repoId,
+    kind: waiting ? "pull" : q.kind,
+    authorId: q.filter === "authored" ? self : null,
+    involvedId: q.filter === "involved" ? self : null,
+    match,
+    narrow,
+  };
+  // Counted on a first page only: a later page's reader already has it.
+  const total =
+    narrow.count === true && q.cursor === null
+      ? totalOf(
+          ReviewsSql.reviewsCount(context.sql, {
+            ...filters,
+            rank,
+            granted,
+            cap: Reviews.MAX_COUNT,
+          }),
+        )
+      : undefined;
   const out: Reviews.Listed[] = [];
   let scanned = 0;
   while (out.length < q.limit && scanned < MAX_SCAN) {
-    // Waiting is a pull request's, and only while it's open.
     const rows = ReviewsSql.reviewsPage(context.sql, {
-      state: waiting ? "open" : q.state,
-      repoId: q.repoId,
-      kind: waiting ? "pull" : q.kind,
-      authorId: q.filter === "authored" ? self : null,
-      involvedId: q.filter === "involved" ? self : null,
+      ...filters,
       self,
-      match,
       after,
       order,
       rank,
@@ -229,12 +251,23 @@ function list(
       if (out.length === q.limit) break;
     }
     if (rows.length < STEP && out.length < q.limit)
-      return { reviews: out, cursor: null };
+      return {
+        reviews: out,
+        cursor: null,
+        ...(total === undefined ? {} : { total }),
+      };
   }
   return {
     reviews: out,
     cursor: after === null ? null : cursorOf(after, order),
+    ...(total === undefined ? {} : { total }),
   };
 }
+
+/** A count as the answer's total: past MAX_COUNT, capped there. */
+const totalOf = (n: number): Reviews.Total =>
+  n > Reviews.MAX_COUNT
+    ? { count: Reviews.MAX_COUNT, capped: true }
+    : { count: n, capped: false };
 
 export { list, parsePull };
