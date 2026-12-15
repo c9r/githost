@@ -17,7 +17,6 @@ const CEILING: readonly string[] = [
   "tag-releases",
   // web-collab's, raised with platform-lead (2026-12-14).
   "pull-revision",
-  "pull-queue",
   "recent-pushes",
   "issue-files",
   "assignable",
