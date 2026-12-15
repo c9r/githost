@@ -17,6 +17,9 @@
 //!   `register` and `join` do it too, unless given `--no-trust`.
 //! - `githostd run`: pull jobs and reconcile, in the foreground, until SIGINT/SIGTERM. Sessions keep
 //!   running under Claude Code's own supervisor when it stops.
+//! - `githostd container`: the same, as the main process of a container githost started for one
+//!   agent. Configured by its environment; puts the agent's memory back first, saves it as it
+//!   works, and exits when there's nothing to do (`config::Container`, `memory`).
 //! - `githostd status`: sessions, folders and disk, from the runner's own record.
 //! - `githostd credential <get|store|erase> --socket <path> --session <nonce>`: git's credential
 //!   helper for a session (the session's settings name it).
@@ -181,10 +184,18 @@ fn main() {
             let cfg = config::Config::load(&home).unwrap_or_default();
             githostd::trust::trust_root(&cfg.root(&home)).unwrap_or_else(|e| die(e));
         }
-        "run" => {
-            let cfg = config::Config::load(&home).unwrap_or_else(|e| die(e));
+        "run" | "container" => {
             let token = config::runner_token(&home).unwrap_or_else(|e| die(e));
-            let r = runner::Runner::new(home, cfg, &token);
+            let (cfg, memory) = if cmd == "run" {
+                let cfg = config::Config::load(&home).unwrap_or_else(|e| die(e));
+                (cfg, None)
+            } else {
+                let cfg = config::Config::in_container(|k| std::env::var(k).ok())
+                    .unwrap_or_else(|e| die(e));
+                let memory = runner::remember(&home, &cfg, &token).unwrap_or_else(|e| die(e));
+                (cfg, Some(memory))
+            };
+            let r = runner::Runner::new(home, cfg, &token, memory);
             unsafe {
                 libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
                 libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
@@ -233,7 +244,7 @@ fn main() {
             }
         }
         _ => die(
-            "usage: githostd <register|join|trust|run|status|credential|token> [--home dir]; see the source's header",
+            "usage: githostd <register|join|trust|run|container|status|credential|token> [--home dir]; see the source's header",
         ),
     }
 }

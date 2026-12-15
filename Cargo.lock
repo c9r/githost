@@ -633,6 +633,7 @@ dependencies = [
 name = "githostd"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "githost-commit",
  "githost-wire",
  "gix",
