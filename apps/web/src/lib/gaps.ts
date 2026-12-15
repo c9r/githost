@@ -100,6 +100,21 @@ export const GAPS = {
     closes:
       "plat-actors (checks on the merged reviews, or CI's commit states for a page of heads)",
   },
+  "cross-repo-titles": {
+    missing:
+      "an issue or pull request in another repository that mentions this one: its name and title, and whether the viewer may read it",
+    meanwhile:
+      "mentions from other repositories are left out, so none names a repository the viewer can't read",
+    closes:
+      "collab-port (Issues.Source with the source's name and title, given only when the viewer may read it)",
+  },
+  "milestone-search": {
+    missing:
+      "a search of a repository's closed milestones (repo's /milestones?q= reads open ones only)",
+    meanwhile:
+      "the Issues list's milestone menu, searched, finds every open milestone but only the first 100 closed ones",
+    closes: "collab-port (a state filter on repo's /milestones?q=)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }

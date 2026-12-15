@@ -694,15 +694,64 @@ void describe("server rendering", () => {
     const open = await get("");
     assert.match(open, /href="\/acceptance\/atlas\/issues\/5"/);
     assert.doesNotMatch(open, /href="\/acceptance\/atlas\/issues\/4"/);
-    // The label menu lists repo's labels, and the milestone menu its milestones.
+    // The label menu lists repo's labels, and the milestone menu its milestones of both states.
     assert.match(open, /v1\.0/);
+    assert.match(open, /v0\.9/);
     assert.match(open, /label=docs/);
+    // Searched, the milestone menu still finds a closed one.
+    assert.match(await get("?milestones_q=0.9"), /v0\.9/);
     const closed = await get("?state=closed");
     assert.match(closed, /href="\/acceptance\/atlas\/issues\/4"/);
     const byAgent = await get("?assignee=ada%2Fbuilder-1");
     assert.match(byAgent, /href="\/acceptance\/atlas\/issues\/5"/);
+    // More people than one directory lookup takes: one batch names them all, the unknown by id.
+    const crowd = await fetch(`${base}/acceptance/atlas/issues?label=crowd`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(crowd.status, 200);
+    assert.match(await crowd.text(), /Crowd 59/);
     const byNoOne = await get("?assignee=nobody-here");
     assert.doesNotMatch(byNoOne, /href="\/acceptance\/atlas\/issues\/5"/);
+  });
+
+  void test("an issue reads repo's page: its body as HTML, comments and events named, and a comment posts", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/issues/5`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(
+      page,
+      /<p>On it: an empty file is zero rows, not an error\.<\/p>/,
+    );
+    assert.match(page, /ada\/builder-1/);
+    // The timeline draws the assignment, and the header counts the open pull requests.
+    assert.match(page, /assigned/);
+    assert.match(
+      page,
+      /<span class="sr-only">, <\/span>2<span class="sr-only"> open<\/span>/,
+    );
+    const pull = await fetch(`${base}/acceptance/atlas/issues/3`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+      redirect: "manual",
+    });
+    assert.equal(pull.status, 301);
+    assert.equal(pull.headers.get("location"), "/acceptance/atlas/pull/3");
+    const posted = await fetch(`${base}/acceptance/atlas/issues/5`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "comment", body: "Thanks @ada" }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.equal(posted.status, 303);
+    assert.match(
+      posted.headers.get("location")!,
+      /done=Comment\+posted.*#issuecomment-52$/,
+    );
   });
 
   void test("a ref picker past its first 100 branches says so, and links them all", async () => {

@@ -1624,23 +1624,28 @@ function selectLabelPicker(
   };
 }
 
-/** The first `limit` open milestones whose title contains `q`, soonest due first, and the total. */
+/**
+ * The first `limit` milestones in `state` whose title contains `q`, and the total: open before
+ * closed, then soonest due first.
+ */
 function selectMilestonePicker(
   sql: SqlStorage,
   repoId: number,
   q: string,
+  state: "open" | "closed" | "all",
   limit: number,
 ): Issues.Picker<Issues.MilestoneVal> {
   const filter =
-    " FROM milestones m WHERE m.deleted_at IS NULL AND m.state = 'open' " +
-    "AND instr(lower(m.title), lower(?)) > 0";
+    " FROM milestones m WHERE m.deleted_at IS NULL" +
+    (state === "all" ? "" : " AND m.state = '" + state + "'") +
+    " AND instr(lower(m.title), lower(?)) > 0";
   return {
     items: sql
       .exec<MilestoneRow>(
         "SELECT " +
           MILESTONE_COLUMNS +
           filter +
-          " ORDER BY m.due_on IS NULL, m.due_on, m.number LIMIT ?",
+          " ORDER BY m.state <> 'open', m.due_on IS NULL, m.due_on, m.number LIMIT ?",
         q,
         limit,
       )

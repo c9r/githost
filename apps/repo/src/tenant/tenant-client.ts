@@ -678,6 +678,7 @@ async function tenantReviews(
           state: q.state,
           repoId: q.repoId,
           kind: q.kind,
+          q: q.q,
           cursor: q.cursor,
           limit: q.limit,
         }),
