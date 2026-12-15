@@ -77,6 +77,7 @@ import record0020 from "../../migrations/record/0020-activity-holding.sql";
 import record0021 from "../../migrations/record/0021-convention.sql";
 import record0022 from "../../migrations/record/0022-file-comment-reach.sql";
 import collab0007 from "../../migrations/collab/0007-comment-reach.sql";
+import collab0008 from "../../migrations/collab/0008-review-reach.sql";
 import { ACCESS_SCHEMA, migrateAccess } from "./access";
 import { migrateDecisions } from "./decisions";
 
@@ -312,4 +313,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
     name: "file-comment-reach",
     sql: record0022,
   },
+  { aspect: "collab", version: 8, name: "review-reach", sql: collab0008 },
 ];

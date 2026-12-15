@@ -50,6 +50,7 @@ import { type AutoMerge, autoMergeJson } from "./automerge";
 import { type Entry, entryState, type ListedEntry } from "./queue";
 import type { ThreadData } from "./threads";
 import type { Owners } from "./owners";
+import { choicesOf, reachField } from "../issues/reach";
 
 export interface Live {
   mergeable: boolean | null;
@@ -339,6 +340,8 @@ export function reviewJson(c: C, n: number, v: VerdictRow) {
       v.delegatedBy === null
         ? []
         : (JSON.parse(v.delegatedBy) as string[]).map((l) => user(c, l, null)),
+    // Ours: the agents its summary asked to look now (issues/reach.ts); absent when none.
+    ...reachField(choicesOf(v.reach)),
   };
 }
 
@@ -376,6 +379,8 @@ export function reviewCommentJson(c: C, m: CommentData) {
     // githost: the review thread this comment is in (its root's id) and whether it's resolved.
     thread_id: m.inReplyTo ?? m.id,
     thread_resolved: m.threadResolvedAt !== null,
+    // Ours: the agents it asked to look now (issues/reach.ts); absent when none.
+    ...reachField(choicesOf(m.reach)),
   };
 }
 

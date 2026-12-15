@@ -521,6 +521,9 @@ These are the reviews API's verdicts: APPROVE is `approve`,
 REQUEST_CHANGES `reject`. PUT edits the body (its author). At most 100 reviewers approve or request
 changes on one pull request, so the merge check reads every one's latest verdict: a new one past
 them is `422` (COMMENT still works, and those who did may again).
+A review takes `reach` (ours; see "Reaching an agent from a comment"): one ask for the review,
+judged for its body and for each line comment's text, handed to notify with each one's mentions,
+kept on each, and read back as `reach` on the review and on each comment.
 
 #### Pending reviews
 GitHub's draft review: a reviewer gathers line comments as they read, revises them, and sends
@@ -536,9 +539,11 @@ they're sent.
   a submitted thread) → `201` its comment. `PATCH|DELETE /pulls/comments/:id` edit or delete one.
 - `GET …/reviews` lists yours last; `GET …/reviews/:id` and `…/reviews/:id/comments` show it.
   `PUT …/reviews/:id` edits its body.
-- `POST …/reviews/:id/events` `{"event": "APPROVE"|"REQUEST_CHANGES"|"COMMENT", "body"?}`
-  submits it, exactly as a review made in one call: the same rules, one `pull_request_review`
-  event, one notification. The review and its comments **keep their ids**, and each comment keeps
+- `POST …/reviews/:id/events` `{"event": "APPROVE"|"REQUEST_CHANGES"|"COMMENT", "body"?,
+  "reach"?}` submits it, exactly as a review made in one call: the same rules, one
+  `pull_request_review` event, one notification. `reach` is asked here, for the body and every
+  comment in it, because nothing is sent before (a `reach` when starting a pending review is a
+  `422`). The review and its comments **keep their ids**, and each comment keeps
   the commit it was written on. The verdict is recorded on the head the review was started on,
   as on GitHub: after a push, it is a review of an older commit, so it doesn't change the pull
   request's state or answer a review request, and the rule's stale-review handling decides
@@ -566,7 +571,8 @@ branch's tip at the current revision) from the `@@` header of the hunk holding t
 that line, computed when the comment is made; replies share their thread's; `""` for file
 comments and lines outside the diff.
 Each review comment also carries `"thread_id"` (its thread's first comment) and
-`"thread_resolved"` (githost).
+`"thread_resolved"` (githost). A comment or reply takes `reach`, and carries `reach` when it asked an
+agent to look now (see "Reaching an agent from a comment").
 
 #### `GET /api/repos/:repo/pulls/:number/threads[/:id]`, `PUT|DELETE …/threads/:id/resolution` (githost)
 Conversations: a line comment that replies to nothing starts a review thread, and its replies
