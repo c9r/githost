@@ -12,6 +12,7 @@ import {
   uploadAsset,
 } from "@githost/repo/releases-service-client";
 import type { Deps } from "@githost/rest/deps";
+import { serviceClaim } from "../claims/service-claims.ts";
 import * as Releases from "@githost/rest/releases";
 import { repoByName } from "@githost/directory/read";
 import { json, pageQueryOf, pageResponse } from "./rest-http.ts";
@@ -148,6 +149,27 @@ async function getAssets(
 }
 
 /**
+ * The claim RepoService's asset streams take for the caller: its seal, as for the object's routes,
+ * or for an anonymous reader S(api, collab) acting for no one (RepoService accepts a principal or a
+ * front's collab claim). No subrequest: api signs it.
+ */
+async function streamToken(call: RestCall, deps: Deps): Promise<string> {
+  return (
+    deps.collab.token ??
+    (await serviceClaim(
+      call.env.SERVICE_KEYS,
+      {
+        callee: "repo",
+        purpose: "collab",
+        acting: { kind: "anonymous" },
+        rid: crypto.randomUUID(),
+      },
+      Date.now(),
+    ))
+  );
+}
+
+/**
  * @route POST /api/v3/repos/:owner/:repo/releases/:release_id/assets
  *
  * GitHub's upload_url: `?name=&label=`, the body the bytes, Content-Type and Content-Length
@@ -174,7 +196,7 @@ async function postAsset(
     deps,
     async (repoId, release, meta, bytes) =>
       await uploadAsset(
-        { RepoService: call.env.RepoService, token: deps.collab.token },
+        { RepoService: call.env.RepoService, token: await streamToken(call, deps) },
         repoId,
         release,
         meta,
@@ -214,7 +236,7 @@ async function getAsset(
   const d = await repoByName(deps.directory, owner, name);
   if (d === undefined) throw notFound();
   return await downloadAsset(
-    { RepoService: call.env.RepoService, token: deps.collab.token },
+    { RepoService: call.env.RepoService, token: await streamToken(call, deps) },
     d.id,
     assetId,
   );
