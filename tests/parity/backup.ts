@@ -31,10 +31,10 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:678",
       check:
         "A repository's export and restore (every route under /api/repos/:r/export and /restore) are for its admins only (members:admin).",
-      system: "apps/repo/src/export/export-ops.ts:43",
-      anchor: 'await can(access, "members:admin");',
+      system: "apps/repo/src/export/export-ops.ts:60",
+      anchor: 'return (await can(access, "members:admin")).subject;',
       status: "same",
-      how: "Every export route goes through ExportOps' admin(): api's S(api, export) and can(members:admin). Someone without admin is told 404, as can() answers an admin route to anyone not in the repository (test/export.test.ts). The restore's routes take the same check (restore-ops.ts admin()).",
+      how: "Every export route goes through ExportOps' admin(): api's S(api, export) and can(members:admin). Someone without admin is told 404, as can() answers an admin route to anyone not in the repository (test/export.test.ts). The restore's routes take the same check (restore-ops.ts admin()). A site administrator comes in by B-31's door instead.",
       owner: "plat-d1",
     },
     {
@@ -67,7 +67,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:140",
       check:
         "An export's object list names one of the manifest's prefixes by index (400), a page of at most 1000.",
-      system: "apps/repo/src/export/export-service.ts:94",
+      system: "apps/repo/src/export/export-service.ts:87",
       anchor:
         'return invalid("prefix must name one of the export\'s prefixes by index");',
       status: "same",
@@ -80,7 +80,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:41",
       check:
         "An object read or written by an export or restore is one of the manifest's packs or lies under one of its prefixes, with no `..` or `//` (400): no path reaches another repository's objects.",
-      system: "apps/repo/src/export/export.ts:113",
+      system: "apps/repo/src/export/export.ts:135",
       anchor:
         'if (path.includes("..") || path.includes("//")) return undefined;',
       status: "same",
@@ -93,7 +93,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:191",
       check:
         "A restore starts from a manifest body of at most 4 MiB that is a JSON object (400); its format and shape are checked before anything is staged.",
-      system: "apps/repo/src/export/restore-ops.ts:69",
+      system: "apps/repo/src/export/restore-ops.ts:64",
       anchor: "const m = RestoreSql.restorable(body, EXPORT_FORMAT);",
       status: "same",
       how: "RepoService reads at most 4 MiB (413 past it); RestoreSql.restorable checks the format first, then the shape, 400 before anything is staged. An export from a newer githost is 409, as is a repository that isn't empty. An older export is carried forward as main's was: the commit rebuilds each aspect that owns an exported table at the export's migrations, puts the rows in, then applies the migrations the export predates over them (test/export.test.ts).",
@@ -117,7 +117,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:228",
       check:
         "A restored object sent whole is at most one part's size, with a content-length (413); larger ones go in parts.",
-      system: "apps/repo/src/export/restore-service.ts:144",
+      system: "apps/repo/src/export/restore-service.ts:137",
       anchor:
         "`an object sent whole is at most ${String(PART)} bytes, with a Content-Length; send a larger one in parts`,",
       status: "same",
@@ -130,7 +130,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:253",
       check:
         "A restored object's parts are numbered 1 to 10000 (400), each at most one part's size with a content-length (413); an upload the repository doesn't own is 404.",
-      system: "apps/repo/src/export/restore-service.ts:176",
+      system: "apps/repo/src/export/restore-service.ts:169",
       anchor:
         "return refuse(400, `part numbers run from 1 to ${String(MAX_PARTS)}`);",
       status: "same",
@@ -395,6 +395,19 @@ export const area: Area = {
       status: "same",
       how: "For the org's owners and site administrators (a member 403, anyone else 404). A slug that isn't a team is 404; someone not the org's member is 422, as the Tenant's not-a-member says.",
       owner: "plat-webhooks",
+    },
+    {
+      id: "B-31",
+      kind: "authorization",
+      main: "apps/gateway/src/auth/can.ts:217",
+      check:
+        "A site administrator exports and restores any repository, holding no role on it: main's can() made one admin everywhere.",
+      system: "apps/repo/src/export/export-ops.ts:49",
+      anchor:
+        'if (o?.claims.kind === "service" && o.claims.purpose === API_ADMIN.purpose) {',
+      status: "different",
+      how: "Not as admin on every repository: the system doesn't make one that anywhere. api asks auth whether the caller is a site administrator (one call, apps/api/src/rest/export-ops.ts) and, if so, calls the Repo's export and restore on S(api, admin) acting for them; the Repo takes that claim on those routes alone, and the same purpose acting on a seal is 403 (apps/repo/test/export.test.ts, apps/api/test/export.test.ts). Everyone else goes in on their own seal, as B-1.",
+      owner: "plat-d1",
     },
   ],
 };
