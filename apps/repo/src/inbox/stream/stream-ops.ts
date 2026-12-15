@@ -32,11 +32,10 @@ function streamOf(v: unknown): Stream.Ref {
     v.kind === "repo" &&
     isInt(v.id) &&
     v.id > 0 &&
-    isInt(v.epoch) &&
-    v.epoch >= 0
+    (v.epoch === undefined || (isInt(v.epoch) && v.epoch >= 0))
   )
-    return { kind: "repo", id: v.id, epoch: v.epoch };
-  return contract("stream must be {kind: 'repo', id, epoch}");
+    return { kind: "repo", id: v.id, epoch: v.epoch ?? 0 };
+  return contract("stream must be {kind: 'repo', id, epoch?}");
 }
 
 function eventOf(e: unknown): ParsedEvent {
@@ -68,13 +67,27 @@ function parseBatch(body: unknown): ParsedBatch {
 /**
  * `POST /replication/deliver`: apply the batch in one transaction. Events at or before the last
  * ack are acked again; a batch that starts past the next seq is answered `resendFrom`, and nothing
- * is applied. An event that isn't a delivery is refused and acked past, as the Tenant does.
+ * is applied. An event that isn't a delivery is refused and acked past, as the Tenant does. A newer
+ * epoch starts over at seq 1; an older one is 410 `stream-superseded`.
  */
 function deliver(context: Ctx.Context, body: unknown): Stream.Answer {
   const batch = parseBatch(body);
   const now = context.ports.now();
   return context.storage.transactionSync((): Stream.Answer => {
-    const acked = StreamSql.ackedSeq(context.sql, batch.stream);
+    const at = StreamSql.place(context.sql, batch.stream);
+    if (at !== undefined && batch.stream.epoch < at.epoch)
+      throw new HttpError({
+        status: 410,
+        type: "stream-superseded",
+        message:
+          "This repository's stream is at epoch " +
+          String(at.epoch) +
+          "; epoch " +
+          String(batch.stream.epoch) +
+          " is superseded",
+      });
+    const acked =
+      at === undefined || batch.stream.epoch > at.epoch ? 0 : at.acked;
     const first = batch.events[0];
     if (first === undefined) return { acked, refused: [] };
     if (first.seq > acked + 1) return { resendFrom: acked + 1 };
