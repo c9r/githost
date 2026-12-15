@@ -1015,6 +1015,17 @@ try {
       }
       docker(["push", name]);
       m = await to.manifest(dstRepo, tag);
+      // Pushed, the local copy and its build cache are only disk: images are large, and built
+      // only for a deploy or a release.
+      say(
+        `  ${img.key} ${tag}: pushed; pruning the local image and build cache`,
+      );
+      for (const args of [
+        ["image", "rm", name],
+        ["builder", "prune", "--force"],
+        ["image", "prune", "--force"],
+      ])
+        spawnSync("docker", args, { stdio: "ignore", timeout: 120_000 });
     }
     if (m === null)
       fail(`${shown}:${tag} isn't in the registry after its push.`);
