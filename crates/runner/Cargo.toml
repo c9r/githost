@@ -18,13 +18,13 @@ tiny_http = "0.12"
 ureq = { version = "3", default-features = false, features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-saphyr = "0.4"
-regex = "1"
 libc = "0.2"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 crc32fast = "1"
 sha2 = "0.10"
 githost-wire = { path = "../wire" }
+githost-workflow = { path = "../workflow" }
+regex = "1"
 
 [build-dependencies]
 sha2 = "0.10"

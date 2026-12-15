@@ -1,5 +1,5 @@
-//! Workflow files: the documented GitHub Actions subset (docs/using/ci.md), parsed into a model the
-//! runner executes. Parsing checks structure and every `${{ }}` expression's syntax up front, so
+//! Workflow files: the documented GitHub Actions subset (docs/using/ci.md), parsed into a model that
+//! githost plans a run from (plan.rs, wasm in the engine Worker) and the runner executes a job of. Parsing checks structure and every `${{ }}` expression's syntax up front, so
 //! a broken file fails at once with its line, not halfway through a run.
 
 pub mod action;
@@ -7,6 +7,7 @@ pub mod expr;
 pub mod filter;
 pub mod hashfiles;
 pub mod matrix;
+pub mod plan;
 pub mod yaml;
 
 use serde_json::{Map, Value};
@@ -935,3 +936,47 @@ pub fn builtin(action: &str) -> Option<Builtin> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(target_arch = "wasm32")]
+mod abi {
+    //! `wf_alloc` a buffer, write the JSON, call `wf_start` or `wf_step`, read the JSON answer at
+    //! `ptr = ret >> 32`, `len = ret & 0xffffffff`: `{"ok": …}` or `{"error": "…"}`. An instance
+    //! plans once and is dropped, so nothing is freed and nothing of one repository's stays.
+    use super::plan;
+    use serde_json::{Value, json};
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn wf_alloc(len: usize) -> *mut u8 {
+        leak(vec![0; len]).0
+    }
+
+    /// # Safety
+    /// `ptr`/`len` must be a buffer from `wf_alloc`.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn wf_start(ptr: *const u8, len: usize) -> u64 {
+        let input = serde_json::from_slice(unsafe { std::slice::from_raw_parts(ptr, len) });
+        answer(input.map_err(|e| e.to_string()).map(|i| json!(plan::start(&i))))
+    }
+
+    /// # Safety
+    /// `ptr`/`len` must be a buffer from `wf_alloc`.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn wf_step(ptr: *const u8, len: usize) -> u64 {
+        let input = serde_json::from_slice(unsafe { std::slice::from_raw_parts(ptr, len) });
+        answer(input.map_err(|e| e.to_string()).and_then(|i| plan::step(&i)).map(|o| json!(o)))
+    }
+
+    fn answer(r: Result<Value, String>) -> u64 {
+        let v = match r {
+            Ok(v) => json!({"ok": v}),
+            Err(e) => json!({"error": e}),
+        };
+        let (p, l) = leak(v.to_string().into_bytes());
+        ((p as u64) << 32) | l as u64
+    }
+
+    fn leak(v: Vec<u8>) -> (*mut u8, usize) {
+        let b = Box::leak(v.into_boxed_slice());
+        (b.as_mut_ptr(), b.len())
+    }
+}
