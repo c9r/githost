@@ -931,9 +931,9 @@ class TenantDomain extends DurableObject<Env> {
         });
         return json(answer);
       }
-      case "GET /reach/grantees":
+      case "GET /reach/users":
         return json(
-          ReachOps.grantees(access, {
+          ReachOps.users(access, {
             after: url.searchParams.get("after"),
             limit: limitParam(url, PAGE),
           }),

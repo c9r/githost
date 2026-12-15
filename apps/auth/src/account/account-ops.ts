@@ -4,6 +4,8 @@
 // Account's, or the caller's own Account's, asked by auth.
 import { MAX_CLAIMS_CHAIN, type Principal } from "@githost/lib/claims";
 import { reads } from "@githost/directory/d1";
+import { setSiteAdmin } from "@githost/directory/accounts";
+import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
 import * as TenantClient from "@githost/repo/tenant";
@@ -497,8 +499,9 @@ function isClaim(access: Account.ContextAccess): boolean {
 /**
  * Make or unmake this person a site administrator: auth's first-administrator claim, or an
  * administrator on a session or a full token (never a fine-grained one), read from their own
- * Account (1 subrequest). The row first, then signin's list of administrators (1), which a repeat
- * brings in line if it stopped between the two.
+ * Account (1 subrequest). The row first, then signin's list of administrators (1), then the
+ * directory's display copy (1), which every Users list shows: a repeat brings both in line if it
+ * stopped between them.
  */
 async function putSiteAdmin(
   access: Account.ContextAccess,
@@ -529,6 +532,14 @@ async function putSiteAdmin(
       ? SignInD1.upsertAdminQuery(accountId, now)
       : SignInD1.deleteAdminQuery(accountId),
   ]);
+  await setSiteAdmin(
+    {
+      reads: reads(context.env.directory),
+      expected: DIRECTORY_MIGRATIONS.length,
+    },
+    accountId,
+    body.siteAdmin,
+  );
   return context.entity;
 }
 

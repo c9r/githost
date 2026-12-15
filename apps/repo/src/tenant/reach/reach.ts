@@ -355,25 +355,42 @@ interface PeopleQuery {
   readonly limit: number;
 }
 
-/**
- * `GET /reach/grantees`: everyone holding a direct grant on any of this Tenant's repositories (its
- * agents' included), by login: the people in the owner's repositories, a page at a time.
- */
-interface GranteesQuery {
+/** `GET /reach/users`: the Users list, a page at a time by login. */
+interface UsersQuery {
   /** The last page's `next`; null from the start. */
   readonly after: string | null;
   /** 1–100. */
   readonly limit: number;
 }
 
-/** Someone holding a direct grant here, and on how many of the Tenant's repositories. */
-interface Grantee {
+/**
+ * Where someone stands in the Tenant itself, apart from repositories: its `person` (a person's
+ * Tenant), an `agent` of the Tenant's account (an agent's owner is the person, or the org), or an
+ * org's `owner` or `member`. Null for someone here only by grants.
+ */
+type Standing = "person" | "agent" | "owner" | "member";
+
+/** One row of the Users list. */
+interface User {
   readonly accountId: number;
-  readonly repos: number;
+  readonly standing: Standing | null;
+  /**
+   * The role the standing gives on every repository here: admin for the person, an org's owner
+   * and an agent of the Tenant's account (a person's agent administers the person's repositories;
+   * one its sibling agent owns, only by a grant), the base role for an org's member, else null.
+   */
+  readonly all: Role | null;
+  /**
+   * Up to USERS_REPOS repositories where a direct or team grant gives more than `all`, highest role
+   * first, then by id; only ones the viewer can see, unless the viewer is an owner.
+   */
+  readonly repos: readonly { readonly repoId: number; readonly role: Role }[];
+  /** Whether more such repositories follow. */
+  readonly more: boolean;
 }
 
-interface GranteesAnswer {
-  readonly people: readonly Grantee[];
+interface UsersAnswer {
+  readonly users: readonly User[];
   /** The next page's `after`; null at the end. A page may be short, even empty, with more to follow. */
   readonly next: string | null;
 }
@@ -420,9 +437,10 @@ export type {
   MembersAnswer,
   TeamsAnswer,
   PeopleQuery,
-  GranteesQuery,
-  Grantee,
-  GranteesAnswer,
+  UsersQuery,
+  Standing,
+  User,
+  UsersAnswer,
   InvitationsQuery,
   InvitationsAnswer,
   Role,

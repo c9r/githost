@@ -115,9 +115,9 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         limit: 100,
       }),
   },
-  theOwnerListsThePeopleInItsRepositories: {
-    f: F.theOwnerListsThePeopleInItsRepositories,
-    call: (a) => TenantClient.grantees(a, org, { after: null, limit: 100 }),
+  theOwnerListsTheOrgsUsers: {
+    f: F.theOwnerListsTheOrgsUsers,
+    call: (a) => TenantClient.users(a, org, { after: null, limit: 100 }),
   },
   aMemberPullsTheOrgsRepositories: {
     f: F.aMemberPullsTheOrgsRepositories,
