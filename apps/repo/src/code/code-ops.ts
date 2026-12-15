@@ -14,6 +14,7 @@ import type {
   CodeContents,
   CodeEngineCommit,
   CodeGitTree,
+  CodeTagObject,
   CodeProvenance,
   CodeRequest,
   Granted,
@@ -407,6 +408,8 @@ async function answerOf(
       return contents(call, p);
     case "gitTree":
       return gitTree(call, p);
+    case "gitTag":
+      return gitTag(call, p);
     case "tree":
       return tree(call, p);
     case "treeCommits":
@@ -857,6 +860,20 @@ async function gitTree(call: CodeCall, p: Params): Answer<"gitTree"> {
     recursive: optBool(p, "recursive"),
     api: needString(p, "api"),
   });
+}
+
+/**
+ * An annotated tag object by its id (the gateway's git/tags/:sha): 404 for anything but 40 hex, and
+ * for an object that isn't a tag. One engine call for one oid (tags.rs), cached by it like any read.
+ */
+async function gitTag(call: CodeCall, p: Params): Answer<"gitTag"> {
+  const sha = needString(p, "sha");
+  if (!HEX40.test(sha)) return fail(404, "Not Found");
+  const [tag = null] = await engine<(CodeTagObject | null)[]>(call, "tags", {
+    oids: [sha],
+  });
+  if (tag === null) return fail(404, "Not Found");
+  return tag;
 }
 
 async function readme(call: CodeCall, p: Params): Answer<"readme"> {

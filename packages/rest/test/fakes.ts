@@ -555,6 +555,44 @@ const READABLE: ReadonlyMap<number, Directory.RepoEntry> = new Map([
   [BLANK, entry(BLANK, "blank", HUBBER, "hubber", "private")],
 ]);
 
+/** Each merged search read's URL, in order: what a test's search asked. */
+export const READS_ASKED: URL[] = [];
+
+/** An issue or pull request as repo's reviews read lists it (the fields search shapes). */
+const review = (
+  repoId: number,
+  number: number,
+  kind: "issue" | "pull",
+  title: string,
+  authorId: number,
+  day: number,
+  comments: number,
+) => ({
+  repoId,
+  number,
+  kind,
+  state: kind === "pull" ? "merged" : "open",
+  title,
+  authorId,
+  involved: [],
+  labels: [{ name: "bug", color: "d73a4a" }],
+  createdAt: Date.UTC(2026, 0, day),
+  updatedAt: Date.UTC(2026, 0, day + 1),
+  closedAt: kind === "pull" ? Date.UTC(2026, 0, day + 1) : null,
+  mergedAt: kind === "pull" ? Date.UTC(2026, 0, day + 1) : null,
+  comments,
+  pull: kind === "pull" ? { draft: false } : null,
+  queue: null,
+  role: "read",
+  waitingSince: null,
+});
+
+/** The reviews a search reads, newest update first: hubber/web's issue by Mona, its pull by her agent. */
+export const REVIEWS = [
+  review(WEB, 7, "pull", "Wrap the header", AGENT, 9, 1),
+  review(WEB, 3, "issue", "The header overflows", MONA, 2, 4),
+];
+
 /**
  * repo's merged reads for Mona: her orgs' repositories and a public one, two pages; and which
  * repositories she reads, by id.
@@ -577,6 +615,27 @@ function readsHandler(
         : [{ asked: repo.ownerLogin + "/" + repo.name, repo }];
     });
     return { found } satisfies ReadableAnswer;
+  }
+  if (method === "GET" && url.pathname === "/reads/search") {
+    READS_ASKED.push(url);
+    // Three matches: two of hubber's and octo-org's private docs; counted.
+    return {
+      repos: [
+        entry(WEB, "web", HUBBER, "hubber", "public"),
+        entry(DOCS, "docs", ORG, "octo-org", "private", "admin"),
+        entry(BLANK, "blank", HUBBER, "hubber", "public"),
+      ].slice(0, Number(url.searchParams.get("limit") ?? "30")),
+      cursor: null,
+      total: { count: 3, capped: false },
+    };
+  }
+  if (method === "GET" && url.pathname === "/reads/reviews") {
+    READS_ASKED.push(url);
+    return {
+      reviews: REVIEWS.slice(0, Number(url.searchParams.get("limit") ?? "30")),
+      cursor: null,
+      total: { count: REVIEWS.length, capped: false },
+    };
   }
   if (method !== "GET" || url.pathname !== "/reads/repos") throw notFound();
   const cursor = url.searchParams.get("cursor");

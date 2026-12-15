@@ -17,7 +17,7 @@ import {
   setSignInPolicy,
 } from "@githost/auth/service-client";
 import type { InviteBody, SignInPolicy } from "@githost/auth/service";
-import { reads } from "@githost/directory/d1";
+import { reads } from "@githost/directory/read";
 import {
   accountsByLoginsQuery,
   batch,

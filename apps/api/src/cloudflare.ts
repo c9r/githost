@@ -62,13 +62,19 @@ interface ApiLimiter {
  */
 interface ApiBindings {
   readonly AuthService: DomainStub;
-  readonly AccountDomain: { getByName(name: string): DomainStub };
+  /** A real Response from its stubs: a transcript append goes on as bytes (runner-protocol.ts). */
+  readonly AccountDomain: { getByName(name: string): DomainStreamStub };
   /** A real Response from it: the code reads go through fetchDomainStream (SurfaceAccess). */
   readonly RepoService: DomainStreamStub;
   readonly InboxDomain: { getByName(name: string): DomainStub };
   /** A real Response from its stubs: the acceptance log's body is piped through (StreamAccess). */
   readonly RepoDomain: StreamAccess["RepoDomain"];
   readonly TenantDomain: { getByName(name: string): DomainStub };
+  /**
+   * The runner protocol's queues (runner/runner-protocol.ts): a real Response from its stubs, whose
+   * `webSocket` is the queue's channel a waiting take listens on.
+   */
+  readonly RunnerQueueDomain: { getByName(name: string): DomainStreamStub };
   /** The directory's D1, read only (a D1Database satisfies D1Like). */
   readonly directory: D1Like;
   readonly AnonLimiter: ApiLimiter;

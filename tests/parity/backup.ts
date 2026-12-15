@@ -160,12 +160,11 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:240",
       check:
         "GET /api/repos/:r (backup.ts's check that a restore's repository doesn't exist yet) is authorized as every /api/repos/:r route (404 when the caller can't read it).",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED +
-        "; the system serves GET /api/v3/repos/:owner/:repo, which backup.ts can ask instead.",
-      owner: "plat-record",
+      system: "apps/api/src/rest/rest-ops.ts:363",
+      anchor: "async function getRepo(",
+      status: "same",
+      how: "backup.ts asks GET /api/v3/repos/:owner/:repo instead, which answers 404 both for no such repository and for one the caller can't read (the Repo's GET / refuses before anything is shown; packages/rest repos.ts getRepo), as every /api/repos/:r route did on main.",
+      owner: "plat-d1",
     },
     {
       id: "B-12",
@@ -173,12 +172,11 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1898",
       check:
         "POST /api/repos (a restore's empty repository) takes a valid name (400), for the caller or an owner it may create under.",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED +
-        "; the system serves POST /api/v3/user/repos and /api/v3/orgs/:org/repos, which backup.ts can call instead.",
-      owner: "plat-record",
+      system: "apps/repo/src/repo/repo-ops.ts:80",
+      anchor: "if (!validName(def.name))",
+      status: "different",
+      how: "backup.ts makes the empty repository through GitHub's POST /api/v3/user/repos (the caller's own) or POST /api/v3/orgs/:org/repos (the org's Tenant decides who may create there, 403 otherwise). The name is checked as every create's (repo-ops.ts validName: 422, as GitHub answers, where main said 400). Main let a site administrator make one in anyone's namespace; GitHub has no way to create a repository in another person's account, so that person restores their own, and backup.ts says so when the create is refused.",
+      owner: "plat-d1",
     },
     {
       id: "B-13",
@@ -186,10 +184,11 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:659",
       check:
         "PUT /api/repos/:r/teams/:slug (a restore's team grants) is for the repository's admins (members:admin); only an organization's repositories have team grants (422); a slug that isn't one is 404.",
-      system: null,
-      status: "missing",
-      how: UNPORTED + "; backup.ts's regrant restores teams' grants with it.",
-      owner: "plat-record",
+      system: "apps/api/src/rest/repo-team-grant-ops.ts:53",
+      anchor: "async function putRepoTeamGrant(",
+      status: "different",
+      how: "Served over the org's Tenant (PUT /reach/teams/:teamId/grants/:repoId) for the org's owners and site administrators, who count as owners as on main (org-people-ops.ts standingOf: auth's word, then the Tenant on S(api, admin)); a member is 403 and anyone else 404, a slug that isn't one of the org's teams 404, a role that isn't one 400. Stricter than main: a repository admin who isn't an org owner can't hand one of the org's teams a role, which is the Tenant's rule (a team is the owners' to arrange). A backup's restore is run by a site administrator, so it isn't narrowed. The 422 for a repository no org owns goes only to its owner; anyone else gets 404, so a private repository's existence isn't told. The system's repo export holds no team grants (they're the Tenant's), so backup.ts carries them in grants.json, read through GET /api/v3/repos/:o/:r/teams (apps/api/test/org-people.test.ts; apps/repo/test/tenant-domain.test.ts).",
+      owner: "plat-d1",
     },
     // ---- the instance's sign-in settings ----
     {
@@ -235,12 +234,11 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1545",
       check:
         "GET /api/admin/accounts/:name (an account's profile, identities and an agent's creator and grant) is for administrators only (403).",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED +
-        "; backup.ts reads every account the export lists (E-27) through it, so the accounts export stops at its first account.",
-      owner: "plat-record",
+      system: "apps/api/src/admin/admin-account-backup.ts:90",
+      anchor: "async function getAdminAccount(",
+      status: "same",
+      how: "siteAdmin (admin-ops.ts) asks auth's site-administrator check acting for the caller and answers 403 for anyone else, before the account is looked up; an agent, a connector or a fine-grained token is refused first (adminCaller). The account is read on the administrator's own seal, with a person's sign-in identities from auth's GET /service/signin/accounts/:login/identities (requireSiteAdmin again), and an agent's owner, creator and granted repositories by name, so a restore on another instance finds them (test/admin.test.ts). An organization's base role reads null for now: its Tenant answers a non-member administrator null.",
+      owner: "plat-d1",
     },
     {
       id: "B-18",
@@ -248,12 +246,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/plan.ts:93",
       check:
         "GET /api/v3/admin/accounts/:login/plan is for site administrators only (404).",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED +
-        "; backup.ts reads each account's plan with it (a 404 reads as plans off, so the export continues without them).",
-      owner: "plat-record",
+      system: "apps/api/src/admin/admin-account-backup.ts:180",
+      anchor: "async function getAdminPlan(",
+      status: "same",
+      how: "siteAdminOr404 turns the site-administrator refusal into 404, as main answers, so the export reads it as plans off and continues; the plan and its assignment come from the Account object on the administrator's seal (test/admin.test.ts).",
+      owner: "plat-d1",
     },
     {
       id: "B-19",
@@ -261,10 +258,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/plan.ts:102",
       check:
         "PUT /api/v3/admin/accounts/:login/plan (a restore adds source and changed_at) is for site administrators only (404).",
-      system: null,
-      status: "missing",
-      how: UNPORTED + ".",
-      owner: "plat-record",
+      system: "apps/api/src/admin/admin-account-backup.ts:207",
+      anchor: "async function putAdminPlan(",
+      status: "different",
+      how: "The same 404 for anyone not a site administrator, and a restore keeps its reason and changed_at; but the assignment is always recorded as the administrator's, whatever its source was, because a plan bought through billing on one instance isn't billed on another, so claiming that source would misstate who pays (test/admin.test.ts).",
+      owner: "plat-d1",
     },
     {
       id: "B-20",
@@ -272,11 +270,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:797",
       check:
         "PATCH /api/v3/admin/users/:login/rate_limit is for site administrators only (403), with the CSRF check for a cookie.",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED + "; backup.ts's restore sets each account's limit with it.",
-      owner: "plat-record",
+      system: "apps/api/src/admin/admin-account-backup.ts:244",
+      anchor: "async function patchRateLimit(",
+      status: "same",
+      how: "siteAdmin answers 403 for anyone not a site administrator before the Account object is touched; caps that aren't positive whole numbers are 422. There's no CSRF check because api takes bearer credentials only, never a cookie, so the cross-site request it guards against can't carry one (test/admin.test.ts).",
+      owner: "plat-d1",
     },
     {
       id: "B-21",
@@ -349,10 +347,11 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1656",
       check:
         "PUT /api/admin/orgs/:org/members/:login (a restore's members, without invitations) is for administrators only (403); the role is member or owner (400).",
-      system: null,
-      status: "missing",
-      how: UNPORTED + ".",
-      owner: "plat-record",
+      system: "apps/api/src/rest/org-people-ops.ts:462",
+      anchor: 'return fail(400, "role must be member or owner");',
+      status: "same",
+      how: "api's putRestoredMember: siteAdmin() first (401 with no credential; 403 for an agent, a connector, a token or anyone auth doesn't call a site administrator), then the role, member or owner (400), then the org and a person who isn't retired (404). The Tenant writes the member through its new PUT /reach/members/:id/restore, which only api's S(api, admin) opens: added with the role it had, with no invitation (an open one goes), the member's home told in the request; the last owner isn't demoted (409) and only a person is a member (422). test/org-people.test.ts; repo test/tenant-domain.test.ts.",
+      owner: "plat-webhooks",
     },
     {
       id: "B-27",
@@ -360,12 +359,12 @@ export const area: Area = {
       main: "apps/gateway/src/api/orgs.ts:191",
       check:
         "GET /api/orgs/:org/members is for the organization's members (404 otherwise), a page of at most 500.",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED +
-        "; the system serves GET /api/v3/orgs/:org/members, which backup.ts can read instead.",
-      owner: "plat-record",
+      system: "apps/api/src/rest/org-people-ops.ts:258",
+      anchor:
+        "async function getMembers(call: RestCall, org: string): Promise<Response> {",
+      status: "different",
+      how: "For the org's members and site administrators (a site administrator counts as owner, as on main: auth is asked once, and the Tenant read goes on S(api, admin)); 404 to anyone else, and for no such organization. A page is at most 100, not 500: the Tenant's page. `after` is still a login and a full page links the next, and backup.ts now pages every list until an empty page, so nothing is cut. Fixed subrequests: the caller's 3 and 5 (routes.ts).",
+      owner: "plat-webhooks",
     },
     {
       id: "B-28",
@@ -373,12 +372,12 @@ export const area: Area = {
       main: "apps/gateway/src/api/orgs.ts:239",
       check:
         "GET /api/orgs/:org/teams is for the organization's members (404 otherwise).",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED +
-        "; the system serves GET /api/v3/orgs/:org/teams, which backup.ts can read instead.",
-      owner: "plat-record",
+      system: "apps/api/src/rest/org-people-ops.ts:294",
+      anchor:
+        "async function getTeams(call: RestCall, org: string): Promise<Response> {",
+      status: "same",
+      how: "For the org's members and site administrators; 404 otherwise. Paged by `after=<slug>` (the slug resolved to its id by the Tenant's teams/which), at most 100 a page; GET …/teams/:slug/members, which backup.ts reads next, is served the same way.",
+      owner: "plat-webhooks",
     },
     {
       id: "B-29",
@@ -386,10 +385,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/orgs.ts:250",
       check:
         "POST /api/orgs/:org/teams is for the organization's owners (manage); the slug is valid (400), not taken (409) and not one of its agents' names (409).",
-      system: null,
-      status: "missing",
-      how: UNPORTED + ".",
-      owner: "plat-record",
+      system: "apps/api/src/rest/org-people-ops.ts:402",
+      anchor: 'const slug = teamSlugOf(body["slug"], name);',
+      status: "same",
+      how: "For the org's owners and site administrators (a member 403, anyone else 404). The name is 1 to 100 characters and the slug, given or made from the name, is one the Tenant keeps (400): lowercase letters, digits and dashes (main allowed `_` too; no data moves from main, so no backup carries one). The Tenant refuses a slug another team or one of the org's agents has (409).",
+      owner: "plat-webhooks",
     },
     {
       id: "B-30",
@@ -397,10 +397,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/orgs.ts:299",
       check:
         "PUT /api/orgs/:org/teams/:slug/members/:login is for the organization's owners (manage); a team that isn't one is 404, someone not a member 422.",
-      system: null,
-      status: "missing",
-      how: UNPORTED + ".",
-      owner: "plat-record",
+      system: "apps/api/src/rest/org-people-ops.ts:412",
+      anchor: "async function putTeamMember(",
+      status: "same",
+      how: "For the org's owners and site administrators (a member 403, anyone else 404). A slug that isn't a team is 404; someone not the org's member is 422, as the Tenant's not-a-member says.",
+      owner: "plat-webhooks",
     },
   ],
 };
