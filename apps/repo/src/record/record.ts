@@ -252,7 +252,7 @@ type FileKind =
  */
 interface RecordFile {
   readonly path: string;
-  /** Its blob as the index read it: a write's `base`. Null until the engine sends one for its kind. */
+  /** Its blob as the index read it: a write's `base`. Null only for a folder's README or schema file. */
   readonly oid: string | null;
   readonly project: string;
   readonly kind: FileKind;

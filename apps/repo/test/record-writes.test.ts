@@ -1107,6 +1107,11 @@ describe("record: writes", () => {
         "record_files",
         written.path,
       );
+      const saidRow = RecordSql.selectFileRow(
+        access.context.sql,
+        "record_files",
+        said.path,
+      );
       const at = {
         sha: written.commit,
         subject: "Open Wrap the header",
@@ -1132,6 +1137,7 @@ describe("record: writes", () => {
               front: { state: "todo" },
               body: "It overflows. @bob",
               body_truncated: false,
+              oid: row?.oid ?? "",
               added_by: at,
               changed_by: at,
             },
@@ -1144,6 +1150,7 @@ describe("record: writes", () => {
               front: {},
               body: "@bob, could you look now?",
               body_truncated: false,
+              oid: saidRow?.oid ?? "",
               added_by: at,
               changed_by: at,
             },
@@ -1161,6 +1168,7 @@ describe("record: writes", () => {
           .toArray()
           .map((r) => (JSON.parse(r.payload) as { tell: unknown }).tell),
         noted: row?.built_from,
+        notedOids: [row?.oid, saidRow?.oid],
         after: eventTypes(access).filter((t) => t === "record.file_changed")
           .length,
         left: access.context.sql.exec("SELECT path FROM record_noted").toArray()
@@ -1168,6 +1176,11 @@ describe("record: writes", () => {
       };
     });
     expect(out.noted).toBe("noted");
+    // A noted file carries the blob its commit wrote: the next write's base before the pass.
+    expect(out.notedOids).toEqual([
+      expect.stringMatching(/^[0-9a-f]{40}$/),
+      expect.stringMatching(/^[0-9a-f]{40}$/),
+    ]);
     expect(out.before).toBe(0);
     expect(out.after).toBe(1);
     // The comment asked bob to look now: its reads show it, and the pass tells notify so.
