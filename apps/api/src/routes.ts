@@ -301,6 +301,15 @@ const ADMIN_ROUTES: readonly Route[] = [
     summary:
       "{rate_limit: {core?, graphql?, writesPerMinute?, writesPerHour?} | null}: the caller, the site-admin check (1), the directory (1), the Account's PUT /rate (1). 403 for anyone not a site administrator; 422 a cap that isn't a positive whole number.",
   },
+  {
+    aspect: "admin",
+    method: "GET",
+    path: "/api/v3/admin/users/:login/notification-stats",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?hours= (1 to 168, 24 when not given): how much reached the principal (an agent as owner/name), by the hour, main's {login, hours: [{hour, deliveries, lines, nil, fold}]}: the caller, the site-admin check (1), the directory (1), its Inbox's GET /stats on api's notification-stats seal (1). 403 for anyone not a site administrator; 404 for no such account; 422 another hours.",
+  },
 ];
 
 /**

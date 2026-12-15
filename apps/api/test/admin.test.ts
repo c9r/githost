@@ -1294,3 +1294,95 @@ describe("GET /api/instance", () => {
     expect(w.sent).toEqual([]);
   });
 });
+
+describe("how much reached someone (GET /api/v3/admin/users/:login/notification-stats)", () => {
+  const STATS = "/api/v3/admin/users/mona/notification-stats";
+  const HOUR = Date.UTC(2026, 11, 13, 10);
+  const inbox = (s: { path: string }) =>
+    s.path.startsWith("/stats")
+      ? {
+          status: 200,
+          body: {
+            hours: [
+              {
+                hour: HOUR,
+                delivered: 3,
+                pushed: 4,
+                pushes: 1,
+                taken: 0,
+                takes: 0,
+                nil: 2,
+                fold: 1,
+              },
+            ],
+          },
+        }
+      : undefined;
+
+  it("reads the principal's Inbox with S(api, notification-stats) for a site administrator, in main's shape", async () => {
+    const w = fakeWorld({ inbox });
+    const r = await call(w, "GET", STATS + "?hours=2", {
+      auth: "Bearer " + w.accounts.admin.token,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({
+      login: "mona",
+      hours: [
+        {
+          hour: "2026-12-13T10:00:00.000Z",
+          deliveries: { inbox: 3, push: 1 },
+          lines: { inbox: 3, push: 4 },
+          nil: 2,
+          fold: 1,
+        },
+      ],
+    });
+    expect(w.sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["auth", "POST", "/service/credentials/verify"],
+      ["auth", "GET", "/service/site-admin"],
+      ["directory", expect.any(String), expect.any(String)],
+      ["inbox", "GET", "/stats?hours=2"],
+    ]);
+    const read = w.sent[3];
+    if (read === undefined) throw new Error("no call");
+    expect(await claimAt(read, "repo")).toEqual({
+      iss: "api",
+      purpose: "notification-stats",
+      acting: "for",
+    });
+  });
+
+  it("asks for a day when hours isn't given, and 422 for another hours before asking the Inbox", async () => {
+    const w = fakeWorld({ inbox });
+    const auth = "Bearer " + w.accounts.admin.token;
+    expect((await call(w, "GET", STATS, { auth })).status).toBe(200);
+    expect(w.sent.at(-1)?.path).toBe("/stats?hours=24");
+    const before = w.sent.filter((s) => s.to === "inbox").length;
+    for (const hours of ["0", "169", "1.5", "x"]) {
+      const r = await call(w, "GET", STATS + "?hours=" + hours, { auth });
+      expect([hours, r.status]).toEqual([hours, 422]);
+    }
+    expect(w.sent.filter((s) => s.to === "inbox")).toHaveLength(before);
+  });
+
+  it("refuses an unknown login and anyone but a site administrator, before asking the Inbox", async () => {
+    const w = fakeWorld({ inbox });
+    const auth = "Bearer " + w.accounts.admin.token;
+    expect(
+      (
+        await call(w, "GET", "/api/v3/admin/users/nobody/notification-stats", {
+          auth,
+        })
+      ).status,
+    ).toBe(404);
+    expect((await call(w, "GET", STATS)).status).toBe(401);
+    for (const who of ["person", "agent", "connector"] as const) {
+      const r = await call(w, "GET", STATS, {
+        auth: "Bearer " + w.accounts[who].token,
+      });
+      expect([who, r.status]).toEqual([who, 403]);
+    }
+    expect((await call(w, "POST", STATS, { auth })).status).toBe(405);
+    expect(w.sent.some((s) => s.to === "inbox")).toBe(false);
+  });
+});

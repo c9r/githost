@@ -53,6 +53,7 @@ const LOGINS: Readonly<Record<Account, string>> = {
 const KEYS: Partial<Readonly<Record<IssuerName, string>>> = {
   auth: TEST_KEYS.authPrivate,
   repo: TEST_KEYS.repoPrivate,
+  api: TEST_KEYS.apiPrivate,
 };
 
 /** The grant version auth seals for person's agent, and its home holds (the fake's default). */
@@ -346,18 +347,38 @@ const isThreads = (v: unknown): v is Inbox.ThreadsAnswer =>
 const isStats = (v: unknown): v is Inbox.StatsAnswer =>
   typeof v === "object" && v !== null && "hours" in v;
 
+type Counts = Omit<Inbox.StatsHour, "hour">;
+
 /** The stats summed over the hours they span (a test's clock can cross an hour). */
 async function statsOf(
   name: string,
-  who: Account,
-): Promise<{ delivered: number; pushed: number; taken: number }> {
-  const got = await ok(name, "GET", "/stats", as(who));
+  who: Account | Caller,
+  path = "/stats",
+): Promise<Counts> {
+  const got = await ok(
+    name,
+    "GET",
+    path,
+    typeof who === "string" ? as(who) : who,
+  );
   if (!isStats(got)) throw new Error("not a stats answer");
-  const sum = { delivered: 0, pushed: 0, taken: 0 };
+  const sum = {
+    delivered: 0,
+    pushed: 0,
+    pushes: 0,
+    taken: 0,
+    takes: 0,
+    nil: 0,
+    fold: 0,
+  };
   for (const h of got.hours) {
     sum.delivered += h.delivered;
     sum.pushed += h.pushed;
+    sum.pushes += h.pushes;
     sum.taken += h.taken;
+    sum.takes += h.takes;
+    sum.nil += h.nil;
+    sum.fold += h.fold;
   }
   return sum;
 }
@@ -991,6 +1012,10 @@ describe("threads: settling, counts and reads", () => {
     await settle(name);
     const [rang] = (await threadsOf(name, "stranger")).threads;
     expect(rang).toMatchObject({ updatedAt: 3000, reason: "review_requested" });
+    expect(await statsOf(name, "stranger")).toMatchObject({
+      delivered: 2,
+      fold: 1,
+    });
   });
 
   it("settles a change undone within its window to nothing, in either order", async () => {
@@ -1014,6 +1039,10 @@ describe("threads: settling, counts and reads", () => {
         );
       await settle(name);
       expect(await unread(name, "stranger")).toBe(0);
+      expect(await statsOf(name, "stranger")).toMatchObject({
+        delivered: 0,
+        nil: 1,
+      });
     }
   });
 
@@ -1494,8 +1523,34 @@ describe("push: devices, the allowlist, quiet hours", () => {
     expect(await statsOf(name, "stranger")).toEqual({
       delivered: 1,
       pushed: 1,
+      pushes: 1,
       taken: 0,
+      takes: 0,
+      nil: 0,
+      fold: 0,
     });
+    // A site administrator reads them on api's seal for them, and for nothing else; `hours` from
+    // 1 to a week.
+    const admin: Caller = {
+      kind: "service",
+      iss: "api",
+      purpose: "notification-stats",
+      for: "person",
+    };
+    expect(await statsOf(name, admin, "/stats?hours=1")).toMatchObject({
+      delivered: 1,
+      pushes: 1,
+    });
+    for (const [path, caller, status] of [
+      ["/stats?hours=0", admin, 400],
+      ["/stats?hours=169", admin, 400],
+      ["/stats", { ...admin, purpose: "inbox" }, 401],
+      ["/threads", admin, 401],
+    ] as const) {
+      const res = await call(name, "GET", path, caller);
+      expect([path, res.status]).toEqual([path, status]);
+      await res.text();
+    }
   });
 });
 
@@ -1624,6 +1679,7 @@ describe("the agents' channel and the wake", () => {
     expect(await statsOf(name, "agent")).toMatchObject({
       delivered: 1,
       taken: 1,
+      takes: 1,
     });
     ws.close(1000, "done");
   });

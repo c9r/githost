@@ -455,11 +455,16 @@ interface ViewingBody {
   readonly until: number;
 }
 
+/** One hour's counters (push-sql.ts Counter says each); `hour` is the hour's start. */
 interface StatsHour {
   readonly hour: number;
   readonly delivered: number;
   readonly pushed: number;
+  readonly pushes: number;
   readonly taken: number;
+  readonly takes: number;
+  readonly nil: number;
+  readonly fold: number;
 }
 
 /** The wake queue's messages (auth consumes them; apps/auth's isWakeQueueMessage until lib holds it). */

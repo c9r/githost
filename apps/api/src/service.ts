@@ -16,6 +16,7 @@ import * as AdminAccountBackup from "./admin/admin-account-backup.ts";
 import * as AdminLists from "./admin/admin-lists.ts";
 import * as AdminSignIn from "./admin/admin-signin.ts";
 import * as AdminRepos from "./admin/admin-repos.ts";
+import * as AdminNotifyStats from "./admin/admin-notify-stats.ts";
 import * as AdminOps from "./admin/admin-ops.ts";
 import * as PrincipalsOps from "./rest/principals-ops.ts";
 import * as CachesOps from "./rest/ci-caches-ops.ts";
@@ -381,6 +382,15 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return routing.request.method === "PATCH"
       ? await AdminAccountBackup.patchRateLimit(adminCall(routing), c)
       : notAllowed();
+  // How much reached someone: an agent's `owner/name` as one segment or two.
+  if (a === "admin" && b === "users" && s.at(-1) === "notification-stats") {
+    const login = s.slice(2, -1).join("/");
+    return s.length === 4 || (s.length === 5 && !(c ?? "").includes("/"))
+      ? routing.request.method === "GET"
+        ? await AdminNotifyStats.getNotificationStats(adminCall(routing), login)
+        : notAllowed()
+      : notFound();
+  }
   if (a === "notifications")
     return await routeNotifications(call, routing.request.method, s);
   if (s.length === 2 && a === "user" && b === "agents")

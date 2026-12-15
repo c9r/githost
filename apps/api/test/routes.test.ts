@@ -1804,6 +1804,22 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/v3/admin/users/:login/notification-stats",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        "GET",
+        "/api/v3/admin/users/mona/notification-stats?hours=2",
+        { auth: "Bearer " + w.accounts.admin.token },
+      );
+      return w;
+    },
+  },
   // REST v3: each read with a person's credential on a cold seal cache (the caller's worst). The
   // fakes answer what api's own steps reach; rest's own calls are bounded by its BOUNDS (below).
   {

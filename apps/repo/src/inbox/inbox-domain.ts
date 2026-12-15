@@ -56,7 +56,7 @@ import * as InboxActor from "./inbox-actor.ts";
 import type * as Ctx from "./inbox-context.ts";
 import { decisionEntryOf, deliveryOf, isIdList } from "./inbox-json.ts";
 import { portsFromEnv } from "./inbox-ports.ts";
-import { INBOX_ROUTES } from "./inbox-routes.ts";
+import { INBOX_ROUTES, STATS_PURPOSE } from "./inbox-routes.ts";
 import * as InboxSql from "./inbox-sql.ts";
 import { keyInScope } from "./inbox-scope.ts";
 import * as Inbox from "./inbox.ts";
@@ -402,12 +402,14 @@ class InboxDomain extends DurableObject<Env> {
     const context = this.initContext();
     if (context === undefined) return notFound();
     const principal = principalOf(opened);
-    // A front's claim stands for its caller: one with no seal to act on names no one.
+    // A front's claim stands for its caller: one with no seal to act on names no one, but for
+    // api's seal for a site administrator's read of the counters (its route accepts it alone).
     if (
       principal === undefined &&
       opened !== undefined &&
       opened.claims.kind === "service" &&
-      FRONTS.includes(opened.iss)
+      FRONTS.includes(opened.iss) &&
+      !(key === "GET /stats" && opened.claims.purpose === STATS_PURPOSE)
     )
       throw new HttpError({
         status: 401,
@@ -955,8 +957,18 @@ class InboxDomain extends DurableObject<Env> {
         return noContent();
       }
       case "GET /stats": {
+        const raw = new URL(request.url).searchParams.get("hours");
+        const hours = raw === null ? PushSql.STATS_HOURS : Number(raw);
+        if (
+          !Number.isInteger(hours) ||
+          hours < 1 ||
+          hours > PushSql.STATS_HOURS
+        )
+          return contract(
+            "hours is a whole number from 1 to " + String(PushSql.STATS_HOURS),
+          );
         const answer: Inbox.StatsAnswer = {
-          hours: PushSql.readStats(context.sql, now),
+          hours: PushSql.readStats(context.sql, hours, now),
         };
         return json(answer);
       }
