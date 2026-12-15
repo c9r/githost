@@ -33,12 +33,14 @@ interface Props {
   section?: SectionKey | null;
   /** An agent's person, whose it is: "for <person>" under the name, in place of "Works with <owner>". */
   person?: string | null;
+  /** A line about it under its names (an organization's description: its Account's bio). */
+  bio?: string | null;
   /** Labels after the kind (e.g. "administrator", "revoked"). */
   labels?: { text: string; variant?: "default" | "danger" | "attention" | "accent" }[];
   /** The tabs, with the current one marked. */
   tabs: UnderlineItem[];
 }
-const { login, kind, name, owner, person, title, section = kind === "Organization" ? null : "agents", labels = [], tabs } = Astro.props;
+const { login, kind, name, owner, person, bio, title, section = kind === "Organization" ? null : "agents", labels = [], tabs } = Astro.props;
 const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organization" ? "Organization" : kind === "admin" ? "Administrator" : "Agent";
 ---
 <Layout title={title ?? login} section={section}>
@@ -52,6 +54,7 @@ const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organiz
           {person ? (
             <p class="profile-owner">for <a href={profilePath(person)}>{person}</a>{owner && owner !== person && <>, with <a href={orgPath(owner)}>{owner}</a></>}</p>
           ) : owner && <p class="profile-owner">Works with <a href={orgPath(owner)}>{owner}</a></p>}
+          {bio && <p class="profile-bio">{bio}</p>}
         </div>
       </div>
       <p class="profile-labels">
@@ -110,6 +113,7 @@ const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organiz
     color: var(--fg-muted);
     font-size: var(--text-sm);
   }
+  .profile-bio { margin: var(--space-1) 0 0; font-size: var(--text-body); color: var(--fg-muted); overflow-wrap: anywhere; }
   .profile-owner {
     font-size: var(--text-body);
     color: var(--fg-muted);

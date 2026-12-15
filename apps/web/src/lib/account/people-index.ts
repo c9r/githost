@@ -317,7 +317,6 @@ export async function peopleIndex(
   };
 }
 
-/** The owner's own agents, as their rows show them: revoked last, each "for <owner>". */
 /**
  * How many repositories each of the owner's agents on the page reaches, from the owner's Tenant
  * (GET /feed/agents: its owners and members); empty where it refuses the viewer. One call.
@@ -338,6 +337,7 @@ async function agentCounts(
   return new Map((stats?.agents ?? []).map((x) => [x.agentId, x.repos]));
 }
 
+/** The owner's own agents, as their rows show them: revoked last, each "for <owner>". */
 function ownAgentRows(
   agents: Agents.Page | null,
   owner: AgentsOwner,
