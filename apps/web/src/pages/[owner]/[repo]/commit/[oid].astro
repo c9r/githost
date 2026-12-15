@@ -7,7 +7,7 @@ import Time from "../../../../components/Time.astro";
 import CommitWho from "../../../../components/CommitWho.astro";
 import Icon from "../../../../components/Icon.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { bodyOf, commitPath, comparePath, pullPath, refName, short, subject, treePath, repoParam } from "../../../../lib/format";
+import { bodyOf, commitPath, comparePath, pullPath, short, subject, treePath, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 import { moreWindow, pageParam, withParam } from "../../../../lib/paging";
 
@@ -40,8 +40,6 @@ const pushedByOther = pusher !== undefined && pusher !== c.author.name;
 // The committed line only where it says something the authored one doesn't.
 const otherCommitter = c.committer.name !== c.author.name || c.committer.email !== c.author.email;
 const committedApart = otherCommitter || Math.abs(c.committer.at - c.author.at) >= 60_000;
-const pushedRef = c.pushedBy?.ref ?? "";
-const pushedTo = pushedRef !== "" ? refName(pushedRef) : null;
 // A file the diff budget left out loads alone on compare's fragment URL, parent to commit.
 const parent = c.parents[0];
 const loadDiff = parent === undefined ? undefined : (path: string) => `${comparePath(name, parent, c.oid)}&${new URLSearchParams({ file: path })}#files-h`;
@@ -59,7 +57,7 @@ const loadDiff = parent === undefined ? undefined : (path: string) => `${compare
              this history) where that differs, as the code pages date it. */}
           <p class="ch-claim"><span class="ch-note">As the commit claims:</span> authored by {c.author.name} <Time at={c.author.at} />{committedApart && <> · committed{otherCommitter && <> by {c.committer.name}</>} <Time at={c.committer.at} /></>} · {c.author.email}</p>
           {/* What the host recorded: the push that brought it here, its subject on this page. */}
-          {c.pushedBy && <p class="ch-claim"><span class="ch-note">As the host recorded:</span> pushed by {c.pushedBy.agent}{pushedTo && <> to <span class="mono">{pushedTo}</span></>} <Time at={c.pushedBy.at} />, verified</p>}
+          {c.pushedBy && <p class="ch-claim"><span class="ch-note">As the host recorded:</span> pushed by {c.pushedBy.agent} <Time at={c.pushedBy.at} />, verified</p>}
         </div>
         <dl class="ch-ids">
           <div><dt>Commit</dt><dd class="mono">{c.oid}</dd></div>
