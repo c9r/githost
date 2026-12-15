@@ -572,6 +572,19 @@ void describe("server rendering", () => {
       })
     ).text();
     assert.match(none, /No results/);
+    // A cursor the reads didn't give is the first page; an over-long query says so, not a 500.
+    for (const c of ["", "edited"]) {
+      const first = await fetch(`${base}/search?q=atl&cursor=${c}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+      assert.equal(first.status, 200);
+      assert.doesNotMatch(await first.text(), />\s*Newest\s*</);
+    }
+    const long = await fetch(`${base}/search?q=${"a".repeat(300)}`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(long.status, 200);
+    assert.match(await long.text(), /at most 256 characters/);
   });
 
   void test("a repository's search says what isn't searchable yet", async () => {
