@@ -282,6 +282,8 @@ class AccountDomain extends DurableObject<Env> {
         return SessionDomain.getSession(access);
       case "GET /session/reach":
         return SessionDomain.getReach(access);
+      case "GET /session/:id":
+        return SessionDomain.getById(access, params["id"] ?? "");
       case "GET /session/list":
         return SessionDomain.getList(access, url);
       case "GET /session/token":

@@ -447,6 +447,35 @@ describe("starting", () => {
       { id: second, state: "starting" },
       { id: first, state: "stopping" },
     ]);
+    // By id: the renewed session names what renewed it; neither has reported usage yet.
+    const renewed = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/" + first,
+      null,
+    );
+    expect(renewed.status).toBe(200);
+    expect(renewed.body).toMatchObject({
+      id: first,
+      usage: null,
+      renewedBy: { id: second, startedBy: ACCOUNTS.person },
+    });
+    expect(
+      (
+        await call(
+          AGENT,
+          await seal("stranger"),
+          "GET",
+          "/session/" + first,
+          null,
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (await call(AGENT, await seal("person"), "GET", "/session/nope", null))
+        .status,
+    ).toBe(404);
     expect((await jobs()).at(-1)).toMatchObject({
       spec: { kind: "fresh", session: second, ends: first },
     });
@@ -1432,6 +1461,30 @@ describe("retention", () => {
         }),
       );
     expect((await report("old")).status).toBe(200);
+    // Its usage, by id and in the list.
+    const byId = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/old",
+      null,
+    );
+    expect(field(byId.body, "usage")).toMatchObject({
+      activity: "idle",
+      models: [
+        { model: "claude-opus-5-5", uncached: 0, cached: 0, output: 10 },
+      ],
+    });
+    const listed = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/list",
+      null,
+    );
+    expect(field(listed.body, "sessions")).toMatchObject([
+      { id: "old", usage: { activity: "idle" }, renewedBy: null },
+    ]);
     expect((await report("nope")).status).toBe(404);
     await inAccount(AGENT, (c) => {
       SessionSql.move(c.sql, { accountId: AGENT, id: "old" }, "ended", 1, {
