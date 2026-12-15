@@ -82,6 +82,47 @@ describe("merge: the gate", () => {
     expect(unknown.checked).toBe(false);
   });
 
+  it("reads a refusal, a method left out, or a missing base as unknown, and blocks", () => {
+    const unavailable: Merge.MethodState = {
+      state: "unavailable",
+      reason: "the merge base is too far",
+      conflicts: [],
+    };
+    const refused = evaluate({
+      ...base,
+      check: {
+        ...base.check,
+        methods: {
+          merge: unavailable,
+          squash: unavailable,
+          rebase: unavailable,
+        },
+      },
+    });
+    expect(refused.checked).toBe(false);
+    expect(refused.mergeableState).toBe("unknown");
+    expect(refused.blockers.map((b) => [b.rule, b.hint])).toEqual([
+      [
+        "unknown",
+        "githost can't work out whether this merges: the merge base is too far",
+      ],
+    ]);
+    const noBase = evaluate({ ...base, tip: null });
+    expect(noBase.blockers.map((b) => b.reason)).toEqual(["no base branch"]);
+    // An unknown merge blocks even a bypasser, and strict never passes on it.
+    const strict = evaluate({
+      ...base,
+      check: undefined,
+      protection: protectedBy({
+        ...Protection.MIGRATED,
+        reviews: null,
+        checks: { strict: true, contexts: [], runner: [] },
+      }),
+      who: { acting: acting(OWNER, "admin"), bypass: true },
+    });
+    expect(strict.blockers.map((b) => b.rule)).toEqual(["unknown"]);
+  });
+
   it("counts neither the author's approval nor its agent's", () => {
     const g = evaluate({
       ...base,
@@ -188,11 +229,20 @@ describe("merge: the gate", () => {
     expect(enforced.blockers.map((b) => b.rule)).toEqual([
       "required_status_checks",
     ]);
-    const lax = evaluate({
+    const laxRule = { ...rule, rule: { ...rule.rule, enforceAdmins: false } };
+    // can() decides bypass: an admin it didn't let through skips nothing.
+    const notLetThrough = evaluate({
       ...base,
-      protection: { ...rule, rule: { ...rule.rule, enforceAdmins: false } },
+      protection: laxRule,
       checks: [{ context: "ci/test", state: "failure" }],
       who: { acting: acting(OWNER, "admin"), bypass: false },
+    });
+    expect(notLetThrough.bypassed).toEqual([]);
+    const lax = evaluate({
+      ...base,
+      protection: laxRule,
+      checks: [{ context: "ci/test", state: "failure" }],
+      who: { acting: acting(OWNER, "admin"), bypass: true },
     });
     expect(lax.blockers).toEqual([]);
     expect(lax.bypassed.map((b) => b.rule)).toEqual(["required_status_checks"]);
@@ -276,7 +326,7 @@ describe("merge: code owners' resolution", () => {
   });
 });
 
-/** The pull every ops test merges: 2 (issue 1 first), head B onto main at A. */
+/** The pull every ops test merges: head B onto main at A. */
 function openPull(access: Repo.ContextAccess): number {
   access.context.sql.exec(
     "INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)",
@@ -398,6 +448,98 @@ describe("merge: mergeability", () => {
       conflicts: [],
     });
     expect(out.mergeable).toBe("unknown");
+  });
+});
+
+describe("merge: the hooks", () => {
+  it("a refused compute never reads as mergeable, and auto-merge doesn't fire on it", async () => {
+    const out = await withCollab(async (plain) => {
+      const n = openPull(plain);
+      const access = withEngine(
+        plain,
+        engineAnswering(
+          { ok: false, status: 503, message: "the engine isn't connected yet" },
+          [],
+        ),
+        { allowAutoMerge: true },
+      );
+      MergeOps.enableAutoMerge(
+        access,
+        acting(OWNER, "admin"),
+        n,
+        { method: "merge" },
+        T0,
+      );
+      await receive(access, n);
+      return {
+        box: MergeOps.mergeBox(
+          access,
+          { acting: acting(OWNER, "admin"), bypass: false },
+          n,
+        ),
+        due: MergeOps.attemptDue(access, n),
+      };
+    });
+    expect(out.box.gate.mergeableState).toBe("unknown");
+    expect(out.box.canMerge).toBe(false);
+    expect(out.due).toBeNull();
+  });
+
+  it("a push by the enabler keeps auto-merge, anyone else's turns it off; both queue a compute", async () => {
+    const out = await withCollab((plain) => {
+      const access = withEngine(plain, noEngine, { allowAutoMerge: true });
+      const n = openPull(access);
+      const owner = acting(OWNER, "admin");
+      MergeOps.enableAutoMerge(access, owner, n, { method: "merge" }, T0);
+      const move = (head: string) => ({
+        number: n,
+        head,
+        base: A,
+        forced: false,
+        changedPaths: [],
+        keepApprovals: false,
+      });
+      MergeSql.clearCompute(access.context.sql, n);
+      MergeOps.headMoved(access, owner, move("c".repeat(40)), T0 + 1);
+      const kept = MergeSql.selectAutoMerge(access.context.sql, n);
+      const computes = queued(access).filter(
+        (m) => m.type === "merge/compute",
+      ).length;
+      MergeOps.headMoved(
+        access,
+        acting(AGENT, "write", OWNER),
+        move("e".repeat(40)),
+        T0 + 2,
+      );
+      return {
+        kept: kept?.method,
+        computes,
+        after: MergeSql.selectAutoMerge(access.context.sql, n),
+        head: PullsSql.selectRow(access.context.sql, n)?.headOid,
+      };
+    });
+    expect(out.kept).toBe("merge");
+    expect(out.computes).toBeGreaterThan(0);
+    expect(out.after).toBeNull();
+    expect(out.head).toBe("e".repeat(40));
+  });
+
+  it("a moved base computes its open pulls and drops a closed one from its list", async () => {
+    const out = await withCollab((access) => {
+      const n = openPull(access);
+      MergeOps.opened(access, n, "main", T0);
+      MergeOps.opened(access, 99, "main", T0);
+      MergeSql.clearCompute(access.context.sql, n);
+      MergeOps.baseStep(access, "main", 0, T0 + 1);
+      return {
+        n,
+        listed: MergeSql.selectOpenPage(access.context.sql, "main", 0, 10),
+        marked: MergeSql.markCompute(access.context.sql, n, T0 + 2),
+      };
+    });
+    expect(out.listed).toEqual([out.n]);
+    // Already marked by the step, so a second cause doesn't enqueue again.
+    expect(out.marked).toBe(false);
   });
 });
 

@@ -57,6 +57,7 @@ const plural = (n: number, one: string, many: string): string =>
 /** The blockers no bypass skips: what makes the merge itself impossible. */
 const UNSKIPPABLE: ReadonlySet<Merge.BlockerRule> = new Set([
   "draft",
+  "unknown",
   "conflict",
   "lock_branch",
 ]);
@@ -115,13 +116,32 @@ function evaluate(input: GateInput): Merge.Gate {
       ? input.check
       : undefined;
   const methods = check?.methods ?? null;
-  const checked = methods !== null || input.tip === null;
+  // Checked only when the engine answered for this head and tip and the merge method itself was
+  // computed: a refusal, a method the engine left out, or a missing base reads as unknown, and
+  // blocks (never as clean).
+  const checked =
+    input.tip !== null &&
+    methods !== null &&
+    methods.merge.state !== "unavailable";
 
   if (pull.draft)
     add({
       rule: "draft",
       reason: "draft",
       hint: "mark it ready for review first",
+      scope: "pull",
+    });
+  if (!checked)
+    add({
+      rule: "unknown",
+      reason: input.tip === null ? "no base branch" : "checking mergeability",
+      hint:
+        input.tip === null
+          ? `${base} doesn't exist: push it, or change the pull request's base`
+          : methods?.merge.state === "unavailable" &&
+              methods.merge.reason !== null
+            ? `githost can't work out whether this merges: ${methods.merge.reason}`
+            : `githost is working out whether head ${short(pull.head)} merges cleanly into ${base}`,
       scope: "pull",
     });
   if (rule?.lock === true)
@@ -268,8 +288,14 @@ function evaluate(input: GateInput): Merge.Gate {
 
   // Bypass: an admin when admins aren't enforced skips everything but what makes the merge
   // impossible; a listed bypasser (can()'s `bypass`, by account or team) skips the reviews.
+  // Bypass comes only from can() (who.bypass). Its extent is the rule's: a listed bypasser skips
+  // the reviews; an admin it let through skips the rest too only when the rule doesn't enforce
+  // admins (GitHub's enforce_admins).
   const adminSkips =
-    rule !== null && !rule.enforceAdmins && who.acting?.role === "admin";
+    who.bypass &&
+    rule !== null &&
+    !rule.enforceAdmins &&
+    who.acting?.role === "admin";
   const skippable = (b: Merge.Blocker): boolean =>
     !UNSKIPPABLE.has(b.rule) &&
     (adminSkips || (who.bypass && REVIEW_RULES.has(b.rule)));
@@ -284,14 +310,14 @@ function evaluate(input: GateInput): Merge.Gate {
   const onPull = blockers.filter((b) => b.scope === "pull");
   const mergeableState: Merge.MergeableState = pull.draft
     ? "draft"
-    : onPull.some((b) => b.rule === "conflict")
-      ? "dirty"
-      : onPull.some((b) => b.rule !== "strict")
-        ? "blocked"
-        : onPull.length > 0
-          ? "behind"
-          : !checked
-            ? "unknown"
+    : !checked
+      ? "unknown"
+      : onPull.some((b) => b.rule === "conflict")
+        ? "dirty"
+        : onPull.some((b) => b.rule !== "strict")
+          ? "blocked"
+          : onPull.length > 0
+            ? "behind"
             : failing.length > 0
               ? "unstable"
               : "clean";

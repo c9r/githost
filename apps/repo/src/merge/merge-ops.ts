@@ -161,17 +161,18 @@ function baseStep(
 ): void {
   const { context } = access;
   context.storage.transactionSync(() => {
-    const numbers = context.sql
-      .exec<{ number: number }>(
-        "SELECT p.number FROM pulls p JOIN issues i ON i.number = p.number " +
-          "WHERE p.base_ref = ? AND i.state = 'open' AND p.number > ? ORDER BY p.number LIMIT ?",
-        baseRef,
-        after,
-        BASE_PAGE + 1,
-      )
-      .toArray()
-      .map((r) => r.number);
-    for (const n of numbers.slice(0, BASE_PAGE)) requestCompute(access, n, now);
+    const { sql } = context;
+    const numbers = MergeSql.selectOpenPage(sql, baseRef, after, BASE_PAGE + 1);
+    for (const n of numbers.slice(0, BASE_PAGE)) {
+      // A pull closed or merged since it was listed leaves the list here (bounded by the page).
+      const pull = PullsSql.selectRow(sql, n);
+      const open =
+        pull !== undefined &&
+        pull.mergedAt === null &&
+        IssuesSql.selectRow(sql, n)?.state === "open";
+      if (open) requestCompute(access, n, now);
+      else MergeSql.deleteOpen(sql, n);
+    }
     const last = numbers[BASE_PAGE - 1];
     if (numbers.length > BASE_PAGE && last !== undefined)
       QueueSql.enqueue(
@@ -224,6 +225,9 @@ function recordCheck(
   const pull = context.storage.transactionSync(() => {
     const row = PullsSql.selectRow(context.sql, number);
     if (row === undefined || row.headOid !== check.head) return undefined;
+    // The base may have moved during the engine call too: its own compute is queued then.
+    const tip = RefsSql.select(context.sql, fullRef(row.baseRef))?.oid;
+    if (tip !== check.tip) return undefined;
     MergeSql.putCheck(context.sql, number, check);
     return row;
   });
@@ -248,6 +252,72 @@ function recordCheck(
   if (MergeSql.selectAutoMerge(context.sql, number) !== null)
     requestAttempt(access, number, check.at);
   return true;
+}
+
+// ---- what the pulls' routes and MergePath call, inside their cause's transaction ----
+
+/** A pull opened, reopened or rebased onto `baseRef`: listed under its base, and computed. */
+function opened(
+  access: Repo.ContextAccess,
+  number: number,
+  baseRef: string,
+  now: number,
+): void {
+  MergeSql.putOpen(access.context.sql, number, baseRef);
+  requestCompute(access, number, now);
+}
+
+/** A pull closed: its auto-merge is turned off (githost's, so actor null) and it leaves the list. */
+function closed(access: Repo.ContextAccess, number: number, now: number): void {
+  access.context.storage.transactionSync(() => {
+    disableAutoMerge(access, null, number, "the pull request was closed", now);
+    MergeSql.deleteOpen(access.context.sql, number);
+  });
+}
+
+/**
+ * MergePath's apply, in its transaction, after recordMerged: the pull's auto-merge row (its job is
+ * done, so no event) and its listing go.
+ */
+function merged(access: Repo.ContextAccess, number: number): void {
+  MergeSql.deleteAutoMerge(access.context.sql, number);
+  MergeSql.deleteOpen(access.context.sql, number);
+}
+
+/**
+ * The push path's head move, in one transaction: the pull's new revision (PullsOps.moveHead), its
+ * compute, and its auto-merge turned off when someone other than its enabler pushed (GitHub's rule:
+ * an enabler arms what they saw).
+ */
+function headMoved(
+  access: Repo.ContextAccess,
+  by: Issues.Acting | null,
+  move: PullsOps.HeadMove,
+  now: number,
+): void {
+  access.context.storage.transactionSync(() => {
+    PullsOps.moveHead(access, by, move, now);
+    requestCompute(access, move.number, now);
+    const auto = MergeSql.selectAutoMerge(access.context.sql, move.number);
+    if (auto !== null && by?.actor.accountId !== auto.enabledBy.accountId)
+      disableAutoMerge(
+        access,
+        null,
+        move.number,
+        "new commits were pushed by someone other than its enabler",
+        now,
+      );
+  });
+}
+
+/** A review, a dismissal or a thread's resolution may have made pull `number` mergeable. */
+function reconsider(
+  access: Repo.ContextAccess,
+  number: number,
+  now: number,
+): void {
+  if (MergeSql.selectAutoMerge(access.context.sql, number) !== null)
+    requestAttempt(access, number, now);
 }
 
 // ---- auto-merge ----
@@ -547,4 +617,9 @@ export {
   mergeBox,
   pullVal,
   sweep,
+  opened,
+  closed,
+  merged,
+  headMoved,
+  reconsider,
 };

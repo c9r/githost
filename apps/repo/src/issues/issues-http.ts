@@ -12,6 +12,7 @@ import { listVersions } from "@githost/lib/versions";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import { actingOf, readerOf } from "../repo/acting.ts";
 import type { Action } from "../repo/actions.ts";
 import { can } from "../repo/can.ts";
@@ -175,15 +176,24 @@ async function routeIssues(
         access,
         issueAction("issues:write", "pulls:write"),
       );
-      const edited = IssuesOps.editIssue(
-        access,
-        acting,
-        { number: number(), patch, mentions },
-        now,
-      );
-      // Closing a pull through its issue part turns its auto-merge off (a no-op when off).
-      if (patch.state === "closed" && edited.isPull)
-        MergeOps.disableAutoMerge(access, null, edited.number, "closed", now);
+      const edited = access.context.storage.transactionSync(() => {
+        const e = IssuesOps.editIssue(
+          access,
+          acting,
+          { number: number(), patch, mentions },
+          now,
+        );
+        // A pull closed through its issue part turns its auto-merge off; reopened, it's listed
+        // under its base and computed again. In the edit's transaction.
+        const base = e.isPull
+          ? PullsSql.selectRow(access.context.sql, e.number)?.baseRef
+          : undefined;
+        if (base !== undefined && patch.state === "closed")
+          MergeOps.closed(access, e.number, now);
+        else if (base !== undefined && patch.state === "open")
+          MergeOps.opened(access, e.number, base, now);
+        return e;
+      });
       return json(edited);
     }
     case "PUT /issues/:number(\\d+)/lock": {

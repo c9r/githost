@@ -210,9 +210,43 @@ function selectAutoMergeAtHead(
 ): number[] {
   return sql
     .exec<{ number: number }>(
-      "SELECT a.number FROM auto_merge a JOIN pulls p ON p.number = a.number WHERE p.head_oid = ? " +
-        "ORDER BY a.number LIMIT ?",
+      "SELECT a.number FROM auto_merge a JOIN pulls p ON p.number = a.number " +
+        "JOIN issues i ON i.number = a.number " +
+        "WHERE p.head_oid = ? AND p.merged_at IS NULL AND i.state = 'open' ORDER BY a.number LIMIT ?",
       oid,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
+// ---- open pulls by base ----
+
+function putOpen(sql: SqlStorage, number: number, baseRef: string): void {
+  sql.exec(
+    "INSERT INTO merge_open (number, base_ref) VALUES (?, ?) " +
+      "ON CONFLICT (number) DO UPDATE SET base_ref = excluded.base_ref",
+    number,
+    baseRef,
+  );
+}
+
+function deleteOpen(sql: SqlStorage, number: number): void {
+  sql.exec("DELETE FROM merge_open WHERE number = ?", number);
+}
+
+/** The open pulls into `baseRef` after `after`, by number (merge_open_base). */
+function selectOpenPage(
+  sql: SqlStorage,
+  baseRef: string,
+  after: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT number FROM merge_open WHERE base_ref = ? AND number > ? ORDER BY number LIMIT ?",
+      baseRef,
+      after,
       limit,
     )
     .toArray()
@@ -289,6 +323,9 @@ export {
   putAutoMerge,
   deleteAutoMerge,
   selectAutoMergeAtHead,
+  putOpen,
+  deleteOpen,
+  selectOpenPage,
   markCompute,
   clearCompute,
   markAttempt,

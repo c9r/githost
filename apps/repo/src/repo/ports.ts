@@ -167,18 +167,19 @@ function directoryPort(env: Env): Directory.Port {
 
 /**
  * The engine, until EngineDomainClient and the pack grant's minting land (engine-client.ts): every
- * call answers 503, so merge/compute's receiver logs it and retries later, and nothing is recorded.
+ * call answers a 503 refusal, so merge/compute records the pull as unknown and nothing reads as
+ * mergeable.
  */
 function enginePort(): Engine.Port {
   return {
     code() {
-      return Promise.reject(
-        new HttpError({
-          status: 503,
-          type: "unavailable",
-          message: "the engine port isn't wired yet",
-        }),
-      );
+      // A refusal, not a throw: a throw would hold the drain's head through its retries for every
+      // pull opened. merge/compute records it as unavailable, which the gate reads as unknown.
+      return Promise.resolve({
+        ok: false,
+        status: 503,
+        message: "the engine isn't connected yet",
+      });
     },
   };
 }

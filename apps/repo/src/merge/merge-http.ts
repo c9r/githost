@@ -12,7 +12,8 @@ import {
   writer,
 } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
-import { readerOf } from "../repo/acting.ts";
+import { actingOf, readerOf } from "../repo/acting.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchPath, matchRoute, requireAccepted } from "../route-guard.ts";
@@ -50,9 +51,19 @@ async function routeMerge(
   requireAccepted(route, openedOf(access));
   const now = Date.now();
   const number = Parse.numberParam(params, "number");
+  // can() judges merging against the pull's base (its protection, the caller's ref scope and
+  // bypass), so the base is read first: a pull that doesn't exist is a 404 either way.
+  const pull = PullsSql.selectRow(access.context.sql, number);
+  if (pull === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "pull request " + String(number) + " not found",
+    });
+  const ref = "refs/heads/" + pull.baseRef;
   switch (route.method + " " + route.path) {
     case "GET /pulls/:number(\\d+)/merge": {
-      const answer = await can(access, "pulls:read");
+      const answer = await can(access, "pulls:read", { ref });
       await MergeArranged.settlePull(access, MergeQueuePath.domainPath, number);
       return json(
         MergeOps.mergeBox(
@@ -64,7 +75,12 @@ async function routeMerge(
     }
     case "PUT /pulls/:number(\\d+)/auto-merge": {
       const enable = parseAutoMerge(await readBody(request));
-      const acting = await writer(access, "pulls:write");
+      // Arming a merge is judged as merging: contents and pull requests write, in the base's ref
+      // scope, so MergePath later merges as an enabler who could have merged.
+      const acting = actingOf(
+        access,
+        await can(access, "pulls:merge", { ref }),
+      );
       return json(
         MergeOps.enableAutoMerge(access, acting, number, enable, now),
       );
