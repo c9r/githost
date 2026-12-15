@@ -9,6 +9,7 @@ import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
 import type * as Forks from "./forks.ts";
+import { MAX_READERS } from "./forks.ts";
 import { isLentPacks } from "../repo/repo-messages.ts";
 import * as ForksOps from "./forks-ops.ts";
 import * as ForksUpstream from "./forks-upstream.ts";
@@ -19,6 +20,15 @@ const isVisibility = (v: unknown): v is Repo.Visibility =>
 
 const isId = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+
+/** {accountId, ownerId}, as Repo.Actor; undefined when it isn't one. */
+function actorOf(v: unknown): Repo.Actor | undefined {
+  const accountId: unknown = Reflect.get(Object(v), "accountId");
+  const ownerId: unknown = Reflect.get(Object(v), "ownerId") ?? null;
+  if (!isId(accountId) || (ownerId !== null && !isId(ownerId)))
+    return undefined;
+  return { accountId, ownerId };
+}
 
 /** POST /forks/snapshot's body, or 400. */
 function parseSnapshot(body: Record<string, unknown>): Forks.SnapshotRequest {
@@ -93,7 +103,9 @@ async function routeForks(
       const track = body["track"] ?? null;
       const ref = body["ref"] ?? null;
       const visibility = body["visibility"];
+      const reader = actorOf(body["reader"]);
       if (
+        reader === undefined ||
         !isId(base) ||
         !isId(networkId) ||
         !isVisibility(visibility) ||
@@ -101,17 +113,32 @@ async function routeForks(
         (ref !== null && typeof ref !== "string")
       )
         return Parse.contract(
-          "lend takes {base, networkId, visibility, track?, ref?}",
+          "lend takes {base, networkId, visibility, reader, track?, ref?}",
         );
       return json(
-        ForksOps.lend(access.context, {
+        await ForksOps.lend(access, {
           base,
           networkId,
           visibility,
           track,
           ref,
+          reader,
         }),
       );
+    }
+    case "/forks/readers": {
+      const raw = (await readObject(request))["readers"];
+      const readers = Array.isArray(raw) ? raw.map(actorOf) : undefined;
+      if (
+        readers === undefined ||
+        readers.length > MAX_READERS ||
+        !readers.every((r) => r !== undefined)
+      )
+        return Parse.contract(
+          "readers takes {readers: [{accountId, ownerId}]}, at most " +
+            String(MAX_READERS),
+        );
+      return json(await ForksOps.readersOf(access.context, readers));
     }
     case "/forks/merge-upstream": {
       const body = await readObject(request);
@@ -133,7 +160,6 @@ async function routeForks(
         ForksOps.synchronized(
           access,
           parseSynchronized(await readObject(request)),
-          now,
         ),
       );
     }

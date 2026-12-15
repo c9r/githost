@@ -80,6 +80,7 @@ const ports: Repo.Ports = {
   runner: NO_RUNNER,
   tenant: {
     role: () => Promise.reject(new Error("collab ops never ask the Tenant")),
+    roles: () => Promise.reject(new Error("no roles batch here")),
     grant: () => Promise.reject(new Error("no grant reads here")),
     reserve: () => Promise.reject(new Error("collab ops never reserve")),
     admitCi: () => Promise.resolve({ ok: true as const }),
@@ -87,7 +88,14 @@ const ports: Repo.Ports = {
     usage: () =>
       Promise.resolve({
         limits: { unlimited: true as const, plan: "none" },
-        usage: { storageBytes: 0, reservedBytes: 0, repoCount: 0, ciSeconds: 0, period: "", engineSeconds: 0 },
+        usage: {
+          storageBytes: 0,
+          reservedBytes: 0,
+          repoCount: 0,
+          ciSeconds: 0,
+          period: "",
+          engineSeconds: 0,
+        },
         warnings: [],
       }),
     teamIds: () => Promise.resolve([]),
