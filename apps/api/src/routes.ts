@@ -749,6 +749,33 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/files",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{branch?, from?, expect?, message?, edits: [{path, content | content_base64 | delete: true, mode?, base?}]}: one commit by the caller, made by the Repo object on the caller's seal, which decides contents:write on the branch with its protection and path grants (rest postFiles: the repository's row 1, the commit 1). Body at most 2 MiB. 201 {commit, old, files}; 401 for anonymous; 404 no repository or branch; 409 the tip moved or a file changed since its base (named); 413 past MAX_BYTES; 422 the body.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/contents/*path",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's create or update file contents, {message, content (Base64), sha?, branch?}: one commit by the caller, as POST /files with one edit based on sha (rest putContents: the repository's row 1, the commit 1). 201 created or 200 updated, {content, commit}; 401 for anonymous; 404 no repository or branch; 409 another file than sha there; 422 no message or content, or sha left out for a file that exists.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/contents/*path",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's delete a file, {message, sha, branch?}: one commit by the caller removing the file at sha (rest deleteContents: the repository's row 1, the commit 1). 200 {content: null, commit}; 401 for anonymous; 404 no repository, branch or file; 409 another file than sha there; 422 no message or sha.",
+  },
+  {
+    aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/commits/:ref",
     accepts: [raw, anonymous],
