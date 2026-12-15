@@ -24,6 +24,7 @@
     "@githost/engine": "workspace:*",
     "@githost/lib": "workspace:*",
     "@githost/repo": "workspace:*",
+    "@githost/rest": "workspace:*",
     "@cloudflare/workers-types": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",

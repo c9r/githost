@@ -8,7 +8,11 @@
 // - log: the repository by name (1), the ref log in pages of LOG_LIMIT_MAX (≤LOG_PAGES), and the
 //   agents' names in one directory batch (≤1).
 import { createAcceptanceAgent } from "@githost/auth/service-client";
-import { invalidLogin, validAcceptanceLogin } from "@githost/auth/names";
+import {
+  ACCEPTANCE_AGENTS,
+  invalidLogin,
+  validAcceptanceLogin,
+} from "@githost/auth/names";
 import {
   agentsByLogins,
   namedByIds,
@@ -138,7 +142,7 @@ async function postRepos(call: AcceptanceCall): Promise<Response> {
     );
 
   // The names, in one directory query (none when there are none): an acceptance agent's login is
-  // `acceptance/<name>`, owned by the org.
+  // `acceptance-agents/<name>`, held by auth's holder (Acceptance.agentLogin).
   const found = await agentsByLogins(
     reads(env.directory),
     grants.map((g) => Acceptance.agentLogin(g.name)),
@@ -147,7 +151,11 @@ async function postRepos(call: AcceptanceCall): Promise<Response> {
   const unknown: string[] = [];
   for (const g of grants) {
     const agent = found.get(Acceptance.agentLogin(g.name).toLowerCase());
-    if (agent !== undefined && agent.ownerId === Acceptance.ACCEPTANCE_ORG_ID)
+    if (
+      agent !== undefined &&
+      agent.owner.toLowerCase() === ACCEPTANCE_AGENTS &&
+      agent.ownerType === "User"
+    )
       resolved.push({ id: agent.id, role: g.role });
     else unknown.push(g.name);
   }
@@ -221,7 +229,7 @@ function agentOf(named: Named, by: Repo.RefUpdate["by"]): string {
   if (by === null) return "";
   const agent = named.agents.get(by.accountId);
   if (agent !== undefined)
-    return agent.ownerId === Acceptance.ACCEPTANCE_ORG_ID
+    return agent.owner.toLowerCase() === ACCEPTANCE_AGENTS
       ? agent.name
       : agent.login;
   return named.accounts.get(by.accountId)?.login ?? "";

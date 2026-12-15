@@ -42,6 +42,7 @@ const SIDES: readonly Pulls.DiffSide[] = ["LEFT", "RIGHT"];
 function parsePullOpen(body: unknown): {
   readonly create: Pulls.Create;
   readonly mentions: readonly Repo.AccountId[];
+  readonly teams: readonly string[];
 } {
   const b = Parse.record(body);
   return {
@@ -57,6 +58,7 @@ function parsePullOpen(body: unknown): {
       ),
     },
     mentions: Parse.optIds(b["mentions"], "mentions") ?? [],
+    teams: Parse.teamSlugs(b),
   };
 }
 
