@@ -39,6 +39,12 @@ interface DirectoryPort {
     ownerId: number,
     names: readonly string[],
   ): Promise<DirectoryCodeOwners>;
+  /**
+   * Logins by account id (a person's or an organization's login, an agent's `owner/name`), in one
+   * D1 batch: what a commit's git identity names (MergePath's squash author). An id not found is
+   * left out.
+   */
+  logins(ids: readonly number[]): Promise<ReadonlyMap<number, string>>;
 }
 
 export type { DirectoryPort as Port, DirectoryCodeOwners as CodeOwners };

@@ -611,6 +611,7 @@ export {
   autoMergeRefused,
   attemptDue,
   mergeBox,
+  allowedMethods,
   pullVal,
   sweep,
   opened,

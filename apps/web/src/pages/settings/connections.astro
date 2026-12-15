@@ -2,6 +2,11 @@
 // Settings → Connections: the clients you've connected to githost as you (a Claude chat, through
 // githost's MCP server), each with what it may do and when it ends, and a way to end it
 // (`?confirm=revoke&id=`). Ending one stops its tokens at once. Only people have connections.
+// auth's GET /service/connections lists them and DELETE /service/connections/:id ends one, both on
+// web's "connections" claim acting for the signed-in person.
+import * as ServiceClient from "@githost/auth/service-client";
+import type * as Service from "@githost/auth/service";
+import { HttpError } from "@githost/lib/http-error";
 import Button from "../../components/Button.astro";
 import Confirm from "../../components/Confirm.astro";
 import Flash from "../../components/Flash.astro";
@@ -9,11 +14,15 @@ import Icon from "../../components/Icon.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Time from "../../components/Time.astro";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
-import { ApiError, type Connection } from "../../lib/api";
 import { settingsPath } from "../../lib/format";
 import { flash } from "../../lib/page";
 
-const { api } = Astro.locals;
+const { services } = Astro.locals;
+/** auth's connections routes, acting for the signed-in person. */
+const access = async () => ({
+  AuthService: (await services.env()).AuthService,
+  token: await services.claim("auth", "connections"),
+});
 const here = settingsPath("connections");
 const withQ = (q: Record<string, string>) => `${here}?${new URLSearchParams(q)}`;
 
@@ -21,20 +30,22 @@ if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   if (String(form.get("action") ?? "") === "revoke") {
     try {
-      await api.revokeConnection(String(form.get("id") ?? ""));
+      services.budget.spend("auth disconnect");
+      await ServiceClient.disconnect(await access(), String(form.get("id") ?? ""));
       return Astro.redirect(withQ({ done: "The connection is ended. Its tokens stop working on their next request." }), 303);
     } catch (e) {
-      if (!(e instanceof ApiError) || e.status >= 500) throw e;
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
       return Astro.redirect(withQ({ failed: `That didn't work: ${e.message}.` }), 303);
     }
   }
 }
 
-let list: Connection[];
+let list: readonly Service.Connection[];
 try {
-  list = await api.connections();
+  services.budget.spend("auth connections");
+  list = (await ServiceClient.listConnections(await access())).connections;
 } catch (e) {
-  if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return Astro.rewrite("/404");
+  if (e instanceof HttpError && (e.status === 403 || e.status === 404)) return Astro.rewrite("/404");
   throw e;
 }
 const confirmId = Astro.url.searchParams.get("confirm") === "revoke" ? Astro.url.searchParams.get("id") : null;
@@ -74,17 +85,17 @@ const hostOf = (u: string) => {
                   <div class="set-who">
                     <span class="set-icon" aria-hidden="true"><Icon name="link" /></span>
                     <div class="set-row-main">
-                      <p class="set-row-h">{c.client_name}</p>
-                      <p class="set-row-d">From {hostOf(c.client_id)}, returning to {hostOf(c.redirect_uri)}</p>
+                      <p class="set-row-h">{c.clientName}</p>
+                      <p class="set-row-d">From {hostOf(c.clientId)}, returning to {hostOf(c.redirectUri)}</p>
                       <p class="set-row-d">
-                        Connected <Time at={c.created_at} /> · Last used <Time at={c.last_used_at} /> · Ends <Time at={c.ends_at} /> unless used
+                        Connected <Time at={c.createdAt} /> · {c.lastUsedAt !== null ? <>Last used <Time at={c.lastUsedAt} /></> : "Not used yet"} · Ends <Time at={c.endsAt} /> unless used
                       </p>
                     </div>
                   </div>
-                  {confirming !== c && <div class="set-row-side"><Button size="sm" href={withQ({ confirm: "revoke", id: c.id })} aria-label={`End the connection to ${c.client_name}`}>End…</Button></div>}
+                  {confirming !== c && <div class="set-row-side"><Button size="sm" href={withQ({ confirm: "revoke", id: c.id })} aria-label={`End the connection to ${c.clientName}`}>End…</Button></div>}
                 </div>
                 {confirming === c && (
-                  <Confirm id="revoke" title={`End the connection to ${c.client_name}?`} action={here} name="action" value="revoke" confirm="Yes, end it" cancel={here}>
+                  <Confirm id="revoke" title={`End the connection to ${c.clientName}?`} action={here} name="action" value="revoke" confirm="Yes, end it" cancel={here}>
                     It stops acting as you from its next request. To use it again, connect it again from the app.
                     <input slot="fields" type="hidden" name="id" value={c.id} />
                   </Confirm>

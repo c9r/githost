@@ -1,14 +1,18 @@
 // The feed aspect's reads (event-path.md, piece C): the Tenant's events as a reader may see them, its
-// head, and its agents' activity. Each is a bounded read: a page scans at most MAX_SCAN rows of the
+// head, its agents' activity, and the fed-views pull (org-views-design.md): one page of
+// repositories, reviews or events for the merge, with the reader's role signature. Each is a bounded read: a page scans at most MAX_SCAN rows of the
 // feed's own index, and each row's repository is ranked for the reader by the one rule, so an event
 // shows only where its repository does.
 import { HttpError } from "@githost/lib/http-error";
 import * as DirectoryOps from "../directory/directory-ops.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import type * as Directory from "../directory/directory.ts";
+import * as ReachSql from "../reach/reach-sql.ts";
+import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import type * as Tenant from "../tenant.ts";
 import * as FeedSql from "./feed-sql.ts";
 import type * as Feed from "./feed.ts";
+import { NO_SIG } from "./feed.ts";
 
 /** Most rows one page scans for a reader who sees few: a short page and a cursor, never more work. */
 const MAX_SCAN = 2000;
@@ -109,4 +113,128 @@ function agents(context: Tenant.Context): Feed.AgentsAnswer {
   };
 }
 
-export { agents, events, head };
+/** teamsOf reads at most this many; a reader with as many may have more, so isn't signed. */
+const SIG_TEAMS = 100;
+
+/**
+ * The reader's role signature here: a hash of every input of the rule its pages depend on, so two
+ * readers with one signature see the same pages (org-views-design.md, "Pages by role signature").
+ * Per link of the chain, its member role and sorted teams; the org's base role; an agent grant's
+ * repositories and a token's. A reader the inputs don't describe gets NO_SIG: an owner here (the
+ * owner term reads the account itself), a direct grant, an expiring grant, or too many teams.
+ */
+async function signature(
+  context: Tenant.Context,
+  reader: Directory.Reader,
+): Promise<string> {
+  switch (reader.kind) {
+    case "all":
+      return NO_SIG;
+    case "public":
+      return "public";
+    case "account":
+      break;
+  }
+  const { sql } = context;
+  if (reader.grant !== null && reader.grant.expiresAt !== null) return NO_SIG;
+  const links: { readonly m: string | null; readonly t: readonly number[] }[] =
+    [];
+  for (const accountId of reader.accounts) {
+    if (ReachSql.ownsHere(sql, accountId) || ReachSql.hasAccess(sql, accountId))
+      return NO_SIG;
+    const teams = ReachSql.teamsOf(sql, accountId);
+    if (teams.length >= SIG_TEAMS) return NO_SIG;
+    links.push({
+      m: ReachSql.selectMember(sql, accountId)?.role ?? null,
+      t: teams,
+    });
+  }
+  const sorted = (ids: readonly number[]): readonly number[] =>
+    [...ids].sort((a, b) => a - b);
+  const inputs = JSON.stringify({
+    v: 1,
+    base: ReachSql.selectBase(sql),
+    links,
+    grant:
+      reader.grant === null
+        ? null
+        : reader.grant.repos === "all"
+          ? "all"
+          : sorted(reader.grant.repos),
+    token: reader.tokenRepos === null ? null : sorted(reader.tokenRepos),
+  });
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(inputs),
+  );
+  return btoa(String.fromCharCode(...new Uint8Array(digest).slice(0, 18)))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_");
+}
+
+/**
+ * `GET /feed/pull`: one page for the merge, ranked for the reader as its own read would rank it
+ * (each scans at most 2,000 rows), with the reader's signature and the Tenant's epoch. Repositories
+ * by name, reviews by last update, events newest first: the orders the merge merges by.
+ */
+async function pull(
+  context: Tenant.Context,
+  reader: Directory.Reader,
+  q: Feed.PullQuery,
+  now: number,
+): Promise<Feed.PullAnswer> {
+  const ranked = {
+    sig: await signature(context, reader),
+    epoch: context.entity.epoch,
+  };
+  switch (q.kind) {
+    case "repos": {
+      const page = DirectoryOps.listRepos(
+        context,
+        reader,
+        {
+          ownerId: null,
+          sort: "name",
+          direction: "asc",
+          cursor: q.cursor,
+          limit: q.limit,
+        },
+        now,
+      );
+      return { repos: page.repos, cursor: page.next, ...ranked };
+    }
+    case "reviews": {
+      const filter = q.filter ?? "all";
+      const page = ReviewsOps.list(
+        context,
+        reader,
+        {
+          filter,
+          state: q.state ?? "open",
+          repoId: null,
+          cursor: q.cursor,
+          limit: q.limit,
+        },
+        now,
+      );
+      // The reader's own reviews are theirs alone.
+      return {
+        reviews: page.reviews,
+        cursor: page.cursor,
+        ...ranked,
+        sig: filter === "all" ? ranked.sig : NO_SIG,
+      };
+    }
+    case "events": {
+      const page = events(
+        context,
+        reader,
+        { cursor: q.cursor, limit: q.limit, actorId: null },
+        now,
+      );
+      return { events: page.events, cursor: page.cursor, ...ranked };
+    }
+  }
+}
+
+export { agents, events, head, pull, signature };

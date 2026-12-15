@@ -106,13 +106,13 @@ async function planFetch(
 }
 
 /**
- * A read grant (a fetch's, or a code read's): the prefixes to read, its live packs (the engine
- * serves from all of them; a concat names its subset beside), and the forget list every grant
- * carries. It writes nothing.
+ * A grant over the live packs: the prefixes to read, its live packs (the engine serves from all of
+ * them; a concat names its subset beside), and the forget list every grant carries. A fetch or a
+ * code read writes nothing; a push (a merge's pack) writes the repository's own prefix.
  */
 async function grantFor(
   context: Repo.Context,
-  purpose: "fetch" | "code",
+  purpose: "fetch" | "code" | "push",
   forId: number | null,
   packs: readonly PacksSql.Val[],
 ): Promise<{ grant: string; scope: GrantScope }> {
@@ -129,7 +129,7 @@ async function grantFor(
     purpose,
     for: forId,
     repo,
-    write: null,
+    write: purpose === "push" ? repo : null,
     scope,
     rid: crypto.randomUUID(),
   });

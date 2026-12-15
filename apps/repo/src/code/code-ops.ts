@@ -55,12 +55,16 @@ const TREE_MAX = 10_000;
 /** Blame's commits joined with provenance at most (the gateway's MAX_JOIN). */
 const MAX_JOIN = 2000;
 
-/** A code grant over this repository's live packs, for `forId` (null: a signed-out reader). */
+/**
+ * The engine's grant over this repository's live packs, for `forId` (null: a signed-out reader, or
+ * the Domain's own work): `code` reads; `push` also writes the repository's prefix (a merge's pack).
+ */
 async function codeGrant(
   context: Repo.Context,
   forId: number | null,
+  purpose: "code" | "push" = "code",
 ): Promise<Granted> {
-  return grantFor(context, "code", forId, PacksSql.select(context.sql));
+  return grantFor(context, purpose, forId, PacksSql.select(context.sql));
 }
 
 /**
