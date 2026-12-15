@@ -89,12 +89,17 @@ function capped<T>(xs: readonly T[]): readonly T[] {
 export function accountsByIdsQuery(
   ids: readonly number[],
 ): Query<AccountRow[]> {
+  return accountsIn(capped(ids));
+}
+
+/** accountsByIdsQuery for a list its caller bounds (namedByIds: MAX_NAMED). */
+function accountsIn(ids: readonly number[]): Query<AccountRow[]> {
   return {
     sql:
       "SELECT " +
       ACCOUNT_COLUMNS +
       " FROM accounts a WHERE a.id IN (SELECT value FROM json_each(?))",
-    params: [JSON.stringify(capped(ids))],
+    params: [JSON.stringify(ids)],
   };
 }
 
@@ -491,12 +496,17 @@ const agent = (x: AgentRow): DirectoryAgent => ({
 
 /** Owned agents by id, with their owners' logins: one query. Ids not indexed are left out. */
 export function agentsByIdsQuery(ids: readonly number[]): Query<AgentRow[]> {
+  return agentsIn(capped(ids));
+}
+
+/** agentsByIdsQuery for a list its caller bounds (namedByIds: MAX_NAMED). */
+function agentsIn(ids: readonly number[]): Query<AgentRow[]> {
   return {
     sql:
       "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at " +
       "FROM agents g JOIN accounts a ON a.id = g.owner_id " +
       "WHERE g.id IN (SELECT value FROM json_each(?))",
-    params: [JSON.stringify(capped(ids))],
+    params: [JSON.stringify(ids)],
   };
 }
 
@@ -506,22 +516,24 @@ export interface Named {
   readonly agents: Map<number, DirectoryAgent>;
 }
 
+/** The most distinct ids namedByIds names in one batch (past it, TooMany: refused, never cut). */
+export const MAX_NAMED = 2000;
+
 /**
  * Accounts and owned agents by id, split by isAgentId: one batch (one subrequest; none for none),
- * at most MAX_LOOKUP of each. What a front calls to name the people on a page.
+ * at most MAX_NAMED ids in all. What a front calls to name the people on a page: a page of 100
+ * issues names its authors, assignees and closers, past MAX_LOOKUP.
  */
 export async function namedByIds(
   r: Reads,
   ids: readonly number[],
 ): Promise<Named> {
   const unique = [...new Set(ids)];
+  if (unique.length > MAX_NAMED) throw new TooMany(unique.length);
   const people = unique.filter((id) => !isAgentId(id));
   const owned = unique.filter(isAgentId);
   if (unique.length === 0) return { accounts: new Map(), agents: new Map() };
-  const [a, g] = await batch(r, [
-    accountsByIdsQuery(people),
-    agentsByIdsQuery(owned),
-  ] as const);
+  const [a, g] = await batch(r, [accountsIn(people), agentsIn(owned)] as const);
   return {
     accounts: new Map(a.map((x) => [x.id, account(x)])),
     agents: new Map(g.map((x) => [x.id, agent(x)])),

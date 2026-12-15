@@ -153,36 +153,6 @@ async function commit(
   });
 }
 
-/** POST /record/projects: a project below `parent` ("" the root), named `name`: its STATUS.md. */
-async function createProject(
-  access: Repo.ContextAccess,
-  answer: CanAnswer,
-  input: Record_.NewProject,
-): Promise<Record_.Written> {
-  const { context } = access;
-  if (
-    input.parent !== "" &&
-    RecordSql.selectProject(context.sql, input.parent) === undefined
-  )
-    fail(404, "not-found", `no project at ${input.parent}`);
-  const slug = RecordText.slugOf(
-    input.name.normalize("NFKD").replace(/\p{M}/gu, ""),
-  );
-  const dir = input.parent === "" ? slug : `${input.parent}/${slug}`;
-  if (RecordSql.selectProject(context.sql, dir) !== undefined)
-    fail(409, "conflict", `a project is already at ${dir}`);
-  const path = `${dir}/STATUS.md`;
-  const message = `Start ${input.name.trim()}`;
-  const committed = await commit(access, answer, message, [
-    {
-      path,
-      content: encoder.encode(`# ${input.name.trim()}\n\nJust started.\n`),
-      base: null,
-    },
-  ]);
-  return { path, commit: committed.commit, number: null };
-}
-
 /** POST /record/issues: an issue file in `project`'s issue folder, named for its title. */
 async function openIssue(
   access: Repo.ContextAccess,
@@ -415,4 +385,4 @@ async function deleteComment(
   return { path, commit: committed.commit, number: null };
 }
 
-export { createProject, openIssue, comment, editIssue, deleteComment };
+export { openIssue, comment, editIssue, deleteComment };
