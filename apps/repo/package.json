@@ -29,6 +29,7 @@
     "wrangler": "catalog:"
   },
   "dependencies": {
+    "@githost/directory": "workspace:*",
     "@githost/engine": "workspace:*",
     "@githost/lib": "workspace:*"
   }

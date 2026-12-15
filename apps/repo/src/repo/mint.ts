@@ -5,6 +5,10 @@
 import {
   CLAIMS_MS,
   type IssuerName,
+  PACKS_AUD,
+  type PacksPurpose,
+  type PacksScope,
+  packsDigest,
   type ServiceSub,
 } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
@@ -35,5 +39,48 @@ async function mintRepoSeal(
   });
 }
 
-export type { MintParams };
-export { mintRepoSeal };
+/** A request's pack grant lives this long at most: the engine refuses a longer one (repo-packs.md). */
+const REQUEST_GRANT_MS = 10 * 60_000;
+
+interface GrantParams {
+  readonly purpose: PacksPurpose;
+  /** The principal the call serves; null for repo's own work or a signed-out reader. */
+  readonly for: number | null;
+  /** The repository's storage key (`r<id>`). */
+  readonly repo: string;
+  /** The one prefix it may write; null for none. */
+  readonly write: string | null;
+  readonly scope: PacksScope;
+  readonly rid: string;
+}
+
+/**
+ * A pack grant for one engine call (lib's `packs` kind, for the engine alone): the scope's lists
+ * travel in the body beside it, and the grant carries their digest. Issued only after the Repo DO
+ * authorized the principal for the purpose, in the same request.
+ */
+async function mintPacksGrant(
+  serviceKeys: string,
+  p: GrantParams,
+): Promise<string> {
+  const key = await importSigningKey(serviceKeys, {
+    iss: "repo",
+    ring: "service",
+  });
+  return await signClaims(key, {
+    sub: {
+      kind: "packs",
+      purpose: p.purpose,
+      for: p.for,
+      repo: p.repo,
+      write: p.write,
+      digest: await packsDigest(p.scope),
+    },
+    aud: PACKS_AUD,
+    exp: Date.now() + REQUEST_GRANT_MS,
+    rid: p.rid,
+  });
+}
+
+export type { GrantParams, MintParams };
+export { REQUEST_GRANT_MS, mintPacksGrant, mintRepoSeal };
