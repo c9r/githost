@@ -929,9 +929,9 @@ describe("the merged reads", () => {
       [A.member, 400],
       [A.member, 500],
     ]);
-    expect(
-      await inNotesBy(nobody, "repoId=" + String(REPOS.orgRepo)),
-    ).toEqual([]);
+    expect(await inNotesBy(nobody, "repoId=" + String(REPOS.orgRepo))).toEqual(
+      [],
+    );
     expect(
       (
         await service(

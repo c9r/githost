@@ -14,11 +14,7 @@ import { HttpError } from "@githost/lib/http-error";
 import type * as Merge from "@githost/repo/merge";
 import * as MergeClient from "@githost/repo/merge-client";
 import * as ReadsClient from "@githost/repo/reads";
-import type {
-  AskedDecisions,
-  GitEvent,
-  Kind,
-} from "../api";
+import type { AskedDecisions, GitEvent, Kind } from "../api";
 import { listOwned } from "../account/agents";
 import {
   eventIds,

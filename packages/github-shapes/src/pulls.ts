@@ -334,10 +334,10 @@ export function pullShape(
       : open !== null
         ? open.mergeableState
         : p.draft
-        ? "draft"
-        : p.mergeable === "conflicting"
-          ? "dirty"
-          : p.mergeable,
+          ? "draft"
+          : p.mergeable === "conflicting"
+            ? "dirty"
+            : p.mergeable,
     merged_by: p.merged === null ? null : actor(s, p.merged.by),
     comments: i.comments,
     review_comments: p.reviewComments,

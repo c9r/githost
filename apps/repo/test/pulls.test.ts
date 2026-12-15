@@ -1291,11 +1291,7 @@ describe("pulls: a line comment's diff hunk", () => {
         ],
       },
     ]);
-    expect(out.hunks).toEqual([
-      "@@ -1 +1,2 @@\n a\n+b",
-      undefined,
-      undefined,
-    ]);
+    expect(out.hunks).toEqual(["@@ -1 +1,2 @@\n a\n+b", undefined, undefined]);
   });
 
   it("is left out when the engine fails or the head moves meanwhile, and the comment still stands", async () => {

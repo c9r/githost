@@ -143,7 +143,8 @@ const PULLS_ROUTES: readonly Route[] = [
     path: "/pulls/:number(\\d+)/reviews/pending/comments",
     accepts: [principal, COLLAB],
     subrequests: 3,
-    summary: "Add a draft comment to the caller's pending review, with its diff hunk (can() 1, a fork head's loan ≤1, the engine 1).",
+    summary:
+      "Add a draft comment to the caller's pending review, with its diff hunk (can() 1, a fork head's loan ≤1, the engine 1).",
   },
   {
     aspect: "pulls",
