@@ -128,8 +128,8 @@ void describe("mcp on serve:system", () => {
     });
     strictEqual(field(init, "serverInfo", "name"), "githost");
     const me = await tool("whoami", {});
-    strictEqual(field(me, "login"), "acceptance/w1");
-    strictEqual(field(me, "owner"), "acceptance");
+    strictEqual(field(me, "login"), "acceptance-agents/w1");
+    strictEqual(field(me, "owner"), "acceptance-agents");
   });
 
   void it("opens an issue in the Repo and lists it back; the Inbox answers", async () => {
@@ -143,7 +143,7 @@ void describe("mcp on serve:system", () => {
     const issues = field(listed, "issues");
     ok(Array.isArray(issues) && issues.length === 1, JSON.stringify(listed));
     strictEqual(field(issues[0], "title"), "assembled");
-    strictEqual(field(issues[0], "author"), "acceptance/w1");
+    strictEqual(field(issues[0], "author"), "acceptance-agents/w1");
     const inbox = await tool("notifications", {});
     ok(Array.isArray(field(inbox, "threads")), JSON.stringify(inbox));
   });

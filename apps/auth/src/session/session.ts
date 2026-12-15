@@ -131,6 +131,27 @@ interface SessionRoleBody {
 }
 
 /**
+ * GET /session/reach, at the agent: what a comment box needs of it, by id (a front resolves
+ * logins, the viewer's and the agent's roles on the comment's repository, and the goal's title).
+ */
+interface SessionReach {
+  readonly ownerId: number;
+  /** The account that made it (a person, an org's member, or an agent); null if unknown. */
+  readonly creatorId: number | null;
+  /** Its chain, creator first. */
+  readonly chain: readonly number[];
+  /** Its live session's state and goal; null when none is live. */
+  readonly session: {
+    readonly state: SessionState;
+    readonly goal: SessionGoal | null;
+  } | null;
+  /** Its budget is spent: nothing reaches it until it's funded. */
+  readonly exhausted: boolean;
+  /** The viewer is its person owner or in its chain: they may start and fund it. */
+  readonly manage: boolean;
+}
+
+/**
  * A line the agent hears in its Inbox (the gateway's events/goal.ts and sessions-routes.ts setRole):
  * its live session's goal or role set anew by someone else. One delivery, reason `goal`, subject the
  * session; its event id makes a retried send land once.
@@ -158,27 +179,6 @@ type SessionLine =
       readonly by: number;
       readonly at: number;
     };
-
-/**
- * GET /session/reach, at the agent: what a comment box needs of it, by id (a front resolves
- * logins, the viewer's and the agent's roles on the comment's repository, and the goal's title).
- */
-interface SessionReach {
-  readonly ownerId: number;
-  /** The account that made it (a person, an org's member, or an agent); null if unknown. */
-  readonly creatorId: number | null;
-  /** Its chain, creator first. */
-  readonly chain: readonly number[];
-  /** Its live session's state and goal; null when none is live. */
-  readonly session: {
-    readonly state: SessionState;
-    readonly goal: SessionGoal | null;
-  } | null;
-  /** Its budget is spent: nothing reaches it until it's funded. */
-  readonly exhausted: boolean;
-  /** The viewer is its person owner or in its chain: they may start and fund it. */
-  readonly manage: boolean;
-}
 
 /** POST /session/undo. */
 interface SessionUndoBody {
