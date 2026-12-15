@@ -123,6 +123,8 @@ interface ReceiveCommit {
   readonly bypass: readonly string[];
   readonly scopes: readonly PathScope[];
   readonly outcome: ReceiveOutcome;
+  /** The push's `-o session=`, validated and normalized by RepoService; null without one. */
+  readonly session: string | null;
 }
 
 /**

@@ -54,6 +54,8 @@ import {
 import { commandList, nativeHead } from "./framing.ts";
 import { packKey, readWhole, validPackKey } from "./packstore.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
+import { StartOnce, type StartPlan } from "./container-start.ts";
+import { HEALTH_WAITS_MS } from "./routes.ts";
 
 /** Where the engine listens inside the container (Dockerfile: --listen 0.0.0.0:8080). */
 const PORT = 8080;
@@ -227,7 +229,7 @@ const PURPOSES: Readonly<Record<string, readonly Purpose[]>> = {
 };
 
 export class EngineDomain extends DurableObject<EngineEnv> {
-  private starting: Promise<void> | null = null;
+  private readonly starts = new StartOnce();
   /** Requests in flight, and a stop waiting for them (engine-size.ts). */
   private readonly quiesce = new Quiesce();
   private stopping: Promise<void> | null = null;
@@ -338,8 +340,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * POST /code/archive {commit, format, prefix, head?}: the Container builds the archive into R2
    * under `tmp/` (or names the one it built for this tree and prefix), and this streams it back,
    * with its length (the gateway's archive.ts). Its object gone (tmp/ expired), it is built once
-   * more (`force`). With `head`, only its size: no body. At most 2 Container calls and 3 R2 calls
-   * (a head each, and the get).
+   * more (`force`). With `head`, only its size: no body. At most 2 forwarded Container calls (each
+   * with its packs to forget, and a start: routes.ts FORWARD) and 3 R2 calls (a head each, and the
+   * get).
    */
   private async archive(
     v: Verified,
@@ -625,12 +628,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (c.running && outgrown(this.running(), size)) this.stop(c);
     // A stop in progress (a restart): wait for it, and start the next container after it.
     while (this.stopping !== null) await this.stopping;
-    if (!c.running) this.starting = null;
-    this.starting ??= this.start(c).catch((e: unknown) => {
-      this.starting = null;
-      throw e;
-    });
-    await this.starting;
+    // One start, however many calls arrive while the engine comes up (container-start.ts).
+    await this.starts.ready(c, this.plan(c));
     this.quiesce.begin();
     let res: Response;
     try {
@@ -694,48 +693,49 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     });
   }
 
-  private async start(c: Container): Promise<void> {
+  /** How this repository's engine starts: sized by its objects and bytes (engine-size.ts). */
+  private plan(c: Container): StartPlan<Fetcher> {
     const secrets = engineSecrets(this.env.SERVICE_KEYS);
-    if (!c.running) {
+    return {
+      name: "EngineDomain",
+      host: EGRESS_HOST,
       // The Container's only way out: EngineEgress, with this repository in its props.
-      const egress: unknown = Reflect.get(this.ctx.exports, "EngineEgress");
-      const repo = this.ctx.id.name;
-      const fetcher: unknown =
-        typeof egress === "function"
-          ? Reflect.apply(egress, undefined, [{ props: { repo } }])
-          : egress;
-      if (!isFetcher(fetcher))
-        throw new Error("EngineDomain: no EngineEgress in ctx.exports");
-      await c.interceptOutboundHttp(EGRESS_HOST, fetcher);
-      const image = c.images.engine;
-      // Sized by the repository's objects and bytes (engine-size.ts); the largest when unknown.
-      const cls = classFor(this.size(), engineClasses(this.env));
-      this.ctx.storage.kv.put("instance", cls.instance);
-      this.ctx.storage.kv.put("ingested", 0);
-      c.start({
-        ...(image !== undefined ? { image } : {}),
-        instance: cls.instance,
-        enableInternet: false,
-        // Keys derived from the engine's own ring, never the ring: the Container parses anyone's
-        // packs (egress-auth.ts). Its calls out carry each call's egress token instead.
-        env: {
-          GITHOST_ENGINE_SECRET: await engineInbound(secrets),
-          GITHOST_PROXY_KEY: await engineProxyKey(secrets),
-        },
-      });
-      await c.setInactivityTimeout(engineIdleMs(this.env));
-    }
-    // Ready when the engine answers /health.
-    for (let i = 0; i < 300; i++) {
-      try {
-        const r = await c.getTcpPort(PORT).fetch("http://engine/health");
-        if (r.ok) return;
-      } catch {
-        // not listening yet
-      }
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    throw new Error("EngineDomain: container did not become healthy");
+      egress: () => {
+        const egress: unknown = Reflect.get(this.ctx.exports, "EngineEgress");
+        const repo = this.ctx.id.name;
+        const fetcher: unknown =
+          typeof egress === "function"
+            ? Reflect.apply(egress, undefined, [{ props: { repo } }])
+            : egress;
+        if (!isFetcher(fetcher))
+          throw new Error("EngineDomain: no EngineEgress in ctx.exports");
+        return fetcher;
+      },
+      options: async () => {
+        const image = c.images.engine;
+        // The largest class when the size is unknown.
+        const cls = classFor(this.size(), engineClasses(this.env));
+        this.ctx.storage.kv.put("instance", cls.instance);
+        this.ctx.storage.kv.put("ingested", 0);
+        return {
+          ...(image !== undefined ? { image } : {}),
+          instance: cls.instance,
+          enableInternet: false,
+          // Keys derived from the engine's own ring, never the ring: the Container parses anyone's
+          // packs (egress-auth.ts). Its calls out carry each call's egress token instead.
+          env: {
+            GITHOST_ENGINE_SECRET: await engineInbound(secrets),
+            GITHOST_PROXY_KEY: await engineProxyKey(secrets),
+          },
+        };
+      },
+      idleMs: engineIdleMs(this.env),
+      healthy: async () =>
+        (await c.getTcpPort(PORT).fetch("http://engine/health")).ok,
+      // A fixed number of asks, further apart each time, so the subrequests are bounded whatever
+      // the start takes.
+      waitsMs: HEALTH_WAITS_MS,
+    };
   }
 
   /**
@@ -792,7 +792,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       if (timer !== null) clearTimeout(timer);
       this.go = null;
       this.quiesce.reset();
-      this.starting = null;
+      this.starts.forget();
       void c
         .destroy()
         .catch(() => {})

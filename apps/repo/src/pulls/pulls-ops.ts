@@ -841,6 +841,7 @@ function writeComments(
   const { sql } = access.context;
   comments.forEach((c, i) => {
     const inReplyTo = c.inReplyTo ?? null;
+    let at = c;
     if (inReplyTo !== null) {
       const parent = PullsSql.selectReviewCommentRow(sql, inReplyTo);
       if (
@@ -849,6 +850,22 @@ function writeComments(
         parent.deletedAt !== null
       )
         invalid("in_reply_to names no comment on this pull request");
+      // A reply sits where the comment it answers does, as GitHub's does: a path or line given
+      // with it is ignored.
+      at = {
+        ...c,
+        path: parent.path,
+        line: parent.line ?? parent.originalLine,
+        side: parent.side === "LEFT" ? "LEFT" : "RIGHT",
+        startLine: parent.startLine ?? undefined,
+        startSide:
+          parent.startSide === null
+            ? undefined
+            : parent.startSide === "LEFT"
+              ? "LEFT"
+              : "RIGHT",
+        diffHunk: parent.diffHunk,
+      };
     }
     const commentId = ids[i] ?? PullsSql.nextId(sql, "review-comment");
     PullsSql.insertReviewComment(sql, {
@@ -858,13 +875,13 @@ function writeComments(
       author: acting.actor,
       authorRelation: acting.relation,
       body: IssuesOps.checkBody(c.body),
-      path: c.path,
-      line: c.line,
-      side: c.side ?? "RIGHT",
-      startLine: c.startLine ?? null,
-      startSide: c.startSide ?? null,
+      path: at.path,
+      line: at.line,
+      side: at.side ?? "RIGHT",
+      startLine: at.startLine ?? null,
+      startSide: at.startSide ?? null,
       commitOid,
-      diffHunk: c.diffHunk ?? "",
+      diffHunk: at.diffHunk ?? "",
       inReplyTo,
       at: now,
     });
@@ -873,7 +890,7 @@ function writeComments(
       acting,
       "pulls.review_comment_created",
       { kind: "review-comment", id: String(commentId) },
-      { pull: number, path: c.path, line: c.line, inReplyTo },
+      { pull: number, path: at.path, line: at.line, inReplyTo },
       now,
     );
   });

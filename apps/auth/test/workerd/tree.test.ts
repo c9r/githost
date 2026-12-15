@@ -347,3 +347,44 @@ describe("an organization's agent", () => {
     ).toBe(202);
   });
 });
+
+describe("an organization's agents, by creator", () => {
+  it("are listed to the member who made them, and to no one else", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    for (const account of ["org", "stranger"] as const)
+      expect((await construct(account)).status).toBe(201);
+    const made = await call(stubOf("org"), "person", "POST", "/agents", {
+      name: "deployer",
+      displayName: null,
+      budget: null,
+      grant: null,
+    });
+    expect(made.status).toBe(201);
+
+    const own = await call(
+      stubOf("org"),
+      "person",
+      "GET",
+      "/agents?creator=" + String(ACCOUNTS.person),
+    );
+    expect(own.status).toBe(200);
+    expect(field(own.body, "total")).toBe(1);
+    const agents = field(own.body, "agents");
+    expect(Array.isArray(agents) ? agents.length : 0).toBe(1);
+
+    // Not the whole list, and not another creator's.
+    expect((await call(stubOf("org"), "person", "GET", "/agents")).status).toBe(
+      403,
+    );
+    expect(
+      (
+        await call(
+          stubOf("org"),
+          "stranger",
+          "GET",
+          "/agents?creator=" + String(ACCOUNTS.person),
+        )
+      ).status,
+    ).toBe(403);
+  });
+});
