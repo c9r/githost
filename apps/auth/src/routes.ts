@@ -690,28 +690,28 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "POST",
     path: "/signin/:provider",
     shed: "address",
-    subrequests: 0,
-    redirects: ["/signin"],
+    subrequests: 2,
+    redirects: ["/signin", "/settings/sign-in"],
     summary:
-      "Start a sign-in (github, google, oidc; web's sign-in page posts here with `next`): seals the flow state in a cookie and redirects to the provider, or to /signin?error=<code>.",
+      "Start a sign-in (github, google, oidc; web's sign-in page posts here with `next`), or a link (`intent=link`, from /settings/sign-in, signed in: the session at its account, 1): OIDC discovery when not cached (1), the flow state sealed in a cookie, and the browser to the provider, or to /signin?error=<code>. A provider that's off answers 404.",
   },
   {
     method: "GET",
     path: "/signin/:provider/callback",
     shed: "address",
-    subrequests: 4,
-    redirects: ["/signin", "/join", "/join/refused"],
+    subrequests: 6,
+    redirects: ["/signin", "/join", "/join/refused", "/settings/sign-in"],
     summary:
-      "The provider's return: the code exchange and the user (2), the identity in signin (1), the account's session (1). Sets the session cookie and redirects to `next`; someone new goes to /join with a sealed pending-join cookie; refused by the join policy, /join/refused; a failure, /signin?error=<code>.",
+      "The provider's return: the code exchange and the user (≤ 4: GitHub's token, user and emails; OIDC's token, discovery and JWKS), the identity in signin (1), the account's session (1). Sets the session cookie and redirects to `next`; someone new goes to /join with a sealed pending-join cookie; refused by the join policy, /join/refused; a link adds the identity (the session, 1; signin, 1) and goes back to /settings/sign-in; a failure, /signin?error=<code>.",
   },
   {
     method: "POST",
     path: "/signin/join",
     shed: "address",
-    subrequests: 4,
-    redirects: ["/join"],
+    subrequests: 5,
+    redirects: ["/join", "/join/refused", "/signin"],
     summary:
-      "web's join page posts the chosen login and name with the pending-join cookie: the directory claim (D1), the account's POST /, the identity and invite (one signin batch), the session. Sets the session cookie and redirects to `next`, or back to /join?error=<code>.",
+      "web's join page posts the chosen login with the pending-join cookie: the admission again (signin, 1), the directory claim (D1), the identity and invite (one signin batch), the account's POST /, the session. Sets the session cookie and redirects to `next`, or back to /join?error=<code>. A join that stopped after the identity is finished by the next attempt.",
   },
   {
     method: "POST",

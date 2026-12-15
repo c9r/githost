@@ -1,0 +1,694 @@
+// The browser's side of signing in (routes.ts PUBLIC_ROUTES), on the apex by Cloudflare route, so
+// auth's cookies are the apex's. auth renders no HTML: each route answers a 303 to a provider or to
+// one of web's pages.
+//
+//   POST /signin/:provider            a start: the flow (state, nonce, PKCE verifier, intent, next)
+//                                     sealed into a cookie, and the browser to the provider
+//   GET  /signin/:provider/callback   the provider's answer: the state checked against the cookie,
+//                                     the code exchanged, then a session, a link, or /join
+//   POST /signin/join                 a new person's chosen login: the account made, then a session
+//   POST /signin/out                  the session ended, and its cookie
+//
+// Intents: "signin", and "link" (a signed-in person adds an identity, from /settings/sign-in).
+// Subrequests are fixed: a start ≤ 2 (OIDC discovery; the session, to link), a callback ≤ 6 (the
+// provider ≤ 4, then the identity in signin and the account's session, or the link's session and
+// identity), a join ≤ 5 (signin's admission, the directory's claim, the identity, the account's
+// POST /, its session), a sign-out 1.
+import * as AccountClient from "../account/account-client.ts";
+import type * as Account from "../account/account.ts";
+import { validLogin } from "../account/names.ts";
+import type { Env } from "../cloudflare.ts";
+import * as Credential from "../credential/credential.ts";
+import * as CredentialClient from "../credential/credential-client.ts";
+import type * as Service from "../service/service.ts";
+import { signService } from "../sign.ts";
+import { Conflict, reads } from "@githost/directory/d1";
+import { createAccount } from "@githost/directory/accounts";
+import { accountsByIds } from "@githost/directory/read";
+import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
+import { HttpError } from "@githost/lib/http-error";
+import * as Oidc from "./oidc.ts";
+import * as Providers from "./providers.ts";
+import { randomToken, seal, sha256b64url, unseal } from "./seal.ts";
+import * as SignInOps from "./signin-ops.ts";
+
+const FLOW_COOKIE = "githost_signin";
+const JOIN_COOKIE = "githost_join";
+const SESSION_COOKIE = "githost_session";
+/** A sign-in at the provider must finish within this. */
+const FLOW_MS = 10 * 60_000;
+/** Choosing a login must finish within this. */
+const JOIN_MS = 15 * 60_000;
+/** The most a form body may be. */
+const MAX_FORM = 10_000;
+/** The most a provider's code may be. */
+const MAX_CODE = 2000;
+
+type Intent = "signin" | "link";
+
+/** A sign-in between its start and its callback, as sealed. */
+interface Flow {
+  readonly provider: Service.Provider;
+  readonly state: string;
+  readonly nonce: string;
+  readonly verifier: string;
+  readonly intent: Intent;
+  /** link: the signed-in person the identity is for; null otherwise. */
+  readonly accountId: number | null;
+  readonly next: string;
+}
+
+/** A new person between the callback and choosing a login, as sealed. */
+interface Pending {
+  readonly external: SignInOps.External;
+  readonly next: string;
+}
+
+/** What every route here is handed. */
+interface FlowAccess {
+  readonly env: Env;
+  readonly rid: string;
+  readonly now: number;
+}
+
+// ---- where the browser goes
+
+/** The public origin, without a trailing slash. */
+const originOf = (env: Env): string => env.PUBLIC_ORIGIN.replace(/\/+$/, "");
+const https = (origin: string): boolean => origin.startsWith("https:");
+
+// C0 controls, DEL and the backslash: browsers drop or rewrite them, so "/\t/evil" would be "//evil".
+const CONTROL_OR_BACKSLASH = new RegExp(
+  "[" +
+    String.fromCharCode(0) +
+    "-" +
+    String.fromCharCode(0x1f) +
+    String.fromCharCode(0x7f) +
+    "\\\\]",
+);
+
+/** Where to go after signing in: a path on this site, or "/". */
+function safeNext(value: string | null): string {
+  if (
+    value === null ||
+    value.length > 2000 ||
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    CONTROL_OR_BACKSLASH.test(value)
+  )
+    return "/";
+  try {
+    const base = "https://githost.invalid";
+    return new URL(value, base).origin === base ? value : "/";
+  } catch {
+    return "/";
+  }
+}
+
+function redirect(to: string, cookies: readonly string[] = []): Response {
+  const headers = new Headers({
+    Location: to,
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+  });
+  for (const c of cookies) headers.append("Set-Cookie", c);
+  return new Response(null, { status: 303, headers });
+}
+
+/** Where each intent's errors are shown. */
+const errorPage = (intent: Intent, code: Service.SignInError): string =>
+  (intent === "link" ? "/settings/sign-in" : "/signin") +
+  "?error=" +
+  encodeURIComponent(code);
+
+// ---- cookies: over https each is __Host- (Secure, Path=/, no Domain: no other host can set or
+// shadow it); plain http (local development) keeps the plain name, and the flow's stay on /signin.
+
+const cookieName = (name: string, origin: string): string =>
+  https(origin) ? "__Host-" + name : name;
+
+function setCookie(
+  name: string,
+  value: string,
+  origin: string,
+  maxAgeS: number,
+  path = "/signin",
+): string {
+  return (
+    cookieName(name, origin) +
+    "=" +
+    value +
+    "; HttpOnly; SameSite=Lax; Path=" +
+    (https(origin) ? "/" : path) +
+    "; Max-Age=" +
+    String(Math.max(0, Math.floor(maxAgeS))) +
+    (https(origin) ? "; Secure" : "")
+  );
+}
+
+const clearCookie = (name: string, origin: string, path = "/signin"): string =>
+  setCookie(name, "", origin, 0, path);
+
+function readCookie(
+  request: Request,
+  name: string,
+  origin: string,
+): string | undefined {
+  const want = cookieName(name, origin);
+  for (const part of (request.headers.get("Cookie") ?? "").split(";")) {
+    const at = part.indexOf("=");
+    if (at > 0 && part.slice(0, at).trim() === want)
+      return part.slice(at + 1).trim();
+  }
+  return undefined;
+}
+
+const sessionCookie = (
+  opened: Credential.SessionOpened,
+  origin: string,
+  now: number,
+): string =>
+  setCookie(
+    SESSION_COOKIE,
+    opened.session,
+    origin,
+    (opened.expiresAt - now) / 1000,
+    "/",
+  );
+
+// ---- requests
+
+/** POSTs come from our own pages only: a page on another site can't start a flow as you. */
+function sameOrigin(request: Request, origin: string): boolean {
+  const from = request.headers.get("Origin") ?? "";
+  if (from !== "") return from === origin;
+  const site = request.headers.get("Sec-Fetch-Site") ?? "";
+  if (site !== "") return site !== "cross-site";
+  // Neither header (old browsers): the Referer must be ours.
+  const referer = request.headers.get("Referer") ?? "";
+  try {
+    return referer !== "" && new URL(referer).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+async function form(request: Request): Promise<URLSearchParams> {
+  const type = request.headers.get("Content-Type") ?? "";
+  if (!type.startsWith("application/x-www-form-urlencoded"))
+    return new URLSearchParams();
+  const body = await request.text();
+  return new URLSearchParams(body.length > MAX_FORM ? "" : body);
+}
+
+/** Constant-time string comparison. */
+function same(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/**
+ * The person signed in with this request's session cookie, verified at their account (1
+ * subrequest); undefined for no cookie, a cookie that doesn't verify, or one that isn't a person's
+ * web session.
+ */
+async function sessionPerson(
+  access: FlowAccess,
+  request: Request,
+): Promise<Credential.Principal | undefined> {
+  const token = readCookie(request, SESSION_COOKIE, originOf(access.env));
+  const parsed = token === undefined ? null : Credential.verifiable(token);
+  if (token === undefined || parsed === null) return undefined;
+  try {
+    const verified = await CredentialClient.verifyCredential(
+      { AccountDomain: access.env.AccountDomain, token },
+      { accountId: parsed.accountId },
+      { aud: ["auth"], rid: access.rid, meter: null },
+    );
+    return verified.kind === "s" && verified.principal.type === "User"
+      ? verified.principal
+      : undefined;
+  } catch (error) {
+    if (error instanceof HttpError && error.status < 500) return undefined;
+    throw error;
+  }
+}
+
+/** A web session at the person's account (1 subrequest); undefined when it can't sign in. */
+async function openSession(
+  access: FlowAccess,
+  ref: Account.Ref,
+): Promise<Credential.SessionOpened | undefined> {
+  const token = await signService({
+    keys: access.env.SERVICE_KEYS,
+    purpose: "sign-in",
+    aud: ["auth"],
+    acting: { for: ref.accountId },
+    rid: access.rid,
+  });
+  try {
+    return await CredentialClient.openOidcSession(
+      { AccountDomain: access.env.AccountDomain, token },
+      ref,
+    );
+  } catch (error) {
+    if (error instanceof HttpError && error.status < 500) return undefined;
+    throw error;
+  }
+}
+
+// ---- seals
+
+function parseFlow(value: Readonly<Record<string, unknown>>): Flow | undefined {
+  const { provider, state, nonce, verifier, intent, accountId, next } = value;
+  const id = Providers.PROVIDERS.find((p) => p === provider);
+  if (
+    id === undefined ||
+    typeof state !== "string" ||
+    typeof nonce !== "string" ||
+    typeof verifier !== "string" ||
+    (intent !== "signin" && intent !== "link") ||
+    (accountId !== null && typeof accountId !== "number") ||
+    typeof next !== "string"
+  )
+    return undefined;
+  return { provider: id, state, nonce, verifier, intent, accountId, next };
+}
+
+const strings = (value: unknown): string[] | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  const items: unknown[] = value;
+  return items.every((v) => typeof v === "string")
+    ? items.flatMap((v) => (typeof v === "string" ? [v] : []))
+    : undefined;
+};
+
+function parsePending(
+  value: Readonly<Record<string, unknown>>,
+): Pending | undefined {
+  const { external, next } = value;
+  if (
+    typeof external !== "object" ||
+    external === null ||
+    typeof next !== "string"
+  )
+    return undefined;
+  const get = (key: string): unknown => Reflect.get(external, key);
+  const provider = Providers.PROVIDERS.find((p) => p === get("provider"));
+  const issuer = get("issuer");
+  const subject = get("subject");
+  const email = get("email");
+  const emails = strings(get("emails"));
+  const name = get("name");
+  const suggest = get("suggest");
+  if (
+    provider === undefined ||
+    typeof issuer !== "string" ||
+    typeof subject !== "string" ||
+    (email !== null && typeof email !== "string") ||
+    emails === undefined ||
+    typeof name !== "string" ||
+    typeof suggest !== "string"
+  )
+    return undefined;
+  return {
+    external: { provider, issuer, subject, email, emails, name, suggest },
+    next,
+  };
+}
+
+// ---- pages a new person sees
+
+/** Who the provider says this is, to show back to them: the verified email, else the provider's name for them. */
+const shownAs = (external: SignInOps.External): string =>
+  (external.email ?? external.emails[0] ?? external.suggest).slice(0, 254);
+
+/** The refusal page, naming the address refused (someone with several accounts knows which to switch). */
+function refusedUrl(
+  reason: SignInOps.Refusal,
+  external: SignInOps.External,
+): string {
+  const q = new URLSearchParams({ reason, provider: external.provider });
+  const as =
+    reason === "email_unverified"
+      ? external.suggest.slice(0, 254)
+      : shownAs(external);
+  if (as !== "") q.set("as", as);
+  return "/join/refused?" + q.toString();
+}
+
+/** The join page: the login suggested or typed, who they signed in as, and an error if any. */
+function joinUrl(
+  external: SignInOps.External,
+  login: string,
+  error: Service.JoinError | null,
+): string {
+  const q = new URLSearchParams({ provider: external.provider });
+  if (login !== "") q.set("login", login.slice(0, 39));
+  const as = shownAs(external);
+  if (as !== "") q.set("as", as);
+  if (error !== null) q.set("error", error);
+  return "/join?" + q.toString();
+}
+
+/** A valid login made from what the provider suggests, or "" (the person types one). */
+function suggestLogin(suggest: string): string {
+  const login = suggest
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/^[^A-Za-z0-9]+/, "")
+    .slice(0, 39)
+    .replace(/[._-]+$/, "");
+  return validLogin(login) ? login : "";
+}
+
+// ---- the routes
+
+/** POST /signin/:provider: start a sign-in, or a link. */
+async function start(
+  access: FlowAccess,
+  request: Request,
+  provider: Providers.Provider,
+): Promise<Response> {
+  const { env, now } = access;
+  const origin = originOf(env);
+  const fields = await form(request);
+  const intent: Intent = fields.get("intent") === "link" ? "link" : "signin";
+  const next = safeNext(fields.get("next"));
+  if (!sameOrigin(request, origin))
+    return redirect(errorPage(intent, "cross_site"));
+  let accountId: number | null = null;
+  if (intent === "link") {
+    const person = await sessionPerson(access, request);
+    if (person === undefined)
+      return redirect(
+        "/signin?next=" + encodeURIComponent("/settings/sign-in"),
+      );
+    accountId = person.accountId;
+  }
+  const flow: Flow = {
+    provider: provider.provider,
+    state: randomToken(),
+    nonce: randomToken(),
+    verifier: randomToken(),
+    intent,
+    accountId,
+    next,
+  };
+  let to: string;
+  try {
+    to = await Oidc.authorizeUrl(provider, {
+      redirectUri: Providers.callbackUrl(origin, provider.provider),
+      state: flow.state,
+      nonce: flow.nonce,
+      challenge: await sha256b64url(flow.verifier),
+      now,
+    });
+  } catch (error) {
+    if (!(error instanceof Oidc.SignInError)) throw error;
+    console.warn("signin " + provider.provider + ": " + error.message);
+    return redirect(errorPage(intent, "provider"));
+  }
+  return redirect(to, [
+    setCookie(
+      FLOW_COOKIE,
+      await seal(env.AUTH_SEAL_KEYS, "flow", { ...flow }, FLOW_MS, now),
+      origin,
+      FLOW_MS / 1000,
+    ),
+  ]);
+}
+
+/** GET /signin/:provider/callback: the provider's answer. */
+async function callback(
+  access: FlowAccess,
+  request: Request,
+  provider: Providers.Provider,
+): Promise<Response> {
+  const { env, now } = access;
+  const origin = originOf(env);
+  const q = new URL(request.url).searchParams;
+  // The flow cookie is single-use: cleared whatever happens next.
+  const done = clearCookie(FLOW_COOKIE, origin);
+  const sealed = await unseal(
+    env.AUTH_SEAL_KEYS,
+    "flow",
+    readCookie(request, FLOW_COOKIE, origin),
+    now,
+  );
+  const flow = sealed === undefined ? undefined : parseFlow(sealed);
+  const state = q.get("state") ?? "";
+  if (
+    flow === undefined ||
+    flow.provider !== provider.provider ||
+    state === "" ||
+    !same(state, flow.state)
+  )
+    return redirect(errorPage("signin", "state"), [done]);
+  const { intent } = flow;
+  const error = q.get("error") ?? "";
+  if (error !== "")
+    return redirect(
+      errorPage(intent, error === "access_denied" ? "denied" : "provider"),
+      [done],
+    );
+  const code = q.get("code") ?? "";
+  if (code === "" || code.length > MAX_CODE)
+    return redirect(errorPage(intent, "code"), [done]);
+
+  let external: SignInOps.External;
+  try {
+    external = await Oidc.finish(provider, {
+      code,
+      redirectUri: Providers.callbackUrl(origin, provider.provider),
+      verifier: flow.verifier,
+      nonce: flow.nonce,
+      now,
+    });
+  } catch (failure) {
+    if (!(failure instanceof Oidc.SignInError)) throw failure;
+    console.warn("signin " + provider.provider + ": " + failure.message);
+    return redirect(errorPage(intent, failure.code), [done]);
+  }
+
+  const signin = reads(env.signin);
+  if (intent === "link") {
+    const person = await sessionPerson(access, request);
+    if (person === undefined || person.accountId !== flow.accountId)
+      return redirect(errorPage("link", "session"), [done]);
+    const refused = await SignInOps.link(
+      signin,
+      person.accountId,
+      external,
+      now,
+    );
+    return redirect(
+      refused === null
+        ? "/settings/sign-in?linked=" + provider.provider
+        : errorPage("link", refused),
+      [done],
+    );
+  }
+
+  const accountId = await SignInOps.lookup(signin, external, now);
+  if (accountId !== undefined) {
+    const opened = await openSession(access, { accountId });
+    if (opened === undefined)
+      return redirect(errorPage("signin", "account"), [done]);
+    return redirect(flow.next, [done, sessionCookie(opened, origin, now)]);
+  }
+  const admission = await SignInOps.admit(signin, external, false);
+  if (!admission.ok)
+    return redirect(refusedUrl(admission.reason, external), [done]);
+  // Someone new: they choose a login, then join. Only what joining needs, bounded so the cookie
+  // stays well under browsers' 4 KB.
+  const pending: Pending = {
+    external: {
+      ...external,
+      name: external.name.slice(0, 100),
+      suggest: external.suggest.slice(0, 39),
+      emails: external.emails.slice(0, 5),
+    },
+    next: flow.next,
+  };
+  return redirect(joinUrl(external, suggestLogin(external.suggest), null), [
+    done,
+    setCookie(
+      JOIN_COOKIE,
+      await seal(env.AUTH_SEAL_KEYS, "join", { ...pending }, JOIN_MS, now),
+      origin,
+      JOIN_MS / 1000,
+    ),
+  ]);
+}
+
+/** Make the person's account at its object (1 subrequest); one already made is taken as done. */
+async function construct(
+  access: FlowAccess,
+  body: Extract<Account.CreateBody, { type: "User" }>,
+): Promise<void> {
+  const token = await signService({
+    keys: access.env.SERVICE_KEYS,
+    purpose: "create",
+    aud: ["auth"],
+    acting: { for: body.accountId },
+    rid: access.rid,
+  });
+  try {
+    await AccountClient.createAccount(
+      { AccountDomain: access.env.AccountDomain, token },
+      { accountId: body.accountId },
+      body,
+    );
+  } catch (error) {
+    if (!(
+      error instanceof HttpError &&
+      error.status === 409 &&
+      error.type === "constructed"
+    ))
+      throw error;
+  }
+}
+
+/**
+ * POST /signin/join: a new person's chosen login. The order is the directory's claim, the identity
+ * (with the invitation used), then the account: a join that stopped after the identity is finished
+ * by the next attempt, which finds the identity linked and makes the account it names.
+ */
+async function join(access: FlowAccess, request: Request): Promise<Response> {
+  const { env, now } = access;
+  const origin = originOf(env);
+  const sealed = await unseal(
+    env.AUTH_SEAL_KEYS,
+    "join",
+    readCookie(request, JOIN_COOKIE, origin),
+    now,
+  );
+  const pending = sealed === undefined ? undefined : parsePending(sealed);
+  if (pending === undefined) return redirect(errorPage("signin", "expired"));
+  if (!sameOrigin(request, origin))
+    return redirect(errorPage("signin", "cross_site"));
+  const { external } = pending;
+  const fields = await form(request);
+  const login = (fields.get("login") ?? "").trim();
+  if (!validLogin(login)) return redirect(joinUrl(external, login, "invalid"));
+  const done = clearCookie(JOIN_COOKIE, origin);
+  const signin = reads(env.signin);
+  const directory = {
+    reads: reads(env.directory),
+    expected: DIRECTORY_MIGRATIONS.length,
+  };
+  const name = external.name.slice(0, 200);
+
+  const admission = await SignInOps.admit(signin, external, false);
+  if (admission.linked !== undefined) {
+    // A join that got as far as the identity (a double submit, or one that stopped): finish it.
+    const accounts = await accountsByIds(directory.reads, [admission.linked]);
+    const made = accounts.get(admission.linked);
+    if (made === undefined || made.type !== "User")
+      return redirect(errorPage("signin", "account"), [done]);
+    await construct(access, {
+      accountId: made.id,
+      login: made.login,
+      type: "User",
+      name,
+    });
+    return await signedIn(access, made.id, pending.next, done);
+  }
+  if (!admission.ok)
+    return redirect(refusedUrl(admission.reason, external), [done]);
+
+  let accountId: number;
+  try {
+    accountId = (await createAccount(directory, { login, type: "User" }, now))
+      .id;
+  } catch (error) {
+    if (error instanceof Conflict)
+      return redirect(joinUrl(external, login, "taken"));
+    throw error;
+  }
+  const linked = await SignInOps.joinIdentity(
+    signin,
+    accountId,
+    external,
+    admission.invite,
+    now,
+  );
+  // The identity became someone else's meanwhile; the login just claimed stays unused.
+  if (linked !== null) return redirect(errorPage("signin", "linked"), [done]);
+  await construct(access, { accountId, login, type: "User", name });
+  return await signedIn(access, accountId, pending.next, done);
+}
+
+/** The session at a just-made account, and the browser on to `next`. */
+async function signedIn(
+  access: FlowAccess,
+  accountId: number,
+  next: string,
+  done: string,
+): Promise<Response> {
+  const opened = await openSession(access, { accountId });
+  if (opened === undefined)
+    return redirect(errorPage("signin", "account"), [done]);
+  return redirect(next, [
+    done,
+    sessionCookie(opened, originOf(access.env), access.now),
+  ]);
+}
+
+/** POST /signin/out: end the session at its account, and clear its cookie. */
+async function signOut(
+  access: FlowAccess,
+  request: Request,
+): Promise<Response> {
+  const { env } = access;
+  const origin = originOf(env);
+  const fields = await form(request);
+  const next = safeNext(fields.get("next"));
+  if (!sameOrigin(request, origin))
+    return redirect(errorPage("signin", "cross_site"));
+  const cleared = clearCookie(SESSION_COOKIE, origin, "/");
+  const token = readCookie(request, SESSION_COOKIE, origin);
+  const parsed = token === undefined ? null : Credential.verifiable(token);
+  if (token !== undefined && parsed !== null)
+    try {
+      await CredentialClient.endSession(
+        { AccountDomain: env.AccountDomain, token },
+        { accountId: parsed.accountId },
+      );
+    } catch (error) {
+      // A session that's gone already is signed out.
+      if (!(error instanceof HttpError && error.status < 500)) throw error;
+    }
+  return redirect(next, [cleared]);
+}
+
+/** A provider path segment that's on, or 404. */
+function providerOf(env: Env, segment: string): Providers.Provider {
+  const provider = Providers.resolveSegment(env, segment);
+  if (provider === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  return provider;
+}
+
+export type { FlowAccess };
+export {
+  FLOW_COOKIE,
+  JOIN_COOKIE,
+  SESSION_COOKIE,
+  callback,
+  join,
+  providerOf,
+  redirect,
+  safeNext,
+  signOut,
+  start,
+  suggestLogin,
+};
