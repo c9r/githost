@@ -131,6 +131,17 @@ interface RepoTransfer {
   readonly reason: "user" | "retire";
 }
 
+/** Why a ref moved (the gateway's ref_log `reason`). */
+type RepoRefReason =
+  | "push"
+  | "merge"
+  | "review"
+  | "release"
+  | "fork"
+  | "suggestion"
+  | "bypass"
+  | "queue";
+
 /** One entry of the ref log: GET /log, acceptance's attributed record of ref updates. */
 interface RepoRefUpdate {
   readonly seq: number;
@@ -140,6 +151,13 @@ interface RepoRefUpdate {
   readonly new: Oid;
   /** null for an update made for no one (a scheduled job's). */
   readonly by: RepoActor | null;
+  /** Whether a person or an agent made it. */
+  readonly kind: "user" | "agent";
+  readonly reason: RepoRefReason;
+  /** The push's validated `-o session=` URL (provenance), else null. */
+  readonly session: string | null;
+  /** An agent's chain, creator first, ending at a person; [] for a person. */
+  readonly chain: readonly AccountId[];
   readonly at: Millis;
 }
 
@@ -240,6 +258,7 @@ export type {
   RepoEdit as Edit,
   RepoTransfer as Transfer,
   RepoRefUpdate as RefUpdate,
+  RepoRefReason as RefReason,
   RepoErrorType as ErrorType,
   RepoError as Error,
   RepoFieldError as FieldError,

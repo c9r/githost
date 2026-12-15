@@ -1,11 +1,13 @@
 // The refs aspect: the atomic compare-and-swap a push runs, and the attributed log acceptance reads.
-import { env, runInDurableObject } from "cloudflare:test";
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import * as RefsSql from "../src/refs/refs-sql.ts";
+import type * as Refs from "../src/refs/refs.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -18,7 +20,19 @@ const A = "a".repeat(40);
 const B = "b".repeat(40);
 const C = "c".repeat(40);
 
-async function fresh(name: string): Promise<DurableObjectStub<RepoDomain>> {
+/** A push's provenance, as the receive path records it. */
+const pushBy = (accountId: number, ownerId: number | null): Refs.Write => ({
+  by: { accountId, ownerId },
+  kind: ownerId === null ? "user" : "agent",
+  reason: "push",
+  session: null,
+  chain: ownerId === null ? [] : [ownerId],
+});
+
+async function fresh(
+  name: string,
+  visibility: Repo.Visibility = "private",
+): Promise<DurableObjectStub<RepoDomain>> {
   const stub = env.RepoDomain.getByName(name) as DurableObjectStub<RepoDomain>;
   const seal = await testSeal({
     iss: "repo",
@@ -37,7 +51,7 @@ async function fresh(name: string): Promise<DurableObjectStub<RepoDomain>> {
       ownerId: 11,
       tenantId: 11,
       name,
-      visibility: "private",
+      visibility,
     }),
   });
   expect(response.status).toBe(201);
@@ -51,7 +65,7 @@ describe("refs", () => {
       stub,
       (_instance: RepoDomain, state: DurableObjectState) => {
         const sql = state.storage.sql;
-        const by = { accountId: 7, ownerId: 11 };
+        const by = pushBy(7, 11);
         expect(
           RefsSql.apply(
             sql,
@@ -78,7 +92,7 @@ describe("refs", () => {
         RefsSql.apply(
           sql,
           [{ name: "refs/heads/main", old: A, new: ZERO_OID }],
-          null,
+          { ...pushBy(11, null), by: null, reason: "bypass" },
           3,
         );
         expect(RefsSql.select(sql, "refs/heads/main")).toBeUndefined();
@@ -95,13 +109,13 @@ describe("refs", () => {
         RefsSql.apply(
           sql,
           [{ name: "refs/heads/main", old: ZERO_OID, new: A }],
-          { accountId: 7, ownerId: 11 },
+          pushBy(7, 11),
           1,
         );
         RefsSql.apply(
           sql,
           [{ name: "refs/heads/main", old: A, new: B }],
-          { accountId: 8, ownerId: null },
+          pushBy(8, null),
           2,
         );
       },
@@ -113,7 +127,7 @@ describe("refs", () => {
         sub: { kind: "service", purpose, for: null },
         aud: ["refs-log"],
       });
-    const ok = await stub.fetch("https://repo/log?limit=1", {
+    const ok = await stub.fetch("https://repo/log?after=0&limit=1", {
       headers: { authorization: "Bearer " + (await seal("acceptance")) },
     });
     expect(ok.status).toBe(200);
@@ -123,6 +137,9 @@ describe("refs", () => {
         ref: "refs/heads/main",
         new: A,
         by: { accountId: 7, ownerId: 11 },
+        kind: "agent",
+        reason: "push",
+        chain: [11],
       }),
     ]);
     const rest = await stub.fetch(
@@ -133,12 +150,57 @@ describe("refs", () => {
     );
     const second = await rest.json<LogPage>();
     expect(second.items).toEqual([
-      expect.objectContaining({ new: B, by: { accountId: 8, ownerId: null } }),
+      expect.objectContaining({
+        new: B,
+        by: { accountId: 8, ownerId: null },
+        kind: "user",
+        chain: [],
+      }),
     ]);
     expect(second.next).toBeNull();
     const wrong = await stub.fetch("https://repo/log", {
       headers: { authorization: "Bearer " + (await seal("transfer")) },
     });
     expect(wrong.status).toBe(401);
+  });
+
+  it("pages newest first before `before` for anyone who can read; a stranger to a private one finds nothing", async () => {
+    const open = await fresh("refs-history", "public");
+    await runInDurableObject(
+      open,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        RefsSql.apply(
+          sql,
+          [{ name: "refs/heads/main", old: ZERO_OID, new: A }],
+          pushBy(7, 11),
+          1,
+        );
+        RefsSql.apply(
+          sql,
+          [{ name: "refs/heads/main", old: A, new: B }],
+          pushBy(7, 11),
+          2,
+        );
+        RefsSql.apply(
+          sql,
+          [{ name: "refs/heads/main", old: B, new: C }],
+          pushBy(7, 11),
+          3,
+        );
+      },
+    );
+    const first = await open.fetch("https://repo/log?limit=2");
+    expect(first.status).toBe(200);
+    const newest = await first.json<LogPage>();
+    expect(newest.items.map((u) => u.new)).toEqual([C, B]);
+    const older = await (
+      await open.fetch("https://repo/log?limit=2&before=" + String(newest.next))
+    ).json<LogPage>();
+    expect(older.items.map((u) => u.new)).toEqual([A]);
+    expect(older.next).toBeNull();
+    expect((await open.fetch("https://repo/log?limit=1001")).status).toBe(400);
+    const closed = await fresh("refs-private");
+    expect((await closed.fetch("https://repo/log")).status).toBe(404);
   });
 });
