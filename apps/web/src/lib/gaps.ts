@@ -72,12 +72,12 @@ export const GAPS = {
     closes:
       "plat-git (Tenant's collaborators of a repository; then the directory's assignable)",
   },
-  "issue-search": {
+  "issue-search-body": {
     missing:
-      "issue and pull request search across the viewer's repositories, and in one repository",
+      "issue and pull request search over bodies and comments, its label:, assignee:, mentions: and review-requested: qualifiers, a total, and each result's labels",
     meanwhile:
-      "Involving you, and a repository's Issues and Pull requests search, say it isn't available yet and show no results",
-    closes: "notify-lead (per-repository issue and pull search in RepoDomain)",
+      "words match titles only, other qualifiers are ignored and the page says so, results have no count and no labels",
+    closes: "plat-git (body and comment search in the reviews read)",
   },
   "code-search": {
     missing: "code and commit search in one repository",

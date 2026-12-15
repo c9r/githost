@@ -44,6 +44,8 @@ export interface ReviewsAsk {
   readonly kind: "issue" | "pull" | null;
   /** One repository's only; null: every repository the viewer reads. */
   readonly repoId: number | null;
+  /** Words every title holds (repo searches titles); null lists without searching. */
+  readonly q: string | null;
   readonly cursor: string | null;
   readonly limit: number;
 }
@@ -54,7 +56,8 @@ export interface ReviewsAsk {
  */
 export function namedOf(u: User): Named {
   const owner = u.type === "Bot" ? (u.agent_owner?.login ?? null) : null;
-  if (owner === null) return { name: u.login, kind: "user", forWhom: undefined };
+  if (owner === null)
+    return { name: u.login, kind: "user", forWhom: undefined };
   const own = u.login.startsWith(`${owner}/`)
     ? u.login.slice(owner.length + 1)
     : u.login;

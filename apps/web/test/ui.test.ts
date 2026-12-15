@@ -616,6 +616,45 @@ void describe("server rendering", () => {
     assert.doesNotMatch(closed, /Parse quoted fields/);
   });
 
+  void test("Involving you searches titles across repositories, and says which qualifiers it ignored", async () => {
+    const res = await fetch(
+      `${base}/search?type=issues&q=${encodeURIComponent("quoted is:open label:bug")}`,
+      { headers: { cookie: `githost_session=${SESSION}` } },
+    );
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(page, /href="\/acceptance\/atlas\/pull\/3"/);
+    assert.match(page, /href="\/acceptance\/atlas\/issues\/5"/);
+    assert.match(page, /Searched without[\s\S]{0,200}?label:bug/);
+    // identify, the unread count, the merged reviews, their people and their repositories.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "5");
+    // With nothing typed: what's open and involves you.
+    const open = await (
+      await fetch(`${base}/search?type=issues`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(open, /Quoted newlines split rows/);
+    assert.doesNotMatch(open, /Read headers/);
+  });
+
+  void test("a repository's Issues and Pull requests search its titles, the tab deciding which", async () => {
+    const pulls = await (
+      await fetch(`${base}/acceptance/atlas/search?q=quoted&type=pulls`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(pulls, /Parse quoted fields/);
+    assert.doesNotMatch(pulls, /Quoted newlines split rows/);
+    const issues = await (
+      await fetch(`${base}/acceptance/atlas/search?q=quoted&type=issues`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(issues, /Quoted newlines split rows/);
+    assert.doesNotMatch(issues, /Parse quoted fields/);
+  });
+
   void test("a repository's search says what isn't searchable yet", async () => {
     const page = await (
       await fetch(`${base}/acceptance/atlas/search?q=parse&type=commits`, {

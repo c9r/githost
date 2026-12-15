@@ -22,7 +22,7 @@ const CEILING: readonly string[] = [
   "issue-files",
   "assignable",
   // Added with platform-lead's approval (2026-12-14), for web-home's pages.
-  "issue-search",
+  "issue-search-body",
   "code-search",
   "search-ranking",
   "pull-checks",
