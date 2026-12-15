@@ -172,3 +172,33 @@ it("resolves deepen-not's refs as git's upload-pack does", () => {
     error: "git upload-pack: deepen-not is not a ref: deepen-not nosuch",
   });
 });
+
+// The dogfood, 2026-12-15: after a repack merged everything into one pack, a client a few commits
+// behind was sent the whole 1.1 GB repository, because none of its haves was one of that pack's
+// recorded heads. A pack reaching back to the first commit streams to a client with haves only
+// while it's small; past that the engine sends the difference.
+it("sends a client a few commits behind a full repack no more than the bound", () => {
+  const big = 1.1e9;
+  const packs: CutRow[] = [
+    { ...pack("all", [], ["a", "b", "c"]), bytes: big },
+    { ...pack("new", ["c"], ["d"]), bytes: 50_000 },
+  ];
+  const bytes = (plan: ReturnType<typeof planStream>) =>
+    plan?.packs.reduce((n, p) => n + p.bytes, 0);
+  // Its have is a commit of its own history, not one of the pack's heads: the engine's job.
+  expect(planStream(packs, ["d"], ["c2"])).toBeUndefined();
+  // A have that's the new pack's bottom: just the new pack.
+  expect(bytes(planStream(packs, ["d"], ["c"]))).toBe(50_000);
+  // Whatever streams, the bytes a client with haves is sent from rootward packs stay bounded.
+  for (const haves of [["c2"], ["x"], ["c"], ["a", "c2"]]) {
+    const plan = planStream(packs, ["d"], haves);
+    const rootward = (plan?.packs ?? [])
+      .filter((p) => p.key === "all")
+      .reduce((n, p) => n + p.bytes, 0);
+    expect(rootward).toBeLessThanOrEqual(MAX_REDUNDANT_BYTES);
+  }
+  // A small first push still streams to a client with no common history.
+  expect(planStream([pack("p0", [], ["a"])], ["a"], ["x"])?.packs.length).toBe(
+    1,
+  );
+});
