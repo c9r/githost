@@ -48,8 +48,13 @@ void describe("listNotifications", () => {
     assert.equal(first.subject.url, ORIGIN + THREAD.subject.url);
     assert.deepEqual(first.actor, { login: "stranger", type: "User" });
     assert.equal(first.summary, "You were mentioned");
-    // An owned agent has no directory row: its actor is left out, never invented.
-    assert.equal(second.actor, null);
+    // An owned agent is named from the directory's agents index in the same batch: a Bot,
+    // `owner/name`, with its owner.
+    assert.deepEqual(second.actor, {
+      login: "mona/helper",
+      type: "Bot",
+      owner: "mona",
+    });
     assert.equal(second.summary, "Watching · new commits from hubber");
     assert.deepEqual(second.retired_mention, { login: "stranger" });
     assert.equal(second.watch?.id, "w-1");

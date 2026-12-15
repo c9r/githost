@@ -110,14 +110,16 @@ void describe("orgMembers", () => {
       ],
     );
     assert.notEqual(first.next, null);
+    // The Tenant's count of the role asked: the pending invitee too.
+    assert.equal(first.total, 3);
     within(counts, BOUNDS.orgMembers, 4);
     const again = world(mona);
     const rest = await orgMembers(again.deps, "octo-org", {
       limit: 2,
       cursor: first.next ?? undefined,
     });
-    // The pending invitee is not a member yet.
-    assert.deepEqual(rest, { items: [], next: null });
+    // The pending invitee is not a member yet, though the Tenant counts it.
+    assert.deepEqual(rest, { items: [], next: null, total: 3 });
   });
   void it("filters by role: admin is the owners", async () => {
     const { deps, counts } = world(mona);
@@ -126,6 +128,7 @@ void describe("orgMembers", () => {
       owners.items.map((u) => u.id),
       [MONA],
     );
+    assert.equal(owners.total, 1);
     within(counts, BOUNDS.orgMembers, 4);
     const members = await orgMembers(world(mona).deps, "octo-org", {
       role: "member",
@@ -154,6 +157,7 @@ void describe("orgTeams", () => {
       [[ORG * 1_000_000 + 1, "core", 2]],
     );
     assert.notEqual(p.next, null);
+    assert.equal(p.total, 2);
     within(counts, BOUNDS.orgTeams, 3);
   });
   void it("is 404 to a non-member", async () => {
@@ -167,9 +171,10 @@ void describe("userOrgs", () => {
   void it("pages the orgs the caller's home reads, by id", async () => {
     const { deps, counts } = world(mona);
     const first = await userOrgs(deps, { limit: 1 });
+    // The caller's role as each source said it, in GitHub's names: an owner is "admin".
     assert.deepEqual(
-      first.items.map((o) => [o.id, o.login]),
-      [[ORG, "octo-org"]],
+      first.items.map((o) => [o.id, o.login, "role" in o ? o.role : undefined]),
+      [[ORG, "octo-org", "admin"]],
     );
     assert.notEqual(first.next, null);
     within(counts, BOUNDS.userOrgs, 2);
@@ -179,8 +184,8 @@ void describe("userOrgs", () => {
       cursor: first.next ?? undefined,
     });
     assert.deepEqual(
-      second.items.map((o) => o.id),
-      [ACME],
+      second.items.map((o) => [o.id, "role" in o ? o.role : undefined]),
+      [[ACME, "member"]],
     );
     assert.equal(second.next, null);
     within(again.counts, BOUNDS.userOrgs, 2);

@@ -24,7 +24,7 @@ import {
   viewSources,
 } from "@githost/repo/tenant";
 import type { Deps } from "./deps.ts";
-import { notFound, orgNamed, shapeAccount } from "./names.ts";
+import { namesOf, notFound, orgNamed } from "./names.ts";
 import {
   cursorOf,
   emptyPage,
@@ -117,8 +117,9 @@ export type MemberRoleFilter = "all" | "admin" | "member";
 /**
  * `GET /orgs/:org/members`: members see the active members, by id (`admin`: the owners;
  * `member`: the rest, filtered in the Tenant's read, so pages stay full); others see the public
- * ones, and no membership is public here, so their page is empty. Calls: directory
- * accountByLogin, Tenant membersWhich, Tenant members, then directory accountsByIds (4).
+ * ones, and no membership is public here, so their page is empty. `total` is the Tenant's count
+ * of the role asked. An owned agent is named `owner/name`. Calls: directory accountByLogin,
+ * Tenant membersWhich, Tenant members, then the directory batch of the page's names (4).
  */
 export async function orgMembers(
   deps: Deps,
@@ -142,21 +143,22 @@ export async function orgMembers(
   const ids = answer.members
     .filter((m) => m.state === "active")
     .map((m) => m.accountId);
-  const people = await accountsByIds(deps.directory, ids);
+  const { accounts } = await namesOf(deps, [], ids);
   const items: ReturnType<typeof simpleUser>[] = [];
   for (const id of ids) {
-    const a = people.get(id);
-    if (a !== undefined) items.push(simpleUser(deps.origin, shapeAccount(a)));
+    const a = accounts.get(id);
+    if (a !== undefined) items.push(simpleUser(deps.origin, a));
   }
   return {
     items,
     next: answer.next === null ? null : cursorOf("id", answer.next),
+    total: answer.total,
   };
 }
 
 /**
- * `GET /orgs/:org/teams`: members only (others 404), by id. Calls: directory accountByLogin,
- * Tenant membersWhich, Tenant teams (3).
+ * `GET /orgs/:org/teams`: members only (others 404), by id, with the Tenant's count of them.
+ * Calls: directory accountByLogin, Tenant membersWhich, Tenant teams (3).
  */
 export async function orgTeams(
   deps: Deps,
@@ -182,12 +184,19 @@ export async function orgTeams(
       }),
     ),
     next: answer.next === null ? null : cursorOf("id", answer.next),
+    total: answer.total,
   };
 }
 
+/** GitHub's name for a member's role in an org list: "admin" for an owner, as the gateway's. */
+const listRole = (
+  role: "owner" | "member" | null,
+): "admin" | "member" | undefined =>
+  role === "owner" ? "admin" : role === "member" ? "member" : undefined;
+
 /**
  * `GET /user/orgs`: the caller's organizations, by id: the sources their home Tenant reads
- * (each org they're a member of). None for an anonymous caller or an agent, which has no home of
+ * (each org they're a member of), each with the caller's role as the source last said it. None for an anonymous caller or an agent, which has no home of
  * its own (0 calls). Calls: Tenant viewSources at the caller's home, then directory
  * accountsByIds for the page (2).
  */
@@ -202,6 +211,7 @@ export async function userOrgs(
   const { sources } = await viewSources(deps.tenant, {
     tenantId: v.accountId,
   });
+  const roles = new Map(sources.map((s) => [s.sourceId, s.role]));
   const ids = sources
     .map((s) => s.sourceId)
     .filter((id) => id > after)
@@ -211,7 +221,8 @@ export async function userOrgs(
   const items: ReturnType<typeof orgListShape>[] = [];
   for (const id of page) {
     const a = orgs.get(id);
-    if (a?.type === "Organization") items.push(orgListShape(deps.origin, a));
+    if (a?.type === "Organization")
+      items.push(orgListShape(deps.origin, a, listRole(roles.get(id) ?? null)));
   }
   const last = page.at(-1);
   return {
