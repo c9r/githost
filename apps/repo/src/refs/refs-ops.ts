@@ -23,6 +23,8 @@ import { isRefName, keptName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
+import type * as PushHooks from "../pushhooks/pushhooks.ts";
+import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import { summary as protectionSummary } from "../protection/protection.ts";
 import { mostSpecific } from "../repo/patterns.ts";
 import * as WatchesOps from "../watches/watches-ops.ts";
@@ -190,6 +192,16 @@ async function restoreKept(
       message: `${target} already exists: restore to a new ref, or to ${kept.ref}`,
     });
   if (current?.oid === kept.oid) return { ref: target, oid: kept.oid };
+  // Judged by the push hooks as a push of the kept tip would be (main's restore).
+  const hooks = await judged(access, {
+    ref: target,
+    old: current?.oid ?? ZERO_OID,
+    new: kept.oid,
+    admin: answer.role === "admin",
+    hooksGranted: answer.paths.hooksGranted,
+    adminOnly:
+      "a restore checks no path grants: putting back a tip whose .githost/ differs is an admin's",
+  });
   const claims = decidingClaims(access.claims);
   const subject = answer.subject;
   const session = recordedSession(
@@ -241,6 +253,7 @@ async function restoreKept(
         type: "conflict",
         message: `${target} moved while restoring`,
       });
+    PushHooksWrite.commitWrite(access, hooks, true, now);
     RecordEvent.event(
       context,
       {
@@ -275,6 +288,21 @@ const unprocessable = (message: string): never => {
  * tip is kept (kept_tips), so `POST /refs/kept/:seq/restore` undoes it. 409 when the ref moved
  * between the check and the write.
  */
+/** A write judged by the push hooks before its transaction: their verdict, or 422 with their refusal. */
+async function judged(
+  access: Repo.ContextAccess,
+  w: PushHooksWrite.Write,
+): Promise<PushHooks.Verdict | null> {
+  const j = await PushHooksWrite.judgeWrite(access, w);
+  if ("refused" in j)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: j.refused,
+    });
+  return j.verdict;
+}
+
 /**
  * The deletion of `ref` checked as a push of it would be. A writer refused by a protection rule is
  * told as GitHub tells it, 422 "Cannot delete this protected branch" (the rule's reason after it);
@@ -323,6 +351,17 @@ async function deleteRef(
     );
   }
   const answer = await deletionAllowed(access, ref);
+  // Judged by the push hooks as git's deletion is. It changes no paths, so the hooks' admin rule
+  // never applies here (main's deleteRef).
+  const hooks = await judged(access, {
+    ref,
+    old: current.oid,
+    new: ZERO_OID,
+    admin: answer.role === "admin",
+    hooksGranted: answer.paths.hooksGranted,
+    adminOnly: null,
+    paths: [],
+  });
   const claims = decidingClaims(access.claims);
   const subject = answer.subject;
   const session = recordedSession(
@@ -365,6 +404,7 @@ async function deleteRef(
         type: "conflict",
         message: `${ref} moved while deleting`,
       });
+    PushHooksWrite.commitWrite(access, hooks, true, now);
     RecordEvent.event(
       context,
       {
