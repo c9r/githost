@@ -948,8 +948,24 @@ void describe("server rendering", () => {
     const page = await res.text();
     assert.match(page, /href="\/acceptance\/atlas"/);
     assert.match(page, /A CSV toolkit written by agents\./);
+    // A first page counts.
+    assert.match(page, /<h2 id="results-h"[^>]*>1 repository<\/h2>/);
     // identify, the unread count, and the merged reads' search.
     assert.equal(res.headers.get("x-githost-web-subrequests"), "3");
+    // Qualifiers reach repo: org: narrows to the owner, pushed:'s ">" isn't code, and one repo
+    // doesn't answer is said.
+    const ask = async (q: string): Promise<string> =>
+      (
+        await fetch(`${base}/search?q=${encodeURIComponent(q)}`, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+    assert.match(await ask("atl org:acceptance"), /href="\/acceptance\/atlas"/);
+    assert.match(await ask("atl user:someone-else"), /No results/);
+    const pushed = await ask("atl pushed:>2020-01-01 stars:>5");
+    assert.match(pushed, /href="\/acceptance\/atlas"/);
+    assert.doesNotMatch(pushed, /searched per repository/);
+    assert.match(pushed, /Searched without[\s\S]{0,400}stars:&gt;5/);
     const none = await (
       await fetch(`${base}/search?q=zzz`, {
         headers: { cookie: `githost_session=${SESSION}` },

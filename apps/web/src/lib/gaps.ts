@@ -44,10 +44,11 @@ export const GAPS = {
   },
   "search-ranking": {
     missing:
-      "repository search's relevance order, total count, and the in:name, pushed: and org: qualifiers",
+      "repository search's relevance as main ranked it: full-text scores over names and descriptions, compared across every repository, and sort=updated",
     meanwhile:
-      "results in the merged reads' order with Newest and Older, no count, and a hint and start text that name only names, without qualifiers",
-    closes: "plat-fetch (@githost/rest searchRepositories over /reads/search)",
+      "each word matches a name or description; results come exact name first, then names starting with the words, then holding them, then descriptions only, and within each the most recently pushed (scores from different Tenants wouldn't compare, so the order is one every source computes the same way)",
+    closes:
+      "a later piece: a search index across Tenants (platform-lead, 2026-12-15); plat-fetch's search-ranking-1 brought the count and the in:, org:, user: and pushed: qualifiers",
   },
   "uploading-assets": {
     missing:

@@ -1,5 +1,6 @@
-// An issue search's query as repo's reviews read takes it (lib/search/read.ts searchIssues): no
-// imports, so its unit test runs without the Workers runtime.
+// An issue search's query as repo's reviews read takes it, and a repository search's as its merged
+// search takes it (lib/search/read.ts searchIssues and searchRepos): no imports, so their unit test
+// runs without the Workers runtime.
 
 /** An inclusive range; null leaves a side open (repo's Reviews.Range). */
 export interface Range {
@@ -242,3 +243,50 @@ function rangeOf(
       return { min: b.first, max: b.last };
   }
 }
+
+/** A repository search as repo answers it: words in names or descriptions, and the qualifiers it narrows by. */
+export interface RepoQuery {
+  /** The words, without qualifiers; empty for none. */
+  readonly words: string;
+  /** in:name or in:description; undefined for either. */
+  readonly in: "name" | "description" | undefined;
+  /** org: or user:, the owner's login; null for any. */
+  readonly owner: string | null;
+  /** pushed:, in ms since the epoch. */
+  readonly pushed: Range | undefined;
+  /** Qualifiers repo doesn't answer yet, or whose value didn't read, as typed: searched without them. */
+  readonly ignored: readonly string[];
+}
+
+/**
+ * `q` as repo's merged search takes it: in:name and in:description (in:name,description is either),
+ * org: and user: (an owner's login), and pushed: (GitHub's date ranges, as updated: reads them)
+ * narrow it; any other qualifier, or one whose value doesn't read, is ignored (and said so).
+ */
+export function repoQuery(q: string): RepoQuery {
+  let where: RepoQuery["in"];
+  let owner: string | null = null;
+  let pushed: Range | undefined;
+  const words: string[] = [];
+  const ignored: string[] = [];
+  for (const t of q.match(TOKEN) ?? []) {
+    const m = /^(-?[a-z-]+):(.+)$/i.exec(t);
+    if (m === null) {
+      words.push(t);
+      continue;
+    }
+    const k = (m[1] ?? "").toLowerCase();
+    const raw = (m[2] ?? "").replaceAll('"', "");
+    const places = new Set(raw.toLowerCase().split(","));
+    if (k === "in" && [...places].every((p) => p === "name" || p === "description"))
+      where = places.size === 2 ? undefined : places.has("name") ? "name" : "description";
+    else if ((k === "org" || k === "user") && OWNER.test(raw)) owner = raw;
+    else if (k === "pushed" && rangeOf(raw, dayOf) !== undefined)
+      pushed = rangeOf(raw, dayOf);
+    else ignored.push(t);
+  }
+  return { words: words.join(" "), in: where, owner, pushed, ignored };
+}
+
+/** An owner's login: a person's or an organization's. */
+const OWNER = /^[a-z\d](?:[a-z\d-]*[a-z\d])?$/i;

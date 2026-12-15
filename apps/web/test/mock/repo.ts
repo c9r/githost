@@ -1089,10 +1089,23 @@ export default {
       return json({ repos: [atlasEntry], cursor: null });
     }
     if (request.method === "GET" && url.pathname === "/reads/search") {
-      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      // Atlas, for words its name holds, narrowed by the owner and in: as repo narrows; a first
+      // page asked to count, counted.
+      const p = url.searchParams;
+      const q = (p.get("q") ?? "").toLowerCase();
+      const owner = p.get("owner");
+      const found =
+        q !== "" &&
+        "atlas".includes(q) &&
+        p.get("in") !== "description" &&
+        (owner === null || owner.toLowerCase() === "acceptance");
+      const repos = found ? [atlasEntry] : [];
       return json({
-        repos: q !== "" && "atlas".includes(q) ? [atlasEntry] : [],
+        repos,
         cursor: null,
+        ...(p.get("count") === "1"
+          ? { total: { count: repos.length, capped: false } }
+          : {}),
       });
     }
     // A create: atlas is taken in acceptance, and a deleted repository holds "old"; anything else

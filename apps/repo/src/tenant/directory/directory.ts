@@ -127,13 +127,45 @@ interface ByNameAnswer {
 
 interface SearchQuery {
   readonly q: string;
+  readonly narrow?: SearchNarrow | undefined;
   readonly cursor: string | null;
   readonly limit: number;
 }
 
+/** An inclusive range of ms since the epoch; null leaves a side open. */
+interface SearchRange {
+  readonly min: number | null;
+  readonly max: number | null;
+}
+
+/**
+ * What a repository search narrows to beyond its words: main's in:, org: and user:, and pushed:
+ * qualifiers, and whether to count the matches. Wire form: directory-narrow.ts.
+ */
+interface SearchNarrow {
+  /** Where the words match: the name, the description, or (undefined) either. */
+  readonly in?: "name" | "description" | undefined;
+  /** org: or user:, the owner's login (any case). */
+  readonly owner?: string | undefined;
+  readonly pushed?: SearchRange | undefined;
+  /** Count the matches (a first page only), up to MAX_SEARCH_COUNT. */
+  readonly count?: true | undefined;
+}
+
+/** A count of matches; `capped` when there were more than `count`. */
+interface SearchTotal {
+  readonly count: number;
+  readonly capped: boolean;
+}
+
+/** The most matches a search counts in one Tenant. */
+const MAX_SEARCH_COUNT = 1000;
+
 interface SearchAnswer {
   readonly repos: readonly RepoEntry[];
   readonly cursor: string | null;
+  /** The matches, when the narrowing asked to count and this was a first page. */
+  readonly total?: SearchTotal | undefined;
 }
 
 /** `POST /directory/accounts/which`: at most 100 account ids. */
@@ -163,6 +195,9 @@ export type {
   ByNameBody,
   ByNameAnswer,
   SearchQuery,
+  SearchRange,
+  SearchNarrow,
+  SearchTotal,
   SearchAnswer,
 };
-export { MAX_LIST_REPOS };
+export { MAX_LIST_REPOS, MAX_SEARCH_COUNT };

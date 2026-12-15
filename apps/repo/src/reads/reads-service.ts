@@ -24,6 +24,7 @@ import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Directory from "../tenant/directory/directory.ts";
 import type * as Feed from "../tenant/feed/feed.ts";
 import type * as Reviews from "../tenant/reviews/reviews.ts";
+import * as DirectoryNarrow from "../tenant/directory/directory-narrow.ts";
 import * as ReviewsNarrow from "../tenant/reviews/reviews-narrow.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import * as ReadsClient from "./reads-client.ts";
@@ -273,12 +274,14 @@ const PUSHED_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
   sourceCursor: (p) => p,
 };
 
-const SEARCH_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
+const searchKind = (
+  q: string,
+): Kind<Directory.RepoEntry, Directory.RepoEntry> => ({
   pick: (p) => p.repos,
   merge: (pages, before, limit) =>
-    Merge.mergePages(Merge.SEARCH, pages, before, limit),
+    Merge.mergePages(Merge.searchOrder(q), pages, before, limit),
   sourceCursor: (p) => p,
-};
+});
 
 const EVENTS_KIND: Kind<Feed.Item, Reads.MergedEvent> = {
   pick: (p) => p.events,
@@ -317,12 +320,14 @@ async function mergedPage<T, R>(
     readonly actorId: number | null;
     /** Reviews only: a search's qualifiers. */
     readonly narrow: Reviews.Narrow | null;
+    /** Search only: its qualifiers. */
+    readonly search?: Directory.SearchNarrow | undefined;
   },
   kind: Kind<T, R>,
 ): Promise<{
   readonly items: R[];
   readonly cursor: string | null;
-  /** Reviews counted on a first page: the sources' totals summed. */
+  /** Reviews or repositories counted on a first page: the sources' totals summed. */
   readonly total: Reviews.Total | undefined;
   /** Each source's head, when this was a first page and every source answered with one. */
   readonly tail: string | null;
@@ -339,7 +344,8 @@ async function mergedPage<T, R>(
       epoch: sigs.get(tenantId)?.epoch ?? 0,
       cursor: kind.sourceCursor(before.get(tenantId) ?? null),
     }));
-  const counting = q.narrow?.count === true && q.cursor === null;
+  const counting =
+    (q.narrow?.count === true || q.search?.count === true) && q.cursor === null;
   if (sources.length === 0)
     return {
       items: [],
@@ -360,7 +366,12 @@ async function mergedPage<T, R>(
       reviewKind: q.reviewKind,
       repoId: q.repoId,
       actorId: q.actorId,
-      narrow: q.narrow === null ? null : ReviewsNarrow.narrowText(q.narrow),
+      narrow:
+        q.narrow !== null
+          ? ReviewsNarrow.narrowText(q.narrow)
+          : q.search !== undefined
+            ? DirectoryNarrow.searchText(q.search)
+            : null,
       sources,
     },
   );
@@ -859,9 +870,16 @@ async function childPages(
                 repoId: body.repoId,
                 actorId: body.actorId,
                 narrow:
-                  body.narrow === null
+                  body.narrow === null || body.kind === "search"
                     ? null
                     : ReviewsNarrow.narrowOf(new URLSearchParams(body.narrow)),
+                ...(body.narrow !== null && body.kind === "search"
+                  ? {
+                      search: DirectoryNarrow.searchNarrowOf(
+                        new URLSearchParams(body.narrow),
+                      ),
+                    }
+                  : {}),
               },
         );
         const ranked =
@@ -968,8 +986,13 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
   const narrow: unknown = Reflect.get(v, "narrow") ?? null;
   if (!(narrow === null || typeof narrow === "string"))
     return contract("narrow must be a string of query parameters or null");
-  if (narrow !== null && kind !== "reviews" && kind !== "waiting")
-    return contract("narrow narrows reviews only");
+  if (
+    narrow !== null &&
+    kind !== "reviews" &&
+    kind !== "waiting" &&
+    kind !== "search"
+  )
+    return contract("narrow narrows reviews and search only");
   return {
     mode,
     kind,
@@ -1124,12 +1147,14 @@ async function routeReadsService(
           repoId: null,
           actorId: null,
           narrow: null,
+          search: DirectoryNarrow.searchNarrowOf(url.searchParams),
         },
-        SEARCH_KIND,
+        searchKind(q),
       );
       const answer: Reads.SearchAnswer = {
         repos: page.items,
         cursor: page.cursor,
+        ...(page.total === undefined ? {} : { total: page.total }),
         ...omittedOf(page.omitted),
       };
       return json(answer);
