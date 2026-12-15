@@ -14,6 +14,14 @@ import { RUNNER_EGRESS_HOST } from "./runner-egress.ts";
 const INSTANCE = "standard-2";
 
 /**
+ * A runner is stopped when RunnerDomain has heard nothing for this long (main's RUNNER_IDLE_MS default).
+ * What runs inside a Container doesn't count as activity, so a job longer than this would be cut off:
+ * RunnerEgress tells it of each call its runner makes (heard), and while it has a job that's
+ * at least one every 30 s (crates/runner main.rs `heartbeat`).
+ */
+const RUNNER_IDLE_MS = 5 * 60_000;
+
+/**
  * The secret one dispatch's Container takes at its door, derived from RUNNER_SECRET, which no
  * Container holds: read by a job, it would open no other dispatch's runner (main's dispatchtoken.ts
  * runnerSecret).
@@ -56,4 +64,4 @@ async function runnerStart(of: {
   };
 }
 
-export { runnerSecret, runnerStart };
+export { RUNNER_IDLE_MS, runnerSecret, runnerStart };

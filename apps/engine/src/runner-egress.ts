@@ -8,7 +8,9 @@
 //   POST /<owner>/<name>/git-upload-pack          its checkout
 // Another dispatch's path is refused whatever token comes with it: a runner has no business there.
 //
-// One subrequest a request, both ways streamed; a redirect is handed back, never followed.
+// Two subrequests a request: RunnerDomain is told its runner called, which keeps the Container from
+// being stopped as idle while a job runs (runner-start.ts RUNNER_IDLE_MS), and the call itself, both ways
+// streamed; a redirect is handed back, never followed.
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 
@@ -50,6 +52,8 @@ async function runnerEgress(
   to: {
     dispatch: string | undefined;
     gateway: string;
+    /** The runner of `dispatch` made a call. */
+    heard: (dispatch: string) => Promise<void>;
     send: (req: Request) => Promise<Response>;
   },
 ): Promise<Response> {
@@ -70,7 +74,13 @@ async function runnerEgress(
     const value = req.headers.get(name);
     if (value !== null) headers.set(name, value);
   }
-  return to.send(
+  // Before the call, so one that githost is slow to answer counts too; and its failure never costs it.
+  const heard = to.heard(to.dispatch).catch((e: unknown) => {
+    console.error(
+      `runner egress: ${e instanceof Error ? e.message : String(e)}`,
+    );
+  });
+  const sent = to.send(
     new Request(new URL(url.pathname + url.search, to.gateway), {
       method: req.method,
       headers,
@@ -78,6 +88,8 @@ async function runnerEgress(
       redirect: "manual",
     }),
   );
+  const [answer] = await Promise.all([sent, heard]);
+  return answer;
 }
 
 export { RUNNER_EGRESS_HOST, runnerEgress };
