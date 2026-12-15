@@ -19,13 +19,13 @@ export function favicon(): string {
 }
 /** Full bleed on the night tile, the critter's body inside the central 80% (the maskable safe zone), so a circle,
  * a rounded square or a badge never cuts it. Its stem runs on to the edges, as the critters' stems run out of
- * their rounds. The maskable icon is this drawing; without its tile (transparent), Google's consent logo. */
-export function safe(n: number, tile = true): string {
+ * their rounds. The maskable icon is this drawing. */
+export function safe(n: number): string {
   const g = gCritter("night", n, {
     ground: "none",
     bleed: true,
     id: `safe${n}`,
   });
   const m = n * 0.1;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${n}" height="${n}" viewBox="0 0 ${n} ${n}">${tile ? `<rect width="${n}" height="${n}" fill="${CREATURE.night.tile}"/>` : ""}<svg x="${m}" y="${m}" width="${n - 2 * m}" height="${n - 2 * m}" viewBox="0 0 100 100" overflow="visible">${inner(g)}</svg></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${n}" height="${n}" viewBox="0 0 ${n} ${n}"><rect width="${n}" height="${n}" fill="${CREATURE.night.tile}"/><svg x="${m}" y="${m}" width="${n - 2 * m}" height="${n - 2 * m}" viewBox="0 0 100 100" overflow="visible">${inner(g)}</svg></svg>`;
 }
