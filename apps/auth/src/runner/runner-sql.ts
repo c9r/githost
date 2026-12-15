@@ -1,0 +1,216 @@
+// The runner aspect's DO SQL (migrations/runner/0001-initial.sql), at an owner's object: its
+// runners, each with its credential's hash, and where its agents' live sessions run. Every
+// statement reads by a key or an index and touches at most MAX_RUNNERS live runners.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import type { Migration } from "@githost/lib/migrate";
+import migration0001 from "../../migrations/runner/0001-initial.sql";
+import * as Runner from "./runner.ts";
+
+/** The runner aspect's migrations, spread into the Domain's list. Append only. */
+const runnerMigrations: readonly Migration[] = [
+  { aspect: "runner", version: 1, name: "initial", sql: migration0001 },
+];
+
+const RUNNER_COLUMNS =
+  "accountId, id, name, kind, capacity, hash, createdBy, createdAt, lastUsedAt, revokedAt";
+const PLACEMENT_COLUMNS = "accountId, agentId, runnerId, since";
+
+function selectRunner(
+  sql: SqlStorage,
+  ref: Runner.Ref,
+): Runner.Val | undefined {
+  const row = sql
+    .exec<Runner.Row>(
+      "SELECT " +
+        RUNNER_COLUMNS +
+        " FROM Runner WHERE accountId = ? AND id = ?",
+      ref.accountId,
+      ref.id,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Runner.fromRow(row);
+}
+
+/** A runner by its credential's hash, removed or not; undefined when no row has it. */
+function selectRunnerByHash(
+  sql: SqlStorage,
+  hash: string,
+): Runner.Val | undefined {
+  const row = sql
+    .exec<Runner.Row>(
+      "SELECT " + RUNNER_COLUMNS + " FROM Runner WHERE hash = ?",
+      hash,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Runner.fromRow(row);
+}
+
+/** The owner's runners not removed, by name. */
+function listLiveRunners(sql: SqlStorage, accountId: number): Runner.Val[] {
+  return sql
+    .exec<Runner.Row>(
+      "SELECT " +
+        RUNNER_COLUMNS +
+        " FROM Runner WHERE accountId = ? AND revokedAt IS NULL ORDER BY name, id LIMIT ?",
+      accountId,
+      Runner.MAX_RUNNERS,
+    )
+    .toArray()
+    .map(Runner.fromRow);
+}
+
+/** How many runners the owner has not removed. */
+function countLiveRunners(sql: SqlStorage, accountId: number): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM Runner WHERE accountId = ? AND revokedAt IS NULL",
+      accountId,
+    )
+    .one().n;
+}
+
+function insertRunner(
+  sql: SqlStorage,
+  params: Runner.Def & Partial<Runner.Val>,
+): Runner.Val {
+  const row = sql
+    .exec<Runner.Row>(
+      "INSERT INTO Runner (" +
+        RUNNER_COLUMNS +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+        RUNNER_COLUMNS,
+      params.accountId,
+      params.id,
+      params.name,
+      params.kind,
+      params.capacity,
+      params.hash,
+      params.createdBy,
+      params.createdAt ?? Date.now(),
+      params.lastUsedAt ?? null,
+      params.revokedAt ?? null,
+    )
+    .one();
+  return Runner.fromRow(row);
+}
+
+/** Size a live runner; undefined when there's no such live runner. */
+function setRunnerCapacity(
+  sql: SqlStorage,
+  ref: Runner.Ref,
+  capacity: number,
+): Runner.Val | undefined {
+  const row = sql
+    .exec<Runner.Row>(
+      "UPDATE Runner SET capacity = ? WHERE accountId = ? AND id = ? AND revokedAt IS NULL RETURNING " +
+        RUNNER_COLUMNS,
+      capacity,
+      ref.accountId,
+      ref.id,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Runner.fromRow(row);
+}
+
+/** Remove a live runner: its credential stops at once. Undefined when there's no such live runner. */
+function revokeRunner(
+  sql: SqlStorage,
+  ref: Runner.Ref,
+  now: number,
+): Runner.Val | undefined {
+  const row = sql
+    .exec<Runner.Row>(
+      "UPDATE Runner SET revokedAt = ? WHERE accountId = ? AND id = ? AND revokedAt IS NULL RETURNING " +
+        RUNNER_COLUMNS,
+      now,
+      ref.accountId,
+      ref.id,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Runner.fromRow(row);
+}
+
+/** Record a use of the runner at `now`. */
+function touchRunner(
+  sql: SqlStorage,
+  ref: Runner.Ref,
+  now: number,
+): Runner.Val | undefined {
+  const row = sql
+    .exec<Runner.Row>(
+      "UPDATE Runner SET lastUsedAt = ? WHERE accountId = ? AND id = ? RETURNING " +
+        RUNNER_COLUMNS,
+      now,
+      ref.accountId,
+      ref.id,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Runner.fromRow(row);
+}
+
+/** The owner's live runners, each with how many of its agents have a live session on it. */
+function selectRunnerLoads(sql: SqlStorage, accountId: number): Runner.Load[] {
+  return sql
+    .exec<Runner.Row & { live: number }>(
+      "SELECT " +
+        RUNNER_COLUMNS +
+        ", (SELECT count(*) FROM RunnerPlacement p WHERE p.accountId = Runner.accountId " +
+        "AND p.runnerId = Runner.id) AS live FROM Runner WHERE accountId = ? AND revokedAt IS NULL " +
+        "LIMIT ?",
+      accountId,
+      Runner.MAX_RUNNERS,
+    )
+    .toArray()
+    .map((row) => ({ runner: Runner.fromRow(row), live: row.live }));
+}
+
+/** Say where an agent's live session runs (it has one at most): the session aspect's write. */
+function placeSession(
+  sql: SqlStorage,
+  placement: Runner.Placement,
+): Runner.Placement {
+  return sql
+    .exec<Runner.Placement>(
+      "INSERT INTO RunnerPlacement (" +
+        PLACEMENT_COLUMNS +
+        ") VALUES (?, ?, ?, ?) ON CONFLICT (accountId, agentId) DO UPDATE SET " +
+        "runnerId = excluded.runnerId, since = excluded.since RETURNING " +
+        PLACEMENT_COLUMNS,
+      placement.accountId,
+      placement.agentId,
+      placement.runnerId,
+      placement.since,
+    )
+    .one();
+}
+
+/** The agent's session ended: it runs nowhere. */
+function unplaceSession(
+  sql: SqlStorage,
+  accountId: number,
+  agentId: number,
+): Runner.Placement | undefined {
+  return sql
+    .exec<Runner.Placement>(
+      "DELETE FROM RunnerPlacement WHERE accountId = ? AND agentId = ? RETURNING " +
+        PLACEMENT_COLUMNS,
+      accountId,
+      agentId,
+    )
+    .toArray()[0];
+}
+
+export {
+  runnerMigrations as migrations,
+  selectRunner as select,
+  selectRunnerByHash as selectByHash,
+  listLiveRunners as listLive,
+  countLiveRunners as countLive,
+  insertRunner as insert,
+  setRunnerCapacity as setCapacity,
+  revokeRunner as revoke,
+  touchRunner as touch,
+  selectRunnerLoads as selectLoads,
+  placeSession as place,
+  unplaceSession as unplace,
+};

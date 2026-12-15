@@ -28,6 +28,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     take_delivery: {},
     send: { to: ["hubot", "mona/scout"], text: "the build is green" },
     whoami: {},
+    report_usage: { session: "0123456789abcdef0123", turns: [] },
     watches: {},
     issues: { repo: "mona/kiosk", assignee: "hubot", labels: ["bug"] },
     issue: { repo: "mona/kiosk", number: 7 },
@@ -183,11 +184,23 @@ const WHO: Account.WhoAmI = {
   },
 };
 
-/** auth's Account: whoami only. */
+/** auth's Account: whoami, and usage recorded against a spent budget. */
 function accountAnswer(s: Sent): Answer {
-  return s.path === "/whoami"
-    ? { status: 200, body: WHO }
-    : { status: 404, body: { type: "not-found", message: "Not Found" } };
+  if (s.path === "/whoami") return { status: 200, body: WHO };
+  if (s.path === "/session/usage")
+    return {
+      status: 200,
+      body: {
+        budget: {
+          budget: 1_000_000,
+          spent: 1_000_000,
+          allotted: 0,
+          unpriced: [],
+          exhaustedAt: 5,
+        },
+      },
+    };
+  return { status: 404, body: { type: "not-found", message: "Not Found" } };
 }
 
 /** The Repo's answers to the issue and pull tools' calls. */
@@ -726,5 +739,67 @@ describe("whoami", () => {
     expect(at(out, "session", "goal", "url")).toMatch(
       /\/mona\/kiosk\/issues\/7$/,
     );
+  });
+});
+
+describe("report_usage", () => {
+  it("sends the plugin's turns in auth's terms with S(mcp, session), and says a spent budget", async () => {
+    const w = fakeWorld({ account: accountAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "report_usage", {
+      session: "0123456789abcdef0123",
+      turns: [
+        {
+          turn: "t1",
+          state: "idle",
+          at: "2026-12-14T10:00:00Z",
+          usage: [
+            {
+              model: "claude-opus-5-5",
+              input_tokens: 10,
+              output_tokens: 20,
+              cache_read_input_tokens: 30,
+            },
+          ],
+        },
+      ],
+    });
+    const sent = w.repoCalls();
+    expect(sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["account", "POST", "/session/usage"],
+      // Who lowered its budget, by name.
+      ["directory", "BATCH", "2"],
+    ]);
+    expect(sent[0]?.body).toEqual({
+      session: "0123456789abcdef0123",
+      turns: [
+        {
+          turn: "t1",
+          state: "idle",
+          at: Date.UTC(2026, 11, 14, 10),
+          usage: [
+            {
+              model: "claude-opus-5-5",
+              input: 10,
+              output: 20,
+              cacheCreation: 0,
+              cacheRead: 30,
+            },
+          ],
+        },
+      ],
+    });
+    const first = sent[0];
+    if (first === undefined) throw new Error("no Account call");
+    expect((await claimAt(first, "auth")).purpose).toBe("session");
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      exhausted: true,
+      budget: { headroom_usd: 0, lowered_by: "mona" },
+    });
+    const bad = await callTool(w, w.accounts.agent.token, "report_usage", {
+      session: "0123456789abcdef0123",
+      turns: [{ turn: "t2", state: "busy", at: "2026-12-14T10:00:00Z" }],
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls()).toHaveLength(1);
   });
 });

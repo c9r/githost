@@ -1,0 +1,365 @@
+// The runner aspect's ops (program projects/runner/notebooks/server.md, "Landing 1"; ported from the
+// gateway's runners-sql.ts and Account's runner methods). At an owner's object, a person's or an
+// organization's: its runners and their credentials, a credential to a runner's seal, and the
+// runner an agent's session goes to.
+//
+// Who may: a person's runners are the person's own; an organization's are its owners' to change and
+// its members' to read, which its Tenant says (whichMembers, 1). An agent holds none, and a revoked
+// account changes none.
+//
+// A runner's credential is a token like any other (credential.ts, kind `n`): its tail names its
+// owner, only its SHA-256 is kept, and it is found by that hash. Its seal is minted by the
+// credential aspect (CredentialOps.sealRunner) from the row, never from the request.
+//
+// Interleaving: the awaits are the Tenant's answer, a credential's hash and the seal's signing. After
+// them the account row and the runner rows are read afresh, and the writes run in the synchronous
+// stretch that follows.
+import { HttpError } from "@githost/lib/http-error";
+import * as TenantClient from "@githost/repo/tenant";
+import type * as Account from "../account/account.ts";
+import * as AccountOps from "../account/account-ops.ts";
+import * as AccountSql from "../account/account-sql.ts";
+import * as AgentsSql from "../agents/agents-sql.ts";
+import * as Credential from "../credential/credential.ts";
+import * as CredentialOps from "../credential/credential-ops.ts";
+import { signService } from "../sign.ts";
+import * as Runner from "./runner.ts";
+import * as RunnerSql from "./runner-sql.ts";
+
+const invalid = (message: string): HttpError =>
+  new HttpError({ status: 422, type: "invalid", message });
+
+const forbidden = (message = "Not allowed"): HttpError =>
+  new HttpError({ status: 403, type: "forbidden", message });
+
+const noSuchRunner = (): HttpError =>
+  new HttpError({ status: 404, type: "not-found", message: "No such runner" });
+
+const badCredentials = (): HttpError =>
+  new HttpError({ status: 401, ...Credential.BAD_CREDENTIALS });
+
+/** A control character (below U+0020, or DEL) anywhere in `text`. */
+function hasControl(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function isCapacity(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 1 &&
+    value <= Runner.MAX_CAPACITY
+  );
+}
+
+const CAPACITY = "capacity is 1 to " + String(Runner.MAX_CAPACITY);
+
+/** POST /runners' body: a name (trimmed), a kind, and a capacity or null for the default. */
+function parseCreateBody(body: unknown): Runner.CreateBody {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { name, kind, capacity } = body;
+  const trimmed = typeof name === "string" ? name.trim() : "";
+  if (
+    trimmed === "" ||
+    trimmed.length > Runner.MAX_RUNNER_NAME ||
+    hasControl(trimmed)
+  )
+    throw invalid(
+      "name: 1 to " + String(Runner.MAX_RUNNER_NAME) + " characters",
+    );
+  if (!Runner.isKind(kind))
+    throw invalid("kind: one of " + Runner.RUNNER_KINDS.join(", "));
+  if (capacity !== null && !isCapacity(capacity)) throw invalid(CAPACITY);
+  return { name: trimmed, kind, capacity };
+}
+
+/** PUT /runners/:id/capacity's body. */
+function parseCapacityBody(body: unknown): Runner.Capacity {
+  if (!AccountOps.isRecord(body) || !isCapacity(body.capacity))
+    throw invalid(CAPACITY);
+  return { capacity: body.capacity };
+}
+
+/** A runner id, as a body names one: at most this long. */
+const MAX_RUNNER_ID = 128;
+
+/** POST /runners/pick's body. */
+function parsePickBody(body: unknown): Runner.PickBody {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { agentId, runner } = body;
+  if (
+    typeof agentId !== "number" ||
+    !Number.isSafeInteger(agentId) ||
+    agentId <= 0
+  )
+    throw invalid("agentId: an agent's id");
+  if (
+    runner !== null &&
+    (typeof runner !== "string" ||
+      runner === "" ||
+      runner.length > MAX_RUNNER_ID)
+  )
+    throw invalid("runner: null or a runner's id");
+  return { agentId, runner };
+}
+
+/** Who a role asks for at an organization: its owners, or any member. */
+type RunnerRole = "owner" | "member";
+
+/**
+ * The person the caller is, when it may act on this account's runners as `role`: the person itself;
+ * at an organization, an owner (`owner`) or any member (`member`), as its Tenant says (1 call). 403
+ * otherwise, and at an agent, which holds no runners.
+ */
+async function requireRunnerRole(
+  access: Account.ContextAccess,
+  role: RunnerRole,
+): Promise<number> {
+  const { context } = access;
+  const { entity } = context;
+  const principal = AccountOps.principalOf(access);
+  if (entity.type === "Bot") throw forbidden("An agent holds no runners");
+  if (principal === undefined || principal.kind === "agent") throw forbidden();
+  // A runner's credential carries its owner's agents' session tokens: only the person itself
+  // registers, sizes or removes one, never a connector acting for them (an MCP client).
+  if (role === "owner" && principal.kind !== "user")
+    throw forbidden("Runners are changed by a person, not a connector");
+  if (entity.type === "User") {
+    if (!AccountOps.isSelf(access)) throw forbidden();
+    return principal.id;
+  }
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "members",
+    aud: ["repo"],
+    acting: { for: principal.id },
+    rid: access.rid,
+  });
+  const which = await TenantClient.membersWhich(
+    { TenantDomain: context.env.TenantDomain, token },
+    { tenantId: entity.accountId },
+    { ids: [principal.id] },
+  );
+  const among = role === "owner" ? which.owners : which.members;
+  if (!among.includes(principal.id)) throw forbidden();
+  return principal.id;
+}
+
+/** The account row as it stands now, after an await: a revoked one changes no runner. */
+function requireLiveOwner(context: Account.Context): Account.Val {
+  const entity = AccountSql.select(context.sql);
+  if (entity === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  context.entity = entity;
+  if (entity.revokedAt !== null || entity.retiredAt !== null)
+    throw forbidden("The account is revoked or retired");
+  return entity;
+}
+
+/** A new runner's id: 16 hex characters (its RunnerQueue is `r<id>`). */
+function newRunnerId(): string {
+  return crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+}
+
+/** POST /runners: register a runner; its credential is answered once, and only its hash kept. */
+async function registerRunner(
+  access: Account.ContextAccess,
+  body: Runner.CreateBody,
+  now: number,
+): Promise<Runner.Created> {
+  const by = await requireRunnerRole(access, "owner");
+  const { context } = access;
+  const token = Credential.mint("n", context.entity.accountId);
+  const hash = await Credential.hash(token);
+  const entity = requireLiveOwner(context);
+  if (RunnerSql.countLive(context.sql, entity.accountId) >= Runner.MAX_RUNNERS)
+    throw new HttpError({
+      status: 422,
+      type: "too_many_runners",
+      message:
+        "This account has as many runners as it may (" +
+        String(Runner.MAX_RUNNERS) +
+        ")",
+    });
+  const runner = RunnerSql.insert(context.sql, {
+    accountId: entity.accountId,
+    id: newRunnerId(),
+    name: body.name,
+    kind: body.kind,
+    capacity: body.capacity ?? Runner.DEFAULT_CAPACITY,
+    hash,
+    createdBy: by,
+    createdAt: now,
+  });
+  return { runner: Runner.viewOf(runner), token };
+}
+
+/** GET /runners: the account's runners not removed, by name. */
+async function listRunners(
+  access: Account.ContextAccess,
+): Promise<Runner.List> {
+  await requireRunnerRole(access, "member");
+  const { context } = access;
+  return {
+    runners: RunnerSql.listLive(context.sql, context.entity.accountId).map(
+      Runner.viewOf,
+    ),
+  };
+}
+
+/** GET /runners/:id: one runner not removed. */
+async function getRunner(
+  access: Account.ContextAccess,
+  id: string,
+): Promise<Runner.View> {
+  await requireRunnerRole(access, "member");
+  const { context } = access;
+  const runner = RunnerSql.select(context.sql, {
+    accountId: context.entity.accountId,
+    id,
+  });
+  if (runner === undefined || runner.revokedAt !== null) throw noSuchRunner();
+  return Runner.viewOf(runner);
+}
+
+/** PUT /runners/:id/capacity: size a runner. Its RunnerQueue is sized by its own route. */
+async function setRunnerCapacity(
+  access: Account.ContextAccess,
+  id: string,
+  body: Runner.Capacity,
+): Promise<Runner.View> {
+  await requireRunnerRole(access, "owner");
+  const entity = requireLiveOwner(access.context);
+  const runner = RunnerSql.setCapacity(
+    access.context.sql,
+    { accountId: entity.accountId, id },
+    body.capacity,
+  );
+  if (runner === undefined) throw noSuchRunner();
+  return Runner.viewOf(runner);
+}
+
+/** DELETE /runners/:id: remove a runner; its credential stops at once. */
+async function removeRunner(
+  access: Account.ContextAccess,
+  id: string,
+  now: number,
+): Promise<void> {
+  await requireRunnerRole(access, "owner");
+  const entity = requireLiveOwner(access.context);
+  const runner = RunnerSql.revoke(
+    access.context.sql,
+    { accountId: entity.accountId, id },
+    now,
+  );
+  if (runner === undefined) throw noSuchRunner();
+}
+
+/**
+ * POST /runner/verify: a runner's credential to its seal. The credential's tail must name this
+ * account, its hash a runner of this account's not removed, and the account be a person or an
+ * organization not revoked; anything else is the one 401. The seal names the row's runner and this
+ * account as its owner, whoever registered it.
+ */
+async function verifyRunner(
+  access: Account.ContextAccess,
+  credential: string,
+  now: number,
+): Promise<Runner.Verified> {
+  const { context } = access;
+  const parsed = Credential.parse(credential);
+  if (
+    parsed === undefined ||
+    parsed.kind !== "n" ||
+    parsed.version !== Credential.VERSION ||
+    parsed.accountId !== context.entity.accountId
+  )
+    throw badCredentials();
+  const hash = await Credential.hash(credential);
+  const entity = AccountSql.select(context.sql);
+  if (
+    entity === undefined ||
+    entity.type === "Bot" ||
+    entity.revokedAt !== null ||
+    // A retired owner's runners stop with it, as its tokens do (credential-ops liveToken).
+    entity.retiredAt !== null
+  )
+    throw badCredentials();
+  context.entity = entity;
+  const runner = RunnerSql.selectByHash(context.sql, hash);
+  if (
+    runner === undefined ||
+    runner.accountId !== entity.accountId ||
+    runner.revokedAt !== null
+  )
+    throw badCredentials();
+  if (
+    runner.lastUsedAt === null ||
+    now - runner.lastUsedAt > Credential.TOUCH_MS
+  )
+    RunnerSql.touch(context.sql, runner, now);
+  const seal = await CredentialOps.sealRunner(context, {
+    runner: runner.id,
+    owner: entity.accountId,
+    rid: access.rid,
+    now,
+  });
+  return { seal, runner: runner.id, ownerId: entity.accountId };
+}
+
+/**
+ * POST /runners/pick: the runner an owned agent's session goes to, at its owner. The caller is auth
+ * `session` acting for that agent, and the agent is this owner's, made and not revoked (404
+ * otherwise). A named runner is answered as it stands if it's here and not removed; none named is
+ * Runner.choose's. A revoked owner, or one with no such runner, answers none.
+ */
+function pickRunner(
+  access: Account.ContextAccess,
+  body: Runner.PickBody,
+  now: number,
+): Runner.Pick {
+  const { caller, context } = access;
+  if (
+    caller.kind !== "claims" ||
+    caller.opened.claims.kind !== "service" ||
+    caller.opened.claims.acting.kind !== "for" ||
+    caller.opened.claims.acting.id !== body.agentId
+  )
+    throw forbidden("A pick is for the agent the start acts for");
+  const agent = AgentsSql.selectOwned(context.sql, body.agentId);
+  if (agent === undefined || !agent.made || agent.revokedAt !== null)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not an agent of this owner",
+    });
+  if (context.entity.revokedAt !== null || context.entity.retiredAt !== null)
+    return { picked: false, why: "none" };
+  const loads = RunnerSql.selectLoads(context.sql, context.entity.accountId);
+  if (body.runner === null) return Runner.choose(loads, now);
+  const named = loads.find((load) => load.runner.id === body.runner);
+  return named === undefined
+    ? { picked: false, why: "none" }
+    : Runner.pickedOf(named, now);
+}
+
+export {
+  getRunner,
+  listRunners,
+  parseCapacityBody,
+  parseCreateBody,
+  parsePickBody,
+  pickRunner,
+  registerRunner,
+  removeRunner,
+  setRunnerCapacity,
+  verifyRunner,
+};

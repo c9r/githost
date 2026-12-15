@@ -150,17 +150,17 @@ const signInLink = {
   match: ["login"],
 } satisfies Fixture<Service.SignInLinkBody, Service.SignInLink>;
 
-const signInLinkNone = {
-  name: "revoking a sign-in link nobody has",
+const signInLinkRevoke = {
+  name: "an administrator revokes a person's sign-in link",
   method: "DELETE",
   route: "/service/signin/links/:login",
   path: "/service/signin/links/mona",
   account: null,
   caller: { kind: "service", iss: "web", purpose: "admin", for: "admin" },
   body: null,
-  status: 404,
-  answer: { message: "No sign-in link for mona" },
-  match: ["message"],
+  status: 204,
+  answer: null,
+  match: [],
 } satisfies Fixture<null, null>;
 
 const identities = {
@@ -331,7 +331,7 @@ const SERVICE_FIXTURES = {
   invite,
   uninvite,
   signInLink,
-  signInLinkNone,
+  signInLinkRevoke,
   identities,
   unlinkLast,
   createOrg,

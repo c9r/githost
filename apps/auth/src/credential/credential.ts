@@ -24,9 +24,10 @@ import type * as Routes from "../routes.ts";
 /**
  * p: a personal access token; s: a web session (`gho_`, GitHub's OAuth user-token prefix); u, r and
  * c: the connector's access token, refresh token and authorization code; a: an agent's session
- * token, minted for its runner. Only p and s are Token rows.
+ * token, minted for its runner; n: a runner's credential, whose tail is its owner's id (a Runner
+ * row's hash, src/runner/). Only p and s are Token rows.
  */
-type TokenKind = "p" | "s" | "u" | "r" | "c" | "a";
+type TokenKind = "p" | "s" | "u" | "r" | "c" | "a" | "n";
 
 /** The kinds kept in the Token table. */
 type StoredTokenKind = "p" | "s";
@@ -50,6 +51,7 @@ const PREFIX_OF_KIND: Readonly<Record<TokenKind, string>> = {
   r: "ghr_",
   c: "ghc_",
   a: "gha_",
+  n: "ghn_",
 };
 const KIND_OF_LETTER: Readonly<Record<string, TokenKind>> = {
   p: "p",
@@ -58,11 +60,12 @@ const KIND_OF_LETTER: Readonly<Record<string, TokenKind>> = {
   r: "r",
   c: "c",
   a: "a",
+  n: "n",
 };
 const TOKEN_FORMAT =
-  /^gh([pourca])_([A-Za-z0-9_-]{43})\.([1-9][0-9]{0,5})\.([1-9][0-9]{0,15})$/;
+  /^gh([pourcan])_([A-Za-z0-9_-]{43})\.([1-9][0-9]{0,5})\.([1-9][0-9]{0,15})$/;
 /** The format before phase 2: the secret, then a login (an owned agent's included). */
-const LOGIN_TAILED_FORMAT = /^gh[pourca]_[A-Za-z0-9_-]{43}.+$/;
+const LOGIN_TAILED_FORMAT = /^gh[pourcan]_[A-Za-z0-9_-]{43}.+$/;
 
 /** What a token names, read from its text alone. */
 interface ParsedToken {

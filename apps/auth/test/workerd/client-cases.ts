@@ -8,6 +8,7 @@ import { CREDENTIAL_FIXTURES as CredentialF } from "../fixtures/credential.ts";
 import { RATELIMIT_FIXTURES as RatelimitF } from "../fixtures/ratelimit.ts";
 import { SERVICE_FIXTURES as ServiceF } from "../fixtures/service.ts";
 import { AGENTS_FIXTURES as AgentsF } from "../fixtures/agents.ts";
+import { RUNNER_FIXTURES as RunnerF } from "../fixtures/runner.ts";
 import { SESSION_FIXTURES as SessionF } from "../fixtures/session.ts";
 
 interface Case {
@@ -344,11 +345,11 @@ const SERVICE_CASES: Readonly<Record<keyof typeof ServiceF, Case>> = {
     call: (sent) =>
       CALLS["POST /service/signin/links"](ServiceF.signInLink, sent),
   },
-  signInLinkNone: {
-    f: ServiceF.signInLinkNone,
+  signInLinkRevoke: {
+    f: ServiceF.signInLinkRevoke,
     call: (sent) =>
       CALLS["DELETE /service/signin/links/:login"](
-        ServiceF.signInLinkNone,
+        ServiceF.signInLinkRevoke,
         sent,
       ),
   },
@@ -436,25 +437,76 @@ const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
     f: AgentsF.child,
     call: (sent) => CALLS["POST /tree/children"](AgentsF.child, sent),
   },
-  register: {
-    f: AgentsF.register,
-    call: (sent) => CALLS["POST /runners"](AgentsF.register, sent),
-  },
-  capacity: {
-    f: AgentsF.capacity,
-    call: (sent) => CALLS["PUT /runners/:id/capacity"](AgentsF.capacity, sent),
-  },
-  verifyRunner: {
-    f: AgentsF.verifyRunner,
-    call: (sent) => CALLS["POST /runner/verify"](AgentsF.verifyRunner, sent),
-  },
-  pick: {
-    f: AgentsF.pick,
-    call: (sent) => CALLS["POST /runners/pick"](AgentsF.pick, sent),
-  },
   code: {
     f: AgentsF.code,
     call: (sent) => CALLS["POST /connector/codes"](AgentsF.code, sent),
+  },
+};
+
+const RUNNER_CASES: Readonly<Record<keyof typeof RunnerF, Case>> = {
+  register: {
+    f: RunnerF.register,
+    call: (sent) => CALLS["POST /runners"](RunnerF.register, sent),
+  },
+  registerOrg: {
+    f: RunnerF.registerOrg,
+    call: (sent) => CALLS["POST /runners"](RunnerF.registerOrg, sent),
+  },
+  registerElsewhere: {
+    f: RunnerF.registerElsewhere,
+    call: (sent) => CALLS["POST /runners"](RunnerF.registerElsewhere, sent),
+  },
+  list: {
+    f: RunnerF.list,
+    call: (sent) => CALLS["GET /runners"](RunnerF.list, sent),
+  },
+  get: {
+    f: RunnerF.get,
+    call: (sent) => CALLS["GET /runners/:id"](RunnerF.get, sent),
+  },
+  getMissing: {
+    f: RunnerF.getMissing,
+    call: (sent) => CALLS["GET /runners/:id"](RunnerF.getMissing, sent),
+  },
+  resize: {
+    f: RunnerF.resize,
+    call: (sent) => CALLS["PUT /runners/:id/capacity"](RunnerF.resize, sent),
+  },
+  capacity: {
+    f: RunnerF.capacity,
+    call: (sent) => CALLS["PUT /runners/:id/capacity"](RunnerF.capacity, sent),
+  },
+  remove: {
+    f: RunnerF.remove,
+    call: (sent) => CALLS["DELETE /runners/:id"](RunnerF.remove, sent),
+  },
+  verifyRunner: {
+    f: RunnerF.verifyRunner,
+    call: (sent) => CALLS["POST /runner/verify"](RunnerF.verifyRunner, sent),
+  },
+  verifyOrgRunner: {
+    f: RunnerF.verifyOrgRunner,
+    call: (sent) => CALLS["POST /runner/verify"](RunnerF.verifyOrgRunner, sent),
+  },
+  verifyRemoved: {
+    f: RunnerF.verifyRemoved,
+    call: (sent) => CALLS["POST /runner/verify"](RunnerF.verifyRemoved, sent),
+  },
+  verifyPersonal: {
+    f: RunnerF.verifyPersonal,
+    call: (sent) => CALLS["POST /runner/verify"](RunnerF.verifyPersonal, sent),
+  },
+  pick: {
+    f: RunnerF.pick,
+    call: (sent) => CALLS["POST /runners/pick"](RunnerF.pick, sent),
+  },
+  picked: {
+    f: RunnerF.picked,
+    call: (sent) => CALLS["POST /runners/pick"](RunnerF.picked, sent),
+  },
+  pickNotOwned: {
+    f: RunnerF.pickNotOwned,
+    call: (sent) => CALLS["POST /runners/pick"](RunnerF.pickNotOwned, sent),
   },
 };
 
@@ -537,6 +589,7 @@ const CASES: readonly Case[] = [
   ...Object.values(RATELIMIT_CASES),
   ...Object.values(SERVICE_CASES),
   ...Object.values(AGENTS_CASES),
+  ...Object.values(RUNNER_CASES),
   ...Object.values(SESSION_CASES),
 ];
 

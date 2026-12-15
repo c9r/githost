@@ -7,6 +7,7 @@ import { ACCOUNT_FIXTURES } from "../fixtures/account.ts";
 import { CREDENTIAL_FIXTURES } from "../fixtures/credential.ts";
 import { RATELIMIT_FIXTURES } from "../fixtures/ratelimit.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
+import { RUNNER_FIXTURES } from "../fixtures/runner.ts";
 import { SERVICE_FIXTURES } from "../fixtures/service.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
@@ -22,6 +23,7 @@ import {
   matched,
   principalSeal,
   send,
+  storeRunner,
   stubOf,
   type AnyFixture,
 } from "./replay.ts";
@@ -59,6 +61,8 @@ const PORTED = new Set([
   "PUT /service/signin/instance",
   "POST /service/signin/invites",
   "DELETE /service/signin/invites/:email",
+  "POST /service/signin/links",
+  "DELETE /service/signin/links/:login",
   "GET /service/signin/identities",
   "DELETE /service/signin/identities/:provider/:subject",
   "POST /session/usage",
@@ -72,6 +76,13 @@ const PORTED = new Set([
   "POST /budget/fundable",
   "POST /budget/give",
   "POST /budget/land",
+  "POST /runners",
+  "GET /runners",
+  "GET /runners/:id",
+  "PUT /runners/:id/capacity",
+  "DELETE /runners/:id",
+  "POST /runner/verify",
+  "POST /runners/pick",
   "POST /connector/codes",
   "POST /connector/token",
   "GET /connector/grants",
@@ -151,8 +162,19 @@ const turn = (
   ],
 });
 
+/** The person's runner `r1`, registered. */
+const personsRunner = async (): Promise<void> => {
+  await storeRunner("person", false);
+};
+
 /** What a fixture's world has beyond the usual, by name. */
 const SETUP: Readonly<Record<string, () => Promise<void>>> = {
+  "a person lists their runners": personsRunner,
+  "a person reads one of their runners": personsRunner,
+  "a person sizes their runner": personsRunner,
+  "a capacity past 64 is refused": personsRunner,
+  "a person removes their runner": personsRunner,
+  "the owner's one runner is picked, though it hasn't been seen": personsRunner,
   "an administrator reads the sign-in settings": async () => {
     await seedSignIn(
       "INSERT INTO settings (key, value) VALUES ('verifiedEmail', 'true'), ('claimed', ?)",
@@ -163,6 +185,15 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
     await seedSignIn(
       "INSERT INTO invites (email, invited_by, created_at) VALUES ('hubot@example.com', ?, 0)",
       ACCOUNTS.admin,
+    );
+  },
+  "an administrator revokes a person's sign-in link": async () => {
+    await seedSignIn(
+      "INSERT INTO links (hash, account_id, created_by, created_at, expires_at) " +
+        "VALUES ('fixture-link', ?, ?, 0, ?) ON CONFLICT (account_id) DO NOTHING",
+      ACCOUNTS.person,
+      ACCOUNTS.admin,
+      Date.now() + 3_600_000,
     );
   },
   "an agent reads its own budget": async () => {
@@ -196,6 +227,7 @@ const FIXTURES: readonly AnyFixture[] = [
   ...Object.values(CREDENTIAL_FIXTURES),
   ...Object.values(RATELIMIT_FIXTURES),
   ...Object.values(AGENTS_FIXTURES),
+  ...Object.values(RUNNER_FIXTURES),
   ...Object.values(SERVICE_FIXTURES),
   ...Object.values(SESSION_FIXTURES),
 ];

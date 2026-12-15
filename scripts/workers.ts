@@ -119,6 +119,8 @@ export interface Project {
   dir: string;
   /** Values for text bindings, set over the Build Output's own (serve's vars and local secrets). */
   text: Record<string, string>;
+  /** Miniflare's local-only settings for it: a direct socket to a named entrypoint, say. */
+  dev?: WorkerOptions["dev"] | undefined;
 }
 
 /**
@@ -140,7 +142,13 @@ export async function startWorkers({
   const options = await Promise.all(
     workers.map(async (w) =>
       "dir" in w
-        ? workerOptions((await readBuildOutput(w.dir)).workers.default, w.text)
+        ? {
+            ...workerOptions(
+              (await readBuildOutput(w.dir)).workers.default,
+              w.text,
+            ),
+            ...(w.dev !== undefined ? { dev: w.dev } : {}),
+          }
         : w,
     ),
   );
