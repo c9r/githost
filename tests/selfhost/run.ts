@@ -828,28 +828,6 @@ await check(
 );
 
 await check(
-  "private images: GITHOST_GHCR_TOKEN reaches the source registry's token endpoint, and nothing keeps it",
-  () => {
-    const token = "ghp_dryrunonly0123456789";
-    const r = selfhost("acme-private", acmeArgs, {
-      GITHOST_GHCR_TOKEN: token,
-      GITHOST_GHCR_USER: "acme-bot",
-    });
-    eqSet(r.put, ["SETUP_TOKEN", ...SIGNIN_PUT], "secrets set");
-    for (const f of [
-      acmeCfg,
-      acmeState,
-      join(secretsFolder(acmeState), "githost-gateway.prod.env"),
-      instanceFile(),
-    ])
-      assert(
-        !readFileSync(f, "utf8").includes(token),
-        `the token was written to ${f}`,
-      );
-  },
-);
-
-await check(
   "secrets folder: the gateway's keys kept in its env file, private; the README a table of every file; no value printed",
   () => {
     const folder = secretsFolder(acmeState);
@@ -1019,6 +997,12 @@ await check(
         ),
       "the run doesn't name its profile, or doesn't end with the checks",
     );
+    assert(
+      /engine src-[0-9a-f]+: would build \(docker build --platform linux\/amd64 -f crates\/engine\/Dockerfile \.\) and push/.test(
+        r.stdout,
+      ) && !/ghcr/i.test(r.stdout),
+      "the images aren't built with Docker into the account's registry",
+    );
     const refused = (
       name: string,
       opts: { host?: string; env?: string },
@@ -1080,22 +1064,12 @@ await check(
 );
 
 await check(
-  "settings: defaults stay in the code, never saved; a GHCR token needs its user; each instance has its own instance file",
+  "settings: defaults stay in the code, never saved; each instance has its own instance file",
   () => {
     const saved = readFileSync(acmeCfg, "utf8");
     assert(
-      !/ghcr\.io|"from"|"acceptance": false/.test(saved),
+      !/"images"|"acceptance": false/.test(saved),
       `defaults were saved into the instance's config:\n${saved}`,
-    );
-    let refused = "";
-    try {
-      selfhost("ghcr-no-user", acmeArgs, { GITHOST_GHCR_TOKEN: "x" });
-    } catch (e) {
-      refused = (e as Error).message;
-    }
-    assert(
-      /GITHOST_GHCR_TOKEN is set without GITHOST_GHCR_USER/.test(refused),
-      `a token without its user: ${refused}`,
     );
     const base = join(root, ".cloudflare/selfhost-dry-run");
     assert(
@@ -2115,29 +2089,6 @@ await check(
       threw = true;
     }
     assert(threw, "COPY . wasn't refused");
-  },
-);
-
-await check(
-  "the images workflow builds every image the gateway's resources name, tagged by scripts/selfhost/images.ts",
-  () => {
-    const wf = readFileSync(join(root, ".github/workflows/images.yml"), "utf8");
-    for (const img of production.containers) {
-      const df = img.dockerfile.replace(/^\.\.\/\.\.\//, "");
-      assert(
-        wf.includes(`dockerfile: ${df}`) &&
-          wf.includes(`name: githost-${img.key}`),
-        `images.yml doesn't build ${img.key} (${df})`,
-      );
-    }
-    assert(
-      wf.includes("node scripts/selfhost/images.ts tag"),
-      "images.yml doesn't tag with images.ts",
-    );
-    assert(
-      /platforms:\s*linux\/amd64/.test(wf),
-      "images.yml doesn't build linux/amd64",
-    );
   },
 );
 

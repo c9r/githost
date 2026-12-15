@@ -3,7 +3,6 @@
 // upgrade it. docs/selfhost/index.md is the guide; this is the command it runs.
 //
 //   pnpm selfhost [--host git.example.com] [--account <id>] [--prefix githost]
-//                 [--images prebuilt|docker] [--image-source ghcr.io/<owner>]
 //                 [--acceptance | --no-acceptance] [--new-claim] [--rotate NAME]... [--dry-run]
 //                 [--deployed <tag>]   (what an instance runs, when it predates the version record)
 //                 [--prune [--yes]]    (delete the D1 databases and queues this release no longer uses)
@@ -30,9 +29,8 @@
 //   3. build what the gateway bundles: wire.wasm and the MCP views
 //   4. D1 databases, the R2 bucket and its lifecycle rules, queues (all read from
 //      apps/gateway/resources.ts, so a resource added there is created next run)
-//   5. container images: CI's prebuilt image for this checkout, copied into the account's registry
-//      and pinned by digest; one that can't be read without a token is built by the deploy when
-//      Docker is running (or every one, --images docker)
+//   5. container images: built here with Docker from the checkout, pushed to the account's own
+//      registry and pinned by digest; an image whose inputs didn't change is reused
 //   6. resolve the instance (scripts/selfhost/instance.ts: what both Workers' cloudflare.config.ts
 //      read); generate the secrets that don't exist yet; build the web UI for it
 //   7. apply D1 migrations, then `cf deploy` the gateway and the web UI (Durable Objects and
@@ -79,13 +77,7 @@ import {
 } from "./selfhost/config.ts";
 import { vapidKeysSync } from "./vapid-keys.ts";
 import { startRegistry } from "./selfhost/dry-registry.ts";
-import {
-  copyImage,
-  dirtyInputs,
-  imageTag,
-  registry,
-  root,
-} from "./selfhost/images.ts";
+import { imageTag, registry, root } from "./selfhost/images.ts";
 import {
   GATEWAY,
   WEB,
@@ -204,8 +196,6 @@ const { values: flags } = parseArgs({
     host: { type: "string" },
     account: { type: "string" },
     prefix: { type: "string" },
-    images: { type: "string" },
-    "image-source": { type: "string" },
     "rate-limit-namespace": { type: "string" },
     acceptance: { type: "boolean" },
     "new-claim": { type: "boolean", default: false },
@@ -279,18 +269,12 @@ step(
   dryRun ? "Settings (dry run: nothing is created or uploaded)" : "Settings",
 );
 const cfg: Config = { ...DEFAULTS, ...loadConfig(flags.config) };
-cfg.images = { ...DEFAULTS.images, ...cfg.images };
 const hostFlag = given(flags.host),
   prefixFlag = given(flags.prefix),
-  accountFlag = given(flags.account),
-  imagesFlag = given(flags.images),
-  sourceFlag = given(flags["image-source"]);
+  accountFlag = given(flags.account);
 if (hostFlag !== undefined) cfg.host = hostFlag.toLowerCase();
 if (prefixFlag !== undefined) cfg.prefix = prefixFlag;
 if (accountFlag !== undefined) cfg.accountId = accountFlag;
-if (imagesFlag !== undefined) cfg.images.from = imagesFlag;
-if (sourceFlag !== undefined)
-  cfg.images.source = sourceFlag.replace(/\/+$/, "");
 if (flags.acceptance !== undefined) cfg.acceptance = flags.acceptance;
 const nsFlag = given(flags["rate-limit-namespace"]);
 if (nsFlag !== undefined) {
@@ -317,8 +301,6 @@ if (!validPrefix(cfg.prefix))
   fail(
     `prefix "${cfg.prefix}" must be lowercase letters, digits and dashes (2-32), starting with a letter.`,
   );
-if (!["prebuilt", "docker"].includes(cfg.images.from))
-  fail(`images.from must be "prebuilt" or "docker", not "${cfg.images.from}".`);
 for (const k of flags.rotate)
   if (!ROTATABLE.includes(k))
     fail(
@@ -372,15 +354,6 @@ if (!dryRun && inside(secretsDir, root))
   );
 const authFile = join(secretsDir, envFileName("auth", secretsEnv));
 const gatewayFile = join(secretsDir, envFileName("gateway", secretsEnv));
-// GHCR's read:packages token, for private image packages (CI): GITHOST_GHCR_USER and
-// GITHOST_GHCR_TOKEN. Without one, the images are pulled anonymously, or built with Docker
-// (step 5). Used only for the registry's token endpoint; never written.
-const ghcrUser = given(process.env.GITHOST_GHCR_USER);
-const ghcrToken = given(process.env.GITHOST_GHCR_TOKEN);
-if (ghcrToken !== undefined && ghcrUser === undefined)
-  fail(
-    "GITHOST_GHCR_TOKEN is set without GITHOST_GHCR_USER: set it to the GitHub user the token belongs to.",
-  );
 // An environment's files belong to one host, recorded in its gateway file (HOST): OAuth clients
 // are never shared across environments, so a host never reads another environment's.
 for (const f of existsSync(secretsDir) ? readdirSync(secretsDir) : []) {
@@ -414,9 +387,7 @@ if (rotate.has("VAPID_KEYS"))
 const host: string = cfg.host;
 const origin = `https://${host}`;
 const rn = renamer(cfg.prefix);
-say(
-  `  ${origin}, resources named ${cfg.prefix}-*, images ${cfg.images.from === "prebuilt" ? `from ${cfg.images.source}` : "built with Docker"}`,
-);
+say(`  ${origin}, resources named ${cfg.prefix}-*, images built with Docker`);
 
 // ---- 2. Account ----
 
@@ -489,6 +460,11 @@ if (
   );
 if (accounts.some((a) => a.id === zone.account.id))
   cfg.accountId = zone.account.id;
+// Docker builds the engine and runner images (step 5): checked before anything is made.
+if (!dryRun && !dockerRunning())
+  fail(
+    "Docker isn't running (`docker info` failed): the deploy builds the engine and runner images with it. Start Docker and rerun.",
+  );
 // Bind the profile to this checkout, so a `cf` run by hand here signs in as the deploy does, not
 // with the machine's default login. Idempotent: binding it again changes nothing.
 if (!dryRun) {
@@ -945,113 +921,100 @@ try {
   // ---- 5. Images ----
 
   step("Container images");
+  // Built here with Docker from the checkout, for linux/amd64, and pushed to the account's own
+  // registry, pinned by digest: a container runs only an image from there. Each is tagged by a
+  // hash of what its Dockerfile copies, so a run whose engine didn't change builds nothing.
   const images: Record<string, string> = {};
-  if (cfg.images.from === "prebuilt") {
-    // Push and pull, for as long as a run takes.
-    const creds = await mustJson<{ username?: string; password: string }>([
-      "containers",
-      "registries",
-      "credentials",
-      "generate",
-      CF_REGISTRY,
-      "--expiration-minutes",
-      "60",
-      "--permissions",
-      "push",
-      "--permissions",
-      "pull",
-    ]);
-    let src: Registry | undefined,
-      dst: Registry | undefined,
-      dstBase = `https://${CF_REGISTRY}`;
-    let sourceBase = `https://${cfg.images.source.split("/")[0]}`;
-    const sourcePath = cfg.images.source.split("/").slice(1).join("/");
-    const sourceAuth =
-      ghcrToken !== undefined
-        ? { token: `${ghcrUser ?? ""}:${ghcrToken}` }
-        : undefined;
-    if (ghcrToken !== undefined)
-      say(`  pulling from ${cfg.images.source} with GITHOST_GHCR_TOKEN`);
-    if (dryRun) {
-      // Stand-ins for the source registry (GHCR) and the account's registry.
-      src = await startRegistry({
-        auth: "bearer",
-        ...(sourceAuth !== undefined ? { tokenBasic: sourceAuth.token } : {}),
-      });
-      dst = await startRegistry({
-        auth: { basic: `${creds.username ?? "v1"}:${creds.password}` },
-      });
-      cleanup.push(src.close, dst.close);
-      sourceBase = src.base;
-      dstBase = dst.base;
-    }
-    const from = registry(
-      sourceBase,
-      sourceAuth !== undefined ? { auth: sourceAuth } : {},
-    );
-    const to = registry(dstBase, {
-      auth: { basic: `${creds.username ?? "v1"}:${creds.password}` },
+  const regCreds = await mustJson<{ username?: string; password: string }>([
+    "containers",
+    "registries",
+    "credentials",
+    "generate",
+    CF_REGISTRY,
+    "--expiration-minutes",
+    "60",
+    "--permissions",
+    "push",
+    "--permissions",
+    "pull",
+  ]);
+  const regUser = regCreds.username ?? "v1";
+  let dst: Registry | undefined,
+    dstBase = `https://${CF_REGISTRY}`;
+  if (dryRun) {
+    // A stand-in for the account's registry: a dry run builds nothing and pushes nothing.
+    dst = await startRegistry({
+      auth: { basic: `${regUser}:${regCreds.password}` },
     });
-    for (const img of res.images) {
-      const dockerfile = relative(
-        root,
-        join(root, "apps/gateway", img.dockerfile),
-      );
-      const tag = imageTag(dockerfile);
-      const dirty = dirtyInputs(dockerfile);
-      if (dirty.length > 0)
-        say(
-          `  ⚠ ${img.key}: uncommitted changes to its inputs (${dirty.length}); the prebuilt image is built from what's committed. Use --images docker to deploy your changes.`,
-        );
-      const srcRepo = `${sourcePath}/githost-${img.key}`;
-      if (dryRun) src!.seed(srcRepo, tag, `${img.key} ${tag}`);
-      const dstRepo = `${cfg.accountId}/${rn(`githost-${img.key}`)}`;
-      let digest: string;
-      try {
-        digest = await copyImage({
-          from: {
-            client: from,
-            repo: srcRepo,
-            ref: tag,
-            name: `${cfg.images.source}/githost-${img.key}`,
-          },
-          to: {
-            client: to,
-            repo: dstRepo,
-            tag,
-            name: `${CF_REGISTRY}/${dstRepo}`,
-          },
-          log: (s) =>
-            say(`    ${s.replaceAll(cfg.accountId!, masked(cfg.accountId))}`),
-        });
-      } catch (e) {
-        const msg = (e as Error).message;
-        const unreadable =
-          /^no image /.test(msg) || /token 40[13]|private package/.test(msg);
-        // Not readable without a token (a private package), or not published: built here
-        // instead, by the deploy, when Docker is running.
-        if (unreadable && ghcrToken === undefined && dockerRunning()) {
-          say(
-            `  ${img.key}: not readable from ${cfg.images.source} without a token; the deploy builds it with Docker`,
-          );
-          continue;
-        }
-        if (unreadable)
-          fail(
-            `${msg}. CI hasn't published the ${img.key} image for this checkout yet (.github/workflows/images.yml builds it on every push to main that changes it), or the package is private${ghcrToken !== undefined ? " and GITHOST_GHCR_TOKEN's user can't see it" : ""} (GitHub can answer "not found" for both). Make the packages public, start Docker (Docker Desktop or OrbStack) so the deploy builds the images itself, or see docs/selfhost/index.md "Container images".`,
-          );
-        throw e;
-      }
-      images[`${img.className}/${img.key}`] =
-        `${CF_REGISTRY}/${dstRepo}@${digest}`;
-      say(
-        `  ${img.key} ${tag} -> ${CF_REGISTRY}/${masked(cfg.accountId)}/${rn(`githost-${img.key}`)}@${digest.slice(0, 19)}…`,
-      );
-    }
-  } else
-    say(
-      "  built by cf deploy from the Dockerfiles (needs Docker running, for --dry-run too)",
+    cleanup.push(dst.close);
+    dstBase = dst.base;
+  }
+  const to = registry(dstBase, {
+    auth: { basic: `${regUser}:${regCreds.password}` },
+  });
+  let loggedIn = false;
+  for (const img of res.images) {
+    const dockerfile = relative(
+      root,
+      join(root, "apps/gateway", img.dockerfile),
     );
+    const tag = imageTag(dockerfile);
+    const dstRepo = `${cfg.accountId}/${rn(`githost-${img.key}`)}`;
+    const shown = `${CF_REGISTRY}/${masked(cfg.accountId)}/${rn(`githost-${img.key}`)}`;
+    let m = await to.manifest(dstRepo, tag);
+    if (m !== null) say(`  ${img.key} ${tag}: already in the registry`);
+    else if (dryRun) {
+      dst!.seed(dstRepo, tag, `${img.key} ${tag}`);
+      say(
+        `  ${img.key} ${tag}: would build (docker build --platform linux/amd64 -f ${dockerfile} .) and push`,
+      );
+      m = await to.manifest(dstRepo, tag);
+    } else {
+      const name = `${CF_REGISTRY}/${dstRepo}:${tag}`;
+      const docker = (args: string[], input?: string) => {
+        const r = spawnSync("docker", args, {
+          cwd: root,
+          stdio: [
+            input !== undefined ? "pipe" : "ignore",
+            "inherit",
+            "inherit",
+          ],
+          ...(input !== undefined ? { input } : {}),
+        });
+        if (r.error !== undefined || r.status !== 0)
+          fail(
+            `docker ${args[0]} failed${r.error !== undefined ? `: ${r.error.message}` : ""}. The deploy builds the images with Docker: start Docker and rerun.`,
+          );
+      };
+      say(
+        `  ${img.key} ${tag}: building (linux/amd64; the first build takes a while)`,
+      );
+      docker([
+        "build",
+        "--platform",
+        "linux/amd64",
+        "-f",
+        dockerfile,
+        "-t",
+        name,
+        ".",
+      ]);
+      if (!loggedIn) {
+        docker(
+          ["login", CF_REGISTRY, "--username", regUser, "--password-stdin"],
+          regCreds.password,
+        );
+        loggedIn = true;
+      }
+      docker(["push", name]);
+      m = await to.manifest(dstRepo, tag);
+    }
+    if (m === null)
+      fail(`${shown}:${tag} isn't in the registry after its push.`);
+    images[`${img.className}/${img.key}`] =
+      `${CF_REGISTRY}/${dstRepo}@${m.digest}`;
+    say(`  ${img.key} -> ${shown}@${m.digest.slice(0, 19)}…`);
+  }
 
   // ---- 6. The instance, its secrets, and the web UI built for it ----
 

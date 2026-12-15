@@ -20,7 +20,6 @@ export interface SigninConfig {
 /** One instance's settings. Keys it doesn't know are kept as they are. */
 export interface Config {
   prefix: string;
-  images: { from: string; source: string };
   acceptance: boolean;
   host?: string;
   accountId?: string;
@@ -50,7 +49,6 @@ export interface Config {
 
 export const DEFAULTS: Config = {
   prefix: "githost",
-  images: { from: "prebuilt", source: "ghcr.io/c9r" },
   acceptance: false,
 };
 
@@ -66,11 +64,6 @@ export function withoutDefaults(cfg: Config): Partial<Config> {
   const out: Partial<Config> = { ...cfg };
   if (out.prefix === DEFAULTS.prefix) delete out.prefix;
   if (out.acceptance === DEFAULTS.acceptance) delete out.acceptance;
-  const images: Partial<Config["images"]> = { ...cfg.images };
-  if (images.from === DEFAULTS.images.from) delete images.from;
-  if (images.source === DEFAULTS.images.source) delete images.source;
-  if (Object.keys(images).length === 0) delete out.images;
-  else out.images = images as Config["images"];
   return out;
 }
 
