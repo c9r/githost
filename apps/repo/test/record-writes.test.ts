@@ -379,7 +379,7 @@ describe("record: writes", () => {
         listed: listed.items
           .map((f) => ({ path: f.path, state: f.state, number: f.number }))
           .sort((a, b) => (a.path < b.path ? -1 : 1)),
-        comments: RecordOps.conversation(access, one.path).comments.map(
+        comments: RecordOps.conversation(access, one.path, "admin").comments.map(
           (c) => c.path,
         ),
         noted: access.context.sql
@@ -1096,7 +1096,7 @@ describe("record: writes", () => {
         },
         T0 + 2_100,
       );
-      const marks = RecordOps.conversation(access, written.path).comments.map(
+      const marks = RecordOps.conversation(access, written.path, "admin").comments.map(
         (c) => c.reach,
       );
       const before = eventTypes(access).filter(
