@@ -27,6 +27,7 @@ import { rank, type Role } from "../repo/actions.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesSql from "./issues-sql.ts";
+import * as IssuesReach from "./issues-reach.ts";
 
 /** Rows a sweep step purges per table: a bounded page. */
 const SWEEP_PAGE = 100;
@@ -809,6 +810,8 @@ interface CommentPost {
   readonly number: number;
   readonly body: string;
   readonly mentions: readonly Repo.AccountId[];
+  /** How mentioned agents hear it, as asked: judged here (issues-reach.ts). */
+  readonly reach?: Issues.ReachChoices;
   /** The members of the teams the comment mentions (NotifyTeams.expand). */
   readonly teamMentions?: readonly Repo.AccountId[] | undefined;
 }
@@ -827,6 +830,11 @@ function commentOn(
     const row = mustIssueRow(access, post.number);
     if (row.locked !== 0 && !atLeast(acting, "write"))
       forbidden("this conversation is locked");
+    const reach = IssuesReach.judgeReach(
+      post.mentions,
+      post.reach ?? new Map(),
+      atLeast(acting, "write"),
+    );
     const comment = IssuesSql.insertComment(
       context.sql,
       context.entity.repoId,
@@ -836,16 +844,23 @@ function commentOn(
         authorRelation: acting.relation,
         body,
         createdAt: now,
+        reach,
       },
     );
     IssuesSql.insertMentions(context.sql, post.number, post.mentions);
     IssuesSql.update(context.sql, { number: post.number, updatedAt: now });
+    const told = IssuesReach.payloadReach(reach);
     emit(
       access,
       acting,
       "issues.comment_created",
       { kind: "issue-comment", id: String(comment.commentId) },
-      { issue: post.number, isPull: row.isPull !== 0 },
+      {
+        issue: post.number,
+        isPull: row.isPull !== 0,
+        // How each mentioned agent hears it, for notify: {"<account id>": "now" | "send"}.
+        ...(told === undefined ? {} : { reach: told }),
+      },
       now,
       post.mentions,
       post.teamMentions,

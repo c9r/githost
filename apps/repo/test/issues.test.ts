@@ -5,6 +5,7 @@ import { actOf } from "./fixtures/acts.ts";
 import { RESTORE_WINDOW_MS, listVersions } from "@githost/lib/versions";
 import { describe, expect, it } from "vitest";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
+import * as IssuesReach from "../src/issues/issues-reach.ts";
 import { actingOf } from "../src/repo/acting.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
@@ -592,5 +593,84 @@ describe("issues: link facts", () => {
       return IssuesSql.selectLinkFacts(access.context.sql, [1, 1, 5, -3, 0.5]);
     });
     expect(facts).toEqual({ issues: [{ number: 1, pull: false }] });
+  });
+});
+
+describe("issues: a comment's reach", () => {
+  it("keeps the first five mentions' choices, `now` only from a writer, and shows only what asked now", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "T" }, mentions: [] },
+        T0,
+      ).number;
+      const asked = new Map<number, "now" | "send">([
+        [21, "now"],
+        [22, "send"],
+        // Not mentioned, and the sixth mention: neither counts.
+        [99, "now"],
+        [26, "now"],
+      ]);
+      const mentions = [21, 22, 23, 24, 25, 26];
+      const byWriter = IssuesOps.commentOn(
+        access,
+        owner,
+        { number: n, body: "@a @b look", mentions, reach: asked },
+        T0 + 1,
+      );
+      const byReader = IssuesOps.commentOn(
+        access,
+        person,
+        { number: n, body: "@a @b look", mentions, reach: asked },
+        T0 + 2,
+      );
+      const plain = IssuesOps.commentOn(
+        access,
+        owner,
+        { number: n, body: "no one", mentions: [] },
+        T0 + 3,
+      );
+      const stored = (id: number) =>
+        sql
+          .exec<{ reach: string | null }>(
+            "SELECT reach FROM issue_comments WHERE comment_id = ?",
+            id,
+          )
+          .one().reach;
+      return {
+        writer: byWriter.reach,
+        writerStored: stored(byWriter.commentId),
+        reader: byReader.reach,
+        readerStored: stored(byReader.commentId),
+        plain: "reach" in plain,
+        reread: IssuesSql.selectComment(sql, 1001, byWriter.commentId)?.reach,
+        payloads: sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = 'issues.comment_created' ORDER BY seq",
+          )
+          .toArray()
+          .map((r) => (JSON.parse(r.payload) as { reach?: unknown }).reach),
+        refused: [
+          thrown(() => IssuesReach.parseReach({ "21": "later" })).status,
+          thrown(() => IssuesReach.parseReach({ bob: "now" })).status,
+          thrown(() => IssuesReach.parseReach(["now"])).status,
+        ],
+      };
+    });
+    expect(out.writer).toEqual([{ accountId: 21, act: "now" }]);
+    expect(out.writerStored).toBe('{"21":"now","22":"send"}');
+    // A reader's `now` becomes `send`: nothing asked now, so its reads show no reach.
+    expect(out.reader).toBeUndefined();
+    expect(out.readerStored).toBe('{"21":"send","22":"send"}');
+    expect(out.plain).toBe(false);
+    expect(out.reread).toEqual([{ accountId: 21, act: "now" }]);
+    expect(out.payloads).toEqual([
+      { "21": "now", "22": "send" },
+      { "21": "send", "22": "send" },
+      undefined,
+    ]);
+    expect(out.refused).toEqual([422, 422, 422]);
   });
 });

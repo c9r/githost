@@ -18,6 +18,8 @@ import {
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Refs from "@githost/repo/refs";
+import { COLLAB_FIXTURES } from "../../repo/test/fixtures/collab.ts";
+import type * as Repo from "@githost/repo/repo";
 import {
   TEST_PRINCIPAL_KEYS,
   TEST_PRINCIPAL_PUBLIC_KEYS,
@@ -367,8 +369,61 @@ async function fakeAuth(
     return await fakeAcceptanceAgent(s);
   if (s.path.startsWith("/service/signin/links"))
     return await fakeSignInLinks(s);
+  if (s.method === "POST" && s.path === "/service/accounts") {
+    const opened = await claimsOr(s, "auth", {
+      iss: ["api"],
+      purpose: "create",
+    });
+    if (isAnswer(opened)) return opened;
+    return {
+      status: 201,
+      body: { accountId: MADE_ACCOUNT_ID, login: field(s.body, "login") },
+    };
+  }
   return { status: 404, body: { message: "Not Found" } };
 }
+
+/** The account auth's fake makes. */
+const MADE_ACCOUNT_ID = 701;
+
+/** An agent as the Account fake knows it: `name` under `owner`. */
+const agentKey = (owner: string, ownerId: number, name: string) => ({
+  accountId: 2 ** 40 + 77,
+  ownerId,
+  name,
+  login: owner + "/" + name,
+  revoked: false,
+});
+
+/**
+ * An Account object, on whatever seal it's given: `POST /agents` makes the agent, `GET
+ * /agents/:name` names it, and the agent's own `POST /revoke` and `POST /restore`.
+ */
+function fakeAccount(s: Sent): Answer {
+  const token = { token: "ghp_agentnew", view: {} };
+  if (s.method === "POST" && s.path === "/agents")
+    return {
+      status: 201,
+      body: {
+        agent: agentKey("owner", 0, String(field(s.body, "name"))),
+        token,
+      },
+    };
+  const m = /^\/agents\/([^/]+)$/.exec(s.path);
+  if (s.method === "GET" && m?.[1] !== undefined)
+    return { status: 200, body: agentKey("acceptance", 1, m[1]) };
+  if (s.method === "POST" && s.path === "/revoke")
+    return { status: 200, body: { started: true } };
+  if (s.method === "POST" && s.path === "/restore")
+    return {
+      status: 200,
+      body: { agent: agentKey("acceptance", 1, "w"), token },
+    };
+  return NOT_FOUND;
+}
+
+/** What a fake answers for a route it doesn't have. */
+const NOT_FOUND: Answer = { status: 404, body: { message: "Not Found" } };
 
 // ---- repo ----
 
@@ -407,6 +462,116 @@ async function fakeTenant(
     return { status: 503, body: { type: "unavailable", message: "try again" } };
   }
   return { status: 204, body: null };
+}
+
+/** The repository every fake Repo object is, as its `GET /` answers (the version is its ETag's). */
+const REPO_VIEW: Repo.View = {
+  repo: {
+    repoId: 501,
+    ownerId: 1,
+    tenantId: 1,
+    name: "pin",
+    visibility: "public",
+    version: "v7",
+    description: null,
+    homepage: null,
+    defaultBranch: "main",
+    state: "live",
+    generation: 0,
+    parentId: null,
+    settings: {
+      hasIssues: true,
+      hasProjects: false,
+      hasWiki: false,
+      archived: false,
+      allowMergeCommit: true,
+      allowSquashMerge: true,
+      allowRebaseMerge: true,
+      allowAutoMerge: false,
+      deleteBranchOnMerge: false,
+    },
+    createdAt: 1,
+    updatedAt: 2,
+    pushedAt: null,
+  },
+  permission: null,
+  empty: false,
+  protectedRefs: [],
+  openPulls: 0,
+};
+
+/** A Repo object: `GET /` (anyone; the seal's as it came) and the acceptance log. */
+async function fakeRepo(
+  s: Sent,
+  log: readonly Refs.AcceptanceLogEntry[],
+): Promise<Answer> {
+  if (s.method === "GET" && s.path === "/")
+    return { status: 200, body: REPO_VIEW };
+  if (s.method === "POST" && s.path === "/pulls")
+    return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
+  const issues = fakeIssues(s);
+  if (issues !== undefined) return issues;
+  return await fakeLog(s, log);
+}
+
+/** A Repo's issues, comments, reactions, labels and milestones, as the collab fixtures answer. */
+function fakeIssues(s: Sent): Answer | undefined {
+  const issue = COLLAB_FIXTURES.aPersonOpensAnIssue.answer;
+  const body = (s.body ?? {}) as Record<string, unknown>;
+  if (s.method === "POST" && s.path === "/issues")
+    return { status: 201, body: issue };
+  if (/^\/issues\/\d+$/.test(s.path))
+    return {
+      status: 200,
+      body:
+        s.method === "GET"
+          ? issue
+          : { ...issue, state: body["state"] ?? issue.state },
+    };
+  if (s.method === "POST" && /^\/issues\/\d+\/comments$/.test(s.path))
+    return { status: 201, body: COLLAB_FIXTURES.anAgentComments.answer };
+  if (s.method === "POST" && s.path.endsWith("/reactions"))
+    return {
+      status: 201,
+      body: {
+        subject: s.path.includes("/comments/") ? "issue-comment" : "issue",
+        subjectId: 1,
+        account: 101,
+        content: body["content"],
+        at: 1_700_000_000_000,
+      },
+    };
+  if (s.method === "PUT" && s.path.startsWith("/labels/"))
+    return {
+      status: 200,
+      body: {
+        repoId: 501,
+        labelId: 9,
+        name: decodeURIComponent(s.path.slice("/labels/".length)),
+        color: "ededed",
+        description: null,
+        isDefault: false,
+      },
+    };
+  if (s.method === "POST" && s.path === "/milestones")
+    return {
+      status: 201,
+      body: {
+        repoId: 501,
+        number: 1,
+        title: body["title"],
+        description: null,
+        dueOn: null,
+        state: "open",
+        creator: { accountId: 101, ownerId: null },
+        openIssues: 0,
+        closedIssues: 0,
+        createdAt: 0,
+        updatedAt: 0,
+        closedAt: null,
+      },
+    };
+  return undefined;
 }
 
 /** A Repo's `GET /log?format=acceptance` over `log`, already named: S(api, acceptance). */
@@ -502,6 +667,29 @@ function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
         : [];
     });
   }
+  if (
+    sql.includes("FROM repos r JOIN accounts a") &&
+    sql.includes("json_each")
+  ) {
+    const ids = jsonParam(params);
+    return DIRECTORY.repos.flatMap((r) => {
+      const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
+      return o !== undefined && ids.includes(r.id)
+        ? [
+            {
+              id: r.id,
+              owner_id: r.owner_id,
+              owner: o.login,
+              owner_type: o.type,
+              name: r.name,
+              created_at: 1,
+              login_v: 0,
+              redirected: 0,
+            },
+          ]
+        : [];
+    });
+  }
   if (sql.includes("FROM json_each(?) p"))
     return jsonParam(params).flatMap((pair) => {
       if (!Array.isArray(pair)) return [];
@@ -514,6 +702,12 @@ function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
           : [];
       });
     });
+  if (sql.startsWith("WITH asked (lc)")) {
+    const asked = jsonParam(params).map(lc);
+    return DIRECTORY.accounts
+      .filter((a) => asked.includes(a.login))
+      .map((a) => ({ ...accountRow(a), asked: a.login }));
+  }
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
     const ids = jsonParam(params);
     return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);
@@ -610,13 +804,21 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     bindings: {
       AuthService: fakeStub("auth", "", sent, (s) => fakeAuth(s, known)),
       RepoService: fakeStub("repo-service", "", sent, fakeRepoService),
+      AccountDomain: {
+        getByName: (name: string) =>
+          fakeStub("account", name, sent, fakeAccount),
+      },
+      InboxDomain: {
+        getByName: (name: string) =>
+          fakeStub("inbox", name, sent, () => NOT_FOUND),
+      },
       TenantDomain: {
         getByName: (name: string) =>
           fakeStub("tenant", name, sent, (s) => fakeTenant(s, grantFailures)),
       },
       RepoDomain: {
         getByName: (name: string) =>
-          fakeStub("repo", name, sent, (s) => fakeLog(s, log)),
+          fakeStub("repo", name, sent, (s) => fakeRepo(s, log)),
       },
       directory: fakeDirectory(sent),
       AnonLimiter: anon,
@@ -674,7 +876,9 @@ export type { AccountName, Answer, FakeWorld, Sent };
 export {
   ADMIN,
   DIRECTORY,
+  MADE_ACCOUNT_ID,
   NEW_REPO_ID,
+  REPO_VIEW,
   READER_ID,
   SCOUT_ID,
   TAKEN_AGENT,

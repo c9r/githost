@@ -61,7 +61,9 @@ interface ApiLimiter {
  */
 interface ApiBindings {
   readonly AuthService: DomainStub;
+  readonly AccountDomain: { getByName(name: string): DomainStub };
   readonly RepoService: DomainStub;
+  readonly InboxDomain: { getByName(name: string): DomainStub };
   /** A real Response from its stubs: the acceptance log's body is piped through (StreamAccess). */
   readonly RepoDomain: StreamAccess["RepoDomain"];
   readonly TenantDomain: { getByName(name: string): DomainStub };

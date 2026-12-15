@@ -1,0 +1,397 @@
+// The record aspect's types: the repository's Markdown record as githost reads it (projects with
+// their status and plan files, issue files with their comment files, decision files), indexed from
+// git by the engine's record pass and kept in this Domain's SQL. The files are the truth; the
+// index is derived and rebuilt from git when it's lost. Principals are account ids: a commit's
+// author is the account its email names on this host, or null (its name is still shown).
+import type * as Issues from "../issues/issues.ts";
+import type * as Repo from "../repo/repo.ts";
+
+/** Front matter as the index reads it: top-level strings and lists. */
+type Front = Readonly<Record<string, string | readonly string[]>>;
+
+/** A commit's author: the account its email names here (null when none), and its git name. */
+interface RecordWho {
+  readonly accountId: Repo.AccountId | null;
+  readonly name: string;
+}
+
+/** A commit: sha, subject, time (ms; git's are whole seconds) and author. */
+interface RecordCommit {
+  readonly sha: string;
+  readonly subject: string;
+  readonly at: number;
+  readonly author: RecordWho;
+  readonly merge?: true;
+}
+
+/** A commit as a file's row keeps it: which, when, by whom. */
+interface Signed {
+  readonly sha: string;
+  readonly at: number;
+  readonly author: RecordWho;
+}
+
+/** An activity row: a commit, its branch, and the deepest project holding its work. */
+interface Activity extends RecordCommit {
+  readonly branch: string;
+  readonly project: string;
+}
+
+/** A status document: its markdown (at most 16 KiB), rendered, and its last change. */
+interface Doc {
+  readonly path: string;
+  readonly branch: string;
+  readonly markdown: string | null;
+  readonly html: string | null;
+  readonly truncated: boolean;
+  readonly tooLarge: number | null;
+  readonly last: RecordCommit | null;
+}
+
+/** A project's branch (`project/{name}`) against the default branch. */
+interface ProjectBranch {
+  readonly name: string;
+  readonly sha: string;
+  readonly ahead: number;
+  readonly behind: number;
+  readonly capped: boolean;
+  readonly last: RecordCommit;
+  readonly statusLine: string | null;
+}
+
+/** A project: a directory holding a status or plan file; the root is "", its parent null. */
+interface Project {
+  readonly path: string;
+  readonly name: string;
+  readonly parent: string | null;
+  readonly statusPath: string | null;
+  readonly statusLine: string | null;
+  readonly plan: { readonly path: string; readonly heading: string } | null;
+  readonly last: RecordCommit | null;
+  readonly authors: readonly RecordWho[];
+  readonly branch: ProjectBranch | null;
+}
+
+/** A branch of the repository against the default branch (the root page only). */
+interface Branch {
+  readonly name: string;
+  readonly sha: string;
+  readonly ahead: number;
+  readonly behind: number;
+  readonly capped: boolean;
+  readonly last: RecordCommit;
+}
+
+/** A line under a "For you" heading in a status or plan file. */
+interface ForYou {
+  readonly path: string;
+  readonly branch: string;
+  readonly project: string | null;
+  readonly line: number;
+  readonly text: string;
+  readonly last: RecordCommit | null;
+}
+
+/** What one pass stores whole (record_summary.body). */
+interface Stored {
+  /** The issue and decision folders (`issues:`, `decisions:` in .githost/config, else the convention); null when off. */
+  readonly issuesFolder: string | null;
+  readonly decisionsFolder: string | null;
+  readonly ref: string | null;
+  readonly builtFrom: string | null;
+  readonly configError: string | null;
+  readonly configWarnings: readonly string[];
+  readonly status: Doc | null;
+  readonly plan: { readonly path: string; readonly heading: string } | null;
+  readonly projectsTruncated: boolean;
+  readonly notes: readonly {
+    readonly path: string;
+    readonly project: string | null;
+    readonly heading: string;
+    readonly last: RecordCommit;
+  }[];
+  readonly branches: readonly Branch[];
+  readonly branchesTotal: number;
+  readonly activity: readonly Activity[];
+  readonly forYou: readonly ForYou[];
+}
+
+/**
+ * GET /record (?project=): the root's page, or one project's. `pending` until the first pass is
+ * stored. A project page carries its own status document and activity, and its sub-projects.
+ */
+interface Summary extends Stored {
+  readonly pending: boolean;
+  readonly computedAt: number | null;
+  readonly project: Project | null;
+  readonly projects: readonly Project[];
+  readonly projectsTotal: number;
+  readonly projectActivity: readonly Activity[];
+}
+
+type FileKind =
+  | "issue"
+  | "comment"
+  | "decision"
+  | "issue_readme"
+  | "decision_readme"
+  | "issue_schema";
+
+/**
+ * An index file. `added` is the commit that added it and `changed` the newest that changed it,
+ * null where the engine's walks didn't reach them (unknown, never guessed); `edited` is whether
+ * they're different commits. An issue has its `number` (the repository's one sequence), a comment
+ * its `id` and its `issue` file's path.
+ */
+interface RecordFile {
+  readonly path: string;
+  readonly project: string;
+  readonly kind: FileKind;
+  readonly number: number | null;
+  readonly id: number | null;
+  readonly issue: string | null;
+  readonly title: string;
+  readonly front: Front;
+  readonly state: string | null;
+  readonly branch: string | null;
+  readonly diverged: boolean;
+  readonly added: Signed | null;
+  readonly changed: Signed | null;
+  readonly edited: boolean;
+  /** A comment githost wrote that asked agents to look now (issues-reach.ts); absent otherwise. */
+  readonly reach?: readonly Issues.ReachMark[];
+}
+
+/** A file with its body (the text after the front matter; cut at 16 KiB, `bodyTruncated`). */
+interface RecordFileFull extends RecordFile {
+  readonly body: string;
+  readonly bodyTruncated: boolean;
+}
+
+/** A decision file's own facts: who decided (the commit that set `decided:`), asked, gave feedback. */
+interface DecisionFacts {
+  readonly oid: string | null;
+  readonly decided: Signed | null;
+  readonly known: boolean;
+  readonly feedback: Signed | null;
+}
+
+/** One commit in an issue file's history: what it changed of state, assignees, labels and rank. */
+interface HistoryEntry {
+  readonly sha: string;
+  readonly at: number;
+  readonly author: RecordWho;
+  readonly changed: Readonly<
+    Record<
+      string,
+      {
+        readonly old: string | readonly string[] | null;
+        readonly new: string | readonly string[] | null;
+      }
+    >
+  >;
+  readonly body: boolean;
+  readonly comments: readonly string[];
+  readonly created: boolean;
+}
+
+/** GET /record/file?path=: a file, and for an issue its comments (oldest first) and history. */
+interface Conversation {
+  readonly file: RecordFileFull;
+  readonly decision: DecisionFacts | null;
+  readonly comments: readonly RecordFileFull[];
+  readonly commentsMore: boolean;
+  readonly history: readonly HistoryEntry[];
+}
+
+/** GET /record/files: index files of one kind under `project` (and below), by path after `after`. */
+interface FilesQuery {
+  readonly kind: "issue" | "decision";
+  readonly project: string;
+  readonly state: string | null;
+  readonly after: string;
+  readonly limit: number;
+}
+
+interface FilesPage {
+  readonly items: readonly RecordFile[];
+  readonly next: string | null;
+}
+
+/** A board's card: an issue file placed by its schema's state key and ordered by its rank key. */
+interface Card {
+  readonly path: string;
+  readonly project: string;
+  readonly number: number | null;
+  readonly title: string;
+  /** Its column: its state when the schema lists it, or an unlisted state with a column of its own; null ("No state") otherwise. */
+  readonly column: string | null;
+  /** Its state as written; null without one. */
+  readonly state: string | null;
+  readonly rank: string | null;
+  readonly assignees: readonly string[];
+  readonly labels: readonly string[];
+  /** When the file last changed (its changing commit's time); null when unknown. */
+  readonly changedAt: number | null;
+  readonly branch: string | null;
+  readonly diverged: boolean;
+  readonly comments: number;
+  /** The date it's needed by (YYYY-MM-DD, the schema's due key); null without one. */
+  readonly due: string | null;
+  /** Open, and its date has passed (UTC). */
+  readonly pastDue: boolean;
+}
+
+interface Column {
+  readonly value: string | null;
+  readonly count: number;
+  /** The first PAGE_CARDS cards, by rank as a number (lower first), then path. */
+  readonly cards: readonly Card[];
+  /** A state set that the schema doesn't list. */
+  readonly unlisted: boolean;
+}
+
+/**
+ * GET /record/board (?project=, ?due=): the project's issues and those below it, in columns by its
+ * schema's state values ("No state" first when any has none; states in use that the schema doesn't
+ * list get columns of their own before the closed one, at most OUTSIDE_COLUMNS). Null `schema` when
+ * the repository has no issue folder.
+ */
+interface Board {
+  readonly project: string;
+  readonly schema: {
+    readonly source: string;
+    readonly warnings: readonly string[];
+    readonly column: string;
+    readonly order: string;
+    readonly due: string;
+    readonly states: readonly string[];
+    readonly closed: string | null;
+  } | null;
+  readonly due: string | null;
+  /** The index is being rebuilt: the cards are its last complete build. */
+  readonly pending: boolean;
+  readonly builtFrom: string | null;
+  readonly columns: readonly Column[];
+  readonly outside: readonly {
+    readonly value: string;
+    readonly count: number;
+  }[];
+  readonly outsideMore: boolean;
+  /** The project has more than BOARD_SCAN issues: the board reads the first BOARD_SCAN by path. */
+  readonly truncated: boolean;
+}
+
+/** GET /record/similar?title=: open issue files whose titles share words with it. */
+interface Similar {
+  readonly items: readonly RecordFile[];
+}
+
+/** POST /record/projects: a project below `parent` ("" the root). */
+interface NewProject {
+  readonly parent: string;
+  readonly name: string;
+}
+
+/** POST /record/issues: an issue file in `project`'s issue folder. */
+interface NewIssue {
+  readonly project: string;
+  readonly title: string;
+  readonly body: string;
+  readonly state: string | null;
+  readonly assignees: readonly string[];
+  readonly labels: readonly string[];
+}
+
+/** POST /record/comments: a comment on issue file `issue`. */
+interface NewComment {
+  readonly issue: string;
+  readonly body: string;
+  /** The accounts its text mentions, in order, as the caller resolved them. */
+  readonly mentions: readonly Repo.AccountId[];
+  /** How mentioned agents hear it, as asked: judged by the write (issues-reach.ts). */
+  readonly reach: Issues.ReachChoices;
+}
+
+/** PATCH /record/file: front-matter keys set (a value) or removed (null), and the body after the title. */
+interface IssueEdit {
+  readonly path: string;
+  readonly base: string;
+  readonly state?: string | null | undefined;
+  readonly assignees?: readonly string[] | null | undefined;
+  readonly labels?: readonly string[] | null | undefined;
+  readonly body?: string | undefined;
+}
+
+/** A write's answer: the file, the commit, and an issue file's number (null for others). */
+interface Written {
+  readonly path: string;
+  readonly commit: string;
+  readonly number: number | null;
+}
+
+/** Cards a board column lists; unlisted states with columns of their own; similar issues scanned and returned. */
+const PAGE_CARDS = 50;
+const OUTSIDE_COLUMNS = 20;
+const SIMILAR_SCAN = 500;
+/** Issue files a board reads, at most: its queries' work stays bounded however many there are. */
+const BOARD_SCAN = 2_000;
+const SIMILAR_MAX = 5;
+/** Projects a page lists, at most; comments a conversation reads, at most; files a page lists. */
+const PAGE_PROJECTS = 100;
+const PAGE_COMMENTS = 100;
+const PAGE_FILES = 100;
+/** History kept per issue file. */
+const HISTORY_KEEP = 50;
+/** Branch tips one pass reads, at most (record.rs MAX_TIPS). */
+const MAX_TIPS = 10_000;
+/** A ref update's compute waits this long, so a burst of pushes is one pass. */
+const COMPUTE_DELAY_MS = 1_500;
+/** Comment files' ids start above this (far above the database's). */
+const COMMENT_ID_BASE = 1_500_000_000;
+
+export type {
+  Front,
+  RecordWho as Who,
+  RecordCommit as Commit,
+  Signed,
+  Activity,
+  Doc,
+  Project,
+  ProjectBranch,
+  Branch,
+  ForYou,
+  Stored,
+  Summary,
+  FileKind,
+  RecordFile as File,
+  RecordFileFull as FileFull,
+  DecisionFacts,
+  HistoryEntry,
+  Conversation,
+  FilesQuery,
+  FilesPage,
+  Card,
+  Column,
+  Board,
+  Similar,
+  NewProject,
+  NewIssue,
+  NewComment,
+  IssueEdit,
+  Written,
+};
+export {
+  PAGE_CARDS,
+  OUTSIDE_COLUMNS,
+  SIMILAR_SCAN,
+  BOARD_SCAN,
+  SIMILAR_MAX,
+  PAGE_PROJECTS,
+  PAGE_COMMENTS,
+  PAGE_FILES,
+  HISTORY_KEEP,
+  MAX_TIPS,
+  COMPUTE_DELAY_MS,
+  COMMENT_ID_BASE,
+};
