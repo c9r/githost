@@ -811,6 +811,30 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
   return undefined;
 }
 
+/**
+ * auth's refusal of a full token asked at another account's object (credential-domain.ts
+ * postTokens): only the account itself makes one, whoever else may make its fine-grained ones.
+ */
+async function fullTokenRefused(s: Sent): Promise<Answer | undefined> {
+  if (s.method !== "POST" || s.path !== "/tokens") return undefined;
+  if (field(s.body, "full") !== true) return undefined;
+  const claims = (await openAt(s.authorization, "auth"))?.claims;
+  if (
+    claims !== undefined &&
+    "id" in claims &&
+    s.name === "a" + String(claims.id)
+  )
+    return undefined;
+  return {
+    status: 403,
+    body: {
+      type: "forbidden",
+      message:
+        "Only the account itself makes or rotates a full-access token: make a fine-grained one",
+    },
+  };
+}
+
 function fakeAccount(s: Sent): Answer {
   const pitr = fakePitr(s);
   if (pitr !== undefined) return pitr;
@@ -3465,7 +3489,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
                       options.rateRefused ?? null,
                       options.revoked ?? false,
                     )
-                  : fakeAccount(st)),
+                  : fullTokenRefused(st).then((no) => no ?? fakeAccount(st))),
           ),
       },
       RunnerQueueDomain: {
