@@ -367,6 +367,53 @@ describe("starting", () => {
     expect((await start()).status).toBe(201);
   });
 
+  it("refuses a start whose agent is revoked or retired during the owner's pick, leaving nothing live", async () => {
+    await world();
+    for (const column of ["revokedAt", "retiredAt"] as const) {
+      const refused = await inAccount(AGENT, async (context) => {
+        // The pick's call is where the start awaits: the agent goes meanwhile.
+        const meanwhile: DurableObjectNamespace = new Proxy(
+          context.env.AccountDomain,
+          {
+            get(target, prop): unknown {
+              if (prop !== "getByName") {
+                const value: unknown = Reflect.get(target, prop);
+                return value;
+              }
+              return (name: string) => {
+                AccountSql.update(context.sql, {
+                  accountId: AGENT,
+                  [column]: Date.now(),
+                });
+                return target.getByName(name);
+              };
+            },
+          },
+        );
+        const access: Account.ContextAccess = {
+          context: {
+            ...context,
+            env: { ...context.env, AccountDomain: meanwhile },
+          },
+          caller: { kind: "claims", opened: await open(await seal("person")) },
+          rid: "test",
+        };
+        try {
+          await SessionOps.startSession(access, startBody(), Date.now());
+          return undefined;
+        } catch (error) {
+          return error;
+        } finally {
+          expect(SessionSql.selectLive(context.sql, AGENT)).toBeUndefined();
+          expect(SessionSql.list(context.sql, AGENT, null, 10)).toEqual([]);
+          AccountSql.update(context.sql, { accountId: AGENT, [column]: null });
+        }
+      });
+      expect(refused, column).toMatchObject({ status: 422, type: "revoked" });
+    }
+    expect(await jobs()).toEqual([]);
+  });
+
   it("renews the live session on its runner, keeping its goal and role, and resumes a stopped one", async () => {
     await world();
     const first = await started({

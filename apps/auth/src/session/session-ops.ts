@@ -543,13 +543,7 @@ async function startSession(
 ): Promise<Session.View> {
   const by = await requireMayRun(access);
   const { context } = access;
-  let agent = refreshAgent(context);
-  if (agent.revokedAt !== null || agent.retiredAt !== null)
-    throw new HttpError({
-      status: 422,
-      type: "revoked",
-      message: "This agent is revoked or retired",
-    });
+  let agent = requireRunnable(refreshAgent(context));
   const { sql } = context;
   const accountId = agent.accountId;
   let live = SessionSql.selectLive(sql, accountId);
@@ -581,8 +575,9 @@ async function startSession(
   let runner = renewed?.runner ?? resumes?.runner ?? body.runner;
   if (runner === null) {
     runner = await pickRunner(access, agent);
-    // After the await: what the record holds now decides.
-    agent = refreshAgent(context);
+    // After the await: what the record holds now decides. A revoke or retire meanwhile refuses,
+    // and nothing has been recorded yet, so nothing is left live.
+    agent = requireRunnable(refreshAgent(context));
     live = SessionSql.selectLive(sql, accountId);
     if (live !== undefined) throw busy();
   }
@@ -653,6 +648,17 @@ async function startSession(
   const started = SessionSql.select(sql, ref);
   if (started === undefined) throw noSession();
   return Session.viewOf(started);
+}
+
+/** The agent, if it may start a session: not revoked or retired (422 otherwise). */
+function requireRunnable<A extends Account.Val>(agent: A): A {
+  if (agent.revokedAt !== null || agent.retiredAt !== null)
+    throw new HttpError({
+      status: 422,
+      type: "revoked",
+      message: "This agent is revoked or retired",
+    });
+  return agent;
 }
 
 const busy = (): HttpError =>
