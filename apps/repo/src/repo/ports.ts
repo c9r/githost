@@ -64,6 +64,15 @@ function tenantPort(env: Env): Tenant.Port {
         repoId,
       );
     },
+    async teamIds(orgId, slugs) {
+      const ref = { tenantId: orgId };
+      const answer = await TenantClient.teamsWhich(
+        await tenantAccess(env, ref, "teams"),
+        ref,
+        { slugs },
+      );
+      return answer.teams;
+    },
   };
 }
 
