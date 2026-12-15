@@ -150,6 +150,26 @@ function queryAfter(url: URL): number {
   return queryInt(url, "cursor") ?? 0;
 }
 
+/**
+ * A timeline cursor from `name` (`<at>.<c|e>.<id>.<offset>`, a previous read's `next` or
+ * `headNext`): undefined when absent, 400 when it isn't one.
+ */
+function timelineCursor(
+  url: URL,
+  name: string,
+): Issues.TimelineCursor | undefined {
+  const v = url.searchParams.get(name);
+  if (v === null) return undefined;
+  const c = Issues.parseTimelineCursor(v);
+  if (c === undefined)
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: name + ": not a timeline cursor (a previous read's next)",
+    });
+  return c;
+}
+
 /** `cursor` on a reactions page: `<at>.<account>.<content>`, a previous page's `next`; 400 otherwise. */
 function reactionsCursor(url: URL): Issues.ReactionCursor | undefined {
   const v = url.searchParams.get("cursor");
@@ -379,6 +399,7 @@ export {
   queryOneOf,
   queryAfter,
   reactionsCursor,
+  timelineCursor,
   parseIssueOpen,
   parseIssuePatch,
   parseLock,
