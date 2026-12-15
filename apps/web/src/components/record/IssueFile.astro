@@ -143,8 +143,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
 
         {children !== null && total > 0 && (
           <section class="stack" aria-labelledby="kids-h">
-            <div class="kids-head"><h2 id="kids-h">Children</h2><span class="small muted">{done} of {total} done{subject.due !== null && <> · <Due date={subject.due} past={subject.past_due} /></>}</span></div>
-            <div class="kids-bar" aria-hidden="true"><span style={`width: ${Math.round((100 * done) / total)}%`}></span></div>
+            <div class="kids-head"><h2 id="kids-h">Children</h2><span class="kids-bar" aria-hidden="true"><span style={`width: ${Math.round((100 * done) / total)}%`}></span></span><span class="small muted">{done} of {total} done{subject.due !== null && <> · <Due date={subject.due} past={subject.past_due} /></>}</span></div>
             <ul class="kids">
               {kids.map((k) => (
                 <li class:list={["kid", { closed: k.state === "closed" }]}>
@@ -238,11 +237,13 @@ const historyHref = commitsPath(name, { ref: branch, path });
   .issue-main { min-width: 0; }
   .issue-doc :global(> :last-child) { margin-bottom: 0; }
   /* The head starts where the list's words do (its border, then --sheet-inset), as a box's title does. */
-  .kids-head { display: flex; align-items: baseline; gap: var(--space-2); padding-inline: var(--head-inset); }
+  .kids-head { display: flex; align-items: baseline; gap: var(--space-2); padding-inline: var(--head-inset); padding-block-end: var(--space-2); }
   .kids-head h2 { margin: 0; font-size: var(--text-lg); }
   .kids-late { margin: var(--space-1) 0 0; padding-inline: var(--head-inset); }
-  .kids-bar { height: 6px; border-radius: var(--radius-full); background: var(--bg-subtle); overflow: hidden; }
-  .kids-bar > span { display: block; height: 100%; background: var(--fg-done); }
+  /* The board card's progress track (BoardCard.astro), beside the count it draws: edged, so an
+     empty one reads as a track, not a smudge above the list. */
+  .kids-bar { flex: 0 0 4rem; align-self: center; height: 6px; border-radius: var(--radius-full); box-shadow: inset 0 0 0 1px var(--border-control); overflow: hidden; }
+  .kids-bar > span { display: block; height: 100%; background: var(--fg-done); border-radius: inherit; }
   .kids { display: grid; margin: 0; padding: 0; list-style: none; border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); }
   .kid { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); padding: var(--space-2) var(--sheet-inset); }
   .kid + .kid { border-top: 1px solid var(--border-muted); }
