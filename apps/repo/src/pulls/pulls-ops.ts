@@ -11,6 +11,7 @@ import {
   RESTORE_WINDOW_MS,
   sweepVersions,
 } from "@githost/lib/versions";
+import type { SqlStorage } from "@cloudflare/workers-types";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as StoredSql from "../stored/stored-sql.ts";
@@ -22,6 +23,7 @@ import { HttpError } from "@githost/lib/http-error";
 import type * as Repo from "../repo/repo.ts";
 import * as Pulls from "./pulls.ts";
 import * as PullsSql from "./pulls-sql.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
 
 /** Open pulls one branch may head (one per base): a push to it moves each, all in that push. */
 const MAX_TRACKING = 100;
@@ -214,6 +216,26 @@ interface PullOpen {
   readonly mentions: readonly Repo.AccountId[];
 }
 
+/**
+ * A branch's tip as POST /pulls names it: the oid given, or this repository's ref read now. A
+ * fork's head must carry its oid (it lives in the fork's object).
+ */
+function tipOf(
+  sql: SqlStorage,
+  here: number,
+  asked: Pulls.BranchAsked,
+  side: "head" | "base",
+): Pulls.Branch {
+  if (asked.oid !== undefined)
+    return { ref: asked.ref, oid: asked.oid, repoId: asked.repoId };
+  if (asked.repoId !== here)
+    invalid(side + ".oid is required for a branch of another repository");
+  const tip = RefsSql.select(sql, "refs/heads/" + asked.ref);
+  if (tip === undefined)
+    invalid(side + " branch " + asked.ref + " doesn't exist");
+  return { ref: asked.ref, oid: tip.oid, repoId: here };
+}
+
 /** POST /pulls: the issue part (its number from the one sequence), the pull, its first revision. */
 function openPull(
   access: Repo.ContextAccess,
@@ -225,26 +247,26 @@ function openPull(
   const { create } = open;
   const title = IssuesOps.checkTitle(create.title);
   const body = IssuesOps.checkBody(create.body ?? "");
-  if (
-    create.head.repoId === context.entity.repoId &&
-    create.head.ref === create.base.ref
-  )
+  const here = context.entity.repoId;
+  if (create.base.repoId !== here)
+    invalid("base must be a branch of this repository");
+  if (create.head.repoId === here && create.head.ref === create.base.ref)
     invalid("head and base are the same branch");
-  if (create.head.oid === create.base.oid)
-    invalid(
-      "no commits between " + create.base.ref + " and " + create.head.ref,
-    );
   return context.storage.transactionSync(() => {
     const { sql } = context;
+    const head = tipOf(sql, here, create.head, "head");
+    const base = tipOf(sql, here, create.base, "base");
+    if (head.oid === base.oid)
+      invalid("no commits between " + base.ref + " and " + head.ref);
     const tracking = PullsSql.selectOpenPullsWithHead(
       sql,
-      create.head.repoId,
-      create.head.ref,
+      head.repoId,
+      head.ref,
       MAX_TRACKING + 1,
     );
     for (const n of tracking)
-      if (PullsSql.selectRow(sql, n)?.baseRef === create.base.ref)
-        invalid("a pull request already exists for " + create.head.ref);
+      if (PullsSql.selectRow(sql, n)?.baseRef === base.ref)
+        invalid("a pull request already exists for " + head.ref);
     if (tracking.length >= MAX_TRACKING)
       invalid(
         "a branch heads at most " +
@@ -267,8 +289,8 @@ function openPull(
     const draft = create.draft ?? false;
     PullsSql.insert(sql, {
       number,
-      head: create.head,
-      base: create.base,
+      head,
+      base,
       draft,
       maintainerCanModify: create.maintainerCanModify ?? false,
       waitingOn: draft
@@ -279,8 +301,8 @@ function openPull(
       sql,
       number,
       1,
-      create.head.oid,
-      create.base.oid,
+      head.oid,
+      base.oid,
       acting.actor,
       now,
     );
@@ -289,7 +311,7 @@ function openPull(
       acting,
       "pulls.opened",
       pullSubject(number),
-      { title, draft, head: create.head.ref, base: create.base.ref },
+      { title, draft, head: head.ref, base: base.ref },
       now,
       open.mentions,
     );
