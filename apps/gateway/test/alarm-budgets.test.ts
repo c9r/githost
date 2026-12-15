@@ -3,6 +3,7 @@
 // class's ceiling (src/ceilings.ts), with the data that makes its largest step take a full page.
 // Unit tests run with SUBREQUEST_BUDGET "enforce" (vitest.config.ts), so every other invocation
 // any test makes is held to its ceiling too; test:api's audit holds the whole host's.
+import { constructed } from "./construct";
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { lastInvocation } from "../src/budget";
@@ -144,7 +145,7 @@ describe("alarm turns at their worst cases", () => {
       person,
     );
     await runInDurableObject(
-      accountStubByLogin(env, aLogin),
+      await constructed(accountStubByLogin(env, aLogin)),
       async (inst: Account, state) => {
         const phase = () =>
           state.storage.sql

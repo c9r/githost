@@ -2,6 +2,7 @@
 // "History"): entries newest first, the last 50 kept, and never silent about what's missing.
 // "not_indexed" applies before the history index saw the file's first commit, and "dropped"
 // applies past 50 or after a cut walk. A rename carries the history, and a deletion drops it.
+import { constructed } from "./construct";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -74,7 +75,9 @@ function diff(
 
 describe("issue history", () => {
   it("keeps the last 50 newest first, and says where the rest is", async () => {
-    const stub = repoStub(env, `record-history-${Date.now()}`);
+    const stub = await constructed(
+      repoStub(env, `record-history-${Date.now()}`),
+    );
     await stub.state(); // schema
     await runInDurableObject(stub, (_: Repo, s) => {
       const sql = s.storage.sql;
@@ -185,7 +188,7 @@ describe("issue history", () => {
   });
 
   it("dates each issue by its last change, and a rebuild keeps those times", async () => {
-    const stub = repoStub(env, `record-times-${Date.now()}`);
+    const stub = await constructed(repoStub(env, `record-times-${Date.now()}`));
     await stub.state(); // schema
     await runInDurableObject(stub, (_: Repo, s) => {
       const sql = s.storage.sql;

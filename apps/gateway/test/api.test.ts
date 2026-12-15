@@ -1,4 +1,5 @@
 // Unit and API tests in the Workers runtime (no engine: everything here avoids object reads).
+import { constructed } from "./construct";
 import { SELF, env } from "cloudflare:test";
 import type { Role } from "../src/auth/actions";
 import { describe, expect, it } from "vitest";
@@ -213,7 +214,7 @@ describe("API", () => {
     ).toBe(403);
 
     // Open a review as alice directly in the repo's DO (a push would need the engine).
-    const stub = repoStub(env, "acceptance/r1");
+    const stub = await constructed(repoStub(env, "acceptance/r1"));
     const { review } = await stub.propose(
       { repo: "r1", name: "alice", kind: "agent" },
       {

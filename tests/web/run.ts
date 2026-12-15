@@ -5845,6 +5845,12 @@ try {
         ) && r.html.includes("Assigned to builder"),
         "a file's labels and assignees show",
       );
+      expect(
+        /tabs\.md<\/span>\s*<span[^>]*>·<\/span>\s*<span[^>]*>Doing<\/span>/.test(
+          r.html,
+        ),
+        `an open issue file says its board column after its path: ${/tabs\.md<\/span>[\s\S]{0,160}/.exec(r.html)?.[0] ?? "no path"}`,
+      );
       const v = await audit(page, r.html);
       expect(v.length === 0, v.join("\n    "));
       const only = async (q: string, want: string[], not: string[]) => {

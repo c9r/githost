@@ -1,4 +1,5 @@
 // Durable Object schema migrations (src/migrate.ts, docs/selfhost/upgrading.md).
+import { constructed } from "./construct";
 import type { DurableObjectStub, SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -32,34 +33,42 @@ const cols = (sql: SqlStorage, t: string) =>
 
 describe("DO schema migrations", () => {
   it("applies .sql entries once each, in order, and records them", async () => {
-    await runInDurableObject(repoStub(env, "migrate/sql"), (_: Repo, s) => {
-      expect(
-        applyAspectMigrations(s.storage, DEMO).map((m) => m.version),
-      ).toEqual([1, 2]);
-      expect(cols(s.storage.sql, "demo")).toEqual(["id", "name", "note"]);
-      expect(applyAspectMigrations(s.storage, DEMO)).toEqual([]);
-      expect(appliedMigrations(s.storage.sql).has("demo/2")).toBe(true);
-    });
+    await runInDurableObject(
+      await constructed(repoStub(env, "migrate/sql")),
+      (_: Repo, s) => {
+        expect(
+          applyAspectMigrations(s.storage, DEMO).map((m) => m.version),
+        ).toEqual([1, 2]);
+        expect(cols(s.storage.sql, "demo")).toEqual(["id", "name", "note"]);
+        expect(applyAspectMigrations(s.storage, DEMO)).toEqual([]);
+        expect(appliedMigrations(s.storage.sql).has("demo/2")).toBe(true);
+      },
+    );
   });
 
   it("a failing entry rolls back whole and stays unrecorded; earlier entries stay applied", async () => {
-    await runInDurableObject(repoStub(env, "migrate/fail"), (_: Repo, s) => {
-      const bad: Migration = {
-        aspect: "demo",
-        version: 3,
-        name: "bad",
-        sql: "ALTER TABLE demo ADD COLUMN half TEXT; SELECT * FROM no_such_table;",
-      };
-      expect(() => applyAspectMigrations(s.storage, [...DEMO, bad])).toThrow();
-      expect(cols(s.storage.sql, "demo")).toEqual(["id", "name", "note"]);
-      const done = appliedMigrations(s.storage.sql);
-      expect([done.has("demo/2"), done.has("demo/3")]).toEqual([true, false]);
-    });
+    await runInDurableObject(
+      await constructed(repoStub(env, "migrate/fail")),
+      (_: Repo, s) => {
+        const bad: Migration = {
+          aspect: "demo",
+          version: 3,
+          name: "bad",
+          sql: "ALTER TABLE demo ADD COLUMN half TEXT; SELECT * FROM no_such_table;",
+        };
+        expect(() =>
+          applyAspectMigrations(s.storage, [...DEMO, bad]),
+        ).toThrow();
+        expect(cols(s.storage.sql, "demo")).toEqual(["id", "name", "note"]);
+        const done = appliedMigrations(s.storage.sql);
+        expect([done.has("demo/2"), done.has("demo/3")]).toEqual([true, false]);
+      },
+    );
   });
 
   it("leaves entries it doesn't know alone (state from a newer githost, after a rollback)", async () => {
     await runInDurableObject(
-      repoStub(env, "migrate/rollback"),
+      await constructed(repoStub(env, "migrate/rollback")),
       (_: Repo, s) => {
         applyAspectMigrations(s.storage, DEMO);
         expect(applyAspectMigrations(s.storage, DEMO.slice(0, 1))).toEqual([]);
@@ -77,10 +86,13 @@ describe("DO schema migrations", () => {
   });
 
   it("a Repo DO records the R2 layout its objects are in", async () => {
-    await runInDurableObject(repoStub(env, "migrate/layout"), (_: Repo, s) => {
-      expect(r2Layout(s.storage.sql)).toBe(R2_LAYOUT);
-      expect(appliedMigrations(s.storage.sql).has("core/2")).toBe(true);
-    });
+    await runInDurableObject(
+      await constructed(repoStub(env, "migrate/layout")),
+      (_: Repo, s) => {
+        expect(r2Layout(s.storage.sql)).toBe(R2_LAYOUT);
+        expect(appliedMigrations(s.storage.sql).has("core/2")).toBe(true);
+      },
+    );
   });
 
   // Every Durable Object class with SQLite, its migrations, and an instance of it.
@@ -95,38 +107,42 @@ describe("DO schema migrations", () => {
     {
       name: "Repo",
       list: REPO_MIGRATIONS,
-      stub: () => repoStub(env, "migrate/old"),
+      stub: () => constructed(repoStub(env, "migrate/old")),
     },
     {
       name: "Account",
       list: ACCOUNT_MIGRATIONS,
-      stub: () => env.ACCOUNT.get(env.ACCOUNT.idFromName("migrate-old")),
+      stub: () =>
+        constructed(env.ACCOUNT.get(env.ACCOUNT.idFromName("migrate-old"))),
     },
     {
       name: "Registry",
       list: REGISTRY_MIGRATIONS,
-      stub: () => env.REGISTRY.get(env.REGISTRY.idFromName("migrate-old")),
+      stub: async () =>
+        env.REGISTRY.get(env.REGISTRY.idFromName("migrate-old")),
     },
     {
       name: "Inbox",
       list: INBOX_MIGRATIONS,
-      stub: () => env.INBOX.get(env.INBOX.idFromName("migrate-old")),
+      stub: async () => env.INBOX.get(env.INBOX.idFromName("migrate-old")),
     },
     {
       name: "Tenant",
       list: TENANT_MIGRATIONS,
-      stub: () => env.TENANT.get(env.TENANT.idFromName("migrate-old")),
+      stub: async () => env.TENANT.get(env.TENANT.idFromName("migrate-old")),
     },
     {
       name: "RunnerQueue",
       list: RUNNER_QUEUE_MIGRATIONS,
       stub: () =>
-        env.RUNNER_QUEUE.get(env.RUNNER_QUEUE.idFromName("migrate-old")),
+        constructed(
+          env.RUNNER_QUEUE.get(env.RUNNER_QUEUE.idFromName("migrate-old")),
+        ),
     },
     {
       name: "Repo with a new aspect",
       list: [...REPO_MIGRATIONS, PLAIN],
-      stub: () => repoStub(env, "migrate/plain"),
+      stub: () => constructed(repoStub(env, "migrate/plain")),
       apply: true,
     },
   ];
@@ -156,7 +172,7 @@ describe("DO schema migrations", () => {
     it(`a ${c.name} DO from before versions (its tables, no record) upgrades through the list`, async () => {
       expect(() => checkMigrations(c.list)).not.toThrow();
       await runInDurableObject(
-        c.stub() as DurableObjectStub,
+        (await c.stub()) as DurableObjectStub,
         (_: unknown, s) => {
           const sql = s.storage.sql;
           if (c.apply === true) applyAspectMigrations(s.storage, c.list);

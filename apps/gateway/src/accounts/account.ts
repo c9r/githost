@@ -4,6 +4,7 @@ import type {
   SqlStorage,
 } from "@cloudflare/workers-types";
 import { CEILINGS } from "../ceilings";
+import { absentAnswer, isUnbuilt, markBuilt, startGuarded } from "../construct";
 import { gitIdentity, noreplyHost } from "./git-identity";
 import type { JobAgent, KeptWork } from "../runners/runners";
 import type { Guide } from "../runners/guide";
@@ -114,6 +115,7 @@ import { budgetDelivery } from "../events/budget";
 import type { Delivery } from "../events/inbox";
 import { inScope, type Scope } from "../events/slots";
 import { plansOn } from "../plans/plans-config";
+import { ensureAcceptanceOrg } from "./create";
 import { ACCEPTANCE_ORG, agentPage, scopedLogin, scopedParts } from "./names";
 import * as PlansOps from "../plans/plans-ops";
 import type { StorageUse } from "../plans/plans-ops";
@@ -708,7 +710,32 @@ const NARROWED_SHOWN = 100;
 export class Account extends CountedDurableObject<Env> {
   // Every invocation (fetch, alarm, each RPC method) has its own subrequest budget (src/counted.ts).
   static {
-    budgetEntryPoints(this, CEILINGS.Account);
+    // Explicit construction (src/construct.ts): an account is made by create; a made-up login
+    // (a forged token, an OAuth code, a profile lookup) answers as absent and writes nothing.
+    budgetEntryPoints(this, CEILINGS.Account, {
+      constructs: ["construct", "create"],
+      absent: (m) => {
+        switch (m) {
+          case "verify":
+          case "verifyConnector":
+          case "verifyRunner":
+          case "signIn":
+          case "profile":
+          // What an account with no row answered before construction was explicit.
+          case "ownerView":
+            return null;
+          case "sessionHeard":
+          case "sessionMoved":
+            return false;
+          case "wakeCheck":
+            return { skip: "no such account" };
+          case "connectorToken":
+            return { error: "invalid_grant", why: "unknown code" };
+          default:
+            return absentAnswer("Account", m);
+        }
+      },
+    });
   }
 
   // ---- point-in-time recovery (src/pitr.ts): an administrator's, through /api/admin/pitr ----
@@ -728,19 +755,30 @@ export class Account extends CountedDurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    applyAspectMigrations(ctx.storage, ACCOUNT_MIGRATIONS);
     this.outbox = new Outbox({
       sql: this.sql,
       queue: env.EVENTS,
       storage: ctx.storage,
       state: () => undefined,
     });
+    if (startGuarded(this, ctx.storage)) this.migrate();
+  }
+
+  /** Construct this DO (src/construct.ts): its schema, once. create starts with it. */
+  construct(): void {
+    if (!isUnbuilt(this)) return;
+    this.migrate();
+    markBuilt(this);
+  }
+
+  private migrate(): void {
+    applyAspectMigrations(this.ctx.storage, ACCOUNT_MIGRATIONS);
     // Bots from before owner ids were kept: the alarm fills theirs, off every request path.
     // V2: a person's agent from before gets its creator and chain, then walks what that narrowed.
     // Brought forward when a later alarm is already set (a retention pass's, say), or the fill waits for it.
     if (this.needsOwner() !== undefined || this.treeWork() !== undefined)
-      void ctx.blockConcurrencyWhile(() =>
-        alarmBy(ctx.storage, Date.now() + 1000),
+      void this.ctx.blockConcurrencyWhile(() =>
+        alarmBy(this.ctx.storage, Date.now() + 1000),
       );
   }
 
@@ -811,6 +849,7 @@ export class Account extends CountedDurableObject<Env> {
     /** V9: an agent's budget (micro-dollars), allotted by its creator; none: unlimited. */
     budget?: number | undefined;
   }): Promise<boolean> {
+    this.construct();
     if (this.info() !== undefined) return false;
     this.ctx.storage.transactionSync(() => {
       if (a.type === "Bot" && a.budget !== undefined)
@@ -871,6 +910,11 @@ export class Account extends CountedDurableObject<Env> {
         },
       });
     });
+    // An agent of the built-in org: the org holds copies of its invitations and lists it, so its
+    // Account DO must exist (DOs are constructed explicitly, src/construct.ts). Made from here, on
+    // this invocation's budget, so the request that makes the agent makes no further call.
+    if (a.type === "Bot" && a.owner?.toLowerCase() === ACCEPTANCE_ORG)
+      await ensureAcceptanceOrg(this.env);
     await this.outbox.flush();
     return true;
   }

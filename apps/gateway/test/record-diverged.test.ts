@@ -1,6 +1,7 @@
 // A branched project's issue that both its branch and the default branch changed since they last
 // met comes from the engine marked `diverged` (record/issues.rs `union`); the index keeps the mark
 // through a diff and a rebuild, and a later diff that resolves it clears it.
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
@@ -34,7 +35,9 @@ const file = (path: string, diverged?: boolean): RawIssueFile => ({
 
 describe("diverged issues", () => {
   it("are marked through a diff and a rebuild, and unmarked once resolved", async () => {
-    const stub = repoStub(env, `record-diverged-${Date.now()}`);
+    const stub = await constructed(
+      repoStub(env, `record-diverged-${Date.now()}`),
+    );
     await stub.state(); // schema
     await runInDurableObject(stub, (_: Repo, s) => {
       const sql = s.storage.sql;
