@@ -238,10 +238,12 @@ the internal ref unchanged). Page with
 Commit history from `ref` (default: the default branch), first-parent-agnostic, newest first
 by commit time. `after` continues a page from the last oid returned (exclusive).
 `[{"oid", "parents": [oid], "author": {"name", "email", "at"}, "committer": {…},
-"message", "pushedBy": {"agent", "at", "seq"}|null}]`. `pushedBy` is the push or merge that
-brought the commit into the repository, recorded for every commit in each accepted pack, not
-only the tips. `seq` is that push's entry in the ref log, or null for a push that opened a
-review. Commits from before this was recorded fall back to the first ref update to them. A
+"message", "pushedBy": {"agent", "at", "seq", "ref"}|null}]`. `pushedBy` is the push or merge
+that brought the commit into the repository, recorded for every commit in each accepted pack, not
+only the tips. `seq` is that push's entry in the ref log and `ref` the ref it updated, both null
+for a push that opened a review. `pushedBy.at` is when the host recorded the push: a history
+pushed at once shares it, so it says nothing about when the commit was made, which is the
+committer date (what the code pages show). Commits from before this was recorded fall back to the first ref update to them. A
 request reads at most 100,000 commits (what `after` skips included) in at most 10 s: past
 either it answers 422 `{"error": "Timeout: listing this page of history took too long to compute
 (…). Start nearer: …", "cap": "time"|"commits", "commitsTraversed", "ms"}`. Page from an older
@@ -376,7 +378,8 @@ entries as GitHub does; past that, clone.
 
 ### `GET /api/repos/:repo/tree/commits?ref=<ref|oid>&path=<dir>&name=<entry>…`
 Each entry's last commit, for a directory listing: `{"ref", "commit": oid, "entries": {name:
-oid}, "commits": {oid: commit}, "complete": bool, "before": ms|null}`. Each commit is shaped as
+oid}, "commits": {oid: commit}, "latest": oid|null, "complete": bool, "before": ms|null}`.
+`latest` is the first of them the walk reached: the directory's latest change, in history order. Each commit is shaped as
 in `/commits` (with `pushedBy` and `provenance`) and given once however many entries name it.
 `name` (repeatable) limits the answer to those entries, such as a page of a long listing;
 without it, the directory's first 1,000. An entry's last commit is the one `git log -1 --
