@@ -611,6 +611,17 @@ describe("sessions", () => {
       })),
     });
     expect(res.status).toBe(413);
+    // A negative size, or a field past the wire's string bound, is a contract error.
+    const negative = await call(RN1, "POST", "/report", runnerSeal, {
+      sessions: [],
+      folders: [{ agent: "a", bytes: -1 }],
+    });
+    expect(negative.status).toBe(400);
+    const long = await call(RN1, "POST", "/report", runnerSeal, {
+      sessions: [{ session: "s".repeat(4097), agent: "a", state: "running" }],
+      folders: [],
+    });
+    expect(long.status).toBe(400);
   });
 });
 
