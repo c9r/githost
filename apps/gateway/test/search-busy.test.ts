@@ -8,38 +8,57 @@ import { BUSY_RETRY_S, consume } from "../src/search/consumer";
 import { fakeBatch, fakeMessage } from "./batch";
 import { envWith } from "./env-with";
 
+/** The Repo DO, as far as the consumer calls it. */
+type RepoFake = {
+  idFromName(name: string): unknown;
+  get(id: never): {
+    codeManifest(...a: never[]): Promise<unknown>;
+    stateFor(...a: never[]): Promise<unknown>;
+  };
+};
+/** The engine's Durable Object, as far as engineFetch calls it. */
+type EngineFake = {
+  idFromName(name: string): unknown;
+  get(id: never): { fetch(...a: never[]): Promise<Response> };
+};
+
 describe("a repository whose index the engine is building already", () => {
   it("is retried after BUSY_RETRY_S, not acked and not retried at once", async () => {
     let engineCalls = 0;
     const tip = "a".repeat(40);
+    const repo: RepoFake = {
+      idFromName: () => ({}),
+      get: () => ({
+        codeManifest: async () => undefined,
+        stateFor: async () => ({
+          head: "refs/heads/main",
+          refs: [{ name: "refs/heads/main", oid: tip, peeled: null }],
+          packs: [],
+          key: "r-busy",
+        }),
+      }),
+    };
+    const engine: EngineFake = {
+      idFromName: () => ({}),
+      get: () => ({
+        fetch: async () => {
+          engineCalls++;
+          return Response.json(
+            { error: "indexing", message: "already running" },
+            { status: 409 },
+          );
+        },
+      }),
+    };
+    const queue: { send(...a: never[]): Promise<unknown> } = {
+      send: async () => undefined,
+    };
     const e = envWith({
       ENGINE_URL: "http://engine",
       INTERNAL_SECRET: "s",
-      REPO: {
-        idFromName: () => ({}),
-        get: () => ({
-          codeManifest: async () => undefined,
-          stateFor: async () => ({
-            head: "refs/heads/main",
-            refs: [{ name: "refs/heads/main", oid: tip, peeled: null }],
-            packs: [],
-            key: "r-busy",
-          }),
-        }),
-      },
-      EngineDomain: {
-        idFromName: () => ({}),
-        get: () => ({
-          fetch: async () => {
-            engineCalls++;
-            return Response.json(
-              { error: "indexing", message: "already running" },
-              { status: 409 },
-            );
-          },
-        }),
-      },
-      SEARCH_INDEX: { send: async () => undefined },
+      REPO: repo,
+      EngineDomain: engine,
+      SEARCH_INDEX: queue,
     });
     const m = fakeMessage<unknown>({ repo: "acceptance/busy" });
     await consume(fakeBatch("githost-search", [m]), e);

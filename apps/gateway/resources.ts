@@ -190,3 +190,11 @@ export function resources(mode: Mode): GatewayResources {
     secrets: SECRETS,
   };
 }
+
+/**
+ * CPU time one request may use (`limits.cpuMs`), the Workers Paid maximum; the default is 30 s.
+ * Raising it only allows more: a request is billed for the CPU it uses, not for this. What
+ * depends on it, a streamed fetch's size (src/packstore.ts MAX_STREAM_BYTES), is checked against
+ * it in test/stream-cost.test.ts.
+ */
+export const WORKER_CPU_MS = 300_000;

@@ -7,6 +7,26 @@ import type { Env } from "./env";
 /** Most packs a streamed clone reads (one R2 get each); the engine repacks to stay under. */
 export const MAX_STREAM_PACKS = 8;
 
+/**
+ * CPU a streamed fetch spends per GiB it carries (ms), measured over 1 MiB slices: native SHA-1
+ * for the trailer, as crypto.DigestStream hashes (0.57 s), and side-band framing (0.17 s), in V8
+ * on Apple silicon, 2026-12-15 (program projects/platform/notebooks/mainfix.md). Hashing in
+ * wasm, as it did before, cost 2.1 s.
+ */
+export const STREAM_CPU_MS_PER_GIB = 750;
+
+/** How much more a production core, and R2 handing over the bytes, may cost than measured. */
+export const STREAM_CPU_MARGIN = 4;
+
+/**
+ * Most bytes one streamed fetch carries; a larger one goes to the engine. A stream is one Worker
+ * request, so its CPU grows with its bytes, and past the request's CPU limit (resources.ts
+ * WORKER_CPU_MS) the runtime cuts the pack off mid-stream: the client reads "early EOF".
+ * MAX_STREAM_PACKS full packs at the default merge cap fit, with STREAM_CPU_MARGIN to spare
+ * (test/stream-cost.test.ts).
+ */
+export const MAX_STREAM_BYTES = 32 * 2 ** 30;
+
 /** Most bytes one Worker request carries to R2: a single put, or one multipart part. */
 export const PART = 64 << 20;
 
