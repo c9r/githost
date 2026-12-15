@@ -1,0 +1,104 @@
+// Every route the Repo Domain serves (program design/repo.md, "Routes"). Paths are within the
+// repository's object, `r<repoId>`. The edge reads the claims once and checks `aud`; then a Repo not
+// constructed, or deleting, answers 404 to everything but `POST /`.
+//
+// Bounds: can() asks the payer's Tenant once (`GET /reach/role`) for anyone but a person who owns the
+// repository and an anonymous reader; an agent's grant version is read inside that call. So a route
+// that authorizes a principal counts 1. The sagas a route starts run later, from the alarm, one
+// message per pass, each within its own bound (repo-actor.ts).
+import {
+  anonymous,
+  job,
+  principal,
+  service,
+  type Route,
+} from "@githost/lib/route-table";
+
+const REPO_ROUTES: readonly Route[] = [
+  // repo
+  {
+    aspect: "repo",
+    method: "POST",
+    path: "/",
+    accepts: [service(["repo"], "construct")],
+    subrequests: 0,
+    summary:
+      "Construct (RepoService's create, after the Tenant reserved and D1 claimed the name). 201, or 409 once constructed. The body must name this object.",
+  },
+  {
+    aspect: "repo",
+    method: "GET",
+    path: "/",
+    accepts: [anonymous, principal, job],
+    subrequests: 1,
+    summary:
+      "The repository and the caller's permission. Not-found for a caller who can't read it.",
+  },
+  {
+    aspect: "repo",
+    method: "PATCH",
+    path: "/",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Edit the name, description, homepage, default branch, visibility or settings (admin).",
+  },
+  {
+    aspect: "repo",
+    method: "DELETE",
+    path: "/",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Delete (admin): 204 at once; the delete saga settles, unlists and releases from the alarm.",
+  },
+  {
+    aspect: "repo",
+    method: "POST",
+    path: "/transfer",
+    accepts: [
+      service(["api", "mcp", "web"], "transfer"),
+      service(["auth"], "retire"),
+    ],
+    subrequests: 1,
+    summary:
+      "Transfer to a new owner, after the front authorized it at both ends (or auth's retire hand-back). Reserves at the new payer when it changes; a stale generation is a no-op.",
+  },
+  // events
+  {
+    aspect: "events",
+    method: "GET",
+    path: "/events",
+    accepts: [anonymous, principal],
+    subrequests: 1,
+    summary: "The repository's events after `after`, oldest first.",
+  },
+  // refs
+  {
+    aspect: "refs",
+    method: "GET",
+    path: "/log",
+    accepts: [anonymous, principal, service(["api"], "acceptance")],
+    subrequests: 1,
+    summary:
+      "The ref log: `?before=` newest first (contents:read), or `?after=` oldest first (acceptance's record).",
+  },
+  {
+    aspect: "refs",
+    method: "GET",
+    path: "/refs",
+    accepts: [anonymous, principal, job],
+    subrequests: 1,
+    summary: "Refs under `prefix`, by name, paged by `after` (contents:read).",
+  },
+  {
+    aspect: "refs",
+    method: "GET",
+    path: "/refs/counts",
+    accepts: [anonymous, principal, job],
+    subrequests: 1,
+    summary: "How many branches and tags (contents:read).",
+  },
+];
+
+export { REPO_ROUTES };

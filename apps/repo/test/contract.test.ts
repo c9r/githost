@@ -8,6 +8,7 @@ import * as Routes from "../src/routes.ts";
 import type { Caller, Fixture } from "./fixtures/fixture.ts";
 import { INBOX_FIXTURES } from "./fixtures/inbox.ts";
 import { READS_FIXTURES } from "./fixtures/reads.ts";
+import { REPO_FIXTURES } from "./fixtures/repo.ts";
 import { RUNNER_QUEUE_FIXTURES } from "./fixtures/runner-queue.ts";
 import { TENANT_FIXTURES } from "./fixtures/tenant.ts";
 
@@ -15,6 +16,7 @@ import { TENANT_FIXTURES } from "./fixtures/tenant.ts";
 const OBJECT_FIXTURES: Readonly<
   Record<string, readonly Fixture<unknown, unknown>[]>
 > = {
+  RepoDomain: Object.values(REPO_FIXTURES),
   TenantDomain: Object.values(TENANT_FIXTURES),
   InboxDomain: Object.values(INBOX_FIXTURES),
   RunnerQueueDomain: Object.values(RUNNER_QUEUE_FIXTURES),
