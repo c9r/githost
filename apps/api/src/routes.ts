@@ -3627,18 +3627,18 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/v3/user/agents",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 1,
+    subrequests: CALLER_CALLS + 2,
     summary:
-      "{name, display_name?}: an agent of the caller's, its token answered once: the caller's Account POST /agents (1). 201.",
+      "{name, display_name?, grant?}: an agent of the caller's, its token answered once: the grant's repositories as the caller reads them (1), the caller's Account POST /agents (1). Any other field is 422. 201.",
   },
   {
     aspect: "principals",
     method: "POST",
     path: "/api/v3/orgs/:org/agents",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "{name, display_name?}: an agent of the organization's: the org by login (1), its Account POST /agents on the caller's seal (1). 201.",
+      "{name, display_name?, grant?}: an agent of the organization's: the org by login (1), the grant's repositories as the caller reads them (1), its Account POST /agents on the caller's seal (1). Any other field is 422. 201.",
   },
   {
     aspect: "rest",

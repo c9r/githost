@@ -167,6 +167,54 @@ describe("making an agent", () => {
     expect(field(made.body, "agent", "accountId")).toBe(AGENT_IDS + 5_000_000);
   });
 
+  it("refuses to finish one an earlier attempt made with another grant, and hands out no token", async () => {
+    const grant = {
+      scopes: { contents: "read" },
+      repos: [7, 8],
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    };
+    for (const [first, asked, same] of [
+      // The first had no grant: finished as asked, it would be unlimited and said to be read-only.
+      [null, grant, null],
+      [grant, null, { ...grant, repos: [8, 7] }],
+      [{ ...grant, refs: ["main"] }, grant, { ...grant, refs: ["main"] }],
+      [grant, { ...grant, repos: [7] }, grant],
+    ]) {
+      await makeWorld(AGENTS_FIXTURES.create);
+      const made = await create("reader", first);
+      expect(made.status).toBe(201);
+      const id = Number(field(made.body, "agent", "accountId"));
+      // As an attempt that stopped after the agent was constructed leaves the owner's list.
+      await runInDurableObject(stubOf("person"), (_instance, state) => {
+        state.storage.sql
+          .exec(
+            "UPDATE OwnedAgent SET made = 0 WHERE accountId = ? RETURNING accountId",
+            id,
+          )
+          .one();
+      });
+      const tokens = (): Promise<number> =>
+        runInDurableObject(
+          env.AccountDomain.getByName(Account.objectName({ accountId: id })),
+          (_instance, state) =>
+            state.storage.sql
+              .exec<{ n: number }>("SELECT count(*) AS n FROM Token")
+              .one().n,
+        );
+      const before = await tokens();
+      const refused = await create("reader", asked);
+      expect(refused.status).toBe(422);
+      expect(field(refused.body, "message")).toContain("different grant");
+      expect(await tokens()).toBe(before);
+      // Asking for what it has finishes it.
+      const finished = await create("reader", same);
+      expect(finished.status).toBe(201);
+      expect(field(finished.body, "agent", "accountId")).toBe(id);
+    }
+  });
+
   it("lists the owner's agents a page at a time, by name", async () => {
     await makeWorld(AGENTS_FIXTURES.create);
     for (const name of ["b", "a", "c"]) await create(name);

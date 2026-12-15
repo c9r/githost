@@ -1190,11 +1190,21 @@ const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
     "/api/v3/admin/organizations",
     { login: "acme" },
   ],
-  ["/api/v3/user/agents", "/api/v3/user/agents", { name: "scout" }],
+  [
+    "/api/v3/user/agents",
+    "/api/v3/user/agents",
+    {
+      name: "scout",
+      grant: { permissions: {}, repositories: ["acceptance/pin"] },
+    },
+  ],
   [
     "/api/v3/orgs/:org/agents",
     "/api/v3/orgs/acceptance/agents",
-    { name: "builder" },
+    {
+      name: "builder",
+      grant: { permissions: {}, repositories: ["acceptance/pin"] },
+    },
   ],
   [
     "/api/v3/agents/:owner/:name/revoke",
