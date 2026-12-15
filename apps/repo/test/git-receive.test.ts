@@ -739,6 +739,40 @@ describe("RepoService POST /git/receive", () => {
     ]);
   });
 
+  it("takes the engine's walk for the rest of a push of several refs (carried_by)", async () => {
+    const r = await repository("private");
+    const X = "e".repeat(40);
+    const Y = "f".repeat(40);
+    // The engine reached X from topic (command 0) and nothing reached Y.
+    const { engine } = fakeEngine((h) =>
+      stored(h, { commits: [A, B, X, Y], carried_by: [1, 2, 0, -1] }),
+    );
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [
+        { ref: "refs/heads/topic", old: ZERO_OID, new: A },
+        { ref: "refs/heads/main", old: ZERO_OID, new: A },
+        { ref: "refs/heads/later", old: ZERO_OID, new: B },
+      ],
+      engine,
+    );
+    const refs = await sql(r.repoId, (s) =>
+      s
+        .exec<{ oid: string; ref: string | null }>(
+          "SELECT oid, ref FROM commit_pushes ORDER BY oid",
+        )
+        .toArray()
+        .map((x) => ({ ...x })),
+    );
+    expect(refs).toEqual([
+      { oid: A, ref: "refs/heads/main" },
+      { oid: B, ref: "refs/heads/later" },
+      { oid: X, ref: "refs/heads/topic" },
+      { oid: Y, ref: null },
+    ]);
+  });
+
   it("attaches a session by API to the pusher's commits once, refusing others' and unknown ones by name", async () => {
     const r = await repository("private");
     const S = "https://claude.ai/code/session_01Later";
@@ -920,7 +954,10 @@ describe("RepoService POST /git/receive", () => {
   });
 
   it("examines a push's newest 20 other refs on its paths, so a push on hot paths reads a bounded few", async () => {
-    const names = Array.from({ length: 25 }, (_, i) => `o${String(i).padStart(2, "0")}`);
+    const names = Array.from(
+      { length: 25 },
+      (_, i) => `o${String(i).padStart(2, "0")}`,
+    );
     const r = await repository("private", [
       ["refs/heads/main", A],
       ...names.map((n): [string, string] => [`refs/heads/${n}`, C]),
@@ -937,7 +974,9 @@ describe("RepoService POST /git/receive", () => {
     });
     const { engine } = fakeEngine((h) =>
       stored(h, {
-        paths: [{ ref: "refs/heads/geo", paths: ["src/map.ts"], truncated: false }],
+        paths: [
+          { ref: "refs/heads/geo", paths: ["src/map.ts"], truncated: false },
+        ],
       }),
     );
     const answer = await push(
