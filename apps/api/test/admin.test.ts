@@ -668,3 +668,89 @@ describe("an administrator's point-in-time recovery (POST /api/admin/pitr)", () 
     ).toBe(405);
   });
 });
+
+describe("the sign-in settings (B-14..B-16)", () => {
+  it("answers the settings with each invite's people by login; one nobody has here is null", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", "/api/admin/signin", {
+      auth: "Bearer " + w.accounts.admin.token,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({
+      name: "githost",
+      join: "invite",
+      domains: [],
+      verifiedEmail: true,
+      invites: [
+        {
+          email: "used@example.com",
+          invitedBy: "mona",
+          createdAt: 1,
+          usedBy: null,
+          usedAt: 2,
+        },
+      ],
+      providers: [],
+    });
+  });
+
+  it("sets the policy and the name, and refuses a malformed policy before asking auth", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const policy = {
+      join: "domains",
+      domains: ["example.com"],
+      verifiedEmail: false,
+    };
+    const set = await call(w, "PUT", "/api/admin/signin", {
+      auth,
+      body: policy,
+    });
+    expect({ status: set.status, body: set.body }).toEqual({
+      status: 200,
+      body: policy,
+    });
+    const named = await call(w, "PUT", "/api/admin/instance", {
+      auth,
+      body: { name: "Acme" },
+    });
+    expect(named.body).toEqual({ name: "Acme" });
+    const before = w.sent.length;
+    for (const bad of [
+      { join: "anyone", domains: [], verifiedEmail: true },
+      { join: "open", domains: "example.com", verifiedEmail: true },
+      { join: "open", domains: [] },
+    ])
+      expect(
+        (await call(w, "PUT", "/api/admin/signin", { auth, body: bad })).status,
+      ).toBe(400);
+    expect(w.sent.slice(before).map((s) => s.path)).not.toContain(
+      "/service/signin/settings",
+    );
+  });
+
+  it("restores an invite with its people resolved here, a login nobody has as 0 (B-15)", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/admin/signin/invites", {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: {
+        email: "used@example.com",
+        invitedBy: "mona",
+        createdAt: 1000,
+        usedBy: "gone",
+        usedAt: 2000,
+      },
+    });
+    expect(r.status).toBe(201);
+    expect(w.sent.at(-1)?.body).toEqual({
+      email: "used@example.com",
+      restored: { invitedBy: 101, createdAt: 1000, usedBy: 0, usedAt: 2000 },
+    });
+    // A new invitation: just the email, the caller inviting now.
+    await call(w, "POST", "/api/admin/signin/invites", {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { email: "new@example.com" },
+    });
+    expect(w.sent.at(-1)?.body).toEqual({ email: "new@example.com" });
+  });
+});

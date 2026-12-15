@@ -3854,6 +3854,7 @@ const TENANTS: Record<
         teams: [
           { teamId: 1, slug: "core", name: "Core", members: 2, role: "write" },
         ],
+        next: null,
       });
     // A repository admin's direct grants and invitations; nothing is kept.
     if (

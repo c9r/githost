@@ -11,6 +11,7 @@ import * as AcceptanceOps from "./acceptance/acceptance-ops.ts";
 import * as AdminGrants from "./admin/admin-grants.ts";
 import * as AdminPitr from "./admin/admin-pitr.ts";
 import * as AdminLists from "./admin/admin-lists.ts";
+import * as AdminSignIn from "./admin/admin-signin.ts";
 import * as AdminRepos from "./admin/admin-repos.ts";
 import * as AdminOps from "./admin/admin-ops.ts";
 import * as PrincipalsOps from "./rest/principals-ops.ts";
@@ -142,6 +143,32 @@ async function routeSignInLinks(routing: ApiRouting): Promise<Response> {
   return method === "DELETE"
     ? await AdminOps.deleteSignInLinkOf(call, login)
     : notAllowed();
+}
+
+const adminCall = (routing: ApiRouting): AdminOps.AdminCall => ({
+  env: routing.env,
+  request: routing.request,
+});
+
+/**
+ * @route /api/admin/signin
+ * The sign-in settings and invitations (admin/admin-signin.ts); links are routeSignInLinks'.
+ */
+async function routeSignIn(routing: ApiRouting): Promise<Response> {
+  const call = adminCall(routing);
+  const method = routing.request.method;
+  if (isPathEnd(routing.path))
+    return method === "GET"
+      ? await AdminSignIn.getSignIn(call)
+      : method === "PUT"
+        ? await AdminSignIn.putSignIn(call)
+        : notAllowed();
+  const [invites, end] = nextPathSegment(routing.path);
+  if (invites === "invites" && isPathEnd(end))
+    return method === "POST"
+      ? await AdminSignIn.postInvite(call)
+      : notAllowed();
+  return notFound();
 }
 
 /**
@@ -330,6 +357,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     if (s.length === 3 && c === "teams")
       return await get(() => RestOps.getOrgTeams(call, b));
   }
+  if (s.length === 2 && a === "search" && b === "code")
+    return await get(() => CodeOps.searchCode(call));
   if (s.length === 1 && a === "rate_limit")
     return await get(() => RestOps.getRateLimit(call));
   if (s.length === 2 && a === "repositories" && b !== undefined)
@@ -363,6 +392,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     }
     if (tail.length === 1 && tail[0] === "activity")
       return await get(() => ReposOps.getActivity(call, b, c));
+    if (tail.length === 1 && tail[0] === "events")
+      return await get(() => ReposOps.getEvents(call, b, c));
     if (tail.length === 1 && tail[0] === "files")
       return routing.request.method === "POST"
         ? await ContentsOps.postFiles(call, b, c)
@@ -397,10 +428,40 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     }
     if (tail.length === 1 && tail[0] === "commits")
       return await get(() => CodeOps.listCommits(call, b, c));
+    if (tail.length >= 2 && tail[0] === "compare")
+      return await get(() =>
+        CodeOps.getCompare(call, b, c, tail.slice(1).join("/")),
+      );
+    if (tail.length >= 2 && tail[0] === "blame")
+      return await get(() =>
+        CodeOps.getBlame(call, b, c, tail.slice(1).join("/")),
+      );
+    // A ref holds slashes, and none is HEAD's branch; HEAD asks the archive's size alone.
+    if (tail.length >= 1 && (tail[0] === "tarball" || tail[0] === "zipball")) {
+      const m = routing.request.method;
+      if (m !== "GET" && m !== "HEAD") return notAllowed();
+      return await CodeOps.getArchive(
+        call,
+        b,
+        c,
+        tail.slice(1).join("/"),
+        tail[0] === "zipball" ? "zip" : "tar.gz",
+      );
+    }
     if (tail.length === 2 && tail[0] === "provenance" && tail[1] === "sessions")
       return routing.request.method === "POST"
         ? await ProvenanceOps.postSessions(call, b, c)
         : await get(() => CodeOps.getProvenance(call, b, c, "sessions"));
+    // A ref's check runs: …/commits/:ref/check-runs, the ref's slashes kept (`feature/x`). A branch
+    // whose last segment is `check-runs` reads as this route, as on GitHub.
+    if (
+      tail.length >= 3 &&
+      tail[0] === "commits" &&
+      tail.at(-1) === "check-runs"
+    ) {
+      const ref = tail.slice(1, -1).join("/");
+      return await get(() => CiOps.getCheckRuns(call, b, c, ref));
+    }
     // A ref may hold slashes (a branch `feature/x`): the rest of the path is the ref.
     if (
       tail.length >= 2 &&
@@ -426,6 +487,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       tail[1] === "restore"
     )
       return await post(() => ReposOps.postRestoreArchived(call, b, c));
+    if (tail.length === 1 && tail[0] === "teams")
+      return await get(() => CollaboratorOps.getRepoTeams(call, b, c));
     if (tail.length === 1 && tail[0] === "collaborators")
       return await get(() => ReposOps.getCollaborators(call, b, c));
     // A collaborator's permission: …/collaborators/:username/permission, an agent's `owner/name`
@@ -566,6 +629,15 @@ async function routePulls(
     if (method === "POST") return await RestOps.postPull(call, owner, name);
     return notAllowed();
   }
+  // The repository's line comments come before /pulls/:number, as GitHub's paths read.
+  if (n === "comments") {
+    if (s.length === 2)
+      return await only("GET", () =>
+        PullsOps.listRepoComments(call, owner, name),
+      );
+    if (s.length === 3 && c !== undefined)
+      return await only("GET", () => PullsOps.getComment(call, owner, name, c));
+  }
   if (n === undefined) return notFound();
   if (s.length === 2) {
     if (method === "GET") return await PullsOps.getPull(call, owner, name, n);
@@ -573,12 +645,40 @@ async function routePulls(
       return await PullsOps.patchPull(call, owner, name, n);
     return notAllowed();
   }
-  if (s.length === 3 && c === "merge")
-    return await only("PUT", () => PullsOps.putMerge(call, owner, name, n));
+  if (s.length === 3 && c === "merge") {
+    if (method === "GET") return await PullsOps.getMerged(call, owner, name, n);
+    if (method === "PUT") return await PullsOps.putMerge(call, owner, name, n);
+    return notAllowed();
+  }
+  if (s.length === 3 && c === "requested_reviewers")
+    return await only("GET", () =>
+      PullsOps.getRequestedReviewers(call, owner, name, n),
+    );
+  if (s.length === 4 && c === "reviews" && id !== undefined)
+    return await only("GET", () =>
+      PullsOps.getReview(call, owner, name, n, id),
+    );
+  if (s.length === 5 && c === "reviews" && id !== undefined && e === "comments")
+    return await only("GET", () =>
+      PullsOps.listReviewComments(call, owner, name, n, id),
+    );
+  if (s.length === 4 && c === "threads" && id !== undefined)
+    return await only("GET", () =>
+      PullsOps.getThread(call, owner, name, n, id),
+    );
+  if (s.length === 3 && c === "files")
+    return await only("GET", () => PullsOps.listFiles(call, owner, name, n));
+  if (s.length === 3 && c === "commits")
+    return await only("GET", () => PullsOps.listCommits(call, owner, name, n));
   if (s.length === 3 && c === "queue")
     return await only("PUT", () => PullsOps.putQueue(call, owner, name, n));
-  if (s.length === 3 && c === "reviews")
-    return await only("POST", () => PullsOps.postReview(call, owner, name, n));
+  if (s.length === 3 && c === "reviews") {
+    if (method === "GET")
+      return await PullsOps.listReviews(call, owner, name, n);
+    if (method === "POST")
+      return await PullsOps.postReview(call, owner, name, n);
+    return notAllowed();
+  }
   if (s.length === 3 && c === "comments") {
     if (method === "GET")
       return await PullsOps.listComments(call, owner, name, n);
@@ -687,10 +787,13 @@ async function routeIssues(
       return await IssuesOps.patchIssue(call, owner, name, b);
     return notAllowed();
   }
-  if (s.length === 3 && c === "comments")
-    return await only("POST", () =>
-      IssuesOps.postComment(call, owner, name, b),
-    );
+  if (s.length === 3 && c === "comments") {
+    if (method === "GET")
+      return await IssuesOps.listComments(call, owner, name, b);
+    if (method === "POST")
+      return await IssuesOps.postComment(call, owner, name, b);
+    return notAllowed();
+  }
   if (s.length === 3 && c === "reactions")
     return await only("POST", () =>
       IssuesOps.postReaction(call, owner, name, "issue", b),
@@ -846,6 +949,12 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
   const [links, path] = nextPathSegment(p2);
   if (admin === "admin" && signin === "signin" && links === "links")
     return await routeSignInLinks({ ...routing, path });
+  if (admin === "admin" && signin === "signin")
+    return await routeSignIn({ ...routing, path: p2 });
+  if (admin === "admin" && signin === "instance" && isPathEnd(p2))
+    return routing.request.method === "PUT"
+      ? await AdminSignIn.putInstance(adminCall(routing))
+      : notAllowed();
   if (admin === "admin") return await routeAdmin({ ...routing, path: p1 });
   return notFound();
 }

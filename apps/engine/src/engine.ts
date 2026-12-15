@@ -911,7 +911,7 @@ export interface CodeActions {
       totalCommits: number;
       page: number;
       perPage: number;
-      commits: CodeCommit[];
+      commits: CodeListedCommit[];
       files: CodeDiffFile[] | null;
       filesTruncated: boolean;
       totalFiles: number | null;

@@ -178,6 +178,7 @@ async function routePulls(
   const number = (): number => Parse.numberParam(params, "number");
   const reviewId = (): number => Parse.numberParam(params, "reviewId");
   const commentId = (): number => Parse.numberParam(params, "commentId");
+  const threadId = (): number => Parse.numberParam(params, "threadId");
   // A cause and what it re-arms in the merge aspect commit together (savepoints nest).
   const tx = <T>(fn: () => T): T => access.context.storage.transactionSync(fn);
 
@@ -498,6 +499,31 @@ async function routePulls(
       PullsOps.discardPending(access, acting, number(), now);
       return noContent();
     }
+    case "GET /pulls/:number(\\d+)/reviews/:reviewId(\\d+)": {
+      const answer = await can(access, "pulls:read");
+      return json(
+        PullsOps.review(
+          access,
+          readerOf(access, answer),
+          number(),
+          reviewId(),
+        ) ?? notFound("review not found"),
+      );
+    }
+    case "GET /pulls/:number(\\d+)/reviews/:reviewId(\\d+)/comments": {
+      await allows(access, "pulls:read");
+      PullsOps.mustPull(access, number());
+      return json(
+        PullsSql.selectReviewCommentsOf(
+          sql,
+          repoId,
+          number(),
+          reviewId(),
+          Parse.queryAfter(url),
+          Parse.queryLimit(url, DEFAULT_LIMIT),
+        ),
+      );
+    }
     case "PUT /pulls/:number(\\d+)/reviews/:reviewId(\\d+)": {
       const { body } = Parse.parseText(await readBody(request));
       const acting = await writer(access, "pulls:review");
@@ -559,6 +585,31 @@ async function routePulls(
           Parse.queryAfter(url),
           Parse.queryLimit(url, Pulls.PAGE_THREADS),
         ),
+      );
+    }
+    case "GET /pulls/:number(\\d+)/threads/:threadId(\\d+)": {
+      await allows(access, "pulls:read");
+      return json(
+        PullsOps.thread(access, number(), threadId()) ??
+          notFound("review thread not found"),
+      );
+    }
+    case "GET /pulls/comments": {
+      await allows(access, "pulls:read");
+      return json(
+        PullsSql.selectRepoReviewComments(
+          sql,
+          repoId,
+          Parse.queryAfter(url),
+          Parse.queryLimit(url, DEFAULT_LIMIT),
+        ),
+      );
+    }
+    case "GET /pulls/comments/:commentId(\\d+)": {
+      await allows(access, "pulls:read");
+      return json(
+        PullsSql.selectReviewComment(sql, repoId, commentId()) ??
+          notFound("comment not found"),
       );
     }
     case "PATCH /pulls/comments/:commentId(\\d+)": {

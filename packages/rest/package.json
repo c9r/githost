@@ -20,6 +20,8 @@
     "./protection": "./src/protection.ts",
     "./collaborators": "./src/collaborators.ts",
     "./activity": "./src/activity.ts",
+    "./events": "./src/events.ts",
+    "./pull-code": "./src/pull-code.ts",
     "./archived": "./src/archived.ts",
     "./provenance": "./src/provenance.ts",
     "./invitations": "./src/invitations.ts",
@@ -28,7 +30,8 @@
     "./code": "./src/code.ts",
     "./record": "./src/record.ts",
     "./names": "./src/names.ts",
-    "./webhooks": "./src/webhooks.ts"
+    "./webhooks": "./src/webhooks.ts",
+    "./search": "./src/search.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

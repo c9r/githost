@@ -1703,6 +1703,27 @@ describe("lists", () => {
     });
     expect(await status("person")).toBe(200);
     expect(await status("stranger")).toBe(404);
+    // Paged by team id: a second team follows the first's page.
+    const second = await ok(o, "POST", "/reach/teams", as("person"), {
+      slug: "docs",
+      name: "Docs",
+    });
+    const secondId = String(Reflect.get(Object(second), "teamId"));
+    await ok(
+      o,
+      "PUT",
+      "/reach/teams/" + secondId + "/grants/" + repo,
+      as("person"),
+      { role: "read" },
+    );
+    const first = await ok(o, "GET", teams + "?limit=1", as("person"));
+    expect(first).toMatchObject({
+      teams: [{ slug: "core" }],
+      next: Number(teamId),
+    });
+    expect(
+      await ok(o, "GET", teams + "?limit=1&after=" + teamId, as("person")),
+    ).toMatchObject({ teams: [{ slug: "docs", role: "read" }] });
   });
 
   it("filters members by role in the read", async () => {

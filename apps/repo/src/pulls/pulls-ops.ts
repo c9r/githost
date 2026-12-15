@@ -1956,6 +1956,48 @@ function threads(
   );
 }
 
+/** GET /pulls/:n/threads/:id: one thread with its live comments (at most 100), or undefined. */
+function thread(
+  access: Repo.ContextAccess,
+  number: number,
+  threadId: number,
+): Pulls.ReviewThreadVal | undefined {
+  mustPullRow(access, number);
+  // The page from just before it: the thread itself when it's this pull's and has live comments.
+  const [t] = PullsSql.selectThreads(
+    access.context.sql,
+    access.context.entity.repoId,
+    number,
+    threadId - 1,
+    1,
+    THREAD_COMMENTS,
+    Pulls.MAX_THREAD_BYTES,
+  ).items;
+  return t?.threadId === threadId ? t : undefined;
+}
+
+/**
+ * GET /pulls/:n/reviews/:id: a submitted review, or the caller's own pending one with that id
+ * (`acting` null for one signed out); undefined for any other.
+ */
+function review(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  number: number,
+  reviewId: number,
+): Pulls.ReviewVal | undefined {
+  mustPullRow(access, number);
+  const submitted = PullsSql.selectReview(
+    access.context.sql,
+    access.context.entity.repoId,
+    number,
+    reviewId,
+  );
+  if (submitted !== undefined || acting === null) return submitted;
+  const mine = pendingReview(access, acting, number)?.review;
+  return mine?.reviewId === reviewId ? mine : undefined;
+}
+
 // ---- undo ----
 
 function fieldOf(v: unknown, name: string): unknown {
@@ -2558,6 +2600,8 @@ export {
   deleteLineComment,
   resolveThread,
   threads,
+  thread,
+  review,
   restoreVersion,
   sweep,
 };

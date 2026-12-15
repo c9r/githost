@@ -28,7 +28,18 @@ export const BOUNDS = {
   getCommit: 4,
   getProvenance: 2,
   listCommits: 4,
+  compareCommits: 4,
+  listPullFiles: 1,
+  listPullCommits: 4,
 } as const;
+
+/** Commits one compare page lists, at most (GitHub's). */
+export const COMPARE_PER_PAGE = 250;
+
+/** A pull request's files GitHub lists, at most (Repo's cap: past it, empty pages, truncated). */
+export const PULL_FILES_MAX = 3000;
+/** A pull request's commits GitHub lists, at most (Repo's PULL_COMMITS). */
+export const PULL_COMMITS_MAX = 250;
 
 /** Files a commit lists, at most: the engine's cap on one commit's diff. */
 export const MAX_FILES = 300;
@@ -99,7 +110,7 @@ function chainIds(p: CodeProvenance): number[] {
 
 function commitShape(
   links: { readonly api: string; readonly html: string },
-  c: CodeCommit & { readonly tree: string },
+  c: CodeCommit & { readonly tree?: string | undefined },
   people: (email: string) => Person | null,
   named: Named,
 ) {
@@ -115,7 +126,11 @@ function commitShape(
       author: person(c.author),
       committer: person(c.committer),
       message: c.message.replace(/\n$/, ""),
-      tree: { sha: c.tree, url: links.api + "/git/trees/" + c.tree },
+      // A compare's commits carry no tree (a pull request's list): null there.
+      tree:
+        c.tree === undefined
+          ? null
+          : { sha: c.tree, url: links.api + "/git/trees/" + c.tree },
       url: links.api + "/git/commits/" + c.oid,
       comment_count: 0,
       verification: {
@@ -215,6 +230,90 @@ export async function getCommit(
     // Ours: how many files the commit changes, and whether the list stops short of them.
     total_files: c.totalFiles,
     files_truncated: c.filesTruncated || c.totalFiles > listed.length,
+  };
+}
+
+/** A page by GitHub's numbers (`page`, `per_page`): the pull lists page as the engine does. */
+export interface NumberedPage {
+  readonly page: number;
+  readonly perPage: number;
+}
+
+/** A page of a pull request's list, and whether another follows. */
+export interface PullPage<T> {
+  readonly items: readonly T[];
+  readonly more: boolean;
+}
+
+/**
+ * `GET /api/v3/repos/:owner/:repo/pulls/:number/files`: a page of the pull request's files (its
+ * head against its merge base with its base), the engine building only this page; at most 3000,
+ * past which pages are empty. 1 call.
+ */
+export async function listPullFiles(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  q: NumberedPage,
+): Promise<PullPage<ReturnType<typeof fileShape>>> {
+  const d = answered<CodeActions["diff"]["answer"]>(
+    await codeClient.read(await deps.code(), {
+      repo: { owner, name },
+      action: "diff",
+      params: { page: q.page, perPage: q.perPage },
+      pull: number,
+    }),
+  );
+  const links = linksOf(deps.origin, owner, name);
+  const listed = Math.min(d.totalFiles, PULL_FILES_MAX);
+  // The diff names no head commit: the pull's own ref names it for the files' links.
+  const head = "refs/pull/" + String(number) + "/head";
+  return {
+    items: d.files.map((f) => fileShape(links, head, f)),
+    more: q.page * q.perPage < listed,
+  };
+}
+
+/**
+ * `GET /api/v3/repos/:owner/:repo/pulls/:number/commits`: a page of the pull request's commits,
+ * oldest first; at most 250, past which pages are empty. 4 calls: the code read, the authors'
+ * accounts (2), the provenance chains' names.
+ */
+export async function listPullCommits(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  q: NumberedPage,
+): Promise<PullPage<ReturnType<typeof commitShape>>> {
+  const c = answered<CodeActions["compare"]["answer"]>(
+    await codeClient.read(await deps.code(), {
+      repo: { owner, name },
+      action: "compare",
+      params: { page: q.page, perPage: q.perPage, files: false },
+      pull: number,
+    }),
+  );
+  const [people, named] = await Promise.all([
+    commitPeople(
+      deps.directory,
+      deps.origin,
+      c.commits.flatMap((m) => [m.author.email, m.committer.email]),
+    ),
+    namedByIds(
+      deps.directory,
+      [...new Set(c.commits.flatMap((m) => chainIds(m.provenance)))].slice(
+        0,
+        MAX_LOOKUP,
+      ),
+    ),
+  ]);
+  const links = linksOf(deps.origin, owner, name);
+  const listed = Math.min(c.totalCommits, PULL_COMMITS_MAX);
+  return {
+    items: c.commits.map((m) => commitShape(links, m, people, named)),
+    more: q.page * q.perPage < listed,
   };
 }
 
@@ -370,5 +469,98 @@ export async function listCommits(
   return {
     items: commits.map((c) => commitShape(links, c, people, named)),
     next,
+  };
+}
+
+/**
+ * `GET /api/v3/repos/:owner/:repo/compare/:basehead?page=&per_page=`: `base...head` (or
+ * `base..head`), each a branch, tag or sha, an `owner:` prefix dropped (one repository here): the
+ * commits from the merge base to head, a page of at most COMPARE_PER_PAGE, and the files changed.
+ * The engine's caps are said: counts stop at 100,000 commits (`counts_capped`), the file list at its
+ * 300 (`files_truncated`, `total_files`). 404 for a basehead that doesn't parse, an unknown ref, or
+ * no common ancestor. 4 calls: the code read, the authors' accounts (2), the chains' names.
+ */
+export async function compareCommits(
+  deps: Deps,
+  owner: string,
+  name: string,
+  basehead: string,
+  q: { readonly page: number; readonly perPage: number },
+): Promise<{
+  readonly body: Readonly<Record<string, unknown>>;
+  readonly next: boolean;
+}> {
+  const m = /^(.+?)(\.\.\.?)(.+)$/.exec(basehead);
+  const [, baseName, , headName] = m ?? [];
+  if (baseName === undefined || headName === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  // `owner:branch` names a fork's branch on GitHub; a compare here is within the repository.
+  const strip = (x: string): string => x.replace(/^[^:]+:/, "");
+  const perPage = Math.min(q.perPage, COMPARE_PER_PAGE);
+  const c = listed<CodeActions["compare"]["answer"]>(
+    await codeClient.read(await deps.code(), {
+      repo: { owner, name },
+      action: "compare",
+      params: {
+        base: strip(baseName),
+        head: strip(headName),
+        page: q.page,
+        perPage,
+      },
+    }),
+  );
+  if (c.mergeBase === null && c.base !== c.head)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message:
+        "No common ancestor between " + baseName + " and " + headName + ".",
+    });
+  const [people, named] = await Promise.all([
+    commitPeople(
+      deps.directory,
+      deps.origin,
+      c.commits.flatMap((x) => [x.author.email, x.committer.email]),
+    ),
+    namedByIds(
+      deps.directory,
+      [...new Set(c.commits.flatMap((x) => chainIds(x.provenance)))].slice(
+        0,
+        MAX_LOOKUP,
+      ),
+    ),
+  ]);
+  const links = linksOf(deps.origin, owner, name);
+  const commitUrl = (sha: string) => ({
+    sha,
+    url: links.api + "/commits/" + sha,
+  });
+  return {
+    body: {
+      url: links.api + "/compare/" + basehead,
+      html_url: links.html + "/compare/" + basehead,
+      permalink_url: links.api + "/compare/" + c.base + "..." + c.head,
+      diff_url: links.html + "/compare/" + basehead + ".diff",
+      patch_url: links.html + "/compare/" + basehead + ".patch",
+      base_commit: commitUrl(c.base),
+      merge_base_commit: c.mergeBase === null ? null : commitUrl(c.mergeBase),
+      status: c.status,
+      ahead_by: c.aheadBy,
+      behind_by: c.behindBy,
+      total_commits: c.totalCommits,
+      commits: c.commits.map((x) => commitShape(links, x, people, named)),
+      ...(c.files !== null
+        ? { files: c.files.map((f) => fileShape(links, c.head, f)) }
+        : {}),
+      // Ours: where the engine's caps stopped the counts and the file list.
+      counts_capped: c.countsCapped,
+      files_truncated: c.filesTruncated,
+      total_files: c.totalFiles,
+    },
+    next: q.page * perPage < c.totalCommits,
   };
 }

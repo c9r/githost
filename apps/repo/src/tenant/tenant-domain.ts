@@ -55,6 +55,7 @@ import {
   type InvitationsAnswer,
   type MemberRole,
   type MembersAnswer,
+  type RepoTeamsAnswer,
   type TeamsAnswer,
   type Role,
   type PeopleAnswer,
@@ -939,7 +940,20 @@ class TenantDomain extends DurableObject<Env> {
           return notFound();
         // Its maintainers read which teams it has (they manage its people's page), as admins do.
         TenantAuth.requireRepoMaintainer(access, repoId);
-        return json({ teams: ReachSql.repoTeams(context.sql, repoId) });
+        const limit = limitParam(url, PAGE);
+        const teams = ReachSql.repoTeams(
+          context.sql,
+          repoId,
+          intParam(url, "after", 0),
+          limit,
+        );
+        const last = teams.at(-1);
+        const answer: RepoTeamsAnswer = {
+          teams,
+          next:
+            teams.length === limit && last !== undefined ? last.teamId : null,
+        };
+        return json(answer);
       }
       case "POST /reach/access/:repoId": {
         const repoId = param(params, "repoId");

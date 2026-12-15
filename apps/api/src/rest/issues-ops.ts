@@ -15,7 +15,14 @@ import {
   depsOf,
   type RestCall,
 } from "./rest-ops.ts";
-import { etagOf, json, notModified, notModifiedResponse } from "./rest-http.ts";
+import {
+  etagOf,
+  json,
+  notModified,
+  notModifiedResponse,
+  pageQueryOf,
+  pageResponse,
+} from "./rest-http.ts";
 
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -85,6 +92,25 @@ async function patchIssue(
   return json(await Issues.editIssue(deps, owner, name, n, body), 200);
 }
 
+/** @route GET /api/v3/repos/:owner/:repo/issues/:number/comments */
+async function listComments(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+): Promise<Response> {
+  const n = numberOf(number);
+  const deps = await depsOf(call, READ_METER);
+  const page = await Issues.listComments(
+    deps,
+    owner,
+    name,
+    n,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
 /** @route POST /api/v3/repos/:owner/:repo/issues/:number/comments */
 async function postComment(
   call: RestCall,
@@ -141,6 +167,7 @@ async function postMilestone(
 
 export {
   getIssue,
+  listComments,
   patchIssue,
   postComment,
   postIssue,
