@@ -44,10 +44,10 @@ const CEILING: readonly string[] = [
   "pending-comments",
   "pull-overlaps",
   "queue-pulls",
-  "ci-logs",
+  "ci-log-download",
   "ci-run-actor",
   "ci-run-count",
-  "ci-control",
+  "ci-approve",
   "ci-live",
   // web-account's, approved by platform-lead (2026-12-15).
   "agent-activity",

@@ -973,6 +973,18 @@ const step = (number: number, name: string, conclusion: string) => ({
   startedAt: now - 4 * H,
   completedAt: now - 4 * H + 10_000,
 });
+// Test's log as the runner writes it: setup, then a group per step.
+const CI_TEST_LOG = [
+  "2026-12-14T12:00:00Z Runner atlas-1 picked up the job",
+  "2026-12-14T12:00:01Z ##[group]Run actions/checkout@v4",
+  "2026-12-14T12:00:02Z Checked out cccccccc",
+  "2026-12-14T12:00:02Z ##[endgroup]",
+  "2026-12-14T12:00:03Z ##[group]Run cargo test",
+  "2026-12-14T12:00:20Z test parse::quoted_newline ... FAILED",
+  "2026-12-14T12:00:21Z ##[error]Process completed with exit code 101.",
+  "2026-12-14T12:00:21Z ##[endgroup]",
+  "",
+].join("\n");
 const ciJobs = [
   ciCheck(21, {
     key: "build",
@@ -1003,6 +1015,44 @@ function ciAnswer(url: URL): Response | undefined {
       ),
       next: null,
     });
+  }
+  // A job's stored log a range at a time: test's (22) in one range; build's (21) runs on past
+  // what a page reads; any other job has none yet.
+  const log = /^\/ci\/jobs\/(\d+)\/log$/.exec(p);
+  if (log !== null) {
+    const from = Number(url.searchParams.get("from") ?? "0");
+    if (log[1] === "22")
+      return json({
+        text: CI_TEST_LOG,
+        from: 0,
+        next: null,
+        size: CI_TEST_LOG.length,
+      });
+    if (log[1] === "21")
+      return json({
+        text: `2026-12-14T12:00:0${String(from / 40)}Z Compiling part ${String(from / 40)}\n`,
+        from,
+        next: from + 40,
+        size: 5 * 1024 * 1024,
+      });
+    return json({ type: "not-found", message: "no log yet" }, 404);
+  }
+  // Run control: 11 is finished (re-run, not cancel), 12 is queued (cancel, not re-run).
+  const control = /^\/ci\/runs\/(\d+)\/(rerun|rerun-failed-jobs|cancel)$/.exec(
+    p,
+  );
+  if (control !== null) {
+    const r = ciRuns.find((x) => x.runId === Number(control[1]));
+    if (r === undefined)
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    const finished = r.status === "completed";
+    if (control[2] === "cancel")
+      return finished
+        ? json({ type: "conflict", message: "the run has finished" }, 409)
+        : json({ ...r, cancelRequested: true }, 202);
+    return finished
+      ? json({ runId: r.runId, attempt: r.attempt + 1, dispatchId: "d2" }, 201)
+      : json({ type: "conflict", message: "the run is still going" }, 409);
   }
   const run = /^\/ci\/runs\/(\d+)(\/jobs)?$/.exec(p);
   if (run !== null) {

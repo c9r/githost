@@ -903,23 +903,50 @@ void describe("server rendering", () => {
       await (await get("/acceptance/atlas/actions/runs/11?attempt=99")).text(),
       /failed at Run tests/,
     );
-    // No run control is served yet: no buttons, and a post says so.
-    assert.doesNotMatch(run, /Re-run all jobs/);
-    const post = await fetch(`${base}/acceptance/atlas/actions/runs/11`, {
-      method: "POST",
-      redirect: "manual",
-      headers: {
-        cookie: `githost_session=${SESSION}`,
-        origin: base,
-        "content-type": "application/x-www-form-urlencoded",
-      },
-      body: "action=rerun",
-    });
-    assert.equal(post.status, 303);
-    assert.match(post.headers.get("location") ?? "", /failed=/);
+    // A writer re-runs a finished run (the failed jobs, or all of them), and cancels a queued one.
+    assert.match(run, /Re-run failed jobs/);
+    assert.match(run, /Re-run all jobs/);
+    assert.match(
+      await (await get("/acceptance/atlas/actions/runs/12")).text(),
+      /Cancel run/,
+    );
+    const post = (runId: number, action: string) =>
+      fetch(`${base}/acceptance/atlas/actions/runs/${String(runId)}`, {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          cookie: `githost_session=${SESSION}`,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: `action=${action}`,
+      });
+    const rerun = await post(11, "rerun-failed");
+    assert.equal(rerun.status, 303);
+    assert.match(
+      rerun.headers.get("location") ?? "",
+      /done=Re-running\+the\+failed/,
+    );
+    const canceled = await post(12, "cancel");
+    assert.match(canceled.headers.get("location") ?? "", /done=Canceling/);
+    // repo's refusal is the flash: a finished run can't be canceled.
+    const refused = await post(11, "cancel");
+    assert.match(
+      refused.headers.get("location") ?? "",
+      /failed=the\+run\+has\+finished/,
+    );
+    // Approving isn't served yet (ci-approve).
+    const approve = await post(11, "approve");
+    assert.match(approve.headers.get("location") ?? "", /failed=/);
+    // The job's stored log, step by step; a long one says where the page stops reading it.
     const job = await (await get("/acceptance/atlas/actions/jobs/22")).text();
     assert.match(job, /Run tests/);
-    assert.match(job, /not available yet/);
+    assert.match(job, /parse::quoted_newline \.\.\. FAILED/);
+    assert.match(job, /Process completed with exit code 101/);
+    const long = await (await get("/acceptance/atlas/actions/jobs/21")).text();
+    assert.match(long, /Compiling part 3/);
+    assert.doesNotMatch(long, /Compiling part 4/);
+    assert.match(long, /Showing the first 160 B of its 5(\.0)? MB log/);
     // A check run that isn't a job's: its commit.
     const check = await fetch(`${base}/acceptance/atlas/runs/30`, {
       redirect: "manual",

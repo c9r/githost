@@ -154,11 +154,13 @@ export const GAPS = {
     closes:
       "collab-port (ids on PendingReviewVal's comments, and their edit and delete)",
   },
-  "ci-logs": {
-    missing: "a job's log, stored or live, and its step-by-step output",
+  "ci-log-download": {
+    missing:
+      'a job\'s whole log, and a run\'s logs as a ZIP, as one download (main\'s "View the raw log" and "Download all logs (ZIP)")',
     meanwhile:
-      "a job's page shows its steps and their states, without their log lines, and a run's page offers no log download. The job page doesn't switch until this closes (design-head, 2026-12-15): a failed job's output can't be read from the web at all",
-    closes: "plat-actors (CI log reads on repo's CI client)",
+      "a job's page shows its stored log (its first 4 MB) and its size, without a raw link; a run's page has no ZIP link",
+    closes:
+      "plat-actors (a streamed log download through api, its bytes never held by a Worker)",
   },
   "ci-run-actor": {
     missing: "runs filtered by who started them",
@@ -172,11 +174,13 @@ export const GAPS = {
       "the Actions tab's runs, and a run's jobs past 100, have no count, and page by Newest and Older",
     closes: "plat-actors (run and job totals on GET /ci/runs and a run's jobs)",
   },
-  "ci-control": {
-    missing: "re-running, canceling and approving a run",
+  "ci-approve": {
+    missing:
+      "approving a run that waits for it (a fork's pull request, by someone who can't write)",
     meanwhile:
-      "a run's page offers none of them, and a post to it says they aren't available yet. The run page doesn't switch until this closes (design-head, 2026-12-15): losing Re-run and Cancel is a step back from main",
-    closes: "plat-actors (run control on repo's CI client)",
+      "a waiting run's page has no Approve button, and a post to approve says it isn't available yet",
+    closes:
+      "plat-actors (run approval on repo's CI client, with the fork slice)",
   },
   "ci-live": {
     missing: "a running job's log as it's written",
