@@ -94,10 +94,10 @@ const confirming =
 // Subjects first: muting one is what the notifications page offers; a repository is GitHub parity.
 const mutedSubjects = muted.filter((m) => m.kind !== "repo");
 const mutedRepos = muted.filter((m) => m.kind === "repo");
-/** A subject key, `7|Issue|12`, as people say it: "Issue #12"; a thread's id says nothing yet. */
+/** A thread's or subject's subject key, `7|Issue|12`, as people say it: "Issue #12". */
 const subjectWhere = (m: MyMute): string | null => {
-  if (m.kind !== "subject") return null;
-  const [, type, n] = m.key.split("|");
+  if (m.kind === "repo") return null;
+  const [, type, n] = m.target.split("|");
   const what = type === "PullRequest" ? "Pull request" : type === "Issue" ? "Issue" : (type ?? "");
   return n !== undefined && /^\d+$/.test(n) ? `${what} #${n}` : what !== "" ? what : null;
 };

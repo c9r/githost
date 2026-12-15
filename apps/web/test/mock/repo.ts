@@ -359,6 +359,39 @@ export default {
         cursor: null,
       });
     }
+    // A create: atlas is taken in acceptance, and a deleted repository holds "old"; anything else
+    // is made, and nothing is kept.
+    if (request.method === "POST" && url.pathname === "/repos") {
+      const b: unknown = await request.json();
+      const name =
+        typeof b === "object" && b !== null && "name" in b
+          ? String(b.name)
+          : "";
+      const owner =
+        typeof b === "object" && b !== null && "owner" in b ? b.owner : null;
+      const ownerId =
+        typeof owner === "object" && owner !== null && "id" in owner
+          ? Number(owner.id)
+          : 0;
+      if (ownerId === 1 && name === "atlas")
+        return json(
+          {
+            type: "validation",
+            message: "name already exists on this account",
+          },
+          422,
+        );
+      if (name === "old")
+        return json(
+          {
+            type: "restorable",
+            message: "a deleted repository holds this name",
+            restorable_until: now + 24 * H,
+          },
+          409,
+        );
+      return json({ repoId: 50, name, owner: { id: ownerId } }, 201);
+    }
     const action = /^\/code\/([a-z]+)$/.exec(url.pathname)?.[1];
     if (request.method !== "POST" || action === undefined)
       return json({ message: "Not Found" }, 404);
@@ -1185,6 +1218,7 @@ export class InboxDomain {
           {
             kind: "thread",
             key: "41",
+            target: "7|Issue|12",
             label: "Flaky checkout test",
             repoId: 7,
             until: null,
@@ -1193,6 +1227,7 @@ export class InboxDomain {
           {
             kind: "subject",
             key: "7|PullRequest|3",
+            target: "7|PullRequest|3",
             label: "Add a cache",
             repoId: 7,
             until: null,
@@ -1201,6 +1236,7 @@ export class InboxDomain {
           {
             kind: "repo",
             key: "7",
+            target: "7",
             label: "acceptance/atlas",
             repoId: 7,
             until: null,
