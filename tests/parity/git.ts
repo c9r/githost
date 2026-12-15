@@ -3026,7 +3026,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:1181",
+    system: "apps/auth/src/session/session-ops.ts:1255",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3051,7 +3051,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/transcripts-sql.ts:131",
     check:
       "only the session's runner appends; refused once closed; offset must equal the end; MAX_PARTS.",
-    system: "apps/auth/src/transcript/transcript-ops.ts:102",
+    system: "apps/auth/src/transcript/transcript-ops.ts:118",
     anchor: "function runnersSession(",
     status: "same",
     how: "[G-ci-87] ",
@@ -3063,7 +3063,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4859",
     check:
       "reading a transcript (session logs) needs mayRun: person owner, chain, or site admin.",
-    system: "apps/auth/src/transcript/transcript-ops.ts:240",
+    system: "apps/auth/src/transcript/transcript-ops.ts:256",
     anchor: "if (await AccountOps.isSiteAdmin(access)) return;",
     status: "same",
     how: "The transcript read admits the agent itself, its person owner, its chain (still a member), or a site administrator, as main's did: mayRun, or the agent's own login. Anyone else gets 404. The administrator check is asked only when nothing nearer settles it, and the route's bound is 3 (chain, administrator, R2). Tested in transcript.test.ts.",
