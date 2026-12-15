@@ -68,6 +68,50 @@ export interface Use {
   readonly binding: string;
 }
 
+/** Secrets set together or not at all: a provider's client id and secret. */
+export interface SecretSet {
+  /** What turns on when the set is complete ("github"). */
+  readonly name: string;
+  readonly secrets: readonly string[];
+}
+
+/** Of `sets`, at least one complete, and none half-set. */
+export interface SecretChoice {
+  /** What needs one ("sign-in"), for the refusal's words. */
+  readonly purpose: string;
+  readonly sets: readonly SecretSet[];
+}
+
+/**
+ * Why `present` (the secrets an instance sets) won't do for a Worker: a required one missing, a set
+ * half-set, or a choice with no set complete. Empty when it will.
+ */
+export function secretProblems(
+  r: WorkerResources,
+  present: ReadonlySet<string>,
+): string[] {
+  const out: string[] = [];
+  for (const s of r.required) if (!present.has(s)) out.push(`${s} is required`);
+  for (const c of r.choices) {
+    let complete = 0;
+    for (const set of c.sets) {
+      const have = set.secrets.filter((s) => present.has(s));
+      if (have.length === set.secrets.length) complete++;
+      else if (have.length > 0)
+        out.push(
+          `${c.purpose}: ${set.name} is half set (${have.join(", ")} without ${set.secrets
+            .filter((s) => !present.has(s))
+            .join(", ")})`,
+        );
+    }
+    if (complete === 0)
+      out.push(
+        `${c.purpose} needs one of: ${c.sets.map((set) => `${set.name} (${set.secrets.join(", ")})`).join("; ")}`,
+      );
+  }
+  return out;
+}
+
 export interface WorkerResources {
   readonly d1: readonly D1Resource[];
   readonly r2: readonly R2Resource[];
@@ -87,6 +131,18 @@ export interface WorkerResources {
    * in `secrets`.
    */
   readonly required: readonly string[];
+  /**
+   * Secrets that come in sets, of which a deploy needs at least one complete and none half-set:
+   * sign-in's providers, each a client id and secret, on when its pair is set. selfhost refuses an
+   * instance that breaks one (secretProblems). Each name is also in `secrets`.
+   */
+  readonly choices: readonly SecretChoice[];
+  /**
+   * The most subrequests one invocation makes, from the Worker's own route and consumer table:
+   * its `limits.subrequests`, so a request that would make more is refused in production rather
+   * than billed. Absent until the Worker's port declares it (config/workers.ts UNBOUNDED).
+   */
+  readonly subrequests?: number | undefined;
   /**
    * Plain vars with their local values: valid for serve and tests as they are (a local origin, an
    * empty key the code refuses at use). An instance's own values replace them in production.
@@ -108,6 +164,7 @@ export const NONE: WorkerResources = {
   uses: [],
   secrets: [],
   required: [],
+  choices: [],
   vars: {},
 };
 

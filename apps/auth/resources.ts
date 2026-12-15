@@ -10,18 +10,23 @@ import {
   consumer,
   type ResourcesOf,
   LOCAL_ORIGIN,
+  type SecretChoice,
 } from "../../config/resources.ts";
-import { CONSUMERS } from "./src/routes.ts";
+import { PROVIDERS, PROVIDER_SECRETS } from "./src/signin/providers.ts";
+import { CONSUMERS, maxSubrequests } from "./src/routes.ts";
 
-/** The OAuth clients, id and secret alike, all required: a deploy without one is refused. */
-const PROVIDERS: readonly string[] = [
-  "GOOGLE_CLIENT_ID",
-  "GOOGLE_CLIENT_SECRET",
-  "GITHUB_CLIENT_ID",
-  "GITHUB_CLIENT_SECRET",
-  "OIDC_CLIENT_ID",
-  "OIDC_CLIENT_SECRET",
-];
+/**
+ * Sign-in's providers, each on when its client id and secret, both secrets, are set (lead,
+ * 2026-12-14): the pairs auth reads them from (providers.ts). A deploy needs at least one, and
+ * never half of one.
+ */
+const SIGN_IN: SecretChoice = {
+  purpose: "sign-in",
+  sets: PROVIDERS.map((name) => ({
+    name,
+    secrets: [PROVIDER_SECRETS[name].id, PROVIDER_SECRETS[name].secret],
+  })),
+};
 
 /** A consumer's batch, as auth's route table bounds it (its subrequests are per message). */
 const batch = (queue: string): number => {
@@ -72,12 +77,14 @@ export const resources: ResourcesOf = (mode) => ({
     "PRINCIPAL_KEYS",
     "SERVICE_KEYS",
     "AUTH_SEAL_KEYS",
-    ...PROVIDERS,
+    ...SIGN_IN.sets.flatMap((set) => set.secrets),
     "ADMIN_CLAIM",
     "STRIPE_SECRET_KEY",
     "STRIPE_WEBHOOK_SECRET",
   ],
-  required: PROVIDERS,
+  choices: [SIGN_IN],
+  // Its route and consumer table's largest bound (src/routes.ts).
+  subrequests: maxSubrequests(),
   // A generic OIDC provider's issuer and the name its button says, and GitHub Enterprise Server's
   // (or the local mock's) origins: settings, not credentials. "" is unset.
   vars: {
