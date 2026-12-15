@@ -9,7 +9,10 @@ import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsParse from "../src/pulls/pulls-parse.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import type * as Issues from "../src/issues/issues.ts";
-import type * as Pulls from "../src/pulls/pulls.ts";
+import * as Pulls from "../src/pulls/pulls.ts";
+import * as MergeQueueOps from "../src/merge-queue/merge-queue-ops.ts";
+import * as Path from "../src/merge-queue/merge-queue-path.ts";
+import * as MergeSql from "../src/merge/merge-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import {
   AGENT,
@@ -1187,6 +1190,145 @@ describe("pulls: every change can be undone", () => {
     expect(out.restored).toBe("approved");
     expect(out.stranger).toBe(403);
     expect(out.back?.comments.map((c) => c.body)).toEqual(["Note."]);
+  });
+});
+
+describe("pulls: what a closed, merged or draft pull keeps", () => {
+  it("keeps a closed pull's base and draft, takes a new base only as a branch here at its tip, and never reopens a merged pull", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      sql.exec("INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)", A);
+      sql.exec("INSERT INTO refs (name, oid) VALUES ('refs/heads/dev', ?)", C);
+      const n = open(access).number;
+      const edit = (patch: Pulls.Patch) =>
+        thrown(() =>
+          PullsOps.editPull(
+            access,
+            owner,
+            { number: n, patch, mentions: [] },
+            T0 + 1,
+          ),
+        );
+      const branch = (ref: string, repoId = 1001) => ({ ref, oid: D, repoId });
+      const absent = edit({ base: branch("nope") }).status;
+      const foreign = edit({ base: branch("dev", 999) }).status;
+      // A base given at a stale oid is read at its tip, as main read it.
+      const moved = PullsOps.editPull(
+        access,
+        owner,
+        { number: n, patch: { base: branch("dev") }, mentions: [] },
+        T0 + 2,
+      ).base;
+      PullsOps.editPull(
+        access,
+        owner,
+        { number: n, patch: { state: "closed" }, mentions: [] },
+        T0 + 3,
+      );
+      const closedBase = edit({ base: branch("main") }).status;
+      const closedDraft = edit({ draft: true }).status;
+      // Reopened through its issue part, then merged: never reopened again, by either route.
+      IssuesOps.editIssue(
+        access,
+        owner,
+        { number: n, patch: { state: "open" }, mentions: [] },
+        T0 + 4,
+      );
+      PullsOps.recordMerged(access, owner, n, {
+        at: T0 + 5,
+        by: owner.actor,
+        oid: C,
+        method: "squash",
+      });
+      const reopened = thrown(() =>
+        IssuesOps.editIssue(
+          access,
+          owner,
+          { number: n, patch: { state: "open" }, mentions: [] },
+          T0 + 6,
+        ),
+      );
+      return {
+        absent,
+        foreign,
+        moved,
+        closedBase,
+        closedDraft,
+        reopened: [reopened.status, reopened.message],
+        state: IssuesSql.selectRow(sql, n)?.state,
+      };
+    });
+    expect(out).toEqual({
+      absent: 422,
+      foreign: 422,
+      moved: { ref: "dev", oid: C, repoId: 1001 },
+      closedBase: 422,
+      closedDraft: 422,
+      reopened: [422, "a merged pull request cannot be reopened"],
+      state: "closed",
+    });
+  });
+
+  it("reopens through the issue route only under MAX_TRACKING open pulls on its head branch", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      PullsOps.editPull(
+        access,
+        owner,
+        { number: n, patch: { state: "closed" }, mentions: [] },
+        T0 + 1,
+      );
+      for (let i = 0; i < Pulls.MAX_TRACKING; i++)
+        PullsOps.openPull(
+          access,
+          agent,
+          {
+            create: {
+              title: "Also " + String(i),
+              head: { ref: "feature", oid: B, repoId: 1001 },
+              base: { ref: "b" + String(i), oid: A, repoId: 1001 },
+            },
+            mentions: [],
+          },
+          T0 + 2,
+        );
+      return thrown(() =>
+        IssuesOps.editIssue(
+          access,
+          owner,
+          { number: n, patch: { state: "open" }, mentions: [] },
+          T0 + 3,
+        ),
+      ).message;
+    });
+    expect(out).toBe("a branch heads at most 100 open pull requests");
+  });
+
+  it("turns auto-merge off when the pull becomes a draft, queued or not", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      MergeSql.putAutoMerge(
+        access.context.sql,
+        n,
+        {
+          method: "squash",
+          commitTitle: null,
+          commitMessage: null,
+          enabledBy: { accountId: OWNER, ownerId: null },
+        },
+        T0,
+      );
+      MergeQueueOps.pullEdited(
+        access,
+        Path.domainPath,
+        n,
+        { draft: true, baseChanged: false },
+        "main",
+        T0 + 1,
+      );
+      return MergeSql.selectAutoMerge(access.context.sql, n);
+    });
+    expect(out).toBeNull();
   });
 });
 
