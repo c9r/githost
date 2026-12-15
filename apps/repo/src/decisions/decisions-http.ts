@@ -52,6 +52,24 @@ function parseAct(body: unknown): Decisions.ActInput {
 }
 
 /** GET /decisions's query; `me` is the caller's own account. */
+/**
+ * Whom a decision is asked of or handed to is no revoked or retired account, as main refused it:
+ * a revoked agent's Inbox would hold a decision it can never answer. The directory 1.
+ */
+async function mustBeLive(
+  access: Repo.ContextAccess,
+  field: string,
+  id: Repo.AccountId,
+): Promise<void> {
+  const ended = await access.context.ports.directory.ended([id]);
+  if (ended.has(id))
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: `${field}: account ${String(id)} is revoked or retired`,
+    });
+}
+
 function parseList(url: URL, me: Repo.AccountId | null): Decisions.List {
   const q = url.searchParams;
   const param = (name: string): string | undefined => {
@@ -112,6 +130,7 @@ async function routeDecisions(
       const ask = parseAsk(await readBody(request));
       // Whom it asks reads this repository and is no organization (main's principal check).
       await mustReach(access, "askedOf", [ask.askedOf], "people");
+      await mustBeLive(access, "askedOf", ask.askedOf);
       return json(
         DecisionsOps.ask(access, actingOf(access, answer), ask, now),
         201,
@@ -134,8 +153,10 @@ async function routeDecisions(
           ? await can(access, "issues:write")
           : await can(access, "pulls:merge", { ref: "refs/heads/" + base });
       // Handed on to an account: as an ask, someone who reads this repository, no organization.
-      if (typeof input.to === "number")
+      if (typeof input.to === "number") {
         await mustReach(access, "to", [input.to], "people");
+        await mustBeLive(access, "to", input.to);
+      }
       return json(
         DecisionsOps.act(access, actingOf(access, answer), id(), input, now),
       );

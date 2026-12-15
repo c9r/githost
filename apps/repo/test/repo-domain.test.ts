@@ -169,6 +169,7 @@ function fakes(
             ? "taken"
             : "moved";
         },
+        ended: async () => new Set<number>(),
         takenNames: async (_owners, names) => {
           calls.push(`taken ${names.join(",")}`);
           // The owner already has the first candidate: the second is free.

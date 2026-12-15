@@ -60,6 +60,8 @@ function fakes(
   scoped: ReadonlyMap<number, readonly string[]> = new Map(),
   /** Those the Tenant says can't be assigned or asked here (everyone else can). */
   unassignable: ReadonlySet<number> = new Set(),
+  /** Those the directory says are revoked or retired. */
+  ended: ReadonlySet<number> = new Set(),
 ): Fakes {
   const calls: string[] = [];
   const told: string[] = [];
@@ -174,6 +176,10 @@ function fakes(
         codeOwners: async () => ({ owner: null, ids: new Map() }),
         logins: async () => new Map(),
         move: async () => "moved" as const,
+        ended: async (ids) => {
+          calls.push(`ended ${ids.join(",")}`);
+          return new Set(ids.filter((id) => ended.has(id)));
+        },
         takenNames: async () => new Set<string>(),
         rename: () => Promise.resolve("renamed" as const),
       },
@@ -896,6 +902,51 @@ describe("decisions over HTTP", () => {
       "people 22",
       "people 33",
       "people 22",
+    ]);
+  });
+
+  it("never asks or hands on to a revoked or retired account, as main did", async () => {
+    const f = fakes(
+      new Map([[MEMBER, "write"]]),
+      new Map(),
+      new Map(),
+      new Set(),
+      new Set([OTHER]),
+    );
+    const { stub, repoId } = await repo("public", f);
+    const opened = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const subject = (opened.body as Pulls.Stored).issue.number;
+    const ask = (askedOf: number) =>
+      call(stub, OWNER, "POST", "/decisions", {
+        kind: "ask",
+        subject,
+        askedOf,
+        question: "Ship it?",
+      });
+    const refused = await ask(OTHER);
+    const asked = await ask(MEMBER);
+    const id = String((asked.body as { id: number }).id);
+    const handed = await call(stub, MEMBER, "POST", "/decisions/" + id, {
+      action: "delegate",
+      to: OTHER,
+    });
+    expect([refused.status, asked.status, handed.status]).toEqual([
+      422, 201, 422,
+    ]);
+    expect(JSON.stringify(refused.body)).toContain(
+      "askedOf: account 22 is revoked or retired",
+    );
+    expect(JSON.stringify(handed.body)).toContain(
+      "to: account 22 is revoked or retired",
+    );
+    expect(f.calls.filter((c) => c.startsWith("ended"))).toEqual([
+      "ended 22",
+      "ended 33",
+      "ended 22",
     ]);
   });
 
