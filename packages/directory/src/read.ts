@@ -370,3 +370,75 @@ export async function ownersOfAgents(
   }
   return out;
 }
+
+/**
+ * An owned agent, as the display index names it (design/directory.md, "Agents' names"): derived,
+ * never authority; the owner's Account object decides. `login` is `owner/name`.
+ */
+export interface DirectoryAgent {
+  readonly id: number;
+  readonly ownerId: number;
+  readonly owner: string;
+  readonly ownerType: AccountType;
+  readonly name: string;
+  readonly login: string;
+  readonly retiredAt: number | undefined;
+}
+
+interface AgentRow {
+  id: number;
+  owner_id: number;
+  owner: string;
+  owner_type: AccountType;
+  name: string;
+  retired_at: number | null;
+}
+
+const agent = (x: AgentRow): DirectoryAgent => ({
+  id: x.id,
+  ownerId: x.owner_id,
+  owner: x.owner,
+  ownerType: x.owner_type,
+  name: x.name,
+  login: x.owner + "/" + x.name,
+  retiredAt: x.retired_at ?? undefined,
+});
+
+/** Owned agents by id, with their owners' logins: one query. Ids not indexed are left out. */
+export function agentsByIdsQuery(ids: readonly number[]): Query<AgentRow[]> {
+  return {
+    sql:
+      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at " +
+      "FROM agents g JOIN accounts a ON a.id = g.owner_id " +
+      "WHERE g.id IN (SELECT value FROM json_each(?))",
+    params: [JSON.stringify(capped(ids))],
+  };
+}
+
+/** Who a page's ids name: directory accounts and owned agents. */
+export interface Named {
+  readonly accounts: Map<number, DirectoryAccount>;
+  readonly agents: Map<number, DirectoryAgent>;
+}
+
+/**
+ * Accounts and owned agents by id, split by isAgentId: one batch (one subrequest; none for none),
+ * at most MAX_LOOKUP of each. What a front calls to name the people on a page.
+ */
+export async function namedByIds(
+  r: Reads,
+  ids: readonly number[],
+): Promise<Named> {
+  const unique = [...new Set(ids)];
+  const people = unique.filter((id) => !isAgentId(id));
+  const owned = unique.filter(isAgentId);
+  if (unique.length === 0) return { accounts: new Map(), agents: new Map() };
+  const [a, g] = await batch(r, [
+    accountsByIdsQuery(people),
+    agentsByIdsQuery(owned),
+  ] as const);
+  return {
+    accounts: new Map(a.map((x) => [x.id, account(x)])),
+    agents: new Map(g.map((x) => [x.id, agent(x)])),
+  };
+}
