@@ -907,10 +907,12 @@ export function withMergeBox(
                   }
                 : null;
   if (enqueue !== null) reasons.can_enqueue = enqueue;
+  // Who queued it: the queue entry's enqueuer, else who turned on auto-merge (main's viewer.ts).
   const by =
-    box.autoMerge === null
+    pull.merge_queue_entry?.enqueuer.login ??
+    (box.autoMerge === null
       ? undefined
-      : who(box.autoMerge.enabledBy.accountId).login;
+      : who(box.autoMerge.enabledBy.accountId).login);
   const same = (x: string | undefined) =>
     x !== undefined &&
     q.me !== undefined &&
