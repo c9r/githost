@@ -339,6 +339,19 @@ const SERVICE_CASES: Readonly<Record<keyof typeof ServiceF, Case>> = {
     call: (sent) =>
       CALLS["DELETE /service/signin/invites/:email"](ServiceF.uninvite, sent),
   },
+  signInLink: {
+    f: ServiceF.signInLink,
+    call: (sent) =>
+      CALLS["POST /service/signin/links"](ServiceF.signInLink, sent),
+  },
+  signInLinkNone: {
+    f: ServiceF.signInLinkNone,
+    call: (sent) =>
+      CALLS["DELETE /service/signin/links/:login"](
+        ServiceF.signInLinkNone,
+        sent,
+      ),
+  },
   identities: {
     f: ServiceF.identities,
     call: (sent) =>
