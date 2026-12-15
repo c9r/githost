@@ -14,6 +14,7 @@ import type {
   RepoName,
 } from "../packs/packs.ts";
 import type { PathScope } from "../repo/path-gate.ts";
+import { parseVerdict } from "../pushhooks/pushhooks-messages.ts";
 import type {
   ProposeOptions,
   ReceiveCommit,
@@ -187,6 +188,11 @@ function parseReceiveStart(body: unknown): ReceiveStart {
     commands: commands(body.commands),
     atomic: bool(body.atomic, "atomic"),
     declared: body.declared === null ? null : size(body.declared, "declared"),
+    // Absent from an older RepoService: none given.
+    hooksOption:
+      body.hooksOption === undefined
+        ? null
+        : nullableStr(body.hooksOption, "hooksOption"),
   };
 }
 
@@ -332,6 +338,7 @@ function parseReceiveCommit(body: unknown): ReceiveCommit {
     hooksRule: strings(body.hooksRule, "hooksRule"),
     admin: bool(body.admin, "admin"),
     outcome: outcome(body.outcome),
+    hooks: parseVerdict(body.hooks),
     // Absent from an older RepoService: no session named.
     session:
       body.session === undefined ? null : nullableStr(body.session, "session"),
