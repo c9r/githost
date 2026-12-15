@@ -49,7 +49,10 @@ export async function deployInOrder(
         "",
         `On this version: ${names(0, i)}.`,
         `Not confirmed: ${d.worker}. Still as before: ${names(i + 1)}.`,
-        "Run the same command again to finish: every Worker is deployed again, and what is already up goes up again unchanged.",
+        "The databases already have this version's tables, under the Workers still as before too.",
+        isSignInRefused(r)
+          ? "Run the same command again to finish: every Worker is deployed again, and what is already up goes up again unchanged."
+          : "Fix what's reported above first: the same upload would be refused again. Then run the same command, which deploys every Worker again.",
       ].join("\n");
     }
   }

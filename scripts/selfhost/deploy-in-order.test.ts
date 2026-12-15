@@ -59,7 +59,8 @@ void test("refused twice, it stops and says which Workers are on which version",
   assert.equal(calls, "abb");
   assert.match(message ?? "", /On this version: a\./);
   assert.match(message ?? "", /Not confirmed: b\. Still as before: c\./);
-  assert.match(message ?? "", /same command again/);
+  assert.match(message ?? "", /tables/);
+  assert.match(message ?? "", /Run the same command again/);
   assert.match(message ?? "", /b\.log/);
 });
 
@@ -68,4 +69,5 @@ void test("any other failure isn't tried again", async () => {
   assert.equal(calls, "a");
   assert.match(message ?? "", /On this version: none\./);
   assert.match(message ?? "", /10021/);
+  assert.match(message ?? "", /Fix what's reported above first/);
 });
