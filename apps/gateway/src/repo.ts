@@ -3766,7 +3766,7 @@ export class Repo extends CountedDurableObject<Env> {
         ),
       );
       console.error(`reclaim ${repo}: ${(e as Error).message}`);
-      this.setMeta("reclaim_error", (e as Error).message.slice(0, 500));
+      this.setMeta("reclaim_error", (e instanceof Error ? e.message : String(e)).slice(0, 500));
     }
     await this.scheduleReclaim();
     return true;
