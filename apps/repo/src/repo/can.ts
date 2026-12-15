@@ -3,11 +3,11 @@
 // facts come from:
 // - the role, capped by an agent's chain, and the collaborator grants' ref and path limits come from
 //   the payer's Tenant (`GET /reach/role`, one subrequest), never from a policy loaded here;
-// - an agent's grant and a token's limits come from the seal;
+// - an agent's grant comes from the Tenant too (its home's rows, never the seal), a token's limits from the seal;
 // - protection comes from this repository's own table.
 // Refusal follows GitHub's split: a caller who can't read the repository gets not-found, exactly as
 // for a missing one; one who can read but lacks the action gets forbidden, naming what it needs.
-import type { ClaimsGrant, ClaimsToken } from "../lib/claims.ts";
+import type { ClaimsToken } from "../lib/claims.ts";
 import { HttpError } from "../lib/http-error.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import type * as Protection from "../protection/protection.ts";
@@ -67,7 +67,8 @@ interface CanFacts {
   readonly subject: CanSubject;
   readonly role: Role | null;
   readonly token: ClaimsToken | null;
-  readonly grant: ClaimsGrant | null;
+  /** An agent's grant, as its home Tenant holds it (RoleAnswer.grant); null for a person or an unrestricted agent. */
+  readonly grant: Reach.RoleAnswer["grant"];
   /** The seal's grant version: an agent's, else null. */
   readonly grantVersion: number | null;
   /** The Tenant's answer, when it was asked: grant scopes and the agent's grant version. */
@@ -76,7 +77,7 @@ interface CanFacts {
   readonly jobPerms: CanPerms | null;
 }
 
-type CanFactsBase = Omit<CanFacts, "role" | "reach">;
+type CanFactsBase = Omit<CanFacts, "role" | "reach" | "grant">;
 
 function refuse(
   status: 401 | 403 | 404,
@@ -126,8 +127,8 @@ function subjectOf(access: Repo.ContextAccess): CanSubject {
 }
 
 /**
- * The facts: the role (a job's repository, the visibility, the owner, then the Tenant), and the
- * seal's token and grant. A person who owns the repository is answered with no Tenant call. Anyone
+ * The facts: the role (a job's repository, the visibility, the owner, then the Tenant), the agent's
+ * grant (the Tenant's), and the seal's token. A person who owns the repository is answered with no Tenant call. Anyone
  * else with an account asks the Tenant: an agent always, even its owner's, so its grant version is
  * compared on every route.
  */
@@ -145,7 +146,6 @@ async function factsOf(
   const base: CanFactsBase = {
     subject,
     token: principal?.token ?? null,
-    grant: principal?.grant ?? null,
     grantVersion: principal?.grantVersion ?? null,
     jobPerms: c?.kind === "job" ? c.perms : null,
   };
@@ -154,15 +154,17 @@ async function factsOf(
       ...base,
       role: c.repoId === repo.repoId ? "write" : null,
       reach: null,
+      grant: null,
     };
   const floor: Role | null =
     repo.visibility === "public" ||
     (repo.visibility === "internal" && subject.accountId !== null)
       ? "read"
       : null;
-  if (subject.accountId === null) return { ...base, role: floor, reach: null };
+  if (subject.accountId === null)
+    return { ...base, role: floor, reach: null, grant: null };
   if (subject.kind === "user" && subject.accountId === repo.ownerId)
-    return { ...base, role: "admin", reach: null };
+    return { ...base, role: "admin", reach: null, grant: null };
   const reach = await access.context.ports.tenant.role(repo.tenantId, {
     repoId: repo.repoId,
     accountId: subject.accountId,
@@ -179,7 +181,7 @@ async function factsOf(
     : rank(reach.role) > rank(floor)
       ? reach.role
       : floor;
-  return { ...base, role, reach };
+  return { ...base, role, reach, grant: reach.grant };
 }
 
 /**
