@@ -51,7 +51,7 @@ const data = await load(Astro, async () => {
   const who = await people(s, [...page.items.flatMap(pullIds), ...logIds(log)]);
   return {
     page,
-    items: page.items.map((p) => pullOf(p, who, repo)),
+    items: page.items.map((p) => pullOf(p, who, name)),
     log: log.map((u) => logEntryOf(u, who)),
     openHeads: (open?.items ?? []).map((p) => p.head.ref),
     // Each queued pull's place in its base's queue, as the list carries it.
