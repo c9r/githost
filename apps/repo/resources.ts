@@ -1,40 +1,16 @@
 // The repo Worker's resources (config/resources.ts; program design/secrets.md, "Each Worker's
 // list"). It declares the shared D1 databases (it writes repositories to `directory` and is the
-// only writer of `facts`; auth writes accounts to `directory`), and consumes the queues whose
-// Domains it defines (system-design.md: consumers run where what they write is defined).
+// only writer of `facts`; auth writes accounts to `directory`). It will consume the queues whose
+// Domains it defines (system-design.md: consumers run where what they write is defined); none has
+// its handler yet (config/workers.ts QUEUES).
 import {
-  DEAD,
   NONE,
   VERIFY_VARS,
-  consumer,
   type QueueProducer,
   type ResourcesOf,
   LOCAL_ORIGIN,
 } from "../../config/resources.ts";
 import { maxSubrequests } from "./src/routes.ts";
-
-/** Each queue repo consumes: [queue, batch size locally, in production, retries, dead letters]. */
-const CONSUMED: readonly (readonly [
-  string,
-  number,
-  number,
-  number,
-  string | undefined,
-])[] = [
-  ["githost-events", 50, 4, 10, DEAD],
-  ["githost-index", 100, 6, 10, DEAD],
-  ["githost-ci", 10, 8, 5, DEAD],
-  ["githost-collab", 1, 1, 10, DEAD],
-  ["githost-pushed", 1, 1, 10, DEAD],
-  ["githost-notify", 10, 6, 10, DEAD],
-  ["githost-notify-deliver", 10, 10, 10, DEAD],
-  ["githost-hooks", 5, 5, 10, DEAD],
-  ["githost-hook-deliveries", 4, 4, 10, DEAD],
-  ["githost-search", 2, 2, 10, undefined],
-  // The engine's pack-job reports (plat-pack, design/repo-packs.md).
-  ["githost-pack-jobs", 10, 10, 10, DEAD],
-  [DEAD, 8, 8, 10, undefined],
-];
 
 /** What repo sends: its own queues, and what it tells Account (consumed in auth). */
 const PRODUCED: readonly QueueProducer[] = [
@@ -80,9 +56,9 @@ export const resources: ResourcesOf = (mode) => {
     uses: [{ owner: "engine", kind: "r2", binding: "packs" }],
     queues: {
       producers: PRODUCED,
-      consumers: CONSUMED.map(([q, l, p, r, d]) =>
-        consumer(mode, q, l, p, r, d),
-      ),
+      // None yet: each queue's consumer comes with its port, its handler and its bound in
+      // src/routes.ts CONSUMERS (config/workers.ts QUEUES `unconsumed`).
+      consumers: [],
     },
     secrets: ["SERVICE_KEYS", "DATA_KEYS", "VAPID_KEYS"],
     // Its worst route, consumer batch or alarm (src/routes.ts).

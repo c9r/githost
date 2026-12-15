@@ -183,25 +183,37 @@ export function edgesIn(spec: WorkerSpec, mode: Mode): readonly Edge[] {
  * design/secrets.md: messages between Workers go unsigned), so the check holds every Worker's
  * built queue bindings to this. A queue's consumer declares it in its resources.ts.
  */
+/** repo's queues' consumers, still to port: none has a queue() handler in apps/repo yet. */
+const PORT = "repo has no queue() handler for it yet";
+
 export const QUEUES: Readonly<
   Record<
     string,
-    { readonly consumer: Role; readonly producers: readonly Role[] }
+    {
+      readonly consumer: Role;
+      readonly producers: readonly Role[];
+      /**
+       * Why its consumer has no trigger yet: the handler and its bound come with the consumer's
+       * port. Until then nothing consumes it, and check:workers lists it, so the gap shows rather
+       * than its messages piling up unseen.
+       */
+      readonly unconsumed?: string | undefined;
+    }
   >
 > = {
-  "githost-events": { consumer: "repo", producers: ["repo"] },
-  "githost-index": { consumer: "repo", producers: ["repo"] },
-  "githost-ci": { consumer: "repo", producers: ["repo"] },
-  "githost-collab": { consumer: "repo", producers: ["repo"] },
-  "githost-pushed": { consumer: "repo", producers: ["repo"] },
-  "githost-notify": { consumer: "repo", producers: ["repo"] },
-  "githost-notify-deliver": { consumer: "repo", producers: ["repo"] },
-  "githost-hooks": { consumer: "repo", producers: ["repo"] },
-  "githost-hook-deliveries": { consumer: "repo", producers: ["repo"] },
-  "githost-search": { consumer: "repo", producers: ["repo"] },
-  "githost-pack-jobs": { consumer: "repo", producers: ["engine"] },
+  "githost-events": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-index": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-ci": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-collab": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-pushed": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-notify": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-notify-deliver": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-hooks": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-hook-deliveries": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-search": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-pack-jobs": { consumer: "repo", producers: ["engine"], unconsumed: PORT },
   // A dead-letter queue: Cloudflare sends to it, no Worker does.
-  "githost-dead": { consumer: "repo", producers: [] },
+  "githost-dead": { consumer: "repo", producers: [], unconsumed: PORT },
   // What repo tells Account (system-design.md: repo never calls auth).
   "githost-wake": { consumer: "auth", producers: ["repo"] },
   "githost-session-moved": { consumer: "auth", producers: ["repo"] },

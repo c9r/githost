@@ -54,6 +54,7 @@ import {
 import { commandList, nativeHead } from "./framing.ts";
 import { packKey, readWhole, validPackKey } from "./packstore.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
+import { HEALTH_TRIES } from "./routes.ts";
 
 /** Where the engine listens inside the container (Dockerfile: --listen 0.0.0.0:8080). */
 const PORT = 8080;
@@ -726,7 +727,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       await c.setInactivityTimeout(engineIdleMs(this.env));
     }
     // Ready when the engine answers /health.
-    for (let i = 0; i < 300; i++) {
+    for (let i = 0; i < HEALTH_TRIES; i++) {
       try {
         const r = await c.getTcpPort(PORT).fetch("http://engine/health");
         if (r.ok) return;
