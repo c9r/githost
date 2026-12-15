@@ -4,7 +4,7 @@ import { requireDispatchFor } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
-import { json, openedOf, readBody, writer } from "../issues/issues-http.ts";
+import { json, openedOf, writer } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
@@ -53,6 +53,47 @@ const optMillis = (v: unknown, field: string): number | undefined =>
     : typeof v === "number" && Number.isSafeInteger(v) && v >= 0
       ? v
       : Parse.contract(field + " must be a time in ms");
+
+/**
+ * A CI request body, at most MAX_BODY bytes: read as it streams, so a larger one is refused (413)
+ * before it's held whole. A check run's three output fields at 65535 characters each fit; nothing
+ * the runner or a reporter sends needs more.
+ */
+const MAX_BODY = 1024 * 1024;
+
+async function readBody(request: Request): Promise<unknown> {
+  const tooLarge = (): never => {
+    throw new HttpError({
+      status: 413,
+      type: "too-large",
+      message: "A CI request body is at most " + String(MAX_BODY) + " bytes",
+    });
+  };
+  if (Number(request.headers.get("content-length") ?? "0") > MAX_BODY)
+    tooLarge();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  if (request.body !== null)
+    for await (const chunk of request.body) {
+      size += chunk.byteLength;
+      if (size > MAX_BODY) tooLarge();
+      chunks.push(chunk);
+    }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    bytes.set(c, at);
+    at += c.byteLength;
+  }
+  const text = new TextDecoder().decode(bytes);
+  if (text.trim() === "") return null;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return parsed;
+  } catch {
+    return Parse.contract("Body is not JSON");
+  }
+}
 
 /** POST /ci/checks' and PATCH /ci/checks/:id's body. Unknown fields are ignored. */
 function parseCheckWrite(body: unknown): Ci.CheckWrite {

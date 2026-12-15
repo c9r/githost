@@ -17,6 +17,17 @@ const MAX_STATUSES_PER_CONTEXT = 1000;
 const MAX_NAME = 255;
 /** A check run's output text fields, at most (GitHub's 65535). */
 const MAX_OUTPUT = 65_535;
+/** A details or target URL, at most. */
+const MAX_URL = 2048;
+/** A check run's external id or a status's description, at most. */
+const MAX_TEXT = 1024;
+/**
+ * Check runs posted through the API at one commit, at most: a workflow's jobs are bounded by their
+ * runs (MAX_JOBS each), so only someone's API posts could grow a commit's checks without end.
+ */
+const MAX_CHECKS_PER_COMMIT = 1000;
+/** Statuses at one commit, every context's together, at most (MAX_STATUSES_PER_CONTEXT is each's). */
+const MAX_STATUSES_PER_COMMIT = 10_000;
 
 const invalid = (field: string, message: string): never => {
   throw new HttpError({
@@ -31,6 +42,17 @@ const isOid = (v: string): boolean => /^[0-9a-f]{40}$/.test(v);
 function oidOf(v: string | undefined, field: string): Repo.Oid {
   if (v === undefined || !isOid(v))
     return invalid(field, "must be a full commit id (40 hex digits)");
+  return v;
+}
+
+/** An optional text field, at most `max` characters. */
+function textOf(
+  v: string | undefined,
+  field: string,
+  max: number,
+): string | undefined {
+  if (v !== undefined && v.length > max)
+    return invalid(field, `is longer than ${String(max)} characters`);
   return v;
 }
 
@@ -99,8 +121,22 @@ function createCheck(
   const name = nameOf(write.name, "name");
   const { status, conclusion } = settle(write.status, write.conclusion, null);
   const output = outputOf(write.output, null);
+  const detailsUrl = textOf(write.detailsUrl, "detailsUrl", MAX_URL);
+  const externalId = textOf(write.externalId, "externalId", MAX_TEXT);
   const { context } = access;
   return context.storage.transactionSync(() => {
+    const { n } = context.sql
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM (SELECT 1 FROM ci_checks WHERE head_oid = ? AND kind = 'check' LIMIT ?)",
+        headOid,
+        MAX_CHECKS_PER_COMMIT,
+      )
+      .one();
+    if (n >= MAX_CHECKS_PER_COMMIT)
+      invalid(
+        "headOid",
+        `has ${String(MAX_CHECKS_PER_COMMIT)} check runs already`,
+      );
     const made = CiSql.insertCheck(
       context.sql,
       context.entity.repoId,
@@ -112,8 +148,8 @@ function createCheck(
         creator: acting.actor,
         status,
         conclusion,
-        detailsUrl: write.detailsUrl ?? null,
-        externalId: write.externalId ?? null,
+        detailsUrl: detailsUrl ?? null,
+        externalId: externalId ?? null,
         startedAt: write.startedAt ?? (status === "queued" ? null : now),
         completedAt: status === "completed" ? (write.completedAt ?? now) : null,
         output,
@@ -179,8 +215,10 @@ function updateCheck(
       {
         status,
         conclusion,
-        detailsUrl: write.detailsUrl ?? before.detailsUrl,
-        externalId: write.externalId ?? before.externalId,
+        detailsUrl:
+          textOf(write.detailsUrl, "detailsUrl", MAX_URL) ?? before.detailsUrl,
+        externalId:
+          textOf(write.externalId, "externalId", MAX_TEXT) ?? before.externalId,
         startedAt:
           write.startedAt ??
           before.startedAt ??
@@ -238,8 +276,19 @@ function createStatus(
 ): Ci.StatusVal {
   const at = oidOf(oid, "sha");
   const context = nameOf(create.context ?? "default", "context");
+  const description = textOf(create.description, "description", MAX_TEXT);
+  const targetUrl = textOf(create.targetUrl, "targetUrl", MAX_URL);
   const { context: ctx } = access;
   return ctx.storage.transactionSync(() => {
+    const all = ctx.sql
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM (SELECT 1 FROM ci_statuses WHERE oid = ? LIMIT ?)",
+        at,
+        MAX_STATUSES_PER_COMMIT,
+      )
+      .one().n;
+    if (all >= MAX_STATUSES_PER_COMMIT)
+      invalid("sha", `has ${String(MAX_STATUSES_PER_COMMIT)} statuses already`);
     const { n } = ctx.sql
       .exec<{ n: number }>(
         "SELECT COUNT(*) AS n FROM (SELECT 1 FROM ci_statuses WHERE oid = ? AND context = ? LIMIT ?)",
@@ -260,8 +309,8 @@ function createStatus(
         oid: at,
         context,
         state: create.state,
-        description: create.description ?? null,
-        targetUrl: create.targetUrl ?? null,
+        description: description ?? null,
+        targetUrl: targetUrl ?? null,
         creator: acting.actor,
       },
       now,
@@ -283,6 +332,8 @@ function createStatus(
 
 export {
   MAX_STATUSES_PER_CONTEXT,
+  MAX_STATUSES_PER_COMMIT,
+  MAX_CHECKS_PER_COMMIT,
   createCheck,
   updateCheck,
   createStatus,

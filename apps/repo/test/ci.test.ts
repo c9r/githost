@@ -318,6 +318,66 @@ describe("ci checks and statuses", () => {
     ).toBe(401);
   });
 
+  it("bounds what a report carries: URLs, ids and descriptions, and the body itself", async () => {
+    const stub = await fresh("ci-bounds");
+    const long = (n: number) => "x".repeat(n);
+    expect(
+      (
+        await post(stub, "/ci/checks", {
+          name: "build",
+          headOid: HEAD,
+          detailsUrl: "https://ci.example/" + long(2048),
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await post(stub, "/ci/checks", {
+          name: "build",
+          headOid: HEAD,
+          externalId: long(1025),
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await post(stub, "/ci/statuses/" + HEAD, {
+          state: "success",
+          description: long(1025),
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await post(stub, "/ci/statuses/" + HEAD, {
+          state: "success",
+          targetUrl: "https://ci.example/" + long(2048),
+        })
+      ).status,
+    ).toBe(422);
+    // Past a MiB, the body is refused before it's read whole.
+    expect(
+      (
+        await post(stub, "/ci/checks", {
+          name: "build",
+          headOid: HEAD,
+          output: { text: long(1024 * 1024) },
+        })
+      ).status,
+    ).toBe(413);
+    // Within the bounds, it's taken.
+    expect(
+      (
+        await post(stub, "/ci/checks", {
+          name: "build",
+          headOid: HEAD,
+          detailsUrl: "https://ci.example/run/1",
+          externalId: "1",
+        })
+      ).status,
+    ).toBe(201);
+  });
+
   it("answers the merge gate's states: each required context exactly, then the failing others", async () => {
     const stub = await fresh("ci-gate");
     await post(stub, "/ci/checks", {
