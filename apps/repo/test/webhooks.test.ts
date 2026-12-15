@@ -39,6 +39,13 @@ import {
 } from "../src/webhooks/webhooks-routes.ts";
 import * as WebhooksSql from "../src/webhooks/webhooks-sql.ts";
 import type { Account } from "@githost/github-shapes/users";
+import * as CiOps from "../src/ci/ci-ops.ts";
+import * as IssuesOps from "../src/issues/issues-ops.ts";
+import type * as Issues from "../src/issues/issues.ts";
+import * as PullsOps from "../src/pulls/pulls-ops.ts";
+import * as RefsSql from "../src/refs/refs-sql.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import { noEngine } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { recorded } from "../src/repo/acting.ts";
@@ -72,6 +79,12 @@ function inObject<T>(
 interface Calls {
   readonly log: string[];
   readonly sent: Webhooks.DeliveryMessage[];
+  /** The engine's answer to each action it's asked; without one, it refuses. */
+  readonly engine: Map<string, unknown>;
+  readonly asked: {
+    readonly action: string;
+    readonly params: Readonly<Record<string, unknown>>;
+  }[];
 }
 
 const ROLES: ReadonlyMap<number, Reach.RoleAnswer["role"]> = new Map([
@@ -82,7 +95,9 @@ const ROLES: ReadonlyMap<number, Reach.RoleAnswer["role"]> = new Map([
 const PEOPLE: ReadonlyMap<number, Account> = new Map([
   [OWNER, { id: OWNER, login: "octo", type: "Organization" }],
   [ADMIN, { id: ADMIN, login: "ada", type: "User" }],
+  [WRITER, { id: WRITER, login: "wren", type: "User" }],
 ]);
+const FORK = 900;
 
 const user = (id: number): Principal => ({
   kind: "user",
@@ -119,7 +134,7 @@ async function repository(): Promise<{
 }> {
   nextRepo += 1;
   const repoId = nextRepo;
-  const calls: Calls = { log: [], sent: [] };
+  const calls: Calls = { log: [], sent: [], engine: new Map(), asked: [] };
   const stub: Stub = env.RepoDomain.getByName("r" + String(repoId));
   await inObject(stub, (instance: RepoDomain) => {
     const real = instance.portsOf();
@@ -140,6 +155,7 @@ async function repository(): Promise<{
             teams: [],
           };
         },
+        settle: async () => {},
         deliver: async (_t, b) => ({
           acked: b.events.at(-1)?.seq ?? 0,
           refused: [],
@@ -151,19 +167,56 @@ async function repository(): Promise<{
           refused: [],
         }),
       },
+      engine: {
+        ...noEngine,
+        code: async <T>(
+          _granted: unknown,
+          action: string,
+          params: Readonly<Record<string, unknown>>,
+        ) => {
+          calls.log.push("engine " + action);
+          calls.asked.push({ action, params });
+          const answer = calls.engine.get(action);
+          return answer === undefined
+            ? { ok: false, status: 422, message: "Timeout" }
+            : { ok: true, value: answer as T };
+        },
+      },
       webhooks: {
         send: async (messages) => {
           calls.log.push("send " + String(messages.length));
           calls.sent.push(...messages);
         },
-        people: async (ids) => {
-          calls.log.push("people " + ids.join(","));
-          return new Map(
-            ids.flatMap((id) => {
-              const a = PEOPLE.get(id);
-              return a === undefined ? [] : [[id, a] as const];
-            }),
+        names: async (ids, forks) => {
+          calls.log.push(
+            [
+              "names " + ids.join(","),
+              ...forks.map((f) => "fork " + String(f)),
+            ].join(" "),
           );
+          return {
+            people: new Map(
+              ids.flatMap((id) => {
+                const a = PEOPLE.get(id);
+                return a === undefined ? [] : [[id, a] as const];
+              }),
+            ),
+            forks: new Map(
+              forks.includes(FORK)
+                ? [
+                    [
+                      FORK,
+                      {
+                        id: FORK,
+                        owner: "wren",
+                        name: "hooked",
+                        ownerId: WRITER,
+                      },
+                    ],
+                  ]
+                : [],
+            ),
+          };
         },
       },
     };
@@ -680,8 +733,13 @@ describe("delivery (G-512..G-515)", () => {
     expect(outcome).toEqual(["ack"]);
     // prepare's own name lookup is the object's, within its route's bound.
     expect(calls.log).toEqual([
-      "people " + String(OWNER) + "," + String(ADMIN),
+      "engine compare",
+      "engine commit",
+      "names " + String(OWNER) + "," + String(ADMIN),
     ]);
+    expect(calls.log.length).toBeLessThanOrEqual(
+      bound("POST", "/webhooks/:webhook_id(\\d+)/prepare"),
+    );
     expect(sends.domainCalls + sends.requests.length).toBe(
       DELIVERY_SUBREQUESTS,
     );
@@ -1015,5 +1073,466 @@ describe("the delivery log's caps (G-510, G-514)", () => {
     expect(str(field(field(d.body, "response"), "payload")).length).toBe(
       65_536,
     );
+  });
+});
+
+// Each event's body, as a receiver gets it: the write's own ops, the fan-out, and the consumer.
+
+const OID = { old: "a".repeat(40), new: "b".repeat(40), tip: "c".repeat(40) };
+
+const acting = (accountId: number): Issues.Acting => ({
+  actor: { accountId, ownerId: null },
+  role: "admin",
+  relation: "collaborator",
+});
+
+/** An engine commit. */
+const commit = (oid: string, message: string) => ({
+  oid,
+  tree: "d".repeat(40),
+  parents: [],
+  author: { name: "Ada", email: "ada@example.com", at: 1_797_249_600_000 },
+  committer: { name: "Ada", email: "ada@example.com", at: 1_797_249_600_000 },
+  message: message + "\n",
+});
+
+interface Delivered {
+  readonly event: string | null;
+  readonly body: unknown;
+  /** What prepare asked outside the object for it. */
+  readonly asked: readonly string[];
+}
+
+/** Do `act` in the repository, then `then` before any delivery is prepared; what was delivered. */
+async function delivered(
+  { stub, calls }: { readonly stub: Stub; readonly calls: Calls },
+  act: (access: Repo.ContextAccess) => void,
+  then: (access: Repo.ContextAccess) => void = () => undefined,
+): Promise<Delivered[]> {
+  const run = (fn: (access: Repo.ContextAccess) => void, drain: boolean) =>
+    inObject(stub, async (instance: RepoDomain) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      fn({ context, claims: undefined, iss: undefined });
+      // An alarm runs a bounded part of the queue.
+      const queued = () =>
+        context.sql
+          .exec<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM actor_queue WHERE type = 'webhooks/fanout'",
+          )
+          .one().n;
+      for (let i = 0; drain && queued() > 0 && i < 50; i++)
+        await instance.alarm();
+    });
+  calls.sent.length = 0;
+  await run(act, true);
+  const messages = [...calls.sent];
+  await run(then, false);
+  const out: Delivered[] = [];
+  for (const m of messages) {
+    const { ports, sends } = deliveryPorts(ok);
+    const { batch } = batchOf([m]);
+    calls.log.length = 0;
+    await processBatch(env, batch, ports);
+    expect(calls.log.length).toBeLessThanOrEqual(
+      bound("POST", "/webhooks/:webhook_id(\\d+)/prepare"),
+    );
+    const [req] = sends.requests;
+    if (req === undefined) throw new Error("not sent: " + m.event);
+    out.push({
+      event: header(req.init, "x-github-event"),
+      body: JSON.parse(str(req.init.body)) as unknown,
+      asked: [...calls.log],
+    });
+  }
+  return out;
+}
+
+/** The value at `path`, dotted. */
+const at = (v: unknown, path: string): unknown =>
+  path.split(".").reduce<unknown>((o, k) => field(o, k), v);
+
+const named = (ds: readonly Delivered[]) =>
+  ds.map((d) => [d.event, field(d.body, "action")]);
+
+/** A repository whose one hook takes every event, with an issue (1) and a pull (2) from a fork. */
+async function conversation() {
+  const made = await repository();
+  await hookId(made.stub, { url: HOOK_URL, events: ["*"] });
+  await delivered(made, (access) => {
+    IssuesOps.openIssue(
+      access,
+      acting(ADMIN),
+      { create: { title: "It breaks", body: "Badly" }, mentions: [] },
+      1000,
+    );
+    PullsOps.openPull(
+      access,
+      acting(WRITER),
+      {
+        create: {
+          title: "Fix it",
+          head: { ref: "fix", oid: OID.new, repoId: FORK },
+          base: { ref: "main", oid: OID.old, repoId: made.repoId },
+        },
+        mentions: [],
+      },
+      2000,
+    );
+  });
+  return made;
+}
+
+describe("delivery bodies are GitHub's", () => {
+  it("issues: the issue with everyone named, a label's own, one edited for a title", async () => {
+    const made = await conversation();
+    const ds = await delivered(made, (access) => {
+      IssuesOps.editIssue(
+        access,
+        acting(ADMIN),
+        {
+          number: 1,
+          patch: {
+            title: "It still breaks",
+            labels: ["bug"],
+            assignees: [WRITER],
+            state: "closed",
+          },
+          mentions: [],
+        },
+        3000,
+      );
+    });
+    expect(named(ds)).toEqual([
+      ["issues", "edited"],
+      ["issues", "closed"],
+      ["issues", "labeled"],
+      ["issues", "assigned"],
+    ]);
+    const [edited, closed, labeled, assigned] = ds;
+    expect(at(edited?.body, "changes")).toEqual({
+      title: { from: "It breaks" },
+    });
+    expect(at(edited?.body, "issue.title")).toBe("It still breaks");
+    expect(at(edited?.body, "issue.user.login")).toBe("ada");
+    expect(at(edited?.body, "repository.default_branch")).toBe("main");
+    expect(at(edited?.body, "organization.login")).toBe("octo");
+    expect(at(edited?.body, "sender.login")).toBe("ada");
+    expect(at(closed?.body, "issue.state")).toBe("closed");
+    expect(at(closed?.body, "issue.closed_by.login")).toBe("ada");
+    expect(at(labeled?.body, "label.name")).toBe("bug");
+    expect(at(assigned?.body, "assignee.login")).toBe("wren");
+    // Named in the one read, the assignee included.
+    expect(edited?.asked).toEqual(["names 11,33,44"]);
+  });
+
+  it("is in the state its event left it in, however late it's sent", async () => {
+    const made = await conversation();
+    const close = (access: Repo.ContextAccess) => {
+      IssuesOps.editIssue(
+        access,
+        acting(ADMIN),
+        { number: 3, patch: { state: "closed" }, mentions: [] },
+        5000,
+      );
+    };
+    const [opened] = await delivered(
+      made,
+      (access) => {
+        IssuesOps.openIssue(
+          access,
+          acting(ADMIN),
+          { create: { title: "Quick" }, mentions: [] },
+          4000,
+        );
+      },
+      close,
+    );
+    expect(at(opened?.body, "action")).toBe("opened");
+    expect(at(opened?.body, "issue.state")).toBe("open");
+    expect(at(opened?.body, "issue.closed_at")).toBe(null);
+    expect(at(opened?.body, "issue.closed_by")).toBe(null);
+  });
+
+  it("issue_comment: the comment and its issue, and a deleted one as it was", async () => {
+    const made = await conversation();
+    const [created, deleted] = await delivered(made, (access) => {
+      const c = IssuesOps.commentOn(
+        access,
+        acting(WRITER),
+        { number: 1, body: "Here too", mentions: [] },
+        Date.now(),
+      );
+      // Deleted now: one deleted longer ago than it can be restored is purged.
+      IssuesOps.deleteComment(access, acting(WRITER), c.commentId, Date.now());
+    });
+    for (const d of [created, deleted]) {
+      expect(d?.event).toBe("issue_comment");
+      expect(at(d?.body, "comment.body")).toBe("Here too");
+      expect(at(d?.body, "comment.user.login")).toBe("wren");
+      expect(at(d?.body, "issue.number")).toBe(1);
+    }
+    expect(at(deleted?.body, "action")).toBe("deleted");
+  });
+
+  it("pull_request: the pull, its fork named in the same read, one closed for a merge", async () => {
+    const made = await conversation();
+    const ds = await delivered(made, (access) => {
+      access.context.storage.transactionSync(() => {
+        PullsOps.recordMerged(access, acting(ADMIN), 2, {
+          at: 4000,
+          by: acting(ADMIN).actor,
+          oid: OID.tip,
+          method: "squash",
+        });
+      });
+    });
+    expect(named(ds)).toEqual([["pull_request", "closed"]]);
+    const body = ds[0]?.body;
+    expect(at(body, "number")).toBe(2);
+    expect(at(body, "pull_request.merged")).toBe(true);
+    expect(at(body, "pull_request.merge_commit_sha")).toBe(OID.tip);
+    expect(at(body, "pull_request.merged_by.login")).toBe("ada");
+    expect(at(body, "pull_request.head.label")).toBe("wren:fix");
+    expect(at(body, "pull_request.head.repo.full_name")).toBe("wren/hooked");
+    expect(at(body, "pull_request.head.repo.fork")).toBe(true);
+    // The base's side has this repository whole, as `repository` does, and names its owner.
+    expect(at(body, "pull_request.base.ref")).toBe("main");
+    expect(at(body, "pull_request.base.label")).toMatch(/^[^:]+:main$/);
+    expect(at(body, "pull_request.base.repo")).toEqual(at(body, "repository"));
+    expect(ds[0]?.asked).toEqual(["names 11,33,44 fork 900"]);
+  });
+
+  it("pull_request: synchronize at the head it pushed, the reviewer asked, the base it left", async () => {
+    const made = await conversation();
+    const ds = await delivered(made, (access) => {
+      PullsOps.requestReviewers(
+        access,
+        acting(WRITER),
+        { number: 2, accounts: [ADMIN], teams: [], mode: "add" },
+        3000,
+      );
+      PullsOps.moveHead(
+        access,
+        acting(WRITER),
+        {
+          number: 2,
+          head: OID.tip,
+          base: OID.old,
+          forced: false,
+          pastPaths: false,
+          changedPaths: [],
+          keepApprovals: false,
+          act: acting(WRITER).act,
+        },
+        3001,
+      );
+    });
+    expect(named(ds)).toEqual([
+      ["pull_request", "review_requested"],
+      ["pull_request", "synchronize"],
+    ]);
+    expect(at(ds[0]?.body, "requested_reviewer.login")).toBe("ada");
+    expect(at(ds[1]?.body, "before")).toBe(OID.new);
+    expect(at(ds[1]?.body, "after")).toBe(OID.tip);
+    expect(at(ds[1]?.body, "pull_request.head.sha")).toBe(OID.tip);
+  });
+
+  it("pull_request_review: submitted and dismissed, its state in lower case", async () => {
+    const made = await conversation();
+    const ds = await delivered(made, (access) => {
+      const r = PullsOps.submitReview(
+        access,
+        acting(ADMIN),
+        2,
+        { event: "APPROVE", body: "Good", commitOid: OID.new },
+        3000,
+      );
+      PullsOps.dismissReview(
+        access,
+        acting(ADMIN),
+        2,
+        r.reviewId,
+        "Too soon",
+        3001,
+      );
+    });
+    expect(named(ds)).toEqual([
+      ["pull_request_review", "submitted"],
+      ["pull_request_review", "dismissed"],
+    ]);
+    // Dismissed by the time it's sent, and approved when it was submitted.
+    expect(ds.map((d) => at(d.body, "review.state"))).toEqual([
+      "approved",
+      "dismissed",
+    ]);
+    expect(at(ds[0]?.body, "review.user.login")).toBe("ada");
+    expect(at(ds[0]?.body, "pull_request.number")).toBe(2);
+  });
+
+  it("pull_request_review_comment and _thread: the comment, and the thread resolved", async () => {
+    const made = await conversation();
+    const ds = await delivered(made, (access) => {
+      const c = PullsOps.commentOnLine(
+        access,
+        acting(ADMIN),
+        2,
+        {
+          body: "Why?",
+          path: "src/a.ts",
+          line: 3,
+          side: "RIGHT",
+          commitOid: OID.new,
+          diffHunk: "@@ -1 +1 @@",
+        },
+        3000,
+      );
+      PullsOps.resolveThread(access, acting(ADMIN), c.commentId, true, 3001);
+    });
+    expect(named(ds)).toEqual([
+      ["pull_request_review_comment", "created"],
+      ["pull_request_review_thread", "resolved"],
+    ]);
+    expect(at(ds[0]?.body, "comment.path")).toBe("src/a.ts");
+    expect(at(ds[0]?.body, "pull_request.number")).toBe(2);
+    expect(at(ds[1]?.body, "thread.comments.0.body")).toBe("Why?");
+  });
+
+  it("status: the commit, read once, and the branches at it", async () => {
+    const made = await conversation();
+    made.calls.engine.set("commits", [commit(OID.new, "Fix it")]);
+    const [d] = await delivered(made, (access) => {
+      RefsSql.apply(
+        access.context.sql,
+        [{ name: "refs/heads/main", old: "0".repeat(40), new: OID.new }],
+        { by: null, kind: "user", reason: "push", session: null, chain: [] },
+        3000,
+        true,
+      );
+      CiOps.createStatus(
+        access,
+        acting(ADMIN),
+        OID.new,
+        { state: "success", context: "ci" },
+        3000,
+      );
+    });
+    expect(d?.event).toBe("status");
+    expect(at(d?.body, "state")).toBe("success");
+    expect(at(d?.body, "sha")).toBe(OID.new);
+    expect(at(d?.body, "name")).toMatch(/^octo\//);
+    expect(at(d?.body, "commit.commit.message")).toBe("Fix it");
+    expect(at(d?.body, "branches.0.name")).toBe("main");
+    expect(d?.asked.map((a) => a.split(" ")[0])).toEqual(["engine", "names"]);
+  });
+
+  it("check_run: the run with its suite", async () => {
+    const made = await conversation();
+    const [d] = await delivered(made, (access) => {
+      CiOps.createCheck(
+        access,
+        acting(ADMIN),
+        {
+          headOid: OID.new,
+          name: "lint",
+          status: "completed",
+          conclusion: "success",
+        },
+        3000,
+      );
+    });
+    expect(named(d === undefined ? [] : [d])).toEqual([
+      ["check_run", "completed"],
+    ]);
+    expect(at(d?.body, "check_run.name")).toBe("lint");
+    expect(at(d?.body, "check_run.conclusion")).toBe("success");
+    expect(at(d?.body, "check_run.check_suite.head_sha")).toBe(OID.new);
+  });
+});
+
+describe("push bodies", () => {
+  it("lists the commits it brought and what they changed, for one engine read", async () => {
+    const made = await conversation();
+    made.calls.engine.set("compare", {
+      commits: [commit(OID.new, "Fix it")],
+      files: [{ path: "a.ts", oldPath: null, status: "modified" }],
+    });
+    const [d] = await delivered(made, (access) => {
+      RecordEvent.event(access.context, PUSH, 3000, byOf(access.context.sql));
+    });
+    expect(d?.event).toBe("push");
+    expect(at(d?.body, "before")).toBe(OID.old);
+    expect(at(d?.body, "after")).toBe(OID.new);
+    expect(at(d?.body, "commits.0.modified")).toEqual(["a.ts"]);
+    expect(at(d?.body, "head_commit.message")).toBe("Fix it");
+    expect(at(d?.body, "pusher.name")).toBe("ada");
+    expect(d?.asked.map((a) => a.split(" ").slice(0, 2).join(" "))).toEqual([
+      "engine compare",
+      "names 11,44",
+    ]);
+  });
+
+  it("compares a new branch with the default branch, and sends create with it", async () => {
+    const made = await conversation();
+    made.calls.engine.set("compare", {
+      commits: [commit(OID.new, "Fix it")],
+      files: [],
+    });
+    const ds = await delivered(made, (access) => {
+      RefsSql.apply(
+        access.context.sql,
+        [{ name: "refs/heads/main", old: "0".repeat(40), new: OID.old }],
+        { by: null, kind: "user", reason: "push", session: null, chain: [] },
+        3000,
+        true,
+      );
+      RecordEvent.event(
+        access.context,
+        {
+          ...PUSH,
+          subject: { kind: "ref", id: "refs/heads/fix" },
+          payload: {
+            ref: "refs/heads/fix",
+            old: "0".repeat(40),
+            new: OID.new,
+          },
+        },
+        3000,
+        byOf(access.context.sql),
+      );
+    });
+    expect(ds.map((d) => d.event)).toEqual(["push", "create"]);
+    expect(made.calls.asked.at(-1)?.params).toMatchObject({
+      base: OID.old,
+      head: OID.new,
+    });
+    expect(at(ds[0]?.body, "created")).toBe(true);
+    expect(at(ds[1]?.body, "ref")).toBe("fix");
+    expect(at(ds[1]?.body, "ref_type")).toBe("branch");
+    expect(at(ds[1]?.body, "master_branch")).toBe("main");
+  });
+
+  it("reads nothing for a deleted ref, and the tip alone for one moved back", async () => {
+    const made = await conversation();
+    made.calls.engine.set("compare", { commits: [], files: [] });
+    made.calls.engine.set("commit", { ...commit(OID.new, "Older"), files: [] });
+    const ds = await delivered(made, (access) => {
+      RecordEvent.event(access.context, PUSH, 3000, byOf(access.context.sql));
+      RecordEvent.event(
+        access.context,
+        {
+          ...PUSH,
+          payload: { ...PUSH.payload, old: OID.new, new: "0".repeat(40) },
+        },
+        3001,
+        byOf(access.context.sql),
+      );
+    });
+    expect(ds.map((d) => d.event)).toEqual(["push", "push", "delete"]);
+    expect(at(ds[0]?.body, "commits")).toEqual([]);
+    expect(at(ds[0]?.body, "head_commit.message")).toBe("Older");
+    expect(at(ds[1]?.body, "deleted")).toBe(true);
+    expect(at(ds[1]?.body, "head_commit")).toBe(null);
+    expect(ds[1]?.asked).toEqual(["names 11,44"]);
   });
 });

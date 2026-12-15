@@ -19,6 +19,7 @@ import {
   agentsPage,
   MAX_NAMED,
   namedByIds,
+  namedByIdsWithRepos,
   ownerRepos,
   ownersOfAgents,
   repoAndLogins,
@@ -288,6 +289,24 @@ void describe("the directory's reads", () => {
         Array.from({ length: MAX_NAMED + 1 }, (_, i) => i + 1),
       ),
       TooMany,
+    );
+  });
+
+  void it("names people, agents and repositories in one batch, and leaves out what isn't there", async () => {
+    const { d1, r } = fresh();
+    d1.db.exec(
+      "INSERT INTO accounts (id, login, login_lc, type, created_at) VALUES (100, 'ada', 'ada', 'User', 1), (101, 'geo', 'geo', 'Organization', 1)",
+    );
+    d1.db.exec(
+      "INSERT INTO repos (id, owner_id, name, name_lc, created_at, state, at) VALUES (900, 101, 'Atlas', 'atlas', 1, 'ready', 1)",
+    );
+    const before = d1.withSession().getBookmark();
+    const named = await namedByIdsWithRepos(r, [100, 100, 555], [900, 901]);
+    assert.equal(Number(d1.withSession().getBookmark()) - Number(before), 1);
+    assert.deepEqual([...named.accounts.keys()], [100]);
+    assert.deepEqual(
+      [...named.repos].map(([id, x]) => [id, x.owner, x.ownerType, x.name]),
+      [[900, "geo", "Organization", "Atlas"]],
     );
   });
 

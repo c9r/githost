@@ -6,19 +6,15 @@
 // `prepare` for the signed request and reports what it saw to `record`.
 import * as ActsSql from "../acts/acts-sql.ts";
 import {
-  deliveryBody,
   deliveryGuid,
   deliveryRequest,
   pingBody,
   webhookEvents,
   type EventFacts,
   type HookFacts,
-  type HookRepoFacts,
   type SubjectKind,
   type WebhookEvent,
 } from "@githost/github-shapes/webhooks";
-import type { Shaping } from "@githost/github-shapes/people";
-import type { Account } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -36,6 +32,7 @@ import {
   MAX_URL,
 } from "./webhooks.ts";
 import type * as WebhooksActor from "./webhooks-actor.ts";
+import { eventBody, withNames } from "./webhooks-body.ts";
 import { openSecret, sealSecret } from "./webhooks-seal.ts";
 import * as WebhooksSql from "./webhooks-sql.ts";
 import { targetRefusal } from "./webhooks-target.ts";
@@ -346,7 +343,10 @@ async function fanout(access: Repo.ContextAccess, seq: number): Promise<void> {
     (h) => h.val.active,
   );
   const messages: Webhooks.DeliveryMessage[] = [];
-  for (const w of githubEvents(ev))
+  const events = githubEvents(ev);
+  for (const w of events) {
+    // Two actions of one event (a rename that also changes who can see it) are two deliveries.
+    const first = events.find((x) => x.event === w.event) === w;
     for (const h of hooks)
       if (subscribed(h.val.events, w.event))
         messages.push({
@@ -356,11 +356,18 @@ async function fanout(access: Repo.ContextAccess, seq: number): Promise<void> {
           action: w.action,
           eventSeq: seq,
           guid: await deliveryGuid(
-            "r" + String(repoId) + "/" + String(seq) + "/" + w.event,
+            "r" +
+              String(repoId) +
+              "/" +
+              String(seq) +
+              "/" +
+              w.event +
+              (first ? "" : "/" + String(w.action)),
             h.val.webhookId,
           ),
           redeliver: null,
         });
+  }
   await access.context.ports.webhooks.send(messages);
 }
 
@@ -374,13 +381,12 @@ type Prepared =
       readonly payload: string;
     };
 
-const GHOST = (id: number): Account => ({ id, login: "ghost", type: "User" });
-
 /**
  * POST /webhooks/:id/prepare, for the delivery consumer: the request, built and signed here so the
  * secret never leaves the Domain. Null when there's nothing to send: the hook is gone or inactive
- * (a ping still goes), or the event or the delivery redelivered has gone. 1 subrequest: the
- * directory's names of the owner and the sender.
+ * (a ping still goes), or the event or the delivery redelivered has gone. At most 3 subrequests,
+ * the body's reads (webhooks-body.ts): 1 names everyone in it; a push reads its commits in 1 or 2
+ * more, and a run, a suite or a status its commit in 1.
  */
 async function prepare(
   access: Repo.ContextAccess,
@@ -410,28 +416,15 @@ async function prepare(
     if (ev === null) return null;
   }
   if (json === null) {
-    const ids = [repo.ownerId];
-    if (ev !== null && ev.actor !== null) ids.push(ev.actor.accountId);
-    const people = await context.ports.webhooks.people(ids);
-    const owner = people.get(repo.ownerId) ?? GHOST(repo.ownerId);
-    const s: Shaping = {
-      origin: context.env.PUBLIC_ORIGIN.replace(/\/+$/, ""),
-      repo: { id: repo.repoId, owner: owner.login, name: repo.name },
-      people: (id) => people.get(id) ?? GHOST(id),
-    };
-    const facts: HookRepoFacts = {
-      ownerId: repo.ownerId,
-      visibility: repo.visibility,
-    };
     json = JSON.stringify(
       ev === null
-        ? pingBody(s, hookFacts(hook.val), facts)
-        : deliveryBody(
-            s,
-            eventFacts(ev),
-            { event: m.event, action: m.action },
-            facts,
-          ),
+        ? await withNames(context, (s) =>
+            pingBody(s, hookFacts(hook.val), repo),
+          )
+        : await eventBody(access, ev, eventFacts(ev), {
+            event: m.event,
+            action: m.action,
+          }),
     );
   }
   let secret: string | undefined;
