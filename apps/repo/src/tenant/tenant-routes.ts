@@ -289,9 +289,10 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "PUT",
     path: "/reach/teams/:teamId/grants/:repoId",
-    accepts: [principal],
+    accepts: [principal, service(["api"], "admin")],
     subrequests: 1,
-    summary: "Grant a team a role on a repository (an org owner).",
+    summary:
+      "Grant a team a role on a repository: an org owner, or a site administrator through api (a restore's team grants).",
   },
   {
     aspect: "reach",

@@ -30,6 +30,7 @@ import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as PushHooksOps from "./rest/pushhooks-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as OrgPeopleOps from "./rest/org-people-ops.ts";
+import * as RepoTeamGrantOps from "./rest/repo-team-grant-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
@@ -894,6 +895,21 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
     return await exportRoute(call, full[0] ?? "", full[1] ?? "", s.slice(2));
   if (owner !== undefined && name !== undefined && area === "export")
     return await exportRoute(call, owner, name, s.slice(3));
+  // A team's grant, as backup.ts's regrant restores it: /api/repos/:owner%2Fname/teams/:slug.
+  if (
+    full.length === 2 &&
+    name === "teams" &&
+    s.length === 3 &&
+    s[2] !== undefined
+  )
+    return routing.request.method === "PUT"
+      ? await RepoTeamGrantOps.putRepoTeamGrant(
+          call,
+          full[0] ?? "",
+          full[1] ?? "",
+          s[2],
+        )
+      : notAllowed();
   if (full.length === 2 && name === "restore")
     return await restoreRoute(call, full[0] ?? "", full[1] ?? "", s.slice(2));
   if (owner !== undefined && name !== undefined && area === "restore")
