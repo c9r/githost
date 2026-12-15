@@ -196,6 +196,7 @@ export async function createToken(
       repositories,
       refs: null,
       paths: null,
+      agentsOrg: null,
       expires: { kind: "at", at: Date.now() + form.days * 86_400_000 },
     });
   });

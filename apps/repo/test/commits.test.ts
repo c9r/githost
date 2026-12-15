@@ -13,6 +13,9 @@ import { describe, expect, it } from "vitest";
 import { parseCommit } from "../src/commits/commits-http.ts";
 import * as CommitsOps from "../src/commits/commits-ops.ts";
 import type * as Commits from "../src/commits/commits.ts";
+import * as PacksSql from "../src/packs/packs-sql.ts";
+import { planClone } from "../src/packs/plan.ts";
+import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RecordProjects from "../src/record/record-projects.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type { Answer as CanAnswer } from "../src/repo/can.ts";
@@ -237,6 +240,34 @@ describe("POST /commits", () => {
     expect(out.reasons).toEqual(["push", "push"]);
   });
 
+  it("marks a commit's pack as overlapping the listed ones, with the repack that clears it queued", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const { sql } = w.access.context;
+      const one = await first(w);
+      const repacks = (): number =>
+        sql
+          .exec("SELECT 1 FROM actor_queue WHERE type = 'packs/repack'")
+          .toArray().length;
+      const alone = { packs: PacksSql.select(sql), repacks: repacks() };
+      // The same bytes at another path: the second pack holds README.md's blob again.
+      await CommitsOps.commitFiles(w.access, owner(), {
+        branch: "main",
+        expect: one.commit,
+        message: "Copy README.md\n",
+        edits: [edit("COPY.md", "# web\n")],
+      });
+      const packs = PacksSql.select(sql);
+      return { alone, packs, repacks: repacks(), stream: planClone(packs) };
+    });
+    // The first pack has nothing to overlap, so a clone streams it.
+    expect(out.alone.packs.map((p) => p.duplicates)).toEqual([0]);
+    expect(out.alone.repacks).toBe(0);
+    expect(out.packs.map((p) => p.duplicates)).toEqual([0, 1]);
+    expect(out.repacks).toBe(1);
+    expect(out.stream).toBeUndefined();
+  });
+
   it("refuses a file changed since its base, naming it, and releases the reservation without storing", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base);
@@ -404,6 +435,74 @@ describe("POST /commits", () => {
     expect(yes.made.ok).toBe(true);
     expect(yes.moved).toBe(true);
     expect(yes.runs).toEqual([["no-notes", "pass"]]);
+  });
+
+  it("names its author in the ref log, and as the pusher of the hooks it sets off", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const one = await first(w);
+      const { sql } = w.access.context;
+      PushHooksSql.writeRegistration(
+        sql,
+        {
+          ref: "refs/heads/main",
+          registration: {
+            tree: "d".repeat(40),
+            bundle: "e".repeat(40),
+            hooks: [
+              {
+                module: "register.ts",
+                name: "tell",
+                event: "pushed",
+                ref: null,
+                paths: null,
+                content: false,
+                partial: false,
+                catches: false,
+              },
+            ],
+            builtins: { "keep-comments": null },
+          },
+          code: "export default 1;",
+        },
+        {
+          act: actOf(OWNER, null, { login: "octo" }),
+          ref: "refs/heads/main",
+          old: "0".repeat(40),
+          new: "a".repeat(40),
+          pull: null,
+        },
+        Date.now(),
+      );
+      const two = await CommitsOps.commitFiles(w.access, owner(), {
+        branch: "main",
+        expect: one.commit,
+        message: "Notes\n",
+        edits: [edit("notes.md", "# notes\n")],
+      });
+      const push = ProvenanceSql.selectCommitPushes(sql, [two.commit]).get(
+        two.commit,
+      );
+      return {
+        push: { agentId: push?.agentId, login: push?.act.login },
+        log: sql
+          .exec<{ login: string | null }>(
+            "SELECT a.login FROM ref_log l JOIN acts a ON a.id = l.act ORDER BY l.seq",
+          )
+          .toArray()
+          .map((r) => r.login),
+        pushers: sql
+          .exec<{ name: string }>(
+            "SELECT payload ->> '$.pusher.name' AS name FROM actor_queue WHERE type = 'pushhooks/pushed'",
+          )
+          .toArray()
+          .map((r) => r.name),
+      };
+    });
+    expect(out.log).toEqual(["octo", "octo"]);
+    expect(out.pushers).toEqual(["octo"]);
+    // Who pushed the commit, as a decision's page reads it.
+    expect(out.push).toEqual({ agentId: OWNER, login: "octo" });
   });
 
   it("refuses a delete of a file that isn't there as gone, naming it", async () => {

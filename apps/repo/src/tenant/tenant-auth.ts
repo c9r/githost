@@ -343,6 +343,14 @@ interface HomeGrant {
   readonly grant: Reach.AgentGrant | null;
 }
 
+/** The grant of an agent homed here, from this Tenant's rows; none (or one unreadable) is 403 `no-grant`. */
+function heldGrant(context: Tenant.Context, accountId: number): HomeGrant {
+  const row = ReachSql.selectGrant(context.sql, accountId);
+  const grant = row === undefined ? undefined : storedGrant(row.limits);
+  if (row === undefined || grant === undefined) return noGrant();
+  return { version: row.version, grant };
+}
+
 /**
  * An agent's grant, from this Tenant's rows when it's the agent's home, else from the home's
  * `GET /reach/grants/:accountId` (one Tenant → Tenant call, repo's own seal). An agent whose home
@@ -354,12 +362,7 @@ async function homeGrant(
   accountId: number,
   homeId: number,
 ): Promise<HomeGrant> {
-  if (homeId === context.entity.tenantId) {
-    const row = ReachSql.selectGrant(context.sql, accountId);
-    const grant = row === undefined ? undefined : storedGrant(row.limits);
-    if (row === undefined || grant === undefined) return noGrant();
-    return { version: row.version, grant };
-  }
+  if (homeId === context.entity.tenantId) return heldGrant(context, accountId);
   const home: Tenant.Ref = { tenantId: homeId };
   const token = await mintRepoSeal(context.env.SERVICE_KEYS, {
     sub: { kind: "service", purpose: "authorize", for: accountId },
@@ -381,6 +384,7 @@ async function homeGrant(
 export type { HomeGrant };
 export {
   forbidden,
+  heldGrant,
   homeGrant,
   isInside,
   rankWithin,
@@ -400,4 +404,5 @@ export {
   requireOwnerOrAdmin,
   requireRepoAdmin,
   requireRepoMaintainer,
+  requireWithin,
 };

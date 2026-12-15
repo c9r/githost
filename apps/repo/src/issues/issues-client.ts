@@ -73,6 +73,7 @@ async function listIssues(
       sort: q.sort ?? null,
       direction: q.direction ?? null,
       pulls: q.pulls ?? false,
+      files: q.files === true ? true : null,
       cursor: q.cursor ?? null,
       limit: q.limit ?? null,
     });
@@ -135,6 +136,24 @@ async function editIssue(
   return (
     await callRepo(access, repoId, "PATCH", issuePath(number), patch)
   ).json<Issues.Val>();
+}
+
+/** `POST /issues/:n/promote`: a checklist item made an issue of its own; `title` defaults to the item. */
+async function promoteItem(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  promotion: Issues.Promotion & Mentions,
+): Promise<Issues.Promoted> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      issuePath(number) + "/promote",
+      promotion,
+    )
+  ).json<Issues.Promoted>();
 }
 
 /** `PUT /issues/:n/lock`, or `DELETE` to unlock. */
@@ -634,6 +653,7 @@ export {
   getIssue as get,
   readIssuePage as page,
   editIssue as edit,
+  promoteItem as promote,
   lockIssue as lock,
   labelIssue as label,
   unlabelIssue as unlabel,

@@ -95,6 +95,8 @@ const userToken: Token = {
   repos: [7, 9],
   refs: ["refs/heads/main"],
   paths: null,
+  expiresAt: null,
+  agentsOrg: 21,
 };
 const user: Principal = {
   kind: "user",
@@ -103,10 +105,17 @@ const user: Principal = {
   owner: null,
   chain: [],
   token: userToken,
+  credential: { kind: "token", id: "tok-1" },
   session: null,
   grantVersion: null,
 };
-const signedIn: Principal = { ...user, id: 1, login: "root", token: null };
+const signedIn: Principal = {
+  ...user,
+  id: 1,
+  login: "root",
+  token: null,
+  credential: { kind: "signed-in" },
+};
 const agent: Principal = {
   kind: "agent",
   id: 12,
@@ -114,6 +123,7 @@ const agent: Principal = {
   owner: 5,
   chain: [5],
   token: null,
+  credential: { kind: "session" },
   session: "sess-1",
   grantVersion: 3,
 };
@@ -129,7 +139,10 @@ const connector: Principal = {
     repos: "all",
     refs: null,
     paths: ["docs/"],
+    expiresAt: T0 + 86_400_000,
+    agentsOrg: null,
   },
+  credential: { kind: "connector" },
   session: null,
   grantVersion: null,
 };
@@ -1139,13 +1152,20 @@ void describe("a principal seal carries no authority", () => {
         | "owner"
         | "chain"
         | "token"
+        | "credential"
         | "session"
         | "grantVersion"
       >
     >();
-    holds<Same<keyof Token, "id" | "scopes" | "repos" | "refs" | "paths">>();
+    holds<
+      Same<
+        keyof Token,
+        "id" | "scopes" | "repos" | "refs" | "paths" | "expiresAt" | "agentsOrg"
+      >
+    >();
     assert.deepEqual([...PRINCIPAL_CLAIM_KEYS].sort(), [
       "chain",
+      "credential",
       "grantVersion",
       "id",
       "kind",
@@ -1193,17 +1213,32 @@ void describe("a principal seal carries no authority", () => {
     );
   });
 
-  void it("refuses a principal missing a field: a token's narrowing, or session", async () => {
+  void it("refuses a principal missing a field: a token's narrowing, its end, its organization, the credential or session", async () => {
     at(T0);
     const auth = await principalKey();
     const { refs: _refs, ...noRefs } = userToken;
     const { paths: _paths, ...noPaths } = userToken;
+    const { expiresAt: _expiresAt, ...noExpiry } = userToken;
+    const { agentsOrg: _agentsOrg, ...noOrg } = userToken;
     const { session: _session, ...noSession } = user;
+    const { credential: _credential, ...noCredential } = user;
     for (const sub of [
       { ...user, token: noRefs },
       { ...user, token: noPaths },
+      { ...user, token: noExpiry },
+      { ...user, token: noOrg },
+      { ...user, token: { ...userToken, agentsOrg: "21" } },
+      { ...user, token: { ...userToken, agentsOrg: 0 } },
+      { ...user, token: { ...userToken, expiresAt: -1 } },
       noSession,
       { ...user, session: "" },
+      noCredential,
+      { ...user, credential: null },
+      { ...user, credential: {} },
+      { ...user, credential: { kind: "token" } },
+      { ...user, credential: { kind: "token", id: "" } },
+      { ...user, credential: { kind: "signed-in", id: "tok-1" } },
+      { ...user, credential: { kind: "password" } },
     ])
       assert.deepEqual(
         await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
@@ -1422,6 +1457,8 @@ void describe("caps", () => {
       repos: ids(MAX_TOKEN_REPOS),
       refs: names(MAX_TOKEN_REFS),
       paths: names(MAX_TOKEN_PATHS),
+      expiresAt: null,
+      agentsOrg: null,
     };
     assert.deepEqual(
       await open(await sign(auth, { ...connector, token: atCaps })),
@@ -1462,6 +1499,8 @@ void describe("caps", () => {
       ),
       token: {
         id: wide.repeat(MAX_CLAIMS_NAME),
+        expiresAt: Number.MAX_SAFE_INTEGER,
+        agentsOrg: Number.MAX_SAFE_INTEGER,
         scopes: Object.fromEntries(
           TOKEN_SCOPES.map((name) => [name, "write"] as const),
         ),
@@ -1476,6 +1515,7 @@ void describe("caps", () => {
           longest(MAX_TOKEN_PATH_BYTES, i),
         ),
       },
+      credential: { kind: "token", id: wide.repeat(MAX_CLAIMS_NAME) },
       session: wide.repeat(MAX_CLAIMS_NAME),
       grantVersion: Number.MAX_SAFE_INTEGER,
     };
@@ -1538,8 +1578,14 @@ void describe("caps", () => {
       repos: "all",
       refs: null,
       paths: null,
+      expiresAt: null,
+      agentsOrg: null,
     };
     const subs: Principal[] = [
+      {
+        ...user,
+        credential: { kind: "token", id: "c".repeat(MAX_CLAIMS_NAME + 1) },
+      },
       { ...connector, login: "x".repeat(MAX_LOGIN + 1) },
       { ...agent, session: "s".repeat(MAX_CLAIMS_NAME + 1) },
       {

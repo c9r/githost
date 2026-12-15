@@ -1113,6 +1113,27 @@
       "commands": [
         "gh api"
       ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/repos/gwen/own-{R}",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/gwen/own-{R}",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/gwen/made-{R}",
+      "commands": [
+        "gh api"
+      ]
     }
   ]
 }

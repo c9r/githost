@@ -52,7 +52,7 @@ for (const area of Parity.AREAS) {
     if (r.system === null || r.anchor === undefined) continue;
     const m = LOCATION.exec(r.system);
     if (m === null) continue;
-    const [, path, at] = m as unknown as [string, string, string];
+    const [, path = "", at = ""] = m;
     let lines: string[];
     try {
       lines = readFileSync(join(ROOT, path), "utf8").split("\n");

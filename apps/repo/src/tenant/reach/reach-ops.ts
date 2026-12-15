@@ -5,6 +5,8 @@
 // when it changes a rule input, so every older cached signature misses.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Principal } from "@githost/lib/claims";
+import type * as Usage from "../usage/usage.ts";
+import { excessOf } from "@githost/lib/grant";
 import { HttpError } from "@githost/lib/http-error";
 import { reads } from "@githost/directory/d1";
 import {
@@ -16,7 +18,7 @@ import {
 } from "@githost/directory/read";
 import { mintRepoSeal } from "../../repo/mint.ts";
 import { HOOKS_PATH } from "../../repo/path-gate.ts";
-import { inside } from "../../repo/paths.ts";
+import { inside as covers } from "../../repo/paths.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as TenantClient from "../tenant-client.ts";
 import * as TenantAuth from "../tenant-auth.ts";
@@ -107,10 +109,13 @@ async function role(
   const sql = context.sql;
   const accounts = [q.accountId, ...q.chain];
   let lowest = 5;
+  let inside = true;
   const refs: GrantScope[] = [];
   const paths: GrantScope[] = [];
   let hooks = false;
   for (const id of accounts) {
+    inside &&=
+      ReachSql.rankOn(sql, q.repoId, id, { public: false, direct: true }) > 0;
     const rank = ReachSql.rankOn(sql, q.repoId, id, {
       public: true,
       direct: true,
@@ -121,7 +126,7 @@ async function role(
     // The principal's own grant naming the hooks gives them, whatever else gives it write.
     if (id === q.accountId)
       hooks =
-        ReachSql.patterns(grant.paths)?.some((e) => inside(HOOKS_PATH, e)) ===
+        ReachSql.patterns(grant.paths)?.some((e) => covers(HOOKS_PATH, e)) ===
         true;
     const others = ReachSql.rankOn(sql, q.repoId, id, {
       public: true,
@@ -141,6 +146,7 @@ async function role(
       : await TenantAuth.homeGrant(context, q.accountId, q.homeId);
   return {
     role: ReachSql.roleAt(lowest),
+    inside,
     epoch: context.entity.epoch,
     refs,
     paths,
@@ -321,23 +327,58 @@ function bulkAccess(
     );
   const now = Date.now();
   context.storage.transactionSync(() => {
-    for (const g of grants) {
-      ReachSql.putAccess(context.sql, repoId, g.id, {
-        role: g.role,
-        refs: null,
-        paths: null,
-      });
-      ViewsOps.standingChanged(context, g.id, now);
-      ViewsOps.grantChanged(context, repoId, g.id, g.role, now);
-    }
-    // Their logins, for the people list's order.
-    if (grants.length > 0) ReachLoginsOps.joined(context, now);
-    if (grants.length > 0)
-      context.entity = {
-        ...context.entity,
-        epoch: TenantSql.bumpEpoch(context.sql),
-      };
+    grantWhole(context, repoId, grants, now);
   });
+}
+
+/** Each grant written as an unrestricted direct grant, in the caller's transaction. */
+function grantWhole(
+  context: Tenant.Context,
+  repoId: number,
+  grants: BulkAccessBody["grants"],
+  now: number,
+): void {
+  if (grants.length === 0) return;
+  for (const g of grants) {
+    ReachSql.putAccess(context.sql, repoId, g.id, {
+      role: g.role,
+      refs: null,
+      paths: null,
+    });
+    ViewsOps.standingChanged(context, g.id, now);
+    ViewsOps.grantChanged(context, repoId, g.id, g.role, now);
+  }
+  // Their logins, for the people list's order.
+  ReachLoginsOps.joined(context, now);
+  context.entity = {
+    ...context.entity,
+    epoch: TenantSql.bumpEpoch(context.sql),
+  };
+}
+
+/**
+ * A repository here was just made by an owned agent: the agent and its chain's agents become its
+ * admins, in the transaction that lists it (ingest's `repo/made`, right behind `repo/created`). Only
+ * this account's own agents: ownership gives them no role, so this is the one they hold.
+ */
+function made(
+  context: Tenant.Context,
+  repoId: number,
+  makers: readonly number[],
+  now: number,
+): void {
+  grantWhole(
+    context,
+    repoId,
+    makers
+      .filter(
+        (id) =>
+          DirectorySql.selectAccount(context.sql, id)?.ownerId ===
+          context.entity.tenantId,
+      )
+      .map((id) => ({ id, role: "admin" as const })),
+    now,
+  );
 }
 
 /**
@@ -906,7 +947,8 @@ function removeTeamGrant(
  * Changing a person's existing grant and granting an org member stay direct. An agent is granted
  * directly only when its owner is the caller or the repository's owner (main's rule, threat review
  * H6): anyone else's agent is invited, and its owner answers for it, so nobody's agent is put to
- * work in a repository its owner didn't agree to.
+ * work in a repository its owner didn't agree to. A token that manages this organization's agents
+ * gives roles by requireAgentsRole instead of a repository admin's authority.
  */
 async function putAccess(
   access: Tenant.ContextAccess,
@@ -921,7 +963,9 @@ async function putAccess(
   const context = access.context;
   const { sql } = context;
   requireRepo(context, repoId);
-  TenantAuth.requireRepoAdmin(access, repoId);
+  const agentsOrg = TenantAuth.principalOf(access).token?.agentsOrg ?? null;
+  if (agentsOrg === null) TenantAuth.requireRepoAdmin(access, repoId);
+  else requireAgentsRole(access, repoId, accountId, grant.role);
   if (
     !isAgentId(accountId) &&
     ReachSql.selectAccess(sql, repoId, accountId) === undefined &&
@@ -951,6 +995,62 @@ async function putAccess(
       );
   }
   writeAccess(context, repoId, accountId, grant, home);
+}
+
+/**
+ * A role given on a token that manages an organization's agents ("agents: write"): up to maintain,
+ * on a repository the token names, to an agent of this organization whose grant fits inside the
+ * token, while its person owns the organization (this Tenant's row, now), so is an admin of its
+ * every repository. Never a person, another owner's agent, or one that already holds admin here: a
+ * leaked token must not bring anyone in, nor change who runs the repository. It needs no
+ * `administration`; with it, it does here only what it would without.
+ */
+function requireAgentsRole(
+  access: Tenant.ContextAccess,
+  repoId: number,
+  accountId: number,
+  role: Role,
+): void {
+  const { sql } = access.context;
+  const caller = TenantAuth.principalOf(access);
+  const { token } = caller;
+  if (
+    token === null ||
+    caller.kind !== "user" ||
+    access.context.entity.kind !== "Organization" ||
+    token.agentsOrg !== access.context.entity.tenantId ||
+    !TenantAuth.isOwner(access, caller)
+  )
+    return TenantAuth.forbidden(
+      "This token gives roles only to its organization's agents, while its person owns the organization",
+    );
+  TenantAuth.requireWithin(access, caller, repoId, "metadata", "read");
+  // Only an agent homed here has a grant row here: auth delivers each to its owner's Tenant.
+  const row = isAgentId(accountId)
+    ? ReachSql.selectGrant(sql, accountId)
+    : undefined;
+  const limits = row === undefined ? undefined : storedGrant(row.limits);
+  if (limits === undefined)
+    return TenantAuth.forbidden(
+      "This token gives roles only to the organization's own agents",
+    );
+  // No grant is no limit. An empty one is what a revoked agent's home is told, and its own, which a
+  // restore brings back, may be wider.
+  if (
+    limits === null ||
+    Object.keys(limits.scopes).length === 0 ||
+    excessOf(token, limits).length > 0
+  )
+    return TenantAuth.forbidden(
+      "This agent's grant isn't inside the token's: it has none, is wider, or the agent is revoked",
+    );
+  if (
+    role === "admin" ||
+    ReachSql.selectAccess(sql, repoId, accountId)?.role === "admin"
+  )
+    return TenantAuth.forbidden(
+      "This token gives roles up to maintain, and changes no one who is an admin",
+    );
 }
 
 /**
@@ -1433,6 +1533,54 @@ function mayCreate(context: Tenant.Context, accountId: number): boolean {
   return ReachSql.selectMember(context.sql, accountId)?.role === "owner";
 }
 
+/**
+ * Refuse the owner's agent a repository its own grant wouldn't let it use: main's rule for a
+ * fine-grained token, whose shape a grant has. A new repository is in no list a grant names, so one
+ * naming repositories would answer 201 here and 404 on every request after; and making one takes
+ * administration: write. Its grant's version and expiry are judged as every later request's are, so
+ * a create never succeeds where the read after it is refused.
+ */
+function requireMayMake(
+  context: Tenant.Context,
+  agent: Usage.MakingAgent,
+  now: number,
+): void {
+  const { version, grant } = TenantAuth.heldGrant(context, agent.id);
+  if (agent.grantVersion === null || agent.grantVersion < version)
+    throw new HttpError({
+      status: 401,
+      type: "grant-stale",
+      message:
+        "this agent's grant has changed: fetch a fresh seal and retry once",
+    });
+  // An agent does at most what each of its chain may: an organization's agent whose creator is no
+  // longer an owner creates no more, as its creator can't. Agents in it make what it makes (made).
+  const barred = agent.chain.find(
+    (id) => !isAgentId(id) && !mayCreate(context, id),
+  );
+  if (barred !== undefined)
+    refuse(
+      403,
+      "forbidden",
+      "limited to what " +
+        loginOf(context, barred) +
+        " can do, who can't create repositories under this account",
+    );
+  if (grant === null) return;
+  if (grant.expiresAt !== null && grant.expiresAt <= now)
+    throw new HttpError({
+      status: 401,
+      type: "grant-expired",
+      message: "this agent's grant has expired: its creator makes a new agent",
+    });
+  if (grant.repos !== "all" || grant.scopes.administration !== "write")
+    refuse(
+      403,
+      "forbidden",
+      'outside this agent\'s grant: creating a repository takes repositories "all" and administration: write',
+    );
+}
+
 // ---- invitations ----
 
 function toInvitation(r: ReachSql.InvitationRow): Invitation {
@@ -1851,6 +1999,8 @@ export {
   restoreAccess,
   restoreBase,
   mayCreate,
+  made,
+  requireMayMake,
   removeInvitation,
   removeMember,
   removeTeam,

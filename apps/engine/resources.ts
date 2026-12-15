@@ -39,6 +39,7 @@ export const resources: ResourcesOf = (mode) => ({
       : [],
   // RUNNER_SECRET: the runner's door, and its Container's environment (runner-domain.ts).
   secrets: ["SERVICE_KEYS", "RUNNER_SECRET"],
+  required: ["SERVICE_KEYS", "RUNNER_SECRET"],
   // Its route table's largest bound (src/routes.ts): EngineDomain's archive, by the Container's start.
   subrequests: engineMaxSubrequests(),
   // EngineService's concat hashes a streamed fetch's bytes as they pass.

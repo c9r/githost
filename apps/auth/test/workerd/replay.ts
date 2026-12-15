@@ -163,8 +163,17 @@ async function principalSeal(
             repos: "all",
             refs: null,
             paths: null,
+            expiresAt: null,
+            agentsOrg: null,
           }
         : null,
+    credential: connector
+      ? { kind: "connector" }
+      : session !== null
+        ? { kind: "session" }
+        : token === "session"
+          ? { kind: "signed-in" }
+          : { kind: "token", id: token === "full" ? "t-full" : "t-fine" },
     session,
   };
   const key = await importSigningKey(inject("rings").principal, {
@@ -225,6 +234,7 @@ async function storeToken(
       repositories: "all",
       refs: null,
       paths: null,
+      agentsOrg: null,
       expiresAt: kind === "s" ? now + Credential.SESSION_MS : null,
       openedBy: null,
       createdAt: now,

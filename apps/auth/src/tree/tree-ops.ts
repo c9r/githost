@@ -30,6 +30,7 @@ import * as RepoClient from "@githost/repo/repo-client";
 import * as TenantClient from "@githost/repo/tenant";
 import type * as Agents from "../agents/agents.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
+import * as CredentialSql from "../credential/credential-sql.ts";
 import type * as Credential from "../credential/credential.ts";
 import { signService } from "../sign.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
@@ -62,6 +63,7 @@ const RESTORED_TOKEN: Credential.TokenCreateBody = {
   repositories: "all",
   refs: null,
   paths: null,
+  agentsOrg: null,
   // An agent's token lasts until it's revoked, as main's did.
   expires: { kind: "never" },
 };
@@ -90,8 +92,12 @@ function actingFor(
  * Who may revoke this account: an agent's person owner, an owner of its organization (its Tenant,
  * 1), or a site administrator (asked of their own Account, 1), each asked only when nothing nearer
  * settles it; or, in a cascade, auth acting for the
- * agent's creator. Never a session's principal: a revoke outlasts it. True when it's a site
- * administrator's rank: admitted as one, or a cascade from an account one revoked ("cascade-admin").
+ * agent's creator. Never a session's principal: a revoke outlasts it. An organization's owner may
+ * also use their token that manages its agents, for an agent in its reach: the cascade then takes
+ * the agents it made whatever their grants, since a revoke that left them running would contain
+ * nothing, and an owner restores what it stopped. True when it's a site administrator's rank:
+ * admitted as one, or a cascade from an account one revoked ("cascade-admin"). Nothing is awaited
+ * after the reach check, so the caller's writes meet the grant it judged.
  */
 async function requireRevoker(access: Account.ContextAccess): Promise<boolean> {
   const { entity, sql } = access.context;
@@ -105,6 +111,15 @@ async function requireRevoker(access: Account.ContextAccess): Promise<boolean> {
     throw forbidden("A cascade revokes only the agents its account made");
   }
   AccountOps.requireNotSession(access);
+  if (entity.type === "Bot") {
+    const within = AccountOps.agentsTokenOf(access, entity.ownerId);
+    if (within !== undefined) {
+      if (!(await AccountOps.isOrgOwner(access)))
+        throw forbidden("Only an owner of the organization manages its agents");
+      AgentsOps.requireInReach(access.context, within);
+      return false;
+    }
+  }
   AccountOps.requireFullCredential(access);
   if (AccountOps.isPersonOwner(access)) return false;
   if (await AccountOps.isOrgOwner(access)) return false;
@@ -170,17 +185,36 @@ async function requireRestorer(access: Account.ContextAccess): Promise<void> {
   AccountOps.requireFullCredential(access);
   if (TreeSql.selectState(access.context.sql).revokedByAdmin) {
     if (await AccountOps.isSiteAdmin(access)) return;
-    throw new HttpError({
-      status: 403,
-      type: "outranked",
-      message:
-        "A site administrator revoked this agent: only a site administrator restores it",
-    });
+    throw outranked();
   }
   if (AccountOps.isPersonOwner(access)) return;
   if (await AccountOps.isOrgOwner(access)) return;
   if (await AccountOps.isSiteAdmin(access)) return;
   throw forbidden("Only an agent's owner or a site administrator restores it");
+}
+
+const outranked = (): HttpError =>
+  new HttpError({
+    status: 403,
+    type: "outranked",
+    message:
+      "A site administrator revoked this agent: only a site administrator restores it",
+  });
+
+/** The agent is revoked, and not retired: 409 or 422 otherwise. */
+function requireRevoked(entity: Account.Val): void {
+  if (entity.retiredAt !== null)
+    throw new HttpError({
+      status: 422,
+      type: "retired",
+      message: "A retired agent stays retired",
+    });
+  if (entity.revokedAt === null)
+    throw new HttpError({
+      status: 409,
+      type: "not-revoked",
+      message: "This agent isn't revoked",
+    });
 }
 
 /**
@@ -201,20 +235,25 @@ async function restore(
       type: "invalid",
       message: "Only an agent is restored; a person is restored by rotating",
     });
+  const { revokedByAdmin } = TreeSql.selectState(context.sql);
   await requireRestorer(access);
-  if (agent.retiredAt !== null)
-    throw new HttpError({
-      status: 422,
-      type: "retired",
-      message: "A retired agent stays retired",
-    });
-  if (agent.revokedAt === null)
-    throw new HttpError({
-      status: 409,
-      type: "not-revoked",
-      message: "This agent isn't revoked",
-    });
+  requireRevoked(context.entity);
+  // Under the token that restores it (their Account, 1): it's about to be given the agent's.
+  const principal = AccountOps.principalOf(access);
+  const tokenId = AgentsOps.tokenUsed(access);
+  if (principal?.kind === "user" && tokenId !== null)
+    await AgentsOps.recordTokenAgent(
+      access,
+      principal.id,
+      tokenId,
+      agent.accountId,
+    );
   const bumped = context.storage.transactionSync(() => {
+    // Again, in the stretch that writes: a retirement or an administrator's revoke may have landed
+    // while this waited.
+    requireRevoked(context.entity);
+    if (!revokedByAdmin && TreeSql.selectState(context.sql).revokedByAdmin)
+      throw outranked();
     context.entity = AccountSql.update(context.sql, {
       accountId: agent.accountId,
       revokedAt: null,
@@ -228,21 +267,11 @@ async function restore(
     context,
     RESTORED_TOKEN,
     now,
-    AccountOps.principalOf(access)?.id ?? null,
+    principal?.id ?? null,
   );
   if (bumped)
     await AgentsOps.deliverGrantChange(access, "The agent is restored");
-  const slash = agent.login.indexOf("/");
-  return {
-    agent: {
-      accountId: agent.accountId,
-      ownerId: agent.ownerId,
-      name: slash < 0 ? agent.login : agent.login.slice(slash + 1),
-      login: agent.login,
-      revoked: false,
-    },
-    token,
-  };
+  return { agent: { ...AgentsOps.selfKey(agent), revoked: false }, token };
 }
 
 /**
@@ -432,7 +461,7 @@ async function adopt(
       token: await claimFor(context, "tree", "auth", principal.id, rid),
     },
     { accountId: principal.id },
-    { childId: agent.accountId },
+    { childId: agent.accountId, tokenId: null },
   );
   const was = tree.creatorId;
   const limited = byAgent
@@ -507,15 +536,17 @@ function requireTreeService(access: Account.ContextAccess): void {
 }
 
 /**
- * POST /tree/children: a child this account made, or that moved up to it. One that arrives while
+ * POST /tree/children: a child this account made (with the token that made it), or that moved up. One that arrives while
  * this account is revoked is revoked by the cascade, started or moved back for it.
  */
 function addChild(
   access: Account.ContextAccess,
-  childId: number,
+  { childId, tokenId }: Agents.ChildBody,
   now: number,
 ): void {
   requireTreeService(access);
+  if (tokenId !== null)
+    CredentialSql.insertTokenAgent(access.context.sql, tokenId, childId, now);
   recordChild(access.context, childId, now);
 }
 
@@ -664,7 +695,7 @@ async function moveChild(
         token: await claimFor(context, "tree", "auth", tree.creatorId, rid),
       },
       { accountId: tree.creatorId },
-      { childId },
+      { childId, tokenId: null },
     );
     await AgentsClient.rechainAgent(
       {

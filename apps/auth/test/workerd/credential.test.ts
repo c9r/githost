@@ -234,6 +234,7 @@ describe("making a person's full-access token", () => {
       repositories: "all",
       refs: null,
       paths: null,
+      agentsOrg: null,
       expires: { kind: "default" },
     };
     for (const [account, seal] of [
@@ -422,7 +423,7 @@ describe("a fine-grained token", () => {
   async function asToken(
     account: "person",
     as: "person" | "admin",
-    kind: "full" | "fine-grained",
+    kind: "session" | "full" | "fine-grained",
     method: string,
     path: string,
     body: unknown = null,
@@ -446,6 +447,7 @@ describe("a fine-grained token", () => {
     repositories: "all",
     refs: null,
     paths: null,
+    agentsOrg: null,
     expires: { kind: "default" },
   };
 
@@ -460,16 +462,29 @@ describe("a fine-grained token", () => {
       expect(
         await asToken("person", "person", "fine-grained", method, path, body),
       ).toBe(403);
-    // The personal token is untouched, and a full credential still makes a fine-grained one.
+    // Nor does a full token make or rotate one: only the person, signed in, does.
     expect(
-      await asToken("person", "person", "full", "POST", "/tokens", {
+      await asToken("person", "person", "full", "POST", "/tokens", FULL_TOKEN),
+    ).toBe(403);
+    expect(
+      await asToken(
+        "person",
+        "person",
+        "full",
+        "POST",
+        "/tokens/t-personal/rotate",
+      ),
+    ).toBe(403);
+    // The personal token is untouched, and the person signed in still makes a fine-grained one.
+    expect(
+      await asToken("person", "person", "session", "POST", "/tokens", {
         ...FULL_TOKEN,
         full: false,
       }),
     ).toBe(201);
   });
 
-  it("a site administrator's makes no token for another account; their full one does", async () => {
+  it("a site administrator's makes no token for another account, nor their full one; they do, signed in", async () => {
     await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
     expect(
       await asToken(
@@ -481,15 +496,23 @@ describe("a fine-grained token", () => {
         FULL_TOKEN,
       ),
     ).toBe(403);
-    // Their full one makes a fine-grained token, never a full one: that's made in its person's session.
+    const fine = { ...FULL_TOKEN, full: false };
     expect(
-      await asToken("person", "admin", "full", "POST", "/tokens", FULL_TOKEN),
+      await asToken("person", "admin", "full", "POST", "/tokens", fine),
+    ).toBe(403);
+    // Signed in, they make a fine-grained token, never a full one: that's the account's own.
+    expect(
+      await asToken(
+        "person",
+        "admin",
+        "session",
+        "POST",
+        "/tokens",
+        FULL_TOKEN,
+      ),
     ).toBe(403);
     expect(
-      await asToken("person", "admin", "full", "POST", "/tokens", {
-        ...FULL_TOKEN,
-        full: false,
-      }),
+      await asToken("person", "admin", "session", "POST", "/tokens", fine),
     ).toBe(201);
   });
 
@@ -516,7 +539,7 @@ describe("a fine-grained token", () => {
       const response = await stubOf("person").fetch("https://auth/tokens", {
         method: "POST",
         headers: {
-          Authorization: "Bearer " + (await principalSeal("person", "full")),
+          Authorization: "Bearer " + (await principalSeal("person", "session")),
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ ...FULL_TOKEN, full: false, ...change }),
@@ -541,8 +564,7 @@ describe("a fine-grained token", () => {
     expect(await mint({ paths: Array(65).fill("docs/") })).toBe(422);
     expect(await mint({ name: "n".repeat(200) })).toBe(201);
     expect(await mint({ name: "n".repeat(201) })).toBe(422);
-    // When it ends: a time within a year, the default, never only for an agent's (a person's
-    // always ends), and nothing else.
+    // When it ends: a time within a year, the default or never, and nothing else.
     const year = 366 * 24 * 3600 * 1000;
     expect(
       await mint({ expires: { kind: "at", at: Date.now() + year - 60_000 } }),
@@ -553,7 +575,7 @@ describe("a fine-grained token", () => {
     expect(await mint({ expires: { kind: "at", at: Date.now() - 1 } })).toBe(
       422,
     );
-    expect(await mint({ expires: { kind: "never" } })).toBe(422);
+    expect(await mint({ expires: { kind: "never" } })).toBe(201);
     expect(await mint({ expires: null })).toBe(422);
     expect(await mint({ expires: "never" })).toBe(422);
   });

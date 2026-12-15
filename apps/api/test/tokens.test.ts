@@ -26,6 +26,7 @@ describe("REST v3 tokens", () => {
         full_access: false,
         permissions: { contents: "write" },
         repositories: ["acceptance/pin"],
+        organization: null,
         refs: null,
         paths: null,
         expires_at: new Date(2_000_000_000_000).toISOString(),
@@ -64,26 +65,78 @@ describe("REST v3 tokens", () => {
       repositories: [501],
       refs: null,
       paths: null,
+      agentsOrg: null,
       expires: { kind: "at", at: Date.parse("2030-01-01T00:00:00Z") },
     });
   });
 
-  it("an agent's token without expires_at never expires, as main's; a person's takes auth's default", async () => {
+  it("an agent's token without expires_at never expires; a person's takes auth's default, and null is never", async () => {
     const w = world();
     const body = { name: "s", permissions: {} };
     await call(w, "POST", "/api/v3/users/mona/scout/tokens", {
       auth: "Bearer " + w.accounts.person.token,
       body,
     });
-    await call(w, "POST", "/api/v3/user/tokens", {
-      auth: "Bearer " + w.accounts.person.token,
-      body: { ...body, expires_at: null },
-    });
+    for (const asked of [body, { ...body, expires_at: null }])
+      await call(w, "POST", "/api/v3/user/tokens", {
+        auth: "Bearer " + w.accounts.person.token,
+        body: asked,
+      });
     expect(
       w.sent
         .filter((s) => s.path === "/tokens" && s.method === "POST")
         .map((s): unknown => Reflect.get(Object(s.body), "expires")),
-    ).toEqual([{ kind: "never" }, { kind: "default" }]);
+    ).toEqual([{ kind: "never" }, { kind: "default" }, { kind: "never" }]);
+  });
+
+  it("mints one that manages an organization's agents, named by its login both ways", async () => {
+    const w = world();
+    const auth = "Bearer " + w.accounts.person.token;
+    const organization = {
+      login: "acceptance",
+      permissions: { agents: "write" },
+    };
+    const body = {
+      name: "enroll",
+      permissions: { contents: "write" },
+      repositories: ["acceptance/pin"],
+      expires_at: null,
+    };
+    const r = await call(w, "POST", "/api/v3/user/tokens", {
+      auth,
+      body: { ...body, organization },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body).toMatchObject({ organization, expires_at: null });
+    expect(w.sent.find((s) => s.path === "/tokens")?.body).toMatchObject({
+      full: false,
+      agentsOrg: expect.any(Number) as unknown,
+    });
+    // Nothing but the one permission, and only for an organization there is.
+    for (const wrong of [
+      "acceptance",
+      { login: "acceptance" },
+      { login: "acceptance", permissions: {} },
+      { login: "acceptance", permissions: { agents: "read" } },
+      {
+        login: "acceptance",
+        permissions: { agents: "write", members: "read" },
+      },
+      { login: "mona", permissions: { agents: "write" } },
+      { login: "nobody", permissions: { agents: "write" } },
+    ])
+      expect(
+        (
+          await call(w, "POST", "/api/v3/user/tokens", {
+            auth,
+            body: { ...body, organization: wrong },
+          })
+        ).status,
+        JSON.stringify(wrong),
+      ).toBe(422);
+    expect(
+      w.sent.filter((s) => s.path === "/tokens" && s.method === "POST").length,
+    ).toBe(1);
   });
 
   it("refuses a repository the caller can't read before minting", async () => {
@@ -94,6 +147,38 @@ describe("REST v3 tokens", () => {
     });
     expect(r.status).toBe(422);
     expect(w.sent.some((s) => s.path === "/tokens")).toBe(false);
+  });
+
+  it("lists the agents one made or issued a token for, by name, a page at a time", async () => {
+    const w = world();
+    const path = "/api/v3/user/tokens/" + TOKEN_ID + "/agents";
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "GET", path + "?after=5&limit=2", { auth });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const last = 2 ** 40 + 999_999;
+    expect(r.body).toEqual({
+      agents: [
+        {
+          login: "mona/scout",
+          id: 2 ** 40 + 1025,
+          at: new Date(1_700_000_000_000).toISOString(),
+        },
+        // One the directory no longer names.
+        {
+          login: null,
+          id: last,
+          at: new Date(1_700_000_000_001).toISOString(),
+        },
+      ],
+      next: last,
+    });
+    expect(toAccount(w)).toEqual([
+      ["a102", "GET", "/tokens/" + TOKEN_ID + "/agents?after=5&limit=2"],
+    ]);
+    expect((await call(w, "GET", path + "?limit=x", { auth })).status).toBe(
+      422,
+    );
+    expect((await call(w, "GET", path, {})).status).toBe(401);
   });
 
   it("revokes one, 204; a stranger is refused", async () => {

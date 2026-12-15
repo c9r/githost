@@ -513,6 +513,7 @@ const TENANT_FIXTURES = {
     status: 200,
     answer: {
       role: "read",
+      inside: true,
       epoch: 1,
       refs: [],
       paths: [],
@@ -539,6 +540,7 @@ const TENANT_FIXTURES = {
     status: 200,
     answer: {
       role: "read",
+      inside: true,
       epoch: 1,
       refs: [],
       paths: [],
@@ -590,6 +592,7 @@ const TENANT_FIXTURES = {
     status: 200,
     answer: {
       role: null,
+      inside: false,
       epoch: 1,
       refs: [],
       paths: [],
@@ -624,6 +627,7 @@ const TENANT_FIXTURES = {
     status: 200,
     answer: {
       role: null,
+      inside: false,
       epoch: 1,
       refs: [],
       paths: [],

@@ -14,11 +14,17 @@ const TOKEN_VIEW = {
   repositories: [501],
   refs: null,
   paths: null,
+  agentsOrg: null,
   expiresAt: 2_000_000_000_000,
   lastUsedAt: null,
   revokedAt: null,
   createdAt: 1_700_000_000_000,
 };
+
+const field = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null
+    ? Reflect.get(value, key)
+    : undefined;
 
 function tokenAccount(s: Sent): Answer | undefined {
   if (s.path === "/tokens" && s.method === "GET")
@@ -26,7 +32,30 @@ function tokenAccount(s: Sent): Answer | undefined {
   if (s.path === "/tokens" && s.method === "POST")
     return {
       status: 201,
-      body: { token: "ghp_secret", view: { ...TOKEN_VIEW, name: "new" } },
+      body: {
+        token: "ghp_secret",
+        // As it was asked: the organization whose agents it manages, and when it ends.
+        view: {
+          ...TOKEN_VIEW,
+          name: "new",
+          agentsOrg: field(s.body, "agentsOrg") ?? null,
+          expiresAt:
+            field(field(s.body, "expires"), "kind") === "never"
+              ? null
+              : TOKEN_VIEW.expiresAt,
+        },
+      },
+    };
+  if (s.path.split("?")[0] === "/tokens/" + TOKEN_ID + "/agents")
+    return {
+      status: 200,
+      body: {
+        agents: [
+          { agentId: 2 ** 40 + 1025, at: 1_700_000_000_000 },
+          { agentId: 2 ** 40 + 999_999, at: 1_700_000_000_001 },
+        ],
+        next: 2 ** 40 + 999_999,
+      },
     };
   if (s.path === "/tokens/" + TOKEN_ID && s.method === "DELETE")
     return { status: 204, body: null };
