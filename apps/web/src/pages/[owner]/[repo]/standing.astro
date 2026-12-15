@@ -75,7 +75,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
 
     {shown.length > 0 && (
       <section class="st-sec" aria-labelledby="first-h">
-        <h2 id="first-h">{by === "You" ? "What you put first" : "What comes first"}</h2>
+        <h2 id="first-h">What comes first</h2>
         <ol class="sheet">
           {shown.map((r) => (
             <li class="st-card">
@@ -102,7 +102,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
 
     {(also.length > 0 || quiet.length > 0) && (
       <section class="st-sec" aria-labelledby="also-h">
-        <h2 id="also-h">Also under way</h2>
+        <h2 id="also-h">{shown.length > 0 ? "Also under way" : "Under way"}</h2>
         {also.length > 0 && (
           <ul class="sheet">
             {also.slice(0, ALSO).map((a) => { const to = linkOf(a.said.issue, a.card?.title); return (

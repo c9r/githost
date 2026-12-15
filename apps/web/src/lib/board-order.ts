@@ -131,6 +131,10 @@ type Placeable = {
   readonly rank: string | null;
 };
 
+/** Comparisons in turn, for a sort: the first that tells the two apart, else 0. */
+export const firstDifference = (...by: readonly number[]): number =>
+  by.find((n) => n !== 0) ?? 0;
+
 /** How deep a project sits: the root 0. */
 const depth = (project: string): number =>
   project === "" ? 0 : project.split("/").length;
@@ -145,11 +149,12 @@ export function inRankOrder<C extends Placeable>(open: readonly C[]): C[] {
       const n = rankNumber(card.rank);
       return n === undefined ? [] : [{ card, n }];
     })
-    .sort(
-      (a, b) =>
-        a.n - b.n ||
-        depth(a.card.project) - depth(b.card.project) ||
-        (a.card.path < b.card.path ? -1 : a.card.path > b.card.path ? 1 : 0),
+    .sort((a, b) =>
+      firstDifference(
+        a.n - b.n,
+        depth(a.card.project) - depth(b.card.project),
+        a.card.path < b.card.path ? -1 : 1,
+      ),
     )
     .map((x) => x.card);
 }

@@ -5,7 +5,12 @@
 //
 // Pure, so the counting is tested without a server (test/standing.test.ts). ./read.ts does the reads.
 
-import { firstsOf, inRankOrder, rankNumber } from "../board-order.ts";
+import {
+  firstDifference,
+  firstsOf,
+  inRankOrder,
+  rankNumber,
+} from "../board-order.ts";
 
 /** The issue a status names, in whichever repository: an issue file by its path, or an issue by number. */
 export type NamedIssue = { readonly repoId: number; readonly repo: string } & (
@@ -231,11 +236,12 @@ export function standingOf<C extends BoardCard>(
         card: x.card,
       })),
     )
-    .sort(
-      (a, b) =>
-        places(a.card) - places(b.card) ||
-        b.said.at - a.said.at ||
+    .sort((a, b) =>
+      firstDifference(
+        places(a.card) - places(b.card),
+        b.said.at - a.said.at,
         a.index - b.index,
+      ),
     );
 
   return {
