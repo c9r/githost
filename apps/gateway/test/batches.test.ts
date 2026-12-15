@@ -133,7 +133,9 @@ describe("batches: each consumer takes its configured batch whole", () => {
     const { SEARCH_INDEX: _gone, ...rest } = all;
     const r = delivered(Q.events, [ev(0)], BATCHES[Q.events]!);
     for (const b of r.batches)
-      await expect(router(b, rest)).rejects.toThrow("SEARCH_INDEX");
+      await expect(
+        router(b, rest as unknown as Parameters<typeof router>[1]),
+      ).rejects.toThrow("SEARCH_INDEX");
     expect(Object.values(routed).flat()).toEqual([]);
   });
 });

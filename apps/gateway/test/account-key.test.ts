@@ -47,7 +47,7 @@ const BY_LOGIN: Record<string, number> = {
   "runners/runner-api.ts": 3,
   "runners/runner-queue.ts": 1,
   "runners/sessions-routes.ts": 9,
-  "runners/wake-consumer.ts": 3,
+  "runners/wake-consumer.ts": 4, // + the agent's own account for its role in the wake's repo (8de9128e1)
   "signin/flow.ts": 1,
   "tenant.ts": 4, // + a team mention's org, for its member events' seq
 };

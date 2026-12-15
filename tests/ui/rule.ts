@@ -1442,13 +1442,19 @@ export function trailRule({ tolerance = 1.5 } = {}): Inset[] {
     if (Math.abs(cb.left - box.left) > 2 || Math.abs(cb.right - box.right) > 2) continue;
     const from = start(h);
     if (from === undefined || from >= lr.left) continue;
+    // The control by its words, else its label, else its tag.
+    const said = (e: Element): string => {
+      const words = e.textContent.trim().slice(0, 24);
+      if (words !== "") return words;
+      return e.getAttribute("aria-label") ?? e.tagName.toLowerCase();
+    };
     const lead = from - cb.left;
     const trail = cb.right - lr.right;
     const offset = Math.round((lead - trail) * 100) / 100;
     if (Math.abs(offset) > tolerance)
       out.push({
         selector: `${describe(last)} in ${describe(h)} over ${describe(c)}`,
-        text: `"${(last.textContent ?? "").trim().slice(0, 24) || (last.getAttribute("aria-label") ?? last.tagName.toLowerCase())}" ends ${Math.round(trail * 100) / 100}px in from the right, the head starts ${Math.round(lead * 100) / 100}px in from the left`,
+        text: `"${said(last)}" ends ${Math.round(trail * 100) / 100}px in from the right, the head starts ${Math.round(lead * 100) / 100}px in from the left`,
         offset,
       });
   }
