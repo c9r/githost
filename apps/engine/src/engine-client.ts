@@ -43,6 +43,15 @@ import { NEEDS_OBJECTS } from "./engine-size.ts";
 /** A code action's JSON answer, at most: past it, the caller's Worker would hold it whole (twice, parsed). */
 export const MAX_CODE_JSON_BYTES = 16 * 1024 * 1024;
 
+/** A stream read's bytes, or null at its end (a byte stream's chunks are Uint8Array). */
+function chunkOf(read: unknown): Uint8Array | null {
+  if (typeof read !== "object" || read === null) return null;
+  const value: unknown = Reflect.get(read, "value");
+  return Reflect.get(read, "done") !== true && value instanceof Uint8Array
+    ? value
+    : null;
+}
+
 /**
  * A JSON body read up to `max` bytes, else a 502: refused on a declared length past it, or as soon
  * as the stream crosses it, before parsing.
@@ -62,14 +71,12 @@ export async function jsonWithin(res: Response, max: number): Promise<unknown> {
     return tooLarge();
   }
   if (res.body === null) return null;
-  const reader: ReadableStreamDefaultReader<Uint8Array> =
-    res.body.getReader();
+  const reader = res.body.getReader();
   const parts: Uint8Array[] = [];
   let total = 0;
   for (;;) {
-    const read: ReadableStreamReadResult<Uint8Array> = await reader.read();
-    if (read.done) break;
-    const value = read.value;
+    const value = chunkOf(await reader.read());
+    if (value === null) break;
     total += value.byteLength;
     if (total > max) {
       await reader.cancel();
