@@ -49,6 +49,14 @@ function tenantPort(env: Env): Tenant.Port {
         q,
       );
     },
+    async grant(homeId, accountId) {
+      const ref = { tenantId: homeId };
+      return TenantClient.grant(
+        await tenantAccess(env, ref, "authorize"),
+        ref,
+        accountId,
+      );
+    },
     async reserve(tenantId, r) {
       const ref = { tenantId };
       try {

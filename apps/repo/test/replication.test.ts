@@ -94,6 +94,7 @@ async function withRepo<T>(
           runner: NO_RUNNER,
           tenant: {
             role: () => Promise.reject(new Error("unused")),
+            grant: () => Promise.reject(new Error("no grant reads here")),
             reserve: () => Promise.reject(new Error("unused")),
             admitCi: () => Promise.resolve({ ok: true as const }),
             settle: () => Promise.reject(new Error("unused")),
@@ -268,8 +269,7 @@ describe("replication: recording", () => {
       const A = "a".repeat(40);
       const zero = "0".repeat(40);
       const by = (reason: Repo.RefReason): Refs.Write => ({
-        by: { accountId: OWNER, ownerId: null },
-        kind: "user",
+        act: actOf(OWNER),
         reason,
         session: null,
         chain: [],
@@ -329,8 +329,7 @@ describe("replication: recording", () => {
         reason: Repo.RefReason,
         accountId: number,
       ): Refs.Write => ({
-        by: { accountId, ownerId: null },
-        kind: "user",
+        act: actOf(accountId),
         reason,
         session: null,
         chain: [],

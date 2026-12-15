@@ -15,7 +15,7 @@ import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import { actingOf, readerOf } from "../repo/acting.ts";
 import type { Action } from "../repo/actions.ts";
-import { can } from "../repo/can.ts";
+import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Issues from "./issues.ts";
@@ -141,7 +141,7 @@ async function routeIssues(
 
   switch (route.method + " " + route.path) {
     case "GET /issues": {
-      await can(access, "issues:read");
+      await allows(access, "issues:read");
       return json(
         IssuesSql.list(
           sql,
@@ -345,7 +345,7 @@ async function routeIssues(
       );
     }
     case "GET /issues/comments/:commentId(\\d+)": {
-      await can(access, "issues:read");
+      await allows(access, "issues:read");
       return json(
         IssuesSql.selectComment(sql, repoId, commentId()) ??
           IssuesOps.notFound("comment not found"),
@@ -370,7 +370,7 @@ async function routeIssues(
     }
     case "GET /issues/:number(\\d+)/reactions":
     case "GET /issues/comments/:commentId(\\d+)/reactions": {
-      await can(access, "issues:read");
+      await allows(access, "issues:read");
       const onIssue = route.path.startsWith("/issues/:number");
       const subjectId = onIssue ? number() : commentId();
       if (onIssue) IssuesOps.mustIssue(access, subjectId);
@@ -423,7 +423,7 @@ async function routeIssues(
       return noContent();
     }
     case "GET /labels": {
-      await can(access, "issues:read");
+      await allows(access, "issues:read");
       const q = url.searchParams.get("q");
       const limit = Parse.queryLimit(url, DEFAULT_LIMIT);
       if (q !== null)
@@ -451,7 +451,7 @@ async function routeIssues(
       return noContent();
     }
     case "GET /milestones": {
-      await can(access, "issues:read");
+      await allows(access, "issues:read");
       const q = url.searchParams.get("q");
       const state =
         Parse.queryOneOf(url, "state", ["open", "closed", "all"]) ?? "open";
@@ -493,7 +493,7 @@ async function routeIssues(
       return noContent();
     }
     case "GET /issues/link-facts": {
-      await can(access, "issues:read");
+      await allows(access, "issues:read");
       return json(IssuesSql.selectLinkFacts(sql, Parse.parseLinkNumbers(url)));
     }
     case "GET /issues/versions": {
