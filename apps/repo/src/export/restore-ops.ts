@@ -1,0 +1,323 @@
+// The restore's ops (design/export-restore.md, "Restore: the plan"): an export's manifest, rows and
+// objects staged into an empty repository, then committed in one transaction. Every route is the
+// repository's admins' (members:admin) on api's S(api, export), as the export's are.
+//
+// - start: the manifest checked (B-6), and the staging made. 0 subrequests.
+// - rows: a page staged with its ids rewritten (B-7); a `people` page resolves its logins here in
+//   one directory batch.
+// - objects: an upload started (one R2 call) or completed (one), or a whole object recorded; RepoService
+//   carries the bytes (B-8..B-10).
+// - commit: the bytes reserved at the payer (one Tenant call), then one transaction.
+import { requireService } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import type { R2UploadedPart } from "@cloudflare/workers-types";
+import * as RecordEvent from "../events/record.ts";
+import { opened } from "../git/git.ts";
+import { storageKey } from "../git/git-fetch.ts";
+import * as CollectOps from "../packs/collect-ops.ts";
+import * as PacksActor from "../packs/packs-actor.ts";
+import { can, type Subject } from "../repo/can.ts";
+import { MIGRATIONS } from "../repo/repo-domain.ts";
+import * as RepoSql from "../repo/repo-sql.ts";
+import type * as Repo from "../repo/repo.ts";
+import type * as ExportActor from "./export-actor.ts";
+import {
+  API_EXPORT,
+  EXPORT_FORMAT,
+  KEEP_MS,
+  PAGE_ROWS,
+  PEOPLE,
+  SEQUENCES,
+  objectKey,
+} from "./export.ts";
+import { GHOST_ID, remapRow, type Remap } from "./restore-remap.ts";
+import * as RestoreSql from "./restore-sql.ts";
+
+/** A part of a restored object sent in parts, as imports take theirs. */
+const PART = 64 << 20;
+
+const invalid = (status: number, message: string): never => {
+  throw new HttpError({ status, type: "validation", message });
+};
+
+const noSuchRestore = (): never => {
+  throw new HttpError({
+    status: 404,
+    type: "not-found",
+    message: "no such restore: it may have expired or been replaced",
+  });
+};
+
+async function admin(access: Repo.ContextAccess): Promise<Subject> {
+  requireService(opened(access), API_EXPORT);
+  return (await can(access, "members:admin")).subject;
+}
+
+function open(context: Repo.Context, id: string): RestoreSql.Manifest {
+  return (RestoreSql.select(context.sql, id) ?? noSuchRestore()).manifest;
+}
+
+/** Begin a restore of `body` (an export's manifest) into this repository, which must be empty (B-6). */
+async function start(
+  access: Repo.ContextAccess,
+  body: unknown,
+): Promise<{ id: string }> {
+  await admin(access);
+  const { context } = access;
+  const m = RestoreSql.restorable(body, EXPORT_FORMAT);
+  if (typeof m === "string") return invalid(400, m);
+  const refused = RestoreSql.refusal(context.sql, m, MIGRATIONS);
+  if (refused !== undefined) return invalid(409, refused);
+  const id = crypto.randomUUID();
+  const until = Date.now() + KEEP_MS;
+  context.storage.transactionSync(() => {
+    RestoreSql.insert(context.sql, id, m, until);
+    QueueSql.enqueue<ExportActor.Message>(
+      context.sql,
+      { type: "export/restore-expire", id },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: until },
+    );
+  });
+  return { id };
+}
+
+/** Stage one page of `table`: {columns, rows}, its ids rewritten for this instance (B-7). */
+async function rows(
+  access: Repo.ContextAccess,
+  id: string,
+  table: string,
+  columns: readonly string[],
+  page: readonly (readonly unknown[])[],
+): Promise<{ staged: number }> {
+  await admin(access);
+  const { context } = access;
+  const m = open(context, id);
+  const t = m.tables.find((x) => x.name === table);
+  if (t === undefined)
+    return invalid(404, "no such table in this restore's manifest");
+  if (page.length > PAGE_ROWS * 2)
+    return invalid(400, `a page is at most ${String(PAGE_ROWS * 2)} rows`);
+  if (table === PEOPLE) {
+    const at = (c: string): number => columns.indexOf(c);
+    const pairs = page.flatMap((r) => {
+      const source = r[at("id")];
+      const login = r[at("login")];
+      return typeof source === "number"
+        ? [{ source, login: typeof login === "string" ? login : null }]
+        : [];
+    });
+    const logins = pairs.flatMap((p) => (p.login === null ? [] : [p.login]));
+    const ids =
+      logins.length === 0
+        ? new Map<string, number>()
+        : await context.ports.directory.ids(logins);
+    // A login the target doesn't have is its ghost: the rows still say someone acted.
+    RestoreSql.insertPeople(
+      context.sql,
+      pairs.map((p) => [
+        p.source,
+        (p.login === null ? undefined : ids.get(p.login.toLowerCase())) ??
+          GHOST_ID,
+      ]),
+    );
+    return { staged: pairs.length };
+  }
+  const people = RestoreSql.selectPeople(context.sql);
+  const remap: Remap = {
+    // A CI job's is no account, and the same everywhere.
+    account: (n) => (n === JOB_ID ? n : (people.get(n) ?? GHOST_ID)),
+    sourceRepo: m.repo.id,
+    targetRepo: context.entity.repoId,
+  };
+  const kept: (readonly unknown[])[] = [];
+  for (const r of page) {
+    const row =
+      table === SEQUENCES ? r : remapRow(remap, table, columns, t.ids, r);
+    if (row !== undefined) kept.push(row);
+  }
+  RestoreSql.insertRows(context.sql, table, columns, kept);
+  return { staged: kept.length };
+}
+
+/** The R2 key a restore's object path names in this repository, or a 400 (B-5's rule). */
+async function key(
+  access: Repo.ContextAccess,
+  id: string,
+  path: string,
+): Promise<{ key: string }> {
+  await admin(access);
+  const k = objectKey(
+    open(access.context, id),
+    path,
+    access.context.entity.repoId,
+    "restore",
+  );
+  return k === undefined
+    ? invalid(400, "path must be one of the export's packs or objects")
+    : { key: k };
+}
+
+/** An object RepoService stored whole (B-8): its bytes counted toward the commit's reservation. */
+async function stored(
+  access: Repo.ContextAccess,
+  id: string,
+  path: string,
+  bytes: number,
+): Promise<void> {
+  const { key: k } = await key(access, id, path);
+  RestoreSql.insertObject(access.context.sql, k, bytes);
+}
+
+/** A multipart upload begun for `path` (B-9), owned by this restore. */
+async function upload(
+  access: Repo.ContextAccess,
+  id: string,
+  path: string,
+): Promise<{ upload: string; partSize: number }> {
+  const { key: k } = await key(access, id, path);
+  const r2 = await access.context.env.packs.createMultipartUpload(k);
+  const handle = crypto.randomUUID();
+  RestoreSql.insertUpload(access.context.sql, handle, r2.uploadId, k);
+  return { upload: handle, partSize: PART };
+}
+
+/** Where a part of this restore's upload `handle` goes; 404 for one it doesn't own (B-9). */
+async function part(
+  access: Repo.ContextAccess,
+  id: string,
+  handle: string,
+): Promise<{ key: string; uploadId: string }> {
+  await admin(access);
+  open(access.context, id);
+  const u =
+    RestoreSql.selectUpload(access.context.sql, handle) ??
+    invalid(404, "no such upload in this restore");
+  return { key: u.key, uploadId: u.r2Upload };
+}
+
+/** The upload `handle` completed from its parts (B-10), and its bytes counted. */
+async function complete(
+  access: Repo.ContextAccess,
+  id: string,
+  handle: string,
+  parts: readonly R2UploadedPart[],
+): Promise<{ size: number }> {
+  const target = await part(access, id, handle);
+  let size: number;
+  try {
+    size = (
+      await access.context.env.packs
+        .resumeMultipartUpload(target.key, target.uploadId)
+        .complete([...parts])
+    ).size;
+  } catch (error) {
+    return invalid(
+      400,
+      "the parts don't complete the upload: " +
+        (error instanceof Error ? error.message : String(error)),
+    );
+  }
+  RestoreSql.insertObject(access.context.sql, target.key, size, handle);
+  return { size };
+}
+
+/**
+ * Make the staged rows the repository's: the bytes stored reserved at the payer first, then one
+ * transaction that moves the rows, settles the reservation and records `repo.edited`, so the
+ * directory and the Tenant take the restored description and default branch.
+ */
+async function commit(
+  access: Repo.ContextAccess,
+  id: string,
+): Promise<{ rows: number }> {
+  const subject = await admin(access);
+  const { context } = access;
+  const m = open(context, id);
+  const refused = RestoreSql.refusal(context.sql, m, MIGRATIONS);
+  if (refused !== undefined) return invalid(409, refused);
+  const repo = context.entity;
+  const bytes = RestoreSql.selectBytes(context.sql);
+  const held =
+    bytes === 0
+      ? undefined
+      : await context.ports.tenant.reserve(repo.tenantId, {
+          repoId: repo.repoId,
+          bytes,
+          use: "push",
+        });
+  if (held !== undefined && !held.ok)
+    throw new HttpError({
+      status: 403,
+      type: "over-limit",
+      message: held.message,
+    });
+  const now = Date.now();
+  return context.storage.transactionSync(() => {
+    // Another commit of the same restore got here first: it's done.
+    if (RestoreSql.select(context.sql, id) === undefined)
+      return noSuchRestore();
+    const n = RestoreSql.commit(context.sql, m, storageKey(repo.repoId));
+    if (held !== undefined)
+      PacksActor.enqueueSettleOf(context.sql, id, held.reservationId, bytes);
+    const after = RepoSql.select(context.sql) ?? noSuchRestore();
+    context.entity = after;
+    RecordEvent.event(
+      context,
+      {
+        type: "repo.edited",
+        actor:
+          subject.accountId === null
+            ? null
+            : { accountId: subject.accountId, ownerId: subject.ownerId },
+        subject: { kind: "repo", id: String(after.repoId) },
+        payload: {
+          name: after.name,
+          visibility: after.visibility,
+          defaultBranch: after.defaultBranch,
+          renamedFrom: null,
+          visibilityFrom: null,
+        },
+      },
+      now,
+      { act: Acts.NOBODY },
+    );
+    // The packs it brought may supersede none, but collection's mark wasn't exported: arm it.
+    CollectOps.rearm(context.sql, now);
+    return { rows: n };
+  });
+}
+
+/** Abandon restore `id`: its staging goes. Objects it stored stay until the repository's own go. */
+async function drop(access: Repo.ContextAccess, id: string): Promise<void> {
+  await admin(access);
+  const { context } = access;
+  context.storage.transactionSync(() => {
+    if (RestoreSql.select(context.sql, id) !== undefined)
+      RestoreSql.drop(context.sql);
+  });
+}
+
+/** export/restore-expire: restore `id`'s staging goes if it's still open and its time is up. */
+function expire(context: Repo.Context, id: string): void {
+  context.storage.transactionSync(() => {
+    const staged = RestoreSql.select(context.sql, id);
+    if (staged !== undefined && staged.until <= Date.now())
+      RestoreSql.drop(context.sql);
+  });
+}
+
+export {
+  PART,
+  commit,
+  complete,
+  drop,
+  expire,
+  key,
+  part,
+  rows,
+  start,
+  stored,
+  upload,
+};

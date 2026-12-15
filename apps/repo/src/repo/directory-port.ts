@@ -60,6 +60,12 @@ interface DirectoryPort {
    */
   logins(ids: readonly number[]): Promise<ReadonlyMap<number, string>>;
   /**
+   * Ids by login, the other way (a person's or an organization's login, a renamed one through its
+   * redirect, an agent's `owner/name`), lowercased, in one D1 batch (the directory's MAX_LOOKUP a query): a
+   * restore's people. Retired agents and logins not found are left out.
+   */
+  ids(logins: readonly string[]): Promise<ReadonlyMap<string, number>>;
+  /**
    * Which of `ids` (at most the directory's MAX_NAMED) are revoked or retired, people and agents
    * alike, in one D1 batch: whom a decision mustn't be asked of or handed to. An id not found is
    * left out (the Tenant's reach answers whether it exists here).

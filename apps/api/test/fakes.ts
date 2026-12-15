@@ -724,6 +724,16 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       return { status: 200, body: null, text: "PACK" };
     return { status: 200, body: { id, format: 2 } };
   }
+  // Restore, on S(api, export) on the caller's seal: each answer as RepoService's.
+  if (s.path.startsWith("/restore/")) {
+    const restoring = await claimsOr(s, "repo", EXPORT);
+    if (isAnswer(restoring)) return restoring;
+    if (s.method === "DELETE") return { status: 204, body: null };
+    return {
+      status: 200,
+      body: { id: "00000000-0000-4000-8000-000000000003" },
+    };
+  }
   // A fork, on S(api, create) on the caller's seal: the new repository (the fake's pin).
   if (s.method === "POST" && s.path === "/forks") {
     const creating = await claimsOr(s, "repo", CREATE);

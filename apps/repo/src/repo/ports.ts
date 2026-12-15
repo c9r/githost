@@ -254,6 +254,29 @@ function directoryPort(env: Env): Directory.Port {
         if (g.revoked || g.retiredAt !== undefined) out.add(id);
       return out;
     },
+    async ids(logins) {
+      const chunks = (xs: readonly string[]): string[][] =>
+        Array.from(
+          { length: Math.ceil(xs.length / DirectoryRead.MAX_LOOKUP) },
+          (_, i) =>
+            xs.slice(
+              i * DirectoryRead.MAX_LOOKUP,
+              (i + 1) * DirectoryRead.MAX_LOOKUP,
+            ),
+        );
+      const people = chunks(logins.filter((n) => !n.includes("/")));
+      const agents = chunks(logins.filter((n) => n.includes("/")));
+      const rows = await DirectoryRead.batch(
+        DirectoryRead.reads(env.directory),
+        [
+          ...people.map((c) => DirectoryRead.accountsByLoginsQuery(c)),
+          ...agents.map((c) => DirectoryRead.agentsByLoginsQuery(c)),
+        ],
+      );
+      const out = new Map<string, number>();
+      for (const found of rows) for (const r of found) out.set(r.asked, r.id);
+      return out;
+    },
     async logins(ids) {
       const named = await DirectoryRead.namedByIds(
         DirectoryRead.reads(env.directory),
