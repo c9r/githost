@@ -1282,9 +1282,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       this.stop(c);
       return;
     }
+    // At the deadline it stops, whatever runs then: a job started while it was held doesn't put it
+    // off again (rev-engine's note on E2 (1)).
     this.restartHeld ??= setTimeout(() => {
       this.restartHeld = null;
-      this.restart(c);
+      this.stop(c);
     }, at - Date.now());
   }
 
