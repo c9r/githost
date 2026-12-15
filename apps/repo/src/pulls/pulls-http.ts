@@ -194,11 +194,21 @@ async function routePulls(
         access,
         page.items.map((p) => p.issue.number),
       );
+      const checks = (await readsChecks(access))
+        ? PullsChecks.listedChecks(
+            sql,
+            page.items.map((p) => ({
+              baseRef: p.base.ref,
+              headOid: p.head.oid,
+            })),
+          )
+        : null;
       const listed: Issues.List<Pulls.Listed> = {
         ...page,
-        items: page.items.map((p) => ({
+        items: page.items.map((p, i) => ({
           ...p,
           queue: queued.get(p.issue.number) ?? null,
+          checks: checks?.[i] ?? null,
         })),
       };
       return json(listed);

@@ -2131,6 +2131,7 @@ export class RepoDomain {
       });
       return json({
         gate: {
+          requiredChecks: [],
           methods: {
             merge: method("conflict"),
             squash: method("conflict"),
@@ -2245,6 +2246,7 @@ export class RepoDomain {
                 ]
               : [],
           failing: [],
+          requiredChecks: [],
           mergeableState: conflict ? "dirty" : "clean",
           methods: { merge: clean, squash: clean, rebase: clean },
         },
@@ -2285,6 +2287,7 @@ export class RepoDomain {
             enqueuedAt: now - H,
             head: oid(0xa2),
             group: null,
+            checks: null,
           },
         ],
       });
@@ -3400,6 +3403,7 @@ export class RepoDomain {
                     enqueuedAt: now - H,
                     head: oid(0xa2),
                     group: null,
+                    checks: null,
                   },
                   // Only #2: see the merge box's divergence note above.
                   queueRequired: true,
