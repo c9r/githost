@@ -1874,6 +1874,10 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
       return method === "POST"
         ? await RunnerOps.postSettled(routing, id)
         : notAllowed();
+    if (s.length === 4 && jobs === "failed")
+      return method === "POST"
+        ? await RunnerOps.postFailed(routing, id)
+        : notAllowed();
     if (s.length === 5 && jobs === "jobs" && jobId !== undefined)
       return method === "POST"
         ? await RunnerOps.postJobReport(routing, id, jobId)
