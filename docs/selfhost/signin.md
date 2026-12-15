@@ -66,6 +66,20 @@ The callback (redirect) URLs to register are below, where `https://git.example.c
 
 Provider URLs must be https (plain http is accepted only on loopback, for local testing).
 
+### Locally
+
+To sign in with a real provider on a githost running on your own machine, register a separate development app with each provider, and run githost with `PUBLIC_ORIGIN` naming the host you'll use in the browser. For example, on port 7800:
+
+```sh
+PUBLIC_ORIGIN=http://localhost:7800 PORT=7800 \
+AUTH_GITHUB_CLIENT_ID=… AUTH_GITHUB_CLIENT_SECRET=… \
+pnpm acceptance:serve
+```
+
+The local serve passes every `AUTH_GITHUB_*`, `AUTH_GOOGLE_*` and `AUTH_OIDC_*` variable through from the environment. Keep the secrets in your shell's environment or a file outside the checkout, never in the repository.
+
+The callback URLs are then `http://localhost:7800/signin/github/callback` and `http://localhost:7800/signin/google/callback`. Use `localhost`, not `127.0.0.1`: Google may refuse an IP address as a redirect host. Then open githost at that same origin, because sign-in returns to it and its cookies belong to it. githost's MCP server also answers only on `PUBLIC_ORIGIN`'s host. Git and the REST API answer on any loopback host.
+
 With `pnpm selfhost` ([Installing](index.md)), the vars come from the `signin` block of `githost.config.jsonc`, and it asks for each configured provider's client secret once and stores it as a Worker secret. It generates `AUTH_SECRET` and `ADMIN_CLAIM` itself:
 
 ```jsonc
