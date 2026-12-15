@@ -1,0 +1,10 @@
+[package]
+name = "githost-ssh"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "githost's SSH front: git over SSH on sunset's sans-IO core, for a Worker (wasm) or the engine (native)"
+
+[dependencies]
+sunset = "0.6"
