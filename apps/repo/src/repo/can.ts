@@ -748,7 +748,7 @@ function checkRef(
     refuse(
       403,
       "forbidden",
-      `protected: merge a pull request instead (git push origin HEAD:refs/for/${short})`,
+      "protected: merge a pull request instead",
       `git push origin HEAD:refs/for/${short}`,
     );
   return p.pattern;

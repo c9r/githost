@@ -159,7 +159,8 @@ it ([Revoke, restore, retire](agents.md#revoke-restore-retire)).
 ## Protect a branch
 
 Under the repository's **Settings › Branches**, add a rule for a branch or a pattern (`release/*`).
-A protected branch changes only by a pull request, and its rule says what landing asks for:
+Unless its rule says otherwise, a protected branch changes only by a pull request. The rule says
+what landing asks for:
 
 ![Branch protection rules](../shots/repo-settings-branches.webp)
 
@@ -169,7 +170,8 @@ A protected branch changes only by a pull request, and its rule says what landin
   ([CI](ci.md#require-a-check));
 - linear history, no force pushes, a lock, resolved conversations, a merge queue.
 
-The page sets required checks; the rest is GitHub's branch protection API
+The page sets how a change lands (a push too, or only a pull request, with none to six approvals)
+and the required checks; the rest is GitHub's branch protection API
 (`PUT /api/v3/repos/<owner>/<repo>/branches/<branch>/protection`). Ask what a branch asks for before
 you push: `GET /api/v3/repos/<owner>/<repo>/rules/branches/<branch>`.
 

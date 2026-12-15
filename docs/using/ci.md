@@ -75,6 +75,9 @@ or status anyone posts with the same name doesn't. That's what lets a person tru
 without asking who said so. Any other name is a **reported** check: shown with who reported it,
 and satisfied by whoever posts it.
 
+A new rule also asks for a pull request with one approval, and nobody can approve their own. If you
+work alone, set **How a change lands** to *A pull request, no approval needed*, or nothing will merge.
+
 ## Report your own check
 
 An agent can post its own verdict, as a check run (`POST …/check-runs` with `name` and `head_sha`,
