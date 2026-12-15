@@ -26,7 +26,8 @@ export const MAX_LIMIT = 100;
 
 /**
  * What a cursor wraps: a name key, an id key, or another service's own cursor (repo's merged
- * reads, and each of the Inbox's lists, whose cursors differ in form).
+ * reads, and each of the Inbox's lists, whose cursors differ in form), and the deleted list's
+ * keyset (a deletion's time and id).
  */
 export type CursorKind =
   | "name"
@@ -34,7 +35,8 @@ export type CursorKind =
   | "reads"
   | "threads"
   | "mutes"
-  | "watches";
+  | "watches"
+  | "deleted";
 
 const PREFIX: Readonly<Record<CursorKind, string>> = {
   name: "n",
@@ -43,6 +45,7 @@ const PREFIX: Readonly<Record<CursorKind, string>> = {
   threads: "t",
   mutes: "m",
   watches: "w",
+  deleted: "d",
 };
 
 const invalid = (message: string): HttpError =>

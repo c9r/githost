@@ -20,6 +20,7 @@ import {
   sourceFiles,
   type SourceFile,
 } from "./directory-writers.ts";
+import { configReach, configReachProblems } from "./config-reach.ts";
 import { ISSUERS, makeKeys } from "./keys.ts";
 import {
   secretProblems,
@@ -492,6 +493,25 @@ void it("each directory table has one writer: only its Worker imports the module
       `apps/git/src/b.ts imports ${pkg("d1")}, which only auth and repo may`,
       `apps/mcp/test/g.ts imports ${pkg("d1")}, which only auth and repo may`,
       `packages/lib/src/e.ts imports ${pkg("facts")}, which only repo may`,
+    ],
+  );
+});
+
+void it("config reaches only data: an app's resources.ts, route table and CONFIG_SAFE, and no cloudflare: module", () => {
+  deepStrictEqual(configReachProblems(configReach(ROOT)), []);
+  deepStrictEqual(
+    configReachProblems({
+      modules: [
+        "apps/api/resources.ts",
+        "apps/api/src/routes.ts",
+        "apps/api/src/acceptance/acceptance.ts",
+        "packages/lib/src/route-table.ts",
+      ],
+      outside: ["node:fs", "cloudflare:workers"],
+    }).map((p) => p.split(":")[0]),
+    [
+      "config reaches apps/api/src/acceptance/acceptance.ts",
+      "config reaches cloudflare",
     ],
   );
 });

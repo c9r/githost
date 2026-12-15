@@ -402,6 +402,37 @@ const COLLAB_FIXTURES = {
     },
     match: ["type", "message"],
   } satisfies Fixture<Merge.AutoMergeEnable, Pulls.AutoMerge>,
+  aStrangerCantMerge: {
+    name: "a stranger can read a pull but not merge it, and is told why",
+    method: "PUT",
+    route: "/pulls/:number(\\d+)/merge",
+    path: "/pulls/2/merge",
+    object: personRepo,
+    caller: { kind: "seal", as: "stranger" },
+    body: { method: "merge" },
+    status: 403,
+    answer: {
+      type: "forbidden",
+      message:
+        "merging pull requests needs the write role (you have read) (open a pull request or ask an admin for write access)",
+    },
+    match: ["type"],
+  } satisfies Fixture<Merge.Request, Merge.Done>,
+  aMergeOfAMovedHeadIsRefused: {
+    name: "a merge of a head the merger didn't see is refused, before the engine",
+    method: "PUT",
+    route: "/pulls/:number(\\d+)/merge",
+    path: "/pulls/2/merge",
+    object: personRepo,
+    caller: { kind: "seal", as: "agent" },
+    body: { method: "squash", sha: FOOTER },
+    status: 409,
+    answer: {
+      type: "conflict",
+      message: "Head branch was modified. Review and try the merge again.",
+    },
+    match: ["type", "message"],
+  } satisfies Fixture<Merge.Request, Merge.Done>,
   theOwnerTurnsOffAutoMerge: {
     name: "turning auto-merge off when it's off is a no-op",
     method: "DELETE",

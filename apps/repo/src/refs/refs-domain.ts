@@ -2,7 +2,11 @@
 // `GET /refs?prefix=&after=&limit=` and `GET /refs/counts` (contents:read): web's ref picker and the
 // repository home's counts. Review refs (refs/reviews/*) are the server's and are listed like any.
 //
-// `GET /log`: the ref log, read two ways.
+// `GET /log`: the ref log, read three ways.
+// - `?format=acceptance` (api's `acceptance` seal only): the whole log as the acceptance interface's
+//   JSON array, `[{agent, ref, old, new}]`, oldest first, streamed from this object in pages of
+//   ACCEPTANCE_PAGE rows. One call whatever the log's size, and no lookup per account: each row
+//   names who made it as their seal did (ref_log.login).
 // - `?after=&limit=`, oldest first: acceptance's complete record (api's `acceptance` seal), or a reader
 //   catching up.
 // - `?before=&limit=`, newest first: the API's and web's history (`contents:read`, as the gateway's
@@ -10,6 +14,7 @@
 //
 // `GET /refs/kept` and `POST /refs/kept/:seq/restore`: kept tips (refs-sql.ts), the undo for a
 // deletion or a force push, for RESTORE_WINDOW_DAYS.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import type { OpenedClaims } from "@githost/lib/claims";
 import { requireService } from "@githost/lib/claims";
@@ -24,6 +29,66 @@ import * as RefsOps from "./refs-ops.ts";
 import * as RefsSql from "./refs-sql.ts";
 
 const ACCEPTANCE = { iss: ["api"], purpose: "acceptance" } as const;
+
+/** The built-in acceptance org (the directory's account 1): its agents are named bare. */
+const ACCEPTANCE_ORG_ID = 1;
+/** Rows read and written per pull of the acceptance stream. */
+const ACCEPTANCE_PAGE = 1000;
+
+/** Who made an update, as the acceptance interface names them: an acceptance agent by its bare name. */
+function acceptanceAgent(row: RefsSql.AcceptanceLogRow): string {
+  if (row.login === null) return "";
+  const slash = row.login.indexOf("/");
+  return row.agentOwnerId === ACCEPTANCE_ORG_ID && slash !== -1
+    ? row.login.slice(slash + 1)
+    : row.login;
+}
+
+/**
+ * The whole log as one JSON array, written a page at a time as the reader takes it: up to the last
+ * update when the call began, so a push meanwhile doesn't stretch it.
+ */
+function acceptanceLog(sql: SqlStorage): Response {
+  const upTo = RefsSql.lastLogSeq(sql);
+  const encoder = new TextEncoder();
+  let after = 0;
+  let first = true;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode("["));
+    },
+    pull(controller) {
+      const rows = RefsSql.selectAcceptanceLog(
+        sql,
+        after,
+        upTo,
+        ACCEPTANCE_PAGE,
+      );
+      const parts: string[] = [];
+      for (const row of rows) {
+        parts.push(
+          (first ? "" : ",") +
+            JSON.stringify({
+              agent: acceptanceAgent(row),
+              ref: row.ref,
+              old: row.old,
+              new: row.new,
+            }),
+        );
+        first = false;
+        after = row.seq;
+      }
+      if (parts.length > 0) controller.enqueue(encoder.encode(parts.join("")));
+      if (rows.length < ACCEPTANCE_PAGE) {
+        controller.enqueue(encoder.encode("]"));
+        controller.close();
+      }
+    },
+  });
+  return new Response(body, {
+    headers: { "Content-Type": "application/json" },
+  });
+}
 
 /** A non-negative integer query parameter, `fallback` when absent or empty; 400 otherwise. */
 function intParam(
@@ -82,6 +147,15 @@ async function routeLog(
     });
   if (opened?.claims.kind === "service") requireService(opened, ACCEPTANCE);
   else await can(access, "contents:read");
+  if (routing.url.searchParams.get("format") === "acceptance") {
+    if (opened?.claims.kind !== "service")
+      throw new HttpError({
+        status: 403,
+        type: "service-refused",
+        message: "format=acceptance is the acceptance interface's",
+      });
+    return acceptanceLog(access.context.sql);
+  }
   const q = logQuery(routing.url);
   const items = RefsSql.selectLog(access.context.sql, q);
   const last = items.at(-1);

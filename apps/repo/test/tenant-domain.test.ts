@@ -8,11 +8,12 @@
 // in a few calls.
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import type { DurableObjectState } from "@cloudflare/workers-types";
+import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
+import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { IssuerName, Principal } from "@githost/lib/claims";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
-import type * as Feed from "../src/tenant/feed/feed.ts";
+import * as Feed from "../src/tenant/feed/feed.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import * as ReachSql from "../src/tenant/reach/reach-sql.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
@@ -1167,6 +1168,32 @@ describe("lists", () => {
 
   const names = (l: Listed): unknown[] => l.repos.map((r) => r["name"]);
 
+  it("drops a deleted repository from the lists, and a restore lists it again as itself", async () => {
+    await deliver(tenantName("person"), { kind: "repo", id: 601 }, [
+      { type: "repo/deleted", seq: 2, at: 5000, repoId: 601 },
+    ]);
+    expect(names(await list(as("person"), "limit=100"))).toEqual([
+      "alpha",
+      "charlie",
+      "kiosk",
+    ]);
+    await deliver(tenantName("person"), { kind: "repo", id: 601 }, [
+      {
+        type: "repo/created",
+        seq: 3,
+        at: 9000,
+        repoId: 601,
+        name: "Bravo",
+        ownerId: A.person,
+        visibility: "private",
+        createdAt: 3000,
+      },
+    ]);
+    const byCreated = await list(as("person"), "sort=created&limit=100");
+    const bravo = byCreated.repos.find((r) => r["name"] === "Bravo");
+    expect(bravo?.["createdAt"]).toBe(3000);
+  });
+
   it("orders by name case-insensitively by default, newest first by created, and one owner's alone", async () => {
     expect(names(await list(as("person"), "limit=100"))).toEqual([
       "alpha",
@@ -1744,5 +1771,346 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect((await call(t, "GET", "/feed/agents", as("stranger"))).status).toBe(
       404,
     );
+  });
+});
+
+describe("retention", () => {
+  beforeEach(buildWorld);
+
+  const DAY = 24 * 3600_000;
+  const orgStream = { kind: "repo" as const, id: REPOS.orgRepo };
+
+  /** Run `fn` against the org Tenant's storage, then its alarm with everything due now. */
+  async function inOrg<T>(fn: (sql: SqlStorage) => T): Promise<T> {
+    return runInDurableObject(
+      env.TenantDomain.getByName(tenantName("org")),
+      (_i: unknown, state: DurableObjectState) => fn(state.storage.sql),
+    );
+  }
+
+  async function runDue(): Promise<void> {
+    await runInDurableObject(
+      env.TenantDomain.getByName(tenantName("org")),
+      async (instance: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        await instance.alarm();
+      },
+    );
+  }
+
+  it("queues a prune a day after something prunable arrives, and only one", async () => {
+    const t = tenantName("org");
+    const before = Date.now();
+    await deliver(t, orgStream, [
+      {
+        type: "feed/event",
+        seq: 2,
+        at: before,
+        repoId: REPOS.orgRepo,
+        actorId: A.person,
+        kind: "issues.opened",
+        payload: {},
+        involved: [],
+      },
+      {
+        type: "feed/event",
+        seq: 3,
+        at: before,
+        repoId: REPOS.orgRepo,
+        actorId: A.person,
+        kind: "issues.closed",
+        payload: {},
+        involved: [],
+      },
+    ]);
+    const queued = await inOrg((sql) =>
+      sql
+        .exec<{ type: string; scheduled: number }>(
+          "SELECT type, scheduled FROM actor_queue",
+        )
+        .toArray(),
+    );
+    expect(queued.map((q) => q.type)).toEqual(["retention/prune"]);
+    expect(queued[0]?.scheduled).toBeGreaterThanOrEqual(before + DAY);
+  });
+
+  it("prunes what's older than 90 days, moves the window, and keeps open reviews", async () => {
+    const t = tenantName("org");
+    const old = Date.now() - 100 * DAY;
+    const fresh = Date.now();
+    await deliver(t, orgStream, [
+      {
+        type: "feed/event",
+        seq: 2,
+        at: old,
+        repoId: REPOS.orgRepo,
+        actorId: A.person,
+        kind: "issues.opened",
+        payload: {},
+        involved: [],
+      },
+      {
+        type: "feed/event",
+        seq: 3,
+        at: fresh,
+        repoId: REPOS.orgRepo,
+        actorId: A.person,
+        kind: "issues.closed",
+        payload: {},
+        involved: [],
+      },
+      {
+        type: "review/upsert",
+        seq: 4,
+        at: old,
+        entry: {
+          repoId: REPOS.orgRepo,
+          number: 1,
+          kind: "issue",
+          state: "closed",
+          title: "old and closed",
+          authorId: A.person,
+          involved: [],
+          updatedAt: old,
+        },
+      },
+      {
+        type: "review/upsert",
+        seq: 5,
+        at: old,
+        entry: {
+          repoId: REPOS.orgRepo,
+          number: 2,
+          kind: "issue",
+          state: "open",
+          title: "old and open",
+          authorId: A.person,
+          involved: [],
+          updatedAt: old,
+        },
+      },
+    ]);
+    await runDue();
+    const left = await inOrg((sql) => ({
+      events: sql
+        .exec<{ kind: string }>("SELECT kind FROM feed_events ORDER BY seq")
+        .toArray()
+        .map((r) => r.kind),
+      reviews: sql
+        .exec<{ title: string }>("SELECT title FROM reviews")
+        .toArray()
+        .map((r) => r.title),
+      queued: sql
+        .exec<{ type: string }>("SELECT type FROM actor_queue")
+        .toArray()
+        .map((r) => r.type),
+    }));
+    expect(left).toEqual({
+      events: ["issues.closed"],
+      reviews: ["old and open"],
+      // Something's still held: the next prune is a day away.
+      queued: ["retention/prune"],
+    });
+    const gone = await call(t, "GET", "/feed/events?cursor=2", as("person"));
+    expect(gone.status).toBe(410);
+    expect(
+      (await call(t, "GET", "/feed/events?cursor=3", as("person"))).status,
+    ).toBe(200);
+  });
+
+  it("prunes in bounded steps, each queuing the next, until one comes up short", async () => {
+    const t = tenantName("org");
+    const old = Date.now() - 100 * DAY;
+    // 2,500 old events: three steps of at most 1,000 each, the last short. A trigger records
+    // where each step left the window.
+    await inOrg((sql) => {
+      sql.exec(
+        "CREATE TABLE test_steps (low_seq INTEGER); " +
+          "CREATE TRIGGER test_step_insert AFTER INSERT ON feed_window " +
+          "BEGIN INSERT INTO test_steps VALUES (NEW.low_seq); END; " +
+          "CREATE TRIGGER test_step_update AFTER UPDATE ON feed_window " +
+          "BEGIN INSERT INTO test_steps VALUES (NEW.low_seq); END;",
+      );
+      for (let i = 0; i < 2500; i++)
+        sql.exec(
+          "INSERT INTO feed_events (at, repo_id, actor_id, kind, payload, involved) " +
+            "VALUES (?, ?, ?, 'issues.opened', '{}', '[]')",
+          old,
+          REPOS.orgRepo,
+          A.person,
+        );
+    });
+    await deliver(t, orgStream, [
+      {
+        type: "feed/event",
+        seq: 2,
+        at: Date.now(),
+        repoId: REPOS.orgRepo,
+        actorId: A.person,
+        kind: "issues.closed",
+        payload: {},
+        involved: [],
+      },
+    ]);
+    // The first step can't take more than 1,000; seeing it full, it queues the next for now.
+    await runDue();
+    const after = await inOrg((sql) => ({
+      events: sql
+        .exec<{ n: number }>("SELECT count(*) AS n FROM feed_events")
+        .one().n,
+      steps: sql
+        .exec<{ lowSeq: number }>(
+          "SELECT low_seq AS lowSeq FROM test_steps ORDER BY rowid",
+        )
+        .toArray()
+        .map((r) => r.lowSeq),
+      queued: sql
+        .exec<{ type: string }>("SELECT type FROM actor_queue")
+        .toArray()
+        .map((r) => r.type),
+    }));
+    // The alarm drained the steps it queued, a thousand at a time: all 2,500 old rows went, the
+    // fresh one stays, and only the next day's look is left.
+    expect(after).toEqual({
+      events: 1,
+      steps: [1001, 2001, 2501],
+      queued: ["retention/prune"],
+    });
+  });
+
+  it("keeps an event it couldn't apply, acked past", async () => {
+    const t = tenantName("org");
+    expect(
+      await deliver(t, orgStream, [
+        { type: "repo/renamed", seq: 2, at: 0, repoId: 999, name: "elsewhere" },
+      ]),
+    ).toEqual({ acked: 2, refused: [2] });
+    const rejected = await inOrg((sql) =>
+      sql
+        .exec<{ seq: number; event: string }>("SELECT seq, event FROM rejected")
+        .toArray(),
+    );
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]?.event).toContain('"elsewhere"');
+  });
+});
+
+describe("the fed-views pull, and the reader's signature", () => {
+  beforeEach(buildWorld);
+
+  const t = (): string => tenantName("org");
+
+  /** A pull's signature, epoch and how many rows it carried of its kind. */
+  async function pulled(
+    caller: Caller,
+    query: string,
+  ): Promise<{ sig: string; epoch: number; rows: number }> {
+    const v: unknown = await ok(t(), "GET", "/feed/pull?" + query, caller);
+    if (typeof v !== "object" || v === null) throw new Error("not a pull");
+    const sig: unknown = Reflect.get(v, "sig");
+    const epoch: unknown = Reflect.get(v, "epoch");
+    const kind = new URLSearchParams(query).get("kind") ?? "events";
+    const rows: unknown = Reflect.get(v, kind);
+    if (
+      typeof sig !== "string" ||
+      typeof epoch !== "number" ||
+      !Array.isArray(rows)
+    )
+      throw new Error("not a pull");
+    return { sig, epoch, rows: rows.length };
+  }
+
+  it("signs readers the rule ranks alike with one signature, and others apart", async () => {
+    const member = await pulled(as("member"), "kind=repos");
+    expect(member.rows).toBe(1);
+    expect(member.sig).not.toBe(Feed.NO_SIG);
+    // The org's owner ranks differently: its own signature, still a cacheable one.
+    const owner = await pulled(as("person"), "kind=repos");
+    expect(owner.sig).not.toBe(member.sig);
+    expect(owner.sig).not.toBe(Feed.NO_SIG);
+    // stranger joins as a member: the same inputs, so the same signature.
+    await ok(t(), "POST", "/reach/invitations/1/accept", as("stranger"));
+    expect((await pulled(as("stranger"), "kind=repos")).sig).toBe(member.sig);
+    // member joins a team: its inputs change, and only its signature with them.
+    const team = await ok(t(), "POST", "/reach/teams", as("person"), {
+      slug: "core",
+      name: "Core",
+    });
+    const teamId = String(Reflect.get(Object(team), "teamId"));
+    await ok(
+      t(),
+      "PUT",
+      "/reach/teams/" + teamId + "/members/" + String(A.member),
+      as("person"),
+    );
+    const inTeam = await pulled(as("member"), "kind=repos");
+    expect(inTeam.sig).not.toBe(member.sig);
+    expect((await pulled(as("stranger"), "kind=repos")).sig).toBe(member.sig);
+  });
+
+  it("never signs a page that's the reader's alone", async () => {
+    // A direct grant: an outside collaborator's page is theirs.
+    await ok(
+      t(),
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.stranger),
+      as("person"),
+      { role: "write" },
+    );
+    expect(await pulled(as("stranger"), "kind=repos")).toMatchObject({
+      sig: Feed.NO_SIG,
+      rows: 1,
+    });
+    // The org's own agent: the owner term reads the account itself.
+    expect((await pulled(as("orgAgent"), "kind=repos")).sig).toBe(Feed.NO_SIG);
+    // The reader's own reviews.
+    expect(
+      (await pulled(as("member"), "kind=reviews&filter=involved")).sig,
+    ).toBe(Feed.NO_SIG);
+    expect(
+      (await pulled(as("member"), "kind=reviews&filter=all")).sig,
+    ).not.toBe(Feed.NO_SIG);
+  });
+
+  it("answers the Tenant's epoch, which a rule input's change moves", async () => {
+    const before = await pulled(as("member"), "kind=events");
+    await ok(t(), "PUT", "/reach/base", as("person"), { base: "write" });
+    const after = await pulled(as("member"), "kind=events");
+    expect(after.epoch).toBeGreaterThan(before.epoch);
+    // The base role is an input too: the signature moves with it.
+    expect(after.sig).not.toBe(before.sig);
+  });
+
+  it("pages events as the feed does, and refuses an unknown kind", async () => {
+    await deliver(t(), { kind: "repo", id: REPOS.orgRepo }, [
+      {
+        type: "feed/event",
+        seq: 2,
+        at: 1,
+        repoId: REPOS.orgRepo,
+        actorId: A.person,
+        kind: "push",
+        payload: {},
+        involved: [],
+      },
+    ]);
+    const page: unknown = await ok(
+      t(),
+      "GET",
+      "/feed/pull?kind=events&limit=10",
+      as("member"),
+    );
+    const feed: unknown = await ok(
+      t(),
+      "GET",
+      "/feed/events?limit=10",
+      as("member"),
+    );
+    expect(Reflect.get(Object(page), "events")).toEqual(
+      Reflect.get(Object(feed), "events"),
+    );
+    expect(
+      (await call(t(), "GET", "/feed/pull?kind=teams", as("member"))).status,
+    ).toBe(400);
   });
 });

@@ -19,8 +19,13 @@ interface DirectoryCodeOwners {
 }
 
 interface DirectoryPort {
-  /** The row moves from ready to deleting: the name stays taken until `release`. */
-  markDeleting(repoId: number): Promise<void>;
+  /**
+   * The row moves from ready to deleted (packages/directory markDeleted): hidden from every read but
+   * its owner's deleted list, its name held until `release` or `restore`.
+   */
+  markDeleted(repoId: number): Promise<void>;
+  /** A restore: deleted back to ready under its name (packages/directory restoreRepo). */
+  restore(repoId: number): Promise<void>;
   /** Delete the repository's rows by id, freeing its name. A newer repository under the name is untouched. */
   release(repoId: number): Promise<void>;
   /** A transfer: the row's owner and payer. */
@@ -34,6 +39,12 @@ interface DirectoryPort {
     ownerId: number,
     names: readonly string[],
   ): Promise<DirectoryCodeOwners>;
+  /**
+   * Logins by account id (a person's or an organization's login, an agent's `owner/name`), in one
+   * D1 batch: what a commit's git identity names (MergePath's squash author). An id not found is
+   * left out.
+   */
+  logins(ids: readonly number[]): Promise<ReadonlyMap<number, string>>;
 }
 
 export type { DirectoryPort as Port, DirectoryCodeOwners as CodeOwners };

@@ -15,6 +15,7 @@ import {
   rawToken,
   send,
   sentTo,
+  serviceSeal,
   stubOf,
 } from "./replay.ts";
 import { SERVICE_FIXTURES } from "../fixtures/service.ts";
@@ -108,6 +109,39 @@ describe("making an agent", () => {
     const again = await create("BUILDER");
     expect(again.status).toBe(422);
     expect(field(again.body, "type")).toBe("already_exists");
+  });
+
+  it("is made through a front as the person it acts on, and by no one else", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const through = async (bearer: string): Promise<number> => {
+      const response = await stubOf("person").fetch("https://auth/agents", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + bearer,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          name: "fronted",
+          displayName: null,
+          budget: null,
+          grant: null,
+        }),
+      });
+      await response.body?.cancel();
+      return response.status;
+    };
+    const on = async (as: "person" | "stranger"): Promise<string> =>
+      await serviceSeal("mcp", "agents", {
+        on: await principalSeal(as, "session"),
+      });
+    expect(await through(await on("stranger"))).toBe(403);
+    // A front speaking for the person, rather than on their seal, is no one's.
+    expect(
+      await through(
+        await serviceSeal("api", "agents", { for: ACCOUNTS.person }),
+      ),
+    ).toBe(403);
+    expect(await through(await on("person"))).toBe(201);
   });
 
   it("finishes a construction a retry finds held", async () => {

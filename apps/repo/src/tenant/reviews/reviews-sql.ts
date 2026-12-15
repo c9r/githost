@@ -114,9 +114,32 @@ function reviewsPage(
     .toArray();
 }
 
+/** Prune closed and merged entries last updated before `cutoff`, at most `limit`. How many went. */
+function pruneClosed(sql: SqlStorage, cutoff: number, limit: number): number {
+  return sql
+    .exec(
+      "DELETE FROM reviews WHERE rowid IN (SELECT rowid FROM reviews " +
+        "WHERE updated_at < ? AND state IN ('closed', 'merged') ORDER BY updated_at LIMIT ?) RETURNING number",
+      cutoff,
+      limit,
+    )
+    .toArray().length;
+}
+
+/** Whether any closed or merged entry is held. */
+function anyClosed(sql: SqlStorage): boolean {
+  return (
+    sql
+      .exec("SELECT 1 FROM reviews WHERE state IN ('closed', 'merged') LIMIT 1")
+      .toArray().length > 0
+  );
+}
+
 export type { ReviewKeyset, ReviewRow };
 export {
   reviewsMigrations as migrations,
+  anyClosed,
+  pruneClosed,
   reviewsPage,
   upsertReview,
   removeReview,
