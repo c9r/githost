@@ -4,6 +4,10 @@ import { describe, expect, it } from "vitest";
 import { MADE_ACCOUNT_ID, claimAt, fakeWorld } from "./fakes.ts";
 import { call } from "./http.ts";
 
+/** What POST /api/principals says with a person: how they get in. */
+const SIGN_IN_LINK =
+  'A person makes their own tokens once signed in. Give them a one-time sign-in link: POST /api/admin/signin/links {"login":"octocat"}';
+
 describe("POST /api/orgs", () => {
   it("makes a site administrator's organization with no owner, its bio and its base role, as a restore asks", async () => {
     const w = fakeWorld();
@@ -182,6 +186,7 @@ describe("POST /api/principals", () => {
         type: "User",
         owner: null,
         token: null,
+        message: SIGN_IN_LINK,
       },
     ]);
     expect(w.sent.map((s) => [s.to, s.method, s.path])).toEqual([
@@ -200,14 +205,32 @@ describe("POST /api/principals", () => {
     expect(w.sent[3]?.body).toEqual({ siteAdmin: true });
   });
 
-  it("makes a person's first token unless told not to", async () => {
-    const w = fakeWorld();
-    const r = await call(w, "POST", "/api/principals", {
-      auth: "Bearer " + w.accounts.admin.token,
-      body: { login: "octocat", kind: "user" },
-    });
-    expect(r.body).toMatchObject({ admin: false, token: "ghp_impersonated1" });
-    expect(w.sent.at(-1)).toMatchObject({ method: "POST", path: "/tokens" });
+  it("makes a person in one request without their token, which only they make, and points to their sign-in link", async () => {
+    for (const asked of [{}, { token: true }]) {
+      const w = fakeWorld();
+      const r = await call(w, "POST", "/api/principals", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { login: "octocat", kind: "user", ...asked },
+      });
+      expect([r.status, r.body]).toEqual([
+        201,
+        {
+          name: "octocat",
+          kind: "user",
+          admin: false,
+          id: MADE_ACCOUNT_ID,
+          type: "User",
+          owner: null,
+          token: null,
+          message: SIGN_IN_LINK,
+        },
+      ]);
+      expect(w.sent.map((s) => [s.to, s.method, s.path])).toEqual([
+        ["auth", "POST", "/service/credentials/verify"],
+        ["auth", "GET", "/service/site-admin"],
+        ["auth", "POST", "/service/accounts"],
+      ]);
+    }
   });
 
   it("rebuilds an agent at its owner with S(api, admin), its creator and its grant to come", async () => {

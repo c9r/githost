@@ -30,8 +30,7 @@ import {
   type ToolContext,
   type ToolResult,
 } from "./tool.ts";
-
-const INBOX_PURPOSE = "inbox";
+import { INBOX_PURPOSE } from "./collab-kit.ts";
 
 /** `notifications`' page and `watches`', as the gateway's were. */
 const THREADS_PAGE = 50;

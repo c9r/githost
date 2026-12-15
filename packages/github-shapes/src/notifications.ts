@@ -99,9 +99,9 @@ function actorOf<R>(t: ThreadFacts, s: ThreadShaping<R>): ThreadActor | null {
   if (t.actor === null) return null;
   const a = s.people(t.actor.accountId);
   if (a === undefined) return null;
-  const owner =
-    t.actor.ownerId === null ? undefined : s.people(t.actor.ownerId);
-  return owner === undefined
+  // The Inbox may not know an agent's owner; the agent's own name comes with one.
+  const owner = t.actor.ownerId === null ? a.owner : s.people(t.actor.ownerId);
+  return owner === undefined || owner === null
     ? { login: a.login, type: t.actor.kind }
     : { login: a.login, type: t.actor.kind, owner: owner.login };
 }

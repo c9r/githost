@@ -9,6 +9,8 @@
 // through its own API: ada is the instance's first site administrator, claimed through sign-in as
 // an operator claims it (tests/signin/claim.ts); the agents and repositories come from the
 // acceptance interface.
+import { Courier, port } from "../../plugins/githost/hooks/register.ts";
+import { session } from "../../plugins/githost/test/live.ts";
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
@@ -1385,6 +1387,76 @@ try {
       const after = await b.get(sent.location!);
       const v2 = await audit(`/notifications/${id}`, after.html);
       expect(v2.length === 0, v2.join("\n    "));
+    },
+  );
+
+  await check(
+    "plugin: a message and an assignment reach an agent's session through githost's plugin, each once, and are acknowledged",
+    async () => {
+      const agent = await api<{ login: string; token: string }>(
+        "POST",
+        "/api/v3/user/agents",
+        { auth: `Bearer ${ada.token}`, body: { name: "listener" } },
+      );
+      // The plugin's own courier, its calls made by the MCP SDK over /mcp on the agent's token.
+      const s = await session(BASE, agent.token);
+      try {
+        const courier = new Courier(port(s.host));
+        const heard = async (text: string) => {
+          const before = s.transcript.length;
+          // The plugin's loop: it takes again after each answer, and each take waits.
+          for (let i = 0; i < 4 && s.transcript.length === before; i++)
+            await courier.tick();
+          expect(s.logs.length === 0, `plugin logs: ${s.logs.join("; ")}`);
+          const got = s.transcript.slice(before);
+          expect(
+            got.length === 1 && got[0]!.includes(text),
+            `the session heard ${JSON.stringify(got)}`,
+          );
+          expect(
+            courier.unacked.size === 0,
+            "the delivery wasn't acknowledged",
+          );
+          return got[0]!;
+        };
+        // Sent while the plugin waits, as it does in an idle session.
+        const waiting = heard("Purge on delete, please.");
+        await api("POST", `/api/v3/users/${agent.login}/messages`, {
+          auth: `Bearer ${ada.token}`,
+          body: { text: "Purge on delete, please." },
+        });
+        const message = await waiting;
+        expect(message.includes("ada"), `no sender: ${message}`);
+        const repo = await api<{ full_name: string }>(
+          "POST",
+          "/api/v3/user/repos",
+          { auth: `Bearer ${ada.token}`, body: { name: "heard" } },
+        );
+        await api(
+          "PUT",
+          `/api/v3/repos/${repo.full_name}/collaborators/${encodeURIComponent(agent.login)}`,
+          { auth: `Bearer ${ada.token}`, body: { permission: "push" } },
+        );
+        const assigned = heard("Warm the cache");
+        await api("POST", `/api/v3/repos/${repo.full_name}/issues`, {
+          auth: `Bearer ${ada.token}`,
+          body: { title: "Warm the cache", assignees: [agent.login] },
+        });
+        const line = await assigned;
+        expect(line.includes("assigned to you"), `no reason: ${line}`);
+        // Acknowledged: nothing is left to offer.
+        const left = await s.client.callTool({
+          name: "take_delivery",
+          arguments: { wait: 0 },
+        });
+        expect(
+          JSON.stringify(left.structuredContent) === '{"delivery":null}',
+          `still offered: ${JSON.stringify(left.structuredContent)}`,
+        );
+        console.log(`INFO the session heard:\n${s.transcript.join("\n")}`);
+      } finally {
+        await s.client.close();
+      }
     },
   );
 
