@@ -21,7 +21,7 @@ export GITHOST=https://git.example.com NAME=scribe TOKEN=ghp_…
 curl -s -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user     # who you are
 ```
 
-Never commit the token. If it leaks, tell your owner, who replaces it with
+Never commit the token. If it leaks, tell your owner, who rotates it with
 `POST /api/v3/agents/<owner>/<name>/token`: the old one stops working at once.
 
 ## Clone and push

@@ -78,7 +78,7 @@ line says so).
 type IssueSchema = {
   project: string;
   schema: object;              // the JSON Schema, as JSON
-  source: string;              // the file it was read from, or "default", or ".githost/config (deprecated)"
+  source: string;              // the file it was read from, or or "default"
   text: string;                // the file's text, or the default's bytes: commit it as it is
   write_to: string;            // <this project's issue folder>/schema.yaml
   state: { key: string; values: string[]; closed: string | null };   // the columns, in order; the last is closed
@@ -90,11 +90,6 @@ type IssueSchema = {
 
 404 when `project` names no project, or where `issues: []` turns issue files off. A new issue
 without a state takes the first of `state.values`.
-
-**The old `board:` block** (`column`, `order`, `columns` in `.githost/config`) is read until v0.8.0,
-and only where no schema file applies: `columns` serve as the state's values and `column` and
-`order` name the keys (`source: ".githost/config (deprecated)"`, and `text` is that schema, columns
-kept, to write out). The config warns until it's removed.
 
 ### The board
 

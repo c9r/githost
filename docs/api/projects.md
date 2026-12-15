@@ -98,12 +98,10 @@ after the push's pass, a second or two later. 409 when the folder already holds 
 403 without write or where a path grant doesn't reach the file, 422 on a protected default branch,
 or where `status: []` turns status files off. Subrequests: `authorize`, one Repo DO read, one commit.
 
-## The old routes, until v0.9.0
-`GET /api/repos/:owner/:repo/record[?project=<path>]` answers the `Record` below (a `ProjectPage` with the
-root's branches), now for every repository; `GET …/projects?path=` and `GET …/branches` replace
-it. `record/board`, `record/schema` and `record/counts` are `…/board`, `…/issues/schema` and
-`…/issues/counts`, and `record/conversation?path=` is `…/conversations/file:<path>`. Each old route
-answers as before, at the same cost, until v0.9.0.
+## `GET /api/repos/:owner/:repo/record[?project=<path>][&brief=true]`
+Readers of the repository. The `Record` below: a `ProjectPage` with the root's branches. `project`
+asks for a project's page instead of the root's, and `brief=true` for the top of it
+([what `brief` keeps](mcp.md#protocol)). 404 when `project` names no project.
 
 ```ts
 type Who = { login: string | null; name: string; email: string; kind: "agent" | "user" | "unknown"; owner: string | null };
