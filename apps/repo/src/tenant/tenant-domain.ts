@@ -56,6 +56,7 @@ import {
   type MemberRole,
   type MembersAnswer,
   type RepoTeamsAnswer,
+  type TeamReposAnswer,
   type TeamNamedAnswer,
   type TeamsAnswer,
   type Role,
@@ -992,6 +993,26 @@ class TenantDomain extends DurableObject<Env> {
         const team = ReachOps.teamBySlug(context, params["slug"] ?? "");
         ReachOps.removeTeamGrant(access, team.teamId, param(params, "repoId"));
         return noContent();
+      }
+      case "GET /reach/team-slugs/:slug/repos": {
+        // Members only: anyone else gets the 404 an unknown slug gets.
+        TenantAuth.requireInside(access);
+        const team = ReachSql.selectTeamBySlug(context.sql, params.slug ?? "");
+        if (team === undefined) return notFound();
+        const limit = limitParam(url, PAGE);
+        const repos = ReachSql.teamRepos(
+          context.sql,
+          team.teamId,
+          intParam(url, "after", 0),
+          limit,
+        );
+        const last = repos.at(-1);
+        const answer: TeamReposAnswer = {
+          repos,
+          next:
+            repos.length === limit && last !== undefined ? last.repoId : null,
+        };
+        return json(answer);
       }
       case "GET /reach/repos/:repoId/teams": {
         const repoId = param(params, "repoId");

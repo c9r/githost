@@ -983,6 +983,26 @@ async function deleteTenantTeamGrantBySlug(
   await callTenant(access, ref, "DELETE", slugGrantPath(slug, repoId));
 }
 
+/** `GET /reach/team-slugs/:slug/repos` (inside the org): a team's repositories, a page by id. */
+async function listTenantTeamRepos(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  slug: string,
+  q: Reach.PageQuery,
+): Promise<Reach.TeamReposAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/team-slugs/" +
+        seg(slug) +
+        "/repos" +
+        query({ after: q.after, limit: q.limit }),
+    )
+  ).json<Reach.TeamReposAnswer>();
+}
+
 /** `GET /reach/repos/:repoId/teams` (a repository maintainer): a page by team id. */
 async function listTenantRepoTeams(
   access: Tenant.DomainAccess,
@@ -1008,6 +1028,7 @@ export {
   listTenantTeamMembers as teamMembers,
   tenantTeamNamed as teamNamed,
   listTenantRepoTeams as repoTeams,
+  listTenantTeamRepos as teamRepos,
   getTenantTeamGrantBySlug as teamGrantBySlug,
   putTenantTeamGrantBySlug as putTeamGrantBySlug,
   deleteTenantTeamGrantBySlug as deleteTeamGrantBySlug,

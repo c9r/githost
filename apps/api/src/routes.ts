@@ -454,6 +454,96 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/orgs/:org",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2 + 4,
+    summary:
+      "{default_repository_permission: none|read|write|admin} (owners; other fields 422): org-v3 patchOrg (≤6: the org from the directory, the Tenant's PUT /reach/base on the caller's seal, then rest getOrg's 4 for the answer).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/plan",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The org's plan and this month's usage (billing.md), for those auth's reader rule lets read it (others, and plans off, 404): org-v3 getOrgPlan (≤2: the org from the directory, auth's GET /plan/usage on the caller's seal).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/orgs/:org/memberships/:username",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{role: member|admin} (owners): the membership, `pending` while it's an invitation to accept, `active` for a role changed: org-v3 putMembership (≤2: the org and the user or agent in one directory batch, the Tenant's PUT /reach/members/:id).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/orgs/:org/members/:username",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "204 (owners; a member for themselves; their team memberships go too): org-v3 deleteMember (≤2: one directory batch, the Tenant's DELETE /reach/members/:id; 409 for the last owner).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/orgs/:org/memberships/:username",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "As DELETE /orgs/:org/members/:username: org-v3 deleteMember (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/orgs/:org/teams",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name} (owners): 201 the team, its slug from the name; a taken name 422 already_exists: org-v3 postTeam (≤2: the org from the directory, the Tenant's POST /reach/teams).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/orgs/:org/teams/:team_slug/memberships/:username",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "(owners) `{role: member, state: active}`; someone not the org's member 422 with how to add them: org-v3 putTeamMembership (≤3: one directory batch, the Tenant's teamsWhich, its PUT /reach/teams/:id/members/:id).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/orgs/:org/teams/:team_slug/memberships/:username",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "204 (owners): org-v3 deleteTeamMembership (≤3: one directory batch, the Tenant's teamsWhich, its DELETE).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/teams/:team_slug/repos",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The team's repositories by id, each a repository with the team's role in `permissions` and `role_name`, Link-paged; members only (others 404), anonymous 401: rest orgTeamRepos (≤2: the org from the directory, the Tenant's GET /reach/team-slugs/:slug/repos).",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/orgs/:org/agents/:name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{rate_limit: {core?, graphql?} | null} (the org's owners, or a site administrator; up to the defaults, 422 past them): {login, rate_limit}: org-v3 patchOrgAgent (≤2: the agent from the directory, auth's PUT /rate on the caller's seal).",
+  },
+  {
+    aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo",
     accepts: [raw, anonymous],

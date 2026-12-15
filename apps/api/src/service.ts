@@ -38,6 +38,7 @@ import * as InstanceOps from "./rest/instance-ops.ts";
 import * as PushHooksOps from "./rest/pushhooks-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as OrgPeopleOps from "./rest/org-people-ops.ts";
+import * as OrgV3Ops from "./rest/org-v3-ops.ts";
 import * as RepoTeamGrantOps from "./rest/repo-team-grant-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
@@ -490,7 +491,13 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   if (s.length === 2 && a === "user" && b === "orgs")
     return await get(() => RestOps.getViewerOrgs(call));
   if (a === "orgs" && b !== undefined) {
-    if (s.length === 2) return await get(() => RestOps.getOrg(call, b));
+    const method = routing.request.method;
+    if (s.length === 2)
+      return method === "PATCH"
+        ? await OrgV3Ops.patchOrg(call, b)
+        : await get(() => RestOps.getOrg(call, b));
+    if (s.length === 3 && c === "plan")
+      return await get(() => OrgV3Ops.getOrgPlan(call, b));
     if (s.length === 3 && c === "repos")
       return routing.request.method === "POST"
         ? await ReposOps.postOrgRepo(call, b)
@@ -498,12 +505,28 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     if (s.length === 3 && c === "members")
       return await get(() => RestOps.getOrgMembers(call, b));
     if (s.length === 3 && c === "teams")
-      return await get(() => RestOps.getOrgTeams(call, b));
+      return method === "POST"
+        ? await OrgV3Ops.postTeam(call, b)
+        : await get(() => RestOps.getOrgTeams(call, b));
     const d = s[3];
-    if (s.length === 4 && c === "members" && d !== undefined)
-      return await get(() => RestOps.getOrgMember(call, b, d));
-    if (s.length === 4 && c === "memberships" && d !== undefined)
-      return await get(() => RestOps.getOrgMembership(call, b, d));
+    if (
+      s.length === 4 &&
+      (c === "members" || c === "memberships") &&
+      d !== undefined
+    ) {
+      if (method === "DELETE") return await OrgV3Ops.deleteMember(call, b, d);
+      if (method === "PUT" && c === "memberships")
+        return await OrgV3Ops.putMembership(call, b, d);
+      return await get(() =>
+        c === "members"
+          ? RestOps.getOrgMember(call, b, d)
+          : RestOps.getOrgMembership(call, b, d),
+      );
+    }
+    if (s.length === 4 && c === "agents" && d !== undefined)
+      return method === "PATCH"
+        ? await OrgV3Ops.patchOrgAgent(call, b, d)
+        : notAllowed();
     if (c === "teams" && d !== undefined) {
       const e = s[4];
       const f = s[5];
@@ -511,8 +534,14 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         return await get(() => RestOps.getOrgTeam(call, b, d));
       if (s.length === 5 && e === "members")
         return await get(() => RestOps.getOrgTeamMembers(call, b, d));
+      if (s.length === 5 && e === "repos")
+        return await get(() => OrgV3Ops.getTeamRepos(call, b, d));
       if (s.length === 6 && e === "memberships" && f !== undefined)
-        return await get(() => RestOps.getOrgTeamMembership(call, b, d, f));
+        return method === "DELETE"
+          ? await OrgV3Ops.deleteTeamMembership(call, b, d, f)
+          : method === "PUT"
+            ? await OrgV3Ops.putTeamMembership(call, b, d, f)
+            : await get(() => RestOps.getOrgTeamMembership(call, b, d, f));
     }
     const [, , , slug, repos, o, r] = s;
     if (

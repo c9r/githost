@@ -341,6 +341,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "GET",
+    path: "/reach/team-slugs/:slug/repos",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "A team's repositories by id (?after=<repoId>&limit= ≤100), each with its facts and the team's role (api's GET /orgs/:org/teams/:team_slug/repos). A principal inside only: anyone else, and an unknown slug, 404.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
     path: "/reach/repos/:repoId/teams",
     accepts: [principal],
     subrequests: 1,

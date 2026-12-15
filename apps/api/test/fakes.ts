@@ -766,7 +766,16 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
     return {
       status: 200,
       body: {
+        accountId: id,
         plan: { name: "team", label: "Team", description: null, price: null },
+        period: "2026-12",
+        periodStart: Date.UTC(2026, 11, 1),
+        periodEnd: Date.UTC(2027, 0, 1),
+        ciMinutes: { used: 412, included: 500, refusedAt: 550 },
+        storage: { bytes: 2048, included: null, refusedAt: null },
+        repositories: { included: null },
+        agents: { count: 2, included: null },
+        warnings: [],
         assignment: {
           plan: "team",
           source: "stripe",
@@ -1471,12 +1480,47 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         members: 0,
       },
     };
+  // GitHub's PUT /orgs/:org/memberships/:username: an invitation for someone not yet a member.
+  const put = /^\/reach\/members\/(\d+)$/.exec(s.path);
+  if (s.method === "PUT" && put !== null)
+    return {
+      status: 200,
+      body: {
+        accountId: Number(put[1]),
+        role: field(s.body, "role"),
+        state: "pending",
+      },
+    };
+  if (s.method === "GET" && s.path.startsWith("/reach/team-slugs/core/repos"))
+    return {
+      status: 200,
+      body: {
+        repos: [
+          {
+            repoId: 501,
+            name: "pin",
+            visibility: "private",
+            description: null,
+            defaultBranch: "main",
+            createdAt: 1_700_000_000_000,
+            updatedAt: 1_700_000_000_000,
+            pushedAt: null,
+            role: "write",
+          },
+        ],
+        next: 501,
+      },
+    };
   if (s.method === "GET" && s.path.startsWith("/reach/teams/7/members"))
     return { status: 200, body: { accountIds: [101], next: null } };
   // A team's grant on the org's repository pin (501): B-13.
   if (s.method === "PUT" && s.path === "/reach/teams/7/grants/501")
     return { status: 204, body: null };
+  if (s.method === "DELETE" && /^\/reach\/members\/\d+$/.test(s.path))
+    return { status: 204, body: null };
   const member = /^\/reach\/teams\/7\/members\/(\d+)$/.exec(s.path);
+  if (s.method === "DELETE" && member !== null)
+    return { status: 204, body: null };
   if (s.method === "PUT" && member !== null)
     return Number(member[1]) === 101
       ? { status: 204, body: null }
@@ -2787,6 +2831,8 @@ const DIRECTORY = {
     { id: 2 ** 40 + 1, owner_id: 2, name: "w" },
     { id: 2 ** 40 + 2, owner_id: 2, name: "r" },
     { id: 2 ** 40 + 1025, owner_id: 101, name: "scout" },
+    // The acceptance org's own agent: its owners set its caps.
+    { id: 2 ** 40 + 2049, owner_id: 1, name: "deployer" },
   ],
   repos: [{ id: 501, owner_id: 1, name: "pin" }],
 } as const;

@@ -17,7 +17,7 @@ import {
   teamShape,
   type OrgStanding,
 } from "@githost/github-shapes/orgs";
-import type { repoListShape } from "@githost/github-shapes/repos";
+import { repoListShape } from "@githost/github-shapes/repos";
 import { simpleUser } from "@githost/github-shapes/users";
 import {
   get as getTenant,
@@ -25,11 +25,12 @@ import {
   membersWhich,
   teamMembers as tenantTeamMembers,
   teamNamed,
+  teamRepos as tenantTeamRepos,
   teams as tenantTeams,
   viewSources,
 } from "@githost/repo/tenant";
 import type { Deps } from "./deps.ts";
-import { namesOf, notFound, orgNamed, signedIn } from "./names.ts";
+import { cloneUrl, namesOf, notFound, orgNamed, signedIn } from "./names.ts";
 import {
   cursorOf,
   emptyPage,
@@ -53,6 +54,7 @@ export const BOUNDS = {
   orgTeam: 3,
   orgTeamMembers: 5,
   orgTeamMembership: 3,
+  orgTeamRepos: 2,
 } as const;
 
 /**
@@ -432,4 +434,55 @@ export async function orgTeamMembership(
   );
   if (onTeam !== true) throw notFound();
   return teamMembershipShape(deps.origin, org.login, slug, person.login);
+}
+
+/**
+ * `GET /orgs/:org/teams/:team_slug/repos`: the team's repositories by id, each with the team's role
+ * in `permissions` and `role_name`; members only (the Tenant answers anyone else, and an unknown
+ * team, 404; anonymous 401). A token limited to some repositories (`only`) lists those alone, as
+ * every list does. Calls: directory accountByLogin, Tenant teamRepos (2).
+ */
+export async function orgTeamRepos(
+  deps: Deps,
+  orgLogin: string,
+  slug: string,
+  q: PageQuery,
+  only: readonly number[] | "all",
+): Promise<Page<ReturnType<typeof repoListShape>>> {
+  signedIn(deps);
+  const limit = limitOf(q);
+  const after = idKeyOf(q);
+  if (!TEAM_SLUG.test(slug)) throw notFound();
+  const org = await orgNamed(deps, orgLogin);
+  const answer = await tenantTeamRepos(
+    deps.tenant,
+    { tenantId: org.id },
+    slug,
+    { after, limit },
+  );
+  const owner = { id: org.id, login: org.login, type: org.type };
+  return {
+    items: answer.repos
+      .filter((r) => only === "all" || only.includes(r.repoId))
+      .map((r) =>
+        repoListShape(
+          {
+            repoId: r.repoId,
+            name: r.name,
+            visibility:
+              r.visibility === "public" || r.visibility === "internal"
+                ? r.visibility
+                : "private",
+            createdAt: r.createdAt,
+            role: r.role,
+          },
+          {
+            origin: deps.origin,
+            owner,
+            cloneUrl: cloneUrl(deps.origin, org.login, r.name),
+          },
+        ),
+      ),
+    next: answer.next === null ? null : cursorOf("id", answer.next),
+  };
 }

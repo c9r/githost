@@ -1,0 +1,448 @@
+// An organization's writes and owner reads at GitHub's paths (docs/api/v3.md "Organizations",
+// billing.md, rate-limits.md), as main's gateway answered them (api/v3-orgs.ts), so gh and Octokit
+// callers keep working:
+//
+//   PATCH  /orgs/:org {default_repository_permission}       → the org            (owners)
+//   PUT    /orgs/:org/memberships/:username {role}          → the membership     (owners)
+//   DELETE /orgs/:org/members/:username, /memberships/:u    → 204                (owners; self)
+//   POST   /orgs/:org/teams {name}                          → 201 the team       (owners)
+//   DELETE /orgs/:org/teams/:team_slug/memberships/:u       → 204                (owners)
+//   GET    /orgs/:org/teams/:team_slug/repos                → the team's repos   (members)
+//   GET    /orgs/:org/plan                                  → plan and usage     (members)
+//   PATCH  /orgs/:org/agents/:name {rate_limit}             → {login, rate_limit} (owners)
+//
+// Each is the caller's own seal at the Domain that decides: the org's Tenant for membership and
+// teams (an owner, a member for themselves leaving; anyone outside 404), auth's Account for the
+// plan (its reader rule) and an agent's caps (its person owner, its org's owners, a site
+// administrator). api resolves names in one directory read and shapes GitHub's answer.
+//
+// Subrequests beyond the caller's (routes.ts adds CALLER_CALLS) are each function's BOUNDS.
+
+import { getPlanUsage } from "@githost/auth/plan-client";
+import type * as Plan from "@githost/auth/plan";
+import { setRateCaps } from "@githost/auth/ratelimit-client";
+import {
+  accountsByLoginsQuery,
+  agentsByLoginsQuery,
+  batch,
+} from "@githost/directory/read";
+import {
+  orgMembershipShape,
+  teamMembershipShape,
+  teamShape,
+} from "@githost/github-shapes/orgs";
+import type { Account } from "@githost/github-shapes/users";
+import { HttpError } from "@githost/lib/http-error";
+import type { Deps } from "@githost/rest/deps";
+import { orgNamed } from "@githost/rest/names";
+import * as Orgs from "@githost/rest/orgs";
+import * as TenantClient from "@githost/repo/tenant";
+import {
+  READ_METER,
+  WRITE_METER,
+  bodyOf,
+  callerOf,
+  depsFor,
+  depsOf,
+  type RestCall,
+} from "./rest-ops.ts";
+import { json, pageQueryOf, pageResponse } from "./rest-http.ts";
+
+/** Each route's subrequests beyond the caller's. */
+const BOUNDS = {
+  patchOrg: 2 + Orgs.BOUNDS.getOrg,
+  putMembership: 2,
+  deleteMember: 2,
+  postTeam: 2,
+  deleteTeamMembership: 3,
+  putTeamMembership: 3,
+  teamRepos: Orgs.BOUNDS.orgTeamRepos,
+  orgPlan: 2,
+  patchOrgAgent: 2,
+} as const;
+
+/** The longest login asked for: an agent's `owner/name` at its longest. */
+const MAX_LOGIN = 100;
+/** A team's slug as the Tenant keeps it. */
+const TEAM_SLUG = /^[a-z0-9][a-z0-9-]{0,99}$/;
+
+const notFound = (): never => {
+  throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+};
+
+/** GitHub's 422. */
+const unprocessable = (message: string): never => {
+  throw new HttpError({ status: 422, type: "validation", message });
+};
+
+/**
+ * The org and a user or agent by login, in one directory batch (the accounts and the agents
+ * queries): 404 for no such organization; `person` undefined for no such user or agent.
+ */
+async function orgAndPerson(
+  deps: Deps,
+  orgLogin: string,
+  login: string,
+): Promise<{
+  readonly org: Account;
+  readonly person: Account | undefined;
+}> {
+  if (orgLogin === "" || orgLogin.length > MAX_LOGIN) return notFound();
+  const asked = login.length <= MAX_LOGIN ? login : "";
+  const [accounts, agents] = await batch(deps.directory, [
+    accountsByLoginsQuery(asked.includes("/") ? [orgLogin] : [orgLogin, asked]),
+    agentsByLoginsQuery(asked.includes("/") ? [asked] : []),
+  ] as const);
+  const org = accounts.find((a) => a.asked === orgLogin.toLowerCase());
+  if (org === undefined || org.type !== "Organization") return notFound();
+  const user = accounts.find(
+    (a) =>
+      a.asked === asked.toLowerCase() &&
+      a.type === "User" &&
+      a.retired_at === null,
+  );
+  const agent = agents[0];
+  const person: Account | undefined =
+    user !== undefined
+      ? { id: user.id, login: user.login, type: "User" }
+      : agent !== undefined
+        ? {
+            id: agent.id,
+            login: agent.owner + "/" + agent.name,
+            type: "Bot",
+          }
+        : undefined;
+  return {
+    org: { id: org.id, login: org.login, type: "Organization" },
+    person,
+  };
+}
+
+/** `none`, `read`, `write` or `admin`: the base role every member has on every org repository. */
+function baseOf(v: unknown): TenantClient.Reach.Role | null {
+  if (v === "none") return null;
+  if (v === "read" || v === "write" || v === "admin") return v;
+  return unprocessable(
+    "default_repository_permission must be none, read, write or admin",
+  );
+}
+
+/** @route PATCH /api/v3/orgs/:org */
+async function patchOrg(call: RestCall, login: string): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  const body = await bodyOf(call.request);
+  const unknown = Object.keys(body).filter(
+    (k) => k !== "default_repository_permission",
+  );
+  if (unknown.length > 0)
+    unprocessable("unsupported fields: " + unknown.join(", "));
+  const org = await orgNamed(deps, login);
+  if ("default_repository_permission" in body)
+    await TenantClient.putBase(
+      deps.tenant,
+      { tenantId: org.id },
+      { base: baseOf(body["default_repository_permission"]) },
+    );
+  return json(await Orgs.getOrg(deps, org.login));
+}
+
+/** @route PUT /api/v3/orgs/:org/memberships/:username */
+async function putMembership(
+  call: RestCall,
+  orgLogin: string,
+  login: string,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  const body = await bodyOf(call.request);
+  const r = body["role"];
+  const role =
+    r === undefined || r === "member"
+      ? "member"
+      : r === "admin"
+        ? "owner"
+        : unprocessable("role must be member or admin");
+  const { org, person } = await orgAndPerson(deps, orgLogin, login);
+  if (person === undefined) return notFound();
+  const m = await TenantClient.putMember(
+    deps.tenant,
+    { tenantId: org.id },
+    person.id,
+    { role },
+  );
+  return json({
+    ...orgMembershipShape(deps.origin, org, person, m.role),
+    // An invitation to accept until they do (GitHub's `pending`); active when they joined at once.
+    state: m.state,
+  });
+}
+
+/** @route DELETE /api/v3/orgs/:org/members/:username, /api/v3/orgs/:org/memberships/:username */
+async function deleteMember(
+  call: RestCall,
+  orgLogin: string,
+  login: string,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  const { org, person } = await orgAndPerson(deps, orgLogin, login);
+  if (person === undefined) return notFound();
+  await TenantClient.deleteMember(deps.tenant, { tenantId: org.id }, person.id);
+  return new Response(null, { status: 204 });
+}
+
+/** main's slugify: lowercase, every run of other characters one dash, none at the ends. */
+const slugify = (name: string): string =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, MAX_LOGIN);
+
+/** @route POST /api/v3/orgs/:org/teams */
+async function postTeam(call: RestCall, orgLogin: string): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  const body = await bodyOf(call.request);
+  const raw = body["name"];
+  const name =
+    typeof raw === "string" && raw.trim() !== "" && raw.length <= MAX_LOGIN
+      ? raw.trim()
+      : unprocessable("name is required");
+  const slug = slugify(name);
+  if (!TEAM_SLUG.test(slug))
+    unprocessable("name must contain a letter or digit");
+  const org = await orgNamed(deps, orgLogin);
+  try {
+    const made = await TenantClient.createTeam(
+      deps.tenant,
+      { tenantId: org.id },
+      { slug, name },
+    );
+    return json(
+      teamShape(deps.origin, org, {
+        id: made.teamId,
+        slug: made.slug,
+        name: made.name,
+        members: made.members,
+      }),
+      201,
+    );
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 409)
+      return unprocessable(error.message);
+    throw error;
+  }
+}
+
+/**
+ * The org, the person and the team `slug` names there (Tenant teamsWhich, which answers 404 to
+ * anyone outside the org): one directory batch and one Tenant read. 404 for no such team.
+ */
+async function teamAndPerson(
+  deps: Deps,
+  orgLogin: string,
+  slug: string,
+  login: string,
+): Promise<{
+  readonly org: Account;
+  readonly person: Account | undefined;
+  readonly teamId: number;
+}> {
+  if (!TEAM_SLUG.test(slug)) return notFound();
+  const { org, person } = await orgAndPerson(deps, orgLogin, login);
+  const { teams } = await TenantClient.teamsWhich(
+    deps.tenant,
+    { tenantId: org.id },
+    { slugs: [slug] },
+  );
+  const team = teams.find((t) => t.slug === slug);
+  if (team === undefined) return notFound();
+  return { org, person, teamId: team.teamId };
+}
+
+/** @route PUT /api/v3/orgs/:org/teams/:team_slug/memberships/:username */
+async function putTeamMembership(
+  call: RestCall,
+  orgLogin: string,
+  slug: string,
+  login: string,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  const { org, person, teamId } = await teamAndPerson(
+    deps,
+    orgLogin,
+    slug,
+    login,
+  );
+  const notMember = (): never =>
+    unprocessable(
+      login +
+        " is not a member of " +
+        org.login +
+        ": add them first with PUT /orgs/" +
+        org.login +
+        "/memberships/" +
+        login,
+    );
+  if (person === undefined) return notMember();
+  try {
+    await TenantClient.putTeamMember(
+      deps.tenant,
+      { tenantId: org.id },
+      teamId,
+      person.id,
+    );
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 422) return notMember();
+    throw error;
+  }
+  return json(teamMembershipShape(deps.origin, org.login, slug, person.login));
+}
+
+/** @route DELETE /api/v3/orgs/:org/teams/:team_slug/memberships/:username */
+async function deleteTeamMembership(
+  call: RestCall,
+  orgLogin: string,
+  slug: string,
+  login: string,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  const { org, person, teamId } = await teamAndPerson(
+    deps,
+    orgLogin,
+    slug,
+    login,
+  );
+  if (person === undefined) return notFound();
+  await TenantClient.deleteTeamMember(
+    deps.tenant,
+    { tenantId: org.id },
+    teamId,
+    person.id,
+  );
+  return new Response(null, { status: 204 });
+}
+
+/** @route GET /api/v3/orgs/:org/teams/:team_slug/repos */
+async function getTeamRepos(
+  call: RestCall,
+  orgLogin: string,
+  slug: string,
+): Promise<Response> {
+  const caller = await callerOf(call, READ_METER);
+  const deps = await depsFor(call, caller);
+  const page = await Orgs.orgTeamRepos(
+    deps,
+    orgLogin,
+    slug,
+    pageQueryOf(call.url),
+    caller.principal?.token?.repos ?? "all",
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+/** billing.md's plan JSON. */
+function planJson(account: string, u: Plan.Usage) {
+  return {
+    account,
+    plan: u.plan,
+    period: {
+      name: u.period,
+      start: iso(u.periodStart),
+      end: iso(u.periodEnd),
+    },
+    ci_minutes: {
+      used: u.ciMinutes.used,
+      included: u.ciMinutes.included,
+      refused_at: u.ciMinutes.refusedAt,
+    },
+    storage: {
+      used_bytes: u.storage.bytes,
+      included_bytes: u.storage.included,
+      refused_at_bytes: u.storage.refusedAt,
+    },
+    repositories: u.repositories,
+    agents: u.agents,
+    warnings: u.warnings.map((w) => ({
+      code: w.code,
+      level: w.level,
+      message: w.message,
+    })),
+  };
+}
+
+/** @route GET /api/v3/orgs/:org/plan */
+async function getOrgPlan(call: RestCall, orgLogin: string): Promise<Response> {
+  const deps = await depsOf(call);
+  if (deps.viewer === undefined) return notFound();
+  const org = await orgNamed(deps, orgLogin);
+  try {
+    const usage = await getPlanUsage(deps.auth, { accountId: org.id });
+    return json(planJson(org.login, usage));
+  } catch (error) {
+    // auth's reader rule refuses anyone else; billing.md answers them as for no plan at all.
+    if (error instanceof HttpError && error.status === 403) return notFound();
+    throw error;
+  }
+}
+
+/** A cap an owner sets: a positive whole number, or null for the default. */
+function capOf(v: unknown, name: string): number | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v === "number" && Number.isSafeInteger(v) && v > 0) return v;
+  return unprocessable(
+    "rate_limit." + name + " must be a positive whole number",
+  );
+}
+
+/** @route PATCH /api/v3/orgs/:org/agents/:name */
+async function patchOrgAgent(
+  call: RestCall,
+  orgLogin: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  const body = await bodyOf(call.request);
+  if (!("rate_limit" in body))
+    return unprocessable("rate_limit is required: an object or null");
+  const raw = body["rate_limit"];
+  if (raw !== null && (typeof raw !== "object" || Array.isArray(raw)))
+    return unprocessable("rate_limit must be an object or null");
+  const limits: Record<string, unknown> = raw === null ? {} : { ...raw };
+  const unknown = Object.keys(limits).filter(
+    (k) => k !== "core" && k !== "graphql",
+  );
+  if (unknown.length > 0)
+    return unprocessable("rate_limit takes core and graphql only");
+  const { person } = await orgAndPerson(deps, orgLogin, orgLogin + "/" + name);
+  if (person === undefined || person.type !== "Bot") return notFound();
+  const view = await setRateCaps(
+    deps.auth,
+    { accountId: person.id },
+    {
+      caps:
+        raw === null
+          ? null
+          : {
+              core: capOf(limits["core"], "core"),
+              graphql: capOf(limits["graphql"], "graphql"),
+              writesPerMinute: null,
+              writesPerHour: null,
+            },
+    },
+  );
+  return json({ login: person.login, rate_limit: view.caps });
+}
+
+export {
+  BOUNDS,
+  deleteMember,
+  deleteTeamMembership,
+  getOrgPlan,
+  getTeamRepos,
+  patchOrg,
+  patchOrgAgent,
+  postTeam,
+  putMembership,
+  putTeamMembership,
+};

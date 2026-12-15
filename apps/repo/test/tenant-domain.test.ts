@@ -890,6 +890,50 @@ describe("membership", () => {
     await gone.text();
   });
 
+  it("lists a team's repositories by id with its role, to the org's members only", async () => {
+    await ok(t(), "POST", "/reach/teams", as("person"), {
+      slug: "docs",
+      name: "Docs",
+    });
+    await ok(t(), "PUT", "/reach/members/" + String(A.member), as("person"), {
+      role: "member",
+    });
+    const repos = "/reach/team-slugs/docs/repos";
+    expect(await ok(t(), "GET", repos, as("member"))).toEqual({
+      repos: [],
+      next: null,
+    });
+    await ok(
+      t(),
+      "PUT",
+      "/reach/team-slugs/docs/grants/" + String(REPOS.orgRepo),
+      as("person"),
+      { role: "maintain" },
+    );
+    expect(
+      await ok(t(), "GET", repos + "?limit=1", as("member")),
+    ).toMatchObject({
+      repos: [{ repoId: REPOS.orgRepo, role: "maintain" }],
+      next: REPOS.orgRepo,
+    });
+    expect(
+      await ok(
+        t(),
+        "GET",
+        repos + "?after=" + String(REPOS.orgRepo),
+        as("member"),
+      ),
+    ).toEqual({ repos: [], next: null });
+    for (const [who, path] of [
+      ["stranger", repos],
+      ["member", "/reach/team-slugs/nope/repos"],
+    ] as const) {
+      const r = await call(t(), "GET", path, as(who));
+      expect(r.status).toBe(404);
+      await r.text();
+    }
+  });
+
   it("keeps a team's members to the org's members, and drops them with the membership", async () => {
     const team = await ok(t(), "POST", "/reach/teams", as("person"), {
       slug: "core",

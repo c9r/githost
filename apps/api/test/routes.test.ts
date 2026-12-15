@@ -33,6 +33,7 @@ import * as Tags from "@githost/rest/tags";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
 import * as OrgPeople from "../src/rest/org-people-ops.ts";
+import * as OrgV3 from "../src/rest/org-v3-ops.ts";
 import * as RepoTeamGrant from "../src/rest/repo-team-grant-ops.ts";
 import * as Credential from "@githost/auth/credential";
 import { nodeId } from "@githost/github-shapes/ids";
@@ -1158,8 +1159,99 @@ const ORG_PEOPLE_CASES: readonly Case[] = (
   },
 }));
 
+/** GitHub's org writes and owner reads (rest/org-v3-ops.ts): each route, a path, a body, its bound. */
+const ORG_V3: readonly (readonly [string, string, string, unknown, number])[] =
+  [
+    [
+      "PATCH",
+      "/api/v3/orgs/:org",
+      "/api/v3/orgs/acceptance",
+      { default_repository_permission: "read" },
+      OrgV3.BOUNDS.patchOrg,
+    ],
+    [
+      "GET",
+      "/api/v3/orgs/:org/plan",
+      "/api/v3/orgs/acceptance/plan",
+      undefined,
+      OrgV3.BOUNDS.orgPlan,
+    ],
+    [
+      "PUT",
+      "/api/v3/orgs/:org/memberships/:username",
+      "/api/v3/orgs/acceptance/memberships/mona",
+      { role: "admin" },
+      OrgV3.BOUNDS.putMembership,
+    ],
+    [
+      "DELETE",
+      "/api/v3/orgs/:org/members/:username",
+      "/api/v3/orgs/acceptance/members/mona",
+      undefined,
+      OrgV3.BOUNDS.deleteMember,
+    ],
+    [
+      "DELETE",
+      "/api/v3/orgs/:org/memberships/:username",
+      "/api/v3/orgs/acceptance/memberships/mona%2Fscout",
+      undefined,
+      OrgV3.BOUNDS.deleteMember,
+    ],
+    [
+      "POST",
+      "/api/v3/orgs/:org/teams",
+      "/api/v3/orgs/acceptance/teams",
+      { name: "Docs" },
+      OrgV3.BOUNDS.postTeam,
+    ],
+    [
+      "PUT",
+      "/api/v3/orgs/:org/teams/:team_slug/memberships/:username",
+      "/api/v3/orgs/acceptance/teams/core/memberships/mona",
+      undefined,
+      OrgV3.BOUNDS.putTeamMembership,
+    ],
+    [
+      "DELETE",
+      "/api/v3/orgs/:org/teams/:team_slug/memberships/:username",
+      "/api/v3/orgs/acceptance/teams/core/memberships/mona",
+      undefined,
+      OrgV3.BOUNDS.deleteTeamMembership,
+    ],
+    [
+      "GET",
+      "/api/v3/orgs/:org/teams/:team_slug/repos",
+      "/api/v3/orgs/acceptance/teams/core/repos",
+      undefined,
+      OrgV3.BOUNDS.teamRepos,
+    ],
+    [
+      "PATCH",
+      "/api/v3/orgs/:org/agents/:name",
+      "/api/v3/orgs/acceptance/agents/deployer",
+      { rate_limit: { core: 1000 } },
+      OrgV3.BOUNDS.patchOrgAgent,
+    ],
+  ];
+
+const ORG_V3_KEYS = new Set(ORG_V3.map(([m, route]) => m + " " + route));
+
 const CASES: readonly Case[] = [
   ...ORG_PEOPLE_CASES,
+  ...ORG_V3.map(([method, route, path, body]): Case => ({
+    method,
+    route,
+    name: "a person's call",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, path, {
+        auth: "Bearer " + w.accounts.person.token,
+        body,
+      });
+      return w;
+    },
+  })),
   ...(
     [
       ["/api/repos/:owner/:repo/export", "/api/repos/acme/pin/export"],
@@ -2446,6 +2538,11 @@ describe("each route's subrequest bound", () => {
     });
   });
 
+  it("GitHub's org writes are the caller's 3 and org-v3's own BOUNDS", () => {
+    for (const [method, route, , , bound] of ORG_V3)
+      expect(boundOf(method, route), method + " " + route).toBe(3 + bound);
+  });
+
   it("REST's bounds are the caller's 3 and rest's own BOUNDS", () => {
     expect(
       Object.fromEntries(
@@ -2459,6 +2556,7 @@ describe("each route's subrequest bound", () => {
             !importsRoute(r.path) &&
             !exportRoute(r.path) &&
             !r.path.startsWith("/api/orgs/") &&
+            !ORG_V3_KEYS.has(r.method + " " + r.path) &&
             r.path !== "/api/repos/:repo/teams/:slug" &&
             !accountRoute(r.method + " " + r.path) &&
             !notificationsRoute(r.path),

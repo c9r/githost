@@ -214,9 +214,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/rate",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Set the caps: an administrator any (the caller's Account says it is one, 1); an agent's person owner core and graphql, up to the defaults.",
+      "Set the caps: an administrator any (the caller's Account says it is one, 1); an agent's person owner, or an owner of its organization (the org's Tenant, 1), core and graphql, up to the defaults.",
   },
   {
     aspect: "agents",
