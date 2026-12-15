@@ -8,22 +8,29 @@
     },
     "action": "tree",
     "params": {
-      "oid": "2222222222222222222222222222222222222222",
-      "path": ""
+      "ref": "main",
+      "path": "",
+      "limit": 10000
     }
   },
   "response": {
-    "kind": "json",
-    "status": 200,
+    "ok": true,
     "value": {
+      "ref": "refs/heads/main",
+      "commit": "2222222222222222222222222222222222222222",
+      "path": "",
       "entries": [
         {
           "name": "README.md",
-          "mode": "100644",
+          "path": "README.md",
           "type": "blob",
-          "oid": "4444444444444444444444444444444444444444"
+          "mode": "100644",
+          "oid": "4444444444444444444444444444444444444444",
+          "size": 12
         }
-      ]
+      ],
+      "truncated": false,
+      "total": 1
     }
   }
 }

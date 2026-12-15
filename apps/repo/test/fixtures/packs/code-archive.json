@@ -13,9 +13,12 @@
     }
   },
   "response": {
-    "kind": "stream",
+    "ok": true,
     "status": 200,
     "type": "application/zip",
-    "body": "the zip"
+    "body": "the zip",
+    "oid": "2222222222222222222222222222222222222222",
+    "size": null,
+    "ref": "refs/heads/main"
   }
 }
