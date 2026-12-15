@@ -1091,6 +1091,15 @@ const feedEvents = [
     { kind: "ref", id: "refs/heads/stream" },
     null,
   ),
+  // #4's second revision, as the Repo's synchronize names it.
+  feedEvent(
+    1,
+    2 ** 40 + 1,
+    "pulls.synchronized",
+    { before: "b".repeat(40), after: "e".repeat(40), revision: 2 },
+    { kind: "pull", id: "4" },
+    "Stream large files",
+  ),
 ];
 
 export default {

@@ -416,7 +416,8 @@ export interface PullReview {
   state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED";
   commit_id: string | null;
   submitted_at: string;
-  revision: number;
+  /** The revision of the head it was given at; null for a head the pull never recorded. */
+  revision: number | null;
 }
 /** The viewer's pending review (…/pulls/:n/page `pending_review`): only they see it. */
 export interface PendingReview {

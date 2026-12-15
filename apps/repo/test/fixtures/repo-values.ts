@@ -229,6 +229,7 @@ const review: Pulls.ReviewVal = {
   state: "CHANGES_REQUESTED",
   body: "Please add a test.",
   commitOid: OID_B,
+  revision: 1,
   submittedAt: T0 + 3500,
   delegatedBy: [],
   version: "1",

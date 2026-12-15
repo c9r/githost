@@ -23,14 +23,6 @@ export const GAPS = {
     closes:
       "web-collab: read the repository's own list (repo's watches-client listWatches, one call) on the file page",
   },
-  "pull-revision": {
-    missing:
-      "the revision a review was of (ReviewVal), and a head push's revision in the feed's synchronize events",
-    meanwhile:
-      "a review reads as of revision 1, and a push in the feed names none",
-    closes:
-      "collab-port (revision on Pulls.ReviewVal; the synchronize event's payload)",
-  },
   "issue-files": {
     missing: "the record's issue files, listed with the database's issues",
     meanwhile: "Issues lists only the database's issues",
