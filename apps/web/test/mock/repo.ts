@@ -421,11 +421,93 @@ export class RepoDomain {
   }
 }
 
-/** The rest of repo's objects web binds: none is read by a page the stand-in serves. */
+/** An agent of the acceptance org (directory id, past AGENT_IDS): acceptance/scout. */
+const SCOUT = 2 ** 40 + 1;
+
+/** A Tenant's answers by its object's name: t1, the acceptance org; t101, ada's home. */
+const TENANTS: Record<
+  string,
+  (method: string, url: URL, body: unknown) => Response | undefined
+> = {
+  t1: (method, url, body) => {
+    // ada owns the org; grace and the agent scout are members; hopper's invitation is pending.
+    const members = [
+      { accountId: 101, role: "owner", state: "active" },
+      { accountId: 102, role: "member", state: "active" },
+      { accountId: 103, role: "member", state: "pending" },
+      { accountId: SCOUT, role: "member", state: "active" },
+    ];
+    if (method === "POST" && url.pathname === "/reach/members/which") {
+      const ids: unknown[] =
+        typeof body === "object" &&
+        body !== null &&
+        "ids" in body &&
+        Array.isArray(body.ids)
+          ? body.ids
+          : [];
+      const active = members.filter((m) => m.state === "active");
+      return json({
+        members: active
+          .filter((m) => ids.includes(m.accountId))
+          .map((m) => m.accountId),
+        owners: active
+          .filter((m) => m.role === "owner" && ids.includes(m.accountId))
+          .map((m) => m.accountId),
+      });
+    }
+    if (method === "GET" && url.pathname === "/reach/members") {
+      const after = Number(url.searchParams.get("after") ?? "0");
+      const page = members.filter((m) => m.accountId > after);
+      return json({ members: page, next: null, total: 3 });
+    }
+    if (method === "GET" && url.pathname === "/reach/teams")
+      return json({
+        teams: [
+          { teamId: 1, slug: "core", name: "Core", members: 2 },
+          { teamId: 2, slug: "reviewers", name: "Reviewers", members: 1 },
+        ],
+        next: null,
+        total: 2,
+      });
+    if (method === "GET" && url.pathname === "/")
+      return json({ tenantId: 1, kind: "Organization", base: "read" });
+    return undefined;
+  },
+  t101: (method, url) => {
+    if (method === "GET" && url.pathname === "/views/sources")
+      return json({
+        sources: [{ sourceId: 1, sig: null, epoch: 0, role: "owner" }],
+      });
+    return undefined;
+  },
+};
+
+/**
+ * A Tenant (TENANTS, by the name it's addressed by). A caller with no seal is refused, as a
+ * Tenant refuses a stranger its membership.
+ */
 export class TenantDomain {
+  readonly name: string;
+  constructor(state: { id: { name?: string } }) {
+    this.name = state.id.name ?? "";
+  }
+  async fetch(request: Request): Promise<Response> {
+    if (request.headers.get("authorization") === null)
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    const body: unknown =
+      request.method === "POST" ? await request.json() : null;
+    const answer = TENANTS[this.name]?.(
+      request.method,
+      new URL(request.url),
+      body,
+    );
+    return answer ?? json({ type: "not-found", message: "Not Found" }, 404);
+  }
+}
+/** The rest of repo's objects web binds: none is read by a page the stand-in serves. */
+export class InboxDomain {
   fetch(): Response {
     return json({ type: "not-found", message: "Not Found" }, 404);
   }
 }
-export class InboxDomain extends TenantDomain {}
-export class RunnerQueueDomain extends TenantDomain {}
+export class RunnerQueueDomain extends InboxDomain {}
