@@ -286,14 +286,22 @@ interface AsleepBody {
   readonly at: number;
 }
 
-interface WatchPut {
+/** Which watch: a repository's watches are named by their watcher, so the id is the repository's. */
+interface WatchCopyRef {
   readonly repoId: number;
+  readonly watchId: string;
+}
+
+/**
+ * The principal's copy of a watch, as the repository's stream puts it (`inbox/watch-put`, the
+ * Repo's watches-ops.ts): ref null is the default branch; paths are the globs.
+ */
+interface WatchCopy extends WatchCopyRef {
   readonly ref: string | null;
   readonly paths: readonly string[];
 }
 
-interface Watch extends WatchPut {
-  readonly watchId: string;
+interface Watch extends WatchCopy {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly lastRangAt: number | null;
@@ -567,7 +575,8 @@ export type {
   RepoScope,
   TakeAnswer,
   AsleepBody,
-  WatchPut,
+  WatchCopy,
+  WatchCopyRef,
   Watch,
   DecisionEntry,
   FeedBody,

@@ -27,6 +27,23 @@ interface RefCommand {
   readonly forced?: boolean | undefined;
   /** This update's reason when it isn't the write's (a push's bypass of a pull request requirement). */
   readonly reason?: Repo.RefReason | undefined;
+  /**
+   * The paths this update changes, as its writer knew them (a push's engine paths, a server-side
+   * commit's edits); null or absent: unknown, which readers (watches, overlap) treat as wide, or
+   * ask the engine for. Only branch updates carry it.
+   */
+  readonly changed?: RefChanged | null | undefined;
+}
+
+/**
+ * What a ref update changes: at most CHANGED_MAX paths (watches.ts), sorted. `truncated`: there
+ * were more, so the update changed somewhere not listed; never read as "only these". `oids`, when
+ * the writer knew them, each path's [before, after] blob id (the zero id: no file), in `paths`' order.
+ */
+interface RefChanged {
+  readonly paths: readonly string[];
+  readonly oids: readonly (readonly [string, string])[] | null;
+  readonly truncated: boolean;
 }
 
 /** A command's outcome, in git's report-status terms. */
@@ -150,6 +167,7 @@ export type {
   AcceptanceLogEntry,
   RefVal as Val,
   RefCommand as Command,
+  RefChanged as Changed,
   RefResult as Result,
   RefLogQuery as LogQuery,
   RefWrite as Write,

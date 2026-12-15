@@ -18,6 +18,7 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
 import { isRefName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
+import * as WatchesOps from "../watches/watches-ops.ts";
 
 const HEADS = "refs/heads/";
 const QUEUE_REFS = "refs/heads/gh-readonly-queue/";
@@ -64,6 +65,8 @@ function applyRefs(
   const by = pusherOf(access, write);
   for (const r of results) {
     const c = byName.get(r.name);
+    // A moved branch may ring its watchers (watches/ring, armed here; matching is the step's).
+    if (r.ok && c !== undefined) WatchesOps.refMoved(access, write, c, now);
     // The default branch moved (not created or deleted): what it gained may close issues.
     if (
       r.ok &&
