@@ -59,6 +59,7 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         repoId: REPOS.orgRepo,
         accountId: ACCOUNTS.member,
         chain: [],
+        homeId: null,
       }),
   },
   aStrangerReachesNothingPrivate: {
@@ -68,6 +69,7 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         repoId: REPOS.orgRepo,
         accountId: ACCOUNTS.stranger,
         chain: [],
+        homeId: null,
       }),
   },
   anAgentsRoleIsCappedBy: {
@@ -77,6 +79,7 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         repoId: REPOS.orgRepo,
         accountId: ACCOUNTS.agent,
         chain: [ACCOUNTS.member],
+        homeId: ACCOUNTS.person,
       }),
   },
   repoReadsAnAgentsGrantVersion: {

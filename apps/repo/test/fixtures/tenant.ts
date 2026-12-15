@@ -196,7 +196,9 @@ const TENANT_FIXTURES = {
       "&accountId=" +
       String(ACCOUNTS.agent) +
       "&chain=" +
-      String(ACCOUNTS.member),
+      String(ACCOUNTS.member) +
+      "&homeId=" +
+      String(ACCOUNTS.person),
     object: tenant("org"),
     caller: {
       kind: "service",
@@ -206,7 +208,7 @@ const TENANT_FIXTURES = {
     },
     body: null,
     status: 200,
-    answer: { role: null, epoch: 1, refs: [], paths: [], grantVersion: null },
+    answer: { role: null, epoch: 1, refs: [], paths: [], grantVersion: 3 },
     match: ["role"],
   } satisfies Fixture<null, Reach.RoleAnswer>,
   repoReadsAnAgentsGrantVersion: {
