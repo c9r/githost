@@ -171,6 +171,8 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/issues?state=closed", "Issues"],
   ["/acceptance/atlas/issues/new", "New issue"],
   ["/acceptance/atlas/queue/main", "Merge queue for main"],
+  ["/acceptance/atlas/decisions/release.md", "Ship 0.2 this week?"],
+  ["/acceptance/atlas/decisions/nope.md", "Page not found"],
   ["/acceptance/atlas/issues/5", "Empty input crashes parse()"],
   ["/acceptance/empty-repo/issues", "Issues"],
   ["/acceptance/nope", "Page not found"],
@@ -899,6 +901,19 @@ void describe("server rendering", () => {
     assert.match(page, /Pull request #2/);
     assert.match(page, /queued by/);
     assert.equal((await get("docs")).status, 404);
+  });
+
+  void test("a decision is repo's record file, decidable by an administrator when it asks no one", async () => {
+    const get = (p: string) =>
+      fetch(`${base}/acceptance/atlas/decisions/${p}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const page = await (await get("release.md")).text();
+    assert.match(page, /For the repository's administrators/);
+    assert.match(page, /name="action" value="decide"/);
+    assert.match(page, /Recommended/);
+    assert.match(page, /Hand to…/);
+    assert.equal((await get("nope.md")).status, 404);
   });
 
   void test("New issue opens one on repo and goes to it", async () => {
