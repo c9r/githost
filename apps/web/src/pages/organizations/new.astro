@@ -11,11 +11,10 @@ import Icon from "../../components/Icon.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Layout from "../../layouts/Layout.astro";
 import { newOrgPath, orgPath } from "../../lib/format";
-import { FEATURES } from "../../lib/nav";
 import { BASE_ROLES, createOrg, type BaseRole } from "../../lib/orgs";
 
 const { api, me } = Astro.locals;
-if (!FEATURES.orgs || me === null || me.kind !== "user") return Astro.rewrite("/404");
+if (me === null || me.kind !== "user") return Astro.rewrite("/404");
 
 let login = "";
 let fullName = "";

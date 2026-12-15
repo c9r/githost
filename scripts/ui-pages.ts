@@ -120,7 +120,8 @@ export function shots(s: Seed): Shot[] {
     },
     {
       id: "project",
-      title: "A project's overview: geocoding in orbit (status, plan, what's being worked)",
+      title:
+        "A project's overview: geocoding in orbit (status, plan, what's being worked)",
       path: "/acceptance/orbit/projects/projects/geocoding/overview",
     },
     {
@@ -131,7 +132,8 @@ export function shots(s: Seed): Shot[] {
     },
     {
       id: "board-project",
-      title: "One project's board: geocoding in orbit, its status line under the picker",
+      title:
+        "One project's board: geocoding in orbit, its status line under the picker",
       path: "/acceptance/orbit/projects/projects/geocoding",
     },
     {
