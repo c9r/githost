@@ -4551,7 +4551,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:694",
     check:
       "Legacy GET /api/repos/:name/refs: contents:read; at most REF_LIST=100 branches and 100 tags; viewerCanPush per ref via can(contents:write, ref)",
-    system: "apps/repo/src/refs/refs-domain.ts:337",
+    system: "apps/repo/src/refs/refs-domain.ts:364",
     anchor: 'await allows(access, "contents:read");',
     status: "different",
     how: "[G-rest-105] Repo's GET /refs (web's ref picker) asks contents:read and pages at most 100 refs at a time (400 past it) rather than cutting at 100 branches and 100 tags. viewerCanPush isn't answered: it isn't GitHub's, and every push is judged by can(contents:write, ref) when made. GitHub's GET /branches and /tags are their own rows. The legacy route itself is 404.",
@@ -4613,7 +4613,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1978",
     check:
       "Legacy POST /api/repos (H6): initial grants may name only agents the creator or owner owns (422 otherwise)",
-    system: "apps/repo/src/repo/repo-messages.ts:335",
+    system: "apps/repo/src/repo/repo-messages.ts:340",
     anchor: 'description: description(body["description"]) ?? null,',
     status: "different",
     how: "[G-rest-110] Creation takes no initial grants (parseCreate reads owner, name, visibility and description only, as A-288 found), so there's nothing to name an agent in; every grant goes through PUT …/collaborators/:username, where H6 holds for everyone. The legacy route itself is 404.",
