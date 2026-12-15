@@ -62,7 +62,7 @@ void test("a drop is refused only when its card or its neighbor changed", () => 
 });
 
 void test("a card without a number dropped after an unnumbered one goes after the numbered ones", () => {
-  const r = placeAt(board([["todo", [card("a", "todo", "1"), card("x", "todo", null), card("y", "todo", null)]]]) as never, "y", "todo", "x");
+  const r = placeAt(board([["todo", [card("a", "todo", "1"), card("x", "todo", null), card("y", "todo", null)]]]), "y", "todo", "x");
   assert.ok(!("refused" in r));
   assert.equal(r.rank, "2");
 });
