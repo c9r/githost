@@ -87,8 +87,10 @@ class RepoService extends WorkerEntrypoint<Env> {
       self: {
         fetch: async (input, init) => {
           const self = selfOf(ctx);
-          if (self !== null) return self.fetch(input, init);
-          return handleRepoService(new Request(input, init), this.env);
+          // Never in the same invocation here: the child's calls would count against this one's.
+          if (self === null)
+            throw new Error("RepoService: no RepoService in ctx.exports");
+          return self.fetch(input, init);
         },
       },
     });
@@ -106,8 +108,8 @@ function isFetcher(v: unknown): v is DomainStub {
 /**
  * ctx.exports' RepoService, read with a check (as the gateway's loopback.ts): without GlobalProps,
  * workers-types types ctx.exports as {}. A call through it is a subrequest of its own, so the
- * reads' child gets its own budget. Null where the runtime gives no such export (a multi-Worker
- * Miniflare may not): the child then runs in the same invocation, which local serving tolerates.
+ * reads' child gets its own budget. Null where the runtime gives no such export (index.ts must
+ * export RepoService by name): only the reads fail then, never the rest of the service.
  */
 function selfOf(ctx: unknown): DomainStub | null {
   const exports: unknown =
