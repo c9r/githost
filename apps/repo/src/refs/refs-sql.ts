@@ -150,7 +150,7 @@ function applyRefCommands(
         by?.accountId ?? null,
         by?.ownerId ?? null,
         act,
-        write.reason,
+        c.reason ?? write.reason,
         write.session,
         write.chain.length === 0 ? null : JSON.stringify(write.chain),
         now,

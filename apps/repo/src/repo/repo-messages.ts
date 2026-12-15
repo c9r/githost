@@ -5,6 +5,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import type * as Queue from "@githost/lib/queue";
 import * as IssuesActor from "../issues/issues-actor.ts";
+import * as PacksActor from "../packs/packs-actor.ts";
 import * as PullsActor from "../pulls/pulls-actor.ts";
 import * as RefsActor from "../refs/refs-actor.ts";
 import * as ReplicationActor from "../replication/replication-actor.ts";
@@ -20,12 +21,15 @@ type RepoDomainMessage =
   | RefsActor.Message
   | IssuesActor.Message
   | PullsActor.Message
-  | ReplicationActor.Message;
+  | ReplicationActor.Message
+  | PacksActor.Message;
 
 async function receiveRepoDomainMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
   message: RepoDomainMessage,
 ): Promise<void> {
+  if (PacksActor.isPacksMessage(message))
+    return PacksActor.receive(access, message);
   const slash = message.type.indexOf("/");
   const aspect = slash === -1 ? undefined : message.type.slice(0, slash);
   switch (aspect) {
@@ -56,6 +60,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...IssuesActor.policies,
   ...PullsActor.policies,
   ...ReplicationActor.policies,
+  ...PacksActor.policies,
 };
 
 const contract = (message: string): never => {

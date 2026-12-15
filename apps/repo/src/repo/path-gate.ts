@@ -68,6 +68,8 @@ function pathsAllowed(
  */
 interface PathGate {
   readonly limited: boolean;
+  /** The limits themselves: a push hands them to the engine, which answers what lies outside. */
+  readonly scopes: readonly PathScope[];
   needed(ref: string): boolean;
   check(ref: string, changed: readonly string[], complete: boolean): PathAnswer;
 }
@@ -81,6 +83,7 @@ function pathGate(
   const admin = rank(role) >= rank("admin");
   return {
     limited,
+    scopes,
     needed: (ref) => limited || (toDefault(ref) && !admin),
     check: (ref, changed, complete) => {
       if (limited) return pathsAllowed(scopes, changed, complete);
