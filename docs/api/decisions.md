@@ -11,9 +11,9 @@ handing a decision you hold to someone else.
 
 ## Decision files (ours; GitHub has none)
 
-### Decisions: `GET /api/repos/:repo/decisions/<path>`
-Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
-most). A decision is a Markdown file in a project's `decisions/` folder, or the folder
+### Decisions in files
+A project's decisions come with its page (`GET /api/repos/:owner/:repo/record`), and one is read whole
+with MCP's `decision` tool or on its page. A decision is a Markdown file in a project's `decisions/` folder, or the folder
 `.githost/config` names instead:
 
 ```yaml
@@ -75,7 +75,7 @@ type Decisions = {   // on a project's page
   decided_more: boolean;                   // more were decided than `decided` lists
   description: Description | null;         // the page's decision folder's README (see the board)
 };
-// GET /api/repos/:repo/decisions/<path>: 404 when the index has no decision at <path>.
+// One decision, read whole.
 type DecisionPage = Decision & {
   oid: string;                    // the file's blob: `base` for the /files commit that decides
   body: string; body_truncated: boolean;   // after the front matter, ≤ 16 KiB

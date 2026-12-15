@@ -1,7 +1,7 @@
 # The Record API has moved
 
 This page was one reference for everything githost keeps beside the code. It's now one page per
-subject, and each section moved whole with its heading unchanged (code comments that cite
+subject, and each section moved with it (code comments that cite
 `docs/api/record.md "<section>"` find it here):
 
 - Provenance: [api/provenance.md](provenance.md#provenance)
@@ -15,12 +15,12 @@ subject, and each section moved whole with its heading unchanged (code comments 
 - POST /api/repos/:owner/:repo/projects: [api/projects.md](projects.md#post-apireposownerrepoprojects)
 - The old routes, until v0.9.0: [api/projects.md](projects.md#the-old-routes-until-v090)
 - Issue schemas: GET /api/repos/:owner/:repo/issues/schema[?project=<path>]: [api/issues.md](issues.md#issue-schemas-get-apireposownerrepoissuesschemaprojectpath)
-- GET /api/repos/:repo/board[?project=<path>][&due=<date>]: [api/issues.md](issues.md#get-apireposrepoboardprojectpathduedate)
+- The board: [api/issues.md](issues.md#the-board)
 - Value counts: GET /api/repos/:owner/:repo/issues/counts[?project=<path>]: [api/issues.md](issues.md#value-counts-get-apireposownerrepoissuescountsprojectpath)
-- Conversations: GET /api/repos/:repo/record/conversation?path=<issue path>[&cursor=<path>] (until v0.9.0): [api/issues.md](issues.md#conversations-get-apireposreporecordconversationpathissue-pathcursorpath-until-v090)
-- Conversations, one model: GET /api/repos/:repo/conversations[/<subject>]: [api/issues.md](issues.md#conversations-one-model-get-apireposrepoconversationssubject)
+- Comments on an issue file: [api/issues.md](issues.md#comments-on-an-issue-file)
+- Reading and writing issues: [api/issues.md](issues.md#reading-and-writing-issues)
 - Numbers for issue files: [api/issues.md](issues.md#numbers-for-issue-files)
-- Decisions: GET /api/repos/:repo/decisions/<path>: [api/decisions.md](decisions.md#decisions-get-apireposrepodecisionspath)
+- Decisions in files: [api/decisions.md](decisions.md#decisions-in-files)
 - Decisions asked of you: GET /api/user/decisions?state=open&per_page=30&page=1: [api/decisions.md](decisions.md#decisions-asked-of-you-get-apiuserdecisionsstateopenper_page30page1)
 - Overlaps: who else is changing these files (ours; GitHub has none): [api/overlaps.md](overlaps.md#overlaps-who-else-is-changing-these-files-ours-github-has-none)
 - GET /api/v3/repos/{owner}/{repo}/overlaps?ref=<branch|ref>&path=<path>&per_page=50: [api/overlaps.md](overlaps.md#get-apiv3reposownerrepooverlapsrefbranchrefpathpathper_page50)

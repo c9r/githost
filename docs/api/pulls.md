@@ -26,7 +26,7 @@ merged pull request: it opens a new one. One push may carry at most **20** `refs
 push with more is refused whole, before anything changes (`this host accepts at most 20 refs/for
 refs in one push`). A push's pull requests open together or not at all.
 
-**`waiting_on`** (on a pull, and `waitingOn` on `/api/pulls` rows) says who must act next, by
+**`waiting_on`** (on a pull) says who must act next, by
 turn-taking: whoever spoke last waits for the other side. The author speaks by pushing or
 commenting; anyone else by commenting or reviewing. So: `merger` when approved and not known to
 conflict (`logins` are the approvers, who may merge); `author` while a check the base's
@@ -37,7 +37,7 @@ often answer in words) or nobody has spoken yet, with `logins` the reviewers who
 last round plus anyone whose review is requested; `nobody` when merged or closed. It is stored
 with the pull request, so the index carries it too.
 
-**`checks`** (on a pull and its list items, and on `/api/pulls` rows): the head's checks,
+**`checks`** (on a pull and its list items): the head's checks,
 `{"state": "failing"|"pending"|"passing", "failing": [{"name", "required", "url"}], "truncated"}` or `null`
 when nothing has reported and nothing is required. `state` is `failing` when any check failed,
 `pending` while one runs or a required one hasn't reported; `failing` lists required ones
@@ -47,24 +47,6 @@ head, `truncated` is true: `state` and `failing` are of the required ones and th
 others, and the checks page lists them all. Both `checks` and
 `waiting_on` are recomputed when a status, check run or workflow job at the head changes, not
 only on push or review.
-
-### `GET /api/pulls?state=open,approved&order=recent|waiting&limit=50&after=<cursor>&repo=<name>`
-Pull requests the caller holds a role on, across their orgs; with `repo=`, that repository's
-(any public repository's are readable by anyone) →
-`{"pulls": [row], "cursor": string|null}`. A row is `{"id" (the number), "title",
-"description", "source": "refs/pull/<n>/head", "target": "refs/heads/<branch>", "topic",
-"author", "authorKind", "state": "open"|"approved"|"rejected"|"merged"|"closed", "head",
-"base", "revision", "mergeable", "conflicts", "mergedOid", "mergedBy", "createdAt",
-"updatedAt", "waitingOn", "checks", "repo", "role", "verdicts", "commentCount", "size"}`.
-`order=recent` (default) is most recently updated first; `waiting` is longest waiting first.
-`limit` is at most 100; pass `cursor` as `after` for the next page (null: no more). `state`
-`all` or omitted: every state. `role` is the caller's role in that repository. `verdicts` is
-the latest review of each reviewer on the current revision (`{"by", "byKind", "verdict":
-"approve"|"reject", "revision", "at"}`). `mergeable`, `conflicts` and `size` (`{"files",
-"additions", "deletions"}`) are kept current on write: computed when the pull request's head
-moves and again when its base branch moves or it's retargeted, without anyone opening it.
-`"unknown"`, `null`, `null` mean that check is still pending (a moment after a push; a base with
-many open pull requests is checked a page of 25 at a time).
 
 ## Issues and pull requests (GitHub's v3 shapes)
 

@@ -8,57 +8,18 @@ order: 9
 
 ## Repositories
 
-### `GET /api/repos?after=<name>&limit=500`
-Repositories the caller holds a role on, by name:
-`[{"name", "role": "reader"|"writer"|"admin", "defaultBranch": string|null, "createdAt",
-"updatedAt": number|null, "lastPush": {"agent", "ref", "at"}|null, "refs", "openReviews"}]`.
-`refs` doesn't count pull request heads; `openReviews` counts pull requests open or approved
-(the field keeps its old name). Repositories you hold a role on, across your orgs; site
-administrators and the administrator token get the built-in `acceptance` org's. Every repository
-on the instance is `GET /api/admin/repos`.
+These are GitHub's routes, in GitHub's shapes ([Creating repositories](v3.md#creating-repositories),
+[Repositories](v3.md#repositories)):
 
-Pages hold at most 500 (`limit` lowers it). A full page carries `Link: <…?after=<name>>;
-rel="next"`; follow it for the rest. (Every cross-repository view in this API is served from
-one index, fed by events (see "Consistency" under the feed), so its cost doesn't grow with the number of repositories. `/api/*` and the UI
-enforce the per-invocation subrequest budget in every mode; responses carry
-`x-githost-subrequests`, and UI pages also `x-githost-web-subrequests`, the web Worker's own.)
+| Route | Who, and what githost adds |
+|---|---|
+| `GET /api/v3/user/repos`, `GET /api/v3/orgs/:org/repos` | The repositories you read. Every one on the instance is `GET /api/admin/repos` |
+| `POST /api/v3/user/repos`, `POST /api/v3/orgs/:org/repos` | Yourself; an organization's owners. `{name, private?, visibility?, description?}` |
+| `GET /api/v3/repos/:owner/:repo` | Readers; anyone for a public one, with or without credentials |
+| `PATCH /api/v3/repos/:owner/:repo` | Repository administrators: name, visibility, default branch and the merge settings |
+| `DELETE /api/v3/repos/:owner/:repo` | Repository administrators. The repository answers 404 at once, and can be restored for 90 days |
 
-### `POST /api/repos` (admins anywhere; users under their own login; org owners in the org)
-`{"name", "owner"?: login (default "acceptance"), "visibility"?: "private"|"public",
-"writers"?: [name | {"name", "refs"?: [pattern], "paths"?: [path]}], "readers"?: [name], "collaborators"?:
-[{"login", "role", "refs"?, "paths"?}], "protected"?: [pattern]}` → `201 {"name", "full_name",
-"owner", "id", "visibility", "url"}`. With the default owner it is the same as
-`POST /acceptance/repos`, plus ref scoping and protection. Its grants are added at once, so
-they may name only agents the creator or the owner owns (a site admin: also agents with no owner);
-anyone else is 422, to be invited once the repository exists (see "Repository invitations"). A
-site admin's repository in `acceptance` is the acceptance endpoint's, and its grants are direct.
-
-### `GET /api/repos/:repo`
-`{"name", "full_name", "owner", "id", "visibility", "url", "role", "permission", "permissions",
-"defaultBranch", "createdAt", "protected": [pattern], "description": string|null, "grants": [{"name", "kind", "role",
-"permission", "refs": [pattern]|null, "paths": [path]|null}], "teams": [{"slug", "role"}], "record": bool}`
-
-`grants` and `teams` are `null` when they're hidden from you: you're reading the repository only
-because it's public (signed in or not), so you see its owner and not who else has access. `[]`
-means no one. `teams` is also `null` to someone in the repository who isn't a member of the
-owning organization, a writer or a site administrator, as the collaborators list trims it.
-Each lists the first 500 (by login, by slug); past them the answer adds `"grantsMore": true` or
-`"teamsMore": true`, and `GET /api/v3/repos/:owner/:repo/collaborators?affiliation=direct` and
-`…/teams` page through every one.
-
-`record` is true once githost has read the repository's projects, statuses and plans from a
-branch: after its first push (see "Projects, statuses and plans" in [the Projects API](projects.md)).
-
-### `PATCH /api/repos/:repo` (repository admins)
-`{"visibility": "private"|"public"}`. Anyone, even without credentials, reads a public
-repository (git and API); only grants write. Acceptance repositories stay private.
-
-### `DELETE /api/repos/:repo` (repository admins; tokens need `administration: write`)
-`204`. The repository answers 404 at once and its name is free; one made later under the same
-name starts empty. Everything stored under its id (packs, release assets, import uploads, search
-segments, CI logs and artifacts) is deleted after the usual 15-minute grace, so a fetch in
-progress finishes; up to 1000 objects per alarm run. In a fork network its packs are released
-to the network instead: those a fork still lists stay, and the forks keep working. Acceptance repositories can't be deleted (`422`). If the repository's events haven't all been sent yet (the queue refused them), the answer is `503` with `Retry-After`, and nothing is deleted.
+Acceptance repositories stay private.
 
 ### `PUT /api/repos/:repo/teams/:slug` (repository admins; org repositories)
 `{"role"}` grants a team of the owning org a role; `DELETE` removes it. `404` if the org has no
@@ -74,13 +35,9 @@ A role, with limits on the branches (`refs`) and folders (`paths`) its pushes ma
 and taken with `PUT` and `DELETE /api/v3/repos/:owner/:repo/collaborators/:username`
 ([GitHub's API](v3.md)).
 
-### `PUT /api/repos/:repo/protected` (maintainers and admins)
-`{"patterns": [pattern]}` → `200 {"patterns"}`. Default: none. Each pattern has a branch
-protection rule (below). A pattern that was never configured has the **migrated rule**, which is
-today's behaviour: a pull request, 1 approval of the current head, stale approvals dismissed,
-the merger one of the approvers, admins included. Replacing the list drops the rules of the
-patterns it leaves out, and keeps the rest. A repository has at most 100 protected patterns:
-more is `422` (here, in `POST /api/repos`' `protected`, and when a rule adds a pattern).
+### Protected branches
+Each protected pattern has a branch protection rule (below), written with
+`PUT /api/v3/repos/:owner/:repo/branches/:branch/protection`, where `:branch` may be a pattern.
 
 ### Export and restore: `/api/repos/:repo/export`, `/api/repos/:repo/restore` (repository admins)
 A whole repository, out and back in bounded pieces. `pnpm backup` drives these, and [Backups](../selfhost/backup.md) describes the format and what a restore keeps.
@@ -213,14 +170,6 @@ with one table of what each action needs: roles are
   admin (or admin user), other than the pull request's author.
 
 ## Refs, log, history and content
-
-### `GET /api/repos/:repo/refs`
-`[{"name", "oid", "peeled": string|null, "protected": bool, "viewerCanPush": bool, "pull"?: number}]`: branches,
-tags and other refs. Pull request heads aren't listed (git fetches them as `refs/pull/<n>/head`;
-`GET …/pulls` lists the pull requests), but a branch whose tip is a pull request's head (open,
-closed or merged) carries that pull request's `pull` number (the newest, if several). `viewerCanPush` is whether a direct push by the caller to that ref would be
-accepted (`can(contents:write, ref)`: role, ref scope and protection); false on protected refs
-even for admins.
 
 ### `GET /api/repos/:repo/log?limit=50&before=<seq>`
 The attributed ref-update log, newest first:
