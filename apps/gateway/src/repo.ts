@@ -5833,23 +5833,33 @@ export class Repo extends CountedDurableObject<Env> {
    */
   pushedBy(
     oids: string[],
-  ): Record<string, { agent: string; at: number; seq: number | null }> {
+  ): Record<
+    string,
+    { agent: string; at: number; seq: number | null; ref: string | null }
+  > {
     type By = { agent: string; at: number; seq: number | null };
-    const out: Record<string, By> = {};
+    const out: Record<
+      string,
+      { agent: string; at: number; seq: number | null; ref: string | null }
+    > = {};
     for (const oid of oids) {
-      const r =
-        this.sql
-          .exec<By>(
-            "SELECT agent, at, seq FROM commit_pushes WHERE oid = ?",
-            oid,
-          )
-          .toArray()[0] ??
-        this.sql
-          .exec<By>(
-            "SELECT agent, at, seq FROM ref_log WHERE new = ? ORDER BY seq LIMIT 1",
-            oid,
-          )
-          .toArray()[0];
+      const stored = this.sql
+        .exec<By>("SELECT agent, at, seq FROM commit_pushes WHERE oid = ?", oid)
+        .toArray()[0];
+      if (stored !== undefined) {
+        out[oid] = {
+          ...stored,
+          ref: prov.pushedRef(this.sql, oid, stored.seq),
+        };
+        continue;
+      }
+      // No row: the first ref update to it, whose ref pointed at it.
+      const r = this.sql
+        .exec<By & { ref: string }>(
+          "SELECT agent, at, seq, ref FROM ref_log WHERE new = ? ORDER BY seq LIMIT 1",
+          oid,
+        )
+        .toArray()[0];
       if (r !== undefined) out[oid] = r;
     }
     return out;

@@ -39,7 +39,54 @@ export type ProvRow = {
   seq: number | null;
   /** V2: the agent's chain as stored (JSON [{id, login, type}]), or null. */
   chain: string | null;
+  /** The ref that carried it in (refs/heads/main), where it's certain (pushedRef); else null. */
+  ref: string | null;
 };
+
+/** Refs one push writes at most (the engine answers ≤ 21 refs a push): its ref_log rows' span. */
+const PUSH_ROWS = 21;
+
+/**
+ * The ref that carried a commit in, read from what's stored, never guessed (commit-push-ref, with no
+ * migration on main). `seq`: its commit_pushes row's, the last ref_log row of the push that
+ * recorded it; a push writes all its rows at one time, by one agent, so when no other row of that
+ * push is among the PUSH_ROWS before it, the push moved one ref, which carried all its commits.
+ * Else the pull request it landed as (reviews.merged_oid, indexed): a merge's, a squash's or a
+ * rebase's tip commit, on the pull's target. Else null. Two indexed reads at most.
+ */
+export function pushedRef(
+  sql: SqlStorage,
+  oid: string,
+  seq: number | null,
+): string | null {
+  if (seq !== null) {
+    const row = sql
+      .exec<{ ref: string; at: number; agent: string }>(
+        "SELECT ref, at, agent FROM ref_log WHERE seq = ?",
+        seq,
+      )
+      .toArray()[0];
+    if (row !== undefined) {
+      const rows = sql
+        .exec<{ n: number }>(
+          "SELECT count(*) AS n FROM ref_log WHERE seq > ? AND seq <= ? AND at = ? AND agent = ?",
+          seq - PUSH_ROWS,
+          seq,
+          row.at,
+          row.agent,
+        )
+        .one().n;
+      if (rows === 1 && row.ref.startsWith("refs/")) return row.ref;
+    }
+  }
+  const landed = sql
+    .exec<{ target: string }>(
+      "SELECT target FROM reviews WHERE merged_oid = ? LIMIT 1",
+      oid,
+    )
+    .toArray()[0];
+  return landed?.target ?? null;
+}
 
 /** What a push carries for provenance (git.ts): its `-o session=`, and its trailer sessions. */
 export type PushProvenance = {
@@ -279,19 +326,23 @@ export function provenanceRows(
 ): Record<string, ProvRow> {
   const out: Record<string, ProvRow> = {};
   for (const oid of oids.slice(0, MAX_JOIN)) {
-    const r =
-      sql
-        .exec<ProvRow>(
-          "SELECT agent, agent_id, coalesce(kind, 'agent') AS kind, owner, owner_id, session, session_via, origin, at, seq, chain FROM commit_pushes WHERE oid = ?",
-          oid,
-        )
-        .toArray()[0] ??
-      sql
-        .exec<ProvRow>(
-          "SELECT agent, agent_id, kind, owner, owner_id, session, CASE WHEN session IS NULL THEN NULL ELSE 'push' END AS session_via, NULL AS origin, at, seq, chain FROM ref_log WHERE new = ? ORDER BY seq LIMIT 1",
-          oid,
-        )
-        .toArray()[0];
+    const stored = sql
+      .exec<Omit<ProvRow, "ref">>(
+        "SELECT agent, agent_id, coalesce(kind, 'agent') AS kind, owner, owner_id, session, session_via, origin, at, seq, chain FROM commit_pushes WHERE oid = ?",
+        oid,
+      )
+      .toArray()[0];
+    if (stored !== undefined) {
+      out[oid] = { ...stored, ref: pushedRef(sql, oid, stored.seq) };
+      continue;
+    }
+    // No row: the first ref update to it, whose ref pointed at it.
+    const r = sql
+      .exec<ProvRow>(
+        "SELECT agent, agent_id, kind, owner, owner_id, session, CASE WHEN session IS NULL THEN NULL ELSE 'push' END AS session_via, NULL AS origin, at, seq, chain, ref FROM ref_log WHERE new = ? ORDER BY seq LIMIT 1",
+        oid,
+      )
+      .toArray()[0];
     if (r !== undefined) out[oid] = r;
   }
   return out;
