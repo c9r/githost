@@ -104,6 +104,7 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         filter: null,
         state: null,
         after: null,
+        q: null,
       }),
   },
   theMergeReadsTheHead: {

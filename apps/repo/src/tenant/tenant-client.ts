@@ -604,6 +604,7 @@ async function pullTenantFeed(
           filter: q.filter,
           state: q.state,
           after: q.after,
+          q: q.q,
         }),
     )
   ).json<Feed.PullAnswer>();

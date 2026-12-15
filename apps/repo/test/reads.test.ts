@@ -419,6 +419,32 @@ describe("the merged reads", () => {
     expect(stranger.status).toBe(404);
   });
 
+  it("searches across sources by repo id, a page at a time", async () => {
+    const f = F.webSearchesAMembersRepositories;
+    await expectFixtureAnswer(
+      f,
+      await service("GET", f.path, await readsClaim("member")),
+    );
+    await addRepo(A.member, 601, "ledger-notes", "public");
+    await addRepo(A.org, 602, "old-ledger", "private");
+    await addRepo(A.org, 603, "zeta", "private");
+    const seen: number[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 10; i++) {
+      const res = await service(
+        "GET",
+        "/reads/search?q=LEDGER&limit=1" +
+          (cursor === null ? "" : "&cursor=" + cursor),
+        await readsClaim("member"),
+      );
+      const a = await res.json<Reads.SearchAnswer>();
+      seen.push(...a.repos.map((r) => r.repoId));
+      cursor = a.cursor;
+      if (cursor === null) break;
+    }
+    expect(seen).toEqual([REPOS.orgRepo, 601, 602]);
+  });
+
   it("refuses a principal's own seal and a cursor it didn't give", async () => {
     expect(
       (await service("GET", "/reads/repos", await principalSeal("member")))
@@ -452,6 +478,7 @@ describe("the merged reads", () => {
       limit: 30,
       filter: null,
       state: null,
+      q: null,
       sources: ids.map((tenantId) => ({
         tenantId,
         sig: null,
