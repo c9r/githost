@@ -6906,9 +6906,10 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/close.ts:26",
       check:
         "'Closes #n' on a push closes at most 20 issue files per job envelope (CLOSE_BATCH), committing as the pusher.",
-      system: null,
-      status: "missing",
-      how: "Feature not ported: issues-closing.ts closes database issues only and nothing closes numbered issue files. With no route, nothing is exposed.",
+      system: "apps/repo/src/issues/issues-closing.ts:196",
+      anchor: "numbers: numbers.slice(i, i + Record_.CLOSE_BATCH)",
+      status: "same",
+      how: "The closing pass sends the issue-file numbers a commit names as record/close jobs of at most CLOSE_BATCH = 20, each one engine read and one commit as the pusher or the pull's merger, judged by canStill as they stand now (RecordWrites.closeFiles). It closes the default branch's issue files; one living only on another branch is left open, where the gateway committed on that branch too. closing.test and record-writes.test \"closes the issue files a push names\".",
       owner: "collab-port",
     },
     {
@@ -7483,7 +7484,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:776",
+      system: "apps/api/src/service.ts:781",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7532,7 +7533,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:709",
+      system: "apps/api/src/service.ts:714",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",

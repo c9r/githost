@@ -394,6 +394,8 @@ const ADMIN: readonly Row[] = [
 /** A row of the engine part: main's location is under apps/gateway/src/ unless it names crates/. */
 /** Each helper-built row's anchor (parity.ts Row.anchor), by id: text at or near its system line. */
 const ANCHORS: Readonly<Record<string, string>> = {
+  "E-98": "await hashing.write(value);",
+  "E-97": "...(own.cpuMs !== undefined ? { cpuMs: own.cpuMs } : {}),",
   "E-69": "PacksSql.selectCollect(sql) !== undefined",
   "E-72": "bytesOf(packs) > MAX_STREAM_BYTES",
   "E-71": "await this.pollJob(job, now);",
@@ -996,7 +998,7 @@ const ENGINE: readonly Row[] = [
     "validation",
     "repo.ts:1781",
     "A deleted repository's purge waits 15 minutes.",
-    "apps/repo/src/packs/packs-actor.ts:172",
+    "apps/repo/src/packs/packs-actor.ts:177",
     "same",
     "",
   ),
@@ -1005,7 +1007,7 @@ const ENGINE: readonly Row[] = [
     "authorization",
     "repo.ts:1782",
     "A purge deletes networked packs by the ledger, and sweeps the repository's packs/ and search/.",
-    "apps/repo/src/packs/packs-actor.ts:188",
+    "apps/repo/src/packs/packs-actor.ts:193",
     "same",
     "",
   ),
@@ -1125,18 +1127,18 @@ const ENGINE: readonly Row[] = [
     "size",
     "wrangler.production.jsonc:11",
     "Every request may spend up to 300 s of CPU (WORKER_CPU_MS, the Workers Paid maximum), the limit MAX_STREAM_BYTES is measured against.",
-    null,
-    "missing",
-    "config/worker-config.ts sets each Worker's limits to subrequests only, so every system Worker runs at the default 30 s of CPU: a streamed clone or fetch carried by EngineService's /packs/concat is cut off mid-pack (early EOF) at a tenth of the bytes main's bound allows.",
+    "config/worker-config.ts:235",
+    "same",
+    "",
   ),
   e(
     98,
     "size",
     "git.ts:1133",
     "A streamed pack's trailer is hashed natively (crypto.DigestStream), 0.75 s of CPU a GiB, so MAX_STREAM_BYTES fits the CPU limit with STREAM_CPU_MARGIN to spare.",
-    null,
-    "missing",
-    "apps/engine/src/wire.ts PackConcat hashes in wasm, which main measured at 2.1 s a GiB (packstore.ts STREAM_CPU_MS_PER_GIB): with E-97's 30 s, a stream past about 14 GiB is cut even with no margin, about 3.5 GiB with main's 4×.",
+    "apps/engine/src/service.ts:143",
+    "same",
+    "",
   ),
 ];
 

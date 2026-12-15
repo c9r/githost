@@ -966,6 +966,150 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "POST",
+    path: "/api/repos/:owner/:repo/restore",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{manifest}, at most 4 MiB: a restore begun into the repository, which must be empty (its admins only): RepoService /restore on S(api, export) (1), the directory and the Repo (2 there). 201 {id}; 400 not an export's manifest of this format; 409 a newer or row-rewritten export, or a repository not empty; 413 too large.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/restore/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "The restore abandoned, its staging dropped: RepoService (1). 204.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/restore/:id/tables/:table",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{columns, rows}, at most twice the export's page: a page staged, its account and repository ids rewritten for this instance (`people` resolves its logins in one directory batch): RepoService (1). 400 a malformed page; 404 a table not in the manifest; 413 too large.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/restore/:id/commit",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "The staged rows made the repository's in one transaction, the bytes stored reserved at its payer first: RepoService (1), the Repo and one Tenant call there. 403 over a limit; 409 the repository isn't empty any more.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:owner/:repo/restore/:id/object",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "One object by ?path=, whole, at most 64 MiB with a Content-Length, streamed to R2: RepoService (1), the Repo twice and one R2 put there. 400 a path outside the export's; 413 larger (send it in parts).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/restore/:id/uploads",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "An object by ?path= begun in parts: RepoService (1), the Repo there, which starts the upload. 201 {upload, partSize}; 400 a path outside the export's.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:owner/:repo/restore/:id/uploads/:upload/parts/:n",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A part, 1 to 10000, at most 64 MiB with a Content-Length, streamed to R2: RepoService (1), the Repo and one R2 call there. 400 a bad part number; 404 an upload this restore didn't start; 413 too large.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/restore/:id/uploads/:upload/complete",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{parts: [{partNumber, etag}]}: the upload completed: RepoService (1), the Repo and one R2 call there. 400 malformed or incomplete parts; 404 an upload this restore didn't start.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:repo/restore",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{manifest}, at most 4 MiB: a restore begun into the repository, which must be empty (its admins only): RepoService /restore on S(api, export) (1), the directory and the Repo (2 there). 201 {id}; 400 not an export's manifest of this format; 409 a newer or row-rewritten export, or a repository not empty; 413 too large. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:repo/restore/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "The restore abandoned, its staging dropped: RepoService (1). 204. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:repo/restore/:id/tables/:table",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{columns, rows}, at most twice the export's page: a page staged, its account and repository ids rewritten for this instance (`people` resolves its logins in one directory batch): RepoService (1). 400 a malformed page; 404 a table not in the manifest; 413 too large. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:repo/restore/:id/commit",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "The staged rows made the repository's in one transaction, the bytes stored reserved at its payer first: RepoService (1), the Repo and one Tenant call there. 403 over a limit; 409 the repository isn't empty any more. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:repo/restore/:id/object",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "One object by ?path=, whole, at most 64 MiB with a Content-Length, streamed to R2: RepoService (1), the Repo twice and one R2 put there. 400 a path outside the export's; 413 larger (send it in parts). (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:repo/restore/:id/uploads",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "An object by ?path= begun in parts: RepoService (1), the Repo there, which starts the upload. 201 {upload, partSize}; 400 a path outside the export's. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:repo/restore/:id/uploads/:upload/parts/:n",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A part, 1 to 10000, at most 64 MiB with a Content-Length, streamed to R2: RepoService (1), the Repo and one R2 call there. 400 a bad part number; 404 an upload this restore didn't start; 413 too large. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:repo/restore/:id/uploads/:upload/complete",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{parts: [{partNumber, etag}]}: the upload completed: RepoService (1), the Repo and one R2 call there. 400 malformed or incomplete parts; 404 an upload this restore didn't start. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
     path: "/api/repos/:owner/:repo/projects",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,

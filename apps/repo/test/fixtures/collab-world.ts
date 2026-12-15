@@ -117,6 +117,7 @@ const ports: Repo.Ports = {
     move: () => Promise.reject(new Error("unused")),
     ended: () => Promise.reject(new Error("unused")),
     takenNames: () => Promise.reject(new Error("unused")),
+    ids: () => Promise.reject(new Error("unused")),
     rename: () => Promise.resolve("renamed" as const),
   },
 };
