@@ -159,7 +159,7 @@ describe("POST /api/v3/admin/users/:username/authorizations", () => {
       repositories: "all",
       refs: null,
       paths: null,
-      expiresAt: null,
+      expires: { kind: "default" },
     });
   });
 

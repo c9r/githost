@@ -57,6 +57,8 @@ type Holder =
 interface Resolved {
   readonly caller: RestCaller & { readonly seal: string };
   readonly accountId: number;
+  /** The account is an agent: its token may never expire. */
+  readonly agent: boolean;
 }
 
 async function resolve(
@@ -74,7 +76,11 @@ async function resolve(
     });
   const signed = { ...caller, seal };
   if (holder.kind === "self")
-    return { caller: signed, accountId: caller.principal.id };
+    return {
+      caller: signed,
+      accountId: caller.principal.id,
+      agent: caller.principal.kind === "agent",
+    };
   const directory = reads(call.env.directory);
   const id = holder.login.includes("/")
     ? [...(await agentsByLogins(directory, [holder.login])).values()][0]?.id
@@ -82,7 +88,7 @@ async function resolve(
         a === undefined || a.type === "Organization" ? undefined : a.id,
       );
   if (id === undefined) throw fail(404, "Not Found");
-  return { caller: signed, accountId: id };
+  return { caller: signed, accountId: id, agent: holder.login.includes("/") };
 }
 
 const access = (call: RestCall, r: Resolved) => ({
@@ -185,9 +191,12 @@ function permissionsOf(v: unknown): Record<string, "read" | "write"> {
   return out;
 }
 
-/** `expires_at`: an ISO 8601 time (or ms) in the future; left out or null, auth's default. */
-function expiresOf(v: unknown, now: number): number | null {
-  if (v === undefined || v === null) return null;
+/**
+ * `expires_at`: an ISO 8601 time (or ms) in the future. Left out or null: never for an agent's
+ * token, as main's (auth refuses never for a person's), and auth's default for a person's.
+ */
+function expiresOf(v: unknown, now: number): number | undefined {
+  if (v === undefined || v === null) return undefined;
   const at =
     typeof v === "number"
       ? v
@@ -258,7 +267,12 @@ async function create(call: RestCall, holder: Holder): Promise<Response> {
       repositories,
       refs,
       paths,
-      expiresAt,
+      expires:
+        expiresAt !== undefined
+          ? { kind: "at", at: expiresAt }
+          : r.agent
+            ? { kind: "never" }
+            : { kind: "default" },
     },
   );
   return json(tokenOut(made.view, names, made.token), 201);

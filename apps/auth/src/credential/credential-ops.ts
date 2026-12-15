@@ -549,14 +549,32 @@ function isRepositories(value: unknown): value is "all" | number[] {
   );
 }
 
-/** POST /tokens' body: 422 on a bad field. `expiresAt` null takes the default; a year at most. */
+/** A token's `expires`: the default, a time in the next year, or never (422 otherwise). */
+function parseExpiry(value: unknown, now: number): Credential.Expiry {
+  if (AccountOps.isRecord(value)) {
+    const { kind, at } = value;
+    if (kind === "default" || kind === "never") return { kind };
+    if (
+      kind === "at" &&
+      typeof at === "number" &&
+      Number.isSafeInteger(at) &&
+      at > now &&
+      at <= now + Credential.MAX_TOKEN_MS
+    )
+      return { kind, at };
+  }
+  throw invalid(
+    'expires: {"kind": "default"}, {"kind": "never"}, or {"kind": "at", "at"} within a year',
+  );
+}
+
+/** POST /tokens' body: 422 on a bad field. */
 function parseTokenBody(
   body: unknown,
   now: number,
 ): Credential.TokenCreateBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
-  const { name, full, permissions, repositories, refs, paths, expiresAt } =
-    body;
+  const { name, full, permissions, repositories, refs, paths, expires } = body;
   if (typeof name !== "string" || name.length > MAX_TOKEN_NAME)
     throw invalid("name: at most " + MAX_TOKEN_NAME + " characters");
   if (typeof full !== "boolean") throw invalid("full");
@@ -570,14 +588,6 @@ function parseTokenBody(
   if (typeof refList === "string") throw invalid(refList);
   const pathList = paths === null ? null : Agents.readPaths(paths, "paths");
   if (typeof pathList === "string") throw invalid(pathList);
-  if (
-    expiresAt !== null &&
-    (typeof expiresAt !== "number" ||
-      !Number.isSafeInteger(expiresAt) ||
-      expiresAt <= now ||
-      expiresAt > now + Credential.MAX_TOKEN_MS)
-  )
-    throw invalid("expiresAt: within a year");
   return {
     name,
     full,
@@ -585,7 +595,7 @@ function parseTokenBody(
     repositories,
     refs: refList,
     paths: pathList,
-    expiresAt,
+    expires: parseExpiry(expires, now),
   };
 }
 
@@ -609,7 +619,9 @@ function viewOf(token: Credential.Val): Credential.View {
 }
 
 /** What a new stored token is: its kind and limits, and the token that opened it (a session's). */
-interface CredentialMint extends Credential.TokenCreateBody {
+interface CredentialMint extends Omit<Credential.TokenCreateBody, "expires"> {
+  /** When it ends, resolved: null never. */
+  readonly expiresAt: number | null;
   readonly kind: Credential.StoredKind;
   readonly openedBy: string | null;
   /** Who minted it (a token's): null for a session, or with no principal. */
@@ -683,7 +695,10 @@ async function mint(
   return { token: text, val };
 }
 
-/** A personal token: its default expiry when it names none. `madeBy`: who minted it. */
+/**
+ * A personal token, its expiry resolved: the default, its time, or never, which only an agent's
+ * token may be (422 for a person's). `madeBy`: who minted it.
+ */
 async function createToken(
   context: Account.Context,
   body: Credential.TokenCreateBody,
@@ -697,11 +712,29 @@ async function createToken(
       kind: "p",
       openedBy: null,
       madeBy,
-      expiresAt: body.expiresAt ?? now + Credential.DEFAULT_TOKEN_MS,
+      expiresAt: expiryAt(context, body.expires, now),
     },
     now,
   );
   return { token: minted.token, view: viewOf(minted.val) };
+}
+
+/** When a token with `expires` ends: null never, which only an agent's may (422 otherwise). */
+function expiryAt(
+  context: Account.Context,
+  expires: Credential.Expiry,
+  now: number,
+): number | null {
+  switch (expires.kind) {
+    case "default":
+      return now + Credential.DEFAULT_TOKEN_MS;
+    case "at":
+      return expires.at;
+    case "never":
+      if (context.entity.type !== "Bot")
+        throw invalid("Only an agent's token may never expire");
+      return null;
+  }
 }
 
 /** A web session for the account, opened by `openedBy`'s sign-in (null: sign-in's own). */

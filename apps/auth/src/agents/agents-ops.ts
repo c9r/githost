@@ -423,7 +423,8 @@ const FIRST_TOKEN: Credential.TokenCreateBody = {
   repositories: "all",
   refs: null,
   paths: null,
-  expiresAt: null,
+  // An agent's token lasts until it's revoked, as main's did.
+  expires: { kind: "never" },
 };
 
 /** POST /agents' body. */

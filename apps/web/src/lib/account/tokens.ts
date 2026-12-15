@@ -195,7 +195,7 @@ export async function createToken(
       repositories,
       refs: null,
       paths: null,
-      expiresAt: Date.now() + form.days * 86_400_000,
+      expires: { kind: "at", at: Date.now() + form.days * 86_400_000 },
     });
   });
   return { name: made.view.name, secret: made.token };
