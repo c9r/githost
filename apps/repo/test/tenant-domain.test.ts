@@ -1463,7 +1463,9 @@ describe("lists", () => {
     expect(names(first)).toEqual(["alpha", "kiosk"]);
     const sealed = first.next ?? "";
     expect(sealed).toMatch(/^s1\./);
-    expect(sealed).not.toMatch(/secret|1[01]\d{3}/);
+    // No name or id in the clear: what follows "s1." is ciphertext, where an unanchored id pattern
+    // would match by chance about one run in 2,000.
+    expect(sealed).not.toMatch(/secret|\.1[01]\d{3}\./);
     const rest = await list(
       as("stranger"),
       "limit=100&cursor=" + encodeURIComponent(sealed),
@@ -1485,10 +1487,14 @@ describe("lists", () => {
       expect(res.status).toBe(400);
       await res.text();
     }
+    // One character changed, always: the swap reads the character it replaces (reading the last
+    // one instead left the cursor unchanged about one run in 64).
+    const at = sealed.length - 2;
     const changed =
-      sealed.slice(0, -2) +
-      (sealed.endsWith("A") ? "B" : "A") +
-      sealed.slice(-1);
+      sealed.slice(0, at) +
+      (sealed.charAt(at) === "A" ? "B" : "A") +
+      sealed.slice(at + 1);
+    expect(changed).not.toBe(sealed);
     const res = await call(
       tenantName("person"),
       "GET",
