@@ -573,3 +573,23 @@ describe("the collab fixtures, replayed against the Domain", () => {
     });
   }
 });
+
+describe("the record over HTTP", () => {
+  it("reads as pending before the first pass; a missing file is 404, a bad kind 400, a private record refused to outsiders", async () => {
+    const pub = await repo("public", fakes());
+    const page = await call(pub.stub, null, "GET", "/record");
+    expect(page.status).toBe(200);
+    expect(page.body).toMatchObject({ pending: true, projects: [] });
+    const files = await call(pub.stub, null, "GET", "/record/files");
+    expect(files.body).toEqual({ items: [], next: null });
+    expect(
+      (await call(pub.stub, null, "GET", "/record/file?path=issues%2Fx.md"))
+        .status,
+    ).toBe(404);
+    expect(
+      (await call(pub.stub, null, "GET", "/record/files?kind=pulls")).status,
+    ).toBe(400);
+    const priv = await repo("private", fakes());
+    expect((await call(priv.stub, null, "GET", "/record")).status).toBe(404);
+  });
+});
