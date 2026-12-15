@@ -105,6 +105,17 @@ async function postFork(
   return json(made.repository, 202);
 }
 
+/** @route POST /api/v3/repos/:owner/:repo/merge-upstream */
+async function postMergeUpstream(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await writer(call);
+  const body = await bodyOf(call.request);
+  return json(await Forks.mergeUpstream(deps, owner, name, body));
+}
+
 /** @route GET /api/v3/repos/:owner/:repo/forks */
 async function getForks(
   call: RestCall,
@@ -315,6 +326,7 @@ export {
   getReceivedInvitations,
   patchUser,
   postFork,
+  postMergeUpstream,
   postOrgRepo,
   postRestoreArchived,
   postUserRepo,

@@ -56,7 +56,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|PUT \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/forks|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|PUT \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
     key,
   );
 
@@ -98,6 +98,12 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   ["GET", R_ + "/activity", PIN_ + "/activity?direction=asc", undefined],
   ["POST", R_ + "/forks", PIN_ + "/forks", { name: "pin-fork" }],
   ["GET", R_ + "/forks", PIN_ + "/forks?per_page=10", undefined],
+  [
+    "POST",
+    R_ + "/merge-upstream",
+    PIN_ + "/merge-upstream",
+    { branch: "main" },
+  ],
   [
     "GET",
     "/api/v3/user/repository_invitations",
@@ -647,6 +653,8 @@ describe("each route's subrequest bound", () => {
         3 + Activity.BOUNDS.listActivity,
       "POST /api/v3/repos/:owner/:repo/forks": 3 + Forks.BOUNDS.createFork,
       "GET /api/v3/repos/:owner/:repo/forks": 3 + Forks.BOUNDS.listForks,
+      "POST /api/v3/repos/:owner/:repo/merge-upstream":
+        3 + Forks.BOUNDS.mergeUpstream,
       "GET /api/v3/user/repository_invitations":
         3 + Invitations.BOUNDS.listReceivedInvitations,
       "PATCH /api/v3/user/repository_invitations/:invitation_id":
