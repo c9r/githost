@@ -35,7 +35,7 @@ import { inboxStub } from "../events/notify";
 import type { EnqueueRefusal } from "./runner-queue-sql";
 import type { Goal, RunnerPick } from "./runners";
 import type { Compact, GuideRow, SessionRow } from "./sessions-sql";
-import { MAX_BYTES } from "./transcripts-sql";
+import { MAX_BYTES, PAGE_BYTES } from "./transcripts-sql";
 import { type Guide, readGuide, ROLE } from "./guide";
 import { budgetOut } from "./budget-sql";
 import {
@@ -674,11 +674,13 @@ async function transcript(c: V3Ctx): Promise<Response> {
   const from = /^\d{1,10}$/.test(text) ? Number(text) : -1;
   if (from < 0 || from > MAX_BYTES)
     return ghFail(422, "offset is a byte in the transcript");
-  // `limit`: at most this many bytes (a reader with little room, as MCP's `transcript` is).
+  // `limit`: at most this many bytes (a reader with little room, as MCP's `transcript` is), and
+  // never more than PAGE_BYTES: past it, `Link` says where to read on.
   const lim = c.url.searchParams.get("limit");
-  const limit =
-    lim === null ? Infinity : /^\d{1,8}$/.test(lim) ? Number(lim) : 0;
-  if (limit < 1) return ghFail(422, "limit is a number of bytes, at least 1");
+  const asked =
+    lim === null ? PAGE_BYTES : /^\d{1,8}$/.test(lim) ? Number(lim) : 0;
+  if (asked < 1) return ghFail(422, "limit is a number of bytes, at least 1");
+  const limit = Math.min(asked, PAGE_BYTES);
   const p = await accountStubByLogin(
     c.env,
     c.params.agent ?? "",

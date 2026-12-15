@@ -854,6 +854,18 @@ main:focus {
   color: var(--fg-muted);
   flex-basis: 100%;
 }
+/* On a phone the actions can't sit beside the title, and wrapped between it and its description
+   they part the two. There a header reads title and status, then what the page is, then what you
+   can do: the description before the actions, which start at the left (design-head, 2026-12-15). */
+@media (max-width: 47.99rem) {
+  .page-header-desc {
+    order: 1;
+  }
+  .page-header-actions {
+    order: 2;
+    margin-left: 0;
+  }
+}
 .pagehead .sub {
   flex-basis: auto;
 }

@@ -276,13 +276,19 @@ pub(crate) fn blob(g: &gix::Repository, o: &Value) -> Res<Out> {
     if !(e.mode().is_blob() || e.mode().is_link()) {
         return Ok(not_found("file"));
     }
-    let b = g.find_blob(e.object_id())?;
+    // Sized from its header first: past MAX_BLOB (GitHub's 100 MB) it is refused, never inflated.
+    let size = g.find_header(e.object_id())?.size();
+    if size > crate::code::MAX_BLOB {
+        return Ok(Out::Json(413, json!({"error": "blob too large", "size": size, "oid": e.object_id().to_string()})));
+    }
     // `head`: only the first `head` bytes cross (the gateway's /api blob inlines at most 1 MiB);
     // `x-githost-size` always carries the whole size. Large answers go out chunked, with no
     // content-length, so without it the gateway had to read every byte to count them (#104).
-    let size = b.data.len();
+    let mut data = g.find_blob(e.object_id())?.detach().data;
+    let size = data.len();
     let n = o.get("head").and_then(Value::as_u64).map_or(size, |h| (h as usize).min(size));
-    Ok(Out::Blob { data: b.data[..n].to_vec(), oid: e.object_id().to_string(), size })
+    data.truncate(n);
+    Ok(Out::Blob { data, oid: e.object_id().to_string(), size })
 }
 
 /// `{commit, path}` → `{oid, language, lines}`: the file as highlighted HTML lines
@@ -302,12 +308,20 @@ pub(crate) fn highlight(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     if let Ok(v) = std::fs::read(&cache).map_err(|_| ()).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|_| ())) {
         return Ok(Out::Json(200, v));
     }
-    let b = g.find_blob(id)?;
-    let (language, lines) = match super::highlight::highlight(&path, &b.data) {
-        Some((l, lines)) => (Some(l), Some(lines)),
-        None => (None, None),
+    // Past highlight's MAX_BYTES it isn't highlighted: said from the header, the blob unread.
+    let too_large = g.find_header(id)?.size() > super::highlight::MAX_BYTES as u64;
+    let (language, lines) = if too_large {
+        (None, None)
+    } else {
+        match super::highlight::highlight(&path, &g.find_blob(id)?.data) {
+            Some((l, lines)) => (Some(l), Some(lines)),
+            None => (None, None),
+        }
     };
-    let v = json!({"oid": id.to_string(), "language": language, "lines": lines});
+    let mut v = json!({"oid": id.to_string(), "language": language, "lines": lines});
+    if too_large {
+        v["tooLarge"] = json!(true);
+    }
     if let Some(dir) = cache.parent() {
         let tmp = dir.join(format!(".{}", super::unique_id()));
         if std::fs::create_dir_all(dir).is_ok() && std::fs::write(&tmp, serde_json::to_vec(&v)?).is_ok() {

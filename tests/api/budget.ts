@@ -93,6 +93,7 @@ export const CEILINGS: Record<string, number> = {
   // the plan (1 Repo DO), the schema file and the issues it moves (1 engine read) and a commit.
   "POST /api/repos/{r}/record/board/columns": 9,
   "PATCH /api/repos/{r}/record/board/columns/{value}": 9,
+  "DELETE /api/repos/{r}/record/board/columns/{value}": 9,
   // An issue file and a page of its comments (src/repo/record.ts readConversation): authorize ≤3 + 1 Repo DO read of the index.
   "GET /api/repos/{r}/record/conversation": 4,
   // A project's issues' front-matter value counts (src/repo/record.ts readValueCounts): authorize ≤3 + 1 Repo DO read.

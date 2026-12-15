@@ -13,15 +13,12 @@
 // 2. Copy the engine and runner into the run's own bin/ and run every suite at once, each in its
 //    own process group with its own TMPDIR (so its own serve state dirs and scratch) and no PORT
 //    (so each runner picks a free port, tests/port.ts). Serves started by test:api, test:web and
-//    the battery get GITHOST_PREBUILT=<run>/bin and build nothing (scripts/serve.ts): they don't
-//    queue on the build lock, and nothing rebuilds the web Build Output they read.
-//    test:serve (tests/serve/run.ts, when the checkout has it) deletes the engine binary in the
-//    target dir and builds it again through serve: it alone runs without GITHOST_PREBUILT, which
-//    is why the other serves run from copies.
+//    the battery and test:serve get GITHOST_PREBUILT=<run>/bin and build nothing (scripts/serve.ts):
+//    they don't queue on the build lock, and nothing rebuilds the web Build Output they read.
 // 3. Print a summary: each suite's pass/fail, duration and log; exit 0 iff every suite passed.
 //
 // GATE_JOBS=<n> (opt-in): at most n suites run at a time; unset, all at once. GITHOST_BIN_CACHE
-// (scripts/bin-cache.ts) applies to the build, but not to test:serve, whose cold check needs cargo.
+// (scripts/bin-cache.ts) applies to the build.
 //
 // The run directory (logs) is $TMPDIR/githost-gate-<random>; each suite's TMPDIR inside it is
 // removed when the suite ends, its log is kept. A gate that's stopped removes its scratch too (the
@@ -214,15 +211,15 @@ const SUITES: Suite[] = [
     skip: () =>
       touches(UI_PATHS) ? undefined : "no apps/web or tests/ui changes",
   },
-  // Its serve builds (it must: it tests a cold engine), and a build of the web UI can't run beside
-  // unit's (apps/web/test/ui.test.ts runs `astro build` into the same apps/web/.cloudflare):
-  // after unit.
+  // Check 4 edits a gateway source and the web UI's assets mid-run under the checkout's build lock,
+  // which unit's `astro build` (apps/web/test/ui.test.ts) also writes: after unit.
   {
     name: "serve",
     cmd: [node, "tests/serve/run.ts"],
     when: () => existsSync(join(root, "tests/serve/run.ts")),
     after: "unit",
-    env: () => ({ GITHOST_BIN_CACHE: "off" }),
+    // Its engine is held back by a wrapper around these binaries, never compiled (tests/serve/run.ts).
+    prebuilt: true,
   },
   // `pnpm selfhost --dry-run` (tests/selfhost/run.ts): provisioning against a recording stand-in
   // for wrangler, and `wrangler deploy --dry-run` on the configs it generates. It deploys the web UI

@@ -74,6 +74,9 @@ function reachAsk(
     : { asked, mayNow: c.can("contents:write") };
 }
 
+/** Most commits GET …/pulls/:n/commits lists (GitHub's: 250). */
+export const PULL_COMMITS = 250;
+
 const write = (c: CollabCtx, op: CollabOp) => c.stub.collab(c.actor, op);
 
 /**
@@ -1361,6 +1364,7 @@ export const pullRoutes: Route[] = [
       let view =
         (await c.stub.pullView(n, {
           reviews: first,
+          latest: true,
           reviewComments: first,
           ...(comments ? { comments: { perPage: 100 } } : {}),
           // CI's shapes name the repository as CI's routes do (ci/api.ts full()), not from ci_meta, unset before any CI call.
@@ -1404,6 +1408,8 @@ export const pullRoutes: Route[] = [
               first,
             ),
           ),
+          // Each reviewer's latest non-comment review, over all of them (GraphQL latestReviews).
+          latest_reviews: (view.latest ?? []).map((v) => reviewJson(c, n, v)),
           review_comments: await part(
             page(
               at(`/pulls/${n}/comments`),
@@ -1471,11 +1477,14 @@ export const pullRoutes: Route[] = [
         d.pull.state === "merged"
           ? d.pull.base
           : (s.refs.find((r) => r.name === d.pull.target)?.oid ?? null);
-      const log = await engine<Commit[]>(c, "log", s.packs, {
+      // GitHub lists at most PULL_COMMITS; one more says there are more, and the answer says so.
+      const read = await engine<Commit[]>(c, "log", s.packs, {
         start: [d.pull.head],
         hide: tip === null ? [] : [tip],
-        limit: 250,
+        limit: PULL_COMMITS + 1,
       });
+      const more = read.length > PULL_COMMITS;
+      const log = read.slice(0, PULL_COMMITS);
       const pg = paging(c.url);
       const oldestFirst = [...log].reverse();
       const shown = oldestFirst.slice(
@@ -1493,7 +1502,7 @@ export const pullRoutes: Route[] = [
           ? c.stub.provenance(shown.map((x) => x.oid))
           : Promise.resolve({} as Record<string, ProvRow>),
       ]);
-      return page(
+      const res = page(
         c.url,
         shown.map((x) => ({
           ...commitJson(c, x, people),
@@ -1502,6 +1511,13 @@ export const pullRoutes: Route[] = [
         oldestFirst.length,
         pg,
       );
+      // Past PULL_COMMITS: these are its newest, and the list of all is GET …/commits?sha=<head>.
+      if (more)
+        res.headers.set(
+          "x-githost-truncated",
+          `the newest ${PULL_COMMITS} of more than ${PULL_COMMITS} commits`,
+        );
+      return res;
     },
   },
   {

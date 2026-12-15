@@ -30,6 +30,7 @@ import {
   toolResult,
   VIEW_TOOLS,
 } from "./tools";
+import { bytesOf } from "../code/engine";
 import { SUPERVISOR_TOOLS } from "./supervise";
 import { seal, sealSecret, unseal } from "../signin/seal";
 import decisionView from "./views/decision.html";
@@ -512,7 +513,15 @@ async function handle(
           await res.body?.cancel();
           return null;
         }
-        const body = await res.text();
+        const body = await boundedText(res, MAX_INNER);
+        if (body === undefined)
+          return {
+            status: 413,
+            data: {
+              message: `the answer is over ${MAX_INNER >> 20} MiB: ask for less (a narrower path, a smaller page)`,
+            },
+            headers: res.headers,
+          };
         let data: unknown = null;
         if (plan.raw === true && res.ok) data = body;
         else
@@ -623,4 +632,43 @@ function describe(t: Tool) {
     annotations: t.annotations,
     ...(meta === undefined ? {} : { _meta: meta }),
   };
+}
+
+/**
+ * The most of an inner route's answer a tool reads: a tool's result is under 90,000 characters
+ * (tools.ts MAX_TEXT), so an answer past this is refused rather than read whole.
+ */
+export const MAX_INNER = 8 << 20;
+
+/** A body as text, read only up to `max` bytes: undefined (and the rest cancelled) past it. */
+export async function boundedText(
+  res: Response,
+  max: number,
+): Promise<string | undefined> {
+  if (res.body === null) return "";
+  const declared = Number(res.headers.get("content-length") ?? NaN);
+  if (declared > max) {
+    await res.body.cancel();
+    return undefined;
+  }
+  const reader = bytesOf(res.body).getReader();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > max) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(n);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
 }

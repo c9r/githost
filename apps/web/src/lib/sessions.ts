@@ -1,6 +1,7 @@
 // An agent's sessions and the runners they run on (docs/api/runners.md), read and written through
 // /api/v3. This adapter is the only place that knows the shapes. Each call is one subrequest.
 import { ApiError, type Api } from "./api";
+import { pageOf, type TranscriptPage } from "./transcript";
 
 type Json = Record<string, unknown>;
 
@@ -66,20 +67,19 @@ export interface Role {
   files: string[];
 }
 
-/** Token sums by model, as the harness reported them: githost neither prices nor checks them. */
+/** Token sums by model. */
 export interface Usage {
-  turns: number;
   /** The latest turn's state: working, or idle (waiting for its next message). */
   activity: "working" | "idle" | null;
   activitySince: number | null;
   reportedAt: number | null;
   models: {
     model: string;
-    requests: number;
-    input: number;
+    /** Read afresh or written to the cache: input's price and up. */
+    uncached: number;
+    /** Read from the cache. */
+    cached: number;
     output: number;
-    cacheWrite: number;
-    cacheRead: number;
   }[];
 }
 
@@ -159,6 +159,14 @@ function ledgerOf(v: unknown): LedgerEntry[] {
       by: str(e.by),
       session: str(e.session),
       agent: str(e.agent),
+      tokens:
+        e.kind === "spend"
+          ? {
+              uncached: num(e.uncached_input_tokens),
+              cached: num(e.cached_input_tokens),
+              output: num(e.output_tokens),
+            }
+          : null,
       budget: dollars(e.budget_usd),
       spent: dollars(e.spent_usd) ?? 0,
       allotted: dollars(e.allotted_usd) ?? 0,
@@ -302,7 +310,7 @@ export function roleOf(v: unknown): Role | null {
 const num = (v: unknown): number =>
   typeof v === "number" && Number.isFinite(v) ? v : 0;
 
-/** A session's reported usage, or the agent's (its sums by model, a bare list: no turns or activity). */
+/** A session's reported usage, or the agent's (its sums by model, a bare list: no activity). */
 export function usageOf(v: unknown): Usage | null {
   if (typeof v !== "object" || v === null) return null;
   const u: Json = Array.isArray(v) ? { models: v } : (v as Json);
@@ -310,7 +318,6 @@ export function usageOf(v: unknown): Usage | null {
   if (Array.isArray(v) && models.length === 0) return null;
   const a = str(u.activity);
   return {
-    turns: num(u.turns),
     activity: a === "working" || a === "idle" ? a : null,
     activitySince: time(u.activity_since),
     reportedAt: time(u.reported_at),
@@ -318,11 +325,9 @@ export function usageOf(v: unknown): Usage | null {
       .filter((m): m is Json => typeof m === "object" && m !== null)
       .map((m) => ({
         model: txt(m.model, "a model"),
-        requests: num(m.requests),
-        input: num(m.input_tokens),
+        uncached: num(m.uncached_input_tokens),
+        cached: num(m.cached_input_tokens),
         output: num(m.output_tokens),
-        cacheWrite: num(m.cache_creation_input_tokens),
-        cacheRead: num(m.cache_read_input_tokens),
       })),
   };
 }
@@ -335,21 +340,13 @@ export function tokens(n: number): string {
   return String(n);
 }
 
-/**
- * Reported use in words: "6.3 M tokens in, 50 k out over 14 turns". In counts everything the
- * model read (fresh, written to the cache, read from it), as a bill would; the models are listed
- * where the page has room.
- */
-export function usageWords(u: Usage, turns = true): string {
-  const sum = (k: "input" | "output" | "cacheWrite" | "cacheRead") =>
-    u.models.reduce((a, m) => a + m[k], 0);
-  const inn = sum("input") + sum("cacheWrite") + sum("cacheRead");
-  const out = sum("output");
-  const t =
-    turns && u.turns > 0
-      ? ` over ${u.turns} ${u.turns === 1 ? "turn" : "turns"}`
-      : "";
-  return `${tokens(inn)} tokens in, ${tokens(out)} out${t}`;
+/** Use in words, by what it costs: "180 k tokens in, 6.1 M from the cache, 50 k out". */
+export function usageWords(
+  used: readonly { uncached: number; cached: number; output: number }[],
+): string {
+  const sum = (k: "uncached" | "cached" | "output") =>
+    used.reduce((a, m) => a + m[k], 0);
+  return `${tokens(sum("uncached"))} tokens in, ${tokens(sum("cached"))} from the cache, ${tokens(sum("output"))} out`;
 }
 
 export function compactOf(v: unknown): Compact {
@@ -450,17 +447,10 @@ export const wakeSession = (api: Api, agent: string, id: string) =>
 export const transcriptApi = (agent: string, id: string) =>
   `/api/v3${agentBase(agent)}/${encodeURIComponent(id)}/transcript`;
 
-export interface TranscriptPage {
-  text: string;
-  /** Where the next read starts; null when this page reached the end of what's stored. */
-  next: number | null;
-  /** How long the transcript is so far, in bytes. */
-  bytes: number;
-  /** This read reaches the end of a closed transcript. */
-  complete: boolean;
-}
-
-/** A page of the transcript from byte `offset`; an empty page when there's none yet. */
+/**
+ * A page of the transcript from byte `offset`; an empty page when there's none yet. The API returns
+ * at most 1 MiB a read (PAGE_BYTES), never the whole.
+ */
 export async function readTranscript(
   api: Api,
   agent: string,
@@ -468,35 +458,15 @@ export async function readTranscript(
   offset = 0,
 ): Promise<TranscriptPage> {
   try {
-    const { text, headers } = await api.v3text(
+    const { body, headers } = await api.v3bytes(
       `${agentBase(agent)}/${encodeURIComponent(id)}/transcript?offset=${offset}`,
     );
-    return pageOf(text, headers, offset);
+    return pageOf(body, headers, offset);
   } catch (e) {
     if (e instanceof ApiError && e.status === 404)
       return { text: "", next: null, bytes: 0, complete: false };
     throw e;
   }
-}
-
-/** The page's facts from its headers (shared with the island). */
-export function pageOf(
-  text: string,
-  headers: Headers,
-  offset: number,
-): TranscriptPage {
-  const link = headers.get("link") ?? "";
-  const m = /<[^>]*[?&]offset=(\d+)[^>]*>;\s*rel="next"/.exec(link);
-  const bytes = Number(
-    headers.get("x-githost-transcript-bytes") ??
-      offset + new TextEncoder().encode(text).length,
-  );
-  return {
-    text,
-    next: m !== null ? Number(m[1]) : null,
-    bytes,
-    complete: headers.get("x-githost-transcript-complete") === "true",
-  };
 }
 
 /** Runners (the owner's: a person's or an organization's). */
@@ -531,6 +501,8 @@ export interface Runner {
     doneAt: number | null;
     error: string | null;
   }[];
+  /** There are more jobs than `jobs` (the newest) shows. */
+  jobsTruncated: boolean;
 }
 
 export function runnerOf(r: Json): Runner {
@@ -558,6 +530,7 @@ export function runnerOf(r: Json): Runner {
       bytes: Number(f.bytes ?? 0),
       at: time(f.at),
     })),
+    jobsTruncated: r.jobs_truncated === true,
     jobs: arr(r.jobs).map((j) => {
       const result = (
         typeof j.result === "object" && j.result !== null ? j.result : {}

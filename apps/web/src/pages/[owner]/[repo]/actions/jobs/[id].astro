@@ -1,6 +1,6 @@
 ---
-// A job: its state, its run, and its log step by step. A finished job's whole log renders on
-// the server; a running job's first live page does, and the JobLog island tails the rest (without
+// A job: its state, its run, and its log step by step. A finished job's log renders on the server,
+// whole up to LOG_PAGE_BYTES and past it its end (the raw log has all of it); a running job's first live page does, and the JobLog island tails the rest (without
 // JavaScript, reload for more). Three API calls: the job, then its run and its log together.
 import Oid from "../../../../../components/Oid.astro";
 import PageHeader from "../../../../../components/PageHeader.astro";
@@ -10,6 +10,7 @@ import Time from "../../../../../components/Time.astro";
 import JobLog from "../../../../../islands/JobLog";
 import Layout from "../../../../../layouts/Layout.astro";
 import { ciApiPath, ciState, ciWord, commitPath, ms, runPath, settledSteps, took as tookOf, DIDNT_START, repoParam } from "../../../../../lib/format";
+import { LOG_PAGE_BYTES, tailText } from "../../../../../lib/joblog";
 import { load } from "../../../../../lib/page";
 
 const name = repoParam(Astro.params);
@@ -22,10 +23,10 @@ const data = await load(Astro, () =>
   Promise.all([
     api.ci.run(name, job.run_id),
     job.log.expired_at
-      ? Promise.resolve({ text: "", complete: true, next: 0 })
+      ? Promise.resolve({ text: "", complete: true, next: 0, cutSize: undefined })
       : job.log.complete
-      ? api.ci.log(name, id).then((l) => ({ text: l.text, complete: l.complete, next: job.log.parts }))
-      : api.ci.live(name, id, 0).then((p) => ({ text: p.text, complete: p.complete, next: p.next })),
+      ? api.ci.log(name, id, LOG_PAGE_BYTES).then((l) => ({ text: tailText(l.text, l.from), complete: l.complete, next: job.log.parts, cutSize: l.from > 0 ? l.size : undefined }))
+      : api.ci.live(name, id, 0).then((p) => ({ text: p.text, complete: p.complete, next: p.next, cutSize: undefined })),
   ]),
 );
 if (data instanceof Response) return data;
@@ -63,7 +64,7 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
           <JobLog client:load api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={false} next={log.next} />
         </>
       ) : (
-        <JobLog api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={true} next={log.next} endNote={cut ? "The log ends early: the runner stopped reporting, and githost ended the job." : undefined} />
+        <JobLog api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={true} next={log.next} cutSize={log.cutSize} endNote={cut ? "The log ends early: the runner stopped reporting, and githost ended the job." : undefined} />
       )}
     </section>
   </div>

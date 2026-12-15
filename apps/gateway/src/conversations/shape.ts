@@ -27,19 +27,32 @@ const nth = (stem: string, n: number) => `${n > 1 ? `${stem}-${n}` : stem}.md`;
 export const issuePath = (dir: string, title: string, n: number): string =>
   `${dir}/${nth(slugOf(title), n)}`;
 
-/** A comment's path beside `issue` (`issues/x.md` → `issues/x/<date>-<login>.md`), the `n`th try. */
+/**
+ * A comment's path beside `issue` (`issues/x.md` → `issues/x/<date>-<login>.md`), the `n`th try.
+ * Names never run out: the first is the day's, the second adds the time to the second
+ * (`…-<hhmmss>`), and each later one a random suffix as well (`…-<hhmmss>-<8 hex>`), so a retry
+ * after a taken name takes a free one however many comments a login writes a day.
+ */
 export function commentPath(
   issue: string,
   login: string,
   at: Date,
   n: number,
 ): string {
-  const date = at.toISOString().slice(0, 10);
+  const iso = at.toISOString();
+  const date = iso.slice(0, 10);
   const clean = login
     .replace(/[^A-Za-z0-9_.-]+/g, "-")
     .replace(/^[-.]+|[-.]+$/g, "");
   const who = clean !== "" ? clean : "someone";
-  return `${issue.replace(/\.md$/, "")}/${nth(`${date}-${who}`, n)}`;
+  const time = iso.slice(11, 19).replaceAll(":", "");
+  const stem =
+    n <= 1
+      ? `${date}-${who}`
+      : n === 2
+        ? `${date}-${who}-${time}`
+        : `${date}-${who}-${time}-${crypto.randomUUID().slice(0, 8)}`;
+  return `${issue.replace(/\.md$/, "")}/${stem}.md`;
 }
 
 /** A list or a value as a front-matter line's value, as the engine reads it back. */

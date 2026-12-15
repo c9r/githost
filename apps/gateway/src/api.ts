@@ -765,7 +765,8 @@ async function repoRoutes(
   const columnsAt = legacy ? 2 : 1;
   if (area === "board" && rest[columnsAt] === "columns") {
     // A board's columns (conversations/routes.ts changeColumns): POST adds one, PATCH …/<value>
-    // renames one, each a commit to the project's schema file as the caller.
+    // renames it or sets its details, DELETE …/<value> deletes an empty one, each a commit to the
+    // project's schema file as the caller.
     const value = rest.slice(columnsAt + 1).join("/");
     const res = await dispatch(
       conversationRoutes,

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // `node tests/serve/run.ts`: the owner's contract for `pnpm acceptance:serve`, under conditions
 // the other suites don't reach. "ready" means it accepts requests, all of them:
-//   1. Cold: with the engine binary gone (cargo must build it again), git operations that need
+//   1. The engine not up yet (held back by a prebuilt wrapper, never compiled here): healthz says
+//      not ready and a push gets 503 with Retry-After; then, once it's up, git operations that need
 //      the engine work at the moment "ready" is printed: a push, then a clone.
 //   2. A client that blocks its event loop between requests (as scripts/seed-demo.ts does with
 //      synchronous git calls) can reuse its keep-alive socket: workerd keeps idle sockets well
@@ -19,6 +20,7 @@
 //      leave the serve's sockets as they were and send nothing to Node per request.
 // It starts its own serve on a free port (tests/port.ts). Node built-ins only.
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import http from "node:http";
 import {
   chmodSync,
@@ -114,21 +116,70 @@ const git = (args: string[], cwd?: string) =>
     },
   );
 
-// 1. Cold engine: remove the binary so serve has to build it before the engine can listen.
-const engineBin = join(targetDir, "release/githost-engine");
-if (existsSync(engineBin)) rmSync(engineBin);
+/** An agent made through POST /acceptance/agents. */
+interface Agent {
+  name: string;
+  token: string;
+}
+
+/** A receive-pack request creating main with an empty pack: enough to reach the engine. */
+function earlyPushBody(): Uint8Array {
+  const pkt = (s: string) =>
+    `${(Buffer.byteLength(s) + 4).toString(16).padStart(4, "0")}${s}`;
+  const head = Buffer.from([0x50, 0x41, 0x43, 0x4b, 0, 0, 0, 2, 0, 0, 0, 0]);
+  const pack = Buffer.concat([head, createHash("sha1").update(head).digest()]);
+  return Buffer.concat([
+    Buffer.from(
+      pkt(
+        `${"0".repeat(40)} ${"1".repeat(40)} refs/heads/main\0report-status\n`,
+      ),
+    ),
+    Buffer.from("0000"),
+    pack,
+  ]);
+}
+
+// 1. The engine not up yet, built from nothing: serve runs from a prebuilt directory (GITHOST_PREBUILT,
+// scripts/serve.ts) whose githost-engine holds back until this test says go. Until then the gateway
+// is up and the engine isn't: the window a cold build opens, with no build. The real binaries are
+// the gate's (its GITHOST_PREBUILT) or this checkout's last build; this suite never compiles them.
+const built = process.env.GITHOST_PREBUILT ?? join(targetDir, "release");
+const realEngine = join(built, "githost-engine");
+if (!existsSync(realEngine)) {
+  console.log(`FAIL no engine at ${realEngine}: build first (pnpm build)`);
+  process.exit(1);
+}
+const held = join(tmp, "held");
+mkdirSync(held);
+const go = join(tmp, "engine-go");
+// Its source hash comes straight from the real engine (serve's staleBinary check); serving waits.
+writeFileSync(
+  join(held, "githost-engine"),
+  `#!/bin/sh
+[ "$1" = --source-hash ] && exec ${JSON.stringify(realEngine)} --source-hash
+while [ ! -e ${JSON.stringify(go)} ]; do sleep 0.2; done
+exec ${JSON.stringify(realEngine)} "$@"
+`,
+);
+chmodSync(join(held, "githost-engine"), 0o755);
+if (existsSync(join(built, "githost-runner")))
+  symlinkSync(join(built, "githost-runner"), join(held, "githost-runner"));
+// The web UI's Build Output: the gate's copy, or apps/web's as last built.
+symlinkSync(
+  existsSync(join(built, "web")) ? join(built, "web") : join(root, "apps/web"),
+  join(held, "web"),
+);
 
 const log = createWriteStream(join(tmp, "serve.log"));
 const watchTrace = join(tmp, "watches");
 const loopbackTrace = join(tmp, "loopback");
 const child = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
   cwd: root,
-  // The bin cache off: cargo must build the engine, which is what this checks.
   env: {
     ...process.env,
     PORT: String(PORT),
     ACCEPTANCE_TOKEN: TOKEN,
-    GITHOST_BIN_CACHE: "off",
+    GITHOST_PREBUILT: held,
     // Every Node process of the serve notes each file watcher it opens (check 6).
     NODE_OPTIONS:
       `${process.env.NODE_OPTIONS ?? ""} --import ${JSON.stringify(join(root, "tests/serve/watch-trace.ts"))} --import ${JSON.stringify(join(root, "tests/serve/loopback-trace.ts"))}`.trim(),
@@ -142,7 +193,81 @@ const child = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
   detached: true,
 });
 serverPid = child.pid;
-child.stderr.pipe(log);
+// The engine is up once serve logs "engine on" (scripts/serve.ts).
+/** Set from serve's output: the engine is listening; the ready line was printed. */
+const cold1 = { engineUp: false, ready: false };
+/** Read fresh after each await: the flags change while the watcher waits. */
+const engineIsUp = (): boolean => cold1.engineUp;
+const isReady = (): boolean => cold1.ready;
+createInterface({ input: child.stderr }).on("line", (l) => {
+  log.write(l + "\n");
+  if (/\[serve\] engine on /.test(l)) cold1.engineUp = true;
+});
+/** What the gateway answered while the engine was held back (check 1b). */
+const early = {
+  healthz: [] as { status: number; retryAfter: string | null; body: string }[],
+  push: undefined as
+    | { status: number; retryAfter: string | null; body: string }
+    | undefined,
+};
+// Until the gateway has answered healthz and a push with the engine held (or a minute after it
+// first answered, so a failure shows as check 1b's, not as no ready line), then the engine goes.
+const watcher = (async () => {
+  let pushTo: Agent | undefined;
+  let firstAnswer: number | undefined;
+  const deadline = Date.now() + 600_000;
+  while (!isReady() && Date.now() < deadline) {
+    if (
+      (early.healthz.length > 0 && early.push !== undefined) ||
+      (firstAnswer !== undefined && Date.now() - firstAnswer > 60_000)
+    )
+      break;
+    try {
+      const r = await fetch(`${BASE}/healthz`);
+      firstAnswer ??= Date.now();
+      early.healthz.push({
+        status: r.status,
+        retryAfter: r.headers.get("retry-after"),
+        body: await r.text(),
+      });
+      pushTo ??= await (async () => {
+        const a = await admin<Agent>("POST", "/acceptance/agents", {
+          name: "early",
+        });
+        await admin("POST", "/acceptance/repos", {
+          name: "early",
+          writers: ["early"],
+          readers: [],
+        });
+        return a;
+      })();
+      const p = await fetch(`${BASE}/acceptance/early.git/git-receive-pack`, {
+        method: "POST",
+        headers: {
+          authorization: `Basic ${btoa(`${pushTo.name}:${pushTo.token}`)}`,
+          "content-type": "application/x-git-receive-pack-request",
+        },
+        body: earlyPushBody(),
+      });
+      early.push = {
+        status: p.status,
+        retryAfter: p.headers.get("retry-after"),
+        body: await p.text(),
+      };
+    } catch {
+      // The gateway isn't listening yet, or the directory isn't ready for the admin calls.
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  // The engine was held the whole time, so everything recorded was answered without it.
+  if (engineIsUp())
+    early.healthz.push({
+      status: -1,
+      retryAfter: null,
+      body: "the engine came up while held",
+    });
+  writeFileSync(go, "");
+})();
 await new Promise<void>((resolve, reject) => {
   const t = setTimeout(
     () => reject(new Error("no ready line in 10 min")),
@@ -152,6 +277,7 @@ await new Promise<void>((resolve, reject) => {
     log.write(l + "\n");
     if (l.includes("ready")) {
       clearTimeout(t);
+      cold1.ready = true;
       resolve();
     }
   });
@@ -165,37 +291,63 @@ await new Promise<void>((resolve, reject) => {
 });
 
 // Nothing between "ready" and the first engine-bound request: that's the moment under test.
-/** An agent made through POST /acceptance/agents. */
-interface Agent {
-  name: string;
-  token: string;
-}
 let cold: Agent | undefined;
+await check("a push and a clone work as soon as ready is printed", async () => {
+  const a = (cold = await admin<Agent>("POST", "/acceptance/agents", {
+    name: "cold",
+  }));
+  const { url } = await admin<{ url: string }>("POST", "/acceptance/repos", {
+    name: "cold",
+    writers: ["cold"],
+    readers: [],
+  });
+  const remote = url.replace(
+    "://",
+    `://${a.name}:${encodeURIComponent(a.token)}@`,
+  );
+  const src = join(tmp, "src");
+  git(["init", "-q", src]);
+  writeFileSync(join(src, "a.txt"), "cold\n");
+  git(["add", "a.txt"], src);
+  git(["commit", "-qm", "cold"], src);
+  git(["push", "-q", remote, "HEAD:main"], src);
+  git(["clone", "-q", remote, join(tmp, "dst")]);
+  expect(
+    readFileSync(join(tmp, "dst/a.txt"), "utf8") === "cold\n",
+    "the clone doesn't have the pushed file",
+  );
+});
+
+// 1b. While the engine was held: healthz never said ok, and git traffic that needs the engine got a
+// 503 with Retry-After, never a 500, a 502 or a dropped connection (apps/gateway/src/engine-up.ts).
+// The dogfood once answered healthz 200 while every fetch was 500 and every push 502.
+await watcher;
 await check(
-  "cold engine: a push and a clone work as soon as ready is printed",
-  async () => {
-    const a = (cold = await admin<Agent>("POST", "/acceptance/agents", {
-      name: "cold",
-    }));
-    const { url } = await admin<{ url: string }>("POST", "/acceptance/repos", {
-      name: "cold",
-      writers: ["cold"],
-      readers: [],
-    });
-    const remote = url.replace(
-      "://",
-      `://${a.name}:${encodeURIComponent(a.token)}@`,
-    );
-    const src = join(tmp, "src");
-    git(["init", "-q", src]);
-    writeFileSync(join(src, "a.txt"), "cold\n");
-    git(["add", "a.txt"], src);
-    git(["commit", "-qm", "cold"], src);
-    git(["push", "-q", remote, "HEAD:main"], src);
-    git(["clone", "-q", remote, join(tmp, "dst")]);
+  "engine not up: healthz says not ready and a push gets 503 with Retry-After",
+  () => {
+    const ok = early.healthz.filter((h) => h.status === 200);
     expect(
-      readFileSync(join(tmp, "dst/a.txt"), "utf8") === "cold\n",
-      "the clone doesn't have the pushed file",
+      ok.length === 0,
+      `healthz answered 200 before the engine was up: ${ok[0]?.body}`,
+    );
+    for (const h of early.healthz)
+      expect(
+        h.status === 503 &&
+          h.retryAfter !== null &&
+          h.body.startsWith("not ready"),
+        `healthz before the engine: ${h.status} ${h.body}`,
+      );
+    expect(
+      early.healthz.length > 0,
+      "the gateway never answered before the engine was up",
+    );
+    expect(
+      early.push !== undefined,
+      "no push was answered before the engine was up",
+    );
+    expect(
+      early.push.status === 503 && early.push.retryAfter !== null,
+      `a push before the engine: ${early.push.status} ${early.push.body}`,
     );
   },
 );
