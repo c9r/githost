@@ -13,6 +13,7 @@
 // A route that changes who may do what also tells up to TOLD_AT_ONCE repositories to forget the
 // role they hold (reach-askers-ops.ts), a call each.
 import {
+  FRONTS,
   anonymous,
   principal,
   service,
@@ -630,6 +631,43 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(["repo"], "reads")],
     subrequests: 1,
     summary: "Record the (sig, epoch) a source answered, after a miss.",
+  },
+  // status
+  {
+    aspect: "status",
+    method: "POST",
+    path: "/statuses",
+    accepts: [principal, service(FRONTS, "status")],
+    subrequests: 1,
+    summary:
+      "An agent says what it's on, at its home: {text, issue, assuming}, with who, when and (on a session's own token) the session added. 201 the status. 403 for anyone but an agent, 404 for one homed elsewhere.",
+  },
+  {
+    aspect: "status",
+    method: "GET",
+    path: "/statuses",
+    accepts: [principal, service(FRONTS, "status")],
+    subrequests: 1,
+    summary:
+      "Statuses, newest first (?before=&limit=, at most 100): an agent's (?accountId=), for itself, its chain or the Tenant's owners; those of the agents an account made (?creatorId=), for it, whoever reads it, or the owners; or every agent's here, for the owners. 403 on a person's token narrowed to some repositories.",
+  },
+  {
+    aspect: "status",
+    method: "GET",
+    path: "/statuses/:id",
+    accepts: [principal, service(FRONTS, "status")],
+    subrequests: 1,
+    summary:
+      "One status, for whoever reads its agent's; 404 otherwise. Ids are this Tenant's own.",
+  },
+  {
+    aspect: "status",
+    method: "GET",
+    path: "/statuses/latest",
+    accepts: [principal, service(FRONTS, "status")],
+    subrequests: 1,
+    summary:
+      "Agents by id, each with the newest thing it said or null (?creatorId=&after=&limit=, at most 100): the agents an account made, or every agent here, for whoever reads those statuses. ?repoId= adds when each last acted there; the front has judged its viewer reads that repository.",
   },
 ];
 

@@ -11,6 +11,7 @@ import migration0005 from "../../../migrations/views/0005-actor-feed.sql";
 import migration0006 from "../../../migrations/views/0006-actor-kinds.sql";
 import migration0007 from "../../../migrations/views/0007-grants-public.sql";
 import migration0008 from "../../../migrations/views/0008-agent-reach.sql";
+import migration0009 from "../../../migrations/views/0009-actor-repo.sql";
 import type * as Feed from "../feed/feed.ts";
 import type * as Reach from "../reach/reach.ts";
 import type * as Views from "./views.ts";
@@ -24,6 +25,7 @@ const viewsMigrations: readonly Migration[] = [
   { aspect: "views", version: 6, name: "actor-kinds", sql: migration0006 },
   { aspect: "views", version: 7, name: "grants-public", sql: migration0007 },
   { aspect: "views", version: 8, name: "agent-reach", sql: migration0008 },
+  { aspect: "views", version: 9, name: "actor-repo", sql: migration0009 },
 ];
 
 // ---- a home's sources ----
@@ -579,11 +581,35 @@ function patterns(stored: string | null): readonly string[] | null {
 }
 
 export type { ActedRow, CursorRow, GrantRow, ReceivedRow, SourceRow };
+/** When each of `accountIds` last acted in a repository, since `since`: one index seek each. */
+function selectActedIn(
+  sql: SqlStorage,
+  accountIds: readonly number[],
+  repoId: number,
+  since: number,
+): Map<number, number> {
+  const rows = sql
+    .exec<{ readonly id: number; readonly at: number | null }>(
+      "SELECT a.value AS id, (SELECT MAX(f.at) FROM actor_feed f WHERE f.account_id = a.value " +
+        "AND f.repo_id = ? AND f.at >= ?) AS at FROM json_each(?) a",
+      repoId,
+      since,
+      JSON.stringify(accountIds),
+    )
+    .toArray();
+  return new Map(
+    rows.flatMap((row): [number, number][] =>
+      row.at === null ? [] : [[row.id, row.at]],
+    ),
+  );
+}
+
 export {
   actedSummary,
   countGrants,
   putActed,
   selectActed,
+  selectActedIn,
   pruneActed,
   anyActed,
   putGrant,

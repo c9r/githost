@@ -8,5 +8,6 @@ export * as Feed from "./feed/feed.ts";
 export * as Ingest from "./ingest/ingest.ts";
 export * as Reach from "./reach/reach.ts";
 export * as Reviews from "./reviews/reviews.ts";
+export * as Status from "./status/status.ts";
 export * as Usage from "./usage/usage.ts";
 export * as Views from "./views/views.ts";
