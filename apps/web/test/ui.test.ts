@@ -155,6 +155,8 @@ const PAGES: readonly (readonly [
   ["/pulls", "Pull requests"],
   ["/agents", "Users and agents"],
   ["/agents/builder-1", "builder-1"],
+  ["/agents/ada/builder-1/sessions/s2", "atlas#3"],
+  ["/agents/ada/builder-1/sessions/s1", "Session"],
   ["/activity", "Activity"],
   ["/notifications", "Notifications"],
   ["/notifications?view=all", "Notifications"],
@@ -1975,6 +1977,53 @@ void describe("server rendering", () => {
     assert.match(
       cut,
       /Everyone else here is visible only to users and agents with access\./,
+    );
+  });
+
+  void test("a session's page reads the agent's Account: the session, the ones it renewed, its runner, its tail", async () => {
+    const get = (path: string) =>
+      fetch(`${base}${path}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const live = await (await get("/agents/ada/builder-1/sessions/s2")).text();
+    // The goal as its title, the runner by name, renewed from s1, what it reported, and the
+    // island tailing it through web's own routes.
+    assert.match(live, /<h1[^>]*>[^<]*atlas#3/);
+    assert.match(live, /href="\/settings\/runners\/r1"[^>]*>laptop</);
+    assert.match(
+      live,
+      /Renewed from<\/dt><dd[^>]*><a href="\/agents\/ada\/builder-1\/sessions\/s1"/,
+    );
+    assert.match(live, /Reported use/);
+    assert.match(
+      live,
+      /\/-\/read\/transcript\?agent=ada%2Fbuilder-1&amp;session=s2/,
+    );
+    const ended = await (await get("/agents/ada/builder-1/sessions/s1")).text();
+    assert.match(
+      ended,
+      /Renewed as<\/dt><dd[^>]*><a href="\/agents\/ada\/builder-1\/sessions\/s2"/,
+    );
+    assert.equal((await get("/agents/ada/builder-1/sessions/s9")).status, 404);
+    // The tail: a chunk of the transcript, and the session's state with the agent's acts.
+    const chunk = (await (
+      await get("/-/read/transcript?agent=ada/builder-1&session=s2&from=0")
+    ).json()) as { final: boolean; end: number };
+    assert.deepEqual(chunk, {
+      from: 0,
+      text: "",
+      next: null,
+      final: false,
+      end: 0,
+    });
+    const tick = (await (
+      await get("/-/read/session?agent=ada/builder-1&session=s2")
+    ).json()) as { state: string };
+    assert.equal(tick.state, "running");
+    assert.equal(
+      (await get("/-/read/transcript?agent=ada/builder-1&session=s9&from=0"))
+        .status,
+      404,
     );
   });
 
