@@ -11,6 +11,7 @@
 // - The wipe (deleteAll) is last, after every external resource is gone (backend-domain).
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as PacksActor from "../packs/packs-actor.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import type * as Repo from "./repo.ts";
 import * as RepoSql from "./repo-sql.ts";
@@ -79,9 +80,20 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
       await context.ports.directory.release(job.repoId);
       RepoSql.markDeletionPart(context.sql, "unlisted");
     }
-    // Part 5, the packs, is the packs aspect's (plat-pack): it releases them to the fork network's
-    // ledger and its own collect deletes them after the grace. It joins here when it lands.
-    if (!job.released) RepoSql.markDeletionPart(context.sql, "released");
+    // Part 5, the packs (the packs aspect's): every object under the repository's prefix deleted
+    // once no fetch can still be reading it, a page per step.
+    if (!job.released) {
+      const step = await PacksActor.purgeStep(
+        context,
+        job.startedAt,
+        Date.now(),
+      );
+      if (step !== "done") {
+        again(step);
+        return;
+      }
+      RepoSql.markDeletionPart(context.sql, "released");
+    }
   } catch (error) {
     const failures = RepoSql.failDeletion(context.sql, describe(error));
     console.warn(
