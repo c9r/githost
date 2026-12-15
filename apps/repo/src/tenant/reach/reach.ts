@@ -222,6 +222,12 @@ interface InvitationCreate {
   readonly inviteeId: number;
   /** A repository role, or for an org invitation, "member" or "owner" as the role's rank. */
   readonly role: Role | MemberRole;
+  /**
+   * A repository invitation's narrowing, which the grant takes on accepting (main's `ref_patterns`
+   * and `paths`): null for every ref and every path, and always for an org invitation.
+   */
+  readonly refs: readonly string[] | null;
+  readonly paths: readonly string[] | null;
 }
 
 interface Invitation extends InvitationCreate {
@@ -252,6 +258,19 @@ interface Person {
   /** A direct grant's narrowing, if it has one (null: every ref, every path). */
   readonly refs: readonly string[] | null;
   readonly paths: readonly string[] | null;
+  /**
+   * For an agent: what its owner takes away (main's `limited_by`). An agent acts with at most its
+   * owner's role here (GET /reach/role's chain), so when the owner ranks below the agent's role,
+   * the owner and the owner's role (null: no role at all). Null when nothing is taken away, for a
+   * person, and on a trimmed page, which hides the org's roles and so the owner's.
+   */
+  readonly limitedBy: LimitedBy | null;
+}
+
+/** Who caps an agent's role on a repository, and to what (null: no role). */
+interface LimitedBy {
+  readonly accountId: number;
+  readonly role: Role | null;
 }
 
 /**
@@ -408,6 +427,7 @@ export type {
   Invitation,
   Source,
   Affiliation,
+  LimitedBy,
   Person,
   PeopleAnswer,
   AssignableAnswer,

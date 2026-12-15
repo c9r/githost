@@ -22,6 +22,8 @@
     "./overlap-client": "./src/overlap/overlap-client.ts",
     "./packs": "./src/packs/packs.ts",
     "./packs-client": "./src/packs/packs-client.ts",
+    "./paths": "./src/repo/paths.ts",
+    "./patterns": "./src/repo/patterns.ts",
     "./protection": "./src/protection/protection.ts",
     "./protection-client": "./src/protection/protection-client.ts",
     "./pulls": "./src/pulls/pulls.ts",
