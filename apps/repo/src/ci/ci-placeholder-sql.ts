@@ -89,6 +89,15 @@ function dropRun(sql: SqlStorage, runId: number): void {
   sql.exec("DELETE FROM ci_runs WHERE run_id = ?", runId);
 }
 
+/** A placeholder run cancelled with its dispatch, before it had any job: completed as of `now`. */
+function cancelRun(sql: SqlStorage, runId: number, now: number): void {
+  sql.exec(
+    "UPDATE ci_runs SET status = 'completed', conclusion = 'cancelled', updated_at = ? WHERE run_id = ?",
+    now,
+    runId,
+  );
+}
+
 /** A workflow's name as last registered, or null when none was. */
 function knownName(sql: SqlStorage, workflowPath: string): string | null {
   return (
@@ -144,6 +153,7 @@ export {
   dropRun,
   knownName,
   titleIfNone,
+  cancelRun,
   insert,
   isPlaced,
   markPlaced,

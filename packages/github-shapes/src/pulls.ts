@@ -72,11 +72,14 @@ export interface PullFacts {
     | "none";
   readonly commits: number;
   readonly reviewComments: number;
+  /** Where it stands in its base's queue (a list's row knows no more). */
   readonly queue: {
     readonly position: number;
     readonly state: "queued" | "building" | "landing" | "failed";
     readonly enqueuedAt: number;
   } | null;
+  /** Its whole entry, on a read of one pull; null on a list's row, or when it isn't queued. */
+  readonly queueEntry: QueueEntryFacts | null;
   readonly queueRequired: boolean;
   readonly sessions:
     | readonly {
@@ -87,6 +90,36 @@ export interface PullFacts {
     | null;
   /** How many sessions the pull has been given, all told; `sessions` lists the newest. */
   readonly sessionsTotal: number | null;
+}
+
+/** MergeQueue.EntryVal: a pull's entry in its base's merge queue. */
+export interface QueueEntryFacts {
+  readonly number: number;
+  readonly base: string;
+  readonly position: number;
+  /** GitHub's MergeQueueEntryState. */
+  readonly state:
+    | "QUEUED"
+    | "AWAITING_CHECKS"
+    | "MERGEABLE"
+    | "UNMERGEABLE"
+    | "LOCKED";
+  readonly enqueuer: ActorFacts;
+  readonly jump: boolean;
+  readonly enqueuedAt: number;
+  readonly head: string;
+  readonly group: {
+    readonly base: string;
+    readonly head: string;
+    readonly ref: string;
+  } | null;
+  readonly checks: {
+    readonly state: "success" | "failure" | "pending";
+    readonly contexts: readonly {
+      readonly context: string;
+      readonly state: "success" | "failure" | "pending" | "reported";
+    }[];
+  } | null;
 }
 
 /** A fork a pull's head is in: its names, and its owner's account id. */
@@ -227,7 +260,41 @@ function headShape(s: PullShaping, p: PullFacts) {
   };
 }
 
-/** GitHub's merge queue entry state, from Repo's. */
+/** A merge queue entry (GitHub's MergeQueueEntry, in REST): on a pull, and in its base's queue. */
+export function queueEntryShape(s: Shaping, e: QueueEntryFacts) {
+  return {
+    pull_number: e.number,
+    position: e.position,
+    state: e.state,
+    enqueuer: actor(s, e.enqueuer),
+    jump: e.jump,
+    enqueued_at: iso(e.enqueuedAt),
+    base_ref: short(e.base),
+    head_sha: e.head,
+    // The group: what will land, on its temporary branch, and what it was built on.
+    merge_group:
+      e.group === null
+        ? null
+        : {
+            head_sha: e.group.head,
+            head_ref: e.group.ref,
+            base_sha: e.group.base,
+          },
+    // The required checks at the group's head, as the queue weighs them.
+    checks:
+      e.checks === null
+        ? null
+        : {
+            state: e.checks.state,
+            contexts: e.checks.contexts.map((c) => ({
+              name: c.context,
+              state: c.state,
+            })),
+          },
+  };
+}
+
+/** GitHub's merge queue entry state on a list's row, from Repo's. */
 const entryState = (state: "queued" | "building" | "landing" | "failed") =>
   state === "failed"
     ? "UNMERGEABLE"
@@ -365,14 +432,16 @@ export function pullShape(s: PullShaping, p: PullFacts) {
     merge_queue_entry:
       p.queue === null || merged
         ? null
-        : {
-            pull_number: p.number,
-            position: p.queue.position,
-            state: entryState(p.queue.state),
-            enqueued_at: iso(p.queue.enqueuedAt),
-            base_ref: short(p.base.ref),
-            head_sha: p.head.oid,
-          },
+        : p.queueEntry !== null
+          ? queueEntryShape(s, p.queueEntry)
+          : {
+              pull_number: p.number,
+              position: p.queue.position,
+              state: entryState(p.queue.state),
+              enqueued_at: iso(p.queue.enqueuedAt),
+              base_ref: short(p.base.ref),
+              head_sha: p.head.oid,
+            },
   };
 }
 

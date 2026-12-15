@@ -458,12 +458,15 @@ enqueuer, the author, or anyone who may merge can do this. It returns the entry 
 - `GET /merge-queue?branch=` (`Repository.mergeQueue`): `{branch, url, configuration, entries}`.
   Each entry also has the pull request's `title` and `user`. `url` is the queue's page,
   `/<owner>/<repo>/queue/<branch>`.
-- Every pull request JSON has `merge_queue_required` (`isMergeQueueEnabled`) and
-  `merge_queue_entry`, which is `{pull_number, position, state, enqueued_at, enqueuer, jump,
-  base_ref, head_sha, merge_group: {head_sha, head_ref, base_sha} | null, checks}` or null.
+- One pull request's JSON (`GET /pulls/:number`) has `merge_queue_required`
+  (`isMergeQueueEnabled`) and `merge_queue_entry`, which is `{pull_number, position, state, enqueued_at, enqueuer, jump,
+  base_ref, head_sha, merge_group: {head_sha, head_ref, base_sha} | null, checks}` or null. A
+  list's rows have only `{pull_number, position, state, enqueued_at, base_ref, head_sha}`, and say
+  QUEUED until the group lands (LOCKED) or fails (UNMERGEABLE).
 - `checks` is the group head's required checks: `{state: success|failure|pending, contexts:
-  [{name, state: success|failure|pending|missing, check_run_id, workflow, url}]}`, or null before
-  the group is built. These come from the repository's own rows and cost no extra call.
+  [{name, state: success|failure|pending|reported}]}`, or null before the group is built. `pending`
+  includes a check nothing has reported yet. `reported` is one the rule wants from githost's own
+  runner that something else reported, so it doesn't count.
 - **What the caller may do.** On a queue base, the `viewer` block adds `can_enqueue` ("Merge when
   ready", which turns on auto-merge) and `can_dequeue` ("Remove from queue", or turning auto-merge
   back off before it enters). The reason is in `reasons` when one is false.
