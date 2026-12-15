@@ -9,6 +9,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { mintRepoSeal } from "../../repo/mint.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
+import type * as Reach from "../reach/reach.ts";
 import * as TenantClient from "../tenant-client.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ViewsSql from "./views-sql.ts";
@@ -69,20 +70,137 @@ function standingChanged(
   return home;
 }
 
-function itemOf(text: string): Views.Item {
-  const v: unknown = JSON.parse(text);
-  if (typeof v !== "object" || v === null) throw new Error("bad outbox item");
+const isInt = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v);
+const MEMBER_ROLES: readonly string[] = ["owner", "member"];
+const INVITE_ROLES: readonly string[] = [
+  "read",
+  "triage",
+  "write",
+  "maintain",
+  "admin",
+  "owner",
+  "member",
+];
+
+/** An invitation as an item carries it; null when it doesn't read as one. */
+function invitationOf(v: unknown): Reach.Invitation | null {
+  if (typeof v !== "object" || v === null) return null;
+  const f = (k: string): unknown => Reflect.get(v, k);
+  const kind = f("kind");
+  const repoId = f("repoId");
+  const role = f("role");
+  const inviteId = f("inviteId");
+  const inviteeId = f("inviteeId");
+  const invitedBy = f("invitedBy");
+  const createdAt = f("createdAt");
+  const expiresAt = f("expiresAt");
+  if (
+    !(kind === "org" || kind === "repo") ||
+    !(repoId === null || isInt(repoId)) ||
+    typeof role !== "string" ||
+    !INVITE_ROLES.includes(role) ||
+    !isInt(inviteId) ||
+    !isInt(inviteeId) ||
+    !isInt(invitedBy) ||
+    !isInt(createdAt) ||
+    !isInt(expiresAt)
+  )
+    return null;
+  const base = { inviteId, inviteeId, invitedBy, createdAt, expiresAt };
+  if (kind === "org")
+    return role === "owner" || role === "member"
+      ? { ...base, kind, repoId: null, role }
+      : null;
+  return repoId !== null &&
+    (role === "read" ||
+      role === "triage" ||
+      role === "write" ||
+      role === "maintain" ||
+      role === "admin")
+    ? { ...base, kind, repoId, role }
+    : null;
+}
+
+/** An outbox item, from the outbox or from a sender's body; null when it doesn't read as one. */
+function parseItem(v: unknown): Views.Item | null {
+  if (typeof v !== "object" || v === null) return null;
   const kind: unknown = Reflect.get(v, "kind");
   const accountId: unknown = Reflect.get(v, "accountId");
-  const role: unknown = Reflect.get(v, "role");
-  if (typeof accountId !== "number") throw new Error("bad outbox item");
-  if (kind === "unsource") return { kind, accountId };
-  if (
-    kind === "source" &&
-    (role === null || role === "owner" || role === "member")
-  )
-    return { kind, accountId, role };
-  throw new Error("bad outbox item");
+  if (!isInt(accountId)) return null;
+  switch (kind) {
+    case "unsource":
+      return { kind, accountId };
+    case "source": {
+      const role: unknown = Reflect.get(v, "role");
+      return role === null ||
+        (typeof role === "string" && MEMBER_ROLES.includes(role))
+        ? {
+            kind,
+            accountId,
+            role: role === "owner" ? "owner" : role === null ? null : "member",
+          }
+        : null;
+    }
+    case "invited": {
+      const invitation = invitationOf(Reflect.get(v, "invitation"));
+      return invitation === null ? null : { kind, accountId, invitation };
+    }
+    case "uninvited": {
+      const inviteId: unknown = Reflect.get(v, "inviteId");
+      return isInt(inviteId) ? { kind, accountId, inviteId } : null;
+    }
+    default:
+      return null;
+  }
+}
+
+function itemOf(text: string): Views.Item {
+  const item = parseItem(JSON.parse(text));
+  if (item === null) throw new Error("bad outbox item");
+  return item;
+}
+
+/**
+ * An invitation here was made (or replaced one): queue it to the invitee's home, in the caller's
+ * transaction. An invitee with no home known here (another's agent) isn't told.
+ */
+function invited(
+  context: Tenant.Context,
+  invitation: Reach.Invitation,
+  now: number,
+): void {
+  const home = homeOf(context, invitation.inviteeId);
+  if (home === null || home === context.entity.tenantId) return;
+  ViewsSql.append(context.sql, home, {
+    kind: "invited",
+    accountId: invitation.inviteeId,
+    invitation,
+  });
+  scheduleDelivery(context, home, now, 0);
+}
+
+/** An invitation here is gone (accepted, declined, revoked, its repository with it): tell the home. */
+function uninvited(
+  context: Tenant.Context,
+  inviteeId: number,
+  inviteId: number,
+  now: number,
+): void {
+  const home = homeOf(context, inviteeId);
+  if (home === null || home === context.entity.tenantId) return;
+  ViewsSql.append(context.sql, home, {
+    kind: "uninvited",
+    accountId: inviteeId,
+    inviteId,
+  });
+  scheduleDelivery(context, home, now, 0);
+}
+
+/** A repository here is going: each of its invitations' homes is told, before they go with it. */
+function repoGone(context: Tenant.Context, repoId: number, now: number): void {
+  for (const i of ReachSql.selectRepoInvitations(context.sql, repoId))
+    uninvited(context, i.inviteeId, i.inviteId, now);
 }
 
 /** Repo's `views` claim for one call to `home`. */
@@ -215,9 +333,25 @@ function receive(
     body.items.forEach((item, i) => {
       const seq = body.first + i;
       if (seq <= at) return;
-      if (item.kind === "source")
-        ViewsSql.putSource(sql, item.accountId, body.from, item.role);
-      else ViewsSql.removeSource(sql, item.accountId, body.from);
+      switch (item.kind) {
+        case "source":
+          ViewsSql.putSource(sql, item.accountId, body.from, item.role);
+          break;
+        case "unsource":
+          ViewsSql.removeSource(sql, item.accountId, body.from);
+          break;
+        case "invited":
+          ViewsSql.putReceived(sql, item.accountId, body.from, item.invitation);
+          break;
+        case "uninvited":
+          ViewsSql.removeReceived(
+            sql,
+            item.accountId,
+            body.from,
+            item.inviteId,
+          );
+          break;
+      }
       at = seq;
     });
     ViewsSql.setApplied(sql, body.from, at);
@@ -225,7 +359,7 @@ function receive(
   });
 }
 
-/** `GET /views/sources`: the account's sources, at most MAX_SOURCES. */
+/** `GET /views/sources`: the account's sources, at most MAX_SOURCES, and how many it has. */
 function sources(
   context: Tenant.Context,
   accountId: number,
@@ -239,6 +373,55 @@ function sources(
         epoch: s.epoch,
       }),
     ),
+    total: ViewsSql.countSources(context.sql, accountId),
+  };
+}
+
+/** The most received invitations one page answers. */
+const RECEIVED_PAGE = 100;
+
+/**
+ * `GET /views/invitations`: the account's unexpired received invitations, oldest first, a page of
+ * at most RECEIVED_PAGE after `cursor` (`<createdAt>.<tenantId>.<inviteId>`).
+ */
+function received(
+  context: Tenant.Context,
+  accountId: number,
+  cursor: string | null,
+  now: number,
+): Views.ReceivedAnswer {
+  let after: [number, number, number] | null = null;
+  if (cursor !== null && cursor !== "") {
+    const parts = cursor.split(".").map(Number);
+    const [a, b, c] = parts;
+    if (
+      parts.length !== 3 ||
+      a === undefined ||
+      b === undefined ||
+      c === undefined ||
+      !parts.every(Number.isSafeInteger)
+    )
+      return contract("cursor is not one this list gave");
+    after = [a, b, c];
+  }
+  const rows = ViewsSql.selectReceived(
+    context.sql,
+    accountId,
+    now,
+    after,
+    RECEIVED_PAGE,
+  );
+  const last = rows.at(-1);
+  return {
+    invitations: rows,
+    cursor:
+      rows.length === RECEIVED_PAGE && last !== undefined
+        ? String(last.createdAt) +
+          "." +
+          String(last.tenantId) +
+          "." +
+          String(last.inviteId)
+        : null,
   };
 }
 
@@ -246,7 +429,12 @@ export {
   MAX_SOURCES,
   deliver,
   deliverQueued,
+  invited,
+  parseItem,
   receive,
+  received,
+  repoGone,
   sources,
   standingChanged,
+  uninvited,
 };

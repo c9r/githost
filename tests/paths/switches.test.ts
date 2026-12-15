@@ -69,9 +69,10 @@ void test("testSide: tests, tools and Vitest configs, not this check itself", ()
   assert.equal(testSide("tests/paths/switches.ts"), false);
 });
 
-void test("an operator setting is allowed in shipped code and named by its doc; a test turning it on is listed or refused", () => {
+void test("no operator setting turns a guard off; a test turning a guard's switch on is listed or refused", () => {
+  // WEBHOOK_PRIVATE_TARGETS was the last: tests reach their receivers through serve's routing.
+  assert.deepEqual(OPERATOR_SETTINGS, {});
   const W = "WEBHOOK" + "_PRIVATE_TARGETS";
-  assert.ok(W in OPERATOR_SETTINGS);
   const tests = new Map([["tests/api/new.ts", [W]]]);
   const refused = switchRefusals(
     tests,

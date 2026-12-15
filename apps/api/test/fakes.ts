@@ -156,6 +156,7 @@ function actsAnonymously(opened: OpenedClaims): boolean {
 }
 
 const ACCEPTANCE: Accept = { iss: ["api"], purpose: "acceptance" };
+const CREATE: Accept = { iss: ["api"], purpose: "create" };
 
 // ---- the accounts ----
 
@@ -412,6 +413,34 @@ function fakeAccount(s: Sent): Answer {
   const m = /^\/agents\/([^/]+)$/.exec(s.path);
   if (s.method === "GET" && m?.[1] !== undefined)
     return { status: 200, body: agentKey("acceptance", 1, m[1]) };
+  // The account itself, changed: a profile, and a site administrator's flag.
+  if ((s.method === "PATCH" && s.path === "/") || s.path === "/site-admin")
+    return {
+      status: 200,
+      body: {
+        accountId: 101,
+        login: "mona",
+        name: field(s.body, "name") ?? "",
+        bio: field(s.body, "bio") ?? "",
+        siteAdmin: field(s.body, "siteAdmin") === true,
+        createdAt: 0,
+      },
+    };
+  if (s.method === "POST" && s.path === "/tokens")
+    return {
+      status: 201,
+      body: {
+        token: "ghp_impersonated1",
+        view: {
+          accountId: 0,
+          tokenId: "t1",
+          kind: "pat",
+          name: String(field(s.body, "name")),
+          full: true,
+          createdAt: 1_700_000_000_000,
+        },
+      },
+    };
   if (s.method === "POST" && s.path === "/revoke")
     return { status: 200, body: { started: true } };
   if (s.method === "POST" && s.path === "/restore")
@@ -434,6 +463,13 @@ const NEW_REPO_ID = 601;
 async function fakeRepoService(s: Sent): Promise<Answer> {
   if (s.method !== "POST" || s.path !== "/repos")
     return { status: 404, body: { message: "Not Found" } };
+  // A front's S(api, create) on its caller's seal makes one under the caller (the fake's pin).
+  const creating = await claimsOr(s, "repo", CREATE);
+  if (!isAnswer(creating))
+    return {
+      status: 201,
+      body: { repoId: 501, name: field(s.body, "name"), owner: { id: 1 } },
+    };
   const opened = await claimsOr(s, "repo", ACCEPTANCE);
   if (isAnswer(opened)) return opened;
   const name = field(s.body, "name");
@@ -455,6 +491,48 @@ async function fakeTenant(
   s: Sent,
   failures: { left: number },
 ): Promise<Answer> {
+  // A grant and an invitation on the caller's seal, as the owner's Tenant makes them.
+  if (s.method === "PUT" && s.path.startsWith("/reach/access/"))
+    return { status: 204, body: null };
+  if (s.method === "POST" && s.path === "/reach/invitations")
+    return {
+      status: 201,
+      body: {
+        ...(s.body as object),
+        inviteId: 12,
+        invitedBy: 101,
+        createdAt: 1_700_000_000_000,
+        expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
+      },
+    };
+  // The person's received invitations at their home, and the inviting Tenant's accept and decline.
+  if (s.method === "GET" && s.path.startsWith("/views/invitations"))
+    return {
+      status: 200,
+      body: {
+        invitations: [
+          {
+            tenantId: 1,
+            inviteId: 12,
+            kind: "repo",
+            repoId: 501,
+            inviteeId: 102,
+            role: "read",
+            invitedBy: 101,
+            createdAt: 1_700_000_000_000,
+            expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
+          },
+        ],
+        cursor: null,
+      },
+    };
+  if (s.method === "POST" && s.path === "/reach/invitations/12/accept")
+    return {
+      status: 200,
+      body: { accountId: 102, role: "member", state: "active" },
+    };
+  if (s.method === "DELETE" && s.path === "/reach/invitations/12")
+    return { status: 204, body: null };
   const opened = await claimsOr(s, "repo", ACCEPTANCE);
   if (isAnswer(opened)) return opened;
   if (failures.left > 0) {
@@ -500,6 +578,58 @@ const REPO_VIEW: Repo.View = {
   openPulls: 0,
 };
 
+/** A record page as the Repo object answers it: one branch listed of two, one project. */
+const RECORD_COMMIT = {
+  sha: "a".repeat(40),
+  subject: "Plan the header",
+  at: Date.UTC(2026, 11, 3),
+  author: { accountId: 101, name: "Mona" },
+};
+const RECORD_SUMMARY = {
+  pending: false,
+  computedAt: Date.UTC(2026, 11, 3),
+  config: {
+    status: ["STATUS.md"],
+    plan: ["PLAN.md"],
+    include: [],
+    exclude: [],
+    branch: "project/{name}",
+    issues: "issues",
+    decisions: "decisions",
+  },
+  ref: "refs/heads/main",
+  builtFrom: "a".repeat(40),
+  configError: null,
+  configWarnings: [],
+  status: null,
+  plan: null,
+  projectsTruncated: false,
+  notes: [],
+  branches: [
+    {
+      name: "refs/heads/wrap",
+      sha: "a".repeat(40),
+      ahead: 1,
+      behind: 0,
+      capped: false,
+      aheadCapped: false,
+      behindCapped: false,
+      last: RECORD_COMMIT,
+    },
+  ],
+  branchesTotal: 2,
+  branchesTruncated: true,
+  activity: [{ ...RECORD_COMMIT, branch: "refs/heads/main", project: "" }],
+  forYou: [],
+  project: null,
+  projects: [],
+  projectsTotal: 0,
+  projectActivity: [],
+  activityMore: false,
+  decisions: null,
+  issues: null,
+};
+
 /** A Repo object: `GET /` (anyone; the seal's as it came) and the acceptance log. */
 async function fakeRepo(
   s: Sent,
@@ -507,11 +637,239 @@ async function fakeRepo(
 ): Promise<Answer> {
   if (s.method === "GET" && s.path === "/")
     return { status: 200, body: REPO_VIEW };
+  if (s.method === "GET" && s.path === "/issues/7")
+    return { status: 200, body: { number: 7, title: "Write the plan" } };
+  if (
+    s.method === "GET" &&
+    (s.path === "/record" || s.path.startsWith("/record?"))
+  )
+    return { status: 200, body: RECORD_SUMMARY };
   if (s.method === "POST" && s.path === "/pulls")
     return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
+  const pulls = fakePulls(s);
+  if (pulls !== undefined) return pulls;
+  const ci = fakeCi(s);
+  if (ci !== undefined) return ci;
+  const path = s.path.split("?")[0] ?? "";
+  // The ref log's pages (acceptance's whole-log format is answered elsewhere).
+  if (
+    s.method === "GET" &&
+    path === "/log" &&
+    !s.path.includes("format=acceptance")
+  )
+    return {
+      status: 200,
+      body: {
+        items: [
+          {
+            seq: 6,
+            ref: "refs/heads/main",
+            old: "0".repeat(40),
+            new: "a".repeat(40),
+            by: { accountId: 101, ownerId: null },
+            kind: "user",
+            reason: "push",
+            session: null,
+            chain: [],
+            at: 0,
+            kept: false,
+          },
+        ],
+        next: "6",
+      },
+    };
+  if (s.method === "GET" && path === "/refs/kept")
+    return {
+      status: 200,
+      body: {
+        items: [
+          {
+            seq: 41,
+            ref: "refs/heads/topic",
+            oid: "c".repeat(40),
+            peeled: null,
+            at: 0,
+            expiresAt: 90 * 86_400_000,
+            reason: "force_push",
+            by: { accountId: 101, ownerId: null },
+            kind: "user",
+          },
+        ],
+        next: null,
+      },
+    };
+  if (s.method === "POST" && /^\/refs\/kept\/\d+\/restore$/.test(path))
+    return {
+      status: 200,
+      body: { ref: field(s.body, "ref"), oid: "c".repeat(40) },
+    };
   const issues = fakeIssues(s);
   if (issues !== undefined) return issues;
   return await fakeLog(s, log);
+}
+
+/** A Repo's check runs, statuses and protection rules, its writer the person. */
+function fakeCi(s: Sent): Answer | undefined {
+  const asked = (s.body ?? {}) as Record<string, unknown>;
+  const creator = { accountId: 101, ownerId: null };
+  if (s.method === "POST" && s.path === "/ci/checks")
+    return {
+      status: 201,
+      body: {
+        repoId: 501,
+        checkId: 3,
+        version: "1",
+        kind: "check",
+        runId: null,
+        attempt: null,
+        suiteId: 2,
+        key: null,
+        needs: [],
+        headOid: asked["headOid"],
+        headBranch: null,
+        name: asked["name"],
+        status: "completed",
+        conclusion: "success",
+        steps: [],
+        startedAt: null,
+        completedAt: null,
+        creator,
+        detailsUrl: null,
+        externalId: null,
+        output: {
+          title: null,
+          summary: null,
+          text: null,
+          annotations: 0,
+          annotationsDropped: 0,
+        },
+        log: "none",
+        logExpiresAt: null,
+        workflowName: null,
+        runEvent: null,
+        summaryBytes: null,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    };
+  if (s.method === "POST" && s.path.startsWith("/ci/statuses/"))
+    return {
+      status: 201,
+      body: {
+        repoId: 501,
+        statusId: 4,
+        oid: s.path.slice("/ci/statuses/".length),
+        context: asked["context"] ?? "default",
+        state: asked["state"],
+        description: null,
+        targetUrl: null,
+        creator,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    };
+  if (s.path.startsWith("/protection/")) {
+    if (s.method === "DELETE") return { status: 204, body: null };
+    return {
+      status: 200,
+      body: {
+        pattern:
+          "refs/heads/" +
+          decodeURIComponent(s.path.slice("/protection/".length)),
+        rule: {
+          reviews: null,
+          checks: null,
+          enforceAdmins: true,
+          linearHistory: false,
+          forcePushes: false,
+          deletions: false,
+          lock: false,
+          conversationResolution: false,
+          bypass: [],
+          bypassTeams: [],
+          mergeQueue: null,
+        },
+        migrated: false,
+        updatedBy: 101,
+        updatedAt: 0,
+      },
+    };
+  }
+  return undefined;
+}
+
+/** A Repo's pulls, reviews, line comments and merge queue, as the collab fixtures answer. */
+function fakePulls(s: Sent): Answer | undefined {
+  const pull = COLLAB_FIXTURES.anAgentOpensAPull.answer;
+  const path = s.path.split("?")[0] ?? "";
+  const person = { accountId: 101, ownerId: null };
+  if (s.method === "GET" && path === "/pulls")
+    return {
+      status: 200,
+      body: { items: [pull], next: null, counts: { open: 1, closed: 0 } },
+    };
+  if (/^\/pulls\/\d+$/.test(path))
+    return {
+      status: 200,
+      body: { ...pull, autoMerge: null, queue: null, queueRequired: false },
+    };
+  if (s.method === "PUT" && /^\/pulls\/\d+\/merge$/.test(path))
+    return {
+      status: 200,
+      body: { ok: true, oid: "f".repeat(40), method: "squash", merged: true },
+    };
+  if (s.method === "POST" && /^\/pulls\/\d+\/reviews$/.test(path))
+    return {
+      status: 201,
+      body: { ...COLLAB_FIXTURES.theOwnerApproves.answer, author: person },
+    };
+  const line = {
+    repoId: 501,
+    commentId: 7,
+    pull: 5,
+    reviewId: null,
+    author: person,
+    authorRelation: "owner",
+    body: "Why?",
+    path: "a",
+    line: 1,
+    side: "RIGHT",
+    startLine: null,
+    startSide: null,
+    commitOid: "e".repeat(40),
+    originalCommitOid: "e".repeat(40),
+    originalLine: 1,
+    originalStartLine: null,
+    diffHunk: "",
+    inReplyTo: null,
+    reactions: COLLAB_FIXTURES.anAgentComments.answer.reactions,
+    createdAt: 0,
+    updatedAt: null,
+    version: "1",
+  };
+  if (/^\/pulls\/\d+\/comments$/.test(path))
+    return s.method === "GET"
+      ? { status: 200, body: { items: [line], next: null } }
+      : { status: 201, body: { ...line, commentId: 8 } };
+  const entry = {
+    number: 5,
+    base: "refs/heads/main",
+    position: 1,
+    state: "QUEUED",
+    enqueuer: person,
+    jump: false,
+    enqueuedAt: 0,
+    head: "e".repeat(40),
+    group: null,
+  };
+  if (s.method === "PUT" && /^\/pulls\/\d+\/queue$/.test(path))
+    return { status: 201, body: entry };
+  if (s.method === "GET" && path === "/merge-queue")
+    return {
+      status: 200,
+      body: { base: "refs/heads/main", configuration: null, entries: [entry] },
+    };
+  return undefined;
 }
 
 /** A Repo's issues, comments, reactions, labels and milestones, as the collab fixtures answer. */
@@ -647,6 +1005,10 @@ function jsonParam(params: readonly unknown[]): unknown[] {
 /** The directory's reads, answered from DIRECTORY by which of read.ts's statements is asked. */
 function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
   const lc = (x: unknown) => (typeof x === "string" ? x.toLowerCase() : "");
+  if (sql.includes("FROM repo_tenants WHERE id = ?"))
+    return DIRECTORY.repos
+      .filter((r) => r.id === params[0])
+      .map((r) => ({ tenant: r.owner_id }));
   if (sql.includes("repo_redirects")) {
     const [owner, , , name] = params;
     return DIRECTORY.repos.flatMap((r) => {
@@ -789,6 +1151,70 @@ interface FakeOptions {
   readonly anonAllow?: number | undefined;
   /** How many grant calls the Tenant fails (503) before it answers. */
   readonly grantFailures?: number | undefined;
+  /** What mona/scout's Account and the repository's Tenant say for the reach read. */
+  readonly reach?: FakeReach | undefined;
+}
+
+/** The reach read's answers: scout's live session, whether it's spent, and roles on acceptance/pin. */
+interface FakeReach {
+  readonly session: {
+    readonly state: "starting" | "running" | "asleep" | "stopping";
+    readonly goal:
+      | { readonly repo: string; readonly number: number }
+      | { readonly repo: string; readonly path: string }
+      | null;
+  } | null;
+  readonly exhausted: boolean;
+  /** Each account's role on acceptance/pin; one not named has none. */
+  readonly roles: Readonly<Record<number, string>>;
+}
+
+const REACH_DEFAULT: FakeReach = {
+  session: { state: "running", goal: { repo: "acceptance/pin", number: 7 } },
+  exhausted: false,
+  roles: {},
+};
+
+const REACH: Accept = { iss: ["api"], purpose: "reach" };
+
+/** scout's Account `GET /session/reach`: S(api, reach) on the viewer's seal. */
+async function fakeAccountReach(s: Sent, reach: FakeReach): Promise<Answer> {
+  if (s.method !== "GET" || s.path !== "/session/reach") return NOT_FOUND;
+  const opened = await claimsOr(s, "auth", REACH);
+  if (isAnswer(opened)) return opened;
+  const acting = opened.claims.kind === "service" ? opened.claims.acting : null;
+  const viewer =
+    acting !== null && acting.kind === "on" && "id" in acting.claims
+      ? acting.claims.id
+      : null;
+  return {
+    status: 200,
+    body: {
+      ownerId: 101,
+      creatorId: 101,
+      chain: [101],
+      session: reach.session,
+      exhausted: reach.exhausted,
+      manage: viewer === 101,
+    },
+  };
+}
+
+/** A Tenant's `POST /reach/roles` for the reach read: S(api, reach). */
+async function fakeTenantRoles(s: Sent, reach: FakeReach): Promise<Answer> {
+  const opened = await claimsOr(s, "repo", REACH);
+  if (isAnswer(opened)) return opened;
+  const repos = field(s.body, "repos");
+  const accounts = field(s.body, "accounts");
+  if (!Array.isArray(repos) || !Array.isArray(accounts))
+    return { status: 400, body: { message: "repos and accounts" } };
+  const roles = accounts.flatMap((id: unknown) => {
+    const role = typeof id === "number" ? reach.roles[id] : undefined;
+    return role === undefined || typeof id !== "number"
+      ? []
+      : [{ repoId: 501, accountId: id, role }];
+  });
+  return { status: 200, body: { roles } };
 }
 
 function fakeWorld(options: FakeOptions = {}): FakeWorld {
@@ -806,7 +1232,11 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       RepoService: fakeStub("repo-service", "", sent, fakeRepoService),
       AccountDomain: {
         getByName: (name: string) =>
-          fakeStub("account", name, sent, fakeAccount),
+          fakeStub("account", name, sent, (st) =>
+            st.path === "/session/reach"
+              ? fakeAccountReach(st, options.reach ?? REACH_DEFAULT)
+              : fakeAccount(st),
+          ),
       },
       InboxDomain: {
         getByName: (name: string) =>
@@ -814,7 +1244,11 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       },
       TenantDomain: {
         getByName: (name: string) =>
-          fakeStub("tenant", name, sent, (s) => fakeTenant(s, grantFailures)),
+          fakeStub("tenant", name, sent, (s) =>
+            s.path === "/reach/roles"
+              ? fakeTenantRoles(s, options.reach ?? REACH_DEFAULT)
+              : fakeTenant(s, grantFailures),
+          ),
       },
       RepoDomain: {
         getByName: (name: string) =>
@@ -872,7 +1306,7 @@ async function claimAt(
   };
 }
 
-export type { AccountName, Answer, FakeWorld, Sent };
+export type { AccountName, Answer, FakeReach, FakeWorld, Sent };
 export {
   ADMIN,
   DIRECTORY,

@@ -131,3 +131,65 @@ describe("agents", () => {
     ]);
   });
 });
+
+describe("POST /api/v3/admin/users/:username/authorizations", () => {
+  it("makes the person's full token at their Account object, on the administrator's seal", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/v3/admin/users/mona/authorizations", {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { scopes: ["repo"], note: "demo seed" },
+    });
+    expect(r.status).toBe(201);
+    expect(r.body).toMatchObject({
+      token: "ghp_impersonated1",
+      token_last_eight: "sonated1",
+      note: "demo seed",
+      scopes: ["repo"],
+      user: { id: 101, login: "mona", type: "User" },
+    });
+    const made = w.sent.find((s) => s.path === "/tokens");
+    expect([made?.name, made?.method]).toEqual(["a101", "POST"]);
+    expect(made?.authorization).toMatch(/^Bearer \S+$/);
+    expect(made?.body).toEqual({
+      name: "demo seed",
+      full: true,
+      permissions: {},
+      repositories: "all",
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    });
+  });
+
+  it("refuses an organization 422, no such login 404 and a stranger 401, before Account", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const org = await call(
+      w,
+      "POST",
+      "/api/v3/admin/users/acceptance/authorizations",
+      { auth, body: {} },
+    );
+    expect(org.status).toBe(422);
+    const none = await call(
+      w,
+      "POST",
+      "/api/v3/admin/users/nobody/authorizations",
+      {
+        auth,
+        body: {},
+      },
+    );
+    expect(none.status).toBe(404);
+    const anon = await call(
+      w,
+      "POST",
+      "/api/v3/admin/users/mona/authorizations",
+      {
+        body: {},
+      },
+    );
+    expect(anon.status).toBe(401);
+    expect(w.sent.filter((s) => s.path === "/tokens")).toEqual([]);
+  });
+});

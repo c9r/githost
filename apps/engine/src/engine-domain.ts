@@ -54,6 +54,8 @@ import {
 import { commandList, nativeHead } from "./framing.ts";
 import { packKey, readWhole, validPackKey } from "./packstore.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
+import { StartOnce, type StartPlan } from "./container-start.ts";
+import { HEALTH_WAITS_MS } from "./routes.ts";
 
 /** Where the engine listens inside the container (Dockerfile: --listen 0.0.0.0:8080). */
 const PORT = 8080;
@@ -227,7 +229,7 @@ const PURPOSES: Readonly<Record<string, readonly Purpose[]>> = {
 };
 
 export class EngineDomain extends DurableObject<EngineEnv> {
-  private starting: Promise<void> | null = null;
+  private readonly starts = new StartOnce();
   /** Requests in flight, and a stop waiting for them (engine-size.ts). */
   private readonly quiesce = new Quiesce();
   private stopping: Promise<void> | null = null;
@@ -308,18 +310,47 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     const own: Record<string, unknown> =
       typeof params === "object" && params !== null ? { ...params } : {};
     if (action === "archive") return this.archive(v, own);
-    return this.codeCall(v, action, own);
+    if (action === "merge") return this.merge(v, own);
+    return this.codeCall(v, action, own, null);
   }
 
-  /** The Container's code action, with the packs and the egress grants added. */
+  /**
+   * POST /code/merge: the one code action that writes, the merge's pack under its `key`. Only on a
+   * push grant that writes this repository, for a key under its prefix; the engine checks both
+   * again (code.rs), from the `write` this passes and no other code call carries.
+   */
+  private merge(v: Verified, own: Record<string, unknown>): Promise<Response> {
+    const repo = v.claim.repo;
+    const key = own["key"];
+    if (
+      v.claim.purpose !== "push" ||
+      v.claim.write !== repo ||
+      typeof key !== "string" ||
+      !key.startsWith(`${repo}/`)
+    )
+      throw new HttpError({
+        status: 403,
+        type: "grant-purpose",
+        message:
+          "A merge writes only on a push grant, under its repository's prefix",
+      });
+    return this.codeCall(v, "merge", own, repo);
+  }
+
+  /**
+   * The Container's code action, with the packs and the egress grants added, and the prefix it may
+   * write: a merge's alone, null for every read.
+   */
   private async codeCall(
     v: Verified,
     action: string,
     own: Record<string, unknown>,
+    write: string | null,
   ): Promise<Response> {
-    const egress = await this.egressFor(v);
+    const egress = await this.egressFor(v, write !== null);
     const payload = JSON.stringify({
       ...own,
+      write,
       repo: v.claim.repo,
       packs: v.scope.keys,
       egress_grants: Object.fromEntries(egress.grants),
@@ -338,8 +369,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * POST /code/archive {commit, format, prefix, head?}: the Container builds the archive into R2
    * under `tmp/` (or names the one it built for this tree and prefix), and this streams it back,
    * with its length (the gateway's archive.ts). Its object gone (tmp/ expired), it is built once
-   * more (`force`). With `head`, only its size: no body. At most 2 Container calls and 3 R2 calls
-   * (a head each, and the get).
+   * more (`force`). With `head`, only its size: no body. At most 2 forwarded Container calls (each
+   * with its packs to forget, and a start: routes.ts FORWARD) and 3 R2 calls (a head each, and the
+   * get).
    */
   private async archive(
     v: Verified,
@@ -349,7 +381,12 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     const commit = params.commit;
     const format = params.format;
     for (const force of [false, true]) {
-      const built = await this.codeCall(v, "archive", { ...params, force });
+      const built = await this.codeCall(
+        v,
+        "archive",
+        { ...params, force },
+        null,
+      );
       if (!built.ok) return built;
       const a: unknown = await built.json();
       const key: unknown =
@@ -410,7 +447,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       typeof r === "object" && r !== null ? Reflect.get(r, "job") : undefined,
       v,
     );
-    const egress = await this.egressFor(v);
+    const egress = await this.egressFor(v, true);
     const headers = new Headers({
       "content-type": "application/json",
       "x-githost-egress": egress.token,
@@ -477,7 +514,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         type: "grant-purpose",
         message: "A push writes only under its repository's prefix",
       });
-    const egress = await this.egressFor(v);
+    const egress = await this.egressFor(v, true);
     const headers = new Headers({
       "x-githost-framed": "1",
       "x-githost-parse": "1",
@@ -512,7 +549,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     const { head, rest } = await readFramed(req.body);
     const v = await this.verified(head, keys, "upload-pack");
     const h = head as UploadPackHead;
-    const egress = await this.egressFor(v);
+    const egress = await this.egressFor(v, false);
     const headers = new Headers({
       "x-githost-framed": "1",
       "x-githost-tags": h.tags.join(","),
@@ -525,14 +562,19 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     return this.forward(v, "/upload-pack", headers, body);
   }
 
-  /** The Container's egress credentials for one verified call. */
+  /**
+   * The Container's egress credentials for one verified call: `writes`, whether it may write the
+   * repository's packs (a push, a job, a merge), or only the tmp/ objects a read builds.
+   */
   private async egressFor(
     v: Verified,
+    writes: boolean,
   ): Promise<{ token: string; grants: Map<string, string> }> {
     const e = await mintEgress(
       engineSecrets(this.env.SERVICE_KEYS),
       v.claim.repo,
       v.scope.read,
+      writes,
     );
     if (e === undefined)
       throw new HttpError({
@@ -625,12 +667,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (c.running && outgrown(this.running(), size)) this.stop(c);
     // A stop in progress (a restart): wait for it, and start the next container after it.
     while (this.stopping !== null) await this.stopping;
-    if (!c.running) this.starting = null;
-    this.starting ??= this.start(c).catch((e: unknown) => {
-      this.starting = null;
-      throw e;
-    });
-    await this.starting;
+    // One start, however many calls arrive while the engine comes up (container-start.ts).
+    await this.starts.ready(c, this.plan(c));
     this.quiesce.begin();
     let res: Response;
     try {
@@ -694,48 +732,49 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     });
   }
 
-  private async start(c: Container): Promise<void> {
+  /** How this repository's engine starts: sized by its objects and bytes (engine-size.ts). */
+  private plan(c: Container): StartPlan<Fetcher> {
     const secrets = engineSecrets(this.env.SERVICE_KEYS);
-    if (!c.running) {
+    return {
+      name: "EngineDomain",
+      host: EGRESS_HOST,
       // The Container's only way out: EngineEgress, with this repository in its props.
-      const egress: unknown = Reflect.get(this.ctx.exports, "EngineEgress");
-      const repo = this.ctx.id.name;
-      const fetcher: unknown =
-        typeof egress === "function"
-          ? Reflect.apply(egress, undefined, [{ props: { repo } }])
-          : egress;
-      if (!isFetcher(fetcher))
-        throw new Error("EngineDomain: no EngineEgress in ctx.exports");
-      await c.interceptOutboundHttp(EGRESS_HOST, fetcher);
-      const image = c.images.engine;
-      // Sized by the repository's objects and bytes (engine-size.ts); the largest when unknown.
-      const cls = classFor(this.size(), engineClasses(this.env));
-      this.ctx.storage.kv.put("instance", cls.instance);
-      this.ctx.storage.kv.put("ingested", 0);
-      c.start({
-        ...(image !== undefined ? { image } : {}),
-        instance: cls.instance,
-        enableInternet: false,
-        // Keys derived from the engine's own ring, never the ring: the Container parses anyone's
-        // packs (egress-auth.ts). Its calls out carry each call's egress token instead.
-        env: {
-          GITHOST_ENGINE_SECRET: await engineInbound(secrets),
-          GITHOST_PROXY_KEY: await engineProxyKey(secrets),
-        },
-      });
-      await c.setInactivityTimeout(engineIdleMs(this.env));
-    }
-    // Ready when the engine answers /health.
-    for (let i = 0; i < 300; i++) {
-      try {
-        const r = await c.getTcpPort(PORT).fetch("http://engine/health");
-        if (r.ok) return;
-      } catch {
-        // not listening yet
-      }
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    throw new Error("EngineDomain: container did not become healthy");
+      egress: () => {
+        const egress: unknown = Reflect.get(this.ctx.exports, "EngineEgress");
+        const repo = this.ctx.id.name;
+        const fetcher: unknown =
+          typeof egress === "function"
+            ? Reflect.apply(egress, undefined, [{ props: { repo } }])
+            : egress;
+        if (!isFetcher(fetcher))
+          throw new Error("EngineDomain: no EngineEgress in ctx.exports");
+        return fetcher;
+      },
+      options: async () => {
+        const image = c.images.engine;
+        // The largest class when the size is unknown.
+        const cls = classFor(this.size(), engineClasses(this.env));
+        this.ctx.storage.kv.put("instance", cls.instance);
+        this.ctx.storage.kv.put("ingested", 0);
+        return {
+          ...(image !== undefined ? { image } : {}),
+          instance: cls.instance,
+          enableInternet: false,
+          // Keys derived from the engine's own ring, never the ring: the Container parses anyone's
+          // packs (egress-auth.ts). Its calls out carry each call's egress token instead.
+          env: {
+            GITHOST_ENGINE_SECRET: await engineInbound(secrets),
+            GITHOST_PROXY_KEY: await engineProxyKey(secrets),
+          },
+        };
+      },
+      idleMs: engineIdleMs(this.env),
+      healthy: async () =>
+        (await c.getTcpPort(PORT).fetch("http://engine/health")).ok,
+      // A fixed number of asks, further apart each time, so the subrequests are bounded whatever
+      // the start takes.
+      waitsMs: HEALTH_WAITS_MS,
+    };
   }
 
   /**
@@ -792,7 +831,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       if (timer !== null) clearTimeout(timer);
       this.go = null;
       this.quiesce.reset();
-      this.starting = null;
+      this.starts.forget();
       void c
         .destroy()
         .catch(() => {})

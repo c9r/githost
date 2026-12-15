@@ -276,13 +276,19 @@ pub(crate) fn blob(g: &gix::Repository, o: &Value) -> Res<Out> {
     if !(e.mode().is_blob() || e.mode().is_link()) {
         return Ok(not_found("file"));
     }
-    let b = g.find_blob(e.object_id())?;
+    // Sized from its header first: past MAX_BLOB (GitHub's 100 MB) it is refused, never inflated.
+    let size = g.find_header(e.object_id())?.size();
+    if size > crate::code::MAX_BLOB {
+        return Ok(Out::Json(413, json!({"error": "blob too large", "size": size, "oid": e.object_id().to_string()})));
+    }
     // `head`: only the first `head` bytes cross (the gateway's /api blob inlines at most 1 MiB);
     // `x-githost-size` always carries the whole size. Large answers go out chunked, with no
     // content-length, so without it the gateway had to read every byte to count them (#104).
-    let size = b.data.len();
+    let mut data = g.find_blob(e.object_id())?.detach().data;
+    let size = data.len();
     let n = o.get("head").and_then(Value::as_u64).map_or(size, |h| (h as usize).min(size));
-    Ok(Out::Blob { data: b.data[..n].to_vec(), oid: e.object_id().to_string(), size })
+    data.truncate(n);
+    Ok(Out::Blob { data, oid: e.object_id().to_string(), size })
 }
 
 /// `{commit, path}` → `{oid, language, lines}`: the file as highlighted HTML lines
@@ -302,12 +308,20 @@ pub(crate) fn highlight(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     if let Ok(v) = std::fs::read(&cache).map_err(|_| ()).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|_| ())) {
         return Ok(Out::Json(200, v));
     }
-    let b = g.find_blob(id)?;
-    let (language, lines) = match super::highlight::highlight(&path, &b.data) {
-        Some((l, lines)) => (Some(l), Some(lines)),
-        None => (None, None),
+    // Past highlight's MAX_BYTES it isn't highlighted: said from the header, the blob unread.
+    let too_large = g.find_header(id)?.size() > super::highlight::MAX_BYTES as u64;
+    let (language, lines) = if too_large {
+        (None, None)
+    } else {
+        match super::highlight::highlight(&path, &g.find_blob(id)?.data) {
+            Some((l, lines)) => (Some(l), Some(lines)),
+            None => (None, None),
+        }
     };
-    let v = json!({"oid": id.to_string(), "language": language, "lines": lines});
+    let mut v = json!({"oid": id.to_string(), "language": language, "lines": lines});
+    if too_large {
+        v["tooLarge"] = json!(true);
+    }
     if let Some(dir) = cache.parent() {
         let tmp = dir.join(format!(".{}", super::unique_id()));
         if std::fs::create_dir_all(dir).is_ok() && std::fs::write(&tmp, serde_json::to_vec(&v)?).is_ok() {
@@ -480,7 +494,7 @@ pub(crate) fn diff_with(cfg: &Cfg, g: &gix::Repository, o: &Value, merge_base: &
 /// stored in R2 under `key`. `method` in: "merge" (default), "squash", "rebase" (see `merge.rs`).
 /// `method` out: "up-to-date" (theirs already in ours), "fast-forward", the method asked for, or
 /// "conflict" (with the paths, and for rebase the head-side commit that conflicted).
-fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
+pub(crate) fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
     use super::merge::{Method, Opts, Outcome, Who, run};
     let ours = oid(o, "ours")?;
     let theirs = oid(o, "theirs")?;
@@ -508,27 +522,27 @@ fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
     };
     let (method, commit, commits, rewritten) = match outcome {
         Outcome::UpToDate => {
-            return Ok(Out::Json(200, json!({"method": "up-to-date", "oid": ours.to_string(), "conflicts": [], "commit": described(ours)?})));
+            return Ok(Out::Json(200, json!({"method": "up-to-date", "oid": ours.to_string(), "conflicts": [], "conflictsTotal": 0, "commit": described(ours)?, "rewritten": []})));
         }
         Outcome::FastForward(t) => {
-            let mut v = json!({"method": "fast-forward", "oid": t.to_string(), "conflicts": [], "commit": described(t)?});
+            let mut v = json!({"method": "fast-forward", "oid": t.to_string(), "conflicts": [], "conflictsTotal": 0, "commit": described(t)?, "rewritten": []});
             merge_hooks(&g, o, ours, t, &mut v);
             return Ok(Out::Json(200, v));
         }
-        Outcome::Conflict { paths, commit } => {
+        Outcome::Conflict { paths, total, commit } => {
             return Ok(Out::Json(
                 200,
-                json!({"method": "conflict", "oid": null, "conflicts": paths, "conflictCommit": commit.map(|c| c.to_string())}),
+                json!({"method": "conflict", "oid": null, "conflicts": paths, "conflictsTotal": total, "conflictCommit": commit.map(|c| c.to_string()), "rewritten": []}),
             ));
         }
         Outcome::Created { method, oid, commits, rewritten } => match oid {
-            None => return Ok(Out::Json(200, json!({"method": method.as_str(), "oid": null, "conflicts": [], "commits": commits}))),
+            None => return Ok(Out::Json(200, json!({"method": method.as_str(), "oid": null, "conflicts": [], "conflictsTotal": 0, "commits": commits, "rewritten": []}))),
             Some(c) => (method, c, commits, rewritten),
         },
     };
     let pack = store_pack(cfg, repo, o, commit, &[ours, theirs])?;
     let mut v = json!({
-        "method": method.as_str(), "oid": commit.to_string(), "conflicts": [], "commits": commits, "pack": pack,
+        "method": method.as_str(), "oid": commit.to_string(), "conflicts": [], "conflictsTotal": 0, "commits": commits, "pack": pack,
         "commit": described(commit)?,
         // Provenance: rebase's [old, new] pairs, so the gateway copies each original's session.
         "rewritten": rewritten.iter().map(|(a, b)| [a.to_string(), b.to_string()]).collect::<Vec<_>>(),
@@ -655,11 +669,11 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
         sessions: Vec::new(),
     };
     let state = |out: Outcome| match out {
-        Outcome::UpToDate => json!({"state": "up-to-date", "conflicts": []}),
-        Outcome::FastForward(_) => json!({"state": "fast-forward", "conflicts": []}),
-        Outcome::Created { .. } => json!({"state": "clean", "conflicts": []}),
-        Outcome::Conflict { paths, commit } => {
-            json!({"state": "conflict", "conflicts": paths, "conflictCommit": commit.map(|c| c.to_string())})
+        Outcome::UpToDate => json!({"state": "up-to-date", "conflicts": [], "conflictsTotal": 0}),
+        Outcome::FastForward(_) => json!({"state": "fast-forward", "conflicts": [], "conflictsTotal": 0}),
+        Outcome::Created { .. } => json!({"state": "clean", "conflicts": [], "conflictsTotal": 0}),
+        Outcome::Conflict { paths, total, commit } => {
+            json!({"state": "conflict", "conflicts": paths, "conflictsTotal": total, "conflictCommit": commit.map(|c| c.to_string())})
         }
     };
     let mut res = serde_json::Map::new();
@@ -679,13 +693,13 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
                     }
                 };
                 // A squash never fast-forwards: it makes a commit with the head's tree.
-                if m == Method::Squash && v["state"] == "fast-forward" { json!({"state": "clean", "conflicts": []}) } else { v }
+                if m == Method::Squash && v["state"] == "fast-forward" { json!({"state": "clean", "conflicts": [], "conflictsTotal": 0}) } else { v }
             }
             // Past REBASE_LIMIT only the rebase is unavailable; merge and squash still answer.
             Method::Rebase => match run(&g, ours, theirs, &opts(Method::Rebase)) {
                 Ok(out) => state(out),
                 Err(e) if e.downcast_ref::<super::merge::TooManyToRebase>().is_some() => {
-                    json!({"state": "unavailable", "conflicts": [], "reason": e.to_string()})
+                    json!({"state": "unavailable", "conflicts": [], "conflictsTotal": 0, "reason": e.to_string()})
                 }
                 Err(e) => return too_far(e),
             },

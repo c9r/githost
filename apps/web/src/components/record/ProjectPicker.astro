@@ -1,0 +1,128 @@
+---
+/**
+ * The project picker, as the branch picker is built (BranchPicker): one button with the current
+ * project's name, opening a native popover anchored to it, with a filter field that has focus when
+ * it opens. "Every project" (the root, which rolls up all of them) comes first; then each project,
+ * indented as it nests, with its open issues and, under its name, its status line, so a person
+ * picks a project knowing where it stands. Each is a link to that project's board, in the same
+ * view. Its foot starts a project (a dialog, for someone who may write) and leads to every
+ * project's status, on the Overview.
+ *
+ * It works without JavaScript: the list shows whole and scrolls, and Start a project is a page
+ * section the dialog's form posts from.
+ *
+ * @example <ProjectPicker current="" projects={picks} href={(p) => boardPath(name, p)} all={repoPath(name)} />
+ */
+import Icon from "../Icon.astro";
+import type { Pick } from "../../lib/board-page";
+
+interface Props {
+  /** The current project's path ("": every project). */
+  current: string;
+  /** The current project's name as the button shows it. */
+  name: string;
+  projects: Pick[];
+  /** More projects than the list holds. */
+  more?: boolean;
+  href: (project: string) => string;
+  /** Every project's status: the repository's Overview. */
+  all: string;
+  /** Start a project: the id of the dialog that holds its form. */
+  start?: string | undefined;
+}
+const { current, name, projects, more = false, href, all, start } = Astro.props;
+const id = `pp-${Math.random().toString(36).slice(2, 8)}`;
+const every = current === "";
+---
+<div class="popover menu ppick" data-ppick>
+  <button type="button" class="pop-btn menu-btn btn has-caret ppick-btn" popovertarget={`${id}-p`} aria-describedby={`${id}-k`}>
+    <Icon name="project" />
+    <span class="ppick-cur"><span class="sr-only">Project: </span>{every ? "Every project" : name}</span>
+    <Icon name="triangle-down" class="caret" />
+  </button>
+  <div id={`${id}-p`} class="pop-panel menu-panel ppick-panel align-start" popover="auto">
+    <p class="ppick-title" id={`${id}-k`}>Switch projects</p>
+    <div class="ppick-find" hidden>
+      <label for={`${id}-q`} class="sr-only">Filter projects</label>
+      <input id={`${id}-q`} type="search" class="ppick-q" placeholder="Filter projects" autocomplete="off" spellcheck="false" />
+    </div>
+    <ul class="menu-list ppick-list" aria-label="Projects">
+      {projects.map((p) => (
+        <li data-name={`${p.name} ${p.path}`.toLowerCase()} style={`--depth: ${p.path === "" ? 0 : p.depth}`}>
+          <a href={href(p.path)} aria-current={p.path === current ? "page" : undefined}>
+            <Icon name="check" class="ppick-check" />
+            <span class="ppick-text">
+              <span class="ppick-row">
+                <span class="ppick-name">{p.path === "" ? "Every project" : p.name}</span>
+                {p.open !== null && <span class="ppick-open" title={`${p.open} open`}>{p.open}<span class="sr-only"> open</span></span>}
+              </span>
+              {p.path === "" ? (
+                <span class="ppick-line">{p.name}{projects.length > 1 ? ` and its ${projects.length - 1 === 1 ? "project" : `${projects.length - 1} projects`}` : ""}, together</span>
+              ) : p.line !== null ? (
+                <span class="ppick-line">{p.line}</span>
+              ) : null}
+            </span>
+          </a>
+        </li>
+      ))}
+    </ul>
+    <p class="ppick-none" role="status" hidden>No project matches.</p>
+    {more && <p class="ppick-more small muted">Showing the first {projects.length}. Every project is on the Overview.</p>}
+    <div class="ppick-foot">
+      {start !== undefined && <button type="button" class="btn btn-sm" commandfor={start} command="show-modal"><Icon name="plus" />Start a project</button>}
+      <a href={all}>Every project's status</a>
+    </div>
+  </div>
+</div>
+<script>
+  for (const d of document.querySelectorAll<HTMLElement>("[data-ppick]")) {
+    const find = d.querySelector<HTMLElement>(".ppick-find");
+    const q = d.querySelector<HTMLInputElement>(".ppick-q");
+    const none = d.querySelector<HTMLElement>(".ppick-none");
+    const panel = d.querySelector<HTMLElement>(".ppick-panel");
+    if (!find || !q || !none || !panel) continue;
+    find.hidden = false;
+    const rows = [...d.querySelectorAll<HTMLElement>(".ppick-list li")];
+    q.addEventListener("input", () => {
+      const s = q.value.trim().toLowerCase();
+      let any = false;
+      for (const li of rows) {
+        li.hidden = s !== "" && !(li.dataset.name ?? "").includes(s);
+        any ||= !li.hidden;
+      }
+      none.hidden = any;
+    });
+    q.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        d.querySelector<HTMLAnchorElement>(".ppick-list li:not([hidden]) a")?.click();
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        d.querySelector<HTMLAnchorElement>(".ppick-list li:not([hidden]) a")?.focus();
+      }
+    });
+    panel.addEventListener("toggle", () => {
+      if (panel.matches(":popover-open")) q.focus();
+    });
+  }
+</script>
+<style>
+  .ppick-btn { max-width: min(22rem, 70vw); font-weight: var(--fw-semibold); }
+  .ppick-cur { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ppick-panel { width: min(24rem, calc(100vw - 2 * var(--space-4))); padding: 0; overflow: hidden; }
+  .ppick-title { margin: 0; padding: var(--space-3) var(--space-4) var(--space-2); font-weight: var(--fw-semibold); }
+  .ppick-find { padding: 0 var(--space-3) var(--space-2); border-bottom: 1px solid var(--border-muted); }
+  .ppick-find[hidden], .ppick [hidden] { display: none; }
+  .ppick-q { min-height: var(--control-sm, 1.75rem); font-size: var(--text-sm); width: 100%; }
+  .ppick-list { max-height: min(24rem, 60vh); overflow-y: auto; padding: var(--space-1) 0; margin: 0; }
+  .ppick-list a { display: flex; align-items: flex-start; gap: var(--space-2); padding-block: var(--space-2); padding-inline-start: calc(var(--space-3) + var(--depth, 0) * var(--space-4)); min-height: 2.5rem; }
+  .ppick-list :global(.ppick-check) { visibility: hidden; flex: none; margin-top: 2px; }
+  .ppick-list a[aria-current="page"] :global(.ppick-check) { visibility: visible; color: var(--fg-default); }
+  .ppick-text { display: grid; min-width: 0; flex: 1; gap: 2px; }
+  .ppick-row { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+  .ppick-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-medium); color: var(--fg-default); }
+  .ppick-open { margin-left: auto; flex: none; color: var(--fg-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+  .ppick-line { color: var(--fg-muted); font-size: var(--text-xs); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: clip; overflow-wrap: anywhere; }
+  .ppick-none, .ppick-more { margin: 0; padding: var(--space-2) var(--space-4); color: var(--fg-muted); font-size: var(--text-sm); }
+  .ppick-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin: 0; padding: var(--space-2) var(--space-3); border-top: 1px solid var(--border-muted); font-size: var(--text-sm); }
+</style>
