@@ -1,20 +1,19 @@
 {
-  "self": "r7",
   "now": 1800000000000,
-  "description": "A job's claims, repo's to state, living for the job (an hour here)",
+  "description": "A job's claims, repo's service ring's to state, living for the job (an hour here)",
+  "self": "api",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAzNjAwMDAwLCJpc3MiOiJyZXBvIiwia2lkIjoicmVwby10ZXN0LTEiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiYXR0IjoxLCJqb2IiOjQsImtpbmQiOiJqb2IiLCJwZXJtcyI6eyJjb250ZW50cyI6InJlYWQiLCJpc3N1ZXMiOiJ3cml0ZSJ9LCJyIjoicjciLCJyZXBvIjoiYW5hL3NpdGUiLCJydW4iOjN9LCJ2IjoyfQ.j6Bz0eOfxgG5Zb_TDUqhicKaabVbF9iB0jokdt-zodv-BqsT9T3kMuctjw4Iq2bH4aLJASPr6R6gdxMGpyTvBg"
+    "Authorization": "Bearer v2.eyJhdWQiOlsiYXBpIl0sImV4cCI6MTgwMDAwMzYwMDAwMCwiaXNzIjoicmVwbyIsImtpZCI6ImsxIiwicmlkIjoiZml4dHVyZS0xIiwic3ViIjp7ImF0dGVtcHQiOjEsImpvYiI6NCwia2luZCI6ImpvYiIsInBlcm1zIjp7ImNvbnRlbnRzIjoicmVhZCIsImlzc3VlcyI6IndyaXRlIn0sInJlcG9JZCI6NywicnVuIjozfSwidiI6Mn0.JsiEO2t4FlE18hCQKmxrvD8ADwcewUTlqoxF1dr6F26MuiFngKUcFbNvyx4en8ksVR_OQQ-SM_DfDAzihScCCg"
   },
   "expect": {
     "outcome": "opened",
     "iss": "repo",
     "claims": {
       "kind": "job",
-      "r": "r7",
-      "repo": "ana/site",
+      "repoId": 7,
       "run": 3,
       "job": 4,
-      "att": 1,
+      "attempt": 1,
       "perms": {
         "contents": "read",
         "issues": "write"

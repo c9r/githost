@@ -1,17 +1,20 @@
 {
-  "self": "r7",
   "now": 1800000000000,
-  "description": "api's code calling a Domain for principal 5",
+  "description": "auth's background work calling repo for principal 5",
+  "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhcGkiLCJraWQiOiJhcGktdGVzdC0xIiwicmlkIjoiZml4dHVyZS0xIiwic3ViIjp7ImZvciI6NSwia2luZCI6InNlcnZpY2UiLCJwdXJwb3NlIjoiZGVsaXZlciJ9LCJ2IjoyfQ.au1ekKsbG2C4F4kJYKqLVAZi9CjQdDLizpb3mhpBjoO5HkQToyyD1kJVlTlrlEwJgwE_sRCAXvDY2ltevLVEDg"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMSIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJmb3IiOjUsImtpbmQiOiJzZXJ2aWNlIiwicHVycG9zZSI6ImFjY291bnQifSwidiI6Mn0.aKU8f8C7wUK8R8R5Kz3pSUgIrPfJ2L4lHVnXW4VOdYql0smQYWiIKBfYyWYuIFIQxXrUBJr38WKZpLwSDSsRCw"
   },
   "expect": {
     "outcome": "opened",
-    "iss": "api",
+    "iss": "auth",
     "claims": {
       "kind": "service",
-      "purpose": "deliver",
-      "for": 5
+      "purpose": "account",
+      "acting": {
+        "kind": "for",
+        "id": 5
+      }
     }
   }
 }

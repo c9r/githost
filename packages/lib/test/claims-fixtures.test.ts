@@ -1,20 +1,28 @@
 // The claims contract fixtures (fixtures/claims/*.json, written by its generate.ts): each request,
-// presented at its object at its time, opens to its claims or is refused for its reason, with the
+// presented at its Worker at its time, opens to its claims or is refused for its reason, with the
 // test keys (fixtures/keys.ts) as every Worker would hold them. A fixture is never edited: a change
 // that breaks one changed the contract.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { getAuthClaims, importIssuerKeys } from "../src/claims.ts";
+import {
+  getAuthClaims,
+  importIssuerKeys,
+  type IssuerName,
+  isIssuerName,
+} from "../src/claims.ts";
 import { HttpError } from "../src/http-error.ts";
-import { TEST_CLAIMS_ISSUERS } from "./fixtures/keys.ts";
+import {
+  TEST_PRINCIPAL_PUBLIC_KEYS,
+  TEST_SERVICE_PUBLIC_KEYS,
+} from "./fixtures/keys.ts";
 
 const DIR = new URL("./fixtures/claims/", import.meta.url);
 
-/** A fixture as stored: a request (its headers) at an object at a time, and what must happen. */
+/** A fixture as stored: a request (its headers) at a Worker at a time, and what must happen. */
 interface ClaimsFixture {
   readonly name: string;
-  readonly self: string;
+  readonly self: IssuerName;
   readonly now: number;
   readonly headers: Readonly<Record<string, string>>;
   readonly expect: Readonly<Record<string, unknown>>;
@@ -30,7 +38,7 @@ function fixture(name: string): ClaimsFixture {
   );
   if (
     !isRecord(value) ||
-    typeof value.self !== "string" ||
+    !isIssuerName(value.self) ||
     typeof value.now !== "number" ||
     !isRecord(value.headers) ||
     !isRecord(value.expect)
@@ -48,16 +56,19 @@ function fixture(name: string): ClaimsFixture {
   };
 }
 
-/** What presenting `f` did: opened, anonymous, or refused. */
+/** What presenting `f` did: opened, no claims, or refused. */
 async function outcomeOf(f: ClaimsFixture): Promise<Record<string, unknown>> {
-  const keys = await importIssuerKeys(TEST_CLAIMS_ISSUERS);
+  const keys = await importIssuerKeys(
+    TEST_PRINCIPAL_PUBLIC_KEYS,
+    TEST_SERVICE_PUBLIC_KEYS,
+  );
   try {
     const opened = await getAuthClaims(
       new Request("https://repo.local/", { headers: f.headers }),
       { keys, self: f.self, now: f.now },
     );
     return opened === undefined
-      ? { outcome: "anonymous" }
+      ? { outcome: "none" }
       : { outcome: "opened", iss: opened.iss, claims: opened.claims };
   } catch (error) {
     if (!(error instanceof HttpError)) throw error;
@@ -79,6 +90,7 @@ void describe("the claims contract fixtures", () => {
       "connector",
       "job",
       "runner",
+      "packs",
       "service",
     ])
       assert.ok(
@@ -97,7 +109,18 @@ void describe("the claims contract fixtures", () => {
         outcomes.some((e) => e.type === type),
         type,
       );
-    assert.ok(outcomes.some((e) => e.outcome === "anonymous"));
+    assert.ok(outcomes.some((e) => e.outcome === "none"));
+    // Each way a service claim acts.
+    for (const acting of ["on", "anonymous", "for"])
+      assert.ok(
+        outcomes.some(
+          (e) =>
+            isRecord(e.claims) &&
+            isRecord(e.claims.acting) &&
+            e.claims.acting.kind === acting,
+        ),
+        acting,
+      );
   });
 
   for (const name of names)

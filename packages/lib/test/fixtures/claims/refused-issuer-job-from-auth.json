@@ -1,9 +1,9 @@
 {
-  "self": "r7",
   "now": 1800000000000,
-  "description": "Job claims signed by auth, which may not state them",
+  "description": "Job claims signed by auth's service key: only repo's states them",
+  "self": "api",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiYXV0aC10ZXN0LTEiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiYXR0IjoxLCJqb2IiOjQsImtpbmQiOiJqb2IiLCJwZXJtcyI6eyJjb250ZW50cyI6InJlYWQiLCJpc3N1ZXMiOiJ3cml0ZSJ9LCJyIjoicjciLCJyZXBvIjoiYW5hL3NpdGUiLCJydW4iOjN9LCJ2IjoyfQ.US5jPfgjXDRiRnUGgb9wK24QcKwhG1RRXr3kz9aYTTq5KAVTDIqbmTFK6lWlrlhB710s6Rf8T88P69vBGUJcBg"
+    "Authorization": "Bearer v2.eyJhdWQiOlsiYXBpIl0sImV4cCI6MTgwMDAwMDA2MDAwMCwiaXNzIjoiYXV0aCIsImtpZCI6ImsxIiwicmlkIjoiZml4dHVyZS0xIiwic3ViIjp7ImF0dGVtcHQiOjEsImpvYiI6NCwia2luZCI6ImpvYiIsInBlcm1zIjp7ImNvbnRlbnRzIjoicmVhZCIsImlzc3VlcyI6IndyaXRlIn0sInJlcG9JZCI6NywicnVuIjozfSwidiI6Mn0.ASUEYAFsIvwWnPsHjaKoaND8mPBPHmade9T2VJ7NpG6kM6g22TZBsHGJ0vxW4Yg8nwRjeqDcgUziFAzs6_0uAw"
   },
   "expect": {
     "outcome": "refused",

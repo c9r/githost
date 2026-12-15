@@ -1,88 +1,112 @@
 // Writes the claims contract fixtures (this directory's *.json): one request per kind of claims and
-// one per refusal, signed with the test keys (../keys.ts) at a fixed `now`, each with the outcome
-// a verifier must reach (test/claims-fixtures.test.ts replays them). They are the start of the
-// per-client contract tests (program projects/platform/notebooks/carrier.md, "How a route changes
-// shape"): later releases replay these same bytes, so a fixture is never edited, only added.
-// Ed25519 signatures are deterministic, so a rerun writes the same files.
+// one per refusal, signed with the test keys (../keys.ts) at a fixed `now`, each with the Worker
+// it's presented at and the outcome a verifier must reach (test/claims-fixtures.test.ts replays
+// them). They are the start of the per-client contract tests (program
+// projects/platform/notebooks/carrier.md, "How a route changes shape"): later releases replay these
+// same bytes, so once released a fixture is never edited, only added. Ed25519 signatures are
+// deterministic and the payload's JSON canonical, so a rerun writes the same files.
 //
 //   node packages/lib/test/fixtures/claims/generate.ts
 //
 // It signs around claims-sign.ts's checks on purpose: a refusal fixture is what a holder of a key
 // could sign by hand, which only the verifier stands between.
 import { writeFileSync } from "node:fs";
+import { b64url } from "../../../src/bytes.ts";
 import {
+  canonicalJson,
   type Claims,
   CLAIMS_MS,
-  formatSeal,
   type IssuerName,
-  type SealPayload,
-  sealSigningInput,
+  MAX_PACKS_CLAIMS_MS,
+  SEAL_PREFIX,
+  type Sub,
 } from "../../../src/claims.ts";
-import { TEST_KEYS, type TestKeyName } from "../keys.ts";
+import { importSigningKey, type SigningKey } from "../../../src/claims-sign.ts";
+import {
+  TEST_PRINCIPAL_KEYS,
+  TEST_PRINCIPAL_KEYS_PREVIOUS,
+  TEST_UNLISTED_KEYS,
+  testServiceKeys,
+} from "../keys.ts";
 
 /** The time every fixture is opened at, ms since the epoch (2027-01-15). */
 const NOW = 1_800_000_000_000;
-/** The object every fixture is presented at: a Repo's name. */
-const SELF = "r7";
 
-async function sign(name: TestKeyName, payload: unknown): Promise<string> {
-  const { jwk } = TEST_KEYS[name];
-  const key = await crypto.subtle.importKey(
-    "jwk",
-    { kty: jwk.kty, crv: jwk.crv, d: jwk.d, x: jwk.x },
-    { name: "Ed25519" },
-    false,
-    ["sign"],
+const encoder = new TextEncoder();
+
+/** `payload` signed with `key`, whatever it says. */
+async function sign(key: SigningKey, payload: unknown): Promise<string> {
+  const encoded = SEAL_PREFIX + b64url(encoder.encode(canonicalJson(payload)));
+  const signature = new Uint8Array(
+    await crypto.subtle.sign("Ed25519", key.key, encoder.encode(encoded)),
   );
-  // The format is the library's; the payload is whatever a key holder wrote, a v 3 one included,
-  // so it is typed as the format takes it.
-  const { encoded, bytes } = sealSigningInput(payload as SealPayload);
-  return formatSeal(
-    encoded,
-    new Uint8Array(await crypto.subtle.sign("Ed25519", key, bytes)),
-  );
+  return encoded + "." + b64url(signature);
 }
 
-/** A payload as `name`'s key signs it: its issuer and kid, for SELF, good for a request from NOW. */
+/** What a fixture's payload may differ in. */
+interface PayloadOptions {
+  readonly aud?: readonly string[];
+  readonly exp?: number;
+}
+
+/** A payload as `key` signs it: its issuer and kid, for repo, good for a request from NOW. */
 function payload(
-  name: TestKeyName,
-  sub: Claims,
-  exp = NOW + CLAIMS_MS,
-): SealPayload {
-  const iss: IssuerName = TEST_KEYS[name].iss;
+  key: SigningKey,
+  sub: unknown,
+  options: PayloadOptions = {},
+): Record<string, unknown> {
   return {
     v: 2,
-    iss,
-    kid: TEST_KEYS[name].jwk.kid,
+    iss: key.iss,
+    kid: key.kid,
     sub,
-    aud: [SELF],
-    exp,
+    aud: options.aud ?? ["repo"],
+    exp: options.exp ?? NOW + CLAIMS_MS,
     rid: "fixture-1",
   };
 }
 
+const principal = await importSigningKey(TEST_PRINCIPAL_KEYS, {
+  iss: "auth",
+  ring: "principal",
+});
+const principalPrevious = await importSigningKey(TEST_PRINCIPAL_KEYS_PREVIOUS, {
+  iss: "auth",
+  ring: "principal",
+});
+const unlisted = await importSigningKey(TEST_UNLISTED_KEYS, {
+  iss: "auth",
+  ring: "principal",
+});
+const service = (role: IssuerName): Promise<SigningKey> =>
+  importSigningKey(testServiceKeys(role), { iss: role, ring: "service" });
+const authService = await service("auth");
+const repo = await service("repo");
+const api = await service("api");
+const git = await service("git");
+const web = await service("web");
+
 const bearer = (token: string) => ({ Authorization: "Bearer " + token });
 
-const session: Claims = {
+const session: Sub = {
   kind: "user",
   id: 1,
   login: "root",
   owner: null,
   chain: [],
   token: null,
-  siteAdmin: true,
+  session: null,
 };
-const fullToken: Claims = {
+const fullToken: Sub = {
   kind: "agent",
   id: 12,
   login: "ana/helper",
   owner: 5,
   chain: [5],
   token: null,
-  siteAdmin: false,
   session: "sess-1",
 };
-const fineGrained: Claims = {
+const fineGrained: Sub = {
   kind: "connector",
   id: 5,
   login: "ana",
@@ -95,22 +119,33 @@ const fineGrained: Claims = {
     refs: ["refs/heads/main"],
     paths: ["docs/"],
   },
-  siteAdmin: false,
+  session: null,
 };
-const job: Claims = {
+const job: Sub = {
   kind: "job",
-  r: SELF,
-  repo: "ana/site",
+  repoId: 7,
   run: 3,
   job: 4,
-  att: 1,
+  attempt: 1,
   perms: { contents: "read", issues: "write" },
 };
-const runner: Claims = {
+const runner: Sub = {
   kind: "runner",
   runner: "0123456789abcdef",
   owner: 5,
   queues: ["default", "gpu"],
+};
+const packs: Sub = {
+  kind: "packs",
+  purpose: "fetch",
+  for: 5,
+  repo: "r7",
+  write: null,
+  digest: b64url(
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", encoder.encode('{"keys":[]}')),
+    ),
+  ),
 };
 
 const opened = (iss: IssuerName, claims: Claims) => ({
@@ -120,15 +155,17 @@ const opened = (iss: IssuerName, claims: Claims) => ({
 });
 const refused = (type: string) => ({ outcome: "refused", status: 401, type });
 
-const userSeal = await sign("auth", payload("auth", session));
-const [prefix, body, signature] = userSeal.split(".");
+const sessionSeal = await sign(principal, payload(principal, session));
+const [prefix, body, signature] = sessionSeal.split(".");
 const flipped =
   (signature ?? "").slice(0, -2) +
   ((signature ?? "").endsWith("AA") ? "AQ" : "AA");
 
-/** One fixture as written, before the time and object every fixture shares. */
+/** One fixture as written, before the time every fixture shares. */
 interface FixtureCase {
   readonly description: string;
+  /** The Worker it's presented at. */
+  readonly self: IssuerName;
   readonly headers: Readonly<Record<string, string>>;
   readonly expect: unknown;
 }
@@ -136,67 +173,122 @@ interface FixtureCase {
 const fixtures: Record<string, FixtureCase> = {
   "principal-session": {
     description:
-      "A user signed in with a session: a full credential, so token null, and a site admin",
-    headers: bearer(userSeal),
+      "A user signed in with a session: a full credential, so token null. No authority rides in it",
+    self: "repo",
+    headers: bearer(sessionSeal),
     expect: opened("auth", session),
   },
   "principal-full-token": {
     description: "An agent with a full-access token, in a session: token null",
-    headers: bearer(await sign("auth", payload("auth", fullToken))),
+    self: "repo",
+    headers: bearer(await sign(principal, payload(principal, fullToken))),
     expect: opened("auth", fullToken),
   },
   "principal-fine-grained": {
     description:
       "A connector with a fine-grained token: every narrowing stated",
-    headers: bearer(await sign("auth", payload("auth", fineGrained))),
+    self: "repo",
+    headers: bearer(await sign(principal, payload(principal, fineGrained))),
     expect: opened("auth", fineGrained),
   },
   "principal-previous-key": {
     description:
-      "A principal signed with auth's previous key, still listed during a rotation",
+      "A principal signed with the principal ring's previous key (k1), still listed during a rotation",
+    self: "repo",
     headers: bearer(
-      await sign("authPrevious", payload("authPrevious", session)),
+      await sign(principalPrevious, payload(principalPrevious, session)),
     ),
     expect: opened("auth", session),
   },
-  "job-from-repo": {
-    description:
-      "A job's claims, repo's to state, living for the job (an hour here)",
-    headers: bearer(await sign("repo", payload("repo", job, NOW + 3_600_000))),
-    expect: opened("repo", job),
-  },
   runner: {
-    description: "A registered runner, verified by auth",
-    headers: bearer(await sign("auth", payload("auth", runner))),
+    description:
+      "A registered runner, verified by auth, from the principal ring",
+    self: "repo",
+    headers: bearer(await sign(principal, payload(principal, runner))),
     expect: opened("auth", runner),
   },
+  "job-from-repo": {
+    description:
+      "A job's claims, repo's service ring's to state, living for the job (an hour here)",
+    self: "api",
+    headers: bearer(
+      await sign(
+        repo,
+        payload(repo, job, { aud: ["api"], exp: NOW + 3_600_000 }),
+      ),
+    ),
+    expect: opened("repo", job),
+  },
+  "packs-from-repo": {
+    description:
+      "A pack grant from repo's service ring, for the engine alone, living for a job (6 h)",
+    self: "engine",
+    headers: bearer(
+      await sign(
+        repo,
+        payload(repo, packs, {
+          aud: ["engine"],
+          exp: NOW + MAX_PACKS_CLAIMS_MS,
+        }),
+      ),
+    ),
+    expect: opened("repo", packs),
+  },
+  "service-on-seal": {
+    description:
+      "git calling repo to fetch, on the principal's seal (nested verbatim, addressed to repo)",
+    self: "repo",
+    headers: bearer(
+      await sign(
+        git,
+        payload(git, { kind: "service", purpose: "fetch", on: sessionSeal }),
+      ),
+    ),
+    expect: opened("git", {
+      kind: "service",
+      purpose: "fetch",
+      acting: { kind: "on", claims: session, seal: sessionSeal },
+    }),
+  },
+  "service-anonymous": {
+    description: "web calling repo to read for a signed-out visitor",
+    self: "repo",
+    headers: bearer(
+      await sign(
+        web,
+        payload(web, { kind: "service", purpose: "read", anonymous: true }),
+      ),
+    ),
+    expect: opened("web", {
+      kind: "service",
+      purpose: "read",
+      acting: { kind: "anonymous" },
+    }),
+  },
   "service-for": {
-    description: "api's code calling a Domain for principal 5",
+    description: "auth's background work calling repo for principal 5",
+    self: "repo",
     headers: bearer(
       await sign(
-        "api",
-        payload("api", { kind: "service", purpose: "deliver", for: 5 }),
+        authService,
+        payload(authService, { kind: "service", purpose: "account", for: 5 }),
       ),
     ),
-    expect: opened("api", { kind: "service", purpose: "deliver", for: 5 }),
+    expect: opened("auth", {
+      kind: "service",
+      purpose: "account",
+      acting: { kind: "for", id: 5 },
+    }),
   },
-  "service-for-no-one": {
-    description: "repo's code calling a Domain for no one",
-    headers: bearer(
-      await sign(
-        "repo",
-        payload("repo", { kind: "service", purpose: "notify", for: null }),
-      ),
-    ),
-    expect: opened("repo", { kind: "service", purpose: "notify", for: null }),
-  },
-  anonymous: {
-    description: "No Authorization: an anonymous caller",
+  "no-claims": {
+    description: "No Authorization: a caller with no claims",
+    self: "repo",
     headers: {},
-    expect: { outcome: "anonymous" },
+    expect: { outcome: "none" },
   },
   "refused-version-prefix": {
     description: "A v1 seal (HMAC, removed): another version's prefix",
+    self: "repo",
     headers: bearer(
       "v1." + (body ?? "") + "." + (signature ?? "").slice(0, 43),
     ),
@@ -204,47 +296,150 @@ const fixtures: Record<string, FixtureCase> = {
   },
   "refused-version-payload": {
     description: "A v2 prefix over a payload that says v 3, validly signed",
-    headers: bearer(await sign("auth", { ...payload("auth", session), v: 3 })),
+    self: "repo",
+    headers: bearer(
+      await sign(principal, { ...payload(principal, session), v: 3 }),
+    ),
     expect: refused("claims-version"),
   },
   "refused-invalid-signature": {
     description: "A principal's seal with its signature's last bytes changed",
+    self: "repo",
     headers: bearer([prefix, body, flipped].join(".")),
     expect: refused("claims-invalid"),
   },
   "refused-expired": {
     description: "A principal's seal past its exp and the skew",
+    self: "repo",
     headers: bearer(
-      await sign("auth", payload("auth", session, NOW - CLAIMS_MS)),
+      await sign(
+        principal,
+        payload(principal, session, { exp: NOW - CLAIMS_MS }),
+      ),
     ),
     expect: refused("claims-expired"),
   },
   "refused-audience": {
-    description: "A principal's seal addressed to another Repo",
+    description: "A principal's seal addressed to api, presented at repo",
+    self: "repo",
     headers: bearer(
-      await sign("auth", { ...payload("auth", session), aud: ["r8"] }),
+      await sign(principal, payload(principal, session, { aud: ["api"] })),
     ),
     expect: refused("claims-audience"),
   },
+  "refused-audience-object": {
+    description:
+      "A principal's seal addressed to an object (r7), as the HMAC version did: aud names Workers",
+    self: "repo",
+    headers: bearer(
+      await sign(principal, payload(principal, session, { aud: ["r7"] })),
+    ),
+    expect: refused("claims-invalid"),
+  },
+  "refused-principal-from-service-ring": {
+    description:
+      "A principal signed with auth's service key: its kid k1 picks the principal ring's k1, and the signature fails",
+    self: "repo",
+    headers: bearer(await sign(authService, payload(authService, session))),
+    expect: refused("claims-invalid"),
+  },
   "refused-issuer-principal-from-repo": {
     description: "Principal claims signed by repo, which may not state them",
-    headers: bearer(await sign("repo", payload("repo", session))),
+    self: "repo",
+    headers: bearer(await sign(repo, payload(repo, session))),
     expect: refused("claims-issuer"),
   },
   "refused-issuer-job-from-auth": {
-    description: "Job claims signed by auth, which may not state them",
-    headers: bearer(await sign("auth", payload("auth", job))),
-    expect: refused("claims-issuer"),
-  },
-  "refused-issuer-unlisted-key": {
-    description: "Signed as auth with a key CLAIMS_ISSUERS doesn't list",
+    description:
+      "Job claims signed by auth's service key: only repo's states them",
+    self: "api",
     headers: bearer(
-      await sign("authUnlisted", payload("authUnlisted", session)),
+      await sign(authService, payload(authService, job, { aud: ["api"] })),
     ),
     expect: refused("claims-issuer"),
   },
+  "refused-issuer-packs-from-api": {
+    description:
+      "A pack grant signed by api: only repo's service ring states them",
+    self: "engine",
+    headers: bearer(await sign(api, payload(api, packs, { aud: ["engine"] }))),
+    expect: refused("claims-issuer"),
+  },
+  "refused-issuer-unlisted-key": {
+    description: "Signed as auth with a key PRINCIPAL_PUBLIC_KEYS doesn't list",
+    self: "repo",
+    headers: bearer(await sign(unlisted, payload(unlisted, session))),
+    expect: refused("claims-issuer"),
+  },
+  "refused-service-two-actings": {
+    description:
+      "A service claim with both `on` and `anonymous`: exactly one is the shape",
+    self: "repo",
+    headers: bearer(
+      await sign(
+        git,
+        payload(git, {
+          kind: "service",
+          purpose: "fetch",
+          on: sessionSeal,
+          anonymous: true,
+        }),
+      ),
+    ),
+    expect: refused("claims-invalid"),
+  },
+  "refused-service-inner-expired": {
+    description: "A fresh service claim on a principal seal past its exp",
+    self: "repo",
+    headers: bearer(
+      await sign(
+        git,
+        payload(git, {
+          kind: "service",
+          purpose: "fetch",
+          on: await sign(
+            principal,
+            payload(principal, session, { exp: NOW - CLAIMS_MS }),
+          ),
+        }),
+      ),
+    ),
+    expect: refused("claims-expired"),
+  },
+  "refused-service-inner-audience": {
+    description:
+      "A service claim to repo on a seal addressed to api alone: lifted from another call",
+    self: "repo",
+    headers: bearer(
+      await sign(
+        git,
+        payload(git, {
+          kind: "service",
+          purpose: "fetch",
+          on: await sign(
+            principal,
+            payload(principal, session, { aud: ["api"] }),
+          ),
+        }),
+      ),
+    ),
+    expect: refused("claims-audience"),
+  },
+  "refused-principal-site-admin": {
+    description:
+      "A principal carrying siteAdmin, signed by auth's own key: no authority rides in a seal",
+    self: "repo",
+    headers: bearer(
+      await sign(
+        principal,
+        payload(principal, { ...session, siteAdmin: true }),
+      ),
+    ),
+    expect: refused("claims-invalid"),
+  },
   "refused-raw-token": {
     description: "A raw githost token at a non-auth edge",
+    self: "repo",
     headers: bearer("ghp_" + "A".repeat(43) + "ana"),
     expect: refused("raw-token"),
   },
@@ -253,6 +448,6 @@ const fixtures: Record<string, FixtureCase> = {
 for (const [name, fixture] of Object.entries(fixtures))
   writeFileSync(
     new URL(name + ".json", import.meta.url),
-    JSON.stringify({ self: SELF, now: NOW, ...fixture }, null, 2) + "\n",
+    JSON.stringify({ now: NOW, ...fixture }, null, 2) + "\n",
   );
 console.log("wrote " + String(Object.keys(fixtures).length) + " fixtures");

@@ -1,9 +1,9 @@
 {
-  "self": "r7",
   "now": 1800000000000,
-  "description": "A principal's seal addressed to another Repo",
+  "description": "A principal's seal addressed to api, presented at repo",
+  "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicjgiXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiYXV0aC10ZXN0LTEiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiY2hhaW4iOltdLCJpZCI6MSwia2luZCI6InVzZXIiLCJsb2dpbiI6InJvb3QiLCJvd25lciI6bnVsbCwic2l0ZUFkbWluIjp0cnVlLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.FLcDJUEZEwP2jwbAQntDCAXOHLIk6ITzwvYM9_MbCAowrP3scn20y-RnMaXfBxcJldYgXh8SJE09d9695w2uDg"
+    "Authorization": "Bearer v2.eyJhdWQiOlsiYXBpIl0sImV4cCI6MTgwMDAwMDA2MDAwMCwiaXNzIjoiYXV0aCIsImtpZCI6ImsyIiwicmlkIjoiZml4dHVyZS0xIiwic3ViIjp7ImNoYWluIjpbXSwiaWQiOjEsImtpbmQiOiJ1c2VyIiwibG9naW4iOiJyb290Iiwib3duZXIiOm51bGwsInNlc3Npb24iOm51bGwsInRva2VuIjpudWxsfSwidiI6Mn0.6ra_NOQwo89X4ubcez6XFuf-hk_YeWLyzg6YpxLTLBHJFUPBoAFiisOLGgQWQniRn7BtPaQtyXOgdOJ6ycaeDw"
   },
   "expect": {
     "outcome": "refused",
