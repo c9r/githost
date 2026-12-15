@@ -1837,9 +1837,15 @@ describe("what agents said, over HTTP", () => {
     });
     // The copy that arrives after its removal isn't kept.
     await send(stub, mine, "POST", "/statuses", said(4, 7));
+    // One restored from another instance has no original at the home its agent has here.
+    const restored = 2 ** 40 + 1;
+    await send(stub, mine, "POST", "/statuses", said(restored, 7));
+    expect(await remove(mine, restored)).toBe(204);
+    expect(told()).toHaveLength(2);
     const all = await call(stub, null, "GET", "/statuses");
     expect(all.body).toMatchObject({
       statuses: [
+        { statusId: restored, text: "", removed: { by: AGENT } },
         { statusId: 4, text: "", issue: null, removed: { by: 55 } },
         { statusId: 3, text: "", assuming: [], removed: { by: 55 } },
         { statusId: 2, text: "", removed: { by: MEMBER } },

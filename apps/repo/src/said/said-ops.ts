@@ -12,7 +12,7 @@ import { can } from "../repo/can.ts";
 import { actingOf } from "../repo/acting.ts";
 import { rank } from "../repo/actions.ts";
 import type * as Repo from "../repo/repo.ts";
-import type * as Said from "./said.ts";
+import * as Said from "./said.ts";
 import * as SaidSql from "./said-sql.ts";
 
 /** `POST /statuses`, once can() has allowed issues:write. */
@@ -71,10 +71,12 @@ async function remove(
     });
   if (said.removed !== null) return;
   const removed = { by, at: now };
-  await context.ports.tenant.removeStatus(ref.homeId, ref.statusId, {
-    repoId: context.entity.repoId,
-    ...removed,
-  });
+  // One restored here has no original at its home.
+  if (ref.statusId < Said.RESTORED)
+    await context.ports.tenant.removeStatus(ref.homeId, ref.statusId, {
+      repoId: context.entity.repoId,
+      ...removed,
+    });
   SaidSql.remove(context.sql, ref, said.agentId, removed);
 }
 

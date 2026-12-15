@@ -6,6 +6,12 @@ import type { Removed } from "../tenant/status/status.ts";
 /** A page, at most. */
 const MAX_PAGE = 100;
 
+/**
+ * A status restored from another instance is numbered from here up, by its row: its number there is
+ * its old home's, and the home it has here gives that number to another. No home counts this far.
+ */
+const RESTORED = 2 ** 40;
+
 /** The issue a status named here. */
 type SaidIssue = { readonly number: number } | { readonly path: string };
 
@@ -78,4 +84,4 @@ export type {
   SaidQuery as Query,
   SaidList as List,
 };
-export { MAX_PAGE };
+export { MAX_PAGE, RESTORED };
