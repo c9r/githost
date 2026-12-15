@@ -328,9 +328,11 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       tail[1] !== undefined
     ) {
       const who = tail.slice(1).join("/");
-      return routing.request.method === "PUT"
-        ? await ReposOps.putCollaborator(call, b, c, who)
-        : notAllowed();
+      if (routing.request.method === "PUT")
+        return await ReposOps.putCollaborator(call, b, c, who);
+      if (routing.request.method === "DELETE")
+        return await ReposOps.deleteCollaborator(call, b, c, who);
+      return notAllowed();
     }
     if (
       tail.length === 4 &&
