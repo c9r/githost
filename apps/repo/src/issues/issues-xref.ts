@@ -56,11 +56,15 @@ interface XrefSendMessage {
 
 type XrefMessage = XrefOutMessage | XrefSendMessage;
 
-/** The distinct `owner/name#n` references in `text`, in order, at most MAX_CROSS_REFS. */
+/**
+ * The distinct `owner/name#n` references in `text`, in order, at most MAX_CROSS_REFS. Code spans
+ * and fenced blocks don't count, as GitHub doesn't link them (record-ops' mentionsOf).
+ */
 function crossRefsOf(text: string): CrossRef[] {
+  const prose = text.replace(/```[\s\S]*?```/g, "").replace(/`[^`\n]*`/g, "");
   const seen = new Set<string>();
   const out: CrossRef[] = [];
-  for (const m of text.matchAll(CROSS_REF)) {
+  for (const m of prose.matchAll(CROSS_REF)) {
     const [, owner = "", name = "", n = ""] = m;
     const number = Number(n);
     if (!Number.isSafeInteger(number)) continue;

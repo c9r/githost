@@ -10,6 +10,7 @@ import migration0004 from "../../migrations/issues/0004-timeline-order.sql";
 import migration0005 from "../../migrations/issues/0005-reach.sql";
 import migration0006 from "../../migrations/issues/0006-closing.sql";
 import migration0007 from "../../migrations/issues/0007-open-pulls.sql";
+import migration0008 from "../../migrations/issues/0008-cross-references.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -32,6 +33,12 @@ const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 5, name: "reach", sql: migration0005 },
   { aspect: "issues", version: 6, name: "closing", sql: migration0006 },
   { aspect: "issues", version: 7, name: "open-pulls", sql: migration0007 },
+  {
+    aspect: "issues",
+    version: 8,
+    name: "cross-references",
+    sql: migration0008,
+  },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -1585,7 +1592,10 @@ function insertEvent(
     .one().eventId;
 }
 
-/** Whether issue `number` already records a cross-reference from that source. */
+/**
+ * Whether issue `number` already records a cross-reference from that source: a seek on
+ * issue_events_xref, whose expressions this query repeats exactly.
+ */
 function hasCrossReference(
   sql: SqlStorage,
   number: number,
@@ -1595,7 +1605,7 @@ function hasCrossReference(
   return (
     sql
       .exec(
-        "SELECT 1 FROM issue_events WHERE number = ? AND event = 'cross-referenced' " +
+        "SELECT 1 FROM issue_events WHERE event = 'cross-referenced' AND number = ? " +
           "AND json_extract(data, '$.sourceRepoId') = ? AND json_extract(data, '$.sourceNumber') = ? LIMIT 1",
         number,
         sourceRepoId,
