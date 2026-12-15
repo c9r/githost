@@ -43,6 +43,13 @@ export interface KeyPage<T> {
   readonly total: number;
 }
 
+/** A page of an org's members, in login order: the next page resumes after `next` (null: the last). */
+export interface MembersPage {
+  readonly items: readonly OrgMember[];
+  readonly next: string | null;
+  readonly total: number;
+}
+
 /** How many members, or teams, an org page lists. */
 export const ORG_PAGE = 50;
 
@@ -163,33 +170,32 @@ async function readOrgOf(
 }
 
 /**
- * A page of the org's active members, each with their role. Members only. The Tenant pages by
- * account id; each page is listed by login on its own until the whole list can be (gap
- * members-by-login).
+ * A page of the org's active members, each with their role, in login order (the Tenant's, by its
+ * logins index, as GitHub lists an org's people). Members only.
  */
 export async function orgMembers(
   s: Services,
   org: OrgRef,
-  after: number,
-): Promise<KeyPage<OrgMember>> {
-  const answer = await orgMemberIds(s, org, after);
+  cursor: string | null,
+): Promise<MembersPage> {
+  const answer = await orgMemberIds(s, org, cursor);
   const ids = memberIds(answer);
   s.budget.spend("directory names by id");
   return membersNamed(answer, await namedByIds(await s.directory(), ids));
 }
 
-/** A page of the org's members as the Tenant answers it, by account id, unnamed. */
+/** A page of the org's members as the Tenant answers it, by login after `cursor`, unnamed. */
 export function orgMemberIds(
   s: Services,
   org: OrgRef,
-  after: number,
+  cursor: string | null,
 ): Promise<Tenant.Reach.MembersAnswer> {
   return s.withSeal(async (on) => {
     s.budget.spend("tenant members");
     return Tenant.members(
       await tenantAccess(s, on),
       { tenantId: org.id },
-      { after, limit: ORG_PAGE, role: null },
+      { after: 0, limit: ORG_PAGE, role: null, sort: "login", cursor },
     );
   });
 }
@@ -202,7 +208,7 @@ export const memberIds = (answer: Tenant.Reach.MembersAnswer): number[] =>
 export function membersNamed(
   answer: Tenant.Reach.MembersAnswer,
   named: Named,
-): KeyPage<OrgMember> {
+): MembersPage {
   const active = answer.members.filter((m) => m.state === "active");
   const items: OrgMember[] = [];
   for (const m of active) {
@@ -218,16 +224,8 @@ export function membersNamed(
       role: m.role === "owner" ? "owner" : "member",
     });
   }
-  // The gateway's order: by lowercased login (login_lc), compared as text; a page at a time.
-  const lc = (m: OrgMember) => m.login.toLowerCase();
-  return {
-    items: gap(
-      "members-by-login",
-      items.sort((x, y) => (lc(x) < lc(y) ? -1 : lc(x) > lc(y) ? 1 : 0)),
-    ),
-    next: answer.next,
-    total: answer.total,
-  };
+  // In the Tenant's order: by lowercased login, as the gateway listed them, across pages.
+  return { items, next: answer.cursor, total: answer.total };
 }
 
 /** A page of the org's teams, by id, each with how many members it has. Members only. */

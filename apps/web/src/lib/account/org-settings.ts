@@ -26,7 +26,7 @@ import {
   memberIds,
   membersNamed,
   orgMemberIds,
-  type KeyPage,
+  type MembersPage,
   type OrgRef,
 } from "./orgs";
 
@@ -189,19 +189,20 @@ export async function settingsPeople(
   s: Services,
   org: OrgRef,
   q: {
-    readonly membersAfter: number;
+    /** Where the members page resumes (the Tenant's login cursor); null from the start. */
+    readonly membersCursor: string | null;
     readonly teamId: number | null;
     readonly teamAfter: number;
   },
 ): Promise<{
-  members: KeyPage<OrgMember>;
+  members: MembersPage;
   invites: OrgInvite[];
   /** The Tenant had more invitations than one read lists (org and repository ones together). */
   invitesMore: boolean;
   team: { items: OrgMember[]; next: number | null } | null;
 }> {
   const [m, i, t] = await Promise.all([
-    orgMemberIds(s, org, q.membersAfter),
+    orgMemberIds(s, org, q.membersCursor),
     orgInviteIds(s, org),
     q.teamId === null
       ? Promise.resolve(null)

@@ -34,7 +34,7 @@ import {
 } from "../../../lib/account/org-settings";
 import Count from "../../../components/Count.astro";
 import Pagination from "../../../components/Pagination.astro";
-import { atLeast, exactly, keyAt, keyLinks, keyQuery } from "../../../lib/paging";
+import { atLeast, exactly, keyAt, keyLinks, keyQuery, loginKey } from "../../../lib/paging";
 
 const { services } = Astro.locals;
 const o = await readOrg(services, Astro.params.org!, { base: true });
@@ -44,7 +44,7 @@ const q = Astro.url.searchParams;
 const team = q.get("team");
 // Each list pages on its own (docs/contributing/ui.md "Long lists"); where you are in each is kept
 // through confirms and posts.
-const atMembers = keyAt(Astro.url, undefined, "m");
+const atMembers = keyAt(Astro.url, loginKey, "m");
 const atTeams = keyAt(Astro.url, undefined, "t");
 const atTeam = keyAt(Astro.url, undefined, "tm");
 const keep: Record<string, string> = { ...keyQuery(atMembers, "m"), ...keyQuery(atTeams, "t"), ...keyQuery(atTeam, "tm") };
@@ -117,7 +117,7 @@ const num = (k: string | null) => (k === null ? 0 : Number(k));
 const teamId = team !== null ? await teamIdOf(services, o, team) : null;
 const on = await switches(services);
 const [people, teamList, owners, plan, billing] = await Promise.all([
-  settingsPeople(services, o, { membersAfter: num(atMembers.after), teamId, teamAfter: num(atTeam.after) }),
+  settingsPeople(services, o, { membersCursor: atMembers.after, teamId, teamAfter: num(atTeam.after) }),
   orgTeams(services, o, num(atTeams.after)),
   ownerCount(services, o),
   // A team's page (`?team=`) is about the team: the plan and billing stay on the main view.
@@ -125,7 +125,7 @@ const [people, teamList, owners, plan, billing] = await Promise.all([
   on.billing && team === null ? billingOf(services, o.id) : Promise.resolve(null),
 ]);
 const { members: memberList, team: teamMemberList, invites, invitesMore } = people;
-const membersLinks = keyLinks(Astro.url, atMembers, memberList.next === null ? null : String(memberList.next), "m");
+const membersLinks = keyLinks(Astro.url, atMembers, memberList.next, "m");
 const teamsLinks = keyLinks(Astro.url, atTeams, teamList.next === null ? null : String(teamList.next), "t");
 const teamLinks = teamMemberList === null ? null : keyLinks(Astro.url, atTeam, teamMemberList.next === null ? null : String(teamMemberList.next), "tm");
 // A team's members aren't counted by the Tenant: exact on the last page, a lower bound before it.
