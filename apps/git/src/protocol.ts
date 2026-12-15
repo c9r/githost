@@ -369,12 +369,12 @@ export async function readReceive(
   };
 }
 
-/** `s` with each control character (below space, and DEL) as "?": safe on a terminal. */
+/** `s` with each control character (C0, DEL and C1, whose U+009B some terminals take as CSI) as "?": safe on a terminal. */
 function printable(s: string): string {
   let out = "";
   for (const ch of s) {
     const c = ch.charCodeAt(0);
-    out += c < 0x20 || c === 0x7f ? "?" : ch;
+    out += c < 0x20 || (c >= 0x7f && c <= 0x9f) ? "?" : ch;
   }
   return out;
 }
