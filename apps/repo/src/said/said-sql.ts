@@ -2,11 +2,13 @@
 import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/said/0001-said.sql";
+import migration0002 from "../../migrations/said/0002-assuming.sql";
 import type { Removed } from "../tenant/status/status.ts";
 import type * as Said from "./said.ts";
 
 const migrations: readonly Migration[] = [
   { aspect: "said", version: 1, name: "said", sql: migration0001 },
+  { aspect: "said", version: 2, name: "assuming", sql: migration0002 },
 ];
 
 type SaidRow = {
@@ -130,6 +132,32 @@ function rangesOf(
   }
 }
 
+/** The last status before `s.seq` of the same agent, on the same issue, that was assuming something. */
+const EARLIER =
+  "SELECT MAX(e.seq) FROM said e INDEXED BY said_assuming WHERE e.agent_id = s.agent_id " +
+  "AND e.issue_number IS s.issue_number AND e.issue_path IS s.issue_path " +
+  "AND e.seq < s.seq AND e.assuming <> '[]'";
+
+/** Each agent's newest, with what it was last assuming there when it no longer says: one seek each. */
+function withEarlier(sql: SqlStorage, page: readonly SaidRow[]): Said.Val[] {
+  const rows = sql
+    .exec<SaidRow>(
+      "SELECT " +
+        COLUMNS +
+        " FROM said WHERE seq IN (SELECT (" +
+        EARLIER +
+        ") FROM json_each(?) j JOIN said s ON s.seq = j.value " +
+        "WHERE s.assuming = '[]' AND s.removed_at IS NULL)",
+      JSON.stringify(page.map((r) => r.seq)),
+    )
+    .toArray();
+  const earlier = new Map(rows.map((r) => [r.agentId, fromRow(r)]));
+  return page.map((r) => ({
+    ...fromRow(r),
+    earlier: earlier.get(r.agentId) ?? null,
+  }));
+}
+
 /** Newest first, with one more than `limit` read of each range to know whether there's another page. */
 function list(sql: SqlStorage, q: Said.Query): Said.List {
   const rows = rangesOf(q.of)
@@ -150,9 +178,10 @@ function list(sql: SqlStorage, q: Said.Query): Said.List {
     .toSorted((a, b) => b.seq - a.seq);
   const page = rows.slice(0, q.limit);
   return {
-    statuses: page.map(fromRow),
+    statuses:
+      q.of.kind === "newest" ? withEarlier(sql, page) : page.map(fromRow),
     next: rows.length > q.limit ? (page.at(-1)?.seq ?? null) : null,
   };
 }
 
-export { insert, list, migrations, remove, select };
+export { EARLIER, insert, list, migrations, remove, select };
