@@ -393,6 +393,7 @@ const ADMIN: readonly Row[] = [
 /** A row of the engine part: main's location is under apps/gateway/src/ unless it names crates/. */
 /** Each helper-built row's anchor (parity.ts Row.anchor), by id: text at or near its system line. */
 const ANCHORS: Readonly<Record<string, string>> = {
+  "E-80": "ExportSql.PINNED +",
   "E-82": "const orphans = aged.filter((k) => !named.has(k));",
   "E-98": "await hashing.write(value);",
   "E-97": "...(own.cpuMs !== undefined ? { cpuMs: own.cpuMs } : {}),",
@@ -971,9 +972,9 @@ const ENGINE: readonly Row[] = [
     "validation",
     "repo.ts:3970",
     "Garbage a live export snapshot lists waits for the export.",
-    null,
-    "declined",
-    "Declined by plat-pack: export isn't ported, and the pin is part of export. Whoever ports it makes collect wait for a live snapshot's keys, as main's pinnedUntil does; until then nothing can pin.",
+    "apps/repo/src/packs/packs-sql.ts:211",
+    "same",
+    "A snapshot pins its manifest's packs in export_pins (export-sql.ts:249); collect skips them until export/expire, queued at the snapshot's until, or a drop ends it and re-arms collect (export-ops.ts:155). main lapses the pin by a time check at until; here it lapses when the expire runs, never sooner.",
   ),
   e(
     81,
