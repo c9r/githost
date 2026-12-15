@@ -25,9 +25,6 @@ export const bodyOf = (message: string) =>
 export function iso(ms: number): string {
   return new Date(ms).toISOString();
 }
-export function absolute(ms: number): string {
-  return new Date(ms).toISOString().replace("T", " ").slice(0, 16) + " UTC";
-}
 /** A moment as people read it, in UTC: "Nov 24, 2026, 11:00 UTC", the year always (it's hover
  * text, read without the page's context). */
 export function moment(ms: number): string {
