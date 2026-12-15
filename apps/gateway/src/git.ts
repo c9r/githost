@@ -12,7 +12,12 @@ import {
 import type { Refusal } from "./plans/plans";
 import { plansOn } from "./plans/plans-config";
 import { gitLine, warningLine } from "./plans/plans-refusal";
-import { deletePacks, MAX_STREAM_PACKS, readPack } from "./packstore";
+import {
+  deletePacks,
+  MAX_STREAM_PACKS,
+  readPack,
+  sliced,
+} from "./packstore";
 import {
   type AccessAlso,
   type PushStart,
@@ -440,7 +445,8 @@ export async function receivePack(
   // A declared length is enforced by the runtime, so only a chunked body needs the counting
   // cap (a JS transform on every chunk). git sends a large push chunked, so under STRICT=1 it is
   // counted here, locally as in production (acceptance:serve has nothing in front of workerd).
-  const raw = requestBody(req);
+  // Sliced (packstore.ts): the cap below steps once per MiB, not once per piece git sends.
+  const raw = sliced(requestBody(req));
   const cap =
     strict && req.headers.get("content-length") === null
       ? capped(raw, MAX_REQUEST_BODY, "push")
@@ -984,7 +990,8 @@ export function engineStream(
   max: number,
   progress: boolean,
 ): ReadableStream<Uint8Array> {
-  const reader = body.getReader();
+  // In 1 MiB slices after the protocol lines (packstore.ts sliced), not one step per ~4 KiB piece.
+  const reader = sliced(body, headBytes).getReader();
   let head = headBytes;
   let started = false;
   return new ReadableStream<Uint8Array>(

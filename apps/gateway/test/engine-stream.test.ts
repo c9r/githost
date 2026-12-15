@@ -66,4 +66,38 @@ describe("engineStream", () => {
     const cut = engineStream(new Blob(["000dpack"]).stream(), 13, 65515, true);
     await expect(new Response(cut).text()).rejects.toThrow(/protocol lines/);
   });
+  // The dogfood, 2026-12-15: fetches through the engine crawled at 111 KB/s each while the engine
+  // sat far ahead. workerd hands a fetch's body to JS in pieces of about 4 KiB, and this stream
+  // stepped once per piece. It steps once per MiB now, the protocol lines first and on their own.
+  it("passes the pack on in 1 MiB slices, however small the pieces it arrives in", async () => {
+    const head = enc.encode("000dpackfile\n");
+    const piece = 4096;
+    const pieces = 3 * 256 + 10; // 3 MiB and 40 KiB of pack
+    let sent = -1;
+    const body = new ReadableStream({
+      type: "bytes",
+      pull(c) {
+        if (sent === -1) c.enqueue(head.slice());
+        else if (sent < pieces)
+          c.enqueue(new Uint8Array(piece).fill(sent % 251));
+        else c.close();
+        sent++;
+      },
+    });
+    const chunks: Uint8Array[] = [];
+    const r = engineStream(body, head.byteLength, 65515, true).getReader();
+    for (let x = await r.read(); !x.done; x = await r.read())
+      chunks.push(x.value);
+    // The protocol lines, the progress line, four slices (three whole, one of 40 KiB), the flush.
+    expect(chunks.length).toBe(2 + 4 + 1);
+    expect(text([chunks[0]!])).toBe("000dpackfile\n");
+    // Each slice framed whole: 1 MiB is 17 side-band packets, 40 KiB one.
+    const framed = (n: number) => n + 5 * Math.ceil(n / 65515);
+    expect(chunks.slice(2, 6).map((c) => c.length)).toEqual([
+      framed(2 ** 20),
+      framed(2 ** 20),
+      framed(2 ** 20),
+      framed(10 * piece),
+    ]);
+  });
 });
