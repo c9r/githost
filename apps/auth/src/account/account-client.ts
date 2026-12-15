@@ -2,6 +2,7 @@
 // One function per route in routes.ts, each one subrequest. The caller passes the credential the
 // route accepts as `access.token`: a seal it minted, or a raw credential on the exchange routes.
 
+import type { PitrAnswer, PitrTarget } from "@githost/lib/pitr";
 import * as Client from "../client.ts";
 import type * as Account from "./account.ts";
 
@@ -80,8 +81,33 @@ async function setSiteAdmin(
   return response.json<Account.Val>();
 }
 
+/**
+ * `POST /pitr` (S(api, admin)): the account's next session starts at the moment asked. 422 when the
+ * storage refuses it.
+ */
+async function pitrAccount(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  to: PitrTarget,
+): Promise<PitrAnswer> {
+  const response = await Client.callAccount(access, ref, "POST", "/pitr", {
+    json: to,
+  });
+  return response.json<PitrAnswer>();
+}
+
+/** `POST /pitr/restart` (S(api, admin)): the object ends its session; the call always fails. */
+async function restartAccount(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/pitr/restart", null);
+}
+
 export {
   createAccount,
+  pitrAccount,
+  restartAccount,
   getAccount,
   updateProfile,
   whoAmI,

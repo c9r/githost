@@ -1,6 +1,7 @@
 // The repo aspect's typed client (backend-client): the repository object `r<repoId>` itself. The
 // caller passes the seal it acts with, or none for an anonymous read; whether the caller may read
 // the repository is the object's to decide (not-found for one who can't).
+import type { PitrAnswer, PitrTarget } from "@githost/lib/pitr";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Repo from "./repo.ts";
 
@@ -58,8 +59,32 @@ async function transferRepo(
   ).json<Repo.Val>();
 }
 
+/**
+ * `POST /pitr` (S(api, admin)): the repository's next session starts at the moment asked. 422 when
+ * the storage refuses it. One subrequest.
+ */
+async function pitrRepo(
+  access: CollabAccess,
+  repoId: number,
+  to: PitrTarget,
+): Promise<PitrAnswer> {
+  return (
+    await callRepo(access, repoId, "POST", "/pitr", to)
+  ).json<PitrAnswer>();
+}
+
+/** `POST /pitr/restart` (S(api, admin)): the object ends its session; the call always fails. */
+async function restartRepo(
+  access: CollabAccess,
+  repoId: number,
+): Promise<void> {
+  await callRepo(access, repoId, "POST", "/pitr/restart");
+}
+
 export {
   getRepo as get,
+  pitrRepo as pitr,
+  restartRepo as restart,
   transferRepo as transfer,
   editRepo as edit,
   deleteRepo as remove,

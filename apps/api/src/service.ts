@@ -9,6 +9,7 @@ import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import * as Acceptance from "./acceptance/acceptance.ts";
 import * as AcceptanceOps from "./acceptance/acceptance-ops.ts";
 import * as AdminGrants from "./admin/admin-grants.ts";
+import * as AdminPitr from "./admin/admin-pitr.ts";
 import * as AdminLists from "./admin/admin-lists.ts";
 import * as AdminRepos from "./admin/admin-repos.ts";
 import * as AdminOps from "./admin/admin-ops.ts";
@@ -152,6 +153,10 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
     return get ? await AdminLists.getInstanceRepos(call) : notAllowed();
   if (s.length === 2 && s[0] === "export" && s[1] === "accounts")
     return get ? await AdminLists.getAccountsExport(call) : notAllowed();
+  if (s.length === 1 && s[0] === "pitr")
+    return routing.request.method === "POST"
+      ? await AdminPitr.postPitr(call)
+      : notAllowed();
   const [area, repo, kept, expire] = s;
   if (
     s.length === 4 &&

@@ -15,6 +15,7 @@
 // - await the alarm's drain: one message at a time; requests interleave at each of its awaits.
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
+import { postPitr, postPitrRestart } from "@githost/lib/pitr";
 import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import { routeCi } from "../ci/ci-http.ts";
@@ -301,6 +302,18 @@ class RepoDomain extends DurableObject<Env> {
     if (segment === undefined) return this.routeRoot(routing, opened);
     if ((segment === "restore" || segment === "purge") && isPathEnd(rest))
       return this.routeDeleted(routing, opened, segment);
+    // Point-in-time recovery (S(api, admin)): before the object reads its own state, which may be
+    // what went wrong.
+    if (segment === "pitr") {
+      requireAccepted(
+        matchRoute(REPO_ROUTES, routing.request.method, routing.url.pathname)
+          .route,
+        opened,
+      );
+      return isPathEnd(rest)
+        ? await postPitr(this.ctx, routing.request)
+        : postPitrRestart(this.ctx);
+    }
     const context = this.initContext();
     if (context === undefined || context.entity.state !== "live")
       return notFound();
