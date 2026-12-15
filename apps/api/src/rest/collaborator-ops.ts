@@ -5,12 +5,13 @@
 // repository they read, anyone's on one they write. An agent's role is the lowest over it and its
 // chain, as the gateway's roleOfLogin judged it; its chain comes from its Account. And the teams
 // granted a repository (`GET /repos/:o/:r/teams`, main's listRepoTeams), a page of the org
-// Tenant's grants.
+// Tenant's grants; and one team's grant on one repository by GitHub's org paths
+// (`/orgs/:org/teams/:team_slug/repos/:o/:r`: GET 204 or 404, PUT, DELETE), the Tenant's by slug.
 //
 // Subrequests, fixed (routes.ts): the caller (CALLER_CALLS), the repository and the login (one
 // directory batch), an agent's chain from its Account (1, for an agent only), the Tenant's roles (1).
 // The teams: the repository (1), then the Tenant's page (1), or for a repository no org owns, Repo's
-// GET / to say whether the caller reads it (1).
+// GET / to say whether the caller reads it (1). A team's grant: the repository (1), the Tenant (1).
 import { getReach as accountReach } from "@githost/auth/session-client";
 import { isAgentId, repoAndLogins, repoByName } from "@githost/directory/read";
 import { teamShape } from "@githost/github-shapes/orgs";
@@ -19,7 +20,13 @@ import { permissionsOf } from "@githost/github-shapes/permissions";
 import { HttpError } from "@githost/lib/http-error";
 import * as TenantClient from "@githost/repo/tenant";
 import { serviceClaim } from "../claims/service-claims.ts";
-import { depsOf, type RestCall } from "./rest-ops.ts";
+import {
+  READ_METER,
+  WRITE_METER,
+  bodyOf,
+  depsOf,
+  type RestCall,
+} from "./rest-ops.ts";
 import { cursorOf, keyOf, limitOf } from "@githost/rest/page";
 import { json, linkedResponse, pageQueryOf } from "./rest-http.ts";
 
@@ -28,6 +35,7 @@ const BOUNDS = {
   getCollaborator: 3,
   getCollaboratorPermission: 3,
   getRepoTeams: 2,
+  teamRepo: 2,
 } as const;
 
 /** GitHub's name for a role on a team's grant (`permission`). */
@@ -265,4 +273,95 @@ async function getRepoTeams(
   );
 }
 
-export { BOUNDS, getCollaborator, getCollaboratorPermission, getRepoTeams };
+/** GitHub's `permission` for a team's grant, as the Tenant's role; custom roles aren't kept. */
+const ROLE_OF: Readonly<Record<string, Role>> = {
+  pull: "read",
+  triage: "triage",
+  push: "write",
+  maintain: "maintain",
+  admin: "admin",
+};
+
+/**
+ * `GET`, `PUT {permission?}` and `DELETE /orgs/:org/teams/:team_slug/repos/:owner/:repo`: whether
+ * the team has the repository (204, else 404), grant it (`push` unless asked; 204), withdraw it
+ * (204). The org's Tenant decides who may: anyone inside the org reads, an org owner changes. The
+ * repository must be the org's: 422 for a PUT, 404 otherwise.
+ * @route /api/v3/orgs/:org/teams/:team_slug/repos/:owner/:repo
+ */
+async function teamRepo(
+  call: RestCall,
+  org: string,
+  slug: string,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const method = call.request.method;
+  if (method !== "GET" && method !== "PUT" && method !== "DELETE")
+    throw new HttpError({
+      status: 405,
+      type: "method-not-allowed",
+      message: "Method Not Allowed",
+    });
+  let role: Role = "write";
+  if (method === "PUT") {
+    const asked = (await bodyOf(call.request))["permission"];
+    if (asked !== undefined) {
+      const r = typeof asked === "string" ? ROLE_OF[asked] : undefined;
+      if (r === undefined)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message:
+            "permission must be one of pull, triage, push, maintain, admin",
+        });
+      role = r;
+    }
+  }
+  const deps = await depsOf(call, method === "GET" ? READ_METER : WRITE_METER);
+  const seal = deps.auth.token;
+  if (deps.viewer === undefined || seal === undefined)
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "Requires authentication",
+    });
+  const repo = await repoByName(deps.directory, owner, name);
+  const orgs =
+    repo !== undefined &&
+    repo.ownerType === "Organization" &&
+    repo.owner.toLowerCase() === org.toLowerCase();
+  if (repo === undefined || !orgs) {
+    if (method === "PUT" && repo !== undefined)
+      throw new HttpError({
+        status: 422,
+        type: "validation",
+        message: "The repository must be owned by the organization",
+      });
+    throw notFound();
+  }
+  const rid = call.request.headers.get("cf-ray") ?? crypto.randomUUID();
+  const access = {
+    TenantDomain: call.env.TenantDomain,
+    token: await serviceClaim(
+      call.env.SERVICE_KEYS,
+      { callee: "repo", purpose: "reach", acting: { kind: "on", seal }, rid },
+      Date.now(),
+    ),
+  };
+  const ref = { tenantId: repo.ownerId };
+  if (method === "GET")
+    await TenantClient.teamGrantBySlug(access, ref, slug, repo.id);
+  else if (method === "PUT")
+    await TenantClient.putTeamGrantBySlug(access, ref, slug, repo.id, role);
+  else await TenantClient.deleteTeamGrantBySlug(access, ref, slug, repo.id);
+  return new Response(null, { status: 204 });
+}
+
+export {
+  BOUNDS,
+  getCollaborator,
+  getCollaboratorPermission,
+  getRepoTeams,
+  teamRepo,
+};

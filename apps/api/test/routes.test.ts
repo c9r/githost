@@ -783,6 +783,61 @@ const CASES: readonly Case[] = [
   },
   {
     method: "GET",
+    route: "/api/v3/orgs/:org/teams/:team_slug/repos/:owner/:repo",
+    name: "a team's grant on an org repository, by slug",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        "GET",
+        "/api/v3/orgs/acceptance/teams/core/repos/acceptance/pin",
+        {
+          auth: "Bearer " + w.accounts.person.token,
+        },
+      );
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/v3/orgs/:org/teams/:team_slug/repos/:owner/:repo",
+    name: "a team's grant on an org repository, by slug",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        "PUT",
+        "/api/v3/orgs/acceptance/teams/core/repos/acceptance/pin",
+        {
+          auth: "Bearer " + w.accounts.person.token,
+          body: { permission: "maintain" },
+        },
+      );
+      return w;
+    },
+  },
+  {
+    method: "DELETE",
+    route: "/api/v3/orgs/:org/teams/:team_slug/repos/:owner/:repo",
+    name: "a team's grant on an org repository, by slug",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        "DELETE",
+        "/api/v3/orgs/acceptance/teams/core/repos/acceptance/pin",
+        {
+          auth: "Bearer " + w.accounts.person.token,
+        },
+      );
+      return w;
+    },
+  },
+  {
+    method: "GET",
     route: "/api/v3/repos/:owner/:repo/teams",
     name: "an org repository's teams, a page from its Tenant",
     exact: false,
@@ -1253,6 +1308,8 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repos/:owner/:repo/collaborators/:username/permission":
         3 + Collaborator.BOUNDS.getCollaboratorPermission,
       "/api/v3/repos/:owner/:repo/teams": 3 + Collaborator.BOUNDS.getRepoTeams,
+      "/api/v3/orgs/:org/teams/:team_slug/repos/:owner/:repo":
+        3 + Collaborator.BOUNDS.teamRepo,
       "/api/v3/users/:username/repos": 3 + Users.BOUNDS.userRepos,
       "/api/v3/user/repos": 3 + Users.BOUNDS.accountRepos,
       "/api/v3/user/orgs": 3 + Orgs.BOUNDS.userOrgs,

@@ -1126,6 +1126,24 @@ async function fakeTenant(
 ): Promise<Answer> {
   // A grant and an invitation on the caller's seal, as the owner's Tenant makes them: a person
   // who holds no grant yet is invited instead (422 invite-them), as the Tenant answers.
+  // A team's grant by slug: core has the repository (write); any other team is the Tenant's 404.
+  const bySlug = /^\/reach\/team-slugs\/([^/]+)\/grants\/\d+$/.exec(s.path);
+  if (bySlug !== null) {
+    if (bySlug[1] !== "core")
+      return {
+        status: 404,
+        body: { type: "not-found", message: "No such team" },
+      };
+    if (s.method === "GET")
+      return {
+        status: 200,
+        body: {
+          team: { teamId: 3, slug: "core", name: "Core", members: 2 },
+          role: "write",
+        },
+      };
+    return { status: 204, body: null };
+  }
   // A repository's teams, two to the page: core (write), then docs (read).
   const teams = /^\/reach\/repos\/\d+\/teams(\?.*)?$/.exec(s.path);
   if (s.method === "GET" && teams !== null) {
