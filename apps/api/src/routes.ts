@@ -724,6 +724,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/overlaps",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?ref= (a branch or full ref; optionally &path=) other work sharing paths with it, or ?path= every active branch changing it; 422 without either. Newest push first, ≤per_page (default and most 50), each {path, ref, branch, pull_request, agent, on_behalf_of, pushed_at}; x-githost-truncated when more share them: rest listOverlaps (≤3). The Repo checks contents:read.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/watches",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,

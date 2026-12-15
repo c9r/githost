@@ -12,6 +12,7 @@
     "./repos": "./src/repos.ts",
     "./notifications": "./src/notifications.ts",
     "./watches": "./src/watches.ts",
+    "./overlaps": "./src/overlaps.ts",
     "./bodies": "./src/bodies.ts",
     "./decisions": "./src/decisions.ts",
     "./deleted": "./src/deleted.ts",
