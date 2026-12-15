@@ -154,7 +154,13 @@ const PAGES: readonly (readonly [
   ["/new", "Create a new repository"],
   ["/pulls", "Pull requests"],
   ["/agents", "Users and agents"],
-  ["/agents/builder-1", "builder-1"],
+  ["/agents/ada/builder-1", "Builder"],
+  ["/agents/ada/builder-1?tab=repositories", "Builder"],
+  ["/agents/ada/builder-1?tab=activity", "Builder"],
+  ["/agents/ada/builder-1?tab=sessions", "Builder"],
+  ["/ada", "Ada Lovelace"],
+  ["/ada?tab=repositories", "Ada Lovelace"],
+  ["/ada?tab=activity", "Ada Lovelace"],
   ["/agents/ada/builder-1/sessions/s2", "atlas#3"],
   ["/agents/ada/builder-1/sessions/s1", "Session"],
   ["/agents/ada/builder-1/sessions/s3", "atlas#13"],
@@ -167,9 +173,8 @@ const PAGES: readonly (readonly [
   ["/search?q=atlas", "Search"],
   ["/search?type=issues", "Search"],
   ["/acceptance/atlas/search?q=parse", "Search atlas"],
-  ["/agents/builder-1?confirm=rotate", "builder-1"],
-  ["/agents/builder-1?confirm=revoke", "builder-1"],
-  ["/agents/old-bot", "old-bot"],
+  ["/agents/ada/builder-1?confirm=revoke", "Builder"],
+  ["/agents/ada/old-bot", "old-bot"],
   ["/acceptance/atlas", "atlas"],
   ["/acceptance/empty-repo", "empty-repo"],
   ["/acceptance/atlas/log", "Ref log"],
@@ -414,41 +419,140 @@ void describe("server rendering", () => {
     assert.match(section("since-h"), /1 push, 1 pull request opened/);
   });
 
-  void test("tokens: rotate and revoke only after a confirmation step; a new token is shown once, never in a URL", async (t) => {
-    if (await skipPending(t, "/agents/builder-1")) return;
-    const get = (path: string) =>
-      fetch(`${base}${path}`, {
-        headers: { cookie: `githost_session=${SESSION}` },
-      }).then((r) => r.text());
-    assert.doesNotMatch(
-      await get("/agents/builder-1"),
-      /name="action" value="(rotate|revoke)"/,
-    );
+  void test("an agent's page reads auth, its home and the merged reads; it's revoked behind a confirmation, and its tokens are managed in Settings", async (t) => {
+    if (await skipPending(t, "/agents/ada/builder-1")) return;
+    const as = (session: string) => ({ cookie: `githost_session=${session}` });
+    const get = (path: string, session = SESSION) =>
+      fetch(`${base}${path}`, { headers: as(session), redirect: "manual" });
+    const res = await get("/agents/ada/builder-1");
+    assert.equal(res.status, 200);
+    // The directory, then its Account, tree, sessions, budget, tokens, runners, repositories and
+    // activity together, then names and repositories, then which the viewer reads; and the shell.
+    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 16);
+    const page = await res.text();
+    assert.match(page, /<h1 class="profile-login"[^>]*>Builder</);
+    // Whose it is under its name, as main has it; ada made it, so no "Made by" says so again.
     assert.match(
-      await get("/agents/builder-1?confirm=revoke"),
-      /Yes, revoke access/,
+      page,
+      /class="profile-owner"[^>]*>for <a href="\/ada"[^>]*>ada<\/a>/,
     );
-    const post = (action: string) =>
-      fetch(`${base}/agents/builder-1`, {
-        method: "POST",
-        body: new URLSearchParams({ action }),
-        headers: {
-          origin: base,
-          "content-type": "application/x-www-form-urlencoded",
-          cookie: `githost_session=${SESSION}`,
-        },
-        redirect: "manual",
-      });
-    const rotated = await post("rotate");
-    assert.equal(rotated.status, 200);
-    assert.match(await rotated.text(), /value="ghat_rotated_token"/);
-    const revoked = await post("revoke");
+    assert.doesNotMatch(page, /Made by/);
+    // Its repositories, both of which ada reads: her notes, and atlas by the org's grant.
+    assert.match(page, /Repositories<\/dt><dd[^>]*>2</);
+    // Credentials: each live token with its date; managing them is Settings' (one at a time), and
+    // revoking the agent stays one click from here, behind a confirmation.
+    const creds = page.slice(page.indexOf('id="cred-h"'));
+    // One line per token: its name, then when it expires.
+    assert.match(creds, /deploy<\/span> · expires <time/);
+    assert.match(creds, /href="\/settings\/tokens\?for=ada%2Fbuilder-1"/);
+    assert.match(creds, /Revoke builder-1…/);
+    assert.doesNotMatch(page, /name="action" value="(rotate|revoke)"/);
+    // The confirm names the agents revoking it revokes too, and the way back.
+    const confirm = await (
+      await get("/agents/ada/builder-1?confirm=revoke")
+    ).text();
+    assert.match(confirm, /Revoke builder-1 and the 2 agents it made\?/);
+    assert.match(
+      confirm,
+      /helper and ledger-bot\. Their tokens and sessions end at once; you can restore them from <a class="nowrap" href="\/settings\/agents"[^>]*>Settings › Agents/,
+    );
+    assert.match(confirm, /Yes, revoke it/);
+    const revoked = await fetch(`${base}/agents/ada/builder-1`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "revoke" }),
+      headers: {
+        ...as(SESSION),
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      redirect: "manual",
+    });
     assert.equal(revoked.status, 303);
     assert.match(
       new URL(revoked.headers.get("location")!, base).searchParams.get("done")!,
-      /revoked/,
+      /is revoked/,
     );
-    assert.match(await get("/agents/old-bot"), /Issue a new token/);
+    // Its repositories: the role it acts with at its home, and the org's grant as granted.
+    const repos = await (
+      await get("/agents/ada/builder-1?tab=repositories")
+    ).text();
+    assert.match(repos, /href="\/ada\/notes"[\s\S]*?Writes/);
+    assert.match(
+      repos,
+      /href="\/acceptance\/atlas"[\s\S]*?Reads · <a href="\/acceptance\/atlas\/people"[^>]*>granted/,
+    );
+    // Its sessions, and its budget's ledger.
+    const sessions = await (
+      await get("/agents/ada/builder-1?tab=sessions")
+    ).text();
+    assert.match(sessions, /href="\/agents\/ada\/builder-1\/sessions\/s2"/);
+    assert.match(sessions, /Funded/);
+    // A revoked agent's card says so, and where it's restored.
+    const old = await (await get("/agents/ada/old-bot")).text();
+    assert.match(old, /Revoked: nothing old-bot holds works/);
+    assert.match(old, /href="\/settings\/agents"[^>]*>Settings › Agents/);
+    // The agent itself manages its own tokens, and doesn't revoke itself.
+    const own = await (
+      await get("/agents/ada/builder-1", AGENT_SESSION)
+    ).text();
+    assert.match(own, /href="\/settings\/tokens"/);
+    assert.doesNotMatch(own, /Revoke builder-1…/);
+    // A person's login here is their profile at /<login>; there, their own tokens and repositories.
+    const moved = await get("/agents/ada?tab=activity");
+    assert.equal(moved.status, 301);
+    assert.equal(moved.headers.get("location"), "/ada?tab=activity");
+    const ada = await (await get("/ada")).text();
+    assert.match(
+      ada.slice(ada.indexOf('id="cred-h"')),
+      /laptop[\s\S]*?href="\/settings\/tokens"/,
+    );
+    const adaRepos = await (await get("/ada?tab=repositories")).text();
+    assert.match(adaRepos, /href="\/ada\/notes"[\s\S]*?Administers/);
+    // An administrator on another person's profile reads their tokens, and their repositories'
+    // count, as main showed it; ending the tokens from there waits on auth (gap admin-cut-off).
+    const grace = await (await get("/grace")).text();
+    const graceCreds = grace.slice(grace.indexOf('id="cred-h"'));
+    assert.match(graceCreds, /workstation<\/span> · expires/);
+    assert.doesNotMatch(graceCreds, /Manage tokens/);
+    // …and signs grace out everywhere, behind a confirmation that says her agents keep working.
+    assert.match(graceCreds, /href="\/grace\?confirm=cut-off#credentials"/);
+    assert.match(
+      await (await get("/grace?confirm=cut-off")).text(),
+      /This signs grace out everywhere\. grace's agents keep working; revoke them separately\./,
+    );
+    const cut = await fetch(`${base}/grace`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "cut-off" }),
+      headers: {
+        ...as(SESSION),
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      redirect: "manual",
+    });
+    assert.equal(cut.status, 303);
+    assert.match(
+      new URL(cut.headers.get("location")!, base).searchParams.get("done")!,
+      /grace is signed out everywhere: 2 credentials ended/,
+    );
+    // Her own notes, which ada reads; her grants elsewhere are hers to see (gap person-repos).
+    assert.match(grace, /Repositories<\/dt><dd[^>]*>1</);
+    // The live tail: one account's acts since a tail; none, and the feed says where to start; a
+    // tail that isn't one, 400; no such account, 404, after which the feed stops.
+    assert.equal(
+      (await get("/-/read/activity/ada/builder-1?after=junk&wait=0")).status,
+      400,
+    );
+    assert.equal(
+      (await get("/-/read/activity/ada/nobody?after=c1.x&wait=0")).status,
+      404,
+    );
+    const tail = await get("/-/read/activity/ada/builder-1?wait=0");
+    assert.equal(tail.status, 410);
+    assert.equal(
+      ((await tail.json()) as { cursor: string }).cursor.length > 0,
+      true,
+    );
   });
 
   void test("a person creates an organization they own, and a refused name is the form's error", async (t) => {

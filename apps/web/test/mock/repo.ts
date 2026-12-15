@@ -781,6 +781,27 @@ const atlasEntry = {
   role: "admin",
 };
 
+/** ada's notes (10), as a Tenant's directory lists it. */
+const notesEntry = {
+  ...atlasEntry,
+  repoId: 10,
+  name: "notes",
+  ownerId: 101,
+  ownerLogin: "ada",
+  description: "ada's notes.",
+};
+
+/** grace's public notes, as her Tenant lists them to anyone. */
+const notesOfGrace = {
+  ...atlasEntry,
+  repoId: 14,
+  name: "notes",
+  ownerId: 102,
+  ownerLogin: "grace",
+  visibility: "public",
+  description: "What I'm reading.",
+};
+
 /**
  * atlas's issues and pull requests as the merged reviews list them: builder-1's open #3, ada's
  * merged #2, and ada's open issue #5.
@@ -1097,8 +1118,16 @@ export default {
           { type: "contract", message: "cursor is not one this read gave" },
           400,
         );
+      // One account's acts only, where a profile asks.
+      const actor = url.searchParams.get("actorId");
       return json({
-        events: after === null || after === "" ? feedEvents : [],
+        events:
+          after === null || after === ""
+            ? feedEvents.filter(
+                (e) =>
+                  actor === null || actor === "" || String(e.actorId) === actor,
+              )
+            : [],
         cursor: null,
         tail: FEED_TAIL,
         // One owner's feed past the reads' 16 sources.
@@ -1111,9 +1140,15 @@ export default {
         names: { owner: string; name: string }[];
       };
       return json({
-        found: body.names
-          .filter((n) => n.owner === "acceptance" && n.name === "atlas")
-          .map(() => ({ asked: "acceptance/atlas", repo: atlasEntry })),
+        found: body.names.flatMap((n) =>
+          n.owner === "acceptance" && n.name === "atlas"
+            ? [{ asked: "acceptance/atlas", repo: atlasEntry }]
+            : n.owner === "ada" && n.name === "notes"
+              ? [{ asked: "ada/notes", repo: notesEntry }]
+              : n.owner === "grace" && n.name === "notes"
+                ? [{ asked: "grace/notes", repo: notesOfGrace }]
+                : [],
+        ),
       });
     }
     const action = /^\/code\/([a-z]+)$/.exec(url.pathname)?.[1];
@@ -3343,11 +3378,60 @@ const TENANTS: Record<
     }
     return undefined;
   },
+  // grace's Tenant: her public notes, to anyone.
+  t102: (method, url) => {
+    if (method === "GET" && url.pathname === "/directory/repos")
+      return json({
+        repos: [notesOfGrace],
+        next: null,
+        count: { n: 1, of: "all" },
+      });
+    // grace's repositories, as her home lists them (Tenant.agentRepos takes a person): her notes.
+    if (
+      method === "GET" &&
+      url.pathname === "/views/repos" &&
+      url.searchParams.get("accountId") === "102"
+    )
+      return json({
+        repos: [
+          {
+            repoId: notesOfGrace.repoId,
+            tenantId: 102,
+            role: "admin",
+            effective: true,
+          },
+        ],
+        next: null,
+      });
+    return undefined;
+  },
   t101: (method, url) => {
     if (method === "GET" && url.pathname === "/views/sources")
       return json({
         sources: [{ sourceId: 1, sig: null, epoch: 0, role: "owner" }],
       });
+    // builder-1's repositories, at ada's (its home): her notes, which it writes, and atlas, where
+    // the acceptance org granted it read (its role there as granted).
+    // ada's own: her notes, which she administers.
+    if (
+      method === "GET" &&
+      url.pathname === "/views/repos" &&
+      url.searchParams.get("accountId") === "101"
+    )
+      return json({
+        repos: [{ repoId: 10, tenantId: 101, role: "admin", effective: true }],
+        next: null,
+      });
+    if (method === "GET" && url.pathname === "/views/repos")
+      return url.searchParams.get("accountId") !== String(BUILDER)
+        ? json({ type: "not-found", message: "No such agent here" }, 404)
+        : json({
+            repos: [
+              { repoId: 7, tenantId: 1, role: "read", effective: false },
+              { repoId: 10, tenantId: 101, role: "write", effective: true },
+            ],
+            next: null,
+          });
     // builder-1's activity, kept at ada's (its home): its push to atlas, wherever atlas's feed has
     // it; the feed keeps 90 days.
     if (method === "GET" && url.pathname === "/views/activity")
@@ -3436,6 +3520,12 @@ export class TenantDomain {
     const url = new URL(request.url);
     // A stranger lists an owner's public repositories, and nothing else.
     if (request.headers.get("authorization") === null) {
+      if (this.name === "t102" && url.pathname === "/directory/repos")
+        return json({
+          repos: [notesOfGrace],
+          next: null,
+          count: { n: 1, of: "public" },
+        });
       if (this.name === "t1" && url.pathname === "/directory/repos")
         return json({
           repos: [

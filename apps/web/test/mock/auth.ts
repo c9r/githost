@@ -48,6 +48,9 @@ export class AccountDomain {
       );
     const runners = await runnerRoutes(this, request.method, path, request);
     if (runners !== undefined) return runners;
+    // An administrator signs a person out everywhere (auth's DELETE /credentials).
+    if (request.method === "DELETE" && path === "/credentials")
+      return json(JSON.stringify({ ended: 2 }));
     const tokens = await tokenRoutes(this, request.method, path, request);
     if (tokens !== undefined) return tokens;
     const agents = await agentRoutes(this, request.method, path, request);
@@ -57,7 +60,13 @@ export class AccountDomain {
     const plan = planRoutes(this, request.method, path);
     if (plan !== undefined) return plan;
     if (request.method === "GET" && path === "/")
-      return json(this.name === "a1" ? JSON.stringify(ORG) : this.env.ACCOUNT);
+      return json(
+        this.name === "a1"
+          ? JSON.stringify(ORG)
+          : this.name in PUBLIC
+            ? JSON.stringify(PUBLIC[this.name])
+            : this.env.ACCOUNT,
+      );
     if (request.method === "PATCH" && path === "/") {
       // auth's bounds on a profile change (account.ts MAX_BIO), refused as auth refuses them.
       const change = (await request.json()) as { name?: string; bio?: string };
@@ -310,6 +319,14 @@ async function agentRoutes(
     // ada's own (the Account itself), or the acceptance org's, which she owns.
     if (path === "/agents" || path.startsWith("/agents/"))
       if (at.name !== "a101" && at.name !== "a1") return forbidden();
+    // The agents one of them made (?creator=), for its Revoke confirm.
+    const creator = new URL(request.url).searchParams.get("creator");
+    if (method === "GET" && path === "/agents" && creator !== null)
+      return json(
+        JSON.stringify(
+          record(fixture.made)[creator] ?? { agents: [], next: null, total: 0 },
+        ),
+      );
     if (method === "GET" && path === "/agents")
       return json(JSON.stringify(page));
     if (method === "POST" && path === "/agents") {
@@ -356,6 +373,58 @@ async function agentRoutes(
     );
   return undefined;
 }
+
+/** Others' accounts as anyone reads them (auth's public view): grace, and ada's agents. */
+const view = (
+  accountId: number,
+  login: string,
+  type: "User" | "Bot",
+  name: string,
+  more: { ownerId?: number; revokedAt?: number } = {},
+) => ({
+  accountId,
+  login,
+  type,
+  name,
+  bio: type === "User" ? "Compilers, mostly." : "",
+  // As the directory has them: people since January 5, agents since November 3.
+  createdAt: type === "User" ? Date.UTC(2026, 0, 5) : Date.UTC(2026, 10, 3),
+  retiredAt: null,
+  ownerId: more.ownerId ?? null,
+  revokedAt: more.revokedAt ?? null,
+  siteAdmin: false,
+});
+const PUBLIC: Record<string, ReturnType<typeof view>> = {
+  a102: view(102, "grace", "User", "Grace"),
+  [`a${String(2 ** 40 + 1)}`]: view(
+    2 ** 40 + 1,
+    "ada/builder-1",
+    "Bot",
+    "Builder",
+    {
+      ownerId: 101,
+    },
+  ),
+  [`a${String(2 ** 40 + 2)}`]: view(
+    2 ** 40 + 2,
+    "acceptance/scout",
+    "Bot",
+    "scout",
+    {
+      ownerId: 1,
+    },
+  ),
+  [`a${String(2 ** 40 + 3)}`]: view(
+    2 ** 40 + 3,
+    "ada/old-bot",
+    "Bot",
+    "old-bot",
+    {
+      ownerId: 101,
+      revokedAt: Date.UTC(2026, 10, 20),
+    },
+  ),
+};
 
 /** The acceptance org's profile, as anyone reads it (auth's public view). */
 const ORG = {
@@ -459,10 +528,40 @@ function sessionRoutes(
   method: string,
   path: string,
 ): Response | undefined {
+  // Its tree: made by its owner, whose chain it is (ada's builder-1; the org's scout by ada).
+  if (
+    Number(at.name.slice(1)) >= 2 ** 40 &&
+    method === "GET" &&
+    path === "/tree"
+  ) {
+    const accountId = Number(at.name.slice(1));
+    const ownerId = accountId === 2 ** 40 + 2 ? 1 : 101;
+    return json(
+      JSON.stringify({
+        accountId,
+        creatorId: 101,
+        chain: [101],
+        ownerId,
+        retiredAt: null,
+        cascade: null,
+        stopped: null,
+      }),
+    );
+  }
   const fixture = record(record(JSON.parse(at.env.SESSIONS))[at.name]);
   if (Object.keys(fixture).length === 0) return undefined;
   const byId = record(fixture.byId);
   const notFound = () => refused(404, "no-session", "Not Found");
+  // Its sessions, newest first, each with its usage and what renewed it.
+  if (method === "GET" && path === "/session/list")
+    return json(
+      JSON.stringify({
+        sessions: Object.values(byId).sort(
+          (a, b) => Number(record(b).startedAt) - Number(record(a).startedAt),
+        ),
+        next: null,
+      }),
+    );
   if (method === "GET" && path.startsWith("/session/")) {
     const one = byId[decodeURIComponent(path.slice("/session/".length))];
     return one === undefined ? notFound() : json(JSON.stringify(one));
@@ -486,21 +585,5 @@ function sessionRoutes(
   }
   if (method === "GET" && path === "/budget")
     return json(JSON.stringify(fixture.budget));
-  // Its tree: made by its owner, whose chain it is (ada's builder-1; the org's scout by ada).
-  if (method === "GET" && path === "/tree") {
-    const accountId = Number(at.name.slice(1));
-    const ownerId = accountId === 2 ** 40 + 2 ? 1 : 101;
-    return json(
-      JSON.stringify({
-        accountId,
-        creatorId: 101,
-        chain: [101],
-        ownerId,
-        retiredAt: null,
-        cascade: null,
-        stopped: null,
-      }),
-    );
-  }
   return undefined;
 }
