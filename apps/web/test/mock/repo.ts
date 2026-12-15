@@ -784,6 +784,21 @@ const feedEvents = [
 export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    // A job's whole log, streamed with its length: atlas is private, so a caller with no seal is
+    // refused it as repo refuses a stranger (404).
+    const ciLog = /^\/ci\/7\/jobs\/(\d+)\/log$/.exec(url.pathname);
+    if (request.method === "GET" && ciLog !== null) {
+      if (request.headers.get("authorization") === null || ciLog[1] !== "22")
+        return json({ type: "not-found", message: "Not Found" }, 404);
+      return new Response(CI_TEST_LOG, {
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          "content-length": String(
+            new TextEncoder().encode(CI_TEST_LOG).length,
+          ),
+        },
+      });
+    }
     // The merged reads: atlas is the one repository the viewer reads; search matches its name.
     // Past `c1.more` two sources (accounts) are left out past the reads' 16: with atlas after
     // `c1.some`, and on an empty page after `c1.more`.
