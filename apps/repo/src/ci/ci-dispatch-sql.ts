@@ -428,15 +428,22 @@ function rerunWaiting(
  * enqueue it: the mark and the message are written in the same transaction.
  */
 function arm(sql: SqlStorage, due: number): boolean {
-  const armed = sql
-    .exec<{ due: number }>("SELECT due FROM ci_dispatch_armed WHERE id = 1")
-    .toArray()[0];
-  if (armed !== undefined && armed.due <= due) return false;
+  const armed = selectArmed(sql);
+  if (armed !== null && armed <= due) return false;
   sql.exec(
     "INSERT INTO ci_dispatch_armed (id, due) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET due = excluded.due",
     due,
   );
   return true;
+}
+
+/** When the armed ci/dispatch is due, or null when none is armed. */
+function selectArmed(sql: SqlStorage): number | null {
+  return (
+    sql
+      .exec<{ due: number }>("SELECT due FROM ci_dispatch_armed WHERE id = 1")
+      .toArray()[0]?.due ?? null
+  );
 }
 
 /** The queued ci/dispatch has started: the next one is armed afresh. */
@@ -466,6 +473,7 @@ export {
   markRetry,
   markEnded,
   arm,
+  selectArmed,
   disarm,
   selectRegistration,
   registeredRun,
