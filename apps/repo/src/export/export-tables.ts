@@ -381,6 +381,7 @@ const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   reviews: {
     teams: "array of team ids (the reviewer's teams, for code owners)",
     delegated_by: "array of account ids (who delegated it through a decision)",
+    refs: "array of ref pattern lists (the branches the reviewer was held to), or null",
     reach:
       'object keyed by account id: {"<account id>": "now" | "send"}, or null',
   },

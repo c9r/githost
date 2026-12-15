@@ -83,6 +83,8 @@ interface IssueActingFacts {
   readonly chain?: readonly Repo.AccountId[] | undefined;
   /** can()'s `pushes`: false when a token, job or grant lacks contents:write; absent is unknown. */
   readonly pushes?: boolean | undefined;
+  /** can()'s `refs`: the pattern lists that hold the caller to some branches; absent is unknown. */
+  readonly refs?: readonly (readonly string[])[] | undefined;
 }
 
 interface IssueRef extends Repo.Ref {

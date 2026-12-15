@@ -4,7 +4,7 @@
 // decided (a review submitted as the decider, a requested reviewer swapped, auto-merge turned on
 // for the approved head) happens here, in the act's own transaction.
 //
-// pulls and issues call the hooks (askReview, withdraw, settleBy, headMoved) from their routes'
+// pulls and issues call the hooks (askReview, withdraw, settleBy, changed) from their routes'
 // transactions, so neither imports this module and nothing cycles.
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
@@ -526,7 +526,12 @@ function decided(
     return;
   }
   if (d.kind !== "review") return;
-  const write = IssuesOps.atLeast(acting, "write");
+  // A change request is a verdict, so it takes the base's branch too; outside it, it's a comment.
+  const base = PullsSql.selectRow(sql, d.subject)?.baseRef;
+  const write =
+    IssuesOps.atLeast(acting, "write") &&
+    base !== undefined &&
+    PullsOps.mayJudge(acting, base);
   const event: Pulls.ReviewVerdict =
     d.state === "approved"
       ? res.counts
@@ -663,15 +668,19 @@ function settleBy(
   }
 }
 
-/** A new head on pull `number`: an approved merge decision opens again (it approved another head). */
-function headMoved(
+/**
+ * A new head or base on pull `number`: an approved merge decision opens again (it approved another
+ * change). `why` is kept with it.
+ */
+function changed(
   access: Repo.ContextAccess,
   number: number,
+  why: "the head moved" | "the base changed",
   now: number,
 ): void {
   const { sql } = access.context;
   for (const d of DecisionsSql.selectApprovedMerges(sql, number)) {
-    keep(access, null, d, "reopened: the head moved", now);
+    keep(access, null, d, "reopened: " + why, now);
     if (!DecisionsSql.reopen(sql, d.id, now)) continue;
     said(
       access,
@@ -980,7 +989,7 @@ export {
   askReview,
   withdraw,
   settleBy,
-  headMoved,
+  changed,
   autoMergeHolds,
   askRunApproval,
   approveRun,
