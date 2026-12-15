@@ -717,6 +717,23 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
   ["/api/v3/orgs/:org/repos", "/api/v3/orgs/acceptance/repos"],
   ["/api/v3/orgs/:org/members", "/api/v3/orgs/acceptance/members"],
   ["/api/v3/orgs/:org/teams", "/api/v3/orgs/acceptance/teams"],
+  [
+    "/api/v3/orgs/:org/members/:username",
+    "/api/v3/orgs/acceptance/members/mona",
+  ],
+  [
+    "/api/v3/orgs/:org/memberships/:username",
+    "/api/v3/orgs/acceptance/memberships/mona",
+  ],
+  ["/api/v3/orgs/:org/teams/:team_slug", "/api/v3/orgs/acceptance/teams/core"],
+  [
+    "/api/v3/orgs/:org/teams/:team_slug/members",
+    "/api/v3/orgs/acceptance/teams/core/members",
+  ],
+  [
+    "/api/v3/orgs/:org/teams/:team_slug/memberships/:username",
+    "/api/v3/orgs/acceptance/teams/core/memberships/mona",
+  ],
   ["/api/v3/repos/:owner/:repo", "/api/v3/repos/acceptance/pin"],
   ["/api/v3/repositories/:id", "/api/v3/repositories/501"],
   ["/api/v3/rate_limit", "/api/v3/rate_limit"],
@@ -1457,6 +1474,13 @@ describe("each route's subrequest bound", () => {
       "/api/v3/orgs/:org/repos": 3 + Orgs.BOUNDS.orgRepos,
       "/api/v3/orgs/:org/members": 3 + Orgs.BOUNDS.orgMembers,
       "/api/v3/orgs/:org/teams": 3 + Orgs.BOUNDS.orgTeams,
+      "/api/v3/orgs/:org/members/:username": 3 + Orgs.BOUNDS.orgMember,
+      "/api/v3/orgs/:org/memberships/:username": 3 + Orgs.BOUNDS.orgMembership,
+      "/api/v3/orgs/:org/teams/:team_slug": 3 + Orgs.BOUNDS.orgTeam,
+      "/api/v3/orgs/:org/teams/:team_slug/members":
+        3 + Orgs.BOUNDS.orgTeamMembers,
+      "/api/v3/orgs/:org/teams/:team_slug/memberships/:username":
+        3 + Orgs.BOUNDS.orgTeamMembership,
       "/api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.getRepo,
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
       "/api/v3/rate_limit": 3,

@@ -2394,6 +2394,51 @@ describe("team slugs", () => {
     expect(asPerson.status).toBe(401);
     await asPerson.text();
   });
+
+  it("reads one team by slug to its members, with whether an account is on it, and 404s anyone else", async () => {
+    const o = tenantName("org");
+    const core = await ok(o, "POST", "/reach/teams", as("person"), {
+      slug: "core",
+      name: "Core",
+    });
+    const teamId = String(Reflect.get(Object(core), "teamId"));
+    await ok(
+      o,
+      "PUT",
+      "/reach/teams/" + teamId + "/members/" + String(A.member),
+      as("person"),
+    );
+    expect(
+      await ok(o, "GET", "/reach/teams/by-slug/core", as("member")),
+    ).toEqual({
+      team: { teamId: Number(teamId), slug: "core", name: "Core", members: 1 },
+      onTeam: null,
+    });
+    expect(
+      await ok(
+        o,
+        "GET",
+        "/reach/teams/by-slug/core?account=" + String(A.member),
+        as("person"),
+      ),
+    ).toMatchObject({ onTeam: true });
+    expect(
+      await ok(
+        o,
+        "GET",
+        "/reach/teams/by-slug/core?account=" + String(A.person),
+        as("member"),
+      ),
+    ).toMatchObject({ onTeam: false });
+    for (const [path, who] of [
+      ["/reach/teams/by-slug/ghosts", as("member")],
+      ["/reach/teams/by-slug/core", as("stranger")],
+    ] as const) {
+      const r = await call(o, "GET", path, who);
+      expect(r.status).toBe(404);
+      await r.text();
+    }
+  });
 });
 
 describe("roles for an Inbox's settle", () => {
