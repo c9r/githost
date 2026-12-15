@@ -890,6 +890,26 @@ describe("membership", () => {
     ).toMatchObject({ role: null });
   });
 
+  it("lets only the org's owners create (or fork) repositories in it, as main does", async () => {
+    const reserve = (creator: number): Promise<Response> =>
+      call(t(), "POST", "/usage/reserve", repoSvc("admit"), {
+        repoId: 999_901,
+        bytes: 0,
+        use: "push",
+        repo: true,
+        creator,
+      });
+    // A member, and the org's own agent: main's members_can_create_repositories is false.
+    for (const who of [A.member, A.orgAgent]) {
+      const refused = await reserve(who);
+      expect(refused.status).toBe(403);
+      await refused.text();
+    }
+    const owner = await reserve(A.person);
+    expect(owner.status).toBe(200);
+    await owner.text();
+  });
+
   it("gives the hooks to a member whose own grant names .githost/, whatever else gives them write", async () => {
     const role = async (): Promise<unknown> =>
       ok(
