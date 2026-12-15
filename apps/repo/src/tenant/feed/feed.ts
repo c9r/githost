@@ -21,7 +21,8 @@ interface FeedItem {
   readonly title: string | null;
 }
 
-type PullKind = "repos" | "reviews" | "events" | "search";
+/** `recent`: repositories by last update, newest first (a reader's recent repositories). */
+type PullKind = "repos" | "recent" | "reviews" | "events" | "search";
 
 interface PullQuery {
   readonly kind: PullKind;
@@ -37,7 +38,7 @@ interface PullQuery {
    * page newest first; `cursor` is then unused.
    */
   readonly after: number | null;
-  /** Search only (null otherwise): the words a repository's name contains. */
+  /** Search: the words a repository's name contains; reviews: the words every title holds; null otherwise. */
   readonly q: string | null;
   /** Reviews only (null otherwise, and then both): issues or pull requests. */
   readonly reviewKind: Reviews.Entry["kind"] | null;

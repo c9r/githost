@@ -24,6 +24,7 @@ import { titleOf } from "../../../../lib/board-order";
 import { issueFilePath } from "../../../../lib/record";
 import { flash, load } from "../../../../lib/page";
 import { menuQuery, menusOf } from "../../../../lib/paging";
+import { cursorAt, cursorLinks, withCursor } from "../../../../lib/cursor-trail";
 import { gap } from "../../../../lib/gaps";
 import type { User } from "../../../../lib/collab";
 import { accountIds, labelOf, milestoneOf, onRepo, people as named, issueIds, subjectOf } from "../../../../lib/repo/collab";
@@ -41,13 +42,16 @@ const f: ListFilter = {
   milestone: sp.get("milestone") ?? undefined,
   author: sp.get("author") ?? undefined,
 };
-const cursor = sp.get("cursor") ?? undefined;
+// The page, by repo's cursor, with the cursors of the pages before it (lib/cursor-trail.ts).
+const pageAt = cursorAt(Astro.url);
+const cursor = pageAt.cursor;
 const PER = 50;
 
 // The repository (2); the logins the filters name, as ids (1, only when filtered by someone); a
 // page of issues with both states' counts, the labels and the milestones, each its first 100 or
-// those matching what was typed in its filter (`labels_q`, …) (3, in parallel); the people the
-// rows name (1). At most 7, whatever the repository's size.
+// those matching what was typed in its filter (`labels_q`, …) (3, in parallel, and 1 more for the
+// closed milestones when that filter is searched); the people the rows name (1). At most 8,
+// whatever the repository's size.
 const menuQ = menuQuery(Astro.url);
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
@@ -72,11 +76,21 @@ const data = await load(Astro, async () => {
         ? IssuesClient.pickLabels(a, found.repoId, menuQ.labels, 100)
         : IssuesClient.listLabels(a, found.repoId, { limit: 100 }).then((p) => ({ items: p.items, total: p.next === null ? p.items.length : undefined })),
     ),
-    onRepo(s, "repo milestones", (a) =>
-      menuQ.milestones !== ""
-        ? IssuesClient.pickMilestones(a, found.repoId, menuQ.milestones, 100)
-        : IssuesClient.listMilestones(a, found.repoId, "all", { limit: 100 }).then((p) => ({ items: p.items, total: p.next === null ? p.items.length : undefined })),
-    ),
+    // Milestones of either state, as the filter lists them. Narrowed, repo searches all the open
+    // ones; it searches no closed ones yet, so those come from the first 100 closed, filtered here.
+    menuQ.milestones === ""
+      ? onRepo(s, "repo milestones", (a) =>
+          IssuesClient.listMilestones(a, found.repoId, "all", { limit: 100 }).then((p) => ({ items: p.items, total: p.next === null ? p.items.length : undefined })),
+        )
+      : Promise.all([
+          onRepo(s, "repo milestones", (a) => IssuesClient.pickMilestones(a, found.repoId, menuQ.milestones, 100)),
+          // The first 100 closed, searched here: past them, closed ones aren't found (milestone-search).
+          onRepo(s, "repo closed milestones", (a) => IssuesClient.listMilestones(a, found.repoId, "closed", { limit: gap("milestone-search", 100) })),
+        ]).then(([open, closed]) => {
+          const q = menuQ.milestones.toLowerCase();
+          const items = [...open.items, ...closed.items.filter((m) => m.title.toLowerCase().includes(q))];
+          return { items, total: open.total === open.items.length && closed.next === null ? items.length : undefined };
+        }),
   ]);
   const who = await named(s, list.items.flatMap(issueIds));
   return { list, labels, milestones, who };
@@ -115,7 +129,8 @@ const kindFor = (login: string) => {
 const hrefOf = (i: (typeof list.subjects)[number]) =>
   i.kind === "file" && i.path !== null ? issueFilePath(name, i.path) : issuePath(name, i.number ?? 0);
 const note = flash(Astro.url);
-const at = (g: Partial<ListFilter>) => repoIssuesPath(name, { ...f, ...g, cursor: undefined });
+const at = (g: Partial<ListFilter>) => repoIssuesPath(name, { ...f, ...g });
+const paging = cursorLinks(pageAt, list.next, (c, t) => withCursor(repoIssuesPath(name, f), c, t));
 const filtered = !!(f.label || f.assignee || f.milestone || f.author);
 const milestoneTitle = (n?: string) => (n === "none" ? "No milestone" : milestones.items.find((m) => String(m.number) === n)?.title ?? `#${n}`);
 const assigneeTitle = (a?: string) => (a === "none" ? "No one" : a === "*" ? "Anyone" : a);
@@ -193,7 +208,7 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
         </ListRow>
       ))}
     </ListSheet>
-    <Pagination label="Issue pages" newest={cursor !== undefined ? repoIssuesPath(name, f) : undefined} older={list.next !== null ? repoIssuesPath(name, { ...f, cursor: list.next }) : undefined} />
+    <Pagination label="Issue pages" newest={paging.newest} newer={paging.newer} older={paging.older} />
   </div>
 </Layout>
 <style>

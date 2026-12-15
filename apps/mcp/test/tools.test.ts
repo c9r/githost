@@ -193,6 +193,8 @@ const WHO: Account.WhoAmI = {
     goalSetBy: 101,
     goalVersion: 0,
     endedBy: null,
+    wokenBy: null,
+    wokenAt: null,
     kept: null,
     guide: null,
   },
@@ -231,6 +233,8 @@ const SCOUT_SESSION: Session.View = {
   goalSetBy: 101,
   goalVersion: 1,
   endedBy: null,
+  wokenBy: null,
+  wokenAt: null,
   kept: null,
   guide: null,
 };
