@@ -870,6 +870,50 @@ function setWork(sql: SqlStorage, name: string, at: number): void {
   );
 }
 
+/** The cursor the wake mark `name` keeps (a listing's place), or null when it keeps none. */
+function selectWorkCursor(sql: SqlStorage, name: string): string | null {
+  const [row] = sql
+    .exec<{ cursor: string | null }>(
+      "SELECT cursor FROM pack_work WHERE name = ?",
+      name,
+    )
+    .toArray();
+  return row?.cursor ?? null;
+}
+
+/** Keep `cursor` beside the wake mark `name` (null forgets it), its due time as it is. */
+function setWorkCursor(
+  sql: SqlStorage,
+  name: string,
+  cursor: string | null,
+): void {
+  sql.exec(
+    "INSERT INTO pack_work (name, due_at, cursor) VALUES (?, NULL, ?) ON CONFLICT (name) DO UPDATE SET cursor = excluded.cursor",
+    name,
+    cursor,
+  );
+}
+
+/**
+ * Of `keys`, those a row names: a listed pack, garbage, a receive's pack, or the output of a job
+ * not yet ended. One query, whatever the number of keys.
+ */
+function selectNamed(sql: SqlStorage, keys: readonly string[]): Set<string> {
+  if (keys.length === 0) return new Set();
+  return new Set(
+    sql
+      .exec<{ key: string }>(
+        `SELECT value AS key FROM json_each(?) WHERE value IN (SELECT key FROM packs)
+           OR value IN (SELECT key FROM pack_garbage)
+           OR value IN (SELECT pack_key FROM receives)
+           OR value IN (SELECT output_key FROM pack_jobs WHERE state IN ('running', 'reported') AND output_key IS NOT NULL)`,
+        JSON.stringify(keys),
+      )
+      .toArray()
+      .map((r) => r.key),
+  );
+}
+
 /** When the wake mark `name` is due, or undefined while it's unset. */
 function selectWork(sql: SqlStorage, name: string): number | undefined {
   const [row] = sql
@@ -929,8 +973,11 @@ export {
   endJob,
   markWork,
   clearWork,
+  selectNamed,
   selectWork,
+  selectWorkCursor,
   setWork,
+  setWorkCursor,
   selectLive,
   replaceLive,
   selectUnsettled,
