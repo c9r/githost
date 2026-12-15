@@ -49,6 +49,8 @@ import type {
   ImportRequest,
   ImportResult,
   ReceiveResult,
+  AdoptRequest,
+  AdoptResult,
 } from "./engine.ts";
 import { NEEDS_OBJECTS } from "./engine-size.ts";
 import { jsonWithin } from "./json-within.ts";
@@ -267,6 +269,7 @@ export const engineDomain: Pick<
   | "warm"
   | "startJob"
   | "importPack"
+  | "adopt"
 > = {
   async receivePack(access, head: ReceiveHead, pack) {
     const res = await post(
@@ -419,6 +422,29 @@ export const engineDomain: Pick<
       ? (optional(v.refs, listOf(isImportedRef)) ?? [])
       : [];
     return { ...r, refs };
+  },
+
+  async adopt(access, req: AdoptRequest): Promise<AdoptResult> {
+    const res = await post(domain(access, req), "/adopt", JSON.stringify(req));
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const v: unknown = await res.json();
+    const n = (x: unknown): number =>
+      typeof x === "number" && Number.isSafeInteger(x) && x >= 0 ? x : 0;
+    if (!isRecord(v) || typeof v.key !== "string")
+      throw new HttpError({
+        status: 502,
+        type: "engine",
+        message: "engine: adopt answered no pack",
+      });
+    return {
+      key: v.key,
+      objects: n(v.objects),
+      bytes: n(v.bytes),
+      duplicates: n(v.duplicates),
+      commits: isStrings(v.commits) ? v.commits : [],
+      fastForward: v.fastForward === true,
+      forgotten: forgottenOf(res),
+    };
   },
 
   async warm(access, req: WarmRequest) {

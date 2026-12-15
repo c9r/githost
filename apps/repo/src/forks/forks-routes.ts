@@ -77,7 +77,7 @@ const FORKS_ROUTES: readonly Route[] = [
     accepts: [FORK],
     subrequests: 0,
     summary:
-      "In a base, from a head repository that was deleted ({head, packs} → {marked, more}): its packs are listed here for good (the head then borrows them for this repository in the ledger), so its pulls keep their heads past its purge; its pulls are marked head-gone (pulls.head_deleted), ≤ 100 a call; `more` asks the head to call again.",
+      "In a base, from a head repository that was deleted ({head, packs, lent} → {marked, more}): the head then borrows its packs for this repository in the ledger, so its pulls keep their heads past its purge. A public head's (`lent`) are listed here for good; a private one's never are: once its last pull is marked, forks/adopt stores, a pull a step, only what each head reaches beyond this repository, then releases them; its pulls are marked head-gone (pulls.head_deleted), ≤ 100 a call; `more` asks the head to call again.",
   },
   {
     aspect: "forks",
