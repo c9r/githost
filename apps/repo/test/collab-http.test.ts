@@ -802,7 +802,8 @@ describe("an API client's reads over HTTP", () => {
     expect(
       (await call(stub, null, "GET", "/pulls/1/view?checks_cursor=x")).status,
     ).toBe(400);
-    // A token that reads pull requests but not checks: the view, without the rollup.
+    // A token that reads pull requests but not checks: the rollup while anyone may see it, not once
+    // the repository is private.
     const seal = await testSeal({
       iss: "auth",
       key: TEST_KEYS.authPrivate,
@@ -819,12 +820,19 @@ describe("an API client's reads over HTTP", () => {
         },
       },
     });
-    const scoped = await stub.fetch("https://repo/pulls/1/view", {
-      headers: { Authorization: "Bearer " + seal },
-    });
-    expect(scoped.status).toBe(200);
-    expect((await scoped.json<Pulls.View>()).rollup).toBeNull();
+    const scoped = async (): Promise<Pulls.View> => {
+      const res = await stub.fetch("https://repo/pulls/1/view", {
+        headers: { Authorization: "Bearer " + seal },
+      });
+      expect(res.status).toBe(200);
+      return await res.json<Pulls.View>();
+    };
+    expect((await scoped()).rollup).not.toBeNull();
     expect((await call(stub, null, "GET", "/pulls/9/view")).status).toBe(404);
+    expect(
+      (await call(stub, OWNER, "PATCH", "/", { visibility: "private" })).status,
+    ).toBe(200);
+    expect((await scoped()).rollup).toBeNull();
   });
 });
 

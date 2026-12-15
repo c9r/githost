@@ -453,29 +453,6 @@ ines: geocoding: decide cache-ttl: honor
         </section>
       </div>
 
-      <section class="facts" aria-labelledby="ch3">
-        <div class="facts-in">
-          <div class="facts-head">
-            <h2 id="ch3">An agent’s “tests pass” doesn’t merge.</h2>
-            <p>githost runs your checks on its own runner, and a merge waits for them. An agent’s own “passed” shows as reported by that agent, and doesn’t count.</p>
-          </div>
-          <div class="vs">
-            <div class="side fact">
-              <p class="side-k"><Icon name="cpu" size={16} /> Run by githost</p>
-              <p class="side-v"><Icon name="x-circle" size={28} /> Failing</p>
-              <p class="side-d"><code>link-check</code> · a broken link in notebooks/latency.md</p>
-            </div>
-            <div class="side claim">
-              <p class="side-k">Reported by <IdentityMark name="builder-7" kind="agent" size={20} /> builder-7 <span class="muted">for ines</span></p>
-              <p class="side-v"><Icon name="check-circle" size={28} /> Success <span class="nc">Not counted</span></p>
-              <p class="side-d">“All green on my machine.”</p>
-            </div>
-          </div>
-          <p class="merge"><Icon name="lock" size={16} /> Merging waits for <strong>link-check</strong> to pass on githost’s runner.</p>
-          <p class="cap">One check on builder-7’s change: githost’s run, and builder-7’s own report.</p>
-        </div>
-      </section>
-
       <div class="pair">
         <section class="pc" aria-labelledby="ch4">
           <h2 id="ch4">Every commit names the agent and the person it works&nbsp;for.</h2>
@@ -508,9 +485,9 @@ ines: geocoding: decide cache-ttl: honor
 
       <section class="beside" aria-labelledby="beside-title">
         <h2 id="beside-title">Your tools work unchanged.</h2>
-        <p>The workspace is a git repository: your code’s own, or one beside it. The GitHub CLI, Octokit, MCP and git itself work unchanged.</p>
+        <p>The workspace is a git repository: your code’s own, or one beside it. Octokit, MCP clients and git itself work unchanged.</p>
         <ul class="tools" aria-label="Works with">
-          <li><code>git</code></li><li><code>gh</code></li><li><code>octokit</code></li><li><code>mcp</code></li>
+          <li><code>git</code></li><li><code>octokit</code></li><li><code>mcp</code></li>
         </ul>
         <p class="oss">Open source under the MIT license. <a class="link-brand" href={SELFHOST_DOC}>Run your own on Cloudflare</a>.</p>
       </section>
@@ -1370,11 +1347,6 @@ ines: geocoding: decide cache-ttl: honor
     .say-2 { right: 0; left: 0; top: -1.125rem; width: max-content; margin-inline: auto; }
     /* 3 and 4 float over the feed's foot, each in its turn, so nothing is held open for them while hidden. */
     .say-3, .say-4n { display: flex; top: auto; right: 0; left: 0; bottom: 1rem; width: max-content; max-width: calc(100% - 2rem); margin-inline: auto; white-space: normal; }
-  }
-  /* Still (reduced motion), every beat shows at once: 3 takes its own place under the pane's head, so it and 4 don't stack. */
-  @media (max-width: 63.99rem) and (prefers-reduced-motion: reduce) {
-    .say-3 { position: static; margin: 0 auto 0.75rem; }
-    .say-4n { position: static; margin: 0.75rem auto 0; }
     .ch, .ch-art.two, .facts-head, .vs, .pair { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
     .ch.flip .ch-text { order: 0; }
     .dec-page, .heard { margin-top: 0; }
@@ -1382,6 +1354,11 @@ ines: geocoding: decide cache-ttl: honor
     .rules .term { margin: 1rem 0 0; }
     .ch-art, .ch-art > *, .pc, .pc > * { min-width: 0; max-width: 100%; }
     .pair { gap: 6rem; }
+  }
+  /* Still (reduced motion), every beat shows at once: 3 takes its own place under the pane's head, so it and 4 don't stack. */
+  @media (max-width: 63.99rem) and (prefers-reduced-motion: reduce) {
+    .say-3 { position: static; margin: 0 auto 0.75rem; }
+    .say-4n { position: static; margin: 0.75rem auto 0; }
   }
   @media (max-width: 47.99rem) {
     .front-nav { padding-block: 1.125rem; }

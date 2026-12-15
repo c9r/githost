@@ -1,12 +1,13 @@
 ---
-// Repository settings, one branch rule: its required checks, and who may answer each. "githost
+// Repository settings, one branch rule: how a change lands (a push, a pull request, its approvals),
+// its required checks, and who may answer each. "githost
 // runs it" (GitHub's app_id 15368) counts only githost's own run of the workflow job of that name.
 // "anyone with write can report it" (app_id null) also counts a check run or status someone posts.
 // Adding a check a workflow job makes starts it as "githost runs it", so a new rule is safe without
 // anyone knowing the field exists. On the Repo object with the viewer's seal (lib/repo/protection.ts):
 // the repository, its rules, and the default branch's checks for the job names, a fixed number of
-// calls whatever the rule holds. Saving puts the rule back as read, with only its required checks
-// changed.
+// calls whatever the rule holds. Saving puts the rule back as read, with only its required checks,
+// or how a change lands, changed.
 import { repoParam, repoSettingsPath } from "../../../../../lib/format";
 import Button from "../../../../../components/Button.astro";
 import Flash from "../../../../../components/Flash.astro";
@@ -16,9 +17,9 @@ import SettingsLayout from "../../../../../layouts/SettingsLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { viewerCan } from "../../../../../lib/can";
 import { flash } from "../../../../../lib/page";
-import { SOURCES, defaultSource, rulePath, type RequiredRow, type Source } from "../../../../../lib/protection";
+import { LANDS, SOURCES, defaultSource, landsOf, rulePath, type RequiredRow, type Source } from "../../../../../lib/protection";
 import { repoPage } from "../../../../../lib/repo/page";
-import { requiredRows, ruleView, saveRule } from "../../../../../lib/repo/protection";
+import { landsBy, requiredRows, ruleView, saveLands, saveRule } from "../../../../../lib/repo/protection";
 
 const handle = repoParam(Astro.params);
 const { services } = Astro.locals;
@@ -50,7 +51,14 @@ if (Astro.request.method === "POST") {
   // Every row as the form has it now, in order.
   const posted: RequiredRow[] = form.getAll("check").map(String).filter(Boolean).map((context) => ({ context, source: (form.get(`source:${context}`) === "runner" ? "runner" : "any") as Source }));
   try {
-    if (action.startsWith("remove:")) {
+    if (action === "lands") {
+      const lands = landsOf(String(form.get("lands") ?? ""));
+      if (lands === null) formError = "Choose how a change lands.";
+      else {
+        await saveLands(services, page, pattern, found, lands);
+        return Astro.redirect(withQ({ done: own ? "Saved." : `${pattern} is protected.` }), 303);
+      }
+    } else if (action.startsWith("remove:")) {
       const gone = action.slice(7);
       await saveRule(services, page, pattern, found, posted.filter((r) => r.context !== gone), strict);
       return Astro.redirect(withQ({ done: `${gone} is no longer required.` }), 303);
@@ -79,15 +87,36 @@ if (Astro.request.method === "POST") {
 
 const note = flash(Astro.url);
 const strict = found?.rule.checks?.strict === true;
+const lands = landsBy(found);
 const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
 ---
 <SettingsLayout title={`Branch rule ${pattern}`} repo={{ name, detail: repo, openPulls: page.openPulls }} current="branches">
-  <PageHeader title={pattern} description={own ? "What a change must meet to land on the branches this rule protects." : found ? `No rule of its own yet: ${found.pattern.replace(/^refs\/heads\//, "")}'s applies. Saving gives ${pattern} its own.` : "Not protected yet. Saving protects it: a pull request with one approval of its head, and the checks below."}>
+  <PageHeader title={pattern} description={own ? "What a change must meet to land on the branches this rule protects." : found ? `No rule of its own yet: ${found.pattern.replace(/^refs\/heads\//, "")}'s applies. Saving gives ${pattern} its own.` : "Not protected yet. Saving either part below, or adding a check, protects it with both."}>
     <Button slot="actions" href={repoSettingsPath(name, "branches")}>All rules</Button>
   </PageHeader>
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     {formError && <Flash variant="danger" title="Couldn't save." focus>{formError}</Flash>}
+
+    <section class="set-sec" aria-labelledby="lands-h">
+      <div class="set-head"><h2 id="lands-h">How a change lands</h2></div>
+      <div class="set-sheet">
+      <form method="post" action={here}>
+        <div class="set-body">
+          <div class="field">
+            <label for="lands">A change lands by</label>
+            <select id="lands" name="lands" aria-describedby="lands-hint">
+              {LANDS.map((l) => <option value={l.key} selected={l.key === String(lands)}>{l.label}</option>)}
+            </select>
+            <span class="hint" id="lands-hint">Authors can't approve their own pull requests, so if you work here alone, choose no approval needed. Required checks hold pull requests, not pushes.</span>
+          </div>
+        </div>
+        <div class="set-foot">
+          <Button type="submit" variant="primary" name="action" value="lands">{own ? "Save" : "Protect " + pattern}</Button>
+        </div>
+      </form>
+      </div>
+    </section>
 
     <section class="set-sec" aria-labelledby="req-h">
       <div class="set-head">
@@ -117,7 +146,7 @@ const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
           <label class="rq-strict"><input type="checkbox" name="strict" checked={strict} /> The branch must be up to date before it lands, so checks run on what will land</label>
         </div>
         <div class="set-foot">
-          <Button type="submit" variant="primary" name="action" value="save">{own ? "Save" : "Protect " + pattern}</Button>
+          <Button type="submit" name="action" value="save">{own ? "Save checks" : "Protect " + pattern}</Button>
         </div>
       </form>
       <!-- Its own form, so Enter in the field adds (and never presses a row's Remove); it carries the rule's checks as saved. -->

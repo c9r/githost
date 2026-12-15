@@ -1,9 +1,10 @@
 // A fine-grained token's limits and an agent's grant as REST bodies give them, in one shape:
-// {permissions, repositories, refs?, paths?, expires_at?}. Repositories are named; auth takes ids,
+// {permissions, repositories, refs?, paths?, expires_at?}, and an agent's budget_usd. Repositories are named; auth takes ids,
 // so each is read as the caller reads it (repo's readable, one call): one it can't see is refused as
 // one that isn't there. auth checks the rest. Shared by api (POST /user/agents, the tokens) and mcp
 // (start_agent), which each pass `readable`, repo's read on their own claim.
 import type * as Agents from "@githost/auth/agents";
+import { MAX_AMOUNT } from "@githost/auth/budget";
 import { MAX_GRANT_REPOS } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Reads from "@githost/repo/reads";
@@ -123,12 +124,6 @@ function requireKnown(
 ): void {
   for (const field of Object.keys(body)) {
     if (known.includes(field)) continue;
-    if (field === "budget_usd")
-      throw fail(
-        422,
-        where +
-          "budget_usd isn't supported when making an agent yet: make it without, then POST /api/v3/users/<agent>/budget",
-      );
     throw fail(
       422,
       where + field + " isn't a field here: " + known.join(", ") + " are",
@@ -142,13 +137,33 @@ const GRANT_FIELDS: readonly string[] = [
   "refs",
   "paths",
   "expires_at",
+  "budget_usd",
 ];
+
+/** An agent's grant as a body gives it: a token's limits, and what it may spend. */
+interface GrantBody extends LimitsBody {
+  /** Micro-dollars (auth's unit); null: no budget of its own. */
+  readonly budget: number | null;
+}
+
+/** `budget_usd`: US dollars, more than 0, in micro-dollars; null when left out. */
+function budgetOf(v: unknown): number | null {
+  if (v === undefined || v === null) return null;
+  const micro = typeof v === "number" ? Math.round(v * 1_000_000) : Number.NaN;
+  if (!(micro >= 1 && micro <= MAX_AMOUNT))
+    throw fail(
+      422,
+      "grant.budget_usd is US dollars, more than 0, at most " +
+        String(MAX_AMOUNT / 1_000_000),
+    );
+  return micro;
+}
 
 /**
  * `grant`: what an agent may do at most, in a token's shape; null when left out (its roles alone).
  * `repositories` is required, since "all" by omission would give more than was said.
  */
-function parseGrant(v: unknown, now: number): LimitsBody | null {
+function parseGrant(v: unknown, now: number): GrantBody | null {
   if (v === undefined || v === null) return null;
   if (typeof v !== "object" || Array.isArray(v))
     throw fail(422, "grant must be {permissions, repositories, …} or null");
@@ -156,26 +171,51 @@ function parseGrant(v: unknown, now: number): LimitsBody | null {
   requireKnown(b, GRANT_FIELDS, "grant.");
   if (b["repositories"] === undefined)
     throw fail(422, 'grant.repositories is required: "all" or a list');
-  return parseLimits(b, now);
+  return { ...parseLimits(b, now), budget: budgetOf(b["budget_usd"]) };
 }
 
-/** A parsed grant as auth takes it. 1 call when it names repositories. */
-async function grantOf(
-  body: LimitsBody | null,
+/**
+ * Make something with a parsed grant as auth takes it: `make`, given the grant with its repositories
+ * as ids (1 call when it names any). auth knows repositories by id alone, so where its refusal names
+ * one ("repos: 502"), the name the caller gave goes back in its place.
+ */
+async function withGrant<T>(
+  body: GrantBody | null,
   readable: Readable,
-): Promise<Agents.Grant | null> {
-  if (body === null) return null;
-  return {
-    scopes: body.permissions,
-    repos:
-      body.repositories === "all"
-        ? "all"
-        : await idsOf(body.repositories, readable),
-    refs: body.refs,
-    paths: body.paths,
-    expiresAt: body.expiresAt ?? null,
-  };
+  make: (given: {
+    readonly grant: Agents.Grant | null;
+    readonly budget: number | null;
+  }) => Promise<T>,
+): Promise<T> {
+  if (body === null) return await make({ grant: null, budget: null });
+  const names = body.repositories === "all" ? [] : body.repositories;
+  const ids = names.length === 0 ? [] : await idsOf(names, readable);
+  try {
+    return await make({
+      grant: {
+        scopes: body.permissions,
+        repos: body.repositories === "all" ? "all" : ids,
+        refs: body.refs,
+        paths: body.paths,
+        expiresAt: body.expiresAt ?? null,
+      },
+      budget: body.budget,
+    });
+  } catch (error) {
+    if (!(error instanceof HttpError) || error.status !== 422) throw error;
+    throw new HttpError({
+      status: error.status,
+      type: error.type,
+      message: error.message.replace(
+        /\brepos: (\d+)\b/g,
+        (said, id: string) => {
+          const name = names[ids.indexOf(Number(id))];
+          return name === undefined ? said : "repositories: " + name;
+        },
+      ),
+    });
+  }
 }
 
-export { grantOf, idsOf, parseGrant, parseLimits, requireKnown };
-export type { LimitsBody, Readable };
+export { idsOf, parseGrant, parseLimits, requireKnown, withGrant };
+export type { GrantBody, LimitsBody, Readable };

@@ -72,8 +72,12 @@ export interface BodyPlace {
 /** `#n` and `owner/repo#n`; cloned before each use, since it is /g. */
 const REF =
   /(?<![\w/#&@.-])(?:([A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}))?#(\d{1,9})\b/g;
-/** `@login`, not inside a word or a code span's backtick. */
-const MENTION = /(?:^|[^\w`])@([A-Za-z0-9][A-Za-z0-9._-]{0,99})/g;
+/**
+ * `@login`, not inside a word or a code span's backtick, and not the owner's half of an
+ * `@owner/name`: naming someone's agent (or an org's team) doesn't mention its owner.
+ */
+const MENTION =
+  /(?:^|[^\w`])@([A-Za-z0-9][A-Za-z0-9._-]{0,99})(?![A-Za-z0-9._-]|\/[A-Za-z0-9])/g;
 /** `@owner/name` (an owned agent; GitHub's `@org/team` has the same shape), owner's and slug characters. */
 const SLASHED =
   /(?:^|[^\w`])@([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})/g;

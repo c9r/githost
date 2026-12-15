@@ -32,6 +32,7 @@ import {
   reads,
   type Named,
 } from "@githost/directory/read";
+import type { Principal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { json } from "./rest-http.ts";
 import {
@@ -73,6 +74,7 @@ interface Resolved {
   readonly seal: string;
   readonly callerId: number;
   readonly callerLogin: string;
+  readonly callerKind: Principal["kind"];
   readonly agentId: number;
   readonly agent: string;
 }
@@ -98,6 +100,7 @@ async function resolve(
     seal: caller.seal,
     callerId: caller.principal.id,
     callerLogin: caller.principal.login,
+    callerKind: caller.principal.kind,
     agentId: found.id,
     agent: found.login,
   };
@@ -609,6 +612,7 @@ async function usage(
       seal: caller.seal,
       callerId: caller.principal.id,
       callerLogin: caller.principal.login,
+      callerKind: caller.principal.kind,
       agentId: caller.principal.id,
       agent: caller.principal.login,
     };
@@ -640,9 +644,17 @@ function entryOut(
     kind: e.kind,
     amount_usd: usd(e.amount),
     by: login(e.by),
-    // The session a spend was reported in; the agent an allot, release or return concerns.
+    // What an agent spent in a session on a day, with its tokens by what they cost.
     session: e.kind === "spend" ? e.session : null,
-    agent: e.kind === "spend" ? null : login(e.other),
+    ...(e.kind === "spend"
+      ? {
+          uncached_input_tokens: e.uncached,
+          cached_input_tokens: e.cached,
+          output_tokens: e.output,
+        }
+      : {}),
+    // Whoever spent it, when that's an agent under this one; or the agent the money went to or came from.
+    agent: login(e.other),
     budget_usd: e.budget === null ? null : usd(e.budget),
     spent_usd: usd(e.spent),
     allotted_usd: usd(e.allotted),
@@ -664,7 +676,7 @@ async function getBudget(call: RestCall, login: string): Promise<Response> {
   const beforeText = q.get("before");
   const before = beforeText === null ? null : Number(beforeText);
   if (before !== null && (!Number.isSafeInteger(before) || before < 1))
-    throw fail(422, "before is a ledger row's id, from a Link");
+    throw fail(422, "before is where a page ended, from a Link");
   const r = await resolve(call, login, false);
   const view = await BudgetClient.getBudget(access(call, r), ref(r), {
     before,
@@ -693,8 +705,9 @@ async function getBudget(call: RestCall, login: string): Promise<Response> {
 }
 
 /**
- * {amount_usd}: fund the agent: auth's POST /budget/fund (1), which decides who may (its creator,
- * its chain, its owner, an org owner; an agent out of its own headroom; never the agent itself).
+ * {amount_usd}: fund the agent: auth's POST /budget/fund, or an agent's own allotment
+ * (PUT /budget/children/:id; 1 either way), which decides who may (its creator,
+ * its chain, its owner, an org owner; an agent out of the budget it spends from; never the agent itself).
  */
 async function fundBudget(call: RestCall, login: string): Promise<Response> {
   const b = await bodyOf(call.request);
@@ -704,9 +717,12 @@ async function fundBudget(call: RestCall, login: string): Promise<Response> {
   const amount = Math.round(dollars * 1_000_000);
   if (amount < 1) throw fail(422, "amount_usd is too small to add");
   const r = await resolve(call, login, true);
-  const funded = await BudgetClient.fundBudget(access(call, r), ref(r), {
+  const funded = await BudgetClient.fundBy(
+    access(call, r),
+    { kind: r.callerKind, id: r.callerId },
+    ref(r),
     amount,
-  });
+  );
   return json({ ...budgetOut(funded.state), resumed: funded.resumed });
 }
 
@@ -772,4 +788,4 @@ async function ownUsage(call: RestCall, id: string): Promise<Response> {
   return await usage(call, undefined, sessionIdOf(id));
 }
 
-export { budgetRoute, ownUsage, sessionsRoute };
+export { budgetOut, budgetRoute, ownUsage, sessionsRoute };

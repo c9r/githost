@@ -47,6 +47,21 @@ describe("GET /api/v3/repos/:owner/:repo", () => {
     ).toEqual([true, true]);
   });
 
+  it("takes a session cookie alone for no one: it shares the origin that sets it", async () => {
+    const w = fakeWorld();
+    const cookie = "githost_session=" + w.accounts.person.token;
+    const me = await call(w, "GET", "/api/v3/user", { headers: { cookie } });
+    expect(me.status).toBe(401);
+    expect(me.headers.get("x-content-type-options")).toBe("nosniff");
+    const read = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
+      headers: { cookie },
+    });
+    expect(read.status).toBe(200);
+    expect(read.headers.get("x-content-type-options")).toBe("nosniff");
+    const repo = w.sent.filter((s) => s.to === "repo");
+    expect(repo.map((s) => s.authorization)).toEqual([null]);
+  });
+
   it("answers a stranger, charged to its address, with the repository and its ETag", async () => {
     const w = fakeWorld();
     const r = await call(w, "GET", "/api/v3/repos/acceptance/pin");
@@ -695,6 +710,13 @@ describe("a team's grant on an org repository", () => {
       body: { permission: "reviewer" },
     });
     expect(custom.status).toBe(422);
+    // A team's grant has no limits: one asked for is refused, not dropped.
+    const limited = await call(w, "PUT", AT + "core/repos/acceptance/pin", {
+      auth,
+      body: { permission: "push", refs: ["main"] },
+    });
+    expect(limited.status).toBe(422);
+    expect(w.sent.filter((s) => s.method === "PUT")).toHaveLength(2);
     // Another org's path for this repository: not this org's.
     const elsewhere = await call(
       w,

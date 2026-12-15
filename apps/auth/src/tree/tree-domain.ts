@@ -42,6 +42,16 @@ async function postRechain(
   return new Response(null, { status: 204 });
 }
 
+/** POST /tree/narrow: the creator's grant narrowed; this agent keeps what lies within it. */
+async function postNarrow(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = TreeOps.parseNarrow(await AccountOps.readJson(request));
+  await TreeOps.narrow(access, body, Date.now());
+  return new Response(null, { status: 204 });
+}
+
 /** PUT /creator: adopt the agent (TreeOps.adopt). */
 async function putCreator(
   access: Account.ContextAccess,
@@ -64,16 +74,29 @@ async function postChild(
   request: Request,
 ): Promise<Response> {
   const body = await AccountOps.readJson(request);
-  const childId = AccountOps.isRecord(body) ? body["childId"] : undefined;
-  const tokenId = AccountOps.isRecord(body) ? body["tokenId"] : undefined;
-  if (
-    typeof childId !== "number" ||
-    !Number.isSafeInteger(childId) ||
-    childId <= 0 ||
-    (tokenId !== null && typeof tokenId !== "string")
-  )
-    throw invalidChild();
-  TreeOps.addChild(access, { childId, tokenId }, Date.now());
+  TreeOps.addChild(access, TreeOps.parseChild(body), Date.now());
+  return new Response(null, { status: 204 });
+}
+
+/** POST /tree/making: a child this agent is making, checked, recorded and given its budget. */
+async function postMaking(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = TreeOps.parseMaking(await AccountOps.readJson(request));
+  return AccountOps.json(await TreeOps.startMaking(access, body, Date.now()));
+}
+
+/** DELETE /tree/making/:id: a child that wasn't made; 404 when it isn't recorded. */
+function deleteMaking(access: Account.ContextAccess, id: string): Response {
+  const childId = Number(id);
+  if (!Number.isSafeInteger(childId) || childId <= 0) throw invalidChild();
+  if (!TreeOps.cancelMaking(access, childId, Date.now()))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
   return new Response(null, { status: 204 });
 }
 
@@ -93,7 +116,10 @@ function deleteChild(access: Account.ContextAccess, id: string): Response {
 export {
   putCreator,
   deleteChild,
+  deleteMaking,
   postChild,
+  postMaking,
+  postNarrow,
   postRechain,
   postRestore,
   postRetire,
