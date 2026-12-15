@@ -253,6 +253,30 @@ describe("a session's transcript", () => {
     expect(rest.link).toBeNull();
   });
 
+  it("returns at most PAGE_BYTES a read, whatever limit asks, with a link to the rest", async () => {
+    const { person, agent, runner, session } = await running("tr-bytes");
+    const piece = "x".repeat(600 << 10) + "\n";
+    for (let i = 0; i < 3; i++)
+      expect((await put(runner, session, i * piece.length, piece)).status).toBe(
+        200,
+      );
+    const total = 3 * piece.length;
+    const page = TranscriptsSql.PAGE_BYTES;
+    expect(total).toBeGreaterThan(page);
+    const first = await read(person, agent, session);
+    expect(first.text.length).toBe(page);
+    expect(first.bytes).toBe(String(total));
+    expect(first.link).toContain(`offset=${page}`);
+    const asked = await SELF.fetch(
+      `http://h/api/v3/users/${agent}/sessions/${session}/transcript?limit=99999999`,
+      { headers: person },
+    );
+    expect((await asked.text()).length).toBe(page);
+    const rest = await read(person, agent, session, page);
+    expect(rest.text.length).toBe(total - page);
+    expect(rest.link).toBeNull();
+  });
+
   it("deletes the parts of a session the record let go, from R2, by a retention pass", async () => {
     const { agent, runner, session } = await running("tr-gone");
     await put(runner, session, 0, "one\n");
