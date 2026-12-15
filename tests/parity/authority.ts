@@ -2845,9 +2845,10 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         "GET/POST/GET/:id/POST/:id /api/v3/repos/:o/:r/decisions are reachable on the public REST API (token and agent callers), each behind authorize()+can(action).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: apps/api/src/routes.ts has no /repos/:owner/:repo/decisions route; the Domain routes exist only behind web (apps/repo/src/decisions/decisions-routes.ts:14). Token and agent callers have no REST way to list, ask or act on decisions; apps/web/src/lib/api.ts:1459-1493 still calls the gateway paths.",
+      system: "apps/repo/src/decisions/decisions-http.ts:118",
+      anchor: 'const answer = await can(access, "issues:read");',
+      status: "different",
+      how: "GET and POST /api/v3/repos/:o/:r/decisions and /decisions/:id are served on REST (apps/api rest/decisions-ops.ts, @githost/rest decisions.ts) for any credential the caller layer admits, tokens and agents included. Each goes to the Repo on the caller's seal, where decisions-http.ts runs can() at the edge. A read asks can(issues:read) (:118, :140), where main asked metadata:read, so a token without issues:read is refused. An ask or act asks can(issues:write), and approving a merge asks can(pulls:merge) on the base (:150-152). Whom an ask names must read the repository and not be revoked. So it's as strong as main, and stronger for tokens and merges. Anonymous gets 401 on the writes before any Domain.",
       owner: "plat-fetch",
     },
     {
@@ -3060,9 +3061,10 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1152",
       check:
         "GET /api/user/decisions (decisions asked of the caller across repositories) exists on the API for any credential, 401 for anonymous (user-decisions.ts:74).",
-      system: null,
-      status: "missing",
-      how: "Route not ported on apps/api (apps/api/src/routes.ts has no /user/decisions; apps/web/src/lib/api.ts:1450 still calls it). Only web Home reads the Inbox directly for sessions (apps/web/src/lib/inbox/read.ts:276).",
+      system: "packages/rest/src/decisions.ts:371",
+      anchor: "const found = await readReadable(deps.reads, {",
+      status: "same",
+      how: "GET /api/user/decisions (apps/api rest/decisions-ops.ts) answers any credential and gives 401 for anonymous (signedIn, :356). Readability is decided at the read, as main's readableEach did. The Inbox names the repositories holding the caller's open decisions (at most 100; past that incomplete_results), and repo's readable read on their seal (:371) keeps those they read now, with current names. Only those ids are asked of the Inbox, and none at all when none is readable. A narrowed token sees only its own repositories (the Inbox's scope).",
       owner: "plat-fetch",
     },
     {
@@ -7486,7 +7488,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:817",
+      system: "apps/api/src/service.ts:840",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7535,7 +7537,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:750",
+      system: "apps/api/src/service.ts:763",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",
