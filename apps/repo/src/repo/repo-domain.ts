@@ -263,7 +263,7 @@ class RepoDomain extends DurableObject<Env> {
 
   /** The ports: the Worker's own, unless a test set fakes before the first call. */
   portsOf(): Repo.Ports {
-    this.ports ??= portsFromEnv(this.env);
+    this.ports ??= portsFromEnv(this.env, Reflect.get(this.ctx, "exports"));
     return this.ports;
   }
 

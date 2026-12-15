@@ -276,8 +276,15 @@ for (const c of CASES) {
           strictEqual(b.env[serviceBinding(e.to)]?.type, "worker");
         deepStrictEqual(
           Object.keys(b.exports).sort(),
-          [...spec.defines].sort(),
+          [...spec.defines, ...(spec.cached ?? [])].sort(),
         );
+        // Its cached entrypoints, and only those, have Workers Caching on (edge-cache.md).
+        for (const e of spec.cached ?? [])
+          deepStrictEqual(
+            b.exports[e],
+            { type: "worker", cache: { enabled: true } },
+            `${spec.role}'s ${e} is a cache-enabled entrypoint`,
+          );
         deepStrictEqual(
           b.triggers.filter((t) => t.type === "fetch").map((t) => t.pattern),
           c.mode === "production"
