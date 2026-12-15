@@ -880,11 +880,28 @@ const LINE_COMMENT = {
   additionalProperties: false,
 };
 
+/** `reach` on a comment or review (issues/reach.ts): how each agent its text mentions hears it. */
+const REACH = {
+  type: "object",
+  description:
+    'How each agent the text mentions hears it, by login: {"builder-7": "now"}. "now" interrupts it if it\'s working or wakes it if it\'s asleep; "send" waits for its next pause. Only someone who can write to the repository may choose "now" (anyone else\'s is sent); the first 5 mentioned count; a login you don\'t choose for gets the default for its state.',
+  additionalProperties: { type: "string", enum: ["now", "send"] },
+};
+
+/** `reach` passed on to the route, which judges it; anything but an object is refused here. */
+function reachOf(a: Record<string, unknown>): { reach?: unknown } | string {
+  const reach = a.reach;
+  if (reach === undefined) return {};
+  return typeof reach !== "object" || reach === null || Array.isArray(reach)
+    ? 'reach must be an object of login to "now" or "send"'
+    : { reach };
+}
+
 const reviewPullRequest: Tool = {
   name: "review_pull_request",
   title: "Review a pull request",
   description:
-    "Reviews a pull request as you, as one review: `event` APPROVE, REQUEST_CHANGES or COMMENT, a `body`, and line `comments` on its diff (pull_files shows the lines), all landing together with one notification. REQUEST_CHANGES and COMMENT need a body or a comment. Approving and requesting changes need review rights on the base branch, and the author can't approve their own. Without `event`, the comments start a pending review only you see (its id comes back); give that `review` id with an `event` to submit it, as a person submits theirs from the page.",
+    "Reviews a pull request as you, as one review: `event` APPROVE, REQUEST_CHANGES or COMMENT, a `body`, and line `comments` on its diff (pull_files shows the lines), all landing together with one notification. REQUEST_CHANGES and COMMENT need a body or a comment. Approving and requesting changes need review rights on the base branch, and the author can't approve their own. Without `event`, the comments start a pending review only you see (its id comes back); give that `review` id with an `event` to submit it, as a person submits theirs from the page. `reach` says how each agent the body or a comment mentions hears it, chosen when the review is submitted.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -910,6 +927,7 @@ const reviewPullRequest: Tool = {
         description:
           "Your pending review's id: submit it with `event` (and optionally `body`), in place of `comments`.",
       },
+      reach: REACH,
     },
     ["repo", "number"],
   ),
@@ -925,6 +943,10 @@ const reviewPullRequest: Tool = {
     if (typeof review === "string") return review;
     if (a.comments !== undefined && !Array.isArray(a.comments))
       return "comments must be a list";
+    const reach = reachOf(a);
+    if (typeof reach === "string") return reach;
+    if (event === undefined && review === undefined && "reach" in reach)
+      return "reach is chosen when the review is submitted: give it with an event";
     const base = `/api/repos/${r.api}/pulls/${n}/reviews`;
     if (review !== undefined) {
       if (event === undefined)
@@ -934,7 +956,7 @@ const reviewPullRequest: Tool = {
       return {
         method: "POST",
         path: `${base}/${review}/events`,
-        body: { event, ...given(a, { body: "body" }) },
+        body: { event, ...given(a, { body: "body" }), ...reach },
       };
     }
     return {
@@ -947,6 +969,7 @@ const reviewPullRequest: Tool = {
           comments: "comments",
           commit_id: "commit_id",
         }),
+        ...reach,
       },
     };
   },
@@ -2917,12 +2940,7 @@ const comment: Tool = {
       repo: S.repo,
       subject: SUBJECT,
       markdown: { type: "string" },
-      reach: {
-        type: "object",
-        description:
-          'How each agent the markdown mentions hears it, by login: {"builder-7": "now"}. The first 5 mentioned count.',
-        additionalProperties: { type: "string", enum: ["now", "send"] },
-      },
+      reach: REACH,
     },
     ["repo", "subject", "markdown"],
   ),
@@ -2935,17 +2953,13 @@ const comment: Tool = {
     const markdown = str(a, "markdown");
     if (subject === undefined || markdown === undefined)
       return "subject and markdown are required";
-    const reach = a.reach;
-    if (
-      reach !== undefined &&
-      (typeof reach !== "object" || reach === null || Array.isArray(reach))
-    )
-      return 'reach must be an object of login to "now" or "send"';
+    const reach = reachOf(a);
+    if (typeof reach === "string") return reach;
     return {
       method: "POST",
       path: `${conversationPath(r, subject)}/entries`,
       // The route judges it (issues/reach.ts).
-      body: { markdown, ...(reach !== undefined ? { reach } : {}) },
+      body: { markdown, ...reach },
     };
   },
   shape(status, data, a, ctx) {

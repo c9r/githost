@@ -74,6 +74,16 @@ export function judgeReach(
   return out;
 }
 
+/** A request's ask, before its texts are known (a review's summary and line comments): judged for
+ *  each text where it's written (judgeAsk). */
+export type ReachAsk = { asked: Choices; mayNow: boolean };
+
+/** judgeReach for an ask that may be absent: none asked is no choice. */
+export const judgeAsk = (text: string, ask: ReachAsk | undefined): Choices =>
+  ask === undefined || Object.keys(ask.asked).length === 0
+    ? {}
+    : judgeReach(text, ask.asked, ask.mayNow);
+
 /** Choices as stored (JSON text), or null when there are none. */
 export const storedReach = (c: Choices): string | null =>
   Object.keys(c).length === 0 ? null : JSON.stringify(c);

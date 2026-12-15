@@ -33,6 +33,7 @@ import {
 } from "../issues/http";
 import { collaborators, reactionRoutes } from "../issues/routes";
 import { commentJson } from "../issues/shape";
+import { parseReach, type ReachAsk } from "../issues/reach";
 import type { IssuePatch } from "../issues/store";
 import type { CollabOp } from "../repo";
 import type { Blocker } from "./gate";
@@ -56,6 +57,22 @@ import { deletePacks } from "../packstore";
 import type { EngineHooks } from "../pushhooks/types";
 import { judgeWrite } from "../pushhooks/write";
 import { ZERO_ID } from "../wire";
+
+/**
+ * Ours: a request's `reach` (issues/reach.ts), how each agent its texts mention hears it, with
+ * whether the caller may ask `now` (they can write here). The store judges it for each text.
+ * Absent when none was asked; a malformed one is a 422.
+ */
+function reachAsk(
+  c: CollabCtx,
+  v: Record<string, unknown>,
+): ReachAsk | undefined {
+  const asked = parseReach(v.reach);
+  if (typeof asked === "string") return fail(422, asked);
+  return Object.keys(asked).length === 0
+    ? undefined
+    : { asked, mayNow: c.can("contents:write") };
+}
 
 const write = (c: CollabCtx, op: CollabOp) => c.stub.collab(c.actor, op);
 
@@ -1731,6 +1748,12 @@ export const pullRoutes: Route[] = [
       const v = await body(c.req);
       // Without an event: a pending review, only its author sees it until it's submitted.
       if (v.event === undefined || v.event === null || v.event === "PENDING") {
+        // Nothing is sent until it's submitted, so neither is the choice of how.
+        if (v.reach !== undefined && v.reach !== null)
+          fail(
+            422,
+            "reach is chosen when the review is submitted (POST …/reviews/:id/events)",
+          );
         const comments = await withHunks(
           c,
           d,
@@ -1778,6 +1801,7 @@ export const pullRoutes: Route[] = [
           commitId,
           comments: await withHunks(c, d, comments, commitId),
           teams: c.teams,
+          reach: reachAsk(c, v),
         }),
       );
       const rv =
@@ -1861,6 +1885,7 @@ export const pullRoutes: Route[] = [
           event,
           body: nullStr(v.body, "body") ?? null,
           teams: c.teams,
+          reach: reachAsk(c, v),
         }),
       );
       const rv =
@@ -2008,7 +2033,12 @@ export const pullRoutes: Route[] = [
       if (withHunk === undefined)
         throw new Error("withHunks answers one comment per comment");
       const id = unwrap<number>(
-        await write(c, { op: "lineComment", n, comment: withHunk }),
+        await write(c, {
+          op: "lineComment",
+          n,
+          comment: withHunk,
+          reach: reachAsk(c, v),
+        }),
       );
       const made =
         (await c.stub.commentById(id)) ?? fail(404, "comment not found");
@@ -2023,11 +2053,13 @@ export const pullRoutes: Route[] = [
     action: "pulls:write",
     async handler(c) {
       const n = int(c.params.number, "pull request");
+      const v = await body(c.req);
       const id = unwrap<number>(
         await write(c, {
           op: "lineComment",
           n,
-          comment: lineComment(await body(c.req), int(c.params.id, "comment")),
+          comment: lineComment(v, int(c.params.id, "comment")),
+          reach: reachAsk(c, v),
         }),
       );
       const made =
