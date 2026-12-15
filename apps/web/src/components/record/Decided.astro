@@ -55,6 +55,7 @@ const lists = rest.length > 0 ? [head, rest] : [head];
                   <strong class="dd-a">{d.decided}</strong>
                   {whose(d) !== null && <span>{whose(d)}’s answer</span>}
                   {by !== null && <span>{d.reported ? "recorded by" : "decided by"} <Who name={by.name} kind={by.kind} forWhom={by.kind === "agent" ? ownerOf(by.name) : undefined} link={false} size={16} /></span>}
+                  {d.decided_by?.app != null && <span>through {d.decided_by.app}</span>}
                   {d.decided_by !== null && <Time at={Date.parse(d.decided_by.at)} />}
                   {from !== null && from !== by?.name && <span>asked by {from}</span>}
                 </p>

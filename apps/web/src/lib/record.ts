@@ -102,6 +102,11 @@ export type DecidedBy = {
   author: Who;
   /** `at`: when it was pushed, where that's known (null from repo, which keeps who, not when). */
   pusher: { login: string; kind: string; at: string | null } | null;
+  /**
+   * The connected app (a chat) they answered through, "Claude (claude.ai)", from githost's record of
+   * the caller and never the commit's message; null when they answered themselves.
+   */
+  app: string | null;
 };
 /** A commit's author as the record reads it: the claimed login (null when the email claims none), and who pushed it when that was someone else. */
 export type DecisionAuthor = {
@@ -160,8 +165,6 @@ export type Card = {
   /** As written; ordered as a number. */
   rank: string | null;
   assignees: string[];
-  /** Each assignee (as written) and their last ref update in this repository (ISO 8601); null: none. */
-  assignees_active: { [login: string]: string | null };
   /** The account each assignee is, as the page names them; undefined: the directory knows none. */
   assignee_accounts?: {
     [name: string]: { login: string; kind: "user" | "agent" } | undefined;

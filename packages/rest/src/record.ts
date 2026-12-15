@@ -60,6 +60,8 @@ export function authorIds(s: Record_.Summary): number[] {
     signed(x.added);
     signed(x.decision.decided);
     signed(x.decision.feedback);
+    const pusher = x.decision.decided?.pushedBy?.accountId;
+    if (pusher !== undefined) ids.push(pusher);
   }
   return [...new Set(ids)].slice(0, MAX_LOOKUP);
 }
@@ -166,8 +168,8 @@ export function recordShape(
     values(v)[0] ?? null;
   const asker = (x: Record_.Signed | null) =>
     x === null ? null : { ...who(x.author), at: iso(x.at), pushed_by: null };
-  // The gateway's Decision. decided_by.pusher and asked_by/feedback's pushed_by are null until the
-  // decision's facts carry pushedBy from provenance (collab-port's change to record-ops' factsOf).
+  // Who pushed the deciding commit is kept, and the app they answered through; who pushed an ask or
+  // feedback isn't, so asked_by's and feedback's pushed_by are null.
   const decision = (x: Record_.Decision) => {
     const value = first(x.front["decided"])?.trim() ?? "";
     const decided = value === "" ? null : value;
@@ -189,7 +191,11 @@ export function recordShape(
               sha: by.sha,
               at: iso(by.at),
               author: who(by.author),
-              pusher: null,
+              pusher:
+                by.pushedBy === null
+                  ? null
+                  : { login: loginOf(named, by.pushedBy.accountId) },
+              app: by.app,
             },
       known: decided === null || x.decision.known,
       asked_by: asker(x.added),
@@ -206,9 +212,8 @@ export function recordShape(
           decided: s.decisions.decided.map(decision),
           decided_more: s.decisions.decidedMore,
         };
-  // An assigned issue: the index's facts. Not yet the gateway's card's board (column, rank, due,
-  // past_due, schema), talk (comments, last comment) or family (parent, children) fields, nor
-  // assignees_active: they come with repo-record's issue schemas and index (collab-port, plat-actors).
+  // An assigned issue: the index's facts, and where its project's schema puts it. Its parent,
+  // children and schema are the board's to give.
   const issues =
     s.issues === null
       ? null
@@ -219,6 +224,11 @@ export function recordShape(
             number: f.number,
             title: f.title,
             state: f.state,
+            column: f.column,
+            rank: f.rank,
+            due: f.due,
+            past_due: f.pastDue,
+            comments: f.comments,
             assignees: values(f.front["assignees"]),
             labels: values(f.front["labels"]),
             updated: iso((f.changed ?? f.added)?.at ?? null),
@@ -265,6 +275,7 @@ export function recordShape(
             path: s.status.path,
             branch: s.status.branch,
             markdown: s.status.markdown,
+            html: s.status.html,
             truncated: s.status.truncated,
             too_large: s.status.tooLarge,
             last: last(s.status.last),
@@ -328,10 +339,15 @@ export async function getIssueSchema(
   owner: string,
   name: string,
   project: string,
-): Promise<Record_.Schema> {
+): Promise<Readonly<Record<string, unknown>>> {
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
-  return RecordClient.readSchema(deps.collab, repo.id, project);
+  const { writeTo, ...schema } = await RecordClient.readSchema(
+    deps.collab,
+    repo.id,
+    project,
+  );
+  return { ...schema, write_to: writeTo };
 }
 
 /**

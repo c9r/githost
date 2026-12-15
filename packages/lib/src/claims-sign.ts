@@ -165,10 +165,13 @@ function principalRefusal(principal: Principal): string | undefined {
     return (
       "a seal's session is over " + String(MAX_CLAIMS_NAME) + " characters"
     );
-  if (
-    principal.credential.kind === "token" &&
-    !withinBound(principal.credential.id, MAX_CLAIMS_NAME)
-  )
+  const named =
+    principal.credential.kind === "token"
+      ? principal.credential.id
+      : principal.credential.kind === "connector"
+        ? principal.credential.app
+        : "";
+  if (!withinBound(named, MAX_CLAIMS_NAME))
     return (
       "a seal's credential is over " + String(MAX_CLAIMS_NAME) + " characters"
     );

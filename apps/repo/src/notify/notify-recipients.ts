@@ -21,6 +21,8 @@ interface RecipientsInput {
   readonly told: readonly {
     readonly accountId: number;
     readonly reason: Inbox.Reason;
+    /** The actor, told of an act a connected app made as them. */
+    readonly mine?: boolean;
   }[];
 }
 
@@ -92,7 +94,11 @@ function recipientsOf(input: RecipientsInput): Notify.Recipients {
     // The first reason given an account is its own: the holder's before a delegator's.
     for (const t of input.told)
       if (!out.has(t.accountId)) out.set(t.accountId, t.reason);
-    if (input.actorId !== null) out.delete(input.actorId);
+    // Never the actor, unless a connected app acted as them (a decision answered from a chat).
+    const mine = input.told.some(
+      (t) => t.mine === true && t.accountId === input.actorId,
+    );
+    if (input.actorId !== null && !mine) out.delete(input.actorId);
     return out;
   }
   const namedReason = NAMED_REASON[input.type];

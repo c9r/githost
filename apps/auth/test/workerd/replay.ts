@@ -168,7 +168,7 @@ async function principalSeal(
           }
         : null,
     credential: connector
-      ? { kind: "connector" }
+      ? { kind: "connector", app: "Example (client.example)" }
       : session !== null
         ? { kind: "session" }
         : token === "session"

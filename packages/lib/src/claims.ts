@@ -312,7 +312,7 @@ const MAX_PRINCIPAL_JSON =
   MAX_CLAIMS_CHAIN * JSON_ID +
   // login: the longest of any kind.
   jsonStrings(1, MAX_LOGIN) +
-  // token.id, credential and session.
+  // token.id, credential (a token's id or an app's name) and session.
   jsonStrings(3, MAX_CLAIMS_NAME) +
   // id, owner, token.expiresAt and token.agentsOrg.
   4 * JSON_ID +
@@ -393,7 +393,7 @@ type ClaimsCredential =
   /** An agent's session token, its runner's (`session` names the session). */
   | { readonly kind: "session" }
   /** A connected app's access token. */
-  | { readonly kind: "connector" };
+  | { readonly kind: "connector"; readonly app: string };
 
 /**
  * A principal with an account: who, and the credential's own ceiling, never what they may do. No
@@ -902,8 +902,11 @@ function parseCredential(value: unknown): ClaimsCredential | undefined {
   switch (value.kind) {
     case "signed-in":
     case "session":
-    case "connector":
       return hasOnly(value, ["kind"]) ? { kind: value.kind } : undefined;
+    case "connector":
+      return hasOnly(value, ["kind", "app"]) && isName(value.app)
+        ? { kind: "connector", app: value.app }
+        : undefined;
     case "token":
       return hasOnly(value, ["kind", "id"]) && isName(value.id)
         ? { kind: "token", id: value.id }

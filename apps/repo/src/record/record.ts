@@ -209,6 +209,10 @@ interface ForYouIssue extends RecordFile {
   readonly due: string | null;
   /** Due before today (UTC). */
   readonly pastDue: boolean;
+  /** Its rank as written (the schema's rank key); null without one. */
+  readonly rank: string | null;
+  /** How many comment files it has. */
+  readonly comments: number;
 }
 
 interface Issues {
@@ -305,6 +309,8 @@ interface RecordFileFull extends RecordFile {
  */
 interface Decided extends Signed {
   readonly pushedBy: Repo.Actor | null;
+  /** The app the decider's connection answered through (a chat), by the name they approved; or null. */
+  readonly app: string | null;
 }
 
 /** A decision file's own facts: who decided (the commit that set `decided:`), asked, gave feedback. */

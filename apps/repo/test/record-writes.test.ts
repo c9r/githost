@@ -203,6 +203,7 @@ function owner(): CanAnswer {
       login: "octo",
       kind: "user",
       chain: [],
+      app: null,
     },
     pushes: true,
     bypass: null,

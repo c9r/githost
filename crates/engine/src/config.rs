@@ -128,7 +128,7 @@ fn parse_inner(text: &str) -> Result<Value, String> {
             }
             if k == "board" {
                 warnings.push(
-                    "board: is the old form, read until v0.8.0 and only where an issue folder has no schema file: a board's columns are its schema's state values, so write the schema out (GET /api/repos/:repo/record/schema hands out the default) as <issues folder>/schema.yaml with your columns as the state enum, then remove board:"
+                    "board: is the old form, ignored: a board's columns are its schema's state values, so write them as the state enum in <issues folder>/schema.yaml (GET /api/repos/:owner/:repo/issues/schema gives the text to start from), then remove board:"
                         .into(),
                 );
             }

@@ -180,7 +180,11 @@ function newAccounts(): Readonly<Record<AccountName, FakeAccount>> {
     person: { token: newToken("p", 101), principal: PERSON, kind: "p" },
     connector: {
       token: newToken("u", 101),
-      principal: { ...PERSON, kind: "connector" },
+      principal: {
+        ...PERSON,
+        kind: "connector",
+        credential: { kind: "connector", app: "Claude (claude.ai)" },
+      },
       kind: "u",
     },
     agent: { token: newToken("a", AGENT.id), principal: AGENT, kind: "a" },

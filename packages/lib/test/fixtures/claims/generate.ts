@@ -127,7 +127,7 @@ const fineGrained: Sub = {
     expiresAt: NOW + 86_400_000,
     agentsOrg: 21,
   },
-  credential: { kind: "connector" },
+  credential: { kind: "connector", app: "Claude" },
   session: null,
   grantVersion: null,
 };

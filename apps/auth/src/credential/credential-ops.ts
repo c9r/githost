@@ -483,7 +483,7 @@ async function verifyConnector(
         owner: null,
         chain: [],
         token: null,
-        credential: { kind: "connector" },
+        credential: { kind: "connector", app: appLabel(stands.grant) },
         session: null,
         grantVersion: null,
       },
@@ -494,6 +494,35 @@ async function verifyConnector(
     params.now,
   );
   return { seal, ...answer };
+}
+
+/** What each half of an app's label keeps, so the label stays inside a seal's name. */
+const LABEL_HALF = 60;
+
+/**
+ * The app a connection was approved for, as its seal names it: "Claude (claude.ai)". The name is
+ * the app's own choice; the host is where its identity document lives (its client_id), which the
+ * approval page showed and another site can't claim, so it comes last whatever the name says.
+ */
+function appLabel(grant: {
+  readonly clientId: string;
+  readonly clientName: string;
+}): string {
+  const clean = grant.clientName
+    .replace(/[\s\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]+/gu, " ")
+    .trim();
+  let name = "";
+  for (const ch of clean) {
+    if (name.length + ch.length > LABEL_HALF) break;
+    name += ch;
+  }
+  const host = URL.canParse(grant.clientId)
+    ? new URL(grant.clientId).host
+    : "unknown host";
+  // A host is told by its end.
+  const shown =
+    host.length > LABEL_HALF ? "…" + host.slice(1 - LABEL_HALF) : host;
+  return name.trim() === "" ? shown : name.trim() + " (" + shown + ")";
 }
 
 /** What a runner's seal names, read from its Runner row (runner-ops.ts), never from the request. */
