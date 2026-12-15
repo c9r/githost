@@ -1372,9 +1372,10 @@ export const area: Area = {
       main: "apps/gateway/src/auth/strangers.ts:17",
       check:
         "Every JSON /api answer to a request with no credential is scrubbed of people's business: agent_owner, on_behalf_of, delegated_by, a user's creator and chain, and a repository's grants and teams (index.ts:661).",
-      system: null,
-      status: "missing",
-      how: "Weaker equivalent at packages/github-shapes/src/people.ts:47: No central stranger scrub in api: shapes such as actor() emit agent_owner to anyone, and nothing strips on_behalf_of/delegated_by/creator/chain for anonymous callers; each route must remember to hide them.",
+      system: "apps/api/src/rest/strangers.ts:30",
+      anchor: "function forStranger(v: Json): Json {",
+      status: "same",
+      how: "",
       owner: "plat-fetch",
     },
     {
@@ -7456,9 +7457,10 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: null,
-      status: "missing",
-      how: "No central scrub in api. Today each shape decides: e.g. GET /api/v3/users/:owner/:agent builds owner, creator and chain (packages/rest/src/users.ts:76-90, packages/rest/src/tree.ts:80-110) and is kept from strangers only because auth's GET /tree does not accept anonymous callers (apps/auth/src/routes.ts:310-318). Weaker: coverage is per route, so any new shape exposing people fields reaches strangers.",
+      system: "apps/api/src/service.ts:716",
+      anchor: "await answerStranger(",
+      status: "same",
+      how: "",
       owner: "plat-fetch",
     },
     {

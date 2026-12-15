@@ -31,6 +31,7 @@ import {
   refusedResponse,
   withRateHeaders,
 } from "./rest/rate-http.ts";
+import { answerStranger } from "./rest/strangers.ts";
 import * as RunnerOps from "./runner/runner-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
 
@@ -709,9 +710,14 @@ async function handleApiRequest(
 ): Promise<Response> {
   const url = new URL(request.url);
   try {
+    // A stranger's JSON leaves out what's about people (rest/strangers.ts), for every route.
     return withRateHeaders(
       request,
-      await routeApiService({ env, url, path: url.pathname, request }),
+      await answerStranger(
+        request,
+        url,
+        await routeApiService({ env, url, path: url.pathname, request }),
+      ),
     );
   } catch (error) {
     if (error instanceof RateRefused)
