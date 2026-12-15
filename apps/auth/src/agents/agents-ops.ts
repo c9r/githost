@@ -7,7 +7,7 @@ import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import { reads } from "@githost/directory/d1";
-import { accountByLogin } from "@githost/directory/read";
+import { AGENT_IDS, accountByLogin } from "@githost/directory/read";
 import { putAgent, markAgent, takeIdBlock } from "@githost/directory/accounts";
 import * as TenantClient from "@githost/repo/tenant";
 import * as AccountClient from "../account/account-client.ts";
@@ -105,9 +105,26 @@ function constructGrant(
   );
 }
 
+/** Whether the caller is S(`iss`, `purpose`): a service claim from that issuer for that purpose. */
+function isServiceClaim(
+  access: Account.ContextAccess,
+  iss: string,
+  purpose: string,
+): boolean {
+  const { caller } = access;
+  return (
+    caller.kind === "claims" &&
+    caller.opened.iss === iss &&
+    caller.opened.claims.kind === "service" &&
+    caller.opened.claims.purpose === purpose
+  );
+}
+
 /** May the caller see or change this agent's grant: the agent itself (see only), or its person owner. */
 function requireGrantReader(access: Account.ContextAccess): void {
   if (AccountOps.isSelf(access) || AccountOps.isPersonOwner(access)) return;
+  // auth reading a creator's grant, to bound a child's a site administrator restores (setGrant).
+  if (isServiceClaim(access, "auth", "grant")) return;
   // An organization's agent's grant is its owners' to change: they're the Tenant's to say, and that
   // check comes with the tree aspect.
   throw new HttpError({ status: 403, message: "Forbidden" });
@@ -137,6 +154,8 @@ async function setGrant(
 ): Promise<Agents.GrantView> {
   const { context } = access;
   if (context.entity.type !== "Bot") throw notAnAgent();
+  if (isServiceClaim(access, "api", "admin"))
+    return await setRestoredGrant(access, body, now);
   if (!AccountOps.isPersonOwner(access))
     throw new HttpError({
       status: 403,
@@ -149,9 +168,64 @@ async function setGrant(
   const excess = excessOf(current.grant, body.grant);
   if (excess.length > 0)
     throw invalid("grant: wider than the agent's (" + excess.join(", ") + ")");
+  return await writeGrant(access, current.version, body.grant, now);
+}
+
+/**
+ * PUT /grant from S(api, admin) (a site administrator, whom api asked auth about): a restored
+ * agent's grant, set once (main's PUT /api/admin/accounts/:name/grant). Only while it has the
+ * restore's empty grant (409 once set: narrowing is its owner's, widening a new agent); and within
+ * its creator's when its creator is an agent (that agent's Account, 1), as any child's grant is.
+ */
+async function setRestoredGrant(
+  access: Account.ContextAccess,
+  body: Agents.GrantBody,
+  now: number,
+): Promise<Agents.GrantView> {
+  const { context } = access;
+  const { sql, entity } = context;
+  const current = AgentsSql.selectGrant(sql, entity.accountId);
+  if (current === undefined) throw notAnAgent();
+  if (!Agents.isEmptyGrant(current.grant))
+    throw new HttpError({
+      status: 409,
+      type: "grant-set",
+      message: "This agent's grant is set; its creator makes a new agent",
+    });
+  const creatorId = AgentsSql.selectTree(sql, entity.accountId)?.creatorId;
+  if (creatorId !== undefined && creatorId >= AGENT_IDS) {
+    const parent = await AgentsClient.getGrant(
+      {
+        AccountDomain: context.env.AccountDomain,
+        token: await signService({
+          keys: context.env.SERVICE_KEYS,
+          purpose: "grant",
+          aud: ["auth"],
+          acting: { for: entity.accountId },
+          rid: access.rid,
+        }),
+      },
+      { accountId: creatorId },
+    );
+    const excess = excessOf(parent.grant, body.grant);
+    if (excess.length > 0)
+      throw invalid("grant: exceeds its creator's (" + excess.join(", ") + ")");
+  }
+  return await writeGrant(access, current.version, body.grant, now);
+}
+
+/** A grant written at the next version, its fact recorded and delivered to the home Tenant. */
+async function writeGrant(
+  access: Account.ContextAccess,
+  version: number,
+  grant: Agents.Grant,
+  now: number,
+): Promise<Agents.GrantView> {
+  const { context } = access;
+  const { sql, entity } = context;
   const view = AgentsSql.upsertGrant(sql, entity.accountId, {
-    version: current.version + 1,
-    grant: body.grant,
+    version: version + 1,
+    grant,
   });
   StreamOps.record(
     context,

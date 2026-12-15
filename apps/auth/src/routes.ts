@@ -353,19 +353,19 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "agents",
     method: "GET",
     path: "/grant",
-    accepts: [principal, service(FRONTS, "agents")],
+    accepts: [principal, service(FRONTS, "agents"), service(["auth"], "grant")],
     subrequests: 0,
     summary:
-      "The agent's grant and its version: the agent itself, its chain, its person owner or an administrator.",
+      "The agent's grant and its version: the agent itself, its chain, its person owner or an administrator; or auth bounding a restored child's grant by its creator's (`grant`).",
   },
   {
     aspect: "agents",
     method: "PUT",
     path: "/grant",
-    accepts: [principal],
+    accepts: [principal, service(["api"], "admin")],
     subrequests: 2,
     summary:
-      "Narrow the agent's grant: its creator, a chain member, its person owner or an administrator; an org owner (whichMembers, 1). The new version reaches its home Tenant (1) before this answers.",
+      "Narrow the agent's grant: its creator, a chain member, its person owner or an administrator; an org owner (whichMembers, 1). Or S(api, admin), a site administrator's restore: set once while it has the restore's empty grant (409 after), within its creator's when that's an agent (its GET /grant, 1). The new version reaches its home Tenant (1) before this answers.",
   },
   {
     aspect: "agents",

@@ -693,6 +693,18 @@ function fakeAccount(s: Sent): Answer {
         },
       },
     };
+  // A restored agent's grant, set once by a site administrator: agent 2^40+2 has one set already.
+  if (s.method === "PUT" && s.path === "/grant") {
+    if (s.name === "a" + String(2 ** 40 + 2))
+      return {
+        status: 409,
+        body: {
+          type: "grant-set",
+          message: "This agent's grant is set; its creator makes a new agent",
+        },
+      };
+    return { status: 200, body: { version: 1, grant: field(s.body, "grant") } };
+  }
   // A site administrator's agent rebuilt from a backup, at its owner (S(api, admin) in tests'
   // claims): `taken` is a name held; the report says what the body asked.
   if (s.method === "POST" && s.path === "/agents/restore") {
