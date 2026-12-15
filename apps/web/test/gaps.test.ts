@@ -11,7 +11,6 @@ import { GAPS } from "../src/lib/gaps.ts";
 const CEILING: readonly string[] = [
   "commit-checks",
   "watches",
-  "tag-releases",
   // web-collab's, raised with platform-lead (2026-12-14).
   "pull-revision",
   "issue-files",
