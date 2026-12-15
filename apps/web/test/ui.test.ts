@@ -504,6 +504,13 @@ void describe("server rendering", () => {
     const old = await (await get("/agents/ada/old-bot")).text();
     assert.match(old, /Revoked: nothing old-bot holds works/);
     assert.match(old, /href="\/settings\/agents"[^>]*>Settings › Agents/);
+    // Its Session block says why it can't start one, and the way back (old main's, design-head's ending).
+    assert.match(
+      old,
+      /It(?:'|&#39;)s revoked, so it can(?:'|&#39;)t start a session\. Restore it in <a href="\/settings\/agents"[^>]*>Settings › Agents<\/a>\./,
+    );
+    assert.match(old, /class="label[^"]*"[^>]*>Revoked</);
+    assert.doesNotMatch(old, /Start a session…/);
     // The agent itself manages its own tokens, and doesn't revoke itself.
     const own = await (
       await get("/agents/ada/builder-1", AGENT_SESSION)
@@ -830,13 +837,13 @@ void describe("server rendering", () => {
     assert.match(
       page,
       new RegExp(
-        `Authored by[\\s\\S]*?datetime="${authored}"[\\s\\S]*?committed[\\s\\S]*?datetime="${committed}"`,
+        `As the commit claims:</span> authored by[\\s\\S]*?datetime="${authored}"[\\s\\S]*?committed[\\s\\S]*?datetime="${committed}"`,
       ),
     );
     assert.match(
       page,
       new RegExp(
-        `Pushed by[\\s\\S]*?builder-1[\\s\\S]*?datetime="${pushed}"[\\s\\S]*?verified`,
+        `As the host recorded:</span> pushed by[\\s\\S]*?builder-1[\\s\\S]*?datetime="${pushed}"[\\s\\S]*?verified`,
       ),
     );
   });
@@ -882,9 +889,14 @@ void describe("server rendering", () => {
     const moons = await get(`/acceptance/legacy/commit/${"c3".repeat(20)}`);
     assert.match(
       moons,
-      /Authored by[\s\S]*?datetime="2026-10-20T14:00:00.000Z"[\s\S]*?committed[\s\S]*?datetime="2026-10-27T08:15:00.000Z"/,
+      /As the commit claims:<\/span> authored by[\s\S]*?datetime="2026-10-20T14:00:00.000Z"[\s\S]*?committed[\s\S]*?datetime="2026-10-27T08:15:00.000Z"/,
     );
-    assert.match(moons, new RegExp(`Pushed by[\\s\\S]*?datetime="${pushed}"`));
+    assert.match(
+      moons,
+      new RegExp(
+        `As the host recorded:</span> pushed by[\\s\\S]*?datetime="${pushed}"`,
+      ),
+    );
     assert.ok(
       moons.includes("moons.md") && !moons.includes("No file changes"),
       "its diff",
@@ -2112,7 +2124,11 @@ void describe("server rendering", () => {
     );
     assert.doesNotMatch(page, /A hidden mention/);
     // The timeline draws the assignment, and the header counts the open pull requests.
-    assert.match(page, /assigned/);
+    // In the sentence the agent reads by its own name; its link keeps the full one.
+    assert.match(
+      page,
+      /assigned [\s\S]{0,4000}?title="ada\/builder-1"[^>]*>builder-1<\/a>/,
+    );
     assert.match(
       page,
       /<span class="sr-only">, <\/span>2<span class="sr-only"> open<\/span>/,
@@ -2967,10 +2983,19 @@ void describe("server rendering", () => {
     assert.match(mine, /acceptance\/atlas/);
     // An ended token stays listed, marked.
     assert.match(mine, /old-laptop/);
-    assert.match(mine, />revoked</);
+    // Revoked, as old main wrote the state, and when: its expiry no longer means anything.
+    assert.match(mine, /old-laptop<\/span> <span[^>]*>Revoked</);
+    assert.match(
+      mine,
+      /old-laptop[\s\S]{0,1500}?Revoked <time[\s\S]{0,200}?Never used/,
+    );
+    const oldLaptop = mine.slice(mine.indexOf("old-laptop<"));
+    assert.doesNotMatch(
+      oldLaptop.slice(0, oldLaptop.indexOf("</li>")),
+      /Expires/,
+    );
     assert.doesNotMatch(mine, /No expiration/);
     // Every token ends on a date; in its last two weeks the row warns, and says how to replace it.
-    assert.match(mine, /Expires <time[^>]*>Feb 1, 2027<\/time>/);
     assert.match(mine, /Expires <time[^>]*>in\u00a06\u00a0days<\/time>/);
     assert.match(mine, /generate its replacement first/);
     assert.match(
@@ -3378,7 +3403,7 @@ void describe("server rendering", () => {
       page,
       />builder-1<\/a>[\s\S]*?Writes <a href="\/ada\/notes"[^>]*>ada\/notes<\/a>[\s\S]*?>and more</,
     );
-    assert.match(page, /ada\/old-bot[\s\S]*?revoked/);
+    assert.match(page, /ada\/old-bot[\s\S]*?>Revoked</);
     // Revoked last: after the other owners' agents too.
     const scoutAt = page.indexOf(">scout</a>");
     assert.ok(scoutAt >= 0 && scoutAt < page.indexOf(">old-bot</a>"));
@@ -3444,7 +3469,7 @@ void describe("server rendering", () => {
     // A revoked agent says so, from the directory's copy of its owner's list.
     assert.match(
       agentsList,
-      /href="\/agents\/ada\/old-bot"[\s\S]{0,1500}?revoked[\s\S]{0,600}?No token works until it's restored/,
+      /href="\/agents\/ada\/old-bot"[\s\S]{0,1500}?>Revoked<[\s\S]{0,600}?No token works until it's restored/,
     );
     assert.doesNotMatch(
       agentsList.slice(

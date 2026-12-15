@@ -124,7 +124,7 @@ const QUIET_MS = 90 * 86_400_000;
               <div class="set-who">
                 <IdentityMark name={a.login} kind="Bot" size={32} />
                 <div class="set-row-main">
-                  <p class="set-row-h"><a href={agentPath(a.login)} class="set-name">{a.login}</a>{a.name && <span class="ap-name"> {a.name}</span>} {a.revoked && <Label size="sm" variant="danger">revoked</Label>}</p>
+                  <p class="set-row-h"><a href={agentPath(a.login)} class="set-name">{a.login}</a>{a.name && <span class="ap-name"> {a.name}</span>} {a.revoked && <Label size="sm" variant="danger">Revoked</Label>}</p>
                   <p class="set-row-d">
                     {/* A revoked agent keeps its grants, so no count or activity reads as nothing: when it was created, as on main. */}
                     {a.revoked ? (a.createdAt ? <>created <Time at={a.createdAt} format="date" /></> : null) : <>
