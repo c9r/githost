@@ -4,6 +4,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import { MAX_PAGE } from "../repo/repo.ts";
 import type * as Repo from "../repo/repo.ts";
+import { MAX_MENTION_TEAMS } from "../tenant/reach/reach.ts";
 import * as Issues from "./issues.ts";
 
 type Body = Readonly<Record<string, unknown>>;
@@ -72,6 +73,19 @@ function strs(v: unknown, field: string): string[] {
 
 function optStrs(v: unknown, field: string): string[] | undefined {
   return v === undefined ? undefined : strs(v, field);
+}
+
+/**
+ * The teams a text @mentions, as slugs of the repository owner's org (`@org/slug`): the caller
+ * finds them, and notify expands them through the org's Tenant. At most MAX_MENTION_TEAMS.
+ */
+function teamSlugs(b: Readonly<Record<string, unknown>>): readonly string[] {
+  const slugs = optStrs(b["teams"], "teams") ?? [];
+  if (slugs.length > MAX_MENTION_TEAMS)
+    return contract(
+      "teams names at most " + String(MAX_MENTION_TEAMS) + " teams",
+    );
+  return slugs;
 }
 
 function oneOf<T extends string>(
@@ -158,6 +172,7 @@ const LOCK_REASONS: readonly Issues.LockReason[] = [
 function parseIssueOpen(body: unknown): {
   readonly create: Issues.Create;
   readonly mentions: readonly Repo.AccountId[];
+  readonly teams: readonly string[];
 } {
   const b = record(body);
   const milestone = b["milestone"];
@@ -170,6 +185,7 @@ function parseIssueOpen(body: unknown): {
       milestone: milestone === null ? null : optId(milestone, "milestone"),
     },
     mentions: optIds(b["mentions"], "mentions") ?? [],
+    teams: teamSlugs(b),
   };
 }
 
@@ -209,11 +225,13 @@ function parseLock(body: unknown): Issues.Lock {
 function parseText(body: unknown): {
   readonly body: string;
   readonly mentions: readonly Repo.AccountId[];
+  readonly teams: readonly string[];
 } {
   const b = record(body);
   return {
     body: str(b["body"], "body"),
     mentions: optIds(b["mentions"], "mentions") ?? [],
+    teams: teamSlugs(b),
   };
 }
 
@@ -320,6 +338,7 @@ function parseLinkNumbers(url: URL): number[] {
 
 export type { Body };
 export {
+  teamSlugs,
   contract,
   record,
   str,

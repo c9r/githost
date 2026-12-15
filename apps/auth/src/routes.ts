@@ -88,6 +88,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "credential",
     method: "POST",
+    path: "/verify/front",
+    accepts: [service(["auth"], "verify")],
+    subrequests: 0,
+    summary:
+      "auth's service scope verifying a raw token for a front: {credential, aud, rid, meter, via}, `via` the front's iss from its own claim. As /verify, and a connector token only via mcp.",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
     path: "/sessions",
     accepts: [raw],
     subrequests: 0,
@@ -221,18 +230,18 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/revoke",
     accepts: [principal, service(["auth"], "cascade")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Revoke this account and the agents it made: an agent's grant version reaches its home Tenant (1) before this answers; the `tree/revoke` saga carries the cascade, one child per run.",
+      "Revoke this account and the agents it made: an agent's person owner or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. Its credentials end at once; an agent's grant version reaches its home Tenant (1) before this answers. The `tree/step` saga tells the listing (the owner's, or the directory's for a person) and revokes the children, 8 a run.",
   },
   {
     aspect: "tree",
     method: "POST",
     path: "/restore",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 2,
     summary:
-      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its creator's chain or an administrator.",
+      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its chain or a site administrator (1). Its grant version reaches its home Tenant (1) before this answers; the `tree/step` saga tells its owner's list.",
   },
   {
     aspect: "tree",
@@ -250,6 +259,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary: "Adopt an agent: its owner, or an org owner (whichMembers).",
+  },
+  {
+    aspect: "agents",
+    method: "PUT",
+    path: "/agents/revoked",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 0,
+    summary:
+      "At the owner: the agent auth acts for marks itself revoked or live in the owner's list, as of its own clock; an older mark changes nothing (the agent's `tree/step` saga).",
   },
   {
     aspect: "tree",
@@ -305,7 +323,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "acceptance")],
     subrequests: 4,
     summary:
-      "At the acceptance org only: an agent of the acceptance interface (its name rule), owned by the org, with no grant and its first token: D1's takeIdBlock once per 1,024 agents, its POST /, its name in the directory's index, its token.",
+      "At the holder `acceptance-agents` only: an agent of the acceptance interface (its name rule), owned by the holder, which owns no repository, with no grant and its first token: D1's takeIdBlock once per 1,024 agents, its POST /, its name in the directory's index, its token.",
   },
   {
     aspect: "agents",
@@ -928,9 +946,9 @@ const SERVICE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/service/acceptance/agents",
     accepts: [service(["api"], "acceptance")],
-    subrequests: 3,
+    subrequests: 7,
     summary:
-      "api's POST /acceptance/agents (it checked ACCEPTANCE_TOKEN): the acceptance org's POST /acceptance/agents (1); on the first, the org's own construction (1) and the call again (1). 409 for a name taken.",
+      "api's POST /acceptance/agents (it checked ACCEPTANCE_TOKEN): the holder `acceptance-agents` by name (D1, 1), its POST /acceptance/agents (1). On first use, the holder's directory row (1, read again on a race, 1), and on a 404 the holder's and the acceptance org's construction (2) and the call again (1). 409 for a name taken.",
   },
   {
     aspect: "accounts",

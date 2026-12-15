@@ -1,11 +1,8 @@
 // People, agents (Bots) and organizations by login, read through platform's GitHub-shaped API:
 // GET /api/v3/users/:login (type User | Bot | Organization; `agent_owner` on Bots) and
-// GET /api/v3/users/:login/repos, /api/v3/orgs/:org/repos (filtered to the viewer). Off until
-// those reads land (FEATURES.users in lib/nav.ts); the profile pages fall back to /api/agents/:name
-// meanwhile. This adapter is the only place that knows the shapes. Each loader is one subrequest.
+// GET /api/v3/users/:login/repos, /api/v3/orgs/:org/repos (filtered to the viewer). This adapter is the only place that knows the shapes. Each loader is one subrequest.
 import { ApiError, type Api } from "./api";
 import { paged, type Paged } from "./paging";
-import { FEATURES } from "./nav";
 
 export interface Account {
   login: string;
@@ -47,12 +44,9 @@ type Json = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "string" ? v : null);
 const time = (v: unknown) => (typeof v === "string" ? Date.parse(v) : null);
 
-/** null when the feature is off, the login doesn't exist, or the API isn't there yet (404/501). */
-/** The flag as a flag: `FEATURES` is `as const`, but turning it off must still work here. */
-const usersOn: boolean = FEATURES.users;
+/** null when the login doesn't exist, or the API isn't there yet (404/501). */
 
 async function get<T>(api: Api, path: string): Promise<T | null> {
-  if (!usersOn) return null;
   try {
     return (await api.v3<T>(path)) ?? null;
   } catch (e) {
@@ -122,7 +116,6 @@ export async function loadAccountRepos(
   page = 1,
   perPage = 30,
 ): Promise<Paged<AccountRepo> | null> {
-  if (!usersOn) return null;
   const base =
     type === "Organization"
       ? `/orgs/${encodeURIComponent(login)}`
@@ -141,7 +134,7 @@ export async function loadAccountRepos(
 
 /** Creates a repository you own (`owner` null) or an organization's (POST /api/v3/user/repos or
  *  /orgs/:org/repos); its full name. 422 for a taken or invalid name, 403 for a member who isn't
- *  an owner. Not behind FEATURES.users: the endpoints are on main. */
+ *  an owner. */
 export async function createRepo(
   api: Api,
   owner: string | null,

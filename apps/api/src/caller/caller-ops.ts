@@ -33,7 +33,7 @@ import {
   CREDENTIAL_PERIOD_S,
   chargeAddress,
   chargeCredential,
-} from "./shed.ts";
+} from "@githost/lib/shed";
 import { VERIFY_AUD, type CallerOutcome } from "./caller.ts";
 
 /** Seals per isolate; past it the least recently used goes. */
