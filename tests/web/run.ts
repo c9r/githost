@@ -7715,7 +7715,6 @@ try {
         "/notifications",
         "/repos",
         "/new",
-        "/ada",
       ]) {
         const r = await out.get(path);
         expect(
@@ -7724,6 +7723,15 @@ try {
         );
         await b.get(path); // the budget's signed-in baseline, as above
       }
+      // A person's login, signed out, is their public profile: their public repositories, nothing of yours.
+      const profile = await out.get("/ada");
+      expect(
+        profile.status === 200 && profile.html.includes("plaza"),
+        `/ada, signed out: ${profile.status} ${profile.location ?? ""}`,
+      );
+      for (const t of VIEWER)
+        expect(!profile.html.includes(t), `/ada: a stranger sees ${t}`);
+      await b.get("/ada"); // the budget's signed-in baseline, as above
       const post = await out.post(`${R}/issues/new`, { title: "spam" });
       expect(
         post.status === 303 && (post.location ?? "").startsWith("/signin"),

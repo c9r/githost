@@ -28,6 +28,7 @@ const ISLANDS = new Map([["/_server-islands/DocsHeader", ISLAND_FILE]]);
 /** Each page's ceiling, by its file under apps/web/src/pages. A page not listed fails. */
 export const CEILINGS: Record<string, number> = {
   "-/ui.astro": 2,
+  "-/profile/[...name].astro": 4, // the account and its public repositories, plus the shell's
   "404.astro": 2,
   "429.astro": 2, // the page-view limit's answer, a rewrite from the middleware; requested directly, a 404
   "500.astro": 2,
