@@ -1266,6 +1266,52 @@ function addPendingComment(
   });
 }
 
+/**
+ * PATCH or DELETE /pulls/:n/reviews/pending/comments/:id: change a draft comment's body, or remove
+ * it (body null). The caller's own pending review only; 404 for a comment that isn't in it.
+ */
+function changePendingComment(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  number: number,
+  commentId: number,
+  text: {
+    readonly body: string;
+    readonly mentions: readonly Repo.AccountId[];
+    readonly reach: Issues.ReachChoices;
+  } | null,
+  now: number,
+): void {
+  // As adding a draft: whom the review tells is asked once, when it's submitted.
+  if (text !== null && (text.mentions.length > 0 || text.reach.size > 0))
+    invalid(
+      "a pending review's mentions and reach are given when it's submitted",
+    );
+  const body = text === null ? null : text.body;
+  const { context } = access;
+  context.storage.transactionSync(() => {
+    const p =
+      PullsSql.selectPendingReview(
+        context.sql,
+        number,
+        acting.actor.accountId,
+      ) ?? notFound("you have no pending review on this pull request");
+    const found =
+      body === null
+        ? PullsSql.deletePendingComment(context.sql, p.reviewId, commentId)
+        : PullsSql.updatePendingComment(
+            context.sql,
+            p.reviewId,
+            commentId,
+            body,
+            now,
+          );
+    if (!found)
+      notFound("no comment " + String(commentId) + " in your pending review");
+    PullsSql.updatePendingBody(context.sql, p.reviewId, p.body, now);
+  });
+}
+
 /** POST /pulls/:n/reviews/:id/events: submit the caller's pending review; ids are kept. */
 function submitPending(
   access: Repo.ContextAccess,
@@ -2299,6 +2345,7 @@ export {
   submitReview,
   pendingReview,
   addPendingComment,
+  changePendingComment,
   submitPending,
   discardPending,
   editReview,

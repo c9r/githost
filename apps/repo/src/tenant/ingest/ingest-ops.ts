@@ -46,6 +46,9 @@ function parseSubject(v: unknown): Subject | null {
   return isStr(kind) && isStr(id) ? { kind, id } : null;
 }
 const isIntOrNull = (v: unknown): v is number | null => v === null || isInt(v);
+/** A row's last push: null, or the ref and who pushed it. */
+const isLastPush = (v: unknown): v is Directory.LastPush | null =>
+  v === null || (isObject(v) && isStr(v.ref) && isIntOrNull(v.accountId));
 const isIds = (v: unknown): v is readonly number[] =>
   Array.isArray(v) && v.every(isInt);
 const isVisibility = (v: unknown): v is Directory.Visibility =>
@@ -199,7 +202,10 @@ function parseEvent(v: unknown): StreamEvent | null {
         (v.defaultBranch === null || isStr(v.defaultBranch)) &&
         isIntOrNull(v.parentId) &&
         isInt(v.updatedAt) &&
-        isIntOrNull(v.pushedAt)
+        isIntOrNull(v.pushedAt) &&
+        isLastPush(v.lastPush) &&
+        isInt(v.refs) &&
+        isInt(v.openPulls)
         ? {
             ...base,
             type: v.type,
@@ -209,6 +215,9 @@ function parseEvent(v: unknown): StreamEvent | null {
             parentId: v.parentId,
             updatedAt: v.updatedAt,
             pushedAt: v.pushedAt,
+            lastPush: v.lastPush,
+            refs: v.refs,
+            openPulls: v.openPulls,
           }
         : null;
     case "repo/deleted":
@@ -389,6 +398,10 @@ function applyEvent(
         parentId: e.parentId,
         updatedAt: e.updatedAt,
         pushedAt: e.pushedAt ?? 0,
+        lastPushRef: e.lastPush?.ref ?? null,
+        lastPushId: e.lastPush?.accountId ?? null,
+        refs: e.refs,
+        openPulls: e.openPulls,
       });
       return true;
     case "repo/deleted":

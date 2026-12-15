@@ -1,6 +1,6 @@
 // The ci aspect's routes within the repository's object `r<repoId>`: checks, statuses, and the reads
-// of workflows, runs and jobs (design/repo.md's ci table; run control, the runner's side, logs,
-// artifacts and caches join with their tables).
+// of workflows, runs and jobs, run control (re-run, cancel), and the runner's side (design/repo.md's
+// ci table; logs, artifacts and caches join with their tables).
 // Each: can() once (1), then the aspect's own rows in one transaction.
 import {
   anonymous,
@@ -190,6 +190,42 @@ const CI_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "One workflow job (actions:read): a Ci.CheckVal of kind job; an app's check run is 404 here.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/runs/:id(\\d+)/rerun",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Re-run a finished run, every job (actions:write): a dispatch repeating the run's first, which the runner registers as the run's next attempt. 201 Ci.Rerun {runId, attempt, dispatchId}; 409 while the run is going or a re-run of it waits; 422 a disabled workflow. While it waits, GET /ci/runs/:id shows it in `dispatch` (refused: the payer's CI minutes).",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/runs/:id(\\d+)/rerun-failed-jobs",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Re-run the latest attempt's failed, cancelled and timed-out jobs and the jobs that need them (actions:write); the rest keep their results. As /rerun; 422 when none failed.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/jobs/:id(\\d+)/rerun",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Re-run one job of its run's latest attempt and the jobs that need it (actions:write). As /rerun; 404 for a job of an earlier attempt.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/runs/:id(\\d+)/cancel",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Cancel a run (actions:write): its runner stops at its next job report ({cancel: true}), and a re-run still waiting to start is dropped. 202 Ci.RunVal with cancelRequested; 409 for a finished run.",
   },
 ];
 

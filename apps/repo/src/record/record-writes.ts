@@ -181,12 +181,39 @@ async function openIssue(
     input.project,
     folder,
   );
+  const values = schema.state.values;
+  if (
+    input.state !== null &&
+    values.length > 0 &&
+    !values.includes(input.state)
+  )
+    fail(
+      422,
+      "validation",
+      `state is one of the board's columns: ${values.join(", ")}`,
+    );
+  const parentRow =
+    input.parent === null
+      ? undefined
+      : RecordSql.selectFileRow(context.sql, "record_files", input.parent);
+  if (input.parent !== null && parentRow?.kind !== "issue")
+    fail(422, "validation", `parent: no issue file at ${input.parent}`);
   const path = freePath(context, (n) =>
     RecordText.issuePath(dir, input.title, n),
   );
-  // The state under the schema's own key; a new issue takes its first value when none is given.
+  // The state under the schema's own key; a new issue takes its first value when none is given. The
+  // parent is a link from the new file: its name when they share a folder, else from the root.
   const text = RecordText.issueText(input.title, input.body, {
-    [schema.state.key]: input.state ?? schema.state.values[0],
+    [schema.state.key]: input.state ?? values[0],
+    ...(input.parent === null
+      ? {}
+      : {
+          [schema.parent]:
+            input.parent.slice(0, input.parent.lastIndexOf("/") + 1) ===
+            dir + "/"
+              ? input.parent.slice(dir.length + 1)
+              : "/" + input.parent,
+        }),
     assignees: [...input.assignees],
     labels: [...input.labels],
   });
@@ -338,8 +365,17 @@ async function editIssue(
 ): Promise<Record_.Written> {
   const { context } = access;
   const row = RecordSql.selectFileRow(context.sql, "record_files", input.path);
-  if (row === undefined || row.kind !== "issue")
-    fail(404, "not-found", `no issue file at ${input.path}`);
+  if (row === undefined || (row.kind !== "issue" && row.kind !== "comment"))
+    fail(404, "not-found", `no issue or comment file at ${input.path}`);
+  // A comment file is its text alone: only its body changes.
+  const comment = row.kind === "comment";
+  if (
+    comment &&
+    (input.state !== undefined ||
+      input.assignees !== undefined ||
+      input.labels !== undefined)
+  )
+    fail(422, "validation", "a comment file has only a body to change");
   const caller = await callerOf(context, answer);
   const current = await readText(access, answer, input.path);
   if (current.oid !== input.base)
@@ -348,14 +384,29 @@ async function editIssue(
       "conflict",
       `${input.path} changed since it was read (its blob is ${current.oid})`,
     );
+  // The state under the issue's schema's own key, as a new issue writes it.
+  const stateKey = comment
+    ? "state"
+    : RecordSchema.effectiveSchema(
+        context.sql,
+        row.project,
+        issuesFolder(context),
+      ).state.key;
   const set: Record<string, string | string[] | undefined> = {};
   for (const k of ["state", "assignees", "labels"] as const) {
     const v = input[k];
     if (v !== undefined)
-      set[k] = v === null ? undefined : typeof v === "string" ? v : [...v];
+      set[k === "state" ? stateKey : k] =
+        v === null ? undefined : typeof v === "string" ? v : [...v];
   }
-  let text = RecordText.withFront(current.text, set);
-  if (input.body !== undefined) {
+  let text = comment ? current.text : RecordText.withFront(current.text, set);
+  if (comment) {
+    if (input.body !== undefined) {
+      if (input.body.trim() === "")
+        fail(422, "validation", "a comment needs a body: delete it instead");
+      text = RecordText.commentText(input.body);
+    }
+  } else if (input.body !== undefined) {
     const front = RecordText.frontOf(text);
     const head = text.slice(0, front?.end ?? 0);
     const rest = text.slice(front?.end ?? 0);
@@ -365,7 +416,7 @@ async function editIssue(
   }
   if (text.length > TEXT_MAX)
     fail(422, "validation", "the file would be over 64 KiB");
-  const message = `Update ${row.title}`;
+  const message = comment ? "Edit a comment" : `Update ${row.title}`;
   const committed = await commit(access, answer, message, [
     { path: input.path, content: encoder.encode(text), base: input.base },
   ]);
@@ -378,7 +429,8 @@ async function editIssue(
       {
         path: input.path,
         project: row.project,
-        kind: "issue",
+        kind: row.kind,
+        ...(row.issue === null ? {} : { issue: row.issue }),
         text,
         added: false,
       },
@@ -585,11 +637,24 @@ async function changeColumns(
       `${path} is too large to rewrite here: change it with git`,
     );
   const text =
-    RecordSchema.withStates(path, base, schema.state.key, next) ??
+    RecordSchema.withStates(
+      path,
+      base,
+      schema.state.key,
+      next,
+      "from" in change ? change : undefined,
+    ) ??
     fail(
       422,
       "validation",
       `${path} doesn't read as a schema: fix it with git first`,
+    );
+  // What's written must read back, or the board would fall back to the default without a word.
+  if ("error" in RecordSchema.parseSchema(path, text))
+    fail(
+      422,
+      "validation",
+      `${path} wouldn't read as a schema after this change`,
     );
   // No bases: the commit expects the tip the plan was read at, which commitFiles checks only for
   // edits without one (a based edit re-plans onto a newer tip). An unmoved tip means unmoved blobs.
@@ -665,6 +730,12 @@ async function deleteComment(
 }
 
 export {
+  branchOf,
+  callerOf,
+  commit,
+  fail,
+  issuesFolder,
+  readFiles,
   openIssue,
   comment,
   editIssue,

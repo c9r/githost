@@ -266,7 +266,15 @@ interface CiJobAnswer {
   readonly token?: string | undefined;
 }
 
+/** A re-run asked for (POST …/rerun): the run, the attempt it will be, and the dispatch that carries it. */
+interface CiRerun {
+  readonly runId: number;
+  readonly attempt: number;
+  readonly dispatchId: string;
+}
+
 export type {
+  CiRerun as Rerun,
   CiStatus as Status,
   CiConclusion as Conclusion,
   WorkflowRef,

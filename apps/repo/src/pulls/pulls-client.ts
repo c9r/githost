@@ -149,13 +149,13 @@ type WireReach = { readonly [accountId: string]: Issues.ReachChoice };
 
 /** A line comment as sent: its `reach` on the wire. */
 type WireLineComment = Omit<Pulls.ReviewCommentCreate, "reach"> & {
-  readonly reach?: WireReach;
+  readonly reach?: WireReach | undefined;
 };
 
 /** A review as sent: its and its comments' `reach` on the wire. */
 type WireReview = Omit<Pulls.ReviewCreate, "reach" | "comments"> & {
-  readonly reach?: WireReach;
-  readonly comments?: readonly WireLineComment[];
+  readonly reach?: WireReach | undefined;
+  readonly comments?: readonly WireLineComment[] | undefined;
 };
 
 /** `POST /pulls/:n/reviews`: submitted with an event, else the caller's pending review. */
@@ -203,6 +203,58 @@ async function addPendingComment(
       comment,
     )
   ).json<Pulls.PendingReviewVal>();
+}
+
+/** `PATCH /pulls/:n/reviews/pending/comments/:id`: a draft comment's new body. */
+async function editPendingComment(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  commentId: number,
+  body: string,
+): Promise<Pulls.PendingReviewVal> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "PATCH",
+      pullPath(number) + "/reviews/pending/comments/" + String(commentId),
+      { body },
+    )
+  ).json<Pulls.PendingReviewVal>();
+}
+
+/** `DELETE /pulls/:n/reviews/pending/comments/:id`: remove a draft comment. */
+async function deletePendingComment(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  commentId: number,
+): Promise<Pulls.PendingReviewVal> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "DELETE",
+      pullPath(number) + "/reviews/pending/comments/" + String(commentId),
+    )
+  ).json<Pulls.PendingReviewVal>();
+}
+
+/** `POST /pulls/:n/suggestions`: apply review comments' suggestions as one commit on the head branch. */
+async function applySuggestions(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  comments: readonly number[],
+  commitMessage?: string,
+): Promise<{ sha: string; applied: number[]; revision: number }> {
+  return (
+    await callRepo(access, repoId, "POST", pullPath(number) + "/suggestions", {
+      comments,
+      ...(commitMessage === undefined ? {} : { commit_message: commitMessage }),
+    })
+  ).json<{ sha: string; applied: number[]; revision: number }>();
 }
 
 /** `POST /pulls/:n/reviews/pending/events`: submit the pending review. */
@@ -490,6 +542,9 @@ export {
   submitReview,
   pendingReview,
   addPendingComment,
+  applySuggestions,
+  editPendingComment,
+  deletePendingComment,
   submitPending,
   discardPending,
   editReview,

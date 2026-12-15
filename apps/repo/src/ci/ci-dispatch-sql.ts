@@ -27,12 +27,14 @@ function insertDispatch(
 ): boolean {
   return (
     sql.exec(
-      "INSERT INTO ci_dispatches (dispatch_id, event_id, body, actor_id, state, tries, next_at, created_at) " +
-        "VALUES (?, ?, ?, ?, 'pending', 0, ?, ?) ON CONFLICT (event_id) DO NOTHING",
+      "INSERT INTO ci_dispatches (dispatch_id, event_id, body, actor_id, actor_owner_id, rerun_of, state, tries, " +
+        "next_at, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?) ON CONFLICT (event_id) DO NOTHING",
       d.dispatchId,
       d.eventId,
       JSON.stringify(d.body),
       d.actorId,
+      d.actorOwnerId,
+      d.body.rerun?.runId ?? null,
       due,
       now,
     ).rowsWritten > 0
@@ -109,7 +111,7 @@ function markRetry(
 function markEnded(
   sql: SqlStorage,
   ref: Dispatch.Ref,
-  state: "refused" | "failed",
+  state: "refused" | "failed" | "cancelled",
   error: string,
 ): void {
   sql.exec(
@@ -169,6 +171,47 @@ function insertRegistration(
   );
 }
 
+/** The dispatch that first registered run `runId`: its first registration's. */
+function firstDispatchOf(
+  sql: SqlStorage,
+  runId: number,
+): Dispatch.Val | undefined {
+  const row = sql
+    .exec<Dispatch.Row>(
+      "SELECT " +
+        COLUMNS +
+        " FROM ci_dispatches WHERE dispatch_id = (SELECT dispatch_id FROM ci_registrations " +
+        "WHERE run_id = ? ORDER BY created_at LIMIT 1)",
+      runId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromDispatchRow(row);
+}
+
+/**
+ * Run `runId`'s re-run dispatch that hasn't registered yet, made since the run's last registration
+ * (pending, sent and not yet registered, or ended without registering: refused or failed), or
+ * undefined. Two index seeks.
+ */
+function rerunWaiting(
+  sql: SqlStorage,
+  runId: number,
+): Dispatch.Val | undefined {
+  const row = sql
+    .exec<Dispatch.Row>(
+      "SELECT " +
+        COLUMNS +
+        " FROM ci_dispatches d WHERE rerun_of = ?1 AND state != 'cancelled' AND NOT EXISTS " +
+        "(SELECT 1 FROM ci_registrations g WHERE g.dispatch_id = d.dispatch_id) " +
+        // Only since the run's last registration: an older one that never started is history.
+        "AND created_at >= COALESCE((SELECT MAX(created_at) FROM ci_registrations WHERE run_id = ?1), 0) " +
+        "ORDER BY created_at DESC LIMIT 1",
+      runId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromDispatchRow(row);
+}
+
 /**
  * Arm the one ci/dispatch for `due` unless one is armed for no later. True when the caller must
  * enqueue it: the mark and the message are written in the same transaction.
@@ -204,4 +247,6 @@ export {
   selectRegistration,
   registeredRun,
   insertRegistration,
+  firstDispatchOf,
+  rerunWaiting,
 };
