@@ -26,6 +26,7 @@ import * as RecordOps from "./rest/record-ops.ts";
 import { exportRoute, restoreRoute } from "./rest/export-ops.ts";
 import { importsRoute } from "./rest/imports-ops.ts";
 import * as WebhooksOps from "./rest/webhooks-ops.ts";
+import * as WatchesOps from "./rest/watches-ops.ts";
 import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as PushHooksOps from "./rest/pushhooks-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
@@ -522,6 +523,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await post(() => ReposOps.postRestoreArchived(call, b, c));
     if (tail.length === 1 && tail[0] === "teams")
       return await get(() => CollaboratorOps.getRepoTeams(call, b, c));
+    // The caller's subscription to the repository: their mute of it (rest/watches-ops.ts).
+    if (tail.length === 1 && tail[0] === "subscription") {
+      if (routing.request.method === "GET")
+        return await WatchesOps.getSubscription(call, b, c);
+      if (routing.request.method === "PUT")
+        return await WatchesOps.putSubscription(call, b, c);
+      if (routing.request.method === "DELETE")
+        return await WatchesOps.deleteSubscription(call, b, c);
+      return notAllowed();
+    }
     if (tail.length === 1 && tail[0] === "collaborators")
       return await get(() => ReposOps.getCollaborators(call, b, c));
     // A collaborator's permission: …/collaborators/:username/permission, an agent's `owner/name`
