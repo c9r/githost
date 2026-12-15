@@ -4,6 +4,10 @@
 // in person's Tenant.
 
 import type * as Inbox from "../../src/inbox/inbox.ts";
+import {
+  DEVICES_FULL_MESSAGE,
+  PUSH_SERVICE_MESSAGE,
+} from "../../src/inbox/inbox.ts";
 import { ACCOUNTS, REPOS, type Fixture } from "./fixture.ts";
 
 const inbox = (as: keyof typeof ACCOUNTS) => ({
@@ -319,6 +323,58 @@ const INBOX_FIXTURES = {
     },
     match: ["deviceId", "name", "channel", "pushService", "quiet"],
   } satisfies Fixture<Inbox.DevicePut, Inbox.Device>,
+  aDeviceBeyondTheCapIsRefused: {
+    name: "a device beyond the cap is refused, readably",
+    method: "PUT",
+    route: "/devices/:deviceId",
+    path: "/devices/dev-11",
+    object: inbox("person"),
+    caller: { kind: "seal", as: "person" },
+    body: {
+      subscription: {
+        endpoint: "https://push.example.test/eleventh",
+        keys: { p256dh: "BPk", auth: "aGk" },
+      },
+      name: "Eleventh",
+      quiet: null,
+      renews: null,
+    },
+    status: 422,
+    answer: { type: "full", message: DEVICES_FULL_MESSAGE },
+    match: ["type", "message"],
+  } satisfies Fixture<Inbox.DevicePut, Inbox.Device>,
+  anEndpointAtNoKnownPushServiceIsRefused: {
+    name: "an endpoint at no known push service is refused",
+    method: "PUT",
+    route: "/devices/:deviceId",
+    path: "/devices/dev-2",
+    object: inbox("person"),
+    caller: { kind: "seal", as: "person" },
+    body: {
+      subscription: {
+        endpoint: "https://169.254.169.254/latest",
+        keys: { p256dh: "BPk", auth: "aGk" },
+      },
+      name: "Metadata",
+      quiet: null,
+      renews: null,
+    },
+    status: 422,
+    answer: { type: "push-service", message: PUSH_SERVICE_MESSAGE },
+    match: ["type", "message"],
+  } satisfies Fixture<Inbox.DevicePut, Inbox.Device>,
+  theOwnerSendsATestPush: {
+    name: "the owner sends a test push, and sees what the service answered",
+    method: "POST",
+    route: "/devices/:deviceId/test",
+    path: "/devices/dev-1/test",
+    object: inbox("person"),
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 200,
+    answer: { result: "sent" },
+    match: ["result"],
+  } satisfies Fixture<null, Inbox.DeviceTestAnswer>,
 };
 
 export { INBOX_FIXTURES };
