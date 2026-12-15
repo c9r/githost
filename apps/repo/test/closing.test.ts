@@ -521,9 +521,13 @@ describe("closes #n", () => {
         ).length,
         starts: calls.map((c) => c.start.length),
         hidden: calls.every((c) => c.hide.length === 1 && c.hide[0] === A),
+        left: access.context.sql.exec("SELECT id FROM issue_closing").toArray()
+          .length,
       };
     });
     expect(out.open).toBe(0);
+    // The old tip is a start the walk never reads: a short page drops it, and the range is done.
+    expect(out.left).toBe(0);
     expect(Math.max(...out.starts)).toBeLessThanOrEqual(256);
     expect(out.hidden).toBe(true);
   });
@@ -577,5 +581,44 @@ describe("closes #n", () => {
         .length;
     });
     expect(out).toBe(0);
+  });
+
+  it("tries a page again when the owner's login can't be read, rather than skip its qualified references", async () => {
+    const out = await withCollab(async (plain) => {
+      const n = issue(plain, "One");
+      const logged = withLog(
+        plain,
+        [commitOf(C, "closes acme/web#" + String(n))],
+        [],
+      );
+      let reads = 0;
+      const access: Repo.ContextAccess = {
+        ...logged,
+        context: {
+          ...logged.context,
+          ports: {
+            ...logged.context.ports,
+            directory: {
+              ...logged.context.ports.directory,
+              codeOwners: (...args) => {
+                reads += 1;
+                return reads === 1
+                  ? Promise.reject(new Error("directory down"))
+                  : logged.context.ports.directory.codeOwners(...args);
+              },
+            },
+          },
+        },
+      };
+      move(access, PERSON, "refs/heads/main", ZERO, A);
+      move(access, PERSON, "refs/heads/main", A, C);
+      await drain(access);
+      return {
+        reads,
+        state: IssuesSql.selectRow(access.context.sql, n)?.state,
+      };
+    });
+    expect(out.reads).toBe(2);
+    expect(out.state).toBe("closed");
   });
 });
