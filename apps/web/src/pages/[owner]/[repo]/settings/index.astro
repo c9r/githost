@@ -148,7 +148,7 @@ const url = cloneUrl(repo.url, Astro.url.origin);
                 <div class="set-row-main">
                   <p class="set-row-h">Delete this repository</p>
                   <p class="set-row-d">
-                    {deletable ? `Deleting removes ${fullName} for everyone at once. For 90 days it can be restored and its name stays taken; after that it's gone for good.` : "Acceptance repositories can't be deleted: the host's acceptance tests use them."}
+                    {deletable ? `Deleting removes ${fullName} for everyone at once. For 90 days it can be restored and its name stays taken; after that it's gone for good. ${gap("repo-restore", "Restoring it isn't offered here yet.")}` : "Acceptance repositories can't be deleted: the host's acceptance tests use them."}
                   </p>
                 </div>
                 {deletable && confirm !== "delete" && (
@@ -157,7 +157,7 @@ const url = cloneUrl(repo.url, Astro.url.origin);
               </div>
               {deletable && confirm === "delete" && (
                 <Confirm id="delete" title={`Delete ${fullName}?`} action={here} value="delete" confirm="Delete this repository" cancel={`${here}#danger`}>
-                  This deletes {fullName}, its branches, tags, pull requests, issues and runs. Clones elsewhere keep their copies. For 90 days it can be restored and its name stays taken; after that it's gone for good.
+                  This deletes {fullName}, its branches, tags, pull requests, issues and runs. Clones elsewhere keep their copies. For 90 days it can be restored and its name stays taken; after that it's gone for good. {gap("repo-restore", "Restoring it isn't offered here yet.")}
                   <Fragment slot="fields">
                     <div class="field">
                       <label for="verify">To confirm, type <strong class="mono">{fullName}</strong></label>
