@@ -2,15 +2,21 @@
 // restoreStart, restoreRows and restoreCommit. Staging lives in `_r_*` tables made at the start, so
 // no migration names them, and none of it is the repository's until the commit.
 //
-// The commit replaces the exported tables in place, in one transaction: each is emptied and the
-// staged rows go in by column name (a column this schema lacks is dropped; one the export lacks
-// takes its default). The repository's row keeps this repository's identity and takes the export's
-// settings. An export from an older githost restores when every migration it predates only changes
-// the schema; one that predates a migration rewriting rows is refused at the start, since its rows
-// would skip that rewrite (restorable()).
-import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
+// The commit carries the export forward as an upgrade would, in one transaction, as main's did. Each
+// aspect that owns an exported table is rebuilt: its tables dropped, its migrations applied up to
+// the export's version, the staged rows put in by column name (a column that schema lacks is
+// dropped; one the export lacks takes its default), then its later migrations applied over them,
+// the rewrites included. The aspects that own no exported table (the actor queue, replication's
+// outbox, stored, the export's own) aren't touched: they hold this repository's work in flight.
+// The repository's row keeps this repository's identity and takes the export's settings. Only an
+// export from a newer githost is refused (refusal()).
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+  SqlStorageValue,
+} from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
-import { appliedMigrations } from "@githost/lib/migrate";
+import { applyAspectMigrations, appliedMigrations } from "@githost/lib/migrate";
 import { PEOPLE, SEQUENCES, type IdKind } from "./export.ts";
 
 /** What a restore keeps of the manifest the client sent: what it checks and what it moves. */
@@ -129,14 +135,9 @@ function restorable(v: unknown, format: number): RestoreManifest | string {
   };
 }
 
-/** Whether a migration rewrites rows (not only the schema): a restore can't skip one of those. */
-function rewritesRows(m: Migration): boolean {
-  return !("sql" in m) || /\b(UPDATE|INSERT|DELETE|REPLACE)\b/i.test(m.sql);
-}
-
 /**
- * Why this repository can't take `m`, or undefined: its migrations are this githost's, or older
- * by schema changes only; and the repository is empty.
+ * Why this repository can't take `m`, or undefined: every migration it names is one this githost
+ * has (an older export is carried forward by the commit), and the repository is empty.
  */
 function refusal(
   sql: SqlStorage,
@@ -151,22 +152,6 @@ function refusal(
     return (
       "the export comes from a newer githost (migrations " +
       unknown.slice(0, 5).join(", ") +
-      ")"
-    );
-  const had = new Set(m.migrations);
-  const skipped = [...known.entries()].filter(
-    ([k, x]) => !had.has(k) && rewritesRows(x),
-  );
-  // An aspect the export lacks entirely had no rows to rewrite: its tables are empty here too.
-  const aspects = new Set(m.migrations.map((k) => k.split("/")[0]));
-  const rewritten = skipped.filter(([, x]) => aspects.has(x.aspect));
-  if (rewritten.length > 0)
-    return (
-      "the export predates migrations that rewrite rows (" +
-      rewritten
-        .slice(0, 5)
-        .map(([k]) => k)
-        .join(", ") +
       ")"
     );
   for (const t of ["refs", "packs", "issues", "releases"])
@@ -327,26 +312,80 @@ const REPO_SETTINGS = [
   "created_at",
 ];
 
+const CREATES =
+  /\bCREATE\s+(?:VIRTUAL\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`]?(\w+)|\bRENAME\s+TO\s+["`]?(\w+)/gi;
+
 /**
- * Move the staged rows into the live tables: the caller's transaction. Returns the rows restored.
- * Throws on a table this schema doesn't have: a release dropped it on purpose or this is a bug,
- * and restoring the rest quietly would be worse.
+ * Each table's aspect, by the migrations that make it (a CREATE TABLE or a RENAME TO), in the
+ * order they first appear. Comments are stripped first, so a table a comment names isn't claimed.
+ */
+function owners(list: readonly Migration[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const x of list) {
+    if (!("sql" in x)) continue;
+    const text = x.sql.replace(/--[^\n]*/g, "");
+    for (const match of text.matchAll(CREATES)) {
+      const t = match[1] ?? match[2];
+      if (t !== undefined && !out.has(t)) out.set(t, x.aspect);
+    }
+  }
+  return out;
+}
+
+/**
+ * Make the staged rows the repository's: the caller's transaction (nested transactions are
+ * savepoints). Returns the rows restored. Throws on an exported table no migration makes, or that
+ * doesn't exist at the export's versions: a bug, or a release that dropped it on purpose, and
+ * restoring the rest quietly would be worse.
  */
 function commit(
-  sql: SqlStorage,
+  storage: DurableObjectStorage,
   m: RestoreManifest,
   targetKey: string,
+  list: readonly Migration[],
 ): number {
+  const sql = storage.sql;
   const tables = m.tables
     .map((t) => t.name)
     .filter((t) => t !== PEOPLE && t !== SEQUENCES);
+  const owner = owners(list);
+  const rebuilt = new Set<string>();
+  for (const t of tables) {
+    const a = owner.get(t);
+    if (a === undefined)
+      throw new Error(`restore: no migration makes table ${t}`);
+    rebuilt.add(a);
+  }
+  // What stays this repository's: its identity, and its events' numbering.
+  const [identity] = sql
+    .exec<Record<string, SqlStorageValue>>("SELECT * FROM repo")
+    .toArray();
+  const lastEvent =
+    sql
+      .exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM repo_events")
+      .one().s ?? 0;
+  // The rebuilt aspects' tables, newest first (a table made later may name an earlier one).
+  for (const t of [...owner.keys()].reverse())
+    if (rebuilt.has(owner.get(t) ?? ""))
+      sql.exec(`DROP TABLE IF EXISTS ${q(t)}`);
+  sql.exec(
+    "DELETE FROM _migrations WHERE aspect IN (SELECT value FROM json_each(?))",
+    JSON.stringify([...rebuilt]),
+  );
+  const ours = list.filter((x) => rebuilt.has(x.aspect));
+  const had = new Set(m.migrations);
+  applyAspectMigrations(
+    storage,
+    ours.filter((x) => had.has(x.aspect + "/" + String(x.version))),
+  );
   const have = new Map<string, Set<string>>();
   for (const t of tables) {
     const cols = columnsOf(sql, t);
     if (cols.length === 0)
-      throw new Error(`restore: table ${t} doesn't exist here`);
+      throw new Error(
+        `restore: table ${t} doesn't exist at the export's migrations`,
+      );
     have.set(t, new Set(cols));
-    if (t !== "repo") sql.exec(`DELETE FROM ${q(t)}`);
   }
   let n = 0;
   for (const r of sql
@@ -380,13 +419,6 @@ function commit(
     const use = cols
       .map((c, i) => [c, i] as const)
       .filter(([c]) => known.has(c));
-    if (r.tbl === "repo") {
-      for (const [c, i] of use)
-        if (REPO_SETTINGS.includes(c))
-          sql.exec(`UPDATE repo SET ${q(c)} = ?`, decode(vals[i]));
-      n++;
-      continue;
-    }
     if (use.length === 0) continue;
     sql.exec(
       `INSERT OR REPLACE INTO ${q(r.tbl)} (${use.map(([c]) => q(c)).join(", ")}) VALUES (${use.map(() => "?").join(", ")})`,
@@ -394,6 +426,34 @@ function commit(
     );
     n++;
   }
+  // The migrations the export predates, over its rows: the upgrade path.
+  applyAspectMigrations(storage, ours);
+  // The repository's identity back: everything but the settings it took from the export.
+  if (identity !== undefined) {
+    const cols = new Set(columnsOf(sql, "repo"));
+    const keep = Object.entries(identity).filter(
+      ([c]) => cols.has(c) && !REPO_SETTINGS.includes(c),
+    );
+    if (sql.exec("SELECT 1 FROM repo").toArray().length === 0)
+      sql.exec(
+        `INSERT INTO repo (${keep.map(([c]) => q(c)).join(", ")}) VALUES (${keep.map(() => "?").join(", ")})`,
+        ...keep.map(([, v]) => v),
+      );
+    else
+      sql.exec(
+        `UPDATE repo SET ${keep.map(([c]) => q(c) + " = ?").join(", ")}`,
+        ...keep.map(([, v]) => v),
+      );
+  }
+  // Event numbers climb past any this repository recorded already.
+  sql.exec(
+    "UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'repo_events'",
+    lastEvent,
+  );
+  sql.exec(
+    "INSERT INTO sqlite_sequence (name, seq) SELECT 'repo_events', ? WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'repo_events')",
+    lastEvent,
+  );
   // Packs under this repository's key, as the objects were uploaded.
   const rekey = (k: string): string => targetKey + k.slice(k.indexOf("/"));
   for (const p of sql
