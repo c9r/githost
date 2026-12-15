@@ -42,7 +42,7 @@ import { isNamed, statusOf } from "./crossed";
 import { graphqlHttp } from "./api/graphql";
 import { authorize, chargeDeferred } from "./auth/authorize";
 import { browserDownload } from "./releases/routes";
-import { isStrict, MAX_REQUEST_BODY } from "./limits";
+import { MAX_REQUEST_BODY } from "./limits";
 import { budgeted, newBudget, runWith } from "./budget";
 import { consume, MAX_BATCH as SEARCH_BATCH } from "./search/consumer";
 import { billingRoutes } from "./billing/billing-service";
@@ -101,6 +101,7 @@ import { BOOKMARK_HEADER, bookmark, withReads, writes } from "./d1";
 import { sweepDirectory } from "./directory/sweep";
 import { mcp } from "./mcp/mcp";
 import { isOAuthPath, oauth } from "./oauth/oauth";
+import { ENGINE_RETRY_AFTER_S, engineHealth, engineNotUp } from "./engine-up";
 export { Engine, EngineEgress } from "./container";
 export { Runner, RunnerEgress } from "./ci/runner";
 
@@ -359,7 +360,16 @@ function limited(
 async function route(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
-  if (path === "/healthz") return new Response(`ok ${env.RUN_ID ?? ""}\n`);
+  if (path === "/healthz") {
+    // Not ready while the local engine isn't up: nothing that needs it would work (engine-up.ts).
+    const engine = await engineHealth(env, fetch);
+    if (engine !== null)
+      return new Response(`not ready ${env.RUN_ID ?? ""}: ${engine}\n`, {
+        status: 503,
+        headers: { "retry-after": String(ENGINE_RETRY_AFTER_S) },
+      });
+    return new Response(`ok ${env.RUN_ID ?? ""}\n`);
+  }
   // Release assets' browser_download_url (before /acceptance/: acceptance repos' owner is `acceptance`).
   if (path.includes("/releases/download/")) {
     const dl = await browserDownload(req, env, url);
@@ -592,10 +602,7 @@ const handler = {
       !/^\/(internal|acceptance)\//.test(path) && !GIT_PATH.test(path);
     const budget = newBudget(bounded ? "enforce" : rawEnv.SUBREQUEST_BUDGET);
     budget.label = `${req.method} ${new URL(req.url).pathname}`;
-    if (
-      isStrict(rawEnv) &&
-      Number(req.headers.get("content-length") ?? 0) > MAX_REQUEST_BODY
-    )
+    if (Number(req.headers.get("content-length") ?? 0) > MAX_REQUEST_BODY)
       return new Response(`request body exceeds ${MAX_REQUEST_BODY} bytes\n`, {
         status: 413,
       });
@@ -616,6 +623,7 @@ const handler = {
       // By name: one thrown in a Durable Object arrives through its stub without its class.
       if (isNamed(e, "BodyTooLarge"))
         return new Response(`${e.message}\n`, { status: 502 });
+      if (isNamed(e, "EngineNotUp")) return engineNotUp(e);
       // A store's refusal is returned as a value; one a method forgot to catch still answers its own status.
       // The directory's schema is behind this code (a deploy whose migrations haven't run): the
       // write changed nothing, and it can be retried once they have (src/d1.ts).

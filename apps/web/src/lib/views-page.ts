@@ -26,11 +26,13 @@ export type Arrangement = {
   fields: string[] | null;
   /** The board's columns left out, by state value. */
   hide: string[];
+  /** The board's card fields hidden. */
+  cardHide: string[];
   filters: { q: string };
 };
 
 /** A setting the URL changed: the dot's words. */
-export type Change = "layout" | "group" | "sort" | "fields" | "hide" | "query";
+export type Change = "layout" | "group" | "sort" | "fields" | "hide" | "cardhide" | "query";
 
 /** `sort=` as the URL writes it (table-fields.ts's sortParam): "" for priority. */
 const sortText = (s: Arrangement["sort"]) =>
@@ -43,6 +45,7 @@ const OVERRIDES = [
   "sort",
   "fields",
   "hide",
+  "cardhide",
   "q",
   "lanes",
   "by",
@@ -88,6 +91,8 @@ export function savedParams(v: SavedView): URLSearchParams {
     p.set("fields", v.fields.join(","));
   if (v.hide !== undefined && v.hide.length > 0)
     p.set("hide", v.hide.join(","));
+  if (v.cardhide !== undefined && v.cardhide.length > 0)
+    p.set("cardhide", v.cardhide.join(","));
   if (v.query !== "") p.set("q", v.query);
   return p;
 }
@@ -117,9 +122,18 @@ const settings = (a: Arrangement) => ({
   sort: sortText(a.sort),
   fields: a.fields?.join(",") ?? "",
   hide: a.hide.join(","),
+  cardhide: a.cardHide.join(","),
   q: a.filters.q.trim(),
 });
-const KEYS = ["layout", "group", "sort", "fields", "hide", "q"] as const;
+const KEYS = [
+  "layout",
+  "group",
+  "sort",
+  "fields",
+  "hide",
+  "cardhide",
+  "q",
+] as const;
 
 /**
  * The URL for an arrangement, as overrides on top of a saved view: `view=<slug>` (left out for
@@ -183,6 +197,7 @@ export function settingsToSave(
     out.sort = view.sort;
   if (a.fields !== null) out.fields = a.fields;
   if (a.hide.length > 0) out.hide = a.hide;
+  if (a.cardHide.length > 0) out.cardhide = a.cardHide;
   if (view.zoom !== undefined) out.zoom = view.zoom;
   return out;
 }

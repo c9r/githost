@@ -107,6 +107,7 @@ const live = r.sessions.filter((s) => s.state !== "ended");
         </ul>
       )}
     </div>
+    {r.jobsTruncated && <p class="muted rv-small">The newest {r.jobs.length} jobs; older ones aren't listed here.</p>}
   </section>
 
   <section id="danger" class="set-sec" aria-labelledby="rv-danger-h">

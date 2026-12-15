@@ -385,6 +385,8 @@ export interface BranchRow {
 export interface Branches {
   default: string | null;
   total: number;
+  /** "committed": latest commit first; "name": by name, past 1,000 (each tip's commit isn't read). */
+  order?: "committed" | "name" | undefined;
   page: number;
   perPage: number;
   branches: BranchRow[];
@@ -429,6 +431,8 @@ export interface TagRow {
 }
 export interface Tags {
   total: number;
+  /** "committed": latest commit first; "name": by name, past 1,000 (each tip's commit isn't read). */
+  order?: "committed" | "name" | undefined;
   page: number;
   perPage: number;
   tags: TagRow[];
@@ -1661,6 +1665,25 @@ export function api(
       ),
 
     repos: () => call<RepoSummary[]>("GET", "/repos"),
+    /**
+     * A page of the repositories the caller can see, by name (500 a page), from after `after`;
+     * `next` is the next page's `after`, null on the last. One call.
+     */
+    reposPage: async (
+      after?: string,
+    ): Promise<{ items: RepoSummary[]; next: string | null }> => {
+      const { data, headers } = await send<RepoSummary[] | null>(
+        "GET",
+        "/repos",
+        after !== undefined && after !== "" ? { after } : {},
+      );
+      const m = /<([^>]*)>; rel="next"/.exec(headers.get("link") ?? "");
+      const next =
+        m !== null
+          ? new URL(m[1]!, "http://x").searchParams.get("after")
+          : null;
+      return { items: data ?? [], next };
+    },
     /** Code search (`GET /api/v3/search/code`), with text matches. */
     searchCode: (q: { q: string; page?: number; per_page?: number }) =>
       call<CodeSearch>(
@@ -2072,6 +2095,29 @@ export function api(
     /** Who works in the viewer's space, or with `org` in that org's (its members only). */
     agents: (org?: string) =>
       call<Principal[]>("GET", "/agents", given(org) ? { org } : undefined),
+    /**
+     * A page of the identities the caller can see (or an org's), from after `after`; `next` is the
+     * next page's `after`, null on the last. One call.
+     */
+    agentsPage: async (
+      org?: string,
+      after?: string,
+    ): Promise<{ items: Principal[]; next: string | null }> => {
+      const { data, headers } = await send<Principal[] | null>(
+        "GET",
+        "/agents",
+        {
+          ...(given(org) ? { org } : {}),
+          ...(after !== undefined && after !== "" ? { after } : {}),
+        },
+      );
+      const m = /<([^>]*)>; rel="next"/.exec(headers.get("link") ?? "");
+      const next =
+        m !== null
+          ? new URL(m[1]!, "http://x").searchParams.get("after")
+          : null;
+      return { items: data ?? [], next };
+    },
     /** Rotate: a new token, the old one and every session end at once (admin, or oneself). */
     rotateToken: (name: string) =>
       call<{ name: string; token: string }>(

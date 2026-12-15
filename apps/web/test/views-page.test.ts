@@ -64,6 +64,7 @@ const arr = (p: URLSearchParams): Arrangement => {
     },
     fields: (p.get("fields") ?? "") !== "" ? p.get("fields")!.split(",") : null,
     hide: (p.get("hide") ?? "") !== "" ? p.get("hide")!.split(",") : [],
+    cardHide: (p.get("cardhide") ?? "") !== "" ? p.get("cardhide")!.split(",") : [],
     filters: { q: (p.get("q") ?? "").trim() },
   };
 };
@@ -210,5 +211,8 @@ void test("a view carries its hidden columns and its table's fields, and showing
   ]);
   const kept = settingsToSave(v, now);
   assert.equal(kept.hide, undefined);
+  const cards = arr(mergedParams(v, P("view=triage&cardhide=labels,assignees")));
+  assert.deepEqual(changes(saved, cards), ["cardhide"]);
+  assert.deepEqual(settingsToSave(v, cards).cardhide, ["labels", "assignees"]);
   assert.deepEqual(kept.fields, ["title", "labels"]);
 });

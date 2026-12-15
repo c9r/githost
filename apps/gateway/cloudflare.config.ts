@@ -47,7 +47,6 @@ const LOCAL_VARS: Readonly<Record<string, string>> = {
   RUNNER_URL: "",
   RUN_ID: "local",
   PUBLIC_ORIGIN: "http://127.0.0.1:8787",
-  STRICT: "0",
   DEV_CLOCK: "0",
   AUDIT: "0",
   SUBREQUEST_BUDGET: "enforce",

@@ -27,7 +27,7 @@ import QueryBox from "./QueryBox.astro";
 import Unset from "./Unset.astro";
 import { nested } from "../../lib/nest";
 import { titleOf } from "../../lib/board-order";
-import { filtering, shortcutsOf, shownFields, type BoardPage, type Group, type Lanes } from "../../lib/board-page";
+import { CARD_FIELDS, filtering, shortcutsOf, shownFields, type BoardPage, type Group, type Lanes } from "../../lib/board-page";
 import { FIELDS, fieldOf, sortWords, type FieldKey } from "../../lib/table-fields";
 import { blobPath, repoPath, treePath } from "../../lib/format";
 import { recordPath, shortRef } from "../../lib/record";
@@ -145,6 +145,12 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
               <>
                 <p class="pj-sec">Swimlanes</p>
                 <ul class="menu-list">{LANES.map(([v, l]) => <li><a href={p.href({ lanes: v })} aria-current={a.lanes === v ? "true" : undefined}><Icon name="check" class="pj-check" />{l}</a></li>)}</ul>
+                <p class="pj-sec">Card fields</p>
+                <ul class="menu-list">{CARD_FIELDS.map(([k, l]) => {
+                  const off = a.cardHide.includes(k);
+                  const byLane = (k === "parent" && a.lanes === "parent") || (k === "project" && a.lanes === "project");
+                  return <li><a href={p.href({ cardHide: off ? a.cardHide.filter((x) => x !== k) : [...a.cardHide, k] })} aria-current={off ? undefined : "true"}><Icon name="check" class="pj-check" />{l}<span class="sr-only">{off ? ", hidden; choose to show" : ", shown; choose to hide"}</span>{byLane && <span class="pj-by small">its lane says it</span>}</a></li>;
+                })}</ul>
               </>
             )}
           </Menu>
@@ -219,7 +225,7 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
         ) : list ? (
           <BoardTable repo={name} board={board} group={a.group} sort={a.sort} fields={shown} href={p.href} steer={steer} file={p.canSteer ? { project } : undefined} />
         ) : (
-          <BoardColumns repo={name} board={board} base={p.base} me={p.me} lanes={a.lanes} steer={steer} file={p.canSteer ? { project } : undefined} more={(s) => p.href({ view: "list" }) + (s !== null ? `#${encodeURIComponent(s)}` : "")} edit={p.canColumns && a.lanes === "none" ? { action: p.action, open: p.columnForm } : undefined} hide={{ hidden: a.hide, href: (hide) => p.href({ hide }) }} />
+          <BoardColumns repo={name} board={board} base={p.base} me={p.me} lanes={a.lanes} cardHide={a.cardHide} steer={steer} file={p.canSteer ? { project } : undefined} more={(s) => p.href({ view: "list" }) + (s !== null ? `#${encodeURIComponent(s)}` : "")} edit={p.canColumns && a.lanes === "none" ? { action: p.action, open: p.columnForm } : undefined} hide={{ hidden: a.hide, href: (hide) => p.href({ hide }) }} />
         )}
         {p.canSteer && <BoardDrag />}
       </>
@@ -259,6 +265,7 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
   /* Display's icon, words and caret on one middle. */
   .pj-disp-in { display: inline-flex; align-items: center; gap: var(--space-1); }
   :global(.pj-display) { display: inline-flex; align-items: center; }
+  :global(.pj-display-panel .pj-by) { margin-inline-start: auto; padding-inline-start: var(--space-3); color: var(--fg-muted); }
   :global(.pj-display-panel .pj-dir) { color: var(--fg-muted); }
   /* Display's sections: one heading style, a rule above each after the first. */
   :global(.pj-display-panel .pj-sec) { margin: 0; padding: var(--space-2) var(--space-4) var(--space-1); font-size: var(--text-xs, 0.75rem); font-weight: var(--fw-semibold); color: var(--fg-muted); }

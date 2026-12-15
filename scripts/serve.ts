@@ -1,7 +1,7 @@
 // `pnpm acceptance:serve`: build, start the engine and the CI runner on loopback, start the gateway and
 // the web UI in one Miniflare (scripts/workers.ts) on 127.0.0.1:$PORT, and print a line containing
 // "ready" once it accepts requests. Nothing stands in front of workerd: the request-body cap is the
-// gateway's own (STRICT=1, apps/gateway/src/limits.ts), and gh's local hosts are a Worker of serve's
+// gateway's own (apps/gateway/src/limits.ts), and gh's local hosts are a Worker of serve's
 // own beside it (scripts/gh-local.ts).
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token),
@@ -439,7 +439,6 @@ function gatewayText(): Record<string, string> {
     ["RUNNER_URL", runnerUrl ?? ""],
     ["RUN_ID", runId],
     ["PUBLIC_ORIGIN", process.env.PUBLIC_ORIGIN ?? `http://127.0.0.1:${port}`],
-    ["STRICT", process.env.STRICT ?? "0"],
     // Demo seeding only (scripts/ui-shots.ts): lets PUT /api/dev/clock set the time (apps/gateway/src/devclock.ts).
     ["DEV_CLOCK", process.env.GITHOST_DEV_CLOCK === "1" ? "1" : "0"],
     // test:api's subrequest audit: queue invocations log their subrequests (apps/gateway/src/index.ts).

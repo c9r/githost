@@ -1154,15 +1154,14 @@ export class PullRequestNode extends Conversation {
     }
     return conn;
   }
+  /** Each reviewer's latest non-comment review, read over all the reviews (pulls/store.ts latestVerdicts). */
   async latestReviews(a: PageArgs) {
-    const items = (await this.loadPage()).reviews;
-    const latest = new Map<string, ReviewJson>();
-    for (const r of items)
-      // userJson gives a user only with a login.
-      if (r.user !== null && r.state !== "COMMENTED")
-        latest.set(r.user.login.toLowerCase(), r);
+    const items = (await this.loadPage()).latestReviews;
     return sliceConnection(
-      [...latest.values()].map((j) => new ReviewNode(this.ctx, this.scope, j)),
+      // userJson gives a user only with a login.
+      items
+        .filter((r) => r.user !== null)
+        .map((j) => new ReviewNode(this.ctx, this.scope, j)),
       a,
     );
   }

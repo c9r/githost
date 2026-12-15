@@ -5,7 +5,7 @@
 //
 //   PORT=8787 ACCEPTANCE_TOKEN=... node tests/battery/run.ts
 //   [PORT=<port>] [ACCEPTANCE_TOKEN=...] node tests/battery/run.ts --serve   (a free port unless PORT)
-//   BATTERY_URL=https://staging.example.com ACCEPTANCE_TOKEN=... BATTERY_STRICT=1 node tests/battery/run.ts
+//   BATTERY_URL=https://staging.example.com ACCEPTANCE_TOKEN=... node tests/battery/run.ts
 //     (a deployed instance, as docs/selfhost/index.md's staging check runs it)
 //
 // --serve starts `pnpm acceptance:serve` from the repo root, waits for a line
@@ -70,9 +70,6 @@ const REPO_ROOT = path.resolve(
 );
 const KEEP = process.env.BATTERY_KEEP === "1";
 const SKIP_LARGE = process.env.BATTERY_SKIP_LARGE === "1";
-// Strict: the server enforces production's 100 MB request cap (STRICT=1), so the single large
-// push is skipped; the large repository still arrives, through the imports API.
-const STRICT = process.env.BATTERY_STRICT === "1";
 // The large repository is generated once (gc --aggressive takes minutes) and cached here,
 // keyed by the generator's version; each run clones it --bare into its own temp dir.
 const CACHE = process.env.BATTERY_CACHE ?? path.join(tmpdir(), "battery-cache");
@@ -131,7 +128,7 @@ interface Shas {
 interface State {
   agents: { writer?: Agent; reader?: Agent; outsider?: Agent };
   conc: Agent[];
-  repos: { main?: Repo; conc?: Repo; large?: Repo; dups?: Repo; many?: Repo };
+  repos: { main?: Repo; conc?: Repo; dups?: Repo; many?: Repo };
   mainShas: Shas | null;
   large?: { src: string; gen: Gen };
 }
@@ -567,17 +564,13 @@ async function setup(S: State) {
     expect(S.conc.length === CONC, `made ${S.conc.length} of ${CONC}`);
   });
 
-  await check("admin: create repos main, conc, large with grants", async () => {
+  await check("admin: create repos main, conc with grants", async () => {
     S.repos.main = await createRepo("main", {
       writers: [need(S.agents.writer, "writer agent").name],
       readers: [need(S.agents.reader, "reader agent").name],
     });
     S.repos.conc = await createRepo("conc", {
       writers: S.conc.map((a) => a.name),
-      readers: [],
-    });
-    S.repos.large = await createRepo("large", {
-      writers: [need(S.agents.writer, "writer agent").name],
       readers: [],
     });
   });
@@ -1481,11 +1474,7 @@ async function largePhase(S: State, tmp: string) {
     info("large repo skipped (BATTERY_SKIP_LARGE=1)");
     return;
   }
-  const repo = need(S.repos.large, "large repo");
-  const w = need(S.agents.writer, "writer agent");
-  const wUrl = authUrl(repo.url, w.name, w.token);
   const src = path.join(tmp, "large", "src");
-  const clone = path.join(tmp, "large", "clone");
   const made = need(
     await check(
       "large: the owner-shaped repo (3,000 commits, deep deltas), generated once and cached",
@@ -1497,51 +1486,11 @@ async function largePhase(S: State, tmp: string) {
   // As the outside battery does: a bare clone of the cached repo, made before the clock starts.
   await gitOk(["clone", "-q", "--bare", made.dir, src], { timeout: LONG });
   S.large = { src, gen };
-  const mb = gen.mb.toFixed(0);
-  if (STRICT) {
-    info(
-      "single large push skipped (BATTERY_STRICT=1: over the 100 MB request cap); see the import phase",
-    );
-    return;
-  }
-
-  await check(
-    `large: push ${mb} MiB, ${gen.commits} commits, ${gen.objects} objects (timed)`,
-    async () => {
-      const t0 = performance.now();
-      await gitOk(["push", "-q", wUrl, "main"], { cwd: src, timeout: LONG });
-      const s = (performance.now() - t0) / 1000;
-      info(`large push: ${s.toFixed(1)} s, ${(gen.mb / s).toFixed(1)} MiB/s`);
-    },
+  // The host refuses a request over 100 MB, locally as in production (a Free or Pro zone's cap),
+  // and this repository is larger: it arrives through the imports API (importPhase), in parts.
+  info(
+    `large repo: ${gen.mb.toFixed(0)} MiB, over the 100 MB request cap, so it arrives through the import phase`,
   );
-
-  await check("large: log has one attributed ref update for main", async () => {
-    expectJson(
-      normLog(await getLog(repo.name)),
-      [[w.name, "refs/heads/main", Z, gen.head]],
-      "log",
-    );
-  });
-
-  await check(`large: full clone of ${mb} MB (timed)`, async () => {
-    const t0 = performance.now();
-    await gitOk(["clone", "-q", wUrl, clone], { timeout: LONG });
-    const s = (performance.now() - t0) / 1000;
-    info(`large clone: ${s.toFixed(1)} s, ${(gen.mb / s).toFixed(1)} MB/s`);
-  });
-
-  await check("large: git fsck the clone", () =>
-    gitOk(["fsck", "--full"], { cwd: clone, timeout: LONG }),
-  );
-
-  await check("large: clone matches the pushed commit and tree", async () => {
-    expectEq(await rev(clone, "origin/main"), gen.head, "commit");
-    expectEq(
-      await rev(clone, "origin/main^{tree}"),
-      await rev(src, "HEAD^{tree}"),
-      "tree",
-    );
-  });
 }
 
 // ---------------------------------------------------------------- main
