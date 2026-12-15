@@ -45,7 +45,7 @@ function uploadTable(): string[] {
 void test("every upload file meets its platform's rules", () => {
   for (const u of UPLOADS) {
     const { width, height } = png(u.file);
-    // The icon is opaque to every edge; the floating drawing is clear in its bottom corners, where nothing is drawn.
+    // The icon is opaque to every edge; the bare drawing is clear in its bottom corners, where nothing is drawn.
     const { data } = PNGImage.sync.read(read(u.file));
     const alphaAt = (x: number, y: number) => data[(y * width + x) * 4 + 3];
     if (u.drawing === "icon")

@@ -131,9 +131,7 @@ for (const u of UPLOADS) {
   const svg =
     u.drawing === "icon"
       ? gCritter("night", u.width, { ground: "square" })
-      : u.drawing === "bare"
-        ? gCritter("night", u.width, { ground: "none" })
-        : safe(u.width, false);
+      : gCritter("night", u.width, { ground: "none" });
   write(
     u.file,
     new Resvg(svg, { fitTo: { mode: "width", value: u.width } })
