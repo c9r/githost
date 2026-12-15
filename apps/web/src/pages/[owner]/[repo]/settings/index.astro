@@ -1,9 +1,10 @@
 ---
-// Repository settings, general: read-only facts (what the API says), and GitHub's Danger zone:
-// "Delete this repository" behind the Confirm pattern (?confirm=delete), where the viewer types
-// owner/name. Shown only to who may change settings; the Danger zone only to who may administer
-// it (lib/can.ts). Acceptance repositories can't be deleted (the API answers 422). The Danger zone
-// also changes visibility (?confirm=visibility; PATCH), except for acceptance's, which stay private.
+// Repository settings, general: read-only facts, and GitHub's Danger zone: "Delete this
+// repository" behind the Confirm pattern (?confirm=delete), where the viewer types owner/name.
+// Shown only to who may change settings; the Danger zone only to who may administer it
+// (lib/can.ts). On the Repo object with the viewer's seal (lib/repo/settings.ts), which decides
+// who may. The acceptance org's repositories stay private and undeleted here, as on main: the
+// acceptance battery uses them. The Danger zone also changes visibility (?confirm=visibility).
 import CloneUrl from "../../../../components/CloneUrl.astro";
 import Button from "../../../../components/Button.astro";
 import Confirm from "../../../../components/Confirm.astro";
@@ -12,22 +13,26 @@ import Label from "../../../../components/Label.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Ref from "../../../../components/Ref.astro";
 import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
-import { ApiError } from "../../../../lib/api";
+import { HttpError } from "@githost/lib/http-error";
 import { viewerCan } from "../../../../lib/can";
 import { cloneUrl, reposPath, repoSettingsPath, repoParam } from "../../../../lib/format";
-import { flash, load } from "../../../../lib/page";
-import { loadAbout, setAbout, setVisibility } from "../../../../lib/access";
+import { flash } from "../../../../lib/page";
+import { repoPage } from "../../../../lib/repo/page";
+import { deleteRepository, editAbout, setVisibility, settingsBranches } from "../../../../lib/repo/settings";
 
-const name = repoParam(Astro.params);
-const { api } = Astro.locals;
-const repo = await load(Astro, () => api.repo(name));
-if (repo instanceof Response) return repo;
+const found = await repoPage(Astro, repoParam(Astro.params));
+if (found instanceof Response) return found;
+const { services } = Astro.locals;
+const repo = found.detail;
+const name = repo.name;
 if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
 const here = repoSettingsPath(name);
 const fullName = repo.full_name ?? `acceptance/${repo.name}`;
 const canDelete = viewerCan(repo, "administration:write");
 const deletable = (repo.owner ?? "acceptance") !== "acceptance";
-const visibility = (repo as { visibility?: string }).visibility === "public" ? "public" : "private";
+// Where a deleted repository is restored: its owner's settings, Repositories (an org's, by its owners).
+const restoreWhere = found.view.repo.ownerId === services.viewerId ? "Settings › Repositories" : `${repo.owner ?? "its owner"}'s settings, under Deleted repositories`;
+const visibility = repo.visibility === "public" ? "public" : "private";
 const other = visibility === "public" ? "private" : "public";
 const canEdit = viewerCan(repo, "members:admin");
 
@@ -37,31 +42,32 @@ if (Astro.request.method === "POST" && canDelete) {
     const description = String(form.get("description") ?? "").trim();
     const branch = String(form.get("default_branch") ?? "").trim().replace(/^refs\/heads\//, "");
     try {
-      await setAbout(api, name, { description: description || null, ...(branch ? { default_branch: branch } : {}) });
+      await editAbout(services, { repoId: found.repoId, defaultBranch: found.view.repo.defaultBranch }, { description: description === "" ? null : description, defaultBranch: branch === "" ? null : branch });
       return Astro.redirect(`${here}?${new URLSearchParams({ done: "Saved." })}`, 303);
     } catch (e) {
-      if (!(e instanceof ApiError) || e.status >= 500) throw e;
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
       return Astro.redirect(`${here}?${new URLSearchParams({ failed: e.status === 422 && branch ? `${branch} isn't a branch of ${fullName}: push it first.` : `That didn't work: ${e.message}.` })}`, 303);
     }
   }
   if (form.get("action") === "visibility" && deletable) {
     try {
-      await setVisibility(api, name, other);
+      await setVisibility(services, found.repoId, other);
       return Astro.redirect(`${here}?${new URLSearchParams({ done: `${fullName} is now ${other}.` })}#danger`, 303);
     } catch (e) {
-      if (!(e instanceof ApiError) || e.status >= 500) throw e;
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
       return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}#danger`, 303);
     }
   }
-  if (form.get("action") === "delete") {
+  if (form.get("action") === "delete" && deletable) {
     if (String(form.get("verify") ?? "").trim() !== fullName) {
       return Astro.redirect(`${here}?${new URLSearchParams({ confirm: "delete", failed: `Type ${fullName} exactly to confirm. Nothing was deleted.` })}#danger`, 303);
     }
     try {
-      await api.deleteRepo(name);
-      return Astro.redirect(`${reposPath()}?${new URLSearchParams({ done: `${fullName} is deleted. Its name is free again.` })}`, 303);
+      await deleteRepository(services, found.repoId);
+      // Restorable by its owner for 90 days, from their settings' Repositories.
+      return Astro.redirect(`${reposPath()}?${new URLSearchParams({ done: `${fullName} is deleted. For 90 days it can be restored from ${restoreWhere}, and its name stays taken.` })}`, 303);
     } catch (e) {
-      if (!(e instanceof ApiError) || (e.status >= 500 && e.status !== 503)) throw e;
+      if (!(e instanceof HttpError) || (e.status >= 500 && e.status !== 503)) throw e;
       const why =
         e.status === 503
           ? "It couldn't be deleted just now, and nothing was removed: it's all still here. Try again in a minute."
@@ -72,8 +78,8 @@ if (Astro.request.method === "POST" && canDelete) {
     }
   }
 }
-const [about, refs] = await Promise.all([loadAbout(api, name), canEdit ? api.refs(name) : Promise.resolve([])]);
-const branches = refs.filter((r) => r.name.startsWith("refs/heads/")).slice(0, 100).map((r) => r.name.slice("refs/heads/".length));
+const about = { description: found.view.repo.description, defaultBranch: found.view.empty ? null : found.view.repo.defaultBranch };
+const branches = canEdit && !found.view.empty ? await settingsBranches(services, found.repoId) : [];
 const confirm = Astro.url.searchParams.get("confirm");
 const note = flash(Astro.url);
 const url = cloneUrl(repo.url, Astro.url.origin);
@@ -143,7 +149,7 @@ const url = cloneUrl(repo.url, Astro.url.origin);
                 <div class="set-row-main">
                   <p class="set-row-h">Delete this repository</p>
                   <p class="set-row-d">
-                    {deletable ? "There is no going back. Its name is free at once; its contents are removed after 15 minutes." : "Acceptance repositories can't be deleted: the host's acceptance tests use them."}
+                    {deletable ? `Deleting removes ${fullName} for everyone at once. For 90 days it can be restored and its name stays taken; after that it's gone for good. It's restored from ${restoreWhere}.` : "Acceptance repositories can't be deleted: the host's acceptance tests use them."}
                   </p>
                 </div>
                 {deletable && confirm !== "delete" && (
@@ -152,7 +158,7 @@ const url = cloneUrl(repo.url, Astro.url.origin);
               </div>
               {deletable && confirm === "delete" && (
                 <Confirm id="delete" title={`Delete ${fullName}?`} action={here} value="delete" confirm="Delete this repository" cancel={`${here}#danger`}>
-                  This deletes {fullName}, its branches, tags, pull requests, issues and runs. Clones elsewhere keep their copies. It can't be undone.
+                  This deletes {fullName}, its branches, tags, pull requests, issues and runs. Clones elsewhere keep their copies. For 90 days it can be restored and its name stays taken; after that it's gone for good. It's restored from {restoreWhere}.
                   <Fragment slot="fields">
                     <div class="field">
                       <label for="verify">To confirm, type <strong class="mono">{fullName}</strong></label>

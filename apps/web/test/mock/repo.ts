@@ -544,8 +544,11 @@ export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     // The merged reads: atlas is the one repository the viewer reads; search matches its name.
+    // Its page after `c1.more` is empty, with two sources (accounts) left out past the reads' 16.
     if (request.method === "GET" && url.pathname === "/reads/repos")
-      return json({ repos: [atlasEntry], cursor: null });
+      return url.searchParams.get("cursor") === "c1.more"
+        ? json({ repos: [], cursor: null, omitted: 2 })
+        : json({ repos: [atlasEntry], cursor: null });
     if (request.method === "GET" && url.pathname === "/reads/search") {
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
       return json({
@@ -834,6 +837,56 @@ function listed<T>(
 }
 
 /** empty-repo's object: its view, and empty lists. */
+/**
+ * ada's own notes (10): the repository her settings change and delete. Its view, a PATCH answering
+ * the row as edited, a DELETE, and its one branch.
+ */
+function notesRepo(request: Request): Response {
+  if (request.headers.get("authorization") === null)
+    return json({ type: "not-found", message: "Not Found" }, 404);
+  const url = new URL(request.url);
+  const row = {
+    repoId: 10,
+    ownerId: 101,
+    tenantId: 101,
+    name: "notes",
+    description: "ada's notes.",
+    homepage: null,
+    visibility: "private",
+    defaultBranch: "main",
+    state: "live",
+    generation: 0,
+    parentId: null,
+    settings: {},
+    version: "1",
+    createdAt: now - 72 * H,
+    updatedAt: now - 72 * H,
+    pushedAt: now - 72 * H,
+  };
+  if (url.pathname === "/" && request.method === "GET")
+    return json({
+      repo: row,
+      permission: "admin",
+      empty: false,
+      protectedRefs: [],
+      openPulls: 0,
+    });
+  if (url.pathname === "/" && request.method === "PATCH") return json(row);
+  if (url.pathname === "/" && request.method === "DELETE")
+    return new Response(null, { status: 204 });
+  if (url.pathname === "/refs") {
+    const prefix = url.searchParams.get("prefix") ?? "";
+    const main = { name: "refs/heads/main", oid: "d".repeat(40), peeled: null };
+    return json({
+      items: main.name.startsWith(prefix) ? [main] : [],
+      next: null,
+    });
+  }
+  if (url.pathname === "/issues" || url.pathname === "/pulls")
+    return json({ items: [], next: null, counts: { open: 0, closed: 0 } });
+  return json({ type: "not-found", message: "Not Found" }, 404);
+}
+
 function emptyRepo(request: Request): Response {
   if (request.headers.get("authorization") === null)
     return json({ type: "not-found", message: "Not Found" }, 404);
@@ -924,6 +977,18 @@ const ciRuns = [
     startedAt: now - H,
   }),
   ciRun(11, {}),
+  // A fork's pull request by someone who can't write here: held for a writer's approval.
+  ciRun(13, {
+    title: "Fix the docs link",
+    event: "pull_request",
+    headBranch: "fix-docs",
+    actor: ciAda,
+    triggeringActor: ciAda,
+    conclusion: "action_required",
+    createdAt: now - 8 * H,
+    updatedAt: now - 8 * H,
+    startedAt: now - 8 * H,
+  }),
 ];
 const ciCheck = (
   checkId: number,
@@ -1046,15 +1111,31 @@ function ciAnswer(url: URL): Response | undefined {
     }
     return json({ type: "not-found", message: "no log yet" }, 404);
   }
-  // Run control: 11 is finished (re-run, not cancel), 12 is queued (cancel, not re-run).
-  const control = /^\/ci\/runs\/(\d+)\/(rerun|rerun-failed-jobs|cancel)$/.exec(
-    p,
-  );
+  // Run control: 11 is finished (re-run, not cancel), 12 is queued (cancel, not re-run), 13 waits
+  // for approval (approve; a re-run is refused).
+  const control =
+    /^\/ci\/runs\/(\d+)\/(rerun|rerun-failed-jobs|cancel|approve)$/.exec(p);
   if (control !== null) {
     const r = ciRuns.find((x) => x.runId === Number(control[1]));
     if (r === undefined)
       return json({ type: "not-found", message: "Not Found" }, 404);
     const finished = r.status === "completed";
+    const held = r.conclusion === "action_required";
+    if (control[2] === "approve")
+      return held
+        ? json(
+            { runId: r.runId, attempt: r.attempt + 1, dispatchId: "d3" },
+            201,
+          )
+        : json(
+            { type: "conflict", message: "the run isn't waiting for approval" },
+            409,
+          );
+    if (held && control[2] !== "cancel")
+      return json(
+        { type: "conflict", message: "the run waits for approval: approve it" },
+        409,
+      );
     if (control[2] === "cancel")
       return finished
         ? json({ type: "conflict", message: "the run has finished" }, 409)
@@ -1080,6 +1161,15 @@ function ciAnswer(url: URL): Response | undefined {
           next: null,
         });
   }
+  // The checks at main's tip: the build and test jobs, and lint, which someone reported.
+  if (p === `/ci/commits/${oid(0xa0)}/checks`)
+    return json({
+      items: [
+        ...ciJobs,
+        ciCheck(30, { kind: "check", runId: null, name: "lint" }),
+      ],
+      next: null,
+    });
   const job = /^\/ci\/(jobs|checks)\/(\d+)$/.exec(p);
   if (job !== null) {
     const id = Number(job[2]);
@@ -1101,14 +1191,39 @@ export class RepoDomain {
    * hopper's private diary, which refuses the viewer as a stranger's private repository does. */
   readonly empty: boolean;
   readonly hidden: boolean;
+  readonly notes: boolean;
+  /** `r11` is ada's deleted old-notes, `r12` the org's deleted retired. */
+  readonly deleted: string | null;
   constructor(ctx: { id: { name?: string | undefined } }) {
     this.empty = ctx.id.name === "r8";
     this.hidden = ctx.id.name === "r9";
+    this.notes = ctx.id.name === "r10";
+    this.deleted =
+      ctx.id.name === "r11" || ctx.id.name === "r12" ? ctx.id.name : null;
   }
   async fetch(request: Request): Promise<Response> {
     if (this.hidden)
       return json({ type: "not-found", message: "Not Found" }, 404);
     if (this.empty) return emptyRepo(request);
+    if (this.notes) return notesRepo(request);
+    // A deleted repository answers only its restore: old-notes comes back; retired's delete is
+    // still settling.
+    if (this.deleted !== null)
+      return new URL(request.url).pathname === "/restore" &&
+        request.method === "POST"
+        ? this.deleted === "r11"
+          ? json({
+              repoId: 11,
+              ownerId: 101,
+              tenantId: 101,
+              name: "old-notes",
+              state: "live",
+            })
+          : json(
+              { type: "conflict", message: "its delete is still settling" },
+              409,
+            )
+        : json({ type: "not-found", message: "Not Found" }, 404);
     if (request.headers.get("authorization") === null)
       return json({ type: "not-found", message: "Not Found" }, 404);
     const url = new URL(request.url);
@@ -1116,6 +1231,64 @@ export class RepoDomain {
       const ci = ciAnswer(url);
       if (ci !== undefined) return ci;
     }
+    // atlas's protected branches: main, a pull request with one approval, test required from
+    // githost's runner. A PUT that loses the rest of main's rule (its reviews, its bypass team) is
+    // refused, so a page that writes back only what it changed fails; nothing is kept.
+    if (request.method === "GET" && url.pathname === "/protection")
+      return json([
+        {
+          pattern: "refs/heads/main",
+          rule: {
+            reviews: {
+              count: 1,
+              dismissStale: true,
+              lastPush: false,
+              codeOwners: false,
+            },
+            checks: { strict: false, contexts: ["test"], runner: ["test"] },
+            enforceAdmins: true,
+            linearHistory: false,
+            forcePushes: false,
+            deletions: false,
+            lock: false,
+            conversationResolution: false,
+            bypass: [],
+            bypassTeams: [{ id: 1, slug: "core" }],
+            mergeQueue: null,
+          },
+          migrated: false,
+          updatedBy: 101,
+          updatedAt: now - 24 * H,
+        },
+      ]);
+    if (request.method === "PUT" && url.pathname.startsWith("/protection/")) {
+      const pattern = decodeURIComponent(
+        url.pathname.slice("/protection/".length),
+      );
+      const b: unknown = await request.json();
+      const text = JSON.stringify(b);
+      const kept =
+        pattern !== "refs/heads/main" ||
+        (text.includes('"count":1') && text.includes('"bypassTeams":["core"]'));
+      return kept
+        ? json({
+            pattern,
+            rule: b,
+            migrated: false,
+            updatedBy: 101,
+            updatedAt: now,
+          })
+        : json(
+            {
+              type: "validation",
+              message: "the rule lost its reviews or bypass team",
+            },
+            422,
+          );
+    }
+    // An edit of atlas answers its row; its view is GET's.
+    if (request.method === "PATCH" && url.pathname === "/")
+      return json({ repoId: 7, name: "atlas", state: "live" });
     if (url.pathname === "/")
       return json({
         repo: {
@@ -1367,6 +1540,34 @@ export class RepoDomain {
         },
         201,
       );
+    // The other work changing a pull's files: builder-1's docs branch and an unowned push share
+    // src/parse.ts, and more than repo reads do.
+    if (url.pathname === "/overlaps" && url.searchParams.has("pull"))
+      return json({
+        groups: [
+          {
+            ref: "refs/heads/agents/builder-1/quote-docs",
+            branch: "agents/builder-1/quote-docs",
+            pull: null,
+            agentId: BUILDER,
+            ownerId: ADA,
+            pushedAt: now - 3 * H,
+            paths: ["src/parse.ts"],
+          },
+          // A push by no account here (a deploy key, say): the row says "Someone".
+          {
+            ref: "refs/heads/vendor-sync",
+            branch: "vendor-sync",
+            pull: null,
+            agentId: null,
+            ownerId: null,
+            pushedAt: now - 5 * H,
+            paths: ["src/parse.ts", "src/fields.ts"],
+          },
+        ],
+        // More shared rows than repo reads: the row ends "and others".
+        more: true,
+      });
     // A line comment posted on a pull: comment 72, unless it was read at a head that has moved (409).
     if (
       request.method === "POST" &&
@@ -1474,6 +1675,7 @@ export class RepoDomain {
                 },
               ],
               more: false,
+              replies: 1,
             },
           ],
           next: null,
@@ -1526,6 +1728,8 @@ export class RepoDomain {
               comments: [line],
               // More than the page read's 10: /threads holds it whole.
               more: true,
+              // ada's reply, past the page read's.
+              replies: 1,
             },
           ],
           next: null,
@@ -1770,6 +1974,7 @@ const TENANTS: Record<
       });
     }
     // hopper's invitation to join, from ada.
+    // The Tenant's invitations, filtered by `kind` and `repoId` when asked.
     if (method === "GET" && url.pathname === "/reach/invitations")
       return json({
         invitations: [
@@ -1811,14 +2016,127 @@ const TENANTS: Record<
             createdAt: now - H,
             expiresAt: now + 7 * 24 * H,
           },
-        ],
+          // atlas's: builder-1 to write (ada answers for it), and hopper to read (not hers).
+          {
+            inviteId: 10,
+            kind: "repo",
+            repoId: 7,
+            inviteeId: BUILDER,
+            role: "write",
+            invitedBy: 102,
+            createdAt: now - 3 * H,
+            expiresAt: now + 4 * 24 * H,
+          },
+          {
+            inviteId: 11,
+            kind: "repo",
+            repoId: 7,
+            inviteeId: 103,
+            role: "read",
+            invitedBy: 101,
+            createdAt: now - 3 * H,
+            expiresAt: now + 4 * 24 * H,
+          },
+        ].filter(
+          (x) =>
+            (url.searchParams.get("kind") === null ||
+              x.kind === url.searchParams.get("kind")) &&
+            (url.searchParams.get("repoId") === null ||
+              String(x.repoId) === url.searchParams.get("repoId")),
+        ),
+        more: false,
       });
+    // An accepted repository invitation leaves no member behind (204).
+    if (method === "POST" && url.pathname === "/reach/invitations/10/accept")
+      return new Response(null, { status: 204 });
+    // One that expired.
+    if (method === "POST" && url.pathname === "/reach/invitations/12/accept")
+      return json({ type: "expired", message: "This invitation expired" }, 410);
     // Only a person can join an organization.
     if (method === "POST" && url.pathname === "/reach/invitations/8/accept")
       return json(
         { type: "not-a-user", message: "Only a person can be a member" },
         422,
       );
+    // atlas's people, by login, as ada (an org owner) reads them: ada through the org, grace
+    // through a team and the base role, builder-1 through her, and scout added directly on
+    // feature branches. `affiliation=direct` keeps the direct grants and the owner (scout).
+    // empty-repo is public to ada and nothing more: the Tenant refuses its list (403).
+    if (method === "GET" && url.pathname === "/reach/people")
+      return url.searchParams.get("repoId") !== "7"
+        ? json(
+            {
+              type: "forbidden",
+              message:
+                "Must have push access to view repository collaborators.",
+            },
+            403,
+          )
+        : json({
+            people: [
+              {
+                accountId: 101,
+                role: "admin",
+                sources: [{ kind: "org", role: "admin" }],
+                refs: null,
+                paths: null,
+              },
+              {
+                accountId: BUILDER,
+                role: "write",
+                sources: [{ kind: "owner", role: "write" }],
+                refs: null,
+                paths: null,
+              },
+              {
+                accountId: 102,
+                role: "write",
+                sources: [
+                  { kind: "team", team: "core", role: "write" },
+                  { kind: "org", role: "read" },
+                ],
+                refs: null,
+                paths: null,
+              },
+              {
+                accountId: SCOUT,
+                role: "write",
+                sources: [{ kind: "direct", role: "write" }],
+                refs: ["refs/heads/feature/*"],
+                paths: null,
+              },
+            ].filter(
+              (p) =>
+                url.searchParams.get("affiliation") !== "direct" ||
+                p.sources.some((x) => x.kind === "direct"),
+            ),
+            next: null,
+            trimmed: false,
+          });
+    // The teams granted atlas: core, to write.
+    if (method === "GET" && url.pathname === "/reach/repos/7/teams")
+      return json({
+        teams: [
+          { teamId: 1, slug: "core", name: "Core", members: 2, role: "write" },
+        ],
+      });
+    // A repository admin's direct grants and invitations; nothing is kept.
+    if (
+      (method === "PUT" || method === "DELETE") &&
+      /^\/reach\/access\/7\/\d+$/.test(url.pathname)
+    )
+      return new Response(null, { status: 204 });
+    if (method === "POST" && url.pathname === "/reach/invitations")
+      return json({
+        inviteId: 20,
+        kind: "repo",
+        repoId: 7,
+        inviteeId: 103,
+        role: "read",
+        invitedBy: 101,
+        createdAt: now,
+        expiresAt: now + 7 * 24 * H,
+      });
     if (method === "POST" && url.pathname === "/reach/teams/which") {
       const slugs: unknown[] =
         typeof body === "object" &&

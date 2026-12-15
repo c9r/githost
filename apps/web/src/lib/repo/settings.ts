@@ -1,0 +1,95 @@
+// A repository's General settings on its Repo object with the viewer's seal: the branches its
+// default-branch picker offers, and the admin's edits (description and default branch, visibility)
+// and delete. The Repo object decides who may (members:admin); the page only hides what the
+// viewer's permission rules out.
+//
+// Bounds, in subrequests: settingsBranches 1; editAbout 1, or 2 when the default branch changes
+// (the branch's tip first); setVisibility 1; deleteRepository 1.
+
+import { HttpError } from "@githost/lib/http-error";
+import * as RefsClient from "@githost/repo/refs-client";
+import * as RepoClient from "@githost/repo/repo-client";
+import type * as Repo from "@githost/repo/repo";
+import type { Services } from "../services/request";
+import { REFS_LISTED } from "./read";
+
+type Access = Parameters<typeof RepoClient.get>[0];
+
+/** `f` on the repository's object with the viewer's seal, counted as `what`. */
+async function onRepo<T>(
+  s: Services,
+  what: string,
+  f: (access: Access) => Promise<T>,
+): Promise<T> {
+  const e = await s.env();
+  return s.withSeal((on) => {
+    s.budget.spend(what);
+    return f({ RepoDomain: e.RepoDomain, token: on ?? undefined });
+  });
+}
+
+/** The first REFS_LISTED branch names, short, for the default-branch picker. */
+export async function settingsBranches(
+  s: Services,
+  repoId: number,
+): Promise<string[]> {
+  const page = await onRepo(s, "repo branches", (a) =>
+    RefsClient.list(a, repoId, {
+      prefix: "refs/heads/",
+      after: "",
+      limit: REFS_LISTED,
+    }),
+  );
+  return page.items.map((r) => r.name.slice("refs/heads/".length));
+}
+
+/**
+ * Sets the description (null clears it) and, when given and different, the default branch. The
+ * Repo object takes any name, so a branch that doesn't exist is refused here first: a 422 naming
+ * it, as main's API did.
+ */
+export async function editAbout(
+  s: Services,
+  repo: { repoId: number; defaultBranch: string },
+  about: { description: string | null; defaultBranch: string | null },
+): Promise<void> {
+  const branch =
+    about.defaultBranch !== null && about.defaultBranch !== repo.defaultBranch
+      ? about.defaultBranch
+      : undefined;
+  if (branch !== undefined) {
+    const tip = await onRepo(s, "repo branch tip", (a) =>
+      RefsClient.branchTip(a, repo.repoId, branch),
+    );
+    if (tip === undefined)
+      throw new HttpError({
+        status: 422,
+        type: "validation",
+        message: "default_branch: no such branch",
+      });
+  }
+  const edit: Repo.Edit = {
+    description: about.description,
+    ...(branch === undefined ? {} : { defaultBranch: branch }),
+  };
+  await onRepo(s, "repo edit", (a) => RepoClient.edit(a, repo.repoId, edit));
+}
+
+/** Makes the repository public or private. */
+export async function setVisibility(
+  s: Services,
+  repoId: number,
+  visibility: "public" | "private",
+): Promise<void> {
+  await onRepo(s, "repo edit", (a) =>
+    RepoClient.edit(a, repoId, { visibility }),
+  );
+}
+
+/** Deletes the repository: restorable by its owner for 90 days, its name held meanwhile. */
+export async function deleteRepository(
+  s: Services,
+  repoId: number,
+): Promise<void> {
+  await onRepo(s, "repo delete", (a) => RepoClient.remove(a, repoId));
+}

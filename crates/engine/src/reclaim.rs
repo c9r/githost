@@ -11,31 +11,43 @@
 //!   of those nothing reaches (`unreachable`); and how many of its entries an older pack holds
 //!   (`duplicates`, exact: it settles the Repo DO's may-overlap mark). An entry's size is read
 //!   from the index (the next entry's offset minus its own), so no object is inflated.
-//! - `POST /repos/<repo>/rewrite` `{packs, pack, roots, key}` → `{key, objects, bytes, deduplicated}`: the same
-//!   pass, then `pack`'s reachable entries that no older pack holds are copied into a new pack
-//!   under `key` (entries and their deltas copied as they are, no delta search; a delta whose base
-//!   isn't kept is written whole, so no unreachable object survives as a base). Stored in R2 and
-//!   indexed as a repack's output is; `pack` leaves this engine's cache. `objects: 0`: nothing of
-//!   it is live, and nothing is stored. The Repo DO swaps it in only if no root moved meanwhile.
+//! - `POST /repos/<repo>/rewrite` `{packs, pack, roots, key, extra, wait}` → 202 while it runs,
+//!   then `{key, objects, bytes, deduplicated, extras: [{key, objects, bytes}]}`: a job, collected
+//!   by key. The first call starts it on a thread of its own and answers 202 unless it ends within
+//!   seconds (START_WAIT; `wait`: whenever it ends, for a caller that holds its call through a job
+//!   anyway). A lost connection loses nothing: the caller calls again, and that call collects the
+//!   job. The job runs the same pass, then copies `pack`'s reachable entries that no older
+//!   pack holds into a new pack under `key` (entries and their deltas copied as they are, no delta
+//!   search; a delta whose base isn't kept is written whole, so no unreachable object survives as
+//!   a base), stored in R2 and indexed as a repack's output is, and keeps its reachable set. A
+//!   call after it ends answers as of the roots that call names: roots that moved since are
+//!   walked only as far as the kept set, and what they reach that only `pack` holds is copied
+//!   under `extra` (`collect`). So a push that lands meanwhile never throws the rewrite away.
+//!   `objects: 0`: nothing of it is live, and nothing is stored. `pack` stays in this engine's
+//!   cache until the forget.
 //! - `POST /repos/<repo>/forget` `{keys, packs}` → `{forgotten}`: delete this engine's copies of
 //!   packs a rewrite replaced, and never fetch them again. The engine serves reads from every pack
 //!   on its disk, and a read that raced the swap, still naming the old pack, may have fetched it
 //!   back from R2 while R2 still holds it. The Repo DO sends this right after the swap, before any
-//!   request sees the new list: each key gets a tombstone (`tombstone`), written under the fill
-//!   lock, so a fill that began before has finished (and its copy is retired here) and one that
-//!   begins after skips the key. A key still in `packs` (the live list) is kept, and so is a file
-//!   another key's marker names.
+//!   request sees the new list: each key gets a tombstone (`tombstone`), so a fill that begins
+//!   after skips the key. It never waits on a fill (the Repo DO holds every request while it
+//!   runs): a key whose fill lock is free is unmarked here; one being filled is left to its fill,
+//!   which sees the tombstone when it ends and retires its copy (main.rs ensure_packs). A key still
+//!   in `packs` (the live list) is kept, and so is a file another key's marker names. The rewrite
+//!   jobs of the keys end here: their files go.
 //!
 //! Scan and rewrite need every listed pack on disk (ensure_packs). Memory is the reachable id set, about
-//! 40 B an object, and the pass costs what `git rev-list --objects --all` does.
+//! 40 B an object (a job keeps it on disk at 20 B an object until the forget), and the pass costs what `git rev-list --objects --all` does.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use gix::ObjectId;
 use gix::objs::{Find, Kind};
 use gix_pack::data::output::count::objects::ObjectExpansion::{AsIs, TreeAdditionsComparedToAncestor, TreeContents};
 
-use crate::{Cfg, RepackReq, Res, count, drop_merged, ensure_packs, marker, objects_dir, odb, parse_oids, store_counts, valid_key};
+use crate::{Cfg, Filled, Res, count, ensure_packs, ensure_packs_counted, marker, objects_dir, odb, parse_oids, store_counts, valid_key};
 
 #[derive(serde::Deserialize)]
 struct ScanReq {
@@ -57,14 +69,20 @@ pub(crate) fn forget(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Valu
     let r: ForgetReq = serde_json::from_slice(body)?;
     let name_of = |m: &std::path::Path| std::fs::read_to_string(m).ok().map(|n| n.trim().to_owned());
     let mut names = Vec::new();
-    // Held to the end: no fill (ensure_packs) runs between the tombstones and the retiring.
-    let _g = cfg.fill.lock().unwrap_or_else(|e| e.into_inner());
     for k in r.keys.iter().filter(|k| valid_key(k, repo) && !r.packs.contains(k)) {
         let t = tombstone(cfg, repo, k);
         if let Some(d) = t.parent() {
             std::fs::create_dir_all(d)?;
         }
+        // The tombstone first: a fill holding the key's lock now sees it when it ends.
         std::fs::write(&t, b"")?;
+        let lock = crate::fill_lock(cfg, repo, k);
+        let _g = match lock.try_lock() {
+            Ok(g) => g,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            // Being filled: that fill retires its copy (ensure_packs). Never wait here.
+            Err(std::sync::TryLockError::WouldBlock) => continue,
+        };
         let m = marker(cfg, repo, k);
         if let Some(n) = name_of(&m) {
             if crate::unmark(cfg, repo, &m, &n) {
@@ -85,6 +103,7 @@ pub(crate) fn forget(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Valu
         }
         forgotten += 1;
     }
+    drop_jobs(cfg, repo, &r.keys);
     eprintln!("forget {repo}: {forgotten} of {} replaced packs were in the cache", r.keys.len());
     Ok(serde_json::json!({"forgotten": forgotten}))
 }
@@ -95,14 +114,21 @@ pub(crate) fn tombstone(cfg: &Cfg, repo: &str, key: &str) -> std::path::PathBuf 
     cfg.data.join(repo).join("forgotten").join(key.replace('/', "_"))
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 struct RewriteReq {
     packs: Vec<String>,
     /// The pack to rewrite: one of `packs`.
     pack: String,
     roots: Vec<String>,
-    /// Key for the rewritten pack.
+    /// Key for the rewritten pack, and its job's (`job`).
     key: String,
+    /// Key for a pack of what roots that moved since the rewrite reach and it dropped (`collect`):
+    /// written only then.
+    extra: String,
+    /// Wait for the job to end, however long, rather than START_WAIT: a caller that holds its call
+    /// through a job anyway (EngineDomain's job run). A lost call still loses nothing.
+    #[serde(default)]
+    wait: bool,
 }
 
 /// A live pack's index and its data file's length.
@@ -220,40 +246,397 @@ pub(crate) fn scan(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value>
     Ok(serde_json::json!({"packs": out, "reachable": reach.len(), "missing": missing}))
 }
 
-pub(crate) fn rewrite(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
+/// A rewrite's job, kept beside its output key (`rewrites/` in the repository's data): what the
+/// Repo DO collects by key, however many calls that takes and whether or not the one that started
+/// it is still open. `.json` is the record, written last; `.reach` the ids reachable from its
+/// roots (20 B each), which a later collect walks the moved roots against; `.error` a failure,
+/// answered once.
+fn job(cfg: &Cfg, repo: &str, key: &str) -> PathBuf {
+    cfg.data.join(repo).join("rewrites").join(key.replace('/', "_"))
+}
+
+fn with_ext(base: &Path, ext: &str) -> PathBuf {
+    base.with_extension(ext)
+}
+
+/// Write `bytes` to `path` whole or not at all: a collect that reads it never sees half.
+fn write_whole(path: &Path, bytes: &[u8]) -> Res<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = path.with_extension(format!("{}.tmp", path.extension().and_then(|e| e.to_str()).unwrap_or("")));
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// The jobs this process is running or collecting, by job path: a call for one answers "running"
+/// (202) rather than starting or collecting it twice.
+static RUNNING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Holds a job's place in RUNNING until it ends, a panic included.
+struct Running(PathBuf);
+
+impl Running {
+    /// The job's place, or None when it is taken.
+    fn take(base: &Path) -> Option<Running> {
+        let mut r = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        r.insert(base.to_owned()).then(|| Running(base.to_owned()))
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
+/// A pack a collect wrote for objects of `pack` that roots which moved since the rewrite now
+/// reach and its output dropped.
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+struct Extra {
+    key: String,
+    objects: u32,
+    bytes: u64,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Record {
+    /// The pack rewritten.
+    pack: String,
+    /// The roots `.reach` holds everything reachable from.
+    roots: Vec<String>,
+    objects: u32,
+    bytes: u64,
+    deduplicated: usize,
+    extras: Vec<Extra>,
+}
+
+/// `POST /repos/<repo>/rewrite`: None while the job runs (the call that starts it waits START_WAIT
+/// for it first, or until it ends with `wait`), else its answer as of the roots this call names
+/// (`collect`). A failed job's error is answered once, and the next call starts it again.
+pub(crate) fn rewrite(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Option<serde_json::Value>> {
     let r: RewriteReq = serde_json::from_slice(body)?;
-    let Some(i) = r.packs.iter().position(|k| *k == r.pack) else {
+    if !r.packs.contains(&r.pack) {
         return Err("invalid rewrite request: the pack isn't listed".into());
-    };
-    if !valid_key(&r.key, repo) || r.packs.contains(&r.key) {
+    }
+    let fresh = |k: &String| valid_key(k, repo) && !r.packs.contains(k);
+    if !fresh(&r.key) || !fresh(&r.extra) || r.key == r.extra {
         return Err("invalid rewrite request".into());
     }
+    let base = job(cfg, repo, &r.key);
+    let Some(running) = Running::take(&base) else {
+        return Ok(None);
+    };
+    if let Some(v) = finished(cfg, repo, &r, &base)? {
+        return Ok(Some(v));
+    }
+    let wait = r.wait;
+    let (done, ended) = std::sync::mpsc::channel();
+    {
+        let (cfg, repo, r, base) = (cfg.clone(), repo.to_owned(), r.clone(), base.clone());
+        std::thread::spawn(move || {
+            if let Err(e) = run(&cfg, &repo, &r, &base) {
+                eprintln!("rewrite {repo}: {e}");
+                write_whole(&with_ext(&base, "error"), e.to_string().as_bytes()).ok();
+            }
+            drop(running);
+            done.send(()).ok();
+        });
+    }
+    // A small rewrite is answered by the call that starts it.
+    let ended = if wait { ended.recv().is_ok() } else { ended.recv_timeout(START_WAIT).is_ok() };
+    if !ended {
+        return Ok(None);
+    }
+    let Some(_running) = Running::take(&base) else {
+        return Ok(None);
+    };
+    finished(cfg, repo, &r, &base)
+}
+
+/// How long the call that starts a rewrite waits for it before answering 202.
+const START_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A finished job's answer (`collect`), or its error once; None when it hasn't run.
+fn finished(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<Option<serde_json::Value>> {
+    if let Ok(e) = std::fs::read_to_string(with_ext(base, "error")) {
+        std::fs::remove_file(with_ext(base, "error"))?;
+        return Err(e.into());
+    }
+    if with_ext(base, "json").exists() {
+        return collect(cfg, repo, r, base).map(Some);
+    }
+    Ok(None)
+}
+
+/// The rewrite itself: `pack`'s reachable entries that no older pack holds, copied into a pack
+/// under `key`. `pack` stays in this engine's cache until the Repo DO's forget: a collect after
+/// roots moved needs its objects.
+fn run(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<()> {
+    let i = r.packs.iter().position(|k| *k == r.pack).ok_or("the pack isn't listed")?;
     let t = std::time::Instant::now();
-    let _using = ensure_packs(cfg, repo, &r.packs)?;
+    let mut filled = Filled::default();
+    let _using = ensure_packs_counted(cfg, repo, &r.packs, &mut filled)?;
     let db = odb(cfg, repo)?;
+    let at = std::time::Instant::now();
     let (reach, _) = reachable(&db, &parse_oids(&r.roots))?;
+    let walked = at.elapsed();
     let packs = listed(cfg, repo, &r.packs)?;
     let all = entries(&packs[i]);
     let keep: Vec<ObjectId> = all.iter().filter(|(id, _)| live(&packs, i, id, &reach)).map(|(id, _)| *id).collect();
     // Reachable entries left to the older pack holding them: the copy's links may then lead to
     // objects neither it nor its cut's bottom holds, so the Repo DO drops its cut (fetch/plan.ts).
     let deduplicated = all.iter().filter(|(id, _)| reach.contains(id)).count() - keep.len();
-    let req = RepackReq { packs: r.packs.clone(), merge: vec![r.pack.clone()], key: r.key.clone() };
-    if keep.is_empty() {
-        drop_merged(cfg, repo, &req, None);
-        eprintln!("rewrite {repo}: {} of {} objects dropped, nothing kept, in {:?}", all.len(), all.len(), t.elapsed());
-        return Ok(serde_json::json!({"key": r.key, "objects": 0, "bytes": 0, "deduplicated": deduplicated}));
-    }
     let n = keep.len();
-    let counts = count(&db, keep, AsIs)?;
-    let (o, bytes) = store_counts(cfg, repo, &r.key, &db, counts)?;
-    drop(db);
-    let freed = drop_merged(cfg, repo, &req, Some(&o.index.data_hash.to_string()));
+    let (objects, bytes, stored) = if keep.is_empty() {
+        (0, 0, None)
+    } else {
+        let counts = count(&db, keep, AsIs)?;
+        let (o, bytes, stored) = store_counts(cfg, repo, &r.key, &db, counts)?;
+        (o.index.num_objects, bytes, Some(stored))
+    };
+    write_whole(&with_ext(base, "reach"), &reach.iter().flat_map(|id| id.as_bytes().to_vec()).collect::<Vec<u8>>())?;
+    let rec = Record { pack: r.pack.clone(), roots: r.roots.clone(), objects, bytes, deduplicated, extras: Vec::new() };
+    write_whole(&with_ext(base, "json"), &serde_json::to_vec(&rec)?)?;
     eprintln!(
-        "rewrite {repo}: kept {n} of {} objects, {} → {bytes} bytes, in {:?}; {freed} cache bytes freed",
+        "rewrite {repo}: kept {n} of {} objects, {} → {bytes} bytes, in {:?} ({filled}; walk {walked:?}{})",
         all.len(),
         packs[i].bytes,
-        t.elapsed()
+        t.elapsed(),
+        stored.map(|s| format!(", {s}")).unwrap_or_default()
     );
-    Ok(serde_json::json!({"key": r.key, "objects": o.index.num_objects, "bytes": bytes, "deduplicated": deduplicated}))
+    Ok(())
+}
+
+/// A finished job's answer as of the roots this call names. Roots the rewrite didn't walk (a push
+/// that landed meanwhile) are walked only as far as what it reached: anything new they reach that
+/// only `pack` holds (the output dropped it as unreachable then) is copied into a pack under
+/// `extra`, so the output and its extras cover every root named here, and the Repo DO swaps them
+/// in rather than throwing the rewrite away. The walk and the copy grow with what the moved roots
+/// reach beyond the rewrite's set, never with the repository.
+fn collect(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<serde_json::Value> {
+    let mut rec: Record = serde_json::from_slice(&std::fs::read(with_ext(base, "json"))?)?;
+    if rec.pack != r.pack {
+        return Err("invalid rewrite request: another pack's job has this key".into());
+    }
+    let walked: HashSet<&str> = rec.roots.iter().map(String::as_str).collect();
+    let moved: Vec<String> = r.roots.iter().filter(|x| !walked.contains(x.as_str())).cloned().collect();
+    if !moved.is_empty() {
+        let t = std::time::Instant::now();
+        let mut reach: HashSet<ObjectId> = std::fs::read(with_ext(base, "reach"))?.chunks_exact(20).map(ObjectId::from_bytes_or_panic).collect();
+        let _using = ensure_packs(cfg, repo, &r.packs)?;
+        let db = odb(cfg, repo)?;
+        let added = beyond(&db, &parse_oids(&moved), &reach)?;
+        let packs = listed(cfg, repo, &r.packs)?;
+        let i = r.packs.iter().position(|k| *k == r.pack).ok_or("the pack isn't listed")?;
+        let only_there = |id: &ObjectId| {
+            packs[i].index.lookup(id).is_some() && !packs.iter().enumerate().any(|(j, p)| j != i && p.index.lookup(id).is_some())
+        };
+        let lost: Vec<ObjectId> = added.iter().filter(|id| only_there(id)).copied().collect();
+        let n = lost.len();
+        if !lost.is_empty() {
+            let counts = count(&db, lost, AsIs)?;
+            let (o, bytes, _) = store_counts(cfg, repo, &r.extra, &db, counts)?;
+            rec.extras.push(Extra { key: r.extra.clone(), objects: o.index.num_objects, bytes });
+        }
+        reach.extend(added.iter().copied());
+        write_whole(&with_ext(base, "reach"), &reach.iter().flat_map(|id| id.as_bytes().to_vec()).collect::<Vec<u8>>())?;
+        rec.roots = r.roots.clone();
+        write_whole(&with_ext(base, "json"), &serde_json::to_vec(&rec)?)?;
+        eprintln!(
+            "rewrite {repo}: {} roots moved, reaching {} objects beyond the rewrite's, {n} of them only in {}{}, in {:?}",
+            moved.len(),
+            added.len(),
+            r.pack,
+            if n > 0 { format!(", copied to {}", r.extra) } else { String::new() },
+            t.elapsed()
+        );
+    }
+    Ok(serde_json::json!({"key": r.key, "objects": rec.objects, "bytes": rec.bytes, "deduplicated": rec.deduplicated, "extras": rec.extras}))
+}
+
+/// What `roots` reach that `known` doesn't: the walk stops at anything in `known` (its closure is
+/// in it too). A root that isn't stored here is skipped, as `reachable` does; a missing object
+/// below one fails.
+fn beyond(db: &gix::odb::Handle, roots: &[ObjectId], known: &HashSet<ObjectId>) -> Res<HashSet<ObjectId>> {
+    let mut buf = Vec::new();
+    let mut found = HashSet::new();
+    let mut todo: Vec<(ObjectId, bool)> = roots.iter().map(|r| (*r, true)).collect();
+    while let Some((id, root)) = todo.pop() {
+        if known.contains(&id) || found.contains(&id) {
+            continue;
+        }
+        let Some(o) = db.try_find(&id, &mut buf)? else {
+            if root {
+                continue;
+            }
+            return Err(format!("missing object {id} reached from a moved root").into());
+        };
+        found.insert(id);
+        match o.kind {
+            Kind::Blob => {}
+            Kind::Tag => todo.push((o.decode()?.into_tag().ok_or("bad tag")?.target(), false)),
+            Kind::Commit => {
+                let c = o.decode()?.into_commit().ok_or("bad commit")?;
+                todo.push((c.tree(), false));
+                todo.extend(c.parents().map(|p| (p, false)));
+            }
+            Kind::Tree => {
+                let t = o.decode()?.into_tree().ok_or("bad tree")?;
+                todo.extend(t.entries.iter().filter(|e| !e.mode.is_commit()).map(|e| (e.oid.to_owned(), false)));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Remove the jobs that rewrote `keys` (forget: their packs are gone, and so is anything to collect).
+fn drop_jobs(cfg: &Cfg, repo: &str, keys: &[String]) {
+    let Ok(dir) = std::fs::read_dir(cfg.data.join(repo).join("rewrites")) else {
+        return;
+    };
+    for e in dir.flatten() {
+        let p = e.path();
+        if p.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        let Some(rec) = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice::<Record>(&b).ok()) else {
+            continue;
+        };
+        if keys.contains(&rec.pack) {
+            for ext in ["reach", "error", "json"] {
+                std::fs::remove_file(with_ext(&p, ext)).ok();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Run git in `dir` with `input` on stdin → its trimmed output.
+    fn git(dir: &Path, args: &[&str], input: &str) -> String {
+        let mut c = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t.invalid"])
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(c.stdin.as_mut().unwrap(), input.as_bytes()).unwrap();
+        let out = c.wait_with_output().unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    /// A pack of `ids` from `src`, in the cache of `repo` under `key`.
+    fn pack(cfg: &Cfg, repo: &str, src: &Path, key: &str, ids: &[&str]) {
+        let name = git(src, &["pack-objects", "-q", "objects/pack/pack"], &format!("{}\n", ids.join("\n")));
+        let dir = objects_dir(cfg, repo).join("pack");
+        std::fs::create_dir_all(&dir).unwrap();
+        for e in ["pack", "idx"] {
+            std::fs::copy(src.join(format!("objects/pack/pack-{name}.{e}")), dir.join(format!("pack-{name}.{e}"))).unwrap();
+        }
+        let m = marker(cfg, repo, key);
+        std::fs::create_dir_all(m.parent().unwrap()).unwrap();
+        std::fs::write(m, &name).unwrap();
+    }
+
+    /// Call rewrite until its job answers (a few seconds at most for these packs).
+    fn answer(cfg: &Cfg, repo: &str, body: &serde_json::Value) -> serde_json::Value {
+        let body = serde_json::to_vec(body).unwrap();
+        for _ in 0..400 {
+            if let Some(v) = rewrite(cfg, repo, &body).unwrap() {
+                return v;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("the rewrite never finished");
+    }
+
+    /// The dogfood threw away four rewrites in five (843 MB each, minutes of work) because a push
+    /// had moved a root while each ran, and ran the same one again. Here the job is collected by
+    /// key whatever happened to the call that started it, and roots that moved since are walked
+    /// only beyond what it reached: a branch pushed back that reaches objects the copy dropped
+    /// gets them in one small extra pack, and a push of new work costs no copy at all.
+    #[test]
+    fn a_rewrite_is_collected_by_key_and_roots_that_moved_meanwhile_are_covered_not_refused() {
+        let root = std::env::temp_dir().join(format!("rewrite-job-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let (url, seen) = crate::upload_tests::gateway();
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        let blob = |s: &str| git(&src, &["hash-object", "-w", "--stdin"], s);
+        let kept = blob("kept\n");
+        let tree_a = git(&src, &["mktree"], &format!("100644 blob {kept}\tkept\n"));
+        let a = git(&src, &["commit-tree", &tree_a, "-m", "a"], "");
+        // A branch deleted before the rewrite: only the old pack holds its objects.
+        let secret = blob("secret\n");
+        let tree_b = git(&src, &["mktree"], &format!("100644 blob {kept}\tkept\n100644 blob {secret}\tsecret\n"));
+        let b = git(&src, &["commit-tree", &tree_b, "-p", &a, "-m", "b"], "");
+        let (repo, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        pack(&cfg, repo, &src, &k("old"), &[&a, &tree_a, &kept, &b, &tree_b, &secret]);
+        let req = |roots: &[&str], packs: &[&str], extra: &str| {
+            serde_json::json!({"packs": packs.iter().map(|p| k(p)).collect::<Vec<_>>(), "pack": k("old"), "roots": roots, "key": k("out"), "extra": k(extra)})
+        };
+
+        // A call while the job runs (here: holds its place) starts nothing and answers running.
+        let base = job(&cfg, repo, &k("out"));
+        let held = Running::take(&base).unwrap();
+        assert!(rewrite(&cfg, repo, &serde_json::to_vec(&req(&[&a], &["old"], "x1")).unwrap()).unwrap().is_none());
+        assert!(!with_ext(&base, "json").exists(), "nothing started");
+        drop(held);
+
+        // The first call starts the job and returns at once; a later one collects it by key.
+        let first = serde_json::to_vec(&req(&[&a], &["old"], "x1")).unwrap();
+        let started = std::time::Instant::now();
+        let out = rewrite(&cfg, repo, &first).unwrap().expect("a small rewrite is answered by the call that starts it");
+        assert!(started.elapsed() < START_WAIT, "and that call returned as the job ended");
+        assert_eq!(out, answer(&cfg, repo, &req(&[&a], &["old"], "x1")), "a later call collects the same by key");
+        assert_eq!((out["objects"].as_u64(), out["extras"].as_array().map(Vec::len)), (Some(3), Some(0)), "{out}");
+        let puts = || seen.lock().unwrap().iter().filter(|c| c.0 == "PUT" || c.0 == "POST").count();
+        let stored = puts();
+        assert!(stored > 0, "the output went to R2");
+        assert!(objects_dir(&cfg, repo).join("pack").read_dir().unwrap().count() >= 4, "the old pack stays in the cache until the forget");
+
+        // A push of new work lands meanwhile (its own pack, listed): covered, nothing copied.
+        let new = blob("new\n");
+        let tree_c = git(&src, &["mktree"], &format!("100644 blob {kept}\tkept\n100644 blob {new}\tnew\n"));
+        let c = git(&src, &["commit-tree", &tree_c, "-p", &a, "-m", "c"], "");
+        pack(&cfg, repo, &src, &k("pushed"), &[&c, &tree_c, &new]);
+        let out = answer(&cfg, repo, &req(&[&a, &c], &["old", "pushed"], "x2"));
+        assert_eq!(out["extras"].as_array().map(Vec::len), Some(0), "{out}");
+        assert_eq!(puts(), stored, "nothing uploaded");
+
+        // The deleted branch is pushed back: what it reaches that only the old pack held is copied.
+        let out = answer(&cfg, repo, &req(&[&a, &b, &c], &["old", "pushed"], "x3"));
+        assert_eq!(out["objects"].as_u64(), Some(3), "the output is the same: never thrown away");
+        assert_eq!(out["extras"], serde_json::json!([{"key": k("x3"), "objects": 3, "bytes": out["extras"][0]["bytes"]}]), "b, its tree and the secret");
+        let extra_name = std::fs::read_to_string(marker(&cfg, repo, &k("x3"))).unwrap();
+        let idx = gix_pack::index::File::at(objects_dir(&cfg, repo).join(format!("pack/pack-{}.idx", extra_name.trim())), gix::hash::Kind::Sha1).unwrap();
+        for id in [&b, &tree_b, &secret] {
+            assert!(idx.lookup(ObjectId::from_hex(id.as_bytes()).unwrap()).is_some(), "{id} in the extra pack");
+        }
+        // Asked again with the same roots: the same answer, nothing walked or copied.
+        let uploads = puts();
+        let again = answer(&cfg, repo, &req(&[&a, &b, &c], &["old", "pushed"], "x4"));
+        assert_eq!((again["extras"].as_array().map(Vec::len), puts()), (Some(1), uploads));
+
+        // A caller that holds its call through the job (`wait`) gets the answer from the call that starts it.
+        let held = serde_json::json!({"packs": [k("old"), k("pushed")], "pack": k("old"), "roots": [&a], "key": k("held"), "extra": k("x5"), "wait": true});
+        let out = rewrite(&cfg, repo, &serde_json::to_vec(&held).unwrap()).unwrap().expect("answered when it ended");
+        assert_eq!(out["key"], serde_json::json!(k("held")));
+
+        // The forget of the old pack ends the job.
+        let f = serde_json::json!({"keys": [k("old")], "packs": [k("out"), k("pushed"), k("x3")]});
+        forget(&cfg, repo, &serde_json::to_vec(&f).unwrap()).unwrap();
+        assert!(!with_ext(&base, "json").exists() && !with_ext(&base, "reach").exists(), "the job's files go with its pack");
+        std::fs::remove_dir_all(root).ok();
+    }
 }

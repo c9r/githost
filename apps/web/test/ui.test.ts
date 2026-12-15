@@ -112,14 +112,18 @@ const PAGES: readonly (readonly [
   ["/settings/connections", "Connections"],
   ["/settings/sign-in", "Sign-in methods"],
   ["/settings/profile", "Profile"],
+  ["/settings/repositories", "Repositories"],
+  ["/orgs/acceptance/settings/repositories", "Acceptance"],
   ["/orgs", "Your organizations"],
   ["/orgs/acceptance/people", "Acceptance"],
+  ["/acceptance/atlas/people", "Members"],
   ["/orgs/acceptance/teams", "Acceptance"],
   ["/acceptance", "Acceptance"],
   ["/acceptance/atlas/actions", "All workflows"],
   ["/acceptance/atlas/actions?workflow=1&status=failure", "CI"],
   ["/acceptance/atlas/actions/runs/11", "CI #4"],
   ["/acceptance/atlas/actions/runs/12", "CI #5"],
+  ["/acceptance/atlas/actions/runs/13", "CI #6"],
   ["/acceptance/atlas/actions/jobs/22", "test"],
   ["/settings/runners", "Runners"],
   ["/settings/runners/r1", "laptop"],
@@ -935,9 +939,18 @@ void describe("server rendering", () => {
       refused.headers.get("location") ?? "",
       /failed=the\+run\+has\+finished/,
     );
-    // Approving isn't served yet (ci-approve).
-    const approve = await post(11, "approve");
-    assert.match(approve.headers.get("location") ?? "", /failed=/);
+    // A fork's run waits for a writer: Approve and run, which starts it; only a held run approves.
+    const held = await (await get("/acceptance/atlas/actions/runs/13")).text();
+    assert.match(held, /not yet approved/);
+    assert.match(held, /Approve and run/);
+    assert.doesNotMatch(held, /Re-run all jobs/);
+    const approve = await post(13, "approve");
+    assert.match(approve.headers.get("location") ?? "", /done=Approved/);
+    const notHeld = await post(11, "approve");
+    assert.match(
+      notHeld.headers.get("location") ?? "",
+      /failed=the\+run\+isn%27t\+waiting/,
+    );
     // The job's stored log, step by step; a long one says where the page stops reading it.
     const job = await (await get("/acceptance/atlas/actions/jobs/22")).text();
     assert.match(job, /Run tests/);
@@ -1225,7 +1238,7 @@ void describe("server rendering", () => {
         headers: { cookie: `githost_session=${SESSION}` },
       }).then((r) => r.text());
     const conversation = await get("");
-    assert.match(conversation, /Later replies aren(?:'|&#39;)t shown here/);
+    assert.match(conversation, /1 later reply isn(?:'|&#39;)t shown here/);
     assert.match(
       conversation,
       /href="\/acceptance\/atlas\/pull\/3\/files\?replies=1#discussion_r71"/,
@@ -1239,7 +1252,7 @@ void describe("server rendering", () => {
     );
     const files = await get("/files?replies=1");
     assert.match(files, /id="discussion_r73"/);
-    assert.doesNotMatch(files, /Later replies/);
+    assert.doesNotMatch(files, /later repl/);
   });
 
   void test("the sidebar's verdicts count reviews outside the timeline window, and sentences name the agent by its own name", async () => {
@@ -1253,6 +1266,11 @@ void describe("server rendering", () => {
     assert.match(side, /[Aa]pproved/);
     assert.doesNotMatch(side, /commented/);
     assert.match(page, /Ask builder-1 to rebase/);
+    // Other work on these files: overlap's group, its branch linked.
+    assert.match(page, /Other branches changing these files/);
+    assert.match(page, /agents\/builder-1\/quote-docs/);
+    assert.match(page, /<span[^>]*>Someone<\/span>/);
+    assert.match(page, /and others/);
     assert.doesNotMatch(page, /Ask ada\/builder-1 to rebase/);
   });
 
@@ -1890,6 +1908,61 @@ void describe("server rendering", () => {
     assert.match(other, /only for yourself or an organization you own/);
   });
 
+  void test("a repository's People are its Tenant's, named from the directory, grouped by role", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/people`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    // Admin and Write, each by login; an agent for its owner; a direct grant's ref limit.
+    assert.match(page, /Admin[\s\S]*ada[\s\S]*Write/);
+    assert.match(page, /grace/);
+    assert.match(page, />builder-1<[\s\S]*?for[\s\S]*?ada/);
+    assert.match(page, /acceptance\/scout|scout/);
+    assert.match(page, /limited to/);
+    assert.match(page, /via team/);
+    // ada is an owner of acceptance: admin through the org, said as an owner.
+    assert.match(page, /as an owner of acceptance/);
+    // empty-repo, which ada reads only because it's public: the Tenant refuses the list (403), and
+    // the page shows its owner, as main did.
+    const cut = await (
+      await fetch(`${base}/acceptance/empty-repo/people`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(
+      cut,
+      /Everyone else here is visible only to users and agents with access\./,
+    );
+  });
+
+  void test("Repositories lists the viewer's from repo's merged reads, with recent activity", async () => {
+    const page = await (
+      await fetch(`${base}/repos`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(page, /1 repository<\/span>|1 repository/);
+    assert.match(
+      page,
+      /href="\/acceptance\/atlas"[^>]*>acceptance\/atlas<\/a>/,
+    );
+    assert.match(page, /Your role: <\/span>admin/);
+    assert.match(page, /Pushed <time/);
+    assert.match(page, /Recent activity/);
+    // Sources the reads left out are said, not dropped, and aren't "No repositories yet".
+    const cut = await (
+      await fetch(`${base}/repos?after=c1.more`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(
+      cut,
+      /Repositories under 2 more accounts aren.{1,6}t included here\./,
+    );
+    assert.doesNotMatch(cut, /No repositories yet/);
+  });
+
   void test("notification settings read and change the viewer's Inbox: devices, mutes, watches", async () => {
     const cookie = `githost_session=${SESSION}`;
     const page = await (
@@ -1973,6 +2046,329 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("a repository's General settings read and change its Repo object: about, visibility, delete", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: Record<string, string>) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    // atlas is the acceptance org's: editable, never deleted or made public here.
+    const atlas = await get("/acceptance/atlas/settings");
+    assert.match(atlas, /value="A CSV toolkit written by agents\."/);
+    assert.match(atlas, /<option value="main"/);
+    assert.match(atlas, /Acceptance repositories can.{1,6}t be deleted/);
+    assert.doesNotMatch(atlas, /Change visibility/);
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings", {
+          action: "about",
+          description: "CSV, by agents.",
+          default_branch: "main",
+        }),
+      ),
+      /done=Saved\./,
+    );
+    // A branch atlas doesn't have is refused before the edit.
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings", {
+          action: "about",
+          description: "",
+          default_branch: "nope",
+        }),
+      ),
+      /failed=nope isn't a branch of acceptance\/atlas: push it first\./,
+    );
+    // Its protected branches, from the Repo object's view: main, the default.
+    const branches = await get("/acceptance/atlas/settings/branches");
+    assert.match(branches, /1 rule/);
+    assert.match(branches, />main<\/a><span[^>]*> default<\/span>/);
+    // ada's own notes: visibility and delete, behind their confirmations.
+    const notes = await get("/ada/notes/settings");
+    assert.match(notes, /Change visibility/);
+    assert.match(
+      notes,
+      /For 90 days it can be restored and its name stays taken; after that it.{1,6}s gone for good\./,
+    );
+    assert.match(
+      where(await post("/ada/notes/settings", { action: "visibility" })),
+      /done=ada\/notes is now public\./,
+    );
+    assert.match(
+      where(
+        await post("/ada/notes/settings", {
+          action: "delete",
+          verify: "ada/note",
+        }),
+      ),
+      /confirm=delete&failed=Type ada\/notes exactly/,
+    );
+    assert.match(
+      where(
+        await post("/ada/notes/settings", {
+          action: "delete",
+          verify: "ada/notes",
+        }),
+      ),
+      /^\/repos\?done=ada\/notes is deleted\. For 90 days it can be restored from Settings › Repositories, and its name stays taken\./,
+    );
+  });
+
+  void test("deleted repositories are listed to their owner and restored on the Repo object", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: Record<string, string>) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    // ada's own: old-notes, with Restore… behind its confirmation.
+    const mine = await get("/settings/repositories");
+    assert.match(mine, /ada\/old-notes/);
+    assert.match(mine, /restorable until <time/);
+    assert.doesNotMatch(mine, /acceptance\/retired/);
+    assert.match(
+      await get("/settings/repositories?confirm=restore&id=11"),
+      /Restore ada\/old-notes\?/,
+    );
+    const back = await post("/settings/repositories", {
+      action: "restore",
+      id: "11",
+    });
+    assert.equal(where(back), "/settings/repositories?restored=ada/old-notes");
+    // The flash links to the repository.
+    assert.match(
+      await get("/settings/repositories?restored=ada/old-notes"),
+      /<a href="\/ada\/old-notes">ada\/old-notes<\/a> is back as it was/,
+    );
+    // The org's, for its owners; a delete still settling says so.
+    const org = await get("/orgs/acceptance/settings/repositories");
+    assert.match(org, /acceptance\/retired/);
+    assert.match(
+      where(
+        await post("/orgs/acceptance/settings/repositories", {
+          action: "restore",
+          id: "12",
+        }),
+      ),
+      /failed=It.s still being deleted\. Try again in a minute\./,
+    );
+    assert.match(
+      await get("/orgs/acceptance/settings"),
+      /href="\/orgs\/acceptance\/settings\/repositories"/,
+    );
+  });
+
+  void test("a branch rule reads and writes the Repo object's protection, keeping the rest of the rule", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: [string, string][]) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    const main = await get("/acceptance/atlas/settings/branches/main");
+    // Its own rule: test required, from githost's runner; build offered as a workflow job, lint
+    // (someone's report) isn't.
+    assert.match(main, /What a change must meet to land/);
+    assert.match(main, /name="check" value="test"/);
+    assert.match(main, /<option value="runner" selected/);
+    assert.match(main, /<option value="build"/);
+    assert.doesNotMatch(main, /<option value="lint"/);
+    // Adding build keeps the rule's reviews and bypass team (the stand-in refuses a rule that
+    // loses them) and starts build as githost's.
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings/branches/main", [
+          ["check", "test"],
+          ["source:test", "runner"],
+          ["context", "build"],
+          ["action", "add"],
+        ]),
+      ),
+      /done=build is required, and githost runs it/,
+    );
+    // A branch no rule covers: a new rule.
+    const fresh = await get("/acceptance/atlas/settings/branches/release/*");
+    assert.match(fresh, /Not protected yet/);
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings/branches/release/*", [
+          ["action", "save"],
+        ]),
+      ),
+      /done=release\/\* is protected\./,
+    );
+  });
+
+  void test("a repository's Access settings read and change its owner's Tenant: grants, invitations, teams", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (form: Record<string, string>) =>
+      fetch(`${base}/acceptance/atlas/settings/access`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    const page = await get("/acceptance/atlas/settings/access");
+    // scout's direct grant, limited to feature branches; builder-1's and hopper's invitations;
+    // the core team; the org's other team offered.
+    assert.match(page, /acceptance\/scout/);
+    assert.match(page, /limited to <span[^>]*>branches under feature\/</);
+    assert.doesNotMatch(page, /grace<\/a>/);
+    assert.match(page, /2 waiting to accept/);
+    assert.match(page, /hopper/);
+    assert.match(page, /set-name"[^>]*>Core<\/span> <span[^>]*>team/);
+    assert.match(page, /<option value="reviewers"[^>]*>Reviewers/);
+    assert.doesNotMatch(page, /<option value="core"/);
+    // An agent is granted at once; a person is invited, and their limits wait on Change.
+    assert.match(
+      where(
+        await post({
+          action: "add",
+          login: "ada/builder-1",
+          permission: "push",
+          patterns: "",
+        }),
+      ),
+      /done=ada\/builder-1 can now reach the repository as Write\./,
+    );
+    assert.match(
+      where(
+        await post({
+          action: "add",
+          login: "hopper",
+          permission: "push",
+          patterns: "refs/heads/hopper/*",
+        }),
+      ),
+      /done=hopper is invited as Write\. They can reach the repository once they accept\. Limit their pushes with Change… once they have\./,
+    );
+    assert.match(
+      where(await post({ action: "remove", login: "acceptance/scout" })),
+      /done=acceptance\/scout no longer has direct access\./,
+    );
+    assert.match(
+      where(await post({ action: "cancel-invite", id: "11", login: "hopper" })),
+      /done=hopper's invitation is canceled\./,
+    );
+    assert.match(
+      where(
+        await post({
+          action: "add-team",
+          team: "reviewers",
+          permission: "pull",
+        }),
+      ),
+      /done=The reviewers team now has Read\./,
+    );
+    assert.match(
+      where(await post({ action: "remove-team", team: "core" })),
+      /done=The core team no longer has access\./,
+    );
+  });
+
+  void test("a repository's invitation page answers the viewer's agents' invitations on its owner's Tenant", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/invitations`, {
+        headers: { cookie },
+      })
+    ).text();
+    // builder-1's, which ada answers; hopper's isn't hers, and org invitations aren't this page's.
+    assert.match(page, /Invitation to atlas/);
+    assert.match(
+      page,
+      /invited <strong[^>]*>builder-1<\/strong> to write to <strong[^>]*>atlas/,
+    );
+    assert.match(page, /You can accept for <strong[^>]*>builder-1/);
+    assert.match(page, /value="accept"/);
+    assert.doesNotMatch(page, /hopper/);
+    assert.doesNotMatch(page, /scout/);
+    const post = (action: string, id: string) =>
+      fetch(`${base}/acceptance/atlas/invitations`, {
+        method: "POST",
+        body: new URLSearchParams({ action, id, invitee: "ada/builder-1" }),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    const accepted = await post("accept", "10");
+    assert.equal(accepted.status, 303);
+    assert.match(
+      where(accepted),
+      /^\/acceptance\/atlas\?done=builder-1 is now a collaborator on atlas\./,
+    );
+    const declined = await post("decline", "10");
+    assert.match(
+      where(declined),
+      /^\/notifications\?done=Declined builder-1's invitation to atlas\./,
+    );
+    const expired = await post("accept", "12");
+    assert.match(
+      where(expired),
+      /withdrawn, has expired, or was already answered/,
+    );
+    // A repository the directory doesn't name: nothing to answer.
+    const none = await fetch(`${base}/acceptance/nothing/invitations`, {
+      headers: { cookie },
+    });
+    assert.equal(none.status, 404);
+    assert.match(await none.text(), /No invitation here/);
+  });
+
   void test("an org's invitation page answers the viewer's own agents' invitations on its Tenant", async () => {
     const cookie = `githost_session=${SESSION}`;
     const page = await (
@@ -2039,8 +2435,10 @@ void describe("server rendering", () => {
     assert.match(page, />src\/</);
     assert.match(page, />Everything</);
     assert.match(page, /Last notified/);
-    // A watch whose repository is gone is listed last, unlinked, so it can still be ended.
-    assert.match(page, /Deleted repositories[\s\S]*value="w3"/);
+    // A watch whose repository is gone is listed last, unlinked: its Repo can't end it, so
+    // there's no Unwatch to press.
+    assert.match(page, /Deleted repositories[\s\S]*Its repository was deleted/);
+    assert.doesNotMatch(page, /value="w3"/);
     const gone = await fetch(`${base}/settings/watching`, {
       method: "POST",
       body: new URLSearchParams({

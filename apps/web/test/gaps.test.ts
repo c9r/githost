@@ -40,18 +40,19 @@ const CEILING: readonly string[] = [
   "milestone-search",
   "pull-suggestions",
   "pending-comments",
-  "pull-overlaps",
   "queue-pulls",
   "ci-log-download",
   "ci-run-actor",
   "ci-run-count",
-  "ci-approve",
   "ci-live",
   // web-account's, approved by platform-lead (2026-12-15).
   "agent-activity",
   "members-by-login",
   "invitation-agent-owner",
+  "repo-people",
   "token-repo-check",
+  "repo-row-facts",
+  "repo-access-limits",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
