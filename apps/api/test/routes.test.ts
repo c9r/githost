@@ -2,7 +2,9 @@
 // fakes, makes no more calls than the table says (resources.ts declares the table's most).
 import { describe, expect, it } from "vitest";
 import * as Orgs from "@githost/rest/orgs";
+import * as Ci from "@githost/rest/ci";
 import * as Issues from "@githost/rest/issues";
+import * as Protection from "@githost/rest/protection";
 import * as Pulls from "@githost/rest/pulls";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
@@ -30,12 +32,58 @@ interface Case {
 const issuesRoute = (path: string): boolean =>
   /\/repos\/:owner\/:repo\/(issues|labels|milestones)/.test(path);
 
+const PIN_ = "/api/v3/repos/acceptance/pin";
+const R_ = "/api/v3/repos/:owner/:repo";
+
 /** A route of the pulls area: pull requests, their reviews and comments, the merge queue. */
 const pullsRoute = (path: string): boolean =>
   /\/repos\/:owner\/:repo\/(pulls|merge-queue)/.test(path);
 
-const PIN_ = "/api/v3/repos/acceptance/pin";
-const R_ = "/api/v3/repos/:owner/:repo";
+/** A route of the CI and protection area. */
+const ciRoute = (path: string): boolean =>
+  /\/repos\/:owner\/:repo\/(check-runs|statuses|branches)/.test(path);
+
+const SHA_ = "e".repeat(40);
+
+/** The CI and protection area's routes, each called by a person. */
+const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
+  [
+    "POST",
+    R_ + "/check-runs",
+    PIN_ + "/check-runs",
+    { name: "gate", head_sha: SHA_ },
+  ],
+  [
+    "POST",
+    R_ + "/statuses/:sha",
+    PIN_ + "/statuses/" + SHA_,
+    { state: "success", context: "ci" },
+  ],
+  [
+    "PUT",
+    R_ + "/branches/:branch/protection",
+    PIN_ + "/branches/main/protection",
+    {
+      required_pull_request_reviews: {
+        bypass_pull_request_allowances: { users: ["mona"] },
+      },
+      enforce_admins: true,
+      restrictions: null,
+    },
+  ],
+  [
+    "GET",
+    R_ + "/branches/:branch/protection",
+    PIN_ + "/branches/main/protection",
+    undefined,
+  ],
+  [
+    "DELETE",
+    R_ + "/branches/:branch/protection",
+    PIN_ + "/branches/main/protection",
+    undefined,
+  ],
+];
 
 /** The pulls area's routes (POST /pulls has its own case), each called by a person. */
 const PULL_CALLS: readonly (readonly [string, string, string, unknown])[] = [
@@ -263,7 +311,7 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
-  ...[...ISSUE_CALLS, ...PULL_CALLS].map(
+  ...[...ISSUE_CALLS, ...PULL_CALLS, ...CI_CALLS].map(
     ([method, route, path, body]): Case => ({
       method,
       route,
@@ -328,7 +376,8 @@ describe("each route's subrequest bound", () => {
     expect(
       Object.fromEntries(
         REST_ROUTES.filter(
-          (r) => !issuesRoute(r.path) && !pullsRoute(r.path),
+          (r) =>
+            !issuesRoute(r.path) && !pullsRoute(r.path) && !ciRoute(r.path),
         ).map((r) => [r.path, r.subrequests]),
       ),
     ).toEqual({
@@ -364,6 +413,21 @@ describe("each route's subrequest bound", () => {
         3 + Pulls.BOUNDS.createReply,
       "PUT /pulls/:number/queue": 3 + Pulls.BOUNDS.enqueuePull,
       "GET /merge-queue": 3 + Pulls.BOUNDS.mergeQueue,
+    });
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => ciRoute(r.path)).map((r) => [
+          r.method + " " + r.path.slice(P.length),
+          r.subrequests,
+        ]),
+      ),
+    ).toEqual({
+      "POST /check-runs": 3 + Ci.BOUNDS.createCheckRun,
+      "POST /statuses/:sha": 3 + Ci.BOUNDS.createStatus,
+      "PUT /branches/:branch/protection": 3 + Protection.BOUNDS.putProtection,
+      "GET /branches/:branch/protection": 3 + Protection.BOUNDS.getProtection,
+      "DELETE /branches/:branch/protection":
+        3 + Protection.BOUNDS.deleteProtection,
     });
     expect(
       Object.fromEntries(
