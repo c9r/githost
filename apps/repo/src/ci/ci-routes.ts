@@ -932,7 +932,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/approve",
-    accepts: jobWrite,
+    accepts: write,
     subrequests: 1,
     summary:
       "Approve a fork's run that waits for approval (actions:write; never the pull's author or its own agents): its approval recorded, its run_approval decisions settled, and its next attempt dispatched as a re-run. 201 {runId, attempt, dispatchId}; 403 when it has no pending approval or the approver is the author's side.",

@@ -372,6 +372,9 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
   reacting, `GET /user`, notifications, and anything of an account's or organization's. Unlike
   on GitHub, it can't merge a pull request either. A comment it left is any later job's of this
   repository to edit.
+- A pull request a job opens is `github-actions[bot]`'s, so whoever set the job off may approve
+  it, though they wrote the change. Where a review must come from someone else, don't give
+  `pull-requests: write` to workflows that people or agents without that trust can run or edit.
 - It works only while the job runs: refused once the job completes, is cancelled, or a newer
   attempt starts, and after 24 hours in any case. It is masked in every log byte.
 - Use it as `Authorization: Bearer <token>`, or with git over HTTP as Basic with any user name
