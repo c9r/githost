@@ -1,0 +1,184 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { HttpError } from "@githost/lib/http-error";
+import {
+  BOUNDS,
+  getOrg,
+  orgMembers,
+  orgRepos,
+  orgTeams,
+  userOrgs,
+} from "../src/orgs.ts";
+import {
+  ACME,
+  AGENT,
+  DOCS,
+  HUBOT,
+  MONA,
+  ORG,
+  admin,
+  mona,
+  stranger,
+  total,
+  within,
+  world,
+} from "./fakes.ts";
+
+const isNotFound = (e: unknown): boolean =>
+  e instanceof HttpError && e.status === 404 && e.type === "not-found";
+
+void describe("getOrg", () => {
+  void it("shows a member the base role and their own role, from the org's Tenant", async () => {
+    const { deps, counts } = world(mona);
+    const o = await getOrg(deps, "octo-org");
+    assert.equal(o.id, ORG);
+    assert.equal(o.name, "Octo");
+    assert.equal("viewer_role" in o ? o.viewer_role : undefined, "owner");
+    assert.equal(
+      "default_repository_permission" in o
+        ? o.default_repository_permission
+        : undefined,
+      "none",
+    );
+    within(counts, BOUNDS.getOrg, 3);
+  });
+  void it("shows a non-member the public view", async () => {
+    const { deps, counts } = world(stranger);
+    const o = await getOrg(deps, "octo-org");
+    assert.equal("viewer_role" in o, false);
+    within(counts, BOUNDS.getOrg, 3);
+  });
+  void it("asks the Tenant nothing for an anonymous caller or a site administrator", async () => {
+    const anon = world();
+    assert.equal("viewer_role" in (await getOrg(anon.deps, "octo-org")), false);
+    within(anon.counts, BOUNDS.getOrg, 2);
+    const site = world(admin);
+    const o = await getOrg(site.deps, "octo-org");
+    assert.equal("viewer_role" in o ? o.viewer_role : undefined, "owner");
+    within(site.counts, BOUNDS.getOrg, 2);
+  });
+  void it("is 404 for a person's login and a missing one", async () => {
+    const { deps, counts } = world(mona);
+    await assert.rejects(getOrg(deps, "mona"), isNotFound);
+    await assert.rejects(getOrg(deps, "nobody"), isNotFound);
+    assert.equal(total(counts), 2);
+  });
+});
+
+void describe("orgRepos", () => {
+  void it("lists the org's repositories its Tenant lets the caller reach", async () => {
+    const { deps, counts } = world(mona);
+    const p = await orgRepos(deps, "octo-org", {});
+    assert.deepEqual(
+      p.items.map((r) => r.id),
+      [DOCS],
+    );
+    assert.equal(p.next, null);
+    within(counts, BOUNDS.orgRepos, 2);
+  });
+  void it("is 404 for a person", async () => {
+    const { deps, counts } = world(mona);
+    await assert.rejects(orgRepos(deps, "hubber", {}), isNotFound);
+    within(counts, BOUNDS.orgRepos, 1);
+  });
+});
+
+void describe("orgMembers", () => {
+  void it("lists the active members to a member, paged by id", async () => {
+    const { deps, counts } = world(mona);
+    const first = await orgMembers(deps, "octo-org", { limit: 2 });
+    assert.deepEqual(
+      first.items.map((u) => [u.id, u.login]),
+      [
+        [MONA, "mona"],
+        [HUBOT, "hubot"],
+      ],
+    );
+    assert.notEqual(first.next, null);
+    within(counts, BOUNDS.orgMembers, 4);
+    const again = world(mona);
+    const rest = await orgMembers(again.deps, "octo-org", {
+      limit: 2,
+      cursor: first.next ?? undefined,
+    });
+    // The pending invitee is not a member yet.
+    assert.deepEqual(rest, { items: [], next: null });
+  });
+  void it("filters by role: admin is the owners", async () => {
+    const { deps, counts } = world(mona);
+    const owners = await orgMembers(deps, "octo-org", { role: "admin" });
+    assert.deepEqual(
+      owners.items.map((u) => u.id),
+      [MONA],
+    );
+    within(counts, BOUNDS.orgMembers, 4);
+    const members = await orgMembers(world(mona).deps, "octo-org", {
+      role: "member",
+    });
+    assert.deepEqual(
+      members.items.map((u) => u.id),
+      [HUBOT],
+    );
+  });
+  void it("answers a non-member an empty page, reading no members", async () => {
+    const { deps, counts } = world(stranger);
+    assert.deepEqual(await orgMembers(deps, "octo-org", {}), {
+      items: [],
+      next: null,
+    });
+    within(counts, BOUNDS.orgMembers, 2);
+  });
+});
+
+void describe("orgTeams", () => {
+  void it("lists the teams to a member, with the gateway's ids", async () => {
+    const { deps, counts } = world(mona);
+    const p = await orgTeams(deps, "octo-org", { limit: 1 });
+    assert.deepEqual(
+      p.items.map((t) => [t.id, t.slug]),
+      [[ORG * 1_000_000 + 1, "core"]],
+    );
+    assert.notEqual(p.next, null);
+    within(counts, BOUNDS.orgTeams, 3);
+  });
+  void it("is 404 to a non-member", async () => {
+    const { deps, counts } = world(stranger);
+    await assert.rejects(orgTeams(deps, "octo-org", {}), isNotFound);
+    within(counts, BOUNDS.orgTeams, 2);
+  });
+});
+
+void describe("userOrgs", () => {
+  void it("pages the orgs the caller's home reads, by id", async () => {
+    const { deps, counts } = world(mona);
+    const first = await userOrgs(deps, { limit: 1 });
+    assert.deepEqual(
+      first.items.map((o) => [o.id, o.login]),
+      [[ORG, "octo-org"]],
+    );
+    assert.notEqual(first.next, null);
+    within(counts, BOUNDS.userOrgs, 2);
+    const again = world(mona);
+    const second = await userOrgs(again.deps, {
+      limit: 1,
+      cursor: first.next ?? undefined,
+    });
+    assert.deepEqual(
+      second.items.map((o) => o.id),
+      [ACME],
+    );
+    assert.equal(second.next, null);
+    within(again.counts, BOUNDS.userOrgs, 2);
+  });
+  void it("answers nothing to an anonymous caller or an agent, with no call", async () => {
+    const anon = world();
+    assert.deepEqual(await userOrgs(anon.deps, {}), { items: [], next: null });
+    within(anon.counts, BOUNDS.userOrgs, 0);
+    const agent = world({ accountId: AGENT, siteAdmin: false });
+    assert.deepEqual(await userOrgs(agent.deps, {}), {
+      items: [],
+      next: null,
+    });
+    within(agent.counts, BOUNDS.userOrgs, 0);
+  });
+});
