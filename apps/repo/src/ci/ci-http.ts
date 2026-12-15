@@ -21,6 +21,9 @@ import * as CiOps from "./ci-ops.ts";
 import * as CiRetentionOps from "./ci-retention-ops.ts";
 import { CI_ROUTES } from "./ci-routes.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
+import * as CiSecretsOps from "./ci-secrets-ops.ts";
+import * as CiStopOps from "./ci-stop-ops.ts";
+import * as CiCachesOps from "./ci-caches-ops.ts";
 import * as CiSql from "./ci-sql.ts";
 
 const STATUSES: readonly Ci.Status[] = [
@@ -315,6 +318,18 @@ function liveDispatch(
   return id;
 }
 
+/** The `:name` parameter, as the route matched it. */
+function nameParam(params: Readonly<Record<string, string>>): string {
+  const name = params.name;
+  if (name === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  return name;
+}
+
 /** An artifact upload call's body: {uploadId, size?}, else 400. */
 function uploadBody(body: unknown): {
   uploadId: string;
@@ -370,7 +385,19 @@ async function routeCi(
         hold,
         now,
       );
-      return json(registered, made ? 201 : 200);
+      // Its secrets, opened for its runner alone: none for a fork's pull or a run that waits.
+      const fork =
+        CiDispatchSql.select(sql, { dispatchId: id })?.body.pr?.fork === true;
+      const secrets =
+        registered.cancelled === true
+          ? {}
+          : await CiSecretsOps.secretsForRun(access.context, fork);
+      return json(
+        Object.keys(secrets).length === 0
+          ? registered
+          : { ...registered, secrets },
+        made ? 201 : 200,
+      );
     }
     case "POST /ci/dispatches/:id/runs/:runId(\\d+)/concurrency":
     case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/concurrency": {
@@ -638,6 +665,183 @@ async function routeCi(
         Parse.numberParam(params, "attempt"),
         settle,
       );
+      return new Response(null, { status: 204 });
+    }
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/caches/lookup": {
+      const id = liveDispatch(access, params, now);
+      return json(
+        CiCachesOps.lookup(
+          access.context,
+          { dispatchId: id },
+          Parse.numberParam(params, "jobId"),
+          await readBody(request),
+          now,
+        ),
+      );
+    }
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/caches": {
+      const id = liveDispatch(access, params, now);
+      return json(
+        await CiCachesOps.reserve(
+          access.context,
+          { dispatchId: id },
+          Parse.numberParam(params, "jobId"),
+          await readBody(request),
+          now,
+        ),
+        201,
+      );
+    }
+    case "GET /ci/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)": {
+      const id = liveDispatch(access, params, now);
+      return json(
+        CiCachesOps.download(
+          access.context,
+          { dispatchId: id },
+          Parse.numberParam(params, "jobId"),
+          Parse.numberParam(params, "cacheId"),
+        ),
+      );
+    }
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)/upload":
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)/part":
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)/complete":
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)/abort": {
+      const id = liveDispatch(access, params, now);
+      const ref = { dispatchId: id };
+      const jobId = Parse.numberParam(params, "jobId");
+      const cacheId = Parse.numberParam(params, "cacheId");
+      const body = await readBody(request);
+      const step = route.path.slice(route.path.lastIndexOf("/") + 1);
+      if (step === "upload")
+        return json(
+          CiCachesOps.started(access.context, ref, jobId, cacheId, body),
+        );
+      if (step === "part")
+        return json(
+          CiCachesOps.part(access.context, ref, jobId, cacheId, body),
+        );
+      if (step === "complete")
+        return json(
+          CiCachesOps.complete(access.context, ref, jobId, cacheId, body, now),
+        );
+      return json(CiCachesOps.abort(access.context, ref, jobId, cacheId, now));
+    }
+    case "GET /ci/caches": {
+      await allows(access, "actions:read");
+      return json(
+        CiCachesOps.list(
+          access.context,
+          url,
+          Parse.queryLimit(url, MAX_PAGE),
+          Parse.queryInt(url, "offset") ?? 0,
+        ),
+      );
+    }
+    case "DELETE /ci/caches": {
+      await can(access, "actions:write");
+      return json(
+        CiCachesOps.remove(
+          access.context,
+          {
+            key: url.searchParams.get("key") ?? "",
+            ref: url.searchParams.get("ref") ?? "",
+          },
+          now,
+        ),
+      );
+    }
+    case "DELETE /ci/caches/:cacheId(\\d+)": {
+      await can(access, "actions:write");
+      return json(
+        CiCachesOps.remove(
+          access.context,
+          { id: Parse.numberParam(params, "cacheId") },
+          now,
+        ),
+      );
+    }
+    case "GET /ci/caches/usage": {
+      await allows(access, "actions:read");
+      return json(CiCachesOps.usage(access.context, now));
+    }
+    case "GET /ci/caches/policy": {
+      await allows(access, "actions:read");
+      return json(CiCachesOps.policy(access.context, undefined));
+    }
+    case "PUT /ci/caches/policy": {
+      await can(access, "settings:write");
+      return json(CiCachesOps.policy(access.context, await readBody(request)));
+    }
+    case "GET /ci/secrets/public-key": {
+      await can(access, "secrets:write");
+      return json(await CiSecretsOps.publicKey(access.context));
+    }
+    case "GET /ci/secrets": {
+      await can(access, "secrets:write");
+      return json(
+        CiSecretsOps.listSecrets(
+          access.context,
+          Parse.queryLimit(url, MAX_PAGE),
+          Parse.queryInt(url, "offset") ?? 0,
+        ),
+      );
+    }
+    case "GET /ci/secrets/:name": {
+      await can(access, "secrets:write");
+      return json(CiSecretsOps.getSecret(access.context, nameParam(params)));
+    }
+    case "PUT /ci/secrets/:name": {
+      await can(access, "secrets:write");
+      const put = CiSecretsOps.parseSecretPut(await readBody(request));
+      const { created } = await CiSecretsOps.putSecret(
+        access.context,
+        nameParam(params),
+        put,
+        now,
+      );
+      return created ? json({}, 201) : new Response(null, { status: 204 });
+    }
+    case "DELETE /ci/secrets/:name": {
+      await can(access, "secrets:write");
+      CiSecretsOps.deleteSecret(access.context, nameParam(params));
+      return new Response(null, { status: 204 });
+    }
+    case "GET /ci/variables": {
+      await allows(access, "actions:read");
+      return json(
+        CiSecretsOps.listVariables(
+          access.context,
+          Parse.queryLimit(url, MAX_PAGE),
+          Parse.queryInt(url, "offset") ?? 0,
+        ),
+      );
+    }
+    case "POST /ci/variables": {
+      await can(access, "actions:write");
+      const write = CiSecretsOps.parseVariableWrite(
+        await readBody(request),
+        true,
+      );
+      CiSecretsOps.putVariable(access.context, undefined, write, now);
+      return json({}, 201);
+    }
+    case "GET /ci/variables/:name": {
+      await allows(access, "actions:read");
+      return json(CiSecretsOps.getVariable(access.context, nameParam(params)));
+    }
+    case "PATCH /ci/variables/:name": {
+      await can(access, "actions:write");
+      const write = CiSecretsOps.parseVariableWrite(
+        await readBody(request),
+        false,
+      );
+      CiSecretsOps.putVariable(access.context, nameParam(params), write, now);
+      return new Response(null, { status: 204 });
+    }
+    case "DELETE /ci/variables/:name": {
+      await can(access, "actions:write");
+      CiSecretsOps.deleteVariable(access.context, nameParam(params));
       return new Response(null, { status: 204 });
     }
     case "GET /ci/retention": {

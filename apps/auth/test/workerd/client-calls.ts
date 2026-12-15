@@ -244,6 +244,14 @@ const CALLS = {
     const ref = refOf(f);
     return AgentsClient.createAgent(access, ref, f.body);
   },
+  "POST /agents/restore": (
+    f: Fixture<Agents.RebuildBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.restoreOwnedAgent(access, ref, f.body);
+  },
   "POST /acceptance/agents": (
     f: Fixture<{ readonly name: string }, unknown>,
     sent: Sent[],
@@ -588,6 +596,16 @@ const CALLS = {
       limit: num(params, "limit"),
     });
   },
+  "POST /service/rate/charge": (
+    f: Fixture<
+      { readonly meter: Rate.Meter; readonly credential: string },
+      unknown
+    >,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.chargeSeal(access, f.body);
+  },
   "POST /service/credentials/verify": (
     f: Fixture<Credential.ServiceVerifyBody, unknown>,
     sent: Sent[],
@@ -649,6 +667,13 @@ const CALLS = {
   "GET /service/site-admin": (f: AnyFixture, sent: Sent[]) => {
     const access = service(f, sent);
     return ServiceClient.checkSiteAdmin(access);
+  },
+  "GET /service/signin/accounts/:login/identities": (
+    f: AnyFixture,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.listIdentitiesOf(access, arg(f, 0));
   },
   "POST /service/signin/accounts/:login/identities": (
     f: Fixture<Service.IdentityRestoreBody, unknown>,

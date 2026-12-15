@@ -290,6 +290,30 @@ const RATELIMIT_CASES: Readonly<Record<keyof typeof RatelimitF, Case>> = {
         sent,
       ),
   },
+  gitChargesACachedSealThroughAuthService: {
+    f: RatelimitF.gitChargesACachedSealThroughAuthService,
+    call: (sent) =>
+      CALLS["POST /service/rate/charge"](
+        RatelimitF.gitChargesACachedSealThroughAuthService,
+        sent,
+      ),
+  },
+  gitSChargeOnARevokedCredentialIsRefused: {
+    f: RatelimitF.gitSChargeOnARevokedCredentialIsRefused,
+    call: (sent) =>
+      CALLS["POST /service/rate/charge"](
+        RatelimitF.gitSChargeOnARevokedCredentialIsRefused,
+        sent,
+      ),
+  },
+  aServiceChargeNotOnASealIsForbidden: {
+    f: RatelimitF.aServiceChargeNotOnASealIsForbidden,
+    call: (sent) =>
+      CALLS["POST /service/rate/charge"](
+        RatelimitF.aServiceChargeNotOnASealIsForbidden,
+        sent,
+      ),
+  },
   aFrontChargesAConditionalRequestThatAnswered200: {
     f: RatelimitF.aFrontChargesAConditionalRequestThatAnswered200,
     call: (sent) =>
@@ -496,6 +520,10 @@ const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
   createElsewhere: {
     f: AgentsF.createElsewhere,
     call: (sent) => CALLS["POST /agents"](AgentsF.createElsewhere, sent),
+  },
+  rebuild: {
+    f: AgentsF.rebuild,
+    call: (sent) => CALLS["POST /agents/restore"](AgentsF.rebuild, sent),
   },
   list: {
     f: AgentsF.list,

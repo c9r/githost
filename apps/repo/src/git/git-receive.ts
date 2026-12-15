@@ -528,7 +528,20 @@ function applyReceive(
     const bypass = new Set(req.bypass);
     // refs/for refs become pull requests, never refs: protection and path grants are a branch's.
     const proposing: Command[] = [];
+    // Deletions of refs already gone: nothing moves, so nothing is judged or logged. Stock
+    // receive-pack reports them ok with a warning (receive-pack.c update()), and mirror tools
+    // send them.
+    const gone: string[] = [];
     for (const c of req.commands) {
+      if (
+        c.old === ZERO_OID &&
+        c.new === ZERO_OID &&
+        !c.ref.startsWith(FOR) &&
+        RefsSql.select(sql, c.ref) === undefined
+      ) {
+        gone.push(c.ref);
+        continue;
+      }
       if (c.ref.startsWith(FOR)) {
         if (facts.tips.get(c.new)?.kind === "commit") proposing.push(c);
         else refusals.push({ ref: c.ref, error: NOT_A_COMMIT });
@@ -557,7 +570,7 @@ function applyReceive(
         });
     }
     if (
-      going.length + proposing.length === 0 ||
+      going.length + proposing.length + gone.length === 0 ||
       (req.atomic && refusals.length > 0)
     )
       return end(
@@ -719,11 +732,23 @@ function applyReceive(
         ...results.map((r): RefReport =>
           r.ok ? { ref: r.name, ok: true } : { ref: r.name, error: r.reason },
         ),
+        ...gone.map((ref): RefReport => ({ ref, ok: true })),
         ...proposed.refs,
       ],
-      ...(hookLines.length + told.lines.length + fanout.lines.length === 0
+      ...(hookLines.length +
+        told.lines.length +
+        fanout.lines.length +
+        gone.length ===
+      0
         ? {}
-        : { messages: [...hookLines, ...fanout.lines, ...told.lines] }),
+        : {
+            messages: [
+              ...gone.map(() => "warning: deleting a non-existent ref"),
+              ...hookLines,
+              ...fanout.lines,
+              ...told.lines,
+            ],
+          }),
       ...(told.link === null ? {} : { link: told.link }),
       ...(proposed.links.length === 0 ? {} : { links: proposed.links }),
     };

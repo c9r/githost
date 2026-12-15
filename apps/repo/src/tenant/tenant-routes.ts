@@ -23,9 +23,9 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/",
     accepts: [service(["auth"], "construct")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "Construct (Account's create, for a person or an org; never for an agent). 201, or 409 once constructed. The body must name this object.",
+      "Construct (Account's create, for a person or an org; never for an agent). 201, or 409 once constructed. The body must name this object. An org's first owner's home is told of the membership (1).",
   },
   {
     aspect: "tenant",
@@ -287,6 +287,15 @@ const TENANT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "reach",
+    method: "GET",
+    path: "/reach/teams/by-slug/:slug",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "One team by slug with its member count, and with ?account= whether that account is on it (api's team reads). A principal inside only: anyone else, and an unknown slug, 404.",
+  },
+  {
+    aspect: "reach",
     method: "PUT",
     path: "/reach/teams/:teamId/grants/:repoId",
     accepts: [principal, service(["api"], "admin")],
@@ -355,6 +364,15 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "A direct grant (a repository admin): an agent, an org member, or a change to a person's grant; a person new to it is invited instead (422). The grant is an outbox item to the grantee's home; another owner's agent's home is read from the directory once (1).",
+  },
+  {
+    aspect: "reach",
+    method: "PUT",
+    path: "/reach/restore/base",
+    accepts: [service(["api"], "admin")],
+    subrequests: 0,
+    summary:
+      "An organization's base role restored from a backup, or set on one a site administrator made (a site administrator, whom api has asked auth about), with no owner asked. Bumps the epoch.",
   },
   {
     aspect: "reach",

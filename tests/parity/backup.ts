@@ -17,10 +17,6 @@
 // Inventoried by plat-record from scripts/backup.ts's calls (every c.req and c.json), 2026-12-15.
 import type { Area } from "./parity.ts";
 
-/** A route the system doesn't serve: each of its checks is missing until it's ported or declined. */
-const UNPORTED =
-  "the system has no such route (apps/api/src/service.ts routeApi answers 404)";
-
 export const area: Area = {
   id: "backup",
   reviewer: "plat-record",
@@ -160,7 +156,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:240",
       check:
         "GET /api/repos/:r (backup.ts's check that a restore's repository doesn't exist yet) is authorized as every /api/repos/:r route (404 when the caller can't read it).",
-      system: "apps/api/src/rest/rest-ops.ts:307",
+      system: "apps/api/src/rest/rest-ops.ts:363",
       anchor: "async function getRepo(",
       status: "same",
       how: "backup.ts asks GET /api/v3/repos/:owner/:repo instead, which answers 404 both for no such repository and for one the caller can't read (the Repo's GET / refuses before anything is shown; packages/rest repos.ts getRepo), as every /api/repos/:r route did on main.",
@@ -294,12 +290,11 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1393",
       check:
         "PUT /api/admin/accounts/:login/grant (an agent's grant, by repository name) is for administrators only, and never a fine-grained token's (403).",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED +
-        "; backup.ts's regrantAgents restores each agent's grant with it, so restored agents are left with no access.",
-      owner: "plat-record",
+      system: "apps/api/src/admin/admin-accounts.ts:264",
+      anchor: "const { caller, req } = await siteAdmin(call);",
+      status: "same",
+      how: "api's PUT /api/admin/accounts/:login/grant (admin/admin-accounts.ts) asks auth's site-admin (403) after adminCaller refuses an agent, a connector or a fine-grained token (403), as main. It takes main's grant shape (422 with main's words), resolves its repositories by name on the directory's primary (422 for one not here), and the agent's Account sets it on PUT /grant with S(api, admin) only: once, while it has the restore's empty grant (409 after), and within its creator's when that's an agent (422), as main's (test/admin.test.ts, auth test/workerd/agents.test.ts).",
+      owner: "port-backup-auth",
     },
     {
       id: "B-23",
@@ -307,25 +302,23 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1275",
       check:
         "POST /api/principals (a restore's people and agents) is for administrators only (403); kind is agent or user (400); the name within 100 characters.",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED +
-        "; apps/api/src/rest/principals-ops.ts serves POST /api/v3/admin/users and /api/v3/user/agents in its place, which backup.ts can call instead.",
-      owner: "plat-record",
+      system: "apps/api/src/rest/legacy-accounts-ops.ts:305",
+      anchor: "const { caller, req } = await siteAdmin(call);",
+      status: "different",
+      how: "api's POST /api/principals (rest/legacy-accounts-ops.ts) asks auth's site-admin first (403), refusing an agent, a connector or a fine-grained token on sight, stricter than main; kind is agent or user (400) and the name within 100 (400). A person: auth's POST /service/accounts with the bio, their Account's PUT /site-admin for admin, a full token unless token: false. An agent: `owner/name` under an owner here (422), made at the owner's Account by POST /agents/restore, which accepts only S(api, admin): main's restoreTree, its creator by login (the owner, a person for an organization's, or another of the owner's agents, whose chain the owner's list gives), failing closed to the empty grant for an unresolved creator, a grant to come or \"empty\", until a site administrator sets it once (B-22). Different: an agent is always owner/name (main also made the acceptance interface's unscoped ones, which POST /acceptance/agents makes now); an organization's agent with no creator has the organization as its root, where main's had none; taken is 409 as main (test/legacy-accounts.test.ts, auth test/workerd/agents.test.ts).",
+      owner: "port-backup-auth",
     },
     {
       id: "B-24",
       kind: "authorization",
       main: "apps/gateway/src/api.ts:1445",
       check:
-        "POST /api/principals/:name/token is for administrators or the principal itself (403), never on a fine-grained token, which may not widen itself.",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED +
-        "; backup.ts mints each restored agent's token with it, written to the restore's tokens file.",
-      owner: "plat-record",
+        "DELETE /api/principals/:name/token (revoke an account and the agents it made; backup.ts restores a revoked account with it) is for administrators only (403). Main's POST on the same path (rotation: administrators or the principal itself, never a fine-grained token) is no longer called by backup.ts, which restores with `token: false`.",
+      system: "apps/api/src/admin/admin-accounts.ts:162",
+      anchor: "const { caller } = await siteAdmin(call);",
+      status: "different",
+      how: "api's DELETE /api/principals/:name/token (a person's login, or an agent's `owner%2Fname`) asks auth's site-admin first (403), since the Account's own POST /revoke also admits an agent's owner; then the account from the directory's primary (404) and its Account's POST /revoke on the caller's seal, which asks the caller's Account again and marks the revoke an administrator's (only one undoes it) before the saga revokes the agents below. Stronger than main: an agent, a connector or a fine-grained token is refused on sight (adminCaller). One edge is weaker: an administrator who is also the agent's person owner revokes it at the owner's rank, so the owner (themselves) can undo it. Main's POST rotation isn't served here; GitHub's token routes (POST /api/v3/admin/users/:u/authorizations) make a person's token in its place (test/admin.test.ts).",
+      owner: "port-backup-auth",
     },
     // ---- organizations ----
     {
@@ -334,12 +327,12 @@ export const area: Area = {
       main: "apps/gateway/src/api/orgs.ts:84",
       check:
         "POST /api/orgs is for people and administrators only (403); a login that isn't valid is 400, one taken 409; owners are existing people (422).",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED +
-        "; the system serves POST /api/v3/admin/organizations, which backup.ts can call instead.",
-      owner: "plat-record",
+      system: "apps/api/src/rest/legacy-accounts-ops.ts:156",
+      anchor:
+        'return fail(403, "only people and administrators create organizations");',
+      status: "different",
+      how: "api's POST /api/orgs (rest/legacy-accounts-ops.ts) at main's path: an agent is 403; the login, fullName, bio, baseRole and owners are checked with main's 400s; a taken login is 409. A person's organization is theirs whatever owners says, as main. A site administrator's (auth's site-admin, 1) has the owners it names, who must be existing people (422), and none when it names none: auth's POST /service/accounts makes it `ownerless` only after asking the caller's own Account, and the Tenant's PUT /reach/restore/base (S(api, admin) only) gives it main's default base role, read, or the one asked. Different: an administrator may name only themselves (422 for anyone else; main invited them), and auth refuses a session or a fine-grained token (403), where main took any credential of a person (test/legacy-accounts.test.ts, auth test/workerd/accounts.test.ts, repo test/tenant-domain.test.ts).",
+      owner: "port-backup-auth",
     },
     {
       id: "B-26",

@@ -18,6 +18,7 @@ import migration0007 from "../migrations/record/0007-parent.sql";
 import { describe, expect, it } from "vitest";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RecordBoard from "../src/record/record-board.ts";
+import * as RecordCounts from "../src/record/record-counts.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
@@ -1088,7 +1089,9 @@ describe("record: the board, similar issues, and decision files", () => {
                 }),
                 card("issues/c.md", "Wrap the footer text", { state: "doing" }),
                 card("issues/d.md", "Blocked thing", { state: "blocked" }),
-                card("issues/e.md", "No state yet", {}),
+                card("issues/e.md", "No state yet", {
+                  labels: ["ui", "ui", "bug"],
+                }),
                 card("issues/f.md", "Shipped header wrap", {
                   state: "done",
                   due: "2020-01-01",
@@ -1102,6 +1105,15 @@ describe("record: the board, similar issues, and decision files", () => {
       push(access, ZERO, A, T0);
       await RecordOps.compute(access, T0);
       return {
+        counts: RecordCounts.readCounts(access, ""),
+        noCounts: (() => {
+          try {
+            RecordCounts.readCounts(access, "nowhere");
+            return null;
+          } catch (e) {
+            return e instanceof HttpError ? e.status : e;
+          }
+        })(),
         board: RecordOps.board(access, "", null, Date.UTC(2026, 11, 15)),
         due: RecordOps.board(access, "", "2020-06-01", Date.UTC(2026, 11, 15)),
         similar: RecordOps.similar(access, "wrap the header please"),
@@ -1134,6 +1146,59 @@ describe("record: the board, similar issues, and decision files", () => {
       },
     });
     expect(out.noProject).toBe(404);
+    // GET /record/counts (main's readValueCounts): keys by use, each type, values by use, a list's
+    // items once an issue.
+    expect(out.noCounts).toBe(404);
+    expect(out.counts).toEqual({
+      project: "",
+      issues: 6,
+      keys: [
+        {
+          key: "state",
+          count: 5,
+          types: { string: 5 },
+          values: [
+            { value: "todo", count: 2 },
+            { value: "blocked", count: 1 },
+            { value: "doing", count: 1 },
+            { value: "done", count: 1 },
+          ].toSorted(
+            (x, y) => y.count - x.count || (x.value < y.value ? -1 : 1),
+          ),
+          values_complete: true,
+        },
+        {
+          key: "due",
+          count: 2,
+          types: { date: 2 },
+          values: [{ value: "2020-01-01", count: 2 }],
+          values_complete: true,
+        },
+        {
+          key: "rank",
+          count: 2,
+          types: { number: 2 },
+          values: [
+            { value: "10", count: 1 },
+            { value: "2", count: 1 },
+          ],
+          values_complete: true,
+        },
+        {
+          key: "labels",
+          count: 1,
+          types: { list: 1 },
+          values: [
+            { value: "bug", count: 1 },
+            { value: "ui", count: 1 },
+          ],
+          values_complete: true,
+        },
+      ],
+      keys_complete: true,
+      issues_complete: true,
+      pending: false,
+    });
     expect(
       out.board.columns.map((c) => [c.value, c.cards.map((x) => x.path)]),
     ).toEqual([

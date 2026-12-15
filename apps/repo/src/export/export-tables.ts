@@ -115,6 +115,10 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   ci_workflows: {},
   // The repository's log retention, in days: a setting.
   ci_retention: {},
+  // Actions variables: settings, in plain text, with no account ids.
+  ci_variables: {},
+  // The repository's cache cap (its usage policy): a setting.
+  ci_cache_policy: {},
   // ? Runs still queued or in progress stay so forever on the target: restore should mark them
   //   cancelled, or their jobs' and suites' statuses with them.
   ci_runs: {
@@ -235,7 +239,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   // Search: derived.
   code_index: "code search manifest: its segments are rebuilt from git",
   commit_index: "commit search: rebuilt from git by the history walk",
-  commit_walk: "commit search's walk state: a restored repository walks its history afresh",
+  commit_walk:
+    "commit search's walk state: a restored repository walks its history afresh",
   commits_fts: "commit search's FTS index over commit_index: rebuilt with it",
   commits_fts_config: "FTS5's own table for commits_fts",
   commits_fts_data: "FTS5's own table for commits_fts",
@@ -285,7 +290,14 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   ci_dispatch_armed: "CI work in flight: the dispatcher's mark",
   ci_dispatches: "CI work in flight: a restore must not start runs",
   ci_registrations: "CI work in flight",
-  ci_concurrency: "CI work in flight: who holds and who waits on a concurrency group",
+  ci_concurrency:
+    "CI work in flight: who holds and who waits on a concurrency group",
+  ci_caches:
+    "the dependency cache: a cache, written again by the next runs (its archives aren't exported)",
+  ci_secrets:
+    "Actions secrets are sealed under this instance's DATA_KEYS and bound to this repository's id, so they open nowhere else: they are set again on the target",
+  ci_secrets_key:
+    "the sealed-box key pair for Actions secrets, its private half sealed to this instance and repository: the target makes its own on first use",
 
   // Overlap: derived from pushes (its migration: nothing here is exported).
   branch_paths: "derived: rebuilt from the next push of each branch",

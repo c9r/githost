@@ -477,6 +477,15 @@ async function putTenantAccess(
   );
 }
 
+/** `PUT /reach/restore/base` (S(api, admin)): an organization's base role, no owner asked. */
+async function restoreTenantBase(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Reach.BasePut,
+): Promise<void> {
+  await callTenant(access, ref, "PUT", "/reach/restore/base", body);
+}
+
 /** `PUT /reach/restore/:repoId/:accountId` (S(api, admin)): a grant restored from a backup. */
 async function restoreTenantAccess(
   access: Tenant.DomainAccess,
@@ -918,6 +927,25 @@ async function listTenantTeamMembers(
   ).json<Reach.TeamMembersAnswer>();
 }
 
+/** `GET /reach/teams/by-slug/:slug` (a principal inside): the team, and whether `accountId` is on it. */
+async function tenantTeamNamed(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  slug: string,
+  accountId?: number,
+): Promise<Reach.TeamNamedAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/teams/by-slug/" +
+        seg(slug) +
+        query({ account: accountId ?? null }),
+    )
+  ).json<Reach.TeamNamedAnswer>();
+}
+
 /** The path of team `slug`'s grant on `repoId`. */
 const slugGrantPath = (slug: string, repoId: number): string =>
   "/reach/team-slugs/" + seg(slug) + "/grants/" + seg(repoId);
@@ -978,6 +1006,7 @@ async function listTenantRepoTeams(
 export {
   createTenantTeam as createTeam,
   listTenantTeamMembers as teamMembers,
+  tenantTeamNamed as teamNamed,
   listTenantRepoTeams as repoTeams,
   getTenantTeamGrantBySlug as teamGrantBySlug,
   putTenantTeamGrantBySlug as putTeamGrantBySlug,
@@ -1005,6 +1034,7 @@ export {
   pullTenantFeed as pull,
   putTenantAccess as putAccess,
   restoreTenantAccess as restoreAccess,
+  restoreTenantBase as restoreBase,
   restoreTenantMember as restoreMember,
   putTenantBase as putBase,
   putTenantMember as putMember,
