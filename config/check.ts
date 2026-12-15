@@ -7,7 +7,13 @@
 // - the hooks Worker binds the Worker Loader exactly when the instance has hooks on.
 //
 // Node, not the Workers pool: it runs `cf build`.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
@@ -405,6 +411,26 @@ void it("apex routes can't take web's own pages, and required secrets are declar
       }
     }
   }
+});
+
+void it("each D1's migrations folder exists beside its Worker and holds migrations", () => {
+  // serve:system and selfhost's render apply them from there; a folder that moved leaves a D1
+  // empty, and its Worker answers every write "upgrading".
+  for (const w of WORKERS)
+    for (const mode of ["local", "production"] as const)
+      for (const d of RESOURCES[w.role](mode).d1) {
+        const dir = resolve(import.meta.dirname, "..", w.dir, d.migrationsDir);
+        let files: string[] = [];
+        try {
+          files = readdirSync(dir).filter((f) => f.endsWith(".sql"));
+        } catch {
+          files = [];
+        }
+        ok(
+          files.length > 0,
+          `${w.role}'s ${d.binding}: no migrations in ${d.migrationsDir}`,
+        );
+      }
 });
 
 void it("the Workers lib verifies as issuers hold a service ring, and no other does", () => {
