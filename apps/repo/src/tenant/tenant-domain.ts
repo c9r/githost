@@ -797,7 +797,14 @@ class TenantDomain extends DurableObject<Env> {
         const body = await readObject(request);
         if (!isIds(body.repos) || !isIds(body.accounts))
           return contract("repos and accounts must be lists of ids");
-        const answer = ReachOps.roles(context, body.repos, body.accounts);
+        if (body.assignable !== undefined && typeof body.assignable !== "boolean")
+          return contract("assignable must be a boolean");
+        const answer = ReachOps.roles(
+          context,
+          body.repos,
+          body.accounts,
+          body.assignable === true,
+        );
         // A front's reach read sees only what its viewer may (repo's authorize sees all).
         if (access.opened?.iss !== "api") return json(answer);
         return json(

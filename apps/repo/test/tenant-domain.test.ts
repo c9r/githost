@@ -2253,6 +2253,59 @@ describe("team slugs", () => {
 describe("roles for an Inbox's settle", () => {
   beforeEach(buildWorld);
 
+  it("answers only the assignable pairs when asked: no organization, a reader from outside not, a writer so", async () => {
+    const o = tenantName("org");
+    const assignable = (): Promise<unknown> =>
+      ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
+        repos: [REPOS.orgRepo],
+        accounts: [A.person, A.member, A.stranger, A.org, A.orgAgent],
+        assignable: true,
+      });
+    const at = (accountId: number, role: Reach.Role) => ({
+      repoId: REPOS.orgRepo,
+      accountId,
+      role,
+    });
+    expect(await assignable()).toEqual({
+      roles: [at(A.person, "admin"), at(A.member, "read"), at(A.orgAgent, "admin")],
+    });
+    // An outside collaborator who only reads isn't assigned work; given write, they are.
+    const grant = (role: string) =>
+      runInDurableObject(
+        env.TenantDomain.getByName(o),
+        (_: TenantDomain, state: DurableObjectState) => {
+          state.storage.sql.exec(
+            "INSERT OR REPLACE INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, ?, NULL, NULL)",
+            REPOS.orgRepo,
+            A.stranger,
+            role,
+          );
+        },
+      );
+    await grant("read");
+    expect(await assignable()).toEqual({
+      roles: [at(A.person, "admin"), at(A.member, "read"), at(A.orgAgent, "admin")],
+    });
+    await grant("write");
+    expect(await assignable()).toEqual({
+      roles: [
+        at(A.person, "admin"),
+        at(A.member, "read"),
+        at(A.stranger, "write"),
+        at(A.orgAgent, "admin"),
+      ],
+    });
+    expect(
+      (
+        await call(o, "POST", "/reach/roles", repoSvc("authorize"), {
+          repos: [REPOS.orgRepo],
+          accounts: [A.person],
+          assignable: "yes",
+        })
+      ).status,
+    ).toBe(400);
+  });
+
   it("answers each pair's role in one call, leaves out the rest, and refuses past its bound", async () => {
     const o = tenantName("org");
     expect(

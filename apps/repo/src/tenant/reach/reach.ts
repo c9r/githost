@@ -119,6 +119,11 @@ const MAX_TEAM_MENTION_MEMBERS = 100;
 interface RolesBody {
   readonly repos: readonly number[];
   readonly accounts: readonly number[];
+  /**
+   * Only the pairs where the account may be assigned work (main's collaborators): never an
+   * organization; one who writes, or a member who reads, a public repository's openness aside.
+   */
+  readonly assignable?: boolean | undefined;
 }
 
 const MAX_ROLES_REPOS = 20;
