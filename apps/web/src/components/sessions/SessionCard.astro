@@ -58,7 +58,7 @@ const words = budget !== null ? budgetWords(budget) : { spent: "", rest: "", ove
     <p class="sc-why">Its budget is spent. It stopped where it was and waits, its memory kept, until it's funded.</p>
   )}
   {usage !== null && (
-    <p class="sc-use"><span class="sc-use-k">Reported use</span> {usageWords(usage, false)}</p>
+    <p class="sc-use"><span class="sc-use-k">Reported use</span> {usageWords(usage.models)}</p>
   )}
   {limited && budget.budget !== null && (
     <div id="budget" class="sc-budget">

@@ -87,8 +87,8 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
 - **`transcript`** reads a session's log, 40,000 bytes at a time, in whole lines. Follow a live one
   by asking again from `next`.
 - **Budgets.** `start_agent`'s grant may carry `budget_usd`: what the report may spend, in US
-  dollars at list prices, out of your own headroom when you have a budget (then every report needs
-  one). `agents`, `agent` and `whoami` show `budget`, `spent`, `allotted` and `headroom`;
+  dollars at list prices, set aside out of the budget you spend from. Left out, the report spends from
+  yours. `agents`, `agent` and `whoami` show `budget`, `spent`, `allotted` and `headroom`;
   **`budget`** reads an agent's ledger; **`fund`** gives a report more, and one that had spent its
   budget goes on with its memory ([Budgets](runners.md#budgets)).
 

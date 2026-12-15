@@ -6,16 +6,20 @@ import { describe, it } from "node:test";
 import * as Inbound from "../src/inbound/inbound.ts";
 import * as Routes from "../src/routes.ts";
 import { ACCOUNT_FIXTURES } from "./fixtures/account.ts";
+import { AGENTS_FIXTURES } from "./fixtures/agents.ts";
 import { CREDENTIAL_FIXTURES } from "./fixtures/credential.ts";
 import { INBOUND_FIXTURES } from "./fixtures/inbound.ts";
 import { RATELIMIT_FIXTURES } from "./fixtures/ratelimit.ts";
 import { SERVICE_FIXTURES } from "./fixtures/service.ts";
+import { SESSION_FIXTURES } from "./fixtures/session.ts";
 
 const ROUTE_FIXTURES = [
   ...ACCOUNT_FIXTURES,
   ...CREDENTIAL_FIXTURES,
   ...RATELIMIT_FIXTURES,
   ...SERVICE_FIXTURES,
+  ...AGENTS_FIXTURES,
+  ...SESSION_FIXTURES,
 ];
 
 /** The service scope's paths: the typed routes and the forwarded ones share the Worker's path space. */
@@ -57,7 +61,7 @@ void describe("the fixtures", () => {
       const pattern = new RegExp(
         "^" + f.route.replace(/:[a-zA-Z]+/g, "[^/]+") + "$",
       );
-      assert.match(f.path, pattern, f.name);
+      assert.match(f.path.split("?")[0] ?? "", pattern, f.name);
     }
   });
 

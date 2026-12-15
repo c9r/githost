@@ -39,7 +39,18 @@ type FixtureCaller =
   | {
       readonly kind: "raw";
       readonly as: FixtureAccount;
-      readonly token: "personal" | "session" | "fine-grained" | "revoked";
+      readonly token:
+        | "personal"
+        | "session"
+        | "fine-grained"
+        | "revoked"
+        | "runner";
+    }
+  | {
+      readonly kind: "runner";
+      /** Runner claims for this runner of `owner`'s. */
+      readonly runner: string;
+      readonly owner: FixtureAccount;
     }
   | {
       readonly kind: "service";

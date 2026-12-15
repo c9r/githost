@@ -313,11 +313,10 @@ export async function run(t: Helpers): Promise<void> {
             id: string;
             reported_usage: {
               activity: string;
-              turns: number;
               models: {
                 model: string;
-                requests: number;
-                input_tokens: number;
+                uncached_input_tokens: number;
+                cached_input_tokens: number;
               }[];
             } | null;
           }[];
@@ -329,8 +328,8 @@ export async function run(t: Helpers): Promise<void> {
         );
         assert.equal(mine.reported_usage?.activity, "idle");
         assert.deepEqual(
-          [opus?.requests, opus?.input_tokens],
-          [1, 1000],
+          [opus?.uncached_input_tokens, opus?.cached_input_tokens],
+          [1300, 5000],
           "counted once",
         );
         await own.client.close();
