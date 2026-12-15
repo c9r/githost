@@ -804,16 +804,26 @@ class InboxDomain extends DurableObject<Env> {
     const limit = limitParam(url, PAGE);
     switch (key) {
       case "GET /involved": {
+        // An offset reads past every row before it, so a search reaches InvolvedSql.REACH items.
         const offset = offsetCursor(url);
+        if (offset >= InvolvedSql.REACH)
+          return contract(
+            "a search reaches its first " +
+              String(InvolvedSql.REACH) +
+              " items; narrow it with more words",
+          );
         const items = InvolvedSql.search(
           sql,
           url.searchParams.get("q") ?? "",
           offset,
-          limit,
+          Math.min(limit, InvolvedSql.REACH - offset),
         );
         const answer: Inbox.InvolvedAnswer = {
           items,
-          next: nextOffset(offset, items.length, limit),
+          next:
+            offset + items.length >= InvolvedSql.REACH
+              ? null
+              : nextOffset(offset, items.length, limit),
         };
         return json(answer);
       }

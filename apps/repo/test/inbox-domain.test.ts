@@ -973,6 +973,41 @@ describe("involved: what a delivery's item makes searchable", () => {
     );
     expect(await search("stale")).toEqual([]);
   });
+
+  it("lists an excerpt of a long body, finds a word past it, and forgets an item after 152 days", async () => {
+    const name = inboxName("person");
+    const now = Date.now();
+    const long: Inbox.Involved = {
+      ...involved("Long report", now),
+      key: "8",
+      body: "word ".repeat(400) + "zeppelin",
+    };
+    await deliver(name, delivery(8, { event: "inv-long", involved: long }));
+    const found = await ok(name, "GET", "/involved?q=zeppelin", as("person"));
+    expect(found).toMatchObject({
+      items: [{ title: "Long report", truncated: true }],
+      next: null,
+    });
+    const items: unknown = Reflect.get(Object(found), "items");
+    const item: unknown = Array.isArray(items) ? items[0] : undefined;
+    expect(String(Reflect.get(Object(item), "body"))).toHaveLength(1_024);
+    // Past retention, a newer delivery's prune takes the old item, index and all.
+    fake.skew += RetentionOps.KEEP_MS + 3_600_000;
+    await deliver(
+      name,
+      delivery(7, {
+        event: "inv-new",
+        at: now + fake.skew,
+        involved: involved("Fresh", now + fake.skew),
+      }),
+    );
+    await settle(name);
+    expect(await search("zeppelin")).toEqual([]);
+    expect(await search("pennies")).toEqual(["Fresh"]);
+    const far = await call(name, "GET", "/involved?cursor=1000", as("person"));
+    expect(far.status).toBe(400);
+    await far.text();
+  });
 });
 
 describe("mutes", () => {

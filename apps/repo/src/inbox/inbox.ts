@@ -330,7 +330,14 @@ interface InvolvedQuery {
 }
 
 interface InvolvedAnswer {
-  readonly items: readonly (Involved & { readonly repoId: number })[];
+  /**
+   * `body` is an excerpt, its first 1,024 characters, and `truncated` says whether there was more;
+   * search finds words in the whole.
+   */
+  readonly items: readonly (Involved & {
+    readonly repoId: number;
+    readonly truncated: boolean;
+  })[];
   readonly next: string | null;
 }
 
