@@ -3,8 +3,9 @@
 //! push and concurrent full clones go to it, and a sampler reads its `/memory` (`anon`: what isn't
 //! file-backed, the part a container must hold) every few milliseconds throughout.
 //!
-//! What it holds: a clone's pack is written one entry at a time, so memory per clone is about one
-//! upload part and the largest object, never the pack; and rounds don't add to it. Before, gix's
+//! What it holds: a clone's pack is written one entry at a time and streamed in the response as it
+//! is (64 KiB chunks), so memory per clone is about a chunk and the largest object, never the
+//! pack; and rounds don't add to it. Before, gix's
 //! entry generation held whole chunks of up to 1000 entries on every core, which is up to the pack
 //! per clone, and the process kept that high-water mark: on the dogfood, thirty agents fetching a
 //! 1 GiB repository held 7.2 GB.
@@ -25,8 +26,9 @@ const BLOB: usize = 32 << 10;
 /// Full clones running at once in each round, and the rounds after the warm-up.
 const CLONES: usize = 4;
 const ROUNDS: usize = 4;
-/// The engine's upload part (main.rs UPLOAD_PART): what each clone holds as it streams its pack.
-const UPLOAD_PART: u64 = 16 * MIB;
+/// What one clone may hold beside its objects: the 64 KiB chunk it streams (main.rs's streamed
+/// upload-pack) and the buffers around it, with room to spare.
+const PER_CLONE: u64 = MIB;
 
 fn git(dir: &Path, args: &[&str]) -> Vec<u8> {
     let out = Command::new("git")
@@ -142,16 +144,30 @@ fn pkt(s: &str) -> String {
     format!("{:04x}{s}", s.len() + 4)
 }
 
-/// A full clone of `tip`: the engine writes its pack and uploads it.
-fn clone(url: &str, packs: &str, tip: &str) {
+/// A full clone of `tip`: the engine streams its pack in the response (x-githost-pack-stream), as
+/// it writes it. → the response's bytes.
+fn clone(url: &str, packs: &str, tip: &str) -> u64 {
     let body = pkt(&format!("want {tip} multi_ack_detailed side-band-64k ofs-delta\n")) + "0000" + &pkt("done\n");
     let mut res = ureq::post(format!("{url}/repos/r1/upload-pack"))
         .header("x-githost-secret", SECRET)
         .header("x-githost-packs", packs)
         .send(body.as_bytes())
         .expect("upload-pack");
-    assert!(res.headers().get("x-githost-pack-key").is_some(), "clone: no pack written");
-    res.body_mut().read_to_vec().expect("body");
+    assert!(res.headers().get("x-githost-pack-stream").is_some(), "clone: not streamed");
+    // Read as it arrives, never held whole: the test's own memory isn't the engine's, but a
+    // 64 MiB pack per clone would slow every round.
+    let (mut bytes, mut pack, mut buf) = (0u64, false, vec![0u8; 1 << 16]);
+    let mut body = res.body_mut().with_config().limit(u64::MAX).reader();
+    loop {
+        let n = std::io::Read::read(&mut body, &mut buf).expect("body");
+        if n == 0 {
+            break;
+        }
+        pack |= buf[..n].windows(4).any(|w| w == b"PACK");
+        bytes += n as u64;
+    }
+    assert!(pack, "clone: no pack in the response");
+    bytes
 }
 
 /// A push of one new commit on `tip` (a small file); its new tip.
@@ -183,7 +199,7 @@ fn tmp() -> PathBuf {
 }
 
 #[test]
-fn concurrent_clones_hold_a_part_each_and_rounds_add_nothing() {
+fn concurrent_clones_hold_a_chunk_each_and_rounds_add_nothing() {
     let dir = tmp();
     let src = dir.join("src");
     std::fs::create_dir_all(&src).expect("src");
@@ -201,8 +217,9 @@ fn concurrent_clones_hold_a_part_each_and_rounds_add_nothing() {
     let engine = engine(&dir.join("data"), &url);
     let mut packs = vec!["r1/0-base.pack".to_owned()];
 
-    // The warm-up: the first clone fetches and indexes the base pack.
-    clone(&engine.url, &packs.join(","), &tip);
+    // The warm-up: the first clone fetches and indexes the base pack, and sends all of it.
+    let sent = clone(&engine.url, &packs.join(","), &tip);
+    assert!(sent >= pack_bytes, "the clone sent {sent} bytes of a {pack_bytes}-byte pack");
     let baseline = anon(&engine.url);
 
     // A sampler reads `anon` throughout the rounds: the most it held.
@@ -224,7 +241,7 @@ fn concurrent_clones_hold_a_part_each_and_rounds_add_nothing() {
         let list = packs.join(",");
         std::thread::scope(|s| {
             for _ in 0..CLONES {
-                s.spawn(|| clone(&engine.url, &list, &tip));
+                s.spawn(|| assert!(clone(&engine.url, &list, &tip) >= pack_bytes));
             }
         });
         after.lock().expect("lock").push(anon(&engine.url));
@@ -242,9 +259,10 @@ fn concurrent_clones_hold_a_part_each_and_rounds_add_nothing() {
         after.iter().map(|&a| mb(a)).collect::<Vec<_>>()
     );
 
-    // Each clone holds its upload part and the one before it in flight, and an object or two,
-    // never its pack; beside the process's own (its indexes, threads and allocator slack).
-    let bound = 64 * MIB + CLONES as u64 * (2 * UPLOAD_PART + 2 * BLOB as u64);
+    // Each clone holds its chunk and an object or two, never its pack; beside the process's own
+    // (its indexes, threads and allocator slack). Measured: 4 clones of a 62 MiB pack, 4 MiB over
+    // a 7 MiB baseline.
+    let bound = 64 * MIB + CLONES as u64 * (PER_CLONE + 2 * BLOB as u64);
     assert!(
         most < bound,
         "{CLONES} concurrent clones of a {} MiB pack held {} MiB at most; bound {} MiB",
