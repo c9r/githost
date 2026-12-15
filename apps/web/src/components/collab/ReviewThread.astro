@@ -56,7 +56,7 @@ interface Props {
   /** What the `moreHref` link says: where the rest is read. */
   moreLabel?: string | undefined;
 }
-const { thread: t, canReply, canApply, context = false, original, head, author, tokensAt, owners, rootNamed = false, pending = null, change, moreHref, moreLabel = "See them on Files changed" } = Astro.props;
+const { thread: t, canReply, canApply, context = false, original, head, author, tokensAt, owners, rootNamed = false, pending = null, change, moreHref, moreLabel } = Astro.props;
 // Its ⋯ menu: a posted comment its viewer may change.
 const mayChange = (c: { user: { login: string }; pull_request_review_id: number | null }) => change !== undefined && !(pending !== null && c.pull_request_review_id === pending) && change.may(c.user.login);
 // The page with `edit-line` or `delete-line` set (its own query kept: the Files tab's page).
@@ -166,7 +166,7 @@ const replyId = `reply-${t.id}`;
       </li>
     ))}
   </ol>
-  {t.later !== undefined && <p class="tc-more small muted">{plural(t.later, "later reply", "later replies")} {t.later === 1 ? "isn't" : "aren't"} shown here.{moreHref !== undefined && <> <a href={moreHref}>{moreLabel}</a>.</>}</p>}
+  {t.later !== undefined && <p class="tc-more small muted">{plural(t.later, "later reply", "later replies")} {t.later === 1 ? "isn't" : "aren't"} shown here.{moreHref !== undefined && <> <a href={moreHref}>{moreLabel ?? `See ${t.later === 1 ? "it" : "them"} on Files changed`}</a>.</>}</p>}
   {draftThread ? null : canReply.ok ? (
     <details class="thread-reply">
       <summary><Icon name="reply" /> Reply…</summary>

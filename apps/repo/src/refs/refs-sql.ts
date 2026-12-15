@@ -457,26 +457,30 @@ function selectKeptDeleted(
 const EXPIRE_PAGE = 500;
 
 /**
- * Forget kept tips past the window (kept_tips_at), a page at a time. Returns when to look again:
+ * Forget kept tips past the window (kept_tips_at), a page at a time. `due` is when to look again:
  * now when a full page went (more may be due), the oldest left's expiry, or null when none are left,
- * which also disarms (deletes the kept_expiry mark), so the next kept tip arms it again.
+ * which also disarms (deletes the kept_expiry mark), so the next kept tip arms it again. `expired`:
+ * how many went, whose objects reclaim may now take.
  */
-function expireKept(sql: SqlStorage, now: number): number | null {
-  sql.exec(
+function expireKept(
+  sql: SqlStorage,
+  now: number,
+): { due: number | null; expired: number } {
+  const expired = sql.exec(
     "DELETE FROM kept_tips WHERE seq IN (SELECT seq FROM kept_tips WHERE at <= ? ORDER BY at LIMIT ?)",
     now - RESTORE_WINDOW_MS,
     EXPIRE_PAGE,
-  );
+  ).rowsWritten;
   const oldest = sql
     .exec<{ at: number }>("SELECT at FROM kept_tips ORDER BY at LIMIT 1")
     .toArray()[0];
   if (oldest === undefined) {
     sql.exec("DELETE FROM kept_expiry WHERE id = 1");
-    return null;
+    return { due: null, expired };
   }
   const due = Math.max(now, oldest.at + RESTORE_WINDOW_MS);
   sql.exec("UPDATE kept_expiry SET due = ? WHERE id = 1", due);
-  return due;
+  return { due, expired };
 }
 
 export type {
@@ -486,7 +490,27 @@ export type {
   KeptRow,
   AcceptanceLogRow,
 };
+/**
+ * What the refs keep reachable (reclaim's roots, packs/reclaim-ops.ts): every ref and kept tip, and
+ * each one's peeled target. Kept tips count while they're kept, so a restore finds its objects.
+ * One query each: a DO's SQLite caps a compound SELECT's terms.
+ */
+function selectRoots(sql: SqlStorage): string[] {
+  const oids = (q: string): string[] =>
+    sql
+      .exec<{ oid: string | null }>(q)
+      .toArray()
+      .flatMap((r) => (r.oid === null ? [] : [r.oid]));
+  return [
+    ...oids("SELECT oid FROM refs"),
+    ...oids("SELECT peeled AS oid FROM refs WHERE peeled IS NOT NULL"),
+    ...oids("SELECT oid FROM kept_tips"),
+    ...oids("SELECT peeled AS oid FROM kept_tips WHERE peeled IS NOT NULL"),
+  ];
+}
+
 export {
+  selectRoots,
   refsMigrations as migrations,
   selectRef as select,
   hasRefs,

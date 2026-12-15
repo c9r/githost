@@ -152,6 +152,8 @@ interface AgentReposAnswer {
 /** `GET /views/activity`: an agent's activity, at its home, newest first. */
 interface ActivityQuery {
   readonly accountId: number;
+  /** The agent's chain, as auth's tree has it: who in it may read (requireAgentReader). */
+  readonly chain: readonly number[];
   /** The last page's `cursor`; null for the newest. */
   readonly cursor: string | null;
   /** 1–100. */

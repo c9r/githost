@@ -177,9 +177,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/pulls",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "{title, head, base, body?, draft?, maintainer_can_modify?}: a pull request from a branch of the repository, opened by the Repo object on the caller's seal: rest createPull (≤3). 201 with Location; 401 for anonymous; 422 invalid or a fork's head.",
+      "{title, head, base, body?, draft?, maintainer_can_modify?, head_repo?}: a pull request from a branch of the repository or of a fork in its network (`owner:branch`, head_repo), opened by the Repo object on the caller's seal: rest createPull (≤5: a fork head's row and tip). 201 with Location; 401 for anonymous; 422 invalid, no such head, or a fork outside the network.",
   },
   {
     aspect: "rest",
@@ -268,7 +268,16 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 5,
     summary:
-      "{organization?, name?, default_branch_only?}: a fork under the caller or an org, made by repo's service on S(api, create) on the caller's seal: rest createFork (≤5). 202 with the repository; 422 a name taken or a public fork of a private parent, 403 another's account or over the limit, 404 a parent the caller can't read, 409 retry.",
+      "{organization?, name?, default_branch_only?}: a fork under the caller or an org, made by repo's service on S(api, create) on the caller's seal: rest createFork (≤5). 202 with the repository; 422 a name taken, 403 another's account or over the limit, 404 a parent the caller can't read, 409 retry.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/merge-upstream",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{branch}: bring a fork's branch up to its parent's (GitHub's Sync fork): {message, merge_type: none|fast-forward, base_branch: parent-owner:branch}. rest mergeUpstream (≤3). 409 diverged, 422 not a fork or no such branch upstream, 404 no such branch here.",
   },
   {
     aspect: "rest",
@@ -374,9 +383,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "?state=&head=&base=&sort=&direction=&cursor=&per_page=: a page of pull requests as the caller sees them: rest listPulls (≤3). Link rel=next.",
+      "?state=&head=&base=&sort=&direction=&cursor=&per_page=: a page of pull requests as the caller sees them, `head` a branch or a fork's `owner:branch`: rest listPulls (≤4). Link rel=next.",
   },
   {
     aspect: "rest",

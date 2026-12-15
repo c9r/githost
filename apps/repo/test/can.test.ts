@@ -26,6 +26,7 @@ import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 
 const OWNER = 11;
 const PERSON = 22;
@@ -157,6 +158,7 @@ async function decideCounted(
             : { ...home, version: c.reach?.grantVersion ?? 0 },
       };
       const ports: Repo.Ports = {
+        beacon: NO_BEACON,
         forks: unusedForks,
         runner: NO_RUNNER,
         tenant: {
@@ -632,6 +634,7 @@ describe("can: path grants", () => {
           teams: [],
         });
         const ports = (answer: Reach.RoleAnswer): Repo.Ports => ({
+          beacon: NO_BEACON,
           forks: unusedForks,
           runner: NO_RUNNER,
           tenant: {

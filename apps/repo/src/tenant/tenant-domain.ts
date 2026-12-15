@@ -1014,6 +1014,7 @@ class TenantDomain extends DurableObject<Env> {
             access,
             {
               accountId: requiredIntParam(url, "accountId"),
+              chain: chainParam(url),
               cursor: url.searchParams.get("cursor"),
               limit: limitParam(url, PAGE),
             },

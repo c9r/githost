@@ -10,13 +10,11 @@ import { matchRoute, requireAccepted } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
 import type * as Forks from "./forks.ts";
 import * as ForksOps from "./forks-ops.ts";
+import * as ForksUpstream from "./forks-upstream.ts";
 import { FORKS_ROUTES } from "./forks-routes.ts";
 
-const VISIBILITIES: readonly Repo.Visibility[] = [
-  "public",
-  "private",
-  "internal",
-];
+const isVisibility = (v: unknown): v is Repo.Visibility =>
+  v === "public" || v === "private" || v === "internal";
 
 const isId = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
@@ -25,16 +23,14 @@ const isId = (v: unknown): v is number =>
 function parseSnapshot(body: Record<string, unknown>): Forks.SnapshotRequest {
   const fork = body["fork"];
   if (typeof fork !== "object" || fork === null)
-    return Parse.contract("fork must be {repoId, ownerId, name, visibility}");
+    return Parse.contract("fork must be {repoId, ownerId, name}");
   const f = fork as Record<string, unknown>;
-  const visibility = f["visibility"];
   if (
     !isId(f["repoId"]) ||
     !isId(f["ownerId"]) ||
-    typeof f["name"] !== "string" ||
-    !VISIBILITIES.includes(visibility as Repo.Visibility)
+    typeof f["name"] !== "string"
   )
-    return Parse.contract("fork must be {repoId, ownerId, name, visibility}");
+    return Parse.contract("fork must be {repoId, ownerId, name}");
   const only = body["defaultBranchOnly"] ?? false;
   if (typeof only !== "boolean")
     return Parse.contract("defaultBranchOnly must be a boolean");
@@ -43,7 +39,6 @@ function parseSnapshot(body: Record<string, unknown>): Forks.SnapshotRequest {
       repoId: f["repoId"],
       ownerId: f["ownerId"],
       name: f["name"],
-      visibility: visibility as Repo.Visibility,
     },
     defaultBranchOnly: only,
   };
@@ -96,21 +91,33 @@ async function routeForks(
       const networkId = body["networkId"];
       const track = body["track"] ?? null;
       const ref = body["ref"] ?? null;
+      const visibility = body["visibility"];
       if (
         !isId(base) ||
         !isId(networkId) ||
+        !isVisibility(visibility) ||
         (track !== null && typeof track !== "string") ||
         (ref !== null && typeof ref !== "string")
       )
-        return Parse.contract("lend takes {base, networkId, track?, ref?}");
-      return json(ForksOps.lend(access.context, base, networkId, track, ref));
+        return Parse.contract(
+          "lend takes {base, networkId, visibility, track?, ref?}",
+        );
+      return json(
+        ForksOps.lend(access.context, {
+          base,
+          networkId,
+          visibility,
+          track,
+          ref,
+        }),
+      );
     }
     case "/forks/merge-upstream": {
       const body = await readObject(request);
       const branch = body["branch"];
       if (typeof branch !== "string" || branch === "")
         return Parse.contract("merge-upstream takes {branch}");
-      return json(await ForksOps.mergeUpstream(access, branch, now));
+      return json(await ForksUpstream.mergeUpstream(access, branch, now));
     }
     case "/forks/synchronized": {
       return json(

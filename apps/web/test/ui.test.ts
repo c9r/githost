@@ -208,6 +208,11 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/decisions/decisions/nope.md", "Page not found"],
   ["/acceptance/atlas/issues/issues/csv/quoting.md", "Quote-aware fields"],
   ["/acceptance/atlas/issues/issues/csv/nope.md", "Page not found"],
+  ["/acceptance/atlas/projects", "Every project: board"],
+  ["/acceptance/atlas/projects?view=list", "Every project: list"],
+  ["/acceptance/atlas/projects/csv", "csv: board"],
+  ["/acceptance/atlas/projects/csv/overview", "csv"],
+  ["/acceptance/atlas/projects/nope/overview", "Page not found"],
   ["/acceptance/atlas/issues/5", "Empty input crashes parse()"],
   ["/acceptance/empty-repo/issues", "Issues"],
   ["/acceptance/nope", "Page not found"],
@@ -721,6 +726,11 @@ void describe("server rendering", () => {
     assert.ok(
       !history.includes(`datetime="${pushed}"`),
       "no row dated by the push",
+    );
+    // A row's date sits beside its author, before who pushed it: after the push it read as the push's.
+    assert.match(
+      history,
+      /Rhea Moon[\s\S]*?<time datetime="2026-11-24T11:00:00.000Z"[\s\S]*?pushed by[\s\S]*?builder-1/,
     );
     const file = await get(
       "/acceptance/legacy/blob?ref=refs%2Fheads%2Fmain&path=tides.md",
@@ -1445,6 +1455,11 @@ void describe("server rendering", () => {
     assert.match(page, /Backslash escapes/);
     assert.match(page, /1 of 2 done/);
     assert.match(page, /Started on the field splitter\./);
+    // The opening's unticked box, in its label, with its Convert to issue form after it.
+    assert.match(
+      page,
+      /Doubled quotes<\/label><form[^>]*class="convert"[\s\S]*?value="Doubled quotes"/,
+    );
     assert.match(page, new RegExp(`name="base" value="${"c1".repeat(20)}"`));
     // Repo's history is oldest first; two commits in one second read in the order they were made.
     assert.match(
@@ -1523,9 +1538,84 @@ void describe("server rendering", () => {
       /done=Comment updated\./,
     );
     assert.match(
-      await post({ action: "promote", item: "Doubled quotes" }),
+      await post({
+        action: "promote",
+        item: "Doubled quotes",
+        base: "c1".repeat(20),
+      }),
       /done=Made an issue: Doubled quotes/,
     );
+    // A promote from a page with no blob is refused: the issue may have changed since.
+    assert.equal(
+      (await send({ action: "promote", item: "Doubled quotes" })).status,
+      409,
+    );
+  });
+
+  void test("a project's board and overview are repo's record, and the board's forms commit through repo", async () => {
+    const at = `${base}/acceptance/atlas/projects/csv`;
+    const get = (p: string) =>
+      fetch(`${base}/acceptance/atlas/projects/${p}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const text = (html: string) =>
+      html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    const board = text(await (await get("csv")).text());
+    assert.match(board, /Work on the CSV parser\./);
+    assert.match(board, /Part of Quote-aware fields Backslash escapes/);
+    assert.match(board, /Quote-aware fields Due Dec 20 1 of 2 done/);
+    assert.match(board, /Add column/);
+    const overview = text(await (await get("csv/overview")).text());
+    assert.match(
+      overview,
+      /Quoting is next: quote-aware fields, then escapes\./,
+    );
+    assert.match(overview, /For you .* Quote-aware fields Due Dec 20 · Doing/);
+    assert.match(overview, /csv: quoting is next/);
+    assert.equal((await get("nope")).status, 404);
+    assert.equal((await get("nope/overview")).status, 404);
+    const send = (fields: Record<string, string>) =>
+      fetch(at, {
+        method: "POST",
+        body: new URLSearchParams(fields),
+        headers: {
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+          cookie: `githost_session=${SESSION}`,
+        },
+        redirect: "manual",
+      });
+    const moved = (r: Response) =>
+      new URL(r.headers.get("location") ?? "/", base).searchParams;
+    // A move: the card's front matter rewritten against the blob it was read at.
+    const move = await send({
+      path: "issues/csv/quoting/escapes.md",
+      column: "doing",
+    });
+    assert.equal(move.status, 303);
+    assert.equal(moved(move).get("moved"), "issues/csv/quoting/escapes.md");
+    const gone = text(
+      await (await send({ path: "issues/csv/nope.md", to: "top" })).text(),
+    );
+    assert.match(gone, /That card isn(?:'|’|&#39;)t on this board now/);
+    const added = await send({ op: "add", value: "review" });
+    assert.equal(moved(added).get("added"), "review");
+    const renamed = moved(
+      await send({ op: "rename", from: "todo", value: "backlog" }),
+    );
+    assert.equal(renamed.get("renamed"), "todo");
+    assert.equal(renamed.get("n"), "2");
+    const started = await fetch(`${base}/acceptance/atlas/projects`, {
+      method: "POST",
+      body: new URLSearchParams({ op: "start", name: "parsers", parent: "" }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.equal(moved(started).get("made"), "parsers/status.md");
   });
 
   void test("a decision is repo's record file, decidable by an administrator when it asks no one", async () => {

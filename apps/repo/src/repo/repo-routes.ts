@@ -22,6 +22,15 @@ const COLLAB = service(FRONTS, "collab");
 const REPO_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "repo",
+    method: "GET",
+    path: "/-/vis/:owner/:name",
+    accepts: [anonymous],
+    subrequests: 1,
+    summary:
+      'The visibility beacon ({public: true, repoId} or {public: false}): forwarded to the cache-enabled Beacon entrypoint (1), whose own invocation makes BEACON_SUBREQUESTS on a miss. Only "public" is kept (max-age 60, tag repo:<id>); anything else is no-store.',
+  },
+  {
+    aspect: "repo",
     method: "POST",
     path: "/repos",
     accepts: [

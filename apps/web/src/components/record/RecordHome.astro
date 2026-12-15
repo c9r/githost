@@ -22,7 +22,7 @@ import Changes from "./Changes.astro";
 import ProjectRow from "./ProjectRow.astro";
 import ProjectMap from "./ProjectMap.astro";
 import BoardColumns from "./BoardColumns.astro";
-import type { Readme, Watch } from "../../lib/api";
+import type { Readme } from "../../lib/api";
 import { findWatch, folderGlob } from "../../lib/watch";
 import { blobPath, commitsPath } from "../../lib/format";
 import { boardPath, docName, recordPath, shortRef, whoName, type Board, type Record } from "../../lib/record";
@@ -36,7 +36,7 @@ interface Props {
   /** When the viewer last looked at this page (ms), or null: changes since then are set apart. */
   seenAt?: number | null;
   /** The viewer's watches in this repository (signed in), for Watch on the project. */
-  watches?: Watch[];
+  watches?: readonly { ref: string | null; paths: readonly string[] }[];
   /** A project page: its plan as the engine renders it, and its board (what's being worked). */
   planHtml?: Readme | null;
   board?: Board | null;

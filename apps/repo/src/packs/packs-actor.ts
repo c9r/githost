@@ -7,6 +7,7 @@
 //   Enqueued in the transaction that decided it, so a settle is never lost and never sent for an
 //   undecided write. A failed call schedules its own retry, doubling from 2 s up to an hour.
 // - packs/repack and packs/swap: a Container job's start and end (jobs-ops.ts).
+// - packs/reclaim: reclaim's scan or rewrite, started as a Container job (reclaim-ops.ts).
 import * as ForksSql from "../forks/forks-sql.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import * as Queue from "@githost/lib/queue";
@@ -16,6 +17,7 @@ import { storageKey } from "../git/git-fetch.ts";
 import type * as Jobs from "./jobs.ts";
 import * as JobsOps from "./jobs-ops.ts";
 import * as PacksSql from "./packs-sql.ts";
+import * as ReclaimOps from "./reclaim-ops.ts";
 
 interface PacksReceiveExpireMessage {
   readonly type: "packs/receive-expire";
@@ -41,6 +43,7 @@ interface PacksSettleMessage {
 type PacksMessage =
   | PacksReceiveExpireMessage
   | PacksSettleMessage
+  | Jobs.ReclaimMessage
   | Jobs.RepackMessage
   | Jobs.SwapMessage;
 
@@ -140,6 +143,8 @@ async function receivePacksMessage(
       return receiveSettle(access.context, message);
     case "packs/repack":
       return JobsOps.repack(access.context);
+    case "packs/reclaim":
+      return ReclaimOps.reclaim(access.context);
     case "packs/swap":
       return JobsOps.swap(access.context, message);
   }
@@ -225,6 +230,11 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
   "packs/repack": {
     kind: "may-be-dropped",
     why: "A merge repackPlan says is due, marked by a pack insert: ordered against the swap that lists its output. Lost, the next insert marks it again, and only streaming efficiency waits. Its one call starts the Container job.",
+    cost: 1,
+  },
+  "packs/reclaim": {
+    kind: "must-not-be-lost",
+    why: "Reclaim's next step (a scan, or a rewrite of the pack it picked): how a pushed-away object leaves storage. Lost, its mark stays set and nothing sends it again until the next deletion or forced update. Its one call starts the Container job; a failed start is recorded and retried by itself, never thrown.",
     cost: 1,
   },
   "packs/swap": {
