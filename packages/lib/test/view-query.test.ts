@@ -240,3 +240,26 @@ void test("the shortcuts edit one qualifier and keep the rest as written", () =>
   assert.equal(hasQualifier("label:ui,bug", "labels", "BUG"), true);
   assert.equal(hasQualifier("-label:bug", "label", "bug"), false);
 });
+
+void test("applies the first TERMS_MAX terms and VALUES_MAX values a term, and says so", () => {
+  const many = Array.from({ length: 40 }, (_, i) => "-w" + String(i)).join(" ");
+  const q = parseQuery(many);
+  assert.equal(q.terms.length, 32);
+  assert.ok(
+    q.errors.some((e) => e.message === "Only the first 32 terms apply."),
+  );
+  const labels =
+    "label:" + Array.from({ length: 25 }, (_, i) => "l" + String(i)).join(",");
+  const l = parseQuery(labels);
+  const t = l.terms[0];
+  assert.ok(
+    t?.kind === "field" && t.cmp.op === "eq" && t.cmp.values.length === 20,
+  );
+  assert.ok(
+    l.errors.some((e) => e.message === "Only the first 20 values apply."),
+  );
+  // Matching is unchanged, case and @me included.
+  const m = matcher("Label:BUG assignee:@ME", ctx);
+  assert.equal(m.test(item({ labels: ["bug"], assignees: ["Ines"] })), true);
+  assert.equal(m.test(item({ labels: ["bug"], assignees: ["bob"] })), false);
+});

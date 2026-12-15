@@ -447,6 +447,19 @@ function gatherSql(
   return { outsideRows, rows, sums, query: null };
 }
 
+/** Front-matter keys view-query reads from an item's own properties, not its fields. */
+const BUILT_IN = new Set([
+  "state",
+  "due",
+  "start",
+  "parent",
+  "assignees",
+  "labels",
+  "title",
+  "project",
+  "updated",
+]);
+
 /** A front-matter value's first string, as the board reads a key. */
 const first = (v: unknown): string | null => strings(v)[0] ?? null;
 
@@ -471,10 +484,11 @@ function itemOf(
   front: Record<string, unknown>,
   o: ItemKeys,
 ): ViewQuery.Item {
-  const own = new Set([o.column, o.order, o.dueKey, o.startKey, o.parentKey]);
+  // Every key but those view-query reads by name: a schema's own rank, state, due, start or
+  // parent key (`rank:<2`, `stage:doing`, `deadline:<@today`) is matched as a field too.
   const fields: Record<string, string | string[]> = {};
   for (const [k, v] of Object.entries(front)) {
-    if (own.has(k) || k === "assignees" || k === "labels") continue;
+    if (BUILT_IN.has(k)) continue;
     if (typeof v === "string") fields[k] = v;
     else if (Array.isArray(v)) fields[k] = strings(v);
   }
