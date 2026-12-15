@@ -17,6 +17,7 @@ import * as PackJobs from "./packs/jobs-queue.ts";
 import { routeReadsService } from "./reads/reads-service.ts";
 import { portsFromEnv } from "./repo/ports.ts";
 import { routeForksService } from "./forks/forks-service.ts";
+import { routeImportsService } from "./imports/imports-service.ts";
 import type * as ForksPort from "./forks/forks-port.ts";
 import { routeReposService } from "./repo/repo-service.ts";
 import { answerBeacon, BEACON_PATH } from "./repo/beacon.ts";
@@ -57,6 +58,8 @@ async function routeService(
       return await routeReposService({ ...routing, path }, ports.tenant);
     case "forks":
       return await routeForksService({ ...routing, path }, ports);
+    case "imports":
+      return await routeImportsService({ ...routing, path }, ports.engine);
     case "-":
       // `/-/vis/:owner/:name`, the beacon: answered by its cached entrypoint, as it came.
       if (

@@ -1,0 +1,319 @@
+// The imports aspect's work in RepoDomain. The Domain owns each import's R2 multipart upload from
+// its start until it completes or expires; the bytes go to R2 by presigned URL, or through
+// RepoService, never through here. Every route takes S(api, imports) on the caller's seal, and
+// write (can()).
+//
+// - start: write, then the upload created and its row and expiry written in one transaction.
+//   ≤ 2 subrequests: can()'s reach and R2's create.
+// - url, part: write and an open import; a part's presigned PUT (local crypto), or where RepoService
+//   puts it. ≤ 1 (can()'s reach).
+// - finish: write, the upload completed, the bytes reserved at the Tenant, and the receive opened
+//   and granted as a push's start does. ≤ 3: can()'s reach, R2's complete, the reservation.
+// - commit: the updates (as asked, or the bundle's own refs at their current values) each
+//   authorized as a push's are, then the receive's commit (git-receive.ts applyReceive): one
+//   transaction, refs applied all or nothing. ≤ 1 (can()'s reach).
+//
+// Interleaving: start, finish and commit await can() and R2; the import's row is read again after
+// each await that matters (finish takes it after completing, so an expiry meanwhile is seen).
+import { requireService } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
+import { directR2, presignPart } from "@githost/lib/presign";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import type { R2Object } from "@cloudflare/workers-types";
+import type { Command as EngineCommand } from "@githost/engine/contract";
+import { opened, type RefReport, type Report } from "../git/git.ts";
+import { storageKey, readPrefixes } from "../git/git-fetch.ts";
+import {
+  applyReceive,
+  refCheck,
+  REVIEWS_NOT_YET,
+  roleOnce,
+} from "../git/git-receive.ts";
+import type * as PacksActor from "../packs/packs-actor.ts";
+import * as PacksSql from "../packs/packs-sql.ts";
+import { can, subjectOf } from "../repo/can.ts";
+import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
+import type * as Repo from "../repo/repo.ts";
+import { isRefName, ZERO_OID } from "../refs/refs.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
+import type * as ImportsActor from "./imports-actor.ts";
+import * as ImportsSql from "./imports-sql.ts";
+import {
+  API_IMPORTS,
+  IMPORT_UPLOAD_MS,
+  importKey,
+  importObject,
+  PART,
+  PART_URL_SECONDS,
+  type ImportCommit,
+  type ImportFinish,
+  type ImportFinished,
+  type ImportResult,
+  type ImportStarted,
+  type PartTarget,
+  type PartUrl,
+} from "./imports.ts";
+
+const NOTHING =
+  "nothing to update: give updates, or upload a bundle with refs";
+
+const unknown = (): never => {
+  throw new HttpError({
+    status: 404,
+    type: "not-found",
+    message: "unknown import",
+  });
+};
+
+/** api's claim, and write. */
+async function writer(access: Repo.ContextAccess): Promise<void> {
+  requireService(opened(access), API_IMPORTS);
+  await can(access, "contents:write");
+}
+
+async function start(access: Repo.ContextAccess): Promise<ImportStarted> {
+  await writer(access);
+  const { context } = access;
+  const id = crypto.randomUUID();
+  const objectKey = importKey(
+    importObject(storageKey(context.entity.repoId), id),
+  );
+  const upload = await context.env.packs.createMultipartUpload(objectKey);
+  const until = Date.now() + IMPORT_UPLOAD_MS;
+  context.storage.transactionSync(() => {
+    ImportsSql.insert(context.sql, {
+      importId: id,
+      uploadId: upload.uploadId,
+      objectKey,
+      until,
+    });
+    QueueSql.enqueue<ImportsActor.Message>(
+      context.sql,
+      { type: "imports/expire", id },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: until },
+    );
+  });
+  return {
+    id,
+    partSize: PART,
+    direct: directR2(context.env) !== undefined,
+  };
+}
+
+/** The open import `id`, for a writer. */
+async function openImport(
+  access: Repo.ContextAccess,
+  id: string,
+): Promise<ImportsSql.OpenImport> {
+  await writer(access);
+  return ImportsSql.select(access.context.sql, id) ?? unknown();
+}
+
+async function partUrl(
+  access: Repo.ContextAccess,
+  id: string,
+  part: number,
+): Promise<PartUrl> {
+  const row = await openImport(access, id);
+  const r2 = directR2(access.context.env);
+  if (r2 === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "this host takes parts through PUT on this path",
+    });
+  const at = new Date();
+  return {
+    partNumber: part,
+    method: "PUT",
+    url: await presignPart(
+      r2,
+      row.objectKey,
+      row.uploadId,
+      part,
+      at,
+      PART_URL_SECONDS,
+    ),
+    expires: new Date(at.getTime() + PART_URL_SECONDS * 1000).toISOString(),
+  };
+}
+
+async function partTarget(
+  access: Repo.ContextAccess,
+  id: string,
+): Promise<PartTarget> {
+  const row = await openImport(access, id);
+  return { key: row.objectKey, uploadId: row.uploadId };
+}
+
+async function finish(
+  access: Repo.ContextAccess,
+  id: string,
+  req: ImportFinish,
+): Promise<ImportFinished> {
+  const row = await openImport(access, id);
+  const { context } = access;
+  let done: R2Object;
+  try {
+    done = await context.env.packs
+      .resumeMultipartUpload(row.objectKey, row.uploadId)
+      .complete([...req.parts]);
+  } catch (error) {
+    throw new HttpError({
+      status: 400,
+      type: "validation",
+      message:
+        "the parts don't complete the upload: " +
+        (error instanceof Error ? error.message : String(error)),
+    });
+  }
+  // Completed: the upload is no longer ours to abort, and its object expires under tmp/'s rule.
+  ImportsSql.take(context.sql, id);
+  const repo = context.entity;
+  const held = await context.ports.tenant.reserve(repo.tenantId, {
+    repoId: repo.repoId,
+    bytes: done.size,
+    use: "push",
+  });
+  if (!held.ok)
+    throw new HttpError({
+      status: 403,
+      type: "over-limit",
+      message: held.message,
+    });
+  const now = Date.now();
+  const receive = crypto.randomUUID();
+  const prefix = storageKey(repo.repoId);
+  const key = `${prefix}/${String(now)}-${crypto.randomUUID()}.pack`;
+  const exp = now + REQUEST_GRANT_MS;
+  const packs = context.storage.transactionSync(() => {
+    PacksSql.insertReceive(context.sql, {
+      id: receive,
+      packKey: key,
+      reservation: held.reservationId,
+      exp,
+      sealHash: access.sealHash ?? null,
+      startedAt: now,
+    });
+    QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
+      context.sql,
+      { type: "packs/receive-expire", id: receive },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: exp },
+    );
+    return PacksSql.select(context.sql);
+  });
+  const keys = packs.map((p) => p.key);
+  const live = new Set(keys);
+  const scope = {
+    read: readPrefixes(keys, prefix),
+    keys,
+    forget: PacksSql.selectForget(context.sql).filter((k) => !live.has(k)),
+  };
+  const grant = await mintPacksGrant(context.env.SERVICE_KEYS, {
+    purpose: "push",
+    for: subjectOf(access).accountId,
+    repo: prefix,
+    write: prefix,
+    scope,
+    rid: crypto.randomUUID(),
+  });
+  return {
+    receive,
+    engine: {
+      grant,
+      scope,
+      objects: packs.reduce((n, p) => n + p.objects, 0),
+      bytes: packs.reduce((n, p) => n + p.bytes, 0),
+      object: importObject(prefix, id),
+      key,
+      tips: [...req.tips],
+    },
+  };
+}
+
+async function commit(
+  access: Repo.ContextAccess,
+  req: ImportCommit,
+): Promise<{ results: ImportResult[]; unpack: string }> {
+  requireService(opened(access), API_IMPORTS);
+  const once = roleOnce(access);
+  const { paths } = await can(once, "contents:write");
+  const { sql } = access.context;
+  const wanted: EngineCommand[] = (
+    req.asked ?? req.refs.map((r) => ({ ref: r.ref, old: null, new: r.oid }))
+  ).map((u) => ({
+    ref: u.ref,
+    old: u.old ?? RefsSql.select(sql, u.ref)?.oid ?? ZERO_OID,
+    new: u.new,
+  }));
+  const refused: RefReport[] = [];
+  const allowed: EngineCommand[] = [];
+  const bypass: string[] = [];
+  const seen = new Set<string>();
+  for (const c of wanted) {
+    const checked = !isRefName(c.ref)
+      ? { error: "funny refname" }
+      : seen.has(c.ref)
+        ? { error: "duplicate ref" }
+        : c.ref.startsWith("refs/for/")
+          ? { error: REVIEWS_NOT_YET }
+          : await refCheck(once, c);
+    seen.add(c.ref);
+    if ("error" in checked) refused.push({ ref: c.ref, error: checked.error });
+    else {
+      allowed.push(c);
+      if (checked.bypass) bypass.push(c.ref);
+    }
+  }
+  if (wanted.length === 0) refused.push({ ref: "", error: NOTHING });
+  // All or nothing: a refusal refuses the rest, and the receive ends with nothing applied (its
+  // pack goes to collection), as a push's atomic start does before the engine.
+  const all = refused.length === 0;
+  const report: Report = applyReceive(access, {
+    id: req.receive,
+    atomic: true,
+    commands: all ? allowed : [],
+    refused: all
+      ? refused
+      : [
+          ...refused,
+          ...allowed.map((c) => ({ ref: c.ref, error: "atomic push failed" })),
+        ],
+    bypass,
+    scopes: paths.scopes,
+    outcome: req.outcome,
+    session: null,
+  });
+  const by = new Map(
+    report.refs.map((r) => [r.ref, "error" in r ? r.error : null]),
+  );
+  const results: ImportResult[] = wanted.map((c) => ({
+    ref: c.ref,
+    old: c.old,
+    new: c.new,
+    error: by.get(c.ref) ?? null,
+  }));
+  if (wanted.length === 0)
+    results.push({ ref: "", old: ZERO_OID, new: ZERO_OID, error: NOTHING });
+  return { results, unpack: report.unpack };
+}
+
+/** imports/expire: an upload still open at its expiry is aborted, and its row dropped. */
+async function expire(context: Repo.Context, id: string): Promise<void> {
+  const row = ImportsSql.take(context.sql, id);
+  if (row === undefined) return;
+  try {
+    await context.env.packs
+      .resumeMultipartUpload(row.objectKey, row.uploadId)
+      .abort();
+  } catch (error) {
+    // Already gone (R2's own rule for unfinished uploads): nothing left to abort.
+    console.error(
+      "imports/expire: abort failed:",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
+export { commit, expire, finish, partTarget, partUrl, start };

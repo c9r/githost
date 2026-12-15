@@ -410,4 +410,4 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
-export { routeGitService, changedOf };
+export { routeGitService, changedOf, outcomeOf };
