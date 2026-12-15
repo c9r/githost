@@ -27,7 +27,7 @@ async function listPulls(
   access: CollabAccess,
   repoId: number,
   q: Pulls.Query,
-): Promise<Issues.List<Pulls.Stored>> {
+): Promise<Issues.List<Pulls.Listed>> {
   const path =
     "/pulls" +
     query({
@@ -41,7 +41,7 @@ async function listPulls(
       limit: q.limit ?? null,
     });
   return (await callRepo(access, repoId, "GET", path)).json<
-    Issues.List<Pulls.Stored>
+    Issues.List<Pulls.Listed>
   >();
 }
 

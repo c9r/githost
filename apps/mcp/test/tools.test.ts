@@ -29,6 +29,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
   {
     repos: { limit: 30 },
     record: { repo: "mona/kiosk" },
+    project: { repo: "mona/kiosk", path: "web" },
     notifications: { reason: "watch", all: true },
     read_notification: { id: "7" },
     ack_delivery: { id: "d-1" },
@@ -733,7 +734,7 @@ describe("each tool", () => {
     expect(w.repoCalls()).toHaveLength(1);
   });
 
-  it("notifications reads the caller's own Inbox, 50 a page, filtered by reason", async () => {
+  it("notifications reads the caller's own Inbox, 50 a page, filtered by reason, on by cursor", async () => {
     const w = fakeWorld({ inbox: answerFor });
     const r = await callTool(w, w.accounts.person.token, "notifications", {
       reason: "watch",
@@ -744,13 +745,19 @@ describe("each tool", () => {
     ]);
     expect(at(r.body, "result", "structuredContent")).toEqual({
       threads: [{ threadId: 1, reason: "watch" }],
-      next: true,
+      next: "n",
     });
+    // `next` reads on, a smaller page if asked.
+    await callTool(w, w.accounts.person.token, "notifications", {
+      cursor: "n",
+      limit: 10,
+    });
+    expect(w.repoCalls().at(-1)?.path).toBe("/threads?cursor=n&limit=10");
     const later = await callTool(w, w.accounts.person.token, "notifications", {
       page: 2,
     });
     expect(at(later.body, "result", "isError")).toBe(true);
-    expect(w.repoCalls()).toHaveLength(1);
+    expect(w.repoCalls()).toHaveLength(2);
   });
 
   it("read_notification marks one thread read, and refuses an id that isn't one", async () => {
@@ -1083,6 +1090,32 @@ describe("the merge tools", () => {
     expect(w.repoCalls().length).toBeLessThanOrEqual(tool?.bound ?? 0);
   });
 
+  it("project reads one project's page without the root's branches, and needs a path", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "project", {
+      repo: "mona/kiosk",
+      path: "/web/",
+    });
+    const page = at(r.body, "result", "structuredContent");
+    expect(page).toMatchObject({ pending: false, activity_more: false });
+    expect(at(page, "branches")).toBeUndefined();
+    expect(
+      w
+        .repoCalls()
+        .filter((c) => c.to === "repo")
+        .map((c) => c.method + " " + c.path),
+    ).toEqual(["GET /record?project=web"]);
+    const root = await callTool(w, w.accounts.agent.token, "project", {
+      repo: "mona/kiosk",
+      path: "",
+    });
+    expect(at(root.body, "result", "isError")).toBeUndefined();
+    const none = await callTool(w, w.accounts.agent.token, "project", {
+      repo: "mona/kiosk",
+    });
+    expect(at(none.body, "result", "isError")).toBe(true);
+  });
+
   it("record reads the page in one Repo call, names its authors, and keeps the top when brief", async () => {
     const w = fakeWorld({ repo: repoAnswer });
     const r = await callTool(w, w.accounts.agent.token, "record", {
@@ -1284,7 +1317,7 @@ describe("the supervisor tools", () => {
         .map((c) => c.path),
     ).toEqual([
       "/session/list?limit=1",
-      "/transcripts/" + SCOUT_SESSION.id + "?from=0",
+      "/transcripts/" + SCOUT_SESSION.id + "?from=0&limit=40000",
     ]);
   });
 

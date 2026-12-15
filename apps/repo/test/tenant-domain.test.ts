@@ -2144,11 +2144,11 @@ describe("the feed and reviews, as a reader sees them", () => {
       additions: 12,
       deletions: 3,
       changedFiles: 2,
+      revision: 2,
       verdicts: [
-        { accountId: A.member, state: "changes_requested", current: true },
-        { accountId: A.person, state: "approved", current: false },
+        { accountId: A.member, state: "changes_requested", revision: 2 },
+        { accountId: A.person, state: "approved", revision: 1 },
       ],
-      verdictsMore: false,
     };
     await deliver(t, orgStream, [
       review(2, 1, { kind: "issue", comments: 4 }),
@@ -2184,6 +2184,29 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(asStranger.reviews.map((r) => r.pull?.myVerdict ?? null)).toEqual(
       asStranger.reviews.map(() => null),
     );
+    // A later entry carries 30 other reviewers' verdicts and a new revision: member's, given
+    // earlier, is still found, and no longer current.
+    await deliver(t, orgStream, [
+      review(4, 2, {
+        pull: {
+          ...pull,
+          revision: 3,
+          verdicts: Array.from({ length: 30 }, (_, i) => ({
+            accountId: 700_000 + i,
+            state: "approved" as const,
+            revision: 3,
+          })),
+        },
+        comments: 1,
+      }),
+    ]);
+    const later = reviewsOf(
+      await ok(t, "GET", "/reviews?kind=pull", as("member")),
+    );
+    expect(later.reviews[0]?.pull?.myVerdict).toEqual({
+      state: "changes_requested",
+      current: false,
+    });
     const issues = reviewsOf(
       await ok(t, "GET", "/reviews?kind=issue", as("member")),
     );
@@ -2264,6 +2287,74 @@ describe("the feed and reviews, as a reader sees them", () => {
         ),
       ).reviews.map((r) => r.number),
     ).toEqual([2]);
+  });
+
+  it("lists open pull requests the longest waiting first; a wait restarts only when whom it waits on changes", async () => {
+    const t = tenantName("org");
+    const pull = (
+      kind: Reviews.Pull["waitingOn"]["kind"],
+      accounts: number[],
+    ): Reviews.Pull => ({
+      baseRef: "main",
+      draft: false,
+      reviewState: "none",
+      mergeable: "clean",
+      waitingOn: { kind, accounts },
+      additions: 1,
+      deletions: 0,
+      changedFiles: 1,
+      revision: 1,
+      verdicts: [],
+    });
+    await deliver(t, orgStream, [
+      review(2, 1, { pull: pull("reviewers", [A.member]) }),
+      review(3, 2, { pull: pull("reviewers", [A.member]) }),
+      review(4, 3, { pull: pull("author", [A.person]) }),
+      review(5, 4, { kind: "issue" }),
+      // Pull 1 changes again but still waits on member: its wait goes on from seq 2.
+      review(6, 1, { pull: pull("reviewers", [A.member]), comments: 3 }),
+      // Pull 2 now waits on its author: its wait restarts at seq 7.
+      review(7, 2, { pull: pull("author", [A.person]) }),
+    ]);
+    const waiting = async (
+      path: string,
+    ): Promise<{
+      numbers: number[];
+      since: (number | null)[];
+      cursor: string | null;
+    }> => {
+      const a = reviewsOf(await ok(t, "GET", path, as("member")));
+      return {
+        numbers: a.reviews.map((r) => r.number),
+        since: a.reviews.map((r) => r.waitingSince),
+        cursor: a.cursor,
+      };
+    };
+    const all = await waiting("/reviews?sort=waiting");
+    expect(all.numbers).toEqual([1, 3, 2]);
+    expect(all.since).toEqual([T0 + 2, T0 + 4, T0 + 7]);
+    // A page at a time, in the same order; an update-order cursor isn't one of its.
+    const first = await waiting("/reviews?sort=waiting&limit=2");
+    expect(first.numbers).toEqual([1, 3]);
+    const rest = await waiting(
+      "/reviews?sort=waiting&limit=2&cursor=" +
+        encodeURIComponent(String(first.cursor)),
+    );
+    expect(rest.numbers).toEqual([2]);
+    const wrong = await call(
+      t,
+      "GET",
+      "/reviews?sort=waiting&cursor=" + encodeURIComponent(String(T0) + ".1.1"),
+      as("member"),
+    );
+    expect(wrong.status).toBe(400);
+    await wrong.text();
+    // The merge's pull reads the same order.
+    expect(
+      reviewsOf(
+        await ok(t, "GET", "/feed/pull?kind=waiting&filter=all", as("member")),
+      ).reviews.map((r) => r.number),
+    ).toEqual([1, 3, 2]);
   });
 
   it("searches bodies and comments too, as each update carries them, up to 16,000 characters", async () => {
