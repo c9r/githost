@@ -1050,6 +1050,17 @@ export default {
         ...(after === null || after === "" ? { omitted: 1 } : {}),
       });
     }
+    // Which names the reader reads: atlas, of what's asked.
+    if (request.method === "POST" && url.pathname === "/reads/readable") {
+      const body = (await request.json()) as {
+        names: { owner: string; name: string }[];
+      };
+      return json({
+        found: body.names
+          .filter((n) => n.owner === "acceptance" && n.name === "atlas")
+          .map(() => ({ asked: "acceptance/atlas", repo: atlasEntry })),
+      });
+    }
     const action = /^\/code\/([a-z]+)$/.exec(url.pathname)?.[1];
     if (request.method !== "POST" || action === undefined)
       return json({ message: "Not Found" }, 404);
@@ -2956,6 +2967,34 @@ const TENANTS: Record<
     // through a team and the base role, builder-1 through her, and scout added directly on
     // feature branches. `affiliation=direct` keeps the direct grants and the owner (scout).
     // empty-repo is public to ada and nothing more: the Tenant refuses its list (403).
+    // The org's agents' activity, kept at the org (their home): scout's, none yet.
+    if (method === "GET" && url.pathname === "/views/activity")
+      return json({
+        events: [],
+        cursor: null,
+        retainedSince: Date.UTC(2026, 8, 10),
+      });
+    // The org's Users list: ada, its owner, and its agent scout (on its Agents list already).
+    if (method === "GET" && url.pathname === "/reach/users")
+      return json({
+        users: [
+          {
+            accountId: 101,
+            standing: "owner",
+            all: "admin",
+            repos: [],
+            more: false,
+          },
+          {
+            accountId: SCOUT,
+            standing: "agent",
+            all: "admin",
+            repos: [],
+            more: false,
+          },
+        ],
+        next: null,
+      });
     if (method === "GET" && url.pathname === "/reach/people")
       return url.searchParams.get("repoId") !== "7"
         ? json(
@@ -3112,6 +3151,62 @@ const TENANTS: Record<
       return json({
         sources: [{ sourceId: 1, sig: null, epoch: 0, role: "owner" }],
       });
+    // builder-1's activity, kept at ada's (its home): its push to atlas, wherever atlas's feed has
+    // it; the feed keeps 90 days.
+    if (method === "GET" && url.pathname === "/views/activity")
+      return json({
+        events: feedEvents
+          .filter(
+            (e) => String(e.actorId) === url.searchParams.get("accountId"),
+          )
+          .map((e) => ({ ...e, tenantId: 1 })),
+        cursor: null,
+        retainedSince: Date.UTC(2026, 8, 10),
+      });
+    // ada's Users list: ada herself and her agent builder-1 (rows elsewhere), grace with a grant
+    // on her notes and more beyond, and acceptance's agent scout reading them. After `103.hopper`,
+    // a short page with more to follow, as a window of logins may answer; a cursor of that shape
+    // it didn't give is refused (400).
+    if (method === "GET" && url.pathname === "/reach/users") {
+      const after = url.searchParams.get("after");
+      if (after === "103.hopper") return json({ users: [], next: "999.zz" });
+      if (after === "999.zz") return json({ users: [], next: null });
+      if (after !== null)
+        return json({ type: "invalid", message: "after: not a cursor" }, 400);
+      return json({
+        users: [
+          {
+            accountId: 101,
+            standing: "person",
+            all: "admin",
+            repos: [],
+            more: false,
+          },
+          {
+            accountId: BUILDER,
+            standing: "agent",
+            all: "admin",
+            repos: [],
+            more: false,
+          },
+          {
+            accountId: 102,
+            standing: null,
+            all: null,
+            repos: [{ repoId: 10, role: "write" }],
+            more: true,
+          },
+          {
+            accountId: SCOUT,
+            standing: null,
+            all: null,
+            repos: [{ repoId: 10, role: "read" }],
+            more: false,
+          },
+        ],
+        next: null,
+      });
+    }
     return undefined;
   },
 };

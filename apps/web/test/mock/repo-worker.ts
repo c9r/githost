@@ -57,8 +57,10 @@ export async function seedDirectory(mf: Miniflare): Promise<void> {
   await applyD1Migrations(db, MIGRATIONS);
   await db.batch([
     db.prepare(
-      "INSERT OR IGNORE INTO accounts (id, login, login_lc, type, created_at) VALUES (1, 'acceptance', 'acceptance', 'Organization', 1), (101, 'ada', 'ada', 'User', 1), (102, 'grace', 'grace', 'User', 1), (103, 'hopper', 'hopper', 'User', 1)",
+      "INSERT OR IGNORE INTO accounts (id, login, login_lc, type, created_at) VALUES (1, 'acceptance', 'acceptance', 'Organization', 1767571200000), (101, 'ada', 'ada', 'User', 1767571200000), (102, 'grace', 'grace', 'User', 1767571200000), (103, 'hopper', 'hopper', 'User', 1767571200000)",
     ),
+    // hopper is a site administrator: every Users list says so (directory site_admin).
+    db.prepare("UPDATE accounts SET site_admin = 1 WHERE id = 103"),
     // The acceptance org's agent, acceptance/scout (test/mock/repo.ts SCOUT).
     db.prepare(
       "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (1099511627778, 1, 'scout', 'scout')",

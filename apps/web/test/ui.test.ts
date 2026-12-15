@@ -155,6 +155,11 @@ const PAGES: readonly (readonly [
   ["/pulls", "Pull requests"],
   ["/agents", "Users and agents"],
   ["/agents/builder-1", "builder-1"],
+  ["/agents/ada/builder-1/sessions/s2", "atlas#3"],
+  ["/agents/ada/builder-1/sessions/s1", "Session"],
+  ["/agents/ada/builder-1/sessions/s3", "atlas#13"],
+  ["/agents/ada/builder-1/sessions/s4", "atlas#14"],
+  ["/agents/acceptance/scout/sessions/s5", "atlas#15"],
   ["/activity", "Activity"],
   ["/notifications", "Notifications"],
   ["/notifications?view=all", "Notifications"],
@@ -2359,6 +2364,149 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("a session's page reads the agent's Account: the session, the ones it renewed, its runner, its tail", async () => {
+    const get = (path: string) =>
+      fetch(`${base}${path}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const live = await (await get("/agents/ada/builder-1/sessions/s2")).text();
+    // The goal as its title, the runner by name, renewed from s1, what it reported, and the
+    // island tailing it through web's own routes.
+    assert.match(live, /<h1[^>]*>[^<]*atlas#3/);
+    assert.match(live, /href="\/settings\/runners\/r1"[^>]*>laptop</);
+    assert.match(
+      live,
+      /Renewed from<\/dt><dd[^>]*><a href="\/agents\/ada\/builder-1\/sessions\/s1"/,
+    );
+    assert.match(live, /Reported use/);
+    assert.match(
+      live,
+      /\/-\/read\/transcript\?agent=ada%2Fbuilder-1&amp;session=s2/,
+    );
+    const ended = await (await get("/agents/ada/builder-1/sessions/s1")).text();
+    assert.match(
+      ended,
+      /Renewed as<\/dt><dd[^>]*><a href="\/agents\/ada\/builder-1\/sessions\/s2"/,
+    );
+    assert.equal((await get("/agents/ada/builder-1/sessions/s9")).status, 404);
+    // Waiting on someone reads as attention, never danger: asleep, unreachable, out of budget.
+    for (const [path, word] of [
+      ["/agents/ada/builder-1/sessions/s3", "Asleep"],
+      ["/agents/ada/builder-1/sessions/s4", "Unreachable"],
+      ["/agents/acceptance/scout/sessions/s5", "Waiting for budget"],
+    ] as const) {
+      const waiting = await (await get(path)).text();
+      assert.match(waiting, new RegExp(word));
+      // s3's page was cut mid-line: its whole first line shows, and the cut one waits for the tail.
+      if (path.endsWith("/s3"))
+        assert.match(waiting, /Summary: Read the issue\./);
+    }
+    // The tail: a chunk of the transcript, and the session's state with the agent's acts.
+    const chunk = (await (
+      await get("/-/read/transcript?agent=ada/builder-1&session=s2&from=0")
+    ).json()) as { final: boolean; end: number };
+    assert.deepEqual(chunk, {
+      from: 0,
+      text: "",
+      next: null,
+      final: false,
+      end: 0,
+    });
+    // A page cut mid-line comes back to its last newline; the next chunk starts the cut line.
+    assert.deepEqual(
+      await (
+        await get("/-/read/transcript?agent=ada/builder-1&session=s3&from=0")
+      ).json(),
+      {
+        from: 0,
+        text: '{"type":"summary","summary":"Read the issue."}\n',
+        next: 47,
+        final: false,
+        end: 47,
+      },
+    );
+    const tick = (await (
+      await get("/-/read/session?agent=ada/builder-1&session=s2")
+    ).json()) as { state: string; events: { repo: string }[] };
+    assert.equal(tick.state, "running");
+    // Its acts from its home, kept where the viewer still reads them: atlas's.
+    assert.ok(tick.events.length > 0);
+    assert.ok(tick.events.every((e) => e.repo === "acceptance/atlas"));
+    assert.equal(
+      (await get("/-/read/transcript?agent=ada/builder-1&session=s9&from=0"))
+        .status,
+      404,
+    );
+  });
+
+  void test("Users and agents lists the owner's agents from auth and the people in its repositories from its Tenant", async () => {
+    const get = async (path: string) =>
+      (
+        await fetch(`${base}${path}`, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+    const page = await get("/agents");
+    // ada's agents, the revoked one marked; acceptance's scout, granted one of her repositories,
+    // by its short name for its owner; grace, granted two, under Users, with no epoch join date.
+    assert.match(page, /href="\/agents\/ada\/builder-1"/);
+    assert.match(page, /ada\/old-bot[\s\S]*?revoked/);
+    // Revoked last: after the other owners' agents too.
+    const scoutAt = page.indexOf(">scout</a>");
+    assert.ok(scoutAt >= 0 && scoutAt < page.indexOf("ada/old-bot</a>"));
+    assert.match(
+      page,
+      />scout<\/a>[\s\S]{0,200}?for <a href="\/acceptance"[^>]*>acceptance<\/a>/,
+    );
+    // grace, granted ada's notes with more beyond; hopper, a site administrator, every repository.
+    const users = page.slice(page.indexOf('id="people-h"'));
+    assert.match(
+      users,
+      />grace<[\s\S]*?Writes <a href="\/ada\/notes"[^>]*>ada\/notes<\/a>[\s\S]*?and more/,
+    );
+    assert.match(
+      users,
+      />hopper<[\s\S]*?administrator[\s\S]*?Can read and change every repository/,
+    );
+    // ada is the owner, not one of her Users.
+    assert.doesNotMatch(users, />ada</);
+    assert.doesNotMatch(page, /1970/);
+    assert.doesNotMatch(
+      page.slice(page.indexOf('id="people-h"')),
+      /ada\/builder-1</,
+    );
+    // A short page with more to follow says so, not "No one else yet"; a cursor the Tenant
+    // refuses reads from the start.
+    const short = await get("/agents?uafter=103.hopper");
+    assert.match(short, /None on this page\./);
+    assert.doesNotMatch(short, /No one else yet/);
+    assert.match(
+      await get("/agents?uafter=5.unknown"),
+      /Writes <a href="\/ada\/notes"/,
+    );
+    // The org's: its agent scout, and ada, its owner, administering every repository.
+    const org = await get("/agents?org=acceptance");
+    assert.match(org, /acceptance\/scout/);
+    assert.match(
+      org.slice(org.indexOf('id="people-h"')),
+      />ada<[\s\S]*?Administers every repository/,
+    );
+    // An agent sees its person's, as main showed it.
+    const asAgent = await (
+      await fetch(`${base}/agents`, {
+        headers: { cookie: `githost_session=${AGENT_SESSION}` },
+      })
+    ).text();
+    assert.match(
+      asAgent,
+      /Users[\s\S]*grace[\s\S]*Writes <a href="\/ada\/notes"/,
+    );
+    assert.match(asAgent, /href="\/agents\/ada\/old-bot"/);
+    // It has no orgs of its own: no switcher (ada's page has one).
+    assert.match(page, /Whose repositories/);
+    assert.doesNotMatch(asAgent, /Whose repositories/);
+  });
+
   void test("Repositories lists the viewer's from repo's merged reads, with recent activity", async () => {
     const page = await (
       await fetch(`${base}/repos`, {
@@ -2696,11 +2844,13 @@ void describe("server rendering", () => {
     // the core team; the org's other team offered.
     assert.match(page, /acceptance\/scout/);
     assert.match(page, /limited to <span[^>]*>branches under feature\/</);
-    // An agent's grant capped by its owner's own role here (none) says so, naming the owner.
+    // An agent's grant capped to nothing by its owner's own role here leads with that, as
+    // attention, naming the owner.
     assert.match(
       page,
-      /Limited to what <a href="\/hopper"[^>]*>hopper<\/a> can do: no access here\./,
+      /label-attention[^>]*>no access<\/span> <a href="\/hopper"[^>]*>hopper<\/a> has none here/,
     );
+    assert.doesNotMatch(page, /Limited to what/);
     assert.doesNotMatch(page, /grace<\/a>/);
     assert.match(page, /2 waiting to accept/);
     assert.match(page, /hopper/);
