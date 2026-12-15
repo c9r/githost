@@ -90,7 +90,7 @@ describe("GET /api/v3/repos/:owner/:repo", () => {
     expect(w.credentials.keys.length + w.anon.keys.length).toBeGreaterThan(0);
   });
 
-  it("reads GitHub's `token` scheme (gh's) as a bearer, and Basic as no credential", async () => {
+  it("reads GitHub's `token` scheme (gh's) and Basic's password as a bearer", async () => {
     const w = fakeWorld();
     const token = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
       auth: "token " + w.accounts.person.token,
@@ -106,8 +106,8 @@ describe("GET /api/v3/repos/:owner/:repo", () => {
       auth: "Basic " + btoa("person:" + w.accounts.person.token),
     });
     expect(basic.status).toBe(200);
-    expect(w.sent.filter((s) => s.to === "repo").at(-1)?.authorization).toBe(
-      null,
+    expect(w.sent.filter((s) => s.to === "repo").at(-1)?.authorization).toMatch(
+      /^Bearer \S+$/,
     );
   });
 

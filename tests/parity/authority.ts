@@ -540,7 +540,7 @@ export const area: Area = {
       system: "apps/api/src/caller/caller.ts:31",
       anchor: "readonly principal: Principal | undefined;",
       status: "different",
-      how: "api reads only `Authorization: Bearer` and GitHub's `token` scheme (gh's); Basic is never a credential there, so no username can mismatch. (git's Basic handling is the git slice's.)",
+      how: "api reads Bearer, GitHub's `token` scheme (gh's) and HTTP Basic's password as the token (`curl -u login:token`), but doesn't hold Basic's login to the token's: the token alone says who is asking, so a mismatched login grants nothing the token wouldn't. Basic that isn't base64 `login:token` is 401 (G-277). (git's Basic handling is the git slice's.)",
       owner: "plat-fetch",
     },
     {
