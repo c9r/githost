@@ -133,12 +133,15 @@ function resolveRef(
   return undefined;
 }
 
-/** `ref` (absent or empty: HEAD's branch) → its commit; 404 for an empty repository or an unknown ref. */
+/**
+ * `ref` (absent, empty or `HEAD`: HEAD's branch, as git and GitHub read it) → its commit; 404 for
+ * an empty repository or an unknown ref.
+ */
 function resolve(
   context: Repo.Context,
   ref: string | undefined,
 ): { ref: string; oid: string } {
-  const named = ref !== undefined && ref !== "";
+  const named = ref !== undefined && ref !== "" && ref !== "HEAD";
   const want = named ? ref : headRef(context);
   if (want === undefined) return fail(404, "repository is empty");
   return resolveRef(context.sql, want) ?? fail(404, `unknown ref ${want}`);

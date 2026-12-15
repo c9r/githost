@@ -116,6 +116,22 @@ async function revokeAccount(
   return response.json<Agents.Revoked>();
 }
 
+/** `POST /agents/restore`: at the owner, an agent rebuilt from a backup (S(api, admin)). */
+async function restoreOwnedAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.RebuildBody,
+): Promise<Agents.Rebuilt> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/agents/restore",
+    { json: body },
+  );
+  return response.json<Agents.Rebuilt>();
+}
+
 /** `POST /restore`: restore a revoked agent, with a new token shown once. */
 async function restoreAgent(
   access: Client.AccountAccess,
@@ -217,6 +233,7 @@ async function memberLeft(
 }
 
 export {
+  restoreOwnedAgent,
   memberLeft,
   getTree,
   resolveAgent,

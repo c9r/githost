@@ -8,7 +8,7 @@ import {
   formatAuthorization,
   type DomainResponse,
 } from "@githost/lib/domain-fetch";
-import { fromHttpErrorResponse } from "@githost/lib/http-error";
+import { HttpError, fromHttpErrorResponse } from "@githost/lib/http-error";
 import type * as Stream from "./stream/stream.ts";
 import type * as Inbox from "./inbox.ts";
 import { objectName } from "./inbox.ts";
@@ -325,6 +325,28 @@ async function listInboxMutes(
   ).json<Inbox.MutesAnswer>();
 }
 
+/** `GET /mutes/:kind/:key` (the owner): one mute in force, or null when there's none. */
+async function getInboxMute(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  kind: Inbox.MuteKind,
+  key: string,
+): Promise<Inbox.Mute | null> {
+  try {
+    return (
+      await callInbox(
+        access,
+        ref,
+        "GET",
+        "/mutes/" + seg(kind) + "/" + seg(key),
+      )
+    ).json<Inbox.Mute>();
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 /** `PUT /mutes/:kind/:key` (the owner). */
 async function putInboxMute(
   access: Inbox.DomainAccess,
@@ -471,6 +493,7 @@ export {
   deliverToInbox as deliver,
   feedInboxDecisions as feed,
   getInbox as get,
+  getInboxMute as getMute,
   getInboxThread as thread,
   inboxAsleep as asleep,
   inboxStats as stats,

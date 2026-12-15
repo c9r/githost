@@ -9,6 +9,7 @@ import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as Record_ from "./record.ts";
+import * as RecordCounts from "./record-counts.ts";
 import * as RecordOps from "./record-ops.ts";
 import * as RecordViews from "./record-views.ts";
 import * as ViewsFile from "./record-views-file.ts";
@@ -261,6 +262,27 @@ function oid(v: unknown, field: string): string {
 }
 
 /** A list of names (≤100 of ≤100 characters), or null (removes the key), or absent. */
+/** One new issue file's fields, in `project`. */
+function newIssue(
+  project: string,
+  b: Readonly<Record<string, unknown>>,
+): Record_.NewIssue {
+  return {
+    project,
+    // As main's new conversation: a title of at most 256 characters.
+    title: Parse.within(Parse.str(b["title"], "title"), "title", 256),
+    body: Parse.within(
+      Parse.optStr(b["body"], "body") ?? "",
+      "body",
+      Parse.MAX_TEXT,
+    ),
+    state: Parse.nullableStr(b["state"], "state") ?? null,
+    parent: issuePath(Parse.nullableStr(b["parent"], "parent")),
+    assignees: names(b["assignees"], "assignees") ?? [],
+    labels: names(b["labels"], "labels") ?? [],
+  };
+}
+
 function names(v: unknown, field: string): string[] | null | undefined {
   return v === null ? null : Parse.names(Parse.optStrs(v, field), field);
 }
@@ -385,6 +407,8 @@ async function routeRecord(
     }
     case "GET /record/schema":
       return json(RecordOps.schema(access, projectParam(url)));
+    case "GET /record/counts":
+      return json(RecordCounts.readCounts(access, projectParam(url)));
     case "GET /record/views":
       return json(
         await RecordViews.readViews(access, reader, projectParam(url)),
@@ -438,29 +462,36 @@ async function routeWrite(
   switch (key) {
     case "POST /record/issues": {
       const b = Parse.record(await readBody(request));
+      const project = (Parse.optStr(b["project"], "project") ?? "").replace(
+        /^\/+|\/+$/g,
+        "",
+      );
+      // `issues`: several in one commit (the gateway's POST /conversations with issues[]), each
+      // in `project`; else the body is the one issue.
+      if (b["issues"] !== undefined) {
+        const list = b["issues"];
+        if (
+          !Array.isArray(list) ||
+          list.length === 0 ||
+          list.length > Record_.ISSUES_BATCH
+        )
+          throw new HttpError({
+            status: 422,
+            type: "validation",
+            message: `issues must be a list of 1 to ${String(Record_.ISSUES_BATCH)} issues`,
+          });
+        return json(
+          await RecordWrites.openIssues(
+            access,
+            answer,
+            list.map((v: unknown) => newIssue(project, Parse.record(v))),
+            now,
+          ),
+          201,
+        );
+      }
       return json(
-        await RecordWrites.openIssue(
-          access,
-          answer,
-          {
-            project: (Parse.optStr(b["project"], "project") ?? "").replace(
-              /^\/+|\/+$/g,
-              "",
-            ),
-            // As main's new conversation: a title of at most 256 characters.
-            title: Parse.within(Parse.str(b["title"], "title"), "title", 256),
-            body: Parse.within(
-              Parse.optStr(b["body"], "body") ?? "",
-              "body",
-              Parse.MAX_TEXT,
-            ),
-            state: Parse.nullableStr(b["state"], "state") ?? null,
-            parent: issuePath(Parse.nullableStr(b["parent"], "parent")),
-            assignees: names(b["assignees"], "assignees") ?? [],
-            labels: names(b["labels"], "labels") ?? [],
-          },
-          now,
-        ),
+        await RecordWrites.openIssue(access, answer, newIssue(project, b), now),
         201,
       );
     }

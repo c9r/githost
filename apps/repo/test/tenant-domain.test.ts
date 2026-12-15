@@ -2448,6 +2448,51 @@ describe("team slugs", () => {
     expect(outside.status).toBe(404);
     await outside.text();
   });
+
+  it("reads one team by slug to its members, with whether an account is on it, and 404s anyone else", async () => {
+    const o = tenantName("org");
+    const core = await ok(o, "POST", "/reach/teams", as("person"), {
+      slug: "core",
+      name: "Core",
+    });
+    const teamId = String(Reflect.get(Object(core), "teamId"));
+    await ok(
+      o,
+      "PUT",
+      "/reach/teams/" + teamId + "/members/" + String(A.member),
+      as("person"),
+    );
+    expect(
+      await ok(o, "GET", "/reach/teams/by-slug/core", as("member")),
+    ).toEqual({
+      team: { teamId: Number(teamId), slug: "core", name: "Core", members: 1 },
+      onTeam: null,
+    });
+    expect(
+      await ok(
+        o,
+        "GET",
+        "/reach/teams/by-slug/core?account=" + String(A.member),
+        as("person"),
+      ),
+    ).toMatchObject({ onTeam: true });
+    expect(
+      await ok(
+        o,
+        "GET",
+        "/reach/teams/by-slug/core?account=" + String(A.person),
+        as("member"),
+      ),
+    ).toMatchObject({ onTeam: false });
+    for (const [path, who] of [
+      ["/reach/teams/by-slug/ghosts", as("member")],
+      ["/reach/teams/by-slug/core", as("stranger")],
+    ] as const) {
+      const r = await call(o, "GET", path, who);
+      expect(r.status).toBe(404);
+      await r.text();
+    }
+  });
 });
 
 describe("roles for an Inbox's settle", () => {
@@ -2717,6 +2762,20 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
 
   const sources = (): Promise<unknown> =>
     ok(home(), "GET", "/views/sources", as("stranger"));
+
+  it("makes a new org a source at its first owner's home as it's constructed, with no queue to run", async () => {
+    // buildWorld constructed the org with the person as its first owner.
+    const at = await ok(
+      tenantName("person"),
+      "GET",
+      "/views/sources",
+      as("person"),
+    );
+    expect(at).toMatchObject({
+      sources: [{ sourceId: A.org, role: "owner" }],
+      total: 1,
+    });
+  });
 
   it("makes an org a source at its new member's home, with the role, and signs it after a miss", async () => {
     await ok(org(), "POST", "/reach/invitations/1/accept", as("stranger"));
@@ -3383,6 +3442,69 @@ describe("a site administrator's grant restored from a backup", () => {
     expect(
       (await call(t, "PUT", path, { ...api, purpose: "acceptance" }, grant))
         .status,
+    ).toBe(401);
+  });
+});
+
+describe("a site administrator's base role restored from a backup", () => {
+  beforeEach(buildWorld);
+
+  const api: Caller = {
+    kind: "service",
+    iss: "api",
+    purpose: "admin",
+    for: "person",
+  };
+  const role = async () =>
+    await ok(
+      tenantName("org"),
+      "GET",
+      "/reach/role?repoId=" +
+        String(REPOS.orgRepo) +
+        "&accountId=" +
+        String(A.member) +
+        "&chain=",
+      repoSvc("authorize"),
+    );
+
+  it("sets an organization's base role with no owner asked, and clears it", async () => {
+    const t = tenantName("org");
+    await ok(t, "PUT", "/reach/restore/base", api, { base: "maintain" });
+    expect(await role()).toMatchObject({ role: "maintain" });
+    await ok(t, "PUT", "/reach/restore/base", api, { base: null });
+    expect(await role()).not.toMatchObject({ role: "maintain" });
+  });
+
+  it("refuses a role that isn't one, a person's Tenant, and any other caller", async () => {
+    const t = tenantName("org");
+    expect(
+      (await call(t, "PUT", "/reach/restore/base", api, { base: "owner" }))
+        .status,
+    ).toBe(400);
+    expect(
+      (
+        await call(tenantName("person"), "PUT", "/reach/restore/base", api, {
+          base: "read",
+        })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await call(t, "PUT", "/reach/restore/base", as("person"), {
+          base: "read",
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await call(
+          t,
+          "PUT",
+          "/reach/restore/base",
+          { ...api, purpose: "acceptance" },
+          { base: "read" },
+        )
+      ).status,
     ).toBe(401);
   });
 });
@@ -5401,6 +5523,38 @@ describe("the feed and reviews, as a reader sees them", () => {
         );
       },
     );
+    // The directory's copy for the site administrators' list: written from the home's queue once
+    // its grants change (views/agent-reach), its own agents only, here and elsewhere counted.
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc, created_at) VALUES (?, ?, 'bot', 'bot', 1)",
+      )
+      .bind(A.agent, A.person)
+      .run();
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      async (instance: TenantDomain, state: DurableObjectState) => {
+        expect(
+          state.storage.sql
+            .exec(
+              "SELECT type FROM actor_queue WHERE type = 'views/agent-reach'",
+            )
+            .toArray().length,
+        ).toBe(1);
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        await instance.alarm();
+        expect(
+          state.storage.sql.exec("SELECT * FROM agent_reach_marks").toArray(),
+        ).toEqual([]);
+      },
+    );
+    expect(
+      await env.directory
+        .prepare("SELECT repos FROM agent_reach WHERE id = ?")
+        .bind(A.agent)
+        .first("repos"),
+    ).toBe(2);
     // Counted, but not named: it isn't here.
     expect(await ok(t, "GET", "/feed/agents", as("person"))).toMatchObject({
       agents: [

@@ -53,6 +53,7 @@ const PORTED = new Set([
   "POST /service/acceptance/agents",
   "POST /service/accounts",
   "POST /agents",
+  "POST /agents/restore",
   "GET /agents",
   "GET /agents/:name",
   "GET /tree",

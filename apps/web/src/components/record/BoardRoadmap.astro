@@ -131,7 +131,9 @@ const layoutOf = (it: Item, n: number) => {
   // bar's name say it whole); only a shorter one puts it beside.
   const inside = textW(it, false) <= px || px >= 140;
   const wordsIn = inside && textW(it, true) <= px;
-  const whoIn = inside && textW(it, wordsIn) + Math.min(it.card.assignees.length, 2) * 18 <= px;
+  // Whose marks: 16px, then 12px for a second (they overlap by 4), and the 6px gap before them.
+  const marks = Math.min(it.card.assignees.length, 2);
+  const whoIn = inside && textW(it, wordsIn) + (marks === 0 ? 0 : 6 + 16 + (marks - 1) * 12) <= px;
   return { inside, wordsIn, whoIn };
 };
 const room = (s: number, n: number, text: number) => (w.days - (s + n)) * w.px > text * 7.4 + 40;
@@ -482,7 +484,7 @@ const unscheduled = allItems.filter((x) => x.span === null);
   .rm-bar:hover { border-color: var(--fg-muted); }
   .rm-bar:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 1px; }
   /* The title stays in view when the bar starts under the titles' column (clip, not hidden, so it can stick). */
-  .rm-bar-t { position: sticky; left: calc(var(--title) + 8px); min-width: 0; max-width: calc(var(--vis, 100vw) - 28px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-medium); }
+  .rm-bar-t { position: sticky; left: calc(var(--title) + 8px); min-width: 0; max-width: var(--vis, none); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-medium); }
   .rm-who { margin-inline-start: auto; }
   .rm-who { display: inline-flex; flex: none; }
   .rm-who > :global(.mark) + :global(.mark) { margin-inline-start: -4px; }
@@ -648,9 +650,14 @@ const unscheduled = allItems.filter((x) => x.span === null);
         const track = bar.parentElement!;
         let chip = track.querySelector<HTMLButtonElement>(":scope > .rm-peek");
         const r = bar.getBoundingClientRect();
-        // Partly under the titles' column: its title fits what's visible, with an ellipsis.
-        if (r.left < left && r.right > left) bar.style.setProperty("--vis", `${Math.max(0, r.right - left - 24)}px`);
-        else bar.style.removeProperty("--vis");
+        // Partly under the titles' column: its title fits what's visible, beside what follows it in the bar
+        // (its words, whose marks), with an ellipsis only when those really leave too little room.
+        if (r.left < left && r.right > left) {
+          const t = bar.querySelector<HTMLElement>(".rm-bar-t");
+          let room = r.right - left - 8 - 9; // the title's sticky inset, and the bar's end padding and border
+          for (const c of bar.children) if (c !== t && c instanceof HTMLElement && getComputedStyle(c).position !== "absolute") room -= c.offsetWidth + 6;
+          bar.style.setProperty("--vis", `${Math.max(0, Math.floor(room))}px`);
+        } else bar.style.removeProperty("--vis");
         // A sliver too thin to name counts as gone.
         const side = r.right < left + 40 ? "before" : r.left > right - 4 ? "after" : null;
         if (side === null) { chip?.remove(); continue; }

@@ -19,6 +19,8 @@ interface Env {
   readonly RUNNER: string;
   readonly AGENTS: string;
   readonly VERIFIED_AGENT: string;
+  /** a104's: past its limit, no seal. */
+  readonly VERIFIED_LIMITED: string;
   readonly TOKENS: string;
   readonly SESSIONS: string;
 }
@@ -44,7 +46,9 @@ export class AccountDomain {
       return json(
         this.name === `a${2 ** 40 + 1}`
           ? this.env.VERIFIED_AGENT
-          : this.env.VERIFIED,
+          : this.name === "a104"
+            ? this.env.VERIFIED_LIMITED
+            : this.env.VERIFIED,
       );
     const runners = await runnerRoutes(this, request.method, path, request);
     if (runners !== undefined) return runners;

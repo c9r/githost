@@ -2,6 +2,7 @@
 // egress, and R2, which it declares (packs, archives, CI logs and artifacts). It holds nothing
 // else, and calls nothing in the platform: its pack-job reports go to repo by queue.
 import {
+  LOCAL_ORIGIN,
   NONE,
   STREAM_CPU_MS,
   VERIFY_VARS,
@@ -36,7 +37,8 @@ export const resources: ResourcesOf = (mode) => ({
           },
         ]
       : [],
-  secrets: ["SERVICE_KEYS"],
+  // RUNNER_SECRET: the runner's door, and its Container's environment (runner-domain.ts).
+  secrets: ["SERVICE_KEYS", "RUNNER_SECRET"],
   // Its route table's largest bound (src/routes.ts): EngineDomain's archive, by the Container's start.
   subrequests: engineMaxSubrequests(),
   // EngineService's concat hashes a streamed fetch's bytes as they pass.
@@ -49,5 +51,7 @@ export const resources: ResourcesOf = (mode) => ({
     ENGINE_CLASS_OBJECTS: "",
     ENGINE_CLASS_BYTES: "",
     RUNNER_URL: "",
+    // The origin serving /api/runner: an instance sets its own public origin, as api's PUBLIC_ORIGIN.
+    RUNNER_GATEWAY: LOCAL_ORIGIN,
   },
 });

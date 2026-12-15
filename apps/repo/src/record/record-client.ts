@@ -125,6 +125,17 @@ async function readBoard(
   ).json<Record_.Board>();
 }
 
+/** `GET /record/counts`: what a project's issues' front matter holds, counted. */
+async function readCounts(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+): Promise<Record_.ValueCounts> {
+  return (
+    await callRepo(access, repoId, "GET", "/record/counts" + query({ project }))
+  ).json<Record_.ValueCounts>();
+}
+
 /** `GET /record/schema`: the schema a project's issues follow, and its text. */
 async function readSchema(
   access: CollabAccess,
@@ -190,6 +201,22 @@ async function openIssueFile(
   return (
     await callRepo(access, repoId, "POST", "/record/issues", input)
   ).json<Record_.Written>();
+}
+
+/** `POST /record/issues` with `issues` (≤ ISSUES_BATCH): the issue files, in `project`, in one commit. */
+async function openIssueFiles(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+  issues: readonly (Pick<Record_.NewIssue, "title"> &
+    Partial<Omit<Record_.NewIssue, "project" | "title">>)[],
+): Promise<Record_.IssuesWritten> {
+  return (
+    await callRepo(access, repoId, "POST", "/record/issues", {
+      project,
+      issues,
+    })
+  ).json<Record_.IssuesWritten>();
 }
 
 /** `POST /record/comments`: `mentions` the accounts its text names, `reach` how they hear it. */
@@ -364,6 +391,7 @@ export {
   listRecordFiles,
   readRecordFile,
   openIssueFile,
+  openIssueFiles,
   commentOnFile,
   editIssueFile,
   promoteItem,
@@ -377,5 +405,6 @@ export {
   readBoard,
   readBoardList,
   readSchema,
+  readCounts,
   similarIssues,
 };

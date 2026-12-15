@@ -57,6 +57,8 @@ interface Resp {
 }
 rmSync(WORK, { recursive: true, force: true });
 mkdirSync(WORK, { recursive: true });
+/** The story's people by login, to answer for their agents (an agent's invitation is its owner's). */
+const people = new Map<string, Who>();
 /** The seed's site administrator, set once firstAdmin answers: api's caller unless one is named. */
 let admin: Who = { name: "", token: "" };
 async function api<T = Resp>(
@@ -175,7 +177,9 @@ async function person(login: string, name: string): Promise<Who> {
   await api("POST", "/api/v3/admin/users", { login, name });
   const { url } = await api("POST", "/api/admin/signin/links", { login });
   const { token } = await signInByLink(BASE, url, login, login);
-  return { name: login, token };
+  const who = { name: login, token };
+  people.set(login, who);
+  return who;
 }
 /** `owner`'s agent: its login is `owner/name`. */
 async function agent(owner: Who, name: string): Promise<Who> {
@@ -208,12 +212,16 @@ async function repo(name: string, writers: Who[], readers: Who[]) {
       `/api/v3/repos/${ORG}/${name}/collaborators/${encodeURIComponent(who.name)}`,
       { permission },
     );
+    // Another owner's agent is invited, and its owner accepts for it (H6), as a person accepts.
+    const answers = who.name.includes("/")
+      ? must(people.get(who.name.split("/")[0] ?? ""), `${who.name}'s owner`)
+      : who;
     if (invitation !== null)
       await api(
         "PATCH",
         `/api/v3/user/repository_invitations/${String(invitation.id)}`,
         undefined,
-        who.token,
+        answers.token,
       );
   }
 }
@@ -224,6 +232,7 @@ async function repo(name: string, writers: Who[], readers: Who[]) {
 // runs docs-writer; pat runs billing, with ledger-bot. So the Overview shows a team's agents.
 const human = await firstAdmin();
 admin = human;
+people.set(human.name, human);
 const ines = human;
 const rhea = await person("rhea", "Rhea Okafor");
 const pat = await person("pat", "Pat Lindqvist");

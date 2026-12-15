@@ -207,6 +207,34 @@ interface ArtifactVal extends Repo.Ref {
   readonly createdAt: Repo.Millis;
   readonly updatedAt: Repo.Millis;
   readonly expiresAt: Repo.Millis;
+  /** Its run's head commit and branch (GitHub's workflow_run.head_sha and head_branch). */
+  readonly headOid: Repo.Oid | null;
+  readonly headBranch: string | null;
+}
+
+/** POST /ci/dispatches/:id/jobs/:jobId/artifacts's body: GitHub's upload-artifact inputs. */
+interface ArtifactStart {
+  readonly name: string;
+  readonly bytes: number;
+  readonly digest: string | null;
+  /** Days; undefined: the repository's retention. */
+  readonly retentionDays: number | undefined;
+  readonly overwrite: boolean;
+}
+
+/** An artifact upload reserved: its id, its run, its R2 key, its expiry and the part size. */
+interface ArtifactStarted {
+  readonly artifactId: number;
+  readonly runId: number;
+  readonly key: string;
+  readonly expiresAt: Repo.Millis;
+  readonly partSize: number;
+}
+
+/** An open artifact upload, as RepoService resumes it: its R2 key and multipart upload id. */
+interface ArtifactUpload {
+  readonly key: string;
+  readonly uploadId: string;
 }
 
 interface CacheVal extends Repo.Ref {
@@ -562,6 +590,9 @@ export type {
   CombinedStatus,
   CommitState,
   ArtifactVal,
+  ArtifactStart,
+  ArtifactStarted,
+  ArtifactUpload,
   CacheVal,
   CheckWrite,
   StatusCreate,
@@ -583,3 +614,127 @@ export type {
   CiRunLogsBuild as RunLogsBuild,
   CiRunLogsSettle as RunLogsSettle,
 };
+
+// --- Actions secrets and variables (ci-secrets-ops.ts; GitHub's actions/secrets, actions/variables) ---
+
+/** A secret as the API shows it: its name and dates, never its value. */
+export interface SecretVal {
+  readonly name: string;
+  readonly createdAt: Repo.Millis;
+  readonly updatedAt: Repo.Millis;
+}
+
+export interface Secrets {
+  readonly totalCount: number;
+  readonly secrets: readonly SecretVal[];
+}
+
+/** A secret's new value: in clear, or sealed to the repository's public key (`key_id` its id). */
+export type SecretPut =
+  | { readonly value: string }
+  | { readonly encrypted: string; readonly keyId: string };
+
+/** The repository's sealed-box public key (GitHub's actions/secrets/public-key), base64. */
+export interface SecretsKey {
+  readonly keyId: string;
+  readonly key: string;
+}
+
+/** The key pair as stored: its private key sealed. */
+export interface SecretsKeyRow {
+  readonly keyId: string;
+  readonly publicKey: string;
+  readonly privateKey: string;
+}
+
+/** A configuration variable: readable by readers, not masked. */
+export interface VariableVal {
+  readonly name: string;
+  readonly value: string;
+  readonly createdAt: Repo.Millis;
+  readonly updatedAt: Repo.Millis;
+}
+
+export interface Variables {
+  readonly totalCount: number;
+  readonly variables: readonly VariableVal[];
+}
+
+/** A variable's create ({name, value}) or update (either, a `name` renaming it). */
+export interface VariableWrite {
+  readonly name?: string | undefined;
+  readonly value?: string | undefined;
+}
+
+// --- The dependency cache (ci-caches-ops.ts; actions/cache and GitHub's actions/caches) ---
+
+/** A lookup's answer: the entry found, if any (`exact`: by the key itself, not a restore prefix). */
+export interface CacheLookup {
+  readonly hit: {
+    readonly id: number;
+    readonly key: string;
+    readonly scope: string;
+    readonly size: number;
+    readonly exact: boolean;
+  } | null;
+}
+
+/** An entry as RepoService reads or writes it: its R2 key and its size. */
+export interface CacheObject {
+  readonly id: number;
+  readonly key: string;
+  readonly size: number;
+}
+
+/** A reservation: the entry's id and R2 key, its scope, and the parts it may send. */
+export interface CacheReserved {
+  readonly cacheId: number;
+  readonly key: string;
+  readonly scope: string;
+  readonly maxParts: number;
+  readonly partSize: number;
+}
+
+/** A part RepoService may upload: the upload it belongs to. */
+export interface CachePart {
+  readonly key: string;
+  readonly uploadId: string;
+  readonly maxParts: number;
+}
+
+/** A completed upload: ready at its size, or `remove` (what arrived isn't what was reserved). */
+export type CacheDone =
+  | { readonly id: number; readonly size: number }
+  | { readonly id: number; readonly remove: true; readonly error: string };
+
+/** An entry as GitHub's actions/caches lists it. */
+export interface CacheEntry {
+  readonly id: number;
+  readonly ref: string;
+  readonly key: string;
+  readonly version: string;
+  readonly sizeInBytes: number;
+  readonly createdAt: Repo.Millis;
+  readonly lastAccessedAt: Repo.Millis;
+}
+
+export interface Caches {
+  readonly totalCount: number;
+  readonly caches: readonly CacheEntry[];
+}
+
+/** A delete's entries, and how many matching are left for another call. */
+export interface CachesDeleted {
+  readonly deleted: readonly CacheEntry[];
+  readonly remaining: number;
+}
+
+export interface CacheUsage {
+  readonly activeCachesSizeInBytes: number;
+  readonly activeCachesCount: number;
+}
+
+/** The repository's cache cap (GitHub's usage policy), in bytes. */
+export interface CachePolicy {
+  readonly maxBytes: number;
+}

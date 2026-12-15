@@ -18,6 +18,7 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
 import * as CiConcurrencyOps from "./ci-concurrency-ops.ts";
+import * as CiSecretsOps from "./ci-secrets-ops.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
@@ -362,6 +363,8 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
           repo: owner + "/" + repo.name,
           actor,
           ...d.body,
+          // The variables as they stand when it's sent, as GitHub's `vars` (never stored with it).
+          vars: CiSecretsOps.varsOf(context),
         },
         repo.repoId,
       );
