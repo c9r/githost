@@ -475,7 +475,8 @@ export async function ciChecks(t: Helpers) {
     "POST /internal/ci/logs/{repo}/{n}/{n}": 2,
     "PUT /internal/ci/logs/{repo}/{n}": 3,
     "PUT /internal/ci/summaries/{repo}/{n}": 2,
-    "POST /internal/ci/artifacts/{repo}/{n}": 2,
+    // + the Repo DO's record of the multipart upload it starts (repo/uploads.ts), its owner.
+    "POST /internal/ci/artifacts/{repo}/{n}": 3,
     "PUT /internal/ci/artifacts/{repo}/{n}/{n}/parts/{n}": 1,
     "POST /internal/ci/artifacts/{repo}/{n}/{n}/complete": 3,
     "POST /internal/ci/artifacts/{repo}/{n}/{n}/abort": 2,
@@ -483,7 +484,7 @@ export async function ciChecks(t: Helpers) {
     "GET /internal/ci/artifacts/{repo}/zip/{n}": 2,
     "POST /internal/ci/caches/{repo}/{n}/lookup": 1,
     "GET /internal/ci/caches/{repo}/{n}/{n}": 2,
-    "POST /internal/ci/caches/{repo}/{n}": 3,
+    "POST /internal/ci/caches/{repo}/{n}": 4, // + the upload's owner (repo/uploads.ts)
     "PUT /internal/ci/caches/{repo}/{n}/{n}/parts/{n}": 1,
     "POST /internal/ci/caches/{repo}/{n}/{n}/complete": 3,
     "POST /internal/ci/caches/{repo}/{n}/{n}/abort": 2,

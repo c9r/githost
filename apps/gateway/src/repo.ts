@@ -154,6 +154,8 @@ import {
   type ForkLinks,
 } from "./pulls/forks";
 import {
+  assetKey,
+  RELEASE_UPLOAD_MS,
   type NewRelease,
   type Release,
   type ReleasePatch,
@@ -203,6 +205,7 @@ import type { SearchEnv } from "./search/seam";
 import { matchesAny, normalizePattern } from "./patterns";
 import { commentPath, commentText } from "./conversations/shape";
 import { alarmBy, alone, retain, retainBy, RETRY_FIRST_MS } from "./retention";
+import * as uploads from "./repo/uploads";
 import { warnIfLarge } from "./storagewatch";
 import * as ov from "./overlap/store";
 import { PUSHED_PULLS, type PushedPull } from "./pushhooks/types";
@@ -2309,6 +2312,9 @@ export class Repo extends CountedDurableObject<Env> {
     await retain(st, "record_feed", Date.now(), (t) => this.recordFeedPass(t));
     // The tree mirror (treemirror.ts): one engine page when the default branch moved.
     await retain(st, "tree_mirror", Date.now(), (t) => this.mirrorPass(t));
+    // R2 multipart uploads past their deadline (repo/uploads.ts): ≤ UPLOAD_SWEEP aborts, none
+    // when nothing is due (local SQL only then).
+    await retain(st, "uploads", Date.now(), (t) => this.uploadsPass(t));
     // Kept tips past the restore window (archiveExpiryPage, local SQL only). Before the packs step,
     // so a scan in this turn already walks without them, rather than a day later.
     await retain(st, "archive_expiry", Date.now(), (t) =>
@@ -3163,6 +3169,47 @@ export class Repo extends CountedDurableObject<Env> {
    * once, and a finished scan comes back in a day, so a tip goes at most a day past its window.
    * Nothing archived: no pass until an archive write arms it.
    */
+  /**
+   * Record an R2 multipart upload under this repository's storage that just started
+   * (repo/uploads.ts): the alarm aborts it at `until` unless uploadEnded comes first.
+   */
+  async ownUpload(key: string, uploadId: string, until: number): Promise<void> {
+    uploads.ownUpload(this.sql, key, uploadId, until);
+    await retainBy(this.ctx.storage, "uploads", Math.max(until, Date.now()));
+  }
+
+  /** An upload completed or was aborted: nothing left to abort. */
+  uploadEnded(uploadId: string): void {
+    uploads.forgetUpload(this.sql, uploadId);
+  }
+
+  /** How many uploads this repository owns now (tests). */
+  ownedUploads(): number {
+    return uploads.ownedUploads(this.sql);
+  }
+
+  /**
+   * One turn of the uploads' owner: abort at most UPLOAD_SWEEP uploads past their deadline, one R2
+   * call each (an upload already gone is forgotten too). → when to come back: at once while more
+   * are due, else at the next deadline, else never.
+   */
+  private async uploadsPass(now: number): Promise<number | undefined> {
+    const due = uploads.dueUploads(this.sql, now, uploads.UPLOAD_SWEEP);
+    for (const u of due) {
+      try {
+        await this.env.packs.resumeMultipartUpload(u.key, u.upload_id).abort();
+      } catch (e) {
+        // Completed or aborted meanwhile, or unknown to R2: nothing left to abort.
+        console.log(`uploads: ${u.key} (${u.upload_id}): ${String(e)}`);
+      }
+      uploads.forgetUpload(this.sql, u.upload_id);
+    }
+    if (due.length > 0)
+      console.log(`uploads: ${due.length} abandoned multipart uploads aborted`);
+    if (due.length === uploads.UPLOAD_SWEEP) return now;
+    return uploads.nextUploadDue(this.sql);
+  }
+
   private archiveExpiryPage(now: number): number | undefined {
     const cursor = this.meta("archive_expiry_cursor");
     const from =
@@ -7660,13 +7707,34 @@ export class Repo extends CountedDurableObject<Env> {
   ): Promise<number[] | undefined> {
     const out = this.ctx.storage.transactionSync(() => {
       const r = this.rel.get({ id }, true);
+      // Its unfinished uploads: aborted by the uploads' owner on its next turn.
+      for (const u of this.sql
+        .exec<{ id: number; upload_id: string }>(
+          "SELECT id, upload_id FROM release_assets WHERE release = ? AND upload_id IS NOT NULL",
+          id,
+        )
+        .toArray())
+        this.abortSoon(assetKey(this.meta("key") ?? "", id, u.id), u.upload_id);
       const ids = this.rel.delete(id);
       if (r !== undefined)
         this.releaseEvents(a, r, undefined, base, Date.now());
       return ids;
     });
     await this.flush();
+    await this.armUploads();
     return out;
+  }
+
+  /** An upload to abort on the uploads' owner's next turn (armUploads after the transaction). */
+  private abortSoon(key: string, uploadId: string): void {
+    uploads.ownUpload(this.sql, key, uploadId, 0);
+  }
+
+  /** Arm the uploads' pass for the earliest recorded deadline. */
+  private async armUploads(): Promise<void> {
+    const next = uploads.nextUploadDue(this.sql);
+    if (next !== undefined)
+      await retainBy(this.ctx.storage, "uploads", Math.max(next, Date.now()));
   }
 
   async reserveAsset(
@@ -7695,6 +7763,14 @@ export class Repo extends CountedDurableObject<Env> {
       );
       if (refused !== null) return { refused };
     }
+    // A starter of the same name is taken over: the upload it started is aborted, not left behind.
+    const old = this.sql
+      .exec<{ id: number; upload_id: string }>(
+        "SELECT id, upload_id FROM release_assets WHERE release = ? AND name = ? AND state = 'starter' AND upload_id IS NOT NULL",
+        release,
+        asset.name,
+      )
+      .toArray()[0];
     const out = this.rel.reserveAsset(
       release,
       asset,
@@ -7703,12 +7779,26 @@ export class Repo extends CountedDurableObject<Env> {
       Date.now(),
     );
     if (typeof out === "string") return out;
+    const key = this.meta("key") ?? "";
+    if (old !== undefined && old.upload_id !== asset.uploadId)
+      this.abortSoon(assetKey(key, release, old.id), old.upload_id);
+    // The upload this records: owned until RELEASE_UPLOAD_MS, then aborted if never finished.
+    if (asset.uploadId !== null)
+      uploads.ownUpload(
+        this.sql,
+        assetKey(key, release, out.id),
+        asset.uploadId,
+        Date.now() + RELEASE_UPLOAD_MS,
+      );
+    await this.armUploads();
     if (m !== undefined) await this.reportStorage();
     return { asset: out, tag: r.tag, draft: r.draft !== 0 };
   }
 
   /** An upload finished (GitHub has no event for assets; the release's JSON lists them). */
   finishAsset(id: number, size: number) {
+    const was = this.rel.asset(id)?.uploadId;
+    if (was !== undefined && was !== null) uploads.forgetUpload(this.sql, was);
     return this.rel.finishAsset(id, size, Date.now());
   }
 
@@ -7722,6 +7812,9 @@ export class Repo extends CountedDurableObject<Env> {
 
   async deleteAsset(id: number) {
     const out = this.rel.deleteAsset(id);
+    // The route aborts an unfinished upload with the deletion; nothing left to own.
+    if (out?.uploadId !== undefined && out.uploadId !== null)
+      uploads.forgetUpload(this.sql, out.uploadId);
     await this.reportStorage();
     return out;
   }
