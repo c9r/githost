@@ -111,7 +111,8 @@ const FIRST_ADMIN = `admin-${RUN}`;
 const REAL_STATE: {
   admin?: string;
   owner?: { login: string; token: string };
-  crew?: { login: string; token: string };
+  /** Every person made, by login: a person accepts their own invitations. */
+  people?: Map<string, string>;
 } =
   REAL && env("BATTERY_ADMIN_TOKEN") !== ""
     ? { admin: env("BATTERY_ADMIN_TOKEN") }
@@ -435,6 +436,7 @@ async function realPerson(
     "token",
   );
   expect(typeof t === "string" && t.length >= 16, `${login}: no usable token`);
+  (REAL_STATE.people ??= new Map()).set(login, t);
   return { login, token: t };
 }
 
@@ -445,24 +447,19 @@ async function realOwner(): Promise<{ login: string; token: string }> {
 }
 
 /**
- * Real flows: the person whose agents the battery's agents are. Not the owner: an owner's agent
- * acts with the owner's access, so the reader and outsider would reach everything. The crew has
- * no access of its own, so each agent has exactly the grants the repository gives it.
+ * A new agent: by the acceptance interface, or in real flows made by a person of its own
+ * (p-<name>; its login is p-<name>/<name>). An agent never exceeds the people above it: its role
+ * in a repository is the lowest over it and its person. So each agent has its own person, a grant
+ * goes to both, and an agent whose person has no grant (the outsider) reaches nothing.
  */
-async function realCrew(): Promise<{ login: string; token: string }> {
-  REAL_STATE.crew ??= await realPerson(`crew-${RUN}`, "Battery Crew");
-  return REAL_STATE.crew;
-}
-
-/** A new agent: by the acceptance interface, or made by the crew (its login is crew/name). */
 async function createAgent(name: string): Promise<Agent> {
   if (REAL) {
-    const crew = await realCrew();
+    const person = await realPerson(`p-${name}`, `Person of ${name}`);
     const a = await apiOk(
       "POST",
       "/api/v3/user/agents",
       { name },
-      crew.token,
+      person.token,
       `agent ${name}`,
     );
     const token = field(a, "token");
@@ -470,7 +467,7 @@ async function createAgent(name: string): Promise<Agent> {
       typeof token === "string" && token.length >= 16,
       `agent ${name}: no usable token`,
     );
-    return { name: `${crew.login}/${name}`, token };
+    return { name: `${person.login}/${name}`, token };
   }
   const a = (await adminOk("POST", "/acceptance/agents", { name })) as
     | { name?: string; token?: string }
@@ -511,18 +508,40 @@ async function createRepo(
       `repo ${name}: no clone_url in ${oneLine(JSON.stringify(r))}`,
     );
     const full = `${owner.login}/${name}`;
+    // Each agent's person first, then the agent: an agent's role is capped by its person's.
     for (const [logins, permission] of [
       [grants.writers, "push"],
       [grants.readers, "pull"],
     ] as const)
       for (const login of logins)
-        await apiOk(
-          "PUT",
-          `/api/v3/repos/${full}/collaborators/${encodeURIComponent(login)}`,
-          { permission },
-          owner.token,
-          `${login} on ${full} (${permission})`,
-        );
+        for (const who of [login.split("/")[0] ?? login, login]) {
+          // An agent is granted at once (204); a person is invited (201) and accepts with their
+          // own token, as GitHub's collaborators do.
+          const r = await admin(
+            "PUT",
+            `/api/v3/repos/${full}/collaborators/${encodeURIComponent(who)}`,
+            { permission },
+            owner.token,
+          );
+          expect(
+            r.status === 201 || r.status === 204,
+            `${who} on ${full} (${permission}): HTTP ${r.status}: ${oneLine(r.text, 200)}`,
+          );
+          if (r.status !== 201) continue;
+          const id = field(r.json, "id");
+          const theirs = REAL_STATE.people?.get(who);
+          expect(
+            typeof id === "number" && theirs !== undefined,
+            `${who}'s invitation to ${full}: ${oneLine(r.text, 200)}`,
+          );
+          await apiOk(
+            "PATCH",
+            `/api/v3/user/repository_invitations/${String(id)}`,
+            undefined,
+            theirs,
+            `${who} accepts ${full}`,
+          );
+        }
     return { name: full, url: new URL(url, BASE).toString() };
   }
   const r = (await adminOk("POST", "/acceptance/repos", {
