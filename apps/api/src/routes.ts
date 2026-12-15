@@ -272,6 +272,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/merge-upstream",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{branch}: bring a fork's branch up to its parent's (GitHub's Sync fork): {message, merge_type: none|fast-forward, base_branch: parent-owner:branch}. rest mergeUpstream (≤3). 409 diverged, 422 not a fork or no such branch upstream, 404 no such branch here.",
+  },
+  {
+    aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/forks",
     accepts: [raw, anonymous],

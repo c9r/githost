@@ -749,6 +749,16 @@ async function fakeRepo(
   const ci = fakeCi(s);
   if (ci !== undefined) return ci;
   const path = s.path.split("?")[0] ?? "";
+  // A fork's sync: the pin is level with its parent (itself, for the fake).
+  if (s.method === "POST" && path === "/forks/merge-upstream")
+    return {
+      status: 200,
+      body: {
+        mergeType: "none",
+        branch: field(s.body, "branch"),
+        parentId: 501,
+      },
+    };
   // A parent's forks: one public fork of the caller's (its owner the pin's org), and no more.
   if (s.method === "GET" && path === "/forks")
     return {
