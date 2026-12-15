@@ -3991,6 +3991,16 @@ void describe("server rendering", () => {
     // the core team; the org's other team offered.
     assert.match(page, /acceptance\/scout/);
     assert.match(page, /limited to <span[^>]*>branches under feature\/</);
+    // The folders and files it may change, too, and Change starts from them: saving the form sends
+    // the grant whole, so a limit it didn't show would be lifted.
+    assert.match(
+      page,
+      /, changing only <code[^>]*>docs\/<\/code>, <code[^>]*>AGENTS\.md<\/code>/,
+    );
+    assert.match(
+      await get("/acceptance/atlas/settings/access?edit=acceptance/scout"),
+      /name="paths"[^>]*>docs\/\nAGENTS\.md<\/textarea>/,
+    );
     // An agent's grant capped to nothing by its owner's own role here leads with that, as
     // attention, naming the owner.
     assert.match(
@@ -4008,7 +4018,7 @@ void describe("server rendering", () => {
     assert.match(page, /Write<\/span> · pushes to any branch/);
     assert.match(page, /<option value="reviewers"[^>]*>Reviewers/);
     assert.doesNotMatch(page, /<option value="core"/);
-    // An agent is granted at once; a person is invited, and their limits wait on Change.
+    // An agent is granted at once; a person is invited, with their limits.
     assert.match(
       where(
         await post({
@@ -4029,7 +4039,7 @@ void describe("server rendering", () => {
           patterns: "refs/heads/hopper/*",
         }),
       ),
-      /done=hopper is invited as Write\. They can reach the repository once they accept\. Limit their pushes with Change… once they have\./,
+      /done=hopper is invited as Write\. They can reach the repository once they accept\. Their pushes are limited from then\./,
     );
     assert.match(
       where(await post({ action: "remove", login: "acceptance/scout" })),
