@@ -60,7 +60,8 @@ async function stream<A extends keyof CodeStreams>(
     ok: true,
     status: res.status,
     type: res.headers.get("Content-Type") ?? "application/octet-stream",
-    body: res.body,
+    // An archive asked with `head` has its size and no body.
+    body: "format" in req.params && req.params.head === true ? null : res.body,
     oid,
     size: size === null ? null : Number(size),
     ref: res.headers.get("x-githost-ref"),

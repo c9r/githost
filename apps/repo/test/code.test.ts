@@ -560,4 +560,25 @@ describe("RepoService /code", () => {
     ).toEqual({ ok: false, status: 404, value: { error: "file not found" } });
     expect(domain).toEqual([]);
   });
+
+  it("plans an archive under the gateway's name, and answers its size alone for head", async () => {
+    await repository(3109, "arch", "public", REFS, () => {
+      throw new Error("an archive's bytes skip the Domain's engine");
+    });
+    const streamed: CodeRequest[] = [];
+    const a = access(owner, serviceEngine(streamed));
+    const repo = { owner: "acme", name: "arch" };
+    const out = await codeClient.stream(a, {
+      repo,
+      action: "archive",
+      params: { ref: "v1", format: "zip", head: true },
+    });
+    expect(out).toMatchObject({ ok: true, body: null, ref: "refs/tags/v1" });
+    expect(streamed.map((c) => [c.action, c.params])).toEqual([
+      [
+        "archive",
+        { commit: TAGGED, format: "zip", prefix: "acme-arch-v1/", head: true },
+      ],
+    ]);
+  });
 });
