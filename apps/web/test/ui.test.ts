@@ -738,11 +738,13 @@ void describe("server rendering", () => {
         })
       ).text();
     const open = await get("");
-    // Both states' counts come with the page; an agent author reads as owner/name, for its owner.
+    // Both states' counts come with the page; an agent author reads by its own name, for its owner,
+    // and links to its full name.
     assert.match(open, /href="\/acceptance\/atlas\/pull\/3"/);
     assert.match(open, /href="\/acceptance\/atlas\/pull\/2"/);
     assert.doesNotMatch(open, /href="\/acceptance\/atlas\/pull\/1"/);
-    assert.match(open, /ada\/builder-1/);
+    assert.match(open, />builder-1<\/a>/);
+    assert.doesNotMatch(open, />ada\/builder-1<\/a>/);
     const closed = await get("?state=closed");
     assert.match(closed, /href="\/acceptance\/atlas\/pull\/1"/);
     assert.match(closed, /merged/);
@@ -788,7 +790,15 @@ void describe("server rendering", () => {
       page,
       /<p>On it: an empty file is zero rows, not an error\.<\/p>/,
     );
-    assert.match(page, /ada\/builder-1/);
+    // An agent with whom it acts for after it reads by its own name (design-head); alone, as an
+    // assignee, by its full one.
+    assert.match(page, />builder-1<\/a>/);
+    assert.match(page, /Assigned to builder-1 for ada\./);
+    // Participants says whom the agent acts for below its name, so the name is its own too.
+    assert.match(
+      page,
+      />builder-1<\/a>[^<]*(?:<[^>]*>[^<]*){0,4}?<span[^>]*people-for/,
+    );
     // The timeline draws the assignment, and the header counts the open pull requests.
     assert.match(page, /assigned/);
     assert.match(
@@ -816,6 +826,57 @@ void describe("server rendering", () => {
       posted.headers.get("location")!,
       /done=Comment\+posted.*#issuecomment-52$/,
     );
+  });
+
+  void test("New issue opens one on repo and goes to it", async () => {
+    const form = await (
+      await fetch(`${base}/acceptance/atlas/issues/new`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    // The labels and milestones come from repo.
+    assert.match(form, /value="docs"/);
+    assert.match(form, /v1\.0/);
+    // Until the assignable read is served, assignees are typed rather than picked.
+    assert.match(form, /id="assignees_text"/);
+    const posted = await fetch(`${base}/acceptance/atlas/issues/new`, {
+      method: "POST",
+      body: new URLSearchParams({
+        title: "Trailing commas",
+        body: "See @ada",
+        label: "bug",
+        assignees_text: "ada",
+      }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.equal(posted.status, 303);
+    assert.match(
+      posted.headers.get("location")!,
+      /^\/acceptance\/atlas\/issues\/6\?done=Opened\+issue\+%236\./,
+    );
+    const open = (fields: Record<string, string>) =>
+      fetch(`${base}/acceptance/atlas/issues/new`, {
+        method: "POST",
+        body: new URLSearchParams({ title: "Assigned", body: "", ...fields }),
+        headers: {
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+          cookie: `githost_session=${SESSION}`,
+        },
+        redirect: "manual",
+      });
+    // The same person ticked and typed counts once against the cap.
+    const twice = await open({ assignee: "ada", assignees_text: "ada, ADA" });
+    assert.equal(twice.status, 303);
+    // An agent named alone is refused with how to name it.
+    const bare = await open({ assignees_text: "builder-1" });
+    const said = await bare.text();
+    assert.match(said, /Name an agent as owner\/name/);
   });
 
   void test("a ref picker past its first 100 branches says so, and links them all", async () => {

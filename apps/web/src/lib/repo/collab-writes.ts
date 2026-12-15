@@ -20,6 +20,12 @@ const MAX_ASSIGNEES = 10;
 const refused = (message: string): HttpError =>
   new HttpError({ status: 422, type: "contract", message });
 
+/** Logins nobody goes by, in words: an agent's is its owner's and its own (`ada/builder-1`). */
+function noOne(logins: readonly string[]): string {
+  const bare = logins.some((l) => !l.includes("/"));
+  return `No one goes by ${logins.join(", ")}${bare ? ". Name an agent as owner/name, as on its page" : ""}`;
+}
+
 /** A positive integer from a form's id, or a 422. */
 function idOf(raw: string, what: string): number {
   const n = Number(raw);
@@ -52,7 +58,12 @@ export function repoIssueWrites(
       return { id: c.commentId };
     },
     async update(u: IssueUpdate) {
-      const logins = u.assignees ?? [];
+      // Each person once, then the cap.
+      const logins = [
+        ...new Map(
+          (u.assignees ?? []).map((l) => [l.toLowerCase(), l]),
+        ).values(),
+      ];
       if (logins.length > MAX_ASSIGNEES)
         throw refused(`At most ${MAX_ASSIGNEES} people can be assigned`);
       const named =
@@ -63,8 +74,7 @@ export function repoIssueWrites(
           ? new Map<string, number>()
           : await accountIds(s, asked);
       const missing = logins.filter((l) => !ids.has(l.toLowerCase()));
-      if (missing.length > 0)
-        throw refused(`No one goes by ${missing.join(", ")}`);
+      if (missing.length > 0) throw refused(noOne(missing));
       const mentioned = named.flatMap((l) => ids.get(l.toLowerCase()) ?? []);
       const patch: Issues.Patch & IssuesClient.Mentions = {
         ...(u.title === undefined ? {} : { title: u.title }),
@@ -113,4 +123,53 @@ export function repoIssueWrites(
       );
     },
   };
+}
+
+/** A new database issue as the New issue form makes it: people by login, labels by name. */
+export interface IssueOpening {
+  readonly title: string;
+  readonly body: string;
+  readonly labels: readonly string[];
+  readonly assignees: readonly string[];
+  readonly milestone: number | undefined;
+}
+
+/**
+ * Open a database issue (POST /issues): the assignees' logins and the body's @mentions as ids in
+ * one directory batch, then one call. Its number. Repo drops labels, assignees and a milestone for
+ * someone who may not triage, as GitHub does.
+ */
+export async function openIssue(
+  s: Services,
+  repo: { readonly repoId: number; readonly full: string },
+  o: IssueOpening,
+): Promise<number> {
+  // Ticked and typed alike: each person once, then the cap.
+  const assignees = [
+    ...new Map(o.assignees.map((l) => [l.toLowerCase(), l])).values(),
+  ];
+  if (assignees.length > MAX_ASSIGNEES)
+    throw refused(`At most ${MAX_ASSIGNEES} people can be assigned`);
+  const mentioned = candidates(o.body, repo.full).logins;
+  const asked = [...new Set([...assignees, ...mentioned])];
+  const ids =
+    asked.length === 0 ? new Map<string, number>() : await accountIds(s, asked);
+  const missing = assignees.filter((l) => !ids.has(l.toLowerCase()));
+  if (missing.length > 0) throw refused(noOne(missing));
+  const create: Issues.Create & IssuesClient.Mentions = {
+    title: o.title,
+    body: o.body,
+    mentions: mentioned.flatMap((l) => ids.get(l.toLowerCase()) ?? []),
+    ...(o.labels.length > 0 ? { labels: o.labels } : {}),
+    ...(assignees.length > 0
+      ? {
+          assignees: assignees.flatMap((l) => ids.get(l.toLowerCase()) ?? []),
+        }
+      : {}),
+    ...(o.milestone === undefined ? {} : { milestone: o.milestone }),
+  };
+  const i = await onRepo(s, "repo issue open", (a) =>
+    IssuesClient.open(a, repo.repoId, create),
+  );
+  return i.number;
 }
