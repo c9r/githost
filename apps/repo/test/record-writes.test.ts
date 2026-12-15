@@ -55,6 +55,8 @@ interface Fake {
   readonly files: Map<string, { readonly text: string; readonly oid: string }>;
   readonly records: CodeRecordAnswer[];
   readonly calls: string[];
+  /** Run during a blobs read: a push landing while a write reads its files. */
+  onBlobs?: (() => void) | undefined;
 }
 
 function rowsOf(fake: Fake, dir: string): Rows | null {
@@ -92,6 +94,7 @@ function engineOf(fake: Fake): Engine.Port {
         return Promise.resolve({ ok: true, value } as Engine.Answer<T>);
       }
       if (action === "blobs") {
+        fake.onBlobs?.();
         const asked = params["paths"];
         const paths = Array.isArray(asked) ? asked.map(String) : [];
         const value: CodeActions["blobs"]["answer"] = {
@@ -693,6 +696,73 @@ describe("record: writes", () => {
       "put",
     ]);
     expect(out.states).toEqual(["active", "active", "todo"]);
+  });
+
+  it("refuses a column change when the branch moves while it reads, or the index was cut short", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      await caughtUp(access, fake, T0 + 1_000);
+      const { sql } = access.context;
+      RecordSql.metaSet(sql, "issues_build_truncated", "1");
+      const cut = await refused(
+        RecordWrites.changeColumns(
+          access,
+          owner(),
+          "",
+          { add: "review", before: null },
+          T0 + 1_100,
+        ),
+      );
+      RecordSql.metaSet(sql, "issues_build_truncated", undefined);
+      const tip = RefsSql.select(sql, "refs/heads/main")?.oid ?? A;
+      const moved = "9".repeat(40);
+      fake.onBlobs = () => {
+        fake.onBlobs = undefined;
+        access.context.storage.transactionSync(() =>
+          RefsOps.apply(
+            access,
+            [{ name: "refs/heads/main", old: tip, new: moved }],
+            {
+              act: actOf(OWNER),
+              reason: "push",
+              session: null,
+              chain: [],
+            },
+            T0 + 1_150,
+            true,
+          ),
+        );
+      };
+      fake.calls.length = 0;
+      const raced = await refused(
+        RecordWrites.changeColumns(
+          access,
+          owner(),
+          "",
+          { add: "review", before: null },
+          T0 + 1_200,
+        ),
+      );
+      return {
+        cut,
+        raced,
+        calls: [...fake.calls],
+        tip: RefsSql.select(sql, "refs/heads/main")?.oid,
+        moved,
+      };
+    });
+    expect(out.cut).toBe(409);
+    expect(out.raced).toBe(409);
+    expect(out.calls).not.toContain("put");
+    expect(out.tip).toBe(out.moved);
   });
 
   it("won't write over a schema file of the project's own that doesn't read", async () => {
