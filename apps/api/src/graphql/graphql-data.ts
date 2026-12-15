@@ -147,6 +147,7 @@ class GraphqlData {
   private readonly rollups = new Memo<Ci.Rollup>();
   private readonly queues = new Memo<Named<MergeQueue.QueueVal>>();
   private readonly logins = new Memo<ReadonlyMap<string, DirectoryAccount>>();
+  private readonly forkViews = new Memo<Repo.View | null>();
   readonly deps: Deps;
 
   constructor(deps: Deps) {
@@ -205,6 +206,21 @@ class GraphqlData {
   }
 
   // ---- reads ----
+
+  /**
+   * A fork head's repository as the caller sees it: its Repo `GET /` on the caller's seal (the
+   * `forkRepo` source, 1). null when the Repo refuses it (not found: the caller can't see it).
+   */
+  forkView(repoId: number): Promise<Repo.View | null> {
+    return this.forkViews.once("fork " + String(repoId), async () => {
+      try {
+        return await this.deps.repo.get({ repoId });
+      } catch (error) {
+        if (error instanceof HttpError && error.status === 404) return null;
+        throw error;
+      }
+    });
+  }
 
   /** The accounts `logins` name (by lower-cased login): one directory query, part of `issueList`. */
   accounts(
