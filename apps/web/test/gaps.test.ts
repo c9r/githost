@@ -23,6 +23,11 @@ const CEILING: readonly string[] = [
   "assignable",
   // main's branch restore, which came with the sync from main; raised with platform-lead (2026-12-15).
   "kept-tips",
+  // Added with platform-lead's approval (2026-12-14), for web-home's pages.
+  "issue-search",
+  "code-search",
+  "search-ranking",
+  "recent-repos",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");

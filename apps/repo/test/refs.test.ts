@@ -655,6 +655,45 @@ describe("refs", () => {
       await stub.fetch("https://repo/refs/kept?ref=refs/heads/main&limit=1")
     ).json<KeptPage>();
     expect(again.items[0]).toMatchObject({ oid: C, reason: "restore" });
+    // Each restore is a push of the tip as far as the feed, webhooks and CI are concerned.
+    const pushed = await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ payload: string; actorId: number | null }>(
+            "SELECT payload, actor_id AS actorId FROM repo_events WHERE type = 'refs.pushed' ORDER BY seq",
+          )
+          .toArray()
+          .map((e) => ({
+            actorId: e.actorId,
+            ...(JSON.parse(e.payload) as object),
+          })),
+    );
+    expect(pushed).toMatchObject([
+      {
+        actorId: 11,
+        ref: "refs/heads/topic",
+        old: ZERO_OID,
+        new: B,
+        forced: false,
+        restored: deletion?.seq,
+      },
+      {
+        actorId: 11,
+        ref: "refs/heads/rescued",
+        old: ZERO_OID,
+        new: A,
+        forced: false,
+      },
+      {
+        actorId: 11,
+        ref: "refs/heads/main",
+        old: C,
+        new: A,
+        forced: true,
+        restored: force?.seq,
+      },
+    ]);
   });
 
   it("refuses a restore over a protected branch that doesn't allow force pushes", async () => {

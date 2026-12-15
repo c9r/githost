@@ -4,6 +4,7 @@
 // body this deploy can't read is a 400 contract error, never a guess.
 import { HttpError } from "@githost/lib/http-error";
 import type * as Queue from "@githost/lib/queue";
+import * as CiActor from "../ci/ci-actor.ts";
 import * as DecisionsActor from "../decisions/decisions-actor.ts";
 import * as RecordActor from "../record/record-actor.ts";
 import * as IssuesActor from "../issues/issues-actor.ts";
@@ -32,7 +33,8 @@ type RepoDomainMessage =
   | MergeQueueActor.Message
   | DecisionsActor.Message
   | RecordActor.Message
-  | ProtectionActor.Message;
+  | ProtectionActor.Message
+  | CiActor.Message;
 
 async function receiveRepoDomainMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -74,6 +76,8 @@ async function receiveRepoDomainMessage(
         access,
         message as ProtectionActor.Message,
       );
+    case "ci":
+      return CiActor.receive(access, message as CiActor.Message);
     default:
       throw new Error("Unknown actor-queue prefix: " + message.type);
   }
@@ -92,6 +96,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...RecordActor.policies,
   ...PacksActor.policies,
   ...ProtectionActor.policies,
+  ...CiActor.policies,
 };
 
 const contract = (message: string): never => {
