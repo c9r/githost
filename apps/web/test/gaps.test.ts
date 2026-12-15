@@ -14,7 +14,6 @@ const CEILING: readonly string[] = [
   "plan-warnings",
   "commit-checks",
   "watches",
-  "branch-pulls",
   "tag-releases",
 ];
 

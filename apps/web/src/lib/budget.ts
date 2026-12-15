@@ -5,15 +5,17 @@
 export const BUDGET = 16;
 
 export class SubrequestBudgetExceeded extends Error {
-  constructor(
-    readonly used: number,
-    readonly limit: number,
-    readonly what: string,
-  ) {
+  readonly used: number;
+  readonly limit: number;
+  readonly what: string;
+  constructor(used: number, limit: number, what: string) {
     super(
       `subrequest budget exceeded: ${what} would be subrequest ${used} of ${limit}`,
     );
     this.name = "SubrequestBudgetExceeded";
+    this.used = used;
+    this.limit = limit;
+    this.what = what;
   }
 }
 
@@ -27,10 +29,13 @@ export class Budget implements Spender {
   readonly log: string[] = [];
   /** What the budget is for, e.g. "GET /repo.git/info/refs", for messages. */
   label = "";
-  constructor(
-    readonly limit = BUDGET,
-    readonly enforce = false,
-  ) {}
+  // Declared, not parameter properties, so Node runs this module as it is (type stripping).
+  readonly limit: number;
+  readonly enforce: boolean;
+  constructor(limit = BUDGET, enforce = false) {
+    this.limit = limit;
+    this.enforce = enforce;
+  }
   spend(what: string): void {
     this.used++;
     this.log.push(what);
