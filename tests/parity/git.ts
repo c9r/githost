@@ -1247,7 +1247,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1203",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1213",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -4055,7 +4055,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-orgs.ts:625",
     check: "POST /orgs/:org/repos: org owners only (members 403, others 404)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1216",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1199",
     anchor:
       "* at MAX_ASSIGNABLE_IDS kept or MAX_ASSIGNABLE_SCANNED ranked, with candidates left. The reader must",
     status: "same",
@@ -4067,7 +4067,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-accounts.ts:159",
     check: "Create in an org as site admin (standing = owner for siteAdmin)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1213",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1196",
     anchor:
       "* `GET /reach/assignable`: who an issue or pull request here may be assigned to, as GitHub has it:",
     status: "different",
@@ -4238,7 +4238,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:391",
     check: 'GET collaborators: public-only reader 403 "Must have push access".',
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:831",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:814",
     anchor: "ViewsOps.standingChanged(context, accountId, now);",
     status: "same",
     how: "[G-rest-78] Ranked within token and grant.",
@@ -4250,7 +4250,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:397",
     check:
       "GET collaborators: outsider of owning org without write sees direct grants only; `affiliation=outside` 403; site admins exempt.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:884",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:867",
     anchor: "const PEOPLE_WINDOW = 1_000;",
     status: "different",
     how: "[G-rest-79] Stricter: site admins aren't exempt, so a site admin's GET ?affiliation=outside on an org repository they aren't in gets 403 where main answered 200.",
@@ -4273,7 +4273,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:409",
     check:
       "GET collaborators: offset paging cap (skip+per_page > 400, or 5000 for direct -> 422)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:820",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:803",
     anchor: "home: number | null,",
     status: "different",
     how: "[G-rest-81] Moot and as strong: collaborators page by keyset cursor within a PEOPLE_WINDOW of 1,000, so there is no offset to cap.",
@@ -4285,7 +4285,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:938",
     check:
       "GET collaborators/:username (204/404 by every source of role; invalid login 404)",
-    system: "apps/api/src/rest/collaborator-ops.ts:178",
+    system: "apps/api/src/rest/collaborator-ops.ts:186",
     anchor: "status: 204",
     status: "different",
     how: "[G-rest-82] Served: 204 when the login has a role by any grant (team, organization, chain capped), 404 otherwise or for an unknown login. Asking about another account needs push access, as on GitHub; main let any metadata:read caller ask, so a read-only collaborator asking about someone else now gets 403 where main answered.",
@@ -4297,7 +4297,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:956",
     check:
       "GET collaborators/:username/permission (metadata:read; role incl. chain cap)",
-    system: "apps/api/src/rest/collaborator-ops.ts:152",
+    system: "apps/api/src/rest/collaborator-ops.ts:160",
     anchor: "Must have push access",
     status: "different",
     how: "[G-rest-83] Served with GitHub's shape (permission, role_name, user.permissions); an agent's role is the minimum over its chain. A reader may ask only about themselves; another account needs push access (403), as on GitHub, where main needed only metadata:read: a read-only collaborator asking about someone else now gets 403 where main answered.",
@@ -4367,7 +4367,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-invitations.ts:103",
     check:
       "PUT collaborator (H6): an agent is granted at once only when owned by the inviter or the repo's owner.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:755",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:738",
     anchor: "readonly role: Role;",
     status: "same",
     how: "[G-rest-89] Direct-grant restriction held.",
@@ -4392,7 +4392,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-invitations.ts:69",
     check:
       "PUT collaborator: an ownerless (site) agent is added at once only by a site admin.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:755",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:738",
     anchor: "readonly role: Role;",
     status: "different",
     how: "[G-rest-91] Stricter: an ownerless agent is refused for everyone (owner === null), site admins included, where main let a site admin add it.",
@@ -4427,7 +4427,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:951",
     check:
       "DELETE collaborators/:username requires members:admin; removes grant and hides it from the index at once.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:869",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:852",
     anchor: "TenantAuth.requireRepoAdmin(access, repoId);",
     status: "same",
     how: "[G-rest-94] Same since rest-parity-2 (9f6033dd2): DELETE collaborators/:username is served; the owner's Tenant withdraws the grant only for a repository admin within the token (removeAccess) and delivers the grantee's home before answering (main's hideRemoved). An unknown login answers 422 (404 to a stranger) where main answered 204.",
@@ -4439,7 +4439,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:724",
     check:
       "GET /repos/:o/:r/teams (metadata:read; org repos only; a team re-made under its slug isn't listed)",
-    system: "apps/api/src/rest/collaborator-ops.ts:255",
+    system: "apps/api/src/rest/collaborator-ops.ts:263",
     anchor: "const page = await TenantClient.repoTeams(",
     status: "different",
     how: "[G-rest-95] Served from the org Tenant's team grants (GET /reach/repos/:id/teams, now paged by team id rather than cut at 100), each team with its grant's permission. Stricter: the Tenant shows them to the repository's maintainers and admins, so a reader or a metadata-only token that main answered gets 403, and anonymous gets 401. A repository no org owns answers [] to a reader, as main did. A team's grant goes with the team (removeTeam deletes its grants), so a team re-made under its slug is a new team with no grant.",
@@ -4475,7 +4475,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:522",
     check:
       "Legacy GET /api/repos/:name: grants listed only to callers inside the repo; teams only to org members/writers/site admins; first LISTED_GRANTS=500.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:888",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:918",
     anchor: "if (own === 0)",
     status: "different",
     how: "[G-rest-98] Stricter: GET /repos/:owner/:repo carries no grants or teams. Grants are listed only by GET /repos/:owner/:repo/collaborators, which refuses a reader with no role of their own (403 \"Must have push access\"), outsiders seeing direct grants only, paged at most 100 at a time rather than cut at 500; teams by GET …/teams, which only the repository's maintainers read (narrower than main's org members and writers). The legacy route itself is 404.",
@@ -4512,7 +4512,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:589",
     check:
       "Legacy PUT/DELETE /api/repos/:name/grants/:login: members:admin; role enum; refs patterns; paths (parsePaths); org 404; H6 via inviteOrAdd.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:716",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:746",
     anchor: "TenantAuth.requireRepoAdmin(access, repoId);",
     status: "different",
     how: "[G-rest-101] PUT and DELETE /repos/:owner/:repo/collaborators/:username (and invitations): the repository's admin in the Tenant; the role enum, ref_patterns and paths validated (packages/rest/src/collaborators.ts), an organization 404, H6 for agents. A malformed value is 422 where main said 400, and main's reader/writer role names aren't taken (GitHub's are). The legacy route itself is 404.",
@@ -4527,7 +4527,7 @@ const REST: readonly Row[] = [
     system: "apps/repo/src/tenant/reach/reach-ops.ts:663",
     anchor: 'TenantAuth.requireOwner(access, "write");',
     status: "different",
-    how: "[G-rest-102] Stricter: a team's grant is set through the org Tenant's PUT /reach/teams/:teamId/grants/:repoId (web's access page; GitHub's PUT /orgs/:org/teams/:team_slug/repos/:owner/:repo isn't served in REST), which takes org repositories only (404 otherwise), the repository, and an org owner on a full credential, more than main's repository admin; an unknown slug is 422. The legacy route itself is 404.",
+    how: "[G-rest-102] Stricter: GitHub's PUT and DELETE /orgs/:org/teams/:team_slug/repos/:owner/:repo (and web's access page) reach the org Tenant's team grant, which takes the org's own repositories only (422 on REST, 404 in the Tenant), the team by slug (404 for none), and an org owner on a full credential, more than main's repository admin; GET there answers 204 or 404 to anyone inside the org. The legacy route itself is 404.",
     owner: "plat-fetch",
   },
   {
@@ -4597,7 +4597,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1898",
     check:
       "Legacy POST /api/repos: name validRepoName 400; owner must be self, site admin, or org owner 403.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1228",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1258",
     anchor:
       'return ReachSql.selectMember(context.sql, accountId)?.role === "owner";',
     status: "different",
@@ -5678,7 +5678,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:529",
+    system: "apps/api/src/service.ts:533",
     anchor: 'if (tail.length === 1 && tail[0] === "collaborators")',
     status: "different",
     how: "[G-rest-201] Stricter: the branch is one path segment, so PUT /branches/release/v1/protection gets 404 unless the client encodes `/`; a slash pattern can't be protected, read or unprotected by a client that doesn't. Fails closed.",

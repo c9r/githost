@@ -305,6 +305,33 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "GET",
+    path: "/reach/team-slugs/:slug/grants/:repoId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "{team, role}: the team by its slug and its role on the repository (anyone inside the org); 404 no such team, repository or grant.",
+  },
+  {
+    aspect: "reach",
+    method: "PUT",
+    path: "/reach/team-slugs/:slug/grants/:repoId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "{role}: as PUT /reach/teams/:teamId/grants/:repoId, the team by its slug (an org owner).",
+  },
+  {
+    aspect: "reach",
+    method: "DELETE",
+    path: "/reach/team-slugs/:slug/grants/:repoId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "As DELETE /reach/teams/:teamId/grants/:repoId, the team by its slug (an org owner). 404 no such team.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
     path: "/reach/repos/:repoId/teams",
     accepts: [principal],
     subrequests: 1,

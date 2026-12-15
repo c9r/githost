@@ -409,6 +409,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await get(() => RestOps.getOrgMembers(call, b));
     if (s.length === 3 && c === "teams")
       return await get(() => RestOps.getOrgTeams(call, b));
+    const [, , , slug, repos, o, r] = s;
+    if (
+      s.length === 7 &&
+      c === "teams" &&
+      slug !== undefined &&
+      repos === "repos" &&
+      o !== undefined &&
+      r !== undefined
+    )
+      return await CollaboratorOps.teamRepo(call, b, slug, o, r);
   }
   if (s.length === 2 && a === "search" && b === "code")
     return await get(() => CodeOps.searchCode(call));

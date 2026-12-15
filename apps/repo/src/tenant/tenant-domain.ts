@@ -935,6 +935,31 @@ class TenantDomain extends DurableObject<Env> {
           param(params, "repoId"),
         );
         return noContent();
+      // GitHub's paths name a team by slug: the same grant, the team found by it.
+      case "GET /reach/team-slugs/:slug/grants/:repoId":
+        return json(
+          ReachOps.teamGrantBySlug(
+            access,
+            params["slug"] ?? "",
+            param(params, "repoId"),
+          ),
+        );
+      case "PUT /reach/team-slugs/:slug/grants/:repoId": {
+        const body = await readObject(request);
+        const team = ReachOps.teamBySlug(context, params["slug"] ?? "");
+        ReachOps.putTeamGrant(
+          access,
+          team.teamId,
+          param(params, "repoId"),
+          roleOf(body.role),
+        );
+        return noContent();
+      }
+      case "DELETE /reach/team-slugs/:slug/grants/:repoId": {
+        const team = ReachOps.teamBySlug(context, params["slug"] ?? "");
+        ReachOps.removeTeamGrant(access, team.teamId, param(params, "repoId"));
+        return noContent();
+      }
       case "GET /reach/repos/:repoId/teams": {
         const repoId = param(params, "repoId");
         if (DirectorySql.selectRepo(context.sql, repoId) === undefined)
