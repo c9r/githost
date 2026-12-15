@@ -1483,6 +1483,16 @@ async function fakeTenant(
   // A team's grant by slug: core has the repository (write); any other team is the Tenant's 404.
   const bySlug = /^\/reach\/team-slugs\/([^/]+)\/grants\/\d+$/.exec(s.path);
   if (bySlug !== null) {
+    // repo's guard on these routes: a principal's own seal, never a service claim.
+    const opened = await openAt(s.authorization, "repo");
+    if (opened === undefined || opened.claims.kind === "service")
+      return {
+        status: 401,
+        body: {
+          type: "unauthenticated",
+          message: "This route takes other claims",
+        },
+      };
     if (bySlug[1] !== "core")
       return {
         status: 404,

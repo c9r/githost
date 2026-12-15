@@ -359,15 +359,9 @@ async function teamRepo(
       });
     throw notFound();
   }
-  const rid = call.request.headers.get("cf-ray") ?? crypto.randomUUID();
-  const access = {
-    TenantDomain: call.env.TenantDomain,
-    token: await serviceClaim(
-      call.env.SERVICE_KEYS,
-      { callee: "repo", purpose: "reach", acting: { kind: "on", seal }, rid },
-      Date.now(),
-    ),
-  };
+  // The caller's own seal: the Tenant's team-slug routes take a principal, and decide (an org
+  // owner writes; anyone inside reads), as PUT /api/repos/:repo/teams/:slug asks them.
+  const access = { TenantDomain: call.env.TenantDomain, token: seal };
   const ref = { tenantId: repo.ownerId };
   if (method === "GET")
     await TenantClient.teamGrantBySlug(access, ref, slug, repo.id);
