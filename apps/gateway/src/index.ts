@@ -54,6 +54,7 @@ import {
   asUi,
   coreMeter,
   currentMeter,
+  GitLimited,
   metered,
   PAGE_VIEW,
   PAGE_VIEW_HEADER,
@@ -328,6 +329,15 @@ function limited(
     try {
       res = await fn();
     } catch (e) {
+      if (e instanceof GitLimited)
+        return new Response(`${e.message}\n`, {
+          status: 429,
+          headers: {
+            "retry-after": String(e.retryAfter),
+            "content-type": "text/plain; charset=utf-8",
+            "cache-control": "no-store",
+          },
+        });
       if (!(e instanceof RateLimited)) throw e;
       const headers = {
         ...rateHeaders(m),

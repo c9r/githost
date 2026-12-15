@@ -2,7 +2,7 @@
 // one request. MODEL.md §2: at most 3 Durable Object calls, made in parallel: the caller's
 // Account DO (verify the credential), the Repo DO (its access table), and the owner's Account
 // DO (org membership and base role, or a Bot's owner). The directory is never involved.
-import { clientKey, withinAnonLimit } from "./client";
+import { clientKey, withinAnonLimit, withinGitLimit } from "./client";
 import { homeOf } from "../events/tenant-reads";
 import type { AccountInfo, OwnerView, Verified } from "../accounts/account";
 import type { RepoPolicyPart } from "../repo/access";
@@ -28,7 +28,13 @@ import {
 import { type Credential, credential } from "./credentials";
 import { JOB_ACTOR, type JobClaims, verifyJobToken } from "./jobtoken";
 import { anonymous, exempt, limitsOf, type Meter } from "../accounts/ratelimit";
-import { currentMeter, enforce, type MeterCtx, takeMeter } from "./meter";
+import {
+  currentMeter,
+  enforce,
+  GitLimited,
+  type MeterCtx,
+  takeMeter,
+} from "./meter";
 import { connectorScope } from "../oauth/scope";
 
 export { ACCEPTANCE_ORG };
@@ -232,8 +238,8 @@ async function settle(env: Env, p: Pending, v: Verified | null): Promise<void> {
     // Anonymous, or credentials that didn't verify (answered 401): the IP's limit. A well-formed
     // token that didn't verify is charged to the IP now (one call, on this path only; H4 4a).
     if (p.cred === undefined && m.deferAnon === true) {
-      // Git with no credential: charged once served (chargeDeferred), not for the challenge.
-      m.rate = anonymous(limitsOf(env), m.meter.resource, true);
+      // Git with no credential: charged once served (chargeDeferred) to anonymous git's own
+      // limit, not for the challenge, and never the API's: no rate state, so no API headers.
       m.who = { kind: "anonymous" };
       m.anonIp = p.ip;
       return;
@@ -254,16 +260,20 @@ async function settle(env: Env, p: Pending, v: Verified | null): Promise<void> {
 }
 
 /**
- * A git request with no credential that is about to be served: charge its IP now (one call) and
- * refuse (RateLimited) past the limit. Nothing to do for any other request.
+ * A git request with no credential that is about to be served: charge its IP to anonymous git's
+ * own limit now (the GitLimiter binding, one call), and refuse (GitLimited) past it. Not the API's
+ * limit: a clone or a CI box's fetches never spend what the address's API calls have, nor the
+ * reverse. Nothing to do for any other request.
  */
 export async function chargeDeferred(env: Env): Promise<void> {
   const m = currentMeter();
   if (m?.anonIp === undefined) return;
   const ip = m.anonIp;
   m.anonIp = undefined;
-  m.rate = anonymous(limitsOf(env), m.meter.resource, await limitIp(env, ip));
-  enforce(m);
+  // Not the API's meter: no X-RateLimit-* headers on anonymous git.
+  m.rate = undefined;
+  if (!(await withinGitLimit(env, `git:${clientKey(ip)}`)))
+    throw new GitLimited();
 }
 
 /** A live job token on its repository: github-actions, write capped by the token's permissions. */
