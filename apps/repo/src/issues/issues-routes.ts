@@ -92,6 +92,15 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "POST",
+    path: "/issues/:number(\\d+)/promote",
+    accepts: write,
+    subrequests: 12,
+    summary:
+      "Make an unticked checklist item of the issue's body an issue of its own, {item, title?, body?, mentions?}, and the item a plain line naming it, `- item (#12)` (issues:write; the author or triage). 422 when there's no such item, or on a pull request. On an issue file, POST /record/promote against its blob. 201 with Issues.Promoted.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
     path: "/issues/:number(\\d+)/cross-references",
     accepts: [CROSS_REFERENCE],
     subrequests: 0,

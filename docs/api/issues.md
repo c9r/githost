@@ -585,7 +585,12 @@ subrequests at most).
   (`- [Ship it](ship-it.md)`): a plain list item, with no box, ticked or not, since the child carries
   its own state). Items in fenced code don't count. The parent's blob is
   compare-and-swapped, and a taken child name takes the next (`-2`), once, then 409. 422 when
-  there's no such unticked item, or for a database issue. 201 `{subject, commit}`: the child.
+  there's no such unticked item. 201 `{subject, commit}`: the child.
+  A database issue's checklist is promoted the same way, by its number, with MCP's `promote`
+  (`subject: "issue:<n>"`): a new issue, and the item in the parent's body made a plain line naming
+  it (`- Ship it (#12)`), in one transaction, for the parent's author or triage and up. The parent
+  shows on the new issue's timeline, and its body's prior text is kept as an edit's is. 422 on a
+  pull request. A number that names an issue file promotes that file's item.
 
 ### Numbers for issue files
 

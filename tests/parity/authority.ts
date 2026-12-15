@@ -4717,7 +4717,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:597",
       check:
         'Triage routes (PUT/DELETE /issues/:n/lock, POST/PUT/DELETE /issues/:n/labels, DELETE /issues/:n/labels/:name, POST/DELETE /issues/:n/assignees, POST/PATCH/DELETE /labels, POST/PATCH/DELETE /milestones) require can("issues:triage"): triage role and issues:write on the token.',
-      system: "apps/repo/src/issues/issues-http.ts:430",
+      system: "apps/repo/src/issues/issues-http.ts:434",
       anchor:
         "// under its base and computed again. In the edit's transaction.",
       status: "same",
@@ -4741,7 +4741,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:105",
       check:
         "PATCH /issues/:n: title, body or state may be changed only by the issue's author or a caller with issues:triage (pulls:triage for a pull).",
-      system: "apps/repo/src/issues/issues-ops.ts:636",
+      system: "apps/repo/src/issues/issues-ops.ts:704",
       anchor: "const own = isAuthor(acting, row.authorId);",
       status: "same",
       how: "",
@@ -4753,7 +4753,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:135",
       check:
         "POST /issues and PATCH /issues/:n set labels, assignees and milestone only for a caller with triage; others' values are dropped.",
-      system: "apps/repo/src/issues/issues-ops.ts:644",
+      system: "apps/repo/src/issues/issues-ops.ts:712",
       anchor:
         'forbidden("only the author or someone with triage access can edit this");',
       status: "different",
@@ -4766,7 +4766,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:268",
       check:
         "PATCH and DELETE /issues/comments/:id (database comments): only the comment's author or a caller with issues:triage.",
-      system: "apps/repo/src/issues/issues-ops.ts:969",
+      system: "apps/repo/src/issues/issues-ops.ts:1038",
       anchor:
         'if (!isAuthor(acting, row.authorId) && !atLeast(acting, "triage"))',
       status: "same",
@@ -4779,7 +4779,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1243",
       check:
         "PATCH and DELETE /issues/comments/:id on an issue-file comment (id > FILE_COMMENT_BASE): only the comment file's author or a caller with issues:triage, then a conversation commit as the caller.",
-      system: "apps/repo/src/record/record-numbers.ts:589",
+      system: "apps/repo/src/record/record-numbers.ts:624",
       anchor: "async function editComment(",
       status: "different",
       how: "Reachable by REST comment id: editComment and deleteComment (record-numbers.ts) ask can() for contents:write on the default branch, then commit as the caller against the blob read. Everyone who may write there has triage, so it's as strict as author-or-triage, and stricter for an author who has lost write.",
@@ -4791,7 +4791,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1540",
       check:
         "DELETE …/reactions/:reaction: only the reaction's own author (or a site admin) may remove it.",
-      system: "apps/repo/src/issues/issues-ops.ts:1101",
+      system: "apps/repo/src/issues/issues-ops.ts:1117",
       anchor: "acting.actor.accountId,",
       status: "different",
       how: "The system deletes by (subject, caller's account id, content), so a caller can only ever remove their own reaction; no site-admin override. As strong.",
@@ -4814,7 +4814,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1137",
       check:
         'PATCH /issues/:n {state:"open"} on a merged pull request is refused (422 "a merged pull request cannot be reopened"); setState is shared by every route.',
-      system: "apps/repo/src/issues/issues-ops.ts:604",
+      system: "apps/repo/src/issues/issues-ops.ts:672",
       anchor: 'invalid("a merged pull request cannot be reopened");',
       status: "same",
       how: "",
@@ -4826,7 +4826,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1099",
       check:
         "Reopening a pull request (any route, including PATCH /issues/:n) is refused when MAX_TRACKING (100) open pulls already track its head branch.",
-      system: "apps/repo/src/issues/issues-ops.ts:652",
+      system: "apps/repo/src/issues/issues-ops.ts:720",
       anchor: 'if (patch.state === "open" && row.state === "closed")',
       status: "same",
       how: "",
@@ -4838,7 +4838,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:85",
       check:
         "Assignees (POST /issues, PATCH /issues/:n, POST /issues/:n/assignees) and requested reviewers (POST /pulls/:n/requested_reviewers) must be assignable in this repository (a direct collaborator or the caller); any other login is 422.",
-      system: "apps/repo/src/issues/issues-http.ts:373",
+      system: "apps/repo/src/issues/issues-http.ts:377",
       anchor: 'await mustAssign(access, "assignees", open.create.assignees);',
       status: "same",
       how: "",
@@ -4910,7 +4910,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:981",
       check:
         "POST /labels and PATCH /labels/:name: name/new_name at most 100 characters, color at most 7, description at most 100.",
-      system: "apps/repo/src/issues/issues-parse.ts:353",
+      system: "apps/repo/src/issues/issues-parse.ts:369",
       anchor: 'name: within(name, "name", MAX_NAME),',
       status: "same",
       how: "",
@@ -4922,7 +4922,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1644",
       check:
         'Label color must be 6 hex digits; label names are unique (422 "label already exists").',
-      system: "apps/repo/src/issues/issues-ops.ts:1176",
+      system: "apps/repo/src/issues/issues-ops.ts:1245",
       anchor: 'conflict("a label named " + name + " exists");',
       status: "same",
       how: "",
@@ -4934,7 +4934,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1078",
       check:
         "POST/PATCH /milestones: title at most 255 characters, description at most 65,536, due_on at most 40 characters and ISO 8601.",
-      system: "apps/repo/src/issues/issues-parse.ts:373",
+      system: "apps/repo/src/issues/issues-parse.ts:389",
       anchor: 'title: within(optStr(b["title"], "title"), "title", 255),',
       status: "same",
       how: "",
@@ -4946,7 +4946,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1762",
       check:
         "Milestone titles are unique; a milestone set on an issue must exist (422).",
-      system: "apps/repo/src/issues/issues-ops.ts:1301",
+      system: "apps/repo/src/issues/issues-ops.ts:1370",
       anchor: "if (taken !== undefined && taken.number !== current?.number)",
       status: "same",
       how: "",
@@ -4957,7 +4957,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/issues/routes.ts:609",
       check: "PUT /issues/:n/lock: lock_reason at most 40 characters.",
-      system: "apps/repo/src/issues/issues-parse.ts:310",
+      system: "apps/repo/src/issues/issues-parse.ts:326",
       anchor: 'reason: optOneOf(LOCK_REASONS, b["reason"], "reason"),',
       status: "different",
       how: "System accepts only the four GitHub reasons (enum), stricter than a 40-character free string.",
@@ -5029,7 +5029,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/issues/routes.ts:570",
       check: "GET /issues/:n/lists: each picker's q is cut to 100 characters.",
-      system: "apps/repo/src/issues/issues-http.ts:408",
+      system: "apps/repo/src/issues/issues-http.ts:412",
       anchor: "slice(0, MAX_PICKER_Q)",
       status: "same",
       how: 'GET /issues/:n/lists cuts q to MAX_PICKER_Q = 100 before the label and milestone pickers (collab-http "narrows the pickers" finds a 100-character label with a longer q).',
@@ -8593,7 +8593,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1546",
       check:
         "MCP `board / schema` acts as the caller through GET /api/repos/:repo/board and …/issues/schema (tools.ts:1586), so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/board-tools.ts:66",
+      system: "apps/mcp/src/tools/board-tools.ts:72",
       anchor: "RecordClient.readBoard(collab(ctx, token)",
       status: "same",
       how: "board reads the Repo's GET /record/board, and schema its new GET /record/schema (the effective schema the board uses, its text and write_to), both as the caller (S(mcp, collab)), so each route's contents:read is the tool's. 404 for no such project.",
@@ -8617,10 +8617,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:3189",
       check:
         "MCP `promote` acts as the caller through POST …/conversations/:subject/promote, so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/board-tools.ts:170",
+      system: "apps/mcp/src/tools/board-tools.ts:233",
       anchor: "RecordClient.promoteItem(collab(ctx, token)",
       status: "different",
-      how: "promote reads the issue file (its blob) and calls the Repo's POST /record/promote against it, both as the caller (S(mcp, collab); the record's writes now accept the fronts' collab call beside the caller's own credential), so the route's contents:write, path grants and base check are the tool's; a file changed in between is refused (409). Different: issue files only (`file:<path>`); a database issue's checklist (`issue:<n>`) is refused before anything is sent, as the system's record has no such route.",
+      how: "promote reads the issue file (its blob) and calls the Repo's POST /record/promote against it, both as the caller (S(mcp, collab); the record's writes now accept the fronts' collab call beside the caller's own credential), so the route's contents:write, path grants and base check are the tool's; a file changed in between is refused (409). Different: main refused a database issue (422); here an issue's number (`issue:<n>`) goes to the Repo's POST /issues/:n/promote, which asks can() for issues:write and edits the parent only for its author or triage, opening the child in the same transaction.",
       owner: "plat-record",
     },
     {

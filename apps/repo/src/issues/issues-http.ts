@@ -219,6 +219,10 @@ async function routeFile(
       const { patch } = Parse.parseIssuePatch(await readBody(request));
       return json(await RecordNumbers.edit(access, f, patch, now));
     }
+    case "POST /issues/:number(\\d+)/promote": {
+      const { promotion } = Parse.parsePromotion(await readBody(request));
+      return json(await RecordNumbers.promote(access, f, promotion, now), 201);
+    }
     case "GET /issues/:number(\\d+)/comments": {
       const last = lastOf(url);
       return json(
@@ -446,6 +450,21 @@ async function routeIssues(
         return e;
       });
       return json(edited);
+    }
+    case "POST /issues/:number(\\d+)/promote": {
+      const { promotion, mentions } = Parse.parsePromotion(
+        await readBody(request),
+      );
+      const acting = await writer(access, "issues:write");
+      return json(
+        IssuesOps.promoteItem(
+          access,
+          acting,
+          { number: number(), promotion, mentions },
+          now,
+        ),
+        201,
+      );
     }
     case "POST /issues/:number(\\d+)/cross-references": {
       const source = Parse.parseCrossReference(await readBody(request));

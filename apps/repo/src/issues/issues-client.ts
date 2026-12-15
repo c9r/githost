@@ -138,6 +138,24 @@ async function editIssue(
   ).json<Issues.Val>();
 }
 
+/** `POST /issues/:n/promote`: a checklist item made an issue of its own; `title` defaults to the item. */
+async function promoteItem(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  promotion: Issues.Promotion & Mentions,
+): Promise<Issues.Promoted> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      issuePath(number) + "/promote",
+      promotion,
+    )
+  ).json<Issues.Promoted>();
+}
+
 /** `PUT /issues/:n/lock`, or `DELETE` to unlock. */
 async function lockIssue(
   access: CollabAccess,
@@ -635,6 +653,7 @@ export {
   getIssue as get,
   readIssuePage as page,
   editIssue as edit,
+  promoteItem as promote,
   lockIssue as lock,
   labelIssue as label,
   unlabelIssue as unlabel,

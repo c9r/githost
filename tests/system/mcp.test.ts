@@ -220,6 +220,67 @@ void describe("mcp on serve:system", () => {
     strictEqual(closed.map((i) => field(i, "number")).join(), String(number));
   });
 
+  void it("promote makes a checklist item an issue of its own, by the issue's number: an issue's and a file's", async () => {
+    const repo = "acceptance/r1";
+    const parent = field(
+      await tool("open_issue", {
+        repo,
+        title: "Launch",
+        markdown: "- [x] Plan\n- [ ] Write the notes\n",
+      }),
+      "number",
+    );
+    ok(typeof parent === "number");
+    const made = await tool("promote", {
+      repo,
+      subject: `issue:${String(parent)}`,
+      item: "Write the notes",
+    });
+    const child = field(made, "number");
+    ok(typeof child === "number", JSON.stringify(made));
+    strictEqual(
+      field(await tool("issue", { repo, number: child }), "issue", "title"),
+      "Write the notes",
+    );
+    // The item's line names the new issue, and the rest is as it was.
+    strictEqual(
+      field(await tool("issue", { repo, number: parent }), "issue", "body"),
+      `- [x] Plan\n- Write the notes (#${String(child)})\n`,
+    );
+
+    const path = "issues/launch.md";
+    await tool("commit_files", {
+      repo,
+      message: "File the launch",
+      edits: [
+        {
+          path,
+          base: null,
+          content: "---\nstate: todo\n---\n# Launch\n\n- [ ] Tell them\n",
+        },
+      ],
+    });
+    let number: unknown;
+    for (let i = 0; i < 60 && number === undefined; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      const listed = field(await tool("issues", { repo }), "issues");
+      number = (Array.isArray(listed) ? listed : [])
+        .filter((x) => field(x, "file") === path)
+        .map((x) => field(x, "number"))[0];
+    }
+    ok(typeof number === "number", "issues never listed the file");
+    const beside = await tool("promote", {
+      repo,
+      subject: `issue:${String(number)}`,
+      item: "Tell them",
+    });
+    strictEqual(field(beside, "subject"), "file:issues/tell-them.md");
+    strictEqual(
+      field(await tool("issue", { repo, number }), "issue", "body"),
+      "- [Tell them](tell-them.md)",
+    );
+  });
+
   void it("left no failed delivery or error in the serve's log", () => {
     ok(!/delivery to inbox\S* failed/.test(log), log.slice(-4000));
     ok(!/SQLITE_ERROR/.test(log), log.slice(-4000));
