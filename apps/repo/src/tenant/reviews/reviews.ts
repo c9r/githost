@@ -71,6 +71,8 @@ interface ReviewEntry {
 interface ReviewListed extends Omit<ReviewEntry, "pull"> {
   readonly pull: ReviewListedPull | null;
   readonly role: Reach.Role | null;
+  /** A pull request's wait: since when it has waited on whom it waits on; null for an issue. */
+  readonly waitingSince: number | null;
 }
 
 interface ReviewsQuery {
@@ -82,6 +84,11 @@ interface ReviewsQuery {
   readonly kind: ReviewEntry["kind"] | null;
   /** Words every title must hold (issue and pull request search); null or blank: no search. */
   readonly q: string | null;
+  /**
+   * Newest update first (absent: the default), or the longest waiting first: open pull requests
+   * only, by since when each has waited on whom it waits on.
+   */
+  readonly sort?: "updated" | "waiting";
   readonly cursor: string | null;
   readonly limit: number;
 }

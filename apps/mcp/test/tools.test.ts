@@ -154,7 +154,9 @@ const PULL: Pulls.Stored = {
   deletions: 1,
   changedFiles: 1,
   reviewComments: 0,
+  revision: 1,
   sessions: null,
+  sessionsTotal: null,
 };
 
 /** What auth's Account answers scout's whoami: its row, a live session on issue 7, its budget. */
@@ -583,6 +585,7 @@ function repoAnswer(s: Sent): Answer {
         timeline: {
           total: 1,
           head: [{ kind: "comment", comment: COMMENT }],
+          headNext: null,
           middle: null,
           tailFrom: 1,
           tail: [],
