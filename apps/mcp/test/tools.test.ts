@@ -88,6 +88,20 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     overlaps: { repo: "mona/kiosk", ref: "fix" },
     session: {},
     program_status: { repo: "mona/kiosk" },
+    decision: { repo: "mona/kiosk", path: "decisions/ship.md" },
+    ask_decision: {
+      repo: "mona/kiosk",
+      path: "decisions/new.md",
+      title: "Ship it?",
+      question: "Why.",
+      options: ["yes", "no"],
+    },
+    decide: { repo: "mona/kiosk", path: "decisions/ship.md", option: "yes" },
+    record_reported_decision: {
+      repo: "mona/kiosk",
+      path: "decisions/ship.md",
+      decided: "no",
+    },
     commit_files: {
       repo: "mona/kiosk",
       message: "Note",
@@ -96,6 +110,43 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
   };
 
 const SCOUT = DIRECTORY.agents[0].id;
+
+/** decisions/ship.md: two options, asked of nobody (the administrators). */
+const DECISION_TEXT =
+  "---\noptions:\n  - yes\n  - no\nrecommend: yes\n---\n# Ship it?\n\nWhy.\n";
+
+/** The record's read of a decision file; `hubot` asks hubot instead of the administrators. */
+function decisionConversation(hubot: boolean): unknown {
+  return {
+    file: {
+      path: hubot ? "decisions/hubot.md" : "decisions/ship.md",
+      oid: "d".repeat(40),
+      project: "",
+      kind: "decision",
+      title: "Ship it?",
+      front: {
+        options: ["yes", "no"],
+        recommend: "yes",
+        ...(hubot ? { for: ["hubot"] } : {}),
+      },
+      added: {
+        sha: HEAD,
+        at: Date.UTC(2026, 11, 3),
+        author: { accountId: 101, name: "Mona" },
+      },
+      changed: null,
+      body: "# Ship it?\n\nWhy.\n",
+      bodyTruncated: false,
+    },
+    decision: {
+      oid: "d".repeat(40),
+      decided: null,
+      known: true,
+      feedback: null,
+    },
+    viewer: { admin: true, write: true, comment: true, triage: true },
+  };
+}
 
 /** Issue 7 of mona/kiosk, as the Repo answers it: by mona, assigned to her agent scout. */
 const ISSUE: Issues.Val = {
@@ -506,6 +557,11 @@ const RECORD = {
 };
 
 function repoAnswer(s: Sent): Answer {
+  if (s.path.startsWith("/record/file?path=decisions"))
+    return {
+      status: 200,
+      body: decisionConversation(s.path.includes("hubot")),
+    };
   if (s.path.startsWith("/record/board"))
     return {
       status: 200,
@@ -706,7 +762,14 @@ function repoAnswer(s: Sent): Answer {
 /** Answers a Domain gives each tool's call, as its client decodes them. */
 function answerFor(s: Sent): Answer {
   const code = /^\/code\/(\w+)$/.exec(s.path)?.[1];
-  if (code !== undefined) return codeAnswer(code);
+  if (code !== undefined)
+    return String(at(s.body, "params", "path")).startsWith("decisions/")
+      ? {
+          status: 200,
+          body: new TextEncoder().encode(DECISION_TEXT),
+          headers: { "x-githost-oid": "d".repeat(40) },
+        }
+      : codeAnswer(code);
   if (s.path.startsWith("/reads/repos"))
     return {
       status: 200,
@@ -2021,6 +2084,117 @@ describe("board, schema, promote, overlaps, session", () => {
     expect(
       w.repoCalls().some((c) => c.path === "/session" && c.method === "GET"),
     ).toBe(true);
+  });
+});
+
+describe("the decision tools", () => {
+  const sent = (w: ReturnType<typeof fakeWorld>) =>
+    w.repoCalls().filter((c) => c.to === "repo" || c.to === "reads");
+
+  it("decision reads the file from the record and says whether you may decide it", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.person.token, "decision", {
+      repo: "mona/kiosk",
+      path: "decisions/ship.md",
+    });
+    const out = at(r.body, "result", "structuredContent");
+    expect([
+      at(out, "options"),
+      at(out, "recommend"),
+      at(out, "decided"),
+    ]).toEqual([["yes", "no"], "yes", null]);
+    expect(at(out, "viewer")).toEqual({ can_decide: true, reason: null });
+    expect(at(out, "asked_by", "login")).toBe("mona");
+  });
+
+  it("ask_decision commits the file as new (base null), front matter and sections", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    await callTool(w, w.accounts.agent.token, "ask_decision", {
+      repo: "mona/kiosk",
+      path: "decisions/new.md",
+      title: "Ship it?",
+      question: "Why.",
+      options: ["yes", "no"],
+      recommend: "yes",
+      for: ["mona"],
+      means: { no: "Wait a week." },
+    });
+    const commit = sent(w).find((c) => c.path === "/commits");
+    expect(at(commit?.body, "message")).toBe("Ask: Ship it?");
+    expect(at(commit?.body, "edits")).toEqual([
+      {
+        path: "decisions/new.md",
+        content:
+          "---\noptions:\n  - yes\n  - no\nrecommend: yes\nfor:\n  - mona\n---\n# Ship it?\n\nWhy.\n\n## no\n\nWait a week.\n",
+        base: null,
+      },
+    ]);
+    const bad = await callTool(w, w.accounts.agent.token, "ask_decision", {
+      repo: "mona/kiosk",
+      path: "notes/x.txt",
+      title: "T",
+      question: "Q",
+      options: ["a", "b"],
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
+  });
+
+  it("decide checks you're asked, then sets decided: against the blob it read, keeping every other line", async () => {
+    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
+    const r = await callTool(w, w.accounts.person.token, "decide", {
+      repo: "mona/kiosk",
+      path: "decisions/ship.md",
+      option: "yes",
+    });
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    expect(sent(w).map((c) => c.path)).toEqual([
+      "/record/file?path=decisions%2Fship.md",
+      "/code/blob",
+      "/commits",
+    ]);
+    const commit = sent(w).at(-1);
+    expect(at(commit?.body, "message")).toBe("Decided: yes");
+    expect(at(commit?.body, "edits")).toEqual([
+      {
+        path: "decisions/ship.md",
+        content:
+          "---\noptions:\n  - yes\n  - no\nrecommend: yes\ndecided: yes\n---\n# Ship it?\n\nWhy.\n",
+        base: "d".repeat(40),
+      },
+    ]);
+  });
+
+  it("decide refuses whom the file doesn't ask, and an answer that isn't an option, before writing", async () => {
+    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
+    const notAsked = await callTool(w, w.accounts.person.token, "decide", {
+      repo: "mona/kiosk",
+      path: "decisions/hubot.md",
+      option: "yes",
+    });
+    expect(at(notAsked.body, "result", "structuredContent", "reason")).toBe(
+      "not_asked",
+    );
+    const notOption = await callTool(w, w.accounts.person.token, "decide", {
+      repo: "mona/kiosk",
+      path: "decisions/ship.md",
+      option: "maybe",
+    });
+    expect(at(notOption.body, "result", "isError")).toBe(true);
+    expect(sent(w).filter((c) => c.path === "/commits")).toEqual([]);
+  });
+
+  it("record_reported_decision skips the asked check and marks the answer reported", async () => {
+    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
+    await callTool(w, w.accounts.agent.token, "record_reported_decision", {
+      repo: "mona/kiosk",
+      path: "decisions/ship.md",
+      decided: "no",
+    });
+    expect(sent(w).map((c) => c.path)).toEqual(["/code/blob", "/commits"]);
+    const content = String(
+      at(arrayAt(at(sent(w).at(-1)?.body, "edits"))[0], "content"),
+    );
+    expect(content).toContain("decided: no\nreported: true\n---");
   });
 });
 
