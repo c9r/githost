@@ -162,9 +162,18 @@ const REPO_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/refs",
     accepts: [principal, COLLAB],
+    subrequests: 5,
+    summary:
+      "Delete `?ref=`, a branch or tag (contents:write, checked as a push of its deletion: protection's allow_deletions; a protected one asks the role first, then the rule: 2), then the push hooks as git's deletion (judgeWrite: ≤ 1 engine call and ≤ 2 hooks calls, none when no hook covers the ref). 422 for the default branch, for a ref that doesn't exist, and \"Cannot delete this protected branch\" for one a rule keeps; 409 when it moved meanwhile. The tip is kept, so POST /refs/kept/:seq/restore undoes it. 200 `{ref, oid, kept}`.",
+  },
+  {
+    aspect: "refs",
+    method: "GET",
+    path: "/refs/branches",
+    accepts: [anonymous, principal, COLLAB],
     subrequests: 1,
     summary:
-      "Delete `?ref=` (contents:write, checked as a push of its deletion: protection's allow_deletions). 422 for the default branch and for a ref that doesn't exist; 409 when it moved meanwhile. The tip is kept, so POST /refs/kept/:seq/restore undoes it. 200 `{ref, oid, kept}`.",
+      "GitHub's branches, by name, each with whether a protection rule covers it (contents:read): `?name=` one (404 Branch not found), else a page `?page=&per_page=` (≤100) with the total, `?protected=true|false` only those.",
   },
   {
     aspect: "refs",
@@ -197,9 +206,9 @@ const REPO_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/refs/kept/:seq(\\d+)/restore",
     accepts: [principal, COLLAB],
-    subrequests: 1,
+    subrequests: 4,
     summary:
-      "Put a kept tip back at its ref (replacing what's there), or at a new `ref` (contents:write, checked as a push).",
+      "Put a kept tip back at its ref (replacing what's there), or at a new `ref` (contents:write, checked as a push): can (1), then the push hooks as a push of that tip (pushhooks-write.ts judgeWrite: ≤ 1 engine call and ≤ 2 hooks calls, none when no hook covers the ref and it isn't the default branch). `name` is the kept tip's whole name; another for its seq is 404. 422 with the hooks' refusal.",
   },
 ];
 
