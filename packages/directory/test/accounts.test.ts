@@ -11,6 +11,7 @@ import {
   takeIdBlock,
   putAgent,
   retireAgent,
+  markAgent,
   joinKeyByLoginQuery,
   takeJoinClaim,
   releaseJoinClaims,
@@ -24,6 +25,7 @@ import {
   ownersOfAgents,
   namedByIds,
   agentsByLogins,
+  agentsPage,
   assignable,
   assignableQuery,
   tenantsOf,
@@ -251,6 +253,67 @@ void describe("accounts' writes", () => {
       accounts: new Map(),
       agents: new Map(),
     });
+  });
+
+  void it("marks an agent revoked or live again, and retired, in the order of its marks", async () => {
+    const { w } = fresh();
+    const { id: owner } = await createAccount(w, {
+      login: "Octo",
+      type: "User",
+    });
+    const block = await takeIdBlock(w, owner);
+    assert.ok(block !== undefined);
+    const scout = block.first;
+    await putAgent(w, { id: scout, ownerId: owner, name: "Scout" }, 7);
+    // A rename keeps when it was made.
+    await putAgent(w, { id: scout, ownerId: owner, name: "Scout" }, 9);
+    assert.equal(
+      (await namedByIds(w.reads, [scout])).agents.get(scout)?.createdAt,
+      7,
+    );
+    const row = async () => {
+      const a = (await namedByIds(w.reads, [scout])).agents.get(scout);
+      return a === undefined ? undefined : [a.revoked, a.retiredAt];
+    };
+    assert.deepEqual(await row(), [false, undefined]);
+    assert.equal(
+      await markAgent(w, scout, { revoked: true, retired: false, at: 10 }),
+      true,
+    );
+    assert.deepEqual(await row(), [true, undefined]);
+    // The administrators' list says so.
+    assert.deepEqual(
+      (await agentsPage(w.reads, "", 10)).items.map((a) => [
+        a.login,
+        a.revoked,
+      ]),
+      [["Octo/Scout", true]],
+    );
+    // A revoked agent can't act, so it isn't assignable.
+    assert.deepEqual(await assignable(w.reads, [scout], "", 10), []);
+    // An older mark arriving late changes nothing; a retried one writes the same.
+    assert.equal(
+      await markAgent(w, scout, { revoked: false, retired: false, at: 5 }),
+      false,
+    );
+    assert.deepEqual(await row(), [true, undefined]);
+    assert.equal(
+      await markAgent(w, scout, { revoked: true, retired: false, at: 10 }),
+      true,
+    );
+    // Restored: live again.
+    await markAgent(w, scout, { revoked: false, retired: false, at: 20 });
+    assert.deepEqual(await row(), [false, undefined]);
+    // Retired at its mark's time, once: a later mark keeps that time.
+    await markAgent(w, scout, { revoked: true, retired: true, at: 30 });
+    await markAgent(w, scout, { revoked: true, retired: true, at: 40 });
+    assert.deepEqual(await row(), [true, 30]);
+    // An agent the directory doesn't hold takes no mark.
+    assert.equal(
+      await markAgent(w, scout + 99, { revoked: true, retired: false, at: 1 }),
+      false,
+      "no row",
+    );
   });
 
   void it("lists who can be assigned, by login prefix, live only", async () => {

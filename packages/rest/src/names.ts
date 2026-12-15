@@ -90,11 +90,11 @@ export async function namesOf(
   const repos = new Map<number, DirectoryRepo>();
   const accounts = new Map<number, Account>();
   // The kinds share one batch of chunks, so each row tells its kind by its columns: only
-  // accounts have a login, and of the others only repositories a creation time.
+  // accounts have a login, and of the others only repositories their owner's login version.
   for (const r of rows.flat()) {
     if ("login" in r)
       accounts.set(r.id, { id: r.id, login: r.login, type: r.type });
-    else if ("created_at" in r)
+    else if ("login_v" in r)
       repos.set(r.id, {
         id: r.id,
         ownerId: r.owner_id,

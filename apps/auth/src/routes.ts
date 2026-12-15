@@ -289,7 +289,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "tree")],
     subrequests: 1,
     summary:
-      "At the owner: the agent auth acts for marks its row in the owner's list (revoked or live, retired, its creator) as of its own clock; an older mark changes nothing (the agent's `tree/step` saga). A retirement frees the name, and the directory's (1) first.",
+      "At the owner: the agent auth acts for marks its row in the owner's list (revoked or live, retired, its creator) as of its own clock; an older mark changes nothing (the agent's `tree/step` saga). The directory's row takes the mark first (1: revoked or live, a retirement, ordered by the mark's time); a retirement then frees the name.",
   },
   {
     aspect: "tree",

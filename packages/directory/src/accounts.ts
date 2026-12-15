@@ -314,20 +314,24 @@ export interface AgentName {
 
 /**
  * Copy an owned agent's name into the display index (design/directory.md, "Agents' names"): an
- * upsert, so a retried create, or a rename, writes it again. Its retirement is left as it is.
- * One subrequest. The row as written.
+ * upsert, so a retried create, or a rename, writes it again. Its retirement, its mark and when it
+ * was first copied (`at`, its creation) are left as they are. One subrequest. The row as written.
  */
-export async function putAgent(w: Writer, a: AgentName): Promise<AgentName> {
+export async function putAgent(
+  w: Writer,
+  a: AgentName,
+  at = Date.now(),
+): Promise<AgentName> {
   if (a.id < AGENT_IDS)
     throw new RangeError("not an owned agent's id: " + String(a.id));
   const [[row]] = await write(w, [
     statement<{ id: number; owner_id: number; name: string }[]>({
       sql:
-        "INSERT INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, ?, ?) " +
+        "INSERT INTO agents (id, owner_id, name, name_lc, created_at) VALUES (?, ?, ?, ?, ?) " +
         "ON CONFLICT (id) DO UPDATE SET owner_id = excluded.owner_id, name = excluded.name, " +
         "name_lc = excluded.name_lc " +
         "RETURNING id, owner_id, name",
-      params: [a.id, a.ownerId, a.name, lc(a.name)],
+      params: [a.id, a.ownerId, a.name, lc(a.name), at],
     }),
   ]);
   if (row === undefined)
@@ -348,6 +352,44 @@ export async function retireAgent(
     statement<{ id: number }[]>({
       sql: "UPDATE agents SET retired_at = ? WHERE id = ? AND retired_at IS NULL RETURNING id",
       params: [at, id],
+    }),
+  ]);
+  return rows.length > 0;
+}
+
+/** An owned agent's mark, as its owner's list holds it: revoked or not, retired or not, as of `at`. */
+export interface AgentMark {
+  readonly revoked: boolean;
+  readonly retired: boolean;
+  /** The agent's clock at the mark: an older mark than the row's changes nothing. */
+  readonly at: number;
+}
+
+/**
+ * Copy an owned agent's mark into the display index: whether it's revoked (or live again) and,
+ * once, when it retired. Ordered by the mark's time, so a late older mark never undoes a newer one,
+ * and idempotent, so a retried saga step writes the same. Retirement is never undone. One
+ * subrequest. Whether the row took the mark (false when the row is absent or holds a newer one).
+ */
+export async function markAgent(
+  w: Writer,
+  id: number,
+  mark: AgentMark,
+): Promise<boolean> {
+  const [rows] = await write(w, [
+    statement<{ id: number }[]>({
+      sql:
+        "UPDATE agents SET revoked = ?, mark_at = ?, " +
+        "retired_at = CASE WHEN ? = 1 THEN COALESCE(retired_at, ?) ELSE retired_at END " +
+        "WHERE id = ? AND mark_at <= ? RETURNING id",
+      params: [
+        mark.revoked ? 1 : 0,
+        mark.at,
+        mark.retired ? 1 : 0,
+        mark.at,
+        id,
+        mark.at,
+      ],
     }),
   ]);
   return rows.length > 0;
