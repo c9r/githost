@@ -197,22 +197,6 @@ const INBOX_ROUTES: readonly Route[] = [
     summary: "The principal's watches, paged.",
   },
   {
-    aspect: "watches",
-    method: "PUT",
-    path: "/watches/:watchId",
-    accepts: [principal, service(["repo"], "watch"), service(FRONTS, "inbox")],
-    subrequests: 1,
-    summary: "Create or change a watch.",
-  },
-  {
-    aspect: "watches",
-    method: "DELETE",
-    path: "/watches/:watchId",
-    accepts: [principal, service(FRONTS, "inbox")],
-    subrequests: 1,
-    summary: "Remove a watch.",
-  },
-  {
     aspect: "decisions",
     method: "GET",
     path: "/decisions",
