@@ -285,11 +285,17 @@ export const repoLogPath = (repo: string, before?: number) =>
 export const refLogPath = (
   repo: string,
   ref: string | null | undefined,
-  q: { before?: number | undefined; confirm?: string; archive?: string; done?: string } = {},
+  q: {
+    before?: number | undefined;
+    confirm?: string;
+    archive?: string;
+    done?: string;
+  } = {},
 ) => {
   const p = new URLSearchParams();
   if (ref !== null && ref !== undefined && ref !== "") p.set("ref", ref);
-  if (q.before !== undefined && q.before !== 0) p.set("before", String(q.before));
+  if (q.before !== undefined && q.before !== 0)
+    p.set("before", String(q.before));
   for (const k of ["confirm", "archive", "done"] as const) {
     const v = q[k];
     if (v !== undefined && v !== "") p.set(k, v);

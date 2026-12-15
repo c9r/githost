@@ -112,13 +112,22 @@ function body(sc: number) {
   const pts = CURL.map(([x, y]) => {
     const X = (x - 46.5) * sc,
       Y = (y - 52.5) * sc;
-    return [X * Math.cos(a) - Y * Math.sin(a), X * Math.sin(a) + Y * Math.cos(a)] as Pt;
+    return [
+      X * Math.cos(a) - Y * Math.sin(a),
+      X * Math.sin(a) + Y * Math.cos(a),
+    ] as Pt;
   });
   return spine(pts);
 }
 
 function outline(sp: ReturnType<typeof spine>) {
-  return "M" + ring(sp).map((p) => p.map(f).join(",")).join("L") + "Z";
+  return (
+    "M" +
+    ring(sp)
+      .map((p) => p.map(f).join(","))
+      .join("L") +
+    "Z"
+  );
 }
 function ring(sp: ReturnType<typeof spine>): Pt[] {
   const N = 160,
@@ -211,7 +220,9 @@ export function gCritter(mode: Mode, size: number, o: Opts = {}) {
   const cx = mx / mw,
     pts = ring(sp),
     peak = pts.reduce((q, p) => (p[1] < q[1] ? p : q)),
-    edge = pts.filter((p) => Math.abs(p[0] - cx) < 1.2).reduce((q, p) => (p[1] < q[1] ? p : q));
+    edge = pts
+      .filter((p) => Math.abs(p[0] - cx) < 1.2)
+      .reduce((q, p) => (p[1] < q[1] ? p : q));
   const hang: Pt = [cx, peak[1]],
     top = peak[1],
     reach = edge[1]; // where the drop meets the glass
