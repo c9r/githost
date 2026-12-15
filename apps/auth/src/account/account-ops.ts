@@ -104,6 +104,37 @@ function isPersonOwner(access: Account.ContextAccess): boolean {
 }
 
 /**
+ * Is the caller a person who owns the organization that owns this agent? Its Tenant says (1 call);
+ * false at once for anything but an agent and a signed-in person other than its owner, so a check
+ * that settles nearer never pays for it.
+ */
+async function isOrgOwner(access: Account.ContextAccess): Promise<boolean> {
+  const { context } = access;
+  const { entity } = context;
+  const principal = principalOf(access);
+  if (
+    entity.type !== "Bot" ||
+    principal === undefined ||
+    principal.kind !== "user" ||
+    principal.id === entity.ownerId
+  )
+    return false;
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "members",
+    aud: ["repo"],
+    acting: { for: principal.id },
+    rid: access.rid,
+  });
+  const which = await TenantClient.membersWhich(
+    { TenantDomain: context.env.TenantDomain, token },
+    { tenantId: entity.ownerId },
+    { ids: [principal.id] },
+  );
+  return which.owners.includes(principal.id);
+}
+
+/**
  * Is the caller a site administrator? A person only, read from their own Account's row (the seal
  * never says): itself when it's this one, else one call to theirs.
  */
@@ -455,6 +486,7 @@ export {
   constructExternal,
   endAccount,
   endAccountIn,
+  isOrgOwner,
   isPersonOwner,
   isRecord,
   isSelf,

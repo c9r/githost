@@ -230,27 +230,27 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/revoke",
     accepts: [principal, service(["auth"], "cascade")],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Revoke this account and the agents it made: an agent's person owner or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. Its credentials end at once; an agent's grant version reaches its home Tenant (1) before this answers. The `tree/step` saga tells the listing (the owner's, or the directory's for a person) and revokes the children, 8 a run.",
+      "Revoke this account and the agents it made: an agent's person owner, an owner of its organization (its Tenant says so, 1) or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. Its credentials end at once; an agent's grant version reaches its home Tenant (1) before this answers. The `tree/step` saga tells the listing (the owner's, or the directory's for a person) and revokes the children, 8 a run.",
   },
   {
     aspect: "tree",
     method: "POST",
     path: "/restore",
     accepts: [principal],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its chain or a site administrator (1). Its grant version reaches its home Tenant (1) before this answers; the `tree/step` saga tells its owner's list.",
+      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its chain, an owner of its organization (1) or a site administrator (1). Its grant version reaches its home Tenant (1) before this answers; the `tree/step` saga tells its owner's list.",
   },
   {
     aspect: "tree",
     method: "POST",
     path: "/retire",
     accepts: [principal],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Retire an agent (202): its person owner, its chain (its creator first) or an administrator (1). Its credentials end and its grant version reaches its home Tenant (1) first; the `tree/step` saga frees its name, moves its children up to its creator and hands its repositories to its owner.",
+      "Retire an agent (202): its person owner, its chain (its creator first), an owner of its organization (1) or an administrator (1). Its credentials end and its grant version reaches its home Tenant (1) first; the `tree/step` saga frees its name, moves its children up to its creator and hands its repositories to its owner.",
   },
   {
     aspect: "tree",
@@ -339,9 +339,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/agents",
     accepts: [principal, service(FRONTS, "agents")],
-    subrequests: 5,
+    subrequests: 6,
     summary:
-      "Create an owned agent: its POST /, its name in the directory's display index (D1), its first token, the creator's child record; and D1's takeIdBlock once per 1,024 agents.",
+      "Create an owned agent: a person's own, or an organization's by one of its owners (its Tenant says, 1), who is its creator. Its POST /, its name in the directory's display index (D1), its first token, the child record at a creator who isn't the owner; and D1's takeIdBlock once per 1,024 agents.",
   },
   {
     aspect: "agents",
