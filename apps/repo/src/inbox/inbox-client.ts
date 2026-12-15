@@ -1,0 +1,449 @@
+// The Inbox Domain's typed client (backend-client): one function per route in inbox-routes.ts,
+// each one DO subrequest, but `GET /channel`, which api forwards as a WebSocket upgrade. The caller
+// passes the seal for the route (its purpose there, `aud: ["i<id>"]`), or the owner's.
+
+import { pathSegment as seg, queryString as query } from "../client-url";
+import { fetchDomain, formatAuthorization } from "../lib/domain-fetch";
+import { fromHttpErrorResponse } from "../lib/http-error";
+import type * as Inbox from "./inbox";
+import { objectName } from "./inbox";
+
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+/** One call to the Inbox at `ref`; a non-2xx answer is thrown as the HttpError it carries. */
+async function callInbox(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  method: Method,
+  path: string,
+  body?: unknown,
+): Promise<Response> {
+  const stub = access.InboxDomain.getByName(objectName(ref));
+  const response = await fetchDomain(stub, "https://inbox.local" + path, {
+    method,
+    headers: {
+      ...formatAuthorization(access.token),
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return response;
+}
+
+// inbox
+
+/** `POST /` (auth `construct`). 409 `constructed` once it exists. */
+async function createInbox(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+): Promise<Inbox.Val> {
+  return (
+    await callInbox(access, ref, "POST", "/", { accountId: ref.accountId })
+  ).json<Inbox.Val>();
+}
+
+/** `GET /` (the owner, or auth `inbox`). */
+async function getInbox(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+): Promise<Inbox.Val> {
+  return (await callInbox(access, ref, "GET", "/")).json<Inbox.Val>();
+}
+
+/** `DELETE /` (auth `delete`). Idempotent. */
+async function deleteInbox(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+): Promise<void> {
+  await callInbox(access, ref, "DELETE", "/");
+}
+
+// threads
+
+/** `POST /deliver` (repo or auth `deliver`). Idempotent by event. */
+async function deliverToInbox(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  delivery: Inbox.Delivery,
+): Promise<void> {
+  await callInbox(access, ref, "POST", "/deliver", delivery);
+}
+
+/** `GET /threads` (the owner). */
+async function listInboxThreads(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  q: Inbox.ThreadsQuery,
+): Promise<Inbox.ThreadsAnswer> {
+  return (
+    await callInbox(
+      access,
+      ref,
+      "GET",
+      "/threads" +
+        query({
+          all: q.all,
+          participating: q.participating,
+          since: q.since,
+          before: q.before,
+          repoId: q.repoId,
+          cursor: q.cursor,
+          limit: q.limit,
+        }),
+    )
+  ).json<Inbox.ThreadsAnswer>();
+}
+
+/** `GET /threads/count` (the owner). */
+async function countInboxUnread(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+): Promise<Inbox.CountAnswer> {
+  return (
+    await callInbox(access, ref, "GET", "/threads/count")
+  ).json<Inbox.CountAnswer>();
+}
+
+/** `GET /threads/:threadId` (the owner). */
+async function getInboxThread(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  threadId: number,
+): Promise<Inbox.Thread> {
+  return (
+    await callInbox(access, ref, "GET", "/threads/" + seg(threadId))
+  ).json<Inbox.Thread>();
+}
+
+/** `POST /threads/read` (the owner). */
+async function markInboxRead(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  body: Inbox.ReadBody,
+): Promise<void> {
+  await callInbox(access, ref, "POST", "/threads/read", body);
+}
+
+/** `POST /threads/:threadId/read` (the owner). */
+async function markInboxThreadRead(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  threadId: number,
+): Promise<void> {
+  await callInbox(access, ref, "POST", "/threads/" + seg(threadId) + "/read");
+}
+
+/** `POST /threads/:threadId/done` (the owner). */
+async function markInboxThreadDone(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  threadId: number,
+): Promise<void> {
+  await callInbox(access, ref, "POST", "/threads/" + seg(threadId) + "/done");
+}
+
+/** `POST /subjects/read` (the owner). */
+async function markInboxSubjectsRead(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  body: Inbox.SubjectsReadBody,
+): Promise<void> {
+  await callInbox(access, ref, "POST", "/subjects/read", body);
+}
+
+// slots and wake
+
+/** `POST /deliveries/:deliveryId/ack` (the owner). Idempotent. */
+async function ackInboxDelivery(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  deliveryId: string,
+): Promise<void> {
+  await callInbox(
+    access,
+    ref,
+    "POST",
+    "/deliveries/" + seg(deliveryId) + "/ack",
+  );
+}
+
+/** `POST /asleep` (auth `asleep`). */
+async function inboxAsleep(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  body: Inbox.AsleepBody,
+): Promise<void> {
+  await callInbox(access, ref, "POST", "/asleep", body);
+}
+
+// watches
+
+/** `GET /watches` (the owner). */
+async function listInboxWatches(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  q: Inbox.PageQuery,
+): Promise<Inbox.WatchesAnswer> {
+  return (
+    await callInbox(
+      access,
+      ref,
+      "GET",
+      "/watches" + query({ cursor: q.cursor, limit: q.limit }),
+    )
+  ).json<Inbox.WatchesAnswer>();
+}
+
+/** `PUT /watches/:watchId` (the owner, or repo `watch`). */
+async function putInboxWatch(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  watchId: string,
+  body: Inbox.WatchPut,
+): Promise<Inbox.Watch> {
+  return (
+    await callInbox(access, ref, "PUT", "/watches/" + seg(watchId), body)
+  ).json<Inbox.Watch>();
+}
+
+/** `DELETE /watches/:watchId` (the owner). */
+async function deleteInboxWatch(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  watchId: string,
+): Promise<void> {
+  await callInbox(access, ref, "DELETE", "/watches/" + seg(watchId));
+}
+
+// decisions
+
+/** `POST /feed` (repo `feed`). Applied by version. */
+async function feedInboxDecisions(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  body: Inbox.FeedBody,
+): Promise<void> {
+  await callInbox(access, ref, "POST", "/feed", body);
+}
+
+/** `GET /decisions` (the owner). */
+async function listInboxDecisions(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  q: Inbox.DecisionsQuery,
+): Promise<Inbox.DecisionsAnswer> {
+  return (
+    await callInbox(
+      access,
+      ref,
+      "GET",
+      "/decisions" +
+        query({ repoIds: q.repoIds, cursor: q.cursor, limit: q.limit }),
+    )
+  ).json<Inbox.DecisionsAnswer>();
+}
+
+/** `GET /decisions/repos` (the owner). */
+async function listInboxDecisionRepos(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  limit: number,
+): Promise<Inbox.DecisionReposAnswer> {
+  return (
+    await callInbox(access, ref, "GET", "/decisions/repos" + query({ limit }))
+  ).json<Inbox.DecisionReposAnswer>();
+}
+
+// involved
+
+/** `GET /involved` (the owner, or auth `involved`). */
+async function searchInboxInvolved(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  q: Inbox.InvolvedQuery,
+): Promise<Inbox.InvolvedAnswer> {
+  return (
+    await callInbox(
+      access,
+      ref,
+      "GET",
+      "/involved" + query({ q: q.q, cursor: q.cursor, limit: q.limit }),
+    )
+  ).json<Inbox.InvolvedAnswer>();
+}
+
+/** `GET /open-work` (the owner, or auth `involved`). */
+async function listInboxOpenWork(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  q: Inbox.PageQuery,
+): Promise<Inbox.InvolvedAnswer> {
+  return (
+    await callInbox(
+      access,
+      ref,
+      "GET",
+      "/open-work" + query({ cursor: q.cursor, limit: q.limit }),
+    )
+  ).json<Inbox.InvolvedAnswer>();
+}
+
+// mutes
+
+/** `GET /mutes` (the owner). */
+async function listInboxMutes(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  q: Inbox.PageQuery,
+): Promise<Inbox.MutesAnswer> {
+  return (
+    await callInbox(
+      access,
+      ref,
+      "GET",
+      "/mutes" + query({ cursor: q.cursor, limit: q.limit }),
+    )
+  ).json<Inbox.MutesAnswer>();
+}
+
+/** `PUT /mutes/:kind/:key` (the owner). */
+async function putInboxMute(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  kind: Inbox.MuteKind,
+  key: string,
+  body: Inbox.MutePut,
+): Promise<Inbox.Mute> {
+  return (
+    await callInbox(
+      access,
+      ref,
+      "PUT",
+      "/mutes/" + seg(kind) + "/" + seg(key),
+      body,
+    )
+  ).json<Inbox.Mute>();
+}
+
+/** `DELETE /mutes/:kind/:key` (the owner). */
+async function deleteInboxMute(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  kind: Inbox.MuteKind,
+  key: string,
+): Promise<void> {
+  await callInbox(
+    access,
+    ref,
+    "DELETE",
+    "/mutes/" + seg(kind) + "/" + seg(key),
+  );
+}
+
+// push
+
+/** `GET /devices` (the owner). */
+async function listInboxDevices(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+): Promise<Inbox.DevicesAnswer> {
+  return (
+    await callInbox(access, ref, "GET", "/devices")
+  ).json<Inbox.DevicesAnswer>();
+}
+
+/** `PUT /devices/:deviceId` (the owner). */
+async function putInboxDevice(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  deviceId: string,
+  body: Inbox.DevicePut,
+): Promise<Inbox.Device> {
+  return (
+    await callInbox(access, ref, "PUT", "/devices/" + seg(deviceId), body)
+  ).json<Inbox.Device>();
+}
+
+/** `PATCH /devices/:deviceId` (the owner). */
+async function patchInboxDevice(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  deviceId: string,
+  body: Inbox.DevicePatch,
+): Promise<Inbox.Device> {
+  return (
+    await callInbox(access, ref, "PATCH", "/devices/" + seg(deviceId), body)
+  ).json<Inbox.Device>();
+}
+
+/** `DELETE /devices/:deviceId` (the owner). */
+async function deleteInboxDevice(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  deviceId: string,
+): Promise<void> {
+  await callInbox(access, ref, "DELETE", "/devices/" + seg(deviceId));
+}
+
+/** `POST /devices/:deviceId/test` (the owner): one push, the one outside call. */
+async function testInboxDevice(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  deviceId: string,
+): Promise<void> {
+  await callInbox(access, ref, "POST", "/devices/" + seg(deviceId) + "/test");
+}
+
+/** `POST /viewing` (the owner). */
+async function inboxViewing(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  body: Inbox.ViewingBody,
+): Promise<void> {
+  await callInbox(access, ref, "POST", "/viewing", body);
+}
+
+/** `GET /stats` (the owner). */
+async function inboxStats(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+): Promise<Inbox.StatsAnswer> {
+  return (
+    await callInbox(access, ref, "GET", "/stats")
+  ).json<Inbox.StatsAnswer>();
+}
+
+export {
+  ackInboxDelivery as ack,
+  countInboxUnread as count,
+  createInbox as create,
+  deleteInbox as delete,
+  deleteInboxDevice as deleteDevice,
+  deleteInboxMute as deleteMute,
+  deleteInboxWatch as deleteWatch,
+  deliverToInbox as deliver,
+  feedInboxDecisions as feed,
+  getInbox as get,
+  getInboxThread as thread,
+  inboxAsleep as asleep,
+  inboxStats as stats,
+  inboxViewing as viewing,
+  listInboxDecisionRepos as decisionRepos,
+  listInboxDecisions as decisions,
+  listInboxDevices as devices,
+  listInboxMutes as mutes,
+  listInboxOpenWork as openWork,
+  listInboxThreads as threads,
+  listInboxWatches as watches,
+  markInboxRead as markRead,
+  markInboxSubjectsRead as markSubjectsRead,
+  markInboxThreadDone as markThreadDone,
+  markInboxThreadRead as markThreadRead,
+  patchInboxDevice as patchDevice,
+  putInboxDevice as putDevice,
+  putInboxMute as putMute,
+  putInboxWatch as putWatch,
+  searchInboxInvolved as involved,
+  testInboxDevice as testDevice,
+};

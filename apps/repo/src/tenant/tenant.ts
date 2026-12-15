@@ -2,6 +2,8 @@
 // `t<accountId>`. Agents have no Tenant: an agent's home, and the Tenant of the repositories it
 // owns, is its owner's (program projects/platform/notebooks/design/tenant.md).
 
+import type { DomainStub } from "../lib/domain-fetch";
+
 /** The address of a Tenant: the User's or Organization's account id. */
 interface TenantRef {
   readonly tenantId: number;
@@ -18,6 +20,16 @@ interface TenantDef extends TenantRef {
 /** A Tenant as stored. */
 interface TenantVal extends TenantDef {
   readonly createdAt: number;
+}
+
+/**
+ * What a client needs to call a Tenant (backend-client): the namespace, and the seal the caller
+ * minted for this one call (its purpose and `aud: ["t<id>"]`), or a principal's seal.
+ */
+interface TenantDomainAccess {
+  /** The namespace binding, as far as the client uses it (env.TenantDomain satisfies it). */
+  readonly TenantDomain: { getByName(name: string): DomainStub };
+  readonly token: string | undefined;
 }
 
 /** The name a Tenant's object is addressed by. */
@@ -38,6 +50,7 @@ export type {
   TenantKind as Kind,
   TenantDef as Def,
   TenantVal as Val,
+  TenantDomainAccess as DomainAccess,
 };
 export {
   TENANT_KINDS as KINDS,
