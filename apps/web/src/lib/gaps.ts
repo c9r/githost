@@ -78,13 +78,6 @@ export const GAPS = {
       "Apply suggestion is refused with a 422 that says it can't be done here yet",
     closes: "collab-port (a route that commits a suggestion onto the head)",
   },
-  "pending-comments": {
-    missing: "one comment of a pending review, by id, to edit or delete",
-    meanwhile:
-      "a pending comment's edit and delete are refused with a 422; the whole review can still be discarded",
-    closes:
-      "collab-port (ids on PendingReviewVal's comments, and their edit and delete)",
-  },
   "ci-log-download": {
     missing: "a run's logs as one ZIP (main's \"Download all logs (ZIP)\")",
     meanwhile:

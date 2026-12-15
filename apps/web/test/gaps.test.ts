@@ -24,7 +24,6 @@ const CEILING: readonly string[] = [
   "cross-repo-titles",
   "milestone-search",
   "pull-suggestions",
-  "pending-comments",
   "ci-log-download",
   "ci-live",
   // web-account's, approved by platform-lead (2026-12-15).
