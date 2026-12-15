@@ -1,17 +1,27 @@
-// The pulls aspect: pull requests, reviews, review comments and threads. Its tables: pulls,
-// pull_reviewers, reviews, revisions, verdicts, review_threads, pending_reviews,
-// pending_comments. A pull's title, body, labels and comments are its issue part (the issues
-// aspect, same number).
+// The pulls aspect: pull requests, their heads over time, requested reviewers, reviews (pending
+// ones too), review comments and threads. Its tables: pull_sequences, pulls, pull_revisions,
+// pull_reviewers, reviews, review_comments, review_threads, pending_reviews, pending_comments,
+// pull_sessions, pull_outgoing, pulls_versions (migrations/pulls). A pull's title, body, labels,
+// state and conversation are its issue part (the issues aspect, same number); its auto-merge and
+// queue entry are the merge aspect's.
 import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
 
 type PullMergeMethod = "merge" | "squash" | "rebase";
 
-/** One side of a pull: a branch and the commit it pointed at when last read. */
+/** The most reviewers and teams one request names (GitHub's cap), so a request stays bounded. */
+const MAX_REVIEWERS = 15;
+/** The most line comments one review submits at once. */
+const MAX_REVIEW_COMMENTS = 100;
+
+/**
+ * One side of a pull: a branch and the commit it pointed at when last read. The repository is an
+ * id: the front resolves its owner and name in its one directory read, so a fork renamed never
+ * rewrites a pull's rows.
+ */
 interface PullBranch {
   readonly ref: string;
   readonly oid: Repo.Oid;
-  /** The repository the branch is in: this one, or a fork. */
   readonly repoId: number;
 }
 
@@ -28,7 +38,7 @@ interface PullMerged {
   readonly method: PullMergeMethod;
 }
 
-/** Whether the head merges into the base cleanly, as last computed. */
+/** Whether the head merges into the base cleanly, as last computed for the current head. */
 type PullMergeable = "clean" | "conflicting" | "unknown";
 
 /** Whose move it is, as one place decides it (the stored waiting-on every reader gets). */
@@ -37,16 +47,7 @@ interface PullWaitingOn {
   readonly accounts: readonly Repo.AccountId[];
 }
 
-/** The author's relation to the repository when the pull was opened. */
-type PullAuthorRelation =
-  | "owner"
-  | "member"
-  | "collaborator"
-  | "contributor"
-  | "first-time"
-  | "none";
-
-/** The reviews' outcome so far: the latest verdict per reviewer, combined. */
+/** The reviews' outcome so far: the decisive verdict at the current head, else whether any spoke. */
 type PullReviewState = "none" | "commented" | "approved" | "changes_requested";
 
 interface PullAutoMerge {
@@ -70,6 +71,19 @@ interface PullSession {
   readonly attachedAt: Repo.Millis;
 }
 
+/** The engine's facts about the current head: mergeability and the diff's size. */
+interface PullFacts {
+  /** The head these facts are for; facts for an older head are ignored. */
+  readonly head: Repo.Oid;
+  readonly mergeable: PullMergeable;
+  /** null: not computed. */
+  readonly rebaseable: boolean | null;
+  readonly commits: number;
+  readonly additions: number;
+  readonly deletions: number;
+  readonly changedFiles: number;
+}
+
 interface PullRef extends Repo.Ref {
   readonly number: number;
 }
@@ -80,43 +94,56 @@ interface PullDef extends PullRef {
   readonly draft: boolean;
 }
 
-interface PullVal extends PullDef, Repo.Versioned {
+/** What the pulls aspect stores and reads: a pull without the merge aspect's parts. */
+interface PullStored extends PullDef, Repo.Versioned {
   readonly issue: Issues.Val;
+  readonly maintainerCanModify: boolean;
   /** A merged pull is closed too (its issue part's state). */
   readonly merged: PullMerged | null;
   readonly mergeable: PullMergeable;
+  readonly rebaseable: boolean | null;
   readonly reviewState: PullReviewState;
   readonly waitingOn: PullWaitingOn;
   readonly requestedReviewers: readonly Repo.AccountId[];
   readonly requestedTeams: readonly number[];
-  readonly autoMerge: PullAutoMerge | null;
-  readonly authorRelation: PullAuthorRelation;
+  /** The author's relation when the pull was opened (its issue part's). */
+  readonly authorRelation: Issues.AuthorRelation;
   readonly commits: number;
+  readonly additions: number;
+  readonly deletions: number;
+  readonly changedFiles: number;
   readonly reviewComments: number;
-  /** Read by GET /pulls/:n only (null in lists): the queue entry and the sessions. */
-  readonly queue: PullQueueEntry | null;
-  readonly queueRequired: boolean;
+  /** Read by GET /pulls/:n only (null in lists). */
   readonly sessions: readonly PullSession[] | null;
 }
 
-/** POST /pulls. The head may name a fork's branch by its repository. */
+/** The whole pull: its stored part, and its auto-merge and queue entry (the merge aspect's). */
+interface PullVal extends PullStored {
+  readonly autoMerge: PullAutoMerge | null;
+  /** Read by GET /pulls/:n only (null in lists). */
+  readonly queue: PullQueueEntry | null;
+  readonly queueRequired: boolean;
+}
+
+/** POST /pulls. The route resolves the branches to oids (and a fork's head to its repository). */
 interface PullCreate {
   readonly title: string;
   readonly body?: string | undefined;
-  readonly head: string;
-  readonly headRepoId?: number | undefined;
-  readonly base: string;
+  readonly head: PullBranch;
+  readonly base: PullBranch;
   readonly draft?: boolean | undefined;
   readonly maintainerCanModify?: boolean | undefined;
 }
 
-/** PATCH /pulls/:n. */
+/** PATCH /pulls/:n. Title, body and state go to the issue part. */
 interface PullPatch {
   readonly title?: string | undefined;
   readonly body?: string | undefined;
   readonly state?: "open" | "closed" | undefined;
-  readonly base?: string | undefined;
+  /** A new base, resolved by the route. */
+  readonly base?: PullBranch | undefined;
   readonly draft?: boolean | undefined;
+  readonly maintainerCanModify?: boolean | undefined;
 }
 
 /** POST /pulls/:n/merge. `expectedHead` refuses with conflict if the head moved. */
@@ -129,14 +156,10 @@ interface PullMerge {
 
 interface PullQuery extends Repo.PageParams {
   readonly state?: "open" | "closed" | "all" | undefined;
-  readonly head?: string | undefined;
+  /** A branch of this repository, or of a fork by id. */
+  readonly head?: { readonly repoId: number; readonly ref: string } | undefined;
   readonly base?: string | undefined;
-  readonly sort?:
-    | "created"
-    | "updated"
-    | "popularity"
-    | "long-running"
-    | undefined;
+  readonly sort?: "created" | "updated" | undefined;
   readonly direction?: "asc" | "desc" | undefined;
 }
 
@@ -155,10 +178,12 @@ interface ReviewRef extends Repo.Ref {
 interface ReviewVal extends ReviewRef, Repo.Versioned {
   readonly pull: number;
   readonly author: Repo.Actor;
+  readonly authorRelation: Issues.AuthorRelation;
   readonly state: ReviewState;
   readonly body: string;
   /** The head the review was given against. */
   readonly commitOid: Repo.Oid;
+  /** null while pending. */
   readonly submittedAt: Repo.Millis | null;
 }
 
@@ -168,6 +193,8 @@ interface ReviewCreate {
   readonly body?: string | undefined;
   readonly commitOid?: Repo.Oid | undefined;
   readonly comments?: readonly ReviewCommentCreate[] | undefined;
+  /** The reviewer's teams (code owners), resolved by the route. */
+  readonly teams?: readonly number[] | undefined;
 }
 
 type DiffSide = "LEFT" | "RIGHT";
@@ -179,14 +206,19 @@ interface ReviewCommentCreate {
   readonly side?: DiffSide | undefined;
   readonly startLine?: number | undefined;
   readonly startSide?: DiffSide | undefined;
+  /** The engine's diff hunk for the line, computed by the route. */
+  readonly diffHunk?: string | undefined;
+  /** A reply: the comment it answers (its thread's root or any reply in it). */
+  readonly inReplyTo?: number | undefined;
 }
 
 /** A comment on a line of the diff. A thread is a root comment and its replies. */
-interface ReviewCommentVal extends Repo.Versioned {
+interface ReviewCommentVal extends Repo.Ref, Repo.Versioned {
   readonly commentId: number;
   readonly pull: number;
   readonly reviewId: number | null;
   readonly author: Repo.Actor;
+  readonly authorRelation: Issues.AuthorRelation;
   readonly body: string;
   readonly path: string;
   /** null once the line is outdated by a later push. */
@@ -206,6 +238,7 @@ interface ReviewCommentVal extends Repo.Versioned {
 }
 
 interface ReviewThreadVal {
+  /** The root comment's id. */
   readonly threadId: number;
   readonly pull: number;
   readonly path: string;
@@ -217,6 +250,12 @@ interface ReviewThreadVal {
   readonly comments: readonly ReviewCommentVal[];
 }
 
+/** A pending review as its author sees it: the review and its draft comments. */
+interface PendingReviewVal {
+  readonly review: ReviewVal;
+  readonly comments: readonly ReviewCommentCreate[];
+}
+
 export type {
   PullMergeMethod as MergeMethod,
   PullBranch as Branch,
@@ -224,13 +263,14 @@ export type {
   PullMerged as Merged,
   PullMergeable as Mergeable,
   PullWaitingOn as WaitingOn,
-  PullAuthorRelation as AuthorRelation,
   PullReviewState as ReviewStateSummary,
   PullAutoMerge as AutoMerge,
   PullQueueEntry as QueueEntry,
   PullSession as Session,
+  PullFacts as Facts,
   PullRef as Ref,
   PullDef as Def,
+  PullStored as Stored,
   PullVal as Val,
   PullCreate as Create,
   PullPatch as Patch,
@@ -245,4 +285,6 @@ export type {
   ReviewCommentCreate,
   ReviewCommentVal,
   ReviewThreadVal,
+  PendingReviewVal,
 };
+export { MAX_REVIEW_COMMENTS, MAX_REVIEWERS };
