@@ -1,0 +1,51 @@
+// REST v3's forks through api: the create's 202 on S(api, create), and the list's page.
+import { describe, expect, it } from "vitest";
+import { fakeWorld } from "./fakes.ts";
+import { call } from "./http.ts";
+
+describe("forks", () => {
+  it("forks with repo's service on S(api, create), answering 202 with the repository", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/v3/repos/acceptance/pin/forks", {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { name: "pin-fork", default_branch_only: true },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
+    expect(r.body).toMatchObject({ id: 501, full_name: "acceptance/pin" });
+    const made = w.sent.find((s) => s.to === "repo-service");
+    expect(made?.path).toBe("/forks");
+    expect(made?.body).toMatchObject({
+      parent: { id: 501 },
+      name: "pin-fork",
+      defaultBranchOnly: true,
+    });
+  });
+
+  it("refuses a fork to an anonymous caller, asking repo nothing", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/v3/repos/acceptance/pin/forks", {
+      body: {},
+    });
+    expect(r.status).toBe(401);
+    expect(w.sent.filter((s) => s.to === "repo-service")).toEqual([]);
+  });
+
+  it("lists the forks as minimal repositories marked fork", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", "/api/v3/repos/acceptance/pin/forks", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject([
+      { id: 501, full_name: "acceptance/pin", fork: true, private: false },
+    ]);
+    expect(r.headers.get("link")).toBeNull();
+    expect(
+      (
+        await call(w, "GET", "/api/v3/repos/acceptance/pin/forks?sort=oldest", {
+          auth: "Bearer " + w.accounts.person.token,
+        })
+      ).status,
+    ).toBe(422);
+  });
+});

@@ -504,6 +504,21 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       return { status: 403, body: { message: "not this dispatch's job" } };
     return { status: 200, body: { id: Number(log[3]), log: "stored" } };
   }
+  // A fork, on S(api, create) on the caller's seal: the new repository (the fake's pin).
+  if (s.method === "POST" && s.path === "/forks") {
+    const creating = await claimsOr(s, "repo", CREATE);
+    if (isAnswer(creating)) return creating;
+    return {
+      status: 202,
+      body: {
+        repoId: 501,
+        name: field(s.body, "name"),
+        owner: field(s.body, "owner"),
+        parentId: 501,
+        networkId: 501,
+      },
+    };
+  }
   if (s.method !== "POST" || s.path !== "/repos")
     return { status: 404, body: { message: "Not Found" } };
   // A front's S(api, create) on its caller's seal makes one under the caller (the fake's pin).
@@ -734,6 +749,23 @@ async function fakeRepo(
   const ci = fakeCi(s);
   if (ci !== undefined) return ci;
   const path = s.path.split("?")[0] ?? "";
+  // A parent's forks: one public fork of the caller's (its owner the pin's org), and no more.
+  if (s.method === "GET" && path === "/forks")
+    return {
+      status: 200,
+      body: {
+        forks: [
+          {
+            repoId: 501,
+            ownerId: 1,
+            name: "pin",
+            visibility: "public",
+            createdAt: 1_797_235_200_000,
+          },
+        ],
+        next: null,
+      },
+    };
   // The ref log's pages (acceptance's whole-log format is answered elsewhere).
   if (
     s.method === "GET" &&
