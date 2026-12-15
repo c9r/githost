@@ -51,7 +51,6 @@ import * as PushHooksSql from "../pushhooks/pushhooks-sql.ts";
 import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import * as MergeOps from "./merge-ops.ts";
 import { actingOf } from "../repo/acting.ts";
-import { canStill } from "../repo/can.ts";
 import type * as QueuePath from "../merge-queue/merge-queue-path.ts";
 import type * as Merge from "./merge.ts";
 import { MAX_CONFLICT_PATHS } from "./merge.ts";
@@ -820,11 +819,7 @@ async function queuePrepareLand(
   access: Repo.ContextAccess,
   ask: QueuePath.LandAsk,
 ): Promise<QueuePath.LandVerdict> {
-  let answer: Awaited<ReturnType<typeof canStill>>;
   try {
-    answer = await canStill(access, ask.by, "pulls:merge", {
-      ref: fullRef(ask.base),
-    });
   } catch (error) {
     if (!(error instanceof HttpError) || error.status >= 500) throw error;
     return { ok: false, refused: "merge", reason: error.message };
@@ -859,8 +854,8 @@ function queueApplyLand(
   landing.delete(landingKey(ask));
   if (acting === undefined) return "moved";
   const write: Refs.Write = {
-    // Their act as queuePrepareLand judged it, named as they are now.
-    act: { ...acting.act, login: login ?? acting.act.login },
+    by: ask.enqueuer,
+    kind: ask.enqueuer.ownerId === null ? "user" : "agent",
     reason: "queue",
     session: null,
     chain: [],
@@ -931,9 +926,9 @@ function queueWriteRefs(
     Date.now(),
     true,
   );
-  const failed = results.find((r) => !r.ok);
-  if (failed !== undefined && !failed.ok)
-    throw new Error("the queue's ref write was refused: " + failed.reason);
+  for (const r of results)
+    if (!r.ok)
+      throw new Error("the queue's ref write was refused: " + r.reason);
 }
 
 export type { MergeAs as As };
