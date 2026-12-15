@@ -28,8 +28,16 @@ interface DirectoryPort {
   restore(repoId: number): Promise<void>;
   /** Delete the repository's rows by id, freeing its name. A newer repository under the name is untouched. */
   release(repoId: number): Promise<void>;
-  /** A transfer: the row's owner and payer. */
-  move(repoId: number, ownerId: number, tenantId: number): Promise<void>;
+  /**
+   * A transfer: the row's owner and payer, with a redirect from the old owner's name (packages/
+   * directory moveRepo). "taken" when the new owner has a repository by this name, "stale" when it
+   * isn't a live account; nothing is written then. A repeated call changes nothing.
+   */
+  move(
+    repoId: number,
+    ownerId: number,
+    tenantId: number,
+  ): Promise<"moved" | "taken" | "stale">;
   /**
    * A rename: the row's name, and a redirect from the old one (packages/directory renameRepo).
    * "taken" when the owner has another repository by that name; a repeated call changes nothing.

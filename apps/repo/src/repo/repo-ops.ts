@@ -383,9 +383,11 @@ async function purgeRepo(
 }
 
 /**
- * POST /transfer. Within one payer (an agent's hand-back to its owner) it's one transaction. When
- * the payer changes, the new payer reserves first (a refusal changes nothing), then one transaction
- * moves the owner, and `repo/transfer` settles the old payer afterward.
+ * POST /transfer. When the payer changes, the new payer reserves first (a refusal changes nothing).
+ * Then the directory moves the row (its name under the new owner; "taken" or "stale" changes nothing
+ * here, and a held reservation lapses at its TTL), and one transaction moves the owner. `repo/transfer`
+ * then settles both payers when the payer changed, and lists the row at the owner this object holds,
+ * so the directory agrees with it even when two transfers raced.
  */
 async function transferRepo(
   access: Repo.ContextAccess,
@@ -415,10 +417,36 @@ async function transferRepo(
       });
     reservationId = held.reservationId;
   }
+  const moved = await context.ports.directory.move(
+    before.repoId,
+    t.to,
+    t.toTenant,
+  );
+  if (moved !== "moved")
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message:
+        moved === "taken"
+          ? "the new owner already has a repository named " + before.name
+          : "the new owner isn't a live account",
+    });
   return context.storage.transactionSync(() => {
     const current = liveRow(context);
-    if (current.ownerId !== t.from || t.generation <= current.generation)
+    if (current.ownerId !== t.from || t.generation <= current.generation) {
+      // Another transfer won while the directory moved: list the row at the owner that holds.
+      enqueueTransfer(context, {
+        generation: t.generation,
+        fromId: current.ownerId,
+        fromTenant: current.tenantId,
+        toId: current.ownerId,
+        toTenant: current.tenantId,
+        reservationId: null,
+        bytes: 0,
+        now,
+      });
       return current;
+    }
     const after = RepoSql.updateOwner(context.sql, t, now);
     RecordEvent.event(
       context,
@@ -436,28 +464,56 @@ async function transferRepo(
       now,
       { act: Acts.NOBODY },
     );
-    if (reservationId !== null) {
-      context.sql.exec(
-        "INSERT INTO repo_transfer (generation, from_id, from_tenant, to_id, to_tenant, reservation_id, bytes, started_at) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        t.generation,
-        t.from,
-        current.tenantId,
-        t.to,
-        t.toTenant,
-        reservationId,
-        bytes,
-        now,
-      );
-      QueueSql.enqueue(
-        context.sql,
-        { type: "repo/transfer", generation: t.generation },
-        { priority: Queue.PRIORITY_BACKGROUND },
-      );
-    }
+    enqueueTransfer(context, {
+      generation: t.generation,
+      fromId: t.from,
+      fromTenant: current.tenantId,
+      toId: t.to,
+      toTenant: t.toTenant,
+      reservationId,
+      bytes,
+      now,
+    });
     context.entity = after;
     return after;
   });
+}
+
+/** A transfer's saga row: what it settles (only when the payer changed) and the relist. */
+interface TransferJob {
+  readonly generation: number;
+  readonly fromId: number;
+  readonly fromTenant: number;
+  readonly toId: number;
+  readonly toTenant: number;
+  /** The new payer's reservation, or null within one payer: nothing to settle. */
+  readonly reservationId: string | null;
+  readonly bytes: number;
+  readonly now: number;
+}
+
+/** In the transfer's transaction: its saga row and `repo/transfer`. A repeated generation is kept. */
+function enqueueTransfer(context: Repo.Context, j: TransferJob): void {
+  const settles = j.reservationId === null ? 1 : 0;
+  context.sql.exec(
+    "INSERT INTO repo_transfer (generation, from_id, from_tenant, to_id, to_tenant, reservation_id, bytes, " +
+      "uncounted, settled, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (generation) DO NOTHING",
+    j.generation,
+    j.fromId,
+    j.fromTenant,
+    j.toId,
+    j.toTenant,
+    j.reservationId ?? "",
+    j.bytes,
+    settles,
+    settles,
+    j.now,
+  );
+  QueueSql.enqueue(
+    context.sql,
+    { type: "repo/transfer", generation: j.generation },
+    { priority: Queue.PRIORITY_BACKGROUND },
+  );
 }
 
 export type { ConstructContext };
