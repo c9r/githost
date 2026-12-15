@@ -12,6 +12,7 @@ import type {
 import { applyAspectMigrations } from "@githost/lib/migrate";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as EventsSql from "../../src/events/events-sql.ts";
+import * as RecordSql from "../../src/record/record-sql.ts";
 import type * as Issues from "../../src/issues/issues.ts";
 import * as IssuesSql from "../../src/issues/issues-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
@@ -119,6 +120,7 @@ async function withCollab<T>(
         ...DecisionsSql.migrations,
         ...ProtectionSql.migrations,
         ...PacksSql.migrations,
+        ...RecordSql.migrations,
         ...WatchesSql.migrations,
       ]);
       // The repository's row, as construction leaves it: replication reads it when collab records.

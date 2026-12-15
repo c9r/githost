@@ -369,6 +369,76 @@ describe("the merged reads", () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(1500);
   });
 
+  it("reads one repository's events, or one actor's, across sources", async () => {
+    const feed = (
+      seq: number,
+      at: number,
+      repoId: number,
+      actorId: number,
+    ): Ingest.StreamEvent => ({
+      type: "feed/event",
+      seq,
+      at,
+      repoId,
+      actorId,
+      kind: "issues.opened",
+      payload: { n: seq },
+      involved: [],
+    });
+    await deliver(A.org, { kind: "repo", id: REPOS.orgRepo }, [
+      feed(2, 100, REPOS.orgRepo, A.person),
+      feed(3, 300, REPOS.orgRepo, A.member),
+    ]);
+    await addRepo(A.member, 601, "notes", "public");
+    await deliver(A.member, { kind: "repo", id: 601 }, [
+      feed(2, 200, 601, A.member),
+    ]);
+    const read = async (q: string): Promise<Reads.EventsAnswer> => {
+      const res = await service(
+        "GET",
+        "/reads/events?" + q,
+        await readsClaim("member"),
+      );
+      expect(res.status).toBe(200);
+      return res.json<Reads.EventsAnswer>();
+    };
+    const inNotes = await read("repoId=601");
+    expect(inNotes.events.map((e) => [e.tenantId, e.at])).toEqual([
+      [A.member, 200],
+    ]);
+    const mine = await read("actorId=" + String(A.member));
+    expect(mine.events.map((e) => [e.tenantId, e.at])).toEqual([
+      [A.org, 300],
+      [A.member, 200],
+    ]);
+    // The tail keeps the filter: only the member's new event in notes shows.
+    await deliver(A.member, { kind: "repo", id: 601 }, [
+      feed(3, 400, 601, A.person),
+      feed(4, 500, 601, A.member),
+    ]);
+    await deliver(A.org, { kind: "repo", id: REPOS.orgRepo }, [
+      feed(4, 600, REPOS.orgRepo, A.member),
+    ]);
+    const after = await read(
+      "repoId=601&actorId=" +
+        String(A.member) +
+        "&after=" +
+        encodeURIComponent(inNotes.tail ?? ""),
+    );
+    expect(after.events.map((e) => [e.tenantId, e.at])).toEqual([
+      [A.member, 500],
+    ]);
+    expect(
+      (
+        await service(
+          "GET",
+          "/reads/events?repoId=x",
+          await readsClaim("member"),
+        )
+      ).status,
+    ).toBe(400);
+  });
+
   it("names who the org's repository can be assigned to, and refuses one who can't see it", async () => {
     await applyDirectory(env.directory);
     await addAccount(env.directory, { id: A.person, login: "mona" });
@@ -479,6 +549,9 @@ describe("the merged reads", () => {
       filter: null,
       state: null,
       q: null,
+      reviewKind: null,
+      repoId: null,
+      actorId: null,
       sources: ids.map((tenantId) => ({
         tenantId,
         sig: null,

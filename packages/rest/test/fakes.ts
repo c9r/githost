@@ -621,6 +621,55 @@ function collabHandler(calls: CollabCall[]): Handler {
     calls.push({ object, method, path: url.pathname, body });
     if (method === "POST" && url.pathname === "/pulls")
       return COLLAB_FIXTURES.anAgentOpensAPull.answer;
+    const issue = COLLAB_FIXTURES.aPersonOpensAnIssue.answer;
+    if (method === "POST" && url.pathname === "/issues") return issue;
+    if (/^\/issues\/\d+$/.test(url.pathname)) {
+      if (method === "GET") return issue;
+      // A patch's state, assignees and milestone, as Repo would apply them.
+      const patch = (body ?? {}) as Record<string, unknown>;
+      return {
+        ...issue,
+        state: patch["state"] ?? issue.state,
+        stateReason: patch["stateReason"] ?? issue.stateReason,
+        assignees: patch["assignees"] ?? issue.assignees,
+      };
+    }
+    if (method === "POST" && /^\/issues\/\d+\/comments$/.test(url.pathname))
+      return COLLAB_FIXTURES.anAgentComments.answer;
+    if (method === "POST" && url.pathname.endsWith("/reactions"))
+      return {
+        subject: url.pathname.includes("/comments/")
+          ? "issue-comment"
+          : "issue",
+        subjectId: 1,
+        account: MONA,
+        content: (body as { content: string }).content,
+        at: 1_700_000_000_000,
+      };
+    if (method === "PUT" && url.pathname.startsWith("/labels/"))
+      return {
+        repoId: KIOSK,
+        labelId: 9,
+        name: decodeURIComponent(url.pathname.slice("/labels/".length)),
+        color: (body as { color?: string }).color ?? "ededed",
+        description: null,
+        isDefault: false,
+      };
+    if (method === "POST" && url.pathname === "/milestones")
+      return {
+        repoId: KIOSK,
+        number: 1,
+        title: (body as { title: string }).title,
+        description: null,
+        dueOn: null,
+        state: "open",
+        creator: { accountId: MONA, ownerId: null },
+        openIssues: 0,
+        closedIssues: 0,
+        createdAt: 0,
+        updatedAt: 0,
+        closedAt: null,
+      };
     throw notFound();
   };
 }

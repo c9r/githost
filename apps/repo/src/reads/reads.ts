@@ -39,12 +39,14 @@ interface ReposAnswer {
 interface ReviewsQuery {
   readonly filter: Reviews.Query["filter"];
   readonly state: Reviews.Query["state"];
+  /** Issues or pull requests only; null: both. */
+  readonly kind: Reviews.Query["kind"];
   readonly cursor: string | null;
   readonly limit: number;
 }
 
 interface ReviewsAnswer {
-  readonly reviews: readonly Reviews.Entry[];
+  readonly reviews: readonly Reviews.Listed[];
   readonly cursor: string | null;
 }
 
@@ -59,6 +61,9 @@ interface EventsQuery {
   readonly after: string | null;
   /** The tail only: seconds to wait when nothing's new (0 to MAX_WAIT_S). */
   readonly wait: number;
+  /** One repository's events, one actor's, or both; null: all. Keep them across a cursor's pages. */
+  readonly repoId: number | null;
+  readonly actorId: number | null;
 }
 
 /** An event in the merge, with the Tenant whose feed it's from (the merge orders by at, tenant, seq). */
@@ -128,6 +133,11 @@ interface SourcesBody {
   readonly state: Reviews.Query["state"] | null;
   /** Search only (null otherwise): the words a repository's name contains. */
   readonly q: string | null;
+  /** Reviews only (null otherwise, and then both): issues or pull requests. */
+  readonly reviewKind: Reviews.Query["kind"];
+  /** Events only (null otherwise, and then all): one repository's, one actor's. */
+  readonly repoId: number | null;
+  readonly actorId: number | null;
   /** ≤ 16; past MAX_CHILD_SOURCES the child splits. */
   readonly sources: readonly SourceRef[];
 }

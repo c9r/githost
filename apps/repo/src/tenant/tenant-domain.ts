@@ -143,6 +143,15 @@ function cursorParam(url: URL): string | null {
   return v === null || v === "" ? null : v;
 }
 
+/** An optional review kind in the query (`issue` or `pull`); null when absent. */
+function optionalKind(url: URL, name: string): "issue" | "pull" | null {
+  const v = url.searchParams.get(name);
+  if (v === null || v === "") return null;
+  return v === "issue" || v === "pull"
+    ? v
+    : contract(name + " must be issue or pull");
+}
+
 /** An optional seq in the query (0 or more); null when absent. */
 function optionalSeq(url: URL, name: string): number | null {
   const v = url.searchParams.get(name);
@@ -433,6 +442,7 @@ class TenantDomain extends DurableObject<Env> {
               filter: oneOf(url, "filter", ["all", "involved", "authored"]),
               state: oneOf(url, "state", ["open", "closed", "all"]),
               repoId: optionalId(url, "repoId"),
+              kind: optionalKind(url, "kind"),
               cursor: cursorParam(url),
               limit: limitParam(url, PAGE_LIMIT),
             },
@@ -924,6 +934,9 @@ class TenantDomain extends DurableObject<Env> {
               state: reviews ? state : null,
               after: kind === "events" ? optionalSeq(url, "after") : null,
               q: kind === "search" ? (url.searchParams.get("q") ?? "") : null,
+              reviewKind: reviews ? optionalKind(url, "reviewKind") : null,
+              repoId: kind === "events" ? optionalId(url, "repoId") : null,
+              actorId: kind === "events" ? optionalId(url, "actorId") : null,
             },
             Date.now(),
           ),
@@ -938,6 +951,7 @@ class TenantDomain extends DurableObject<Env> {
               cursor: cursorParam(url),
               limit: limitParam(url, PAGE_LIMIT),
               actorId: optionalId(url, "actorId"),
+              repoId: optionalId(url, "repoId"),
             },
             Date.now(),
           ),
