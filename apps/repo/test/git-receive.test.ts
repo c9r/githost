@@ -42,7 +42,8 @@ import type { EnginePort } from "../src/packs/engine-port.ts";
 import { frame } from "../src/packs/packs-client.ts";
 import type { ReceiveHead } from "../src/packs/packs.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
-import type * as Protection from "../src/protection/protection.ts";
+import * as Protection from "../src/protection/protection.ts";
+import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -1696,6 +1697,72 @@ describe("RepoService /imports", () => {
     expect(
       await sql(r.repoId, (s) => s.exec("SELECT * FROM imports").toArray()),
     ).toEqual([]);
+  });
+
+  it("asks the engine for a push's checks and holds a protected branch's rules", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    await sql(r.repoId, (s) =>
+      ProtectionSql.put(
+        s,
+        "main",
+        { ...Protection.MIGRATED, reviews: null },
+        null,
+        1,
+      ),
+    );
+    const claim = await importClaim(OWNER);
+    const { engine, calls } = importEngine((req) =>
+      bundled(req, [{ ref: "refs/heads/main", oid: B }], {
+        protected: [{ ref: "refs/heads/main", forced: true, merges: false }],
+      }),
+    );
+    const complete = async (updates?: unknown) => {
+      const started = await imports(
+        claim,
+        `acme/${r.name}`,
+        { method: "POST" },
+        engine,
+      );
+      const { id } = await started.json<{ id: string }>();
+      const bytes = encoder.encode("PACK");
+      const part = await (
+        await imports(
+          claim,
+          `acme/${r.name}/${id}/parts/1`,
+          { method: "PUT", body: bytes, length: bytes.byteLength },
+          engine,
+        )
+      ).json<{ partNumber: number; etag: string }>();
+      return imports(
+        claim,
+        `acme/${r.name}/${id}/complete`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            parts: [part],
+            ...(updates === undefined ? {} : { updates }),
+          }),
+        },
+        engine,
+      );
+    };
+    // Asked: the update goes to the engine with its old resolved, and a force-move is refused.
+    const asked = await complete([{ ref: "refs/heads/main", new: B }]);
+    expect(asked.status).toBe(409);
+    expect(await asked.text()).toContain("force pushes are not allowed");
+    expect(calls[0]?.updates).toEqual([["refs/heads/main", A, B]]);
+    expect(calls[0]?.current).toEqual([]);
+    expect(calls[0]?.head).toEqual({ ref: "refs/heads/main", oid: A });
+    expect(calls[0]?.pathGrant).toBeNull();
+    // A bundle's own refs: the protected ones' current values go instead, and the rule holds.
+    const own = await complete();
+    expect(own.status).toBe(409);
+    expect(await own.text()).toContain("force pushes are not allowed");
+    expect(calls[1]?.updates).toBeNull();
+    expect(calls[1]?.current).toEqual([["refs/heads/main", A]]);
+    expect(
+      await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/main")?.oid),
+    ).toBe(A);
   });
 
   it("commits an import whose claim expired while the engine imported it, and only on that claim", async () => {

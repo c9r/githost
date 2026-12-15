@@ -78,9 +78,28 @@ function asked(v: unknown): Asked[] | null {
   });
 }
 
+function pairs(v: unknown): [string, string][] {
+  if (!Array.isArray(v)) return contract("current must be [[ref, oid]]");
+  return v.map((p: unknown): [string, string] => {
+    const ref: unknown = Array.isArray(p) ? p[0] : undefined;
+    const oid: unknown = Array.isArray(p) ? p[1] : undefined;
+    return Array.isArray(p) &&
+      p.length === 2 &&
+      typeof ref === "string" &&
+      typeof oid === "string" &&
+      OID.test(oid)
+      ? [ref, oid]
+      : contract("current must be [[ref, oid]]");
+  });
+}
+
 function parseFinish(body: unknown): ImportFinish {
   if (!isRecord(body)) return contract("Body must be an object");
-  return { parts: parts(body.parts), tips: oids(body.tips, "tips") };
+  return {
+    parts: parts(body.parts),
+    tips: oids(body.tips, "tips"),
+    asked: asked(body.asked ?? null),
+  };
 }
 
 function parseCommit(body: unknown): ImportCommit {
@@ -90,6 +109,7 @@ function parseCommit(body: unknown): ImportCommit {
   return {
     receive: body.receive,
     asked: asked(body.asked),
+    current: pairs(body.current ?? []),
     refs: body.refs.map((r: unknown) =>
       isRecord(r) &&
       typeof r.ref === "string" &&
