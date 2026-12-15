@@ -1,0 +1,15 @@
+{
+  // auth's Node-run tests (node --test, type stripping): node types, not the Worker's. The
+  // contract's modules they import are pure, so they check the same under either runtime.
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "es2024",
+    "lib": ["es2024"],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "noEmit": true,
+    "allowImportingTsExtensions": true
+  },
+  "include": ["."]
+}

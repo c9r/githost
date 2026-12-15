@@ -1,0 +1,143 @@
+// The ratelimit and agent-resolution contract fixtures.
+
+import type * as Agents from "../../src/agents/agents.ts";
+import type * as Rate from "../../src/ratelimit/ratelimit.ts";
+import { ACCOUNTS, type Fixture } from "./fixture.ts";
+
+const bucket = (limit: number, used: number): Rate.Bucket => ({
+  limit,
+  used,
+  remaining: limit - used,
+  reset: 0,
+});
+
+const fresh: Rate.State = {
+  core: bucket(5000, 0),
+  graphql: bucket(5000, 0),
+  web: bucket(2000, 0),
+  resource: "core",
+  refused: null,
+  retryAfter: 0,
+};
+
+const RATELIMIT_FIXTURES: readonly (
+  | Fixture<Rate.LateCharge, null>
+  | Fixture<null, Rate.View>
+  | Fixture<Rate.CapsChange, Rate.View>
+  | Fixture<null, Agents.Key>
+)[] = [
+  {
+    name: "a front charges a conditional request that answered 200",
+    method: "POST",
+    route: "/rate/late",
+    path: "/rate/late",
+    account: "person",
+    caller: { kind: "service", iss: "api", purpose: "rate", for: "person" },
+    body: { tokenId: null, resource: "core", cost: 1 },
+    status: 204,
+    answer: null,
+    match: [],
+  },
+  {
+    name: "a late charge for another account is refused",
+    method: "POST",
+    route: "/rate/late",
+    path: "/rate/late",
+    account: "person",
+    caller: { kind: "service", iss: "api", purpose: "rate", for: "stranger" },
+    body: { tokenId: null, resource: "core", cost: 1 },
+    status: 403,
+    answer: { type: "forbidden", message: "Not allowed" },
+    match: ["type"],
+  },
+  {
+    name: "an administrator reads the buckets",
+    method: "GET",
+    route: "/rate",
+    path: "/rate",
+    account: "person",
+    caller: { kind: "seal", as: "admin", token: "session" },
+    body: null,
+    status: 200,
+    answer: { caps: null, state: fresh },
+    match: ["caps"],
+  },
+  {
+    name: "an agent's person owner caps core",
+    method: "PUT",
+    route: "/rate",
+    path: "/rate",
+    account: "agent",
+    caller: { kind: "seal", as: "person", token: "session" },
+    body: {
+      caps: {
+        core: 1000,
+        graphql: null,
+        writesPerMinute: null,
+        writesPerHour: null,
+      },
+    },
+    status: 200,
+    answer: {
+      caps: {
+        core: 1000,
+        graphql: null,
+        writesPerMinute: null,
+        writesPerHour: null,
+      },
+      state: { ...fresh, core: bucket(1000, 0) },
+    },
+    match: ["caps"],
+  },
+  {
+    name: "an owner can't set the secondary limit",
+    method: "PUT",
+    route: "/rate",
+    path: "/rate",
+    account: "agent",
+    caller: { kind: "seal", as: "person", token: "session" },
+    body: {
+      caps: {
+        core: null,
+        graphql: null,
+        writesPerMinute: 10,
+        writesPerHour: null,
+      },
+    },
+    status: 403,
+    answer: { type: "forbidden", message: "Not allowed" },
+    match: ["type"],
+  },
+  {
+    name: "a front resolves owner/name at the owner",
+    method: "GET",
+    route: "/agents/:name",
+    path: "/agents/helper",
+    account: "person",
+    caller: { kind: "service", iss: "api", purpose: "resolve", for: null },
+    body: null,
+    status: 200,
+    answer: {
+      accountId: ACCOUNTS.agent,
+      ownerId: ACCOUNTS.person,
+      name: "helper",
+      login: "mona/helper",
+      revoked: false,
+    },
+    match: ["accountId", "ownerId", "name", "login", "revoked"],
+  },
+  {
+    name: "a made-up name is the same 404 as a hidden one",
+    method: "GET",
+    route: "/agents/:name",
+    path: "/agents/nobody",
+    account: "person",
+    caller: { kind: "service", iss: "api", purpose: "resolve", for: null },
+    body: null,
+    status: 404,
+    answer: { type: "not_found", message: "Not found" },
+    match: ["type", "message"],
+  },
+];
+
+export { RATELIMIT_FIXTURES };

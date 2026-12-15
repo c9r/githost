@@ -1,0 +1,125 @@
+// The Account Domain's composing aspect: the account, one object per account, addressed by the id
+// the directory issued (program projects/platform/notebooks/design/account.md). Users,
+// organizations and agents are one Domain with a kind. An organization's membership, teams, base
+// role and invitations are its Tenant's, never this Domain's.
+//
+// This file holds the aspect's entity types and the wire types of its routes: the contract its
+// callers code against. The Context type joins it when the Domain's body is ported.
+
+/** An account's address: the id the directory issued. Its object is `"a" + accountId`. */
+interface AccountRef {
+  readonly accountId: number;
+}
+
+type AccountType = "User" | "Organization" | "Bot";
+
+/** What every kind of account's Def has. Its id comes from the directory before construction. */
+interface AccountDefBase extends AccountRef {
+  readonly login: string;
+  readonly name: string;
+  readonly siteAdmin: boolean;
+}
+
+/** A person. */
+interface AccountUserDef extends AccountDefBase {
+  readonly type: "User";
+  readonly ownerId: null;
+}
+
+/** An organization. Its membership and policy are its Tenant's. */
+interface AccountOrganizationDef extends AccountDefBase {
+  readonly type: "Organization";
+  readonly ownerId: null;
+}
+
+/** An agent, owned by a person or an organization, fixed at creation. */
+interface AccountBotDef extends AccountDefBase {
+  readonly type: "Bot";
+  readonly ownerId: number;
+}
+
+/** What defines an account, by its kind. */
+type AccountDef = AccountUserDef | AccountOrganizationDef | AccountBotDef;
+
+/** What every kind's Val adds to its Def. */
+interface AccountValFields {
+  readonly bio: string;
+  readonly createdAt: number;
+  readonly revokedAt: number | null;
+  readonly retiredAt: number | null;
+}
+
+/** The whole account: what the account itself, its person owner and an administrator see. */
+type AccountVal = AccountDef & AccountValFields;
+
+/** What anyone may see of an account. */
+interface AccountPublicView {
+  readonly accountId: number;
+  readonly login: string;
+  readonly type: AccountType;
+  readonly name: string;
+  readonly bio: string;
+  readonly createdAt: number;
+  readonly retiredAt: number | null;
+}
+
+/**
+ * POST / (construction), from auth's own create. The id and login were claimed in the directory
+ * first. siteAdmin is never set at construction; the first administrator's claim sets it after.
+ */
+type AccountCreateBody =
+  | {
+      readonly accountId: number;
+      readonly login: string;
+      readonly type: "User" | "Organization";
+      readonly name: string;
+    }
+  | {
+      readonly accountId: number;
+      readonly login: string;
+      readonly type: "Bot";
+      readonly name: string;
+      readonly ownerId: number;
+    };
+
+/** PATCH /: the fields a profile change may name; an absent one is unchanged. */
+interface AccountProfileChange {
+  readonly name?: string | undefined;
+  readonly bio?: string | undefined;
+}
+
+/** GET /: everything for the account itself, its person owner or an administrator; else the public view. */
+type AccountView = AccountVal | AccountPublicView;
+
+/** The prefix of an Account object's name, and of its entry in a seal's `aud`. */
+const ACCOUNT_NAME_PREFIX = "a";
+
+/** The object name (and `aud` entry) of the account `ref`. */
+function accountObjectName(ref: AccountRef): string {
+  return ACCOUNT_NAME_PREFIX + String(ref.accountId);
+}
+
+/** The most characters of a profile's name and bio. */
+const MAX_NAME = 255;
+const MAX_BIO = 160;
+
+export type {
+  AccountRef as Ref,
+  AccountType as Type,
+  AccountDef as Def,
+  AccountUserDef as UserDef,
+  AccountOrganizationDef as OrganizationDef,
+  AccountBotDef as BotDef,
+  AccountValFields as ValFields,
+  AccountVal as Val,
+  AccountPublicView as PublicView,
+  AccountCreateBody as CreateBody,
+  AccountProfileChange as ProfileChange,
+  AccountView as View,
+};
+export {
+  ACCOUNT_NAME_PREFIX as NAME_PREFIX,
+  accountObjectName as objectName,
+  MAX_NAME,
+  MAX_BIO,
+};

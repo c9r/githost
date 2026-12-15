@@ -234,6 +234,15 @@ importers:
         specifier: ~6.0.3
         version: 6.0.3
 
+  apps/auth:
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^5.20261207.1
+        version: 5.20261207.1
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+
   apps/gateway:
     dependencies:
       '@noble/hashes':
