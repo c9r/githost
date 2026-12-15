@@ -196,7 +196,7 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
     ]),
   );
   if (data instanceof Response) return data;
-  const [repo, read, listed] = data as [BoardPage["repo"], Board | null, Awaited<ReturnType<typeof api.projects>> | null];
+  const [repo, read, listed] = data;
   // No board: a path that isn't a project is a 404; otherwise the record says which it is.
   const rec = read === null ? await loadRecord(api, name, project) : null;
   if (read === null && rec === null) return Astro.rewrite("/404");
@@ -223,7 +223,7 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
   const drawn = read !== null ? withWritten(read, written) : null;
   const carry = (now: Written[]) => writtenParams([...written.filter((w) => !now.some((n) => n.path === w.path)), ...now]);
   const canSteer = me !== undefined && read !== null && viewerCan(repo, "contents:write");
-  const canColumns = canSteer && read?.columns_editable === true;
+  const canColumns = canSteer && read.columns_editable === true;
   const canStart = viewerCan(repo, "contents:write") && repo.defaultBranch !== null;
 
   let error: BoardPage["error"];
