@@ -28,6 +28,8 @@ import type {
   UploadPackHead,
   UploadPackResult,
   Forgotten,
+  JobAccepted,
+  JobRequest,
   WarmRequest,
   TipInfo,
   ProtectCheck,
@@ -197,7 +199,7 @@ function received(v: unknown, forgotten: string[]): ReceiveAnswer {
 /** EngineDomain's client. */
 export const engineDomain: Pick<
   EngineDomainClient,
-  "receivePack" | "uploadPack" | "code" | "warm"
+  "receivePack" | "uploadPack" | "code" | "warm" | "startJob"
 > = {
   async receivePack(access, head: ReceiveHead, pack) {
     const res = await post(
@@ -266,6 +268,17 @@ export const engineDomain: Pick<
       oid: res.headers.get("x-githost-oid") ?? "",
       size: size === null ? null : count(Number(size)),
       ref: null,
+    };
+  },
+
+  async startJob(access, req: JobRequest): Promise<JobAccepted> {
+    const res = await post(domain(access, req), "/jobs", JSON.stringify(req));
+    if (res.status !== 202) throw await fromHttpErrorResponse(res);
+    const v: unknown = await res.json();
+    return {
+      job_id:
+        isRecord(v) && typeof v.job_id === "string" ? v.job_id : req.job_id,
+      forgotten: isRecord(v) && isStrings(v.forgotten) ? v.forgotten : [],
     };
   },
 
