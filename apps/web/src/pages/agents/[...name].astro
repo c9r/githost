@@ -30,8 +30,7 @@ import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
 import { withParam } from "../../lib/paging";
 import { expiresSoon } from "../../lib/tokens";
-import { accountTokens, actorActivity, agentAct, agentProfile, MADE_NAMED, personRead, personRepoRows, type AgentProfile, type ProfileTab } from "../../lib/account/profile";
-import { gap } from "../../lib/gaps";
+import { accountTokens, actorActivity, agentAct, agentProfile, MADE_NAMED, personCutOff, personRead, personRepoRows, type AgentProfile, type ProfileTab } from "../../lib/account/profile";
 
 const name = loginParam(Astro.params.name);
 const s = Astro.locals.services;
@@ -52,9 +51,20 @@ const tabPath = (t?: ProfileTabKey) => (t !== undefined && t !== "overview" ? `$
 const confirm = Astro.url.searchParams.get("confirm");
 // Sessions (docs/api/runners.md): start, change the goal, renew, stop and wake; fund it ("Budgets");
 // revoke it. auth decides who may (its person, its chain, an administrator; never the agent on
-// itself); its refusal comes back as a flash. A person's profile takes no POST.
+// itself); its refusal comes back as a flash. A person's profile takes one: an administrator signs
+// them out everywhere (auth refuses anyone else).
 if (Astro.request.method === "POST") {
-  if (!isAgent) return Astro.redirect(here, 303);
+  if (!isAgent) {
+    const form = await Astro.request.formData();
+    if (String(form.get("action") ?? "") !== "cut-off") return Astro.redirect(here, 303);
+    try {
+      const n = await personCutOff(s, name);
+      return Astro.redirect(`${here}?${new URLSearchParams({ done: `${name} is signed out everywhere: ${n === 1 ? "1 credential" : `${n} credentials`} ended. ${name}'s agents keep working.` })}`, 303);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
+    }
+  }
   const form = await Astro.request.formData();
   const field = (k: string) => String(form.get(k) ?? "").trim();
   const action = field("action");
@@ -185,9 +195,8 @@ const ROLE_NAME: Record<string, string> = { read: "Read", triage: "Triage", writ
 const creds = `${tabPath()}#credentials`;
 // An agent goes by its short name where its owner is said beside it ("Revoke builder-1…").
 const short = a !== null ? a.agent.name : login;
-// An administrator on another person's profile: their tokens show; ending them waits (gap), so the
-// card offers no action there.
-if (person !== null && !isSelf && tokens !== null) gap("admin-cut-off", null);
+// An administrator on another person's profile: their tokens show, and signing them out everywhere.
+const canCutOff = person !== null && !isSelf && tokens !== null;
 // The Revoke confirm names the agents it made, as many as MADE_NAMED, and counts the rest.
 const made = a?.made ?? null;
 const madeCount = made === null ? null : made.total;
@@ -264,7 +273,11 @@ const who = short;
       {tokens !== null && (
         <section id="credentials" aria-labelledby="cred-h" class="pf-sec">
           <div class="pf-head"><h2 id="cred-h">Credentials</h2></div>
-          {confirm === "revoke" && a !== null && !isSelf && !revoked ? (
+          {confirm === "cut-off" && canCutOff ? (
+            <Confirm id="cut-off" title={`Sign ${login} out everywhere?`} action={here} value="cut-off" confirm={`Yes, sign ${login} out`} cancel={creds}>
+              This signs {login} out everywhere. {login}'s agents keep working; revoke them separately.
+            </Confirm>
+          ) : confirm === "revoke" && a !== null && !isSelf && !revoked ? (
             <Confirm id="revoke" title={revokeTitle} action={here} value="revoke" confirm="Yes, revoke it" cancel={creds}>
               {madeCount !== null && madeCount > 0 ? <>{madeNames}. Their tokens and sessions end at once; you can restore them from <a href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</> : <>Its tokens and sessions end at once{madeCount === null ? ", and theirs" : ""}; you can restore {madeCount === null ? "them" : "it"} from <a href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</>}
             </Confirm>
@@ -286,6 +299,12 @@ const who = short;
                 </div>
                 {!revoked && (a !== null || isSelf) && <Button href={manageTokens} icon="key">Manage tokens…</Button>}
               </li>
+              {canCutOff && (
+                <li>
+                  <div><p class="pf-cred-h">Sign out everywhere</p><p class="pf-cred-d">Ends {login}'s tokens, web sessions and connected apps. {login} can sign in again, and {login}'s agents keep working.</p></div>
+                  <Button variant="outline-danger" href={`${here}?confirm=cut-off#credentials`}>Sign {login} out everywhere…</Button>
+                </li>
+              )}
               {a !== null && !isSelf && !revoked && (
                 <li>
                   <div><p class="pf-cred-h">Revoke {short}</p><p class="pf-cred-d">Ends its tokens and sessions, and those of the agents it made, and refuses every request from them until they're restored. Their names, grants and history stay.</p></div>

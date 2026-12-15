@@ -8,7 +8,7 @@
 // Bounds, in subrequests: personRead 2 (the directory's login, the Account), personRepos 1 (its
 // Tenant's directory), personRepoRows 3 (4 on a refused key), actorActivity 3 (the merged reads,
 // names, repositories; 4 on a refused cursor), accountTokens 1; agentProfile 13 at most (see
-// there); the POSTs 2 (the directory's login, then the agent's Account).
+// there); the POSTs 2 (the directory's login, then the agent's or the person's Account).
 
 import * as AccountClient from "@githost/auth/account-client";
 import type * as Agents from "@githost/auth/agents";
@@ -707,6 +707,29 @@ interface FeedRead {
   readonly cursor: string | null;
   readonly tail: string | null;
   readonly home: boolean;
+}
+
+/**
+ * Sign the person `login` out everywhere, as an administrator (or the person): auth ends their
+ * tokens, web sessions and connected apps; their agents keep working. auth's refusal throws
+ * (HttpError). Bounds, in subrequests: 2 (the directory's login, then their Account).
+ */
+export async function personCutOff(
+  s: Services,
+  login: string,
+): Promise<number> {
+  s.budget.spend("directory account by login");
+  const a = await accountByLogin(await s.directory(), login);
+  if (a === undefined || a.type !== "User")
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "no such person",
+    });
+  const r = await onAccount(s, "auth end credentials", (x) =>
+    CredentialClient.endCredentials(x, { accountId: a.id }),
+  );
+  return r.ended;
 }
 
 /** What the agent's page asks of it, each one call at its Account. */
