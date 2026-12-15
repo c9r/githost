@@ -433,7 +433,10 @@ export interface CodeTreeEntry {
 export interface CodeBranches {
   /** The default branch's name (branches), or null (tags). */
   default: string | null;
+  /** Every branch or tag, counted. */
   total: number;
+  /** Past MAX_TIPS, only the first by name are ordered and paged (the Repo DO's cap). */
+  truncated?: boolean;
   page: number;
   perPage: number;
   branches: {

@@ -8,6 +8,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/refs/0001-refs.sql";
 import migration0002 from "../../migrations/refs/0002-ref-log-provenance.sql";
 import migration0003 from "../../migrations/refs/0003-kept-tips.sql";
+import migration0004 from "../../migrations/refs/0004-ref-targets.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -25,6 +26,7 @@ const refsMigrations: readonly Migration[] = [
     sql: migration0002,
   },
   { aspect: "refs", version: 3, name: "kept-tips", sql: migration0003 },
+  { aspect: "refs", version: 4, name: "ref-targets", sql: migration0004 },
 ];
 
 /** The merge queue's own branches: rebuilt as the queue moves, never anyone's work to restore. */
@@ -83,6 +85,28 @@ function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
       q.limit,
     )
     .toArray();
+}
+
+/**
+ * The distinct commits refs point at (peeled) that start with hex `prefix`, at most two: enough to
+ * tell one from ambiguous. Two seeks of refs_target, however many refs share a commit.
+ */
+function targetsWithPrefix(sql: SqlStorage, prefix: string): string[] {
+  // Hex sorts below "g", so [prefix, prefix + "g") is every id starting with prefix.
+  const seek = (op: ">=" | ">", from: string): string | undefined =>
+    sql
+      .exec<{ o: string }>(
+        "SELECT COALESCE(peeled, oid) AS o FROM refs WHERE COALESCE(peeled, oid) " +
+          op +
+          " ? AND COALESCE(peeled, oid) < ? ORDER BY COALESCE(peeled, oid) LIMIT 1",
+        from,
+        prefix + "g",
+      )
+      .toArray()[0]?.o;
+  const first = seek(">=", prefix);
+  if (first === undefined) return [];
+  const second = seek(">", first);
+  return second === undefined ? [first] : [first, second];
 }
 
 type RefCountsRow = { readonly branches: number; readonly tags: number };
@@ -432,6 +456,7 @@ export {
   selectRef as select,
   hasRefs,
   selectRefs as selectMany,
+  targetsWithPrefix,
   countRefs as count,
   applyRefCommands as apply,
   selectRefLog as selectLog,
