@@ -8099,7 +8099,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:298",
       check:
         "POST /mcp refuses 403 a request whose Origin isn't githost's public origin or whose Host isn't githost's (DNS rebinding guard; loopback aliases allowed only for a loopback public origin).",
-      system: "apps/mcp/src/transport/transport.ts:153",
+      system: "apps/mcp/src/transport/transport.ts:179",
       anchor: "function refusedOrigin(",
       status: "different",
       how: "Allows Origin equal to MCP_ORIGIN or PUBLIC_ORIGIN (both githost's own) and requires Host to be mcp's own host when MCP_ORIGIN is set (transport.ts:167-174). As strong: only githost's origins, and the rebinding guard holds on mcp's host.",
@@ -8124,7 +8124,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:311",
       check:
         "/mcp refuses non-JSON content types (415) and bodies over 4 MiB by Content-Length and by the text read (413); JSON-RPC batches and non-2.0 messages are refused 400.",
-      system: "apps/mcp/src/transport/transport.ts:196",
+      system: "apps/mcp/src/transport/transport.ts:222",
       anchor:
         'if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY)',
       status: "same",
@@ -8137,7 +8137,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:370",
       check:
         "2026-07-28 requests must carry MCP-Protocol-Version matching _meta, Mcp-Method matching the body's method and Mcp-Name matching the tool/resource name (400 -32020); unsupported versions 400 -32022.",
-      system: "apps/mcp/src/transport/transport.ts:269",
+      system: "apps/mcp/src/transport/transport.ts:295",
       anchor: "const mismatch =",
       status: "same",
       how: "",
@@ -8186,7 +8186,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:553",
       check:
         "resources/list and resources/read (the views' pages) answer only a connector; others get method not found.",
-      system: "apps/mcp/src/transport/transport-ops.ts:398",
+      system: "apps/mcp/src/transport/transport-ops.ts:394",
       anchor: "if (!isConnector(call.caller.principal) || !drawsViews(call))",
       status: "different",
       how: "Only a connector whose client draws views (stricter).",
