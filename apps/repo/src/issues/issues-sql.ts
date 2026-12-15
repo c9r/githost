@@ -1218,20 +1218,21 @@ function deleteAssignee(
     .toArray();
 }
 
-/** Remember that an issue mentioned these accounts (the `mentioned` filter). */
+/** Remember that an issue mentioned these accounts (the `mentioned` filter); those it hadn't before. */
 function insertMentions(
   sql: SqlStorage,
   number: number,
   accounts: readonly Repo.AccountId[],
-): void {
-  if (accounts.length === 0) return;
-  sql
-    .exec(
-      "INSERT OR IGNORE INTO issue_mentions (number, account_id) SELECT ?, value FROM json_each(?) RETURNING number",
+): Repo.AccountId[] {
+  if (accounts.length === 0) return [];
+  return sql
+    .exec<{ accountId: number }>(
+      "INSERT OR IGNORE INTO issue_mentions (number, account_id) SELECT ?, value FROM json_each(?) RETURNING account_id AS accountId",
       number,
       JSON.stringify(accounts),
     )
-    .toArray();
+    .toArray()
+    .map((r) => r.accountId);
 }
 
 // ---- comments ----
