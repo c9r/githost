@@ -590,7 +590,7 @@ describe("a stop that never finishes", () => {
       await inAccount(ACCOUNTS.person, (c) =>
         SessionSql.selectListed(c.sql, ACCOUNTS.person, AGENT),
       ),
-    ).toMatchObject({ state: "none", session: null });
+    ).toMatchObject({ session: { state: "none", session: null } });
     expect(
       await inAccount(
         ACCOUNTS.person,
@@ -1165,8 +1165,9 @@ describe("the owner's list", () => {
           )?.live,
       );
     const listed = (): Promise<Session.Compact | undefined> =>
-      inAccount(ACCOUNTS.person, (c) =>
-        SessionSql.selectListed(c.sql, ACCOUNTS.person, AGENT),
+      inAccount(
+        ACCOUNTS.person,
+        (c) => SessionSql.selectListed(c.sql, ACCOUNTS.person, AGENT)?.session,
       );
     await tell();
     expect(await loads()).toBe(1);
@@ -1196,6 +1197,8 @@ describe("the owner's list", () => {
         generation: 1,
         compact: { state: "running", since: 1, session: id },
         runner: "r1",
+        usage: null,
+        budget: null,
       },
     );
     expect(stale.status).toBe(204);
@@ -1211,6 +1214,8 @@ describe("the owner's list", () => {
         generation: 9,
         compact: { state: "running", since: 1, session: id },
         runner: "r1",
+        usage: null,
+        budget: null,
       },
     );
     expect(other.status).toBe(403);
@@ -1286,8 +1291,9 @@ describe("the owner's list, when its push fails", () => {
           )?.live,
       );
     const listed = (): Promise<Session.Compact | undefined> =>
-      inAccount(ACCOUNTS.person, (c) =>
-        SessionSql.selectListed(c.sql, ACCOUNTS.person, AGENT),
+      inAccount(
+        ACCOUNTS.person,
+        (c) => SessionSql.selectListed(c.sql, ACCOUNTS.person, AGENT)?.session,
       );
     expect(await listed()).toMatchObject({ state: "starting" });
     // The last change: it ended. Its message is lost (dropped); the push that runs fails.
