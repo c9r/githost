@@ -40,6 +40,8 @@ interface Sent {
 interface Answer {
   readonly status: number;
   readonly body: unknown;
+  /** Response headers beyond Content-Type (a refusal's Retry-After). */
+  readonly headers?: Readonly<Record<string, string>>;
 }
 
 type Responder = (sent: Sent) => Answer;
@@ -83,7 +85,7 @@ function respond(answer: Answer): Response {
     answer.body === null ? null : JSON.stringify(answer.body),
     {
       status: answer.status,
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...answer.headers },
     },
   );
 }
