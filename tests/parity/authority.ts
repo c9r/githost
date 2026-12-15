@@ -2615,7 +2615,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:677",
       check:
         "Transcript read: offset is 0..MAX_BYTES (512 MiB) and limit >=1, at most PAGE_BYTES returned per page (422 otherwise).",
-      system: "apps/auth/src/transcript/transcript-ops.ts:265",
+      system: "apps/auth/src/transcript/transcript-ops.ts:270",
       anchor: "const limit = Math.min(",
       status: "different",
       how: "The /api/v3 route isn't ported to apps/api (apps/api/src/routes.ts has no runners/sessions/budget rows); web and MCP reach the same Account DO op. offset/limit parsed as up to 15 digits and the returned slice is min(limit, PAGE_BYTES) from one part; an out-of-range offset reads empty. Bytes returned stay bounded by PAGE_BYTES, as strong.",
@@ -7499,7 +7499,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:919",
+      system: "apps/api/src/service.ts:956",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7548,7 +7548,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:846",
+      system: "apps/api/src/service.ts:883",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",

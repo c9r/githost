@@ -70,6 +70,18 @@ const INVALID_RANGE = "10039";
 /** A job log's key: `ci/<repo>/logs/<job id>`. */
 const LOG_KEY = /^ci\/([^/]+)\/logs\/[1-9][0-9]{0,15}$/;
 
+/**
+ * A running job's log part: `ci/<repo>/logs/<job id>/parts/<seq>`, what the runner uploads while
+ * the job runs (repo's live log), MAX_LOG_PART bytes at most, read back LIVE_PAGE at a time.
+ */
+const PART_KEY =
+  /^ci\/([^/]+)\/logs\/[1-9][0-9]{0,15}\/parts\/(?:0|[1-9][0-9]{0,4})$/;
+
+/** Most bytes of one live log part (main's MAX_LOG_PART). */
+export const MAX_LOG_PART = 1024 * 1024;
+/** Most parts one /logs/parts reads: one R2 get each (main's LIVE_PAGE). */
+export const LIVE_PAGE = 6;
+
 /** A run attempt's logs ZIP's key: `ci/<repo>/logs-zip/<run id>/<attempt>`. */
 const ZIP_KEY = /^ci\/([^/]+)\/logs-zip\/[1-9][0-9]{0,15}\/[1-9][0-9]{0,5}$/;
 
@@ -89,7 +101,7 @@ const outside = (message: string) =>
 /** The log `key` names, if it's the one log the grant names, under the grant's own repository. */
 function grantedLog(v: Verified, key: unknown): string {
   if (typeof key !== "string") throw bad("Not a log's key");
-  const m = LOG_KEY.exec(key);
+  const m = LOG_KEY.exec(key) ?? PART_KEY.exec(key);
   if (m === null) throw bad("Not a log's key");
   if (
     m[1] !== v.claim.repo ||
@@ -120,6 +132,8 @@ export async function storeLog(
   const bytes: unknown = Reflect.get(Object(head), "bytes");
   if (!isCount(bytes, MAX_LOG))
     throw bad(`A log stores 0 to ${String(MAX_LOG)} bytes`);
+  if (PART_KEY.test(key) && bytes > MAX_LOG_PART)
+    throw bad(`A log part stores 0 to ${String(MAX_LOG_PART)} bytes`);
   // R2 takes a stream of a known length; `sized` checks the bytes match it (workerd's FixedLengthStream).
   const fixed = sized(bytes);
   // Both at once: a body shorter or longer than `bytes` fails the pipe and the put together, and
@@ -220,9 +234,11 @@ export async function logDeleteRoute(
   for (const k of raw) {
     if (
       typeof k !== "string" ||
-      (LOG_KEY.exec(k)?.[1] ?? ZIP_KEY.exec(k)?.[1]) !== repo
+      (LOG_KEY.exec(k)?.[1] ??
+        PART_KEY.exec(k)?.[1] ??
+        ZIP_KEY.exec(k)?.[1]) !== repo
     )
-      throw bad("Not a log or logs ZIP of this repository");
+      throw bad("Not a log, log part or logs ZIP of this repository");
     keys.push(k);
   }
   const named = new Set(keys);
@@ -236,6 +252,40 @@ export async function logDeleteRoute(
     throw outside("The keys aren't the grant's keys");
   await ctx.packs.delete(keys);
   return Response.json({ deleted: keys.length });
+}
+
+/**
+ * POST /logs/parts {grant, scope, keys}: a running job's live log parts, read in the order named, one
+ * R2 get each: 1 to LIVE_PAGE part keys of the grant's repository, exactly its scope's keys. A part
+ * not stored (its put failed or hasn't landed) reads as "", as main's reader skipped it.
+ * `{texts}`, one per key.
+ */
+export async function logPartsRoute(
+  body: unknown,
+  ctx: LogsContext,
+): Promise<Response> {
+  const v = await verifyGranted(body, ctx.keys, PURPOSES);
+  const raw: unknown = Reflect.get(Object(body), "keys");
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > LIVE_PAGE)
+    throw bad(`A read takes 1 to ${String(LIVE_PAGE)} parts`);
+  const keys: string[] = [];
+  for (const k of raw) {
+    if (typeof k !== "string" || PART_KEY.exec(k)?.[1] !== v.claim.repo)
+      throw bad("Not a log part of this repository");
+    keys.push(k);
+  }
+  if (
+    keys.length !== v.scope.keys.length ||
+    !keys.every((k, i) => v.scope.keys[i] === k)
+  )
+    throw outside("The keys aren't the grant's keys");
+  const texts = await Promise.all(
+    keys.map(async (k) => {
+      const found = await ctx.packs.get(k);
+      return found === null ? "" : await new Response(found.body).text();
+    }),
+  );
+  return Response.json({ texts });
 }
 
 /** A logs ZIP to build, as its grant allows it: the ZIP's key and its jobs, in order. */

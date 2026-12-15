@@ -109,6 +109,17 @@ async function readBody(request: Request): Promise<unknown> {
 }
 
 /** POST /ci/checks' and PATCH /ci/checks/:id's body. Unknown fields are ignored. */
+/** A live part's number: 0, 1, 2, … as written (no leading zero), else 400. */
+function partSeq(raw: string): number {
+  if (!/^(?:0|[1-9]\d{0,5})$/.test(raw))
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "seq must be a part number: 0 or more",
+    });
+  return Number(raw);
+}
+
 function parseCheckWrite(body: unknown): Ci.CheckWrite {
   const b = Parse.record(body);
   const o = b["output"];
@@ -323,6 +334,17 @@ async function routeCi(
         ),
       );
     }
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/log/parts/:seq(\\d+)": {
+      const id = liveDispatch(access, params, now);
+      return json(
+        await CiLogsOps.logPartUpload(
+          access,
+          { dispatchId: id },
+          Parse.numberParam(params, "jobId"),
+          partSeq(Parse.param(params, "seq")),
+        ),
+      );
+    }
     case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/log/stored": {
       const id = liveDispatch(access, params, now);
       const stored = CiLogsOps.parseLogStored(await readBody(request));
@@ -343,6 +365,16 @@ async function routeCi(
           access,
           Parse.numberParam(params, "id"),
           now,
+        ),
+      );
+    }
+    case "GET /ci/jobs/:id(\\d+)/log/live": {
+      await allows(access, "actions:read");
+      return json(
+        await CiLogsOps.liveLog(
+          access,
+          Parse.numberParam(params, "id"),
+          Parse.queryInt(url, "after") ?? 0,
         ),
       );
     }
@@ -414,6 +446,23 @@ async function routeCi(
       const write = parseCheckWrite(await readBody(request));
       const acting = await writer(access, "checks:write");
       return json(CiOps.createCheck(access, acting, write, now), 201);
+    }
+    case "GET /ci/suites/:id(\\d+)": {
+      await allows(access, "checks:read");
+      const id = Parse.numberParam(params, "id");
+      const found = CiSql.selectSuite(sql, repoId, id);
+      if (found === undefined)
+        throw new HttpError({
+          status: 404,
+          type: "not-found",
+          message: "check suite " + String(id) + " not found",
+        });
+      return json(found);
+    }
+    case "GET /ci/commits/:oid/suites": {
+      await allows(access, "checks:read");
+      const oid = CiOps.oidOf(Parse.param(params, "oid"), "sha");
+      return json(CiSql.selectCommitSuites(sql, repoId, oid));
     }
     case "GET /ci/checks/:id(\\d+)": {
       await allows(access, "checks:read");
