@@ -563,7 +563,7 @@ export async function boardPage(
       return { text: "You can't reorder this board.", kind: "danger" };
     if (card === undefined)
       return {
-        text: "That card isn't on this board now. Here it is as it stands.",
+        text: "That card isn't on this board any more, so it wasn't moved. Here's the board as it stands.",
         kind: "attention",
       };
     const branch = card.branch !== null ? shortRef(card.branch) : base;
@@ -660,7 +660,7 @@ export async function boardPage(
             : undefined;
       if (move === undefined)
         return {
-          text: "That card isn't on this board now. Here it is as it stands.",
+          text: `“${card.title}” wasn't moved: the form didn't say where to.`,
           kind: "attention",
         };
       if (

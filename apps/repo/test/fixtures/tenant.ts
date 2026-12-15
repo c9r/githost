@@ -738,12 +738,7 @@ const TENANT_FIXTURES = {
     name: "a person lists their agent's repositories at its home: theirs, with the role it acts with",
     method: "GET",
     route: "/views/repos",
-    path:
-      "/views/repos?accountId=" +
-      String(ACCOUNTS.agent) +
-      "&chain=" +
-      String(ACCOUNTS.person) +
-      "&limit=100",
+    path: "/views/repos?accountId=" + String(ACCOUNTS.agent) + "&limit=100",
     object: tenant("person"),
     caller: { kind: "seal", as: "person" },
     body: null,
@@ -765,12 +760,7 @@ const TENANT_FIXTURES = {
     name: "a person reads their agent's activity at its home: newest first, from what's kept (none yet)",
     method: "GET",
     route: "/views/activity",
-    path:
-      "/views/activity?accountId=" +
-      String(ACCOUNTS.agent) +
-      "&chain=" +
-      String(ACCOUNTS.person) +
-      "&limit=100",
+    path: "/views/activity?accountId=" + String(ACCOUNTS.agent) + "&limit=100",
     object: tenant("person"),
     caller: { kind: "seal", as: "person" },
     body: null,

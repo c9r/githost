@@ -105,14 +105,18 @@ const title = wf ? wf.name : "All workflows";
         </Blankslate>
         {runs.map((r) => {
           const st = ciState(r.status, r.conclusion);
-          const started = ms(r.run_started_at);
-          const took = tookOf(r.run_started_at, r.updated_at, r.status === "completed", r.conclusion);
+          // A run held for a writer's approval waits on someone: attention, as its page says, and no
+          // time taken, since it hasn't started.
+          const held = st === "action_required";
+          const shownSt = held ? "waiting" : st;
+          const started = ms(held ? r.created_at : r.run_started_at);
+          const took = held ? "" : tookOf(r.run_started_at, r.updated_at, r.status === "completed", r.conclusion);
           const why = r.waiting_for_runner ? { text: "Waiting for a runner", tone: "author" as const, icon: "clock" as const }
-            : st === "action_required" ? { text: "Approval required", tone: "author" as const, icon: "shield-check" as const }
+            : held ? { text: "Approval required", tone: "author" as const, icon: "shield-check" as const }
             : r.cancel_requested && r.status !== "completed" ? { text: "Canceling", tone: null, icon: "stop" as const }
             : null;
           return (
-            <ListRow kind="run" class="run-row" look={{ ...lookOf(st, "run"), word: ciWord(st) }} state={st} href={runPath(name, r.id)} title={runTitle(r)} whyTone={why?.tone} whyIcon={why?.icon}>
+            <ListRow kind="run" class="run-row" look={{ ...lookOf(shownSt, "run"), word: held ? "not yet approved" : ciWord(st) }} state={shownSt} href={runPath(name, r.id)} title={runTitle(r)} whyTone={why?.tone} whyIcon={why?.icon}>
               <Fragment slot="meta">
                 {runTitle(r) !== `${r.name} #${r.run_number}` && <><span>{r.name} #{r.run_number}</span><span class="sep" aria-hidden="true">·</span></>}
                 <span>{r.event.replace(/_/g, " ")}</span><span class="sep" aria-hidden="true">·</span>

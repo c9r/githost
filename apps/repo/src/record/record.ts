@@ -315,7 +315,10 @@ interface HistoryEntry {
 
 /** The issue an issue file's `parent:` names. */
 interface ParentRef {
-  /** The key's value, resolved like a Markdown link from the file, from the root. */
+  /**
+   * The key's value, resolved like a Markdown link from the file, else as the same path from the
+   * top (RecordBoard.parentNamed); as written when it's in neither place (`found` false).
+   */
   readonly path: string;
   /** Whether the index holds an issue there; when it doesn't, the link dangles. */
   readonly found: boolean;
@@ -449,7 +452,7 @@ interface Card {
   readonly start: string | null;
   /** Its number fields (the schema's summed ones) that hold a number. */
   readonly fields: Readonly<Record<string, number>>;
-  /** Its parent issue file, resolved like a link from it; its title when the index has it. */
+  /** Its parent issue file, resolved like a link from it, else from the top; its title when the index has it, else the value as written with a null title. */
   readonly parent: {
     readonly path: string;
     readonly title: string | null;
@@ -633,7 +636,7 @@ interface ListCard {
   readonly pastDue: boolean;
   /** Its rank as written (a board's order, compared as a number when it is one); null without one. */
   readonly rank: string | null;
-  /** Its parent issue file, resolved like a link from it; its title when the index has it. */
+  /** Its parent issue file, resolved like a link from it, else from the top; its title when the index has it, else the value as written with a null title. */
   readonly parent: {
     readonly path: string;
     readonly title: string | null;

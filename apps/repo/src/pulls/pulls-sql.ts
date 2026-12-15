@@ -636,6 +636,22 @@ function selectOpenPullsWithHead(
     .map((r) => r.number);
 }
 
+/** Pulls headed in repository `headRepoId` not marked head-gone yet, by number, at most `limit`. */
+function selectPullsHeadedIn(
+  sql: SqlStorage,
+  headRepoId: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT number FROM pulls WHERE head_repo_id = ? AND head_gone_at IS NULL ORDER BY number LIMIT ?",
+      headRepoId,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
 /**
  * The open pulls whose head is one of `refs` in this repository, by head then number: the branches
  * page's pulls, one statement for the page's heads. At most `limit`.
@@ -1879,22 +1895,16 @@ function selectMergedBy(
 /**
  * What the pull requests keep reachable (reclaim's roots, packs/reclaim-ops.ts): each one's head
  * and base, and the commit a merge made. A head from a fork is the base's only copy once merged.
+ * SELECTs of `oid` that reclaim runs inside its own SQL.
  */
-function selectRoots(sql: SqlStorage): string[] {
-  const oids = (q: string): string[] =>
-    sql
-      .exec<{ oid: string | null }>(q)
-      .toArray()
-      .flatMap((r) => (r.oid === null ? [] : [r.oid]));
-  return [
-    ...oids("SELECT head_oid AS oid FROM pulls"),
-    ...oids("SELECT base_oid AS oid FROM pulls"),
-    ...oids("SELECT merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL"),
-  ];
-}
+const ROOTS: readonly string[] = [
+  "SELECT head_oid AS oid FROM pulls",
+  "SELECT base_oid AS oid FROM pulls",
+  "SELECT merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL",
+];
 
 export {
-  selectRoots,
+  ROOTS,
   selectMergedBy,
   selectLatestVerdicts,
   selectRevision,
@@ -1910,6 +1920,7 @@ export {
   selectPull as select,
   selectPulls as list,
   selectOpenPullsWithHead,
+  selectPullsHeadedIn,
   selectOpenPullsForHeads,
   selectCommitPulls,
   insertRevision,

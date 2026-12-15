@@ -409,7 +409,7 @@ void describe("server rendering", () => {
     );
     assert.match(
       section("since-h"),
-      />ada\/builder-1<[\s\S]{0,400}?for[\s\S]{0,300}?>ada</,
+      /title="ada\/builder-1"[^>]*>builder-1<[\s\S]{0,400}?for[\s\S]{0,300}?>ada</,
     );
     assert.match(section("since-h"), /1 push, 1 pull request opened/);
   });
@@ -879,7 +879,9 @@ void describe("server rendering", () => {
     );
     // A conflicting pull request: its chip, and whose move it is.
     assert.match(page, /Stream large files[\s\S]{0,2000}?conflicts/);
-    assert.match(page, /needs to update the branch with main/);
+    // In a sentence the agent is its bare name; its head was pushed three times.
+    assert.match(page, />builder-1 needs to update the branch with main</);
+    assert.match(page, /revision 3/);
     assert.doesNotMatch(page, /Read headers/);
     // identify, the unread count, the merged reviews, their people and their repositories.
     assert.equal(res.headers.get("x-githost-web-subrequests"), "5");
@@ -907,10 +909,30 @@ void describe("server rendering", () => {
       page,
       /commented on[\s\S]{0,300}?href="\/acceptance\/atlas\/issues\/5"/,
     );
-    assert.match(page, />ada\/builder-1<[\s\S]{0,400}?for[\s\S]{0,300}?>ada</);
+    // An agent by its bare name where "for <owner>" follows, its login in the title.
+    assert.match(
+      page,
+      /title="ada\/builder-1"[^>]*>builder-1<[\s\S]{0,400}?for[\s\S]{0,300}?>ada</,
+    );
+    assert.doesNotMatch(page, />ada\/builder-1</);
     assert.match(page, /stream/);
     // A label isn't something Activity says.
     assert.doesNotMatch(page, /labeled/);
+    // A comment's and a review's opening words, and how a pull request merged, and where.
+    assert.match(
+      page,
+      /The second row splits at the newline inside the quotes: \(code\) …/,
+    );
+    assert.match(page, /Reads right to me\./);
+    assert.match(
+      page,
+      /merged[\s\S]{0,400}?href="\/acceptance\/atlas\/pull\/2"[\s\S]{0,1200}?into[\s\S]{0,600}?main/,
+    );
+    assert.match(page, /squash as/);
+    // The merge's own push to main is folded into it: five rows, not six.
+    assert.equal(page.match(/<li class="fe[ "]/g)?.length, 5);
+    // The side list counts what the feed shows.
+    assert.match(page, /In the latest 5 events/);
     // The owners the merged reads left out are said, not dropped silently.
     assert.match(
       page,
@@ -1005,6 +1027,15 @@ void describe("server rendering", () => {
     const runs = await list.text();
     assert.match(runs, /href="\/acceptance\/atlas\/actions\/runs\/11"/);
     assert.match(runs, /Waiting for a runner/);
+    // A run held for approval waits on someone: attention, not danger, and no time taken.
+    const fixAt = runs.indexOf("Fix the docs link");
+    const heldRow = runs.slice(
+      runs.lastIndexOf("<li", fixAt),
+      runs.indexOf("</li>", fixAt),
+    );
+    assert.match(heldRow, /not yet approved/);
+    assert.doesNotMatch(heldRow, /danger/);
+    assert.doesNotMatch(heldRow, /title="Took"/);
     assert.match(runs, />ada\/builder-1</);
     // identify, the unread count, the repository (2), the workflows and runs, their people.
     assert.equal(list.headers.get("x-githost-web-subrequests"), "7");
@@ -1016,6 +1047,10 @@ void describe("server rendering", () => {
     const run = await (await get("/acceptance/atlas/actions/runs/11")).text();
     assert.match(run, /href="\/acceptance\/atlas\/actions\/jobs\/22"/);
     assert.match(run, /failed at Run tests/);
+    assert.match(
+      run,
+      /Triggered by[\s\S]{0,8000}?title="ada\/builder-1"[^>]*>builder-1<[\s\S]{0,300}?for/,
+    );
     // An attempt the run never had shows the latest attempt's jobs, not an empty one.
     assert.match(
       await (await get("/acceptance/atlas/actions/runs/11?attempt=99")).text(),
@@ -1223,7 +1258,47 @@ void describe("server rendering", () => {
     assert.match(open, /href="\/acceptance\/atlas\/pull\/2"/);
     assert.doesNotMatch(open, /href="\/acceptance\/atlas\/pull\/1"/);
     assert.match(open, />builder-1<\/a>/);
+    // A pull whose head moved twice since it opened says so.
+    assert.match(open, /revision 3/);
     assert.doesNotMatch(open, />ada\/builder-1<\/a>/);
+    // #2 is first in main's queue, from the list's own items: its row says so, and the head links
+    // the queue.
+    assert.match(open, /In the merge queue · 1st/);
+    assert.match(
+      open,
+      /href="\/acceptance\/atlas\/queue\/main"[^>]*>[\s\S]*?View the main queue/,
+    );
+    // An agent in a sentence is its bare name.
+    assert.doesNotMatch(open, /ada\/builder-1 needs/);
+    // builder-1's draft is its to finish, and its pull open to any reviewer asks ada (who may review).
+    const row = (html: string, title: string) =>
+      html
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .split(title)[1]
+        ?.slice(0, 300) ?? "";
+    assert.match(
+      row(open, "Stream large files"),
+      /builder-1 is still working on it/,
+    );
+    assert.match(
+      row(open, "Trim trailing commas"),
+      /Review requested from you/,
+    );
+    // The agent itself, signed in: its draft is its own, and it isn't asked to review its own pull.
+    const asAgent = await (
+      await fetch(`${base}/acceptance/atlas/pulls`, {
+        headers: { cookie: `githost_session=${AGENT_SESSION}` },
+      })
+    ).text();
+    assert.match(
+      row(asAgent, "Stream large files"),
+      /Your draft: mark it ready for review/,
+    );
+    assert.doesNotMatch(
+      row(asAgent, "Trim trailing commas"),
+      /Review requested from you/,
+    );
     const closed = await get("?state=closed");
     assert.match(closed, /href="\/acceptance\/atlas\/pull\/1"/);
     assert.match(closed, /merged/);
@@ -1441,8 +1516,15 @@ void describe("server rendering", () => {
       });
     const page = await (await get("main")).text();
     assert.match(page, /Merges by squash/);
-    assert.match(page, /Pull request #2/);
-    assert.match(page, /queued by/);
+    // Each entry is its pull: its title and who opened it; who queued it only when that's someone
+    // else (ada opened #2 and queued it).
+    assert.match(page, /Document the parse API/);
+    assert.doesNotMatch(page, /Pull request #2/);
+    assert.match(
+      page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
+      /Document the parse API #2 · (?:a )?ada · \d+ d ago/,
+    );
+    assert.doesNotMatch(page, /queued by/);
     assert.equal((await get("docs")).status, 404);
   });
 
@@ -1455,12 +1537,18 @@ void describe("server rendering", () => {
     assert.match(page, /Backslash escapes/);
     assert.match(page, /1 of 2 done/);
     assert.match(page, /Started on the field splitter\./);
+    // The sidebar's count is repo's total.
+    assert.match(page, /Comments<\/h2><p[^>]*>1<\/p>/);
     // The opening's unticked box, in its label, with its Convert to issue form after it.
     assert.match(
       page,
       /Doubled quotes<\/label><form[^>]*class="convert"[\s\S]*?value="Doubled quotes"/,
     );
     assert.match(page, new RegExp(`name="base" value="${"c1".repeat(20)}"`));
+    // An agent in a sentence is its own name; its comment's head says whom it's for.
+    const said = page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    assert.doesNotMatch(said, /ada\/builder-1 (?:\(agent\) )?(?:moved|added)/);
+    assert.match(said, /builder-1 \(agent\) moved this from Todo to Doing/);
     // Repo's history is oldest first; two commits in one second read in the order they were made.
     assert.match(
       page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
@@ -1561,7 +1649,11 @@ void describe("server rendering", () => {
     const text = (html: string) =>
       html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
     const board = text(await (await get("csv")).text());
-    assert.match(board, /Work on the CSV parser\./);
+    // What the board is for comes first, then the project's status, then the count.
+    assert.match(
+      board,
+      /Work on the CSV parser\. .*Quoting is next\. Status and plan .*2 open issues and 1 done in csv/,
+    );
     assert.match(board, /Part of Quote-aware fields Backslash escapes/);
     assert.match(board, /Quote-aware fields Due Dec 20 1 of 2 done/);
     assert.match(board, /Add column/);
@@ -1572,6 +1664,7 @@ void describe("server rendering", () => {
     );
     assert.match(overview, /For you .* Quote-aware fields Due Dec 20 · Doing/);
     assert.match(overview, /csv: quoting is next/);
+    assert.match(overview, /1 done · on the board/);
     assert.equal((await get("nope")).status, 404);
     assert.equal((await get("nope/overview")).status, 404);
     const send = (fields: Record<string, string>) =>
@@ -1597,7 +1690,10 @@ void describe("server rendering", () => {
     const gone = text(
       await (await send({ path: "issues/csv/nope.md", to: "top" })).text(),
     );
-    assert.match(gone, /That card isn(?:'|’|&#39;)t on this board now/);
+    assert.match(
+      gone,
+      /That card isn(?:'|’|&#39;)t on this board any more, so it wasn(?:'|’|&#39;)t moved\. Here(?:'|’|&#39;)s the board as it stands\./,
+    );
     const added = await send({ op: "add", value: "review" });
     assert.equal(moved(added).get("added"), "review");
     const renamed = moved(

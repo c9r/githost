@@ -485,6 +485,55 @@ describe("forks", () => {
       expect(await PacksActor.purgeStep(context, 0, Date.now())).toBe("done");
     });
     expect(deleted).toEqual([own]);
+
+    // The fork's purge: its own prefix first, then what it borrowed, one owner's keys a step. The
+    // parent released `first` and `second` already, so the fork's release is their last: they go,
+    // under the parent's prefix. `third` the parent never released: it stays the parent's.
+    const forkDeleted: string[] = [];
+    const steps = await runInDurableObject(
+      domain(forkId),
+      async (instance: RepoDomain) => {
+        const ports = instance.portsOf();
+        instance.ports = {
+          ...ports,
+          engine: {
+            ...ports.engine,
+            listPacks: async (repo) => ({
+              objects: [],
+              cursor: null,
+              ...(repo === `r${String(forkId)}` ? {} : { unexpected: repo }),
+            }),
+            deletePacks: async (repo, keys) => {
+              forkDeleted.push(...keys.map((k) => `${repo}:${k}`));
+              return keys.length;
+            },
+          },
+        };
+        instance.context = undefined;
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("no fork");
+        const answers: (number | "done")[] = [];
+        for (let i = 0; i < 4; i++) {
+          const step = await PacksActor.purgeStep(context, 0, Date.now());
+          answers.push(step);
+          if (step === "done") break;
+        }
+        return {
+          answers,
+          left: PacksSql.select(context.sql).map((p) => p.key),
+        };
+      },
+    );
+    expect(steps.answers).toEqual([0, 0, "done"]);
+    const parentPrefix = `r${String(parentId)}`;
+    expect(forkDeleted).toEqual([
+      `${parentPrefix}:${first}`,
+      `${parentPrefix}:${second}`,
+    ]);
+    expect(steps.left.filter((k) => k.startsWith(parentPrefix + "/"))).toEqual(
+      [],
+    );
+    expect(await borrows(parentId)).not.toContain(`${third}@${String(forkId)}`);
   });
 
   it("makes a fork with its parent's visibility, which it keeps, and lends nothing to a wider audience", async () => {
@@ -702,5 +751,40 @@ describe("forks", () => {
     // A head outside the network.
     const strangerId = await make("unrelated");
     expect((await open(strangerId)).status).toBe(422);
+
+    // The fork's deletion tells the base: its pull shows the head as deleted, and lends nothing.
+    const removed = await domain(forkId).fetch("https://repo/", {
+      method: "DELETE",
+      headers: { authorization: "Bearer " + (await seal(who)) },
+    });
+    expect(removed.status).toBe(204);
+    await runInDurableObject(domain(forkId), async (instance: RepoDomain) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("no fork");
+      const [row] = context.sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM actor_queue WHERE type = 'forks/head-gone'",
+        )
+        .toArray();
+      if (row === undefined) throw new Error("no head-gone queued");
+      await ForksOps.headGoneStep(
+        context,
+        JSON.parse(row.payload) as ForksOps.HeadGoneMessage,
+      );
+    });
+    const gone = await runInDurableObject(
+      domain(parentId),
+      async (instance: RepoDomain) => {
+        instance.context = undefined;
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("no parent");
+        return {
+          goneAt: PullsSql.selectRow(context.sql, number)?.headGoneAt ?? null,
+          keys: (await codeGrant(context, null, "code", number)).scope.keys,
+        };
+      },
+    );
+    expect(gone.goneAt).not.toBeNull();
+    expect(gone.keys).toEqual([parentPack]);
   });
 });

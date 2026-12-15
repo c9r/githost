@@ -124,6 +124,8 @@ function readList(
       changed_at: number | null;
       branch: string | null;
       diverged: number;
+      parent: string | null;
+      parent_written: string | null;
     }>(RecordBoard.BOARD_ALL, ...range, Record_.BOARD_SCAN)
     .toArray();
   const truncated =
@@ -143,14 +145,8 @@ function readList(
     const front = RecordBoard.frontJson(r.front);
     for (const k of Object.keys(front)) seen.add(k);
     const item = RecordBoard.itemOf(r, front, keys);
-    const written = item.parent?.path ?? null;
-    return {
-      r,
-      front,
-      item,
-      parent:
-        written === null ? null : RecordBoard.resolveParent(r.path, written),
-    };
+    // The parent in use, as the index settled it (the link, else the path from the top).
+    return { r, front, item, parent: r.parent };
   });
   const titles = new Map(all.map((r) => [r.path, r.title]));
   const pastDue = (i: ViewQuery.Item) =>
@@ -218,7 +214,10 @@ function readList(
     parent:
       parent === null
         ? null
-        : { path: parent, title: titles.get(parent) ?? null },
+        : titles.has(parent)
+          ? { path: parent, title: titles.get(parent) ?? null }
+          : // In neither place: the value as written, never joined onto the file's folder.
+            { path: r.parent_written ?? parent, title: null },
     children: children.get(r.path) ?? { total: 0, closed: 0, late: 0 },
     assignees: item.assignees,
     labels: item.labels,

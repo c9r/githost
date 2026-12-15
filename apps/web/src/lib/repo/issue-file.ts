@@ -11,7 +11,6 @@ import type {
   FileConversation,
   FileEvent,
 } from "../record";
-import { gap } from "../gaps";
 import type { People } from "./collab";
 
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -185,10 +184,7 @@ export function issueFileOf(
       author: f.added === null ? null : whoOf(f.added.author, who),
       created: f.added === null ? null : iso(f.added.at),
       updated: at === null ? "" : iso(at.at),
-      // Past the first page, repo doesn't say how many there are.
-      comments: c.commentsMore
-        ? gap("issue-comment-total", 0)
-        : c.comments.length,
+      comments: c.commentsTotal,
       path: f.path,
       project: f.project,
       branch: f.branch,
@@ -246,10 +242,8 @@ export function issueFileOf(
             })),
             stale: { count: ch.stale.count, paths: [...ch.stale.paths] },
           },
-    // Repo reads the first comments; past them, the page points at the folder.
-    count: c.commentsMore
-      ? gap("issue-comment-total", c.comments.length)
-      : c.comments.length,
+    // Repo reads the first comments; past them, the page says how many more are in the folder.
+    count: c.commentsTotal,
     next: c.commentsMore ? "more" : null,
     pending: false,
     viewer: { ...c.viewer },

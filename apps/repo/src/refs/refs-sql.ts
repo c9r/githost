@@ -493,24 +493,19 @@ export type {
 /**
  * What the refs keep reachable (reclaim's roots, packs/reclaim-ops.ts): every ref and kept tip, and
  * each one's peeled target. Kept tips count while they're kept, so a restore finds its objects.
- * One query each: a DO's SQLite caps a compound SELECT's terms.
+ * Each a SELECT of `oid` that reclaim runs inside its own SQL (into pack_job_roots, and to check a
+ * moved root), so no list of them is ever held: one per column, as a DO's SQLite caps a compound
+ * SELECT's terms.
  */
-function selectRoots(sql: SqlStorage): string[] {
-  const oids = (q: string): string[] =>
-    sql
-      .exec<{ oid: string | null }>(q)
-      .toArray()
-      .flatMap((r) => (r.oid === null ? [] : [r.oid]));
-  return [
-    ...oids("SELECT oid FROM refs"),
-    ...oids("SELECT peeled AS oid FROM refs WHERE peeled IS NOT NULL"),
-    ...oids("SELECT oid FROM kept_tips"),
-    ...oids("SELECT peeled AS oid FROM kept_tips WHERE peeled IS NOT NULL"),
-  ];
-}
+const ROOTS: readonly string[] = [
+  "SELECT oid FROM refs",
+  "SELECT peeled AS oid FROM refs WHERE peeled IS NOT NULL",
+  "SELECT oid FROM kept_tips",
+  "SELECT peeled AS oid FROM kept_tips WHERE peeled IS NOT NULL",
+];
 
 export {
-  selectRoots,
+  ROOTS,
   refsMigrations as migrations,
   selectRef as select,
   hasRefs,

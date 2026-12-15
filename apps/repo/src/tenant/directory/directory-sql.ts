@@ -6,6 +6,7 @@ import migration0002 from "../../../migrations/directory/0002-order.sql";
 import migration0003 from "../../../migrations/directory/0003-facts.sql";
 import migration0004 from "../../../migrations/directory/0004-counts.sql";
 import migration0005 from "../../../migrations/directory/0005-row-facts.sql";
+import migration0006 from "../../../migrations/directory/0006-chains.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Directory from "./directory.ts";
@@ -16,6 +17,7 @@ const directoryMigrations: readonly Migration[] = [
   { aspect: "directory", version: 3, name: "facts", sql: migration0003 },
   { aspect: "directory", version: 4, name: "counts", sql: migration0004 },
   { aspect: "directory", version: 5, name: "row-facts", sql: migration0005 },
+  { aspect: "directory", version: 6, name: "chains", sql: migration0006 },
 ];
 
 /** A repository as stored: the entry without its owner's login, which accounts or the reader resolves. */
@@ -282,6 +284,39 @@ function renameAccount(
     .toArray()[0];
 }
 
+/** An agent's chain from auth's tree (null: none, or unreadable), as account/chain carries it. */
+function setChain(
+  sql: SqlStorage,
+  accountId: number,
+  chain: readonly number[] | null,
+): void {
+  sql
+    .exec(
+      "UPDATE accounts SET chain = ? WHERE account_id = ? RETURNING account_id",
+      chain === null ? null : JSON.stringify(chain),
+      accountId,
+    )
+    .toArray();
+}
+
+/** An agent's chain as its home keeps it; null when none is kept. */
+function selectChain(
+  sql: SqlStorage,
+  accountId: number,
+): readonly number[] | null {
+  const stored = sql
+    .exec<{ readonly chain: string | null }>(
+      "SELECT chain FROM accounts WHERE account_id = ?",
+      accountId,
+    )
+    .toArray()[0]?.chain;
+  if (stored === undefined || stored === null) return null;
+  const parsed: unknown = JSON.parse(stored);
+  return Array.isArray(parsed)
+    ? parsed.filter((id): id is number => typeof id === "number")
+    : null;
+}
+
 function setAccountName(
   sql: SqlStorage,
   accountId: number,
@@ -378,6 +413,8 @@ export type {
   RepoPageQuery,
 };
 export {
+  setChain,
+  selectChain,
   setFacts,
   directoryMigrations as migrations,
   REPO_COLUMNS,
