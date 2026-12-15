@@ -626,6 +626,19 @@ async function setChain(
 }
 
 /** The fake Tenant `tenant`'s owners and members, as its whichMembers answers them. */
+/** The teams (by slug) `tenant`'s Tenant answers teamsWhich with. */
+async function setTeams(
+  tenant: FixtureAccount,
+  slugs: readonly string[],
+): Promise<void> {
+  await runInDurableObject(
+    env.TenantDomain.getByName("t" + String(ACCOUNTS[tenant])),
+    async (_instance, state) => {
+      await state.storage.put("teams", [...slugs]);
+    },
+  );
+}
+
 async function setMembers(
   tenant: FixtureAccount,
   owners: readonly FixtureAccount[],
@@ -650,6 +663,7 @@ export {
   runnerSeal,
   setChain,
   setMembers,
+  setTeams,
   WORLD,
   construct,
   makeWorld,

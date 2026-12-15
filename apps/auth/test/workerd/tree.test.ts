@@ -21,6 +21,7 @@ import {
   sentTo,
   serviceSeal,
   setMembers,
+  setTeams,
   stubOf,
 } from "./replay.ts";
 
@@ -199,6 +200,31 @@ describe("revoking and restoring an agent", () => {
     ).toBe(200);
   });
 
+  it("doesn't name an org's agent after one of its teams", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    expect((await construct("org")).status).toBe(201);
+    await setTeams("org", ["reviewers"]);
+    const body = (name: string) => ({
+      name,
+      displayName: null,
+      budget: null,
+      grant: null,
+    });
+    const team = await call(
+      stubOf("org"),
+      "person",
+      "POST",
+      "/agents",
+      body("reviewers"),
+    );
+    expect(team.status).toBe(422);
+    expect(field(team.body, "type")).toBe("already_exists");
+    expect(
+      (await call(stubOf("org"), "person", "POST", "/agents", body("deployer")))
+        .status,
+    ).toBe(201);
+  });
+
   it("an administrator's revoke is undone only by an administrator, and an owner's restore after it is outranked", async () => {
     await makeWorld(AGENTS_FIXTURES.create);
     const { id } = await makeAgent("kept");
@@ -369,7 +395,7 @@ describe("retiring an agent", () => {
     await settle(lead.id);
     await settle(helper.id);
 
-    // The owner's list and the directory mark it retired, and the name is free again.
+    // The owner's list and the directory mark it retired, and the name is never given again.
     const row = await runInDurableObject(stubOf("person"), (_instance, state) =>
       state.storage.sql
         .exec<{ retiredAt: number | null }>(
@@ -384,7 +410,14 @@ describe("retiring an agent", () => {
       .bind(lead.id)
       .first<{ retired_at: number | null }>();
     expect(typeof dir?.retired_at).toBe("number");
-    expect((await makeAgent("lead")).id).not.toBe(lead.id);
+    const again = await call(stubOf("person"), "person", "POST", "/agents", {
+      name: "lead",
+      displayName: null,
+      budget: null,
+      grant: null,
+    });
+    expect(again.status).toBe(422);
+    expect(field(again.body, "type")).toBe("already_exists");
 
     // The helper moved up to the person, who records it.
     const tree = await call(agentStub(helper.id), "person", "GET", "/tree");
