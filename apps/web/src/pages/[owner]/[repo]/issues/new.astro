@@ -97,7 +97,7 @@ const places = record === null ? [] : [{ path: "", label: `${rootName}, the root
 if (values.project !== "" && !places.some((p) => p.path === values.project)) places.push({ path: values.project, label: values.project });
 const body = values.body !== "" || Astro.request.method === "POST" ? values.body : DONE_WHEN;
 ---
-<Layout title={`New issue · ${name}`} repo={{ name, tab: "issues", detail: repo }}>
+<Layout title={`New issue · ${name}`} repo={{ name, tab: "issues", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg narrow-form">
     <PageHeader title="New issue" description={files ? "An issue file in a project's issue folder, so people and agents read it on the board and in git alike." : "Describe the problem or the request. Users and agents read the same page."} />
     {error && <Flash variant="danger" title="Not opened." focus>{error}</Flash>}
