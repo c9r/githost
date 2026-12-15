@@ -60,6 +60,11 @@ export const resources: ResourcesOf = (mode) => {
         name: "githost-rendered",
         id: local ? "local-rendered" : undefined,
       },
+      {
+        binding: "reads",
+        name: "githost-reads",
+        id: local ? "local-reads" : undefined,
+      },
     ],
     uses: [{ owner: "engine", kind: "r2", binding: "packs" }],
     queues: {

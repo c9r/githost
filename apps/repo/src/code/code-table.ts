@@ -25,9 +25,9 @@ const CODE_OBJECT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/code/:action",
     accepts: CODE,
-    subrequests: 2,
+    subrequests: 4,
     summary:
-      "A code read, read required: refs resolved by name and Repo state filled in; a JSON action's answer from EngineDomain under a code grant, or a stream's engine call for RepoService to make.",
+      "A code read, read required: refs resolved by name and Repo state filled in; a JSON action's answer from the code cache (KV `reads`, 1), else from EngineDomain under a code grant (1) and kept (1), or a stream's engine call for RepoService to make.",
   },
 ];
 
