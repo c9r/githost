@@ -25,9 +25,6 @@ const MAX_FORM = 10_000;
 /** The public origin, without a trailing slash: the issuer. */
 const issuerOf = (env: Env): string => env.PUBLIC_ORIGIN.replace(/\/+$/, "");
 
-/** mcp's canonical URL: the one resource githost grants. */
-const mcpResource = (env: Env): string => issuerOf(env) + "/mcp";
-
 /** The authorization request, sealed between authorize and the person's consent. */
 interface SealedRequest {
   readonly clientId: string;
@@ -137,7 +134,7 @@ async function authorize(
       "invalid_request",
       "PKCE with S256 is required (code_challenge, code_challenge_method=S256)",
     );
-  const resource = mcpResource(env);
+  const resource = ConnectorOps.mcpResource(env);
   const named = q.get("resource");
   if (named !== null && named !== resource)
     return fail("invalid_target", "resource must be " + resource);
@@ -190,7 +187,7 @@ async function token(access: FlowAccess, request: Request): Promise<Response> {
       "unsupported_grant_type",
       "grant_type: authorization_code or refresh_token",
     );
-  const resource = mcpResource(env);
+  const resource = ConnectorOps.mcpResource(env);
   const named = fields.get("resource");
   if (named !== null && named !== resource)
     return oauthError(400, "invalid_target", "resource must be " + resource);
@@ -232,12 +229,4 @@ async function token(access: FlowAccess, request: Request): Promise<Response> {
 }
 
 export type { SealedRequest };
-export {
-  REQUEST_SEAL,
-  authorize,
-  back,
-  issuerOf,
-  mcpResource,
-  metadata,
-  token,
-};
+export { REQUEST_SEAL, authorize, back, issuerOf, metadata, token };

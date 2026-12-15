@@ -162,8 +162,23 @@ function parseVerifyBody(body: unknown): Credential.VerifyBody {
   return { aud, rid, meter };
 }
 
-/** What verify is asked: the raw credential, the Workers the seal is for, the request's id and meter. */
-interface CredentialVerifyParams extends Credential.VerifyBody {
+/**
+ * POST /verify's body at the Account: a front's, and `via`, the Worker that asked, when named (auth's
+ * service scope sets it from the caller's claim; absent, only a connector is refused).
+ */
+function parseAccountVerifyBody(body: unknown): Credential.AccountVerifyBody {
+  const parsed = parseVerifyBody(body);
+  const via: unknown = AccountOps.isRecord(body) ? body["via"] : undefined;
+  if (via === undefined) return parsed;
+  if (!isIssuerName(via)) throw invalid("via: the Worker that asked");
+  return { ...parsed, via };
+}
+
+/**
+ * What verify is asked: the raw credential, the Worker that asked, the Workers the seal is for, the
+ * request's id and meter.
+ */
+interface CredentialVerifyParams extends Credential.AccountVerifyBody {
   readonly credential: string;
   readonly now: number;
 }
@@ -354,14 +369,11 @@ async function mintSessionToken(
   return { token, expiresAt };
 }
 
-/** mcp's canonical URL: the one resource a connector token is for. */
-function mcpResource(env: Account.Context["env"]): string {
-  return env.PUBLIC_ORIGIN.replace(/\/+$/, "") + "/mcp";
-}
-
 /**
- * A connector's access token (`ghu_`, mcp's OAuth clients): the person it acts as, sealed for mcp
- * only, while its grant stands (connector-ops.ts standing). It acts as its person with their own
+ * A connector's access token (`ghu_`, mcp's OAuth clients): the person it acts as, while its grant
+ * stands (connector-ops.ts standing). Only mcp may verify one, and its seal names mcp among the
+ * Workers it is for; it carries the rest of mcp's aud, so repo and auth open it nested in mcp's
+ * service claim (lib's openClaims checks the nested seal's aud too). It acts as its person with their own
  * reach, as a session would, but under kind `connector`, so a route can tell. Refusals are the one 401.
  */
 async function verifyConnector(
@@ -373,8 +385,8 @@ async function verifyConnector(
     parsed === null ||
     parsed.kind !== "u" ||
     parsed.accountId !== context.entity.accountId ||
-    params.aud.length !== 1 ||
-    params.aud[0] !== "mcp"
+    params.via !== "mcp" ||
+    !params.aud.includes("mcp")
   )
     throw badCredentials();
   const hash = await Credential.hash(params.credential);
@@ -388,7 +400,7 @@ async function verifyConnector(
   const stands = ConnectorOps.standing(
     context,
     hash,
-    mcpResource(context.env),
+    ConnectorOps.mcpResource(context.env),
     params.now,
   );
   if (stands === undefined) throw badCredentials();
@@ -836,6 +848,7 @@ export {
   endSession,
   openSession,
   parseTokenBody,
+  parseAccountVerifyBody,
   parseVerifyBody,
   retain,
   revokeToken,

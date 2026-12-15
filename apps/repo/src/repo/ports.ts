@@ -10,8 +10,8 @@ import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as TenantTypes from "../tenant/tenant.ts";
 import type * as Directory from "./directory-port.ts";
 import type * as Inbox from "./inbox-port.ts";
-import { engineService } from "@githost/engine/client";
-import type { GrantScope } from "@githost/engine/contract";
+import { engineDomain, engineService } from "@githost/engine/client";
+import type { CodeAction, Granted, GrantScope } from "@githost/engine/contract";
 import { mintPacksGrant, mintRepoSeal } from "./mint.ts";
 import type * as Repo from "./repo.ts";
 import type * as Tenant from "./tenant-port.ts";
@@ -186,11 +186,6 @@ function directoryPort(env: Env): Directory.Port {
   };
 }
 
-/**
- * The engine, until EngineDomainClient and the pack grant's minting land (engine-client.ts): every
- * call answers a 503 refusal, so merge/compute records the pull as unknown and nothing reads as
- * mergeable.
- */
 /** A job grant for collection under `repo`'s own prefix: it reads and writes that prefix only. */
 async function collectAccess(
   env: Env,
@@ -223,16 +218,61 @@ function enginePort(env: Env): Engine.Port {
       );
       return deleted;
     },
-    code() {
-      // A refusal, not a throw: a throw would hold the drain's head through its retries for every
-      // pull opened. merge/compute records it as unavailable, which the gate reads as unknown.
-      return Promise.resolve({
-        ok: false,
-        status: 503,
-        message: "the engine isn't connected yet",
-      });
+    async putPack(granted, key, pack) {
+      await engineService.put(
+        { EngineService: env.EngineService },
+        { ...granted, key },
+        pack,
+      );
+    },
+    async code<T>(
+      granted: Granted,
+      action: CodeAction,
+      params: Engine.Params,
+    ): Promise<Engine.Answer<T>> {
+      const res = await engineDomain.code(
+        { EngineDomain: env.EngineDomain },
+        { ...granted, action, params: { ...params } },
+      );
+      if (res.kind !== "json")
+        throw new HttpError({
+          status: 502,
+          type: "engine",
+          message: `engine: ${action} answered a stream`,
+        });
+      return engineAnswer<T>(action, res.status, res.value);
     },
   };
+}
+
+/**
+ * The engine's JSON as an answer: a 2xx is the value; a 4xx its refusal, `{error}` (the gateway's
+ * codeJson, which read a missing error as "not found"); anything else a throw, which a queue retries.
+ */
+function engineAnswer<T>(
+  action: CodeAction,
+  status: number,
+  value: unknown,
+): Engine.Answer<T> {
+  // The engine's JSON, as the caller types it (the gateway's codeJson<T>): unchecked here.
+  if (status >= 200 && status < 300) return { ok: true, value: value as T };
+  const detail =
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? { ...value }
+      : {};
+  const error = "error" in detail ? detail.error : undefined;
+  if (status >= 400 && status < 500)
+    return {
+      ok: false,
+      status,
+      message: typeof error === "string" ? error : "not found",
+      detail,
+    };
+  throw new HttpError({
+    status: 502,
+    type: "engine",
+    message: `engine: ${action}: ${typeof error === "string" ? error : String(status)}`,
+  });
 }
 
 function portsFromEnv(env: Env): Repo.Ports {
