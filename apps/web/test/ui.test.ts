@@ -1766,6 +1766,80 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("a repository's General settings read and change its Repo object: about, visibility, delete", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: Record<string, string>) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    // atlas is the acceptance org's: editable, never deleted or made public here.
+    const atlas = await get("/acceptance/atlas/settings");
+    assert.match(atlas, /value="A CSV toolkit written by agents\."/);
+    assert.match(atlas, /<option value="main"/);
+    assert.match(atlas, /Acceptance repositories can.{1,6}t be deleted/);
+    assert.doesNotMatch(atlas, /Change visibility/);
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings", {
+          action: "about",
+          description: "CSV, by agents.",
+          default_branch: "main",
+        }),
+      ),
+      /done=Saved\./,
+    );
+    // A branch atlas doesn't have is refused before the edit.
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings", {
+          action: "about",
+          description: "",
+          default_branch: "nope",
+        }),
+      ),
+      /failed=nope isn't a branch of acceptance\/atlas: push it first\./,
+    );
+    // ada's own notes: visibility and delete, behind their confirmations.
+    const notes = await get("/ada/notes/settings");
+    assert.match(notes, /Change visibility/);
+    assert.match(notes, /Its name stays held for 90 days/);
+    assert.match(
+      where(await post("/ada/notes/settings", { action: "visibility" })),
+      /done=ada\/notes is now public\./,
+    );
+    assert.match(
+      where(
+        await post("/ada/notes/settings", {
+          action: "delete",
+          verify: "ada/note",
+        }),
+      ),
+      /confirm=delete&failed=Type ada\/notes exactly/,
+    );
+    assert.match(
+      where(
+        await post("/ada/notes/settings", {
+          action: "delete",
+          verify: "ada/notes",
+        }),
+      ),
+      /^\/repos\?done=ada\/notes is deleted\. Its name stays held for 90 days\./,
+    );
+  });
+
   void test("a repository's invitation page answers the viewer's agents' invitations on its owner's Tenant", async () => {
     const cookie = `githost_session=${SESSION}`;
     const page = await (
