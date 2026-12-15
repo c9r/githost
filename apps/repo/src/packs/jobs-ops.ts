@@ -71,6 +71,15 @@ function noteInsert(sql: SqlStorage, now: number): void {
   if (PacksSql.selectUnsettled(sql, REPACK_MAX_BYTES / 2))
     ReclaimOps.markReclaim(sql, now);
   else if (PacksSql.selectUnsettled(sql, 0)) ReclaimOps.noteReclaim(sql, now);
+  noteRepack(sql, now);
+}
+
+/**
+ * Mark a repack due when one is, and enqueue packs/repack only when the mark goes from unset to
+ * set: after an insert, and after a reclaim or index job ends, since packs/repack clears the mark
+ * and returns while such a job runs or a rewrite is under way.
+ */
+function noteRepack(sql: SqlStorage, now: number): void {
   if (repackPlan(ownPacks(sql), MAX_STREAM_PACKS, REPACK_MAX_BYTES) === null)
     return;
   if (PacksSql.markWork(sql, "repack", now))
@@ -83,15 +92,24 @@ function noteInsert(sql: SqlStorage, now: number): void {
 
 /**
  * packs/repack: start the planned merge as a Container job. The mark clears first, so a drop leaves
- * the next insert free to set it again. A start that fails ends its job and throws: the message's
- * retry plans again.
+ * the next insert, or the end of the job that stopped it, free to set it again. A start that fails
+ * ends its job and throws: the message's retry plans again.
+ *
+ * Not while a rewrite is under way (its collect record, kept from its first start until its swap or
+ * its drop, across every start again): a merge of its pack, or of one older, makes what it stored
+ * stale (staleOf), and a repository that repacks between its starts would never finish one. The
+ * gateway's repack holds off for the same span (reclaim_job).
  */
 async function repack(context: Repo.Context): Promise<void> {
   const { sql } = context;
   const now = Date.now();
   const started = context.storage.transactionSync(() => {
     PacksSql.clearWork(sql, "repack");
-    if (context.entity.state !== "live" || PacksSql.selectJobRunning(sql))
+    if (
+      context.entity.state !== "live" ||
+      PacksSql.selectJobRunning(sql) ||
+      PacksSql.selectCollect(sql) !== undefined
+    )
       return undefined;
     const packs = PacksSql.select(sql);
     const own = ownPacks(sql, packs);
@@ -192,6 +210,7 @@ function swap(context: Repo.Context, message: SwapMessage): void {
         refuse(context, job.jobId, "no report by its deadline", now);
         ReclaimOps.afterJob(sql, now);
         SearchOps.afterJob(sql, now);
+        if (job.kind !== "repack") noteRepack(sql, now);
       }
       return;
     }
@@ -225,9 +244,11 @@ function swap(context: Repo.Context, message: SwapMessage): void {
       )
         noteInsert(sql, now);
     } else swapRepack(context, job, result.value, now);
-    // A reclaim step or an index build that found this job running goes now.
+    // A reclaim step or an index build that found this job running goes now, and a repack that
+    // did (a repack's own swap marks the next, and its refusal waits for an insert).
     ReclaimOps.afterJob(sql, now);
     SearchOps.afterJob(sql, now);
+    if (job.kind !== "repack") noteRepack(sql, now);
   });
 }
 
@@ -282,8 +303,8 @@ function swapRepack(
 
 /**
  * End a job refused: its output, if it named one, is garbage (deleting a key never stored is
- * harmless). A refusal doesn't mark the next repack: the next pack insert does, so an engine that
- * keeps failing isn't asked again at once.
+ * harmless). A repack's refusal doesn't mark the next repack: the next pack insert does, so an
+ * engine that keeps failing isn't asked again at once.
  */
 function refuse(
   context: Repo.Context,
