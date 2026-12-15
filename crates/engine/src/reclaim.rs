@@ -35,6 +35,11 @@
 //!   in `packs` (the live list) is kept, and so is a file another key's marker names. The rewrite
 //!   jobs of the keys end here: their files go.
 //!
+//! - `POST /repos/<repo>/check` `{packs, roots, id}` → 202 while it runs, then `{objects, roots,
+//!   missing_total, complete, missing: [{id, root, is_root}]}`: a read-only connectivity check, a
+//!   job polled by `id` as a rewrite is, naming each object a root reaches that no pack holds
+//!   (`check`).
+//!
 //! Scan and rewrite need every listed pack on disk (ensure_packs). Memory is the reachable id set, about
 //! 40 B an object (a job keeps it on disk at 20 B an object until the forget), and the pass costs what `git rev-list --objects --all` does.
 
@@ -484,6 +489,147 @@ fn beyond(db: &gix::odb::Handle, roots: &[ObjectId], known: &HashSet<ObjectId>) 
     Ok(found)
 }
 
+/// `POST /repos/<repo>/check` `{packs, roots, id}`: a read-only connectivity check, run as a job
+/// the caller polls by `id` as it does a rewrite (202 while it runs, the call that starts it
+/// waiting START_WAIT first). It walks every object every root reaches, as `reachable` does, but
+/// never stops at a gap: each object a root reaches that no listed pack holds is named with the
+/// root it hangs from, the first CHECK_MISSING of them, and `missing_total` counts them all. A
+/// root that isn't stored is named too (`root: true`), as is everything below it that is. So the
+/// answer says, of a repository that lost objects, which ids to push back and from where.
+/// `complete` is false when more were missing than it names. It writes nothing but its own record.
+pub(crate) fn check(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Option<serde_json::Value>> {
+    let r: CheckReq = serde_json::from_slice(body)?;
+    if r.id.is_empty() || r.id.len() > 64 || !r.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err("invalid check request: id".into());
+    }
+    let base = cfg.data.join(repo).join("checks").join(&r.id);
+    let Some(running) = Running::take(&base) else {
+        return Ok(None);
+    };
+    if let Some(v) = check_finished(&base)? {
+        return Ok(Some(v));
+    }
+    let (done, ended) = std::sync::mpsc::channel();
+    {
+        let (cfg, repo, r, base) = (cfg.clone(), repo.to_owned(), r.clone(), base.clone());
+        std::thread::spawn(move || {
+            let out = (|| -> Res<serde_json::Value> {
+                let _using = ensure_packs(&cfg, &repo, &r.packs)?;
+                let db = odb(&cfg, &repo)?;
+                let t = std::time::Instant::now();
+                let v = walk_missing(&db, &r.roots)?;
+                eprintln!("check {repo}: {} objects, {} missing, in {:?}", v["objects"], v["missing_total"], t.elapsed());
+                Ok(v)
+            })();
+            match out {
+                Ok(v) => write_whole(&with_ext(&base, "json"), &serde_json::to_vec(&v).unwrap_or_default()).ok(),
+                Err(e) => {
+                    eprintln!("check {repo}: {e}");
+                    write_whole(&with_ext(&base, "error"), e.to_string().as_bytes()).ok()
+                }
+            };
+            drop(running);
+            done.send(()).ok();
+        });
+    }
+    if ended.recv_timeout(START_WAIT).is_err() {
+        return Ok(None);
+    }
+    let Some(_running) = Running::take(&base) else {
+        return Ok(None);
+    };
+    check_finished(&base)
+}
+
+#[derive(serde::Deserialize, Clone)]
+struct CheckReq {
+    packs: Vec<String>,
+    roots: Vec<String>,
+    /// The check's own name (letters, digits, `-`): a poll with it collects the same check.
+    id: String,
+}
+
+/// Missing objects a check names, at most.
+const CHECK_MISSING: usize = 1000;
+
+/// A check's answer, or its error once; None when it hasn't run.
+fn check_finished(base: &Path) -> Res<Option<serde_json::Value>> {
+    if let Ok(e) = std::fs::read_to_string(with_ext(base, "error")) {
+        std::fs::remove_file(with_ext(base, "error"))?;
+        return Err(e.into());
+    }
+    match std::fs::read(with_ext(base, "json")) {
+        Ok(b) => Ok(Some(serde_json::from_slice(&b)?)),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Every object `roots` reach, walked without stopping at a gap: `{objects, roots, missing_total,
+/// complete, missing: [{id, root, is_root}]}`. Blobs are checked by header, never read.
+fn walk_missing(db: &gix::odb::Handle, roots: &[String]) -> Res<serde_json::Value> {
+    use gix::objs::FindHeader;
+    let ids = parse_oids(roots);
+    let mut seen: HashSet<ObjectId> = HashSet::new();
+    let mut stack: Vec<(ObjectId, usize)> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+    let mut missing: Vec<serde_json::Value> = Vec::new();
+    let mut total = 0usize;
+    let mut buf = Vec::new();
+    let mut note = |id: &ObjectId, root: usize, missing: &mut Vec<serde_json::Value>| {
+        total += 1;
+        if missing.len() < CHECK_MISSING {
+            let r = ids[root];
+            missing.push(serde_json::json!({"id": id.to_string(), "root": r.to_string(), "is_root": *id == r}));
+        }
+    };
+    while let Some((id, root)) = stack.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(o) = db.try_find(&id, &mut buf)? else {
+            note(&id, root, &mut missing);
+            continue;
+        };
+        match o.kind {
+            Kind::Commit => {
+                let c = o.decode()?.into_commit().ok_or("bad commit")?;
+                stack.push((c.tree(), root));
+                stack.extend(c.parents().map(|p| (p, root)));
+            }
+            Kind::Tree => {
+                let t = o.decode()?.into_tree().ok_or("bad tree")?;
+                let mut blobs = Vec::new();
+                for e in &t.entries {
+                    if e.mode.is_commit() {
+                        continue;
+                    }
+                    if e.mode.is_tree() {
+                        stack.push((e.oid.to_owned(), root));
+                    } else {
+                        blobs.push(e.oid.to_owned());
+                    }
+                }
+                for b in blobs {
+                    if seen.insert(b) && db.try_header(&b)?.is_none() {
+                        note(&b, root, &mut missing);
+                    }
+                }
+            }
+            Kind::Tag => {
+                let t = o.decode()?.into_tag().ok_or("bad tag")?;
+                stack.push((t.target(), root));
+            }
+            Kind::Blob => {}
+        }
+    }
+    Ok(serde_json::json!({
+        "objects": seen.len(),
+        "roots": ids.len(),
+        "missing_total": total,
+        "complete": total <= CHECK_MISSING,
+        "missing": missing,
+    }))
+}
+
 /// Remove the jobs that rewrote `keys` (forget: their packs are gone, and so is anything to collect).
 fn drop_jobs(cfg: &Cfg, repo: &str, keys: &[String]) {
     let Ok(dir) = std::fs::read_dir(cfg.data.join(repo).join("rewrites")) else {
@@ -549,6 +695,63 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
         panic!("the rewrite never finished");
+    }
+
+    /// The read-only check names every object a root reaches that no listed pack holds, with the
+    /// root it hangs from, past the first gap: a lost blob under a commit, and a root not stored at
+    /// all. With the pack that holds the blob listed, it finds nothing.
+    #[test]
+    fn a_check_names_each_missing_object_with_its_root() {
+        let root = std::env::temp_dir().join(format!("check-job-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let (url, _seen) = crate::upload_tests::gateway();
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        let blob = |s: &str| git(&src, &["hash-object", "-w", "--stdin"], s);
+        let kept = blob("kept\n");
+        let lost = blob("lost\n");
+        let tree_a = git(&src, &["mktree"], &format!("100644 blob {kept}\tkept\n100644 blob {lost}\tlost\n"));
+        let a = git(&src, &["commit-tree", &tree_a, "-m", "a"], "");
+        let tree_b = git(&src, &["mktree"], &format!("100644 blob {kept}\tkept\n"));
+        let b = git(&src, &["commit-tree", &tree_b, "-p", &a, "-m", "b"], "");
+        let (repo, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        // Every object but `lost`, which the history still reaches through `a`.
+        pack(&cfg, repo, &src, &k("p"), &[&a, &tree_a, &kept, &b, &tree_b]);
+        let gone = "1".repeat(40);
+        let run = |id: &str, packs: &[&str]| {
+            let body = serde_json::to_vec(&serde_json::json!({"packs": packs.iter().map(|p| k(p)).collect::<Vec<_>>(), "roots": [b.clone(), gone.clone()], "id": id})).unwrap();
+            for _ in 0..400 {
+                if let Some(v) = check(&cfg, repo, &body).unwrap() {
+                    return v;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            panic!("the check never finished");
+        };
+        let out = run("c1", &["p"]);
+        assert_eq!(out["missing_total"], 2, "{out}");
+        assert_eq!(out["complete"], true);
+        let mut named: Vec<(String, String, bool)> = out["missing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| (m["id"].as_str().unwrap().to_owned(), m["root"].as_str().unwrap().to_owned(), m["is_root"].as_bool().unwrap()))
+            .collect();
+        named.sort();
+        let mut want = vec![(gone.clone(), gone.clone(), true), (lost.clone(), b.clone(), false)];
+        want.sort();
+        assert_eq!(named, want);
+        assert_eq!(run("c1", &["p"]), out, "a poll with its id collects the same answer");
+
+        // The blob's pack listed: only the root never stored is missing.
+        pack(&cfg, repo, &src, &k("q"), &[&lost]);
+        let out = run("c2", &["p", "q"]);
+        assert_eq!(out["missing_total"], 1, "{out}");
+        assert_eq!(out["missing"][0]["id"], gone.as_str());
+        assert!(check(&cfg, repo, br#"{"packs":[],"roots":[],"id":"../x"}"#).is_err(), "an id is a name, never a path");
+        std::fs::remove_dir_all(&root).ok();
     }
 
     /// The dogfood threw away four rewrites in five (843 MB each, minutes of work) because a push
