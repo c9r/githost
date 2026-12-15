@@ -250,6 +250,8 @@ class AccountDomain extends DurableObject<Env> {
         return await TreeDomain.postRestore(access);
       case "POST /retire":
         return await TreeDomain.postRetire(access, request);
+      case "PUT /creator":
+        return await TreeDomain.putCreator(access, request);
       case "POST /tree/rechain":
         return await TreeDomain.postRechain(access, request);
       case "POST /tree/children":

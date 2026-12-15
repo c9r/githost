@@ -300,15 +300,16 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "tree")],
     subrequests: 6,
     summary:
-      "At a child whose creator retired (auth acting for that creator): it moves up to {to, chain}, while its creator is still the caller; a repeat once moved is a no-op (204). Its owner's list hears from its own `tree/step`.",
+      "At a child, auth acting for its creator: it moves up to {to, chain} when that creator retired, or takes its creator's new chain when the creator was adopted or moved (to: the creator itself); a repeat is a no-op (204). Its owner's list hears, and its own agents' chains follow, from its own `tree/step`.",
   },
   {
     aspect: "tree",
     method: "PUT",
     path: "/creator",
-    accepts: [principal],
-    subrequests: 1,
-    summary: "Adopt an agent: its owner, or an org owner (whichMembers).",
+    accepts: [principal, service(FRONTS, "agents")],
+    subrequests: 3,
+    summary:
+      "Adopt an agent (main's POST /users/:login/adopt): a person, its person owner or an owner of its organization (whichMembers, 1), on a full credential, becomes its creator, heading its chain. Never a retired agent (409). The adopter's Account records the child first (1); the old creator drops it (1, best effort). Its home and owner's list hear on its own queue.",
   },
   {
     aspect: "agents",

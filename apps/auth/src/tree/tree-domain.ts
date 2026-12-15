@@ -42,6 +42,15 @@ async function postRechain(
   return new Response(null, { status: 204 });
 }
 
+/** PUT /creator: adopt the agent (TreeOps.adopt). */
+async function putCreator(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = TreeOps.parseCreator(await AccountOps.readJson(request));
+  return AccountOps.json(await TreeOps.adopt(access, body, Date.now()));
+}
+
 const invalidChild = (): HttpError =>
   new HttpError({
     status: 422,
@@ -80,6 +89,7 @@ function deleteChild(access: Account.ContextAccess, id: string): Response {
 }
 
 export {
+  putCreator,
   deleteChild,
   postChild,
   postRechain,
