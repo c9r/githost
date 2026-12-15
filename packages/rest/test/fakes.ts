@@ -972,6 +972,13 @@ function collabHandler(calls: CollabCall[]): Handler {
     const ciAnswer = ci(method, url.pathname, asked);
     if (ciAnswer !== undefined) return ciAnswer;
     const pull = COLLAB_FIXTURES.anAgentOpensAPull.answer;
+    // A repository's refs by prefix: every repository's `patch` branch is at f…f; no other branch.
+    if (method === "GET" && url.pathname === "/refs") {
+      const prefix = url.searchParams.get("prefix") ?? "";
+      return prefix === "refs/heads/patch"
+        ? { items: [{ name: prefix, oid: "f".repeat(40) }], next: null }
+        : { items: [], next: null };
+    }
     if (method === "POST" && url.pathname === "/pulls") return pull;
     if (method === "GET" && url.pathname === "/pulls")
       return {
