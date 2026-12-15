@@ -110,6 +110,10 @@ async function routeReleases(
       );
     case "GET /releases/latest":
       return json(await ReleasesOps.getRelease(access, { kind: "latest" }));
+    case "GET /releases/tags":
+      return json(
+        await ReleasesOps.releasesOfTags(access, url.searchParams.getAll("tag")),
+      );
     case "GET /releases/tags/:tag":
       return json(
         await ReleasesOps.getRelease(access, {

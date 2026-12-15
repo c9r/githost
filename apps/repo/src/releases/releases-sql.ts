@@ -156,6 +156,26 @@ function selectReleaseRowByTag(
     .toArray()[0];
 }
 
+/** The published releases of `tags` (at most MAX_TAGS_ASKED, each by the unique tag index). */
+function selectOfTags(
+  sql: SqlStorage,
+  tags: readonly string[],
+): Releases.OfTag[] {
+  return sql
+    .exec<{
+      readonly tag: string;
+      readonly releaseId: number;
+      readonly name: string | null;
+      readonly prerelease: number;
+    }>(
+      "SELECT tag, release_id AS releaseId, name, prerelease FROM releases " +
+        "WHERE draft = 0 AND tag IN (SELECT value FROM json_each(?))",
+      JSON.stringify(tags),
+    )
+    .toArray()
+    .map((r) => ({ ...r, prerelease: r.prerelease !== 0 }));
+}
+
 /** The newest published release that isn't a draft or a prerelease. */
 function selectLatestRow(sql: SqlStorage): ReleaseRow | undefined {
   return sql
@@ -505,6 +525,7 @@ export {
   selectRelease as select,
   selectReleaseRow as selectRow,
   selectReleaseRowByTag as selectRowByTag,
+  selectOfTags as ofTags,
   listReleases as list,
   insertRelease as insert,
   updateRelease as update,
