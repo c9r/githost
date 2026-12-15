@@ -1155,6 +1155,23 @@ function insertMentions(
 
 // ---- comments ----
 
+/** An item's live comments' bodies, oldest first, at most `limit`: what its search text is made of. */
+function selectCommentBodies(
+  sql: SqlStorage,
+  number: number,
+  limit: number,
+): string[] {
+  return sql
+    .exec<{ readonly body: string }>(
+      "SELECT body FROM issue_comments WHERE number = ? AND deleted_at IS NULL " +
+        "ORDER BY comment_id LIMIT ?",
+      number,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.body);
+}
+
 type CommentInsert = Issues.CommentDef & {
   readonly authorRelation: Issues.AuthorRelation;
   readonly createdAt: Repo.Millis;
@@ -1751,6 +1768,7 @@ export {
   moveFileNumber,
   insertIssue as insert,
   updateIssue as update,
+  selectCommentBodies,
   selectIssueRow as selectRow,
   selectIssue as select,
   selectIssues as list,

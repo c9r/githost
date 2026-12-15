@@ -85,6 +85,8 @@ async function routeRecord(
       return json(
         RecordOps.summary(access, projectParam(url), {
           owner: allowed.role === "admin",
+          accountId: allowed.subject.accountId,
+          login: allowed.subject.login,
         }),
       );
     case "GET /record/files":

@@ -250,7 +250,11 @@ describe("record: keeping the index", () => {
           after: "",
           limit: 30,
         }),
-        summary: RecordOps.summary(access, "", { owner: true }),
+        summary: RecordOps.summary(access, "", {
+          owner: true,
+          accountId: 1,
+          login: "octo",
+        }),
       };
     });
     expect(out.armed).toEqual([
@@ -1663,11 +1667,122 @@ describe("record: the summary a page reads", () => {
       const access = withEngine(plain, scripted([answer], []));
       push(access, ZERO, A, T0);
       await RecordOps.compute(access, T0 + 1_500);
+      // Index rows as a pass leaves them: decisions under a and a/b, and issues assigned to mona.
+      const row = (
+        path: string,
+        project: string,
+        kind: "decision" | "issue",
+        front: Record<string, string | string[]>,
+        at: number,
+        more: { decided?: number; feedback?: boolean } = {},
+      ): void => {
+        access.context.sql.exec(
+          "INSERT INTO record_files (path, project, kind, title, front, state, body, body_truncated, " +
+            "added_sha, added_at, added_by, changed_sha, changed_at, changed_by, decided_sha, decided_at, decided_by, " +
+            "feedback_sha, feedback_at, feedback_by, built_from) " +
+            "VALUES (?, ?, ?, ?, ?, ?, '', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          path,
+          project,
+          kind,
+          path,
+          JSON.stringify(front),
+          typeof front["state"] === "string" ? front["state"] : null,
+          A,
+          at,
+          JSON.stringify({ accountId: 2, name: "Mona" }),
+          A,
+          at,
+          JSON.stringify({ accountId: 2, name: "Mona" }),
+          more.decided === undefined ? null : A,
+          more.decided ?? null,
+          more.decided === undefined
+            ? null
+            : JSON.stringify({ accountId: 1, name: "Octo" }),
+          more.feedback === true ? B : null,
+          more.feedback === true ? at : null,
+          more.feedback === true
+            ? JSON.stringify({ accountId: 1, name: "Octo" })
+            : null,
+          A,
+        );
+      };
+      row(
+        "a/record/decisions/width.md",
+        "a",
+        "decision",
+        { for: ["@Octo"] },
+        T0 + 3,
+      );
+      row(
+        "a/record/decisions/nobody.md",
+        "a",
+        "decision",
+        { decided: "" },
+        T0 + 2,
+      );
+      row("a/b/record/decisions/fonts.md", "a/b", "decision", {}, T0 + 1, {
+        feedback: true,
+      });
+      row(
+        "a/record/decisions/done.md",
+        "a",
+        "decision",
+        { decided: ["yes"] },
+        T0,
+        { decided: T0 + 9 },
+      );
+      row(
+        "a/issues/wrap.md",
+        "a",
+        "issue",
+        { assignees: ["@MONA"], state: "doing" },
+        T0 + 5,
+      );
+      row(
+        "a/issues/shipped.md",
+        "a",
+        "issue",
+        { assignees: "mona", state: "done" },
+        T0 + 6,
+      );
+      row(
+        "a/b/issues/kern.md",
+        "a/b",
+        "issue",
+        { assignees: ["octo"] },
+        T0 + 7,
+      );
       return {
-        root: RecordOps.summary(access, "", { owner: true }),
-        rootReader: RecordOps.summary(access, "", { owner: false }),
-        a: RecordOps.summary(access, "a", { owner: true }),
-        b: RecordOps.summary(access, "a/b", { owner: true }),
+        root: RecordOps.summary(access, "", {
+          owner: true,
+          accountId: 1,
+          login: "octo",
+        }),
+        mona: RecordOps.summary(access, "", {
+          owner: false,
+          accountId: 2,
+          login: "mona",
+        }),
+        anonymous: RecordOps.summary(access, "a/b", {
+          owner: false,
+          accountId: null,
+          login: null,
+        }),
+        rootReader: RecordOps.summary(access, "", {
+          owner: false,
+          accountId: 2,
+          login: "mona",
+        }),
+        a: RecordOps.summary(access, "a", {
+          owner: true,
+          accountId: 1,
+          login: "octo",
+        }),
+        b: RecordOps.summary(access, "a/b", {
+          owner: true,
+          accountId: 1,
+          login: "octo",
+        }),
       };
     });
     expect(out.root.branches).toMatchObject([
@@ -1702,5 +1817,37 @@ describe("record: the summary a page reads", () => {
     expect(out.b.projectActivity).toHaveLength(15);
     expect(out.b.activityMore).toBe(false);
     expect(out.b.project?.below).toBe(0);
+    // Decisions: three open (newest first), one decided; the issues key is the default's.
+    const paths = (ds: readonly { readonly path: string }[] | undefined) =>
+      ds?.map((d) => d.path);
+    expect(paths(out.root.decisions?.open)).toEqual([
+      "a/record/decisions/width.md",
+      "a/record/decisions/nobody.md",
+      "a/b/record/decisions/fonts.md",
+    ]);
+    expect(out.root.decisions?.openTotal).toBe(3);
+    expect(paths(out.root.decisions?.decided)).toEqual([
+      "a/record/decisions/done.md",
+    ]);
+    expect(out.root.decisions?.decided[0]?.decision.decided?.at).toBe(T0 + 9);
+    expect(out.root.decisions?.decidedMore).toBe(false);
+    // octo is named by one, and administers the repository for the two that name nobody.
+    expect(paths(out.root.decisions?.forYou)).toEqual([
+      "a/record/decisions/width.md",
+      "a/record/decisions/nobody.md",
+      "a/b/record/decisions/fonts.md",
+    ]);
+    // mona asked them all; only fonts has feedback.
+    expect(paths(out.mona.decisions?.forYou)).toEqual([
+      "a/b/record/decisions/fonts.md",
+    ]);
+    expect(paths(out.b.decisions?.open)).toEqual([
+      "a/b/record/decisions/fonts.md",
+    ]);
+    // Assigned: open ones only, the viewer's, under the page.
+    expect(paths(out.mona.issues?.forYou)).toEqual(["a/issues/wrap.md"]);
+    expect(paths(out.root.issues?.forYou)).toEqual(["a/b/issues/kern.md"]);
+    expect(out.anonymous.issues).toEqual({ forYou: [], forYouMore: false });
+    expect(out.anonymous.decisions?.forYou).toEqual([]);
   });
 });

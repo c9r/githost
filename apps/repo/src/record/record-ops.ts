@@ -904,6 +904,101 @@ function reachOf(stored: string | null): {
   return reach.length > 0 ? { reach } : {};
 }
 
+/** A decision file's facts, as the summary and the file read both give them. */
+function factsOf(r: RecordSql.ListedRow): Record_.DecisionFacts {
+  return {
+    oid: r.oid,
+    decided: signedOf(r.decided_sha, r.decided_at, r.decided_by),
+    known: r.known !== 0,
+    feedback: signedOf(r.feedback_sha, r.feedback_at, r.feedback_by),
+  };
+}
+
+function decisionOf(r: RecordSql.ListedRow): Record_.Decision {
+  return { ...fileOf(r), decision: factsOf(r) };
+}
+
+/** A front value as a list: a string is one item. */
+function valuesOf(
+  v: string | readonly string[] | undefined,
+): readonly string[] {
+  return v === undefined ? [] : typeof v === "string" ? [v] : v;
+}
+
+/** `login` as `for:` and `assignees:` name it: case aside, an "@" allowed. */
+function namesLogin(name: string, login: string): boolean {
+  return name.replace(/^@/, "").toLowerCase() === login.toLowerCase();
+}
+
+/**
+ * An open decision waits on `viewer` when `for:` names them (or names nobody and they administer
+ * the repository), or they asked it and someone has left feedback since.
+ */
+function waitsOn(d: Record_.Decision, viewer: Record_.Viewer): boolean {
+  const asked = valuesOf(d.front["for"]);
+  const named =
+    asked.length === 0
+      ? viewer.owner
+      : viewer.login !== null &&
+        asked.some(
+          (name) => viewer.login !== null && namesLogin(name, viewer.login),
+        );
+  const asker = d.added?.author.accountId ?? null;
+  return (
+    named ||
+    (d.decision.feedback !== null &&
+      asker !== null &&
+      asker === viewer.accountId)
+  );
+}
+
+/** A page's decisions (Record_.Decisions): two pages of rows and a count, under `project`. */
+function decisionsOf(
+  sql: SqlStorage,
+  project: string,
+  viewer: Record_.Viewer,
+): Record_.Decisions {
+  const open = RecordSql.selectDecisions(
+    sql,
+    project,
+    true,
+    Record_.DECISIONS_OPEN,
+  ).map(decisionOf);
+  const decided = RecordSql.selectDecisions(
+    sql,
+    project,
+    false,
+    Record_.DECISIONS_DECIDED + 1,
+  ).map(decisionOf);
+  return {
+    open,
+    openTotal: RecordSql.countOpenDecisions(sql, project),
+    forYou: open.filter((d) => waitsOn(d, viewer)),
+    decided: decided.slice(0, Record_.DECISIONS_DECIDED),
+    decidedMore: decided.length > Record_.DECISIONS_DECIDED,
+  };
+}
+
+/** The viewer's open issues under `project` (Record_.Issues); none for an anonymous viewer. */
+function assignedOf(
+  sql: SqlStorage,
+  project: string,
+  viewer: Record_.Viewer,
+): Record_.Issues {
+  if (viewer.login === null) return { forYou: [], forYouMore: false };
+  const rows = RecordSql.selectAssigned(
+    sql,
+    project,
+    viewer.login,
+    Record_.CLOSED_STATE,
+    Record_.ASSIGNED + 1,
+  );
+  return {
+    forYou: rows.slice(0, Record_.ASSIGNED).map(fileOf),
+    forYouMore: rows.length > Record_.ASSIGNED,
+  };
+}
+
 function fullOf(r: RecordSql.ListedRow): Record_.FileFull {
   return {
     ...fileOf(r),
@@ -964,6 +1059,7 @@ function summary(
     Record_.PAGE_PROJECTS,
   );
   const root = project === "";
+  const config = stored?.config ?? NO_CONFIG;
   const within = (p: string | null): boolean =>
     root || p === project || (p?.startsWith(project + "/") ?? false);
   const branches = root ? (stored?.branches ?? []) : [];
@@ -978,7 +1074,7 @@ function summary(
   return {
     pending: row === undefined,
     computedAt: row?.computed_at ?? null,
-    config: stored?.config ?? NO_CONFIG,
+    config,
     ref: stored?.ref ?? null,
     builtFrom: stored?.builtFrom ?? null,
     configError: stored?.configError ?? null,
@@ -1002,6 +1098,9 @@ function summary(
     projectsTotal: children.total,
     projectActivity: projectActivity.slice(0, Record_.PAGE_ACTIVITY),
     activityMore: projectActivity.length > Record_.PAGE_ACTIVITY,
+    decisions:
+      config.decisions === null ? null : decisionsOf(sql, project, viewer),
+    issues: config.issues === null ? null : assignedOf(sql, project, viewer),
   };
 }
 
@@ -1040,15 +1139,7 @@ function conversation(
       : [];
   return {
     file: fullOf(r),
-    decision:
-      r.kind === "decision"
-        ? {
-            oid: r.oid,
-            decided: signedOf(r.decided_sha, r.decided_at, r.decided_by),
-            known: r.known !== 0,
-            feedback: signedOf(r.feedback_sha, r.feedback_at, r.feedback_by),
-          }
-        : null,
+    decision: r.kind === "decision" ? factsOf(r) : null,
     comments: comments.slice(0, Record_.PAGE_COMMENTS).map(fullOf),
     commentsMore: comments.length > Record_.PAGE_COMMENTS,
     history: r.kind === "issue" ? RecordSql.selectHistory(sql, path) : [],
