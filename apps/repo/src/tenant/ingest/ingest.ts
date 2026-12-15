@@ -23,7 +23,8 @@ interface StreamEventBase {
   readonly at: number;
 }
 
-// Account's facts (design/account.md: created, renamed, profile, deleted, plan; keyed by id).
+// Account's facts (design/account.md and system-design.md's stream: created, renamed, profile,
+// deleted, plan, revoked, retired; keyed by id).
 
 interface AccountCreatedEvent extends StreamEventBase {
   readonly type: "account/created";
@@ -59,12 +60,26 @@ interface AccountPlanEvent extends StreamEventBase {
   readonly limits: Usage.Limits;
 }
 
+/** An agent's credentials revoked. Applied as a no-op for now, never refused. */
+interface AccountRevokedEvent extends StreamEventBase {
+  readonly type: "account/revoked";
+  readonly accountId: number;
+}
+
+/** An agent retired (retire's hand-back follows). Applied as a no-op for now, never refused. */
+interface AccountRetiredEvent extends StreamEventBase {
+  readonly type: "account/retired";
+  readonly accountId: number;
+}
+
 type AccountEvent =
   | AccountCreatedEvent
   | AccountRenamedEvent
   | AccountProfileEvent
   | AccountDeletedEvent
-  | AccountPlanEvent;
+  | AccountPlanEvent
+  | AccountRevokedEvent
+  | AccountRetiredEvent;
 
 // A repository's facts (plat-actors' Repo stream; the types Tenant applies).
 
@@ -155,6 +170,8 @@ export type {
   AccountProfileEvent,
   AccountDeletedEvent,
   AccountPlanEvent,
+  AccountRevokedEvent,
+  AccountRetiredEvent,
   RepoEvent,
   RepoCreatedEvent,
   RepoRenamedEvent,
