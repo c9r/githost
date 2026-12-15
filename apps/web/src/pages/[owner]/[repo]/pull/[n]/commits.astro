@@ -42,7 +42,7 @@ const data = await load(Astro, async () => {
   const head = stored.head.oid;
   const w = await moreWindow(
     (page) =>
-      code.pullCommits(name, { base, head, page }).then((r) => {
+      code.pullCommits(name, { base, head, page, pull: num }).then((r) => {
         // Paged within the listed 250; the true count says how many there are (the cut line).
         brought = r.total;
         const last = Math.max(1, Math.ceil(r.listed / PER));
