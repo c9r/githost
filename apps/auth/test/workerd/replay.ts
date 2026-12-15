@@ -22,6 +22,8 @@ import {
   type Token as FixtureToken,
 } from "../fixtures/fixture.ts";
 
+import type { Sent } from "./worker.ts";
+
 declare module "vitest" {
   export interface ProvidedContext {
     /** This run's signing rings, by issuer, and auth's principal ring. */
@@ -35,6 +37,17 @@ declare module "vitest" {
       repo: string;
     };
   }
+}
+
+/** What a fake of repo's Domains was sent, in order (worker.ts). */
+async function sentTo(
+  namespace: DurableObjectNamespace,
+  name: string,
+): Promise<Sent[]> {
+  return await runInDurableObject(
+    namespace.getByName(name),
+    async (_instance, state) => (await state.storage.get<Sent[]>("sent")) ?? [],
+  );
 }
 
 /** The world's accounts as their constructions make them. */
@@ -63,6 +76,13 @@ const WORLD: Readonly<Record<FixtureAccount, Account.CreateBody>> = {
     type: "Bot",
     name: "helper",
     ownerId: ACCOUNTS.person,
+    grant: {
+      scopes: { contents: "read" },
+      repos: "all",
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    },
   },
   org: {
     accountId: ACCOUNTS.org,
@@ -444,6 +464,7 @@ export {
   rawToken,
   resetWorld,
   send,
+  sentTo,
   serviceSeal,
   stubOf,
 };

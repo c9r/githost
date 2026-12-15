@@ -232,7 +232,7 @@ const narrowGrant = {
   caller: { kind: "seal", as: "person", token: "session" },
   body: { grant: narrowed },
   status: 200,
-  answer: { grant: narrowed, version: 2 },
+  answer: { grant: narrowed, version: 1 },
   match: ["grant", "version"],
 } satisfies Fixture<Agents.GrantBody, Agents.GrantView>;
 
@@ -252,7 +252,61 @@ const widenGrant = {
   match: ["type"],
 } satisfies Fixture<Agents.GrantBody, Agents.GrantView>;
 
+const treeNear = {
+  name: "an agent's tree, to its person owner: its chain, and its grant because the owner is near",
+  method: "GET",
+  route: "/tree",
+  path: "/tree",
+  account: "agent",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: {
+    accountId: ACCOUNTS.agent,
+    creatorId: ACCOUNTS.person,
+    chain: [ACCOUNTS.person],
+    retiredAt: null,
+    cascade: null,
+    stopped: null,
+    grant: {
+      grant: {
+        scopes: { contents: "read" },
+        repos: "all",
+        refs: null,
+        paths: null,
+        expiresAt: null,
+      },
+      version: 0,
+    },
+    narrowed: [],
+    narrowedMore: false,
+  },
+  match: ["accountId", "creatorId", "chain", "grant", "narrowed"],
+} satisfies Fixture<null, Agents.Tree>;
+
+const treeFar = {
+  name: "an agent's tree, to someone not near: no grant and no narrowings",
+  method: "GET",
+  route: "/tree",
+  path: "/tree",
+  account: "agent",
+  caller: { kind: "seal", as: "stranger", token: "session" },
+  body: null,
+  status: 200,
+  answer: {
+    accountId: ACCOUNTS.agent,
+    creatorId: ACCOUNTS.person,
+    chain: [ACCOUNTS.person],
+    retiredAt: null,
+    cascade: null,
+    stopped: null,
+  },
+  match: ["accountId", "creatorId", "chain", "grant", "narrowed"],
+} satisfies Fixture<null, Agents.Tree>;
+
 const AGENTS_FIXTURES = {
+  treeNear,
+  treeFar,
   narrowGrant,
   widenGrant,
   create,

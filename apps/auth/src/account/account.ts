@@ -6,6 +6,7 @@
 // This file holds the aspect's entity types, the wire types of its routes (the contract its callers
 // code against) and the Domain's Context.
 
+import type * as Agents from "../agents/agents.ts";
 import type {
   DurableObjectStorage,
   SqlStorage,
@@ -101,6 +102,8 @@ type AccountCreateBody =
       readonly type: "Bot";
       readonly name: string;
       readonly ownerId: number;
+      /** The agent's grant (null: unrestricted), delivered to its home at version 0. */
+      readonly grant: Agents.Grant | null;
     };
 
 /** PATCH /: the fields a profile change may name; an absent one is unchanged. */
