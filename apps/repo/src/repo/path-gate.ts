@@ -15,13 +15,17 @@ interface PathScope {
   readonly except?: boolean;
 }
 
+/** What judges pushes: an admin's to change, or a path grant's that names it. */
+const HOOKS_PATH = ".githost/register.ts";
+
 /**
  * A job's limit: as GitHub's GITHUB_TOKEN, it can't create or change a workflow, whatever its
- * `permissions`, so a run can't leave behind a workflow that outlives it.
+ * `permissions`, so a run can't leave behind a workflow that outlives it. Nor, ours, the hooks that
+ * judge pushes, on any branch.
  */
 const JOB_SCOPE: PathScope = {
   source: "a workflow's GITHUB_TOKEN",
-  paths: [".github/workflows/"],
+  paths: [".github/workflows/", HOOKS_PATH],
   except: true,
 };
 
@@ -54,9 +58,6 @@ interface PathRefusal {
 
 type PathAnswer = { readonly ok: true } | PathRefusal;
 
-/** What judges pushes: an admin's to change, or a path grant's that names it. */
-const HOOKS_PATH = ".githost/register.ts";
-
 /**
  * Whether every changed path lies inside every scope; the first refusal names the path and the scope.
  * `complete` false: the list was capped, so a path-limited writer fails closed.
@@ -76,7 +77,7 @@ function pathsAllowed(
           status: 403,
           reason:
             sc.except === true
-              ? `${sc.source} can't create or change files in ${sc.paths.join(", ")}; this changes ${p}`
+              ? `${sc.source} can't create or change ${sc.paths.join(" or ")}; this changes ${p}`
               : `${sc.source} allows writing ${sc.paths.join(", ")} only; this changes ${p}`,
           path: p,
           source: sc.source,

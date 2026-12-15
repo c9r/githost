@@ -23,30 +23,34 @@ describe("pathGate: a CI job", () => {
         ok: false,
         path: CI,
         reason:
-          "a workflow's GITHUB_TOKEN can't create or change files in .github/workflows/; this changes " +
+          "a workflow's GITHUB_TOKEN can't create or change .github/workflows/ or .githost/register.ts; this changes " +
           CI,
       });
     }
   });
 
-  it("isn't given the hooks by its limit", () => {
+  it("may not change the hooks, on any branch", () => {
     const gate = pathGate([JOB_SCOPE], "write", toDefault, false);
     expect(gate.hooksGranted).toBe(false);
-    expect(gate.check(MAIN, [HOOKS_PATH], true)).toMatchObject({
-      ok: false,
-      path: HOOKS_PATH,
-    });
+    for (const ref of [MAIN, "refs/heads/topic"])
+      expect(gate.check(ref, [HOOKS_PATH], true)).toMatchObject({
+        ok: false,
+        path: HOOKS_PATH,
+      });
   });
 
   it("reaches the engine as what may not change, apart from what may", () => {
     expect(engineScopes([])).toBeNull();
     expect(engineScopes([JOB_SCOPE])).toEqual({
       s: [],
-      n: [".github/workflows/"],
+      n: [".github/workflows/", ".githost/register.ts"],
     });
     expect(
       engineScopes([{ source: "this token", paths: ["docs/"] }, JOB_SCOPE]),
-    ).toEqual({ s: [["docs/"]], n: [".github/workflows/"] });
+    ).toEqual({
+      s: [["docs/"]],
+      n: [".github/workflows/", ".githost/register.ts"],
+    });
   });
 });
 

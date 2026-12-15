@@ -123,15 +123,19 @@ pub struct Want {
 }
 
 /// Which refs are checked: every branch or tag created or updated (`refs/heads/*`, `refs/tags/*`,
-/// deletions aside). A tag counts because it can hold commits no branch has, and CI runs what a
+/// deletions aside), and every proposal (`refs/for/*`). A tag counts because it can hold commits no branch has, and CI runs what a
 /// pushed tag holds. A tag compares with the default branch, as a branch does.
-/// `refs/for/*` proposals aren't: what a pull request changes is checked when it's merged.
+/// A proposal is never refused for what it changes (that's checked when it's merged), but CI gives one
+/// that reaches outside the scopes no secrets.
 pub fn wants(commands: &[(String, String, String)], head: Option<(&str, ObjectId)>) -> Vec<Want> {
     let zero = |s: &str| s.bytes().all(|b| b == b'0');
     commands
         .iter()
         .filter(|(name, _, new)| {
-            (name.starts_with("refs/heads/") || name.starts_with("refs/tags/")) && !zero(new)
+            ["refs/heads/", "refs/tags/", "refs/for/"]
+                .iter()
+                .any(|p| name.starts_with(p))
+                && !zero(new)
         })
         .filter_map(|(name, old, new)| {
             let new = ObjectId::from_hex(new.as_bytes()).ok()?;
@@ -162,6 +166,16 @@ pub struct RefCheck {
     /// Couldn't tell (out of budget, too many paths, an object unreadable): the gateway refuses.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unknown: bool,
+    /// Something outside the scopes didn't count because the merge base has it too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub excused: Option<Excused>,
+}
+
+/// What a check took the merge base's word for: the base, and the first path (sorted).
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Excused {
+    pub base: String,
+    pub path: String,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -186,7 +200,7 @@ pub fn check(db: impl Find + Copy, spec: &Spec, wants: Vec<Want>) -> Vec<RefChec
                 };
             }
             match one(db, spec, &w, &mut trees, &mut commits) {
-                Some(mut paths) => {
+                Some((mut paths, excused)) => {
                     paths.sort();
                     let count = paths.len();
                     paths.truncate(REPORT);
@@ -195,6 +209,7 @@ pub fn check(db: impl Find + Copy, spec: &Spec, wants: Vec<Want>) -> Vec<RefChec
                         outside: paths,
                         count,
                         unknown: false,
+                        excused,
                     }
                 }
                 None => RefCheck {
@@ -207,14 +222,14 @@ pub fn check(db: impl Find + Copy, spec: &Spec, wants: Vec<Want>) -> Vec<RefChec
         .collect()
 }
 
-/// The ref's paths outside the scopes; None: unknown.
+/// The ref's paths outside the scopes, and what its merge base excused of them; None: unknown.
 fn one(
     db: impl Find + Copy,
     spec: &Spec,
     w: &Want,
     trees: &mut usize,
     commits: &mut usize,
-) -> Option<Vec<String>> {
+) -> Option<(Vec<String>, Option<Excused>)> {
     let mut walk = Walk {
         db,
         budget: trees,
@@ -238,26 +253,30 @@ fn one(
     walk.diff(&mut BString::default(), Some(new), against)?;
     let candidates = walk.out;
     if candidates.is_empty() {
-        return Some(candidates);
+        return Some((candidates, None));
     }
     // A branch: what its merge base with the default branch already had isn't the writer's change.
     let Some(default) = w.default else {
-        return Some(candidates);
+        return Some((candidates, None));
     };
     let Some(base) = merge_base(db, tip, default, commits)? else {
-        return Some(candidates);
+        return Some((candidates, None));
     };
     let base_tree = walk_root(db, base)?;
     let new_tree = new;
     let mut out = Vec::new();
+    let mut excused: Option<String> = None;
     for p in candidates {
         let at_new = entry_at(db, new_tree, p.as_bytes(), walk.budget)?;
         let at_base = entry_at(db, base_tree, p.as_bytes(), walk.budget)?;
         if at_new != at_base {
             out.push(p);
+        } else if excused.as_ref().is_none_or(|e| p < *e) {
+            excused = Some(p);
         }
     }
-    Some(out)
+    let base = base.to_string();
+    Some((out, excused.map(|path| Excused { base, path })))
 }
 
 /// The object `id` names once its tags are followed (at most TAGS of them); None: unreadable.
@@ -456,6 +475,7 @@ mod tests {
                 .iter()
                 .map(|s| s.iter().map(|e| (*e).to_owned()).collect())
                 .collect(),
+            ..Default::default()
         }
     }
     fn run(r: &Repo, s: &Spec, wants: Vec<Want>) -> Vec<RefCheck> {
@@ -533,6 +553,10 @@ mod tests {
             got[0],
             RefCheck {
                 name: "refs/heads/work".into(),
+                excused: Some(Excused {
+                    base: main1.to_string(),
+                    path: "projects/billing/plan.md".into()
+                }),
                 ..Default::default()
             },
             "main merged in (and main moved on since) is never the worker's"
@@ -549,7 +573,7 @@ mod tests {
         assert_eq!(got[0].outside, ["projects/billing/plan.md"]);
         assert_eq!(got[0].count, 1);
         // A new branch from base, inside its scope: nothing outside.
-        let _ = (base, main1);
+        let _ = base;
         let got = run(
             &r,
             &s,
@@ -645,6 +669,7 @@ mod tests {
             [
                 ("refs/heads/main", false),
                 ("refs/heads/work", true),
+                ("refs/for/main", true),
                 ("refs/tags/v1", true)
             ]
         );
@@ -693,6 +718,48 @@ mod tests {
         );
         assert!(got[0].outside.is_empty() && !got[0].unknown, "{got:?}");
         assert_eq!(got[1].outside, [".github/workflows/new.yml"]);
+    }
+
+    #[test]
+    fn what_only_the_merge_base_excuses_is_said_with_the_base() {
+        let r = Repo::new("pathgrant-excused");
+        r.write("docs/a", "1");
+        let root = c(&r, "root");
+        // One push of two commits: a workflow, then the workflow gone and the docs changed.
+        r.write(".github/workflows/ci.yml", "steal");
+        let middle = c(&r, "adds a workflow");
+        std::fs::remove_file(r.dir.join(".github/workflows/ci.yml")).unwrap();
+        r.write("docs/a", "2");
+        let tip = c(&r, "takes it out again");
+        let s = spec(&[&["docs/"]]);
+        let got = run(
+            &r,
+            &s,
+            vec![
+                want("refs/heads/main", Some(root), tip, None),
+                want("refs/heads/x", None, middle, Some(tip)),
+                want("refs/for/main", None, middle, Some(tip)),
+                want("refs/heads/y", None, root, Some(tip)),
+            ],
+        );
+        assert!(
+            got[0].outside.is_empty() && got[0].excused.is_none(),
+            "{got:?}"
+        );
+        for g in &got[1..3] {
+            assert!(g.outside.is_empty() && !g.unknown, "{got:?}");
+            assert_eq!(
+                g.excused,
+                Some(Excused {
+                    base: middle.to_string(),
+                    path: ".github/workflows/ci.yml".into()
+                })
+            );
+        }
+        assert!(
+            got[3].excused.is_none(),
+            "the same as the tip outside: {got:?}"
+        );
     }
 
     #[test]

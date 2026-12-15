@@ -14,6 +14,7 @@ import * as RecordOps from "../record/record-ops.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import { recordedSession } from "../provenance/session.ts";
+import * as ReclaimOps from "../packs/reclaim-ops.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import { pusherOf } from "../repo/acting.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
@@ -154,6 +155,38 @@ const notKept = (): never => {
 };
 
 /**
+ * Remove kept tip `seq` for good, by an administrator of the repository: gone from the list now, and
+ * reclaim is due now. Its commits are served by SHA until reclaim has rewritten the packs holding
+ * them, and after that only if something else reaches them. `name` guards against another tip's seq.
+ */
+async function removeKept(
+  access: Repo.ContextAccess,
+  seq: number,
+  name: string | undefined,
+  now: number,
+): Promise<void> {
+  await can(access, "members:admin");
+  const { sql, storage } = access.context;
+  storage.transactionSync(() => {
+    const kept = RefsSql.selectKept(sql, seq);
+    if (kept === undefined || (name !== undefined && keptName(kept) !== name))
+      return notKept();
+    RefsSql.deleteKept(sql, seq);
+    ReclaimOps.markReclaim(sql, now);
+  });
+}
+
+/** Remove every tip kept so far, as removeKept, a page at a time from the queue. → how many. */
+async function removeAllKept(
+  access: Repo.ContextAccess,
+  now: number,
+): Promise<number> {
+  await can(access, "members:admin");
+  const { sql, storage } = access.context;
+  return storage.transactionSync(() => RefsSql.askExpireKept(sql, now, now));
+}
+
+/**
  * Put kept tip `seq` back at its ref, or at `restore.ref`. To its own ref it replaces whatever is
  * there (force); to another ref, that ref must not exist (422). 409 when the ref moved between the
  * check and the write.
@@ -196,6 +229,20 @@ async function restoreKept(
       message: `${target} already exists: restore to a new ref, or to ${kept.ref}`,
     });
   if (current?.oid === kept.oid) return { ref: target, oid: kept.oid };
+  // A path-limited writer undoes nobody's changes, so it restores only to a new ref, and only what
+  // a branch or a tag has held here, as a push of a new branch there would be.
+  if (answer.paths.limited) {
+    const was = RefsSql.wasTip(context.sql, kept.peeled ?? kept.oid);
+    if (current !== undefined || !was.ok)
+      throw new HttpError({
+        status: 403,
+        type: "forbidden",
+        message:
+          current === undefined && !was.ok
+            ? was.why
+            : "your writes are limited to some paths, so restore this tip to a new ref",
+      });
+  }
   // Judged by the push hooks as a push of the kept tip would be (main's restore).
   const hooks = await judged(access, {
     ref: target,
@@ -203,8 +250,7 @@ async function restoreKept(
     new: kept.oid,
     admin: answer.role === "admin",
     hooksGranted: answer.paths.hooksGranted,
-    adminOnly:
-      "a restore checks no path grants: putting back a tip whose .githost/ differs is an admin's",
+    adminOnly: "putting back a tip whose .githost/ differs is an admin's",
   });
   const claims = decidingClaims(access.claims);
   const subject = answer.subject;
@@ -247,6 +293,7 @@ async function restoreKept(
         session,
         chain: subject.chain,
         login: subject.login,
+        accepted: true,
       },
       now,
       true,
@@ -558,5 +605,7 @@ export {
   deleteMergedHead,
   deleteRef,
   recordPushed,
+  removeAllKept,
+  removeKept,
   restoreKept,
 };

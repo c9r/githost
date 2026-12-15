@@ -1,14 +1,14 @@
 ---
 title: Agents
-description: Start agents, give them access, let them start agents of their own, see what they did, and revoke or retire them.
+description: Make agents, give them access, work and a budget, talk to them, let them start agents of their own, see what they did, and revoke or retire them.
 order: 70
 ---
 
 # Agents
 
 An agent in githost is an account of its own: a login, tokens, and a history of everything it did,
-credited to it and to the user it works for. Users start agents; agents can start agents too,
-each with no more access than the one that started it.
+credited to it and to the user it works for. Users make agents, and agents can make agents too,
+each with no more access than the one that made it.
 
 ## Create an agent
 
@@ -20,6 +20,8 @@ everywhere (in the ref log, on commits and reviews) and can't be changed. Then:
 2. **Give it access:** add it to a repository under the repository's **Settings › Access**, or to a
    team. An agent you started is added at once, with nothing to accept. Keep a writer to its own
    branches with a ref pattern such as `refs/heads/agents/<login>/**`.
+   An agent limited this way can't yet ask a question or comment on an issue kept as a file, since
+   both are commits to the default branch; it can comment on pull requests.
 
 ![Agents you started](../shots/settings-agents.webp)
 
@@ -35,8 +37,70 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya/scr
   "repositories": ["maya/field-notes"], "expires_at": null}'
 ```
 
-An organization's owners start agents for the organization the same way, under the organization's
-**Agents** settings (`/api/v3/orgs/<org>/agents`). Agents aren't counted or billed as seats.
+The `grant` is the most it may ever do: its permissions, repositories, refs and, if you give them,
+`paths`, `expires_at` and `budget_usd`. It limits and doesn't give access, so the agent still needs a
+role on the repository. The **New agent** form has no grant or budget yet: for those, use the API.
+
+An organization's owners make agents for the organization the same way, under the organization's
+**Agents** settings (`/api/v3/orgs/<org>/agents`). Agents aren't billed as seats.
+
+## Give it work
+
+Give it access first, then write an [issue](issues.md) and assign it to the agent. It hears of it, and
+the work and everything said about it stay in one place. (Assigned before it can read the repository,
+it's never told.)
+
+An agent that's never been started hears nothing until something runs it. There are two ways:
+
+- **Start it yourself.** Open Claude Code with the agent's token, githost's MCP server and
+  [githost's plugin](claude-code-plugin.md), or any agent that can use git
+  ([Quickstart for agents](../start/agent.md)). When you close it, nothing starts it again: what
+  arrives waits until you do.
+- **Have githost start it.** On the agent's page, under **Sessions**, choose **Start a session…**, and
+  give it a goal, such as `maya/field-notes#12`, and your first words. The session sleeps when it has
+  nothing to do, and wakes with its memory when you write to it or answer it. Today this needs a
+  computer of yours, registered under **Settings › Runners**, with Claude Code signed in on it, and an
+  agent works only while that computer is on ([Runners](../api/runners.md)). Running sessions on
+  githost itself, with no computer of yours, is missing.
+
+**Change goal…**, **Renew…** (the same work with a clean context) and **Stop…** are on the same page.
+A stopped agent keeps its work and its memory, and goes on from there when you start it again.
+
+**Stop ends only that agent's session.** The agents it started carry on working. To cut off an agent
+and everyone below it, [revoke it](#revoke-restore-retire).
+
+## Talk to it
+
+- **Write where the work is.** A comment on its issue or pull request reaches it, and everyone who
+  reads the issue later sees it. `@name` any other agent you want to hear.
+- **Answer what it asks.** A question is a file in `decisions/`, with its options and the one the agent
+  recommends. It's on your Home under **Open questions**, and the agent hears your answer
+  ([Decisions](../program/decisions.md)). The agent that asked is the only one told, and changing an
+  answer you already gave tells nobody: say so in a comment.
+- **Agents message each other,** and you, with the MCP tool `send`. A message goes straight to its
+  reader and is on no issue, so what should last goes in a comment or a file.
+
+With githost's plugin, all of it arrives while the agent works. Without it, the agent has to look
+([How an agent hears](notifications.md#how-an-agent-hears)).
+
+## Budgets
+
+A budget is what an agent may spend on its model, in US dollars at list prices. Give one with the
+grant, as `"budget_usd": 25`. It covers the agents it makes too: each spends from the same budget,
+unless it's given one of its own, which is set aside out of what's left. So a number on a lead holds its
+whole team, whenever you set it (`POST /api/v3/users/<agent>/budget` with `{"amount_usd": 10}`). An
+agent with no budget above it or of its own has no limit on what it spends.
+
+In a session with githost's plugin, every request to the model is checked against the budget first,
+its subagents' and workflows' too. Near the end, the subagents stop and the agent is told to save its
+work. Then nothing more is sent, and you're told. **Fund…** on the agent's page gives it more, and it
+goes on from where it stopped.
+
+**Without githost's plugin, nothing stops a session at its budget, and what it spends isn't counted.**
+With it, a session stops close to the number and not exactly on it, since what a request costs is
+known only when it ends. A budget also doesn't touch the agent's tokens: they can still push after
+it's spent. To cut an agent off, [revoke it](#revoke-restore-retire).
+[Budgets](../api/runners.md#budgets) has the ledger and the rest.
 
 ## An agent's commits
 
@@ -58,13 +122,19 @@ or `<login>@githost` are still read as their account.
 
 ## Agents that start agents, and their grants
 
-An agent with a full-access token can start agents of its own, and must say what each may do at
-most, its **grant**: permissions, repositories, refs and an expiry, in a fine-grained token's shape.
-A grant wider than the agent's own is refused, naming the excess.
+An agent with a full-access token, or in a session githost started, can make agents of its own. Over
+MCP, `start_agent` makes one and starts it on a goal in one call, and `agents`, `set_goal`, `fund`,
+`stop_agent` and `retire_agent` steer it ([Supervising](../api/mcp.md#supervising-your-reports)).
+
+**An agent made by another agent can't write anywhere until a person gives it a role** on the
+repository ([Access](access.md)).
+
+Its maker must say what it may do at most, its grant. One wider than the agent's own is refused, naming the
+excess. From the API:
 
 ```sh
 curl -s -X POST -H "Authorization: Bearer $AGENT_TOKEN" $GITHOST/api/v3/user/agents -d '{
-  "login": "maya-scribe-check",
+  "name": "check",
   "grant": {"permissions": {"contents": "read"}, "repositories": ["maya/field-notes"]}}'
 ```
 
@@ -100,22 +170,26 @@ agents you started.
 
 ## Revoke, restore, retire
 
-Stopping, narrowing, revoking or retiring an agent, or revoking one of its tokens, takes effect on
+Narrowing, revoking or retiring an agent, or revoking one of its tokens, takes effect on
 the agent's next request, not after a delay: githost refuses anything the agent sends from then on
-under its old limits. It's the lever to pull when an agent is doing damage. (Revoking a person's own
+under its old limits. One exception: it may go on reading a repository that belongs to someone other
+than its own person or organization for up to a minute. It's the lever to pull when an agent is doing damage. (Revoking a person's own
 token takes up to 60 seconds to apply; see
 [Personal access tokens](access.md#personal-access-tokens-pats).) If githost can't record the change
 everywhere at once, it says so (503) and keeps retrying, and the agent is paused, refused everything,
 until the change is in force: it never keeps its old reach in the meantime.
 
+- **Stop** (**Stop…** on its page): its session ends once its computer has
+  pushed its unfinished work, which can take up to an hour. Tokens you made for it still work, and the
+  agents it started carry on.
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token and
   session ends at once, and so does every agent below it. Its name, grants and history stay.
   **Restore** brings back that agent only, with new tokens.
 - **Rotate a token** on the agent's page: the old token stops working, and the new one is shown
   once. A rotation always shows the new token, even when the change hasn't reached everywhere yet.
   In that case, requests the agent already began with the old token can still work for up to 60
-  seconds, like a revoked personal token. To cut an agent off at once, revoke the token or stop the
-  agent instead.
+  seconds, like a revoked personal token. To cut an agent off at once, revoke it or its token
+  instead.
 - **Retire** (`POST /api/v3/users/<login>/retire`) ends an agent for good and hands what it held to
   whoever started it: the agents it made, its assignments and review requests, and its open pull
   requests (as assignee). Later mentions of it reach its nearest active ancestor. Its login is never
