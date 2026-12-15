@@ -1,15 +1,11 @@
 import type { APIRoute } from "astro";
 import { HttpError } from "@githost/lib/http-error";
-import * as InboxClient from "@githost/repo/inbox";
+import * as WatchesClient from "@githost/repo/watches-client";
 import { formText } from "../../../lib/form";
 import { repoParam } from "../../../lib/format";
-import { gap } from "../../../lib/gaps";
-import { onInbox } from "../../../lib/inbox/read";
+import { onRepo } from "../../../lib/repo/collab";
 import { readRepo } from "../../../lib/repo/read";
 import { backPath, findWatch, watchId } from "../../../lib/watch";
-
-/** How many of the viewer's watches Unwatch looks through (one page of the Inbox's). */
-const WATCHES_READ = 100;
 
 /**
  * Watch or Unwatch, from the button on a file, folder, project or board page: `glob` is what the
@@ -19,7 +15,7 @@ const WATCHES_READ = 100;
  * as `watch_error` for the page to say.
  *
  * Calls: the repository (2, its id); then Watch's put (1), or Unwatch's read of the viewer's
- * watches (1) and its put or delete (1). At most 4.
+ * watches there (1) and its put or delete (1), each the repository's. At most 4.
  */
 export const POST: APIRoute = async ({ params, request, locals, redirect }) => {
   const form = await request.formData();
@@ -48,35 +44,21 @@ export const POST: APIRoute = async ({ params, request, locals, redirect }) => {
     const repo = await readRepo(s, name);
     if (repo.moved)
       return to("The repository has moved: watch it from its new page.");
-    const inbox = <T>(
-      what: string,
-      call: (access: InboxClient.DomainAccess) => Promise<T>,
-    ) => onInbox(s, what, call);
+    // Watches are the repository's: it keeps them, rings them, and gives the Inbox its copy.
     const put = (id: string, paths: readonly string[], at: string | null) =>
-      inbox("inbox watch", (a) =>
-        InboxClient.putWatch(a, { accountId }, id, {
-          repoId: repo.repoId,
-          ref: at,
-          paths,
-        }),
+      onRepo(s, "repo watch", (a) =>
+        WatchesClient.putWatch(a, repo.repoId, id, { ref: at, paths }),
       );
     if (act === "watch") {
       await put(watchId(glob, on), [glob], on ?? null);
       return to();
     }
-    // The viewer's watches here, from the first page of all of theirs: past it, one isn't found
-    // until the Inbox reads watches by repository (watches).
-    const page = await inbox("inbox watches", (a) =>
-      InboxClient.watches(
-        a,
-        { accountId },
-        { cursor: null, limit: WATCHES_READ },
-      ),
-    );
-    const here = gap(
-      "watches",
-      page.watches.filter((x) => x.repoId === repo.repoId),
-    );
+    // The viewer's watches here: the repository's own list of them (at most its cap).
+    const here = (
+      await onRepo(s, "repo watches", (a) =>
+        WatchesClient.listWatches(a, repo.repoId),
+      )
+    ).watches;
     const w = findWatch(
       here.map((x) => ({ id: x.watchId, paths: x.paths, ref: x.ref })),
       glob,
@@ -86,8 +68,8 @@ export const POST: APIRoute = async ({ params, request, locals, redirect }) => {
     if (w !== undefined) {
       const rest = w.paths.filter((p) => p !== glob && p !== `${glob}**`);
       if (rest.length === 0)
-        await inbox("inbox unwatch", (a) =>
-          InboxClient.deleteWatch(a, { accountId }, w.id),
+        await onRepo(s, "repo unwatch", (a) =>
+          WatchesClient.deleteWatch(a, repo.repoId, w.id),
         );
       else await put(w.id, rest, w.ref);
     }
