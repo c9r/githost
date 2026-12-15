@@ -13,7 +13,19 @@ import type * as Provenance from "./provenance.ts";
 type Via = "push" | "api" | "rebase" | "squash";
 
 /**
- * Attribute `oids` to the write that brought them in (its ref log row `seq`). The first one keeps
+ * The ref that carried each commit in: one ref for all of a write's commits, or the ref of each,
+ * by oid (a commit it doesn't name has none). Null: none known.
+ */
+type Carried = string | ReadonlyMap<string, string> | null;
+
+const refOf = (carried: Carried, oid: string): string | null =>
+  carried === null || typeof carried === "string"
+    ? carried
+    : (carried.get(oid) ?? null);
+
+/**
+ * Attribute `oids` to the write that brought them in (its ref log row `seq`) and the ref that
+ * carried each (`carried`). The first one keeps
  * a commit (pushed_by); a session is write-once, set by the first write that carried one, and lands
  * only on a commit this write records first or that its own pusher (the same account) recorded:
  * a pack can carry commits githost already has, and another writer can't attach "why" to someone
@@ -26,13 +38,14 @@ function recordCommits(
   seq: number,
   at: number,
   via: Via = "push",
+  carried: Carried = null,
 ): void {
   const act = ActsSql.put(sql, write.act);
   const by = Acts.actorOf(write.act);
   for (const oid of new Set(oids))
     sql.exec(
-      "INSERT INTO commit_pushes (oid, agent_id, login, seq, at, kind, owner_id, chain, session, session_via) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "INSERT INTO commit_pushes (oid, agent_id, login, seq, at, kind, owner_id, chain, session, session_via, ref) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (oid) DO UPDATE SET session = excluded.session, session_via = excluded.session_via " +
         "WHERE commit_pushes.session IS NULL AND excluded.session IS NOT NULL " +
         "AND commit_pushes.agent_id IS NOT NULL AND commit_pushes.agent_id = excluded.agent_id",
@@ -44,6 +57,7 @@ function recordCommits(
       at,
       write.session,
       write.session === null ? null : via,
+      refOf(carried, oid),
     );
 }
 
@@ -58,6 +72,7 @@ function recordRewrites(
   write: Refs.Write,
   seq: number,
   at: number,
+  ref: string | null = null,
 ): void {
   const act = ActsSql.put(sql, write.act);
   const by = Acts.actorOf(write.act);
@@ -68,8 +83,8 @@ function recordRewrites(
   for (const [old, neu] of pairs) {
     const session = sessions.get(old)?.session ?? null;
     sql.exec(
-      "INSERT OR IGNORE INTO commit_pushes (oid, agent_id, login, seq, at, kind, owner_id, chain, session, session_via, origin) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT OR IGNORE INTO commit_pushes (oid, agent_id, owner_id, act, seq, at, session, session_via, origin, ref) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       neu,
       by?.accountId ?? null,
       by?.ownerId ?? null,
@@ -79,6 +94,7 @@ function recordRewrites(
       session,
       session === null ? null : "rebase",
       old,
+      ref,
     );
   }
 }
@@ -93,6 +109,8 @@ interface CommitPush {
   readonly session: string | null;
   readonly sessionVia: Via | null;
   readonly origin: string | null;
+  /** The ref that carried it in (refs/heads/main), or null when that isn't known. */
+  readonly ref: string | null;
   readonly at: number;
   readonly seq: number;
 }
@@ -105,6 +123,7 @@ type CommitPushRow = {
   readonly session: string | null;
   readonly sessionVia: Via | null;
   readonly origin: string | null;
+  readonly ref: string | null;
   readonly at: number;
   readonly seq: number;
 };
@@ -129,7 +148,7 @@ function selectCommitPushes(
     sql
       .exec<CommitPushRow>(
         "SELECT oid, agent_id AS agentId, login, kind, owner_id AS ownerId, chain, session, " +
-          "session_via AS sessionVia, origin, at, seq FROM commit_pushes " +
+          "session_via AS sessionVia, origin, ref, at, seq FROM commit_pushes " +
           "WHERE oid IN (SELECT value FROM json_each(?))",
         JSON.stringify([...new Set(oids)]),
       )
@@ -193,7 +212,7 @@ function attachSessions(
   return { ok: true, session, via: "api", commits: oids };
 }
 
-export type { CommitPush, Via };
+export type { Carried, CommitPush, Via };
 /** Sessions a pull request keeps, the newest (the gateway's MAX_PULL_SESSIONS); its count, all. */
 const MAX_PULL_SESSIONS = 20;
 

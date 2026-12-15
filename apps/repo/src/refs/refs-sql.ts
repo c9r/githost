@@ -12,6 +12,7 @@ import migration0004 from "../../migrations/refs/0004-ref-targets.sql";
 import migration0005 from "../../migrations/refs/0005-commit-provenance.sql";
 import migration0006 from "../../migrations/refs/0006-pull-session-counts.sql";
 import migration0007 from "../../migrations/refs/0007-ref-facts.sql";
+import migration0008 from "../../migrations/refs/0008-commit-push-ref.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -38,6 +39,12 @@ const refsMigrations: readonly Migration[] = [
     sql: migration0006,
   },
   { aspect: "refs", version: 7, name: "ref-facts", sql: migration0007 },
+  {
+    aspect: "refs",
+    version: 8,
+    name: "commit-push-ref",
+    sql: migration0008,
+  },
 ];
 
 /** The merge queue's own branches: rebuilt as the queue moves, never anyone's work to restore. */

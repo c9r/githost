@@ -1582,6 +1582,23 @@ void describe("server rendering", () => {
     );
     assert.doesNotMatch(page, /queued by/);
     assert.equal((await get("docs")).status, 404);
+    // The queued pull's own page reads its entry from GET /pulls/:n: its place, linked to the queue.
+    const ownHtml = await (
+      await fetch(`${base}/acceptance/atlas/pull/2`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    const own = ownHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    assert.match(own, /In the merge queue · 1st in line for main/);
+    // Its merge box agrees: queued, not built yet, and ada (who queued it) may take it out.
+    assert.match(own, /Queued: 1st in line for main/);
+    assert.match(own, /Not built yet Built with the ones ahead of it\./);
+    assert.doesNotMatch(own, /Merge into main/);
+    assert.match(own, /Remove from queue/);
+    assert.match(
+      ownHtml,
+      /href="\/acceptance\/atlas\/queue\/main"[^>]*>[\s\S]*?View the main queue/,
+    );
   });
 
   void test("an issue file is repo's record conversation, and its forms commit against the blob the page showed", async () => {
@@ -1713,6 +1730,22 @@ void describe("server rendering", () => {
     assert.match(board, /Part of Quote-aware fields Backslash escapes/);
     assert.match(board, /Quote-aware fields Due Dec 20 1 of 2 done/);
     assert.match(board, /Add column/);
+    // An empty column still stands, saying so.
+    assert.match(
+      board,
+      /Review 0 Rename column Renames the column, as a commit by you\. Rename None/,
+    );
+    // A reader (builder-1 reads atlas) sees the board without its forms.
+    const read = text(
+      await (
+        await fetch(at, {
+          headers: { cookie: `githost_session=${AGENT_SESSION}` },
+        })
+      ).text(),
+    );
+    assert.match(read, /Quote-aware fields/);
+    assert.match(read, /reader/);
+    assert.doesNotMatch(read, /Add column|Move to top|Rename column/);
     const overview = text(await (await get("csv/overview")).text());
     assert.match(
       overview,
@@ -1750,8 +1783,8 @@ void describe("server rendering", () => {
       gone,
       /That card isn(?:'|’|&#39;)t on this board any more, so it wasn(?:'|’|&#39;)t moved\. Here(?:'|’|&#39;)s the board as it stands\./,
     );
-    const added = await send({ op: "add", value: "review" });
-    assert.equal(moved(added).get("added"), "review");
+    const added = await send({ op: "add", value: "blocked" });
+    assert.equal(moved(added).get("added"), "blocked");
     const renamed = moved(
       await send({ op: "rename", from: "todo", value: "backlog" }),
     );
