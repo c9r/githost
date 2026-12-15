@@ -649,6 +649,48 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("code pages date a commit by its committer date; its page says authored, committed and pushed apart", async () => {
+    // Add parse(): authored Dec 6 10:00, committed Dec 8 10:00, pushed Dec 8 11:00 (test/mock/repo.ts).
+    const [authored, committed, pushed] = [
+      "2026-12-06T10:00:00.000Z",
+      "2026-12-08T10:00:00.000Z",
+      "2026-12-08T11:00:00.000Z",
+    ];
+    const get = async (path: string) =>
+      (
+        await fetch(`${base}${path}`, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+    const history = await get("/acceptance/atlas/commits");
+    assert.match(history, /Commits on Dec 8, 2026/);
+    assert.ok(
+      history.includes(`datetime="${committed}"`),
+      "history dates by the commit",
+    );
+    assert.ok(
+      !history.includes(`datetime="${pushed}"`),
+      "history never dates by the push",
+    );
+    assert.ok(
+      !history.includes(`datetime="${authored}"`),
+      "nor by the author's date",
+    );
+    const page = await get(`/acceptance/atlas/commit/${"a0".repeat(20)}`);
+    assert.match(
+      page,
+      new RegExp(
+        `Authored by[\\s\\S]*?datetime="${authored}"[\\s\\S]*?committed[\\s\\S]*?datetime="${committed}"`,
+      ),
+    );
+    assert.match(
+      page,
+      new RegExp(
+        `Pushed by[\\s\\S]*?builder-1[\\s\\S]*?datetime="${pushed}"[\\s\\S]*?verified`,
+      ),
+    );
+  });
+
   void test("the inbox groups threads by repository, with messages apart, in a fixed number of calls", async () => {
     const res = await fetch(`${base}/notifications?view=all`, {
       headers: { cookie: `githost_session=${SESSION}` },
