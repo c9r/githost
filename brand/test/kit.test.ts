@@ -1,11 +1,12 @@
 // The brand kit: every upload file against its platform's rules (brand/kit.ts, quoted in brand/kit/README.md), the
 // README's table against the files, the product's served icons against their sizes, and the vector files against
-// the masters that make them. The bitmaps need Chrome to draw, so this checks them as files; `pnpm brand` remakes them.
+// the masters that make them. It checks the bitmaps as files; `pnpm brand` remakes them.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { PNG as PNGImage } from "pngjs";
 import { UPLOADS } from "../kit.ts";
 import { gCritter } from "../mark/g-critter.ts";
 import { favicon } from "../mark/icons.ts";
@@ -44,6 +45,15 @@ function uploadTable(): string[] {
 void test("every upload file meets its platform's rules", () => {
   for (const u of UPLOADS) {
     const { width, height } = png(u.file);
+    // The icon is opaque to every edge; the floating drawing is clear in its bottom corners, where nothing is drawn.
+    const { data } = PNGImage.sync.read(read(u.file));
+    const alphaAt = (x: number, y: number) => data[(y * width + x) * 4 + 3];
+    if (u.drawing === "icon")
+      for (let i = 3; i < data.length; i += 4)
+        assert.equal(data[i], 255, `${u.file}: a pixel that isn't opaque`);
+    else
+      for (const x of [0, width - 1])
+        assert.equal(alphaAt(x, height - 1), 0, `${u.file}: not transparent`);
     assert.deepEqual(
       { width, height },
       { width: u.width, height: u.height },
@@ -84,8 +94,10 @@ void test("the served icons are the sizes their tags and the manifest say", () =
     // LinkedIn: 5 MB).
     ["apps/web/public/social-card.png", 1200, 630],
   ];
-  for (const [file, width, height] of sizes)
-    assert.deepEqual(png(file), { width, height }, file);
+  for (const [file, width, height] of sizes) {
+    const p = png(file);
+    assert.deepEqual([p.width, p.height], [width, height], file);
+  }
   assert.ok(
     statSync(join(root, "apps/web/public/social-card.png")).size < 5_000_000,
   );

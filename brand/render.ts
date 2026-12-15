@@ -13,7 +13,7 @@
 //   apps/web/public/icon-maskable-512.png               the night ground, the critter inside the 80% safe zone
 //   apps/web/public/badge-96.png                        the body's silhouette, which Android tints
 //   apps/web/public/social-card.png                     1200 × 630, link previews
-//   brand/kit/*.png                                     the upload files, one per slot (brand/kit/README.md)
+//   brand/kit/*.png                                     the upload files, one per slot (brand/kit.ts)
 //
 // The bitmaps are drawn in Chrome, which is what shows them: the platform browser at $PROGRAM_BROWSER when set,
 // else the installed Google Chrome. The same Chrome gives the same bytes, so a rerun with no change to the masters
@@ -21,6 +21,7 @@
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Resvg } from "@resvg/resvg-js";
 import { chromium, type Page } from "playwright-core";
 import { gCritter, gSilhouette } from "./mark/g-critter.ts";
 import { favicon, safe } from "./mark/icons.ts";
@@ -121,13 +122,21 @@ const shots: {
     ),
     ...SOCIAL,
   },
-  ...UPLOADS.map((u) => ({
-    path: u.file,
-    html: safe(u.width),
-    width: u.width,
-    height: u.height,
-  })),
 ];
+
+// The upload files, in resvg: no browser, and each PNG is exactly what the vector says.
+for (const u of UPLOADS) {
+  const svg =
+    u.drawing === "icon"
+      ? gCritter("night", u.width, { ground: "square" })
+      : safe(u.width, false);
+  write(
+    u.file,
+    new Resvg(svg, { fitTo: { mode: "width", value: u.width } })
+      .render()
+      .asPng(),
+  );
+}
 
 const browser =
   process.env.PROGRAM_BROWSER !== undefined
