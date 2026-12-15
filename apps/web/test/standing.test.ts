@@ -77,7 +77,7 @@ const move = card("move", { rank: "1", column: "doing" });
 const docs = card("docs", { rank: "2" });
 const loose = card("loose");
 
-test("one order across the columns: by number, then path; a card without a number isn't in it", () => {
+void test("one order across the columns: by number, then path; a card without a number isn't in it", () => {
   const cards = [
     card("c", { rank: "10" }),
     loose,
@@ -91,7 +91,7 @@ test("one order across the columns: by number, then path; a card without a numbe
   );
 });
 
-test("the groups add up, and only an agent that names other work is counted on it", () => {
+void test("the groups add up, and only an agent that names other work is counted on it", () => {
   const { count } = stand(
     [move, docs, loose],
     [
@@ -112,7 +112,7 @@ test("the groups add up, and only an agent that names other work is counted on i
   });
 });
 
-test("a status from before the first card was put first says nothing about it, unless it names it", () => {
+void test("a status from before the first card was put first says nothing about it, unless it names it", () => {
   const { count } = stand(
     [move, docs],
     [
@@ -124,12 +124,12 @@ test("a status from before the first card was put first says nothing about it, u
     NOW - 60 * MIN,
   );
   assert.equal(count?.onFirst, 1);
-  assert.equal(count?.silent, 2);
-  assert.equal(count?.other, 1);
-  assert.equal(count?.unnamed, 0);
+  assert.equal(count.silent, 2);
+  assert.equal(count.other, 1);
+  assert.equal(count.unnamed, 0);
 });
 
-test("work on a piece of the first card is work on it, even when pieces name each other", () => {
+void test("work on a piece of the first card is work on it, even when pieces name each other", () => {
   const piece = card("piece", { parent: { path: "move" } });
   const deep = card("deep", { parent: { path: "piece" } });
   const x = card("x", { parent: { path: "y" } });
@@ -149,7 +149,7 @@ test("work on a piece of the first card is work on it, even when pieces name eac
   );
 });
 
-test("who is counted here: a status here, a card here, or something done here lately", () => {
+void test("who is counted here: a status here, a card here, or something done here lately", () => {
   const mine = card("mine", { rank: "3", assignees: ["a3"] });
   const s = stand(
     [move, mine],
@@ -169,7 +169,7 @@ test("who is counted here: a status here, a card here, or something done here la
     s.also.map((o) => o.agentId),
     [3],
   );
-  assert.equal(s.count?.otherOnBoard, false);
+  assert.equal(s.count.otherOnBoard, false);
   assert.deepEqual(
     s.quiet.map((a) => a.agentId),
     [5],
@@ -178,7 +178,7 @@ test("who is counted here: a status here, a card here, or something done here la
   assert.deepEqual(s.rows[1]?.assigned, ["a3"]);
 });
 
-test("a number names a card here, and the same number elsewhere doesn't", () => {
+void test("a number names a card here, and the same number elsewhere doesn't", () => {
   const n = card("n", { rank: "1", number: 7 });
   const s = stand(
     [n],
@@ -188,10 +188,10 @@ test("a number names a card here, and the same number elsewhere doesn't", () => 
     ],
   );
   assert.equal(s.count?.onFirst, 1);
-  assert.equal(s.count?.total, 1);
+  assert.equal(s.count.total, 1);
 });
 
-test("assumptions come in their card's order, then newest, each addressed by its place", () => {
+void test("assumptions come in their card's order, then newest, each addressed by its place", () => {
   const s = stand(
     [move, docs],
     [
@@ -213,14 +213,14 @@ test("assumptions come in their card's order, then newest, each addressed by its
   );
 });
 
-test("with no ranked card nothing was put first, so nothing is counted against it", () => {
+void test("with no ranked card nothing was put first, so nothing is counted against it", () => {
   const s = stand([loose], [agent(1, { issue: at("loose") })]);
   assert.equal(s.first, null);
   assert.equal(s.count, null);
   assert.equal(s.also[0]?.card?.path, "loose");
 });
 
-test("the first line's words", () => {
+void test("the first line's words", () => {
   const c = (x: Partial<Count>): Count => ({
     total: 0,
     onFirst: 0,
@@ -256,7 +256,7 @@ test("the first line's words", () => {
   assert.equal(say({ total: 1, onFirst: 1 }), "The one agent here is on it.");
 });
 
-test("who put a card first: the newest commit that set its rank, else who filed it, else nobody", () => {
+void test("who put a card first: the newest commit that set its rank, else who filed it, else nobody", () => {
   const by = (
     accountId: number,
     when: number,
@@ -279,7 +279,7 @@ test("who put a card first: the newest commit that set its rank, else who filed 
   assert.equal(putFirst("1", [by(2, 20, "4"), filed]), null);
 });
 
-test("two projects' own first cards are a tie, not somebody's choice; the root's order comes before both", () => {
+void test("two projects' own first cards are a tie, not somebody's choice; the root's order comes before both", () => {
   const maps = card("projects/maps/a", { rank: "1", project: "projects/maps" });
   const pay = card("projects/pay/b", { rank: "1", project: "projects/pay" });
   const root = card("z", { rank: "1" });
@@ -295,7 +295,7 @@ test("two projects' own first cards are a tie, not somebody's choice; the root's
   assert.deepEqual(s.tied, []);
 });
 
-test("a pull request shows what its author assumed opening it, and said about it since, and no more", () => {
+void test("a pull request shows what its author assumed opening it, and said about it since, and no more", () => {
   let id = 0;
   const said = (
     when: number,

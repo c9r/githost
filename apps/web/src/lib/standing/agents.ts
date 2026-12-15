@@ -42,8 +42,11 @@ async function onTenant<T>(
 
 /**
  * Each agent the viewer may read, of the repository's owner's and their own, with the newest thing
- * it said and when it last acted in `repoId`. The caller has read the repository as the viewer, so
- * they may know who acted there.
+ * it said and when it last acted in `repoId`.
+ *
+ * Call it only once the repository has been read as this viewer. Tenant answers for `repoId` without
+ * checking that they can read it, so the caller's read is the only check: standing.astro's repoPage
+ * returns its 404 before readStanding runs.
  */
 export async function agentsNow(
   s: Services,
