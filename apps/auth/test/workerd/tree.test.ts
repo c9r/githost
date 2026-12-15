@@ -252,6 +252,39 @@ describe("revoking and restoring an agent", () => {
     expect(made.status).toBe(201);
     const id = field(made.body, "agent", "accountId");
     if (typeof id !== "number") throw new Error("no agent");
+    // An agent the deployer made: its chain names the stranger above the deployer.
+    const helperMade = await call(
+      stubOf("org"),
+      "stranger",
+      "POST",
+      "/agents",
+      {
+        name: "helper",
+        displayName: null,
+        budget: null,
+        grant: null,
+      },
+    );
+    const helper = field(helperMade.body, "agent", "accountId");
+    if (typeof helper !== "number") throw new Error("no helper");
+    await runInDurableObject(agentStub(helper), (_i, state) => {
+      state.storage.sql
+        .exec(
+          "UPDATE AgentTree SET creatorId = ?, chain = ? WHERE accountId = ? RETURNING accountId",
+          id,
+          JSON.stringify([id, ACCOUNTS.stranger]),
+          helper,
+        )
+        .toArray();
+    });
+    await runInDurableObject(agentStub(id), (_i, state) => {
+      state.storage.sql
+        .exec(
+          "INSERT INTO TreeChild (childId, addedAt) VALUES (?, 0) RETURNING childId",
+          helper,
+        )
+        .toArray();
+    });
     // The stranger leaves the org; the agent they made is the org's to take back.
     await setMembers("org", ["person"], []);
     const adopt = (as: "person" | "stranger") =>
@@ -293,6 +326,10 @@ describe("revoking and restoring an agent", () => {
           .map((r) => r.childId),
       );
     expect(await children("person")).toContain(id);
+    // Its own agents' chains follow, from its queue: the stranger is in none of them now.
+    await settle(id);
+    const helperTree = await call(agentStub(helper), "person", "GET", "/tree");
+    expect(field(helperTree.body, "chain")).toEqual([id, ACCOUNTS.person]);
     expect(await children("stranger")).not.toContain(id);
     // A revoke cascading from the old creator no longer reaches it.
     const cascade = await agentStub(id).fetch("https://auth/revoke", {

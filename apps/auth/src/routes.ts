@@ -300,7 +300,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "tree")],
     subrequests: 6,
     summary:
-      "At a child whose creator retired (auth acting for that creator): it moves up to {to, chain}, while its creator is still the caller; a repeat once moved is a no-op (204). Its owner's list hears from its own `tree/step`.",
+      "At a child, auth acting for its creator: it moves up to {to, chain} when that creator retired, or takes its creator's new chain when the creator was adopted or moved (to: the creator itself); a repeat is a no-op (204). Its owner's list hears, and its own agents' chains follow, from its own `tree/step`.",
   },
   {
     aspect: "tree",

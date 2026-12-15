@@ -39,13 +39,17 @@ import * as TreeSql from "./tree-sql.ts";
 const CASCADE_PAGE = 8;
 /** Children moved up per tree/step: each is two calls (recorded at the creator, then rechained). */
 const MOVE_PAGE = 4;
+/** Children told a new chain per tree/step: one call each. */
+const RECHAIN_PAGE = 8;
 /** Repositories handed back per tree/step, after the Tenant's page (1). */
 const HAND_PAGE = 7;
 /**
  * What one tree/step may call: the listing (1) and one page of work, whichever runs: a revoke's
- * children (CASCADE_PAGE), a retirement's children (2 × MOVE_PAGE) or its repositories (1 + HAND_PAGE).
+ * children (CASCADE_PAGE), a retirement's children (2 × MOVE_PAGE) or its repositories (1 + HAND_PAGE),
+ * or children told a new chain (RECHAIN_PAGE).
  */
-const STEP_COST = 1 + Math.max(CASCADE_PAGE, 2 * MOVE_PAGE, 1 + HAND_PAGE);
+const STEP_COST =
+  1 + Math.max(CASCADE_PAGE, 2 * MOVE_PAGE, 1 + HAND_PAGE, RECHAIN_PAGE);
 /** A failed step tries again after this, doubling up to the cap. */
 const RETRY_BASE_MS = 2_000;
 const RETRY_CAP_MS = 5 * 60_000;
@@ -311,7 +315,11 @@ async function rechain(
   const tree = AgentsSql.selectTree(context.sql, context.entity.accountId);
   if (from === undefined || tree === undefined)
     throw forbidden("Only auth moves an agent up its tree");
-  if (tree.creatorId === body.to) return;
+  if (
+    tree.creatorId === body.to &&
+    JSON.stringify(tree.chain) === JSON.stringify(body.chain)
+  )
+    return;
   if (tree.creatorId !== from)
     throw forbidden("Only the agent's creator moves it up");
   context.storage.transactionSync(() => {
@@ -331,6 +339,8 @@ async function rechain(
     );
     StreamOps.scheduleDelivery(context, now, 0);
     TreeSql.markListed(context.sql, now);
+    // Its own agents' chains follow, a page per step, and theirs from them.
+    TreeSql.startRechain(context.sql);
     queueStep(context, now);
   });
 }
@@ -442,6 +452,7 @@ async function adopt(
     );
     StreamOps.scheduleDelivery(context, now, 0);
     TreeSql.markListed(context.sql, now);
+    TreeSql.startRechain(context.sql);
     queueStep(context, now);
   });
   if (was !== principal.id)
@@ -781,6 +792,62 @@ async function retirePage(
 }
 
 /**
+ * One page of this agent's children told its new chain (up to RECHAIN_PAGE), as auth acting for
+ * this agent, their creator: each heads it with this agent and starts its own children's page. The
+ * cursor stops before the first that failed; true after a failure.
+ */
+async function rechainPage(
+  context: Account.Context,
+  after: number,
+  gen: number,
+  rid: string,
+): Promise<boolean> {
+  const { sql, entity, env } = context;
+  const tree = AgentsSql.selectTree(sql, entity.accountId);
+  if (tree === undefined) {
+    TreeSql.advanceRechain(sql, gen, Number.MAX_SAFE_INTEGER);
+    return false;
+  }
+  const chain = [entity.accountId, ...tree.chain];
+  const children = TreeSql.pageChildren(sql, after, RECHAIN_PAGE);
+  const done = await Promise.all(
+    children.map(async (childId) => {
+      try {
+        await AgentsClient.rechainAgent(
+          {
+            AccountDomain: env.AccountDomain,
+            token: await claimFor(
+              context,
+              "tree",
+              "auth",
+              entity.accountId,
+              rid,
+            ),
+          },
+          { accountId: childId },
+          { to: entity.accountId, chain },
+        );
+        return true;
+      } catch (error) {
+        console.error("tree/step: rechaining child", childId, error);
+        return isFinal(error);
+      }
+    }),
+  );
+  let reached = after;
+  let failed = false;
+  for (const [i, id] of children.entries()) {
+    if (done[i] !== true) {
+      failed = true;
+      break;
+    }
+    reached = id;
+  }
+  TreeSql.advanceRechain(sql, gen, reached);
+  return failed;
+}
+
+/**
  * The tree/step message (must not be lost; never throws): the listing if it's owed (1), then one
  * page of work, its cursor stopping before the first that failed: a revoke's cascade (CASCADE_PAGE)
  * first, else a retirement's hand-back (retirePage). What's left queues the next step: at once
@@ -815,12 +882,21 @@ async function step(context: Account.Context): Promise<void> {
       reached++;
     }
     TreeSql.advanceCascade(sql, { after, gen: page.gen, reached });
-  }
+  } else if (!failed && state.rechainAfter !== null)
+    failed = await rechainPage(
+      context,
+      state.rechainAfter,
+      state.rechainGen,
+      rid,
+    );
   const now = Date.now();
   context.storage.transactionSync(() => {
     const next = TreeSql.selectState(sql);
     const owed =
-      next.listedDirty || next.cascadeAt !== null || next.retirePhase !== null;
+      next.listedDirty ||
+      next.cascadeAt !== null ||
+      next.retirePhase !== null ||
+      next.rechainAfter !== null;
     const attempt = failed ? next.attempt + 1 : 0;
     TreeSql.setQueued(sql, owed, attempt);
     if (!owed) return;
