@@ -31,6 +31,7 @@ import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as RefsSql from "../src/refs/refs-sql.ts";
 import { allows, type Answer as CanAnswer } from "../src/repo/can.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
 import { handleRepoService } from "../src/service.ts";
