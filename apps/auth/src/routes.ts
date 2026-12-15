@@ -148,6 +148,15 @@ const ACCOUNT_ROUTES: readonly AuthRoute[] = [
       "Revoke a token. An agent's: its grant version goes up and reaches its home Tenant (1) before this answers.",
   },
   {
+    aspect: "credential",
+    method: "POST",
+    path: "/tokens/:tokenId/rotate",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Rotate a token: a new one in its place, shown once, and the old one and every session it opened end. An agent's: its grant version reaches its home Tenant (1) first.",
+  },
+  {
     aspect: "ratelimit",
     method: "POST",
     path: "/rate/late",
@@ -224,6 +233,15 @@ const ACCOUNT_ROUTES: readonly AuthRoute[] = [
     subrequests: 1,
     summary:
       "Revoke this account and the agents it made: an agent's grant version reaches its home Tenant (1) before this answers; the `tree/revoke` saga carries the cascade, one child per run.",
+  },
+  {
+    aspect: "tree",
+    method: "POST",
+    path: "/restore",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its creator's chain or an administrator.",
   },
   {
     aspect: "tree",
@@ -386,6 +404,15 @@ const ACCOUNT_ROUTES: readonly AuthRoute[] = [
     accepts: [principal],
     subrequests: 1,
     summary: "Set or clear its guide: RunnerQueue's wake.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/wake",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Wake the agent's asleep session now (mayRun): RunnerQueue's wake. Renew is POST /session with `fresh`.",
   },
   {
     aspect: "session",
@@ -575,6 +602,15 @@ const ACCOUNT_ROUTES: readonly AuthRoute[] = [
     summary:
       "The account's notice: a plan limit near or reached, a failed payment.",
   },
+  {
+    aspect: "notice",
+    method: "GET",
+    path: "/notices",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "The account's notices, newest first, a page at a time (?before=&limit=).",
+  },
 ];
 
 /**
@@ -588,6 +624,7 @@ const NARROWING: readonly {
 }[] = [
   { method: "PUT", path: "/grant" },
   { method: "DELETE", path: "/tokens/:tokenId" },
+  { method: "POST", path: "/tokens/:tokenId/rotate" },
   { method: "DELETE", path: "/session" },
   { method: "POST", path: "/revoke" },
   { method: "POST", path: "/retire" },

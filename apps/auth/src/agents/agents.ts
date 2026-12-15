@@ -107,6 +107,12 @@ interface TreeChildBody {
   readonly childId: number;
 }
 
+/** POST /restore's answer: the agent, and its new token, shown once. */
+interface TreeRestored {
+  readonly agent: AgentsKey;
+  readonly token: Credential.TokenCreated;
+}
+
 /** POST /revoke's answer: the cascade is a saga; this says it started. */
 interface TreeRevoked {
   readonly accountId: number;
@@ -126,5 +132,6 @@ export type {
   TreeCreatorBody as CreatorBody,
   TreeChildBody as ChildBody,
   TreeRevoked as Revoked,
+  TreeRestored as Restored,
 };
 export { MAX_AGENTS };
