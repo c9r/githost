@@ -104,23 +104,22 @@ export function resourcesOf(r: GatewayResources): Resources {
   };
 }
 
-/** The sign-in settings as Worker vars (names agreed with sign-in: docs/selfhost/signin.md). */
-function signinVars(signin: SigninConfig = {}): Record<string, string> {
+/**
+ * The sign-in settings that aren't credentials, as Worker vars, for the providers that are on
+ * (docs/selfhost/signin.md). Client ids and secrets are secrets, from the secrets folder.
+ */
+function signinVars(
+  signin: SigninConfig = {},
+  on: ReadonlySet<string> = new Set(),
+): Record<string, string> {
   // The config file may leave a setting out or empty (""): both read as unset.
-  const github = signin.github?.clientId ?? "";
   const githubUrl = signin.github?.url ?? "";
-  const google = signin.google?.clientId ?? "";
-  const issuer = signin.oidc?.issuer ?? "";
-  const oidc = signin.oidc?.clientId ?? "";
   const oidcName = signin.oidc?.name ?? "";
   const v: Record<string, string> = {};
-  if (github !== "") v.AUTH_GITHUB_CLIENT_ID = github;
   // GitHub Enterprise Server's base URL; github.com when absent.
-  if (github !== "" && githubUrl !== "") v.AUTH_GITHUB_URL = githubUrl;
-  if (google !== "") v.AUTH_GOOGLE_CLIENT_ID = google;
-  if (issuer !== "" && oidc !== "") {
-    v.AUTH_OIDC_ISSUER = issuer;
-    v.AUTH_OIDC_CLIENT_ID = oidc;
+  if (on.has("github") && githubUrl !== "") v.AUTH_GITHUB_URL = githubUrl;
+  if (on.has("oidc")) {
+    v.AUTH_OIDC_ISSUER = signin.oidc?.issuer ?? "";
     if (oidcName !== "") v.AUTH_OIDC_NAME = oidcName;
   }
   return v;
@@ -133,6 +132,7 @@ function signinVars(signin: SigninConfig = {}): Record<string, string> {
  * - images: `${className}/${key}` -> image reference; absent keeps the Dockerfile build
  * - secrets: the gateway secrets to declare: those it has, and those this run sets
  * - withWeb: false for the first deploy, before the web Worker exists to bind to
+ * - providers: the sign-in providers that are on (their credentials are in the secrets folder)
  */
 export function resolveInstance(
   resources: GatewayResources,
@@ -142,12 +142,14 @@ export function resolveInstance(
     images = {},
     secrets,
     withWeb = true,
+    providers = new Set<string>(),
   }: {
     cfg: Config;
     d1Ids?: Record<string, string> | undefined;
     images?: Record<string, string> | undefined;
     secrets: string[];
     withWeb?: boolean | undefined;
+    providers?: ReadonlySet<string>;
   },
 ): Instance {
   const rn = renamer(cfg.prefix);
@@ -197,7 +199,7 @@ export function resolveInstance(
       // The operator's own settings first: varsRefusal keeps them off every name set below.
       ...cfg.vars,
       PUBLIC_ORIGIN: `https://${host}`,
-      ...signinVars(cfg.signin),
+      ...signinVars(cfg.signin, providers),
       // Web Push's contact; absent, the gateway uses the instance's origin (docs/selfhost/push.md).
       ...(cfg.push?.subject !== undefined && cfg.push.subject !== ""
         ? { VAPID_SUBJECT: cfg.push.subject }

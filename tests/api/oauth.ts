@@ -1675,17 +1675,17 @@ export async function run(t: Helpers): Promise<void> {
       const pw = createRequire(import.meta.url)(
         "playwright-core",
       ) as typeof Playwright;
-      // A real press, once the button has settled: the same place twice, 250 ms apart (mcp.md, step 4a: why not click()).
+      // A real tap, the way the owner on a phone presses: once, where the view has drawn the button,
+      // after the view says its drawing is on screen (<html data-ready>, bridge.ts). From then
+      // nothing in the view moves or redraws until it takes the tap, so one tap must land.
       const press = async (
         name: string,
         page: Playwright.Page,
-        context: Playwright.BrowserContext,
         button: Playwright.Locator,
       ) => {
         // A view takes a tap at once, in the page: the button it pressed is disabled, or the view
-        // is drawn again without it. A press with neither never reached the view (in a loaded gate,
-        // the frame can still move after it settled): measured again and pressed again, ≤ 3 times.
-        // Or the host has seen the view's tool call already, when the view answered within a check.
+        // is drawn again without it. Or the host has seen the view's tool call already, when the
+        // view answered within a look.
         const calls = () => page.evaluate<number>("globalThis.calls.length");
         const before = await calls();
         // isDisabled waits for its element: when the view redraws without the button between the
@@ -1697,51 +1697,20 @@ export async function run(t: Helpers): Promise<void> {
             .first()
             .isDisabled({ timeout: 500 })
             .catch(() => false));
-        for (let presses = 1; ; presses++) {
-          await button.waitFor({ timeout: 15_000 });
-          let bb = await button.boundingBox();
-          for (let i = 0; i < 20; i++) {
-            await new Promise((r) => setTimeout(r, 250));
-            const again = await button.boundingBox();
-            const same =
-              bb !== null &&
-              again !== null &&
-              again.x === bb.x &&
-              again.y === bb.y;
-            bb = again;
-            if (same) break;
-          }
-          expect(bb !== null, `${name}: the view draws the button`);
-          const [x, y] = [bb.x + bb.width / 2, bb.y + bb.height / 2];
-          if (name === "Chromium") {
-            const cdp = await context.newCDPSession(page);
-            for (const type of [
-              "mouseMoved",
-              "mousePressed",
-              "mouseReleased",
-            ] as const)
-              await cdp.send("Input.dispatchMouseEvent", {
-                type,
-                x,
-                y,
-                button: "left",
-                clickCount: 1,
-              });
-          } else await page.touchscreen.tap(x, y);
-          let took = false;
-          for (let i = 0; i < 50 && !took; i++) {
-            took = await taken();
-            if (!took) await new Promise((r) => setTimeout(r, 100));
-          }
-          if (took) return;
-          expect(
-            presses < 3,
-            `${name}: 3 presses at the button's center, and the view took none`,
-          );
-          console.log(
-            `INFO ${name}: press ${presses} not taken; pressing again`,
-          );
+        await button.waitFor({ timeout: 15_000 });
+        await page
+          .frameLocator("iframe")
+          .locator("html[data-ready]")
+          .waitFor({ state: "attached", timeout: 15_000 });
+        const bb = await button.boundingBox();
+        expect(bb !== null, `${name}: the view draws the button`);
+        await page.touchscreen.tap(bb.x + bb.width / 2, bb.y + bb.height / 2);
+        let took = false;
+        for (let i = 0; i < 50 && !took; i++) {
+          took = await taken();
+          if (!took) await new Promise((r) => setTimeout(r, 100));
         }
+        expect(took, `${name}: one tap on a ready view, and the view took it`);
       };
       // One frame of what the host shows, to look at: written only when VIEW_FRAMES names a folder.
       const frame = async (
@@ -1791,6 +1760,10 @@ export async function run(t: Helpers): Promise<void> {
           try {
             const context = await browser.newContext({ hasTouch: true });
             const page = await context.newPage();
+            // The tab in front, as the owner's chat is: a remote Chromium renders a page it opened
+            // behind another for a few frames and then stops, and the view's frame not at all, so a
+            // tap went by what was last on screen and the view's ready signal would never come.
+            await page.bringToFront();
             await page.goto(
               `${hostUrl}/?${new URLSearchParams({ repo, item }).toString()}`,
             );
@@ -1805,7 +1778,7 @@ export async function run(t: Helpers): Promise<void> {
               .frameLocator("iframe")
               .locator("button", { hasText: "hold" })
               .first();
-            await press(name, page, context, hold);
+            await press(name, page, hold);
             // What the view did, said if the tap didn't decide.
             const seen = async () =>
               JSON.stringify({
@@ -1906,7 +1879,6 @@ export async function run(t: Helpers): Promise<void> {
             await press(
               name,
               page,
-              context,
               view.getByRole("button", { name: "Mark seen" }),
             );
             await view.getByText("Marked seen.").waitFor({ timeout: 15_000 });
@@ -1946,12 +1918,7 @@ export async function run(t: Helpers): Promise<void> {
             const row = view.locator("li", { hasText: `Measure in ${name}?` });
             await row.waitFor({ timeout: 15_000 });
             await frame(name, page, context, "for-you");
-            await press(
-              name,
-              page,
-              context,
-              row.getByRole("button", { name: "later" }),
-            );
+            await press(name, page, row.getByRole("button", { name: "later" }));
             await until(
               () =>
                 call<{ decided?: unknown }>("GET", `${R}/decisions/${fyItem}`, {

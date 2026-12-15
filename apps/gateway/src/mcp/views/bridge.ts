@@ -23,7 +23,8 @@ type Json = { [key: string]: unknown };
 const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null;
 
 export interface Bridge {
-  /** Each tool result the host sends (the call that opened the view, and any after). */
+  /** Each tool result the host sends (the call that opened the view, and any after), once: the
+   * same result again isn't handed on. */
   onToolResult: (r: ToolResult) => void;
   callTool(name: string, args: Json): Promise<ToolResult>;
   openLink(url: string): Promise<void>;
@@ -104,6 +105,29 @@ export function connect(name: string, version: string): Promise<Bridge> {
     },
   };
 
+  // A tool result draws the view, and the page says when that drawing is on screen: <html
+  // data-ready>, once its fonts have loaded and two frames have been presented, so a tap from then
+  // lands on what's drawn. The same result again draws nothing (a host may send it twice), so
+  // nothing is redrawn under a finger; only a new result, or the person's own tap, redraws.
+  const root = document.documentElement;
+  let last = "";
+  let draws = 0;
+  const drawn = (params: Json): void => {
+    const key = JSON.stringify(params);
+    if (key === last) return;
+    last = key;
+    const n = ++draws;
+    delete root.dataset.ready;
+    bridge.onToolResult(toolResult(params));
+    void document.fonts.ready.then(() =>
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (n === draws) root.dataset.ready = "";
+        }),
+      ),
+    );
+  };
+
   window.addEventListener("message", (e: MessageEvent<unknown>) => {
     if (e.source !== host || !isRecord(e.data) || e.data.jsonrpc !== "2.0")
       return;
@@ -112,8 +136,7 @@ export function connect(name: string, version: string): Promise<Bridge> {
       typeof m.id === "number" || typeof m.id === "string" ? m.id : undefined;
     if (typeof m.method === "string") {
       const params = isRecord(m.params) ? m.params : {};
-      if (m.method === "ui/notifications/tool-result")
-        bridge.onToolResult(toolResult(params));
+      if (m.method === "ui/notifications/tool-result") drawn(params);
       else if (m.method === "ui/notifications/host-context-changed")
         applyContext(params);
       if (id === undefined) return;

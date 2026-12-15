@@ -4,6 +4,8 @@
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,38}$/;
 /** Agents made by `POST /acceptance/agents` keep the rule the acceptance interface had. */
 const ACCEPTANCE_LOGIN = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
+/** The longest login of any kind: an owned agent's, an acceptance-length owner, `/`, a name (scopedParts). */
+export const MAX_LOGIN = 100 + 1 + 39;
 
 /** Top-level paths of the UI and the API: no account may take them. */
 export const RESERVED = new Set(
