@@ -56,6 +56,56 @@ function today(now: number): string {
   return new Date(now).toISOString().slice(0, 10);
 }
 
+/**
+ * A project's issue files: the paths under it, a range of record_files_kind_path (forced: SQLite
+ * would otherwise plan off kind alone and walk every issue in the repository), at most BOARD_SCAN
+ * of them by path. Parameters: the range's start and end, the project, its prefix's length and
+ * the prefix, the limit.
+ */
+const BOARD_RANGE =
+  "FROM record_files INDEXED BY record_files_kind_path WHERE kind = 'issue' AND path >= ? AND path < ? " +
+  "AND (project = ? OR substr(project, 1, ?) = ?)";
+
+/** The board's cards with their state, rank and due read from front matter by the schema's keys. */
+const BOARD_WITH =
+  "WITH b AS (" +
+  "SELECT f.path, f.project, n.number, f.title, f.front, f.changed_at, f.branch, f.diverged, " +
+  "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS raw, " +
+  "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS rnk, " +
+  "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS due " +
+  "FROM (SELECT * " +
+  BOARD_RANGE +
+  " ORDER BY path LIMIT ?) f " +
+  "LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path" +
+  "), c AS (" +
+  "SELECT *, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END AS col, " +
+  "CASE WHEN rnk IS NOT NULL AND " +
+  NUMERIC("rnk") +
+  " THEN CAST(rnk AS REAL) END AS num FROM b " +
+  "WHERE ? IS NULL OR (due GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND due <= ?)" +
+  ")";
+
+/** States in use that the schema doesn't list, most used first. */
+const BOARD_OUTSIDE =
+  BOARD_WITH +
+  " SELECT raw AS value, COUNT(*) AS count FROM c WHERE col IS NULL AND raw IS NOT NULL AND raw <> '' " +
+  "GROUP BY raw ORDER BY count DESC, raw LIMIT ?";
+
+/** The first cards of each column, by rank as a number, then path. */
+const BOARD_CARDS =
+  BOARD_WITH +
+  ", p AS (" +
+  "SELECT *, COALESCE(col, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END) AS place FROM c" +
+  "), n AS (" +
+  "SELECT *, ROW_NUMBER() OVER (PARTITION BY place ORDER BY num IS NULL, num, path) AS rn, " +
+  "COUNT(*) OVER (PARTITION BY place) AS total FROM p" +
+  ") SELECT path, project, number, title, front, changed_at, branch, diverged, raw, place, rnk, due, total " +
+  "FROM n WHERE rn <= ? ORDER BY rn";
+
+/** Whether the project has more issue files than the board reads (count to BOARD_SCAN + 1). */
+const BOARD_COUNT =
+  "SELECT COUNT(*) AS n FROM (SELECT 1 " + BOARD_RANGE + " LIMIT ?)";
+
 type CardRow = {
   readonly path: string;
   readonly project: string;
@@ -103,24 +153,6 @@ function readBoard(
   const dueKey = keyOr(schema.due, "due");
   const listed = schema.state.values;
   const under = project === "" ? "" : project + "/";
-  // The project's issues are the paths under it: a range of record_files' key, read at most
-  // BOARD_SCAN rows (by path), so the board's work doesn't grow with the repository's issues.
-  const cards =
-    "WITH b AS (" +
-    "SELECT f.path, f.project, n.number, f.title, f.front, f.changed_at, f.branch, f.diverged, " +
-    "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS raw, " +
-    "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS rnk, " +
-    "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS due " +
-    "FROM (SELECT * FROM record_files WHERE path >= ? AND path < ? AND kind = 'issue' " +
-    "AND (project = ? OR substr(project, 1, ?) = ?) ORDER BY path LIMIT ?) f " +
-    "LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path" +
-    "), c AS (" +
-    "SELECT *, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END AS col, " +
-    "CASE WHEN rnk IS NOT NULL AND " +
-    NUMERIC("rnk") +
-    " THEN CAST(rnk AS REAL) END AS num FROM b " +
-    "WHERE ? IS NULL OR (due GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND due <= ?)" +
-    ")";
   const args = [
     pathOf(column),
     pathOf(column),
@@ -142,8 +174,7 @@ function readBoard(
   const truncated =
     sql
       .exec<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM (SELECT 1 FROM record_files WHERE path >= ? AND path < ? AND kind = 'issue' " +
-          "AND (project = ? OR substr(project, 1, ?) = ?) LIMIT ?)",
+        BOARD_COUNT,
         under,
         project === "" ? PATH_END : project + "0",
         project,
@@ -155,9 +186,7 @@ function readBoard(
   // States in use that the schema doesn't list, most used first: columns of their own.
   const outsideRows = sql
     .exec<{ value: string; count: number }>(
-      cards +
-        " SELECT raw AS value, COUNT(*) AS count FROM c WHERE col IS NULL AND raw IS NOT NULL AND raw <> '' " +
-        "GROUP BY raw ORDER BY count DESC, raw LIMIT ?",
+      BOARD_OUTSIDE,
       ...args,
       Record_.OUTSIDE_COLUMNS + 1,
     )
@@ -165,14 +194,7 @@ function readBoard(
   const outside = outsideRows.slice(0, Record_.OUTSIDE_COLUMNS);
   const rows = sql
     .exec<CardRow & Record<string, SqlStorageValue>>(
-      cards +
-        ", p AS (" +
-        "SELECT *, COALESCE(col, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END) AS place FROM c" +
-        "), n AS (" +
-        "SELECT *, ROW_NUMBER() OVER (PARTITION BY place ORDER BY num IS NULL, num, path) AS rn, " +
-        "COUNT(*) OVER (PARTITION BY place) AS total FROM p" +
-        ") SELECT path, project, number, title, front, changed_at, branch, diverged, raw, place, rnk, due, total " +
-        "FROM n WHERE rn <= ? ORDER BY rn",
+      BOARD_CARDS,
       ...args,
       JSON.stringify(outside.map((o) => o.value)),
       Record_.PAGE_CARDS,
@@ -316,4 +338,4 @@ function similar(
   return out;
 }
 
-export { readBoard, similar };
+export { readBoard, similar, BOARD_OUTSIDE, BOARD_CARDS, BOARD_COUNT };
