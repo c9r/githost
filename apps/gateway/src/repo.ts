@@ -3337,6 +3337,22 @@ export class Repo extends CountedDurableObject<Env> {
     await retainBy(this.ctx.storage, "uploads", Math.max(until, Date.now()));
   }
 
+  /**
+   * ownUpload, unless this repository already owns `most` uploads under `prefix`: false then, and
+   * nothing recorded. The count and the record are one step, so two starts can't both pass.
+   */
+  async ownUploadAtMost(
+    key: string,
+    uploadId: string,
+    until: number,
+    prefix: string,
+    most: number,
+  ): Promise<boolean> {
+    if (uploads.ownedUnder(this.sql, prefix) >= most) return false;
+    await this.ownUpload(key, uploadId, until);
+    return true;
+  }
+
   /** An upload completed or was aborted: nothing left to abort. */
   uploadEnded(uploadId: string): void {
     uploads.forgetUpload(this.sql, uploadId);
