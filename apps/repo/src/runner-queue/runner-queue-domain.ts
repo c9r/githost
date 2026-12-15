@@ -23,12 +23,13 @@ import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare.ts";
 import {
+  checkGrantVersion,
   getAuthClaims,
   importIssuerKeys,
   type OpenedClaims,
-} from "../lib/claims.ts";
-import { HttpError } from "../lib/http-error.ts";
-import { toHttpErrorResponse } from "../lib/http-error-response.ts";
+} from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
+import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import type * as Queue from "@githost/lib/queue";
 import * as QueueOps from "@githost/lib/queue-ops";
@@ -163,7 +164,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
       this.env.PRINCIPAL_PUBLIC_KEYS,
       this.env.SERVICE_PUBLIC_KEYS,
     );
-    const opened = await getAuthClaims(request, { keys, self: this.self() });
+    const opened = await getAuthClaims(request, { keys, self: "repo" });
     const { route, params } = matchRoute(
       RUNNER_QUEUE_ROUTES,
       request.method,
@@ -303,14 +304,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
       )
         return;
     } else if (c?.kind === "agent" && c.owner === ownerId) {
-      const latest = await ports.grantVersion(c.id, c.owner);
-      if (latest !== 0 && (c.grantVersion === null || c.grantVersion < latest))
-        throw new HttpError({
-          status: 401,
-          type: "grant-stale",
-          message:
-            "This agent's grant has changed: fetch a fresh seal and retry once.",
-        });
+      checkGrantVersion(c, await ports.grantVersion(c.id, c.owner));
       return;
     }
     notFound();

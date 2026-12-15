@@ -7,9 +7,9 @@
 //   catching up.
 // - `?before=&limit=`, newest first: the API's and web's history (`contents:read`, as the gateway's
 //   `GET /log`).
-import { HttpError } from "../lib/http-error.ts";
-import type { OpenedClaims } from "../lib/claims.ts";
-import { requireService } from "../lib/claims.ts";
+import { HttpError } from "@githost/lib/http-error";
+import type { OpenedClaims } from "@githost/lib/claims";
+import { requireService } from "@githost/lib/claims";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { can } from "../repo/can.ts";

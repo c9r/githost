@@ -9,15 +9,10 @@ import {
 } from "../../src/domain-fetch.ts";
 import { fromHttpErrorResponse, type HttpError } from "../../src/http-error.ts";
 
-/** The page's fetch as a DomainStub. DOM's RequestInit takes no explicit undefined, so it's rebuilt. */
+/** The page's fetch as a DomainStub, as it is. */
 const pageStub: DomainStub = {
-  fetch: (input: string, init?: DomainRequestInit): Promise<Response> => {
-    const request: RequestInit = {};
-    if (init?.method !== undefined) request.method = init.method;
-    if (init?.headers !== undefined) request.headers = init.headers;
-    if (init?.body !== undefined) request.body = init.body;
-    return fetch(input, request);
-  },
+  fetch: (input: string, init?: DomainRequestInit): Promise<Response> =>
+    fetch(input, init),
 };
 
 async function readOrThrow(input: string): Promise<unknown> {

@@ -12,7 +12,7 @@
 // Recorded for the operator, never limited: engine seconds per push.
 
 import type { SqlStorage } from "@cloudflare/workers-types";
-import { HttpError } from "../../lib/http-error.ts";
+import { HttpError } from "@githost/lib/http-error";
 import * as UsageSql from "./usage-sql.ts";
 import type * as Usage from "./usage.ts";
 

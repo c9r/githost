@@ -23,7 +23,7 @@ import {
   MAX_DEVICES,
   PUSH_SERVICE_MESSAGE,
 } from "../src/inbox/inbox.ts";
-import type { Claims, IssuerName } from "../src/lib/claims.ts";
+import type { IssuerName, Principal } from "@githost/lib/claims";
 import {
   ACCOUNTS,
   REPOS,
@@ -55,7 +55,7 @@ const KEYS: Partial<Readonly<Record<IssuerName, string>>> = {
 /** The grant version auth seals for person's agent, and its home holds (the fake's default). */
 const AGENT_GRANT = 3;
 
-function principal(as: Account): Claims {
+function principal(as: Account): Principal {
   const owner = as === "agent" ? A.person : as === "orgAgent" ? A.org : null;
   return {
     kind: owner === null ? "user" : "agent",
@@ -64,13 +64,12 @@ function principal(as: Account): Claims {
     owner,
     chain: [],
     token: null,
-    siteAdmin: false,
-    grant: null,
+    session: null,
     grantVersion: owner === null ? null : AGENT_GRANT,
   };
 }
 
-async function sealFor(caller: Caller, object: string): Promise<string | null> {
+async function sealFor(caller: Caller): Promise<string | null> {
   switch (caller.kind) {
     case "anonymous":
     case "runner":
@@ -80,7 +79,6 @@ async function sealFor(caller: Caller, object: string): Promise<string | null> {
         iss: "auth",
         key: TEST_KEYS.authPrivate,
         sub: principal(caller.as),
-        aud: [object],
       });
     case "service": {
       const key = KEYS[caller.iss];
@@ -91,9 +89,10 @@ async function sealFor(caller: Caller, object: string): Promise<string | null> {
         sub: {
           kind: "service",
           purpose: caller.purpose,
-          for: caller.for === null ? null : A[caller.for],
+          ...(caller.for === null
+            ? { anonymous: true as const }
+            : { for: A[caller.for] }),
         },
-        aud: [object],
       });
     }
   }
@@ -179,7 +178,7 @@ async function call(
   body: unknown = null,
   headers: Readonly<Record<string, string>> = {},
 ): Promise<Response> {
-  const seal = await sealFor(caller, object);
+  const seal = await sealFor(caller);
   return stubOf(object).fetch("https://inbox.local" + path, {
     method,
     headers: {

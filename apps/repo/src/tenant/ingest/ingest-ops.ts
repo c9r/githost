@@ -3,7 +3,7 @@
 // deliver here with an ack in the answer: `acked` lets the sender prune, `resendFrom` says where to
 // pick up after a gap. An event the Tenant can't apply (a contract bug between versions) is
 // recorded in `refused` and acked past, never retried.
-import { HttpError } from "../../lib/http-error.ts";
+import { HttpError } from "@githost/lib/http-error";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as FeedSql from "../feed/feed-sql.ts";
 import { grantOf } from "../reach/reach-grant.ts";

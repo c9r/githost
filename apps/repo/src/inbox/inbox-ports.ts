@@ -2,24 +2,25 @@
 // (githost-wake, consumed in auth), and the Tenant reads, through plat-git's tenant-client with
 // service claims repo mints. Tests give fakes instead (inbox-context.ts).
 import type { Env } from "../cloudflare.ts";
-import { HttpError } from "../lib/http-error.ts";
+import { HttpError } from "@githost/lib/http-error";
 import { mintRepoSeal } from "../repo/mint.ts";
 import { noGrant } from "../tenant/reach/reach-grant.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as Tenant from "../tenant/tenant.ts";
-import { objectName } from "../tenant/tenant.ts";
 import type * as Ctx from "./inbox-context.ts";
 import { sendWebPush } from "./push/webpush.ts";
 
-/** repo's seal for one Tenant route (`authorize`), addressed to that Tenant only. */
+/** repo's service claim for one Tenant route (`authorize`), for `forId` (or a signed-out caller). */
 async function tenantAccess(
   env: Env,
   ref: Tenant.Ref,
   forId: number | null,
 ): Promise<Tenant.DomainAccess> {
   const token = await mintRepoSeal(env.SERVICE_KEYS, {
-    sub: { kind: "service", purpose: "authorize", for: forId },
-    aud: [objectName(ref)],
+    sub:
+      forId === null
+        ? { kind: "service", purpose: "authorize", anonymous: true }
+        : { kind: "service", purpose: "authorize", for: forId },
     rid: crypto.randomUUID(),
   });
   return { TenantDomain: env.TenantDomain, token };

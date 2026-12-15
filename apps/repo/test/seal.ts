@@ -1,56 +1,47 @@
-// Seals for tests, signed with the fixed test keys (test/keys.ts) as their issuer would.
-import type { JsonWebKey } from "@cloudflare/workers-types";
-import type { Claims, IssuerName } from "../src/lib/claims.ts";
-
-const b64url = (bytes: Uint8Array): string => {
-  let s = "";
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-};
+// Seals for tests, signed with the fixed test rings (test/keys.ts) through lib's claims-sign, as
+// their issuer signs them: principal and runner claims on auth's principal ring, everything else
+// on the issuer's own service ring. So a test seal is held to every rule a real one is.
+import {
+  CLAIMS_MS,
+  type IssuerName,
+  type Principal,
+  type Runner,
+  type Sub,
+} from "@githost/lib/claims";
+import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 
 interface TestSeal {
   readonly iss: IssuerName;
-  /** The issuer's private JWK (TEST_KEYS). */
+  /** The issuer's private ring (TEST_KEYS). */
   readonly key: string;
-  readonly sub: Claims;
-  readonly aud: readonly string[];
+  readonly sub: Sub;
+  /** The Workers it may be presented at; the repo Worker by default. */
+  readonly aud?: readonly IssuerName[] | undefined;
+  /** How long it lives from now, in ms; negative for one already expired. */
   readonly expMs?: number | undefined;
 }
 
+const isSealedKind = (sub: Sub): sub is Principal | Runner =>
+  sub.kind === "user" ||
+  sub.kind === "agent" ||
+  sub.kind === "connector" ||
+  sub.kind === "runner";
+
 async function testSeal(s: TestSeal): Promise<string> {
-  const jwk: unknown = JSON.parse(s.key);
-  const kid: unknown =
-    typeof jwk === "object" && jwk !== null
-      ? Reflect.get(jwk, "kid")
-      : undefined;
-  const key = await crypto.subtle.importKey(
-    "jwk",
-    jwk as JsonWebKey,
-    { name: "Ed25519" },
-    false,
-    ["sign"],
+  const key = await importSigningKey(s.key, {
+    iss: s.iss,
+    ring: isSealedKind(s.sub) ? "principal" : "service",
+  });
+  const now = Date.now();
+  const expMs = s.expMs ?? CLAIMS_MS;
+  // An expired seal is signed as if at a time it was fresh, so the signer's own lifetime check
+  // passes and only the callee's clock refuses it.
+  const at = expMs > 0 ? now : now + expMs - 1_000;
+  return signClaims(
+    key,
+    { sub: s.sub, aud: s.aud ?? ["repo"], exp: now + expMs, rid: "test" },
+    at,
   );
-  const payload = b64url(
-    new TextEncoder().encode(
-      JSON.stringify({
-        v: 2,
-        iss: s.iss,
-        kid,
-        sub: s.sub,
-        aud: s.aud,
-        exp: Date.now() + (s.expMs ?? 60_000),
-        rid: "test",
-      }),
-    ),
-  );
-  const sig = new Uint8Array(
-    await crypto.subtle.sign(
-      { name: "Ed25519" },
-      key,
-      new TextEncoder().encode("v2." + payload),
-    ),
-  );
-  return "v2." + payload + "." + b64url(sig);
 }
 
 export { testSeal };
