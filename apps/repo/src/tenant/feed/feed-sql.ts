@@ -157,53 +157,17 @@ function selectLowSeq(sql: SqlStorage): number {
   );
 }
 
-/**
- * Each agent's events, counted to at most `cap` over its own index (so the count is bounded, and
- * `cap` reads as "at least"), and its latest event's time.
- */
-function agentActivity(
-  sql: SqlStorage,
-  agentId: number,
-  cap: number,
-): {
-  events: number;
-  lastAt: number | null;
-  lastPushAt: number | null;
-  repos: number;
-} {
-  const events = sql
-    .exec<{ readonly n: number }>(
-      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM feed_events WHERE actor_id = ? LIMIT ?)",
-      agentId,
-      cap,
-    )
-    .one().n;
-  const lastAt =
-    sql
-      .exec<{ readonly at: number }>(
-        "SELECT at FROM feed_events WHERE actor_id = ? ORDER BY seq DESC LIMIT 1",
-        agentId,
-      )
-      .toArray()[0]?.at ?? null;
-  const lastPushAt =
-    sql
-      .exec<{ readonly at: number }>(
-        "SELECT at FROM feed_events WHERE actor_id = ? AND kind = 'refs.pushed' " +
-          "ORDER BY seq DESC LIMIT 1",
-        agentId,
-      )
-      .toArray()[0]?.at ?? null;
-  // Direct grants and its teams' grants, each repository once.
-  const repos = sql
+/** The repositories here an account holds a grant on, directly or through a team, each once. */
+function grantedRepos(sql: SqlStorage, accountId: number): number {
+  return sql
     .exec<{ readonly n: number }>(
       "SELECT COUNT(*) AS n FROM (SELECT repo_id FROM access WHERE account_id = ? " +
         "UNION SELECT g.repo_id FROM team_members AS m " +
         "JOIN team_grants AS g ON g.team_id = m.team_id WHERE m.account_id = ?)",
-      agentId,
-      agentId,
+      accountId,
+      accountId,
     )
     .one().n;
-  return { events, lastAt, lastPushAt, repos };
 }
 
 /**
@@ -248,7 +212,7 @@ function anyEvents(sql: SqlStorage): boolean {
 export type { EventRow };
 export {
   feedMigrations as migrations,
-  agentActivity,
+  grantedRepos,
   anyEvents,
   eventsPage,
   pruneEvents,
