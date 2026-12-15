@@ -1772,7 +1772,13 @@ function readIssuePage(
       params.timelineFrom,
     ),
     labels: IssuesSql.selectLabelPicker(sql, repoId, "", PICKER_LIMIT),
-    milestones: IssuesSql.selectMilestonePicker(sql, repoId, "", PICKER_LIMIT),
+    milestones: IssuesSql.selectMilestonePicker(
+      sql,
+      repoId,
+      "",
+      "open",
+      PICKER_LIMIT,
+    ),
   };
 }
 
@@ -1787,7 +1793,13 @@ function readLists(
   const issue = mustIssue(access, number);
   return {
     labels: IssuesSql.selectLabelPicker(sql, entity.repoId, q, limit),
-    milestones: IssuesSql.selectMilestonePicker(sql, entity.repoId, q, limit),
+    milestones: IssuesSql.selectMilestonePicker(
+      sql,
+      entity.repoId,
+      q,
+      "open",
+      limit,
+    ),
     picked: {
       labels: issue.labels.map((l) => l.name),
       milestone: issue.milestone?.number ?? null,
