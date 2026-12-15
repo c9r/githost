@@ -8,6 +8,7 @@
     "check:bindings": "node --test checks/bindings.ts"
   },
   "dependencies": {
+    "@githost/lib": "workspace:*",
     "@noble/hashes": "catalog:",
     "graphql": "catalog:",
     "sucrase": "catalog:",

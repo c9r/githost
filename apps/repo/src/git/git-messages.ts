@@ -316,6 +316,7 @@ function parseReceiveCommit(body: unknown): ReceiveCommit {
 
 export {
   isRecord,
+  outcome as parseOutcome,
   parseFetchHead,
   parseReceiveCommit,
   parseReceiveHead,

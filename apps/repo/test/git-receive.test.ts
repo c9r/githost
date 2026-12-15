@@ -15,6 +15,8 @@ import type {
   CodeAction,
   CodeActions,
   Granted,
+  ImportRequest,
+  ImportResult,
   ReceiveAnswer,
   ReceiveHead as EngineReceiveHead,
 } from "@githost/engine/contract";
@@ -291,6 +293,7 @@ function fakeEngine(
       domain: {
         uploadPack: unused,
         code: unused,
+        importPack: unused,
         receivePack: async (_, head, pack) => {
           calls.push({
             head,
@@ -1165,5 +1168,274 @@ describe("updateRefusal", () => {
         [],
       ),
     ).toContain("too many updates");
+  });
+});
+
+// --- Imports (src/imports): api's REST routes reach RepoService /imports with S(api, imports) ---
+
+/** api's import claim on a principal's seal. */
+async function importClaim(who: Principal): Promise<string> {
+  const seal = await testSeal({
+    iss: "auth",
+    key: TEST_KEYS.authPrivate,
+    sub: who,
+  });
+  return testSeal({
+    iss: "api",
+    key: TEST_KEYS.apiPrivate,
+    sub: { kind: "service", purpose: "imports", on: seal },
+  });
+}
+
+/** The engine's import, answering `answer` for each call, and its calls. */
+function importEngine(answer: (req: ImportRequest) => ImportResult): {
+  engine: EnginePort;
+  calls: ImportRequest[];
+} {
+  const calls: ImportRequest[] = [];
+  const unused = (): Promise<never> =>
+    Promise.reject(new Error("not an import's call"));
+  return {
+    calls,
+    engine: {
+      domain: {
+        uploadPack: unused,
+        code: unused,
+        receivePack: unused,
+        importPack: async (_, req) => {
+          calls.push(req);
+          return answer(req);
+        },
+      },
+      service: { concat: unused },
+    },
+  };
+}
+
+/** A bundle's import the engine stored: its refs, each at a commit. */
+function bundled(
+  req: ImportRequest,
+  refs: readonly { ref: string; oid: string }[],
+  more: Partial<ImportResult> = {},
+): ImportResult {
+  return {
+    error: null,
+    stored: true,
+    objects: 3,
+    bytes: 512,
+    duplicates: 0,
+    tips: refs.map((r) => ({ oid: r.oid, kind: "commit", peeled: null })),
+    used: req.scope.keys,
+    commits: refs.map((r) => r.oid),
+    cut: { bottom: [], heads: refs.map((r) => r.oid) },
+    forgotten: [],
+    refs: [...refs],
+    ...more,
+  };
+}
+
+async function imports(
+  claim: string,
+  path: string,
+  init: { method: string; body?: BodyInit; length?: number },
+  engine: EnginePort,
+): Promise<Response> {
+  return handleRepoService(
+    new Request("https://repo/imports/" + path, {
+      method: init.method,
+      headers: {
+        authorization: "Bearer " + claim,
+        ...(init.length === undefined
+          ? {}
+          : { "content-length": String(init.length) }),
+      },
+      ...(init.body === undefined ? {} : { body: init.body }),
+    }),
+    env,
+    { engine },
+  );
+}
+
+describe("RepoService /imports", () => {
+  it("takes a part through RepoService, and applies a bundle's refs on complete", async () => {
+    const r = await repository("private");
+    const claim = await importClaim(OWNER);
+    const main = { ref: "refs/heads/main", oid: A };
+    const { engine, calls } = importEngine((req) => bundled(req, [main]));
+    const started = await imports(
+      claim,
+      `acme/${r.name}`,
+      { method: "POST" },
+      engine,
+    );
+    expect(started.status).toBe(201);
+    const { id, partSize, direct } = await started.json<{
+      id: string;
+      partSize: number;
+      direct: boolean;
+    }>();
+    expect(partSize).toBe(64 << 20);
+    expect(direct).toBe(false);
+    // No R2 S3 credentials here: a part's URL is refused, and PUT carries it.
+    const url = await imports(
+      claim,
+      `acme/${r.name}/${id}/parts/1`,
+      { method: "GET" },
+      engine,
+    );
+    expect(url.status).toBe(404);
+    await url.body?.cancel();
+    const bytes = encoder.encode(
+      "# v2 git bundle\n" + A + " refs/heads/main\n\nPACK",
+    );
+    const put = await imports(
+      claim,
+      `acme/${r.name}/${id}/parts/1`,
+      { method: "PUT", body: bytes, length: bytes.byteLength },
+      engine,
+    );
+    expect(put.status).toBe(200);
+    const part = await put.json<{ partNumber: number; etag: string }>();
+    expect(part.partNumber).toBe(1);
+    const done = await imports(
+      claim,
+      `acme/${r.name}/${id}/complete`,
+      { method: "POST", body: JSON.stringify({ parts: [part] }) },
+      engine,
+    );
+    expect(done.status, await done.clone().text()).toBe(200);
+    expect(await done.json()).toEqual({
+      results: [{ ref: "refs/heads/main", old: ZERO_OID, new: A, error: null }],
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.object).toBe(`r${String(r.repoId)}/${id}`);
+    expect(calls[0]?.tips).toEqual([]);
+    expect(
+      await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/main")?.oid),
+    ).toBe(A);
+    // The pack is recorded, and the uploaded object is gone.
+    expect(await sql(r.repoId, (s) => PacksSql.select(s).length)).toBe(1);
+    expect(
+      await env.packs.head(`tmp/imports/r${String(r.repoId)}/${id}`),
+    ).toBeNull();
+    expect(
+      await sql(r.repoId, (s) => s.exec("SELECT * FROM imports").toArray()),
+    ).toEqual([]);
+  });
+
+  it("refuses an update the caller's role doesn't allow, all or nothing, and a reader's start", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    const claim = await importClaim(OWNER);
+    const { engine } = importEngine((req) =>
+      bundled(req, [{ ref: "refs/heads/main", oid: B }]),
+    );
+    const started = await imports(
+      claim,
+      `acme/${r.name}`,
+      { method: "POST" },
+      engine,
+    );
+    const { id } = await started.json<{ id: string }>();
+    const bytes = encoder.encode("PACK");
+    const put = await imports(
+      claim,
+      `acme/${r.name}/${id}/parts/1`,
+      { method: "PUT", body: bytes, length: bytes.byteLength },
+      engine,
+    );
+    const part = await put.json<{ partNumber: number; etag: string }>();
+    const done = await imports(
+      claim,
+      `acme/${r.name}/${id}/complete`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          parts: [part],
+          updates: [
+            { ref: "refs/heads/main", new: B },
+            { ref: "refs/for/main", new: B },
+          ],
+        }),
+      },
+      engine,
+    );
+    expect(done.status).toBe(409);
+    const { results } = await done.json<{
+      results: { ref: string; old: string; error: string | null }[];
+    }>();
+    expect(results[0]?.old).toBe(A);
+    expect(results.every((x) => x.error !== null)).toBe(true);
+    expect(
+      await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/main")?.oid),
+    ).toBe(A);
+
+    r.tenant.role = "read";
+    const reader = await imports(
+      await importClaim(OTHER),
+      `acme/${r.name}`,
+      { method: "POST" },
+      engine,
+    );
+    expect(reader.status).toBe(403);
+    await reader.body?.cancel();
+  });
+
+  it("answers 422 when the engine rejects the import, and applies nothing", async () => {
+    const r = await repository("private");
+    const claim = await importClaim(OWNER);
+    const { engine } = importEngine((req) =>
+      bundled(req, [], { error: "missing objects", stored: false }),
+    );
+    const { id } = await (
+      await imports(claim, `acme/${r.name}`, { method: "POST" }, engine)
+    ).json<{ id: string }>();
+    const bytes = encoder.encode("PACK");
+    const part = await (
+      await imports(
+        claim,
+        `acme/${r.name}/${id}/parts/1`,
+        { method: "PUT", body: bytes, length: bytes.byteLength },
+        engine,
+      )
+    ).json<{ partNumber: number; etag: string }>();
+    const done = await imports(
+      claim,
+      `acme/${r.name}/${id}/complete`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          parts: [part],
+          updates: [{ ref: "refs/heads/main", new: A }],
+        }),
+      },
+      engine,
+    );
+    expect(done.status).toBe(422);
+    expect(await done.text()).toContain("missing objects");
+    expect(
+      await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/main")),
+    ).toBeUndefined();
+  });
+
+  it("aborts an upload left open at its expiry, and forgets it", async () => {
+    const r = await repository("private");
+    const claim = await importClaim(OWNER);
+    const { engine } = importEngine((req) => bundled(req, []));
+    const { id } = await (
+      await imports(claim, `acme/${r.name}`, { method: "POST" }, engine)
+    ).json<{ id: string }>();
+    await drain(r.repoId);
+    expect(
+      await sql(r.repoId, (s) => s.exec("SELECT * FROM imports").toArray()),
+    ).toEqual([]);
+    const bytes = encoder.encode("PACK");
+    const late = await imports(
+      claim,
+      `acme/${r.name}/${id}/parts/1`,
+      { method: "PUT", body: bytes, length: bytes.byteLength },
+      engine,
+    );
+    expect(late.status).toBe(404);
+    await late.body?.cancel();
   });
 });

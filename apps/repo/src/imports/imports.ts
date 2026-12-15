@@ -1,0 +1,110 @@
+// The imports aspect's types: a repository's history from a pack or a git bundle of any size,
+// uploaded to R2 in parts, then checked by the engine and applied like a push (docs/api/
+// repositories.md, "Imports"). api's REST routes call RepoService's /imports with S(api, imports)
+// on the caller's seal; RepoService calls this Domain with the same claim.
+import type { Accept } from "@githost/lib/claims";
+import type { ImportRequest } from "@githost/engine/contract";
+import type { ReceiveOutcome } from "../git/git.ts";
+
+/** api's claim for an import, on the caller's seal. */
+const API_IMPORTS: Accept = { iss: ["api"], purpose: "imports" };
+
+/** A part's most bytes, and every part's but the last: R2's multipart parts are all one size. */
+const PART = 64 << 20;
+/** R2 allows 10,000 parts. */
+const MAX_PARTS = 10_000;
+/** An upload not completed by then is aborted (imports/expire). */
+const IMPORT_UPLOAD_MS = 86_400_000;
+/** How long a part's presigned URL holds, in seconds. */
+const PART_URL_SECONDS = 3600;
+
+/** The uploaded object in R2, as EngineEgress reads it back (`<repo>/<id>` is the engine's object). */
+const importObject = (repo: string, id: string): string => `${repo}/${id}`;
+const importKey = (object: string): string => `tmp/imports/${object}`;
+
+/** An import's id: a UUID. */
+const IMPORT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** POST /imports/start's answer. */
+interface ImportStarted {
+  readonly id: string;
+  readonly partSize: number;
+  /** Parts can go straight to R2 by presigned URL (R2's S3 credentials are set). */
+  readonly direct: boolean;
+}
+
+/** POST /imports/:id/url's answer: a presigned PUT of one part. */
+interface PartUrl {
+  readonly partNumber: number;
+  readonly method: "PUT";
+  readonly url: string;
+  readonly expires: string;
+}
+
+/** POST /imports/:id/part's answer: where RepoService puts a part it carries. */
+interface PartTarget {
+  readonly key: string;
+  readonly uploadId: string;
+}
+
+interface UploadedPart {
+  readonly partNumber: number;
+  readonly etag: string;
+}
+
+/** An update as asked; `old` null: the ref's current value. */
+interface Asked {
+  readonly ref: string;
+  readonly old: string | null;
+  readonly new: string;
+}
+
+/** POST /imports/:id/finish: the parts to complete, and the ids the import must provide. */
+interface ImportFinish {
+  readonly parts: readonly UploadedPart[];
+  readonly tips: readonly string[];
+}
+
+/** POST /imports/:id/finish's answer: the receive opened, and the engine's call. */
+interface ImportFinished {
+  readonly receive: string;
+  readonly engine: ImportRequest;
+}
+
+/** POST /imports/:id/commit: what the engine answered, and the updates asked (null: the bundle's). */
+interface ImportCommit {
+  readonly receive: string;
+  readonly asked: readonly Asked[] | null;
+  readonly refs: readonly { readonly ref: string; readonly oid: string }[];
+  readonly outcome: ReceiveOutcome;
+}
+
+/** One update's result, as the REST answer gives it. */
+interface ImportResult {
+  readonly ref: string;
+  readonly old: string;
+  readonly new: string;
+  readonly error: string | null;
+}
+
+export type {
+  Asked,
+  ImportCommit,
+  ImportFinish,
+  ImportFinished,
+  ImportResult,
+  ImportStarted,
+  PartTarget,
+  PartUrl,
+  UploadedPart,
+};
+export {
+  API_IMPORTS,
+  IMPORT_ID,
+  IMPORT_UPLOAD_MS,
+  importKey,
+  importObject,
+  MAX_PARTS,
+  PART,
+  PART_URL_SECONDS,
+};
