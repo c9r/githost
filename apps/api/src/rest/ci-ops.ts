@@ -7,7 +7,11 @@
 // route's sum in routes.ts.
 import { repoByName } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
-import { getRetention, setRetention } from "@githost/repo/ci-client";
+import {
+  getRetention,
+  setRetention,
+  workflowDispatch,
+} from "@githost/repo/ci-client";
 import {
   downloadJobLog,
   downloadRunLogs,
@@ -431,6 +435,48 @@ async function getRuleset(
   );
 }
 
+/**
+ * @route POST /api/v3/repos/:owner/:repo/actions/workflows/:workflow_id/dispatches
+ *
+ * `{ref, inputs?}`: run a workflow by its `workflow_dispatch` trigger (actions:write, the Repo's
+ * check). The workflow is its id, its file name or its path; the ref a branch or a tag, never a sha;
+ * at most 25 inputs, 65,535 bytes as JSON (422 otherwise, as main's and GitHub's). 204, as GitHub's.
+ * The directory's row (1), then the Repo (1).
+ */
+async function postWorkflowDispatch(
+  call: RestCall,
+  owner: string,
+  name: string,
+  workflow: string,
+): Promise<Response> {
+  const { deps, body } = await writing(call);
+  const ref = body["ref"];
+  if (typeof ref !== "string" || ref === "") throw invalid("ref is required");
+  const raw: unknown = body["inputs"] ?? {};
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    throw invalid("inputs must be an object");
+  const inputs: { [key: string]: string | number | boolean } = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (
+      typeof v !== "string" &&
+      typeof v !== "number" &&
+      typeof v !== "boolean"
+    )
+      throw invalid("input " + k + " must be a string, a number or a boolean");
+    inputs[k] = v;
+  }
+  if (Object.keys(inputs).length > 25) throw invalid("at most 25 inputs");
+  if (JSON.stringify(inputs).length > 65_535) throw invalid("inputs too large");
+  const repo = await repoNamed(deps, owner, name);
+  await workflowDispatch(deps.collab, repo.id, { workflow, ref, inputs });
+  return new Response(null, { status: 204 });
+}
+
+/** A 422 for a body GitHub's validation refuses. */
+function invalid(message: string): HttpError {
+  return new HttpError({ status: 422, type: "validation", message });
+}
+
 /** @route PUT /api/v3/repos/:owner/:repo/branches/:branch/protection */
 async function putProtection(
   call: RestCall,
@@ -497,5 +543,6 @@ export {
   getCheckRunAnnotations,
   postCheckRun,
   postStatus,
+  postWorkflowDispatch,
   putProtection,
 };

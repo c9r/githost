@@ -40,4 +40,40 @@ describe("GET /api/v3/search/code", () => {
     expect(r.status).toBe(422);
     expect(w.sent.some((s) => s.path === "/code/search")).toBe(false);
   });
+
+  it("searches commits the same way: one read a repository, GitHub's body", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", FIVE.replace("/code?", "/commits?"), {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toEqual({
+      total_count: 0,
+      incomplete_results: false,
+      items: [],
+    });
+    expect(w.sent.filter((s) => s.path === "/code/searchCommits")).toHaveLength(
+      5,
+    );
+  });
+
+  it("serves gh's issue and repository searches: GitHub's body, one merged read each", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    for (const [path, read] of [
+      ["/api/v3/search/issues?q=is:pr+wrap", "/reads/reviews"],
+      ["/api/v3/search/repositories?q=pin", "/reads/search"],
+    ]) {
+      const r = await call(w, "GET", path ?? "", { auth });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toEqual({
+        total_count: 0,
+        incomplete_results: false,
+        items: [],
+      });
+      expect(w.sent.filter((s) => s.path.startsWith(read + "?"))).toHaveLength(
+        1,
+      );
+    }
+  });
 });

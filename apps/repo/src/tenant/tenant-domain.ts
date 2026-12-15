@@ -783,6 +783,19 @@ class TenantDomain extends DurableObject<Env> {
         if (put.home !== null) await ViewsOps.deliver(access.context, put.home);
         return json(put.member);
       }
+      case "PUT /reach/members/:accountId/restore": {
+        const body = await readObject(request);
+        if (!isMemberRole(body.role))
+          return contract("role must be owner or member");
+        const put = ReachOps.restoreMember(
+          context,
+          param(params, "accountId"),
+          body.role,
+          now,
+        );
+        if (put.home !== null) await ViewsOps.deliver(access.context, put.home);
+        return json(put.member);
+      }
       case "DELETE /reach/members/:accountId": {
         const home = ReachOps.removeMember(
           access,
@@ -820,6 +833,8 @@ class TenantDomain extends DurableObject<Env> {
         );
       }
       case "POST /reach/teams/which": {
+        // A principal (api's org routes by slug) must be inside, as for the teams list.
+        if (TenantAuth.isPrincipal(access)) TenantAuth.requireInside(access);
         const body = await readObject(request);
         if (!isStrs(body.slugs))
           return contract("slugs must be a list of slugs");
@@ -837,7 +852,7 @@ class TenantDomain extends DurableObject<Env> {
         return json(ReachOps.expandTeams(context, body.slugs, body.actorId));
       }
       case "GET /reach/teams": {
-        TenantAuth.requireInside(access);
+        TenantAuth.requireInsideOrAdmin(access);
         const limit = limitParam(url, PAGE);
         const teams = ReachSql.listTeams(
           context.sql,
@@ -886,7 +901,7 @@ class TenantDomain extends DurableObject<Env> {
         );
         return noContent();
       case "GET /reach/teams/:teamId/members": {
-        TenantAuth.requireInside(access);
+        TenantAuth.requireInsideOrAdmin(access);
         const teamId = param(params, "teamId");
         if (ReachSql.selectTeam(context.sql, teamId) === undefined)
           return notFound();
@@ -920,6 +935,31 @@ class TenantDomain extends DurableObject<Env> {
           param(params, "repoId"),
         );
         return noContent();
+      // GitHub's paths name a team by slug: the same grant, the team found by it.
+      case "GET /reach/team-slugs/:slug/grants/:repoId":
+        return json(
+          ReachOps.teamGrantBySlug(
+            access,
+            params["slug"] ?? "",
+            param(params, "repoId"),
+          ),
+        );
+      case "PUT /reach/team-slugs/:slug/grants/:repoId": {
+        const body = await readObject(request);
+        const team = ReachOps.teamBySlug(context, params["slug"] ?? "");
+        ReachOps.putTeamGrant(
+          access,
+          team.teamId,
+          param(params, "repoId"),
+          roleOf(body.role),
+        );
+        return noContent();
+      }
+      case "DELETE /reach/team-slugs/:slug/grants/:repoId": {
+        const team = ReachOps.teamBySlug(context, params["slug"] ?? "");
+        ReachOps.removeTeamGrant(access, team.teamId, param(params, "repoId"));
+        return noContent();
+      }
       case "GET /reach/repos/:repoId/teams": {
         const repoId = param(params, "repoId");
         if (DirectorySql.selectRepo(context.sql, repoId) === undefined)

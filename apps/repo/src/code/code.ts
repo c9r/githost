@@ -22,6 +22,7 @@ const CODE_READ = { iss: ["api", "mcp", "web"], purpose: "code" } as const;
 const READ_ACTIONS = [
   "contents",
   "gitTree",
+  "gitTag",
   "tree",
   "treeCommits",
   "log",
@@ -36,6 +37,7 @@ const READ_ACTIONS = [
   "branches",
   "tags",
   "search",
+  "searchCommits",
 ] as const satisfies readonly (keyof CodeActions)[];
 type ReadAction = (typeof READ_ACTIONS)[number];
 

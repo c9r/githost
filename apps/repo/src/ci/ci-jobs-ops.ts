@@ -14,6 +14,7 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
 import * as CiChargeOps from "./ci-charge-ops.ts";
+import * as CiConcurrencySql from "./ci-concurrency-sql.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
@@ -162,6 +163,127 @@ const notFound = (jobId: number): never => {
 };
 
 /**
+ * A job's new state, in its caller's transaction: the job, its events, its rank at its head (the
+ * merge aspects told when what counts there moved), and its run's rollup and the run's events. The
+ * job as it is now.
+ */
+function writeJob(
+  access: Repo.ContextAccess,
+  before: Ci.CheckVal,
+  run: Ci.RunVal,
+  report: Ci.JobReport,
+  now: number,
+): Ci.CheckVal {
+  const { context } = access;
+  const { sql } = context;
+  const repoId = context.entity.repoId;
+  const runId = run.runId;
+  const jobId = before.checkId;
+  const completed = report.status === "completed";
+  const started =
+    report.startedAt ??
+    before.startedAt ??
+    (report.status === "queued" ? null : now);
+  const after = CiRunsSql.updateJob(
+    sql,
+    repoId,
+    before,
+    {
+      status: report.status,
+      conclusion: completed ? (report.conclusion ?? "failure") : null,
+      steps: report.steps ?? before.steps,
+      startedAt: started,
+      completedAt: completed ? (report.completedAt ?? now) : null,
+    },
+    now,
+  );
+  const actor = run.actor;
+  if (after.status !== before.status) {
+    RecordEvent.event(
+      context,
+      {
+        type: ("jobs." + after.status) as "jobs.in_progress",
+        actor,
+        subject: { kind: "job", id: String(jobId) },
+        payload: {
+          runId,
+          attempt: run.attempt,
+          name: after.name,
+          status: after.status,
+          conclusion: after.conclusion,
+        },
+      },
+      now,
+    );
+    if (completed)
+      RecordEvent.event(
+        context,
+        {
+          type: "checks.completed",
+          actor,
+          subject: { kind: "check", id: String(jobId) },
+          payload: {
+            name: after.name,
+            headOid: after.headOid,
+            status: after.status,
+            conclusion: after.conclusion,
+          },
+        },
+        now,
+      );
+  }
+  if (
+    CiSql.checkRank(after.status, after.conclusion) !==
+    CiSql.checkRank(before.status, before.conclusion)
+  )
+    MergeQueueOps.checksChanged(
+      access,
+      MergeQueuePath.domainPath,
+      after.headOid,
+      now,
+    );
+  const state = rollup(CiRunsSql.selectJobStates(sql, runId, run.attempt));
+  if (state.status !== run.status || state.conclusion !== run.conclusion) {
+    CiRunsSql.updateRunState(sql, runId, state, now);
+    if (state.status !== run.status && state.status !== "queued") {
+      const payload = {
+        workflowId: run.workflowId,
+        runNumber: run.runNumber,
+        attempt: run.attempt,
+        headOid: run.headOid,
+        status: state.status,
+        conclusion: state.conclusion,
+      };
+      RecordEvent.event(
+        context,
+        {
+          type: ("runs." + state.status) as "runs.in_progress",
+          actor,
+          subject: { kind: "run", id: String(runId) },
+          payload,
+        },
+        now,
+      );
+      // The attempt finished: its minutes are charged to the payer (queued here, sent after).
+      if (state.status === "completed")
+        CiChargeOps.queueCharge(context, runId, run.attempt, now);
+      if (state.status === "completed")
+        RecordEvent.event(
+          context,
+          {
+            type: "suites.completed",
+            actor,
+            subject: { kind: "suite", id: String(run.suiteId) },
+            payload,
+          },
+          now,
+        );
+    }
+  }
+  return after;
+}
+
+/**
  * The report's writes, in one transaction: the job, its rank at its head, its events, its run's
  * rollup and the run's events, and the merge aspects told when what counts at the head moved.
  * Answers whether to stop and, for a job now running, the claims to sign.
@@ -195,108 +317,9 @@ function applyJobReport(
     if (before.attempt !== run.attempt) return { cancel: true, mint: null };
     if (before.status === "completed")
       return { cancel: run.cancelRequested, mint: null };
-    const completed = report.status === "completed";
-    const started =
-      report.startedAt ??
-      before.startedAt ??
-      (report.status === "queued" ? null : now);
-    const after = CiRunsSql.updateJob(
-      sql,
-      repoId,
-      before,
-      {
-        status: report.status,
-        conclusion: completed ? (report.conclusion ?? "failure") : null,
-        steps: report.steps ?? before.steps,
-        startedAt: started,
-        completedAt: completed ? (report.completedAt ?? now) : null,
-      },
-      now,
-    );
-    const actor = run.actor;
-    if (after.status !== before.status) {
-      RecordEvent.event(
-        context,
-        {
-          type: ("jobs." + after.status) as "jobs.in_progress",
-          actor,
-          subject: { kind: "job", id: String(jobId) },
-          payload: {
-            runId,
-            attempt: run.attempt,
-            name: after.name,
-            status: after.status,
-            conclusion: after.conclusion,
-          },
-        },
-        now,
-      );
-      if (completed)
-        RecordEvent.event(
-          context,
-          {
-            type: "checks.completed",
-            actor,
-            subject: { kind: "check", id: String(jobId) },
-            payload: {
-              name: after.name,
-              headOid: after.headOid,
-              status: after.status,
-              conclusion: after.conclusion,
-            },
-          },
-          now,
-        );
-    }
-    if (
-      CiSql.checkRank(after.status, after.conclusion) !==
-      CiSql.checkRank(before.status, before.conclusion)
-    )
-      MergeQueueOps.checksChanged(
-        access,
-        MergeQueuePath.domainPath,
-        after.headOid,
-        now,
-      );
-    const state = rollup(CiRunsSql.selectJobStates(sql, runId, run.attempt));
-    if (state.status !== run.status || state.conclusion !== run.conclusion) {
-      CiRunsSql.updateRunState(sql, runId, state, now);
-      if (state.status !== run.status && state.status !== "queued") {
-        const payload = {
-          workflowId: run.workflowId,
-          runNumber: run.runNumber,
-          attempt: run.attempt,
-          headOid: run.headOid,
-          status: state.status,
-          conclusion: state.conclusion,
-        };
-        RecordEvent.event(
-          context,
-          {
-            type: ("runs." + state.status) as "runs.in_progress",
-            actor,
-            subject: { kind: "run", id: String(runId) },
-            payload,
-          },
-          now,
-        );
-        // The attempt finished: its minutes are charged to the payer (queued here, sent after).
-        if (state.status === "completed")
-          CiChargeOps.queueCharge(context, runId, run.attempt, now);
-        if (state.status === "completed")
-          RecordEvent.event(
-            context,
-            {
-              type: "suites.completed",
-              actor,
-              subject: { kind: "suite", id: String(run.suiteId) },
-              payload,
-            },
-            now,
-          );
-      }
-    }
-    const cancel = run.cancelRequested;
+    const after = writeJob(access, before, run, report, now);
+    const cancel =
+      run.cancelRequested || CiConcurrencySql.jobCancelled(sql, jobId);
     if (cancel || after.status !== "in_progress") return { cancel, mint: null };
     return {
       cancel,
@@ -336,4 +359,5 @@ export {
   rollup,
   applyJobReport,
   reportJob,
+  writeJob,
 };
