@@ -5,6 +5,17 @@
 
 import { batch, query, type Query, type Reads } from "./d1.ts";
 
+// What a front needs to call the reads, so it imports this module only (d1 is the writers').
+export {
+  BOOKMARK_HEADER,
+  batch,
+  bookmark,
+  reads,
+  type D1Like,
+  type Query,
+  type Reads,
+} from "./d1.ts";
+
 /** The most ids or names one lookup takes (a list larger than this is refused, never cut). */
 export const MAX_LOOKUP = 100;
 
