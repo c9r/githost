@@ -1,5 +1,5 @@
 // The record's decision feed over real DO SQL: each open decision as a card on the outbox to the
-// Inbox of each account its `for:` names (the owner when it names nobody), told again only when the
+// Inbox of each account its `for:` names (no one when it names nobody), told again only when the
 // card changes (not its time), withdrawn when it's decided, deleted or stops naming them, and a
 // step at most FEED_PATHS paths, the rest left for the next.
 import { describe, expect, it } from "vitest";
@@ -95,7 +95,7 @@ async function feed(
 }
 
 describe("record: the decision feed", () => {
-  it("feeds each account `for:` names, the owner when it names nobody, and no decided one", async () => {
+  it("feeds each account `for:` names, no one when it names nobody, and no decided one", async () => {
     const out = await withCollab(async (plain) => {
       const access = withDirectory(plain);
       decision(access, "a/d/width.md", { for: ["@Carol", "erin", "nobody"] });
@@ -103,7 +103,6 @@ describe("record: the decision feed", () => {
       decision(access, "a/d/done.md", { for: ["carol"], decided: "yes" });
       await feed(access, ["a/d/width.md", "a/d/open.md", "a/d/done.md"]);
       return {
-        owner: access.context.entity.ownerId,
         told: told(access),
         pending: access.context.sql
           .exec("SELECT path FROM record_feed_pending")
@@ -111,7 +110,6 @@ describe("record: the decision feed", () => {
       };
     });
     expect(out.told).toEqual([
-      ["inbox:" + String(out.owner), "a/d/open.md", true, "Open"],
       ["inbox:12", "a/d/width.md", true, "Width"],
       ["inbox:14", "a/d/width.md", true, "Width"],
     ]);
