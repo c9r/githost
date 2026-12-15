@@ -1,4 +1,4 @@
-// `pnpm serve:system`: the split system as acceptance:serve will start it at the switch (program
+// `pnpm serve:system`, and `pnpm acceptance:serve`: githost as it's deployed (program
 // design/worker-config.md). Every Worker in config/workers.ts (less the pending ones) in one
 // Miniflare (scripts/system.ts, scripts/workers.ts) on 127.0.0.1:$PORT, web first, with the
 // native engine standing in for the engine's Container: EngineDomain forwards to it at ENGINE_URL,
@@ -9,7 +9,8 @@
 // containing "ready" once web answers.
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token), GITHOST_STATE_DIR
-// (default: a fresh temporary directory per run, removed when serve stops),
+// (default: a fresh temporary directory per run, removed when serve stops), PUBLIC_ORIGIN (the origin
+// the browser uses, when it isn't http://127.0.0.1:$PORT: docs/selfhost/signin.md, "Locally"),
 // GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts),
 // ADMIN_CLAIM and AUTH_* (sign-in's providers), GITHOST_PLANS and GITHOST_STRIPE_* (plans and billing).
 //
@@ -214,7 +215,8 @@ log(`built (${since()})`);
 const keys = makeKeys();
 // Every var config fills with the local origin (PUBLIC_ORIGIN, mcp's MCP_ORIGIN) names the origin
 // this serve answers on, so the URLs the host hands out (a repository's clone url) reach it.
-const origin = `http://127.0.0.1:${String(port)}`;
+const local = `http://127.0.0.1:${String(port)}`;
+const origin = env("PUBLIC_ORIGIN") ?? local;
 const vars: Partial<Record<Role, Readonly<Record<string, string>>>> = {};
 for (const role of systemRoles())
   for (const [name, value] of Object.entries(RESOURCES[role]("local").vars))
@@ -400,7 +402,7 @@ if (ownRunner) {
         "--data",
         join(state, "runner"),
         "--gateway",
-        origin,
+        local,
       ],
       {
         env: { ...process.env, GITHOST_RUNNER_SECRET: runnerSecret },

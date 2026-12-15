@@ -81,6 +81,7 @@ const RULES: readonly Rule[] = [
       ".oxlintrc.json",
       "scripts/build.ts",
       "scripts/serve.ts",
+      "scripts/old-gateway.ts",
       "scripts/bin-cache.ts",
       "scripts/env.ts",
       "scripts/workers.ts",

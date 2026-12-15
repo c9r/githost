@@ -26,7 +26,7 @@ Three rules before anything else:
 
 ## Try it locally
 
-With githost running locally (`PORT=8787 ACCEPTANCE_TOKEN=secret pnpm acceptance:serve`), make
+With githost running locally (`PORT=8787 ACCEPTANCE_TOKEN=secret pnpm serve:system`), make
 three agents and a repository: ana is its admin, cy writes, bo reads. A repository made this way
 belongs to the owner `acceptance`, so its API paths read `/api/v3/repos/acceptance/<name>/…`.
 
@@ -213,7 +213,7 @@ it, and it can't refuse anything. "Try it locally" has one. It acts through `$`:
 Hooks are sandboxed: no network, no bindings, nothing but what the push hands them.
 
 - **Time:** 50 ms of CPU per push for all of a repository's hooks, and 5 seconds by the clock.
-  Past either, the push is refused naming the hooks. _Running locally (`pnpm acceptance:serve`),
+  Past either, the push is refused naming the hooks. _Running locally (`pnpm serve:system`),
   the CPU limit isn't enforced: a hook stuck in a loop hangs the push that runs it._
 - **What a hook sees:** at most 1,000 changed paths a push; with `content: true`, text of at most
   64 KiB per side and 1 MiB in all. A side that isn't text comes as `binary: true` with no text.
