@@ -1712,18 +1712,18 @@ const REST_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/pulls/:number/requested_reviewers",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 4,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "{reviewers: logins (an agent as owner/name), ≤15}: ask them to review; 201 with the pull request. The Repo decides who may ask and be asked (422 a non-collaborator, the author). team_reviewers is 422: teams aren't served yet. rest requestReviewers (≤4).",
+      "{reviewers: logins (an agent as owner/name), team_reviewers: the org's team slugs, ≤15 together}: ask them to review; 201 with the pull request. Teams are named by the org's Tenant on the caller's seal; the Repo decides who may ask and be asked (422 a non-collaborator, the author). rest requestReviewers (≤5).",
   },
   {
     aspect: "rest",
     method: "DELETE",
     path: "/api/v3/repos/:owner/:repo/pulls/:number/requested_reviewers",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 4,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "{reviewers}: withdraw those requests; 200 with the pull request. rest requestReviewers (≤4).",
+      "{reviewers, team_reviewers}: withdraw those requests; 200 with the pull request. rest requestReviewers (≤5).",
   },
   {
     aspect: "rest",

@@ -30,14 +30,37 @@ describe("POST|DELETE /repos/:owner/:repo/pulls/:number/requested_reviewers", ()
       expect(w.sent.length).toBeLessThanOrEqual(bound(method));
     });
 
-  it("refuses team_reviewers 422, before the Repo", async () => {
-    const w = fakeWorld();
+  it("names team_reviewers through the org's Tenant on the caller's seal, slug or org/slug", async () => {
+    const w = fakeWorld({ orgReads: true });
     const r = await call(w, "POST", PATH, {
       auth: "Bearer " + w.accounts.person.token,
-      body: { team_reviewers: ["core"] },
+      body: { team_reviewers: ["core", "acceptance/core"] },
+    });
+    // The fake Repo answers no pull here; what api sent is the contract.
+    expect(r.status).not.toBe(422);
+    const which = w.sent.filter(
+      (s) => s.to === "tenant" && s.path === "/reach/teams/which",
+    );
+    expect(which.map((s) => s.body)).toEqual([{ slugs: ["core"] }]);
+    const asked = w.sent.filter(
+      (s) => s.to === "repo" && s.path === "/pulls/5/requested_reviewers",
+    );
+    expect(asked.map((s) => s.body)).toEqual([{ teams: [7] }]);
+    expect(w.sent.length).toBeLessThanOrEqual(bound("POST"));
+  });
+
+  it("refuses a team the org hasn't 422, before the Repo", async () => {
+    const w = fakeWorld({ orgReads: true });
+    const r = await call(w, "POST", PATH, {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { team_reviewers: ["no-such-team"] },
     });
     expect(r.status).toBe(422);
-    expect(w.sent.filter((s) => s.to === "repo")).toEqual([]);
+    expect(
+      w.sent.filter(
+        (s) => s.to === "repo" && s.path === "/pulls/5/requested_reviewers",
+      ),
+    ).toEqual([]);
   });
 
   it("refuses a login no one has 422, before the Repo", async () => {

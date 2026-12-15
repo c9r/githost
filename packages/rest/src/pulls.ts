@@ -40,7 +40,9 @@ import {
   type WireReview,
 } from "@githost/repo/pulls-client";
 import type * as Pulls from "@githost/repo/pulls";
+import * as TenantClient from "@githost/repo/tenant";
 import { readable as readReadable } from "@githost/repo/reads";
+import { HttpError } from "@githost/lib/http-error";
 import type { Deps } from "./deps.ts";
 import { count, flag, invalid, oneOf, text, type Body } from "./body.ts";
 import { namesOf, notFound, type Names } from "./names.ts";
@@ -53,7 +55,7 @@ export const BOUNDS = {
   listPulls: 5,
   getPull: 4,
   editPull: 4,
-  requestReviewers: 4,
+  requestReviewers: 5,
   mergePull: 2,
   createReview: 3,
   listReviews: 3,
@@ -422,10 +424,11 @@ const MAX_REVIEWERS = 15;
 /**
  * `POST /repos/:owner/:repo/pulls/:number/requested_reviewers {reviewers?, team_reviewers?}`
  * (`mode` add) or `DELETE` (remove): the pull request, as GitHub answers both. `reviewers` are
- * logins: people's, and agents' as `owner/name`. Teams aren't served yet (the Tenant names them
- * only to repo), so `team_reviewers` other than empty is 422. The Repo decides who may ask and
- * who may be asked (collaborators, never the author). 4 calls: the repository and logins in one
- * batch, the request, the names.
+ * logins: people's, and agents' as `owner/name`. `team_reviewers` are the owning org's team slugs
+ * (`slug` or `org/slug`), named by the org's Tenant on the caller's own seal, so it decides as it
+ * would for them (inside the org, else its refusal). The Repo decides who may ask and who may be
+ * asked (collaborators, never the author). 5 calls at most: the repository and logins in one
+ * batch, the teams when any are named, the request, the names.
  */
 export async function requestReviewers(
   deps: Deps,
@@ -436,37 +439,70 @@ export async function requestReviewers(
   mode: "add" | "remove",
 ) {
   const logins = loginList(b["reviewers"], "reviewers");
-  if (loginList(b["team_reviewers"], "team_reviewers").length > 0)
-    throw invalid(
-      "team_reviewers isn't served yet; name each reviewer in reviewers (an agent as owner/name)",
-    );
-  if (logins.length > MAX_REVIEWERS)
-    throw invalid("at most " + MAX_REVIEWERS + " reviewers at once");
+  const slugs = loginList(b["team_reviewers"], "team_reviewers");
+  if (logins.length + slugs.length > MAX_REVIEWERS)
+    throw invalid("at most " + MAX_REVIEWERS + " reviewers and teams at once");
   const named = await repoAndLogins(deps.directory, owner, name, logins);
   const d = named.repo;
   if (d === undefined) throw notFound();
+  const notCollaborator = (): HttpError =>
+    invalid(
+      "Reviews may only be requested from collaborators. One or more of the users or teams you specified is not a collaborator of the " +
+        d.owner +
+        "/" +
+        d.name +
+        " repository.",
+    );
   const ids = logins.map((l) => {
     const k = l.toLowerCase();
     const id = named.accounts.get(k)?.id ?? named.agents.get(k)?.id;
-    if (id === undefined)
-      throw invalid(
-        "Reviews may only be requested from collaborators. One or more of the users or teams you specified is not a collaborator of the " +
-          d.owner +
-          "/" +
-          d.name +
-          " repository.",
-      );
+    if (id === undefined) throw notCollaborator();
     return id;
   });
+  const teams = await teamIdsOf(deps, d, slugs, notCollaborator);
   const p = await requestStored(
     deps.collab,
     d.id,
     number,
-    { reviewers: [...new Set(ids)] },
+    {
+      ...(ids.length > 0 ? { reviewers: [...new Set(ids)] } : {}),
+      ...(teams.length > 0 ? { teams: [...new Set(teams)] } : {}),
+    },
     mode,
   );
   const seen = await seenOf(deps, d, [p]);
   return pullOf(deps, d, seen, p);
+}
+
+/**
+ * Team slugs (`slug`, or `org/slug` for the repository's own org) to the org's team ids: one
+ * Tenant call on the caller's seal, none when there are none. A repository a person owns has no
+ * teams, and a slug the org hasn't is not a collaborator: 422 either way, as GitHub.
+ */
+async function teamIdsOf(
+  deps: Deps,
+  d: DirectoryRepo,
+  given: readonly string[],
+  notCollaborator: () => HttpError,
+): Promise<readonly number[]> {
+  if (given.length === 0) return [];
+  if (d.ownerType !== "Organization") throw notCollaborator();
+  const org = d.owner.toLowerCase() + "/";
+  const slugs = given.map((s) => {
+    const l = s.toLowerCase();
+    return l.startsWith(org) ? l.slice(org.length) : l;
+  });
+  const { teams } = await TenantClient.teamsWhich(
+    deps.tenant,
+    { tenantId: d.ownerId },
+    { slugs: [...new Set(slugs)] },
+  );
+  const bySlug = new Map(teams.map((t) => [t.slug.toLowerCase(), t.teamId]));
+  return slugs.map((s) => {
+    const id = bySlug.get(s);
+    if (id === undefined) throw notCollaborator();
+    return id;
+  });
 }
 
 /** A list of logins in a body, [] when absent; 422 for anything else. */
