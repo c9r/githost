@@ -533,6 +533,26 @@ void describe("server rendering", () => {
     assert.equal(gone.status, 404);
   });
 
+  void test("mark as seen moves the feed marker, in one call, and comes back home", async () => {
+    const res = await fetch(`${base}/seen`, {
+      method: "POST",
+      body: new URLSearchParams({ at: String(Date.UTC(2026, 11, 9)) }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.equal(res.status, 303);
+    assert.match(
+      res.headers.get("location") ?? "",
+      /^\/\?done=Marked\+as\+seen/,
+    );
+    // identify, the unread count, and the Inbox's mark.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "3");
+  });
+
   void test("signed out, / is the front page, in the instance's name", async () => {
     const res = await fetch(`${base}/`);
     const page = await res.text();
