@@ -328,7 +328,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "Who reaches a repository, and how (?repoId=&via=&after=&limit=); via=direct lists outside collaborators and direct grants.",
+      "Who holds a role on a repository, by login, with each source (?repoId=&affiliation=all|direct|outside&after=&limit=): any reader but a public-only one (403), trimmed to direct grants and the owner outside the org.",
   },
   {
     aspect: "reach",
@@ -337,7 +337,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "The Tenant's open invitations: an org owner sees all, a repository admin the repository's, an invitee their own and a person their agents'.",
+      "The Tenant's open invitations (?kind=org|repo&repoId=): an org owner sees all, a repository admin the repository's, an invitee their own and a person their agents'.",
   },
   {
     aspect: "reach",
