@@ -489,11 +489,20 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "session",
     method: "GET",
+    path: "/session/:id",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 0,
+    summary:
+      "One of the agent's sessions by id, with its usage and the session that renewed it (404 no-session): who may read GET /session.",
+  },
+  {
+    aspect: "session",
+    method: "GET",
     path: "/session/list",
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 0,
     summary:
-      "A page of the agent's sessions, newest first: who may read GET /session.",
+      "A page of the agent's sessions, newest first, each with its usage and the session that renewed it: who may read GET /session.",
   },
   {
     aspect: "session",

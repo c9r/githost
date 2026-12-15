@@ -348,6 +348,15 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.getReach(access, ref);
   },
+  "GET /session/:id": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.getSessionById(
+      access,
+      ref,
+      decodeURIComponent(f.path.slice("/session/".length)),
+    );
+  },
   "GET /session/list": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
