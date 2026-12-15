@@ -95,6 +95,25 @@ export class RateLimited extends Error {
   }
 }
 
+/** Anonymous git's own limit's period, seconds (GitLimiter's `period`): a refusal's longest wait. */
+export const GIT_PERIOD_S = 10;
+
+/**
+ * Anonymous git past its own per-address limit (auth/client.ts withinGitLimit): 429 with
+ * Retry-After, in plain words git prints. Not the API's limit, so not the API's 403 or headers.
+ */
+export class GitLimited extends Error {
+  readonly retryAfter: number;
+  constructor(now = Date.now()) {
+    const s = Math.floor(now / 1000);
+    const retryAfter = Math.max(1, GIT_PERIOD_S - (s % GIT_PERIOD_S));
+    super(
+      `Too many anonymous git requests from your address. Try again in ${retryAfter} s, or sign in: authenticated git has a limit of its own.`,
+    );
+    this.retryAfter = retryAfter;
+  }
+}
+
 /** Throw if the meter's charge was refused. */
 export function enforce(m: MeterCtx | undefined): void {
   // A page view's refusal is UiApi's to answer (as the page's 429), not the route's.
