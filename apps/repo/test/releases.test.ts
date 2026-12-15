@@ -58,6 +58,7 @@ function fakes(
             epoch: 1,
             refs: [],
             paths: [],
+            hooks: false,
             grantVersion: 0,
             grant: null,
             teams: [],

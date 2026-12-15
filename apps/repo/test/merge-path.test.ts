@@ -179,7 +179,7 @@ function openPull(
 const asOwner: MergePath.As = {
   acting: acting(OWNER, "admin"),
   bypass: false,
-  paths: pathGate([], "admin", (ref) => ref === "refs/heads/main"),
+  paths: pathGate([], "admin", (ref) => ref === "refs/heads/main", false),
 };
 
 const merged = (pack = true): Engine.Answer<EngineMerge> => ({
@@ -700,7 +700,12 @@ describe("MergePath", () => {
         {
           acting: acting(AGENT, "write", OWNER),
           bypass: false,
-          paths: pathGate(scopes, "write", (ref) => ref === "refs/heads/main"),
+          paths: pathGate(
+            scopes,
+            "write",
+            (ref) => ref === "refs/heads/main",
+            false,
+          ),
         },
         n,
         { method: "merge" },
