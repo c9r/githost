@@ -656,6 +656,7 @@ function applyIssueEdit(
     if (patch.state === "open" && row.state === "closed")
       mayReopen(access, row);
     const changes: { [key: string]: Events.Json } = {};
+    let named: readonly Repo.AccountId[] = [];
     if (title !== undefined && title !== row.title) {
       keep(
         access,
@@ -694,7 +695,7 @@ function applyIssueEdit(
         body,
         updatedAt: now,
       });
-      IssuesSql.insertMentions(context.sql, row.number, edit.mentions);
+      named = IssuesSql.insertMentions(context.sql, row.number, edit.mentions);
       IssuesXref.outgoing(
         context,
         {
@@ -715,7 +716,8 @@ function applyIssueEdit(
         row.isPull !== 0
           ? { kind: "pull", id: String(row.number) }
           : issueSubject(row.number),
-        { changes },
+        // `named`: whom it names that nothing here had, so notify tells each of them once.
+        { changes, named: [...named] },
         now,
         edit.mentions,
       );

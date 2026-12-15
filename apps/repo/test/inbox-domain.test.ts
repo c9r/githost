@@ -20,6 +20,11 @@ import type * as Inbox from "../src/inbox/inbox.ts";
 import * as InboxClient from "../src/inbox/inbox-client.ts";
 import type { Role } from "../src/repo/actions.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
+import * as IssuesOps from "../src/issues/issues-ops.ts";
+import * as PullsOps from "../src/pulls/pulls-ops.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import { isObject } from "../src/tenant/tenant-parse.ts";
+import { deliveryOf } from "../src/inbox/inbox-json.ts";
 import * as RetentionOps from "../src/inbox/retention/retention-ops.ts";
 import {
   DEVICES_FULL_MESSAGE,
@@ -35,6 +40,7 @@ import {
   type Fixture,
 } from "./fixtures/fixture.ts";
 import { INBOX_FIXTURES } from "./fixtures/inbox.ts";
+import { acting, withCollab } from "./fixtures/collab-world.ts";
 import { addAccount } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -2140,5 +2146,277 @@ describe("a front's call for its caller", () => {
   it("refuses a front's claim that acts on no seal", async () => {
     const name = await fresh("stranger");
     expect((await get(name, await front(null))).status).toBe(401);
+  });
+});
+
+// What an agent reads is the line: real changes in a Repo, through its recorder and outbox, into
+// the agent's Inbox, and out as the delivery its session takes.
+describe("what an agent's line says changed", () => {
+  beforeEach(() => {
+    fake = freshFake();
+  });
+
+  const ada = acting(A.person, "admin");
+  const bot = acting(A.agent, "write", A.person);
+  const MIN = 60_000;
+  const [BASE, HEAD, NEXT] = ["a", "b", "c"].map((c) => c.repeat(40));
+  if (BASE === undefined || HEAD === undefined || NEXT === undefined)
+    throw new Error("no oids");
+  /** When the test's changes happen. */
+  const at = 1_700_000_000_000;
+
+  /** Run `change` in a fresh Repo; the deliveries it queued for the agent's Inbox, in order. */
+  function told(
+    change: (access: Repo.ContextAccess) => void,
+  ): Promise<Inbox.Delivery[]> {
+    return withCollab((access) => {
+      change(access);
+      return access.context.sql
+        .exec<{ event: string }>(
+          "SELECT event FROM replication_out WHERE dest LIKE ? ORDER BY seq",
+          "inbox:" + String(A.agent) + "%",
+        )
+        .toArray()
+        .flatMap((r) => {
+          const item: unknown = JSON.parse(r.event);
+          if (
+            typeof item !== "object" ||
+            item === null ||
+            !("type" in item) ||
+            item.type !== "inbox/delivery" ||
+            !("delivery" in item) ||
+            !isObject(item.delivery)
+          )
+            return [];
+          const d = deliveryOf(item.delivery);
+          if (typeof d === "string") throw new Error(d);
+          return [d];
+        });
+    });
+  }
+
+  /** The reason and the line of each thread the agent takes once those deliveries settle. */
+  async function lines(
+    name: string,
+    deliveries: readonly Inbox.Delivery[],
+  ): Promise<(readonly [string, string | undefined])[]> {
+    // Nothing to say is the Inbox's answer to what it was told, never to silence.
+    expect(deliveries.length).toBeGreaterThan(0);
+    for (const d of deliveries) await deliver(name, d);
+    await settle(name);
+    const res = await call(name, "POST", "/deliveries/take", as("agent"));
+    const v: unknown = await res.json();
+    const taken =
+      typeof v === "object" && v !== null && "delivery" in v
+        ? takenOf(v.delivery)
+        : null;
+    return (taken?.threads ?? []).map((t) => [t.reason, t.change?.text]);
+  }
+
+  const issue = (access: Repo.ContextAccess, by = ada): number =>
+    IssuesOps.openIssue(
+      access,
+      by,
+      { create: { title: "Kiosk drops a frame" }, mentions: [] },
+      at,
+    ).number;
+
+  const assign = (
+    access: Repo.ContextAccess,
+    number: number,
+    assignees: readonly number[],
+    now: number,
+  ): void => {
+    IssuesOps.editIssue(
+      access,
+      ada,
+      { number, patch: { assignees }, mentions: [] },
+      now,
+    );
+  };
+
+  const comment = (
+    access: Repo.ContextAccess,
+    number: number,
+    body: string,
+    now: number,
+    mentions: readonly number[] = [],
+  ): number =>
+    IssuesOps.commentOn(access, ada, { number, body, mentions }, now).commentId;
+
+  const pull = (access: Repo.ContextAccess, by = bot): number =>
+    PullsOps.openPull(
+      access,
+      by,
+      {
+        create: {
+          title: "Wrap the header",
+          head: { ref: "feature", oid: HEAD, repoId: 1001 },
+          base: { ref: "main", oid: BASE, repoId: 1001 },
+        },
+        mentions: [],
+      },
+      at,
+    ).number;
+
+  const push = (
+    access: Repo.ContextAccess,
+    number: number,
+    head: string,
+    now: number,
+  ): void => {
+    PullsOps.moveHead(
+      access,
+      ada,
+      {
+        number,
+        head,
+        base: BASE,
+        forced: false,
+        pastPaths: false,
+        changedPaths: [],
+        keepApprovals: false,
+        act: ada.act,
+      },
+      now,
+    );
+  };
+
+  it("says an assignment is one, and counts comments", async () => {
+    const name = await fresh("agent");
+    const got = await lines(
+      name,
+      await told((access) => {
+        const n = issue(access);
+        assign(access, n, [A.agent], at + 1);
+        comment(access, n, "One.", at + 2);
+        comment(access, n, "Two.", at + 3);
+      }),
+    );
+    expect(got).toEqual([["assign", "assigned to you, 2 comments"]]);
+  });
+
+  it("says nothing of a change undone before it settled: an assignment, a comment, a close, a review request", async () => {
+    const cases: readonly ((access: Repo.ContextAccess) => void)[] = [
+      (access) => {
+        const n = issue(access);
+        assign(access, n, [A.agent], at + 1);
+        assign(access, n, [], at + 2);
+      },
+      (access) => {
+        const n = issue(access, bot);
+        const id = comment(access, n, "Never mind.", at + 1);
+        IssuesOps.deleteComment(access, ada, id, at + 2);
+      },
+      (access) => {
+        const n = issue(access, bot);
+        for (const [i, state] of (["closed", "open"] as const).entries())
+          IssuesOps.editIssue(
+            access,
+            ada,
+            { number: n, patch: { state }, mentions: [] },
+            at + 1 + i,
+          );
+      },
+      (access) => {
+        const n = pull(access, ada);
+        for (const [i, mode] of (["add", "remove"] as const).entries())
+          PullsOps.requestReviewers(
+            access,
+            ada,
+            { number: n, mode, accounts: [A.agent], teams: [] },
+            at + 1 + i,
+          );
+      },
+    ];
+    for (const [i, change] of cases.entries()) {
+      const name = await fresh("agent");
+      expect(await lines(name, await told(change)), String(i)).toEqual([]);
+    }
+  });
+
+  it("says who it's no longer assigned to only where it had been told", async () => {
+    const name = await fresh("agent");
+    const all = await told((access) => {
+      const n = issue(access);
+      assign(access, n, [A.agent], at + 1);
+      assign(access, n, [], at + 10 * MIN);
+    });
+    expect(await lines(name, all.slice(0, 1))).toEqual([
+      ["assign", "assigned to you"],
+    ]);
+    await ok(name, "POST", "/threads/read", as("agent"), {
+      lastReadAt: at + 30 * MIN,
+      repoId: null,
+    });
+    expect(await lines(name, all.slice(1))).toEqual([
+      ["assign", "unassigned from you"],
+    ]);
+  });
+
+  it("says an edit to the description, and tells whom it newly names once", async () => {
+    const edit = (access: Repo.ContextAccess, n: number, i: number): void => {
+      IssuesOps.editIssue(
+        access,
+        ada,
+        {
+          number: n,
+          patch: { body: "Look, @bot (" + String(i) + ")" },
+          mentions: [A.agent],
+        },
+        at + i,
+      );
+    };
+    const held = await told((access) => {
+      edit(access, issue(access, bot), 1);
+    });
+    expect(await lines(await fresh("agent"), held)).toEqual([
+      ["mention", "body edited, mentioned you"],
+    ]);
+    // Not its author: told when it's named, and not by the next edit.
+    const named = await told((access) => {
+      const n = issue(access);
+      edit(access, n, 1);
+      edit(access, n, 2);
+    });
+    expect(named.map((d) => d.reason)).toEqual(["mention"]);
+  });
+
+  it("tells a pull request's author of new commits and of each verdict, and that it merged", async () => {
+    const name = await fresh("agent");
+    const pushed = await lines(
+      name,
+      await told((access) => {
+        push(access, pull(access), NEXT, at + 1);
+      }),
+    );
+    expect(pushed).toEqual([
+      ["author", "new commits " + HEAD.slice(0, 7) + ".." + NEXT.slice(0, 7)],
+    ]);
+    const asked = await lines(
+      await fresh("agent"),
+      await told((access) => {
+        PullsOps.submitReview(
+          access,
+          ada,
+          pull(access),
+          { event: "REQUEST_CHANGES", body: "Wrap it at 80." },
+          at + 1,
+        );
+      }),
+    );
+    expect(asked).toEqual([["comment", "changes requested"]]);
+    const merged = await lines(
+      await fresh("agent"),
+      await told((access) => {
+        PullsOps.recordMerged(access, ada, pull(access), {
+          oid: NEXT,
+          method: "squash",
+          by: ada.actor,
+          at: at + 1,
+        });
+      }),
+    );
+    expect(merged).toEqual([["state_change", "merged"]]);
   });
 });

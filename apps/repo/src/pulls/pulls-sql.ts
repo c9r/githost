@@ -555,18 +555,23 @@ function fromPullRow(
     deletions: row.deletions,
     changedFiles: row.changedFiles,
     revision: row.revision,
-    reviewComments: sql
-      .exec<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM review_comments WHERE number = ? AND deleted_at IS NULL",
-        row.number,
-      )
-      .one().n,
+    reviewComments: countReviewComments(sql, row.number),
     sessions: withSessions ? selectSessions(sql, row.number) : null,
     sessionsTotal: withSessions
       ? ProvenanceSql.pullSessionsTotal(sql, row.number)
       : null,
     version: String(row.version) + "." + issue.version,
   };
+}
+
+/** A pull request's live line comments. */
+function countReviewComments(sql: SqlStorage, number: number): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM review_comments WHERE number = ? AND deleted_at IS NULL",
+      number,
+    )
+    .one().n;
 }
 
 /** The whole stored pull, with its issue part and sessions. */
@@ -2091,6 +2096,7 @@ function selectOpenAtHead(
 }
 
 export {
+  countReviewComments,
   ROOTS,
   selectOpenAtHead,
   selectMergedBy,

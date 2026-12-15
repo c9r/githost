@@ -114,7 +114,9 @@ function kindOf(reason: string): SettleKind {
     reason === "comment" ||
     reason === "mention" ||
     reason === "team_mention" ||
-    reason === "hook"
+    reason === "hook" ||
+    // An overlap, or the repository's guidance changed: the work under way may be wrong already.
+    reason === "subscribed"
   )
     return "comment";
   if (reason === "next" || reason === "watch") return "board";
@@ -579,8 +581,17 @@ function changeFor(
     case "state":
       return {
         kind: "state",
-        to: to === "closed" || to === "decided" ? to : "open",
+        to:
+          to === "closed" || to === "decided" || to === "merged" ? to : "open",
       };
+    case "draft":
+      return { kind: "draft", on: to === "1" };
+    case "approved":
+      return { kind: "reviewed", verdict: "approved" };
+    case "changes":
+      return { kind: "reviewed", verdict: "changes_requested" };
+    case "reviewed":
+      return { kind: "reviewed", verdict: "commented" };
     case "asked":
       return { kind: "asked", on: to === "1" };
     case "feedback":
@@ -613,6 +624,14 @@ function changeFor(
 
 const short = (oid: string): string => oid.slice(0, 7);
 
+const VERDICT: Readonly<
+  Record<Extract<Inbox.Change, { kind: "reviewed" }>["verdict"], string>
+> = {
+  approved: "approved",
+  changes_requested: "changes requested",
+  commented: "reviewed",
+};
+
 /** One change as the agents' plain line says it. */
 function say(c: Inbox.Change): string {
   switch (c.kind) {
@@ -628,12 +647,16 @@ function say(c: Inbox.Change): string {
       return c.field + " edited";
     case "state":
       return c.to === "open" ? "reopened" : c.to;
+    case "draft":
+      return c.on ? "back to draft" : "ready for review";
+    case "reviewed":
+      return VERDICT[c.verdict];
     case "asked":
       return c.on ? "decision asked of you" : "no longer asked of you";
     case "feedback":
       return "feedback";
     case "head":
-      return "head " + short(c.from) + ".." + short(c.to);
+      return "new commits " + short(c.from) + ".." + short(c.to);
     case "range":
       return (
         (c.total === 1 ? "1 path" : String(c.total) + " paths") +

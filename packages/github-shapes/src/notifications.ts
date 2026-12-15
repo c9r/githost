@@ -18,7 +18,15 @@ export type ChangeFacts =
       readonly kind: "edited";
       readonly field: "title" | "body" | "labels" | "milestone";
     }
-  | { readonly kind: "state"; readonly to: "open" | "closed" | "decided" }
+  | {
+      readonly kind: "state";
+      readonly to: "open" | "closed" | "decided" | "merged";
+    }
+  | { readonly kind: "draft"; readonly on: boolean }
+  | {
+      readonly kind: "reviewed";
+      readonly verdict: "approved" | "changes_requested" | "commented";
+    }
   | { readonly kind: "asked"; readonly on: boolean }
   | { readonly kind: "feedback" }
   | {
@@ -495,6 +503,12 @@ function changeOf(c: ChangeFacts, reason: string): string | undefined {
       return EDITED[c.field];
     case "state":
       return c.to === "open" ? "reopened" : c.to;
+    case "draft":
+      return c.on ? "back to draft" : "ready for review";
+    case "reviewed":
+      return c.verdict === "commented"
+        ? "reviewed"
+        : c.verdict.replace(/_/g, " ");
     case "asked":
       if (c.on && reason === "decision") return undefined;
       return c.on ? "decision asked of you" : "no longer asked of you";
