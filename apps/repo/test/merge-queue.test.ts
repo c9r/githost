@@ -302,6 +302,12 @@ describe("merge queue: entering", () => {
       MergeQueueOps.enqueue(access, path, owner, b, {}, T0 + 1);
       const listed = MergeQueueOps.listedEntries(access, [b, c]);
       return {
+        named: MergeQueueOps.readQueue(access, "main").entries.map((e) => [
+          e.number,
+          e.title,
+          e.author,
+        ]),
+        entered: MergeQueueOps.entryVal(access, b)?.title,
         b: listed.get(b),
         c: listed.has(c),
         revision: PullsSql.select(access.context.sql, 1001, a)?.revision,
@@ -310,6 +316,12 @@ describe("merge queue: entering", () => {
     // b is second behind a (not in the asked numbers, but in its base's queue); c isn't queued.
     expect(out.b).toEqual({ position: 2, state: "queued", enqueuedAt: T0 + 1 });
     expect(out.c).toBe(false);
+    // The queue page names each entry: its pull's title and who opened it.
+    expect(out.named).toEqual([
+      [1, "Change a", { accountId: AGENT, ownerId: OWNER }],
+      [2, "Change b", { accountId: AGENT, ownerId: OWNER }],
+    ]);
+    expect(out.entered).toBe("Change b");
     expect(out.revision).toBe(1);
   });
 

@@ -473,7 +473,8 @@ function renamesOf(
   files: readonly CodeRecordFile[],
   sha: string,
   now: number,
-): void {
+): Map<string, string> {
+  const moved = new Map<string, string>();
   const byTitle = new Map<string, PresentFile[]>();
   for (const f of files) {
     if (
@@ -488,7 +489,7 @@ function renamesOf(
     if (same === undefined) byTitle.set(f.title, [f]);
     else same.push(f);
   }
-  if (byTitle.size === 0) return;
+  if (byTitle.size === 0) return moved;
   const taken = new Set<string>();
   for (const f of files) {
     if (!("deleted" in f) || f.kind !== "issue") continue;
@@ -501,7 +502,9 @@ function renamesOf(
     if (to === undefined) continue;
     taken.add(to.path);
     RecordSql.insertRename(sql, f.path, to.path, sha, now);
+    moved.set(to.path, f.path);
   }
+  return moved;
 }
 
 /**
@@ -789,17 +792,19 @@ function namesOf(
 function assignedByOf(
   sql: SqlStorage,
   files: readonly CodeRecordFile[],
+  /** Issue files the diff moved (renamesOf): new path → old. */
+  moved: ReadonlyMap<string, string>,
   who: Who,
 ): void {
+  // A moved file keeps who assigned whom: its rows follow it, and only names the move itself adds
+  // are the mover's.
+  for (const [to, from] of moved) RecordSql.moveAssignedBy(sql, from, to);
   const pushes = ProvenanceSql.selectCommitPushes(
     sql,
-    files.flatMap((f) =>
-      "deleted" in f || f.kind !== "issue" || f.changed_by === undefined
-        ? []
-        : f.changed_by === null
-          ? []
-          : [f.changed_by.sha],
-    ),
+    files.flatMap((f) => {
+      const by = "deleted" in f || f.kind !== "issue" ? null : f.changed_by;
+      return by === null || by === undefined ? [] : [by.sha];
+    }),
   );
   for (const f of files) {
     if ("deleted" in f) {
@@ -814,7 +819,9 @@ function assignedByOf(
     const assigner =
       pushes.get(by.sha)?.agentId ?? who(by.author).accountId ?? null;
     if (assigner === null) continue;
-    const had = new Set(assigneesOf(frontOf(priorOf(sql, f.path)?.front)));
+    const had = new Set(
+      assigneesOf(frontOf(priorOf(sql, moved.get(f.path) ?? f.path)?.front)),
+    );
     for (const n of now)
       if (!had.has(n)) RecordSql.putAssignedBy(sql, f.path, n, assigner);
   }
@@ -849,6 +856,8 @@ const TELL_MAX = 20;
 function tellsOf(
   sql: SqlStorage,
   files: readonly CodeRecordFile[],
+  /** Issue files the diff moved (renamesOf): new path → old, compared with what the old was. */
+  moved: ReadonlyMap<string, string>,
   people: RecordPeople.People,
   schemaOf: (project: string) => PassKeys,
 ): Map<string, { actor: Repo.AccountId | null; tell: Told[] }> {
@@ -862,7 +871,7 @@ function tellsOf(
   >();
   const live = (path: string) =>
     RecordSql.selectFileRow(sql, "record_files", path);
-  const prior = (path: string) => priorOf(sql, path);
+  const prior = (path: string) => priorOf(sql, moved.get(path) ?? path);
   const accounts = (names: readonly string[]) =>
     names.flatMap((n) => {
       const a = people.account(n);
@@ -1079,9 +1088,11 @@ function applyIssues(
     const schemaOf = schemasOf(sql);
     const next = before ?? nextBefore(sql, i, schemaOf);
     // Who is told, read before the rows change: what each file names that it didn't.
-    const tells = tellsOf(sql, i.files, people, schemaOf);
-    renamesOf(sql, i.files, i.built_from, now);
-    assignedByOf(sql, i.files, who);
+    // Moves first: a moved file is compared with what its old path was, for whom it tells and who
+    // assigned whom. Reads record_files only, which nothing has changed yet.
+    const moved = renamesOf(sql, i.files, i.built_from, now);
+    const tells = tellsOf(sql, i.files, moved, people, schemaOf);
+    assignedByOf(sql, i.files, moved, who);
     // The decision feed's marks: each decision file the diff added, changed or deleted.
     const decisions: string[] = [];
     for (const f of i.files) {

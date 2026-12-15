@@ -1004,6 +1004,12 @@ function keepAssignedBy(
   );
 }
 
+/** An issue file moved: who assigned its assignees moves with it (replacing any rows at `to`). */
+function moveAssignedBy(sql: SqlStorage, from: string, to: string): void {
+  sql.exec("DELETE FROM record_assigned WHERE path = ?", to);
+  sql.exec("UPDATE record_assigned SET path = ? WHERE path = ?", to, from);
+}
+
 /** After a finished rebuild: who-assigned rows for files no longer in the index. */
 function pruneAssignedBy(sql: SqlStorage): void {
   sql.exec(
@@ -1016,6 +1022,7 @@ export {
   selectAssignedBy,
   putAssignedBy,
   keepAssignedBy,
+  moveAssignedBy,
   pruneAssignedBy,
   markFeed,
   markFeedAll,

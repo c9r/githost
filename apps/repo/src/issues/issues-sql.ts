@@ -484,6 +484,31 @@ function selectIssueRow(sql: SqlStorage, number: number): IssueRow | undefined {
     .toArray()[0];
 }
 
+/** Each of `numbers`' title and author, in one read: what a list of them names. */
+function selectHeadlines(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): Map<number, { readonly title: string; readonly author: Repo.Actor }> {
+  if (numbers.length === 0) return new Map();
+  return new Map(
+    sql
+      .exec<{
+        number: number;
+        title: string;
+        authorId: number;
+        authorOwnerId: number | null;
+      }>(
+        "SELECT number, title, author_id AS authorId, author_owner_id AS authorOwnerId FROM issues WHERE number IN (SELECT value FROM json_each(?))",
+        JSON.stringify(numbers),
+      )
+      .toArray()
+      .map((r) => [
+        r.number,
+        { title: r.title, author: actorOf(r.authorId, r.authorOwnerId) },
+      ]),
+  );
+}
+
 /** The whole issue: its row, labels, assignees, milestone and reactions. */
 function selectIssue(
   sql: SqlStorage,
@@ -2104,6 +2129,7 @@ function deleteClosing(sql: SqlStorage, id: number): void {
 }
 
 export {
+  selectHeadlines,
   putClosing,
   selectClosing,
   startClosing,

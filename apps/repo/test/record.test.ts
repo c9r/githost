@@ -789,6 +789,126 @@ describe("record: whom a diff tells", () => {
     ]);
   });
 
+  it("keeps who assigned whom across a rename: a close of the moved file tells the assigner, not the mover (plat-record's review of /34)", async () => {
+    const D = "d".repeat(40);
+    const E = "e".repeat(40);
+    const out = await withCollab(async (plain) => {
+      const ALICE = "7+alice@noreply.127.0.0.1";
+      const DAVE = "13+dave@noreply.127.0.0.1";
+      const ERIN = "14+erin@noreply.127.0.0.1";
+      const file = (
+        path: string,
+        state: string,
+        assignees: string[],
+        sha: string,
+        author: string,
+      ): CodeRecordFile =>
+        issue(path, {
+          front: { state, assignees },
+          added_by: commit(sha === B ? B : D, SECOND, sha === B ? ALICE : ERIN),
+          changed_by: commit(sha, SECOND, author),
+        });
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(
+              B,
+              index(B, [file("issues/wrap.md", "todo", [], B, ALICE)], "diff"),
+            ),
+            // Alice wrote it, Bob (11) pushed it: Bob assigned Dave.
+            full(
+              C,
+              index(
+                C,
+                [file("issues/wrap.md", "todo", ["dave"], C, ALICE)],
+                "diff",
+              ),
+            ),
+            // Erin moves it, and adds Carol.
+            full(
+              D,
+              index(
+                D,
+                [
+                  {
+                    path: "issues/wrap.md",
+                    project: "",
+                    kind: "issue",
+                    deleted: true,
+                  },
+                  file("issues/moved.md", "todo", ["dave", "carol"], D, ERIN),
+                ],
+                "diff",
+              ),
+            ),
+            // Dave closes it.
+            full(
+              E,
+              index(
+                E,
+                [file("issues/moved.md", "done", ["dave", "carol"], E, DAVE)],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+        directory,
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      await RecordOps.compute(access, T0 + 1);
+      ProvenanceSql.recordCommits(
+        access.context.sql,
+        [C],
+        {
+          act: actOf(11),
+          reason: "push",
+          session: null,
+          chain: [],
+        },
+        1,
+        T0,
+      );
+      for (let i = 2; i < 5; i += 1) await RecordOps.compute(access, T0 + i);
+      return {
+        renamed: RecordSql.selectRenamedTo(
+          access.context.sql,
+          "issues/wrap.md",
+        ),
+        last: access.context.sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq DESC LIMIT 2",
+          )
+          .toArray()
+          .map(
+            (r) =>
+              JSON.parse(r.payload) as {
+                path: string;
+                tell: { accountId: number; reason: string }[];
+              },
+          )
+          // `next` is the column tops' own rule, apart from this one.
+          .map((p) => [p.path, p.tell.filter((t) => t.reason !== "next")]),
+      };
+    });
+    expect(out.renamed).toBe("issues/moved.md");
+    expect(out.last).toEqual([
+      // Dave's confirmer is still Bob; Carol's is Erin, who added her in the move.
+      [
+        "issues/moved.md",
+        [
+          { accountId: 11, reason: "goal_closed" },
+          { accountId: 14, reason: "goal_closed" },
+        ],
+      ],
+      // The move told only whom it added: Dave held it already.
+      ["issues/moved.md", [{ accountId: 12, reason: "assign" }]],
+    ]);
+  });
+
   it("tells whom an issue file newly names (an edit only whom it adds), its new assignees, and a comment's issue's people", async () => {
     const out = await withCollab(async (plain) => {
       const wrap = (body: string, at: number, sha: string): CodeRecordFile =>
