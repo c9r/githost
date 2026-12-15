@@ -1,10 +1,12 @@
 // The OAuth authorization server for mcp, end to end in workerd: a client (its metadata document a
 // fake, test/fake-client.ts) asks to connect, the person consents through web's service routes, the
-// client exchanges its code with PKCE, its access token verifies as a connector for mcp only, refresh
+// client exchanges its code with PKCE, its access token verifies as a connector only when mcp asks, and reaches repo nested in mcp's claim, refresh
 // tokens rotate with one grace retry, a replayed code or refresh token revokes the grant, and Settings
 // → Connections lists and ends it.
+import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
+import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { SELF, env, runInDurableObject } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, inject, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import type { AccountDomain } from "../../src/account/account-domain.ts";
 import { endAccount } from "../../src/account/account-ops.ts";
@@ -13,7 +15,7 @@ import { s256 } from "../../src/connector/connector-ops.ts";
 import { CLIENT_ID, CLIENT_REDIRECT, LYING_CLIENT_ID } from "../fake-client.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
 import { SERVICE_FIXTURES } from "../fixtures/service.ts";
-import { makeWorld, send, type AnyFixture } from "./replay.ts";
+import { makeWorld, send, serviceSeal, type AnyFixture } from "./replay.ts";
 
 const ORIGIN = "http://127.0.0.1:8787";
 const RESOURCE = ORIGIN + "/mcp";
@@ -115,23 +117,65 @@ const exchangeCode = async (
     code_verifier: VERIFIER,
   });
 
-/** An access token at mona's Account's /verify, for `aud`: its status, and the seal's kind. */
+/** The Workers mcp asks a seal for (apps/mcp's VERIFY_AUD): itself, auth and repo. */
+const MCP_AUD = ["mcp", "auth", "repo"] as const;
+
+/**
+ * An access token verified through the service scope, as the front `via` (its service claim says
+ * which), for `aud`: its status, the answer's kind, and the seal.
+ */
 async function verify(
   token: string,
-  aud: readonly string[],
-): Promise<{ status: number; kind: unknown }> {
-  const response = await env.AccountDomain.getByName(
-    Account.objectName({ accountId: ACCOUNTS.person }),
-  ).fetch("https://auth/verify", {
+  aud: readonly string[] = MCP_AUD,
+  via: "mcp" | "api" = "mcp",
+  // More of the body, as a front might send it.
+  more: Readonly<Record<string, unknown>> = {},
+): Promise<{ status: number; kind: unknown; seal: unknown }> {
+  const response = await SELF.fetch("https://auth/service/credentials/verify", {
     method: "POST",
     headers: {
-      Authorization: "Bearer " + token,
+      Authorization:
+        "Bearer " + (await serviceSeal(via, "verify", { anonymous: true })),
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ aud, rid: "test", meter: null }),
+    body: JSON.stringify({
+      ...more,
+      credential: token,
+      aud,
+      rid: "test",
+      meter: null,
+    }),
   });
   const body: unknown = await response.json();
-  return { status: response.status, kind: field(body, "kind") };
+  return {
+    status: response.status,
+    kind: field(body, "kind"),
+    seal: field(body, "seal"),
+  };
+}
+
+/** `seal` as repo opens it inside mcp's service claim (S(mcp, collab), on the seal). */
+async function openedAtRepo(seal: string) {
+  const key = await importSigningKey(inject("rings").mcp, {
+    iss: "mcp",
+    ring: "service",
+  });
+  const claim = await signClaims(key, {
+    sub: { kind: "service", purpose: "collab", on: seal },
+    aud: ["repo"],
+    exp: Date.now() + 60_000,
+    rid: "test",
+  });
+  const keys = await importIssuerKeys(
+    env.PRINCIPAL_PUBLIC_KEYS,
+    env.SERVICE_PUBLIC_KEYS,
+  );
+  return await getAuthClaims(
+    new Request("https://repo/", {
+      headers: { Authorization: "Bearer " + claim },
+    }),
+    { keys, self: "repo" },
+  );
 }
 
 describe("connecting an OAuth client to mcp", () => {
@@ -176,8 +220,29 @@ describe("connecting an OAuth client to mcp", () => {
     expect(field(pair.body, "token_type")).toBe("Bearer");
     expect(field(pair.body, "scope")).toBe("mcp offline_access");
     const access = String(field(pair.body, "access_token"));
-    expect(await verify(access, ["mcp"])).toEqual({ status: 200, kind: "u" });
-    expect((await verify(access, ["api"])).status).toBe(401);
+    const verified = await verify(access);
+    expect(verified.status).toBe(200);
+    expect(verified.kind).toBe("u");
+    // Only mcp may verify it: another front is refused, whatever aud it asks for, and mcp itself
+    // only for a seal that names mcp.
+    expect((await verify(access, ["api"], "api")).status).toBe(401);
+    expect((await verify(access, MCP_AUD, "api")).status).toBe(401);
+    // A front can't say it's mcp: who asked is its claim's, never its JSON's.
+    expect((await verify(access, MCP_AUD, "api", { via: "mcp" })).status).toBe(
+      401,
+    );
+    expect((await verify(access, ["repo"])).status).toBe(401);
+    // The seal reaches repo as mcp's: nested in mcp's service claim, a connector.
+    const opened = await openedAtRepo(String(verified.seal));
+    expect(opened?.iss).toBe("mcp");
+    expect(opened?.claims).toMatchObject({
+      kind: "service",
+      purpose: "collab",
+      acting: {
+        kind: "on",
+        claims: { kind: "connector", id: ACCOUNTS.person },
+      },
+    });
 
     const listed = await send(
       asPerson("GET", "/service/connections", "connections", null),
@@ -206,7 +271,7 @@ describe("connecting an OAuth client to mcp", () => {
         error_description: "code already used; its grant is revoked",
       },
     });
-    expect((await verify(access, ["mcp"])).status).toBe(401);
+    expect((await verify(access)).status).toBe(401);
   });
 
   it("refuses a wrong verifier or redirect", async () => {
@@ -238,7 +303,7 @@ describe("connecting an OAuth client to mcp", () => {
     });
     expect(next.status).toBe(200);
     const nextAccess = String(field(next.body, "access_token"));
-    expect((await verify(nextAccess, ["mcp"])).status).toBe(200);
+    expect((await verify(nextAccess)).status).toBe(200);
 
     // A retry of the same refresh token (the answer was lost): a fresh pair, and the first one ends.
     const retried = await tokenCall({
@@ -246,9 +311,9 @@ describe("connecting an OAuth client to mcp", () => {
       refresh_token: refresh,
     });
     expect(retried.status).toBe(200);
-    expect((await verify(nextAccess, ["mcp"])).status).toBe(401);
+    expect((await verify(nextAccess)).status).toBe(401);
     const retriedAccess = String(field(retried.body, "access_token"));
-    expect((await verify(retriedAccess, ["mcp"])).status).toBe(200);
+    expect((await verify(retriedAccess)).status).toBe(200);
 
     // A third use is a stolen token's: the connection ends.
     const stolen = await tokenCall({
@@ -258,7 +323,7 @@ describe("connecting an OAuth client to mcp", () => {
     expect(field(stolen.body, "error_description")).toBe(
       "refresh token reused; the connection is revoked",
     );
-    expect((await verify(retriedAccess, ["mcp"])).status).toBe(401);
+    expect((await verify(retriedAccess)).status).toBe(401);
   });
 
   it("ends a connection from Settings, and its tokens with it", async () => {
@@ -282,14 +347,14 @@ describe("connecting an OAuth client to mcp", () => {
       route: "/service/connections/:id",
     });
     expect(ended.status).toBe(204);
-    expect((await verify(access, ["mcp"])).status).toBe(401);
+    expect((await verify(access)).status).toBe(401);
   });
 
   it("ends every connection with the account, for good", async () => {
     const pair = await exchangeCode(await approvedCode());
     const access = String(field(pair.body, "access_token"));
     const refreshToken = String(field(pair.body, "refresh_token"));
-    expect((await verify(access, ["mcp"])).status).toBe(200);
+    expect((await verify(access)).status).toBe(200);
 
     const stub = env.AccountDomain.getByName(
       Account.objectName({ accountId: ACCOUNTS.person }),
@@ -316,7 +381,7 @@ describe("connecting an OAuth client to mcp", () => {
       },
     );
     expect(standing).toBe(0);
-    expect((await verify(access, ["mcp"])).status).toBe(401);
+    expect((await verify(access)).status).toBe(401);
     const refreshed = await tokenCall({
       grant_type: "refresh_token",
       refresh_token: refreshToken,

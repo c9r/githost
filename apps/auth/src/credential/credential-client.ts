@@ -11,7 +11,7 @@ import type * as Credential from "./credential.ts";
 async function verifyCredential(
   access: Client.AccountAccess,
   ref: Account.Ref,
-  body: Credential.VerifyBody,
+  body: Credential.AccountVerifyBody,
 ): Promise<Credential.Verified> {
   const response = await Client.callAccount(access, ref, "POST", "/verify", {
     json: body,

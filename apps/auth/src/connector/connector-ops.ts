@@ -369,6 +369,15 @@ async function exchange(
   return outcome;
 }
 
+/**
+ * mcp's canonical URL, with no trailing slash: the one resource githost grants, and the one a
+ * connector token is checked against. MCP_ORIGIN is mcp's host in an instance, the setting mcp's own
+ * protected-resource metadata names it from (config/worker-config.ts).
+ */
+function mcpResource(env: { readonly MCP_ORIGIN: string }): string {
+  return env.MCP_ORIGIN.trim().replace(/\/+$/, "") + "/mcp";
+}
+
 /** What a live access token stands on: its grant, and when the token itself ends. */
 interface Standing {
   readonly grant: ConnectorSql.GrantRow;
@@ -441,6 +450,7 @@ export {
   exchange,
   grants,
   issueCode,
+  mcpResource,
   parseCodeBody,
   parseTokenBody,
   revoke,
