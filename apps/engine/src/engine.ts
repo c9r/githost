@@ -330,8 +330,287 @@ export type CodeResult =
       kind: "stream";
       status: number;
       type: string;
-      body: ReadableStream<Uint8Array>;
+      /** Null only for an archive asked with `head: true`. */
+      body: ReadableStream<Uint8Array> | null;
+      /** The blob's id (blob), or the commit's (archive). */
+      oid: string;
+      /** The whole size in bytes, also when `head` asked for fewer; null when unknown. */
+      size: number | null;
+      /** The resolved ref's name (archive); null for a read by oid. */
+      ref: string | null;
     };
+
+// --- The code actions' answers, as the /code path gives them (RepoService → Repo DO → engine) ---
+//
+// The engine's own JSON (crates/engine/src/code.rs and api.rs), with what the Repo DO adds on the
+// /code path: the resolved `ref` and `commit` where a ref was named, and each commit's `pushedBy`
+// and `provenance` (commits, log, history, blame), so a code page is one /code call. A refusal
+// the engine makes is `{error}`; one the Repo DO makes (an unknown ref, an empty repository) is
+// `{message}`. Typed by their first callers (web, 2026-12-15); api's v3 shapes import them.
+
+/** A commit's author or committer: `at` in ms since the epoch. */
+export interface CodeSignature {
+  name: string;
+  email: string;
+  at: number;
+}
+
+/** Who pushed a commit through githost, for whom, and the sessions behind it (the Repo DO's records). */
+export interface CodeProvenance {
+  pushed_by: {
+    login: string;
+    id: number | null;
+    type: "Bot" | "User";
+    kind: "agent" | "user" | "admin";
+  } | null;
+  /** Absent in a stranger's answer. */
+  on_behalf_of?: { login: string; id: number | null } | null;
+  /** The pushing agent's creators, nearest first, ending at a person; [] for a person or a root agent. */
+  chain: { login: string; id: number; type: string }[];
+  /** `trailer`: claimed by the commit; `squash`: carried into a squash; `push`: the pusher's own. */
+  sessions: { url: string; via: "trailer" | "squash" | "push" }[];
+  origin?: string;
+}
+
+/** A commit as the engine reads it. `sessions`: its Agent-Session trailers, absent when none. */
+export interface CodeEngineCommit {
+  oid: string;
+  tree: string;
+  parents: string[];
+  author: CodeSignature;
+  committer: CodeSignature;
+  message: string;
+  sessions?: string[];
+}
+
+/** A commit on the /code path: the Repo DO drops `tree` and `sessions` and joins who pushed it. */
+export interface CodeCommit extends Omit<
+  CodeEngineCommit,
+  "tree" | "sessions"
+> {
+  pushedBy: { agent: string; at: number; seq: number } | null;
+  provenance: CodeProvenance;
+}
+
+/** One file of a diff (commit, compare): at most 300, by path. */
+export interface CodeDiffFile {
+  path: string;
+  /** Set for renamed and copied. */
+  oldPath: string | null;
+  status: "added" | "deleted" | "modified" | "renamed" | "copied";
+  additions: number;
+  deletions: number;
+  changes: number;
+  binary: boolean;
+  /** Null when binary, or too large to diff (old + new > 4 MiB, or a patch > 1 MiB). */
+  patch: string | null;
+  /** The new blob (the removed one, for deleted). */
+  sha: string;
+  /** With `hl`: per patch line, `[class, text]` tokens, or null for a line that isn't highlighted. */
+  hl?: ([string, string][] | null)[];
+}
+
+/** 422 when a walk took too long: the engine's advice, which cap stopped it, and how far it got. */
+export interface CodeTimeout {
+  error: string;
+  cap: "time" | "commits";
+  commitsTraversed: number;
+  ms: number;
+}
+
+export interface CodeTreeEntry {
+  name: string;
+  path: string;
+  /** Symlinks are blobs. */
+  type: "tree" | "blob" | "commit";
+  /** Six octal digits, "100644". */
+  mode: string;
+  oid: string;
+  /** Null for a tree or a submodule. */
+  size: number | null;
+}
+
+/** A page of branches or tags. */
+export interface CodeBranches {
+  /** The default branch's name (branches), or null (tags). */
+  default: string | null;
+  total: number;
+  page: number;
+  perPage: number;
+  branches: {
+    name: string;
+    oid: string;
+    author: CodeSignature;
+    committedAt: number;
+    /** Against the base; null without one. Each stops at 1000. */
+    ahead: number | null;
+    behind: number | null;
+    countsCapped: boolean;
+    aheadCapped: boolean;
+    behindCapped: boolean;
+    /** Branch protection covers it (the Repo DO's rules); false for tags. */
+    protected: boolean;
+  }[];
+}
+
+/** Each JSON action's parameters (as a surface sends them: refs by name) and its answer. */
+export interface CodeActions {
+  /** 404 "directory not found". */
+  tree: {
+    params: {
+      ref?: string;
+      path?: string;
+      recursive?: boolean;
+      limit?: number;
+    };
+    answer: {
+      ref: string;
+      commit: string;
+      path: string;
+      entries: CodeTreeEntry[];
+      truncated: boolean;
+      /** Null only when recursive and truncated. */
+      total: number | null;
+    };
+  };
+  /** Newest first; resumes after `after` (an oid). 422 CodeTimeout. */
+  log: {
+    params: { ref?: string; limit?: number; after?: string };
+    answer: CodeCommit[];
+  };
+  /** History of a path, a page at a time: `next` is an opaque cursor. */
+  history: {
+    params: { ref?: string; path: string; limit?: number; cursor?: string };
+    answer: {
+      commits: CodeCommit[];
+      next: string | null;
+      scanned: number;
+      skipped?: number;
+    };
+  };
+  /** A commit against its first parent. 404 "commit not found". */
+  commit: {
+    params: { oid: string; hl?: boolean };
+    answer: CodeCommit & {
+      stats: { additions: number; deletions: number; total: number };
+      files: CodeDiffFile[];
+      filesTruncated: boolean;
+      totalFiles: number;
+    };
+  };
+  /** Commits oldest first, a page at a time; files on page 1 only. 422 CodeTimeout. */
+  compare: {
+    params: {
+      base: string;
+      head: string;
+      page?: number;
+      perPage?: number;
+      files?: boolean;
+      hl?: boolean;
+    };
+    answer: {
+      base: string;
+      head: string;
+      baseRef: string;
+      headRef: string;
+      mergeBase: string | null;
+      status: "identical" | "ahead" | "behind" | "diverged";
+      aheadBy: number;
+      behindBy: number;
+      countsCapped: boolean;
+      totalCommits: number;
+      page: number;
+      perPage: number;
+      commits: CodeCommit[];
+      files: CodeDiffFile[] | null;
+      filesTruncated: boolean;
+      totalFiles: number | null;
+    };
+  };
+  /** 404 "file not found"; 400 for bad ranges; 422 CodeTimeout. */
+  blame: {
+    params: { ref?: string; path: string; ranges?: [number, number][] | null };
+    answer: {
+      ref: string;
+      commit: string;
+      path: string;
+      lines: number;
+      ranges: {
+        start: number;
+        lines: number;
+        commit: string;
+        origStart: number;
+        origPath: string;
+      }[];
+      /** Past the Repo DO's join cap the rest have no provenance, and `provenance_truncated` is set. */
+      commits: Record<
+        string,
+        Omit<CodeCommit, "pushedBy" | "provenance"> & {
+          provenance?: CodeProvenance;
+        }
+      >;
+      provenance_truncated?: true;
+      stats: { commitsTraversed: number; blobsDiffed: number; ms: number };
+      cached: boolean;
+    };
+  };
+  /** Language and lines are null when the file isn't highlighted. 404 "file not found". */
+  highlight: {
+    params: { ref?: string; path: string };
+    answer: {
+      ref: string;
+      commit: string;
+      oid: string;
+      language: string | null;
+      /** HTML per line: spans of class `t-<kind>`. */
+      lines: string[] | null;
+    };
+  };
+  /** 404 "directory not found" or "README not found"; 422 "not a Markdown file". */
+  readme: {
+    params: {
+      ref?: string;
+      path?: string;
+      file?: boolean;
+      /** URL templates with `{path}` for the README's relative links. */
+      links?: { blob?: string; tree?: string; raw?: string };
+    };
+    answer: {
+      ref: string;
+      commit: string;
+      path: string;
+      name: string;
+      oid: string;
+      size: number;
+      markup: "markdown" | "text";
+      html: string;
+      /** The source is over 512 KiB. */
+      truncated: boolean;
+    };
+  };
+  /**
+   * A page of branches: the default first, then newest commit, then name. The Repo DO picks the
+   * page's tips and the base (the default branch, or `base`).
+   */
+  branches: {
+    params: { base?: string; page?: number; perPage?: number };
+    answer: CodeBranches;
+  };
+  /** A page of tags, newest commit first: the branches answer over refs/tags (peeled), no base. */
+  tags: {
+    params: { page?: number; perPage?: number };
+    answer: CodeBranches;
+  };
+}
+
+/**
+ * The streamed actions' parameters: `blob` (`head` reads at most that many bytes) and `archive`
+ * (`head: true` answers its size and no body, building it if it isn't cached).
+ */
+export interface CodeStreams {
+  blob: { ref?: string; oid?: string; path: string; head?: number };
+  archive: { ref?: string; format: "zip" | "tar.gz"; head?: boolean };
+}
 
 /** A Container job: repo's pack maintenance, reported by queue (PackJobReport). */
 export type Job =

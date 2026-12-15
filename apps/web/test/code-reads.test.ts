@@ -1,0 +1,673 @@
+// web's code reads over repo's RepoService POST /code/:action (src/lib/code/reads.ts): what each
+// sends, how it shapes the answer into what the pages read, its fixed joins, and its refusals.
+// The client is a fake CodeClient answering plat-pack's fixtures (apps/repo/test/fixtures/packs)
+// or answers built here in the engine contract's types.
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
+import type {
+  CodeActions,
+  CodeBranches,
+  CodeCommit,
+  CodeResult,
+} from "@githost/engine/contract";
+import type {
+  CodeClient,
+  CodeReadRequest,
+  Refused,
+  SurfaceAccess,
+} from "@githost/repo/packs";
+import { ApiError } from "../src/lib/api-error.ts";
+import {
+  GrantStale,
+  codeReads,
+  readmeLinks,
+  repoName,
+  type CodeJoins,
+} from "../src/lib/code/reads.ts";
+import { INLINE, intParam, parseRanges } from "../src/lib/code/shape.ts";
+
+const fixtures = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../repo/test/fixtures/packs",
+);
+interface Fixture {
+  request: CodeReadRequest;
+  response: CodeResult | Refused;
+}
+const fixture = (name: string): Fixture =>
+  JSON.parse(readFileSync(join(fixtures, `${name}.json`), "utf8")) as Fixture;
+
+const ORIGIN = "https://githost.example";
+const ACCESS = {
+  RepoService: {} as SurfaceAccess["RepoService"],
+  claim: "web-claim",
+};
+
+type Answer = CodeResult | Refused;
+
+/** A CodeClient that answers each read with `answer(req)`, and records what it was sent. */
+function fakeClient(answer: (req: CodeReadRequest) => Answer) {
+  const sent: CodeReadRequest[] = [];
+  const client: CodeClient = {
+    read: (access, req) => {
+      assert.equal(access.claim, "web-claim");
+      sent.push(req);
+      return Promise.resolve(answer(req));
+    },
+  };
+  return { client, sent };
+}
+
+/** Joins that record their calls; each answers what it's given. */
+function fakeJoins(
+  over: Partial<{
+    accounts: { id: number; login: string; type: string }[];
+    pulls: Awaited<ReturnType<CodeJoins["pullsForHeads"]>>;
+    releases: Awaited<ReturnType<CodeJoins["releasesForTags"]>>;
+  }> = {},
+) {
+  const calls: string[] = [];
+  const joins: CodeJoins = {
+    accountsByLogins: (logins) => {
+      calls.push(`accounts:${logins.join(",")}`);
+      return Promise.resolve(
+        (over.accounts ?? []).filter((a) =>
+          logins.includes(a.login.toLowerCase()),
+        ),
+      );
+    },
+    pullsForHeads: (heads) => {
+      calls.push(`pulls:${heads.join(",")}`);
+      return Promise.resolve(over.pulls ?? []);
+    },
+    releasesForTags: (tags) => {
+      calls.push(`releases:${tags.join(",")}`);
+      return Promise.resolve(over.releases ?? []);
+    },
+  };
+  return { joins, calls };
+}
+
+const json = <A extends keyof CodeActions>(
+  value: CodeActions[A]["answer"],
+): CodeResult => ({ kind: "json", status: 200, value });
+
+function bytesStream(...chunks: Uint8Array[]) {
+  return new ReadableStream<Uint8Array>({
+    start(c) {
+      for (const x of chunks) c.enqueue(x);
+      c.close();
+    },
+  });
+}
+const streamed = (
+  body: ReadableStream<Uint8Array> | null,
+  over: Partial<{
+    oid: string;
+    size: number | null;
+    ref: string | null;
+    type: string;
+  }> = {},
+): CodeResult =>
+  ({
+    kind: "stream",
+    status: 200,
+    type: over.type ?? "application/octet-stream",
+    body,
+    oid: over.oid ?? "b".repeat(40),
+    size: over.size ?? null,
+    ref: over.ref ?? null,
+  }) as CodeResult;
+
+const sig = (email: string) => ({ name: "N", email, at: 1 });
+const commit = (oid: string, email = "a@example.com"): CodeCommit => ({
+  oid,
+  parents: [],
+  author: sig(email),
+  committer: sig(email),
+  message: "m",
+  pushedBy: null,
+  provenance: { pushed_by: null, chain: [], sessions: [] },
+});
+
+function reads(answer: (req: CodeReadRequest) => Answer, joins = fakeJoins()) {
+  const c = fakeClient(answer);
+  return {
+    ...c,
+    calls: joins.calls,
+    code: codeReads({
+      client: c.client,
+      access: ACCESS,
+      joins: joins.joins,
+      origin: ORIGIN,
+    }),
+  };
+}
+
+void describe("requests", () => {
+  void test("a repository handle becomes the RepoName /code takes; a bare name is the acceptance org's", () => {
+    assert.deepEqual(repoName("acme/widgets"), {
+      owner: "acme",
+      name: "widgets",
+    });
+    assert.deepEqual(repoName("w"), { owner: "acceptance", name: "w" });
+  });
+
+  void test("tree names the ref and path as given, and the answer is the page's Tree", async () => {
+    const f = fixture("code-tree");
+    const r = reads(() => ({
+      kind: "json",
+      status: 200,
+      value: {
+        ref: "refs/heads/main",
+        commit: "2".repeat(40),
+        path: "",
+        truncated: false,
+        total: 1,
+        ...(f.response as { value: object }).value,
+      },
+    }));
+    const t = await r.code.tree("acme/widgets", { ref: "main", path: "" });
+    assert.deepEqual(r.sent, [
+      {
+        repo: f.request.repo,
+        action: "tree",
+        params: { ref: "main", path: "", limit: 10_000 },
+      },
+    ]);
+    assert.equal(t.ref, "refs/heads/main");
+    assert.equal(t.entries[0]?.name, "README.md");
+  });
+
+  void test("an absent ref isn't sent: the Repo DO reads HEAD", async () => {
+    const r = reads(() => json<"log">([]));
+    await r.code.commits("acme/widgets");
+    assert.deepEqual(r.sent[0]?.params, { limit: 50 });
+  });
+
+  void test("every read is one /code call; blame, branches and tags add only their fixed joins", async () => {
+    const joins = fakeJoins();
+    const r = reads((req) => {
+      if (req.action === "blame")
+        return json<"blame">({
+          ref: "main",
+          commit: "c",
+          path: "a",
+          lines: 1,
+          ranges: [],
+          commits: { c: { ...commit("c", "1+ines@noreply.githost.example") } },
+          stats: { commitsTraversed: 1, blobsDiffed: 0, ms: 1 },
+          cached: false,
+        });
+      const page: CodeBranches = {
+        default: "main",
+        total: 2,
+        page: 1,
+        perPage: 30,
+        branches: [
+          {
+            name: "main",
+            oid: "1",
+            author: sig("x@example.com"),
+            committedAt: 1,
+            ahead: 0,
+            behind: 0,
+            countsCapped: false,
+            aheadCapped: false,
+            behindCapped: false,
+            protected: true,
+          },
+          {
+            name: "dev",
+            oid: "2",
+            author: sig("2+bot@noreply.githost.example"),
+            committedAt: 1,
+            ahead: 1,
+            behind: 0,
+            countsCapped: false,
+            aheadCapped: false,
+            behindCapped: false,
+            protected: false,
+          },
+        ],
+      };
+      return json<"branches">(page);
+    }, joins);
+    await r.code.blame("acme/widgets", { path: "a" });
+    assert.equal(r.sent.length, 1);
+    assert.deepEqual(joins.calls, ["accounts:ines"]);
+    await r.code.branches("acme/widgets");
+    assert.equal(r.sent.length, 2);
+    assert.deepEqual(joins.calls.slice(1).sort(), [
+      "accounts:bot",
+      "pulls:main,dev",
+    ]);
+    await r.code.tags("acme/widgets");
+    assert.equal(r.sent.length, 3);
+    assert.deepEqual(joins.calls.slice(3), ["releases:main,dev"]);
+  });
+});
+
+void describe("refusals", () => {
+  void test("not-found (missing and unreadable alike) is a 404 the pages already handle", async () => {
+    const f = fixture("code-not-found");
+    const r = reads(() => f.response);
+    await assert.rejects(
+      r.code.blob("acme/secret", { path: "x" }),
+      (e) =>
+        e instanceof ApiError &&
+        e.status === 404 &&
+        e.message === "repository not found",
+    );
+  });
+
+  void test("grant-stale is its own error, for the caller to re-verify once", async () => {
+    const r = reads(() => ({ refused: "grant-stale", message: "stale" }));
+    await assert.rejects(r.code.tree("acme/widgets", {}), GrantStale);
+  });
+
+  void test("the engine's {error} and the Repo DO's {message} both become the error's message", async () => {
+    const engine = reads(() => ({
+      kind: "json",
+      status: 404,
+      value: { error: "directory not found" },
+    }));
+    await assert.rejects(
+      engine.code.tree("a/b", { path: "nope" }),
+      (e) =>
+        e instanceof ApiError &&
+        e.status === 404 &&
+        e.message === "directory not found",
+    );
+    const repo = reads(() => ({
+      kind: "json",
+      status: 404,
+      value: { message: "unknown ref x" },
+    }));
+    await assert.rejects(
+      repo.code.tree("a/b", { ref: "x" }),
+      (e) => e instanceof ApiError && e.message === "unknown ref x",
+    );
+  });
+
+  void test("a timeout's 422 keeps its cap and counts in the error's body", async () => {
+    const r = reads(() => ({
+      kind: "json",
+      status: 422,
+      value: {
+        error: "Timeout: too long",
+        cap: "time",
+        commitsTraversed: 9,
+        ms: 10_000,
+      },
+    }));
+    await assert.rejects(
+      r.code.compare("a/b", { base: "x", head: "y" }),
+      (e) => e instanceof ApiError && e.status === 422 && e.body.cap === "time",
+    );
+  });
+
+  void test("an empty repository has no commits; an unknown named ref is still a 404", async () => {
+    const empty = {
+      kind: "json",
+      status: 404,
+      value: { message: "repository is empty" },
+    } as const;
+    assert.deepEqual(await reads(() => empty).code.commits("a/b"), []);
+    await assert.rejects(
+      reads(() => empty).code.commits("a/b", { ref: "main" }),
+      ApiError,
+    );
+  });
+
+  void test("a directory without a README is null; a missing directory is still an error", async () => {
+    const none = reads(() => ({
+      kind: "json",
+      status: 404,
+      value: { error: "README not found" },
+    }));
+    assert.equal(await none.code.readme("a/b", {}), null);
+    const gone = reads(() => ({
+      kind: "json",
+      status: 404,
+      value: { error: "directory not found" },
+    }));
+    await assert.rejects(gone.code.readme("a/b", { path: "x" }), ApiError);
+  });
+});
+
+void describe("blobs and raw bytes", () => {
+  const enc = new TextEncoder();
+
+  void test("a small UTF-8 file is inline text; web asks for at most INLINE + 1 bytes", async () => {
+    const r = reads(() =>
+      streamed(bytesStream(enc.encode("hello\n")), {
+        size: 6,
+        oid: "o".repeat(40),
+      }),
+    );
+    const b = await r.code.blob("a/b", { ref: "main", path: "/src/a.txt" });
+    assert.deepEqual(r.sent[0]?.params, {
+      ref: "main",
+      path: "/src/a.txt",
+      head: INLINE + 1,
+    });
+    assert.deepEqual(b, {
+      path: "src/a.txt",
+      oid: "o".repeat(40),
+      size: 6,
+      binary: false,
+      content: "hello\n",
+      encoding: "utf-8",
+    });
+  });
+
+  void test("a file with a NUL is binary, as base64", async () => {
+    const r = reads(() =>
+      streamed(bytesStream(new Uint8Array([1, 0, 2])), { size: 3 }),
+    );
+    const b = await r.code.blob("a/b", { path: "x.bin" });
+    assert.equal(b.binary, true);
+    assert.equal(b.encoding, "base64");
+    assert.equal(b.content, "AQAC");
+  });
+
+  void test("past INLINE the content is null and the size is the whole file's, not what was read", async () => {
+    const big = new Uint8Array(INLINE + 1).fill(97);
+    const r = reads(() => streamed(bytesStream(big), { size: 50_000_000 }));
+    const b = await r.code.blob("a/b", { path: "big.txt" });
+    assert.equal(b.content, null);
+    assert.equal(b.size, 50_000_000);
+  });
+
+  void test("raw text never runs: text/plain whatever the extension, sandboxed, no sniffing", async () => {
+    const r = reads(() =>
+      streamed(bytesStream(enc.encode("<script>x</script>")), {
+        oid: "f".repeat(40),
+      }),
+    );
+    const res = await r.code.raw("a/b", { path: "evil.html" });
+    assert.deepEqual(r.sent[0]?.params, { path: "evil.html" });
+    assert.equal(res.headers.get("content-type"), "text/plain; charset=utf-8");
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    assert.match(res.headers.get("content-security-policy") ?? "", /sandbox/);
+    assert.equal(res.headers.get("etag"), `"${"f".repeat(40)}"`);
+    assert.equal(await res.text(), "<script>x</script>");
+  });
+
+  void test("raw images are what they are; other binaries are octet streams", async () => {
+    const png = await reads(() =>
+      streamed(bytesStream(new Uint8Array([137, 80]))),
+    ).code.raw("a/b", { path: "logo.PNG" });
+    assert.equal(png.headers.get("content-type"), "image/png");
+    const bin = await reads(() =>
+      streamed(bytesStream(new Uint8Array([0, 1]))),
+    ).code.raw("a/b", { path: "a.dat" });
+    assert.equal(bin.headers.get("content-type"), "application/octet-stream");
+    assert.deepEqual([...new Uint8Array(await bin.arrayBuffer())], [0, 1]);
+  });
+});
+
+void describe("joins", () => {
+  void test("branches: default marked, an open pull per branch (the first per head), and noreply authors' accounts", async () => {
+    const page: CodeBranches = {
+      default: "main",
+      total: 2,
+      page: 1,
+      perPage: 30,
+      branches: [
+        {
+          name: "main",
+          oid: "1",
+          author: sig("x@example.com"),
+          committedAt: 2,
+          ahead: 0,
+          behind: 0,
+          countsCapped: false,
+          aheadCapped: false,
+          behindCapped: false,
+          protected: true,
+        },
+        {
+          name: "dev",
+          oid: "2",
+          author: sig("7+Bot-1@noreply.githost.example"),
+          committedAt: 1,
+          ahead: 1,
+          behind: 0,
+          countsCapped: false,
+          aheadCapped: false,
+          behindCapped: false,
+          protected: false,
+        },
+      ],
+    };
+    const r = reads(
+      () => json<"branches">(page),
+      fakeJoins({
+        accounts: [{ id: 7, login: "Bot-1", type: "Bot" }],
+        pulls: [
+          {
+            head: "dev",
+            number: 9,
+            title: "newer",
+            state: "open",
+            draft: false,
+          },
+          {
+            head: "dev",
+            number: 3,
+            title: "older",
+            state: "open",
+            draft: true,
+          },
+        ],
+      }),
+    );
+    const b = await r.code.branches("a/b", { per_page: 30 });
+    assert.deepEqual(r.sent[0]?.params, { page: 1, perPage: 30 });
+    assert.deepEqual(
+      b.branches.map((x) => [
+        x.name,
+        x.default,
+        x.protected,
+        x.account,
+        x.pull?.number ?? null,
+      ]),
+      [
+        ["main", true, true, null, null],
+        ["dev", false, false, { login: "Bot-1", type: "Bot" }, 9],
+      ],
+    );
+  });
+
+  void test("one branch asks no pull requests", async () => {
+    const joins = fakeJoins();
+    const r = reads(
+      () =>
+        json<"branches">({
+          default: "main",
+          total: 1,
+          page: 1,
+          perPage: 30,
+          branches: [
+            {
+              name: "main",
+              oid: "1",
+              author: sig("x@example.com"),
+              committedAt: 1,
+              ahead: 0,
+              behind: 0,
+              countsCapped: false,
+              aheadCapped: false,
+              behindCapped: false,
+              protected: false,
+            },
+          ],
+        }),
+      joins,
+    );
+    await r.code.branches("a/b");
+    assert.deepEqual(joins.calls, []);
+  });
+
+  void test("tags: short names and each one's release", async () => {
+    const r = reads(
+      () =>
+        json<"tags">({
+          default: null,
+          total: 2,
+          page: 1,
+          perPage: 30,
+          branches: [
+            {
+              name: "refs/tags/v2",
+              oid: "2",
+              author: sig("x@example.com"),
+              committedAt: 2,
+              ahead: null,
+              behind: null,
+              countsCapped: false,
+              aheadCapped: false,
+              behindCapped: false,
+              protected: false,
+            },
+            {
+              name: "refs/tags/v1",
+              oid: "1",
+              author: sig("x@example.com"),
+              committedAt: 1,
+              ahead: null,
+              behind: null,
+              countsCapped: false,
+              aheadCapped: false,
+              behindCapped: false,
+              protected: false,
+            },
+          ],
+        }),
+      fakeJoins({
+        releases: [{ tag: "v1", id: 4, name: "One", prerelease: false }],
+      }),
+    );
+    const t = await r.code.tags("a/b");
+    assert.deepEqual(
+      t.tags.map((x) => [x.name, x.release]),
+      [
+        ["v2", null],
+        ["v1", { id: 4, name: "One", prerelease: false }],
+      ],
+    );
+  });
+
+  void test("an email names an account only on this host, with a matching id, and never an org", async () => {
+    const r = reads(
+      () =>
+        json<"blame">({
+          ref: "main",
+          commit: "c",
+          path: "a",
+          lines: 1,
+          ranges: [],
+          commits: {
+            a: commit("a", "1+ines@noreply.githost.example"),
+            b: commit("b", "2+ines@noreply.githost.example"),
+            c: commit("c", "ines@noreply.elsewhere.example"),
+            d: commit("d", "acme@githost"),
+            e: commit("e", "ines@example.com"),
+          },
+          stats: { commitsTraversed: 1, blobsDiffed: 0, ms: 1 },
+          cached: false,
+        }),
+      fakeJoins({
+        accounts: [
+          { id: 1, login: "ines", type: "User" },
+          { id: 5, login: "acme", type: "Organization" },
+        ],
+      }),
+    );
+    const b = await r.code.blame("a/b", { path: "a" });
+    assert.deepEqual(
+      Object.fromEntries(
+        Object.entries(b.commits).map(([k, v]) => [k, v.account]),
+      ),
+      {
+        a: { login: "ines", type: "User" },
+        b: null,
+        c: null,
+        d: null,
+        e: null,
+      },
+    );
+  });
+});
+
+void describe("archive and README links", () => {
+  void test("an archive downloads under the gateway's name, with an ETag per format", async () => {
+    const r = reads(() =>
+      streamed(bytesStream(new Uint8Array([80, 75])), {
+        oid: "c".repeat(40),
+        ref: "refs/heads/feature/x",
+        size: 2,
+        type: "application/zip",
+      }),
+    );
+    const res = await r.code.archive("acme/widgets", "feature/x", "zip");
+    assert.deepEqual(r.sent[0]?.params, { ref: "feature/x", format: "zip" });
+    assert.equal(
+      res.headers.get("content-disposition"),
+      "attachment; filename=acme-widgets-feature-x.zip",
+    );
+    assert.equal(res.headers.get("etag"), `"${"c".repeat(40)}.zip"`);
+    assert.equal(res.headers.get("content-length"), "2");
+  });
+
+  void test("HEAD asks the engine for no body; an acceptance repository's name has no owner", async () => {
+    const r = reads(() =>
+      streamed(null, { oid: "c".repeat(40), ref: "c".repeat(40), size: 9 }),
+    );
+    const res = await r.code.archive("w", "c".repeat(40), "tar.gz", "HEAD");
+    assert.deepEqual(r.sent[0]?.params, {
+      ref: "c".repeat(40),
+      format: "tar.gz",
+      head: true,
+    });
+    assert.equal(
+      res.headers.get("content-disposition"),
+      "attachment; filename=w-ccccccc.tar.gz",
+    );
+    assert.equal(res.body, null);
+  });
+
+  void test("a README's links go to the pages beside it, and raw bytes to the repository's raw path", () => {
+    assert.deepEqual(readmeLinks("acme/widgets", "main"), {
+      blob: "/acme/widgets/blob?ref=main&path={path}",
+      tree: "/acme/widgets/tree?ref=main&path={path}",
+      raw: "/acme/widgets/raw?ref=main&path={path}",
+    });
+  });
+});
+
+void describe("parameters", () => {
+  void test("integers: absent or 0 is the default, capped at the max, else 400", () => {
+    assert.equal(intParam(null, 30, 100), 30);
+    assert.equal(intParam("0", 30, 100), 30);
+    assert.equal(intParam("500", 30, 100), 100);
+    assert.throws(() => intParam("-1", 30, 100));
+    assert.throws(() => intParam("x", 30, 100));
+  });
+
+  void test("ranges: 1-based and inclusive", () => {
+    assert.equal(parseRanges(null), null);
+    assert.deepEqual(parseRanges("1-10, 20"), [
+      [1, 10],
+      [20, 20],
+    ]);
+    assert.throws(() => parseRanges("0-1"));
+    assert.throws(() => parseRanges("5-2"));
+    assert.throws(() => parseRanges("a"));
+  });
+});
