@@ -10,7 +10,7 @@
 //
 // Subrequests, a fixed bound: can() 1, the caller's login 1 (when the seal has none), then the
 // engine's blobs 1 (an edit reads the file) or, for a comment that asks agents to look now, their
-// logins 1 (its Reach-Now trailers), then commitFiles ≤ 9 (commits-ops.ts). ≤ 12.
+// logins 1 (its Reach-Now trailers), then commitFiles ≤ 12 (commits-ops.ts). ≤ 15.
 import type { CodeActions, CodeRecordFile } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import { codeGrant } from "../code/code-ops.ts";
@@ -677,7 +677,12 @@ async function changeColumns(
   // The issue files in column `value` that this schema governs, on any branch: a project below with
   // a schema file of its own keeps its own columns.
   const inColumn = (value: string) => {
-    const found = RecordBoard.columnIssues(sql, project, schema.state.key, value);
+    const found = RecordBoard.columnIssues(
+      sql,
+      project,
+      schema.state.key,
+      value,
+    );
     const governs = new Map<string, boolean>();
     return {
       truncated: found.truncated,
@@ -832,8 +837,7 @@ async function changeColumns(
           "validation",
           `${f.path} is too large to rewrite here: rename the column with git`,
         );
-      if (RecordText.frontFirst(was, schema.state.key) !== renamed.from)
-        return;
+      if (RecordText.frontFirst(was, schema.state.key) !== renamed.from) return;
       const after = RecordText.withFront(was, {
         [schema.state.key]: renamed.to,
       });
@@ -866,7 +870,8 @@ function columnsMessage(
   renamed: { readonly from: string; readonly to: string } | undefined,
   where: string,
 ): string {
-  if ("add" in change) return `Add the ${change.add} column to ${where}'s board`;
+  if ("add" in change)
+    return `Add the ${change.add} column to ${where}'s board`;
   if ("remove" in change)
     return `Delete the ${change.remove} column from ${where}'s board`;
   if (renamed !== undefined)

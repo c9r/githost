@@ -12,7 +12,7 @@
 // 4. one transaction: the branch still at that tip, RefsOps.apply (the one door), the pack, the
 //    refs.pushed event.
 // A push that lands during a try moves the tip: the pack is garbage and the commit is built again
-// on the new tip, where the bases decide whether it may go, at most TRIES times. The payer's Tenant
+// on the new tip, where the bases decide whether it may go, while TRY_CALLS allows. The payer's Tenant
 // reserves the content's bytes once, held as a receive, so a crash mid-try releases it and leaves
 // the pack garbage (packs/receive-expire).
 //
@@ -23,9 +23,9 @@
 // rolls back (409). The edited paths are known whole, so nothing is read when no hook could match.
 //
 // Subrequests, a fixed bound: can() 1, the Tenant's reserve 1, the directory's login 1 when the seal
-// has none, and per try the engine's dirs 1, putPack 1, and the hooks' ≤ 3 (judgeWrite: the
-// engine's push-hooks 1, the leaf's /register 1 and /push 1), none when nothing could match. With
-// TRIES 3: ≤ 18.
+// has none, and the tries' ≤ TRY_CALLS (10): each the engine's dirs 1, putPack 1, and the hooks' ≤ 3
+// (judgeWrite: the engine's push-hooks 1, the leaf's /register 1 and /push 1), none when nothing could
+// match. So commitFiles makes ≤ 12 (COMMIT_CALLS), and with can() a route ≤ 13.
 //
 // Not here yet, plainly: a tree mirror (each try reads its directories from the engine).
 import * as ActsSql from "../acts/acts-sql.ts";
@@ -53,8 +53,16 @@ import type * as Repo from "../repo/repo.ts";
 import { Committer, type Row } from "./commit-wasm.ts";
 import * as Commits from "./commits.ts";
 
-/** Builds per commit before giving up on a branch that keeps moving under it. */
-const TRIES = 3;
+/** A try's calls: the engine's dirs and putPack, and with push hooks that could match, judging's 3. */
+const TRY_PLAIN = 2;
+const TRY_JUDGED = 5;
+/**
+ * The calls a commit's tries make between them before it gives up on a branch that keeps moving under
+ * it: three tries, or two once push hooks judge them.
+ */
+const TRY_CALLS = 2 * TRY_JUDGED;
+/** commitFiles' most subrequests: the Tenant's reserve, the caller's login, and its tries. */
+const COMMIT_CALLS = 2 + TRY_CALLS;
 /** The engine's `dirs` answers at most this many directories (crates/engine mirror.rs MAX_DIRS). */
 const MAX_DIRS = 64;
 const OID = /^[0-9a-f]{40}$/;
@@ -264,7 +272,8 @@ async function commitFiles(
 
   let receive: PacksSql.Receive | undefined;
   try {
-    for (let attempt = 0; attempt < TRIES; attempt++) {
+    // Another try only while one that's judged would still fit: hooks can be added between tries.
+    for (let calls = 0; calls + TRY_JUDGED <= TRY_CALLS;) {
       const tip = tipNow();
       const parent = parentAt(sql, req, ref, tip);
       const dirs: Record<string, Row[]> = {};
@@ -362,6 +371,8 @@ async function commitFiles(
             });
       if (judged !== null && "refused" in judged)
         fail(422, "hooks", judged.refused);
+      calls +=
+        judged === null || judged.verdict === null ? TRY_PLAIN : TRY_JUDGED;
       const live = receive;
       const done = context.storage.transactionSync((): TryEnd => {
         const at = Date.now();
@@ -503,7 +514,13 @@ async function commitFiles(
       if (done.end === "refused") fail(409, "conflict", done.reason);
       return done.committed;
     }
-    return fail(409, "conflict", req.branch + " is busy; try again");
+    return fail(
+      409,
+      "conflict",
+      "other pushes to " +
+        req.branch +
+        " kept landing first, so nothing was committed; try again",
+    );
   } catch (error) {
     release(context, receive, held.reservationId);
     throw error;
@@ -570,4 +587,4 @@ function release(
 }
 
 export type { Onto };
-export { MAX_DIR_ROWS, commitFiles, dirsOn };
+export { COMMIT_CALLS, MAX_DIR_ROWS, commitFiles, dirsOn };
