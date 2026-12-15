@@ -1432,10 +1432,7 @@ void describe("server rendering", () => {
     const res = await fetch(`${base}/`);
     const page = await res.text();
     assert.equal(res.status, 200);
-    assert.match(
-      page,
-      /<h1 id="hero-title"/,
-    );
+    assert.match(page, /<h1 id="hero-title"/);
     // Joining is closed (no provider), so the front offers sign-in only.
     assert.doesNotMatch(page, /Get started/);
   });
