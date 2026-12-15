@@ -62,6 +62,159 @@ describe("REST v3 CI and branch protection", () => {
     expect(repo.every((s) => s.authorization !== null)).toBe(true);
   });
 
+  it("passes a check run's annotations on to the Repo in its words", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "POST", PIN + "/check-runs", {
+      auth,
+      body: {
+        name: "lint",
+        head_sha: SHA,
+        output: {
+          title: "Lint",
+          summary: "One warning",
+          annotations: [
+            {
+              path: "src/a.ts",
+              start_line: 4,
+              end_line: 4,
+              start_column: 2,
+              end_column: 7,
+              annotation_level: "warning",
+              title: "Unused",
+              message: "x is never read",
+              raw_details: "no-unused-vars",
+            },
+          ],
+        },
+      },
+    });
+    expect(r.status).toBe(201);
+    const sent = w.sent.filter((s) => s.to === "repo");
+    expect(sent.map((s) => s.method + " " + s.path)).toEqual([
+      "POST /ci/checks",
+    ]);
+    expect(sent[0]?.body).toMatchObject({
+      output: {
+        title: "Lint",
+        summary: "One warning",
+        annotations: [
+          {
+            path: "src/a.ts",
+            startLine: 4,
+            endLine: 4,
+            startColumn: 2,
+            endColumn: 7,
+            level: "warning",
+            title: "Unused",
+            message: "x is never read",
+            rawDetails: "no-unused-vars",
+          },
+        ],
+      },
+    });
+  });
+
+  it("refuses 51 annotations, or one GitHub's API would, 422 before the Repo", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const one = {
+      path: "a.ts",
+      start_line: 1,
+      end_line: 1,
+      annotation_level: "notice",
+      message: "m",
+    };
+    const bodies = [
+      Array.from({ length: 51 }, () => one),
+      [{ ...one, annotation_level: "error" }],
+      [{ ...one, start_line: 3, end_line: 2 }],
+      [{ ...one, message: undefined }],
+      [{ ...one, start_line: "1" }],
+    ];
+    for (const annotations of bodies) {
+      const r = await call(w, "POST", PIN + "/check-runs", {
+        auth,
+        body: {
+          name: "lint",
+          head_sha: SHA,
+          output: { title: "t", summary: "s", annotations },
+        },
+      });
+      expect(r.status, JSON.stringify(annotations[0])).toBe(422);
+    }
+    const r = await call(w, "POST", PIN + "/check-runs", {
+      auth,
+      body: {
+        name: "lint",
+        head_sha: SHA,
+        output: {
+          title: "t",
+          summary: "s",
+          annotations: [{ ...one, end_line: undefined }],
+        },
+      },
+    });
+    expect(r.body).toMatchObject({
+      message: "output.annotations[0].end_line is required",
+    });
+    expect(w.sent.filter((s) => s.to === "repo")).toEqual([]);
+  });
+
+  it("lists a check run's annotations in GitHub's shape, Link-paged", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "GET", PIN + "/check-runs/3/annotations", {
+      auth,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual([
+      {
+        path: "src/a b.ts",
+        blob_href: ORIGIN + "/acceptance/pin/blob/" + SHA + "/src/a%20b.ts",
+        start_line: 4,
+        start_column: 2,
+        end_line: 4,
+        end_column: 7,
+        annotation_level: "warning",
+        title: "Unused",
+        message: "x is never read",
+        raw_details: null,
+      },
+    ]);
+    expect(r.headers.get("link")).toBeNull();
+    const paged = await call(
+      w,
+      "GET",
+      PIN + "/check-runs/3/annotations?per_page=1",
+      { auth },
+    );
+    const link = paged.headers.get("link") ?? "";
+    expect(link).toMatch(/rel="next"$/);
+    const next = new URL(/^<([^>]+)>/.exec(link)?.[1] ?? "");
+    const rest = await call(w, "GET", next.pathname + next.search, { auth });
+    expect(rest.body).toEqual([]);
+    expect(
+      w.sent.filter((s) => s.to === "repo").map((s) => s.method + " " + s.path),
+    ).toEqual([
+      "GET /ci/checks/3/annotations?limit=30",
+      "GET /ci/checks/3/annotations?limit=1",
+      "GET /ci/checks/3/annotations?cursor=9&limit=1",
+    ]);
+    expect(
+      (await call(w, "GET", PIN + "/check-runs/4/annotations", { auth }))
+        .status,
+    ).toBe(404);
+    expect(
+      (await call(w, "GET", PIN + "/check-runs/x/annotations", { auth }))
+        .status,
+    ).toBe(404);
+    expect(
+      (await call(w, "POST", PIN + "/check-runs/3/annotations", { auth }))
+        .status,
+    ).toBe(405);
+  });
+
   it("refuses a stranger's write 401 before any Domain, and other methods 405", async () => {
     const w = fakeWorld();
     expect(

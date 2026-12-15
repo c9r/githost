@@ -10,7 +10,6 @@ import { GAPS } from "../src/lib/gaps.ts";
 
 /** The gaps when the table began (2026-12-14). Remove an id here when its gap closes. */
 const CEILING: readonly string[] = [
-  "commit-checks",
   // web-collab's, raised with platform-lead (2026-12-14).
   // main's reach line, which came with the sync from main (2026-12-15).
   // web-collab's, approved by platform-lead (2026-12-15).

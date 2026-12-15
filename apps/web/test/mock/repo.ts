@@ -1864,6 +1864,35 @@ function ciAnswer(url: URL): Response | undefined {
       ],
       next: null,
     });
+  // Pull 3's head: lint warns on the line it adds to src/parse.ts (Files changed draws it under
+  // line 3); every other commit has none.
+  const notes = /^\/ci\/commits\/([0-9a-f]{40})\/annotations$/.exec(p);
+  if (notes !== null) {
+    const items =
+      notes[1] === oid(0xa3)
+        ? [
+            {
+              repoId: 7,
+              checkId: 30,
+              annotationId: 1,
+              path: "src/parse.ts",
+              startLine: 3,
+              endLine: 3,
+              startColumn: null,
+              endColumn: null,
+              level: "warning",
+              title: "Undefined name",
+              message: "fields is not defined",
+              rawDetails: null,
+              checkName: "lint",
+              kind: "check",
+              runId: null,
+              conclusion: "neutral",
+            },
+          ]
+        : [];
+    return json({ oid: notes[1], items, total: items.length, dropped: 0 });
+  }
   const job = /^\/ci\/(jobs|checks)\/(\d+)$/.exec(p);
   if (job !== null) {
     const id = Number(job[2]);

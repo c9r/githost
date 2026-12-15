@@ -4,8 +4,9 @@
 //
 // The repository (2); the pull's page read, with its reviews, its first threads and the viewer's
 // pending review (1); then, in parallel, a page of PULL_FILES_PAGE changed files with highlighting
-// (1) and the threads from /threads (1, only for a later page or `?replies=1`); then the people they
-// name (1) and the comments as HTML (at most 3: link facts, account kinds and the render). At most 9.
+// (1), the threads from /threads (1, only for a later page or `?replies=1`) and the head's check-run
+// annotations (1, lib/ci/read.ts commitAnnotations); then the people they name (1) and the comments
+// as HTML (at most 3: link facts, account kinds and the render). At most 10.
 //
 // An open pull's files are measured from the merge base with its base branch as it is now (so
 // work merged in from the base isn't the pull's own); a closed or merged one's from the base it
@@ -19,12 +20,12 @@ import FileTree from "../../../../../components/FileTree.astro";
 import Pagination from "../../../../../components/Pagination.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import * as PullsClient from "@githost/repo/pulls-client";
-import type { CheckAnnotation } from "../../../../../lib/api";
+import { HttpError } from "@githost/lib/http-error";
+import { commitAnnotations } from "../../../../../lib/ci/read";
 import { abilities, ownersOf } from "../../../../../lib/collab";
 import { after, failure, issueAction, pullAction } from "../../../../../lib/collab-forms";
 import { cursorAt, cursorLinks, withCursor } from "../../../../../lib/cursor-trail";
 import { plural, pullFilesPath, pullPath, repoParam } from "../../../../../lib/format";
-import { gap } from "../../../../../lib/gaps";
 import { budgeted } from "../../../../../lib/diff-budget";
 import { flash, load } from "../../../../../lib/page";
 import { bodies, lineCommentOf, onRepo, pendingOf, people as named, pullFileOf, pullIds, pullOf, pullViewerOf, reviewIds, reviewOf } from "../../../../../lib/repo/collab";
@@ -94,9 +95,14 @@ const data = await load(Astro, async () => {
   const base = p.issue.state === "open" && p.merged === null ? p.base.ref : p.base.oid;
   const head = p.head.oid;
   // The threads shown: the page read's, or the later page asked for (read first, so its people are named).
-  const [ts, files] = await Promise.all([
+  const [ts, files, notes] = await Promise.all([
     later === undefined && !replies ? page.threads : onRepo(s, "repo pull threads", (a) => PullsClient.listThreads(a, found.repoId, num, { cursor: later, limit: 100 })),
     code.pullFiles(name, { base, head, page: pageNo, pull: num }),
+    // The head's check-run annotations; none shown to a viewer who may not read them.
+    commitAnnotations(s, found.repoId, name, head).catch((e: unknown) => {
+      if (e instanceof HttpError && (e.status === 403 || e.status === 404)) return null;
+      throw e;
+    }),
   ]);
   const lines = ts.items.flatMap((t) => t.comments);
   const drafts = page.pending?.comments ?? [];
@@ -104,7 +110,7 @@ const data = await load(Astro, async () => {
     named(s, [...pullIds(page.pull), ...reviewIds(page.reviews, ts.items, page.pending)]),
     bodies(s, place, [...lines.map((c) => c.body), ...drafts.map((c) => c.body)]),
   ]);
-  return { page, ts, who, files, html: { lines: new Map(lines.map((c, i): [number, string | undefined] => [c.commentId, html[i]])), drafts: drafts.map((_, i) => html[lines.length + i]) } };
+  return { page, ts, who, files, notes, html: { lines: new Map(lines.map((c, i): [number, string | undefined] => [c.commentId, html[i]])), drafts: drafts.map((_, i) => html[lines.length + i]) } };
 });
 if (data instanceof Response) return data;
 const { page, who } = data;
@@ -121,8 +127,8 @@ const files = budgeted(data.files.files.map(pullFileOf), loaded);
 const can = abilities(me, repo, pull, reviews);
 // Line comments' ⋯ menus (ReviewThread): their author's, or anyone's who may triage.
 const lineChange = { may: (login: string) => me !== null && (me.name === login || can.can_label.ok), here, editing: Astro.url.searchParams.get("edit-line"), deleting: Astro.url.searchParams.get("delete-line") };
-// The head's check-run annotations are CI's, not served yet: the page works without them.
-const notes = gap<{ annotations: CheckAnnotation[]; total_count: number; dropped: number } | null>("commit-checks", null);
+// The head's check-run annotations, each under its line where the diff shows it.
+const { notes } = data;
 const notesOf = (path: string) => notes?.annotations.filter((a) => a.path === path) ?? [];
 const notesMore = notes ? notes.total_count - notes.annotations.length + notes.dropped : 0;
 // Your pending review's comments sit on their lines with everyone's, labeled (only you get them).

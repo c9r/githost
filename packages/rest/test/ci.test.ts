@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { HttpError } from "@githost/lib/http-error";
-import { BOUNDS, createCheckRun, createCommitStatus } from "../src/ci.ts";
+import {
+  BOUNDS,
+  createCheckRun,
+  createCommitStatus,
+  listCheckRunAnnotations,
+} from "../src/ci.ts";
 import { KIOSK, ORIGIN, mona, within, world } from "./fakes.ts";
 
 const status = (n: number) => (e: unknown) =>
@@ -42,7 +47,81 @@ void describe("ci", () => {
     within(counts, BOUNDS.createCheckRun, 3);
   });
 
-  void it("refuses a check run without a name or a full sha, an unknown conclusion, and annotations, Repo unasked", async () => {
+  void it("passes annotations on in Repo's words", async () => {
+    const { deps, collabCalls } = world(mona);
+    await createCheckRun(deps, "mona", "kiosk", {
+      name: "lint",
+      head_sha: SHA,
+      output: {
+        title: "Lint",
+        summary: "s",
+        annotations: [
+          {
+            path: "src/main.ts",
+            start_line: 2,
+            end_line: 5,
+            annotation_level: "failure",
+            message: "Type error",
+          },
+        ],
+      },
+    });
+    assert.deepEqual(collabCalls[0]?.body, {
+      name: "lint",
+      headOid: SHA,
+      output: {
+        title: "Lint",
+        summary: "s",
+        annotations: [
+          {
+            path: "src/main.ts",
+            startLine: 2,
+            endLine: 5,
+            level: "failure",
+            message: "Type error",
+          },
+        ],
+      },
+    });
+  });
+
+  void it("lists a check run's annotations as GitHub's, the next page's cursor Repo's id", async () => {
+    const { deps, counts, collabCalls } = world(mona);
+    const page = await listCheckRunAnnotations(deps, "mona", "kiosk", "3", {
+      limit: 1,
+    });
+    assert.deepEqual(page.items, [
+      {
+        path: "src/main.ts",
+        blob_href: ORIGIN + "/mona/kiosk/blob/" + SHA + "/src/main.ts",
+        start_line: 2,
+        start_column: null,
+        end_line: 5,
+        end_column: null,
+        annotation_level: "failure",
+        title: null,
+        message: "Type error",
+        raw_details: "TS2322",
+      },
+    ]);
+    assert.notEqual(page.next, null);
+    assert.equal(collabCalls[0]?.search, "?limit=1");
+    within(counts, BOUNDS.listCheckRunAnnotations, 2);
+    await listCheckRunAnnotations(deps, "mona", "kiosk", "3", {
+      cursor: page.next ?? undefined,
+    });
+    assert.equal(collabCalls[1]?.search, "?cursor=12&limit=30");
+    await assert.rejects(
+      listCheckRunAnnotations(deps, "mona", "kiosk", "4", {}),
+      status(404),
+    );
+    await assert.rejects(
+      listCheckRunAnnotations(deps, "mona", "kiosk", "0x3", {}),
+      status(404),
+    );
+  });
+
+  void it("refuses a check run without a name or a full sha, an unknown conclusion, or annotations GitHub's API refuses, Repo unasked", async () => {
     const { deps, counts } = world(mona);
     const bad = [
       { head_sha: SHA },
@@ -56,6 +135,21 @@ void describe("ci", () => {
           title: "t",
           summary: "s",
           annotations: [{ path: "a", start_line: 1 }],
+        },
+      },
+      {
+        name: "lint",
+        head_sha: SHA,
+        output: {
+          title: "t",
+          summary: "s",
+          annotations: Array.from({ length: 51 }, () => ({
+            path: "a",
+            start_line: 1,
+            end_line: 1,
+            annotation_level: "notice",
+            message: "m",
+          })),
         },
       },
     ];
