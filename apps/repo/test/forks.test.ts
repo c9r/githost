@@ -62,7 +62,14 @@ const tenant: Tenant.Port = {
   usage: () =>
     Promise.resolve({
       limits: { unlimited: true as const, plan: "none" },
-      usage: { storageBytes: 0, reservedBytes: 0, repoCount: 0, ciSeconds: 0, period: "", engineSeconds: 0 },
+      usage: {
+        storageBytes: 0,
+        reservedBytes: 0,
+        repoCount: 0,
+        ciSeconds: 0,
+        period: "",
+        engineSeconds: 0,
+      },
       warnings: [],
     }),
   teamIds: async () => [],
@@ -468,17 +475,20 @@ describe("forks", () => {
         ...ports,
         engine: {
           ...ports.engine,
-          listPacks: async (_repo, cursor) =>
-            cursor === null
-              ? {
-                  objects: [first, second, own].map((key) => ({
-                    key,
-                    uploaded: 0,
-                    size: 1,
-                  })),
-                  cursor: null,
-                }
-              : { objects: [], cursor: null },
+          // No code search segments: the purge's first pass finds none.
+          listPacks: async (_repo, cursor, area) =>
+            area === "search"
+              ? { objects: [], cursor: null }
+              : cursor === null
+                ? {
+                    objects: [first, second, own].map((key) => ({
+                      key,
+                      uploaded: 0,
+                      size: 1,
+                    })),
+                    cursor: null,
+                  }
+                : { objects: [], cursor: null },
           deletePacks: async (_repo, keys) => {
             deleted.push(...keys);
             return keys.length;
