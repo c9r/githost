@@ -1,18 +1,27 @@
-// Imports: history too large for one push (a request carries at most 100 MB). The agent
+// Imports: a repository's history from a pack or a git bundle of any size. The agent
 // uploads a pack or a git bundle to R2 in parts of at most 64 MiB, one bounded request each,
 // then completes the import: the engine ingests and checks it like a pushed pack, and the ref
 // updates go through the usual policy, compare-and-swap and log, attributed to the agent.
 //
-//   POST /api/repos/<r>/imports                    → {id, partSize}
-//   PUT  /api/repos/<r>/imports/<id>/parts/<n>     part n (1-based, ≤ partSize; all but the last
-//                                                  exactly partSize) → {partNumber, etag}
+//   POST /api/repos/<r>/imports                    → {id, partSize, direct}
+//   GET  /api/repos/<r>/imports/<id>/parts/<n>     when `direct`: {partNumber, method, url, expires},
+//                                                  a presigned URL that takes part n straight
+//                                                  into R2 (src/presign.ts); its response's ETag
+//                                                  header is the part's etag
+//   PUT  /api/repos/<r>/imports/<id>/parts/<n>     part n through the Worker (1-based, ≤ partSize;
+//                                                  all but the last exactly partSize)
+//                                                  → {partNumber, etag}
 //   POST /api/repos/<r>/imports/<id>/complete      {parts: [{partNumber, etag}],
 //                                                  updates?: [{ref, old?, new}]}
 //        → {results: [{ref, old, new, error}]}. A bundle's own refs are the updates when none
 //        are given. `old` defaults to the ref's current value.
 //
-// Each request makes a fixed number of subrequests. Uploads left incomplete expire under the
-// R2 lifecycle rule for tmp/ (docs/selfhost/deploy.md).
+// Parts go direct whenever the instance has R2's S3 credentials (R2_S3_ENDPOINT, R2_BUCKET,
+// R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY), so an import's bytes never pass through a Worker;
+// without them they come through PUT, which always works.
+//
+// Each request makes a fixed number of subrequests; presigning makes none. Uploads left
+// incomplete expire under the R2 lifecycle rule for tmp/ (docs/selfhost/deploy.md).
 
 import type { R2UploadedPart } from "@cloudflare/workers-types";
 import { engineFetch } from "./budget";
@@ -25,6 +34,10 @@ import type { repoStub } from "./env";
 import type { Update } from "./repo";
 import { validRefName, ZERO_ID } from "./wire";
 import { IMPORT_UPLOAD_MS } from "./repo/uploads";
+import { directR2, presignPart } from "./presign";
+
+/** How long a part's presigned URL holds, in seconds. */
+export const PART_URL_SECONDS = 3600;
 
 /** The uploaded object: `tmp/imports/<repo>/<uuid>` in R2. */
 export const importKey = (object: string) => `tmp/imports/${object}`;
@@ -75,7 +88,8 @@ function uploadedParts(v: Json | undefined): R2UploadedPart[] | undefined {
       typeof etag !== "string"
     )
       return undefined;
-    out.push({ partNumber, etag });
+    // S3 answers a part with its ETag header quoted; R2 completes it unquoted.
+    out.push({ partNumber, etag: etag.replace(/^"(.*)"$/, "$1") });
   }
   return out;
 }
@@ -129,18 +143,48 @@ export async function importRoutes(
     const up = await env.packs.createMultipartUpload(key);
     // The repository owns it until complete; past IMPORT_UPLOAD_MS it's aborted (repo/uploads.ts).
     await who.stub.ownUpload(key, up.uploadId, Date.now() + IMPORT_UPLOAD_MS);
-    return json({ id: `${uuid}.${b64url(up.uploadId)}`, partSize: PART }, 201);
+    return json(
+      {
+        id: `${uuid}.${b64url(up.uploadId)}`,
+        partSize: PART,
+        direct: directR2(env) !== undefined,
+      },
+      201,
+    );
   }
   const s = id === undefined ? null : parseId(id);
   if (s === null) return err(404, "unknown import");
   const key = importKey(`${who.repo}/${s.uuid}`);
   const upload = env.packs.resumeMultipartUpload(key, s.uploadId);
 
+  const part = Number(n);
+  const partOk = Number.isInteger(part) && part >= 1 && part <= 10000;
+
+  if (what === "parts" && n !== undefined && req.method === "GET") {
+    if (!partOk) return err(400, "part number must be 1..10000");
+    const r2 = directR2(env);
+    if (r2 === undefined)
+      return err(404, "this host takes parts through PUT on this path");
+    const at = new Date();
+    const url = await presignPart(
+      r2,
+      key,
+      s.uploadId,
+      part,
+      at,
+      PART_URL_SECONDS,
+    );
+    return json({
+      partNumber: part,
+      method: "PUT",
+      url,
+      expires: new Date(at.getTime() + PART_URL_SECONDS * 1000).toISOString(),
+    });
+  }
+
   if (what === "parts" && n !== undefined && req.method === "PUT") {
-    const part = Number(n);
     const len = Number(req.headers.get("content-length"));
-    if (!Number.isInteger(part) || part < 1 || part > 10000)
-      return err(400, "part number must be 1..10000");
+    if (!partOk) return err(400, "part number must be 1..10000");
     if (req.body === null || !(len > 0 && len <= PART))
       return err(
         411,
