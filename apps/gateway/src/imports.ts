@@ -36,6 +36,9 @@ import type { Update } from "./repo";
 import { validRefName, ZERO_ID } from "./wire";
 import { IMPORT_UPLOAD_MS } from "./repo/uploads";
 import { directR2, presignPart } from "./presign";
+import { pathScopes, protectionOf } from "./auth/can";
+import { type PathsOutside, pathRefusal } from "./git";
+import { type PushCheck, protectedPush } from "./pulls/push";
 
 /** How long a part's presigned URL holds, in seconds. */
 export const PART_URL_SECONDS = 3600;
@@ -177,6 +180,10 @@ type Checked =
       refs: { ref: string; oid: string }[];
       /** crates/engine/src/cut.rs; absent: not proved. */
       cut?: { bottom: string[]; heads: string[] } | undefined;
+      /** Per update (not creations or deletions): force push? merge commits? (pulls/push.ts) */
+      protected?: PushCheck[] | undefined;
+      /** Path grants: per checked branch, what it introduces outside the scopes sent. */
+      paths_outside?: PathsOutside[] | undefined;
     };
 
 export async function importRoutes(
@@ -286,6 +293,12 @@ export async function importRoutes(
     await who.stub.uploadEnded(s.uploadId);
 
     const state = await who.stub.state();
+    const current = new Map(state.refs.map((r) => [r.name, r.oid]));
+    // The checks a push gets that need the objects, asked of the engine the same way
+    // (git.ts): force pushes and merges on protected refs, and a path-limited writer's scopes.
+    const policy = who.auth.policy;
+    const scopes = policy !== null ? pathScopes(who.auth.subject, policy) : [];
+    const headOid = state.head !== null ? current.get(state.head) : undefined;
     const packKey = `${who.repo}/${Date.now()}-${crypto.randomUUID()}.pack`;
     const res = await engineFetch(
       env,
@@ -300,6 +313,36 @@ export async function importRoutes(
           key: packKey,
           packs: state.packs,
           tips: (asked ?? []).map((u) => u.new),
+          ...(asked !== undefined
+            ? {
+                updates: asked.map((u) => [
+                  u.ref,
+                  u.old ?? current.get(u.ref) ?? ZERO_ID,
+                  u.new,
+                ]),
+              }
+            : {
+                // A bundle's own refs are known only to the engine: the current values it may
+                // need, every ref's for a path-limited writer, else the protected ones'.
+                current: state.refs
+                  .filter(
+                    (r) =>
+                      scopes.length > 0 ||
+                      (policy !== null &&
+                        protectionOf(policy, r.name) !== null),
+                  )
+                  .map((r) => [r.name, r.oid]),
+              }),
+          ...(scopes.length > 0
+            ? {
+                paths: encodeURIComponent(
+                  JSON.stringify({ s: scopes.map((x) => x.paths) }),
+                ),
+              }
+            : {}),
+          ...(state.head !== null && headOid !== undefined
+            ? { head: `${state.head} ${headOid}` }
+            : {}),
         }),
       },
     );
@@ -310,7 +353,12 @@ export async function importRoutes(
       return err(422, `import rejected: ${checked.error}`);
     }
 
-    const current = new Map(state.refs.map((r) => [r.name, r.oid]));
+    const protectedChecks = new Map(
+      (checked.protected ?? []).map((x) => [x.ref, x]),
+    );
+    const pathChecks = new Map(
+      (checked.paths_outside ?? []).map((x) => [x.ref, x]),
+    );
     const tipInfo = new Map(checked.tips.map((t) => [t.oid, t]));
     const requested: Asked[] =
       asked ??
@@ -333,7 +381,20 @@ export async function importRoutes(
       )
         e = "branch must point to a commit";
       else if (seen.has(u.ref)) e = "duplicate ref";
-      else e = pushPolicy(u, who.auth, tipInfo.get(u.new)?.kind);
+      else {
+        e = pushPolicy(u, who.auth, tipInfo.get(u.new)?.kind);
+        const rule =
+          e === null && policy !== null ? protectionOf(policy, u.ref) : null;
+        if (rule !== null)
+          e = protectedPush(u, rule, protectedChecks.get(u.ref));
+        if (
+          e === null &&
+          scopes.length > 0 &&
+          u.ref.startsWith("refs/heads/") &&
+          u.new !== ZERO_ID
+        )
+          e = pathRefusal(scopes, pathChecks.get(u.ref));
+      }
       seen.add(u.ref);
       if (e !== null) errors.set(u.ref, e);
     }

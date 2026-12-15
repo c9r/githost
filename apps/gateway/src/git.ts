@@ -350,7 +350,7 @@ interface EngineReceive {
 }
 
 /** One branch's path grant check (pathgrant.rs RefCheck). */
-interface PathsOutside {
+export interface PathsOutside {
   ref: string;
   outside?: string[] | undefined;
   count?: number | undefined;
@@ -361,7 +361,7 @@ interface PathsOutside {
  * A branch update's refusal under path grants (auth/paths.ts), or null. `check` missing means the
  * engine didn't answer for the ref: refused, as unknown is (fail closed).
  */
-function pathRefusal(
+export function pathRefusal(
   scopes: ReturnType<typeof pathScopes>,
   check: PathsOutside | undefined,
 ): string | null {
