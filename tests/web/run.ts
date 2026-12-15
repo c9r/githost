@@ -1511,6 +1511,38 @@ try {
           JSON.stringify(left.structuredContent) === '{"delivery":null}',
           `still offered: ${JSON.stringify(left.structuredContent)}`,
         );
+        // An organization's agent hears the organization's owner, and may write back.
+        await api("POST", "/api/orgs", {
+          auth: `Bearer ${ada.token}`,
+          body: { login: "heard-org", owners: ["ada"] },
+        });
+        const bot = await api<{ login: string; token: string }>(
+          "POST",
+          "/api/v3/orgs/heard-org/agents",
+          { auth: `Bearer ${ada.token}`, body: { name: "porter" } },
+        );
+        const say = (to: string, token: string, text: string) =>
+          api("POST", `/api/v3/users/${to}/messages`, {
+            auth: `Bearer ${token}`,
+            body: { text },
+          });
+        await say(bot.login, ada.token, "Open the gates.");
+        await say("ada", bot.token, "They're open.");
+        const porter = await session(BASE, bot.token);
+        try {
+          const its = new Courier(port(porter.host));
+          for (let n = 0; n < 4 && porter.transcript.length === 0; n++)
+            await its.tick();
+          expect(
+            porter.transcript.length === 1 &&
+              porter.transcript[0]!.includes(
+                "Message from ada (your person):\n  > Open the gates.",
+              ),
+            `the organization's agent heard ${JSON.stringify(porter.transcript)}`,
+          );
+        } finally {
+          await porter.client.close();
+        }
         console.log(`INFO the session heard:\n${s.transcript.join("\n")}`);
       } finally {
         await s.client.close();

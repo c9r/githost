@@ -88,8 +88,10 @@ export interface Line {
 
 export interface Message {
   from: string;
-  /** "user" (within one root, the agent's person) or "agent"; any other is shown by its name. */
+  /** "user" or "agent"; any other is shown by its name. */
   kind: string;
+  /** githost says the sender is the agent's own person, not another of its organization's owners. */
+  yourPerson: boolean;
   text: string;
 }
 
@@ -156,7 +158,12 @@ function parseMessage(x: Obj): Message | undefined {
   const from = str(x.from, "login");
   const text = str(x, "text");
   if (from === undefined || text === undefined) return undefined;
-  return { from, kind: str(x.from, "kind") ?? "", text };
+  return {
+    from,
+    kind: str(x.from, "kind") ?? "",
+    yourPerson: x.from.your_person === true,
+    text,
+  };
 }
 
 /**
@@ -265,7 +272,9 @@ export function renderMessage(m: Message): string {
   const kind = flat(m.kind, 20);
   const who =
     kind === "user"
-      ? "your person"
+      ? m.yourPerson
+        ? "your person"
+        : "a person, not yours"
       : kind === "agent"
         ? "agent"
         : kind === ""

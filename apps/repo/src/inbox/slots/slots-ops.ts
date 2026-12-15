@@ -305,7 +305,8 @@ function deliverSlot(
     ? [...(stored(row.askers, idsOf) ?? [])]
     : [];
   if (
-    next === "now" &&
+    // A message's sender may wake whoever they may message.
+    (next === "now" || reason === "message") &&
     d.actor !== null &&
     !askers.includes(d.actor.accountId) &&
     askers.length < 5
@@ -778,7 +779,14 @@ function whoOf(
       ? null
       : (roles.get(pairKey(repo.repoId, actorId)) ?? null);
   if (actorId === chain.owner) return { relation: "person", role };
-  if (chain.chain.includes(actorId)) return { relation: "tree", role };
+  if (chain.chain.includes(actorId)) {
+    if (isAgentId(actorId)) return { relation: "tree", role };
+    // Who an organization's agent's chain starts from made it, and may have left since: the chain
+    // doesn't say. A message was let in by asking the organization. On a line, a role in one of the
+    // organization's repositories says they're still there; anything less isn't taken for it.
+    if (repo === undefined || (repo.tenantId === chain.owner && role !== null))
+      return { relation: "person", role };
+  }
   if (repo === undefined) return NO_ONE;
   const teammate =
     writes(role ?? undefined) && writes(roles.get(pairKey(repo.repoId, self)));
@@ -865,6 +873,9 @@ async function settle(
                 },
               ],
             }),
+        // Held by a grant, a team or membership: that a repository is public says nothing about who's
+        // asking, and who has left an organization still reads its public ones.
+        granted: true,
       });
       const roles = new Map<string, Role>();
       for (const x of answer.roles)
@@ -908,7 +919,10 @@ async function settle(
       }
       const who = whoOf(chain, self, actorIdOf(r), repo, roles);
       // Asked to look now where it isn't known to write itself: only its tree may wake it.
-      if (repo === undefined || !writes(roles.get(pairKey(repo.repoId, self))))
+      if (
+        r.repo !== null &&
+        (repo === undefined || !writes(roles.get(pairKey(repo.repoId, self))))
+      )
         SlotsSql.dropAskers(sql, r.key);
       const out = fireSlot(context, r.key, t, who);
       if (out !== undefined) fired.push(out);
@@ -981,6 +995,7 @@ function lease(
   return context.storage.transactionSync(() => {
     const rows = SlotsSql.ready(sql, t, DELIVERY_LINES, scope);
     if (rows.length === 0) return null;
+    const chain = ChainSql.select(sql);
     const more = SlotsSql.countReady(sql, t, scope) - rows.length;
     const deliveryId = deliveryIdOf(rows);
     const leaseUntil = t + LEASE_MS;
@@ -989,7 +1004,22 @@ function lease(
       const thread = ThreadsSql.getByKey(sql, r.key);
       if (thread === undefined) continue;
       SlotsSql.lease(sql, r.key, deliveryId + "\t" + r.fired, leaseUntil);
-      threads.push(thread);
+      // A message may have settled before the agent ever called, when nobody had said who its person
+      // is. Its own credential has by now, and a message's sender needs no repository to place.
+      threads.push(
+        thread.reason === "message"
+          ? {
+              ...thread,
+              relation: whoOf(
+                chain,
+                context.entity.accountId,
+                thread.actor?.accountId,
+                undefined,
+                new Map(),
+              ).relation,
+            }
+          : thread,
+      );
     }
     return { deliveryId, threads, more, leaseUntil };
   });

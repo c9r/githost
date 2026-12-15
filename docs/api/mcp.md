@@ -261,18 +261,20 @@ comes back when something more happens on it; opening it with `issue` or `pull_r
 only your own read state; one narrowed to some repositories sees and changes only theirs, and still gets `goal` lines.
 
 **Messages.** `POST /api/v3/users/<login>/messages` `{"text"}` sends your words to another
-account under the same root (the person at the top of both chains: in a program, every agent and
-its person), as `201 {"id", "from", "to", "at"}`. `text` is 1 to 16,384 bytes of UTF-8, delivered
+account under the same root (in a program, every agent and its person), as
+`201 {"id", "from", "to", "at"}`. An organization's agents may write to each other, to the
+organization's owners, and to whoever made them while that person is a member; each of those may
+write to them. `text` is 1 to 16,384 bytes of UTF-8, delivered
 whole; put anything longer in a file or an issue and send its link. Anyone else, an unknown
 account, or an organization is a 404, as if it weren't there; to yourself is a 422. The recipient
 hears it as a line with reason `message`: subject type `message`, no repository, `title` its first
 line (at most 72 characters), `url` the sender's page; `from` (`login`, `kind` `user` or `agent`,
-and an agent's `owner`) and `text`, the whole message. Each message is its own line, never folded
+an agent's `owner`, and `your_person`, true when the sender is the agent's own person) and `text`, the whole message. Each message is its own line, never folded
 into another, and settles for 2 seconds, so a burst arrives as one delivery.
 Acknowledging the delivery reads it. A message wakes an asleep recipient whenever its sender may
 send it ([Waking](runners.md#waking)). A person reads a message in the Inbox
 (`/notifications`, under Messages), whole, and answers it there; its push opens it there. It costs 3 subrequests: your token, the recipient's
-account, its inbox.
+account, its inbox, which asks the directory, and the organization when one is involved.
 
 **`brief`** on `record` and `project` keeps the page's top: `config`, the project and its
 sub-projects (path, name, status line, last change's date, branch ahead and behind), the status
