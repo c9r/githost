@@ -3,10 +3,12 @@
 // read and resolves the ref.
 //
 // Subrequests: the caller (CALLER_CALLS), then rest's own (BOUNDS.getCommit 4, getProvenance 2).
+import * as Code from "@githost/rest/code";
 import * as Commits from "@githost/rest/commits";
+import type { CodeBytes } from "@githost/repo/packs";
 import { HttpError } from "@githost/lib/http-error";
 import { READ_METER, depsOf, type RestCall } from "./rest-ops.ts";
-import { json } from "./rest-http.ts";
+import { json, pageResponse } from "./rest-http.ts";
 
 /** A positive integer query parameter, or null when absent; 422 otherwise. */
 function countOf(url: URL, key: string): number | null {
@@ -49,4 +51,196 @@ async function getProvenance(
   return json(await Commits.getProvenance(deps, owner, name, ref));
 }
 
-export { getCommit, getProvenance };
+/** The Accept header asks for GitHub's raw media type (`application/vnd.github.raw`). */
+const wantsRaw = (request: Request): boolean =>
+  /application\/vnd\.github(\.v3)?\.raw/.test(
+    request.headers.get("accept") ?? "",
+  );
+
+/** The Accept header asks for GitHub's HTML media type. */
+const wantsHtml = (request: Request): boolean =>
+  /application\/vnd\.github(\.v3)?\.html/.test(
+    request.headers.get("accept") ?? "",
+  );
+
+/** repo's bytes as this runtime's stream: Workers' own already is one. */
+function streamOf(bytes: CodeBytes): ReadableStream<Uint8Array> {
+  if (bytes instanceof ReadableStream) return bytes;
+  const reader = bytes.getReader();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) controller.close();
+      else if (value !== undefined) controller.enqueue(value);
+    },
+    cancel: (reason: unknown) => reader.cancel(reason),
+  });
+}
+
+/**
+ * `head`, then `body` chunk by chunk, then `tail`, through workerd's native byte stream: nothing
+ * of `body` is held or copied in the isolate, whatever its size (at most MAX_BLOB, 100 MB).
+ */
+function around(
+  head: string,
+  body: ReadableStream<Uint8Array>,
+  tail: string,
+): ReadableStream<Uint8Array> {
+  const enc = new TextEncoder();
+  const { readable, writable } = new IdentityTransformStream();
+  const write = async (): Promise<void> => {
+    const w = writable.getWriter();
+    await w.write(enc.encode(head));
+    w.releaseLock();
+    await body.pipeTo(writable, { preventClose: true });
+    const t = writable.getWriter();
+    await t.write(enc.encode(tail));
+    await t.close();
+  };
+  write().catch((e: unknown) => writable.abort(e).catch(() => undefined));
+  return readable;
+}
+
+/** A file's bytes as GitHub's raw media type answers them, its blob id the ETag. */
+function rawResponse(raw: Code.RawAnswer): Response {
+  return new Response(raw.raw === null ? null : streamOf(raw.raw), {
+    headers: {
+      "Content-Type": "application/vnd.github.raw; charset=utf-8",
+      ETag: '"' + raw.oid + '"',
+      ...(raw.size === null ? {} : { "x-githost-size": String(raw.size) }),
+    },
+  });
+}
+
+/** A contents answer, a file's raw bytes, or a README rendered, as their responses. */
+function contentsResponse(
+  out: Code.ContentsAnswer | Code.RawAnswer | Code.HtmlAnswer,
+): Response {
+  if ("raw" in out) return rawResponse(out);
+  if ("html" in out)
+    return new Response(out.html, {
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        ...(out.truncated ? { "x-githost-truncated": "512 KiB" } : {}),
+      },
+    });
+  return json(out.body, 200, { ...out.headers });
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/contents/*path */
+async function getContents(
+  call: RestCall,
+  owner: string,
+  name: string,
+  path: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return contentsResponse(
+    await Code.getContents(deps, owner, name, path, {
+      ref: call.url.searchParams.get("ref") ?? undefined,
+      raw: wantsRaw(call.request),
+    }),
+  );
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/readme[/*dir] */
+async function getReadme(
+  call: RestCall,
+  owner: string,
+  name: string,
+  dir: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return contentsResponse(
+    await Code.getReadme(deps, owner, name, dir, {
+      ref: call.url.searchParams.get("ref") ?? undefined,
+      as: wantsHtml(call.request)
+        ? "html"
+        : wantsRaw(call.request)
+          ? "raw"
+          : "json",
+    }),
+  );
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/git/trees/:sha */
+async function getGitTree(
+  call: RestCall,
+  owner: string,
+  name: string,
+  sha: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(
+    await Code.getGitTree(
+      deps,
+      owner,
+      name,
+      sha,
+      call.url.searchParams.get("recursive"),
+    ),
+  );
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/git/blobs/:sha */
+async function getGitBlob(
+  call: RestCall,
+  owner: string,
+  name: string,
+  sha: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const raw = wantsRaw(call.request);
+  const b = await Code.getGitBlob(deps, owner, name, sha, raw);
+  const bytes = b.bytes === null ? null : streamOf(b.bytes);
+  if (raw)
+    return new Response(bytes, {
+      headers: { "Content-Type": "application/vnd.github.raw" },
+    });
+  const head = JSON.stringify({
+    sha: b.oid,
+    node_id: b.oid,
+    size: b.size ?? 0,
+    url: b.url,
+  });
+  return new Response(
+    around(
+      head.slice(0, -1) + ',"content":"',
+      bytes ?? new ReadableStream<Uint8Array>({ start: (c) => c.close() }),
+      '","encoding":"base64"}',
+    ),
+    { headers: { "Content-Type": "application/json; charset=utf-8" } },
+  );
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/commits */
+async function listCommits(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const q = call.url.searchParams;
+  const perPage = Math.min(
+    countOf(call.url, "per_page") ?? 30,
+    Commits.MAX_PER_PAGE,
+  );
+  const deps = await depsOf(call, READ_METER);
+  const page = await Commits.listCommits(deps, owner, name, {
+    sha: q.get("sha") ?? undefined,
+    path: q.get("path") ?? undefined,
+    perPage,
+    page: countOf(call.url, "page") ?? 1,
+    cursor: q.get("cursor") ?? undefined,
+  });
+  return pageResponse(deps.origin, call.url, page);
+}
+
+export {
+  getCommit,
+  getContents,
+  getGitBlob,
+  getGitTree,
+  getProvenance,
+  getReadme,
+  listCommits,
+};

@@ -339,14 +339,36 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return routing.request.method === "POST"
         ? await ContentsOps.postFiles(call, b, c)
         : notAllowed();
-    // A file's path holds slashes: the rest of the path is the file's.
-    if (tail.length >= 2 && tail[0] === "contents") {
+    // A file's path holds slashes: the rest of the path is the file's (none: the root).
+    if (tail.length >= 1 && tail[0] === "contents") {
       const path = tail.slice(1).join("/");
       const m = routing.request.method;
-      if (m === "PUT") return await ContentsOps.putContents(call, b, c, path);
-      if (m === "DELETE")
+      if (m === "GET") return await CodeOps.getContents(call, b, c, path);
+      if (tail.length >= 2 && m === "PUT")
+        return await ContentsOps.putContents(call, b, c, path);
+      if (tail.length >= 2 && m === "DELETE")
         return await ContentsOps.deleteContents(call, b, c, path);
+      return notAllowed();
     }
+    if (tail.length >= 1 && tail[0] === "readme")
+      return await get(() =>
+        CodeOps.getReadme(call, b, c, tail.slice(1).join("/")),
+      );
+    if (
+      tail.length === 3 &&
+      tail[0] === "git" &&
+      (tail[1] === "trees" || tail[1] === "blobs") &&
+      tail[2] !== undefined
+    ) {
+      const sha = tail[2];
+      return await get(() =>
+        tail[1] === "trees"
+          ? CodeOps.getGitTree(call, b, c, sha)
+          : CodeOps.getGitBlob(call, b, c, sha),
+      );
+    }
+    if (tail.length === 1 && tail[0] === "commits")
+      return await get(() => CodeOps.listCommits(call, b, c));
     if (tail.length === 2 && tail[0] === "provenance" && tail[1] === "sessions")
       return routing.request.method === "POST"
         ? await ProvenanceOps.postSessions(call, b, c)

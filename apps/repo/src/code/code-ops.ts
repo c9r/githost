@@ -11,7 +11,9 @@ import type {
   CodeActions,
   CodeBranches,
   CodeCommit,
+  CodeContents,
   CodeEngineCommit,
+  CodeGitTree,
   CodeProvenance,
   CodeRequest,
   Granted,
@@ -253,12 +255,15 @@ function provenanceOf(
   };
 }
 
-/** The engine's commit on the /code path: `tree` and `sessions` dropped, who pushed it joined. */
+/**
+ * The engine's commit on the /code path: `sessions` dropped, who pushed it joined. Its `tree` is
+ * kept (REST's commit.tree, in a list as on one commit).
+ */
 function joinCommit<T extends CodeEngineCommit>(
   c: T,
   rows: ReadonlyMap<string, ProvenanceSql.CommitPush>,
-): Omit<T, "tree" | "sessions"> & CodeCommit {
-  const { tree: _tree, sessions, ...rest } = c;
+): Omit<T, "sessions"> & CodeCommit {
+  const { sessions, ...rest } = c;
   const row = rows.get(c.oid);
   return {
     ...rest,
@@ -274,7 +279,7 @@ function joinCommit<T extends CodeEngineCommit>(
 function joinCommits<T extends CodeEngineCommit>(
   call: CodeCall,
   commits: readonly T[],
-): (Omit<T, "tree" | "sessions"> & CodeCommit)[] {
+): (Omit<T, "sessions"> & CodeCommit)[] {
   const rows = ProvenanceSql.selectCommitPushes(
     call.context.sql,
     commits.slice(0, MAX_JOIN).map((c) => c.oid),
@@ -397,6 +402,10 @@ async function answerOf(
   p: Params,
 ): Promise<CodeActions[ReadAction]["answer"]> {
   switch (action) {
+    case "contents":
+      return contents(call, p);
+    case "gitTree":
+      return gitTree(call, p);
     case "tree":
       return tree(call, p);
     case "treeCommits":
@@ -778,6 +787,39 @@ async function highlight(call: CodeCall, p: Params): Answer<"highlight"> {
   return { ref, commit: oid, ...h };
 }
 
+/**
+ * Most entries `contents` lists of a directory: GitHub's documented limit for the contents API.
+ * Each is about 880 bytes of REST's JSON with its URLs; past it the answer says `truncated`.
+ */
+const CONTENTS_DIR_MAX = 1000;
+
+/** What `path` holds at `ref`: a directory's first CONTENTS_DIR_MAX entries, a file, a submodule. */
+async function contents(call: CodeCall, p: Params): Answer<"contents"> {
+  const { ref, oid } = resolve(call.context, optString(p, "ref"));
+  const out = await engine<CodeContents>(call, "contents", {
+    commit: oid,
+    path: optString(p, "path") ?? "",
+    limit: intParam(p, "limit", CONTENTS_DIR_MAX, CONTENTS_DIR_MAX),
+  });
+  return { ...out, ref, commit: oid };
+}
+
+/**
+ * A tree by its id, or the tree of the commit a ref names, as GitHub's git/trees body. The engine
+ * stops at GitHub's own limits (100,000 entries, 7,000,000 bytes of them) and says `truncated`, so
+ * the answer is at most about 7 MB however large the tree.
+ */
+async function gitTree(call: CodeCall, p: Params): Answer<"gitTree"> {
+  const sha = needString(p, "sha");
+  const oid = HEX40.test(sha) ? sha : resolve(call.context, sha).oid;
+  return engine<CodeGitTree>(call, "object", {
+    oid,
+    kind: "tree",
+    recursive: optBool(p, "recursive"),
+    api: needString(p, "api"),
+  });
+}
+
 async function readme(call: CodeCall, p: Params): Answer<"readme"> {
   const { ref, oid } = resolve(call.context, optString(p, "ref"));
   const links = linksParam(p);
@@ -972,6 +1014,39 @@ async function planRawdiff(call: CodeCall, p: Params): Promise<StreamPlanned> {
  * archive is built and stored by the engine, which streams it (EngineDomain's archive). A blob
  * is read at `ref` (HEAD's branch when absent) by path; `head` caps the bytes that cross.
  */
+/**
+ * A blob by its id (git/blobs): the engine's `object`, raw or as base64 text, 413 past 100 MB. Any
+ * object in this repository's packs, as main's git/blobs read it; contents:read covers the whole
+ * repository (path grants narrow writes only).
+ */
+async function planObject(call: CodeCall, p: Params): Promise<StreamPlanned> {
+  if (p.path !== undefined || p.ref !== undefined || p.head !== undefined)
+    return fail(400, "a blob by oid takes no ref, path or head");
+  const oid = needString(p, "oid");
+  if (!HEX40.test(oid)) return fail(404, "blob not found");
+  const encoding = optString(p, "encoding");
+  if (encoding !== undefined && encoding !== "base64")
+    return fail(400, "encoding must be base64");
+  const granted = await codeGrant(call.context, call.forId, "code", call.pull);
+  return {
+    ok: true,
+    plan: {
+      ...granted,
+      action: "object",
+      params: {
+        oid,
+        kind: "blob",
+        ...(encoding !== undefined ? { encoding } : {}),
+      },
+    },
+    ref: null,
+    cache: {
+      repoId: call.context.entity.repoId,
+      epoch: PacksSql.selectCacheEpoch(call.context.sql),
+    },
+  };
+}
+
 async function planStream(
   call: CodeCall,
   action: StreamAction,
@@ -980,8 +1055,7 @@ async function planStream(
   try {
     if (action === "archive") return await planArchive(call, p);
     if (action === "rawdiff") return await planRawdiff(call, p);
-    if (p.oid !== undefined && p.oid !== null)
-      return fail(400, "a blob is read by ref and path");
+    if (p.oid !== undefined && p.oid !== null) return await planObject(call, p);
     const { ref, oid } = resolve(call.context, optString(p, "ref"));
     const head = p.head;
     const params: Engine.Params = {
