@@ -381,7 +381,10 @@ interface ListCard {
   readonly column: string | null;
   readonly start: string | null;
   readonly due: string | null;
+  /** Open (not in the closed state) and due before today. */
   readonly pastDue: boolean;
+  /** Its rank as written (a board's order, compared as a number when it is one); null without one. */
+  readonly rank: string | null;
   /** Its parent issue file, resolved like a link from it; its title when the index has it. */
   readonly parent: {
     readonly path: string;
