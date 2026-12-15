@@ -1920,6 +1920,16 @@ function ciAnswer(url: URL): Response | undefined {
       total: filters > 1 ? null : items.length,
     });
   }
+  // Run 11 made two artifacts, one of them expired; no other run made any.
+  if (p === "/ci/artifacts") {
+    const made = url.searchParams.get("run") === "11";
+    const at = { runId: 11, attempt: 1, jobId: 21, digest: null };
+    const artifacts = [
+      { ...at, artifactId: 2, name: "report", bytes: 20_480, state: "ready" },
+      { ...at, artifactId: 1, name: "trace", bytes: 900, state: "expired" },
+    ].map((a) => ({ ...a, createdAt: now, updatedAt: now, expiresAt: now }));
+    return json(made ? { total: 2, artifacts } : { total: 0, artifacts: [] });
+  }
   // A live log, six parts a read, as repo's.
   const live = /^\/ci\/jobs\/(\d+)\/log\/live$/.exec(p);
   if (live !== null) {
