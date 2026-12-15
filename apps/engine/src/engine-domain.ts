@@ -229,6 +229,7 @@ const PURPOSES: Readonly<Record<string, readonly Purpose[]>> = {
   "upload-pack": ["fetch"],
   code: ["code", "fetch", "push", "job"],
   warm: ["fetch", "push", "code"],
+  import: ["push"],
   jobs: ["job"],
 };
 
@@ -332,6 +333,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         return this.code(action, await req.json(), keys);
       case "jobs":
         return this.startJob(await req.json(), keys);
+      case "import":
+        return this.importPack(await req.json(), keys);
       case "warm": {
         const v = await this.verified(await req.json(), keys, "warm");
         return this.native(v, "warm", new Headers(), null);
@@ -614,6 +617,61 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       rest,
     );
     return this.forward(v, "/receive-pack", headers, body);
+  }
+
+  /**
+   * POST /import (ImportRequest): an uploaded pack or bundle, checked and stored like a push's.
+   * Only a push grant that writes this repository, for a pack key and an upload under its prefix.
+   */
+  private async importPack(body: unknown, keys: IssuerKeys): Promise<Response> {
+    const v = await this.verified(body, keys, "import");
+    const field = (name: string): unknown =>
+      typeof body === "object" && body !== null
+        ? Reflect.get(body, name)
+        : undefined;
+    const repo = v.claim.repo;
+    const key = field("key");
+    const object = field("object");
+    const tips = field("tips");
+    if (
+      v.claim.write !== repo ||
+      typeof key !== "string" ||
+      !key.startsWith(`${repo}/`) ||
+      typeof object !== "string" ||
+      !object.startsWith(`${repo}/`)
+    )
+      throw new HttpError({
+        status: 403,
+        type: "grant-purpose",
+        message: "An import writes only under its repository's prefix",
+      });
+    if (
+      !Array.isArray(tips) ||
+      !tips.every((t): t is string => typeof t === "string")
+    )
+      throw new HttpError({ status: 400, message: "tips must be ids" });
+    const egress = await this.egressFor(v, true);
+    const headers = new Headers({
+      "content-type": "application/json",
+      "x-githost-egress": egress.token,
+      "x-githost-egress-grants": [...egress.grants]
+        .map(([p, g]) => `${p}:${g}`)
+        .join(","),
+    });
+    for (const [name, f] of [
+      [OBJECTS, "objects"],
+      [BYTES, "bytes"],
+    ] as const) {
+      const n = field(f);
+      if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0)
+        headers.set(name, String(n));
+    }
+    return this.forward(
+      v,
+      "/import",
+      headers,
+      JSON.stringify({ object, key, packs: v.scope.keys, tips }),
+    );
   }
 
   /** POST /upload-pack: framed (UploadPackHead, then the client's request, untouched). */
