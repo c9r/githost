@@ -475,7 +475,9 @@ async function send(
 
 /** Fields that hold a time: a fixture holds no time, so these compare by shape (a number or null). */
 const TIMES = new Set([
+  "at",
   "createdAt",
+  "exhaustedAt",
   "expiresAt",
   "lastUsedAt",
   "revokedAt",
@@ -509,6 +511,7 @@ function matched(value: unknown, fields: readonly string[]): unknown {
 export type { AnyFixture };
 export {
   WORLD,
+  construct,
   makeWorld,
   matched,
   principalSeal,
