@@ -157,6 +157,15 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "POST",
+    path: "/pulls/:number(\\d+)/suggestions",
+    accepts: [principal, COLLAB],
+    subrequests: 14,
+    summary:
+      "Apply review comments' suggestion blocks ({comments: [ids, ≤50], commit_message?}) as one commit on the head branch by the caller (contents:write on it), the suggesters co-authors. 201 {sha, applied, revision}; 409 the head moved or a file changed since an older comment; 422 an outdated, old-side or suggestion-less comment, overlapping lines, a head in another repository. can() 1, the engine's blobs ≤4, the directory 1, then commitFiles' reserve 1, login ≤1 and per try (≤3) dirs and putPack.",
+  },
+  {
+    aspect: "pulls",
+    method: "POST",
     path: "/pulls/:number(\\d+)/reviews/pending/events",
     accepts: [principal, COLLAB],
     subrequests: 1,
