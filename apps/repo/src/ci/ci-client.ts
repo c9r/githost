@@ -48,6 +48,28 @@ async function getSuite(
   ).json<Ci.SuiteVal>();
 }
 
+/** `GET /ci/suites/:id/checks`: a page of a check suite's check runs, the newest per name or all. */
+async function suiteChecks(
+  access: CollabAccess,
+  repoId: number,
+  suiteId: number,
+  q: Repo.PageParams & { readonly filter?: "latest" | "all" | undefined },
+): Promise<Ci.SuiteChecks> {
+  const params = query({
+    cursor: q.cursor ?? null,
+    limit: q.limit ?? null,
+    filter: q.filter ?? null,
+  });
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/suites/" + seg(suiteId) + "/checks" + params,
+    )
+  ).json<Ci.SuiteChecks>();
+}
+
 /** `GET /ci/commits/:oid/suites`: a commit's check suites, at most 100. */
 async function commitSuites(
   access: CollabAccess,
@@ -365,6 +387,56 @@ async function rerun(
         seg(runId) +
         (which.kind === "all" ? "/rerun" : "/rerun-failed-jobs");
   return (await callRepo(access, repoId, "POST", path, {})).json<Ci.Rerun>();
+}
+
+/**
+ * What the runner asks of a sent dispatch, passed on by api on that dispatch's own claims (the
+ * Repo checks them, and each body, whole): its workflow files, a run's registration, a job's
+ * report, a run's or job's place in its `concurrency:` group, or the workflows it starts.
+ */
+type RunnerAsk =
+  | { readonly kind: "workflows" }
+  | { readonly kind: "settled"; readonly body: unknown }
+  | { readonly kind: "register"; readonly body: unknown }
+  | { readonly kind: "report"; readonly jobId: number; readonly body: unknown }
+  | {
+      readonly kind: "concurrency";
+      readonly of: "runs" | "jobs";
+      readonly id: number;
+      readonly body: unknown;
+    };
+
+/** The Repo's answer to a runner's ask, as JSON (the runner reads it; api doesn't). One call. */
+async function runnerAsk(
+  access: CollabAccess,
+  repoId: number,
+  dispatchId: string,
+  ask: RunnerAsk,
+): Promise<unknown> {
+  const base = "/ci/dispatches/" + seg(dispatchId);
+  const response =
+    ask.kind === "workflows"
+      ? await callRepo(access, repoId, "GET", base + "/workflows")
+      : ask.kind === "settled"
+        ? await callRepo(access, repoId, "POST", base + "/settled", ask.body)
+        : ask.kind === "register"
+          ? await callRepo(access, repoId, "POST", base + "/runs", ask.body)
+          : ask.kind === "report"
+            ? await callRepo(
+                access,
+                repoId,
+                "POST",
+                base + "/jobs/" + seg(ask.jobId),
+                ask.body,
+              )
+            : await callRepo(
+                access,
+                repoId,
+                "POST",
+                base + "/" + ask.of + "/" + seg(ask.id) + "/concurrency",
+                ask.body,
+              );
+  return response.json<unknown>();
 }
 
 /** `POST /ci/workflows/dispatches`: a workflow_dispatch, sent like any dispatch. */
@@ -821,7 +893,6 @@ interface JobListParams extends Repo.PageParams {
   readonly attempt?: number | undefined;
 }
 
-export type { CheckListParams, CheckPage, JobListParams, RerunWhich };
 // artifacts
 
 function artifactPath(
@@ -1100,6 +1171,13 @@ async function runnerArtifactZip(
   }>();
 }
 
+export type {
+  CheckListParams,
+  CheckPage,
+  JobListParams,
+  RerunWhich,
+  RunnerAsk,
+};
 export {
   runnerArtifacts,
   runnerArtifactZip,
@@ -1128,6 +1206,7 @@ export {
   startArtifact,
   commitSuites,
   getSuite,
+  suiteChecks,
   getRetention,
   setRetention,
   approveRun,
@@ -1142,6 +1221,7 @@ export {
   logUpload,
   cancelRun,
   rerun,
+  runnerAsk,
   workflowDispatch,
   combinedStatus,
   commitAnnotations,

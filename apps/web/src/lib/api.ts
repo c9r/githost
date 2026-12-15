@@ -2,7 +2,7 @@
 // this. On the server it goes through the API service binding with the signed-in person's
 // session as a bearer token; in the browser (islands) it uses same-origin fetch and the cookie.
 import { ApiError } from "./api-error";
-import { exactly, paged, type Paged } from "./paging";
+import { paged, type Paged } from "./paging";
 import { BOOKMARK_HEADER, type Bookmarks } from "./bookmark";
 import type { Budget } from "./budget";
 import type { SubjectPage } from "./conversations-model";
@@ -1139,40 +1139,6 @@ export function api(
       ? `/v3/repos/${r.split("/").map(seg).join("/")}`
       : `/v3/repos/acceptance/${seg(r)}`;
 
-  /** A text body (a job's log), and whether the server says it is whole. */
-  async function text(
-    path: string,
-  ): Promise<{ text: string; complete: boolean }> {
-    budget?.spend(`API GET ${path}`);
-    const headers = new Headers({ accept: "text/plain" });
-    if (given(session)) headers.set("authorization", `Bearer ${session}`);
-    let res: Response;
-    try {
-      res = await gateway.fetch(
-        new Request(`http://gateway/api${path}`, { headers }),
-      );
-    } catch (e) {
-      throw new ApiError(
-        502,
-        `the API is unreachable (${(e as Error).message})`,
-      );
-    }
-    const body = await res.text();
-    if (!res.ok) {
-      let msg = `HTTP ${res.status}`;
-      try {
-        msg = (JSON.parse(body) as { message?: string }).message ?? msg;
-      } catch {
-        /* not JSON */
-      }
-      throw new ApiError(res.status, msg);
-    }
-    return {
-      text: body,
-      complete: res.headers.get("x-githost-log-complete") !== "false",
-    };
-  }
-
   /** A body as text with its answer's headers (a session's transcript: ndjson, paged by Link). */
   async function raw(
     path: string,
@@ -1209,145 +1175,6 @@ export function api(
   return {
     /** A GitHub-shaped read from /api/v3 as text, with its headers (lib/sessions.ts: transcripts). One call. */
     v3text: (path: string) => raw(`/v3${path}`),
-    // CI (docs/api/ci.md, "CI"): one call each.
-    ci: {
-      /** A page of a repository's workflows (100 a page); `total_count` is all of them. */
-      workflows: (r: string, page = 1) =>
-        call<{ total_count: number; workflows: CiWorkflow[] }>(
-          "GET",
-          `${v3(r)}/actions/workflows`,
-          { per_page: 100, page },
-        ),
-      runs: (
-        r: string,
-        q: {
-          workflow?: string | number | undefined;
-          actor?: string | undefined;
-          branch?: string | undefined;
-          status?: string | undefined;
-          event?: string | undefined;
-          page?: number | undefined;
-          per_page?: number | undefined;
-        } = {},
-      ) => {
-        const { workflow, ...rest } = q;
-        const path =
-          workflow !== undefined && workflow !== "" && workflow !== 0
-            ? `${v3(r)}/actions/workflows/${seg(String(workflow))}/runs`
-            : `${v3(r)}/actions/runs`;
-        return call<{ total_count: number; workflow_runs: CiRun[] }>(
-          "GET",
-          path,
-          rest,
-        );
-      },
-      run: (r: string, id: string | number) =>
-        call<CiRun>("GET", `${v3(r)}/actions/runs/${seg(String(id))}`),
-      /** The jobs of the latest attempt, or of attempt `attempt`. */
-      /** A page of a run's jobs (100 a page); `total_count` is all of them. */
-      jobs: (r: string, id: string | number, attempt?: number, page = 1) =>
-        call<{ total_count: number; jobs: CiJob[] }>(
-          "GET",
-          attempt !== undefined && attempt !== 0
-            ? `${v3(r)}/actions/runs/${seg(String(id))}/attempts/${attempt}/jobs`
-            : `${v3(r)}/actions/runs/${seg(String(id))}/jobs`,
-          { per_page: 100, page },
-        ),
-      job: (r: string, id: string | number) =>
-        call<CiJob>("GET", `${v3(r)}/actions/jobs/${seg(String(id))}`),
-      /** The whole log, or (still running) its first live page: `complete` says which. */
-      log: (r: string, id: string | number) =>
-        text(`${v3(r)}/actions/jobs/${seg(String(id))}/logs`),
-      live: (r: string, id: string | number, after: number) =>
-        call<CiLivePage>(
-          "GET",
-          `${v3(r)}/actions/jobs/${seg(String(id))}/logs/live`,
-          { after },
-        ),
-      rerun: (r: string, id: string | number) =>
-        call<unknown>(
-          "POST",
-          `${v3(r)}/actions/runs/${seg(String(id))}/rerun`,
-          undefined,
-          {},
-        ),
-      rerunFailed: (r: string, id: string | number) =>
-        call<unknown>(
-          "POST",
-          `${v3(r)}/actions/runs/${seg(String(id))}/rerun-failed-jobs`,
-          undefined,
-          {},
-        ),
-      cancel: (r: string, id: string | number) =>
-        call<unknown>(
-          "POST",
-          `${v3(r)}/actions/runs/${seg(String(id))}/cancel`,
-          undefined,
-          {},
-        ),
-      /** A run from a fork that waits for approval runs (writers). */
-      approve: (r: string, id: string | number) =>
-        call<unknown>(
-          "POST",
-          `${v3(r)}/actions/runs/${seg(String(id))}/approve`,
-          undefined,
-          {},
-        ),
-      /** A page of a commit's check runs (100 a page, failing first), as a list that knows its size. */
-      checkRunsPage: async (
-        r: string,
-        ref: string,
-        page = 1,
-      ): Promise<Paged<CheckRun>> => {
-        const x = await call<{ total_count: number; check_runs: CheckRun[] }>(
-          "GET",
-          `${v3(r)}/commits/${seg(ref)}/check-runs`,
-          { per_page: 100, page, sort: "state" },
-        );
-        return {
-          items: x.check_runs,
-          page,
-          perPage: 100,
-          next: page * 100 < x.total_count ? page + 1 : null,
-          after: null,
-          last: null,
-          total: exactly(x.total_count),
-        };
-      },
-      /** Check runs on a commit (jobs and agents' own), latest per name: the first 100 by state, failing first. */
-      checkRuns: (r: string, ref: string) =>
-        call<{ total_count: number; check_runs: CheckRun[] }>(
-          "GET",
-          `${v3(r)}/commits/${seg(ref)}/check-runs`,
-          { per_page: 100, sort: "state" },
-        ),
-      /** A commit's check-run annotations (newest check run per name), by path and line: the first 100. */
-      checkAnnotations: (r: string, sha: string) =>
-        call<{
-          total_count: number;
-          dropped: number;
-          annotations: CheckAnnotation[];
-        }>("GET", `${v3(r)}/commits/${seg(sha)}/check-annotations`, {
-          per_page: 100,
-        }),
-      /** Rolled-up checks of up to 100 commits, by sha (commits without checks left out). */
-      commitStates: (
-        r: string,
-        shas: string[],
-      ): Promise<Record<string, CommitCheckState>> =>
-        shas.length > 0
-          ? call<{ states: Record<string, CommitCheckState> }>(
-              "GET",
-              `${v3(r)}/actions/commit-states`,
-              { sha: shas.slice(0, 100).join(",") },
-            ).then((x) => x.states)
-          : Promise.resolve({}),
-      status: (r: string, ref: string) =>
-        call<CombinedStatus>("GET", `${v3(r)}/commits/${seg(ref)}/status`, {
-          per_page: 100,
-        }),
-    },
-
     ...collabApi({
       call,
       list,

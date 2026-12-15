@@ -290,6 +290,7 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   ci_dispatch_armed: "CI work in flight: the dispatcher's mark",
   ci_dispatches: "CI work in flight: a restore must not start runs",
   ci_registrations: "CI work in flight",
+  ci_placeholders: "CI work in flight: a dispatch's queued runs before a runner takes it",
   ci_concurrency:
     "CI work in flight: who holds and who waits on a concurrency group",
   ci_caches:

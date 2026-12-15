@@ -104,6 +104,26 @@ async function patchPull(
   return json(await Pulls.editPull(deps, owner, name, n, body));
 }
 
+/**
+ * @route POST /api/v3/repos/:owner/:repo/pulls/:number/requested_reviewers
+ * @route DELETE /api/v3/repos/:owner/:repo/pulls/:number/requested_reviewers
+ * GitHub answers the pull request: 201 for a request, 200 for a withdrawal.
+ */
+async function changeRequestedReviewers(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+  mode: "add" | "remove",
+): Promise<Response> {
+  const n = numberOf(number);
+  const { deps, body } = await writing(call);
+  return json(
+    await Pulls.requestReviewers(deps, owner, name, n, body, mode),
+    mode === "add" ? 201 : 200,
+  );
+}
+
 /** @route PUT /api/v3/repos/:owner/:repo/pulls/:number/merge */
 async function putMerge(
   call: RestCall,
@@ -391,7 +411,20 @@ async function getMergeQueue(
   );
 }
 
+/** @route GET /api/v3/repos/:owner/:repo/commits/:commit_sha/pulls */
+async function getCommitPulls(
+  call: RestCall,
+  owner: string,
+  name: string,
+  ref: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(await Pulls.listCommitPulls(deps, owner, name, ref));
+}
+
 export {
+  changeRequestedReviewers,
+  getCommitPulls,
   getComment,
   getMerged,
   getMergeQueue,

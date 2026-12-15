@@ -47,6 +47,7 @@ if (me === null && Astro.request.method === "POST") {
       }
       if (s.kind === "limited") {
         Astro.locals.retryAfter = ANON_PERIOD_S;
+        Astro.locals.limitedBy = "address";
         Astro.locals.retryPath = "/signin";
         return Astro.rewrite("/429");
       }

@@ -86,7 +86,7 @@ fn oid(s: &str) -> Option<ObjectId> {
 /// registered get their jobs failed with the reason.
 pub fn handle(sh: &Arc<Shared>, d: Dispatch) {
     // Everything this dispatch asks of the gateway carries its own token, never another's.
-    let sh = &Arc::new(Shared { cfg: sh.cfg.clone(), gw: sh.gw.scoped(&d.token), slots: sh.slots.clone(), runs: sh.runs.clone(), cancelled: sh.cancelled.clone() });
+    let sh = &Arc::new(Shared { cfg: sh.cfg.clone(), gw: sh.gw.scoped(&d.token, &d.dispatch_id), slots: sh.slots.clone(), runs: sh.runs.clone(), cancelled: sh.cancelled.clone() });
     if let Err(e) = handle_inner(sh, &d) {
         eprintln!("runner: dispatch {}: {e}", d.dispatch_id);
     }
@@ -107,12 +107,14 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
     let files = match sh.gw.workflows(&d.repo, &d.sha) {
         Err(e) if e.to_string() == crate::gateway::WORKFLOWS_TOO_BIG => {
             invalid_run(sh, d, ".github/workflows", ".github/workflows", crate::gateway::WORKFLOWS_TOO_BIG);
+            settled(sh, d, &[]);
             return Ok(());
         }
         r => r?,
     };
     let files: Vec<(String, Vec<u8>)> = files.into_iter().filter(|(p, _)| d.workflow.as_ref().is_none_or(|w| w == p)).collect();
     if files.is_empty() {
+        settled(sh, d, &[]);
         return Ok(());
     }
     // No sandbox, and no operator's GITHOST_RUNNER_ALLOW_UNISOLATED: nothing runs, and each
@@ -121,6 +123,7 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
         for (path, _) in &files {
             failed_run(sh, d, path, path, "No sandbox on this runner", &why);
         }
+        settled(sh, d, &files.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>());
         return Ok(());
     }
     let parsed: Vec<(String, Result<Workflow, String>)> = files
@@ -177,11 +180,15 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
     };
 
     let mut threads = Vec::new();
+    // The workflows that register a run, started or shown invalid: githost drops the rest's
+    // queued runs once the loop has judged them all.
+    let mut keep: Vec<String> = Vec::new();
     for (path, wf) in parsed {
         let wf = match wf {
             Ok(w) => w,
             Err(errs) => {
                 invalid_run(sh, d, &path, &path, &format!("Invalid workflow file: {}\n{errs}", path));
+                keep.push(path);
                 continue;
             }
         };
@@ -202,6 +209,7 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
         if !fires {
             continue;
         }
+        keep.push(path.clone());
         let inputs = match inputs(&wf, d) {
             Ok(i) => i,
             Err(e) => {
@@ -218,10 +226,19 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
             }
         }));
     }
+    settled(sh, d, &keep);
     for t in threads {
         t.join().ok();
     }
     Ok(())
+}
+
+/// Tell githost which workflows this dispatch registers runs for. Only what it shows is at
+/// stake (a queued run for a workflow that never starts), so a failure is logged, not fatal.
+fn settled(sh: &Arc<Shared>, d: &Dispatch, keep: &[String]) {
+    if let Err(e) = sh.gw.settled(keep) {
+        eprintln!("runner: dispatch {}: settling its workflows: {e}", d.dispatch_id);
+    }
 }
 
 /// `inputs` for a workflow_dispatch: given values typed, defaults filled, required checked.

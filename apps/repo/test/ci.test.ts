@@ -220,6 +220,49 @@ describe("ci checks and statuses", () => {
     expect((await stub.fetch("https://repo/ci/suites/999")).status).toBe(404);
   });
 
+  it("pages a check suite's check runs, the newest per name or every one", async () => {
+    const stub = await fresh("ci-suite-checks");
+    const write = async (name: string, conclusion: string) =>
+      (
+        await post(stub, "/ci/checks", { name, headOid: HEAD, conclusion })
+      ).json<Ci.CheckVal>();
+    const build = await write("build", "failure");
+    const lint = await write("lint", "success");
+    const rebuilt = await write("build", "success");
+    const checksOf = async (q: string) =>
+      (
+        await stub.fetch(
+          "https://repo/ci/suites/" + String(build.suiteId) + "/checks" + q,
+        )
+      ).json<Ci.SuiteChecks>();
+    const latest = await checksOf("");
+    expect(latest.items.map((c) => c.checkId)).toEqual([
+      lint.checkId,
+      rebuilt.checkId,
+    ]);
+    expect(latest).toMatchObject({ total: 2, next: null });
+    const first = await checksOf("?filter=all&limit=2");
+    expect(first.items.map((c) => c.checkId)).toEqual([
+      build.checkId,
+      lint.checkId,
+    ]);
+    expect(first).toMatchObject({ total: 3, next: String(lint.checkId) });
+    const rest = await checksOf("?filter=all&limit=2&cursor=" + first.next);
+    expect(rest.items.map((c) => c.checkId)).toEqual([rebuilt.checkId]);
+    expect((await stub.fetch("https://repo/ci/suites/999/checks")).status).toBe(
+      404,
+    );
+    expect(
+      (
+        await stub.fetch(
+          "https://repo/ci/suites/" +
+            String(build.suiteId) +
+            "/checks?filter=x",
+        )
+      ).status,
+    ).toBe(400);
+  });
+
   it("pages check runs by cursor, by name or failing first", async () => {
     const stub = await fresh("ci-check-pages");
     const report = async (name: string, conclusion: string | null) =>

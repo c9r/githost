@@ -325,7 +325,8 @@ async function serve() {
       ACCEPTANCE_TOKEN: TOKEN,
       ADMIN_CLAIM: CLAIM,
       RUNNER_URL: runner.url,
-      INTERNAL_SECRET: runner.secret,
+      // RunnerDomain knocks on the fake's door with this, as on the real runner's.
+      RUNNER_SECRET: runner.runnerSecret,
       GITHOST_PUSH_ORIGINS: pushService.svc.origin,
       // Notifications without settling: the pages are read right after acting.
       GITHOST_NOTIFY_SETTLE: "0",
@@ -358,6 +359,8 @@ interface Dispatch {
   ref: string;
   event: string;
   actor: string;
+  /** The dispatch's own token: the runner's only credential for /api/runner/ci. */
+  token: string;
   rerun?: { runId: number; jobs?: string[] };
 }
 /** An acceptance agent's login, as it signs in: the acceptance interface's agents are its own. */
@@ -444,10 +447,18 @@ declare const axe: {
   run(context: unknown, options: unknown): Promise<AxeResults>;
 };
 declare const getComputedStyle: (el: PageNode) => PageStyle;
-/** A run the runner contract seeded (POST /internal/ci/runs). */
+/** A run the runner contract seeded (POST /api/runner/ci/dispatches/:id/runs). */
 interface CiRun {
   runId: number;
   jobIds: Record<string, number>;
+  /** The dispatch it was registered for, whose token reports it. */
+  d: Dispatch;
+}
+/** A registration as the Repo answers it. */
+interface CiRegistered {
+  runId: number;
+  cancelled?: boolean;
+  jobs: { key: string; jobId: number }[];
 }
 interface CiSeed {
   done: CiRun;
@@ -1385,20 +1396,27 @@ try {
 
   // ---- Actions: a run played through the runner's side of the contract (fake runner).
   const V3 = "/api/v3/repos/acceptance/atlas";
+  // The runner's calls for dispatch `d`, on its token (/api/runner/ci/dispatches/:id/…).
   const internal = async <T = unknown>(
+    d: Dispatch,
     method: string,
     path: string,
     body?: unknown,
     raw?: string,
   ): Promise<T> => {
-    const res = await fetch(BASE + path, {
-      method,
-      headers: {
-        "x-githost-secret": runner.secret,
-        ...(raw === undefined ? { "content-type": "application/json" } : {}),
+    const res = await fetch(
+      `${BASE}/api/runner/ci/dispatches/${d.dispatchId}/${path}`,
+      {
+        method,
+        headers: {
+          authorization: `Bearer ${d.token}`,
+          ...(raw === undefined
+            ? { "content-type": "application/json" }
+            : { "content-type": "text/plain; charset=utf-8" }),
+        },
+        body: raw ?? JSON.stringify(body),
       },
-      body: raw ?? JSON.stringify(body),
-    });
+    );
     const text = await res.text();
     if (!res.ok) throw new Error(`${method} ${path} → ${res.status} ${text}`);
     return (text !== "" ? JSON.parse(text) : null) as T;
@@ -1465,36 +1483,48 @@ try {
   await check("Actions: a run seeded through the runner contract", async () => {
     const main = must(commits[0], "atlas's first commit").oid;
     const dispatch = async () => {
+      const before = runner.dispatches.length;
       await api("POST", `${V3}/actions/workflows/ci.yml/dispatches`, {
         auth: `Bearer ${ada.token}`,
         body: { ref: "main" },
       });
-      const d = runner.dispatches.at(-1)!;
-      return internal<CiRun>("POST", "/internal/ci/runs", {
-        dispatchId: d.dispatchId,
-        repo: d.repo,
+      // The Repo sends it from its queue, a moment after the answer: this one, not an earlier push's.
+      let d: Dispatch | undefined;
+      for (
+        const t0 = Date.now();
+        Date.now() - t0 < 15_000 && d === undefined;
+        await new Promise((r) => setTimeout(r, 100))
+      )
+        d = runner.dispatches
+          .slice(before)
+          .find((x) => x.event === "workflow_dispatch");
+      expect(d !== undefined, "the workflow_dispatch reached the runner");
+      const reg = await internal<CiRegistered>(d, "POST", "runs", {
         workflowPath: ".github/workflows/ci.yml",
         workflowName: "CI",
-        sha: d.sha,
-        ref: d.ref,
-        event: d.event,
-        actor: d.actor,
         jobs: [
           { key: "build", name: "build", needs: [] },
           { key: "test", name: "test", needs: ["build"] },
         ],
       });
+      return {
+        runId: reg.runId,
+        jobIds: Object.fromEntries(reg.jobs.map((j) => [j.key, j.jobId])),
+        d,
+      };
     };
-    const t = (s: number) => new Date(Date.now() - s * 1000).toISOString();
+    // Times as the Repo reads them: milliseconds.
+    const t = (s: number) => Date.now() - s * 1000;
     const done = await dispatch();
     const doneBuild = must(done.jobIds.build, "the first run's build job"),
       doneTest = must(done.jobIds.test, "the first run's test job");
-    const J = (id: number) => `/internal/ci/jobs/acceptance/atlas/${id}`;
+    const J = (id: number) => `jobs/${id}`;
     const L = (id: number, seq?: number) =>
-      `/internal/ci/logs/acceptance/atlas/${id}${seq === undefined ? "" : `/${seq}`}`;
-    const buildLog = `${t(60)} ##[group]Run make\n${t(60)} make\n${t(60)} ##[endgroup]\n${t(59)} compiled 12 files\n`;
-    await internal("PUT", L(doneBuild), undefined, buildLog);
-    await internal("POST", J(doneBuild), {
+      `jobs/${id}/log${seq === undefined ? "" : `/parts/${seq}`}`;
+    const iso = (s: number) => new Date(t(s)).toISOString();
+    const buildLog = `${iso(60)} ##[group]Run make\n${iso(60)} make\n${iso(60)} ##[endgroup]\n${iso(59)} compiled 12 files\n`;
+    await internal(done.d, "POST", L(doneBuild), undefined, buildLog);
+    await internal(done.d, "POST", J(doneBuild), {
       status: "completed",
       conclusion: "success",
       startedAt: t(60),
@@ -1510,9 +1540,9 @@ try {
         },
       ],
     });
-    const testLog = `${t(49)} ##[group]Run make test\n${t(49)} make test\n${t(49)} ##[endgroup]\n${t(48)} \x1b[1;31mFAIL\x1b[0m parser_test: quoted comma\n${t(47)} ##[error]Process completed with exit code 2.\n`;
-    await internal("PUT", L(doneTest), undefined, testLog);
-    await internal("POST", J(doneTest), {
+    const testLog = `${iso(49)} ##[group]Run make test\n${iso(49)} make test\n${iso(49)} ##[endgroup]\n${iso(48)} \x1b[1;31mFAIL\x1b[0m parser_test: quoted comma\n${iso(47)} ##[error]Process completed with exit code 2.\n`;
+    await internal(done.d, "POST", L(doneTest), undefined, testLog);
+    await internal(done.d, "POST", J(doneTest), {
       status: "completed",
       conclusion: "failure",
       startedAt: t(49),
@@ -1530,7 +1560,7 @@ try {
     });
     const live = await dispatch();
     const liveBuild = must(live.jobIds.build, "the live run's build job");
-    await internal("POST", J(liveBuild), {
+    await internal(live.d, "POST", J(liveBuild), {
       status: "in_progress",
       startedAt: t(5),
       steps: [
@@ -1538,10 +1568,11 @@ try {
       ],
     });
     await internal(
+      live.d,
       "POST",
       L(liveBuild, 0),
       undefined,
-      `${t(5)} ##[group]Run make\n${t(4)} compiling 3 of 12\n`,
+      `${iso(5)} ##[group]Run make\n${iso(4)} compiling 3 of 12\n`,
     );
     const builder2 = { authorization: `Bearer ${builder.token}` };
     await fetch(`${BASE}${V3}/check-runs`, {
@@ -1660,6 +1691,12 @@ try {
           ?.includes("Re-running the failed jobs") === true,
         `rerun: ${p.location}`,
       );
+      // The Repo sends it from its queue, a moment after the answer.
+      for (
+        const t0 = Date.now();
+        Date.now() - t0 < 15_000 && runner.dispatches.length === before;
+        await new Promise((r) => setTimeout(r, 100))
+      );
       const d = runner.dispatches.at(-1);
       expect(
         runner.dispatches.length === before + 1 &&
@@ -1677,10 +1714,15 @@ try {
           ?.includes("Canceling") === true,
         `cancel: ${c.location}`,
       );
-      expect(
-        runner.cancels.at(-1)?.runId === ci.live.runId,
-        "runner got no /cancel",
+      // The runner hears it in the answer to its job's next report.
+      const liveBuild = must(ci.live.jobIds.build, "the live run's build job");
+      const told = await internal<{ cancel: boolean }>(
+        ci.live.d,
+        "POST",
+        `jobs/${liveBuild}`,
+        { status: "in_progress", steps: [] },
       );
+      expect(told.cancel, "the runner wasn't told to stop");
       const after = await b.get(`${c.location}`);
       expect(
         after.html.includes("Canceling") &&
@@ -1731,25 +1773,13 @@ try {
           .slice(before)
           .find((x) => x.event === "pull_request" && x.sha === head);
       expect(d !== undefined, "the fork's pull request reached the runner");
-      const held = await internal<{
-        cancelled: boolean;
-        approval: string;
-        runId: number;
-      }>("POST", "/internal/ci/runs", {
-        dispatchId: d.dispatchId,
-        repo: d.repo,
+      const held = await internal<CiRegistered>(d, "POST", "runs", {
         workflowPath: ".github/workflows/ci.yml",
         workflowName: "CI",
-        sha: head,
-        ref: d.ref,
-        event: d.event,
-        actor: d.actor,
         jobs: [{ key: "build", name: "build", needs: [] }],
       });
-      expect(
-        held.cancelled && held.approval === "required",
-        `held: ${JSON.stringify(held)}`,
-      );
+      // Held for a writer's approval: the Repo answers it cancelled (start nothing).
+      expect(held.cancelled === true, `held: ${JSON.stringify(held)}`);
       const prPath = `/acceptance/atlas/pull/${pr.number}`;
       const runPage = `/acceptance/atlas/actions/runs/${held.runId}`;
       for (const path of [prPath, runPage]) {
@@ -1814,41 +1844,53 @@ try {
   await check(
     "Actions: a run no runner has taken yet says so, and is axe-clean",
     async () => {
+      // Down until the page is read: the Repo sends from its queue, after the POST answers, and
+      // tries again once a runner is up.
       runner.down = true;
       try {
         await api("POST", `${V3}/actions/workflows/deploy.yml/dispatches`, {
           auth: `Bearer ${ada.token}`,
           body: { ref: "main" },
         });
-      } finally {
-        runner.down = false;
-      }
-      const runs = await api<{
-        workflow_runs: {
+        type Listed = {
           id: number;
           path: string;
           waiting_for_runner?: { tries: number } | null;
-        }[];
-      }>("GET", `${V3}/actions/runs?status=queued`, {
-        auth: `Bearer ${ada.token}`,
-      });
-      const run = runs.workflow_runs.find(
-        (r) => r.path === ".github/workflows/deploy.yml",
-      );
-      expect(
-        run?.waiting_for_runner?.tries === 1,
-        `no waiting run: ${JSON.stringify(runs.workflow_runs.map((r) => [r.path, r.waiting_for_runner]))}`,
-      );
-      const path = `/acceptance/atlas/actions/runs/${run.id}`;
-      const r = await b.get(path);
-      expect(
-        r.status === 200 &&
-          r.html.includes("No runner has picked this up yet.") &&
-          r.html.includes("answered 503"),
-        "no waiting note",
-      );
-      const v = await audit(path, r.html);
-      expect(v.length === 0, v.join("\n    "));
+        };
+        let runs: Listed[] = [];
+        let run: Listed | undefined;
+        for (let i = 0; i < 60 && run === undefined; i++) {
+          if (i > 0) await new Promise((r) => setTimeout(r, 250));
+          runs = (
+            await api<{ workflow_runs: Listed[] }>(
+              "GET",
+              `${V3}/actions/runs?status=queued`,
+              { auth: `Bearer ${ada.token}` },
+            )
+          ).workflow_runs;
+          run = runs.find(
+            (r) =>
+              r.path === ".github/workflows/deploy.yml" &&
+              (r.waiting_for_runner?.tries ?? 0) >= 1,
+          );
+        }
+        expect(
+          run !== undefined,
+          `no waiting run: ${JSON.stringify(runs.map((r) => [r.path, r.waiting_for_runner]))}`,
+        );
+        const path = `/acceptance/atlas/actions/runs/${run.id}`;
+        const r = await b.get(path);
+        expect(
+          r.status === 200 &&
+            r.html.includes("No runner has picked this up yet.") &&
+            r.html.includes("answered 503"),
+          "no waiting note",
+        );
+        const v = await audit(path, r.html);
+        expect(v.length === 0, v.join("\n    "));
+      } finally {
+        runner.down = false;
+      }
     },
   );
 

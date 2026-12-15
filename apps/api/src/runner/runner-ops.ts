@@ -16,6 +16,12 @@
 //     → RepoService (1): download-artifact's list of its run's artifacts, and one ZIP, streamed.
 //   PUT  /api/runner/ci/dispatches/:id/jobs/:jobId/summary   (markdown, at most 1 MiB)
 //     → RepoService's summary upload (1), which notes it at the Repo and puts it to R2. 201.
+//   GET  /api/runner/ci/dispatches/:id/workflows                     → the Repo (1): the files at its commit
+//   POST /api/runner/ci/dispatches/:id/runs                          → the Repo (1): a run registered
+//   POST /api/runner/ci/dispatches/:id/settled                       → the Repo (1): the workflows it starts
+//   POST /api/runner/ci/dispatches/:id/jobs/:jobId                   → the Repo (1): a job's report
+//   POST /api/runner/ci/dispatches/:id/(runs|jobs)/:n/concurrency    → the Repo (1): its group
+//     JSON both ways, at most MAX_ASK bytes in; the Repo checks the body whole and answers it.
 import {
   importIssuerKeys,
   openClaims,
@@ -30,6 +36,7 @@ import {
   uploadJobLog,
   uploadLogPart,
 } from "@githost/repo/ci-service-client";
+import { runnerAsk, type RunnerAsk } from "@githost/repo/ci-client";
 import type { Bindings } from "../cloudflare.ts";
 
 /** A runner call: the request and api's bindings. */
@@ -292,6 +299,100 @@ async function artifactCall(
   });
 }
 
+/** A runner's JSON ask's most bytes: a registration of 256 jobs, or a report of its steps, fits well within. */
+const MAX_ASK = 1024 * 1024;
+
+/** An id in a path: a positive whole number, else 404. */
+function idOf(raw: string, what: string): number {
+  if (!/^[1-9]\d{0,15}$/.test(raw))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No such " + what,
+    });
+  return Number(raw);
+}
+
+/** The request's JSON body, at most MAX_ASK bytes (413 past it, 400 when it isn't JSON); {} for none. */
+async function jsonOf(request: Request): Promise<unknown> {
+  const text = await request.text();
+  if (text.length > MAX_ASK)
+    throw new HttpError({
+      status: 413,
+      type: "too-large",
+      message: "A runner's ask is at most 1 MiB",
+    });
+  if (text.trim() === "") return {};
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return parsed;
+  } catch {
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "The body is not JSON",
+    });
+  }
+}
+
+/** The runner's ask of the dispatch it runs, passed on to the Repo on the dispatch's claims (1). */
+async function askRepo(
+  call: RunnerCall,
+  dispatchId: string,
+  ask: (body: unknown) => RunnerAsk,
+): Promise<Response> {
+  const { seal, repoId } = await dispatchOf(call, dispatchId);
+  const body = call.request.method === "GET" ? {} : await jsonOf(call.request);
+  const answer = await runnerAsk(
+    { RepoDomain: call.env.RepoDomain, token: seal },
+    repoId,
+    dispatchId,
+    ask(body),
+  );
+  return new Response(JSON.stringify(answer), {
+    status: 200,
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+  });
+}
+
+/** GET …/dispatches/:id/workflows: the dispatch's workflow files at its commit. */
+const getWorkflows = (call: RunnerCall, dispatchId: string) =>
+  askRepo(call, dispatchId, () => ({ kind: "workflows" }));
+
+/** POST …/dispatches/:id/runs: a run the runner made of one workflow. */
+const postRun = (call: RunnerCall, dispatchId: string) =>
+  askRepo(call, dispatchId, (body) => ({ kind: "register", body }));
+
+/** POST …/dispatches/:id/settled: the workflows the runner starts; the other placeholders go. */
+const postSettled = (call: RunnerCall, dispatchId: string) =>
+  askRepo(call, dispatchId, (body) => ({ kind: "settled", body }));
+
+/** POST …/dispatches/:id/jobs/:jobId: a job's report; the answer says whether to stop, and its token. */
+const postJobReport = (call: RunnerCall, dispatchId: string, jobId: string) => {
+  const id = idOf(jobId, "job");
+  return askRepo(call, dispatchId, (body) => ({
+    kind: "report",
+    jobId: id,
+    body,
+  }));
+};
+
+/** POST …/dispatches/:id/(runs|jobs)/:n/concurrency: a place in a `concurrency:` group, or a poll. */
+const postConcurrency = (
+  call: RunnerCall,
+  dispatchId: string,
+  of: "runs" | "jobs",
+  n: string,
+) => {
+  const id = idOf(n, of === "runs" ? "run" : "job");
+  return askRepo(call, dispatchId, (body) => ({
+    kind: "concurrency",
+    of,
+    id,
+    body,
+  }));
+};
+
 /** A request's body as the upload streams it: an empty stream for none. */
 function streamOf(
   body: ReadableStream<Uint8Array> | null,
@@ -314,4 +415,9 @@ export {
   artifactCall,
   artifactRead,
   putSummary,
+  getWorkflows,
+  postConcurrency,
+  postJobReport,
+  postRun,
+  postSettled,
 };

@@ -82,7 +82,7 @@ async function getSignInSettings(
 /** `PUT /service/signin/settings`: set the join policy: administrators. */
 async function setSignInPolicy(
   access: Client.ServiceAccess,
-  body: Service.SignInPolicy,
+  body: Service.SignInPolicyChange,
 ): Promise<Service.SignInPolicy> {
   const response = await Client.callService(
     access,

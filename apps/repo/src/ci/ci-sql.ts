@@ -21,6 +21,7 @@ import migration0014 from "../../migrations/ci/0014-concurrency.sql";
 import migration0015 from "../../migrations/ci/0015-secrets.sql";
 import migration0016 from "../../migrations/ci/0016-caches.sql";
 import migration0017 from "../../migrations/ci/0017-artifacts.sql";
+import migration0018 from "../../migrations/ci/0018-placeholders.sql";
 import type * as Merge from "../merge/merge.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
@@ -48,6 +49,7 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 15, name: "secrets", sql: migration0015 },
   { aspect: "ci", version: 16, name: "caches", sql: migration0016 },
   { aspect: "ci", version: 17, name: "artifacts", sql: migration0017 },
+  { aspect: "ci", version: 18, name: "placeholders", sql: migration0018 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -1160,8 +1162,58 @@ function selectCommitSuites(
     .map((r) => fromSuiteRow(repoId, r));
 }
 
+/** Most check runs one page of a suite's answers (GitHub's page). */
+const MAX_SUITE_CHECKS_PAGE = 100;
+
+/**
+ * Suite `suiteId`'s check runs after check `after`, oldest first: every one (`latest` false), or only
+ * those that count at their commit, the newest per name (ci_check_latest, as the suite's count is
+ * taken). One walk of ci_checks_suite's range, each row checked on ci_check_latest's key.
+ */
+function selectSuiteChecks(
+  sql: SqlStorage,
+  repoId: number,
+  suiteId: number,
+  latest: boolean,
+  after: number,
+  limit: number,
+): Ci.CheckVal[] {
+  const retention = retentionMs(sql);
+  return sql
+    .exec<CheckRow>(
+      "SELECT " +
+        CHECK_COLUMNS +
+        " FROM ci_checks c" +
+        CHECK_RUN_JOIN +
+        " WHERE c.suite_id = ? AND c.check_id > ?" +
+        (latest
+          ? " AND EXISTS (SELECT 1 FROM ci_check_latest l WHERE l.head_oid = c.head_oid AND l.name = c.name AND l.check_id = c.check_id)"
+          : "") +
+        " ORDER BY c.check_id LIMIT ?",
+      suiteId,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => fromCheckRow(repoId, r, retention));
+}
+
+/** How many check runs suite `suiteId` holds, up to MAX_COUNTED_CHECKS: one walk of ci_checks_suite. */
+function countSuiteChecks(sql: SqlStorage, suiteId: number): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM ci_checks WHERE suite_id = ? LIMIT ?)",
+      suiteId,
+      MAX_COUNTED_CHECKS,
+    )
+    .one().n;
+}
+
 export {
+  countSuiteChecks,
   selectCommitSuites,
+  selectSuiteChecks,
+  MAX_SUITE_CHECKS_PAGE,
   selectSuite,
   MAX_COMMIT_SUITES,
   DAY_MS,

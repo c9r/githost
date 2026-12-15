@@ -154,7 +154,7 @@ follow within seconds. Its grant stays, and a revoke of its old creator no longe
 Adopting a revoked agent doesn't restore it: restoring is separate (`POST …/agents/:login/restore`). This
 is the way back for an org's agent whose creator left the org. → `200` Agent, with `creator` and
 `chain`; again, nothing changes. `403` for anyone else, or an agent with no owner who could adopt
-it; `409` for a retired agent. At most 6 subrequests.
+it; `409` for a retired agent. At most 7 subrequests.
 
 ### Retiring an agent
 

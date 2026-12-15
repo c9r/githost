@@ -93,6 +93,8 @@ type DispatchRow = {
 /** What the Runner said to a send: taken (202, or 409: it has it already), or try again later. */
 type DispatchSent =
   | { readonly kind: "taken" }
+  /** The runner answered that this dispatch is wrong for it (a final 4xx): nothing retries it. */
+  | { readonly kind: "refused"; readonly error: string }
   | { readonly kind: "retry"; readonly error: string };
 
 /** A dispatch's workflow files at its commit, as the engine reads them (`workflows`, capped). */

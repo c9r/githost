@@ -29,7 +29,7 @@ import EventRow from "../collab/EventRow.astro";
 import type { Readme } from "../../lib/api";
 import type { IssueEvent, User } from "../../lib/collab";
 import { fileEntries } from "../../lib/entries";
-import { titleOf } from "../../lib/board-order";
+import { assigneeNames, titleOf } from "../../lib/board-order";
 import { blobPath, commitsPath, plural, repoIssuesPath } from "../../lib/format";
 import { outline } from "../../lib/doc";
 import { nested } from "../../lib/nest";
@@ -71,6 +71,8 @@ const closing = subject.state === "closed" ? comments.findLast((c) => c.author?.
 const doneWhen = /^#{1,6}\s+done when\b/im.test(opening?.markdown ?? "");
 // Children: the open ones first, as on the board; then the done.
 const kids = children !== null ? [...children.items.filter((k) => k.state === "open"), ...children.items.filter((k) => k.state === "closed")] : [];
+// One name for each account the children name (`builder-7` and `ines/builder-7` are one), as the board's lanes.
+const named = assigneeNames(kids.flatMap((k) => k.assignees));
 const done = children?.closed ?? 0;
 const total = children?.total ?? 0;
 // A child's date has passed once it's before today in UTC, as the API reads `past_due`.
@@ -144,7 +146,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
         <Fragment slot="status"><StateLabel kind="issue" state={subject.state} label={subject.column !== null ? titleOf(subject.column) : undefined} />{contents.length > 0 && <OutlineButton for="issue-outline" words class="issue-outline-btn" />}</Fragment>
         <Fragment slot="description">
           {/* Who it's for is the sidebar's Assignees: the head says who opened it, when, and where it lives. */}
-          {subject.author !== null && <>Opened by <Who name={userOf(subject.author).login} kind={subject.author.kind ?? undefined} size={16} link={false} /></>}
+          {subject.author !== null && <>Opened by <Who name={userOf(subject.author).login} kind={subject.author.kind ?? undefined} saidFor={ownerOf(subject.author)} size={16} link={false} /></>}
           {Number.isFinite(created) && <>{" "}<Time at={created} /></>}
           {subject.author !== null || Number.isFinite(created) ? " · " : ""}<a class="issue-file" href={blobPath(name, branch, path)} title="The issue's file"><code>{path}</code></a>
           {subject.diverged && (subject.branch !== null
@@ -177,7 +179,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
                   {/* Whose it is and when it's due, one piece that wraps whole. */}
                   {(k.assignees.length > 0 || (k.due !== null && k.state === "open")) && (
                     <span class="kid-m small muted">
-                      {k.assignees.map((a, i) => <>{i > 0 && ", "}<Who name={login(a)} size={16} link={false} /></>)}
+                      {[...new Set(k.assignees.map((a) => named.name(a)))].map((a, i) => <>{i > 0 && ", "}<Who name={a} size={16} link={false} /></>)}
                       {k.due !== null && k.state === "open" && <>{k.assignees.length > 0 && " · "}<Due date={k.due} past={k.due < today} /></>}
                     </span>
                   )}
@@ -251,10 +253,16 @@ const historyHref = commitsPath(name, { ref: branch, path });
   .issue-doc :global(.convert-b) { font-size: var(--text-sm); color: var(--fg-muted); }
   .issue-doc :global(form.convert) { display: block; }
   .issue-doc :global(form.convert .convert-b) { padding-inline: 0; }
-  @media (hover: hover) and (pointer: fine) {
-    .issue-doc :global(form.convert) { display: inline; margin-inline-start: var(--space-2); }
-    .issue-doc :global(form.convert .convert-b) { padding-inline: var(--space-2); }
+  /* With a fine pointer in a window of 40rem and more, it follows its line's text, out of the flow,
+     so showing it moves nothing: the form is a zero-width box right after the text, and the button
+     hangs from it over padding the line keeps for it. In a narrower window that room would cost the
+     text too much, so it's a row of its own there, always shown, as on touch. */
+  @media (hover: hover) and (pointer: fine) and (width >= 40rem) {
+    .issue-doc :global(li:has(> form.convert)) { padding-inline-end: 9rem; }
+    .issue-doc :global(li > form.convert) { display: inline-block; position: relative; inline-size: 0; block-size: 1lh; vertical-align: top; }
+    .issue-doc :global(li > form.convert .convert-b) { position: absolute; inset-inline-start: var(--space-1); top: 50%; translate: 0 -50%; white-space: nowrap; padding-inline: var(--space-2); }
     .issue-doc :global(li:not(:hover):not(:focus-within) > form.convert) { opacity: 0; }
+    .issue-doc :global(li:not(:hover):not(:focus-within) > form.convert .convert-b) { pointer-events: none; }
   }
   .issue-file { overflow-wrap: anywhere; }
   .issue :global(.page-header h1) { font-size: var(--text-2xl); line-height: 1.2; }

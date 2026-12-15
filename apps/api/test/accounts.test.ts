@@ -186,6 +186,37 @@ describe("REST v3 repository and account writes", () => {
     expect(w.sent.slice(before).filter((s) => s.to === "account")).toEqual([]);
   });
 
+  it("answers the caller's plan and usage in main's shape, named by its payer; 401 signed out", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", "/api/v3/user/plan", {
+      auth: "Bearer " + w.accounts.agent.token,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      account: "mona",
+      plan: { name: "team", label: "Team", description: null, price: null },
+      period: {
+        name: "2026-12",
+        start: "2026-12-01T00:00:00.000Z",
+        end: "2027-01-01T00:00:00.000Z",
+      },
+      ci_minutes: { used: 12, included: 3000, refused_at: null },
+      storage: {
+        used_bytes: 1024,
+        included_bytes: null,
+        refused_at_bytes: null,
+      },
+      agents: { count: 1, included: 10 },
+      warnings: [],
+    });
+    expect(
+      w.sent
+        .filter((s) => s.to === "account")
+        .map((s) => s.method + " " + s.path),
+    ).toEqual(["GET /plan/usage"]);
+    expect((await call(w, "GET", "/api/v3/user/plan")).status).toBe(401);
+  });
+
   it("changes the caller's profile and promotes a site administrator; refuses strangers 401", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.admin.token;

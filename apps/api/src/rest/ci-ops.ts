@@ -736,7 +736,146 @@ async function postRunAction(
   return json({}, 201);
 }
 
+/** @route GET /api/v3/repos/:owner/:repo/check-runs/:check_run_id */
+async function getCheckRun(
+  call: RestCall,
+  owner: string,
+  name: string,
+  checkRunId: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(await Ci.getCheckRun(deps, owner, name, checkRunId));
+}
+
+/** @route PATCH /api/v3/repos/:owner/:repo/check-runs/:check_run_id */
+async function patchCheckRun(
+  call: RestCall,
+  owner: string,
+  name: string,
+  checkRunId: string,
+): Promise<Response> {
+  const { deps, body } = await writing(call);
+  return json(await Ci.updateCheckRun(deps, owner, name, checkRunId, body));
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/check-suites/:check_suite_id/check-runs */
+async function getSuiteCheckRuns(
+  call: RestCall,
+  owner: string,
+  name: string,
+  suiteId: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const p = call.url.searchParams;
+  const page = await Ci.listSuiteCheckRuns(
+    deps,
+    owner,
+    name,
+    suiteId,
+    {
+      check_name: p.get("check_name") ?? undefined,
+      status: p.get("status") ?? undefined,
+      app_id: p.get("app_id") ?? undefined,
+      filter: p.get("filter") ?? undefined,
+    },
+    pageQueryOf(call.url),
+  );
+  return linkedResponse(deps.origin, call.url, page.body, page.next);
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/commits/:ref/check-annotations */
+async function getCommitAnnotations(
+  call: RestCall,
+  owner: string,
+  name: string,
+  ref: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const path = call.url.searchParams.get("path");
+  return json(
+    await Ci.listCommitAnnotations(
+      deps,
+      owner,
+      name,
+      ref,
+      path === null || path === "" ? undefined : path,
+    ),
+  );
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/commits/:ref/status */
+async function getCombinedStatus(
+  call: RestCall,
+  owner: string,
+  name: string,
+  ref: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(await Ci.getCombinedStatus(deps, owner, name, ref));
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/commits/:ref/statuses */
+async function getCommitStatuses(
+  call: RestCall,
+  owner: string,
+  name: string,
+  ref: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const page = await Ci.listCommitStatuses(
+    deps,
+    owner,
+    name,
+    ref,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/commits/:ref/rollup */
+async function getRollup(
+  call: RestCall,
+  owner: string,
+  name: string,
+  ref: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const page = await Ci.getRollup(
+    deps,
+    owner,
+    name,
+    ref,
+    pageQueryOf(call.url),
+  );
+  return linkedResponse(deps.origin, call.url, page.body, page.next);
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/actions/commit-states */
+async function getCommitStates(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(
+    await Ci.commitStates(
+      deps,
+      owner,
+      name,
+      call.url.searchParams.getAll("sha"),
+    ),
+  );
+}
+
 export {
+  getCheckRun,
+  getCombinedStatus,
+  getCommitAnnotations,
+  getCommitStates,
+  getCommitStatuses,
+  getRollup,
+  getSuiteCheckRuns,
+  patchCheckRun,
   getRun,
   getWorkflow,
   listRunJobs,

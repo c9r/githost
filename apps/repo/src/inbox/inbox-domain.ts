@@ -56,7 +56,7 @@ import * as InboxActor from "./inbox-actor.ts";
 import type * as Ctx from "./inbox-context.ts";
 import { decisionEntryOf, deliveryOf, isIdList } from "./inbox-json.ts";
 import { portsFromEnv } from "./inbox-ports.ts";
-import { INBOX_ROUTES } from "./inbox-routes.ts";
+import { INBOX_ROUTES, STATS_PURPOSE } from "./inbox-routes.ts";
 import * as InboxSql from "./inbox-sql.ts";
 import { keyInScope } from "./inbox-scope.ts";
 import * as Inbox from "./inbox.ts";
@@ -114,8 +114,12 @@ function threadsLimit(url: URL): number {
 }
 /** A device's id, as the caller names it (web: a hash of the endpoint). */
 const DEVICE_ID = /^[A-Za-z0-9._~-]{1,128}$/;
-/** A read marker's name. */
-const THING = /^[A-Za-z0-9._:-]{1,128}$/;
+/**
+ * A read marker's name, as main took it: 1 to 300 characters, slashes included (web's project
+ * overview marks `record:<repoId>/<project>`), and no control characters. One path segment, its
+ * slashes encoded; the route decodes it.
+ */
+const THING = /^[^\p{Cc}]{1,300}$/u;
 
 /**
  * The account's own writes that take its full credential (a session, or a full-access token),
@@ -187,6 +191,15 @@ function numParam(
 function flagParam(url: URL, name: string): boolean {
   const v = url.searchParams.get(name);
   return v === "true" || v === "1";
+}
+
+/** `?place=`: repository or account, else 400; undefined when absent. */
+function placeParam(url: URL): Inbox.ThreadPlace | undefined {
+  const v = url.searchParams.get("place");
+  if (v === null || v === "") return undefined;
+  return v === "repository" || v === "account"
+    ? v
+    : contract("place is repository or account");
 }
 
 /** `?name=` as an integer, or null when absent. */
@@ -402,12 +415,14 @@ class InboxDomain extends DurableObject<Env> {
     const context = this.initContext();
     if (context === undefined) return notFound();
     const principal = principalOf(opened);
-    // A front's claim stands for its caller: one with no seal to act on names no one.
+    // A front's claim stands for its caller: one with no seal to act on names no one, but for
+    // api's seal for a site administrator's read of the counters (its route accepts it alone).
     if (
       principal === undefined &&
       opened !== undefined &&
       opened.claims.kind === "service" &&
-      FRONTS.includes(opened.iss)
+      FRONTS.includes(opened.iss) &&
+      !(key === "GET /stats" && opened.claims.purpose === STATS_PURPOSE)
     )
       throw new HttpError({
         status: 401,
@@ -583,6 +598,7 @@ class InboxDomain extends DurableObject<Env> {
           since: optionalInt(url, "since"),
           before: optionalInt(url, "before"),
           repoId: optionalInt(url, "repoId"),
+          place: placeParam(url),
           cursor: url.searchParams.get("cursor"),
           limit: threadsLimit(url),
         };
@@ -955,8 +971,18 @@ class InboxDomain extends DurableObject<Env> {
         return noContent();
       }
       case "GET /stats": {
+        const raw = new URL(request.url).searchParams.get("hours");
+        const hours = raw === null ? PushSql.STATS_HOURS : Number(raw);
+        if (
+          !Number.isInteger(hours) ||
+          hours < 1 ||
+          hours > PushSql.STATS_HOURS
+        )
+          return contract(
+            "hours is a whole number from 1 to " + String(PushSql.STATS_HOURS),
+          );
         const answer: Inbox.StatsAnswer = {
-          hours: PushSql.readStats(context.sql, now),
+          hours: PushSql.readStats(context.sql, hours, now),
         };
         return json(answer);
       }

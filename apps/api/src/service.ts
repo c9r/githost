@@ -16,6 +16,7 @@ import * as AdminAccountBackup from "./admin/admin-account-backup.ts";
 import * as AdminLists from "./admin/admin-lists.ts";
 import * as AdminSignIn from "./admin/admin-signin.ts";
 import * as AdminRepos from "./admin/admin-repos.ts";
+import * as AdminNotifyStats from "./admin/admin-notify-stats.ts";
 import * as AdminOps from "./admin/admin-ops.ts";
 import * as PrincipalsOps from "./rest/principals-ops.ts";
 import * as CachesOps from "./rest/ci-caches-ops.ts";
@@ -36,12 +37,15 @@ import * as DecisionsOps from "./rest/decisions-ops.ts";
 import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as InstanceOps from "./rest/instance-ops.ts";
 import * as PushHooksOps from "./rest/pushhooks-ops.ts";
+import * as UserInbox from "./rest/user-inbox-ops.ts";
+import * as UserAgents from "./rest/user-agents-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as OrgPeopleOps from "./rest/org-people-ops.ts";
 import * as RepoTeamGrantOps from "./rest/repo-team-grant-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
 import * as RunnersOps from "./rest/runners-ops.ts";
+import * as MessagesOps from "./rest/messages-ops.ts";
 import * as SessionsOps from "./rest/sessions-ops.ts";
 import * as TokensOps from "./rest/tokens-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
@@ -306,7 +310,14 @@ function segmentsOf(path: string): string[] | undefined {
 }
 
 /** What an account's path may name past its login (`/users/<login>/<what>/…`). */
-const UNDER_USER = new Set(["sessions", "tokens", "retire"]);
+const UNDER_USER = new Set([
+  "sessions",
+  "tokens",
+  "retire",
+  "adopt",
+  "budget",
+  "messages",
+]);
 
 /**
  * `/users/<login>/<what>/…` (segments past `/api/v3`): the login, a person's or an agent's
@@ -381,10 +392,38 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return routing.request.method === "PATCH"
       ? await AdminAccountBackup.patchRateLimit(adminCall(routing), c)
       : notAllowed();
+  // How much reached someone: an agent's `owner/name` as one segment or two.
+  if (a === "admin" && b === "users" && s.at(-1) === "notification-stats") {
+    const login = s.slice(2, -1).join("/");
+    return s.length === 4 || (s.length === 5 && !(c ?? "").includes("/"))
+      ? routing.request.method === "GET"
+        ? await AdminNotifyStats.getNotificationStats(adminCall(routing), login)
+        : notAllowed()
+      : notFound();
+  }
   if (a === "notifications")
     return await routeNotifications(call, routing.request.method, s);
+  if (s.length === 2 && a === "user" && b === "notices")
+    return await get(() => NotificationsOps.getNotices(call));
   if (s.length === 2 && a === "user" && b === "agents")
-    return await post(() => PrincipalsOps.postAgent(call, undefined));
+    return routing.request.method === "POST"
+      ? await PrincipalsOps.postAgent(call, undefined)
+      : await get(() => UserAgents.getAgents(call));
+  // One of the caller's own agents (rest/user-agents-ops.ts), by name or `owner%2Fname`.
+  if (s.length === 3 && a === "user" && b === "agents" && c !== undefined)
+    return routing.request.method === "DELETE"
+      ? await UserAgents.deleteAgent(call, c)
+      : routing.request.method === "PATCH"
+        ? await UserAgents.patchAgent(call, c)
+        : notAllowed();
+  if (
+    s.length === 4 &&
+    a === "user" &&
+    b === "agents" &&
+    c !== undefined &&
+    s[3] === "restore"
+  )
+    return await post(() => UserAgents.postRestore(call, c));
   if (s.length === 3 && a === "orgs" && b !== undefined && c === "agents")
     return await post(() => PrincipalsOps.postAgent(call, b));
   const act = s[3];
@@ -434,10 +473,22 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         { kind: "login", login },
         rest[0],
       );
+    if (what === "messages" && rest.length === 0)
+      return await MessagesOps.postMessage(call, login);
+    if (what === "budget" && rest.length === 0 && login.includes("/"))
+      return await SessionsOps.budgetRoute(call, login);
     const slash = login.indexOf("/");
     if (what === "retire" && rest.length === 0 && slash > 0)
       return await post(() =>
         PrincipalsOps.postRetire(
+          call,
+          login.slice(0, slash),
+          login.slice(slash + 1),
+        ),
+      );
+    if (what === "adopt" && rest.length === 0 && slash > 0)
+      return await post(() =>
+        PrincipalsOps.postAdopt(
           call,
           login.slice(0, slash),
           login.slice(slash + 1),
@@ -489,6 +540,47 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   }
   if (s.length === 2 && a === "user" && b === "orgs")
     return await get(() => RestOps.getViewerOrgs(call));
+  if (s.length === 2 && a === "user" && b === "plan")
+    return await get(() => RestOps.getViewerPlan(call));
+  // The caller's own Inbox (rest/user-inbox-ops.ts): push devices, mutes, watches, read markers.
+  if (
+    a === "user" &&
+    (b === "push" || b === "mutes" || b === "watches" || b === "marks")
+  ) {
+    const m = routing.request.method;
+    const d = s[3];
+    if (s.length === 2 && b === "push")
+      return await get(() => UserInbox.getPush(call));
+    if (s.length === 3 && b === "push" && c === "devices")
+      return m === "POST"
+        ? await UserInbox.postDevice(call)
+        : await get(() => UserInbox.getDevices(call));
+    if (s.length === 4 && b === "push" && c === "devices" && d !== undefined)
+      return m === "PATCH"
+        ? await UserInbox.patchDevice(call, d)
+        : m === "DELETE"
+          ? await UserInbox.deleteDevice(call, d)
+          : notAllowed();
+    if (
+      s.length === 5 &&
+      b === "push" &&
+      c === "devices" &&
+      d !== undefined &&
+      s[4] === "test"
+    )
+      return await post(() => UserInbox.postDeviceTest(call, d));
+    if (s.length === 2 && b === "mutes")
+      return m === "DELETE"
+        ? await UserInbox.deleteMutes(call)
+        : await get(() => UserInbox.getMutes(call));
+    if (s.length === 2 && b === "watches")
+      return await get(() => UserInbox.getWatches(call));
+    // A marker's thing may hold slashes (main's record:<repo id>/<project>): the rest of the path.
+    if (s.length >= 3 && b === "marks")
+      return m === "PUT"
+        ? await UserInbox.putMark(call, s.slice(2).join("/"))
+        : notAllowed();
+  }
   if (a === "orgs" && b !== undefined) {
     if (s.length === 2) return await get(() => RestOps.getOrg(call, b));
     if (s.length === 3 && c === "repos")
@@ -529,6 +621,15 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await get(() => CodeOps.searchCode(call));
   if (s.length === 2 && a === "search" && b === "commits")
     return await get(() => CodeOps.searchCommits(call));
+  const indexed = s[3];
+  if (
+    s.length === 4 &&
+    a === "search" &&
+    b === "index" &&
+    c !== undefined &&
+    indexed !== undefined
+  )
+    return await get(() => CodeOps.searchIndex(call, c, indexed));
   if (s.length === 2 && a === "search" && b === "issues")
     return await get(() => CodeOps.searchIssues(call));
   if (s.length === 2 && a === "search" && b === "repositories")
@@ -640,6 +741,15 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     }
     // Check suites: one by id, or a commit's (…/commits/:sha/check-suites, before the commit read below).
     if (
+      tail.length === 3 &&
+      tail[0] === "check-suites" &&
+      tail[1] !== undefined &&
+      tail[2] === "check-runs"
+    ) {
+      const suiteId = tail[1];
+      return await get(() => CiOps.getSuiteCheckRuns(call, b, c, suiteId));
+    }
+    if (
       tail.length === 2 &&
       tail[0] === "check-suites" &&
       tail[1] !== undefined
@@ -655,6 +765,23 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     ) {
       const sha = tail[1];
       return await get(() => CiOps.getCommitCheckSuites(call, b, c, sha));
+    }
+    // A ref's statuses, its combined status, its annotations, its rollup and its pulls, the ref's
+    // slashes kept: a branch whose last segment names one of these reads as it, as on GitHub.
+    if (tail.length >= 3 && tail[0] === "commits") {
+      const ref = tail.slice(1, -1).join("/");
+      switch (tail.at(-1)) {
+        case "status":
+          return await get(() => CiOps.getCombinedStatus(call, b, c, ref));
+        case "statuses":
+          return await get(() => CiOps.getCommitStatuses(call, b, c, ref));
+        case "check-annotations":
+          return await get(() => CiOps.getCommitAnnotations(call, b, c, ref));
+        case "rollup":
+          return await get(() => CiOps.getRollup(call, b, c, ref));
+        case "pulls":
+          return await get(() => PullsOps.getCommitPulls(call, b, c, ref));
+      }
     }
     // A ref may hold slashes (a branch `feature/x`): the rest of the path is the ref.
     if (
@@ -726,6 +853,12 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         return await DecisionsOps.postDecisionAct(call, b, c, id);
       return await get(() => DecisionsOps.getDecision(call, b, c, id));
     }
+    // Who else is changing these files (main's api/v3-overlaps.ts; rest/watches-ops.ts).
+    if (tail.length === 1 && tail[0] === "overlaps")
+      return await get(() => WatchesOps.overlaps(call, b, c));
+    // The caller's watches in the repository (main's api/v3-watches.ts; rest/watches-ops.ts).
+    if (tail[0] === "watches" && tail.length <= 2)
+      return await WatchesOps.watches(call, b, c, tail[1]);
     // The caller's subscription to the repository: their mute of it (rest/watches-ops.ts).
     if (tail.length === 1 && tail[0] === "notifications") {
       if (routing.request.method === "GET")
@@ -781,6 +914,12 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       const jobId = tail[2];
       return await get(() => CiOps.getJobLogs(call, b, c, jobId));
     }
+    if (
+      tail.length === 2 &&
+      tail[0] === "actions" &&
+      tail[1] === "commit-states"
+    )
+      return await get(() => CiOps.getCommitStates(call, b, c));
     // Workflows and runs: …/actions/workflows[/:id[/runs]], …/actions/runs[/:id[/jobs |
     // /attempts/:n/jobs | /rerun | /rerun-failed-jobs | /cancel | /approve]].
     if (
@@ -1080,6 +1219,11 @@ async function routeCi(
   ): Promise<Response> => (method === m ? await answer() : notAllowed());
   if (s.length === 1 && a === "check-runs")
     return await only("POST", () => CiOps.postCheckRun(call, owner, name));
+  if (s.length === 2 && a === "check-runs" && b !== undefined) {
+    if (method === "PATCH")
+      return await CiOps.patchCheckRun(call, owner, name, b);
+    return await only("GET", () => CiOps.getCheckRun(call, owner, name, b));
+  }
   if (
     s.length === 3 &&
     a === "check-runs" &&
@@ -1163,10 +1307,19 @@ async function routePulls(
     if (method === "PUT") return await PullsOps.putMerge(call, owner, name, n);
     return notAllowed();
   }
-  if (s.length === 3 && c === "requested_reviewers")
-    return await only("GET", () =>
-      PullsOps.getRequestedReviewers(call, owner, name, n),
-    );
+  if (s.length === 3 && c === "requested_reviewers") {
+    if (method === "GET")
+      return await PullsOps.getRequestedReviewers(call, owner, name, n);
+    if (method === "POST" || method === "DELETE")
+      return await PullsOps.changeRequestedReviewers(
+        call,
+        owner,
+        name,
+        n,
+        method === "POST" ? "add" : "remove",
+      );
+    return notAllowed();
+  }
   if (s.length === 4 && c === "reviews" && id !== undefined)
     return await only("GET", () =>
       PullsOps.getReview(call, owner, name, n, id),
@@ -1621,6 +1774,35 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
           )
         : notAllowed();
     return notFound();
+  }
+  const method = routing.request.method;
+  if (ci === "ci" && dispatches === "dispatches" && id !== undefined) {
+    // The runner's JSON asks of its dispatch (runner-ops.ts askRepo).
+    if (s.length === 4 && jobs === "workflows")
+      return method === "GET"
+        ? await RunnerOps.getWorkflows(routing, id)
+        : notAllowed();
+    if (s.length === 4 && jobs === "runs")
+      return method === "POST"
+        ? await RunnerOps.postRun(routing, id)
+        : notAllowed();
+    if (s.length === 4 && jobs === "settled")
+      return method === "POST"
+        ? await RunnerOps.postSettled(routing, id)
+        : notAllowed();
+    if (s.length === 5 && jobs === "jobs" && jobId !== undefined)
+      return method === "POST"
+        ? await RunnerOps.postJobReport(routing, id, jobId)
+        : notAllowed();
+    if (
+      s.length === 6 &&
+      (jobs === "runs" || jobs === "jobs") &&
+      jobId !== undefined &&
+      log === "concurrency"
+    )
+      return method === "POST"
+        ? await RunnerOps.postConcurrency(routing, id, jobs, jobId)
+        : notAllowed();
   }
   if (
     s.length === 8 &&

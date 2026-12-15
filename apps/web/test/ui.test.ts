@@ -850,7 +850,7 @@ void describe("server rendering", () => {
     assert.match(
       page,
       new RegExp(
-        `As the host recorded:</span> pushed by[\\s\\S]*?builder-1[\\s\\S]*?datetime="${pushed}"[\\s\\S]*?verified`,
+        `As the host recorded:</span> pushed by[\\s\\S]*?builder-1[\\s\\S]*? to main on [\\s\\S]*?datetime="${pushed}"[\\s\\S]*?verified`,
       ),
     );
   });
@@ -2139,7 +2139,14 @@ void describe("server rendering", () => {
     // repository they can't read is left out (cross-repo-titles).
     assert.match(
       page,
-      /mentioned this in issue <a href="\/ada\/notes\/issues\/3"[^>]*><span[^>]*>Notes link to parse<\/span> <span[^>]*>ada\/notes#3<\/span>/,
+      /Mentioned in issue <a href="\/ada\/notes\/issues\/3"[^>]*><span[^>]*>Notes link to parse<\/span> <span[^>]*>ada\/notes#3<\/span>/,
+    );
+    // Its actor unknown, the cross-reference has no subject: never "Someone mentioned this".
+    assert.doesNotMatch(page, /Someone<\/span>\s*mentioned/);
+    // The sidebar's Assignees reads the agent by its own name too; the link keeps the full login.
+    assert.match(
+      /id="side-assignees"[\s\S]*?<\/ul>/.exec(page)?.[0] ?? "",
+      /title="ada\/builder-1"[^>]*>builder-1<\/a>/,
     );
     assert.doesNotMatch(page, /A hidden mention/);
     // The timeline draws the assignment, and the header counts the open pull requests.
@@ -2532,14 +2539,25 @@ void describe("server rendering", () => {
     assert.equal(renamed.get("renamed"), "todo");
     assert.equal(renamed.get("n"), "2");
     // The column menu's other writes: a limit, the details, and a delete, each through repo.
-    const limited = moved(await send({ op: "limit", from: "doing", limit: "3" }));
+    const limited = moved(
+      await send({ op: "limit", from: "doing", limit: "3" }),
+    );
     assert.equal(limited.get("edited"), "doing");
     assert.equal(limited.get("limit"), "3");
     const detailed = moved(
-      await send({ op: "details", from: "doing", value: "doing", color: "green", description: "In hand" }),
+      await send({
+        op: "details",
+        from: "doing",
+        value: "doing",
+        color: "green",
+        description: "In hand",
+      }),
     );
     assert.equal(detailed.get("edited"), "doing");
-    assert.equal(moved(await send({ op: "delete", from: "review" })).get("deleted"), "review");
+    assert.equal(
+      moved(await send({ op: "delete", from: "review" })).get("deleted"),
+      "review",
+    );
     const started = await fetch(`${base}/acceptance/atlas/projects`, {
       method: "POST",
       body: new URLSearchParams({ op: "start", name: "parsers", parent: "" }),
@@ -2721,6 +2739,21 @@ void describe("server rendering", () => {
       /The first 100 branches · <a href="\/acceptance\/atlas\/branches"[^>]*>View all branches<\/a>/,
     );
     assert.doesNotMatch(page, /The first \d+ tags/);
+  });
+
+  void test("a stranger's raw files are charged on their own limit, not as page views", async () => {
+    // A README's images load through raw: ten on a page would spend a stranger's 60 page views a
+    // minute in six pages. Raw has its own limit (RawLimiter, 600 a minute), so 70 in a row pass.
+    const statuses = new Set<number>();
+    for (let i = 0; i < 70; i++) {
+      const res = await fetch(
+        `${base}/grace/notes/raw?ref=refs%2Fheads%2Fmain&path=img-${i}.png`,
+        { redirect: "manual" },
+      );
+      await res.arrayBuffer();
+      statuses.add(res.status);
+    }
+    assert.equal(statuses.has(429), false, [...statuses].join(","));
   });
 
   void test("raw files and archives download next to the pages, as bytes that set no cookie", async () => {
@@ -3440,7 +3473,8 @@ void describe("server rendering", () => {
       page,
       />scout<\/a>[\s\S]{0,200}?for <a href="\/acceptance"[^>]*>acceptance<\/a>/,
     );
-    // grace, granted ada's notes with more beyond; hopper, a site administrator, every repository.
+    // grace, granted ada's notes with more beyond; hopper, a site administrator, labeled so, but
+    // claiming no role on every repository: administering the instance isn't one (reach-sql.ts).
     const users = page.slice(page.indexOf('id="people-h"'));
     assert.match(
       users,
@@ -3448,14 +3482,15 @@ void describe("server rendering", () => {
     );
     assert.match(
       users,
-      />hopper<[\s\S]*?administrator[\s\S]*?Can read and change every repository/,
+      />hopper<[\s\S]*?administrator/,
     );
     // ada first: a site administrator.
     assert.match(
       users,
-      />ada<[\s\S]*?administrator[\s\S]*?Can read and change every repository/,
+      />ada<[\s\S]*?administrator/,
     );
     assert.ok(users.indexOf(">ada<") < users.indexOf(">grace<"));
+    assert.doesNotMatch(users, /Can read and change every repository/);
     // Her revoked agent reads by its short name for her, as its neighbors do.
     assert.match(page, />old-bot<\/a>[\s\S]{0,200}?for <a href="\/ada"/);
     assert.doesNotMatch(page, /1970/);

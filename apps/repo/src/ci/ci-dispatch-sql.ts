@@ -206,6 +206,19 @@ function registeredRunAnyAttempt(
  * has completed, else null (none registered yet, or one still going). One index range: a
  * dispatch's registrations are its workflows, a bounded few.
  */
+/** How long a dispatch's claims work after its last run completed (main's SCOPE_GRACE_MS). */
+const DISPATCH_GRACE_MS = 15 * 60 * 1000;
+
+/**
+ * Whether dispatch `ref` is in flight at `now`: sent, and its runs not all completed more than
+ * DISPATCH_GRACE_MS ago. What its claims may do (ci-http's runner routes, can.ts's checkout read).
+ */
+function isLive(sql: SqlStorage, ref: Dispatch.Ref, now: number): boolean {
+  if (selectDispatch(sql, ref)?.state !== "sent") return false;
+  const endedAt = selectEndedAt(sql, ref);
+  return endedAt === null || endedAt >= now - DISPATCH_GRACE_MS;
+}
+
 function selectEndedAt(sql: SqlStorage, ref: Dispatch.Ref): number | null {
   const row = sql
     .exec<{ n: number; live: number; last: number }>(
@@ -297,6 +310,8 @@ function disarm(sql: SqlStorage): void {
 }
 
 export {
+  DISPATCH_GRACE_MS,
+  isLive,
   MAX_ERROR,
   insertDispatch as insert,
   selectDispatch as select,

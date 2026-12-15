@@ -141,7 +141,7 @@ function normalizeEmail(email: string): string | undefined {
 }
 
 /** PUT /service/signin/settings' body. */
-function parsePolicy(body: unknown): Service.SignInPolicy {
+function parsePolicy(body: unknown): Service.SignInPolicyChange {
   if (typeof body !== "object" || body === null)
     throw invalid("Expected an object");
   const join: unknown = Reflect.get(body, "join");
@@ -162,20 +162,38 @@ function parsePolicy(body: unknown): Service.SignInPolicy {
     throw invalid("domains: at most " + MAX_DOMAINS + " domains");
   if (join === "domains" && valid.length === 0)
     throw invalid("domains: at least one, to join by domain");
+  const domainSet = [...new Set(valid)];
+  if (verifiedEmail === undefined) return { join, domains: domainSet };
   if (typeof verifiedEmail !== "boolean") throw invalid("verifiedEmail");
-  return { join, domains: [...new Set(valid)], verifiedEmail };
+  return { join, domains: domainSet, verifiedEmail };
 }
 
-/** Set the join policy. One subrequest. */
+/**
+ * Set the join policy; an omitted verifiedEmail keeps the stored one. Returns the policy as it now
+ * stands, read in the same batch. One subrequest.
+ */
 async function setPolicy(
   reads: Reads,
-  policy: Service.SignInPolicy,
-): Promise<void> {
-  await SignInD1.write(SignInD1.writer(reads), [
-    SignInD1.upsertSettingQuery("join", policy.join),
-    SignInD1.upsertSettingQuery("domains", policy.domains),
-    SignInD1.upsertSettingQuery("verifiedEmail", policy.verifiedEmail),
-  ]);
+  change: Service.SignInPolicyChange,
+): Promise<Service.SignInPolicy> {
+  const w = SignInD1.writer(reads);
+  const join = SignInD1.upsertSettingQuery("join", change.join);
+  const domains = SignInD1.upsertSettingQuery("domains", change.domains);
+  const [, , stored] =
+    change.verifiedEmail === undefined
+      ? await SignInD1.write(w, [join, domains, SignInD1.settingsQuery()])
+      : await SignInD1.write(w, [
+          join,
+          domains,
+          SignInD1.settingsQuery(),
+          SignInD1.upsertSettingQuery("verifiedEmail", change.verifiedEmail),
+        ]);
+  const now = settingsFrom(stored);
+  return {
+    join: now.join,
+    domains: now.domains,
+    verifiedEmail: change.verifiedEmail ?? now.verifiedEmail,
+  };
 }
 
 /** PUT /service/signin/instance's body: the name, normalized. */

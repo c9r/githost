@@ -396,6 +396,14 @@ const SERVICE_CASES: Readonly<Record<keyof typeof ServiceF, Case>> = {
     call: (sent) =>
       CALLS["PUT /service/signin/settings"](ServiceF.policy, sent),
   },
+  policyKeepingVerified: {
+    f: ServiceF.policyKeepingVerified,
+    call: (sent) =>
+      CALLS["PUT /service/signin/settings"](
+        ServiceF.policyKeepingVerified,
+        sent,
+      ),
+  },
   instance: {
     f: ServiceF.instance,
     call: (sent) =>

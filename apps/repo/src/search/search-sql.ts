@@ -77,6 +77,36 @@ function swap(
   return true;
 }
 
+/** What the code index holds, as GET /api/v3/search/index tells it: when it last moved, and its stats. */
+type Status = {
+  readonly indexed: string | null;
+  readonly segments: readonly SearchSegment[];
+  readonly updatedAt: number | null;
+  /** The engine's build stats (search.rs), as it gave them; null before the first build. */
+  readonly stats: unknown;
+};
+
+function selectStatus(sql: SqlStorage): Status {
+  const [r] = sql
+    .exec<{
+      indexed: string | null;
+      segments: string;
+      updated_at: number | null;
+      stats: string | null;
+    }>(
+      "SELECT indexed, segments, updated_at, stats FROM code_index WHERE id = 1",
+    )
+    .toArray();
+  const stats: unknown =
+    r?.stats === null || r?.stats === undefined ? null : JSON.parse(r.stats);
+  return {
+    indexed: r?.indexed ?? null,
+    segments: r === undefined ? [] : parseSegments(r.segments),
+    updatedAt: r?.updated_at ?? null,
+    stats,
+  };
+}
+
 /** A query asked for a build at `at`. */
 function setAsked(sql: SqlStorage, at: number): void {
   sql.exec(
@@ -86,5 +116,5 @@ function setAsked(sql: SqlStorage, at: number): void {
   );
 }
 
-export type { Manifest };
-export { searchMigrations as migrations, select, setAsked, swap };
+export type { Manifest, Status };
+export { searchMigrations as migrations, select, selectStatus, setAsked, swap };

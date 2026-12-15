@@ -4,7 +4,11 @@
 import AuthSheet from "../components/AuthSheet.astro";
 import Button from "../components/Button.astro";
 import Flash from "../components/Flash.astro";
-import { JOIN_ERRORS, claimInProgress, noSignInInfo, shownAs } from "../lib/signin";
+import { JOIN_ERRORS, claimInProgress, joinPending, noSignInInfo, shownAs } from "../lib/signin";
+
+// Nobody's provider answer is waiting (signed out, expired, or come here by hand): there's no
+// username to choose, so start at sign-in.
+if (!joinPending(Astro.cookies)) return Astro.redirect("/signin", 303);
 
 const q = Astro.url.searchParams;
 const login = (q.get("login") ?? "").slice(0, 39);

@@ -1088,6 +1088,22 @@ export interface CodeActions {
     answer: SearchCodeResult & { indexed: string | null; behind: boolean };
   };
   /**
+   * What the code index holds (GET /api/v3/search/index/:owner/:repo): the default-branch commit its
+   * segments index (null before the first build), when that last moved, its segments' sums, and the
+   * engine's build stats. Read from the Repo's own manifest, with no engine call.
+   */
+  searchIndex: {
+    params: Record<string, never>;
+    answer: {
+      indexed: string | null;
+      updatedAt: number | null;
+      segments: number;
+      documents: number;
+      bytes: number;
+      stats: unknown;
+    };
+  };
+  /**
    * Commit search over HEAD's branch's history as the Repo indexes it (search/commits-ops.ts):
    * words in messages and GitHub's commit qualifiers (author-name:, author-email:, committer-name:,
    * committer-email:, author:, committer:, author-date:, committer-date:, merge:, hash:, parent:,

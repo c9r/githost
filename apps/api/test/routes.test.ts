@@ -1,6 +1,7 @@
 // Each route's subrequest bound (routes.ts): its worst case, driven through the service against the
 // fakes, makes no more calls than the table says (resources.ts declares the table's most).
 import { describe, expect, it } from "vitest";
+import { agentAccount, messageInbox } from "./agent-fakes.ts";
 import * as Orgs from "@githost/rest/orgs";
 import * as Archived from "@githost/rest/archived";
 import * as Actions from "@githost/rest/actions";
@@ -26,8 +27,12 @@ import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
 import * as Search from "@githost/rest/search";
 import * as Users from "@githost/rest/users";
+import * as Overlaps from "@githost/rest/overlaps";
 import * as Watches from "@githost/rest/watches";
 import * as NotificationsRest from "@githost/rest/notifications";
+import * as Push from "@githost/rest/push";
+import * as Plans from "@githost/rest/plans";
+import * as AgentsRest from "@githost/rest/agents";
 import * as DecisionsRest from "@githost/rest/decisions";
 import * as Tags from "@githost/rest/tags";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
@@ -178,7 +183,9 @@ const R_ = "/api/v3/repos/:owner/:repo";
 
 /** A route of the pulls area: pull requests, their reviews and comments, the merge queue. */
 const pullsRoute = (path: string): boolean =>
-  /\/repos\/:owner\/:repo\/(pulls|merge-queue)/.test(path);
+  /\/repos\/:owner\/:repo\/(pulls|merge-queue|commits\/:commit_sha\/pulls)/.test(
+    path,
+  );
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
@@ -188,7 +195,7 @@ const accountRoute = (key: string): boolean =>
 
 /** A route of the CI and protection area. */
 const ciRoute = (path: string): boolean =>
-  /\/repos\/:owner\/:repo\/(check-runs|check-suites|statuses|branches|actions|rules|rulesets|commits\/:ref\/check-runs|commits\/:ref\/check-suites)/.test(
+  /\/repos\/:owner\/:repo\/(check-runs|check-suites|statuses|branches|actions|rules|rulesets|commits\/:ref\/(check-runs|check-suites|check-annotations|status|statuses|rollup))/.test(
     path,
   );
 
@@ -249,6 +256,93 @@ const HOOK_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     undefined,
   ],
 ];
+
+/** The caller's own Inbox (user-inbox-ops.ts): push devices, mutes, watches, read markers. */
+const USER_INBOX_CALLS: readonly (readonly [
+  string,
+  string,
+  string,
+  unknown,
+])[] = [
+  ["GET", "/api/v3/user/push", "/api/v3/user/push", undefined],
+  ["GET", "/api/v3/user/push/devices", "/api/v3/user/push/devices", undefined],
+  [
+    "POST",
+    "/api/v3/user/push/devices",
+    "/api/v3/user/push/devices",
+    { subscription: {}, name: "phone" },
+  ],
+  [
+    "PATCH",
+    "/api/v3/user/push/devices/:id",
+    "/api/v3/user/push/devices/d1",
+    { name: "phone" },
+  ],
+  [
+    "DELETE",
+    "/api/v3/user/push/devices/:id",
+    "/api/v3/user/push/devices/d1",
+    undefined,
+  ],
+  [
+    "POST",
+    "/api/v3/user/push/devices/:id/test",
+    "/api/v3/user/push/devices/d1/test",
+    undefined,
+  ],
+  ["GET", "/api/v3/user/mutes", "/api/v3/user/mutes", undefined],
+  [
+    "DELETE",
+    "/api/v3/user/mutes",
+    "/api/v3/user/mutes?kind=repo&target=501",
+    undefined,
+  ],
+  ["GET", "/api/v3/user/watches", "/api/v3/user/watches", undefined],
+  [
+    "PUT",
+    "/api/v3/user/marks/*thing",
+    "/api/v3/user/marks/record:501/roadmap",
+    { at: 1 },
+  ],
+];
+
+/** The caller's own agents (user-agents-ops.ts). */
+const USER_AGENTS_CALLS: readonly (readonly [
+  string,
+  string,
+  string,
+  unknown,
+])[] = [
+  ["GET", "/api/v3/user/agents", "/api/v3/user/agents", undefined],
+  [
+    "DELETE",
+    "/api/v3/user/agents/:login",
+    "/api/v3/user/agents/scout",
+    undefined,
+  ],
+  [
+    "PATCH",
+    "/api/v3/user/agents/:login",
+    "/api/v3/user/agents/scout",
+    { rate_limit: { core: 100 } },
+  ],
+  [
+    "POST",
+    "/api/v3/user/agents/:login/restore",
+    "/api/v3/user/agents/scout/restore",
+    undefined,
+  ],
+];
+
+/** A route of the caller's own agents, but creating one (principals-ops.ts). */
+const userAgentsRoute = (key: string): boolean =>
+  /^(GET \/api\/v3\/user\/agents|(DELETE|PATCH) \/api\/v3\/user\/agents\/:login|POST \/api\/v3\/user\/agents\/:login\/restore)$/.test(
+    key,
+  );
+
+/** A route of the caller's own Inbox. */
+const userInboxRoute = (path: string): boolean =>
+  /^\/api\/v3\/user\/(push|mutes|watches|marks)(\/|$)/.test(path);
 
 /** Repository writes, the caller's profile, site administrators and collaborators. */
 const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
@@ -391,7 +485,9 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
 
 /** A route of the notifications area: the caller's own Inbox. */
 const notificationsRoute = (path: string): boolean =>
-  /^\/api\/v3\/(notifications|repos\/:owner\/:repo\/notifications$)/.test(path);
+  /^\/api\/v3\/(notifications|user\/notices$|repos\/:owner\/:repo\/notifications$)/.test(
+    path,
+  );
 
 const N_ = "/api/v3/notifications";
 
@@ -403,6 +499,7 @@ const NOTIFICATION_CALLS: readonly (readonly [
   unknown,
 ])[] = [
   ["GET", N_, N_ + "?all=true", undefined],
+  ["GET", "/api/v3/user/notices", "/api/v3/user/notices?all=true", undefined],
   ["GET", N_, N_ + "?wait=5", undefined],
   ["PUT", N_, N_, { last_read_at: "2026-12-15T00:00:00Z" }],
   ["GET", N_ + "/count", N_ + "/count", undefined],
@@ -485,6 +582,49 @@ const RELEASE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
 ];
 
 const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
+  ["GET", R_ + "/check-runs/:check_run_id", PIN_ + "/check-runs/3", undefined],
+  [
+    "PATCH",
+    R_ + "/check-runs/:check_run_id",
+    PIN_ + "/check-runs/3",
+    { conclusion: "success" },
+  ],
+  [
+    "GET",
+    R_ + "/check-suites/:check_suite_id/check-runs",
+    PIN_ + "/check-suites/5/check-runs",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/commits/:ref/check-annotations",
+    PIN_ + "/commits/" + "a".repeat(40) + "/check-annotations",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/commits/:ref/status",
+    PIN_ + "/commits/" + "a".repeat(40) + "/status",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/commits/:ref/statuses",
+    PIN_ + "/commits/" + "a".repeat(40) + "/statuses",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/commits/:ref/rollup",
+    PIN_ + "/commits/" + "a".repeat(40) + "/rollup",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/actions/commit-states",
+    PIN_ + "/actions/commit-states?sha=" + "a".repeat(40),
+    undefined,
+  ],
   ["GET", R_ + "/actions/artifacts", PIN_ + "/actions/artifacts", undefined],
   [
     "GET",
@@ -764,6 +904,12 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
 
 /** The pulls area's routes (POST /pulls has its own case), each called by a person. */
 const PULL_CALLS: readonly (readonly [string, string, string, unknown])[] = [
+  [
+    "GET",
+    R_ + "/commits/:commit_sha/pulls",
+    PIN_ + "/commits/" + "a".repeat(40) + "/pulls",
+    undefined,
+  ],
   ["GET", R_ + "/pulls", PIN_ + "/pulls?state=all", undefined],
   ["GET", R_ + "/pulls/:number", PIN_ + "/pulls/5", undefined],
   ["PATCH", R_ + "/pulls/:number", PIN_ + "/pulls/5", { body: "b" }],
@@ -816,6 +962,18 @@ const PULL_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     R_ + "/pulls/:number/requested_reviewers",
     PIN_ + "/pulls/5/requested_reviewers",
     undefined,
+  ],
+  [
+    "POST",
+    R_ + "/pulls/:number/requested_reviewers",
+    PIN_ + "/pulls/5/requested_reviewers",
+    { reviewers: ["hubot"] },
+  ],
+  [
+    "DELETE",
+    R_ + "/pulls/:number/requested_reviewers",
+    PIN_ + "/pulls/5/requested_reviewers",
+    { reviewers: ["hubot"] },
   ],
   [
     "GET",
@@ -1052,6 +1210,7 @@ const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
 /** Each REST route, and a path that reaches it. */
 const REST_PATHS: readonly (readonly [string, string])[] = [
   ["/api/v3/user", "/api/v3/user"],
+  ["/api/v3/user/plan", "/api/v3/user/plan"],
   ["/api/v3/users/:username", "/api/v3/users/mona"],
   ["/api/v3/users/:username/repos", "/api/v3/users/mona/repos"],
   ["/api/v3/user/repos", "/api/v3/user/repos"],
@@ -1088,6 +1247,10 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
   [
     "/api/v3/search/commits",
     "/api/v3/search/commits?q=wrap+repo:a/b+repo:a/c+repo:a/d+repo:a/e+repo:a/f",
+  ],
+  [
+    "/api/v3/search/index/:owner/:repo",
+    "/api/v3/search/index/acceptance/atlas",
   ],
   // A login and a repository named: every call the search makes.
   [
@@ -1804,6 +1967,22 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/v3/admin/users/:login/notification-stats",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        "GET",
+        "/api/v3/admin/users/mona/notification-stats?hours=2",
+        { auth: "Bearer " + w.accounts.admin.token },
+      );
+      return w;
+    },
+  },
   // REST v3: each read with a person's credential on a cold seal cache (the caller's worst). The
   // fakes answer what api's own steps reach; rest's own calls are bounded by its BOUNDS (below).
   {
@@ -1908,6 +2087,40 @@ const CASES: readonly Case[] = [
       await call(w, method, path, {
         auth: "Bearer " + w.accounts.person.token,
         ...(body === undefined ? {} : { body }),
+      });
+      return w;
+    },
+  })),
+  {
+    method: "GET",
+    route: "/api/v3/repos/:owner/:repo/overlaps",
+    name: "who else is changing these files, the Repo's overlap index",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", PIN_ + "/overlaps?ref=fix", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  },
+  ...(
+    [
+      ["GET", ""],
+      ["GET", "/docs"],
+      ["PUT", "/docs"],
+      ["DELETE", "/docs"],
+    ] as const
+  ).map(([method, id]) => ({
+    method,
+    route: "/api/v3/repos/:owner/:repo/watches" + (id === "" ? "" : "/:id"),
+    name: "the caller's watches in a repository: " + method + " watches" + id,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, PIN_ + "/watches" + id, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(method === "PUT" ? { body: { paths: ["docs/**"] } } : {}),
       });
       return w;
     },
@@ -2022,6 +2235,30 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(
+    [
+      ["GET", "/workflows", "/workflows", undefined],
+      ["POST", "/runs", "/runs", { workflowPath: ".github/workflows/ci.yml" }],
+      ["POST", "/settled", "/settled", { workflows: [] }],
+      ["POST", "/jobs/:jobId", "/jobs/7", { status: "in_progress" }],
+      ["POST", "/runs/:n/concurrency", "/runs/3/concurrency", {}],
+      ["POST", "/jobs/:n/concurrency", "/jobs/7/concurrency", { group: "g" }],
+    ] as const
+  ).map(([method, route, path, body]) => ({
+    method,
+    route: "/api/runner/ci/dispatches/:id" + route,
+    name: "a runner's ask of its dispatch, " + route,
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, method, "/api/runner/ci/dispatches/d-1" + path, {
+        auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+        ...(body === undefined ? {} : { body }),
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  })),
   {
     method: "POST",
     route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/lookup",
@@ -2223,6 +2460,8 @@ const CASES: readonly Case[] = [
     ...RELEASE_CALLS,
     ...HOOK_CALLS,
     ...ACCOUNT_CALLS,
+    ...USER_INBOX_CALLS,
+    ...USER_AGENTS_CALLS,
   ].map(([method, route, path, body]): Case => ({
     method,
     route,
@@ -2350,6 +2589,50 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  // An agent's budget, its adoption, and a message (sessions-ops.ts, principals-ops.ts, messages-ops.ts).
+  ...(
+    [
+      [
+        "GET",
+        "/api/v3/users/:agent/budget",
+        "/api/v3/users/mona/scout/budget",
+        undefined,
+      ],
+      [
+        "POST",
+        "/api/v3/users/:agent/budget",
+        "/api/v3/users/mona/scout/budget",
+        { amount_usd: 1 },
+      ],
+      [
+        "POST",
+        "/api/v3/users/:agent/adopt",
+        "/api/v3/users/acceptance/w/adopt",
+        undefined,
+      ],
+      [
+        "POST",
+        "/api/v3/users/:login/messages",
+        "/api/v3/users/mona/messages",
+        { text: "hi" },
+      ],
+    ] as const
+  ).map(([method, route, path, body]): Case => ({
+    method,
+    route,
+    name: "a person's call on an agent or an account",
+    // One under: the caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld({ account: agentAccount, inbox: messageInbox });
+      const r = await call(w, method, path, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === undefined ? {} : { body }),
+      });
+      expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+      return w;
+    },
+  })),
   ...PRINCIPAL_CALLS.map(([route, path, body]): Case => ({
     method: "POST",
     route,
@@ -2443,6 +2726,45 @@ describe("each route's subrequest bound", () => {
       ["POST " + N_ + "/read"]: 3 + B.readSubject,
       ["GET " + R_ + "/notifications"]: 3 + B.repoNotifications,
       ["PUT " + R_ + "/notifications"]: 3 + B.markRepoRead,
+      ["GET /api/v3/user/notices"]: 3 + B.listNotices,
+    });
+  });
+
+  it("the caller's own agents: the caller's 3 and rest's agents BOUNDS", () => {
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => userAgentsRoute(r.method + " " + r.path)).map(
+          (r) => [r.method + " " + r.path, r.subrequests],
+        ),
+      ),
+    ).toEqual({
+      "GET /api/v3/user/agents": 3 + AgentsRest.BOUNDS.listOwnAgents,
+      "DELETE /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.revokeOwnAgent,
+      "PATCH /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.capOwnAgent,
+      "POST /api/v3/user/agents/:login/restore":
+        3 + AgentsRest.BOUNDS.restoreOwnAgent,
+    });
+  });
+
+  it("the caller's own Inbox: the caller's 3 and rest's push and watches BOUNDS", () => {
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => userInboxRoute(r.path)).map((r) => [
+          r.method + " " + r.path,
+          r.subrequests,
+        ]),
+      ),
+    ).toEqual({
+      "GET /api/v3/user/push": 3 + Push.BOUNDS.pushInfo,
+      "GET /api/v3/user/push/devices": 3 + Push.BOUNDS.listDevices,
+      "POST /api/v3/user/push/devices": 3 + Push.BOUNDS.addDevice,
+      "PATCH /api/v3/user/push/devices/:id": 3 + Push.BOUNDS.updateDevice,
+      "DELETE /api/v3/user/push/devices/:id": 3 + Push.BOUNDS.removeDevice,
+      "POST /api/v3/user/push/devices/:id/test": 3 + Push.BOUNDS.testDevice,
+      "GET /api/v3/user/mutes": 3 + Watches.BOUNDS.listMutes,
+      "DELETE /api/v3/user/mutes": 3 + Watches.BOUNDS.deleteMute,
+      "GET /api/v3/user/watches": 3 + Watches.BOUNDS.listWatches,
+      "PUT /api/v3/user/marks/*thing": 3 + Push.BOUNDS.mark,
     });
   });
 
@@ -2460,12 +2782,15 @@ describe("each route's subrequest bound", () => {
             !exportRoute(r.path) &&
             !r.path.startsWith("/api/orgs/") &&
             r.path !== "/api/repos/:repo/teams/:slug" &&
+            !userInboxRoute(r.path) &&
+            !userAgentsRoute(r.method + " " + r.path) &&
             !accountRoute(r.method + " " + r.path) &&
             !notificationsRoute(r.path),
         ).map((r) => [r.path, r.subrequests]),
       ),
     ).toEqual({
       "/api/v3/user": 3 + Users.BOUNDS.getViewer,
+      "/api/v3/user/plan": 3 + Plans.BOUNDS.viewerPlan,
       "/api/v3/users/:username": 3 + Users.BOUNDS.getUser,
       "/api/v3/users/:agent/reach": 3 + Reach.BOUNDS.getReach,
       "/api/v3/repos/:owner/:repo/collaborators/:username":
@@ -2475,6 +2800,9 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repos/:owner/:repo/teams": 3 + Collaborator.BOUNDS.getRepoTeams,
       "/api/v3/repos/:owner/:repo/subscription":
         3 + Watches.BOUNDS.getRepoSubscription,
+      "/api/v3/repos/:owner/:repo/overlaps": 3 + Overlaps.BOUNDS.listOverlaps,
+      "/api/v3/repos/:owner/:repo/watches": 3 + Watches.BOUNDS.repoWatches,
+      "/api/v3/repos/:owner/:repo/watches/:id": 3 + Watches.BOUNDS.putRepoWatch,
       "/api/v3/repos/:owner/:repo/decisions":
         3 + DecisionsRest.BOUNDS.listDecisions,
       "/api/v3/repos/:owner/:repo/decisions/:id":
@@ -2502,6 +2830,7 @@ describe("each route's subrequest bound", () => {
       "/api/v3/search/commits": 3 + Search.BOUNDS.searchCommits,
       "/api/v3/search/issues": 3 + Search.BOUNDS.searchIssues,
       "/api/v3/search/repositories": 3 + Search.BOUNDS.searchRepositories,
+      "/api/v3/search/index/:owner/:repo": 3 + Search.BOUNDS.searchIndex,
       "/api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
       "/api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
       "/api/repos/:owner/:repo/board/columns":
@@ -2521,6 +2850,7 @@ describe("each route's subrequest bound", () => {
       "POST /pulls": 3 + Pulls.BOUNDS.createPull,
       "GET /pulls": 3 + Pulls.BOUNDS.listPulls,
       "GET /pulls/:number": 3 + Pulls.BOUNDS.getPull,
+      "GET /commits/:commit_sha/pulls": 3 + Pulls.BOUNDS.listCommitPulls,
       "PATCH /pulls/:number": 3 + Pulls.BOUNDS.editPull,
       "PUT /pulls/:number/merge": 3 + Pulls.BOUNDS.mergePull,
       "POST /pulls/:number/reviews": 3 + Pulls.BOUNDS.createReview,
@@ -2534,6 +2864,10 @@ describe("each route's subrequest bound", () => {
       "GET /pulls/comments/:comment_id": 3 + Pulls.BOUNDS.getReviewComment,
       "GET /pulls/:number/merge": 3 + Pulls.BOUNDS.isMerged,
       "GET /pulls/:number/requested_reviewers": 3 + Pulls.BOUNDS.getPull,
+      "POST /pulls/:number/requested_reviewers":
+        3 + Pulls.BOUNDS.requestReviewers,
+      "DELETE /pulls/:number/requested_reviewers":
+        3 + Pulls.BOUNDS.requestReviewers,
       "GET /pulls/:number/reviews/:review_id": 3 + Pulls.BOUNDS.getReview,
       "GET /pulls/:number/reviews/:review_id/comments":
         3 + Pulls.BOUNDS.listReviewCommentsOf,
@@ -2566,6 +2900,16 @@ describe("each route's subrequest bound", () => {
       "POST /actions/runs/:run_id/cancel": 3 + Actions.BOUNDS.cancelRun,
       "POST /actions/runs/:run_id/approve": 3 + Actions.BOUNDS.approveRun,
       "GET /check-suites/:check_suite_id": 3 + Ci.BOUNDS.getCheckSuite,
+      "GET /check-runs/:check_run_id": 3 + Ci.BOUNDS.getCheckRun,
+      "PATCH /check-runs/:check_run_id": 3 + Ci.BOUNDS.updateCheckRun,
+      "GET /check-suites/:check_suite_id/check-runs":
+        3 + Ci.BOUNDS.listSuiteCheckRuns,
+      "GET /commits/:ref/check-annotations":
+        3 + Ci.BOUNDS.listCommitAnnotations,
+      "GET /commits/:ref/status": 3 + Ci.BOUNDS.getCombinedStatus,
+      "GET /commits/:ref/statuses": 3 + Ci.BOUNDS.listCommitStatuses,
+      "GET /commits/:ref/rollup": 3 + Ci.BOUNDS.getRollup,
+      "GET /actions/commit-states": 3 + Ci.BOUNDS.commitStates,
       "GET /commits/:ref/check-suites": 3 + Ci.BOUNDS.listCommitCheckSuites,
       "GET /actions/jobs/:job_id/logs/live": 3 + Ci.BOUNDS.getJobLogsLive,
       "GET /actions/runs/:run_id/logs": 3 + 2,
@@ -2891,6 +3235,12 @@ describe("each route's subrequest bound", () => {
       "PUT /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/parts/:n": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/complete": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/abort": 1,
+      "GET /api/runner/ci/dispatches/:id/workflows": 1,
+      "POST /api/runner/ci/dispatches/:id/runs": 1,
+      "POST /api/runner/ci/dispatches/:id/settled": 1,
+      "POST /api/runner/ci/dispatches/:id/jobs/:jobId": 1,
+      "POST /api/runner/ci/dispatches/:id/runs/:n/concurrency": 1,
+      "POST /api/runner/ci/dispatches/:id/jobs/:n/concurrency": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq": 1,
       "GET /api/runner": 3,
@@ -2918,15 +3268,17 @@ describe("each route's subrequest bound", () => {
           ],
         ),
       ),
+      // Export and restore: the caller, auth's site-admin (a site administrator's backup goes on
+      // S(api, admin)), then RepoService.
       ...Object.fromEntries(
         ["/api/repos/:owner/:repo/export", "/api/repos/:repo/export"].flatMap(
           (p) => [
-            ["POST " + p, 3 + 1],
-            ["GET " + p + "/:id", 3 + 1],
-            ["DELETE " + p + "/:id", 3 + 1],
-            ["GET " + p + "/:id/tables/:table", 3 + 1],
-            ["GET " + p + "/:id/objects", 3 + 1],
-            ["GET " + p + "/:id/object", 3 + 1],
+            ["POST " + p, 3 + 2],
+            ["GET " + p + "/:id", 3 + 2],
+            ["DELETE " + p + "/:id", 3 + 2],
+            ["GET " + p + "/:id/tables/:table", 3 + 2],
+            ["GET " + p + "/:id/objects", 3 + 2],
+            ["GET " + p + "/:id/object", 3 + 2],
           ],
         ),
       ),
@@ -2944,7 +3296,7 @@ describe("each route's subrequest bound", () => {
               "POST /:id/uploads/:upload/complete",
             ].map((r) => {
               const [m = "", suffix = ""] = r.split(" ");
-              return [m + " " + p + suffix, 3 + 1];
+              return [m + " " + p + suffix, 3 + 2];
             }),
         ),
       ),

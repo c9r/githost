@@ -79,6 +79,17 @@ async function getNotifications(call: RestCall): Promise<Response> {
   );
 }
 
+/** @route GET /api/v3/user/notices */
+async function getNotices(call: RestCall): Promise<Response> {
+  const q = queryOf(call.url);
+  const deps = await depsOf(call, READ_METER);
+  return pageResponse(
+    deps.origin,
+    call.url,
+    await Notifications.listNotices(deps, q),
+  );
+}
+
 /** @route PUT /api/v3/notifications */
 async function putNotifications(call: RestCall): Promise<Response> {
   const body = readBodyOf(await bodyOf(call.request));
@@ -223,6 +234,7 @@ export {
   deleteThread,
   deleteThreadSubscription,
   getCount,
+  getNotices,
   getNotifications,
   getRepoNotifications,
   getThread,

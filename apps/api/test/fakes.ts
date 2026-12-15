@@ -178,6 +178,14 @@ const ACCEPTANCE: Accept = { iss: ["api"], purpose: "acceptance" };
 const CREATE: Accept = { iss: ["api"], purpose: "create" };
 const IMPORTS: Accept = { iss: ["api"], purpose: "imports" };
 const EXPORT: Accept = { iss: ["api"], purpose: "export" };
+/** A site administrator's export and restore, as RepoService takes it beside EXPORT. */
+const EXPORT_ADMIN: Accept = { iss: ["api"], purpose: "admin" };
+
+/** RepoService's export claims: S(api, export) on a seal, or S(api, admin) for an administrator. */
+async function exportClaimsOr(s: Sent): Promise<OpenedClaims | Answer> {
+  const asAdmin = await claimsOr(s, "repo", EXPORT_ADMIN);
+  return isAnswer(asAdmin) ? await claimsOr(s, "repo", EXPORT) : asAdmin;
+}
 
 // ---- the accounts ----
 
@@ -766,7 +774,18 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
     return {
       status: 200,
       body: {
+        // mona's (101): an agent's usage is its payer's, so it answers as hers.
+        accountId: 101,
         plan: { name: "team", label: "Team", description: null, price: null },
+        period: "2026-12",
+        periodStart: Date.UTC(2026, 11, 1),
+        periodEnd: Date.UTC(2027, 0, 1),
+        ciMinutes: { used: 12, included: 3000, refusedAt: null },
+        storage: { bytes: 1024, included: null, refusedAt: null },
+        repositories: { included: null },
+        agents: { count: 1, included: 10 },
+        warnings: [],
+        engineMinutes: null,
         assignment: {
           plan: "team",
           source: "stripe",
@@ -792,6 +811,27 @@ function fakeAccount(s: Sent): Answer {
       body: {
         agent: agentKey("owner", 0, String(field(s.body, "name"))),
         token,
+      },
+    };
+  // The owner's agents, a page by name: scout, made by its owner (an agent asks by creator).
+  if (s.method === "GET" && s.path.startsWith("/agents?"))
+    return {
+      status: 200,
+      body: {
+        agents: [
+          {
+            key: agentKey("mona", 101, "scout"),
+            displayName: "Scout",
+            createdAt: Date.UTC(2026, 11, 1),
+            creatorId: 101,
+            creatorLeft: false,
+            session: { state: "none", since: null },
+            usage: null,
+            budget: null,
+          },
+        ],
+        next: null,
+        total: 1,
       },
     };
   const m = /^\/agents\/([^/]+)$/.exec(s.path);
@@ -1158,6 +1198,24 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
         },
       },
     };
+  // The code index's status: acceptance/hidden is one the caller can't read.
+  if (s.method === "POST" && s.path === "/code/searchIndex")
+    return JSON.stringify(s.body).includes('"name":"hidden"')
+      ? { status: 200, body: { ok: false, status: 404, message: "not found" } }
+      : {
+          status: 200,
+          body: {
+            ok: true,
+            value: {
+              indexed: "c".repeat(40),
+              updatedAt: Date.UTC(2026, 11, 15, 12, 0, 0),
+              segments: 2,
+              documents: 5,
+              bytes: 150,
+              stats: null,
+            },
+          },
+        };
   if (s.method === "POST" && s.path === "/code/search")
     return {
       status: 200,
@@ -1339,9 +1397,10 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
         body: { results: [{ ref: "refs/heads/main", error: "x" }] },
       };
   }
-  // Export, on S(api, export) on the caller's seal: a start, a manifest, a page, objects, an end.
+  // Export, on S(api, export) on the caller's seal (or S(api, admin)): a start, a manifest, a page,
+  // objects, an end.
   if (s.path.startsWith("/export/")) {
-    const exporting = await claimsOr(s, "repo", EXPORT);
+    const exporting = await exportClaimsOr(s);
     if (isAnswer(exporting)) return exporting;
     const id = "00000000-0000-4000-8000-000000000002";
     if (s.method === "POST") return { status: 201, body: { id, format: 2 } };
@@ -1357,9 +1416,9 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       return { status: 200, body: null, text: "PACK" };
     return { status: 200, body: { id, format: 2 } };
   }
-  // Restore, on S(api, export) on the caller's seal: each answer as RepoService's.
+  // Restore, on S(api, export) on the caller's seal (or S(api, admin)): each answer as RepoService's.
   if (s.path.startsWith("/restore/")) {
-    const restoring = await claimsOr(s, "repo", EXPORT);
+    const restoring = await exportClaimsOr(s);
     if (isAnswer(restoring)) return restoring;
     if (s.method === "DELETE") return { status: 204, body: null };
     return {
@@ -1496,6 +1555,24 @@ async function fakeTenant(
   failures: { left: number },
   granted: readonly number[] = [],
 ): Promise<Answer> {
+  // What each of an owner's agents reaches and did (its feed): each asked for, 2 repositories.
+  if (s.method === "GET" && s.path.startsWith("/feed/agents?ids="))
+    return {
+      status: 200,
+      body: {
+        agents: s.path
+          .slice("/feed/agents?ids=".length)
+          .split(",")
+          .map((id) => ({
+            agentId: Number(id),
+            events: 3,
+            lastAt: Date.UTC(2026, 11, 3),
+            lastPushAt: Date.UTC(2026, 11, 2),
+            repos: 2,
+            shared: [],
+          })),
+      },
+    };
   // A grant and an invitation on the caller's seal, as the owner's Tenant makes them: a person
   // who holds no grant yet is invited instead (422 invite-them), as the Tenant answers.
   // A team's grant by slug: core has the repository (write); any other team is the Tenant's 404.
@@ -2315,6 +2392,82 @@ function fakeCi(s: Sent): Answer | undefined {
         updatedAt: 0,
       },
     };
+  // Check run 3 at commit a…a, read or moved on; suite 5's check runs are it.
+  const check = (): unknown =>
+    fakeCi({
+      ...s,
+      method: "POST",
+      path: "/ci/checks",
+      body: { headOid: "a".repeat(40), name: "test" },
+    })?.body;
+  if ((s.method === "GET" || s.method === "PATCH") && s.path === "/ci/checks/3")
+    return { status: 200, body: check() };
+  if (s.method === "GET" && s.path.startsWith("/ci/suites/5/checks"))
+    return { status: 200, body: { items: [check()], next: null, total: 1 } };
+  // A commit's statuses: one, `ci`, passing.
+  const commit =
+    /^\/ci\/commits\/([0-9a-f]{40})\/(annotations|status|statuses|rollup)(\?|$)/.exec(
+      s.path,
+    );
+  if (s.method === "GET" && commit !== null) {
+    const oid = commit[1] ?? "";
+    const status = {
+      repoId: 501,
+      statusId: 4,
+      oid,
+      context: "ci",
+      state: "success",
+      description: null,
+      targetUrl: null,
+      creator,
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    switch (commit[2]) {
+      case "annotations":
+        return { status: 200, body: { oid, items: [], total: 0, dropped: 0 } };
+      case "status":
+        return {
+          status: 200,
+          body: {
+            oid,
+            version: "1",
+            state: "success",
+            statuses: [status],
+            totalCount: 1,
+          },
+        };
+      case "statuses":
+        return { status: 200, body: { items: [status], next: null } };
+      default:
+        return {
+          status: 200,
+          body: {
+            oid,
+            checkRunsTotal: 1,
+            statusesTotal: 1,
+            checkCounts: [],
+            statusCounts: [],
+            checks: [check()],
+            statuses: [status],
+            next: null,
+          },
+        };
+    }
+  }
+  if (s.method === "GET" && s.path.startsWith("/ci/states?"))
+    return {
+      status: 200,
+      body: [
+        {
+          oid: "a".repeat(40),
+          state: "success",
+          total: 1,
+          failing: 0,
+          pending: 0,
+        },
+      ],
+    };
   // Actions caches, as the Repo answers them: one entry, 3, keyed npm-linux.
   if (s.path.startsWith("/ci/caches")) {
     const entry = {
@@ -2382,6 +2535,9 @@ function fakeCi(s: Sent): Answer | undefined {
       ? { status: 201, body: {} }
       : { status: 204, body: null };
   }
+  // The runner's asks of its dispatch (runner-ops.ts askRepo): echoed, as the Repo would answer them.
+  if (s.path.startsWith("/ci/dispatches/"))
+    return { status: 200, body: { asked: s.method + " " + s.path } };
   // A workflow_dispatch: taken, at the branch asked.
   if (s.path === "/ci/workflows/dispatches" && s.method === "POST")
     return {
@@ -2459,6 +2615,8 @@ function fakePulls(s: Sent): Answer | undefined {
   const pull = COLLAB_FIXTURES.anAgentOpensAPull.answer;
   const path = s.path.split("?")[0] ?? "";
   const person = { accountId: 101, ownerId: null };
+  if (s.method === "GET" && /^\/commits\/[0-9a-f]{40}\/pulls$/.test(path))
+    return { status: 200, body: { items: [pull] } };
   if (s.method === "GET" && path === "/pulls")
     return {
       status: 200,
@@ -3016,6 +3174,8 @@ interface FakeWorld {
 }
 
 interface FakeOptions {
+  /** The VAPID public key api answers GET /user/push with; "" (push off) unless given. */
+  readonly vapidPublicKey?: string | undefined;
   /** The repository's acceptance log, as repo names it, for its `GET /log?format=acceptance`. */
   readonly log?: readonly Refs.AcceptanceLogEntry[] | undefined;
   /** ACCEPTANCE_TOKEN; the pool's by default. */
@@ -3236,6 +3396,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       PRINCIPAL_PUBLIC_KEYS: env.PRINCIPAL_PUBLIC_KEYS,
       SERVICE_PUBLIC_KEYS: env.SERVICE_PUBLIC_KEYS,
       PUBLIC_ORIGIN: env.PUBLIC_ORIGIN,
+      VAPID_PUBLIC_KEY: options.vapidPublicKey ?? "",
     },
     sent,
     anon,

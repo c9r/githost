@@ -32,12 +32,15 @@ const CLAIM_CODE = "fixture-claim-code-0123456789-abcdef";
 /** A browser's cookie jar: what auth set, by name. */
 class Jar {
   readonly cookies = new Map<string, string>();
+  /** Each cookie's Path, as last set: where the browser would send it. */
+  readonly paths = new Map<string, string>();
   take(response: Response): void {
     for (const line of response.headers.getSetCookie()) {
       const [pair = ""] = line.split(";");
       const at = pair.indexOf("=");
       const name = pair.slice(0, at);
       const value = pair.slice(at + 1);
+      this.paths.set(name, /; Path=([^;]*)/.exec(line)?.[1] ?? "");
       if (/Max-Age=0/.test(line) || value === "") this.cookies.delete(name);
       else this.cookies.set(name, value);
     }
@@ -253,6 +256,8 @@ describe("signing in with GitHub", () => {
         }).toString(),
     );
     expect(jar.cookies.has("githost_join")).toBe(true);
+    // Everywhere, so web's /join sees one is pending and shows the form.
+    expect(jar.paths.get("githost_join")).toBe("/");
     const joinCookie = jar.cookies.get("githost_join") ?? "";
 
     const bad = await browse(jar, "POST", "/signin/join", { login: "-no-" });
@@ -264,6 +269,8 @@ describe("signing in with GitHub", () => {
     });
     expect(joined).toEqual({ status: 303, location: "/dashboard" });
     expect(jar.cookies.has("githost_join")).toBe(false);
+    // Cleared where it was set: a browser keeps a cookie cleared at another path.
+    expect(jar.paths.get("githost_join")).toBe("/");
     expect(await sessionWorks(jar)).toBe(true);
 
     const row = await env.signin
