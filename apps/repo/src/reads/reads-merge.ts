@@ -10,6 +10,7 @@ import { HttpError } from "@githost/lib/http-error";
 import type * as Directory from "../tenant/directory/directory.ts";
 import type * as Feed from "../tenant/feed/feed.ts";
 import type * as Reviews from "../tenant/reviews/reviews.ts";
+import type * as Reads from "./reads.ts";
 
 /** A source's position: its own cursor, null to start, or "end" once it has nothing more. */
 type Position = string | null;
@@ -99,8 +100,26 @@ const REPOS: Order<Directory.RepoEntry> = {
   after: (r) => "name.asc." + String(r.repoId) + "." + r.name.toLowerCase(),
 };
 
+/** Repositories by last update, newest first (each source's `updated.desc.<id>.<updatedAt>`). */
+const RECENT: Order<Directory.RepoEntry> = {
+  desc: true,
+  key: (r) => [r.updatedAt, r.repoId],
+  at(cursor) {
+    const [sort, direction, id, at] = cursor.split(".");
+    const repoId = Number(id);
+    const updatedAt = Number(at);
+    return sort === "updated" &&
+      direction === "desc" &&
+      Number.isSafeInteger(repoId) &&
+      Number.isSafeInteger(updatedAt)
+      ? [updatedAt, repoId]
+      : gone();
+  },
+  after: (r) => "updated.desc." + String(r.repoId) + "." + String(r.updatedAt),
+};
+
 /** Reviews by last update, newest first (each source's keyset: `<updatedAt>.<repoId>.<number>`). */
-const REVIEWS: Order<Reviews.Entry> = {
+const REVIEWS: Order<Reviews.Listed> = {
   desc: true,
   key: (r) => [r.updatedAt, r.repoId, r.number],
   at(cursor) {
@@ -111,6 +130,17 @@ const REVIEWS: Order<Reviews.Entry> = {
   },
   after: (r) =>
     String(r.updatedAt) + "." + String(r.repoId) + "." + String(r.number),
+};
+
+/** Search matches by repo id (each source's keyset: `<repoId>`): ids are global, so every source agrees. */
+const SEARCH: Order<Directory.RepoEntry> = {
+  desc: false,
+  key: (r) => [r.repoId],
+  at(cursor) {
+    const id = Number(cursor);
+    return Number.isSafeInteger(id) ? [id] : gone();
+  },
+  after: (r) => String(r.repoId),
 };
 
 /** One source's page as the merge sees it. */
@@ -164,8 +194,143 @@ function mergePages<T>(
       positions.set(p.tenantId, p.cursor ?? END);
     else if (last !== undefined)
       positions.set(p.tenantId, order.after(last.item));
+    // Nothing taken, and never read before: it starts here next time, not done.
+    else if (!positions.has(p.tenantId)) positions.set(p.tenantId, null);
   }
   return { items: taken.map((x) => x.item), positions };
+}
+
+/**
+ * Events, newest first. Each source pages its feed by seq, newest first, but an event's `at` is
+ * the time its stream gave it, not when the Tenant appended it, so `at` needn't fall as seq does.
+ * The merge orders by each source's running floor: an event's effective time is the least `at`
+ * of it and everything its source answered before it. That falls with seq by construction, so the
+ * keyset holds across sources (nothing skipped, nothing repeated), and an event that arrived late
+ * shows where its source delivered it, no later than the events after it. A position is
+ * `<seq>:<floor>`: the source's own cursor and its floor so far.
+ */
+function eventsCursor(position: Position): string | null {
+  if (position === null) return null;
+  const i = position.indexOf(":");
+  return i === -1 ? gone() : position.slice(0, i);
+}
+
+function floorOf(position: Position | undefined): number {
+  if (position === undefined || position === null)
+    return Number.POSITIVE_INFINITY;
+  const f = Number(position.slice(position.indexOf(":") + 1));
+  return Number.isSafeInteger(f) ? f : gone();
+}
+
+function mergeEvents(
+  pages: readonly SourcePage<Feed.Item>[],
+  before: Positions,
+  limit: number,
+): {
+  readonly items: Reads.MergedEvent[];
+  readonly positions: Map<number, Position>;
+} {
+  let frontier: Key | null = null;
+  const all: { key: Key; floor: number; event: Reads.MergedEvent }[] = [];
+  for (const p of pages) {
+    let floor = floorOf(before.get(p.tenantId));
+    for (const item of p.items) {
+      floor = Math.min(floor, item.at);
+      all.push({
+        key: [floor, p.tenantId, item.seq],
+        floor,
+        event: { ...item, tenantId: p.tenantId },
+      });
+    }
+    if (p.cursor !== null) {
+      const k: Key = [floor, p.tenantId, Number(p.cursor)];
+      if (frontier === null || compare(k, frontier, true) < 0) frontier = k;
+    }
+  }
+  all.sort((a, b) => compare(a.key, b.key, true));
+  const taken = all
+    .filter((x) => frontier === null || compare(x.key, frontier, true) <= 0)
+    .slice(0, limit);
+  const positions = new Map<number, Position>(before);
+  for (const p of pages) {
+    const mine = taken.filter((x) => x.event.tenantId === p.tenantId);
+    const last = mine.at(-1);
+    if (mine.length === p.items.length) {
+      const floor = last?.floor ?? floorOf(before.get(p.tenantId));
+      positions.set(
+        p.tenantId,
+        p.cursor === null
+          ? END
+          : p.cursor +
+              ":" +
+              String(Number.isFinite(floor) ? floor : Number.MAX_SAFE_INTEGER),
+      );
+    } else if (last !== undefined)
+      positions.set(
+        p.tenantId,
+        String(last.event.seq) + ":" + String(last.floor),
+      );
+    else if (!positions.has(p.tenantId)) positions.set(p.tenantId, null);
+  }
+  return { items: taken.map((x) => x.event), positions };
+}
+
+/**
+ * The tail: what each source added after its position, oldest first. As with the pages, `at` needn't
+ * rise with seq, so the merge orders by each source's running ceiling of `at` within this read: it
+ * rises with seq by construction, so a source with more to read (one that stopped at its scan or
+ * page limit) bounds what's safe to take. A position is the source's last seq read (as a string).
+ * The page's `cursor` says whether it has more; its `head`, where it stopped scanning.
+ */
+function mergeTail(
+  pages: readonly (SourcePage<Feed.Item> & { readonly head: number })[],
+  before: Positions,
+  limit: number,
+): {
+  readonly items: Reads.MergedEvent[];
+  readonly positions: Map<number, Position>;
+} {
+  let frontier: Key | null = null;
+  const all: { key: Key; event: Reads.MergedEvent }[] = [];
+  for (const p of pages) {
+    let ceiling = Number.NEGATIVE_INFINITY;
+    for (const item of p.items) {
+      ceiling = Math.max(ceiling, item.at);
+      all.push({
+        key: [ceiling, p.tenantId, item.seq],
+        event: { ...item, tenantId: p.tenantId },
+      });
+    }
+    if (p.cursor !== null) {
+      const k: Key = [ceiling, p.tenantId, p.head];
+      if (frontier === null || compare(k, frontier, false) < 0) frontier = k;
+    }
+  }
+  all.sort((a, b) => compare(a.key, b.key, false));
+  const taken = all
+    .filter((x) => frontier === null || compare(x.key, frontier, false) <= 0)
+    .slice(0, limit);
+  const positions = new Map<number, Position>(before);
+  for (const p of pages) {
+    const mine = taken.filter((x) => x.event.tenantId === p.tenantId);
+    const last = mine.at(-1);
+    if (mine.length === p.items.length)
+      positions.set(p.tenantId, String(p.head));
+    else if (last !== undefined)
+      positions.set(p.tenantId, String(last.event.seq));
+  }
+  return { items: taken.map((x) => x.event), positions };
+}
+
+/** A tail position's seq. */
+function tailSeq(position: Position | undefined): number {
+  const n = Number(position);
+  return position !== undefined &&
+    position !== null &&
+    Number.isSafeInteger(n) &&
+    n >= 0
+    ? n
+    : gone();
 }
 
 /** The items a source's pull answered for `kind`. */
@@ -177,4 +342,18 @@ function itemsOf<T>(
 }
 
 export type { Order, Position, Positions, SourcePage };
-export { END, REPOS, REVIEWS, decodeCursor, encodeCursor, itemsOf, mergePages };
+export {
+  END,
+  RECENT,
+  REPOS,
+  REVIEWS,
+  SEARCH,
+  decodeCursor,
+  encodeCursor,
+  eventsCursor,
+  itemsOf,
+  mergeEvents,
+  mergePages,
+  mergeTail,
+  tailSeq,
+};

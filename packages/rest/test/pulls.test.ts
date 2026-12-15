@@ -1,0 +1,221 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { HttpError } from "@githost/lib/http-error";
+import {
+  BOUNDS,
+  createPull,
+  createReply,
+  createReview,
+  createReviewComment,
+  editPull,
+  enqueuePull,
+  getPull,
+  listPulls,
+  listReviewComments,
+  mergePull,
+  mergeQueue,
+} from "../src/pulls.ts";
+import { KIOSK, ORIGIN, mona, within, world } from "./fakes.ts";
+
+const is422 = (e: unknown): boolean =>
+  e instanceof HttpError && e.status === 422;
+
+void describe("createPull", () => {
+  void it("opens the pull on the Repo object and answers GitHub's pull request", async () => {
+    const { deps, counts, collabCalls } = world(mona);
+    const p = await createPull(deps, "Mona", "kiosk", {
+      title: "Trim the footer",
+      head: "mona:trim-footer",
+      base: "main",
+      body: "Shorter.",
+    });
+    assert.deepEqual(collabCalls, [
+      {
+        object: "r" + String(KIOSK),
+        method: "POST",
+        path: "/pulls",
+        body: {
+          title: "Trim the footer",
+          body: "Shorter.",
+          head: { ref: "trim-footer", repoId: KIOSK },
+          base: { ref: "main", repoId: KIOSK },
+        },
+      },
+    ]);
+    assert.equal(p.number, 5);
+    assert.equal(p.state, "open");
+    assert.equal(p.head.ref, "trim-footer");
+    assert.equal(p.base.ref, "main");
+    assert.equal(p.url, ORIGIN + "/api/v3/repos/mona/kiosk/pulls/5");
+    within(counts, BOUNDS.createPull, 3);
+  });
+
+  void it("refuses a body without title, head or base, and a fork's head, before any call", async () => {
+    const { deps, counts } = world(mona);
+    for (const body of [
+      { head: "a", base: "main" },
+      { title: "t", base: "main" },
+      { title: "t", head: "a" },
+      { title: "t", head: "a", base: "main", draft: "yes" },
+    ])
+      await assert.rejects(createPull(deps, "mona", "kiosk", body), is422);
+    assert.equal(counts.repo, 0);
+    await assert.rejects(
+      createPull(deps, "mona", "kiosk", {
+        title: "t",
+        head: "octo:feature",
+        base: "main",
+      }),
+      is422,
+    );
+  });
+
+  void it("answers 404 for a repository the directory doesn't name", async () => {
+    const { deps } = world(mona);
+    await assert.rejects(
+      createPull(deps, "mona", "nope", { title: "t", head: "a", base: "b" }),
+      (e) => e instanceof HttpError && e.status === 404,
+    );
+  });
+});
+
+const status = (n: number) => (e: unknown) =>
+  e instanceof HttpError && e.status === n;
+
+void describe("pulls: list, read, edit, merge", () => {
+  void it("lists a page of GitHub's pull requests, filters passed to Repo, its cursor wrapped", async () => {
+    const { deps, counts, collabCalls } = world(mona);
+    const page = await listPulls(
+      deps,
+      "mona",
+      "kiosk",
+      { state: "all", head: "mona:trim-footer", sort: "updated" },
+      { limit: 1 },
+    );
+    const asked = new URL("http://x" + (collabCalls[0]?.path ?? ""));
+    assert.equal(asked.pathname, "/pulls");
+    assert.equal(page.items.length, 1);
+    assert.equal(page.items[0]?.head.ref, "trim-footer");
+    assert.notEqual(page.next, null);
+    within(counts, BOUNDS.listPulls, 3);
+    await assert.rejects(
+      listPulls(deps, "mona", "kiosk", { state: "merged" }, {}),
+      status(422),
+    );
+    await assert.rejects(
+      listPulls(deps, "mona", "kiosk", {}, { cursor: "bm9wZQ" }),
+      status(422),
+    );
+  });
+
+  void it("reads, edits a body, and refuses a new base", async () => {
+    const { deps, counts } = world(mona);
+    const p = await getPull(deps, "mona", "kiosk", 5);
+    assert.equal(
+      p.url,
+      ORIGIN + "/api/v3/repos/mona/kiosk/pulls/" + String(p.number),
+    );
+    within(counts, BOUNDS.getPull, 3);
+    const e = await editPull(deps, "mona", "kiosk", 5, { body: "Shorter." });
+    assert.equal(e.body, "Shorter.");
+    await assert.rejects(
+      editPull(deps, "mona", "kiosk", 5, { base: "next" }),
+      status(422),
+    );
+  });
+
+  void it("merges with GitHub's method names and answers {sha, merged, message}", async () => {
+    const { deps, counts, collabCalls } = world(mona);
+    const m = await mergePull(deps, "mona", "kiosk", 5, {
+      merge_method: "rebase",
+    });
+    assert.deepEqual(m, {
+      sha: "f".repeat(40),
+      merged: true,
+      message: "Pull Request successfully merged",
+    });
+    assert.deepEqual(collabCalls.at(-1)?.body, { method: "rebase" });
+    within(counts, BOUNDS.mergePull, 2);
+    await assert.rejects(
+      mergePull(deps, "mona", "kiosk", 5, { merge_method: "octopus" }),
+      status(422),
+    );
+  });
+});
+
+void describe("pulls: reviews and line comments", () => {
+  void it("submits a review with line comments in Repo's words", async () => {
+    const { deps, counts, collabCalls } = world(mona);
+    const r = await createReview(deps, "mona", "kiosk", 5, {
+      event: "COMMENT",
+      body: "Two notes.",
+      comments: [{ path: "a.ts", line: 3, body: "Why?" }],
+    });
+    assert.deepEqual(collabCalls.at(-1)?.body, {
+      event: "COMMENT",
+      body: "Two notes.",
+      comments: [{ path: "a.ts", line: 3, body: "Why?" }],
+    });
+    assert.equal(r.user.login, "mona");
+    within(counts, BOUNDS.createReview, 3);
+    await assert.rejects(
+      createReview(deps, "mona", "kiosk", 5, {
+        event: "COMMENT",
+        comments: [{ path: "a.ts", position: 4, body: "?" }],
+      }),
+      status(422),
+    );
+  });
+
+  void it("lists line comments, comments on a line, and replies with only a body", async () => {
+    const { deps, collabCalls } = world(mona);
+    const page = await listReviewComments(deps, "mona", "kiosk", 5, {});
+    assert.deepEqual(
+      page.items.map((m) => [m.id, m.pull_request_review_id]),
+      [[7, null]],
+    );
+    const c = await createReviewComment(deps, "mona", "kiosk", 5, {
+      body: "Here.",
+      path: "a.ts",
+      line: 2,
+      side: "LEFT",
+    });
+    assert.equal(c.body, "Here.");
+    const reply = await createReply(deps, "mona", "kiosk", 5, 7, {
+      body: "Because.",
+    });
+    assert.equal(reply.in_reply_to_id, 7);
+    assert.deepEqual(collabCalls.at(-1)?.body, {
+      path: "",
+      line: 1,
+      body: "Because.",
+      inReplyTo: 7,
+    });
+    const viaInReplyTo = await createReviewComment(deps, "mona", "kiosk", 5, {
+      body: "Also.",
+      in_reply_to: 7,
+    });
+    assert.equal(viaInReplyTo.in_reply_to_id, 7);
+    await assert.rejects(
+      createReviewComment(deps, "mona", "kiosk", 5, { body: "x" }),
+      status(422),
+    );
+  });
+});
+
+void describe("pulls: the merge queue", () => {
+  void it("enqueues a pull and reads its base's queue, each entry's group named", async () => {
+    const { deps, counts } = world(mona);
+    const e = await enqueuePull(deps, "mona", "kiosk", 5, {});
+    assert.deepEqual(
+      [e.pull_number, e.state, e.base_ref],
+      [5, "AWAITING_CHECKS", "main"],
+    );
+    assert.equal(e.merge_group?.head_ref, "gh-readonly-queue/main/pr-5");
+    within(counts, BOUNDS.enqueuePull, 3);
+    const q = await mergeQueue(deps, "mona", "kiosk", "main");
+    assert.equal(q.branch, "main");
+    assert.equal(q.entries[0]?.enqueuer.login, "mona");
+    await assert.rejects(mergeQueue(deps, "mona", "kiosk", ""), status(422));
+  });
+});

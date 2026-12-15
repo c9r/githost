@@ -2,7 +2,10 @@
 // page makes of auth, answered from auth's own fixtures. Its types are stripped before Miniflare
 // loads it, so it imports nothing but the runtime; the fixed answers come in as text bindings
 // (ui.test builds them from @githost/auth/fixtures/credential): VERIFIED for verify, SIGN_IN for the
-// sign-in info, and TOKEN, the one personal token POST /sessions takes, opening OPENED. The
+// sign-in info, TOKEN, the one personal token POST /sessions takes, opening OPENED, and ACCOUNT,
+// ada's Account as she reads it herself (GET /; PATCH / answers it changed, bounded as auth), and
+// RUNNER, the one runner ada and the acceptance org each have (r1 and r2: register answers a new
+// one with its credential, capacity answers it resized, remove answers 204). The
 // Account is a plain class, as the runtime takes a Durable Object: (state, env), and a fetch.
 
 interface Env {
@@ -10,6 +13,8 @@ interface Env {
   readonly SIGN_IN: string;
   readonly TOKEN: string;
   readonly OPENED: string;
+  readonly ACCOUNT: string;
+  readonly RUNNER: string;
 }
 
 const json = (body: string): Response =>
@@ -19,13 +24,35 @@ const json = (body: string): Response =>
  * opens a session for TOKEN and refuses any other. */
 export class AccountDomain {
   readonly env: Env;
-  constructor(_state: unknown, env: Env) {
+  /** The name the object is addressed by: a101 is ada's, a1 the acceptance org's. */
+  readonly name: string;
+  constructor(state: { id: { name?: string } }, env: Env) {
     this.env = env;
+    this.name = state.id.name ?? "";
   }
-  fetch(request: Request): Response {
+  async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (request.method === "POST" && path === "/verify")
       return json(this.env.VERIFIED);
+    const runners = await runnerRoutes(this, request.method, path, request);
+    if (runners !== undefined) return runners;
+    if (request.method === "GET" && path === "/")
+      return json(this.name === "a1" ? JSON.stringify(ORG) : this.env.ACCOUNT);
+    if (request.method === "PATCH" && path === "/") {
+      // auth's bounds on a profile change (account.ts MAX_BIO), refused as auth refuses them.
+      const change = (await request.json()) as { name?: string; bio?: string };
+      if (change.bio !== undefined && change.bio.length > 160)
+        return new Response(
+          JSON.stringify({
+            type: "invalid",
+            message: "bio: a string of at most 160",
+          }),
+          { status: 422, headers: { "content-type": "application/json" } },
+        );
+      return json(
+        JSON.stringify({ ...JSON.parse(this.env.ACCOUNT), ...change }),
+      );
+    }
     if (request.method === "POST" && path === "/sessions")
       return request.headers.get("authorization") === `Bearer ${this.env.TOKEN}`
         ? json(this.env.OPENED)
@@ -39,6 +66,69 @@ export class AccountDomain {
     return new Response("not in the mock", { status: 404 });
   }
 }
+
+/** A JSON value as an object's fields; anything else, none. */
+function record(v: unknown): Record<string, unknown> {
+  return typeof v === "object" && v !== null ? { ...v } : {};
+}
+
+/** A runner answer, as auth's runner routes give it, on a101 (r1) and a1 (r2). */
+async function runnerRoutes(
+  at: AccountDomain,
+  method: string,
+  path: string,
+  request: Request,
+): Promise<Response | undefined> {
+  if (at.name !== "a101" && at.name !== "a1") return undefined;
+  const mine = {
+    ...record(JSON.parse(at.env.RUNNER)),
+    ...(at.name === "a1" ? { id: "r2", name: "rack" } : {}),
+  };
+  if (method === "GET" && path === "/runners")
+    return json(JSON.stringify({ runners: [mine] }));
+  if (method === "POST" && path === "/runners") {
+    const b = record(await request.json());
+    return json(
+      JSON.stringify({
+        runner: {
+          ...mine,
+          id: "r9",
+          name: b.name,
+          capacity: typeof b.capacity === "number" ? b.capacity : 4,
+          lastUsedAt: null,
+        },
+        token: "ghn_shownonce",
+      }),
+    );
+  }
+  if (path === `/runners/${mine.id}`) {
+    if (method === "GET") return json(JSON.stringify(mine));
+    if (method === "DELETE") return new Response(null, { status: 204 });
+  }
+  if (method === "PUT" && path === `/runners/${mine.id}/capacity`) {
+    const b = record(await request.json());
+    return json(JSON.stringify({ ...mine, capacity: b.capacity }));
+  }
+  if (path.startsWith("/runners/"))
+    return new Response(
+      JSON.stringify({ type: "not-found", message: "No such runner" }),
+      { status: 404, headers: { "content-type": "application/json" } },
+    );
+  return undefined;
+}
+
+/** The acceptance org's profile, as anyone reads it (auth's public view). */
+const ORG = {
+  accountId: 1,
+  login: "acceptance",
+  type: "Organization",
+  name: "Acceptance",
+  bio: "",
+  createdAt: Date.UTC(2026, 10, 1),
+  retiredAt: null,
+  ownerId: null,
+  revokedAt: null,
+};
 
 /** An OAuth request as auth reads it back for /connect: `?req=expired` is gone (410). */
 const OAUTH_REQUEST = {

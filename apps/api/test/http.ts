@@ -16,6 +16,8 @@ interface CallOptions {
   readonly body?: unknown;
   /** The body as sent, in place of `body`. */
   readonly raw?: string | undefined;
+  /** More request headers. */
+  readonly headers?: Readonly<Record<string, string>> | undefined;
 }
 
 interface CallAnswer {
@@ -32,6 +34,7 @@ async function call(
 ): Promise<CallAnswer> {
   const headers: Record<string, string> = {
     "cf-connecting-ip": "203.0.113.7",
+    ...o.headers,
   };
   if (o.auth !== undefined) headers["authorization"] = o.auth;
   const text =

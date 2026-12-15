@@ -3,6 +3,7 @@
 // payer's Tenant, and notify's notifications to each recipient's Inbox. Call it inside the
 // transaction of the write it records, after the write: everything it does is local and
 // synchronous, and delivery is queued.
+import * as CiDispatchOps from "../ci/ci-dispatch-ops.ts";
 import * as NotifyRecord from "../notify/notify-record.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
@@ -25,6 +26,8 @@ function recordEvent(
     { ...event, seq, at: now },
     ReplicationOps.inboxOutbox(context, repo, now),
   );
+  // CI triggers on the event as recorded: a push to a branch or tag becomes a pending dispatch.
+  CiDispatchOps.record(context, { ...event, seq }, now);
   return seq;
 }
 

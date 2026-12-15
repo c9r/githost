@@ -105,9 +105,17 @@ async function sealFor(caller: Caller): Promise<string | null> {
         sub: {
           kind: "service",
           purpose: caller.purpose,
-          ...(caller.for === null
-            ? { anonymous: true as const }
-            : { for: A[caller.for] }),
+          ...(caller.on !== undefined
+            ? {
+                on: await testSeal({
+                  iss: "auth",
+                  key: TEST_KEYS.authPrivate,
+                  sub: principal(caller.on),
+                }),
+              }
+            : caller.for === null
+              ? { anonymous: true as const }
+              : { for: A[caller.for] }),
         },
       });
     }
@@ -1290,7 +1298,11 @@ describe("lists", () => {
       grantEvent(4, A.agent, 5, { ...AGENT_GRANT, expiresAt: 1 }),
     ]);
     const expired = await listSealed(principal("agent", 5), "limit=100");
-    expect(await expired.json()).toEqual({ repos: [], next: null });
+    expect(await expired.json()).toEqual({
+      repos: [],
+      next: null,
+      count: null,
+    });
   });
 
   it("answers an org's base role with its entity, and null for a person's", async () => {
@@ -1712,6 +1724,8 @@ describe("the feed and reviews, as a reader sees them", () => {
     kind,
     payload: { n: seq },
     involved: [],
+    subject: null,
+    title: null,
   });
   const review = (
     seq: number,
@@ -1730,6 +1744,8 @@ describe("the feed and reviews, as a reader sees them", () => {
       authorId: A.person,
       involved: [],
       updatedAt: T0 + seq,
+      comments: 0,
+      pull: null,
       ...over,
     },
   });
@@ -1755,7 +1771,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     if (!Array.isArray(reviews)) throw new Error("not a reviews answer");
     return {
       reviews: reviews.filter(
-        (e): e is Reviews.Entry => typeof e === "object" && e !== null,
+        (e): e is Reviews.Listed => typeof e === "object" && e !== null,
       ),
       cursor: typeof cursor === "string" ? cursor : null,
     };
@@ -1807,6 +1823,58 @@ describe("the feed and reviews, as a reader sees them", () => {
       events: [],
       cursor: null,
     });
+  });
+
+  it("keeps each event's subject and title, and null where it has none", async () => {
+    const t = tenantName("org");
+    await deliver(t, orgStream, [
+      {
+        type: "feed/event",
+        seq: 2,
+        at: T0 + 2,
+        repoId: REPOS.orgRepo,
+        actorId: A.person,
+        kind: "pulls.closed",
+        payload: {},
+        involved: [],
+        subject: { kind: "pull", id: "7" },
+        title: "Faster merges",
+      },
+      feed(3, A.person, "refs.pushed"),
+    ]);
+    const page = eventsOf(await ok(t, "GET", "/feed/events", as("member")));
+    expect(page.events.map((e) => [e.kind, e.subject, e.title])).toEqual([
+      ["refs.pushed", null, null],
+      ["pulls.closed", { kind: "pull", id: "7" }, "Faster merges"],
+    ]);
+  });
+
+  it("filters events and the tail to one repository or one actor", async () => {
+    const t = await fill();
+    const kinds = async (q: string): Promise<string[]> =>
+      eventsOf(
+        await ok(t, "GET", "/feed/events?" + q, as("member")),
+      ).events.map((e) => e.kind);
+    expect(await kinds("repoId=" + String(REPOS.orgRepo))).toEqual([
+      "pulls.opened",
+      "issues.commented",
+      "issues.opened",
+    ]);
+    expect(await kinds("repoId=" + String(REPOS.orgRepo + 999))).toEqual([]);
+    expect(
+      await kinds(
+        "repoId=" + String(REPOS.orgRepo) + "&actorId=" + String(A.person),
+      ),
+    ).toEqual(["pulls.opened", "issues.opened"]);
+    const tail = eventsOf(
+      await ok(
+        t,
+        "GET",
+        "/feed/pull?kind=events&after=1&actorId=" + String(A.member),
+        as("member"),
+      ),
+    );
+    expect(tail.events.map((e) => e.kind)).toEqual(["issues.commented"]);
   });
 
   it("answers a cursor past a full scan that found nothing the reader sees, never a false end", async () => {
@@ -1891,7 +1959,135 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toEqual([1]);
   });
 
-  it("counts the owner's agents' events, for the owner only", async () => {
+  it("lists only pull requests or only issues, with a pull's own state and the reader's role", async () => {
+    const t = tenantName("org");
+    const pull: Reviews.Pull = {
+      baseRef: "main",
+      draft: true,
+      reviewState: "changes_requested",
+      mergeable: "conflicting",
+      waitingOn: { kind: "author", accounts: [A.person] },
+      additions: 12,
+      deletions: 3,
+      changedFiles: 2,
+    };
+    await deliver(t, orgStream, [
+      review(2, 1, { kind: "issue", comments: 4 }),
+      review(3, 2, { pull, comments: 1 }),
+    ]);
+    const pulls = reviewsOf(
+      await ok(t, "GET", "/reviews?kind=pull", as("member")),
+    );
+    expect(pulls.reviews).toEqual([
+      expect.objectContaining({
+        number: 2,
+        kind: "pull",
+        comments: 1,
+        pull,
+        role: "read",
+      }),
+    ]);
+    const issues = reviewsOf(
+      await ok(t, "GET", "/reviews?kind=issue", as("member")),
+    );
+    expect(issues.reviews).toEqual([
+      expect.objectContaining({
+        number: 1,
+        kind: "issue",
+        comments: 4,
+        pull: null,
+      }),
+    ]);
+    // The merge's pull narrows to one repository the same way.
+    const inRepo = async (repoId: number): Promise<number[]> =>
+      reviewsOf(
+        await ok(
+          t,
+          "GET",
+          "/feed/pull?kind=reviews&filter=all&repoId=" + String(repoId),
+          as("member"),
+        ),
+      ).reviews.map((r) => r.number);
+    expect(await inRepo(REPOS.orgRepo)).toEqual([2, 1]);
+    expect(await inRepo(REPOS.orgRepo + 999)).toEqual([]);
+    expect(
+      (await call(t, "GET", "/reviews?kind=epic", as("member"))).status,
+    ).toBe(400);
+  });
+
+  it("searches titles: every word, as the index follows each write, with FTS syntax only text", async () => {
+    const t = tenantName("org");
+    await deliver(t, orgStream, [
+      review(2, 1, { kind: "issue", title: "Login fails on Safari" }),
+      review(3, 2, { title: "Fix login redirect" }),
+      review(4, 3, { title: "Faster merges", state: "closed" }),
+    ]);
+    const found = async (q: string, state = "all"): Promise<number[]> =>
+      reviewsOf(
+        await ok(
+          t,
+          "GET",
+          "/reviews?filter=all&state=" + state + "&q=" + encodeURIComponent(q),
+          as("member"),
+        ),
+      ).reviews.map((r) => r.number);
+    expect(await found("login")).toEqual([2, 1]);
+    expect(await found("LOGIN safari")).toEqual([1]);
+    expect(await found("login", "open")).toEqual([2, 1]);
+    expect(await found("merges", "open")).toEqual([]);
+    expect(await found('"( login* OR')).toEqual([]);
+    // Blank searches nothing: the list as it is.
+    expect(await found("   ")).toEqual([3, 2, 1]);
+    // A retitle moves the entry's index entry with it; an older delivery leaves both alone.
+    await deliver(t, orgStream, [
+      review(5, 2, { title: "Redirect after sign-in" }),
+      review(6, 1, { title: "Stale", updatedAt: T0 }),
+    ]);
+    expect(await found("login")).toEqual([1]);
+    expect(await found("redirect")).toEqual([2]);
+    expect(await found("stale")).toEqual([]);
+    await deliver(t, orgStream, [
+      {
+        type: "review/removed",
+        seq: 7,
+        at: T0 + 7,
+        repoId: REPOS.orgRepo,
+        number: 1,
+      },
+    ]);
+    expect(await found("login")).toEqual([]);
+    // The merge's pull searches the same way.
+    expect(
+      reviewsOf(
+        await ok(
+          t,
+          "GET",
+          "/feed/pull?kind=reviews&filter=all&state=all&q=redirect",
+          as("member"),
+        ),
+      ).reviews.map((r) => r.number),
+    ).toEqual([2]);
+  });
+
+  it("lists an invitee's own pending invitations at the org, and no one else's", async () => {
+    const t = tenantName("org");
+    const mine = await ok(t, "GET", "/reach/invitations", as("stranger"));
+    expect(mine).toEqual({
+      invitations: [
+        expect.objectContaining({
+          inviteId: 1,
+          kind: "org",
+          inviteeId: A.stranger,
+          invitedBy: A.person,
+        }),
+      ],
+    });
+    expect(await ok(t, "GET", "/reach/invitations", as("member"))).toEqual({
+      invitations: [],
+    });
+  });
+
+  it("counts the owner's agents' events, pushes and grants, for the owner only", async () => {
     const t = tenantName("person");
     await deliver(t, { kind: "repo", id: REPOS.personRepo }, [
       {
@@ -1903,11 +2099,58 @@ describe("the feed and reviews, as a reader sees them", () => {
         kind: "pulls.opened",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
     ]);
     expect(await ok(t, "GET", "/feed/agents", as("person"))).toEqual({
-      agents: [{ agentId: A.agent, events: 1, lastAt: T0 }],
+      agents: [
+        { agentId: A.agent, events: 1, lastAt: T0, lastPushAt: null, repos: 0 },
+      ],
     });
+    // A grant and a push show; asked for a page of ids, any that isn't the owner's agent is left out.
+    await ok(
+      t,
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "write" },
+    );
+    await deliver(t, { kind: "repo", id: REPOS.personRepo }, [
+      {
+        type: "feed/event",
+        seq: 3,
+        at: T0 + 5,
+        repoId: REPOS.personRepo,
+        actorId: A.agent,
+        kind: "refs.pushed",
+        payload: {},
+        involved: [],
+        subject: { kind: "ref", id: "refs/heads/main" },
+        title: null,
+      },
+    ]);
+    expect(
+      await ok(
+        t,
+        "GET",
+        "/feed/agents?ids=" + String(A.person) + "," + String(A.agent),
+        as("person"),
+      ),
+    ).toEqual({
+      agents: [
+        {
+          agentId: A.agent,
+          events: 2,
+          lastAt: T0 + 5,
+          lastPushAt: T0 + 5,
+          repos: 1,
+        },
+      ],
+    });
+    expect(
+      (await call(t, "GET", "/feed/agents?ids=x", as("person"))).status,
+    ).toBe(400);
     expect((await call(t, "GET", "/feed/agents", as("stranger"))).status).toBe(
       404,
     );
@@ -1951,6 +2194,8 @@ describe("retention", () => {
         kind: "issues.opened",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
       {
         type: "feed/event",
@@ -1961,6 +2206,8 @@ describe("retention", () => {
         kind: "issues.closed",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
     ]);
     const queued = await inOrg((sql) =>
@@ -1988,6 +2235,8 @@ describe("retention", () => {
         kind: "issues.opened",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
       {
         type: "feed/event",
@@ -1998,6 +2247,8 @@ describe("retention", () => {
         kind: "issues.closed",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
       {
         type: "review/upsert",
@@ -2012,6 +2263,8 @@ describe("retention", () => {
           authorId: A.person,
           involved: [],
           updatedAt: old,
+          comments: 0,
+          pull: null,
         },
       },
       {
@@ -2027,6 +2280,8 @@ describe("retention", () => {
           authorId: A.person,
           involved: [],
           updatedAt: old,
+          comments: 0,
+          pull: null,
         },
       },
     ]);
@@ -2040,6 +2295,11 @@ describe("retention", () => {
         .exec<{ title: string }>("SELECT title FROM reviews")
         .toArray()
         .map((r) => r.title),
+      // The search index lets go of what was pruned.
+      indexed: sql
+        .exec<{ title: string }>("SELECT title FROM reviews_fts")
+        .toArray()
+        .map((r) => r.title),
       queued: sql
         .exec<{ type: string }>(
           "SELECT type FROM actor_queue WHERE type LIKE 'retention/%'",
@@ -2050,6 +2310,7 @@ describe("retention", () => {
     expect(left).toEqual({
       events: ["issues.closed"],
       reviews: ["old and open"],
+      indexed: ["old and open"],
       // Something's still held: the next prune is a day away.
       queued: ["retention/prune"],
     });
@@ -2092,6 +2353,8 @@ describe("retention", () => {
         kind: "issues.closed",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
     ]);
     // The first step can't take more than 1,000; seeing it full, it queues the next for now.
@@ -2236,6 +2499,8 @@ describe("the fed-views pull, and the reader's signature", () => {
         kind: "push",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
     ]);
     const page: unknown = await ok(
@@ -2407,6 +2672,68 @@ describe("repository facts, and the updated and pushed orders", () => {
       first: repos[0],
     };
   }
+
+  it("counts an org's repositories as they come and go: all for who sees them all, public for anyone else", async () => {
+    const counted = async (who: keyof typeof A): Promise<unknown> =>
+      Reflect.get(
+        Object(
+          await ok(
+            t(),
+            "GET",
+            "/directory/repos?limit=1&ownerId=" + String(A.org),
+            as(who),
+          ),
+        ),
+        "count",
+      );
+    const all0 = await counted("person");
+    const public0 = await counted("stranger");
+    if (
+      !(typeof all0 === "object" && all0 !== null) ||
+      !(typeof public0 === "object" && public0 !== null)
+    )
+      throw new Error("no count");
+    const n = (v: object): number => Number(Reflect.get(v, "n"));
+    expect(all0).toMatchObject({ of: "all" });
+    expect(public0).toMatchObject({ of: "public" });
+    const stream = { kind: "repo" as const, id: OTHER };
+    await deliver(t(), stream, [
+      {
+        type: "repo/created",
+        seq: 1,
+        at: 5,
+        repoId: OTHER,
+        name: "atlas",
+        ownerId: A.org,
+        visibility: "public",
+      },
+    ]);
+    expect(await counted("person")).toEqual({ n: n(all0) + 1, of: "all" });
+    // A member under the org's base role sees them all.
+    expect(await counted("member")).toEqual({ n: n(all0) + 1, of: "all" });
+    expect(await counted("stranger")).toEqual({
+      n: n(public0) + 1,
+      of: "public",
+    });
+    await deliver(t(), stream, [
+      {
+        type: "repo/visibility",
+        seq: 2,
+        at: 6,
+        repoId: OTHER,
+        visibility: "private",
+      },
+    ]);
+    expect(await counted("stranger")).toEqual({ n: n(public0), of: "public" });
+    expect(await counted("person")).toEqual({ n: n(all0) + 1, of: "all" });
+    // Without a base role a member counts only what anyone may.
+    await ok(t(), "PUT", "/reach/base", as("person"), { base: null });
+    expect(await counted("member")).toEqual({ n: n(public0), of: "public" });
+    await deliver(t(), stream, [
+      { type: "repo/deleted", seq: 3, at: 7, repoId: OTHER },
+    ]);
+    expect(await counted("person")).toEqual({ n: n(all0), of: "all" });
+  });
 
   it("shows Repo's facts, and pages by pushed and updated, newest first", async () => {
     await deliver(t(), { kind: "repo", id: OTHER }, [

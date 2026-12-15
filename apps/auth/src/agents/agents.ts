@@ -145,6 +145,8 @@ interface AgentsTree {
   readonly creatorId: number | null;
   /** Creator first, up to the root. */
   readonly chain: readonly number[];
+  /** Its owner, a person or an organization: a message wakes an agent from one of the same owner's. */
+  readonly ownerId: number;
   readonly retiredAt: number | null;
   readonly cascade: TreeCascade | null;
   readonly stopped: TreeStopped | null;
@@ -159,6 +161,13 @@ interface TreeRetireBody {
   readonly reason: string | null;
 }
 
+/** POST /tree/rechain, at a child whose creator retired: it moves up to `to`, heading `chain`. */
+interface TreeRechainBody {
+  readonly to: number;
+  /** The new creator first, up to the root: the retired creator's own chain. */
+  readonly chain: readonly number[];
+}
+
 /** PUT /creator, at the agent's object: adopt it. */
 interface TreeCreatorBody {
   readonly creatorId: number;
@@ -167,6 +176,23 @@ interface TreeCreatorBody {
 /** POST /tree/children, at the creator's object. */
 interface TreeChildBody {
   readonly childId: number;
+}
+
+/**
+ * PUT /agents/listed, at the owner: the agent's row in its owner's list as of `at` (its clock):
+ * revoked or live, retired (which frees its name for good), and its creator (a retirement above it
+ * moves it up).
+ */
+interface TreeListedMark {
+  readonly revoked: boolean;
+  readonly retired: boolean;
+  readonly creatorId: number;
+  readonly at: number;
+}
+
+/** PUT /agents/listed's answer: whether the mark was newer than the last, and applied. */
+interface TreeListedMarked {
+  readonly applied: boolean;
 }
 
 /** POST /restore's answer: the agent, and its new token, shown once. */
@@ -273,5 +299,8 @@ export type {
   TreeChildBody as ChildBody,
   TreeRevoked as Revoked,
   TreeRestored as Restored,
+  TreeListedMark as ListedMark,
+  TreeRechainBody as RechainBody,
+  TreeListedMarked as ListedMarked,
 };
 export { MAX_AGENTS, MAX_NARROWED_SHOWN, decodeGrant, readGrant };

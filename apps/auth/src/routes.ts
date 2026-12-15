@@ -124,36 +124,36 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/tokens",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "The account's live tokens: the account itself, its person owner or an administrator.",
+      "The account's live tokens: the account itself, its person owner or an administrator (the caller's Account says it is one, 1).",
   },
   {
     aspect: "credential",
     method: "POST",
     path: "/tokens",
     accepts: [principal, service(["auth"], "issue")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "Make a token: the account itself, its person owner, an administrator, or auth's own issue (an agent's first token).",
+      "Make a token, shown once: the account itself, its person owner, an administrator (the caller's Account says it is one, 1; GitHub Enterprise's impersonation token, for a person), or auth's own issue (an agent's first token). An organization holds none (422).",
   },
   {
     aspect: "credential",
     method: "DELETE",
     path: "/tokens/:tokenId",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Revoke a token. An agent's: its grant version goes up and reaches its home Tenant (1) before this answers.",
+      "Revoke a token: the account itself, its person owner or an administrator (1). An agent's: its grant version goes up and reaches its home Tenant (1) before this answers.",
   },
   {
     aspect: "credential",
     method: "POST",
     path: "/tokens/:tokenId/rotate",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Rotate a token: a new one in its place, shown once, and the old one and every session it opened end. An agent's: its grant version goes up and is delivered to its home Tenant (1); the new token is answered even if that delivery is queued, and the agent waits (grant-pending) until it lands.",
+      "Rotate a token (the account itself, its person owner or an administrator, 1): a new one in its place, shown once, and the old one and every session it opened end. An agent's: its grant version goes up and is delivered to its home Tenant (1); the new token is answered even if that delivery is queued, and the agent waits (grant-pending) until it lands.",
   },
   {
     aspect: "ratelimit",
@@ -229,28 +229,41 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "tree",
     method: "POST",
     path: "/revoke",
-    accepts: [principal, service(["auth"], "cascade")],
-    subrequests: 1,
+    accepts: [
+      principal,
+      service(FRONTS, "agents"),
+      service(["auth"], "cascade"),
+    ],
+    subrequests: 3,
     summary:
-      "Revoke this account and the agents it made: an agent's grant version reaches its home Tenant (1) before this answers; the `tree/revoke` saga carries the cascade, one child per run.",
+      "Revoke this account and the agents it made: an agent's person owner, an owner of its organization (its Tenant says so, 1) or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. Its credentials end at once; an agent's grant version reaches its home Tenant (1) before this answers. The `tree/step` saga tells the listing (the owner's, or the directory's for a person) and revokes the children, 8 a run.",
   },
   {
     aspect: "tree",
     method: "POST",
     path: "/restore",
-    accepts: [principal],
-    subrequests: 0,
+    accepts: [principal, service(FRONTS, "agents")],
+    subrequests: 3,
     summary:
-      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its creator's chain or an administrator.",
+      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its chain, an owner of its organization (1) or a site administrator (1). Its grant version reaches its home Tenant (1) before this answers; the `tree/step` saga tells its owner's list.",
   },
   {
     aspect: "tree",
     method: "POST",
     path: "/retire",
-    accepts: [principal],
-    subrequests: 2,
+    accepts: [principal, service(FRONTS, "agents")],
+    subrequests: 3,
     summary:
-      "Retire an agent: its creator, a chain member, its person owner or an administrator; an org owner (whichMembers). The `tree/retire` saga hands its repositories back. Its grant version reaches its home Tenant (1) first.",
+      "Retire an agent (202): its person owner, its chain (its creator first), an owner of its organization (1) or an administrator (1). Its credentials end and its grant version reaches its home Tenant (1) first; the `tree/step` saga frees its name, moves its children up to its creator and hands its repositories to its owner.",
+  },
+  {
+    aspect: "tree",
+    method: "POST",
+    path: "/tree/rechain",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 6,
+    summary:
+      "At a child whose creator retired (auth acting for that creator): it moves up to {to, chain}, while its creator is still the caller; a repeat once moved is a no-op (204). Its owner's list hears from its own `tree/step`.",
   },
   {
     aspect: "tree",
@@ -259,6 +272,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary: "Adopt an agent: its owner, or an org owner (whichMembers).",
+  },
+  {
+    aspect: "agents",
+    method: "PUT",
+    path: "/agents/listed",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 1,
+    summary:
+      "At the owner: the agent auth acts for marks its row in the owner's list (revoked or live, retired, its creator) as of its own clock; an older mark changes nothing (the agent's `tree/step` saga). A retirement frees the name, and the directory's (1) first.",
   },
   {
     aspect: "tree",
@@ -287,7 +309,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     ],
     subrequests: 1,
     summary:
-      "The agent's place in its tree, by id: its creator, its chain, retirement, a cascade under way, a stop. Its grant and the roles its chain narrowed only to the near (itself, its chain, its person owner, a site administrator, which is 1).",
+      "The agent's place in its tree, by id: its creator, its chain, its owner, retirement, a cascade under way, a stop. Its grant and the roles its chain narrowed only to the near (itself, its chain, its person owner, a site administrator, which is 1).",
   },
   {
     aspect: "agents",
@@ -321,18 +343,18 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/agents",
     accepts: [principal, service(FRONTS, "agents")],
-    subrequests: 5,
+    subrequests: 6,
     summary:
-      "Create an owned agent: its POST /, its name in the directory's display index (D1), its first token, the creator's child record; and D1's takeIdBlock once per 1,024 agents.",
+      "Create an owned agent: a person's own, or an organization's by one of its owners (its Tenant says, 1), who is its creator. Its POST /, its name in the directory's display index (D1), its first token, the child record at a creator who isn't the owner; and D1's takeIdBlock once per 1,024 agents.",
   },
   {
     aspect: "agents",
     method: "GET",
     path: "/agents",
     accepts: [principal, service(FRONTS, "agents")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "A page of the owner's agents with their session, usage and budget; for an org, whichMembers marks creators who left.",
+      "A page of the owner's agents with their session, usage and budget, to the owner and an organization's members (whichMembers, 1); for an org, whichMembers marks creators who left. ?creator= narrows it to one creator's, and a creator may read its own (an agent its children, a member what they made).",
   },
   {
     aspect: "runner",
@@ -418,7 +440,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 2,
     summary:
-      "Set or clear its goal, with a message (mayRun, an administrator's check 1): an asleep session gets RunnerQueue's wake.",
+      "Set or clear its goal, with a message (mayRun, an administrator's check 1): an asleep session gets RunnerQueue's wake. The agent's Inbox hears it from the agent's queue afterwards (session/line), not here.",
   },
   {
     aspect: "session",
@@ -427,7 +449,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 2,
     summary:
-      "Set or clear its role (mayRun, an administrator's check 1): an asleep session gets RunnerQueue's wake.",
+      "Set or clear its role (mayRun, an administrator's check 1): an asleep session gets RunnerQueue's wake. The agent's Inbox hears it from the agent's queue afterwards (session/line), not here.",
   },
   {
     aspect: "session",
@@ -454,6 +476,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "The agent's current session: the agent itself, its person owner or its chain (an administrator would cost a call, and reads make none).",
+  },
+  {
+    aspect: "session",
+    method: "GET",
+    path: "/session/reach",
+    accepts: [service(FRONTS, "reach")],
+    subrequests: 6,
+    summary:
+      "The agent as a comment box sees it, for a front on a viewer's seal: owner, creator and chain by id, its live session's state and goal, whether its budget is spent, and manage (the viewer is its person or in its chain). The front judges the repository. 404 retired, revoked or no viewer.",
   },
   {
     aspect: "session",
@@ -488,7 +519,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "inbox/wake")],
     subrequests: 6,
     summary:
-      "The wake consumer asks whether these authors may wake the agent, and where its session runs; or which author's chain it must ask for first (GET /tree there), and asks again with it.",
+      "The wake consumer asks whether these authors may wake the agent, and where its session runs; or which author's chain and owner it must ask for first (GET /tree there), and asks again with them. A message wakes it from an author under its root or an agent of its owner.",
   },
   {
     aspect: "session",
@@ -505,7 +536,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "session")],
     subrequests: 0,
     summary:
-      "At the owner: an agent's compact state, from the agent's own queue (session/listed), with the runner its live session is on (RunnerPlacement, which pick counts). An older generation changes nothing.",
+      "At the owner: an agent's compact state, its reported usage and its budget, from the agent's own queue (session/listed), with the runner its live session is on (RunnerPlacement, which pick counts). An older generation changes nothing.",
   },
   {
     aspect: "usage",
@@ -514,7 +545,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 1,
     summary:
-      "The agent itself reports its turns' usage on a session: each turn once (a retry counts once), priced, and spent from its budget. The turn that spends the budget tells its creator's Inbox (1), once.",
+      "The agent itself reports its turns' usage on a session: each turn once (a retry counts once), priced, and spent from its budget. The turn that spends the budget tells its creator's Inbox (1), once. A report that records turns marks the owner's list to hear it (session/listed, from the agent's queue afterwards).",
   },
   {
     aspect: "usage",
@@ -566,7 +597,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "The agent itself allots a child it made a budget out of its headroom (unlimited only when it has no budget): the child's /budget/fund (1), the allotment released when that's refused.",
+      "May a call to Claude go (auth's own for the agent's owner, POST /claude/spend)? `ended` once it was stopped or retired, `spent` when nothing is left of the budget it spends from, its own or one above it (POST /budget/below/ask there, 1, and 1 for each it's passed on to), else `go` and which budget that is. Nothing is held for the call: what it costs is written when it's known.",
   },
   {
     aspect: "budget",
@@ -579,7 +610,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     ],
     subrequests: 2,
     summary:
-      "Fund this agent: its person owner, a person in its chain, an administrator (the caller's Account says it is one, 1), or its creator's allotment (auth `budget`, for the creator). Never itself; an org owner comes with whichMembers. One exhausted until now is told on its own Inbox (1), so its session goes on.",
+      "Fund this agent: its person owner, a person in its chain, an administrator (the caller's Account says it is one, 1), or its creator's allotment (auth `budget`, for the creator). Never itself; an org owner comes with whichMembers. One exhausted until now is told on its own Inbox (1), so its session goes on. The owner's list hears the change from the agent's queue (session/listed).",
   },
   {
     aspect: "budget",
@@ -588,7 +619,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "budget")],
     subrequests: 0,
     summary:
-      "At the budget an agent below spends from (auth `budget`, for that agent): what its calls cost, each entry once however often it's sent.",
+      "At the budget an agent below spends from (auth `budget`, for that agent): what its calls cost, each entry once however often it's sent, or who to ask instead as POST /budget/below/ask answers. With `letGo`, this budget let the call go, and takes its cost though the agent has a share of its own by now. Who hears that it's spent or running low hears it from this account's queue.",
   },
   {
     aspect: "plan",

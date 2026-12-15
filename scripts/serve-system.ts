@@ -1,13 +1,16 @@
 // `pnpm serve:system`: the split system as acceptance:serve will start it at the switch (program
 // design/worker-config.md). Every Worker in config/workers.ts (less the pending ones) in one
-// Miniflare (scripts/system.ts, scripts/workers.ts) on 127.0.0.1:$PORT, the router first, with the
+// Miniflare (scripts/system.ts, scripts/workers.ts) on 127.0.0.1:$PORT, web first, with the
 // native engine standing in for the engine's Container: EngineDomain forwards to it at ENGINE_URL,
 // and it reaches R2 back through the engine Worker's EngineEgress entrypoint on a direct socket
-// (as apps/engine/test/engine-domain.test.ts wires it). Prints a line containing "ready" once the
-// router answers.
+// (as apps/engine/test/engine-domain.test.ts wires it). web takes the port's requests, as it takes
+// the instance's host, and hands git's paths to git; api, mcp and auth take their paths by
+// Miniflare's routes (config/workers.ts localRoutes), which nothing deploys. Prints a line
+// containing "ready" once web answers.
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token), GITHOST_STATE_DIR
-// (default: a fresh temporary directory per run, removed when serve stops).
+// (default: a fresh temporary directory per run, removed when serve stops),
+// GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts).
 //
 // RunnerDomain is still a placeholder, so no runner stands in yet.
 import { type ChildProcess, spawn } from "node:child_process";
@@ -35,9 +38,13 @@ import {
 import { env } from "./env.ts";
 import { RESOURCES } from "../config/all-resources.ts";
 import { LOCAL_ORIGIN } from "../config/resources.ts";
-import { type Role, WORKERS } from "../config/workers.ts";
-import { applyD1Migrations } from "./d1-migrations.ts";
-import { buildSystem, systemProjects, systemRoles } from "./system.ts";
+import type { Role } from "../config/workers.ts";
+import {
+  buildSystem,
+  migrateSystem,
+  systemProjects,
+  systemRoles,
+} from "./system.ts";
 import { startWorkers } from "./workers.ts";
 
 const port = Number(env("PORT") ?? 8787);
@@ -185,7 +192,7 @@ if (stale !== null) {
 }
 log(`built (${since()})`);
 
-// ---- the Workers, router first, and the engine Worker's egress socket ----
+// ---- the Workers, web first, and the engine Worker's egress socket ----
 
 const keys = makeKeys();
 // Every var config fills with the local origin (PUBLIC_ORIGIN, mcp's MCP_ORIGIN) names the origin
@@ -224,6 +231,7 @@ try {
     onLog: (l) => {
       process.stderr.write(`[workers] ${l.replace(/ready/gi, "up")}\n`);
     },
+    count: env("GITHOST_COUNT_SUBREQUESTS") === "1",
   });
 } catch (e) {
   log(`the Workers didn't start: ${String(e)}`);
@@ -233,19 +241,7 @@ log(`Workers up (${since()})`);
 
 // Each D1 a system Worker owns, migrated as a deploy migrates it: a local D1 starts empty.
 try {
-  for (const role of systemRoles()) {
-    const dir = WORKERS.find((w) => w.role === role)?.dir ?? "";
-    for (const d of RESOURCES[role]("local").d1) {
-      const db = await miniflare?.getD1Database(d.binding, `githost-${role}`);
-      if (db === undefined) continue;
-      const applied = await applyD1Migrations(
-        db,
-        join(import.meta.dirname, "..", dir, d.migrationsDir),
-      );
-      if (applied.length > 0)
-        log(`${role}'s ${d.binding}: applied ${applied.join(", ")}`);
-    }
-  }
+  if (miniflare !== undefined) await migrateSystem(miniflare, log);
 } catch (e) {
   log(`migrating the D1 databases failed: ${String(e)}`);
   await shutdown(1);
@@ -314,7 +310,7 @@ await until(
 );
 log(`engine on 127.0.0.1:${String(enginePort)} (${since()})`);
 await until(
-  "the router",
+  "web",
   async () => (await fetch(`http://127.0.0.1:${String(port)}/healthz`)).ok,
 );
 console.log(`githost ready on http://127.0.0.1:${String(port)}`);

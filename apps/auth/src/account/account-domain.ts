@@ -39,6 +39,9 @@ import * as SessionOps from "../session/session-ops.ts";
 import * as SessionSql from "../session/session-sql.ts";
 import * as TranscriptDomain from "../transcript/transcript-domain.ts";
 import * as TranscriptSql from "../transcript/transcript-sql.ts";
+import * as TreeDomain from "../tree/tree-domain.ts";
+import * as TreeSql from "../tree/tree-sql.ts";
+import * as BudgetMoneyOps from "../budget/budget-money-ops.ts";
 import * as BudgetOps from "../budget/budget-ops.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import * as StreamSql from "../stream/stream-sql.ts";
@@ -63,6 +66,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ConnectorSql.migrations,
   ...SessionSql.migrations,
   ...TranscriptSql.migrations,
+  ...TreeSql.migrations,
 ];
 
 const notFound = (): HttpError =>
@@ -212,11 +216,25 @@ class AccountDomain extends DurableObject<Env> {
       case "POST /acceptance/agents":
         return await AgentsDomain.postAcceptanceAgents(access, request);
       case "GET /agents":
-        return AgentsDomain.getAgents(access, url);
+        return await AgentsDomain.getAgents(access, url);
       case "GET /agents/:name":
         return AgentsDomain.getAgent(access, params["name"] ?? "");
       case "GET /tree":
         return await AgentsDomain.getTree(access);
+      case "POST /revoke":
+        return await TreeDomain.postRevoke(access);
+      case "POST /restore":
+        return await TreeDomain.postRestore(access);
+      case "POST /retire":
+        return await TreeDomain.postRetire(access, request);
+      case "POST /tree/rechain":
+        return await TreeDomain.postRechain(access, request);
+      case "POST /tree/children":
+        return await TreeDomain.postChild(access, request);
+      case "DELETE /tree/children/:id":
+        return TreeDomain.deleteChild(access, params["id"] ?? "");
+      case "PUT /agents/listed":
+        return await AgentsDomain.putListed(access, request);
       case "GET /grant":
         return AgentsDomain.getGrant(access);
       case "PUT /grant":
@@ -253,6 +271,8 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postUndo(access, request);
       case "GET /session":
         return SessionDomain.getSession(access);
+      case "GET /session/reach":
+        return SessionDomain.getReach(access);
       case "GET /session/list":
         return SessionDomain.getList(access, url);
       case "GET /session/token":

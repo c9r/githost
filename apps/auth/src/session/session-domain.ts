@@ -64,6 +64,11 @@ function getSession(access: Account.ContextAccess): Response {
   return AccountOps.json(SessionOps.getSession(access));
 }
 
+/** GET /session/reach. */
+async function getReach(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await SessionOps.reachOf(access));
+}
+
 /** GET /session/list?before=&limit=. */
 function getList(access: Account.ContextAccess, url: URL): Response {
   return AccountOps.json(SessionOps.listSessions(access, url.searchParams));
@@ -136,6 +141,7 @@ async function putListed(
 export {
   deleteSession,
   getList,
+  getReach,
   getSession,
   getToken,
   postHeard,

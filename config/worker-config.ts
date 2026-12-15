@@ -15,7 +15,7 @@ import {
 } from "cf/config";
 import { readInstance, type Instance } from "../scripts/selfhost/instance.ts";
 import { RESOURCES } from "./all-resources.ts";
-import type { WorkerResources } from "./resources.ts";
+import { subrequestLimit, type WorkerResources } from "./resources.ts";
 import {
   edgesIn,
   serviceBinding,
@@ -142,10 +142,8 @@ export function workerConfig(
       simple: { limit: l.limit, period: l.period },
     });
   }
-  // Push hooks run in the hooks Worker's Loader, on unless the instance turns them off
-  // (githost.config.jsonc "hooks"). Off, the hooks Worker still answers, with the reason.
-  if (role === "hooks" && instance?.hooks !== false)
-    env.HookLoader = bindings.workerLoader();
+  // Push hooks run in the hooks Worker's Loader, on every instance (lead's call: no switch).
+  if (role === "hooks") env.HookLoader = bindings.workerLoader();
 
   for (const [k, v] of Object.entries(own.vars)) env[k] = bindings.text(v);
   if (production) {
@@ -221,9 +219,8 @@ export function workerConfig(
           triggers.scheduled({ schedule: c.schedule }),
         ),
       ],
-      // The most subrequests its routes and consumers declare (resources.ts `subrequests`).
-      limits:
-        own.subrequests !== undefined ? { subrequests: own.subrequests } : {},
+      // Its worst invocation's declared subrequests (resources.ts `subrequests`), plus the margin.
+      limits: { subrequests: subrequestLimit(own.subrequests) },
       ...(production
         ? {
             ...(host !== undefined

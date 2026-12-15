@@ -6,6 +6,11 @@ import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 
+/** GET /ci/commits/:oid/checks' params: a page, by name (the default) or failing first. */
+interface CheckListParams extends Repo.PageParams {
+  readonly order?: "name" | "state" | undefined;
+}
+
 const pageQuery = (q: Repo.PageParams): string =>
   query({ cursor: q.cursor ?? null, limit: q.limit ?? null });
 
@@ -48,16 +53,37 @@ async function listChecks(
   access: CollabAccess,
   repoId: number,
   oid: Repo.Oid,
-  q: Repo.PageParams,
+  q: CheckListParams,
 ): Promise<Repo.Page<Ci.CheckVal>> {
+  const params = query({
+    cursor: q.cursor ?? null,
+    limit: q.limit ?? null,
+    order: q.order === "state" ? "state" : null,
+  });
   return (
     await callRepo(
       access,
       repoId,
       "GET",
-      "/ci/commits/" + seg(oid) + "/checks" + pageQuery(q),
+      "/ci/commits/" + seg(oid) + "/checks" + params,
     )
   ).json<Repo.Page<Ci.CheckVal>>();
+}
+
+/** `GET /ci/states`: each commit's rolled-up state, in the order asked (at most 100 commits). */
+async function commitStates(
+  access: CollabAccess,
+  repoId: number,
+  oids: readonly Repo.Oid[],
+): Promise<Ci.CommitState[]> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/states?oids=" + oids.map((o) => seg(o)).join(","),
+    )
+  ).json<Ci.CommitState[]>();
 }
 
 /** `POST /ci/statuses/:oid`: a commit status; the newest per context counts. */
@@ -100,12 +126,112 @@ async function combinedStatus(
   ).json<Ci.CombinedStatus>();
 }
 
+/** `GET /ci/workflows`: the repository's workflows, by id. */
+async function listWorkflows(
+  access: CollabAccess,
+  repoId: number,
+  q: Repo.PageParams,
+): Promise<Repo.Page<Ci.WorkflowVal>> {
+  return (
+    await callRepo(access, repoId, "GET", "/ci/workflows" + pageQuery(q))
+  ).json<Repo.Page<Ci.WorkflowVal>>();
+}
+
+/** `GET /ci/workflows/:id`. */
+async function getWorkflow(
+  access: CollabAccess,
+  repoId: number,
+  workflowId: number,
+): Promise<Ci.WorkflowVal> {
+  return (
+    await callRepo(access, repoId, "GET", "/ci/workflows/" + seg(workflowId))
+  ).json<Ci.WorkflowVal>();
+}
+
+/**
+ * `GET /ci/runs`, or `GET /ci/workflows/:id/runs` when `workflowId` is given: runs newest first.
+ * With two filters or more a page may be short and still have a `next`.
+ */
+async function listRuns(
+  access: CollabAccess,
+  repoId: number,
+  q: Ci.RunQuery,
+): Promise<Repo.Page<Ci.RunVal>> {
+  const params = query({
+    branch: q.branch ?? null,
+    event: q.event ?? null,
+    status: q.status ?? null,
+    head: q.headOid ?? null,
+    cursor: q.cursor ?? null,
+    limit: q.limit ?? null,
+  });
+  const path =
+    q.workflowId === undefined
+      ? "/ci/runs"
+      : "/ci/workflows/" + seg(q.workflowId) + "/runs";
+  return (await callRepo(access, repoId, "GET", path + params)).json<
+    Repo.Page<Ci.RunVal>
+  >();
+}
+
+/** `GET /ci/runs/:id`. */
+async function getRun(
+  access: CollabAccess,
+  repoId: number,
+  runId: number,
+): Promise<Ci.RunVal> {
+  return (
+    await callRepo(access, repoId, "GET", "/ci/runs/" + seg(runId))
+  ).json<Ci.RunVal>();
+}
+
+/** `GET /ci/runs/:id/jobs`, or one attempt's (`/attempts/:n/jobs`). */
+async function listJobs(
+  access: CollabAccess,
+  repoId: number,
+  runId: number,
+  q: JobListParams,
+): Promise<Repo.Page<Ci.CheckVal>> {
+  const path =
+    "/ci/runs/" +
+    seg(runId) +
+    (q.attempt === undefined ? "" : "/attempts/" + seg(q.attempt)) +
+    "/jobs";
+  return (await callRepo(access, repoId, "GET", path + pageQuery(q))).json<
+    Repo.Page<Ci.CheckVal>
+  >();
+}
+
+/** `GET /ci/jobs/:id`: one workflow job. */
+async function getJob(
+  access: CollabAccess,
+  repoId: number,
+  jobId: number,
+): Promise<Ci.CheckVal> {
+  return (
+    await callRepo(access, repoId, "GET", "/ci/jobs/" + seg(jobId))
+  ).json<Ci.CheckVal>();
+}
+
+/** A run's jobs: one attempt's, or the latest's when `attempt` is absent. */
+interface JobListParams extends Repo.PageParams {
+  readonly attempt?: number | undefined;
+}
+
+export type { CheckListParams, JobListParams };
 export {
   combinedStatus,
+  commitStates,
   createCheck,
   createStatus,
   getCheck,
+  getJob,
+  getRun,
+  getWorkflow,
   listChecks,
+  listJobs,
+  listRuns,
   listStatuses,
+  listWorkflows,
   updateCheck,
 };

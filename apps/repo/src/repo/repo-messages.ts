@@ -4,7 +4,9 @@
 // body this deploy can't read is a 400 contract error, never a guess.
 import { HttpError } from "@githost/lib/http-error";
 import type * as Queue from "@githost/lib/queue";
+import * as CiActor from "../ci/ci-actor.ts";
 import * as DecisionsActor from "../decisions/decisions-actor.ts";
+import * as RecordActor from "../record/record-actor.ts";
 import * as IssuesActor from "../issues/issues-actor.ts";
 import * as MergeActor from "../merge/merge-actor.ts";
 import * as MergeQueueActor from "../merge-queue/merge-queue-actor.ts";
@@ -30,7 +32,9 @@ type RepoDomainMessage =
   | MergeActor.Message
   | MergeQueueActor.Message
   | DecisionsActor.Message
-  | ProtectionActor.Message;
+  | RecordActor.Message
+  | ProtectionActor.Message
+  | CiActor.Message;
 
 async function receiveRepoDomainMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -65,11 +69,15 @@ async function receiveRepoDomainMessage(
       );
     case "decisions":
       return DecisionsActor.receive(access, message as DecisionsActor.Message);
+    case "record":
+      return RecordActor.receive(access, message as RecordActor.Message);
     case "protection":
       return ProtectionActor.receive(
         access,
         message as ProtectionActor.Message,
       );
+    case "ci":
+      return CiActor.receive(access, message as CiActor.Message);
     default:
       throw new Error("Unknown actor-queue prefix: " + message.type);
   }
@@ -85,8 +93,10 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...MergeActor.policies,
   ...MergeQueueActor.policies,
   ...DecisionsActor.policies,
+  ...RecordActor.policies,
   ...PacksActor.policies,
   ...ProtectionActor.policies,
+  ...CiActor.policies,
 };
 
 const contract = (message: string): never => {

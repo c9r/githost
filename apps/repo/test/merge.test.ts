@@ -576,7 +576,8 @@ describe("merge: the one door for ref writes", () => {
       );
       return queued(access).map((m) => m.type);
     });
-    expect(out).toEqual(["merge/base"]);
+    // The record pass is armed by any branch's move; the merge-queue ref arms nothing.
+    expect(out).toEqual(["record/compute", "merge/base"]);
   });
 });
 

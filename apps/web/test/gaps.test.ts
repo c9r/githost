@@ -21,6 +21,13 @@ const CEILING: readonly string[] = [
   "recent-pushes",
   "issue-files",
   "assignable",
+  // Added with platform-lead's approval (2026-12-14), for web-home's pages.
+  "issue-search",
+  "code-search",
+  "search-ranking",
+  "recent-repos",
+  "cross-repo-titles",
+  "milestone-search",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");

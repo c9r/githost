@@ -114,6 +114,27 @@ export function workerOptions(
   };
 }
 
+/**
+ * `o` taking `routes` on Miniflare's entry: Miniflare matches its Workers' fetch triggers there, as
+ * Cloudflare matches routes on a zone, and sends what none takes to the first Worker.
+ */
+function withRoutes(
+  o: WorkerOptions,
+  routes: readonly string[],
+): WorkerOptions {
+  if (routes.length === 0) return o;
+  return {
+    ...o,
+    config: {
+      ...o.config,
+      triggers: [
+        ...(o.config.triggers ?? []),
+        ...routes.map((pattern) => ({ type: "fetch" as const, pattern })),
+      ],
+    },
+  };
+}
+
 export interface Project {
   /** The app's directory: its Build Output is <dir>/.cloudflare/output/v1. */
   dir: string;
@@ -121,6 +142,8 @@ export interface Project {
   text: Record<string, string>;
   /** Miniflare's local-only settings for it: a direct socket to a named entrypoint, say. */
   dev?: WorkerOptions["dev"] | undefined;
+  /** The paths it takes on Miniflare's one entry (Miniflare's route patterns); the first takes the rest. */
+  routes?: readonly string[] | undefined;
 }
 
 /**
@@ -133,22 +156,33 @@ export async function startWorkers({
   port,
   persist,
   onLog,
+  count = false,
 }: {
   workers: readonly (Project | WorkerOptions)[];
   port: number;
   persist: string;
   onLog: (line: string) => void;
+  /**
+   * Record every invocation and every subrequest it makes: workerd's own trace, each call a span
+   * under the invocation that made it, kept by Miniflare's collector and read back by SQL at
+   * COUNT_QUERY on the serve's port (tests/system/subrequests.ts holds each to its route's bound).
+   * For tests: the query answers anyone who reaches the port.
+   */
+  count?: boolean | undefined;
 }): Promise<Miniflare> {
   const options = await Promise.all(
     workers.map(async (w) =>
       "dir" in w
-        ? {
-            ...workerOptions(
-              (await readBuildOutput(w.dir)).workers.default,
-              w.text,
-            ),
-            ...(w.dev !== undefined ? { dev: w.dev } : {}),
-          }
+        ? withRoutes(
+            {
+              ...workerOptions(
+                (await readBuildOutput(w.dir)).workers.default,
+                w.text,
+              ),
+              ...(w.dev !== undefined ? { dev: w.dev } : {}),
+            },
+            w.routes ?? [],
+          )
         : w,
     ),
   );
@@ -164,10 +198,15 @@ export async function startWorkers({
     // Nothing reads Miniflare's per-request lines; the Workers' own console output still comes through.
     logRequests: false,
     log: new LineLog(onLog),
+    ...(count ? { unsafeObservability: true, unsafeLocalExplorer: true } : {}),
   });
   await mf.ready;
   return mf;
 }
+
+/** Where a counting serve answers SQL over its trace (Miniflare's local explorer): POST {sql, params}. */
+export const COUNT_QUERY =
+  "/cdn-cgi/local/explorer/api/local/observability/query";
 
 /** Miniflare's log, one line at a time to `onLog`. */
 class LineLog extends Log {

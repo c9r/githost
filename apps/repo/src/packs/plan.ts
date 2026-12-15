@@ -92,5 +92,106 @@ function objectsOf(packs: readonly PacksSql.Val[]): number {
   return packs.reduce((n, p) => n + p.objects, 0);
 }
 
+/**
+ * Default merge cap (R_max): the most pack bytes one repack merges. The engine copies a merge one
+ * entry at a time (main.rs repack, chunk_size 1), so its memory is about the largest object, not
+ * the merge (program notebooks/engine-ceiling.md: +63 MiB for a 453 MB merge of 48 MiB blobs,
+ * where 50-entry chunks held 1.8x the merge). What the cap bounds is the engine's disk and a
+ * repack's time: a merge's inputs and its one output (streamed into the indexer, main.rs
+ * store_counts) are both on the container's disk while it runs, beside the repository's other
+ * packs. Each engine class holds repositories small enough that their packs, a merge and a clone
+ * fit its disk at once (engine-size.ts).
+ */
+const REPACK_MAX_BYTES = 4 * 2 ** 30;
+
+/**
+ * Geometric repack plan (the gateway's packstore.ts, as is): the indexes of the packs to merge into
+ * one (oldest first), or null if no repack is due. `packs` is the live list, oldest first.
+ *
+ * A pack over half the merge cap `rMax` is frozen: it never merges again, so no repack reads
+ * more than `rMax` bytes and any two unfrozen packs fit in one merge. The plan looks only at
+ * the unfrozen packs, wherever they sit among frozen ones (a merge is any set of live packs;
+ * its output is appended). A repack is due when there are more unfrozen packs than their
+ * share of MAX_STREAM_PACKS (what frozen packs leave, but at least half, so frozen packs never
+ * make every push repack), or an unfrozen pack overlaps earlier ones (duplicates > 0). Over
+ * the unfrozen packs, the merged suffix is the smallest that brings them within their share
+ * and takes in every overlapping one; it is shrunk from its old end until it fits under `rMax`,
+ * then grown while each kept pack is under twice the size of everything after it and the merge
+ * still fits (as `git repack --geometric=2`). With no cap (rMax = Infinity) nothing is frozen,
+ * and this is the uncapped geometric plan.
+ *
+ * Frozen packs count toward MAX_STREAM_PACKS: past it, full clones go to the engine instead of
+ * streaming from R2. That happens from MAX_STREAM_PACKS / 2 + 1 frozen packs (the unfrozen packs
+ * keep a share of at least half), a repository of more than (MAX_STREAM_PACKS / 2 + 1) × rMax / 2
+ * bytes: 10 GiB at the default. No repack collects unreachable objects, frozen or not: a merge
+ * copies every object of the packs it merges except those a kept pack holds (main.rs repack), so
+ * it drops duplicates only. The frozen-pack rewrite (reclaim) collects them.
+ */
+function repackPlan(
+  packs: readonly { bytes: number; duplicates: number }[],
+  max = MAX_STREAM_PACKS,
+  rMax = Infinity,
+): number[] | null {
+  const kept = packs.flatMap((p, i) => (p.bytes > rMax / 2 ? [] : [{ p, i }]));
+  const idx = kept.map((k) => k.i);
+  const u = kept.map((k) => k.p);
+  const n = u.length;
+  /** The kept pack at `i`: the loops below stay within [0, n). */
+  const at = (i: number) => {
+    const p = u[i];
+    if (p === undefined) throw new Error(`repackPlan: no pack at ${i} of ${n}`);
+    return p;
+  };
+  const share = Math.max(max - (packs.length - n), Math.ceil(max / 2));
+  const firstDup = u.findIndex((p) => p.duplicates > 0);
+  if (n <= share && firstDup < 0) return null;
+  let from = Math.min(n - 1, share - 1, firstDup < 0 ? n : firstDup);
+  let tail = u.slice(from).reduce((a, p) => a + p.bytes, 0);
+  while (tail > rMax && from < n - 1) tail -= at(from++).bytes;
+  while (
+    from > 0 &&
+    at(from - 1).bytes < 2 * tail &&
+    tail + at(from - 1).bytes <= rMax
+  ) {
+    from--;
+    tail += at(from).bytes;
+  }
+  // Merging one pack only helps if it overlaps earlier packs.
+  if (n - from < 2 && at(from).duplicates === 0) return null;
+  return idx.slice(from);
+}
+
+/**
+ * The cut of a repack's output (the gateway's fetch/plan.ts): the merged packs' bottoms, less the
+ * heads among them, and their heads. Only when nothing is dropped from the merge (no live pack
+ * holds duplicates, so no object of the merge is in a kept pack) and every merged pack has a cut;
+ * else none.
+ */
+function mergedCut(
+  packs: readonly PacksSql.Val[],
+  merge: ReadonlySet<string>,
+): PacksSql.Cut | null {
+  if (packs.some((p) => p.duplicates > 0)) return null;
+  const cuts: PacksSql.Cut[] = [];
+  for (const p of packs) {
+    if (!merge.has(p.key)) continue;
+    if (p.cut === null) return null;
+    cuts.push(p.cut);
+  }
+  const heads = new Set(cuts.flatMap((c) => c.heads));
+  const bottom = new Set(
+    cuts.flatMap((c) => c.bottom).filter((b) => !heads.has(b)),
+  );
+  return { bottom: [...bottom], heads: [...heads] };
+}
+
 export type { StreamPlan };
-export { MAX_STREAM_PACKS, objectsOf, planClone, planStream };
+export {
+  MAX_STREAM_PACKS,
+  REPACK_MAX_BYTES,
+  mergedCut,
+  objectsOf,
+  planClone,
+  planStream,
+  repackPlan,
+};

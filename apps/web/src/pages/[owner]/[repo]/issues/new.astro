@@ -80,7 +80,9 @@ const data = await load(Astro, () =>
 if (data instanceof Response) return data;
 const labels = { items: data[0].items.map(labelOf), next: data[0].next };
 const milestones = { items: data[1].items.map(milestoneOf), next: data[1].next };
-const people = gap<{ items: User[]; next: string | null }>("assignable", { items: [], next: null });
+// Until the assignable read is served, no one is listed and the field takes logins typed, so an
+// issue can still be assigned as it opens.
+const people = gap<{ items: User[]; next: string | null }>("assignable", { items: [], next: "" });
 // Each choice is its first 100. Past that it's a field to type in, the first 100 as suggestions:
 // what isn't listed can still be named, and the API says if a name is wrong.
 const moreLabels = labels !== undefined && labels.next !== null;
@@ -97,7 +99,7 @@ const places = record === null ? [] : [{ path: "", label: `${rootName}, the root
 if (values.project !== "" && !places.some((p) => p.path === values.project)) places.push({ path: values.project, label: values.project });
 const body = values.body !== "" || Astro.request.method === "POST" ? values.body : DONE_WHEN;
 ---
-<Layout title={`New issue · ${name}`} repo={{ name, tab: "issues", detail: repo }}>
+<Layout title={`New issue · ${name}`} repo={{ name, tab: "issues", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg narrow-form">
     <PageHeader title="New issue" description={files ? "An issue file in a project's issue folder, so people and agents read it on the board and in git alike." : "Describe the problem or the request. Users and agents read the same page."} />
     {error && <Flash variant="danger" title="Not opened." focus>{error}</Flash>}
