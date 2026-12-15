@@ -195,7 +195,10 @@ void describe("accounts' writes", () => {
     const block = await takeIdBlock(w, owner);
     assert.ok(block !== undefined);
     const scout = block.first;
-    await putAgent(w, { id: scout, ownerId: owner, name: "Scout" });
+    assert.deepEqual(
+      await putAgent(w, { id: scout, ownerId: owner, name: "Scout" }),
+      { id: scout, ownerId: owner, name: "Scout" },
+    );
     // A retried create writes the same row again.
     await putAgent(w, { id: scout, ownerId: owner, name: "Scout" });
     await putAgent(w, { id: scout + 1, ownerId: owner, name: "helper" });
