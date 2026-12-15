@@ -198,10 +198,10 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "POST",
     path: "/reach/teams/which",
-    accepts: [service(["repo"], "teams")],
+    accepts: [service(["repo", "auth"], "teams")],
     subrequests: 0,
     summary:
-      "{slugs ≤100} to {teams: [{slug, teamId}]}, the ones this org has (Repo's code owners). 422 too-many-slugs, never truncated.",
+      "{slugs ≤100} to {teams: [{slug, teamId}]}, the ones this org has (Repo's code owners; auth naming an org's agent). 422 too-many-slugs, never truncated.",
   },
   {
     aspect: "reach",

@@ -477,6 +477,40 @@ async function createAcceptanceAgent(
 }
 
 /** Make an owned agent of this owner, made by `creatorId`, with its grant and its first token. */
+/**
+ * An organization's teams and agents share one set of names (`@acme/x` is one or the other), so an
+ * agent doesn't take a team's slug (its Tenant says, 1), as main: else the agent's approval would
+ * satisfy the team's code-owner review.
+ */
+async function requireNoTeam(
+  access: Account.ContextAccess,
+  name: string,
+): Promise<void> {
+  const { context } = access;
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "teams",
+    aud: ["repo"],
+    acting: { for: context.entity.accountId },
+    rid: access.rid,
+  });
+  const { teams } = await TenantClient.teamsWhich(
+    { TenantDomain: context.env.TenantDomain, token },
+    { tenantId: context.entity.accountId },
+    { slugs: [name.toLowerCase()] },
+  );
+  if (teams.length > 0)
+    throw new HttpError({
+      status: 422,
+      type: "already_exists",
+      message:
+        context.entity.login +
+        "/" +
+        name +
+        " is a team: teams and agents share an organization's names",
+    });
+}
+
 async function makeOwned(
   access: Account.ContextAccess,
   body: Agents.CreateBody,
@@ -496,7 +530,16 @@ async function makeOwned(
   if (held === undefined) {
     if (AgentsSql.selectLiveCount(context.sql) >= Agents.MAX_AGENTS)
       throw invalid("An owner has at most " + Agents.MAX_AGENTS + " agents");
+    if (AgentsSql.retiredNameHeld(context.sql, body.name))
+      throw new HttpError({
+        status: 422,
+        type: "already_exists",
+        message:
+          login +
+          " was a retired agent's name: a name isn't given to another agent",
+      });
     PlanOps.requireAgentRoom(context);
+    if (owner.type === "Organization") await requireNoTeam(access, body.name);
     const accountId = await nextId(context);
     // After the await: the name may have been taken meanwhile.
     if (AgentsSql.selectLiveByName(context.sql, body.name) !== undefined)
