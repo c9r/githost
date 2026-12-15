@@ -9,16 +9,23 @@
 // whose start answered with an error after the engine took it, can leave those, and nothing else
 // would ever delete them.
 //
+// Code search's index builds are the same: a build stores its new segments (`search/<repo>/<name>.seg`)
+// before its report names them, and a build whose report never came leaves them in no manifest.
+//
 // So each job start marks a pass due (noteWriter) two ages on, when what it stored is past the age:
 // packs/orphans then lists one page (≤ 1,000 keys) a step, one subrequest (EngineService list),
-// pages on at once, and ends at the last page. A job started while a pass was due marks the next, so
-// a busy repository lists its packs once per two ages at most.
+// pages on at once, and ends at the last page; then the same over the search segments (the
+// `orphans-search` mark, its own cursor). A job started while a pass was due marks the next, so a
+// busy repository lists its packs and segments once per two ages at most. A segment is named by the
+// manifest or a garbage row; a build still running can't own one past the age, since the age is
+// well past a job's deadline and its swap follows its report at once.
 import type { ListPage } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { storageKey } from "../git/git-fetch.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as SearchSql from "../search/search-sql.ts";
 import * as PacksSql from "./packs-sql.ts";
 
 /**
@@ -68,6 +75,17 @@ function isPackOf(repo: string, key: string): boolean {
   );
 }
 
+/** A code search segment's key under `repo`'s prefix, as an index build stores one. */
+function isSegmentOf(repo: string, key: string): boolean {
+  const own = `search/${repo}/`;
+  return (
+    key.startsWith(own) && /^[A-Za-z0-9-]+\.seg$/.test(key.slice(own.length))
+  );
+}
+
+/** The mark the pass over the search segments keeps while it runs, with its own cursor. */
+const SEARCH = "orphans-search";
+
 /** packs/orphans: one page of the sweep. Never throws: a failed list is tried again later. */
 async function sweep(context: Repo.Context): Promise<void> {
   const { sql } = context;
@@ -78,15 +96,23 @@ async function sweep(context: Repo.Context): Promise<void> {
     // A deleted repository's purge removes its whole prefix.
     if (context.entity.state !== "live") {
       PacksSql.clearWork(sql, "orphans");
+      PacksSql.clearWork(sql, SEARCH);
       return undefined;
     }
-    return { from: PacksSql.selectWorkCursor(sql, "orphans") };
+    const searching = PacksSql.selectWork(sql, SEARCH) !== undefined;
+    return {
+      searching,
+      from: PacksSql.selectWorkCursor(sql, searching ? SEARCH : "orphans"),
+    };
   });
   if (step === undefined) return;
+  const { searching } = step;
   const repo = storageKey(context.entity.repoId);
   let page: ListPage;
   try {
-    page = await context.ports.engine.listPacks(repo, step.from);
+    page = searching
+      ? await context.ports.engine.listPacks(repo, step.from, "search")
+      : await context.ports.engine.listPacks(repo, step.from);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.warn(`packs: ${repo} orphan sweep failed: ${message}`);
@@ -102,10 +128,18 @@ async function sweep(context: Repo.Context): Promise<void> {
     // The rewrite to collect again keeps its key and its extras so far, stored, for its next start.
     const collect = PacksSql.selectCollect(sql);
     const kept = new Set(
-      collect === undefined ? [] : [collect.key, ...collect.extras],
+      searching
+        ? SearchSql.select(sql).segments.map((x) => x.key)
+        : collect === undefined
+          ? []
+          : [collect.key, ...collect.extras],
     );
     const aged = objects
-      .filter((o) => o.uploaded < old && isPackOf(repo, o.key))
+      .filter(
+        (o) =>
+          o.uploaded < old &&
+          (searching ? isSegmentOf(repo, o.key) : isPackOf(repo, o.key)),
+      )
       .map((o) => o.key)
       .filter((k) => !kept.has(k));
     const named = PacksSql.selectNamed(sql, aged);
@@ -115,20 +149,31 @@ async function sweep(context: Repo.Context): Promise<void> {
       PacksSql.insertGarbage(
         sql,
         k,
-        "an orphan: stored, never listed",
+        searching
+          ? "an orphan: a segment no manifest names"
+          : "an orphan: stored, never listed",
         at - PacksSql.COLLECT_GRACE_MS,
       );
     if (orphans.length > 0)
       console.log(
-        `packs: ${repo} orphan sweep: ${String(orphans.length)} unlisted packs to collect (${orphans.slice(0, 3).join(", ")}${orphans.length > 3 ? ", …" : ""})`,
+        `packs: ${repo} orphan sweep: ${String(orphans.length)} unlisted ${searching ? "segments" : "packs"} to collect (${orphans.slice(0, 3).join(", ")}${orphans.length > 3 ? ", …" : ""})`,
       );
     if (next !== null) {
-      PacksSql.setWorkCursor(sql, "orphans", next);
+      PacksSql.setWorkCursor(sql, searching ? SEARCH : "orphans", next);
+      armAt(sql, at);
+      return;
+    }
+    if (!searching) {
+      // The packs are done: the search segments next, from their first page.
+      PacksSql.setWorkCursor(sql, "orphans", null);
+      PacksSql.setWork(sql, SEARCH, at);
+      PacksSql.setWorkCursor(sql, SEARCH, null);
       armAt(sql, at);
       return;
     }
     // The pass is done. A job started since it was marked may have stored a pack too young for it.
-    PacksSql.setWorkCursor(sql, "orphans", null);
+    PacksSql.clearWork(sql, SEARCH);
+    PacksSql.setWorkCursor(sql, SEARCH, null);
     const last = PacksSql.selectWork(sql, "orphans-last");
     PacksSql.clearWork(sql, "orphans-last");
     if (last !== undefined) armAt(sql, last + 2 * ORPHAN_AGE_MS);
