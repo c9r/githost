@@ -35,6 +35,8 @@
     "./repo-service-client": "./src/repo/repo-service-client.ts",
     "./runner-queue": "./src/runner-queue/index.ts",
     "./tenant": "./src/tenant/index.ts",
+    "./watches": "./src/watches/watches.ts",
+    "./watches-client": "./src/watches/watches-client.ts",
     "./fixtures/packs/*": "./test/fixtures/packs/*"
   },
   "scripts": {
