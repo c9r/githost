@@ -143,7 +143,7 @@ const MAX_ROLES_REPOS = 20;
 interface BulkAccessBody {
   readonly grants: readonly {
     readonly id: number;
-    readonly role: "write" | "read";
+    readonly role: "admin" | "write" | "read";
   }[];
 }
 

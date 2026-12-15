@@ -108,9 +108,12 @@ void describe("editRepo and deleteRepo", () => {
       description: "",
       private: true,
       default_branch: "main",
+      allow_auto_merge: true,
+      delete_branch_on_merge: false,
     });
     assert.equal(a.repository.id, WEB);
     assert.deepEqual(collabCalls.at(-1)?.body, {
+      settings: { allowAutoMerge: true, deleteBranchOnMerge: false },
       description: null,
       visibility: "private",
       defaultBranch: "main",
@@ -125,7 +128,8 @@ void describe("editRepo and deleteRepo", () => {
   void it("refuses a field githost doesn't take, a long description, a bad visibility 422, a stranger 401, before any call", async () => {
     const { deps, counts } = world(mona);
     for (const b of [
-      { has_wiki: false },
+      { security_and_analysis: {} },
+      { allow_auto_merge: "yes" },
       { description: "x".repeat(351) },
       { visibility: "internal" },
       { private: "yes" },

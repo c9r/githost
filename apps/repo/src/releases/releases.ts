@@ -30,7 +30,7 @@ interface ReleaseDef extends ReleaseRef {
 
 interface ReleaseVal extends ReleaseDef, Repo.Versioned {
   readonly author: Repo.Actor;
-  /** Its uploaded assets, by id, at most LISTED_ASSETS. */
+  /** Its uploaded assets, by id, at most LISTED_ASSETS; to a caller who may write, its uploading ones too. */
   readonly assets: readonly AssetVal[];
   readonly createdAt: Repo.Millis;
   /** Null for a draft. */

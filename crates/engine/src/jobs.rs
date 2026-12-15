@@ -1,5 +1,5 @@
 //! Container jobs collected by id (EngineDomain's alarm; rev-engine's E2). A call to a job's route
-//! (`scan`, `rewrite`, `repack`, `search/index`) carrying `x-githost-job: <id>` starts it on a thread
+//! (`scan`, `rewrite`, `repack`, `check`, `search/index`) carrying `x-githost-job: <id>` starts it on a thread
 //! of its own and is answered 202 at once; `POST /repos/<repo>/job {"id"}` then answers 202 while it
 //! runs, its route's own status and answer once it has ended (as often as it's asked: a caller that
 //! died between the answer and its record asks again), and 404 for an id this process never ran, as

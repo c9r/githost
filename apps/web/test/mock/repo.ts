@@ -268,15 +268,44 @@ function code(action: string, p: Record<string, unknown>): Response {
             : [],
       });
     // A pull request's commits, oldest first: the stand-in's two newest, whatever the range.
-    case "compare":
+    // Two refs compared, as the engine answers: a ref against itself is identical; anything else
+    // is the stand-in's two newest commits ahead, oldest first, and the one changed file. `far` is
+    // past the engine's walk caps. A pull request's commits (no base or head) are the same two.
+    case "compare": {
+      if (p.base === undefined || p.head === undefined)
+        return answered({
+          totalCommits: 2,
+          page: Number(p.page ?? 1),
+          commits: commits.slice(0, 2).reverse(),
+          files: pullDiff,
+          filesTruncated: false,
+          totalFiles: 1,
+        });
+      const text = (r: unknown) => (typeof r === "string" ? r : "");
+      const short = (r: unknown) =>
+        text(r).replace(/^refs\/(heads|tags)\//, "");
+      if (short(p.head) === "far")
+        return failed(422, "Timeout: the merge base is too far to find");
+      const same = short(p.base) === short(p.head);
       return answered({
-        totalCommits: 2,
+        base: oid(0xa0),
+        head: same ? oid(0xa0) : oid(0xa1),
+        baseRef: text(p.base),
+        headRef: text(p.head),
+        mergeBase: oid(0xa0),
+        status: same ? "identical" : "ahead",
+        aheadBy: same ? 0 : 2,
+        behindBy: 0,
+        countsCapped: false,
+        totalCommits: same ? 0 : 2,
         page: Number(p.page ?? 1),
-        commits: commits.slice(0, 2).reverse(),
-        files: pullDiff,
+        perPage: Number(p.perPage ?? 250),
+        commits: same ? [] : commits.slice(0, 2).reverse(),
+        files: same ? [] : pullDiff,
         filesTruncated: false,
-        totalFiles: 1,
+        totalFiles: same ? 0 : 1,
       });
+    }
     // A pull request's changed files, a page at a time, as diff answers them.
     case "diff":
       return answered({
@@ -3404,16 +3433,65 @@ export class RepoDomain {
         next: null,
       });
     }
+    // A pull request opened: 201 as #8, refused as repo refuses one already open for its branches
+    // (#3's agents/builder-1/csv into main) or a branch that isn't there.
+    if (request.method === "POST" && url.pathname === "/pulls") {
+      const b = (await request.json()) as {
+        title: string;
+        head: { ref: string };
+        base: { ref: string };
+        draft?: boolean;
+      };
+      const open = pulls.some(
+        (x) =>
+          x.issue.state === "open" &&
+          x.head.ref === b.head.ref &&
+          x.base.ref === b.base.ref,
+      );
+      if (open)
+        return json(
+          {
+            type: "validation",
+            message: `a pull request already exists for ${b.head.ref}`,
+          },
+          422,
+        );
+      if (
+        ![...refs, ...topics].some((r) => r.name === `refs/heads/${b.head.ref}`)
+      )
+        return json(
+          {
+            type: "validation",
+            message: `head branch ${b.head.ref} doesn't exist`,
+          },
+          422,
+        );
+      return json(
+        pull(8, b.title, ADA, {
+          head: b.head.ref,
+          draft: b.draft === true,
+          at: now,
+        }),
+        201,
+      );
+    }
     // Each listed pull with its place in its base's queue: #2 is first in main's (as /merge-queue says).
+    // Asked by head and base (compare's open pull request for its branches), only those.
     if (url.pathname === "/pulls")
       return listed(
-        pulls.map((p) => ({
-          ...p,
-          queue:
-            p.number === 2
-              ? { position: 1, state: "queued", enqueuedAt: now - H }
-              : null,
-        })),
+        pulls
+          .filter(
+            (p) =>
+              (url.searchParams.get("head_ref") ?? p.head.ref) === p.head.ref &&
+              (url.searchParams.get("base") ?? p.base.ref) === p.base.ref,
+          )
+          .map((p) => ({
+            ...p,
+            queue:
+              p.number === 2
+                ? { position: 1, state: "queued", enqueuedAt: now - H }
+                : null,
+          })),
         (p) => p.issue.state,
         url.searchParams.get("state"),
       );
@@ -3564,7 +3642,10 @@ const atlasKept = () => ({
   kind: "user",
 });
 
-/** atlas's releases (repo's Releases.Val): v0.1 published with an asset, v0.2 a draft. */
+/**
+ * atlas's releases (repo's Releases.Val): v0.1 published with an asset, v0.2 a draft with one
+ * still uploading (repo answers both only to a writer).
+ */
 const atlasRelease01 = {
   releaseId: 1,
   repoId: 7,
@@ -3602,7 +3683,16 @@ const atlasRelease02 = {
   name: null,
   body: null,
   draft: true,
-  assets: [],
+  assets: [
+    {
+      ...atlasRelease01.assets[0]!,
+      assetId: 6,
+      releaseId: 2,
+      name: "atlas-0.2.tar.gz",
+      bytes: 2048,
+      state: "uploading",
+    },
+  ],
   createdAt: Date.UTC(2026, 11, 10),
   publishedAt: null,
 };
@@ -3984,7 +4074,8 @@ const TENANTS: Record<
     return undefined;
   },
   t101: (method, url) => {
-    // ada's agents' counts and latest acts: builder-1 in 2 repositories, active an hour ago.
+    // ada's agents' counts and latest acts: builder-1 in 2 repositories, active an hour ago; of
+    // them, her notes (which it writes) are hers, named, with more past the first.
     if (method === "GET" && url.pathname === "/feed/agents")
       return json({
         agents: [
@@ -3994,6 +4085,8 @@ const TENANTS: Record<
             lastAt: now - H,
             lastPushAt: now - 2 * H,
             repos: 2,
+            shared: [{ repoId: 10, name: "ada/notes", role: "writer" }],
+            sharedMore: true,
           },
         ],
       });

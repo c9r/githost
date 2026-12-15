@@ -256,8 +256,18 @@ function disarmPrune(sql: SqlStorage): void {
   sql.exec("DELETE FROM ci_prune_armed WHERE id = 1");
 }
 
+/** Live part `seq` of job `jobId` uploaded: its log_parts at least one past it. */
+function notePart(sql: SqlStorage, jobId: number, seq: number): void {
+  sql.exec(
+    "UPDATE ci_checks SET log_parts = max(log_parts, ?) WHERE check_id = ? AND kind = 'job'",
+    seq + 1,
+    jobId,
+  );
+}
+
 export type { ExpiredLogRow, ExpiredZipRow, LogsZipMark, ZipJobRow };
 export {
+  notePart,
   armPrune,
   deleteZips,
   disarmPrune,

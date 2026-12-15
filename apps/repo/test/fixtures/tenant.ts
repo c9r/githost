@@ -449,6 +449,8 @@ const TENANT_FIXTURES = {
           lastAt: null,
           lastPushAt: null,
           repos: 0,
+          shared: [],
+          sharedMore: false,
         },
       ],
     },

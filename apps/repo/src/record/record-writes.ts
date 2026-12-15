@@ -538,12 +538,14 @@ async function promote(
 }
 
 /**
- * POST and PATCH /record/board/columns: a board's columns changed in one commit as the caller,
- * its schema file's state values. The project's own file is rewritten when it reads one; otherwise
- * a new schema.yaml in its issue folder, from the schema that applies. A rename also moves each
- * issue file in the old column that the same schema governs (at most COLUMN_MOVES, among the
- * board's capped read: past either, it's git's to do). Every file is committed against the blob
- * read, so a change meanwhile is a 409.
+ * POST, PATCH and DELETE /record/board/columns: a board's columns changed in one commit as the
+ * caller, its schema file's state values and their looks. The project's own file is rewritten when
+ * it reads one; otherwise a new schema.yaml in its issue folder, from the schema that applies. A
+ * rename also moves each issue file in the old column that the same schema governs (at most
+ * COLUMN_MOVES, among the board's capped read: past either, it's git's to do); an edit sets the
+ * column's color, description and limit (x-githost.columns); a delete takes only an empty column,
+ * on no branch, and never the last, which closes (main's changeColumns). Every file is committed
+ * against the tip read, so a change meanwhile is a 409.
  */
 async function changeColumns(
   access: Repo.ContextAccess,
@@ -595,7 +597,49 @@ async function changeColumns(
     readonly project: string;
     readonly branch: string | null;
   }[] = [];
-  if ("add" in change) {
+  // The issue files in column `value` that this schema governs, on any branch: a project below with
+  // a schema file of its own keeps its own columns.
+  const inColumn = (value: string) => {
+    const found = RecordBoard.columnIssues(sql, project, schema.state.key, value);
+    const governs = new Map<string, boolean>();
+    return {
+      truncated: found.truncated,
+      issues: found.issues.filter((f) => {
+        let g = governs.get(f.project);
+        if (g === undefined) {
+          g =
+            f.project === project ||
+            RecordSchema.effectiveSchema(sql, f.project, folder).source ===
+              schema.source;
+          governs.set(f.project, g);
+        }
+        return g;
+      }),
+    };
+  };
+  const renamed =
+    "from" in change && change.to !== null && change.to !== change.from
+      ? { from: change.from, to: change.to }
+      : undefined;
+  if ("remove" in change) {
+    const v = change.remove;
+    if (!values.includes(v)) fail(404, "not-found", `no column ${v}`);
+    if (v === values.at(-1))
+      fail(
+        422,
+        "validation",
+        `${v} is the closed column: the last one closes an issue, so it can't be deleted. Add another after it first`,
+      );
+    const found = inColumn(v);
+    const n = found.issues.length;
+    if (n > 0 || found.truncated)
+      fail(
+        422,
+        "validation",
+        `${found.truncated ? `more than ${String(n)} issues are` : n === 1 ? "an issue is" : `${String(n)} issues are`} in ${v}: move ${n === 1 && !found.truncated ? "it" : "them"} to another column first`,
+      );
+    next = values.filter((x) => x !== v);
+  } else if ("add" in change) {
     if (values.includes(change.add))
       fail(422, "validation", `${change.add} is already a column`);
     // Before the closed one by default: the last value closes an issue, and stays last.
@@ -610,36 +654,24 @@ async function changeColumns(
         `no column ${change.before ?? ""} to put it before`,
       );
     next = [...values.slice(0, at), change.add, ...values.slice(at)];
-  } else {
+  } else if (renamed === undefined) {
+    // An edit of the column's details alone: the values stay.
     if (!values.includes(change.from))
       fail(404, "not-found", `no column ${change.from}`);
-    if (values.includes(change.to))
-      fail(422, "validation", `${change.to} is already a column`);
-    const found = RecordBoard.columnIssues(
-      sql,
-      project,
-      schema.state.key,
-      change.from,
-    );
+    next = [...values];
+  } else {
+    if (!values.includes(renamed.from))
+      fail(404, "not-found", `no column ${renamed.from}`);
+    if (values.includes(renamed.to))
+      fail(422, "validation", `${renamed.to} is already a column`);
+    const found = inColumn(renamed.from);
     if (found.truncated)
       fail(
         422,
         "validation",
-        `${project === "" ? "the root" : project} has more issue files than a board reads: rename ${change.from} with git`,
+        `${project === "" ? "the root" : project} has more issue files than a board reads: rename ${renamed.from} with git`,
       );
-    // Only the issues this schema governs: a project below with a schema file of its own keeps its.
-    const governs = new Map<string, boolean>();
-    moving = found.issues.filter((f) => {
-      let g = governs.get(f.project);
-      if (g === undefined) {
-        g =
-          f.project === project ||
-          RecordSchema.effectiveSchema(sql, f.project, folder).source ===
-            schema.source;
-        governs.set(f.project, g);
-      }
-      return g;
-    });
+    moving = found.issues;
     // The column's issues on other branches: the default branch's commit can't move them, and a
     // rename here would leave them in a column that no longer exists. Refused, naming where.
     const elsewhere = moving.filter((f) => f.branch !== null);
@@ -652,16 +684,16 @@ async function changeColumns(
       fail(
         422,
         "validation",
-        `${String(n)} ${one ? "issue" : "issues"} in ${change.from} ${one ? "is" : "are"} on ${branches.slice(0, 3).join(", ")}${others}: a rename here would leave ${one ? "it" : "them"} in ${change.from}. Rename it there too, or with git`,
+        `${String(n)} ${one ? "issue" : "issues"} in ${renamed.from} ${one ? "is" : "are"} on ${branches.slice(0, 3).join(", ")}${others}: a rename here would leave ${one ? "it" : "them"} in ${renamed.from}. Rename it there too, or with git`,
       );
     }
     if (moving.length > Record_.COLUMN_MOVES)
       fail(
         422,
         "validation",
-        `more than ${String(Record_.COLUMN_MOVES)} issues are in ${change.from}: rename it with git, or move some out first`,
+        `more than ${String(Record_.COLUMN_MOVES)} issues are in ${renamed.from}: rename it with git, or move some out first`,
       );
-    next = values.map((v) => (v === change.from ? change.to : v));
+    next = values.map((v) => (v === renamed.from ? renamed.to : v));
   }
   const caller = await callerOf(context, answer);
   const path = RecordSchema.columnsFile(project, folder, schema);
@@ -677,14 +709,25 @@ async function changeColumns(
       "validation",
       `${path} is too large to rewrite here: change it with git`,
     );
+  const states =
+    RecordSchema.withStates(path, base, schema.state.key, next, renamed) ??
+    fail(
+      422,
+      "validation",
+      `${path} doesn't read as a schema: fix it with git first`,
+    );
+  // The column's look: set where an edit sets it (under its new name), gone with a deleted column.
   const text =
-    RecordSchema.withStates(
-      path,
-      base,
-      schema.state.key,
-      next,
-      "from" in change ? change : undefined,
-    ) ??
+    ("remove" in change
+      ? RecordSchema.withLook(path, states, change.remove, null)
+      : "from" in change && Object.keys(change.set).length > 0
+        ? RecordSchema.withLook(
+            path,
+            states,
+            renamed?.to ?? change.from,
+            change.set,
+          )
+        : states) ??
     fail(
       422,
       "validation",
@@ -701,7 +744,7 @@ async function changeColumns(
   // edits without one (a based edit re-plans onto a newer tip). An unmoved tip means unmoved blobs.
   const edits: Commits.Edit[] = [{ path, content: encoder.encode(text) }];
   const noted: Noted[] = [];
-  if ("from" in change)
+  if (renamed !== undefined)
     moved.forEach((f, i) => {
       // Gone since the index read it: nothing to move.
       if (f.oid === null) return;
@@ -712,9 +755,10 @@ async function changeColumns(
           "validation",
           `${f.path} is too large to rewrite here: rename the column with git`,
         );
-      if (RecordText.frontFirst(was, schema.state.key) !== change.from) return;
+      if (RecordText.frontFirst(was, schema.state.key) !== renamed.from)
+        return;
       const after = RecordText.withFront(was, {
-        [schema.state.key]: change.to,
+        [schema.state.key]: renamed.to,
       });
       edits.push({ path: f.path, content: encoder.encode(after) });
       noted.push({
@@ -726,10 +770,7 @@ async function changeColumns(
       });
     });
   const where = project === "" ? "the root" : project;
-  const message =
-    "add" in change
-      ? `Add the ${change.add} column to ${where}'s board`
-      : `Rename the ${change.from} column to ${change.to} on ${where}'s board`;
+  const message = columnsMessage(change, renamed, where);
   const committed = await commit(access, answer, message, edits, tip);
   // The schema file is the record pass's to index; the moved issues are noted at once.
   note(context, caller, committed, message, noted, now);
@@ -740,6 +781,25 @@ async function changeColumns(
     moved: edits.length - 1,
     commit: committed.commit,
   };
+}
+
+/** A column change's commit message: what a reader of the history needs, in a line (main's). */
+function columnsMessage(
+  change: Record_.ColumnChange,
+  renamed: { readonly from: string; readonly to: string } | undefined,
+  where: string,
+): string {
+  if ("add" in change) return `Add the ${change.add} column to ${where}'s board`;
+  if ("remove" in change)
+    return `Delete the ${change.remove} column from ${where}'s board`;
+  if (renamed !== undefined)
+    return `Rename the ${renamed.from} column to ${renamed.to} on ${where}'s board`;
+  const keys = Object.keys(change.set);
+  if (keys.length === 1 && change.set.limit !== undefined)
+    return change.set.limit === null
+      ? `Remove the ${change.from} column's limit on ${where}'s board`
+      : `Limit the ${change.from} column to ${String(change.set.limit)} on ${where}'s board`;
+  return `Edit the ${change.from} column's details on ${where}'s board`;
 }
 
 /** DELETE /record/file: a comment file removed, as the caller. `base`: the blob they read. */

@@ -609,8 +609,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/transcripts/:session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 2,
-    summary: "A page of a session's transcript (R2).",
+    subrequests: 3,
+    summary:
+      "A page of a session's transcript (R2): the agent itself, its person owner, its chain (still a member, 1), or a site administrator (its own Account says so, 1).",
   },
   {
     aspect: "transcript",
@@ -1045,6 +1046,15 @@ const SERVICE_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "Revoke a person's sign-in link (404 when they have none): administrators (1), the directory (1), signin (1).",
+  },
+  {
+    aspect: "signin",
+    method: "POST",
+    path: "/service/signin/accounts/:login/identities",
+    accepts: [service(["api"], "admin")],
+    subrequests: 3,
+    summary:
+      "A person's sign-in identity restored from a backup, as it was linked (`{provider, issuer, subject, email, createdAt?, lastUsedAt?}`; api's POST /api/admin/accounts/:login/identities): administrators (1), the person in the directory (1), the identity in signin (1). 201 linked, 200 already theirs; 404 for no such person; 409 when it's another account's, or they have as many as they may.",
   },
   {
     aspect: "signin",

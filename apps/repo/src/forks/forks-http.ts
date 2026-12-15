@@ -9,6 +9,7 @@ import { json, openedOf } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
+import { isRefName } from "../refs/refs.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
 import type * as Forks from "./forks.ts";
 import { MAX_READERS } from "./forks.ts";
@@ -135,18 +136,22 @@ async function routeForks(
       );
     }
     case "/forks/readers": {
-      const raw = (await readObject(request))["readers"];
+      const body = await readObject(request);
+      const raw = body["readers"];
+      const branch = body["branch"];
       const readers = Array.isArray(raw) ? raw.map(actorOf) : undefined;
       if (
         readers === undefined ||
+        (branch !== undefined &&
+          (typeof branch !== "string" || !isRefName("refs/heads/" + branch))) ||
         readers.length > MAX_READERS ||
         !readers.every((r) => r !== undefined)
       )
         return Parse.contract(
-          "readers takes {readers: [{accountId, ownerId}]}, at most " +
+          "readers takes {readers: [{accountId, ownerId}], branch?}, at most " +
             String(MAX_READERS),
         );
-      return json(await ForksOps.readersOf(access.context, readers));
+      return json(await ForksOps.readersOf(access.context, readers, branch));
     }
     case "/forks/merge-upstream": {
       const body = await readObject(request);

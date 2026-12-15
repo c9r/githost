@@ -125,10 +125,11 @@ const noContent = (): Response => new Response(null, { status: 204 });
 /** `POST /reach/access/:repoId`'s grants, read without casts; undefined when any doesn't fit. */
 function bulkGrantsOf(v: unknown): BulkAccessBody["grants"] | undefined {
   if (!Array.isArray(v)) return undefined;
-  const out: { id: number; role: "write" | "read" }[] = [];
+  const out: { id: number; role: "admin" | "write" | "read" }[] = [];
   for (const g of v) {
     if (!isObject(g) || !isInt(g.id) || g.id < 1) return undefined;
-    if (g.role !== "write" && g.role !== "read") return undefined;
+    if (g.role !== "admin" && g.role !== "write" && g.role !== "read")
+      return undefined;
     out.push({ id: g.id, role: g.role });
   }
   return out;
@@ -1187,7 +1188,14 @@ class TenantDomain extends DurableObject<Env> {
       case "GET /feed/agents":
         // Read-only, so whoever reads the Tenant's people reads it: an org's members too.
         TenantAuth.requireInside(access);
-        return json(FeedOps.agents(context, agentIdsOf(url)));
+        return json(
+          FeedOps.agents(
+            context,
+            TenantAuth.readerOf(access),
+            agentIdsOf(url),
+            Date.now(),
+          ),
+        );
       default:
         return notYet();
     }

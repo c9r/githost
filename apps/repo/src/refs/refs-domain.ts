@@ -1,6 +1,7 @@
 // The refs aspect's routes.
 // `GET /refs?prefix=&after=&limit=` and `GET /refs/counts` (contents:read): web's ref picker and the
-// repository home's counts. Review refs (refs/reviews/*) are the server's and are listed like any.
+// repository home's counts. `GET /refs/branches` (contents:read): GitHub's branch list and one branch,
+// each with whether a protection rule covers it. Review refs (refs/reviews/*) are the server's and are listed like any.
 //
 // `GET /log`: the ref log, read three ways.
 // - `?format=acceptance` (api's `acceptance` seal only): the whole log as the acceptance interface's
@@ -26,7 +27,7 @@ import { allows } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
-import { LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX } from "./refs.ts";
+import { isRefName, LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX } from "./refs.ts";
 import * as RefsOps from "./refs-ops.ts";
 import * as RefsSql from "./refs-sql.ts";
 
@@ -198,13 +199,17 @@ function parseKeptRestore(body: unknown): Refs.KeptRestore {
       message: "Body must be an object",
     });
   const ref: unknown = (body as Record<string, unknown>)["ref"];
-  if (ref !== undefined && typeof ref !== "string")
+  const name: unknown = (body as Record<string, unknown>)["name"];
+  if (
+    (ref !== undefined && typeof ref !== "string") ||
+    (name !== undefined && typeof name !== "string")
+  )
     throw new HttpError({
       status: 400,
       type: "contract",
-      message: "ref must be a string",
+      message: "ref and name must be strings",
     });
-  return { ref };
+  return { ref, name };
 }
 
 /** POST /refs/kept/expire's body: `{}` (now), or `{"before"}` in ms, at most now. */
@@ -311,7 +316,38 @@ async function routeKept(
   return Response.json(restored);
 }
 
-/** `/refs` (and `DELETE /refs?ref=`), `/refs/counts`, `/refs/kept…`. */
+const contract = (message: string): never => {
+  throw new HttpError({ status: 400, type: "contract", message });
+};
+
+/** `GET /refs/branches`: `?name=` for one branch (404 when there's none), else `?page=&per_page=&protected=`. */
+function branchesOf(sql: SqlStorage, url: URL): Refs.Branch | Refs.BranchPage {
+  const name = url.searchParams.get("name");
+  if (name !== null) {
+    if (!isRefName("refs/heads/" + name))
+      throw new HttpError({
+        status: 404,
+        type: "not-found",
+        message: "Branch not found",
+      });
+    return RefsOps.branch(sql, name);
+  }
+  const page = intParam(url, "page", 1) ?? 1;
+  const perPage = intParam(url, "per_page", MAX_PAGE) ?? MAX_PAGE;
+  if (page < 1) contract("page must be at least 1");
+  if (perPage < 1 || perPage > MAX_PAGE)
+    contract(`per_page must be 1 to ${String(MAX_PAGE)}`);
+  const want = url.searchParams.get("protected");
+  if (!(want === null || want === "true" || want === "false"))
+    contract("protected must be true or false");
+  return RefsOps.branches(sql, {
+    page,
+    perPage,
+    protected: want === null ? null : want === "true",
+  });
+}
+
+/** `/refs` (and `DELETE /refs?ref=`), `/refs/branches`, `/refs/counts`, `/refs/kept…`. */
 async function routeRefs(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -324,6 +360,10 @@ async function routeRefs(
     return Response.json(await RefsOps.deleteRef(access, ref, Date.now()));
   }
   if (routing.request.method !== "GET") return notAllowed();
+  if (segment === "branches" && isPathEnd(rest)) {
+    await allows(access, "contents:read");
+    return Response.json(branchesOf(access.context.sql, routing.url));
+  }
   if (segment === "counts" && isPathEnd(rest)) {
     await allows(access, "contents:read");
     return Response.json(RefsSql.count(access.context.sql));

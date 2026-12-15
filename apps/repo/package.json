@@ -39,9 +39,12 @@
     "./export-client": "./src/export/export-client.ts",
     "./provenance": "./src/provenance/provenance.ts",
     "./provenance-client": "./src/provenance/provenance-client.ts",
+    "./pushhooks": "./src/pushhooks/pushhooks.ts",
+    "./pushhooks-client": "./src/pushhooks/pushhooks-client.ts",
     "./record": "./src/record/record.ts",
     "./record-client": "./src/record/record-client.ts",
     "./refs": "./src/refs/refs.ts",
+    "./check-client": "./src/packs/check-client.ts",
     "./reclaim-client": "./src/packs/reclaim-client.ts",
     "./refs-client": "./src/refs/refs-client.ts",
     "./repo": "./src/repo/repo.ts",
@@ -63,7 +66,9 @@
     "@githost/directory": "workspace:*",
     "@githost/engine": "workspace:*",
     "@githost/github-shapes": "workspace:*",
+    "@githost/hooks": "workspace:*",
     "@githost/lib": "workspace:*",
+    "sucrase": "catalog:",
     "yaml": "catalog:"
   },
   "devDependencies": {

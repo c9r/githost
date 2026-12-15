@@ -181,6 +181,12 @@ const PAGES: readonly (readonly [
   ["/acceptance/empty-repo", "empty-repo"],
   ["/acceptance/atlas/log", "Ref log"],
   ["/acceptance/atlas/log?ref=refs/heads/agents/builder-1/csv", "Ref log"],
+  ["/acceptance/atlas/compare", "Compare changes"],
+  ["/acceptance/atlas/compare?base=main&head=topic/000", "Compare changes"],
+  [
+    "/acceptance/atlas/compare?base=main&head=agents/builder-1/csv",
+    "Compare changes",
+  ],
   ["/acceptance/atlas/commits", "Commits"],
   [
     `/acceptance/atlas/commit/${"a1".repeat(20)}`,
@@ -1564,6 +1570,19 @@ void describe("server rendering", () => {
     assert.match(asset.headers.get("content-disposition") ?? "", /attachment/);
     assert.equal(await asset.text(), "atlas bytes");
     assert.equal((await get("/releases/download/v0.1/other.zip")).status, 404);
+
+    // An asset still uploading (repo answers it only to a writer): listed as uploading, with no
+    // download link, and not downloadable.
+    const draftPage = await get("/releases/tag/v0.2");
+    assert.equal(draftPage.status, 200);
+    const d = await draftPage.text();
+    assert.match(d, />atlas-0\.2\.tar\.gz<\/span>/);
+    assert.match(d, /Uploading · 2(\.0)? KB|Uploading · 2,048/);
+    assert.doesNotMatch(d, /download\/v0\.2\/atlas-0\.2\.tar\.gz/);
+    assert.equal(
+      (await get("/releases/download/v0.2/atlas-0.2.tar.gz")).status,
+      404,
+    );
   });
 
   void test("the Overview of an empty repository is the way to a first push", async () => {
@@ -1632,12 +1651,150 @@ void describe("server rendering", () => {
     assert.match(file.headers.get("location") ?? "", /\/blob\?/);
   });
 
-  void test("the ref log is served, not pending", async () => {
+  void test("the ref log and compare are served, not pending", async () => {
     for (const p of [
       "/acceptance/atlas/log",
       "/acceptance/atlas/log?ref=refs/heads/main&before=40",
+      "/acceptance/atlas/compare",
+      "/acceptance/atlas/compare?base=main&head=topic/000",
     ])
       assert.equal(await pendingAt(p), undefined, p);
+  });
+
+  void test("compare between two branches: where they stand, the form, its commits and files", async () => {
+    const res = await fetch(
+      `${base}/acceptance/atlas/compare?base=main&head=topic/000`,
+      { headers: { cookie: `githost_session=${SESSION}` } },
+    );
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(page, /topic\/000 is 2 commits ahead of main\./);
+    assert.match(page, /id="propose-h"[^>]*>Open a pull request</);
+    assert.match(page, /<input type="hidden" name="head" value="topic\/000"/);
+    // The commits head adds, oldest first, and the changes from the merge base.
+    const older = page.indexOf("Add parse()");
+    const newer = page.indexOf("parse: split on commas outside quotes");
+    assert.ok(older > 0 && newer > older);
+    assert.match(page, /id="files-h"/);
+    assert.match(page, /src\/parse\.ts/);
+    // The header counts the open pull requests, as every code page's does.
+    assert.match(
+      page,
+      /Pull requests<\/span>\s*<span class="counter"[^>]*><span class="sr-only">, <\/span>[1-9]/,
+    );
+    // identify, the unread count, the repository (2), branches and tags (2), compare, the open
+    // pull request from topic/000 into main.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "8");
+    // A branch past the pickers' first 100 is asked of repo by name, and still proposes.
+    const far = await fetch(
+      `${base}/acceptance/atlas/compare?base=main&head=topic/099`,
+      { headers: { cookie: `githost_session=${SESSION}` } },
+    );
+    const farPage = await far.text();
+    assert.match(farPage, /id="propose-h"[^>]*>Open a pull request</);
+    assert.match(farPage, /<option value="topic\/099" selected/);
+    assert.equal(far.headers.get("x-githost-web-subrequests"), "9");
+    // A ref against itself has nothing to compare, and a tag isn't a branch to propose from.
+    const same = await (
+      await fetch(`${base}/acceptance/atlas/compare?base=main&head=main`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(same, /There isn(?:'|&#39;)t anything to compare/);
+    assert.doesNotMatch(same, /id="propose-h"/);
+    const tag = await (
+      await fetch(
+        `${base}/acceptance/atlas/compare?base=main&head=refs/tags/v0.1`,
+        { headers: { cookie: `githost_session=${SESSION}` } },
+      )
+    ).text();
+    assert.match(tag, /Pull requests are between branches/);
+    // Past the engine's walk caps: each side's history instead.
+    const tooFar = await (
+      await fetch(`${base}/acceptance/atlas/compare?base=main&head=far`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(tooFar, /This comparison is too large to show here\./);
+    assert.match(tooFar, /git diff main\.\.\.far/);
+  });
+
+  void test("compare where a pull request is already open for the branches links it instead of the form", async () => {
+    const page = await (
+      await fetch(
+        `${base}/acceptance/atlas/compare?base=main&head=agents/builder-1/csv`,
+        { headers: { cookie: `githost_session=${SESSION}` } },
+      )
+    ).text();
+    assert.match(page, /Already open for this branch/);
+    assert.match(
+      page,
+      /<a href="\/acceptance\/atlas\/pull\/3"[^>]*>Quote-aware CSV parsing<\/a>/,
+    );
+    assert.doesNotMatch(page, /id="propose-h"/);
+  });
+
+  void test("compare's form opens a pull request and goes to it; a refused or empty one stays, saying why", async () => {
+    const post = (q: string, form: Record<string, string>) =>
+      fetch(`${base}/acceptance/atlas/compare?${q}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+          cookie: `githost_session=${SESSION}`,
+        },
+        redirect: "manual",
+      });
+    const opened = await post("base=main&head=topic%2F000", {
+      title: "Topic zero",
+      body: "For @grace",
+      base: "main",
+      head: "topic/000",
+    });
+    assert.equal(opened.status, 303);
+    assert.equal(
+      opened.headers.get("location"),
+      `/acceptance/atlas/pull/8?${new URLSearchParams({ done: "Opened pull request #8." })}`,
+    );
+    // identify, the unread count, the repository (2), the body's mention and the opening.
+    assert.equal(opened.headers.get("x-githost-web-subrequests"), "6");
+    const draft = await post("base=main&head=topic%2F000", {
+      title: "Topic zero",
+      body: "",
+      base: "main",
+      head: "topic/000",
+      draft: "1",
+    });
+    assert.equal(draft.status, 303);
+    assert.match(
+      draft.headers.get("location")!,
+      /done=Opened\+draft\+pull\+request\+%238\./,
+    );
+    // No title: the form says so, keeping what was typed, and opens nothing.
+    const empty = await post("base=main&head=topic%2F000", {
+      title: "  ",
+      body: "Kept as typed",
+      base: "main",
+      head: "topic/000",
+    });
+    assert.equal(empty.status, 200);
+    const emptyPage = await empty.text();
+    assert.match(emptyPage, /Not opened\./);
+    assert.match(emptyPage, /Give the pull request a title\./);
+    assert.match(emptyPage, />Kept as typed<\/textarea>/);
+    // Refused by repo: one is already open for these branches.
+    const refused = await post("base=main&head=agents%2Fbuilder-1%2Fcsv", {
+      title: "Again",
+      body: "",
+      base: "main",
+      head: "agents/builder-1/csv",
+    });
+    assert.equal(refused.status, 200);
+    assert.match(
+      await refused.text(),
+      /a pull request already exists for agents\/builder-1\/csv\./,
+    );
   });
 
   void test("the ref log is repo's, a page at a time, newest first, its people named", async () => {
@@ -3191,6 +3348,11 @@ void describe("server rendering", () => {
     // ada's agents, the revoked one marked; acceptance's scout, granted one of her repositories,
     // by its short name for its owner; grace, granted two, under Users, with no epoch join date.
     assert.match(page, /href="\/agents\/ada\/builder-1"/);
+    // Which of her repositories each works in, by what it may do (main's rows), with more beyond.
+    assert.match(
+      page,
+      />builder-1<\/a>[\s\S]*?Writes <a href="\/ada\/notes"[^>]*>ada\/notes<\/a>[\s\S]*?>and more</,
+    );
     assert.match(page, /ada\/old-bot[\s\S]*?revoked/);
     // Revoked last: after the other owners' agents too.
     const scoutAt = page.indexOf(">scout</a>");

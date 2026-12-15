@@ -793,7 +793,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1959",
       check:
         "A repository in the acceptance org is always private (public refused, 422).",
-      system: "apps/api/src/acceptance/acceptance-ops.ts:167",
+      system: "apps/api/src/acceptance/acceptance-ops.ts:177",
       anchor: 'visibility: "private",',
       status: "different",
       how: "Only the acceptance endpoint creates there and always sets private; the acceptance org has no owner, so mayCreate (reach-ops.ts:1106) refuses everyone else's create under it.",
@@ -805,7 +805,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1965",
       check:
         "Grants given at repository creation may name only agents the creator or the owner owns (threat review H6); others must be invited.",
-      system: "apps/repo/src/repo/repo-messages.ts:324",
+      system: "apps/repo/src/repo/repo-messages.ts:329",
       anchor: "function parseCreate(body: unknown): RepoCreate {",
       status: "different",
       how: "The system's create body takes no grants or collaborators at all; every grant goes through invitations afterwards, so no one can be added directly at creation.",
@@ -1249,7 +1249,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:666",
       check: "Writes to refs/archive/* (kept tips) are refused.",
-      system: "apps/repo/src/refs/refs-sql.ts:393",
+      system: "apps/repo/src/refs/refs-sql.ts:404",
       anchor: "r.agentId === null",
       status: "different",
       how: "Kept tips are rows in the Repo's SQL table, not refs, so no push to refs/archive/* can overwrite or forge one.",
@@ -1430,7 +1430,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1736",
       check:
         "Repository maintenance routes (tree-mirror, reclaim, check with id validation, kept/expire, pitr) are site-admin only.",
-      system: "apps/api/src/admin/admin-repos.ts:103",
+      system: "apps/api/src/admin/admin-repos.ts:111",
       anchor: "const who = await siteAdmin(call);",
       status: "different",
       how: "Every maintenance route the system serves is site-admin only, through siteAdmin: kept/expire (admin-repos.ts:103), reclaim (:125) and pitr (admin-pitr.ts:115). tree-mirror, main's aid for API tests and measurements, isn't served, so it has nothing to guard. The repository check is rev-engine's E-16..E-18, the connectivity check as a bounded engine job, and it comes behind the same siteAdmin.",
@@ -1517,7 +1517,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/api.ts:221",
       check:
         "A sign-in link lasts 1 to 168 hours, and only for an existing person (404 otherwise).",
-      system: "apps/auth/src/signin/signin-ops.ts:468",
+      system: "apps/auth/src/signin/signin-ops.ts:482",
       anchor: 'typeof hours !== "number" ||',
       status: "same",
       how: "",
@@ -1529,7 +1529,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/api.ts:86",
       check:
         "Linked identities (GET/DELETE /api/me/identities) are only a person's; unlinking the last identity is refused (409).",
-      system: "apps/auth/src/signin/signin-ops.ts:601",
+      system: "apps/auth/src/signin/signin-ops.ts:656",
       anchor: 'type: "last",',
       status: "same",
       how: "",
@@ -1846,7 +1846,7 @@ export const area: Area = {
       main: "apps/gateway/src/plans/plans-ops.ts:301",
       check:
         "A push is refused once the owner's storage is past the plan's refusal point, and its pack may add only the bytes left.",
-      system: "apps/repo/src/git/git-receive.ts:245",
+      system: "apps/repo/src/git/git-receive.ts:260",
       anchor:
         'report: refusedAll(req.commands, refused, "atomic push failed"),',
       status: "same",
@@ -2615,7 +2615,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:677",
       check:
         "Transcript read: offset is 0..MAX_BYTES (512 MiB) and limit >=1, at most PAGE_BYTES returned per page (422 otherwise).",
-      system: "apps/auth/src/transcript/transcript-ops.ts:265",
+      system: "apps/auth/src/transcript/transcript-ops.ts:270",
       anchor: "const limit = Math.min(",
       status: "different",
       how: "The /api/v3 route isn't ported to apps/api (apps/api/src/routes.ts has no runners/sessions/budget rows); web and MCP reach the same Account DO op. offset/limit parsed as up to 15 digits and the returned slice is min(limit, PAGE_BYTES) from one part; an out-of-range offset reads empty. Bytes returned stay bounded by PAGE_BYTES, as strong.",
@@ -3378,7 +3378,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:704",
       check:
         "hideRemoved on direct-collaborator removal (DELETE /repos/:o/:r/collaborators/:u): the owner's Tenant revokes the grant and the person's home hides that repo's fed copies (views, feed, reviews) in the request.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:984",
+      system: "apps/repo/src/tenant/tenant-domain.ts:988",
       anchor:
         "if (home !== null) await ViewsOps.deliver(access.context, home);",
       status: "same",
@@ -3452,7 +3452,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:348",
       check:
         "The index keeps a repository description at most MAX_REPO_DESCRIPTION 350 characters (sliced).",
-      system: "apps/repo/src/repo/repo-messages.ts:189",
+      system: "apps/repo/src/repo/repo-messages.ts:194",
       anchor: "const MAX_DESCRIPTION = 350;",
       status: "different",
       how: "The repository refuses a description over 350 characters at the write (422), so no longer one reaches the Tenant.",
@@ -3501,7 +3501,7 @@ export const area: Area = {
       main: "apps/gateway/src/directory/repos-d1.ts:235",
       check:
         "createRepo ownedBy (threat review H6): grants named when a repository is made (POST /api/repos writers) may only be agents the creator or the owner owns (ownerless agents only for site admins); others must be invited later (422).",
-      system: "apps/repo/src/repo/repo-messages.ts:335",
+      system: "apps/repo/src/repo/repo-messages.ts:340",
       anchor: 'description: description(body["description"]) ?? null,',
       status: "different",
       how: "No creation route in the system takes grants: repo's parseCreate reads only owner, name, visibility and description. So nobody is added at once when a repository is made, and every grant goes through PUT /collaborators, where a person who holds no role is invited (201). H6 holds for everyone, not only for agents someone else owns, which is stronger. If a creation route ever takes writers again, it must bring the ownedBy rule with it.",
@@ -4080,7 +4080,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/api/v3-repos.ts:167",
       check: "PATCH repo: description at most 350 characters.",
-      system: "apps/repo/src/repo/repo-messages.ts:196",
+      system: "apps/repo/src/repo/repo-messages.ts:201",
       anchor: "characters(d, MAX_DESCRIPTION + 1) > MAX_DESCRIPTION",
       status: "same",
       how: "",
@@ -4763,7 +4763,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1243",
       check:
         "PATCH and DELETE /issues/comments/:id on an issue-file comment (id > FILE_COMMENT_BASE): only the comment file's author or a caller with issues:triage, then a conversation commit as the caller.",
-      system: "apps/repo/src/record/record-routes.ts:161",
+      system: "apps/repo/src/record/record-routes.ts:170",
       anchor: 'method: "PATCH",',
       status: "different",
       how: "Issue-file comments are not reachable by REST comment id in the system; they are edited/removed via PATCH/DELETE /record/file, which requires contents:write (write role, ref checks) for everyone, stricter than author-or-triage.",
@@ -4881,7 +4881,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/http.ts:284",
       check:
         "strList: assignees and labels lists in collab bodies (issues, PATCH /conversations/:subject, new issue files) are at most 100 entries of at most 100 characters each, checked before any lookup.",
-      system: "apps/repo/src/record/record-http.ts:211",
+      system: "apps/repo/src/record/record-http.ts:265",
       anchor:
         "return v === null ? null : Parse.names(Parse.optStrs(v, field), field);",
       status: "same",
@@ -5036,7 +5036,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1186",
       check:
         "PATCH /issues/:n on an issue file refuses title/body changes (422): its text changes only by a commit.",
-      system: "apps/repo/src/record/record-routes.ts:161",
+      system: "apps/repo/src/record/record-routes.ts:170",
       anchor: 'method: "PATCH",',
       status: "different",
       how: "System edits issue files only through PATCH /record/file, which is itself a commit (contents:write, base blob, 409 on change), so text never changes outside a commit. As strong.",
@@ -5061,10 +5061,11 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:845",
       check:
         "Issue routes exposed on REST v3 under can(issues:read/write/triage): GET /issues, GET /issues/comments, GET/PATCH/DELETE /issues/comments/:id, comment reactions GET/DELETE, GET /issues/:n/comments, GET/POST/PUT/DELETE /issues/:n/labels, DELETE /issues/:n/labels/:name, POST/DELETE /issues/:n/assignees, GET /assignees, GET /assignees/:login, GET/DELETE /issues/:n/reactions, GET /issues/:n/timeline, GET /issues/:n/events, PUT/DELETE /issues/:n/lock, GET/PATCH/DELETE /labels/:name, GET /labels, GET /milestones, GET/PATCH/DELETE /milestones/:n.",
-      system: null,
-      status: "missing",
-      how: "Route not ported on apps/api (routes.ts:581-777 has only POST/GET/PATCH /issues(/:n), POST comments, POST reactions, POST /labels, POST /milestones). Repo has most handlers for web/mcp, but GET /issues/comments (repo-wide), /assignees, /assignees/:login, /issues/:n/events, GET /labels/:name, GET /milestones/:n, GET /issues/:n/labels and DELETE /issues/:n/labels have no route anywhere.",
-      owner: "plat-fetch",
+      system: "apps/api/src/service.ts:815",
+      anchor: "async function routeIssues(",
+      status: "different",
+      how: "Every route is served (api routeIssues, @githost/rest issues), each on the caller's seal to the Repo, whose issues-http.ts decides issues:read, issues:write or issues:triage (pulls:* for a pull request's issue) as main's action table did. The Repo gained GET /issues/comments, /issues/:n/events, /labels/:name and /milestones/:n. Different, and as strong: /assignees lists through the owner's Tenant's collaborator list, so it asks a signed-in caller where main let any reader list; /assignees/:login lets any reader ask, as main did. Reactions list their first per_page (Repo keys them by subject, person and content; a reaction's id carries its content).",
+      owner: "plat-gql",
     },
     {
       id: "A-418",
@@ -5155,7 +5156,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1926",
       check:
         "PUT /pulls/:n/reviews/:id/dismissals requires pulls:triage (route) and can(pulls:review, target): write role, pull_requests:write, and the target inside the caller's ref scope.",
-      system: "apps/repo/src/pulls/pulls-http.ts:498",
+      system: "apps/repo/src/pulls/pulls-http.ts:524",
       anchor:
         'await can(access, "pulls:review", { ref: "refs/heads/" + base }),',
       status: "same",
@@ -5469,7 +5470,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:767",
       check:
         "PUT /pulls/:n/merge refuses a merged (405), closed (405) or draft (405) pull, and a sha that isn't the head (409).",
-      system: "apps/repo/src/merge/merge-path.ts:117",
+      system: "apps/repo/src/merge/merge-path.ts:127",
       anchor: 'if (pull.mergedAt !== null || issue.state !== "open")',
       status: "different",
       how: "Merged/closed 405 and sha 409 at merge-path.ts:111,119; draft is a gate blocker in UNSKIPPABLE (merge-gate.ts:67,142) that no bypass skips, so a draft never merges: as strong.",
@@ -5551,7 +5552,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1261",
       check:
         "GET /pulls/:n/page includes the base's required checks only when the caller has checks:read.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:2475",
+      system: "apps/repo/src/pulls/pulls-ops.ts:2517",
       anchor:
         "* GET /pulls/:n/page: the pull, what the caller may do, the issue part's timeline window with the",
       status: "different",
@@ -5588,9 +5589,10 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1000",
       check:
         "GET /pulls/comments, GET /pulls/comments/:id, GET /pulls/:n/merge, GET /pulls/:n/reviews/:id, GET /pulls/:n/reviews/:id/comments, GET /pulls/:n/threads/:id, GET /pulls/:n/requested_reviewers are served under pulls:read.",
-      system: null,
-      status: "missing",
-      how: "Gap, written up (collab-lead's call; the api routes are plat-fetch's). Repo serves today: GET /pulls/:n/comments, /threads, /reviews, /view (its requested reviewers) and /merge (the merge box), each under pulls:read. Repo pieces still to build, each one read under pulls:read: GET /pulls/comments (the repository's line comments, paged by id), GET /pulls/comments/:id, GET /pulls/:n/reviews/:id and its /comments, GET /pulls/:n/threads/:id. GET /pulls/:n/requested_reviewers and REST's GET /pulls/:n/merge (204 or 404) api can answer from /view and GET /pulls/:n without a Repo route.",
+      system: "apps/repo/src/pulls/pulls-http.ts:580",
+      anchor: 'case "GET /pulls/comments": {',
+      status: "different",
+      how: "Each of the seven is served under pulls:read (Repo's allows or can, at most 1): GET /pulls/comments and /pulls/comments/:id, /pulls/:n/reviews/:id (a submitted review, or the caller's own pending one; another's pending is 404) and its /comments, /pulls/:n/threads/:id (ours, as main's), /pulls/:n/requested_reviewers (from the pull GET /pulls/:n reads) and GET /pulls/:n/merge (204 merged, else 404). Narrower than main in one place: a pending review's draft comments aren't read through /pulls/comments/:id or /reviews/:id/comments (main gave them to their author there); the same read refuses the same callers.",
       owner: "plat-fetch",
     },
     {
@@ -5647,7 +5649,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:778",
       check:
         "PUT /pulls/:n/merge with a sha other than the current head is refused 409 (the caller merges what they reviewed).",
-      system: "apps/repo/src/merge/merge-path.ts:125",
+      system: "apps/repo/src/merge/merge-path.ts:135",
       anchor: "if (req.sha !== undefined && req.sha !== pull.headOid)",
       status: "same",
       how: "",
@@ -5671,7 +5673,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:183",
       check:
         "A merge by a path-limited caller (or a non-admin into the default branch, the hooks rule) reads the change's paths (≤10,000; truncated fails closed) and refuses 403 when any lies outside their path grants or touches .githost/register.ts; a missing base fails closed.",
-      system: "apps/repo/src/merge/merge-path.ts:294",
+      system: "apps/repo/src/merge/merge-path.ts:304",
       anchor:
         "const paths = await pathsRefusal(access, as.paths, pre, borrowed);",
       status: "same",
@@ -5696,7 +5698,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:234",
       check:
         "PUT /merge refuses 405 with every blocker when the protection gate (evaluated for the merger) has any unbypassed blocker.",
-      system: "apps/repo/src/merge/merge-path.ts:289",
+      system: "apps/repo/src/merge/merge-path.ts:299",
       anchor: "const gate = blocked(access, as, number);",
       status: "same",
       how: "",
@@ -5708,7 +5710,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1833",
       check:
         "The gate is evaluated again inside the transaction that moves the base, together with the base-tip CAS (stale → 409) and head-unchanged check.",
-      system: "apps/repo/src/merge/merge-path.ts:455",
+      system: "apps/repo/src/merge/merge-path.ts:506",
       anchor: "const gate = blocked(access, as, number);",
       status: "same",
       how: "",
@@ -5720,7 +5722,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:309",
       check:
         "An engine conflict refuses the merge 405 with conflicts; an engine that made a merge commit for a squash/rebase request is refused 422.",
-      system: "apps/repo/src/merge/merge-path.ts:395",
+      system: "apps/repo/src/merge/merge-path.ts:444",
       anchor: "if (out.conflicts.length > 0 && out.pack === undefined)",
       status: "same",
       how: "",
@@ -5732,9 +5734,10 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:322",
       check:
         "A merge (PUT /merge and auto-merge) is judged by the repository's push hooks as a push of the merged tip by the merger (judgeWrite); a refusal 422s and deletes the pack.",
-      system: null,
-      status: "missing",
-      how: "MergePath has no push-hook judgement (merge-path.ts:17 'Not here yet: push hooks'); the Repo has no hook registration at all yet (git-receive.ts:16), so today no registered hook is bypassed, but when registration lands merges will skip hooks unless MergePath adds this.",
+      system: "apps/repo/src/merge/merge-path.ts:343",
+      anchor: "PushHooksWrite.judgeWrite(access, {",
+      status: "same",
+      how: "Judged by the merger from the change lists the engine's merge answered with (one call), before the transaction; a refusal is 422 `hooks` and the receive ends, its pack garbage. merge/auto turns auto-merge off with the hook's lines.",
       owner: "plat-actors",
     },
     {
@@ -5949,7 +5952,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/consumer.ts:728",
       check:
         "Auto-merge's merge uses the enabler's path grants as they stand now; a path refusal (403) turns auto-merge off.",
-      system: "apps/repo/src/merge/merge-actor.ts:200",
+      system: "apps/repo/src/merge/merge-actor.ts:207",
       anchor: 'if (out.type === "paths" || out.type === "over-limit")',
       status: "same",
       how: "",
@@ -5961,7 +5964,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1840",
       check:
         "An auto-merge turned on by a merge decision merges only while that decision holds for this head, checked inside the transaction that moves the base.",
-      system: "apps/repo/src/merge/merge-path.ts:459",
+      system: "apps/repo/src/merge/merge-path.ts:510",
       anchor:
         "if (as.auto === true && !DecisionsOps.autoMergeHolds(access, number))",
       status: "same",
@@ -6165,7 +6168,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/protection.ts:929",
       check:
         "GET/PUT/DELETE /branches/:branch/protection require settings:write.",
-      system: "apps/repo/src/protection/protection-http.ts:165",
+      system: "apps/repo/src/protection/protection-http.ts:153",
       anchor: 'await can(access, "settings:write");',
       status: "same",
       how: "",
@@ -6177,10 +6180,11 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/protection.ts:947",
       check:
         "GET /rules/branches/:branch (the rule applying to a branch) requires contents:read.",
-      system: null,
-      status: "missing",
-      how: "Route not ported (apps/api/src/routes.ts has only branches/:branch/protection).",
-      owner: "plat-fetch",
+      system: "apps/repo/src/protection/protection-http.ts:175",
+      anchor: 'case "GET /rules": {',
+      status: "same",
+      how: "api's GET rules/branches/*branch reads the Repo's GET /rules, which checks contents:read (allows) before it answers.",
+      owner: "plat-git",
     },
     {
       id: "A-511",
@@ -6188,10 +6192,11 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/protection.ts:910",
       check:
         "GET /rulesets and /rulesets/:id require contents:read, and show bypass_actors only to callers with settings:write.",
-      system: null,
-      status: "missing",
-      how: "Route not ported (no rulesets route in apps/api/src/routes.ts).",
-      owner: "plat-fetch",
+      system: "apps/repo/src/protection/protection-http.ts:180",
+      anchor: 'url.searchParams.get("actors") === "1" &&',
+      status: "same",
+      how: "api's GET rulesets and rulesets/:id read the Repo's GET /rules behind contents:read; bypass_actors are shown only when can(settings:write) passes for the caller (getRuleset's ?actors=1).",
+      owner: "plat-git",
     },
     {
       id: "A-512",
@@ -6235,7 +6240,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/protection.ts:353",
       check:
         "A required check's app_id must be githost's runner (15368) or any source (null/-1); other apps are refused.",
-      system: "packages/rest/src/protection.ts:60",
+      system: "packages/rest/src/protection.ts:71",
       anchor:
         'throw invalid("required_status_checks.checks[].app_id must be a number");',
       status: "same",
@@ -6248,7 +6253,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/protection.ts:407",
       check:
         "PUT protection refuses non-empty restrictions (who may push), which githost doesn't enforce, rather than store a rule that wouldn't hold.",
-      system: "packages/rest/src/protection.ts:171",
+      system: "packages/rest/src/protection.ts:192",
       anchor:
         'if (b["restrictions"] !== undefined && b["restrictions"] !== null)',
       status: "same",
@@ -6261,7 +6266,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/protection.ts:428",
       check:
         "PUT protection refuses non-empty required_pull_request_reviews.dismissal_restrictions (422), which githost doesn't enforce.",
-      system: "packages/rest/src/protection.ts:96",
+      system: "packages/rest/src/protection.ts:108",
       anchor: 'throw invalid("dismissal_restrictions aren\'t supported");',
       status: "same",
       how: "",
@@ -6321,7 +6326,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/http.ts:173",
       check:
         "Conversation, board-column and project-creation routes refuse with 403 unless the caller passes the route's own action (issues:read for /conversations* and /board/columns*, contents:read for POST /projects) before the handler runs.",
-      system: "apps/repo/src/record/record-http.ts:380",
+      system: "apps/repo/src/record/record-http.ts:354",
       anchor: 'const answer = await can(access, "contents:write", {',
       status: "different",
       how: "The system checks a stronger action at entry: every record write calls can(contents:write) on the default branch before it reads the body (record-http.ts:247 for projects, :364 for the rest), and every record read calls can(contents:read) (:255) instead of issues:read. Every caller main let through on the later contents:write check is also refused here, so the system is at least as strong.",
@@ -6333,7 +6338,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:778",
       check:
         "GET board (api.ts:778), legacy record/conversation (:834), decisions/<path> decision file (:849), projects list and page (:871) and legacy record summary (:898) each require contents:read (need()).",
-      system: "apps/repo/src/record/record-http.ts:269",
+      system: "apps/repo/src/record/record-http.ts:323",
       anchor: 'const reader = await can(access, "contents:read");',
       status: "same",
       how: "",
@@ -6356,7 +6361,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:779",
       check:
         "GET /conversations/:subject on a file subject (an issue file's thread) requires contents:read, else 404.",
-      system: "apps/repo/src/record/record-http.ts:269",
+      system: "apps/repo/src/record/record-http.ts:323",
       anchor: 'const reader = await can(access, "contents:read");',
       status: "same",
       how: "",
@@ -6368,7 +6373,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:766",
       check:
         "GET /conversations?similar= (titles of open issue files) answers an empty list unless the caller has contents:read.",
-      system: "apps/repo/src/record/record-http.ts:269",
+      system: "apps/repo/src/record/record-http.ts:323",
       anchor: 'const reader = await can(access, "contents:read");',
       status: "same",
       how: "",
@@ -6380,7 +6385,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:146",
       check:
         "Every file-subject write (POST /conversations new issue files, POST entries comments, PATCH/DELETE entries, PATCH /conversations/:subject state/assignees/labels, POST promote) requires contents:write on the branch the issue file lives on (allowed()).",
-      system: "apps/repo/src/record/record-http.ts:380",
+      system: "apps/repo/src/record/record-http.ts:354",
       anchor: 'const answer = await can(access, "contents:write", {',
       status: "different",
       how: "The system writes record files only to the default branch (record-writes.ts:57 branchOf), and can(contents:write) is checked on that branch, the one the commit lands on. Commits-ops checks the same ref again. Writes to other branches can't happen, so the check covers every write it allows.",
@@ -6428,7 +6433,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:335",
       check:
         "PATCH/DELETE /conversations/:subject/entries/:entry only touches a .md file directly inside the folder named for the issue, so it can't edit or delete arbitrary repository files.",
-      system: "apps/repo/src/record/record-writes.ts:755",
+      system: "apps/repo/src/record/record-writes.ts:815",
       anchor: 'if (row === undefined || row.kind !== "comment")',
       status: "different",
       how: "deleteComment (and editIssue, record-writes.ts:384) act only on a path the record index holds as a comment or issue file. The index holds only comment files in their issue's folder, so an arbitrary path is a 404. That is as strong as main's prefix check.",
@@ -6452,7 +6457,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:221",
       check:
         "A new issue's title (POST /conversations) is at most 256 characters.",
-      system: "apps/repo/src/record/record-http.ts:397",
+      system: "apps/repo/src/record/record-http.ts:451",
       anchor:
         'title: Parse.within(Parse.str(b["title"], "title"), "title", 256),',
       status: "same",
@@ -6500,7 +6505,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:1029",
       check:
         "POST /conversations/:subject/promote: item is 1 to 1,024 characters and title at most 256 (routes.ts:1031).",
-      system: "apps/repo/src/record/record-http.ts:476",
+      system: "apps/repo/src/record/record-http.ts:547",
       anchor: 'if (item === "" || item.length > 1024)',
       status: "same",
       how: "",
@@ -6512,7 +6517,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:767",
       check:
         "GET /conversations?similar= cuts the title it matches on to 256 characters.",
-      system: "apps/repo/src/record/record-http.ts:342",
+      system: "apps/repo/src/record/record-http.ts:396",
       anchor: '(url.searchParams.get("title") ?? "").slice(0, 256),',
       status: "same",
       how: "",
@@ -6537,10 +6542,11 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:452",
       check:
         "PATCH /board/columns/:value details: description at most 200 characters, limit a whole number from 1 to 10,000, color one of COLUMN_COLORS (routes.ts:462).",
-      system: null,
-      status: "missing",
-      how: "Gap, written up (collab-lead's call): its form waits for design-head's column menu. Repo piece to build: PATCH /record/board/columns/:value taking description (at most 200), limit (a whole number 1 to 10,000) and color (one of RecordSchema's COLUMN_COLORS), written into the schema file's x-githost.columns look in one commit (RecordSchema.looksOf already reads and checks them).",
-      owner: "collab-port",
+      system: "apps/repo/src/record/record-http.ts:136",
+      anchor: "limit <= COLUMN_LIMIT",
+      status: "same",
+      how: "Same since rev-git's columns-1: PATCH /record/board/columns (api: PATCH /api/repos/:o/:r/board/columns/:value, and main's older /record/board/columns/:value) takes color (one of RecordSchema's COLUMN_COLORS), description (at most 200 characters) and limit (a whole number from 1 to 10,000), null clearing one, as main's detailsIn did, written into the schema file's x-githost.columns look in one commit by the caller under contents:write on the default branch (record-http.ts columnSet).",
+      owner: "rev-git",
     },
     {
       id: "A-541",
@@ -6548,10 +6554,11 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:547",
       check:
         "DELETE /board/columns/:value never deletes the last (closed) column and only deletes an empty one (routes.ts:553).",
-      system: null,
-      status: "missing",
-      how: "Gap, written up (collab-lead's call): its form waits for design-head's column menu. Repo piece to build: DELETE /record/board/columns/:value refusing the last (closed) value and any column with issue files in it on any branch (columnIssues, with A-542's branch check), else one commit of the schema file without it.",
-      owner: "collab-port",
+      system: "apps/repo/src/record/record-writes.ts:627",
+      anchor: "if (v === values.at(-1))",
+      status: "same",
+      how: "Same since rev-git's columns-1: DELETE /record/board/columns?value= (api: DELETE /api/repos/:o/:r/board/columns/:value) refuses the last (closed) column, and any column holding an issue file the schema governs on any branch or more than the board reads (columnIssues), as main's changeColumns did; else one commit of the schema file without it and its look.",
+      owner: "rev-git",
     },
     {
       id: "A-542",
@@ -6559,7 +6566,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:577",
       check:
         "A column rename is refused (422) when issue files in that column live on other branches, so they aren't left in a column that no longer exists.",
-      system: "apps/repo/src/record/record-writes.ts:645",
+      system: "apps/repo/src/record/record-writes.ts:677",
       anchor: "const elsewhere = moving.filter",
       status: "same",
       how: "changeColumns reads each column issue's branch from the index (columnIssues) and refuses a rename with 422 while any governed issue file in that column is on another branch, naming up to 3 branches in the gateway's words (record-writes.test \"refuses a rename while issue files in the column live on other branches\").",
@@ -6571,7 +6578,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:588",
       check:
         "A column rename is refused when more issues are in the column than one change moves (more than the read's limit of 50).",
-      system: "apps/repo/src/record/record-writes.ts:658",
+      system: "apps/repo/src/record/record-writes.ts:690",
       anchor: "if (moving.length > Record_.COLUMN_MOVES)",
       status: "same",
       how: "",
@@ -6605,7 +6612,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/projects/routes.ts:52",
       check: "POST /projects: name is at most 200 characters.",
-      system: "apps/repo/src/record/record-http.ts:235",
+      system: "apps/repo/src/record/record-http.ts:289",
       anchor:
         'if (typeof name !== "string" || name.trim() === "" || name.length > 200)',
       status: "same",
@@ -6618,7 +6625,7 @@ export const area: Area = {
       main: "apps/gateway/src/projects/routes.ts:36",
       check:
         "POST /projects: parent is at most 1,024 characters and has no empty, '.', '..' or dot-folder segment, so a project can't be created inside .githost/ or outside the tree.",
-      system: "apps/repo/src/record/record-http.ts:239",
+      system: "apps/repo/src/record/record-http.ts:293",
       anchor: 'if (typeof raw !== "string" || raw.length > 1024)',
       status: "same",
       how: "",
@@ -6641,7 +6648,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/projects/routes.ts:71",
       check: "POST /projects requires contents:write on the default branch.",
-      system: "apps/repo/src/record/record-http.ts:261",
+      system: "apps/repo/src/record/record-http.ts:315",
       anchor: 'const answer = await can(access, "contents:write", {',
       status: "same",
       how: "",
@@ -7029,7 +7036,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:251",
       check:
         "The legacy /api/repos/:repo mount first requires metadata:read on the repository (401 anonymous / 404 otherwise) for every collab call.",
-      system: "apps/repo/src/record/record-http.ts:269",
+      system: "apps/repo/src/record/record-http.ts:323",
       anchor: 'const reader = await can(access, "contents:read");',
       status: "different",
       how: "No mount-level gate; each Repo handler's own can() (contents:read and up) implies the repository is visible, and can() answers 404 when the role is null (apps/repo/src/repo/can.ts:671).",
@@ -7449,7 +7456,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:143",
       check:
         "The acceptance interface (POST /acceptance/agents, POST /acceptance/repos, GET /acceptance/repos/:name/log) answers 404 when ACCEPTANCE_TOKEN is unset and 401 unless the caller presents the admin credential.",
-      system: "apps/api/src/service.ts:92",
+      system: "apps/api/src/service.ts:96",
       anchor: "* @route /acceptance",
       status: "same",
       how: "",
@@ -7496,7 +7503,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:909",
+      system: "apps/api/src/service.ts:1105",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7545,7 +7552,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:836",
+      system: "apps/api/src/service.ts:1032",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",

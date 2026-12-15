@@ -423,18 +423,30 @@ export interface CodeCommit extends Omit<
   provenance: CodeProvenance;
 }
 
-/** One file of a diff (commit, compare): at most 300, by path. */
+/**
+ * One file of a diff (commit, compare, a pull request's files): at most 300, by path, built
+ * through one diff budget (api.rs Budget). Its header and counts always; its patch only within the
+ * budget, else `omitted` says why.
+ */
 export interface CodeDiffFile {
   path: string;
   /** Set for renamed and copied. */
   oldPath: string | null;
   status: "added" | "deleted" | "modified" | "renamed" | "copied";
-  additions: number;
-  deletions: number;
-  changes: number;
+  /** Null where the file wasn't read: a side past 4 MiB, or past the response's read budget. */
+  additions: number | null;
+  deletions: number | null;
+  changes: number | null;
+  /** Changed lines, as `changes`. */
+  lines?: number | null | undefined;
   binary: boolean;
-  /** Null when binary, or too large to diff (old + new > 4 MiB, or a patch > 1 MiB). */
+  /** Null when binary, too large to diff, or left out (`omitted`). */
   patch: string | null;
+  /**
+   * Why the patch is left out, null when it's inline: past the budget (about 50 files, 3,000
+   * lines or 2 MiB), a side too large, binary, or a generated file. Asked for by `path`, it comes.
+   */
+  omitted?: "budget" | "large" | "binary" | "generated" | null | undefined;
   /** The new blob (the removed one, for deleted). */
   sha: string;
   /** With `hl`: per patch line, `[class, text]` tokens, or null for a line that isn't highlighted. */
@@ -855,10 +867,18 @@ export interface CodeActions {
     answer: CodeCommit & {
       /** Kept on a single commit (REST's commit.tree), though lists of commits drop it. */
       tree: string;
-      stats: { additions: number; deletions: number; total: number };
+      /** `partial`: some file wasn't read, so the sums don't cover the change. */
+      stats: {
+        additions: number;
+        deletions: number;
+        total: number;
+        partial?: boolean | undefined;
+      };
       files: CodeDiffFile[];
       filesTruncated: boolean;
       totalFiles: number;
+      /** The change list stopped at 3,000: `totalFiles` is at least this many. */
+      totalFilesCapped?: boolean | undefined;
     };
   };
   /**
@@ -883,7 +903,12 @@ export interface CodeActions {
       totalFiles: number;
       additions?: number;
       deletions?: number;
-      /** Repo's, for a pull's files (the body's `pull`, no base or head): past 3000, empty pages. */
+      /** With `stats`: some file wasn't read, or the list stopped, so the sums don't cover the change. */
+      statsPartial?: boolean | undefined;
+      /**
+       * The change list stopped at 3,000 (the engine's), or repo's, for a pull's files (the body's
+       * `pull`, no base or head): past 3000, empty pages.
+       */
       truncated?: boolean;
     };
   };
@@ -897,6 +922,8 @@ export interface CodeActions {
       perPage?: number;
       files?: boolean;
       hl?: boolean;
+      /** One changed file alone, under a one-file budget (a page's "Load diff"). */
+      path?: string | undefined;
     };
     answer: {
       base: string;
@@ -915,6 +942,12 @@ export interface CodeActions {
       files: CodeDiffFile[] | null;
       filesTruncated: boolean;
       totalFiles: number | null;
+      /** With files: the change list stopped at 3,000, so `totalFiles` is at least this many. */
+      totalFilesCapped?: boolean | undefined;
+      /** With files: the listed files' sums; `partial` when some file wasn't read. */
+      stats?:
+        | { additions: number; deletions: number; partial: boolean }
+        | undefined;
       /** Repo's, for a pull's commits (the body's `pull`, no base or head): past 250, empty pages. */
       truncated?: boolean;
     };
@@ -1037,6 +1070,29 @@ export interface CodeActions {
     answer: SearchCodeResult & { indexed: string | null; behind: boolean };
   };
   /**
+   * Commit search over HEAD's branch's history as the Repo indexes it (search/commits-ops.ts):
+   * words in messages and GitHub's commit qualifiers (author-name:, author-email:, committer-name:,
+   * committer-email:, author:, committer:, author-date:, committer-date:, merge:, hash:, parent:,
+   * tree:), best match first, or by a date. Answered from the Repo's own index, with no engine call.
+   * `indexed` is the tip whose history is wholly indexed; while a walk is still reading, or the
+   * branch has moved past it, `incomplete_results`. Only the first 1,000 results are served.
+   */
+  searchCommits: {
+    params: {
+      q: string;
+      sort?: "author-date" | "committer-date";
+      order?: "asc" | "desc";
+      page?: number;
+      per_page?: number;
+    };
+    answer: {
+      total_count: number;
+      incomplete_results: boolean;
+      items: SearchCommitItem[];
+      indexed: string | null;
+    };
+  };
+  /**
    * A dry run of each merge method of `theirs` into `ours` (oids), writing nothing; with `owners`
    * the code owners of the change (CODEOWNERS at `ours`), with `paths: N` the change's paths, with
    * `size` its sums. 422 when the merge base is too far (compare's answer). With `carry` (a
@@ -1060,7 +1116,13 @@ export interface CodeActions {
       rebase?: CodeMergeMethodState;
       owners?: CodeOwners;
       paths?: { paths: string[]; truncated: boolean };
-      size?: { files: number; additions: number; deletions: number };
+      /** `partial` only when the sums don't cover the whole change (past the list or the read budget). */
+      size?: {
+        files: number;
+        additions: number;
+        deletions: number;
+        partial?: true | undefined;
+      };
     };
   };
   /**
@@ -1097,6 +1159,12 @@ export interface CodeActions {
       email: string;
       author?: { name: string; email: string };
       now?: number;
+      /**
+       * Push hooks (api.rs merge_hooks): the answer's `hooks` is push-hooks' for `ref` moving to
+       * the merge's tip, from the objects it just wrote. `spec`: the matchers, percent-encoded
+       * JSON; `head`: the default branch and its tip. Never on a dry run.
+       */
+      hooks?: { ref: string; spec?: string; head?: string[] } | undefined;
     };
     answer: {
       method: "up-to-date" | "fast-forward" | "merge" | "squash" | "rebase";
@@ -1112,6 +1180,8 @@ export interface CodeActions {
        * applied has no pair). Empty otherwise: a merge or squash writes the one commit, `oid`.
        */
       rewritten: readonly (readonly [string, string])[];
+      /** Push hooks' inputs for the merge, when `hooks` asked; `error`: the engine couldn't read them. */
+      hooks?: (HookChanges & { error?: string | undefined }) | undefined;
     };
   };
 }
@@ -1195,6 +1265,12 @@ export type Job =
       extra: string;
     }
   /**
+   * A read-only connectivity check from the roots stored at `rootsKey` (reclaim.rs check): every
+   * object they reach that no live pack holds, named with its root. Writes nothing; an
+   * administrator's, to say of a repository that lost objects which ids to push back.
+   */
+  | { kind: "check"; rootsKey: string }
+  /**
    * Build the code search index of `target` (search.rs index): from `base` and its `segments`
    * when given, adding what changed since, else whole. New segments go to R2 under `prefix`
    * (`search/<repo>/<id>`), at most SEARCH_MAX_SEGMENTS in all, merged geometrically, so a query
@@ -1246,6 +1322,16 @@ export interface SearchCodeResult {
   path_only?: number | undefined;
   items: SearchCodeItem[];
 }
+/** A commit commit search found: the commit whole, and its score (1 without words). */
+export interface SearchCommitItem {
+  oid: string;
+  tree: string;
+  parents: string[];
+  author: CodeSignature;
+  committer: CodeSignature;
+  message: string;
+  score: number;
+}
 export interface SearchCodeItem {
   repo: string;
   path: string;
@@ -1260,6 +1346,18 @@ export interface SearchCodeItem {
 }
 
 /** What each job answers, in its report (today's engine JSON). */
+/** A check's answer (reclaim.rs walk_missing). */
+export interface CheckResult {
+  /** Objects the roots reach, found or not. */
+  objects: number;
+  roots: number;
+  /** Objects missing, all of them. */
+  missing_total: number;
+  /** False when more were missing than `missing` names (CHECK_MISSING, 500). */
+  complete: boolean;
+  /** The first missing objects, each with the root it hangs from (`is_root`: the root itself). */
+  missing: { id: string; root: string; is_root: boolean }[];
+}
 export interface RepackResult {
   key: string;
   objects: number;
@@ -1451,6 +1549,19 @@ export interface LogsDeleteRequest extends Granted {
   keys: string[];
 }
 
+/**
+ * POST /logs/parts: a running job's live log parts, under a `log` grant whose scope's keys are
+ * exactly `keys`, 1 to logs.ts LIVE_PAGE, each `ci/<repo>/logs/<job id>/parts/<seq>`.
+ */
+export interface LogPartsRequest extends Granted {
+  keys: string[];
+}
+
+/** /logs/parts' answer: each part's text in the order asked, "" for one not stored. */
+export interface LogParts {
+  texts: string[];
+}
+
 /** A whole log: its bytes as a stream, and its size (the stream's length). */
 export interface LogBody {
   body: ReadableStream<Uint8Array>;
@@ -1523,6 +1634,7 @@ export interface PackJobReport {
     | { ok: true; kind: "scan"; value: ScanResult }
     | { ok: true; kind: "rewrite"; value: RewriteResult }
     | { ok: true; kind: "index"; value: IndexResult }
+    | { ok: true; kind: "check"; value: CheckResult }
     | { ok: false; error: string };
 }
 
@@ -1628,6 +1740,8 @@ export interface EngineServiceClient {
     req: LogPutRequest,
     log: ReadableStream<Uint8Array>,
   ): Promise<{ key: string; bytes: number }>;
+  /** POST /logs/parts: a running job's live log parts, LIVE_PAGE at most. */
+  logParts(access: ServiceAccess, req: LogPartsRequest): Promise<LogParts>;
   /** POST /logs/range: a bounded range of a stored log, and its size. */
   logRange(access: ServiceAccess, req: LogRangeRequest): Promise<LogRange>;
   /** POST /logs/get: the whole stored log, streamed, and its size. */

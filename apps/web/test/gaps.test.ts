@@ -14,9 +14,7 @@ const CEILING: readonly string[] = [
   // main's reach line, which came with the sync from main (2026-12-15).
   // web-collab's, approved by platform-lead (2026-12-15).
   // Added with platform-lead's approval (2026-12-14), for web-home's pages.
-  "code-search",
   // design-head's, on the release pages, approved by platform-lead.
-  "uploading-assets",
   "ci-live",
   // web-account's, approved by platform-lead (2026-12-15).
   // plat-web's, for design-head's dates on the commit page; asked of platform-lead (2026-12-15).
@@ -27,7 +25,6 @@ const CEILING: readonly string[] = [
   // The parity record's, one per area (platform-lead, 2026-12-15: a switch condition).
   "parity-authority",
   "parity-git",
-  "parity-engine",
   // plat-record's backup area, asked for by platform-lead (2026-12-15).
   "parity-backup",
 ];

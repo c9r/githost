@@ -31,18 +31,32 @@ const WORKFLOW =
   "name: CI\non: [push, pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n";
 
 export default async function pr(t: GhCtx) {
-  const { R, tmp, admin, mkAgent, ghUser, check, checkUnlessPending, eq } = t;
+  const {
+    R,
+    SYSTEM,
+    tmp,
+    admin,
+    repoAdmin,
+    mkAgent,
+    ghUser,
+    check,
+    checkUnlessPending,
+    eq,
+  } = t;
   const expect: GhCtx["expect"] = t.expect; // an assertion function must be called through an annotated name
   const gina = ghUser(await mkAgent("pgina")); // author
   const will = ghUser(await mkAgent("pwill")); // reviewer
   const olga = ghUser(await mkAgent("polga"));
   const fern = ghUser(await mkAgent("pfern")); // a reader who forks
+  // The repository's admin, who only sets branch protection: an admin's merge may bypass it.
+  const boss = await mkAgent("pboss");
   const name = `pr-${R}`;
   const full = `acceptance/${name}`;
   await admin("POST", "/acceptance/repos", {
     name,
     writers: [gina.agent.name, will.agent.name],
     readers: [fern.agent.name],
+    admins: [boss.name],
   });
   const rest = async <T = unknown>(path: string): Promise<T> =>
     JSON.parse((await gina.gh(["api", path])).stdout) as T;
@@ -364,12 +378,23 @@ export default async function pr(t: GhCtx) {
   await check(
     "gh pr merge --auto: waits for the required check, then merges",
     async () => {
-      await admin("PUT", `/api/v3/repos/${full}/branches/main/protection`, {
-        required_status_checks: { strict: false, contexts: ["test"] },
-        enforce_admins: false,
-        required_pull_request_reviews: null,
-        restrictions: null,
-      });
+      // As on GitHub, auto-merge is a repository setting an admin turns on. main's gateway
+      // always allows it and takes no such field.
+      if (SYSTEM)
+        await repoAdmin(boss, "PATCH", `/api/v3/repos/${full}`, {
+          allow_auto_merge: true,
+        });
+      await repoAdmin(
+        boss,
+        "PUT",
+        `/api/v3/repos/${full}/branches/main/protection`,
+        {
+          required_status_checks: { strict: false, contexts: ["test"] },
+          enforce_admins: false,
+          required_pull_request_reviews: null,
+          restrictions: null,
+        },
+      );
       git("fetch", "-q", "origin");
       // A job that takes a few seconds, so the PR is still waiting when gh asks to auto-merge.
       git("checkout", "-q", "-B", "automerge", "origin/main");
@@ -646,21 +671,26 @@ export default async function pr(t: GhCtx) {
   await check(
     "gh pr merge --auto on a merge queue base: queued, built on gh-readonly-queue, lands once CI passes on the group",
     async () => {
-      await admin("PUT", `/api/v3/repos/${full}/branches/main/protection`, {
-        required_status_checks: { strict: false, contexts: ["test"] },
-        enforce_admins: false,
-        required_pull_request_reviews: null,
-        restrictions: null,
-        merge_queue: {
-          check_response_timeout_minutes: 30,
-          grouping_strategy: "ALLGREEN",
-          max_entries_to_build: 5,
-          max_entries_to_merge: 5,
-          min_entries_to_merge: 1,
-          min_entries_to_merge_wait_minutes: 0,
-          merge_method: "MERGE",
+      await repoAdmin(
+        boss,
+        "PUT",
+        `/api/v3/repos/${full}/branches/main/protection`,
+        {
+          required_status_checks: { strict: false, contexts: ["test"] },
+          enforce_admins: false,
+          required_pull_request_reviews: null,
+          restrictions: null,
+          merge_queue: {
+            check_response_timeout_minutes: 30,
+            grouping_strategy: "ALLGREEN",
+            max_entries_to_build: 5,
+            max_entries_to_merge: 5,
+            min_entries_to_merge: 1,
+            min_entries_to_merge_wait_minutes: 0,
+            merge_method: "MERGE",
+          },
         },
-      });
+      );
       git("fetch", "-q", "origin");
       branch("queued", "q.txt", "queued\n");
       const r = await gina.gh([

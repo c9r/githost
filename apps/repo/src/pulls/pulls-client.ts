@@ -408,6 +408,90 @@ async function listThreads(
   ).json<Repo.Page<Pulls.ReviewThreadVal>>();
 }
 
+/** `GET /pulls/:n/reviews/:id`: a submitted review, or the caller's own pending one. */
+async function getReview(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  reviewId: number,
+): Promise<Pulls.ReviewVal> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      pullPath(number) + "/reviews/" + seg(reviewId),
+    )
+  ).json<Pulls.ReviewVal>();
+}
+
+/** `GET /pulls/:n/reviews/:id/comments`. */
+async function listReviewLineComments(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  reviewId: number,
+  page: Repo.PageParams = {},
+): Promise<Repo.Page<Pulls.ReviewCommentVal>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      pullPath(number) +
+        "/reviews/" +
+        seg(reviewId) +
+        "/comments" +
+        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+    )
+  ).json<Repo.Page<Pulls.ReviewCommentVal>>();
+}
+
+/** `GET /pulls/:n/threads/:id`. */
+async function getThread(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  threadId: number,
+): Promise<Pulls.ReviewThreadVal> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      pullPath(number) + "/threads/" + seg(threadId),
+    )
+  ).json<Pulls.ReviewThreadVal>();
+}
+
+/** `GET /pulls/comments`: every pull's line comments, oldest first. */
+async function listRepoLineComments(
+  access: CollabAccess,
+  repoId: number,
+  page: Repo.PageParams = {},
+): Promise<Repo.Page<Pulls.ReviewCommentVal>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/pulls/comments" +
+        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+    )
+  ).json<Repo.Page<Pulls.ReviewCommentVal>>();
+}
+
+/** `GET /pulls/comments/:id`. */
+async function getLineComment(
+  access: CollabAccess,
+  repoId: number,
+  commentId: number,
+): Promise<Pulls.ReviewCommentVal> {
+  return (
+    await callRepo(access, repoId, "GET", linePath(commentId))
+  ).json<Pulls.ReviewCommentVal>();
+}
+
 /** `PATCH /pulls/comments/:id`. */
 async function editLineComment(
   access: CollabAccess,
@@ -557,6 +641,8 @@ export {
   editPull as edit,
   requestReviewers,
   listReviews,
+  getReview,
+  listReviewLineComments,
   submitReview,
   pendingReview,
   addPendingComment,
@@ -570,6 +656,9 @@ export {
   listLineComments,
   commentOnLine,
   listThreads,
+  getThread,
+  listRepoLineComments,
+  getLineComment,
   editLineComment,
   deleteLineComment,
   listLineReactions,

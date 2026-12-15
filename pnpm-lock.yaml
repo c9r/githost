@@ -643,9 +643,15 @@ importers:
       '@githost/github-shapes':
         specifier: workspace:*
         version: link:../../packages/github-shapes
+      '@githost/hooks':
+        specifier: workspace:*
+        version: link:../hooks
       '@githost/lib':
         specifier: workspace:*
         version: link:../../packages/lib
+      sucrase:
+        specifier: 'catalog:'
+        version: 3.35.1
       yaml:
         specifier: 'catalog:'
         version: 2.9.1

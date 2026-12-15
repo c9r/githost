@@ -147,6 +147,12 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   // Protection: the protected patterns and their rules. Read in rowid order, so rowids matter.
   protection: { updated_by: "account" },
 
+  // Push hooks: the registration judges every update, so a restore without it would let pushes past
+  // the hooks until the next .githost/ push re-registered them. Its code travels with it. The runs
+  // are history. Both name the pusher by login, never by id.
+  push_hook_registration: {},
+  push_hook_runs: {},
+
   // Watches: who watches which paths, and prior versions.
   watches: { account_id: "account" },
   watches_versions: { actor: "account" },
@@ -176,6 +182,10 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   export_pins: "an export in progress: the packs it keeps from collection",
   export_people:
     "an export in progress: whom its rows name, exported as its people page",
+  push_hook_registering:
+    "push hooks' registrations per day: a rate limit's count, started afresh on the target",
+  push_hook_pushed:
+    "which `pushed` hooks have acted on which of the source's ref updates: delivery bookkeeping for updates the target never saw",
 
   // Repository state that is the source's alone: its delete, restore and transfer sagas.
   repo_deletion: "a deletion in progress",

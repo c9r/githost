@@ -244,6 +244,44 @@ async function renameBoardColumn(
   ).json<Record_.ColumnsWritten>();
 }
 
+/**
+ * `PATCH /record/board/columns?project=`: a column edited, any of renamed (`to`, its issues moved
+ * with it) and its color, description and limit set (null clearing one).
+ */
+async function editBoardColumn(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+  input: Readonly<Record<string, unknown>> & { readonly from: string },
+): Promise<Record_.ColumnsWritten> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "PATCH",
+      "/record/board/columns?project=" + encodeURIComponent(project),
+      input,
+    )
+  ).json<Record_.ColumnsWritten>();
+}
+
+/** `DELETE /record/board/columns?project=&value=`: an empty column deleted (never the closed one). */
+async function deleteBoardColumn(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+  value: string,
+): Promise<Record_.ColumnsWritten> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "DELETE",
+      "/record/board/columns" + query({ project, value }),
+    )
+  ).json<Record_.ColumnsWritten>();
+}
+
 /** `GET /record/views?project=`: the views the project's page shows. */
 async function readViews(
   access: CollabAccess,
@@ -333,6 +371,8 @@ export {
   changeViews,
   addBoardColumn,
   renameBoardColumn,
+  editBoardColumn,
+  deleteBoardColumn,
   deleteCommentFile,
   readBoard,
   readBoardList,

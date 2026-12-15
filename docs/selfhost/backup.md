@@ -68,7 +68,7 @@ Treat an export like the repository itself. It holds private code, issues and lo
 GITHOST_URL=https://git.example.com GITHOST_TOKEN=<token> pnpm backup restore ./acme-web acme/web-restored
 ```
 
-The target must be new or empty. The command creates it if it doesn't exist, checks the export's files, uploads the packs and objects, sends the rows in pages, and then commits. The commit replaces the repository's tables in one transaction. An export from an older githost is brought up to date during the commit, by the same migrations an upgrade runs. An export from a newer githost is refused with "upgrade this instance first".
+The target must be new or empty. The command creates it if it doesn't exist, checks the export's files, uploads the packs and objects, sends the rows in pages, and then commits. The commit replaces the repository's tables in one transaction. An export restores only on the githost version that wrote it: one from an older or a newer githost is refused, naming the migrations that differ, so restore it on an instance at the version that wrote it.
 
 The restored repository has everything the export had, with these differences:
 
