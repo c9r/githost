@@ -28,7 +28,62 @@ const personPublic: Account.PublicView = {
   revokedAt: null,
 };
 
+const agentVal: Account.Val = {
+  ...personVal,
+  accountId: ACCOUNTS.agent,
+  login: "mona/helper",
+  type: "Bot",
+  name: "helper",
+  ownerId: ACCOUNTS.person,
+};
+
 const ACCOUNT_FIXTURES = {
+  anAgentAsksWhoItIsItsAccountSessionAndBudget: {
+    name: "an agent asks who it is: its account, session and budget",
+    method: "GET",
+    route: "/whoami",
+    path: "/whoami",
+    account: "agent",
+    caller: { kind: "seal", as: "agent", token: "full" },
+    body: null,
+    status: 200,
+    answer: {
+      account: agentVal,
+      session: null,
+      budget: {
+        budget: null,
+        spent: 0,
+        allotted: 0,
+        unpriced: [],
+        exhaustedAt: null,
+      },
+    },
+    match: ["session", "budget"],
+  } satisfies Fixture<null, Account.WhoAmI>,
+  aPersonAsksWhoTheyAreNoSessionNoBudget: {
+    name: "a person asks who they are: no session, no budget",
+    method: "GET",
+    route: "/whoami",
+    path: "/whoami",
+    account: "person",
+    caller: { kind: "seal", as: "person", token: "session" },
+    body: null,
+    status: 200,
+    answer: { account: personVal, session: null, budget: null },
+    match: ["session", "budget"],
+  } satisfies Fixture<null, Account.WhoAmI>,
+  whoamiIsTheAccountItselfOnly: {
+    name: "whoami is the account itself only",
+    method: "GET",
+    route: "/whoami",
+    path: "/whoami",
+    account: "person",
+    caller: { kind: "seal", as: "stranger", token: "session" },
+    body: null,
+    status: 403,
+    answer: { type: "forbidden", message: "Only the account itself" },
+    match: ["type"],
+  } satisfies Fixture<null, Account.WhoAmI>,
   constructAPerson: {
     name: "construct a person",
     method: "POST",

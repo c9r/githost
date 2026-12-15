@@ -16,6 +16,27 @@ interface Case {
 }
 
 const ACCOUNT_CASES: Readonly<Record<keyof typeof AccountF, Case>> = {
+  anAgentAsksWhoItIsItsAccountSessionAndBudget: {
+    f: AccountF.anAgentAsksWhoItIsItsAccountSessionAndBudget,
+    call: (sent) =>
+      CALLS["GET /whoami"](
+        AccountF.anAgentAsksWhoItIsItsAccountSessionAndBudget,
+        sent,
+      ),
+  },
+  aPersonAsksWhoTheyAreNoSessionNoBudget: {
+    f: AccountF.aPersonAsksWhoTheyAreNoSessionNoBudget,
+    call: (sent) =>
+      CALLS["GET /whoami"](
+        AccountF.aPersonAsksWhoTheyAreNoSessionNoBudget,
+        sent,
+      ),
+  },
+  whoamiIsTheAccountItselfOnly: {
+    f: AccountF.whoamiIsTheAccountItselfOnly,
+    call: (sent) =>
+      CALLS["GET /whoami"](AccountF.whoamiIsTheAccountItselfOnly, sent),
+  },
   constructAPerson: {
     f: AccountF.constructAPerson,
     call: (sent) => CALLS["POST /"](AccountF.constructAPerson, sent),

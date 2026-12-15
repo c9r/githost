@@ -6,6 +6,9 @@
 // This file holds the aspect's entity types and the wire types of its routes: the contract its
 // callers code against. The Context type joins it when the Domain's body is ported.
 
+import type * as Budget from "../budget/budget.ts";
+import type * as Session from "../session/session.ts";
+
 /** An account's address: the id the directory issued. Its object is `"a" + accountId`. */
 interface AccountRef {
   readonly accountId: number;
@@ -103,6 +106,18 @@ interface AccountProfileChange {
 /** GET /: everything for the account itself, its person owner or an administrator; else the public view. */
 type AccountView = AccountVal | AccountPublicView;
 
+/**
+ * GET /whoami: the caller's own account, its current session and its budget, in one answer from the
+ * one object that holds all three (mcp's whoami tool). Only the account itself asks it.
+ */
+interface AccountWhoAmI {
+  readonly account: AccountVal;
+  /** An agent's current session; null for a person, or an agent with none. */
+  readonly session: Session.View | null;
+  /** An agent's budget; null for a person. */
+  readonly budget: Budget.State | null;
+}
+
 /** The SQL row: siteAdmin as 0 or 1. */
 type AccountRow = {
   readonly accountId: number;
@@ -162,6 +177,7 @@ export type {
   AccountCreateBody as CreateBody,
   AccountProfileChange as ProfileChange,
   AccountView as View,
+  AccountWhoAmI as WhoAmI,
 };
 export {
   fromAccountRow as fromRow,
