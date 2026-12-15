@@ -33,7 +33,7 @@ import * as IssuesClient from "@githost/repo/issues-client";
 import * as MergeClient from "@githost/repo/merge-client";
 import * as PullsClient from "@githost/repo/pulls-client";
 import { gap } from "../../../../../lib/gaps";
-import { bodies, decisionIds, decisionOf, labelOf, lineCommentOf, milestoneOf, onRepo, pendingOf, people as nameAll, provenanceOf, pullIds, pullOf, pullViewerOf, reactionsOf, reviewIds as reviewerIds, reviewOf, timelineIds, windowOf, withMergeBox } from "../../../../../lib/repo/collab";
+import { bodies, decisionIds, decisionOf, labelOf, lineCommentOf, milestoneOf, onRepo, pendingOf, people as nameAll, provenanceOf, pullIds, pullOf, pullViewerOf, reactionsOf, reviewIds as reviewerIds, reviewOf, SESSIONS_SHOWN, timelineIds, windowOf, withMergeBox } from "../../../../../lib/repo/collab";
 import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../../lib/repo/page";
 import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
@@ -77,17 +77,19 @@ const timelineFrom = intParam(Astro.url, TIMELINE_FROM);
 // The repository (2); the pull's page read: its conversation, reviews, threads, pending review and
 // the first 100 labels and milestones (1); then, in parallel, its merge box (1), the decision the
 // viewer holds on it (1, signed in), each menu narrowed by what was typed (1 each, only then), and
-// GET pull for its sessions (1); then the people all of it names (1) and its bodies as HTML (at
-// most 3). At most 13.
+// GET pull for its sessions and queue standing (1), and its first 100 reviews for the sidebar's
+// verdicts (1); then the people all of it names (1) and its bodies as HTML (at most 3: link facts,
+// account kinds and the render). At most 14.
 const data = await load(Astro, async () => {
   const page = await onRepo(s, "repo pull page", (a) => PullsClient.page(a, found.repoId, num, timelineFrom === null ? {} : { timelineFrom }));
   const narrowed = (q: string) => (q === "" ? null : onRepo(s, "repo triage lists", (a) => IssuesClient.readLists(a, found.repoId, num, q, 100)));
-  const [box, decisions, byLabel, byOther, whole] = await Promise.all([
+  const [box, decisions, byLabel, byOther, whole, firstReviews] = await Promise.all([
     onRepo(s, "repo merge box", (a) => MergeClient.readMergeBox(a, found.repoId, num)),
     me === null ? null : onRepo(s, "repo decisions", (a) => DecisionsClient.listDecisions(a, found.repoId, { state: "open", holder: "me", subject: num, perPage: 50 })),
     narrowed(menuQ.labels),
     menuQ.milestones === menuQ.labels ? null : narrowed(menuQ.milestones),
     onRepo(s, "repo pull", (a) => PullsClient.get(a, found.repoId, num)),
+    onRepo(s, "repo pull reviews", (a) => PullsClient.listReviews(a, found.repoId, num, { limit: 100 })),
   ]);
   const held = decisions?.items.find((d) => d.kind === "review" || d.kind === "merge") ?? null;
   const sessions = whole.sessions ?? [];
@@ -100,7 +102,8 @@ const data = await load(Astro, async () => {
       ...reviewerIds(page.reviews, page.threads.items, page.pending),
       ...(held === null ? [] : decisionIds(held)),
       ...(box.autoMerge === null ? [] : [box.autoMerge.enabledBy.accountId]),
-      ...sessions.map((x) => x.agentId),
+      ...sessions.slice(-SESSIONS_SHOWN).map((x) => x.agentId),
+      ...firstReviews.items.map((r) => r.author.accountId),
     ]),
     bodies(s, place, [page.pull.issue.body, ...comments.map((c) => c.body), ...page.reviews.map((r) => r.body), ...lineComments.map((c) => c.body)]),
   ]);
@@ -109,6 +112,8 @@ const data = await load(Astro, async () => {
     box,
     held,
     sessions,
+    queue: { required: whole.queueRequired, queued: whole.queue !== null },
+    firstReviews,
     who,
     labels: byLabel?.labels ?? page.labels,
     milestones: (menuQ.milestones === menuQ.labels ? byLabel : byOther)?.milestones ?? page.milestones,
@@ -126,6 +131,7 @@ const pull = withMergeBox(
   { ...pullOf(page.pull, who), ...(data.html.body === undefined ? {} : { body_html: data.html.body }), viewer: pullViewerOf(page.viewer), provenance: provenanceOf(data.sessions, who) },
   data.box,
   who,
+  { required: data.queue.required, queued: data.queue.queued, mayMerge: repo.permissions?.push === true, me: me?.name },
 );
 const issue = { reactions: reactionsOf(page.pull.issue.reactions) };
 const reviewList = page.reviews.flatMap((r) => {
@@ -200,9 +206,17 @@ for (const t of ts) {
 const reviewIds = new Set(reviews.items.map((r) => r.id));
 const loose = ts.filter((t) => t.root.pull_request_review_id === null || t.root.pull_request_review_id === undefined || !reviewIds.has(t.root.pull_request_review_id));
 
-// Each reviewer's latest verdict that still counts (comments don't; dismissed ones don't).
+// Each reviewer's latest verdict that still counts (comments don't; dismissed ones don't), from the
+// first 100 reviews and the window's (the newest), one each by id. Repo doesn't answer the latest
+// per reviewer yet (reviewer-verdicts): past the first 100, a verdict in between can be missed, and
+// the sidebar says so.
+const verdictReviews = [...new Map([...data.firstReviews.items, ...page.reviews].flatMap((r): [number, PullReview][] => {
+  const x = reviewOf(r, who);
+  return x === null ? [] : [[x.id, x]];
+})).values()];
+const verdictsCut = gap("reviewer-verdicts", data.firstReviews.next !== null);
 const latest = new Map<string, PullReview>();
-for (const r of [...reviews.items].sort((a, b) => ms(a.submitted_at) - ms(b.submitted_at)))
+for (const r of [...verdictReviews].sort((a, b) => ms(a.submitted_at) - ms(b.submitted_at)))
   if (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED") latest.set(r.user.login, r);
   else if (r.state === "DISMISSED" && latest.get(r.user.login)?.id === r.id) latest.delete(r.user.login);
 // The viewer's own: a standing approval of this head folds the review sheet to one row.
@@ -213,6 +227,8 @@ const counting = [...latest.values()].filter((r) => r.state === "CHANGES_REQUEST
 // aren't timeline entries: each goes into the run whose time it falls in (the first run reaches
 // back to the start, the last to now); one in what's between shows once that slice is loaded.
 const withThreads = new Set(byReview.keys());
+// The page read carries the first threads only: past them, the conversation says so.
+const threadsCut = page.threads.next !== null;
 const timeline = windowRuns(windowRows(win, (f) => withParam(Astro.url, TIMELINE_FROM, f, TIMELINE_CHUNK)), (run, i, count) => {
   const times = run.map((e) => ms(isReviewed(e) ? e.submitted_at : e.created_at));
   const lo = i === 0 ? -Infinity : Math.min(...times);
@@ -248,7 +264,7 @@ const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;
 const mayDraft = can.can_edit.ok && pull.state === "open" && !pull.merged;
 const requested = pull.requested_reviewers.filter((u) => !latest.has(u.login));
 // Reviewers who only commented (no verdict that still counts), listed once each, as GitHub does.
-const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTED" && r.user.login !== pull.user.login && !latest.has(r.user.login)).map((r) => [r.user.login, r.user])).values()].filter((u) => !requested.some((q) => q.login === u.login));
+const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENTED" && r.user.login !== pull.user.login && !latest.has(r.user.login)).map((r) => [r.user.login, r.user])).values()].filter((u) => !requested.some((q) => q.login === u.login));
 ---
 <Layout title={`${pull.title} · Pull request #${pull.number} · ${name}`} repo={{ name, tab: "pulls", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg">
@@ -294,6 +310,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
             )(x.it, x.chunk))}
           </ol>
         </section>
+        {threadsCut && <div class="gutter-item threads-cut"><span aria-hidden="true"></span><p class="small muted" role="note">The first {page.threads.items.length} line-comment threads are shown here. <a href={`${here}/files`}>See every line comment on Files changed</a>.</p></div>}
         <div class="gutter-item station">
           <span class:list={["station-icon", `tone-${tone}`]} aria-hidden="true"><Icon name={pull.merged ? "git-merge" : pull.state === "closed" ? "git-pull-request-closed" : tone === "draft" ? "git-pull-request-draft" : tone === "success" ? "check" : tone === "danger" ? "x" : "git-pull-request"} /></span>
           <div class="station-card">
@@ -328,7 +345,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
             <ul class="side-list sessions">
               {[...sessions].reverse().map((x) => <li><Session url={x.url} />{x.pushed_by && <span class="session-by">{x.pushed_by.login}{owners.get(x.pushed_by.login) ? ` for ${owners.get(x.pushed_by.login)}` : ""}</span>}</li>)}
             </ul>
-            {pull.provenance?.truncated && <p class="muted small">The first 20 are shown.</p>}
+            {pull.provenance?.truncated && <p class="muted small">The newest {SESSIONS_SHOWN} are shown.</p>}
           </section>
         )}
         <section class="side-sec" aria-labelledby="side-reviewers">
@@ -344,6 +361,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
               {requested.map((u) => <li class="side-pair"><Who name={u.login} kind={kindOf(u)} showKind /><StateLabel state="pending" label="review requested" size="sm" /></li>)}
             </ul>
           )}
+          {verdictsCut && <p class="small muted" role="note">Reviews past the first 100 before the latest aren't counted here.</p>}
           {pull.code_owners?.error && <p class="small" role="note"><span class="mono">{pull.code_owners.file ?? "CODEOWNERS"}</span> can't be read ({pull.code_owners.error}), so no code owners were asked to review.</p>}
           {/* GitHub's place for it: still in progress, it leaves the reviewers' queue until it's ready again. */}
           {mayDraft && !pull.draft && (
@@ -359,6 +377,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
   </div>
 </Layout>
 <style>
+  .threads-cut p { margin: 0; }
   /* The merge station sits in the conversation's gutter (styles/components/conversation.css): its
      state on the rail, the panel beside it. */
   .station-icon { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; margin-top: var(--space-3); border-radius: var(--radius-control); color: var(--fg-on-emphasis); background: var(--bg-neutral); box-shadow: 0 0 0 4px var(--bg-page); } /* ringed in the page, as every node on the rail, so the rail stops at its edge */

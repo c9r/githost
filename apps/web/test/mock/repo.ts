@@ -971,10 +971,12 @@ export class RepoDomain {
       /^\/pulls\/\d+\/comments$/.test(url.pathname)
     )
       return json({ commentId: 72 }, 201);
-    // A pull's page read: its reviews (ada's approval), one thread with a line comment by builder-1,
-    // cut at the page read's cap, and no pending review. /threads holds that thread whole, with
-    // ada's reply.
-    const pullRead = /^\/pulls\/(\d+)\/(page|threads)$/.exec(url.pathname);
+    // A pull's page read: its window's review (ada's comment), one thread with a line comment by
+    // builder-1, cut at the page read's cap, and no pending review. /threads holds that thread
+    // whole, with ada's reply; /reviews has ada's earlier approval too, outside the window.
+    const pullRead = /^\/pulls\/(\d+)\/(page|threads|reviews)$/.exec(
+      url.pathname,
+    );
     const pullPaged = pullRead?.[1];
     if (pullPaged !== undefined) {
       const p = pulls.find((x) => x.number === Number(pullPaged));
@@ -1005,6 +1007,32 @@ export class RepoDomain {
         createdAt: now - H,
         updatedAt: null,
       };
+      const commented = {
+        repoId: 7,
+        reviewId: 61,
+        pull: p.number,
+        author: { accountId: ADA, ownerId: null },
+        authorRelation: "OWNER",
+        state: "COMMENTED",
+        body: "",
+        commitOid: p.head.oid,
+        submittedAt: now - H,
+        delegatedBy: [],
+        version: "1",
+      };
+      if (pullRead?.[2] === "reviews")
+        return json({
+          items: [
+            {
+              ...commented,
+              reviewId: 60,
+              state: "APPROVED",
+              submittedAt: now - 2 * H,
+            },
+            commented,
+          ],
+          next: null,
+        });
       if (pullRead?.[2] === "threads")
         return json({
           items: [
@@ -1047,21 +1075,7 @@ export class RepoDomain {
           pull: { review: yes, approve: yes, dismiss: yes, resolve: yes },
         },
         timeline: { total: 0, head: [], middle: null, tailFrom: 0, tail: [] },
-        reviews: [
-          {
-            repoId: 7,
-            reviewId: 61,
-            pull: p.number,
-            author: { accountId: ADA, ownerId: null },
-            authorRelation: "OWNER",
-            state: "COMMENTED",
-            body: "",
-            commitOid: p.head.oid,
-            submittedAt: now - H,
-            delegatedBy: [],
-            version: "1",
-          },
-        ],
+        reviews: [commented],
         threads: {
           items: [
             {

@@ -714,7 +714,8 @@ export function pendingOf(
   now: number,
 ): PendingReview {
   const r = p.review;
-  // Repo keeps no time on a draft: its comments read as written now.
+  // Repo keeps no time on a draft, so the page shows none (ReviewThread); `now` only orders the
+  // drafts after the posted comments.
   const at = iso(now);
   return {
     review: {
@@ -777,10 +778,28 @@ export function pullFileOf(f: DiffFile): PullFile {
  * method would go, auto-merge, and whether the viewer may merge. A base whose rule asks for a
  * merge queue says so as a blocker.
  */
+/**
+ * Where a pull stands with its base's merge queue, from GET pull, and what the viewer may do there:
+ * `mayMerge` is their permission to merge (write), whatever blocks a merge now.
+ */
+export interface QueueStanding {
+  readonly required: boolean;
+  readonly queued: boolean;
+  readonly mayMerge: boolean;
+  readonly me: string | undefined;
+}
+
+/**
+ * The merge box's facts on a pull, and the viewer's merge, enqueue and dequeue, by the gateway's
+ * rules (pulls/viewer.ts): "Merge when ready" for whoever may merge an open, ready, conflict-free
+ * pull that isn't queued or waiting yet, on a base that merges through a queue; out again for
+ * whoever turned auto-merge on, the author, or anyone who may merge.
+ */
 export function withMergeBox(
   pull: Pull,
   box: Merge.MergeBox,
   who: People,
+  q: QueueStanding,
 ): Pull {
   const g = box.gate;
   const m = g.methods;
@@ -797,6 +816,41 @@ export function withMergeBox(
   const mine = g.blockers.find((b) => b.scope === "you") ?? g.blockers[0];
   if (!box.canMerge && mine !== undefined)
     reasons.can_merge = { reason: mine.reason, hint: mine.hint };
+  const open = pull.state === "open" && pull.merged !== true;
+  const conflict = conflicted !== undefined;
+  const waiting = box.autoMerge !== null;
+  const enqueue =
+    !q.required || !open
+      ? { reason: "not queued", hint: "its base doesn't merge through a queue" }
+      : q.queued
+        ? { reason: "queued", hint: "it's in the merge queue" }
+        : waiting
+          ? { reason: "waiting", hint: "it joins the merge queue once it's ready" }
+          : !q.mayMerge
+            ? { reason: "not permitted", hint: "you can't merge here" }
+            : pull.draft === true
+              ? { reason: "draft", hint: "mark it ready for review first" }
+              : conflict
+                ? {
+                    reason: "conflict",
+                    hint: `it conflicts with ${pull.base.ref}; rebase it first`,
+                  }
+                : null;
+  if (enqueue !== null) reasons.can_enqueue = enqueue;
+  const by =
+    box.autoMerge === null ? undefined : who(box.autoMerge.enabledBy.accountId).login;
+  const same = (x: string | undefined) =>
+    x !== undefined && q.me !== undefined && x.toLowerCase() === q.me.toLowerCase();
+  const dequeue =
+    !q.queued && !waiting
+      ? { reason: "not queued", hint: "it isn't in the merge queue" }
+      : same(by) || same(pull.user.login) || q.mayMerge
+        ? null
+        : {
+            reason: "not permitted",
+            hint: "only who queued it, the author, or someone who may merge takes it out",
+          };
+  if (dequeue !== null) reasons.can_dequeue = dequeue;
   return {
     ...pull,
     merge_blockers: g.blockers.map((b) => ({
@@ -826,8 +880,8 @@ export function withMergeBox(
     viewer: {
       ...viewer,
       can_merge: box.canMerge,
-      can_enqueue: box.canAutoMerge,
-      can_dequeue: box.canAutoMerge,
+      can_enqueue: enqueue === null,
+      can_dequeue: dequeue === null,
       reasons,
     },
   };
@@ -877,9 +931,11 @@ export function decisionIds(d: Decisions.Read): number[] {
  * and the agents that pushed, with whom each acts for.
  */
 export function provenanceOf(
-  sessions: readonly Pulls.Session[],
+  all: readonly Pulls.Session[],
   who: People,
 ): PullProvenance {
+  // The newest SESSIONS_SHOWN (repo answers them all, oldest first); past them the page says so.
+  const sessions = all.slice(-SESSIONS_SHOWN);
   const agents = [...new Set(sessions.map((x) => x.agentId))].map((id) => {
     const u = who(id);
     return {
@@ -898,6 +954,9 @@ export function provenanceOf(
       via: "trailer",
     })),
     agents,
-    truncated: false,
+    truncated: all.length > sessions.length,
   };
 }
+
+/** The most agent sessions a pull's sidebar lists. */
+export const SESSIONS_SHOWN = 20;

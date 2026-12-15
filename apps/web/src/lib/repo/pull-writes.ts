@@ -35,13 +35,14 @@ function idOf(raw: string, what: string): number {
 const sha40 = (x: string | undefined): string | undefined =>
   x !== undefined && /^[0-9a-f]{40}$/.test(x) ? x : undefined;
 
-// The head the form saw isn't sent with a line comment: repo's ReviewCommentCreate has no commit,
-// and places it at the current head (as the gateway did in effect).
+// The head the form saw isn't sent with a line comment: repo's ReviewCommentCreate has no commit
+// yet, so it lands at the current head (line-comment-head); the gateway placed it at the form's.
 const lineOf = (c: LineComment): Pulls.ReviewCommentCreate => ({
   body: c.body,
   path: c.path,
   line: c.line,
   side: c.side,
+  ...gap("line-comment-head", {}),
 });
 
 /** Pull request `number`'s writes in repository `repoId`, as the viewer. */
@@ -195,11 +196,16 @@ export function repoPullWrites(
         return { sha: out.oid };
       } catch (e) {
         // A conflict's paths ride on the refusal's body, which the client doesn't keep: the merge
-        // box names them (one more call, only then).
+        // box names them (one more call, only then). A box repo refuses to read (gone since, say)
+        // leaves the conflict unnamed; anything else is thrown as it came.
         if (!(e instanceof HttpError) || e.type !== "conflict") throw e;
         const box = await onRepo(s, "repo merge box", (a) =>
           MergeClient.readMergeBox(a, repoId, number),
-        ).catch(() => null);
+        ).catch((x: unknown) => {
+          if (x instanceof HttpError && x.status >= 400 && x.status < 500)
+            return null;
+          throw x;
+        });
         const methods = box?.gate.methods ?? null;
         const paths = methods === null ? [] : methods[m.method].conflicts;
         throw new MergeConflict(e.message, paths);
