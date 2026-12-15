@@ -558,6 +558,80 @@ export async function agentsByLogins(
   return new Map(rows.map((x) => [x.asked, agent(x)]));
 }
 
+/** The most ids an assignable read filters: a repository's collaborators, as its object lists them. */
+export const MAX_ASSIGNABLE_IDS = 500;
+/** The most rows one assignable read answers. */
+export const MAX_ASSIGNABLE = 100;
+
+/** Someone who can be assigned: a person, an organization or an owned agent (a Bot). */
+export interface Assignable {
+  readonly id: number;
+  /** An account's login, or an owned agent's `owner/name`. */
+  readonly login: string;
+  readonly type: AccountType | "Bot";
+}
+
+interface AssignableRow {
+  id: number;
+  login: string;
+  type: AccountType | "Bot";
+}
+
+/**
+ * Of `ids` (a repository's collaborators, which its object decides), the live ones whose login
+ * starts with `prefix` in any case, ordered by login: one query. An owned agent matches by its
+ * owner's login, its own name or the whole `owner/name`. Retired and revoked accounts and retired
+ * agents are left out: an assignment names someone who can act.
+ */
+export function assignableQuery(
+  ids: readonly number[],
+  prefix = "",
+  limit = MAX_ASSIGNABLE,
+): Query<AssignableRow[]> {
+  if (ids.length > MAX_ASSIGNABLE_IDS)
+    throw new RangeError(
+      "at most " +
+        String(MAX_ASSIGNABLE_IDS) +
+        " ids (asked " +
+        String(ids.length) +
+        ")",
+    );
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ASSIGNABLE)
+    throw new RangeError("limit is 1 to " + String(MAX_ASSIGNABLE));
+  // ?2 is the lower-cased prefix; substr compares it literally (LIKE would read % and _ in it).
+  const starts = (col: string): string =>
+    "substr(" + col + ", 1, length(?2)) = ?2";
+  return {
+    sql:
+      "SELECT id, login, type FROM (" +
+      "SELECT a.id, a.login, a.type, a.login_lc AS k FROM accounts a " +
+      "WHERE a.id IN (SELECT value FROM json_each(?1)) AND a.retired_at IS NULL AND a.revoked = 0 " +
+      "AND " +
+      starts("a.login_lc") +
+      " UNION ALL " +
+      "SELECT g.id, a.login || '/' || g.name, 'Bot', a.login_lc || '/' || g.name_lc " +
+      "FROM agents g JOIN accounts a ON a.id = g.owner_id " +
+      "WHERE g.id IN (SELECT value FROM json_each(?1)) AND g.retired_at IS NULL " +
+      "AND (" +
+      starts("a.login_lc || '/' || g.name_lc") +
+      " OR " +
+      starts("g.name_lc") +
+      ")) ORDER BY k, id LIMIT ?3",
+    params: [JSON.stringify([...new Set(ids)]), prefix.toLowerCase(), limit],
+  };
+}
+
+export async function assignable(
+  r: Reads,
+  ids: readonly number[],
+  prefix = "",
+  limit = MAX_ASSIGNABLE,
+): Promise<Assignable[]> {
+  if (ids.length === 0) return [];
+  const rows = await query(r, assignableQuery(ids, prefix, limit));
+  return rows.map((x) => ({ id: x.id, login: x.login, type: x.type }));
+}
+
 /** A write's names: its repository, and the people and owned agents it names, by login as asked. */
 export interface WriteNames {
   readonly repo: DirectoryRepo | undefined;

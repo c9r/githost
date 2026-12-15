@@ -1,27 +1,35 @@
-// The Tenant Domain's actor queue: every aspect's messages, dispatched by prefix (backend-actor).
-// Today that's retention's scheduled prune.
+// The Tenant Domain's actor queue: every aspect's messages, dispatched by type (backend-actor):
+// retention's scheduled prune, and views' deliveries to homes.
 import type * as Queue from "@githost/lib/queue";
 import * as RetentionActor from "./retention/retention-actor.ts";
 import type * as Tenant from "./tenant.ts";
+import * as ViewsActor from "./views/views-actor.ts";
 
-type TenantMessage = RetentionActor.Message;
+type TenantMessage = RetentionActor.Message | ViewsActor.Message;
 
 async function receiveTenantMessage(
   access: Queue.ReceiveAccess<Tenant.Context>,
   message: TenantMessage,
 ): Promise<void> {
-  const slash = message.type.indexOf("/");
-  const aspect = slash === -1 ? undefined : message.type.slice(0, slash);
-  switch (aspect) {
-    case "retention":
+  // By the whole type, which narrows the message for each aspect's receiver.
+  switch (message.type) {
+    case "retention/prune":
       return RetentionActor.receive(access, message);
-    default:
-      throw new Error("Unknown actor-queue prefix: " + message.type);
+    case "views/deliver":
+      return ViewsActor.receive(access, message);
+    default: {
+      // The union is exhaustive at compile time; a stored payload isn't.
+      const unknown: never = message;
+      throw new Error(
+        "Unknown actor-queue message: " + JSON.stringify(unknown),
+      );
+    }
   }
 }
 
 const tenantPolicies: Queue.Policies<TenantMessage> = {
   ...RetentionActor.policies,
+  ...ViewsActor.policies,
 };
 
 export type { TenantMessage as Message };

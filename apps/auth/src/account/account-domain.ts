@@ -179,6 +179,8 @@ class AccountDomain extends DurableObject<Env> {
         return await this.patchAccount(access, request);
       case "POST /verify":
         return await CredentialDomain.postVerify(access, request);
+      case "POST /verify/front":
+        return await CredentialDomain.postVerifyFront(access, request);
       case "POST /sessions":
         return await CredentialDomain.postSessions(access);
       case "POST /sessions/oidc":

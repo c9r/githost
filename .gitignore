@@ -6,6 +6,7 @@ dist/
 apps/gateway/build/
 apps/git/build/
 apps/engine/build/
+apps/repo/build/
 
 # Gate and test temp dirs, should one ever be made inside the checkout (a relative TMPDIR).
 gate.*/

@@ -80,6 +80,7 @@ function record(
     authorId: row.authorId,
     assignees: IssuesSql.selectAssignees(sql, number),
     mentions: event.mentions ?? [],
+    teamMentions: event.teamMentions ?? [],
     named: namedOf(event),
     told: toldOf(event),
   });

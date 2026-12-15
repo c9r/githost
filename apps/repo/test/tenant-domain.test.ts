@@ -1498,6 +1498,146 @@ describe("an ownerless organization", () => {
   });
 });
 
+describe("sources: what a home reads, told by each Tenant in order", () => {
+  beforeEach(async () => {
+    await buildWorld();
+    // stranger's home: the world builds only person's and org's.
+    await ok(tenantName("stranger"), "POST", "/", auth("construct"), {
+      tenantId: A.stranger,
+      kind: "User",
+      firstOwner: null,
+    });
+  });
+
+  const org = (): string => tenantName("org");
+  const home = (): string => tenantName("stranger");
+  const views: Caller = {
+    kind: "service",
+    iss: "repo",
+    purpose: "views",
+    for: null,
+  };
+
+  /** The org's queued deliveries, run now. */
+  async function drainOrg(): Promise<void> {
+    await runInDurableObject(
+      env.TenantDomain.getByName(org()),
+      async (instance: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        await instance.alarm();
+      },
+    );
+  }
+
+  const sources = (): Promise<unknown> =>
+    ok(home(), "GET", "/views/sources", as("stranger"));
+
+  it("makes an org a source at its new member's home, with the role, and signs it after a miss", async () => {
+    await ok(org(), "POST", "/reach/invitations/1/accept", as("stranger"));
+    expect(await sources()).toEqual({ sources: [] });
+    await drainOrg();
+    expect(await sources()).toEqual({
+      sources: [{ sourceId: A.org, role: "member", sig: null, epoch: 0 }],
+    });
+    await ok(home(), "PUT", "/views/sources/" + String(A.org), as("stranger"), {
+      sig: "s1",
+      epoch: 4,
+    });
+    expect(await sources()).toEqual({
+      sources: [{ sourceId: A.org, role: "member", sig: "s1", epoch: 4 }],
+    });
+    // A role change clears what it signed: the next read asks the org again.
+    await ok(
+      org(),
+      "PUT",
+      "/reach/members/" + String(A.stranger),
+      as("person"),
+      { role: "owner" },
+    );
+    // No drain: the role change delivered it before it answered.
+    expect(await sources()).toEqual({
+      sources: [{ sourceId: A.org, role: "owner", sig: null, epoch: 0 }],
+    });
+    expect(
+      (
+        await call(home(), "PUT", "/views/sources/999", as("stranger"), {
+          sig: "s",
+          epoch: 0,
+        })
+      ).status,
+    ).toBe(404);
+  });
+
+  it("tells the home of a removal before the removal answers", async () => {
+    await ok(org(), "POST", "/reach/invitations/1/accept", as("stranger"));
+    await drainOrg();
+    await ok(
+      org(),
+      "DELETE",
+      "/reach/members/" + String(A.stranger),
+      as("person"),
+    );
+    // No drain: the removal delivered it itself.
+    expect(await sources()).toEqual({ sources: [] });
+  });
+
+  it("makes a direct grant a source with no role, until the last grant goes", async () => {
+    const access =
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.stranger);
+    await ok(org(), "PUT", access, as("person"), { role: "read" });
+    await drainOrg();
+    expect(await sources()).toEqual({
+      sources: [{ sourceId: A.org, role: null, sig: null, epoch: 0 }],
+    });
+    await ok(org(), "DELETE", access, as("person"));
+    await drainOrg();
+    expect(await sources()).toEqual({ sources: [] });
+  });
+
+  it("applies a sender's items once each, in order, and asks for what it missed", async () => {
+    const item = (role: "owner" | "member") => ({
+      kind: "source" as const,
+      accountId: A.stranger,
+      role,
+    });
+    expect(
+      await ok(home(), "POST", "/views/receive", views, {
+        from: 77,
+        first: 2,
+        items: [item("member")],
+      }),
+    ).toEqual({ resendFrom: 1 });
+    expect(
+      await ok(home(), "POST", "/views/receive", views, {
+        from: 77,
+        first: 1,
+        items: [item("member"), item("owner")],
+      }),
+    ).toEqual({ applied: 2 });
+    // A resend of what's applied changes nothing.
+    expect(
+      await ok(home(), "POST", "/views/receive", views, {
+        from: 77,
+        first: 1,
+        items: [item("member")],
+      }),
+    ).toEqual({ applied: 2 });
+    expect(await sources()).toEqual({
+      sources: [{ sourceId: 77, role: "owner", sig: null, epoch: 0 }],
+    });
+    // Only repo's views claim delivers.
+    expect(
+      (
+        await call(home(), "POST", "/views/receive", as("stranger"), {
+          from: 77,
+          first: 3,
+          items: [],
+        })
+      ).status,
+    ).toBe(401);
+  });
+});
+
 describe("acceptance's grants in bulk", () => {
   beforeEach(buildWorld);
 
@@ -1826,7 +1966,7 @@ describe("retention", () => {
     const queued = await inOrg((sql) =>
       sql
         .exec<{ type: string; scheduled: number }>(
-          "SELECT type, scheduled FROM actor_queue",
+          "SELECT type, scheduled FROM actor_queue WHERE type LIKE 'retention/%'",
         )
         .toArray(),
     );
@@ -1901,7 +2041,9 @@ describe("retention", () => {
         .toArray()
         .map((r) => r.title),
       queued: sql
-        .exec<{ type: string }>("SELECT type FROM actor_queue")
+        .exec<{ type: string }>(
+          "SELECT type FROM actor_queue WHERE type LIKE 'retention/%'",
+        )
         .toArray()
         .map((r) => r.type),
     }));
@@ -1965,7 +2107,9 @@ describe("retention", () => {
         .toArray()
         .map((r) => r.lowSeq),
       queued: sql
-        .exec<{ type: string }>("SELECT type FROM actor_queue")
+        .exec<{ type: string }>(
+          "SELECT type FROM actor_queue WHERE type LIKE 'retention/%'",
+        )
         .toArray()
         .map((r) => r.type),
     }));

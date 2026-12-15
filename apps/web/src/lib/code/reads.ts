@@ -9,8 +9,8 @@
 // The answers are the shapes the pages read today (lib/api.ts Tree, Blob, Blame, ...), as the
 // gateway's code/routes.ts gave them under /api/repos/:repo/, so a page doesn't change.
 //
-// Bounds, in subrequests: every read 1, but blame 3 (code, directory 2), branches 4 (code, pulls,
-// directory 2) and tags 2 (code, releases).
+// Bounds, in subrequests: every read 1, but blame 3 (code, directory 2), branches 5 (code, the
+// directory's repository and the pulls, directory 2) and tags 2 (code, releases).
 
 import type {
   CodeActions,
@@ -50,8 +50,11 @@ export class GrantStale extends Error {}
 export interface CodeJoins {
   /** For each commit email, the account it names on this host (directory/people.ts commitPeople). */
   people(emails: string[]): Promise<(email: string) => Person | null>;
-  /** The open pull requests from these branches (by short name), newest update first. */
-  pullsForHeads(heads: string[]): Promise<
+  /** The open pull requests from these branches of `repo` (by short name), newest update first. */
+  pullsForHeads(
+    repo: string,
+    heads: string[],
+  ): Promise<
     {
       head: string;
       number: number;
@@ -180,6 +183,9 @@ export function readmeLinks(
     raw: `${page}/raw?${at}&path={path}`,
   };
 }
+
+/** A branch's short name: collab names pulls' heads without `refs/heads/`. */
+const shortHead = (name: string): string => name.replace(/^refs\/heads\//, "");
 
 /** The code reads, each named and shaped as lib/api.ts's (which they replace at the switch). */
 export function codeReads(d: CodeReadDeps) {
@@ -384,7 +390,10 @@ export function codeReads(d: CodeReadDeps) {
       );
       const [pulls, person] = await Promise.all([
         out.total > 1 && out.branches.length > 0
-          ? d.joins.pullsForHeads(out.branches.map((b) => b.name))
+          ? d.joins.pullsForHeads(
+              r,
+              out.branches.map((b) => shortHead(b.name)),
+            )
           : Promise.resolve([]),
         d.joins.people(out.branches.map((b) => b.author.email)),
       ]);
@@ -409,7 +418,7 @@ export function codeReads(d: CodeReadDeps) {
           ...x,
           default: x.name === out.default,
           account: person(x.author.email),
-          pull: byHead.get(x.name) ?? null,
+          pull: byHead.get(shortHead(x.name)) ?? null,
         })),
       };
     },
