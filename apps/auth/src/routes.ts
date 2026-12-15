@@ -305,7 +305,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "acceptance")],
     subrequests: 4,
     summary:
-      "At the acceptance org only: an agent of the acceptance interface (its name rule), owned by the org, with no grant and its first token: D1's takeIdBlock once per 1,024 agents, its POST /, its name in the directory's index, its token.",
+      "At the holder `acceptance-agents` only: an agent of the acceptance interface (its name rule), owned by the holder, which owns no repository, with no grant and its first token: D1's takeIdBlock once per 1,024 agents, its POST /, its name in the directory's index, its token.",
   },
   {
     aspect: "agents",
@@ -928,9 +928,9 @@ const SERVICE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/service/acceptance/agents",
     accepts: [service(["api"], "acceptance")],
-    subrequests: 3,
+    subrequests: 7,
     summary:
-      "api's POST /acceptance/agents (it checked ACCEPTANCE_TOKEN): the acceptance org's POST /acceptance/agents (1); on the first, the org's own construction (1) and the call again (1). 409 for a name taken.",
+      "api's POST /acceptance/agents (it checked ACCEPTANCE_TOKEN): the holder `acceptance-agents` by name (D1, 1), its POST /acceptance/agents (1). On first use, the holder's directory row (1, read again on a race, 1), and on a 404 the holder's and the acceptance org's construction (2) and the call again (1). 409 for a name taken.",
   },
   {
     aspect: "accounts",

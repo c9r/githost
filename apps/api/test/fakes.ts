@@ -434,15 +434,19 @@ async function fakeLog(
 
 // ---- the directory ----
 
-/** The acceptance org (1), a person, the acceptance agents, another owner's agent, a repository. */
+/**
+ * The acceptance org (1), the acceptance agents' holder (2), a person, the acceptance agents,
+ * another owner's agent, a repository.
+ */
 const DIRECTORY = {
   accounts: [
     { id: 1, login: "acceptance", type: "Organization" },
+    { id: 2, login: "acceptance-agents", type: "User" },
     { id: 101, login: "mona", type: "User" },
   ],
   agents: [
-    { id: 2 ** 40 + 1, owner_id: 1, name: "w" },
-    { id: 2 ** 40 + 2, owner_id: 1, name: "r" },
+    { id: 2 ** 40 + 1, owner_id: 2, name: "w" },
+    { id: 2 ** 40 + 2, owner_id: 2, name: "r" },
     { id: 2 ** 40 + 1025, owner_id: 101, name: "scout" },
   ],
   repos: [{ id: 501, owner_id: 1, name: "pin" }],
