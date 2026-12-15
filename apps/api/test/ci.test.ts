@@ -158,6 +158,8 @@ describe("a job's log download", () => {
     expect(r.status).toBe(200);
     expect(r.headers.get("content-type")).toBe("text/plain; charset=utf-8");
     expect(r.headers.get("content-length")).toBe("6");
+    expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(r.headers.get("cache-control")).toBe("private, no-store");
     expect(await r.text()).toBe("job 7\n");
     const read = w.sent.filter((s) => s.to === "repo-service");
     expect(read.map((s) => [s.method, s.path])).toEqual([
