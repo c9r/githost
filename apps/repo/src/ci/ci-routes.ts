@@ -43,6 +43,15 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
+    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)",
+    accepts: runner,
+    subrequests: 1,
+    summary:
+      "The runner reports one of its dispatch's jobs (that dispatch's claims only): {status, conclusion?, startedAt?, completedAt?, steps?}. Settles the job's run. {cancel, token?}: stop when cancel; while the job runs, token is its own claims (its GITHUB_TOKEN).",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
     path: "/ci/checks",
     accepts: write,
     subrequests: 1,

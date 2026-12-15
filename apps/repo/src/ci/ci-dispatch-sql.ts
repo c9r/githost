@@ -136,6 +136,23 @@ function selectRegistration(
     .toArray()[0]?.runId;
 }
 
+/** Did dispatch `ref` register run `runId`? Its registrations are a PK range, one per workflow. */
+function registeredRun(
+  sql: SqlStorage,
+  ref: Dispatch.Ref,
+  runId: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM ci_registrations WHERE dispatch_id = ? AND run_id = ? LIMIT 1",
+        ref.dispatchId,
+        runId,
+      )
+      .toArray().length > 0
+  );
+}
+
 function insertRegistration(
   sql: SqlStorage,
   ref: Dispatch.Ref,
@@ -185,5 +202,6 @@ export {
   arm,
   disarm,
   selectRegistration,
+  registeredRun,
   insertRegistration,
 };
