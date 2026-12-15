@@ -54,10 +54,14 @@ function bucket(): { packs: R2Bucket; stored: Map<string, Uint8Array> } {
       return { key, size: bytes.byteLength };
     },
     get(key: string, o: { range: { offset: number; length: number } }) {
+      if (key.endsWith("/500"))
+        return Promise.reject(new Error("get: internal error (10001)"));
       const bytes = stored.get(key);
       if (bytes === undefined) return Promise.resolve(null);
       if (o.range.offset > bytes.byteLength)
-        return Promise.reject(new Error("InvalidRange"));
+        return Promise.reject(
+          new Error("get: The requested range is not satisfiable (10039)"),
+        );
       const part = bytes.slice(o.range.offset, o.range.offset + o.range.length);
       return Promise.resolve({
         size: bytes.byteLength,
@@ -209,6 +213,33 @@ void describe("CI logs", () => {
         ),
         400,
       );
+    // R2 failing is a 502, never the log's end.
+    const failing = scopeOf(`ci/${REPO}/logs/500`);
+    assert.equal(
+      await statusOf(
+        logRangeRoute(
+          {
+            grant: await grant("log", failing, null),
+            scope: failing,
+            key: `ci/${REPO}/logs/500`,
+            from: 0,
+            length: 1,
+          },
+          ctx,
+        ),
+      ),
+      502,
+    );
+    // A body shorter than its head says fails the put, and nothing is stored.
+    await assert.rejects(
+      storeLog(
+        { grant: write, scope, key: KEY, bytes: 10 },
+        streamOf(body),
+        ctx,
+        sized,
+      ),
+    );
+    assert.equal(r2.stored.size, 0);
     // A code grant reads no log.
     assert.equal(
       await statusOf(

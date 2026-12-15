@@ -5,8 +5,10 @@
 // a long log reads in pieces and no request holds more than LOG_RANGE_BYTES of it.
 //
 // The bytes live in the engine's bucket at `ci/<repo>/logs/<job id>`, outside the packs collection
-// lists and deletes. When a log expires (LOG_RETENTION_MS after it was stored) the read says so; the
-// bucket's lifecycle rule for `ci/` deletes the bytes on the same horizon.
+// lists and deletes. When a log expires (LOG_RETENTION_MS after it was stored) the read says so.
+// Nothing here deletes the bytes: that's a lifecycle rule on the bucket's `ci/` at the same age,
+// set at deploy (the deploy docs, beside the multipart rule). Until it's set, expired logs and a
+// deleted repository's logs stay in R2.
 import type { Granted } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import { storageKey } from "../git/git-fetch.ts";
