@@ -1519,7 +1519,7 @@ const FORKS: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/pulls/routes.ts:1161",
     check: "Opening a pull from a fork needs `pulls:write` on the base.",
-    system: "apps/repo/src/pulls/pulls-http.ts:234",
+    system: "apps/repo/src/pulls/pulls-http.ts:248",
     anchor: "const parsed = PullsParse.parsePullOpen(await readBody(request));",
     status: "same",
     how: "[G-fork-27] ",
@@ -1544,7 +1544,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/pulls/routes.ts:125",
     check:
       "The head branch must exist in the fork; its tip comes from the fork itself.",
-    system: "apps/repo/src/pulls/pulls-http.ts:87",
+    system: "apps/repo/src/pulls/pulls-http.ts:101",
     anchor:
       "/** A fork's branch as the head lent it: 422 when it has none, 409 when it moved off the oid given. */",
     status: "same",
