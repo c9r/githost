@@ -9,7 +9,8 @@
 //
 // Bounds, in subrequests: searchRepos 1 (the merged reads' root; its sources are its own);
 // searchIssues 3 (the merged reviews, the people they name, their repositories), 1 when none match,
-// and 1 more when the query names logins or a repository (one directory batch for them all).
+// 1 more when the query names logins or a repository (one directory batch for them all), and 1
+// more when a signed-in viewer's repo: names one the directory knows (the readable read).
 
 import * as ReadsClient from "@githost/repo/reads";
 import type { SearchIssue, SearchPage, SearchRepo } from "../api";
@@ -132,7 +133,7 @@ export async function searchIssues(
 }> {
   const named = await namesOf(s, q);
   const none = { total_count: 0, incomplete_results: false, items: [] };
-  if (named.unknown.length > 0)
+  if (named.unknown.length > 0 || named.nothing)
     return { page: none, next: null, unknown: named.unknown };
   // A repository page's own and repo: must agree.
   const only = repoId ?? named.repoId;
@@ -234,6 +235,8 @@ async function namesOf(
   readonly ids: Readonly<Record<PersonKey, number | undefined>>;
   readonly repoId: number | null;
   readonly unknown: readonly string[];
+  /** repo: names nothing the viewer reads: the search matches nothing. */
+  readonly nothing: boolean;
 }> {
   const me = (login: string | null): boolean => login?.toLowerCase() === "@me";
   const logins = PEOPLE.map(([k]) => q[k]).filter(
@@ -267,7 +270,34 @@ async function namesOf(
         ? [typed + ":" + login]
         : [];
     }),
-    ...(q.repo !== null && found?.repo === undefined ? ["repo:" + q.repo] : []),
   ];
-  return { ids, repoId: found?.repo?.id ?? null, unknown };
+  const repo = q.repo === null ? null : await readableRepo(s, q.repo, found);
+  // repo: names one the viewer can't read exactly as one that isn't there (W2): a signed-in
+  // viewer's is checked with the readable read, and a stranger is never told either way, so the
+  // search isn't an oracle on private names. Either matches nothing.
+  if (q.repo !== null && repo === undefined && s.seal !== null)
+    unknown.push("repo:" + q.repo);
+  return { ids, repoId: repo ?? null, unknown, nothing: repo === undefined };
+}
+
+/**
+ * The id of the repository `repo` (`owner/name`) names, if the viewer reads it: the directory's
+ * row, then (signed in) one readable read, which answers a hidden repository as a missing one;
+ * undefined otherwise. A stranger's is the directory's row: repo's read ranks for them, and the
+ * page says nothing about a name either way.
+ */
+async function readableRepo(
+  s: Services,
+  repo: string,
+  found: Awaited<ReturnType<typeof repoAndLogins>> | null,
+): Promise<number | undefined> {
+  if (found?.repo === undefined) return undefined;
+  if (s.seal === null) return found.repo.id;
+  const [owner = "", name = ""] = repo.split("/");
+  const answer = await s.withSeal(async (on) => {
+    s.budget.spend("repo reads readable");
+    const { reads } = await s.rest(on);
+    return ReadsClient.readable(reads, { names: [{ owner, name }] });
+  });
+  return answer.found[0]?.repo.repoId;
 }
