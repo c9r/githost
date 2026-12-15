@@ -222,7 +222,9 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
   .pj-save form { margin: 0; }
   /* The head (picker, tabs, bar) is one block: its rows sit close, so the work starts high. */
   .projects > :global(.vt) { margin-top: var(--space-2); }
-  .projects > :global(.vt) + .pj-bar { margin-top: var(--space-3); }
+  .projects > :global(.vt) + .pj-bar { margin-top: var(--space-2); }
+  /* The h1 is for screen readers only: the picker starts the page, with no gap of its own above it. */
+  .projects > h1.sr-only + .pj-where { margin-top: 0; }
   .pj-tools { flex: 1 1 auto; }
   .pj-on { background: var(--bg-neutral-muted, var(--bg-subtle)); border-color: var(--border-control); font-weight: var(--fw-semibold); }
   :global(.pj-check) { visibility: hidden; }
@@ -255,6 +257,8 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
     /* The count is in the filter box; the sentence under the bar repeats it, so a phone, short of
        room above the work, goes without it (Clear filters is the box's own ⊗ and Discard). */
     .pj-sum > p { display: none; }
+    /* With its sentence gone and nothing else in it (no Add column), the row takes no room at all. */
+    .pj-sum:not(:has(> :not(p))) { display: none; }
     /* One row that scrolls; it fades at the end so a cut-off control reads as "more this way", and
        its end padding lets the last one scroll clear of the fade. */
     .pj-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--space-4)); padding: 2px var(--space-8, 2.5rem) 2px var(--space-4); width: calc(100% + 2 * var(--space-4)); mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent); }
