@@ -3,7 +3,8 @@
 //
 // githost-wake: the agent's Inbox has a delivery waiting and nothing takes it (`wake`), or something
 // took again after one (`took`). Per wake: the agent's Account judges (POST /session/wake-check); at
-// most once an author's Account says its chain (GET /tree), and the agent judges again with it; then
+// most once an author's Account says its chain and owner (GET /tree), and the agent judges again with
+// them (a message wakes it from an agent of the same owner, as the gateway's did); then
 // the runner's RunnerQueue gets the wake. A teammate in the wake's `writers` is passed as trusted, so
 // it's judged in one call. ≤ 4 calls a message; a took is 1 (POST /session/heard).
 //
@@ -62,23 +63,24 @@ async function sealFor(
 }
 
 /**
- * An author's chain, as its own Account says it (GET /tree): empty for a person or an account with
- * no tree (404), which puts it below nothing.
+ * An author's chain and owner, as its own Account says them (GET /tree): no chain and no owner for a
+ * person or an account with no tree (404), which puts it below nothing and under no one's root.
  */
-async function chainOfAuthor(
+async function standingOf(
   env: Env,
   author: number,
   agentId: number,
-): Promise<readonly number[]> {
+): Promise<Session.WakeAsked> {
   const token = await sealFor(env, "inbox/wake", "auth", agentId);
   try {
     const tree = await AgentsClient.getTree(
       { AccountDomain: env.AccountDomain, token },
       { accountId: author },
     );
-    return tree.chain;
+    return { id: author, chain: tree.chain, ownerId: tree.ownerId };
   } catch (error) {
-    if (error instanceof HttpError && error.status === 404) return [];
+    if (error instanceof HttpError && error.status === 404)
+      return { id: author, chain: [], ownerId: null };
     throw error;
   }
 }
@@ -110,10 +112,9 @@ async function wakeOne(
   };
   let check = await SessionClient.wakeCheck(access, ref, body);
   if (check.wake && check.ask !== null) {
-    const chain = await chainOfAuthor(env, check.ask, message.agentId);
     check = await SessionClient.wakeCheck(access, ref, {
       ...body,
-      asked: { id: check.ask, chain },
+      asked: await standingOf(env, check.ask, message.agentId),
     });
   }
   if (!check.wake) return { skipped: check.why };

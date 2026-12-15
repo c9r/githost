@@ -41,8 +41,9 @@ interface PullQuery {
   readonly q: string | null;
   /** Reviews only (null otherwise, and then both): issues or pull requests. */
   readonly reviewKind: Reviews.Entry["kind"] | null;
-  /** Events only (null otherwise, and then all): one repository's, one actor's. */
+  /** Events and reviews (null otherwise, and then all): one repository's. */
   readonly repoId: number | null;
+  /** Events only (null otherwise, and then all): one actor's. */
   readonly actorId: number | null;
 }
 

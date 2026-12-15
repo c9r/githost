@@ -16,6 +16,7 @@
 // - Every write runs in one transactionSync, so nothing interleaves inside a write.
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
+import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import {
   checkGrantVersion,
@@ -363,9 +364,12 @@ class TenantDomain extends DurableObject<Env> {
     try {
       await QueueOps.drain<Tenant.Context, Messages.Message>(context, {
         entity: "tenant:t" + String(context.entity.tenantId),
-        receive: Messages.receive,
+        ...QueueOps.drainBudget<Tenant.Context, Messages.Message>(
+          ALARM_BUDGETS.TenantDomain,
+          Messages.policies,
+          Messages.receive,
+        ),
         policies: Messages.policies,
-        budgetLeft: () => Number.POSITIVE_INFINITY,
         retryAfter: (attempts, retry) =>
           Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
       });
@@ -957,7 +961,8 @@ class TenantDomain extends DurableObject<Env> {
               after: kind === "events" ? optionalSeq(url, "after") : null,
               q: kind === "search" ? (url.searchParams.get("q") ?? "") : null,
               reviewKind: reviews ? optionalKind(url, "reviewKind") : null,
-              repoId: kind === "events" ? optionalId(url, "repoId") : null,
+              repoId:
+                kind === "events" || reviews ? optionalId(url, "repoId") : null,
               actorId: kind === "events" ? optionalId(url, "actorId") : null,
             },
             Date.now(),

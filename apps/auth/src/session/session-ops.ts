@@ -15,6 +15,12 @@
 // a write rests on is read again, and the writes run in one synchronous transaction. A start is
 // recorded before its enqueue and undone here when the enqueue fails (POST /session/undo is the
 // same undo, for a start whose request didn't live to do it).
+//
+// A goal or role set anew by someone else is a line in the agent's Inbox (the gateway's, reason
+// `goal`), so a running agent hears it in its channel and an asleep one may be woken by it. It's
+// queued in the change's transaction (session/line) and sent from the agent's queue after the
+// request, so the request's calls stay as its row says.
+import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as Queue from "@githost/lib/queue";
@@ -25,8 +31,10 @@ import type * as RunnerQueue from "@githost/repo/runner-queue";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
+import { agentPage } from "../account/names.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
+import * as Budget from "../budget/budget.ts";
 import * as BudgetOps from "../budget/budget-ops.ts";
 import * as BudgetSpendOps from "../budget/budget-spend-ops.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
@@ -174,9 +182,17 @@ function parseWakeCheckBody(body: unknown): Session.WakeCheckBody {
   if (writer !== null && !isId(writer)) throw invalid("writer: an id or null");
   let read: Session.WakeAsked | null = null;
   if (asked !== null) {
-    if (!Session.isRecord(asked) || !isId(asked.id))
-      throw invalid("asked: {id, chain} or null");
-    read = { id: asked.id, chain: parseIds(asked.chain, "asked.chain") };
+    if (
+      !Session.isRecord(asked) ||
+      !isId(asked.id) ||
+      !(asked.ownerId === null || isId(asked.ownerId))
+    )
+      throw invalid("asked: {id, chain, ownerId} or null");
+    read = {
+      id: asked.id,
+      chain: parseIds(asked.chain, "asked.chain"),
+      ownerId: asked.ownerId,
+    };
   }
   return {
     authors: ids,
@@ -216,6 +232,9 @@ function parseListedBody(body: unknown): Session.ListedBody {
     !(compact.session === null || typeof compact.session === "string")
   )
     throw invalid("compact: {state, since, session}");
+  const budget = body.budget === null ? null : Budget.readState(body.budget);
+  if (budget === undefined)
+    throw invalid("budget: {budget, spent, allotted, unpriced, exhaustedAt}");
   return {
     agentId,
     generation,
@@ -225,6 +244,37 @@ function parseListedBody(body: unknown): Session.ListedBody {
       session: compact.session,
     },
     runner,
+    usage: parseListedUsage(body.usage),
+    budget,
+  };
+}
+
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+/** PUT /session/listed's usage: its tokens, and what its live session is doing; or null. */
+function parseListedUsage(value: unknown): Session.Listed | null {
+  if (value === null) return null;
+  const tokens = Session.isRecord(value) ? value.tokens : undefined;
+  const activity = Session.isRecord(value) ? value.activity : undefined;
+  const since = Session.isRecord(value) ? value.activitySince : undefined;
+  if (
+    !Session.isRecord(tokens) ||
+    !isCount(tokens.uncached) ||
+    !isCount(tokens.cached) ||
+    !isCount(tokens.output) ||
+    !(activity === null || activity === "working" || activity === "idle") ||
+    !(since === null || isTime(since))
+  )
+    throw invalid("usage: {tokens, activity, activitySince} or null");
+  return {
+    tokens: {
+      uncached: tokens.uncached,
+      cached: tokens.cached,
+      output: tokens.output,
+    },
+    activity,
+    activitySince: since,
   };
 }
 
@@ -355,12 +405,58 @@ function recompact(context: Account.Context): void {
   )
     return;
   SessionSql.writeCompact(sql, accountId, next);
-  if (SessionSql.markListed(sql, accountId))
+  relist(context);
+}
+
+/**
+ * The owner is to hear the agent again (its compact state, usage or budget changed): the listed
+ * mark is set and the generation goes up, and the one session/listed message is queued if the mark
+ * wasn't set. Call it in the transaction of the change. Nothing for an account that isn't an agent.
+ */
+function relist(context: Account.Context): void {
+  if (context.entity.type !== "Bot") return;
+  if (SessionSql.markListed(context.sql, context.entity.accountId))
     QueueSql.enqueue(
-      sql,
+      context.sql,
       { type: "session/listed" },
       { priority: Queue.PRIORITY_BACKGROUND },
     );
+}
+
+/**
+ * What the owner's list shows of the agent: all it has used, what its live session is doing, and its
+ * budget (1 call for each budget it has spent from but its own). Nothing until it has used any.
+ */
+async function listedUse(
+  context: Account.Context,
+  live: Session.Val | undefined,
+): Promise<Pick<Session.ListedBody, "usage" | "budget">> {
+  const used = await BudgetSpendOps.usedOf(context, crypto.randomUUID(), {
+    by: "total",
+  });
+  const state = BudgetOps.shownState(context, used);
+  const doing =
+    live === undefined || live.doing === null
+      ? { activity: null, activitySince: null }
+      : activityOf(live.doing, live);
+  return {
+    usage:
+      used.length === 0 && doing.activity === null
+        ? null
+        : {
+            tokens: used.reduce<Session.Tokens>(
+              (sum, u) => ({
+                uncached: sum.uncached + u.uncached,
+                cached: sum.cached + u.cached,
+                output: sum.output + u.output,
+              }),
+              { uncached: 0, cached: 0, output: 0 },
+            ),
+            activity: doing.activity,
+            activitySince: doing.activitySince,
+          },
+    budget: state.budget === null && state.spent === 0 ? null : state,
+  };
 }
 
 /** The agent's compact state, as kept. */
@@ -476,6 +572,11 @@ async function enqueueWake(
       ownerId: agent.ownerId,
     },
   );
+  // Queued: the session says who woke it ("Woken by …").
+  const now = Date.now();
+  context.storage.transactionSync(() => {
+    SessionSql.markWoken(context.sql, session, by.id, now);
+  });
 }
 
 /** An asleep session gets a wake (its goal or role set anew); a refusal leaves the change standing. */
@@ -782,14 +883,25 @@ async function setGoal(
   const agent = refreshAgent(context);
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   if (live === undefined) throw noSession();
-  const after = context.storage.transactionSync(() =>
-    SessionSql.setGoal(context.sql, live, {
+  const after = context.storage.transactionSync(() => {
+    const set = SessionSql.setGoal(context.sql, live, {
       goal: body.goal,
       message: body.message,
       by: by.id,
       now,
-    }),
-  );
+    });
+    if (set !== undefined && by.id !== agent.accountId)
+      enqueueLine(context, {
+        kind: "goal",
+        session: set.id,
+        version: set.goalVersion,
+        now: Session.goalKey(set.goal),
+        was: Session.goalKey(live.goal),
+        by: by.id,
+        at: now,
+      });
+    return set;
+  });
   if (after === undefined) throw noSession();
   await wakeIfAsleep(access, after, by);
   return Session.viewOf(after);
@@ -810,14 +922,88 @@ async function setRole(
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   if (live === undefined) throw noSession();
   const role = body.role;
-  context.storage.transactionSync(() => {
+  const after = context.storage.transactionSync(() => {
     if (role === null) SessionSql.clearGuide(context.sql, live);
     else writeGuide(context, live, guideFor(role, live) ?? role, by.id, now);
+    const set = SessionSql.select(context.sql, live);
+    if (set !== undefined && by.id !== agent.accountId)
+      enqueueLine(context, {
+        kind: "role",
+        session: set.id,
+        role: set.guide?.role ?? null,
+        now: set.guide === null ? "" : set.guide.role + "@" + set.guide.commit,
+        was: live.guide?.role ?? "",
+        by: by.id,
+        at: set.guide?.setAt ?? now,
+      });
+    return set;
   });
-  const after = SessionSql.select(context.sql, live);
   if (after === undefined) throw noSession();
   await wakeIfAsleep(access, after, by);
   return Session.viewOf(after);
+}
+
+/** Queue the agent's line for its Inbox (session/line). Call it in the transaction of the change. */
+function enqueueLine(context: Account.Context, line: Session.Line): void {
+  QueueSql.enqueue(
+    context.sql,
+    { type: "session/line", line },
+    { priority: Queue.PRIORITY_BACKGROUND },
+  );
+}
+
+/**
+ * The line as the agent's Inbox takes it: the gateway's goal and role deliveries (events/goal.ts,
+ * sessions-routes.ts setRole), reason `goal`, its subject the session, settled on facet `goal` or
+ * `role`. The goal's event is per goal version, the role's per its setAt, so a repeat lands once.
+ */
+function lineDelivery(
+  agent: Account.BotDef,
+  line: Session.Line,
+): InboxClient.Delivery {
+  const page = agentPage(agent.login);
+  const byAgent = isAgentId(line.by);
+  const actor: InboxClient.ActorRef = {
+    accountId: line.by,
+    kind: byAgent ? "Bot" : "User",
+    ownerId: byAgent ? agent.ownerId : null,
+  };
+  const common = {
+    repo: null,
+    reason: "goal" as const,
+    involved: null,
+    actor,
+    retiredMentionId: null,
+    watch: null,
+    look: false,
+    admin: false,
+    at: line.at,
+  };
+  if (line.kind === "goal")
+    return {
+      ...common,
+      event: "goal:" + line.session + ":" + String(line.version),
+      subject: {
+        type: "Session",
+        title: line.now === "" ? "Goal cleared" : "Goal: " + line.now,
+        url: page,
+      },
+      state: {
+        v: line.version,
+        now: { goal: line.now },
+        was: { goal: line.was },
+      },
+    };
+  return {
+    ...common,
+    event: "role:" + line.session + ":" + String(line.at),
+    subject: {
+      type: "Session",
+      title: line.role === null ? "Role cleared" : "Role: " + line.role,
+      url: page + "#role",
+    },
+    state: { v: line.at, now: { role: line.now }, was: { role: line.was } },
+  };
 }
 
 /** POST /session/wake: wake its asleep (or running) session now (1). */
@@ -893,7 +1079,7 @@ function getSession(access: Account.ContextAccess): Session.View {
  * the agent's own rows hold, and `manage` from the seal. 404 for a retired or revoked agent, or
  * no viewer.
  */
-function reachOf(access: Account.ContextAccess): Session.Reach {
+async function reachOf(access: Account.ContextAccess): Promise<Session.Reach> {
   const { context } = access;
   const agent = context.entity;
   const viewer = AccountOps.principalOf(access);
@@ -912,6 +1098,8 @@ function reachOf(access: Account.ContextAccess): Session.Reach {
     creatorId: tree?.creatorId ?? null,
     chain,
     session: live === undefined ? null : { state: live.state, goal: live.goal },
+    exhausted:
+      (await BudgetSpendOps.standing(context, access.rid)).spentAt !== null,
     manage: AccountOps.isPersonOwner(access) || chain.includes(viewer.id),
   };
 }
@@ -1061,12 +1249,15 @@ function trustedAuthors(
   const asked = body.asked;
   if (asked !== null) {
     // Below the agent: its chain names the agent. A message (reasons) wakes it from anyone under the
-    // same root: its owner, or an author whose chain reaches the owner or the agent's root.
+    // same root: its owner, an agent of the same owner (an organization's agents, whatever member
+    // made each: the gateway's wake consumer), or an author whose chain reaches the owner or the
+    // agent's root.
     const below = asked.chain.includes(agent.accountId);
     const root = chain.at(-1);
     const sameRoot =
       body.reasons.includes("message") &&
       (asked.id === agent.ownerId ||
+        asked.ownerId === agent.ownerId ||
         asked.chain.includes(agent.ownerId) ||
         (root !== undefined && asked.chain.at(-1) === root));
     if (below || sameRoot) trusted.add(asked.id);
@@ -1079,7 +1270,7 @@ function trustedAuthors(
  * wake it, and where does its session run? Only a running or asleep session, an agent with budget
  * left, and an author (not the agent) inside its tree (V7): its chain, its owner, a teammate the
  * producer judged (`writer`), or one the consumer asked about whose chain puts it below the agent
- * (or, for a message, under its root). An author not judged here comes back as `ask`, once.
+ * (or, for a message, under its root or its owner's). An author not judged here comes back as `ask`, once.
  * Running: nothing takes its deliveries, so it's marked unheard (unless a take came since), never
  * woken. The budget it spends from says how it stands (1 call, and 1 for each it's passed on to).
  */
@@ -1131,6 +1322,13 @@ async function wakeCheck(
       });
     return { wake: false, why: "running" };
   }
+  // The consumer queues this wake: the session says who it was for ("Woken by …"), the first
+  // author trusted to wake it.
+  const by = others.find((a) => trusted.has(a));
+  if (by !== undefined)
+    context.storage.transactionSync(() => {
+      SessionSql.markWoken(context.sql, live, by, now);
+    });
   return { ...go, ask: null };
 }
 
@@ -1164,8 +1362,8 @@ const isFinalRefusal = (error: unknown): boolean =>
   error.status !== 429;
 
 /**
- * The session/listed message, at the agent: tell its owner its compact state and the runner its live
- * session is on (1). Must not be lost: the listed mark stays set until the owner has the generation
+ * The session/listed message, at the agent: tell its owner its compact state, the runner its live
+ * session is on, its usage and its budget, as they stand when this runs (1). Must not be lost: the listed mark stays set until the owner has the generation
  * this told, so a push that fails stays pending. The mark clears only when the PUT landed (or was
  * refused for good, as a 404 for an owner that doesn't list it) and the generation is still the one
  * sent; else this queues its own successor (now after a change meanwhile, with backoff after a
@@ -1203,6 +1401,7 @@ async function tellListed(
     generation: row.listedGeneration,
     compact: Session.compactOfRow(row),
     runner: live?.runner ?? null,
+    ...use,
   };
   let told: boolean;
   try {
@@ -1233,11 +1432,60 @@ async function tellListed(
   });
 }
 
+/**
+ * The session/line message, at the agent: deliver its line to its own Inbox (1). Must not be lost:
+ * a send that may pass later (no answer, a 5xx, 408 or 429) queues its own successor with backoff;
+ * one refused for good (any other 4xx) is logged and let go. Never throws. `attempt` counts the
+ * failures before it.
+ */
+async function tellLine(
+  context: Account.Context,
+  line: Session.Line,
+  attempt: number,
+): Promise<void> {
+  const agent = context.entity;
+  if (agent.type !== "Bot") return;
+  let done: boolean;
+  try {
+    const token = await signService({
+      keys: context.env.SERVICE_KEYS,
+      purpose: "deliver",
+      aud: ["repo"],
+      acting: { for: agent.accountId },
+      rid: crypto.randomUUID(),
+    });
+    await InboxClient.deliver(
+      { InboxDomain: context.env.InboxDomain, token },
+      { accountId: agent.accountId },
+      lineDelivery(agent, line),
+    );
+    done = true;
+  } catch (error) {
+    done = isFinalRefusal(error);
+    console.error(
+      done ? "session/line: refused" : "session/line: failed",
+      error,
+    );
+  }
+  if (done) return;
+  const now = Date.now();
+  context.storage.transactionSync(() => {
+    QueueSql.enqueue(
+      context.sql,
+      { type: "session/line", line, attempt: attempt + 1 },
+      {
+        priority: Queue.PRIORITY_BACKGROUND,
+        scheduled: now + Session.listedRetryMs(attempt),
+      },
+    );
+  });
+}
+
 // ---- At the owner
 
 /**
- * PUT /session/listed: an agent of this owner's told its compact state (auth `session`, for that
- * agent). Unless a newer generation is here: kept, with where its live session runs
+ * PUT /session/listed: an agent of this owner's told its compact state, usage and budget (auth
+ * `session`, for that agent). Unless a newer generation is here: kept, with where its live session runs
  * (RunnerPlacement), or that it runs nowhere.
  */
 function putListed(
@@ -1279,6 +1527,7 @@ export {
   parseUndoBody,
   parseWakeCheckBody,
   putListed,
+  relist,
   sessionHeard,
   sessionMoved,
   reachOf,
@@ -1287,6 +1536,7 @@ export {
   setRole,
   startSession,
   stopSession,
+  tellLine,
   tellListed,
   undoStart,
   wakeCheck,
