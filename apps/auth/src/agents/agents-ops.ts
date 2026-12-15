@@ -6,11 +6,7 @@ import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import { reads } from "@githost/directory/d1";
-import {
-  putAgent,
-  retireAgent,
-  takeIdBlock,
-} from "@githost/directory/accounts";
+import { putAgent, markAgent, takeIdBlock } from "@githost/directory/accounts";
 import * as TenantClient from "@githost/repo/tenant";
 import * as AccountClient from "../account/account-client.ts";
 import * as PlanOps from "../plan/plan-ops.ts";
@@ -703,8 +699,9 @@ function parseListedMark(body: unknown): Agents.ListedMark {
 
 /**
  * PUT /agents/listed, at the owner: the agent auth acts for marks its row in the owner's list (its
- * tree/step saga). A retirement marks the directory's row first (1), so a front never resolves the
- * name to it again, then frees the name here. An older mark than the last changes nothing; an agent
+ * tree/step saga). The directory's row takes the mark first (1: revoked or live again, and a
+ * retirement, ordered by the mark's time), so a front never resolves a retired name to it again
+ * and the administrators' list says when it's revoked; then the name is freed here. An older mark than the last changes nothing; an agent
  * the owner hasn't made is 404.
  */
 async function markListed(
@@ -724,15 +721,14 @@ async function markListed(
     new HttpError({ status: 404, type: "not-found", message: "Not Found" });
   if (AgentsSql.selectOwned(context.sql, agentId) === undefined)
     throw notFound();
-  if (mark.retired)
-    await retireAgent(
-      {
-        reads: reads(context.env.directory),
-        expected: DIRECTORY_MIGRATIONS.length,
-      },
-      agentId,
-      mark.at,
-    );
+  await markAgent(
+    {
+      reads: reads(context.env.directory),
+      expected: DIRECTORY_MIGRATIONS.length,
+    },
+    agentId,
+    { revoked: mark.revoked, retired: mark.retired, at: mark.at },
+  );
   const applied = AgentsSql.markListed(context.sql, agentId, mark);
   if (applied === undefined) throw notFound();
   return { applied };

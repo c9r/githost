@@ -100,6 +100,14 @@ export const GAPS = {
       "a running job's page shows its steps as they stand; reload for more",
     closes: "plat-actors (the live log tail on repo's CI client)",
   },
+  "admin-principals": {
+    missing:
+      "on a site administrator's /agents, how many repositories each agent reaches (main's count): an agent's reach is its home's, which the directory doesn't hold, and one call per agent isn't bounded",
+    meanwhile:
+      "the administrators' agent rows say when each joined and whether it's revoked, and its page lists its repositories",
+    closes:
+      "plat-git (a count the directory keeps, or a bounded read of every home's)",
+  },
   "person-repos": {
     missing:
       "a person's direct grants at other Tenants, for a viewer other than the person: the home doesn't know whether that viewer reads those repositories",

@@ -2959,6 +2959,26 @@ void describe("server rendering", () => {
       agentsList,
       /href="\/agents\/acceptance\/scout"[\s\S]*?href="\/agents\/ada\/builder-1"/,
     );
+    // When it joined, where the directory has it (builder-1's), and none where it doesn't.
+    assert.match(
+      agentsList,
+      /href="\/agents\/ada\/builder-1"[\s\S]{0,2500}?joined <time/,
+    );
+    // A revoked agent says so, from the directory's copy of its owner's list.
+    assert.match(
+      agentsList,
+      /href="\/agents\/ada\/old-bot"[\s\S]{0,1500}?revoked[\s\S]{0,600}?No token works until it's restored/,
+    );
+    assert.doesNotMatch(
+      agentsList.slice(
+        agentsList.indexOf('href="/agents/ada/builder-1"'),
+        agentsList.indexOf(
+          "</li>",
+          agentsList.indexOf('href="/agents/ada/builder-1"'),
+        ),
+      ),
+      /No token works/,
+    );
     // An agent's count is its home's, not the directory's: its row has none.
     assert.doesNotMatch(agentsList, /In \d+ repositor/);
     // A page at a time by owner/name; a key that isn't one reads from the start.
