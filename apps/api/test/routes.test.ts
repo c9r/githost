@@ -28,6 +28,7 @@ import * as Users from "@githost/rest/users";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
 import * as OrgPeople from "../src/rest/org-people-ops.ts";
+import * as RepoTeamGrant from "../src/rest/repo-team-grant-ops.ts";
 import { nodeId } from "@githost/github-shapes/ids";
 import {
   API_ROUTES,
@@ -781,6 +782,12 @@ const ORG_PEOPLE_CASES: readonly Case[] = (
       "/api/admin/orgs/acceptance/members/mona",
       { role: "member" },
     ],
+    [
+      "PUT",
+      "/api/repos/:repo/teams/:slug",
+      "/api/repos/acceptance%2Fpin/teams/core",
+      { role: "write" },
+    ],
   ] as const
 ).map(([method, route, path, body]): Case => ({
   method,
@@ -1491,6 +1498,7 @@ describe("each route's subrequest bound", () => {
             !importsRoute(r.path) &&
             !exportRoute(r.path) &&
             !r.path.startsWith("/api/orgs/") &&
+            r.path !== "/api/repos/:repo/teams/:slug" &&
             !accountRoute(r.method + " " + r.path),
         ).map((r) => [r.path, r.subrequests]),
       ),
@@ -1814,6 +1822,7 @@ describe("each route's subrequest bound", () => {
         3 + OrgPeople.ROUTE_CALLS.teamMembers,
       "PUT /api/orgs/:org/teams/:slug/members/:login":
         3 + OrgPeople.ROUTE_CALLS.addTeamMember,
+      "PUT /api/repos/:repo/teams/:slug": 3 + RepoTeamGrant.ROUTE_CALLS,
       "POST /api/admin/accounts/:login/identities": 4,
       "POST /api/admin/pitr": 7,
       "POST /api/admin/signin/links": 4,

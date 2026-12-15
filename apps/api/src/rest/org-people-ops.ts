@@ -485,4 +485,7 @@ export {
   postTeam,
   putRestoredMember,
   putTeamMember,
+  requireStanding,
+  standingOf,
+  teamIdOf,
 };

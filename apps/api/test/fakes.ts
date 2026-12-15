@@ -1259,7 +1259,8 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
 /**
  * An org's people and teams (rest/org-people-ops.ts): hubot (102) is the org's member, mona (101,
  * the site administrator) outside it, so membersWhich answers 404 for her as the Tenant does; the
- * org has one team, `core` (7), whose member is mona. Undefined for any other route.
+ * org has one team, `core` (7), whose member is mona, and which may be granted the org's repository
+ * pin (501). Undefined for any other route.
  */
 function fakeOrgPeople(s: Sent): Answer | undefined {
   if (s.method === "POST" && s.path === "/reach/members/which") {
@@ -1321,6 +1322,9 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
     };
   if (s.method === "GET" && s.path.startsWith("/reach/teams/7/members"))
     return { status: 200, body: { accountIds: [101], next: null } };
+  // A team's grant on the org's repository pin (501): B-13.
+  if (s.method === "PUT" && s.path === "/reach/teams/7/grants/501")
+    return { status: 204, body: null };
   const member = /^\/reach\/teams\/7\/members\/(\d+)$/.exec(s.path);
   if (s.method === "PUT" && member !== null)
     return Number(member[1]) === 101

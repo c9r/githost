@@ -184,10 +184,11 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:659",
       check:
         "PUT /api/repos/:r/teams/:slug (a restore's team grants) is for the repository's admins (members:admin); only an organization's repositories have team grants (422); a slug that isn't one is 404.",
-      system: null,
-      status: "missing",
-      how: UNPORTED + "; backup.ts's regrant restores teams' grants with it.",
-      owner: "plat-record",
+      system: "apps/api/src/rest/repo-team-grant-ops.ts:53",
+      anchor: "async function putRepoTeamGrant(",
+      status: "different",
+      how: "Served over the org's Tenant (PUT /reach/teams/:teamId/grants/:repoId) for the org's owners and site administrators, who count as owners as on main (org-people-ops.ts standingOf: auth's word, then the Tenant on S(api, admin)); a member is 403 and anyone else 404, a slug that isn't one of the org's teams 404, a role that isn't one 400. Stricter than main: a repository admin who isn't an org owner can't hand one of the org's teams a role, which is the Tenant's rule (a team is the owners' to arrange). A backup's restore is run by a site administrator, so it isn't narrowed. The 422 for a repository no org owns goes only to its owner; anyone else gets 404, so a private repository's existence isn't told. The system's repo export holds no team grants (they're the Tenant's), so backup.ts carries them in grants.json, read through GET /api/v3/repos/:o/:r/teams (apps/api/test/org-people.test.ts; apps/repo/test/tenant-domain.test.ts).",
+      owner: "plat-d1",
     },
     // ---- the instance's sign-in settings ----
     {
