@@ -15,6 +15,7 @@ import {
 } from "@githost/repo/ci-service-client";
 import * as Ci from "@githost/rest/ci";
 import type { Deps } from "@githost/rest/deps";
+import * as Branches from "@githost/rest/branches";
 import * as Protection from "@githost/rest/protection";
 import {
   json,
@@ -272,6 +273,112 @@ async function putLogRetention(
   return new Response(null, { status: 204 });
 }
 
+/** GitHub's `page` (1-based) and `per_page` (30; a larger one is its most, 100): 422 otherwise. */
+function branchPageOf(url: URL): { page: number; perPage: number } {
+  const p = url.searchParams;
+  const whole = (key: string, fallback: number): number => {
+    const raw = p.get(key);
+    const n = raw === null || raw === "" ? fallback : Number(raw);
+    if (!Number.isSafeInteger(n) || n < 1)
+      throw new HttpError({
+        status: 422,
+        type: "validation",
+        message: key + " must be a positive whole number",
+      });
+    return n;
+  };
+  return {
+    page: whole("page", 1),
+    perPage: Math.min(whole("per_page", 30), 100),
+  };
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/branches */
+async function listBranches(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const { page, perPage } = branchPageOf(call.url);
+  const want = call.url.searchParams.get("protected");
+  const deps = await depsOf(call, READ_METER);
+  const answer = await Branches.listBranchesOf(deps, owner, name, {
+    page,
+    perPage,
+    protected: want === "true" ? true : want === "false" ? false : null,
+  });
+  if (!answer.more) return json(answer.items);
+  const next = new URL(call.url.pathname + call.url.search, deps.origin);
+  next.searchParams.set("page", String(page + 1));
+  return json(answer.items, 200, {
+    Link: "<" + next.toString() + '>; rel="next"',
+  });
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/branches/*branch */
+async function getBranch(
+  call: RestCall,
+  owner: string,
+  name: string,
+  branch: string,
+): Promise<Response> {
+  return json(
+    await Branches.getBranch(
+      await depsOf(call, READ_METER),
+      owner,
+      name,
+      branch,
+    ),
+  );
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/rules/branches/*branch */
+async function getBranchRules(
+  call: RestCall,
+  owner: string,
+  name: string,
+  branch: string,
+): Promise<Response> {
+  return json(
+    await Branches.branchRules(
+      await depsOf(call, READ_METER),
+      owner,
+      name,
+      branch,
+    ),
+  );
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/rulesets */
+async function listRulesets(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  return json(
+    await Branches.listRulesets(await depsOf(call, READ_METER), owner, name),
+  );
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/rulesets/:ruleset_id */
+async function getRuleset(
+  call: RestCall,
+  owner: string,
+  name: string,
+  id: string,
+): Promise<Response> {
+  const n = /^\d{1,10}$/.test(id) ? Number(id) : NaN;
+  if (!Number.isSafeInteger(n))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  return json(
+    await Branches.getRuleset(await depsOf(call, READ_METER), owner, name, n),
+  );
+}
+
 /** @route PUT /api/v3/repos/:owner/:repo/branches/:branch/protection */
 async function putProtection(
   call: RestCall,
@@ -319,6 +426,11 @@ async function deleteProtection(
 }
 
 export {
+  getBranch,
+  getBranchRules,
+  getRuleset,
+  listBranches,
+  listRulesets,
   getLogRetention,
   putLogRetention,
   getRunLogs,
