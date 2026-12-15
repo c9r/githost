@@ -1,1 +1,4 @@
 .cloudflare/
+# The MCP views (src/views/build.ts): each view bundled into one .html, built, never committed.
+src/views/*.html
+src/views/*.tmp
