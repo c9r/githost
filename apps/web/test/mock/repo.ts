@@ -1074,6 +1074,15 @@ function ciAnswer(url: URL): Response | undefined {
           next: null,
         });
   }
+  // The checks at main's tip: the build and test jobs, and lint, which someone reported.
+  if (p === `/ci/commits/${oid(0xa0)}/checks`)
+    return json({
+      items: [
+        ...ciJobs,
+        ciCheck(30, { kind: "check", runId: null, name: "lint" }),
+      ],
+      next: null,
+    });
   const job = /^\/ci\/(jobs|checks)\/(\d+)$/.exec(p);
   if (job !== null) {
     const id = Number(job[2]);
@@ -1101,7 +1110,7 @@ export class RepoDomain {
     this.hidden = ctx.id.name === "r9";
     this.notes = ctx.id.name === "r10";
   }
-  fetch(request: Request): Response {
+  async fetch(request: Request): Promise<Response> {
     if (this.hidden)
       return json({ type: "not-found", message: "Not Found" }, 404);
     if (this.empty) return emptyRepo(request);
@@ -1112,6 +1121,61 @@ export class RepoDomain {
     if (url.pathname.startsWith("/ci/")) {
       const ci = ciAnswer(url);
       if (ci !== undefined) return ci;
+    }
+    // atlas's protected branches: main, a pull request with one approval, test required from
+    // githost's runner. A PUT that loses the rest of main's rule (its reviews, its bypass team) is
+    // refused, so a page that writes back only what it changed fails; nothing is kept.
+    if (request.method === "GET" && url.pathname === "/protection")
+      return json([
+        {
+          pattern: "refs/heads/main",
+          rule: {
+            reviews: {
+              count: 1,
+              dismissStale: true,
+              lastPush: false,
+              codeOwners: false,
+            },
+            checks: { strict: false, contexts: ["test"], runner: ["test"] },
+            enforceAdmins: true,
+            linearHistory: false,
+            forcePushes: false,
+            deletions: false,
+            lock: false,
+            conversationResolution: false,
+            bypass: [],
+            bypassTeams: [{ id: 1, slug: "core" }],
+            mergeQueue: null,
+          },
+          migrated: false,
+          updatedBy: 101,
+          updatedAt: now - 24 * H,
+        },
+      ]);
+    if (request.method === "PUT" && url.pathname.startsWith("/protection/")) {
+      const pattern = decodeURIComponent(
+        url.pathname.slice("/protection/".length),
+      );
+      const b: unknown = await request.json();
+      const text = JSON.stringify(b);
+      const kept =
+        pattern !== "refs/heads/main" ||
+        (text.includes('"count":1') && text.includes('"bypassTeams":["core"]'));
+      return kept
+        ? json({
+            pattern,
+            rule: b,
+            migrated: false,
+            updatedBy: 101,
+            updatedAt: now,
+          })
+        : json(
+            {
+              type: "validation",
+              message: "the rule lost its reviews or bypass team",
+            },
+            422,
+          );
     }
     // An edit of atlas answers its row; its view is GET's.
     if (request.method === "PATCH" && url.pathname === "/")

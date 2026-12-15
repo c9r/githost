@@ -1,0 +1,155 @@
+// One branch rule in the settings (pages/[owner]/[repo]/settings/branches/[...pattern].astro), on
+// the repository's Repo object with the viewer's seal: its protected patterns and their rules
+// (ProtectionClient), written back whole with only the required checks changed. The workflow job
+// names come from the checks at the default branch's tip (RefsClient, then CiClient): a check a job
+// makes defaults to "githost runs it", so a new rule is safe without anyone knowing the field exists.
+//
+// Bounds, in subrequests: ruleView 3 (the rules, the default branch's tip, its checks); saveRule 1.
+
+import * as CiClient from "@githost/repo/ci-client";
+import type * as Protection from "@githost/repo/protection";
+import * as ProtectionClient from "@githost/repo/protection-client";
+import * as RefsClient from "@githost/repo/refs-client";
+import type { RequiredRow } from "../protection";
+import type { Services } from "../services/request";
+import type { FoundRepo } from "./page";
+import { covers } from "./read";
+
+/** Checks read at the default branch's tip for the job names: one page. */
+const CHECKS_READ = 100;
+
+/** What a new rule starts as: the rule a protected branch has always had (a pull request, one approval of its head). */
+const NEW_RULE: Protection.Rule = {
+  reviews: {
+    count: 1,
+    dismissStale: true,
+    lastPush: false,
+    codeOwners: false,
+  },
+  checks: null,
+  enforceAdmins: true,
+  linearHistory: false,
+  forcePushes: false,
+  deletions: false,
+  lock: false,
+  conversationResolution: false,
+  bypass: [],
+  bypassTeams: [],
+  mergeQueue: null,
+};
+
+/** What the page reads for `pattern` (a branch name or pattern, refs/heads/ left off). */
+export interface RuleView {
+  /** The rule that applies: this pattern's own, or a broader pattern's; null when none does. */
+  readonly found: Protection.Val | null;
+  /** Whether `found` is this pattern's own rule. */
+  readonly own: boolean;
+  /** The checks the default branch's workflow jobs made, by name, sorted. */
+  readonly jobs: string[];
+}
+
+type Access = Parameters<typeof ProtectionClient.listRules>[0];
+
+async function access(s: Services, on: string | null): Promise<Access> {
+  return { RepoDomain: (await s.env()).RepoDomain, token: on ?? undefined };
+}
+
+/** The pattern as Repo normalizes a branch's: `refs/heads/<pattern>`. */
+const full = (pattern: string): string => "refs/heads/" + pattern;
+
+/** The rule for `pattern` and the default branch's job names. */
+export async function ruleView(
+  s: Services,
+  r: FoundRepo,
+  pattern: string,
+): Promise<RuleView> {
+  const branch = r.view.empty ? null : r.view.repo.defaultBranch;
+  return s.withSeal(async (on) => {
+    const a = await access(s, on);
+    s.budget.spend("repo protection rules");
+    const [rules, jobs] = await Promise.all([
+      ProtectionClient.listRules(a, r.repoId),
+      branch === null ? Promise.resolve([]) : jobNames(s, a, r.repoId, branch),
+    ]);
+    const own = rules.find((x) => x.pattern === full(pattern));
+    const found =
+      own ?? rules.find((x) => covers(x.pattern, full(pattern))) ?? null;
+    return { found, own: own !== undefined, jobs };
+  });
+}
+
+/** The names of the checks workflow jobs made at `branch`'s tip; none when it can't tell. */
+async function jobNames(
+  s: Services,
+  a: Access,
+  repoId: number,
+  branch: string,
+): Promise<string[]> {
+  try {
+    s.budget.spend("repo branch tip");
+    const tip = await RefsClient.branchTip(a, repoId, branch);
+    if (tip === undefined) return [];
+    s.budget.spend("repo checks");
+    const page = await CiClient.listChecks(a, repoId, tip, {
+      limit: CHECKS_READ,
+    });
+    return [
+      ...new Set(page.items.filter((c) => c.kind === "job").map((c) => c.name)),
+    ].sort();
+  } catch {
+    return [];
+  }
+}
+
+/** The rule's required checks, each with its source. */
+export function requiredRows(found: Protection.Val | null): RequiredRow[] {
+  const c = found?.rule.checks;
+  if (c === null || c === undefined) return [];
+  return c.contexts.map((context) => ({
+    context,
+    source: c.runner.includes(context) ? "runner" : "any",
+  }));
+}
+
+/** Writes `pattern`'s rule: `found`'s (or a new one), with `rows` as its required checks. */
+export async function saveRule(
+  s: Services,
+  r: FoundRepo,
+  pattern: string,
+  found: Protection.Val | null,
+  rows: RequiredRow[],
+  strict: boolean,
+): Promise<void> {
+  const rule = found?.rule ?? NEW_RULE;
+  const write: Protection.RuleWrite = {
+    reviews: rule.reviews,
+    checks:
+      rows.length > 0
+        ? {
+            strict,
+            contexts: rows.map((x) => x.context),
+            runner: rows
+              .filter((x) => x.source === "runner")
+              .map((x) => x.context),
+          }
+        : null,
+    enforceAdmins: rule.enforceAdmins,
+    linearHistory: rule.linearHistory,
+    forcePushes: rule.forcePushes,
+    deletions: rule.deletions,
+    lock: rule.lock,
+    conversationResolution: rule.conversationResolution,
+    bypass: rule.bypass,
+    bypassTeams: rule.bypassTeams.map((t) => t.slug),
+    mergeQueue: rule.mergeQueue,
+  };
+  await s.withSeal(async (on) => {
+    s.budget.spend("repo protection put");
+    return ProtectionClient.putRule(
+      await access(s, on),
+      r.repoId,
+      full(pattern),
+      write,
+    );
+  });
+}

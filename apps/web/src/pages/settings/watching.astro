@@ -118,15 +118,21 @@ const words = (glob: string): string => {
                         </p>
                       </div>
                     </div>
+                    {/* A deleted repository's watch can't be ended there (its Repo answers 404); it goes
+                         when the repository's record is purged. */}
+                    {repo === null ? (
+                      <div class="set-row-side"><p class="set-row-d">Goes when the repository is purged</p></div>
+                    ) : (
                     <div class="set-row-side">
                       <form method="post" action={here}>
                         <input type="hidden" name="action" value="unwatch" />
                         <input type="hidden" name="repo" value={repo ?? ""} />
                         <input type="hidden" name="id" value={w.id} />
                         <input type="hidden" name="repoId" value={String(w.repoId)} />
-                        <Button type="submit" size="sm" aria-label={`Unwatch ${w.paths.map(words).join(", ")} in ${repo ?? "a deleted repository"}`}>Unwatch</Button>
+                        <Button type="submit" size="sm" aria-label={`Unwatch ${w.paths.map(words).join(", ")} in ${repo}`}>Unwatch</Button>
                       </form>
                     </div>
+                    )}
                   </div>
                 </li>
               );
