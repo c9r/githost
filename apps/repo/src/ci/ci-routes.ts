@@ -911,6 +911,15 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
+    path: "/ci/job/rate",
+    accepts: [job],
+    subrequests: 1,
+    summary:
+      "Charge one API request to the job whose token (GITHUB_TOKEN) this is: {meter, late?}. Its RateState, 1,000 an hour of each of core and graphql and an account's write limits; a refused request isn't counted, a late charge (a conditional read that wasn't a 304) never refused. 401 once the job has ended or its run was run again.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
     path: "/ci/jobs/:id(\\d+)/rerun",
     accepts: write,
     subrequests: 1,

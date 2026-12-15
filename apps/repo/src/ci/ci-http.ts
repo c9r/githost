@@ -15,6 +15,7 @@ import * as CiArtifactsOps from "./ci-artifacts-ops.ts";
 import * as CiControlOps from "./ci-control-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
+import * as CiJobRateOps from "./ci-job-rate-ops.ts";
 import * as CiJobsOps from "./ci-jobs-ops.ts";
 import * as CiLogsOps from "./ci-logs-ops.ts";
 import * as CiOps from "./ci-ops.ts";
@@ -1168,6 +1169,10 @@ async function routeCi(
         ),
         201,
       );
+    }
+    case "POST /ci/job/rate": {
+      const ask = CiJobRateOps.parse(await readBody(request));
+      return json(CiJobRateOps.charge(access, access.claims, ask, now));
     }
     case "POST /ci/jobs/:id(\\d+)/rerun": {
       const answer = await can(access, "actions:write");
