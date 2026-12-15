@@ -22,6 +22,21 @@ const FORKS_FIXTURES = {
     answer: { forks: [], next: null },
     match: ["forks", "next"],
   } satisfies Fixture<null, Forks.List>,
+  theOwnerSyncsARepositoryThatIsNoFork: {
+    name: "the owner asks to sync a branch of a repository that isn't a fork",
+    method: "POST",
+    route: "/forks/merge-upstream",
+    path: "/forks/merge-upstream",
+    object: personRepo,
+    caller: { kind: "seal", as: "person" },
+    body: { branch: "main" },
+    status: 422,
+    answer: {
+      type: "validation",
+      message: "repository: this repository isn't a fork",
+    },
+    match: ["type", "message"],
+  } satisfies Fixture<{ branch: string }, Forks.MergedUpstream>,
 } as const;
 
 const FORKS_SERVICE_FIXTURES = {
