@@ -90,12 +90,15 @@ async function computeNow(
       : await grantWith(context, null, "code", borrowed),
     "mergeability",
     {
-    ours: params.tip,
-    theirs: params.head,
-    owners: params.owners,
-    size: true,
-    // The pull request's paths against its base, for the overlap index: in this call, +0.
-    paths: Overlap.REF_PATHS,
+      ours: params.tip,
+      theirs: params.head,
+      owners: params.owners,
+      size: true,
+      // The pull request's paths against its base, for the overlap index: in this call, +0.
+      paths: Overlap.REF_PATHS,
+      // A fork's head: past the class's object limit the merge would refuse, so this answers its
+      // 422 and the pull records every method refused with the reason.
+      ...(params.fork ? { carry: true } : {}),
     },
   );
   if (!answer.ok) {

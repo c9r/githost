@@ -8,3 +8,5 @@ export { InboxDomain } from "./inbox/inbox-domain.ts";
 export { NetworkDomain } from "./network/network-domain.ts";
 // Named too: ctx.exports holds each export by its name, and the merged reads call their child there.
 export { RepoService, RepoService as default } from "./service.ts";
+// The visibility beacon: repo's one cache-enabled entrypoint (config/workers.ts `cached`).
+export { Beacon } from "./repo/beacon.ts";

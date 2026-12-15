@@ -2379,6 +2379,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     at: T0 + seq,
     repoId: REPOS.orgRepo,
     actorId,
+    actorHome: null,
     kind,
     payload: { n: seq },
     involved: [],
@@ -2483,6 +2484,99 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
   });
 
+  it("keeps an agent's activity at its home, wherever it acted, newest first and for 90 days", async () => {
+    const home = tenantName("person");
+    const now = Date.now();
+    const DAY = 86_400_000;
+    const acted = (
+      seq: number,
+      repoId: number,
+      actorId: number,
+      at: number,
+    ): Ingest.StreamEvent => ({
+      type: "feed/event",
+      seq,
+      at,
+      repoId,
+      actorId,
+      actorHome: actorId === A.agent ? A.person : null,
+      kind: "issues.opened",
+      payload: { n: seq },
+      involved: [],
+      subject: { kind: "issue", id: String(seq) },
+      title: "Item " + String(seq),
+    });
+    // person's agent acts in org's repository (copied home through org's outbox), and at home
+    // (copied at once); person acts too, and isn't an agent: no copy. One act is past 90 days.
+    await deliver(tenantName("org"), orgStream, [
+      acted(2, REPOS.orgRepo, A.agent, now - 2 * DAY),
+      acted(3, REPOS.orgRepo, A.person, now - DAY),
+      acted(4, REPOS.orgRepo, A.agent, now - 100 * DAY),
+    ]);
+    await deliver(home, { kind: "repo", id: REPOS.personRepo }, [
+      acted(2, REPOS.personRepo, A.agent, now - DAY),
+    ]);
+    await runInDurableObject(
+      env.TenantDomain.getByName(tenantName("org")),
+      async (instance: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        await instance.alarm();
+      },
+    );
+    const activity = (who: Account, q: string): Promise<unknown> =>
+      ok(
+        home,
+        "GET",
+        "/views/activity?accountId=" + String(A.agent) + q,
+        as(who),
+      );
+    const all = await activity("person", "");
+    expect(all).toMatchObject({
+      events: [
+        {
+          tenantId: A.person,
+          seq: 1,
+          repoId: REPOS.personRepo,
+          actorId: A.agent,
+          kind: "issues.opened",
+          payload: { n: 2 },
+          subject: { kind: "issue", id: "2" },
+          title: "Item 2",
+        },
+        { tenantId: A.org, repoId: REPOS.orgRepo, payload: { n: 2 } },
+      ],
+      cursor: null,
+    });
+    // What's kept starts 90 days back, and says so; the older act isn't listed.
+    const since = Number(Reflect.get(Object(all), "retainedSince"));
+    expect(since).toBeGreaterThan(now - 91 * DAY);
+    expect(since).toBeLessThan(now - 89 * DAY);
+    // A page at a time, by the cursor; the agent reads its own.
+    const first = await activity("agent", "&limit=1");
+    expect(first).toMatchObject({ events: [{ tenantId: A.person }] });
+    const cursor = String(Reflect.get(Object(first), "cursor"));
+    expect(
+      await activity("agent", "&limit=1&cursor=" + encodeURIComponent(cursor)),
+    ).toMatchObject({ events: [{ tenantId: A.org }], cursor: null });
+    // Someone else: as if there were no such agent; and a cursor this list didn't give.
+    const refused = await call(
+      home,
+      "GET",
+      "/views/activity?accountId=" + String(A.agent),
+      as("stranger"),
+    );
+    expect(refused.status).toBe(404);
+    await refused.text();
+    const bad = await call(
+      home,
+      "GET",
+      "/views/activity?accountId=" + String(A.agent) + "&cursor=x",
+      as("person"),
+    );
+    expect(bad.status).toBe(400);
+    await bad.text();
+  });
+
   it("keeps each event's subject and title, and null where it has none", async () => {
     const t = tenantName("org");
     await deliver(t, orgStream, [
@@ -2492,6 +2586,7 @@ describe("the feed and reviews, as a reader sees them", () => {
         at: T0 + 2,
         repoId: REPOS.orgRepo,
         actorId: A.person,
+        actorHome: null,
         kind: "pulls.closed",
         payload: {},
         involved: [],
@@ -3064,6 +3159,7 @@ describe("the feed and reviews, as a reader sees them", () => {
         at: T0,
         repoId: REPOS.personRepo,
         actorId: A.agent,
+        actorHome: null,
         kind: "pulls.opened",
         payload: {},
         involved: [],
@@ -3091,6 +3187,7 @@ describe("the feed and reviews, as a reader sees them", () => {
         at: T0 + 5,
         repoId: REPOS.personRepo,
         actorId: A.agent,
+        actorHome: null,
         kind: "refs.pushed",
         payload: {},
         involved: [],
@@ -3159,6 +3256,7 @@ describe("retention", () => {
         at: before,
         repoId: REPOS.orgRepo,
         actorId: A.person,
+        actorHome: null,
         kind: "issues.opened",
         payload: {},
         involved: [],
@@ -3171,6 +3269,7 @@ describe("retention", () => {
         at: before,
         repoId: REPOS.orgRepo,
         actorId: A.person,
+        actorHome: null,
         kind: "issues.closed",
         payload: {},
         involved: [],
@@ -3200,6 +3299,7 @@ describe("retention", () => {
         at: old,
         repoId: REPOS.orgRepo,
         actorId: A.person,
+        actorHome: null,
         kind: "issues.opened",
         payload: {},
         involved: [],
@@ -3212,6 +3312,7 @@ describe("retention", () => {
         at: fresh,
         repoId: REPOS.orgRepo,
         actorId: A.person,
+        actorHome: null,
         kind: "issues.closed",
         payload: {},
         involved: [],
@@ -3318,6 +3419,7 @@ describe("retention", () => {
         at: Date.now(),
         repoId: REPOS.orgRepo,
         actorId: A.person,
+        actorHome: null,
         kind: "issues.closed",
         payload: {},
         involved: [],
@@ -3458,6 +3560,7 @@ describe("the fed-views pull, and the reader's signature", () => {
         at: 1,
         repoId: REPOS.orgRepo,
         actorId: A.person,
+        actorHome: null,
         kind: "push",
         payload: {},
         involved: [],

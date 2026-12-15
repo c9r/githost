@@ -1007,6 +1007,20 @@ class TenantDomain extends DurableObject<Env> {
           }),
         );
       }
+      case "GET /views/activity": {
+        const url = new URL(request.url);
+        return json(
+          ViewsOps.activity(
+            access,
+            {
+              accountId: requiredIntParam(url, "accountId"),
+              cursor: url.searchParams.get("cursor"),
+              limit: limitParam(url, PAGE),
+            },
+            Date.now(),
+          ),
+        );
+      }
       case "GET /views/sources":
         return json(
           ViewsOps.sources(context, TenantAuth.principalOf(access).id),
