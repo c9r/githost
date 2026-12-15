@@ -19,6 +19,7 @@ import { HttpError, toHttpErrorResponse } from "@githost/lib/http-error";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import type { Env } from "../cloudflare.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
+import * as RateLimitDomain from "../ratelimit/ratelimit-domain.ts";
 import * as RateLimitSql from "../ratelimit/ratelimit-sql.ts";
 import { matchRoute, readCaller, requireAccepted } from "../route-guard.ts";
 import { ACCOUNT_ROUTES, type Route } from "../routes.ts";
@@ -118,6 +119,12 @@ class AccountDomain extends DurableObject<Env> {
         return await this.getAccount(access);
       case "PATCH /":
         return await this.patchAccount(access, request);
+      case "POST /rate/late":
+        return await RateLimitDomain.postLate(access, request);
+      case "GET /rate":
+        return await RateLimitDomain.getRate(access);
+      case "PUT /rate":
+        return await RateLimitDomain.putRate(access, request);
       case "GET /site-admin":
         return AccountOps.json({ siteAdmin: context.entity.siteAdmin });
       case "GET /whoami":
