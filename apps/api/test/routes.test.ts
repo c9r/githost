@@ -2057,6 +2057,7 @@ const CASES: readonly Case[] = [
     method: "GET",
     route: "/api/me",
     name: "an agent",
+    exact: false,
     async run() {
       const w = fakeWorld();
       await call(w, "GET", "/api/me", {
