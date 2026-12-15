@@ -99,6 +99,24 @@ const REPO_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary: "How many branches and tags (contents:read).",
   },
+  {
+    aspect: "refs",
+    method: "GET",
+    path: "/refs/kept",
+    accepts: [anonymous, principal],
+    subrequests: 1,
+    summary:
+      "Kept tips, newest first: what deletions and force pushes replaced, for 90 days. `?ref=` one ref's, `?deleted=1` deleted refs only; paged by `before` (contents:read).",
+  },
+  {
+    aspect: "refs",
+    method: "POST",
+    path: "/refs/kept/:seq(\\d+)/restore",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Put a kept tip back at its ref (replacing what's there), or at a new `ref` (contents:write, checked as a push).",
+  },
 ];
 
 export { REPO_ROUTES };

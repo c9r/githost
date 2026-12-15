@@ -19,6 +19,11 @@ interface RefCommand {
   readonly old: Repo.Oid;
   readonly new: Repo.Oid;
   readonly peeled?: Repo.Oid | null | undefined;
+  /**
+   * Whether `new` doesn't contain `old` (the engine's check on a push). false: a fast-forward, which
+   * keeps nothing. undefined counts as forced, so an update that didn't say keeps the tip it replaces.
+   */
+  readonly forced?: boolean | undefined;
 }
 
 /** A command's outcome, in git's report-status terms. */
@@ -45,6 +50,7 @@ interface RefWrite {
   readonly by: Repo.Actor | null;
   readonly kind: "user" | "agent";
   readonly reason: Repo.RefReason;
+  /** The session its writer gave: a push's option, or the seal's. A claim, where the act's isn't. */
   readonly session: string | null;
   readonly chain: readonly Repo.AccountId[];
 }
@@ -55,11 +61,76 @@ interface RefWrite {
  */
 type RefLogQuery =
   | { readonly after: number; readonly limit: number }
-  | { readonly before: number | null; readonly limit: number };
+  | {
+      readonly before: number | null;
+      readonly limit: number;
+      /** One ref's history only (ref_log_ref), else every ref's. */
+      readonly ref?: string | undefined;
+    };
+
+/** What replaced a kept tip: any update that wasn't a fast-forward, a deletion, or a restore. */
+type KeptReason = "force_push" | "deletion" | "restore";
+
+/**
+ * A kept tip: what a deletion or a non-fast-forward update replaced, kept RESTORE_WINDOW_MS from
+ * `at`. `seq` is the ref_log row of that update, so who replaced it and why come from the log.
+ */
+interface KeptVal {
+  readonly seq: number;
+  readonly ref: string;
+  readonly oid: Repo.Oid;
+  readonly peeled: Repo.Oid | null;
+  readonly at: Repo.Millis;
+  readonly expiresAt: Repo.Millis;
+  readonly reason: KeptReason;
+  readonly by: Repo.Actor | null;
+  readonly kind: "user" | "agent";
+}
+
+/** `GET /refs/kept`: one ref's kept tips (or every ref's), newest first, before `before` (a seq). */
+interface KeptQuery {
+  readonly ref: string | null;
+  readonly before: number | null;
+  readonly limit: number;
+}
+
+/** A page of deleted refs: `next` is where the following page starts (a seq), null when done. */
+interface KeptDeletedPage {
+  readonly items: readonly KeptVal[];
+  readonly next: number | null;
+}
+
+/** `POST /refs/kept/:seq/restore`: put it back at its ref, or at `ref` (a new one). */
+interface KeptRestore {
+  readonly ref?: string | undefined;
+}
+
+/** What a restore did: the ref and the tip it points at now. */
+interface KeptRestored {
+  readonly ref: string;
+  readonly oid: Repo.Oid;
+}
 
 /** GET /log's limit: the gateway's (1 to 1,000, 50 by default). */
 const LOG_LIMIT_DEFAULT = 50;
 const LOG_LIMIT_MAX = 1000;
+
+/**
+ * Whether `name` is a full ref name git would take (git check-ref-format): under refs/, no empty,
+ * dot-led or .lock component, none of `..`, `@{`, space, control characters or ~^:?*[\\.
+ */
+function isRefName(name: string): boolean {
+  if (!name.startsWith("refs/") || name.length > 1024) return false;
+  if (name.includes("..") || name.includes("@{")) return false;
+  for (const ch of name) {
+    const code = ch.charCodeAt(0);
+    if (code <= 0x20 || code === 0x7f || "~^:?*[\\".includes(ch)) return false;
+  }
+  if (name.endsWith(".") || name === "refs/@") return false;
+  return name
+    .split("/")
+    .every((c) => c !== "" && !c.startsWith(".") && !c.endsWith(".lock"));
+}
 
 export type {
   RefVal as Val,
@@ -69,5 +140,11 @@ export type {
   RefWrite as Write,
   RefListQuery as ListQuery,
   RefCounts as Counts,
+  KeptReason,
+  KeptVal,
+  KeptQuery,
+  KeptDeletedPage,
+  KeptRestore,
+  KeptRestored,
 };
-export { ZERO_OID, LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX };
+export { isRefName, ZERO_OID, LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX };
