@@ -71,8 +71,8 @@ fn read_pkt(r: &mut dyn Read) -> Res<Option<Vec<u8>>> {
     Ok(Some(data))
 }
 
-/// Fetch `wants` (and history `depth` deep; 0 = all of it) from `base` (the gateway's
-/// `/internal/ci/git/<owner>/<name>`) into `dir`, with a partial-clone `filter` if given
+/// Fetch `wants` (and history `depth` deep; 0 = all of it) from `base` (githost's git front,
+/// `<origin>/<owner>/<name>`, on the dispatch's token) into `dir`, with a partial-clone `filter` if given
 /// (`blob:none`: commits and trees; `tree:0`: commits only).
 pub fn fetch(base: &str, secret: &str, wants: &[ObjectId], depth: u32, dir: &Path) -> Res<Store> {
     fetch_filtered(base, secret, wants, depth, None, dir)
@@ -99,7 +99,7 @@ pub fn fetch_filtered(base: &str, secret: &str, wants: &[ObjectId], depth: u32, 
     body.extend_from_slice(b"0000");
     body.extend(pkt("done\n"));
     let resp = ureq::post(format!("{base}/git-upload-pack"))
-        .header("x-githost-secret", secret)
+        .header("authorization", &format!("Bearer {secret}"))
         .header("content-type", "application/x-git-upload-pack-request")
         .send(&body[..])
         .map_err(|e| format!("fetching {} from the gateway: {e}", wants.iter().map(|w| w.to_string()).collect::<Vec<_>>().join(", ")))?;

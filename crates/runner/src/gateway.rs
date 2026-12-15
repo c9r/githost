@@ -325,12 +325,12 @@ pub trait Gateway: Send + Sync {
     /// A commit's workflow files, `(path, content)` sorted, read by the gateway's engine: the
     /// dispatch asks before it fetches anything. Err when they exceed the engine's caps.
     fn workflows(&self, repo: &str, sha: &str) -> Res<Vec<(String, Vec<u8>)>>;
-    /// Base URL of the read-only smart HTTP door for `repo`.
+    /// Base URL of `repo`'s smart HTTP (githost's git front), which the dispatch's token reads.
     fn git_base(&self, repo: &str) -> String;
     /// The credential this client sends: the dispatch's token.
     fn secret(&self) -> &str;
-    /// The same gateway with dispatch `token` as the credential.
-    fn scoped(&self, token: &str) -> std::sync::Arc<dyn Gateway>;
+    /// The same gateway for dispatch `dispatch_id`, with its `token` as the credential.
+    fn scoped(&self, token: &str, dispatch_id: &str) -> std::sync::Arc<dyn Gateway>;
     fn register(&self, req: &RegisterReq) -> Res<RegisterRes>;
     /// The gateway's reply: whether to cancel, and the job's token when it hands one out.
     fn job_status(&self, repo: &str, job_id: u64, s: &JobStatus) -> Res<JobReply>;
@@ -338,17 +338,86 @@ pub trait Gateway: Send + Sync {
     fn log_whole(&self, repo: &str, job_id: u64, bytes: &[u8]) -> Res<()>;
 }
 
+/// githost's side, over HTTP: `/api/runner/ci/dispatches/<id>/…` on the platform's origin, each
+/// call with the dispatch's token as its bearer (api's runner-ops.ts; repo checks the token names
+/// this dispatch of this repository). Where githost's wire differs from the runner's own types
+/// (registration's job ids, a report's times in milliseconds), this is where they're translated.
 #[derive(Clone)]
 pub struct Http {
     pub base: String,
     pub secret: String,
+    /// The dispatch this client is for (empty until [`Gateway::scoped`]).
+    pub dispatch: String,
     agent: ureq::Agent,
+}
+
+/// A registration as githost answers it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Registered {
+    run_id: u64,
+    #[serde(default)]
+    run_number: u64,
+    #[serde(default = "one")]
+    attempt: u64,
+    jobs: Vec<RegisteredJob>,
+    #[serde(default)]
+    cancelled: bool,
+    #[serde(default)]
+    concurrency: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RegisteredJob {
+    key: String,
+    job_id: u64,
+}
+
+/// Milliseconds for githost's report, from the runner's timestamps (left out when unreadable).
+fn millis(t: &Option<String>) -> Value {
+    t.as_deref().and_then(crate::log::iso_millis).map(Value::from).unwrap_or(Value::Null)
+}
+
+/// A job's status as githost's report reads it: times in milliseconds. Annotations aren't sent:
+/// githost takes a job's annotations through the checks API, not its report.
+fn report_of(s: &JobStatus) -> Value {
+    let steps: Vec<Value> = s
+        .steps
+        .iter()
+        .map(|st| {
+            serde_json::json!({
+                "number": st.number,
+                "name": st.name,
+                "status": st.status,
+                "conclusion": st.conclusion,
+                "startedAt": millis(&st.started_at),
+                "completedAt": millis(&st.completed_at),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "status": s.status,
+        "conclusion": s.conclusion,
+        "startedAt": millis(&s.started_at),
+        "completedAt": millis(&s.completed_at),
+        "steps": steps,
+    })
 }
 
 impl Http {
     pub fn new(base: &str, secret: &str) -> Http {
         let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(120))).build().into();
-        Http { base: base.trim_end_matches('/').to_string(), secret: secret.to_string(), agent }
+        Http { base: base.trim_end_matches('/').to_string(), secret: secret.to_string(), dispatch: String::new(), agent }
+    }
+
+    /// `…/api/runner/ci/dispatches/<this dispatch>/<rest>`.
+    fn ci(&self, rest: &str) -> String {
+        format!("{}/api/runner/ci/dispatches/{}/{rest}", self.base, self.dispatch)
+    }
+
+    fn bearer(&self) -> String {
+        format!("Bearer {}", self.secret)
     }
 
     /// A few tries with backoff for transient failures (connection errors, 5xx, 429).
@@ -357,7 +426,7 @@ impl Http {
         for attempt in 0..4 {
             match f() {
                 Ok(v) => return Ok(v),
-                Err(ureq::Error::StatusCode(s)) if s < 500 && s != 429 => return Err(format!("{what}: gateway answered {s}").into()),
+                Err(ureq::Error::StatusCode(s)) if s < 500 && s != 429 => return Err(format!("{what}: githost answered {s}").into()),
                 Err(e) if attempt == 3 => return Err(format!("{what}: {e}").into()),
                 Err(_) => {
                     std::thread::sleep(delay);
@@ -367,129 +436,113 @@ impl Http {
         }
         unreachable!()
     }
+
+    /// What githost doesn't serve the runner yet (artifacts, caches, summaries): said, not tried.
+    fn unserved<T>(what: &str) -> Res<T> {
+        Err(format!("{what}: githost doesn't take this from the runner yet").into())
+    }
 }
 
 impl Gateway for Http {
     fn git_base(&self, repo: &str) -> String {
-        format!("{}/internal/ci/git/{repo}", self.base)
+        format!("{}/{repo}", self.base)
     }
 
     fn secret(&self) -> &str {
         &self.secret
     }
 
-    fn scoped(&self, token: &str) -> std::sync::Arc<dyn Gateway> {
-        std::sync::Arc::new(Http { secret: token.to_string(), ..self.clone() })
+    fn scoped(&self, token: &str, dispatch_id: &str) -> std::sync::Arc<dyn Gateway> {
+        std::sync::Arc::new(Http { secret: token.to_string(), dispatch: dispatch_id.to_string(), ..self.clone() })
     }
 
     fn register(&self, req: &RegisterReq) -> Res<RegisterRes> {
-        let url = format!("{}/internal/ci/runs", self.base);
-        self.retry("registering the run", || {
-            self.agent.post(&url).header("x-githost-secret", &self.secret).send_json(req)?.body_mut().read_json::<RegisterRes>()
+        let url = self.ci("runs");
+        let body = serde_json::json!({
+            "workflowPath": req.workflow_path,
+            "workflowName": req.workflow_name,
+            "jobs": req.jobs,
+            "title": req.title,
+            "concurrency": req.concurrency,
+        });
+        let r: Registered = self.retry("registering the run", || {
+            self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body)?.body_mut().read_json::<Registered>()
+        })?;
+        Ok(RegisterRes {
+            run_id: r.run_id,
+            run_number: r.run_number,
+            attempt: r.attempt,
+            job_ids: r.jobs.into_iter().map(|j| (j.key, j.job_id)).collect(),
+            secrets: BTreeMap::new(),
+            cancelled: r.cancelled,
+            concurrency: r.concurrency,
+            server_url: Some(self.base.clone()),
         })
     }
 
-    fn job_status(&self, repo: &str, job_id: u64, s: &JobStatus) -> Res<JobReply> {
-        let url = format!("{}/internal/ci/jobs/{repo}/{job_id}", self.base);
+    fn job_status(&self, _repo: &str, job_id: u64, s: &JobStatus) -> Res<JobReply> {
+        let url = self.ci(&format!("jobs/{job_id}"));
+        let body = report_of(s);
         self.retry("reporting job status", || {
-            self.agent.post(&url).header("x-githost-secret", &self.secret).send_json(s)?.body_mut().read_json::<JobReply>()
+            self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body)?.body_mut().read_json::<JobReply>()
         })
     }
 
-    fn log_part(&self, repo: &str, job_id: u64, seq: u32, bytes: &[u8]) -> Res<bool> {
-        let url = format!("{}/internal/ci/logs/{repo}/{job_id}/{seq}", self.base);
-        let r: CancelReply = self.retry("posting a log part", || {
+    fn log_part(&self, _repo: &str, job_id: u64, seq: u32, bytes: &[u8]) -> Res<bool> {
+        let url = self.ci(&format!("jobs/{job_id}/log/parts/{seq}"));
+        // 204; whether to stop comes with the job's next report.
+        self.retry("posting a log part", || {
             self.agent
                 .post(&url)
-                .header("x-githost-secret", &self.secret)
+                .header("authorization", &self.bearer())
                 .header("content-type", "text/plain; charset=utf-8")
-                .send(bytes)?
-                .body_mut()
-                .read_json::<CancelReply>()
+                .send(bytes)
+                .map(|_| ())
         })?;
-        Ok(r.cancel)
+        Ok(false)
     }
 
-    fn log_whole(&self, repo: &str, job_id: u64, bytes: &[u8]) -> Res<()> {
-        let url = format!("{}/internal/ci/logs/{repo}/{job_id}", self.base);
+    fn log_whole(&self, _repo: &str, job_id: u64, bytes: &[u8]) -> Res<()> {
+        let url = self.ci(&format!("jobs/{job_id}/log"));
         self.retry("storing the job log", || {
-            self.agent.put(&url).header("x-githost-secret", &self.secret).header("content-type", "text/plain; charset=utf-8").send(bytes).map(|_| ())
+            self.agent.post(&url).header("authorization", &self.bearer()).header("content-type", "text/plain; charset=utf-8").send(bytes).map(|_| ())
         })
     }
 
-    fn artifact_create(&self, repo: &str, job_id: u64, a: &ArtifactCreate) -> Res<ArtifactCreated> {
-        let url = format!("{}/internal/ci/artifacts/{repo}/{job_id}", self.base);
-        // 4xx answers carry a reason the job log should show.
-        let mut resp = self
-            .agent
-            .post(&url)
-            .config()
-            .http_status_as_error(false)
-            .build()
-            .header("x-githost-secret", &self.secret)
-            .send_json(a)
-            .map_err(|e| format!("starting the artifact upload: {e}"))?;
-        if resp.status().is_success() {
-            return Ok(resp.body_mut().read_json::<ArtifactCreated>()?);
-        }
-        let msg = resp.body_mut().read_json::<serde_json::Value>().ok().and_then(|v| v["error"].as_str().map(str::to_string));
-        Err(format!("the gateway refused the artifact ({}): {}", resp.status().as_u16(), msg.unwrap_or_default()).into())
+    fn artifact_create(&self, _repo: &str, _job_id: u64, _a: &ArtifactCreate) -> Res<ArtifactCreated> {
+        Http::unserved("starting the artifact upload")
     }
 
-    fn artifact_part(&self, repo: &str, job_id: u64, artifact_id: u64, upload_id: &str, part: u32, bytes: &[u8]) -> Res<UploadedPart> {
-        let url = format!("{}/internal/ci/artifacts/{repo}/{job_id}/{artifact_id}/parts/{part}", self.base);
-        self.retry("uploading an artifact part", || {
-            self.agent
-                .put(&url)
-                .header("x-githost-secret", &self.secret)
-                .header("x-githost-upload-id", upload_id)
-                .header("content-type", "application/octet-stream")
-                .send(bytes)?
-                .body_mut()
-                .read_json::<UploadedPart>()
-        })
+    fn artifact_part(&self, _repo: &str, _job_id: u64, _artifact_id: u64, _upload_id: &str, _part: u32, _bytes: &[u8]) -> Res<UploadedPart> {
+        Http::unserved("uploading an artifact part")
     }
 
-    fn artifact_complete(&self, repo: &str, job_id: u64, artifact_id: u64, upload_id: &str, parts: &[UploadedPart]) -> Res<()> {
-        let url = format!("{}/internal/ci/artifacts/{repo}/{job_id}/{artifact_id}/complete", self.base);
-        let body = serde_json::json!({"uploadId": upload_id, "parts": parts});
-        self.retry("completing the artifact", || self.agent.post(&url).header("x-githost-secret", &self.secret).send_json(&body).map(|_| ()))
+    fn artifact_complete(&self, _repo: &str, _job_id: u64, _artifact_id: u64, _upload_id: &str, _parts: &[UploadedPart]) -> Res<()> {
+        Http::unserved("completing the artifact")
     }
 
-    fn artifact_abort(&self, repo: &str, job_id: u64, artifact_id: u64, upload_id: &str) -> Res<()> {
-        let url = format!("{}/internal/ci/artifacts/{repo}/{job_id}/{artifact_id}/abort", self.base);
-        let body = serde_json::json!({"uploadId": upload_id});
-        self.retry("abandoning the artifact", || self.agent.post(&url).header("x-githost-secret", &self.secret).send_json(&body).map(|_| ()))
+    fn artifact_abort(&self, _repo: &str, _job_id: u64, _artifact_id: u64, _upload_id: &str) -> Res<()> {
+        Http::unserved("abandoning the artifact")
     }
 
-    fn artifacts(&self, repo: &str, run_id: u64) -> Res<Vec<ArtifactInfo>> {
-        let url = format!("{}/internal/ci/artifacts/{repo}/runs/{run_id}", self.base);
-        let l: ArtifactList = self.retry("listing the run's artifacts", || {
-            self.agent.get(&url).header("x-githost-secret", &self.secret).call()?.body_mut().read_json::<ArtifactList>()
-        })?;
-        Ok(l.artifacts)
+    fn artifacts(&self, _repo: &str, _run_id: u64) -> Res<Vec<ArtifactInfo>> {
+        Http::unserved("listing the run's artifacts")
     }
 
-    fn artifact_download(&self, repo: &str, id: u64, dest: &std::path::Path) -> Res<u64> {
-        let url = format!("{}/internal/ci/artifacts/{repo}/zip/{id}", self.base);
-        self.retry("downloading the artifact", || {
-            let resp = self.agent.get(&url).header("x-githost-secret", &self.secret).call()?;
-            let mut f = std::fs::File::create(dest).map_err(|e| ureq::Error::Io(e))?;
-            let n = std::io::copy(&mut resp.into_body().into_reader(), &mut f).map_err(ureq::Error::Io)?;
-            Ok(n)
-        })
+    fn artifact_download(&self, _repo: &str, _id: u64, _dest: &std::path::Path) -> Res<u64> {
+        Http::unserved("downloading the artifact")
     }
 
-    fn concurrency(&self, repo: &str, kind: &str, id: u64, req: Option<&ConcurrencyReq>) -> Res<String> {
-        let url = format!("{}/internal/ci/concurrency/{repo}/{kind}/{id}", self.base);
+    fn concurrency(&self, _repo: &str, kind: &str, id: u64, req: Option<&ConcurrencyReq>) -> Res<String> {
+        let url = self.ci(&format!("{kind}/{id}/concurrency"));
         let body = req.map(|r| serde_json::to_value(r).unwrap_or_default()).unwrap_or_else(|| serde_json::json!({}));
         let s: ConcurrencyState = self.retry("asking about the concurrency group", || {
-            self.agent.post(&url).header("x-githost-secret", &self.secret).send_json(&body)?.body_mut().read_json::<ConcurrencyState>()
+            self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body)?.body_mut().read_json::<ConcurrencyState>()
         })?;
         Ok(s.state)
     }
 
-    fn workflows(&self, repo: &str, sha: &str) -> Res<Vec<(String, Vec<u8>)>> {
+    fn workflows(&self, _repo: &str, _sha: &str) -> Res<Vec<(String, Vec<u8>)>> {
         #[derive(Deserialize)]
         struct File {
             path: String,
@@ -501,81 +554,40 @@ impl Gateway for Http {
             #[serde(default)]
             truncated: bool,
         }
-        let url = format!("{}/internal/ci/workflows/{repo}/{sha}", self.base);
-        let f: Files = self.retry("reading the workflow files", || self.agent.get(&url).header("x-githost-secret", &self.secret).call()?.body_mut().read_json::<Files>())?;
+        // The dispatch's own commit: githost reads it, never one the runner names.
+        let url = self.ci("workflows");
+        let f: Files = self.retry("reading the workflow files", || self.agent.get(&url).header("authorization", &self.bearer()).call()?.body_mut().read_json::<Files>())?;
         if f.truncated {
             return Err(WORKFLOWS_TOO_BIG.into());
         }
         Ok(f.files.into_iter().map(|f| (f.path, f.content.into_bytes())).collect())
     }
 
-    fn cache_lookup(&self, repo: &str, job_id: u64, keys: &[String], version: &str) -> Res<Option<CacheHit>> {
-        let url = format!("{}/internal/ci/caches/{repo}/{job_id}/lookup", self.base);
-        let body = serde_json::json!({"keys": keys, "version": version});
-        let l: CacheLookup = self.retry("looking up the cache", || {
-            self.agent.post(&url).header("x-githost-secret", &self.secret).send_json(&body)?.body_mut().read_json::<CacheLookup>()
-        })?;
-        Ok(l.hit)
+    fn cache_lookup(&self, _repo: &str, _job_id: u64, _keys: &[String], _version: &str) -> Res<Option<CacheHit>> {
+        Http::unserved("looking up the cache")
     }
 
-    fn cache_download(&self, repo: &str, job_id: u64, id: u64, dest: &std::path::Path) -> Res<u64> {
-        let url = format!("{}/internal/ci/caches/{repo}/{job_id}/{id}", self.base);
-        self.retry("downloading the cache", || {
-            let resp = self.agent.get(&url).header("x-githost-secret", &self.secret).call()?;
-            let mut f = std::fs::File::create(dest).map_err(ureq::Error::Io)?;
-            std::io::copy(&mut resp.into_body().into_reader(), &mut f).map_err(ureq::Error::Io)
-        })
+    fn cache_download(&self, _repo: &str, _job_id: u64, _id: u64, _dest: &std::path::Path) -> Res<u64> {
+        Http::unserved("downloading the cache")
     }
 
-    fn cache_reserve(&self, repo: &str, job_id: u64, key: &str, version: &str, size: u64) -> Res<CacheReserved> {
-        let url = format!("{}/internal/ci/caches/{repo}/{job_id}", self.base);
-        let body = serde_json::json!({"key": key, "version": version, "size": size});
-        let mut resp = self
-            .agent
-            .post(&url)
-            .config()
-            .http_status_as_error(false)
-            .build()
-            .header("x-githost-secret", &self.secret)
-            .send_json(&body)
-            .map_err(|e| format!("reserving the cache entry: {e}"))?;
-        if resp.status().is_success() {
-            return Ok(resp.body_mut().read_json::<CacheReserved>()?);
-        }
-        let msg = resp.body_mut().read_json::<serde_json::Value>().ok().and_then(|v| v["error"].as_str().map(str::to_string));
-        Err(format!("the gateway refused the cache entry ({}): {}", resp.status().as_u16(), msg.unwrap_or_default()).into())
+    fn cache_reserve(&self, _repo: &str, _job_id: u64, _key: &str, _version: &str, _size: u64) -> Res<CacheReserved> {
+        Http::unserved("reserving the cache entry")
     }
 
-    fn cache_part(&self, repo: &str, job_id: u64, id: u64, upload_id: &str, part: u32, bytes: &[u8]) -> Res<UploadedPart> {
-        let url = format!("{}/internal/ci/caches/{repo}/{job_id}/{id}/parts/{part}", self.base);
-        self.retry("uploading a cache part", || {
-            self.agent
-                .put(&url)
-                .header("x-githost-secret", &self.secret)
-                .header("x-githost-upload-id", upload_id)
-                .header("content-type", "application/octet-stream")
-                .send(bytes)?
-                .body_mut()
-                .read_json::<UploadedPart>()
-        })
+    fn cache_part(&self, _repo: &str, _job_id: u64, _id: u64, _upload_id: &str, _part: u32, _bytes: &[u8]) -> Res<UploadedPart> {
+        Http::unserved("uploading a cache part")
     }
 
-    fn cache_complete(&self, repo: &str, job_id: u64, id: u64, upload_id: &str, parts: &[UploadedPart]) -> Res<()> {
-        let url = format!("{}/internal/ci/caches/{repo}/{job_id}/{id}/complete", self.base);
-        let body = serde_json::json!({"uploadId": upload_id, "parts": parts});
-        self.retry("completing the cache entry", || self.agent.post(&url).header("x-githost-secret", &self.secret).send_json(&body).map(|_| ()))
+    fn cache_complete(&self, _repo: &str, _job_id: u64, _id: u64, _upload_id: &str, _parts: &[UploadedPart]) -> Res<()> {
+        Http::unserved("completing the cache entry")
     }
 
-    fn cache_abort(&self, repo: &str, job_id: u64, id: u64, upload_id: &str) -> Res<()> {
-        let url = format!("{}/internal/ci/caches/{repo}/{job_id}/{id}/abort", self.base);
-        let body = serde_json::json!({"uploadId": upload_id});
-        self.retry("abandoning the cache entry", || self.agent.post(&url).header("x-githost-secret", &self.secret).send_json(&body).map(|_| ()))
+    fn cache_abort(&self, _repo: &str, _job_id: u64, _id: u64, _upload_id: &str) -> Res<()> {
+        Http::unserved("abandoning the cache entry")
     }
 
-    fn summary(&self, repo: &str, job_id: u64, markdown: &[u8]) -> Res<()> {
-        let url = format!("{}/internal/ci/summaries/{repo}/{job_id}", self.base);
-        self.retry("storing the job summary", || {
-            self.agent.put(&url).header("x-githost-secret", &self.secret).header("content-type", "text/markdown; charset=utf-8").send(markdown).map(|_| ())
-        })
+    fn summary(&self, _repo: &str, _job_id: u64, _markdown: &[u8]) -> Res<()> {
+        Http::unserved("storing the job summary")
     }
 }

@@ -86,7 +86,7 @@ fn oid(s: &str) -> Option<ObjectId> {
 /// registered get their jobs failed with the reason.
 pub fn handle(sh: &Arc<Shared>, d: Dispatch) {
     // Everything this dispatch asks of the gateway carries its own token, never another's.
-    let sh = &Arc::new(Shared { cfg: sh.cfg.clone(), gw: sh.gw.scoped(&d.token), slots: sh.slots.clone(), runs: sh.runs.clone(), cancelled: sh.cancelled.clone() });
+    let sh = &Arc::new(Shared { cfg: sh.cfg.clone(), gw: sh.gw.scoped(&d.token, &d.dispatch_id), slots: sh.slots.clone(), runs: sh.runs.clone(), cancelled: sh.cancelled.clone() });
     if let Err(e) = handle_inner(sh, &d) {
         eprintln!("runner: dispatch {}: {e}", d.dispatch_id);
     }
