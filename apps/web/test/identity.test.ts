@@ -6,14 +6,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mint } from "@githost/auth/credential";
 import { CREDENTIAL_FIXTURES } from "@githost/auth/fixtures/credential";
-import type { Credential } from "../src/lib/services/auth-contract.ts";
-import type { DomainNamespace } from "../src/lib/services/domain.ts";
+import type * as Credential from "@githost/auth/credential";
 import { answered } from "./fake-domain.ts";
 import {
   ANON_PERIOD_S,
   addressKey,
   identify,
   pageMeter,
+  type AccountNamespace,
   type AnonLimiter,
   type IdentityDeps,
 } from "../src/lib/services/identity.ts";
@@ -45,7 +45,7 @@ function world(answer: (bearer: string) => Response, allow = 60): World {
   const charged: string[] = [];
   const spent: string[] = [];
   const counts = new Map<string, number>();
-  const AccountDomain: DomainNamespace = {
+  const AccountDomain: AccountNamespace = {
     getByName: (object) => ({
       async fetch(_url, init) {
         const bearer =
@@ -183,13 +183,28 @@ void test("a refused cookie is charged to the address and dropped", async () => 
     dropCookie: true,
   });
   assert.deepEqual(w.charged, ["anon:203.0.113.7"]);
-  // One that names no account never reaches auth, and is charged the same.
-  const g = world(refuse);
-  assert.deepEqual(await identify(page("not-a-token"), g.deps), {
-    kind: "anonymous",
-    dropCookie: true,
-  });
-  assert.deepEqual([g.verifies.length, g.charged], [0, ["anon:203.0.113.7"]]);
+  // One that names no account, or is a kind verify doesn't take, never reaches auth, and is charged
+  // the same.
+  for (const cookie of [
+    "not-a-token",
+    "ghs_" + "x".repeat(43) + ".1.101",
+    // A login-tailed token from before phase 2, a refresh token, a job token's shape.
+    "gho_" + "x".repeat(43) + "mona",
+    mint("r", 101),
+    "v2.e30.sig",
+  ]) {
+    const g = world(refuse);
+    assert.deepEqual(
+      await identify(page(cookie), g.deps),
+      { kind: "anonymous", dropCookie: true },
+      cookie,
+    );
+    assert.deepEqual(
+      [g.verifies.length, g.charged],
+      [0, ["anon:203.0.113.7"]],
+      cookie,
+    );
+  }
 });
 
 void test("random cookies: never a bucket of their own, and once over, no more verifies", async () => {
