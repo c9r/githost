@@ -943,14 +943,14 @@ describe("the wake check", () => {
     expect(
       await wakeCheck({
         authors: [stranger],
-        asked: { id: stranger, chain: [] },
+        asked: { id: stranger, chain: [], ownerId: null },
       }),
     ).toEqual({ wake: false, why: "not-trusted" });
     // Below the agent, by its chain.
     expect(
       await wakeCheck({
         authors: [stranger],
-        asked: { id: stranger, chain: [AGENT, ACCOUNTS.person] },
+        asked: { id: stranger, chain: [AGENT, ACCOUNTS.person], ownerId: null },
       }),
     ).toMatchObject({ wake: true, ask: null });
     // A message from under the same root.
@@ -958,9 +958,37 @@ describe("the wake check", () => {
       await wakeCheck({
         authors: [stranger],
         reasons: ["message"],
-        asked: { id: stranger, chain: [ACCOUNTS.person] },
+        asked: { id: stranger, chain: [ACCOUNTS.person], ownerId: null },
       }),
     ).toMatchObject({ wake: true, ask: null });
+    // An agent of the same owner, whatever its chain (an organization's agents made by different
+    // members): a message wakes it, anything else doesn't; another owner's agent wakes nothing.
+    const peer = {
+      id: stranger,
+      chain: [ACCOUNTS.admin],
+      ownerId: ACCOUNTS.person,
+    };
+    expect(
+      await wakeCheck({
+        authors: [stranger],
+        reasons: ["message"],
+        asked: peer,
+      }),
+    ).toMatchObject({ wake: true, ask: null });
+    expect(
+      await wakeCheck({
+        authors: [stranger],
+        reasons: ["mention"],
+        asked: peer,
+      }),
+    ).toEqual({ wake: false, why: "not-trusted" });
+    expect(
+      await wakeCheck({
+        authors: [stranger],
+        reasons: ["message"],
+        asked: { ...peer, ownerId: ACCOUNTS.org },
+      }),
+    ).toEqual({ wake: false, why: "not-trusted" });
     // A teammate the producer judged: trusted, in one call.
     expect(
       await wakeCheck({ authors: [stranger], writer: stranger }),
@@ -1501,6 +1529,54 @@ describe("the queue consumers", () => {
       await SessionQueue.wakeOne(workerEnv(), {
         ...base,
         writers: [ACCOUNTS.stranger],
+      }),
+    ).toMatchObject({ woke: id });
+  });
+
+  it("githost-wake: a message from an agent of the same owner wakes it, whatever member made that agent", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "asleep"));
+    // A peer: the person's agent too, made under another root (as an organization's agents are).
+    const peer = AGENT + 7;
+    await runInDurableObject(
+      env.AccountDomain.getByName(Account.objectName({ accountId: peer })),
+      async (instance, state) => {
+        await state.storage.deleteAll();
+        if (instance instanceof AccountDomain) instance.context = undefined;
+      },
+    );
+    const made = await call(
+      peer,
+      await serviceSeal("auth", "create", { for: peer }),
+      "POST",
+      "/",
+      {
+        accountId: peer,
+        login: "mona/peer",
+        type: "Bot",
+        name: "peer",
+        ownerId: ACCOUNTS.person,
+        grant: null,
+        creatorId: ACCOUNTS.admin,
+        chain: [ACCOUNTS.admin],
+      } satisfies Account.CreateBody,
+    );
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const base: Inbound.WakeMessage = {
+      kind: "wake",
+      agentId: AGENT,
+      authors: [peer],
+      reasons: ["mention"],
+      at: Date.now(),
+    };
+    expect(await SessionQueue.wakeOne(workerEnv(), base)).toEqual({
+      skipped: "not-trusted",
+    });
+    expect(
+      await SessionQueue.wakeOne(workerEnv(), {
+        ...base,
+        reasons: ["message"],
       }),
     ).toMatchObject({ woke: id });
   });

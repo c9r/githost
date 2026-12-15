@@ -181,9 +181,17 @@ function parseWakeCheckBody(body: unknown): Session.WakeCheckBody {
   if (writer !== null && !isId(writer)) throw invalid("writer: an id or null");
   let read: Session.WakeAsked | null = null;
   if (asked !== null) {
-    if (!Session.isRecord(asked) || !isId(asked.id))
-      throw invalid("asked: {id, chain} or null");
-    read = { id: asked.id, chain: parseIds(asked.chain, "asked.chain") };
+    if (
+      !Session.isRecord(asked) ||
+      !isId(asked.id) ||
+      !(asked.ownerId === null || isId(asked.ownerId))
+    )
+      throw invalid("asked: {id, chain, ownerId} or null");
+    read = {
+      id: asked.id,
+      chain: parseIds(asked.chain, "asked.chain"),
+      ownerId: asked.ownerId,
+    };
   }
   return {
     authors: ids,
@@ -1124,12 +1132,15 @@ function trustedAuthors(
   const asked = body.asked;
   if (asked !== null) {
     // Below the agent: its chain names the agent. A message (reasons) wakes it from anyone under the
-    // same root: its owner, or an author whose chain reaches the owner or the agent's root.
+    // same root: its owner, an agent of the same owner (an organization's agents, whatever member
+    // made each: the gateway's wake consumer), or an author whose chain reaches the owner or the
+    // agent's root.
     const below = asked.chain.includes(agent.accountId);
     const root = chain.at(-1);
     const sameRoot =
       body.reasons.includes("message") &&
       (asked.id === agent.ownerId ||
+        asked.ownerId === agent.ownerId ||
         asked.chain.includes(agent.ownerId) ||
         (root !== undefined && asked.chain.at(-1) === root));
     if (below || sameRoot) trusted.add(asked.id);
@@ -1142,7 +1153,7 @@ function trustedAuthors(
  * wake it, and where does its session run? Only a running or asleep session, an agent with budget
  * left, and an author (not the agent) inside its tree (V7): its chain, its owner, a teammate the
  * producer judged (`writer`), or one the consumer asked about whose chain puts it below the agent
- * (or, for a message, under its root). An author not judged here comes back as `ask`, once.
+ * (or, for a message, under its root or its owner's). An author not judged here comes back as `ask`, once.
  * Running: nothing takes its deliveries, so it's marked unheard (unless a take came since), never
  * woken. The budget it spends from says how it stands (1 call, and 1 for each it's passed on to).
  */
