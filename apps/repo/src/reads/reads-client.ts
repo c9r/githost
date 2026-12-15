@@ -43,7 +43,7 @@ async function readRepos(
       "GET",
       "/reads/repos" +
         query({
-          sort: q.sort === "updated" ? q.sort : null,
+          sort: q.sort === "updated" || q.sort === "pushed" ? q.sort : null,
           cursor: q.cursor,
           limit: q.limit,
         }),

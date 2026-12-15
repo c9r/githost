@@ -2,6 +2,7 @@
 // decision, stale approvals on a push, pending reviews, threads, waiting-on, merging, and undo.
 import { describe, expect, it } from "vitest";
 import migration0006 from "../migrations/pulls/0006-verdicts.sql";
+import migration0007 from "../migrations/pulls/0007-thread-count.sql";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
@@ -772,6 +773,59 @@ describe("pulls: each reviewer's standing review", () => {
     ]);
     expect(out.capped).toEqual([[out.changes, "CHANGES_REQUESTED"]]);
     expect(out.cappedTotal).toBe(2);
+  });
+});
+
+describe("pulls: a thread's reply count", () => {
+  it("counts live replies through adds, deletes and restores, and backfills at migration 7", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const say = (body: string, inReplyTo?: number) =>
+        PullsOps.commentOnLine(
+          access,
+          owner,
+          n,
+          inReplyTo === undefined
+            ? { path: "a.ts", line: 2, body }
+            : { path: "", line: 1, body, inReplyTo },
+          T0 + 1,
+        ).commentId;
+      const root = say("Why?");
+      const first = say("Because.", root);
+      say("Fair.", first);
+      const replies = () =>
+        PullsSql.selectThreads(access.context.sql, 1001, n, 0, 10, 10, 1 << 20)
+          .items[0]?.replies;
+      const three = replies();
+      PullsOps.deleteLineComment(access, owner, first, T0 + 2);
+      const afterDelete = replies();
+      // Deleting it again changes nothing.
+      PullsSql.markReviewCommentDeleted(
+        access.context.sql,
+        first,
+        T0 + 3,
+        OWNER,
+      );
+      const again = replies();
+      PullsOps.restoreVersion(
+        access,
+        owner,
+        { thingId: "review-comment/" + String(first), version: 1 },
+        T0 + 4,
+      );
+      const restored = replies();
+      const { sql } = access.context;
+      sql.exec("UPDATE review_threads SET live_count = 0");
+      sql.exec(
+        migration0007.slice(migration0007.indexOf("UPDATE review_threads")),
+      );
+      return { three, afterDelete, again, restored, backfilled: replies() };
+    });
+    expect(out.three).toBe(2);
+    expect(out.afterDelete).toBe(1);
+    expect(out.again).toBe(1);
+    expect(out.restored).toBe(2);
+    expect(out.backfilled).toBe(2);
   });
 });
 

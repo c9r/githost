@@ -1580,6 +1580,36 @@ export class RepoDomain {
         milestones: { items: milestones, total: 1 },
       });
     }
+    // The viewer's watches in atlas (the repository keeps them): src/ on main, and none else; a
+    // put answers with one made (the page doesn't read it), a delete as done.
+    if (request.method === "GET" && url.pathname === "/watches")
+      return json({
+        watches: [
+          {
+            accountId: 1,
+            watchId: "w1",
+            ref: "refs/heads/main",
+            paths: ["src/**"],
+            createdAt: now - 3 * H,
+            updatedAt: now - 3 * H,
+          },
+        ],
+      });
+    const watched = /^\/watches\/([\w.~-]+)$/.exec(url.pathname);
+    if (watched !== null && request.method === "DELETE")
+      return new Response(null, { status: 204 });
+    if (watched !== null && request.method === "PUT")
+      return json({
+        watch: {
+          accountId: 1,
+          watchId: watched[1],
+          ref: "refs/heads/main",
+          paths: ["docs/"],
+          createdAt: now,
+          updatedAt: now,
+        },
+        created: true,
+      });
     // An issue opened: 201 as #6.
     if (request.method === "POST" && url.pathname === "/issues")
       return json(issue(6, "opened", ADA), 201);

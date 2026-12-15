@@ -577,7 +577,25 @@ function setJobLog(
   );
 }
 
+/** Who approved a held run, and when (CiControlOps.approve): the run's `approved`. */
+function setApproved(
+  sql: SqlStorage,
+  runId: number,
+  by: Repo.Actor,
+  now: number,
+): void {
+  sql.exec(
+    "UPDATE ci_runs SET approved_by_id = ?, approved_by_owner_id = ?, approved_at = ?, version = version + 1, updated_at = ? WHERE run_id = ?",
+    by.accountId,
+    by.ownerId,
+    now,
+    now,
+    runId,
+  );
+}
+
 export {
+  setApproved,
   RUN_WINDOW,
   setJobLog,
   MAX_JOBS_PAGE,
