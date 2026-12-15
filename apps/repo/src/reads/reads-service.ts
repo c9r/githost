@@ -577,8 +577,10 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
     return contract("reviewKind must be issue, pull or null");
   const repoId = optionalBodyId(v, "repoId");
   const actorId = optionalBodyId(v, "actorId");
-  if (kind !== "events" && (repoId !== null || actorId !== null))
-    return contract("repoId and actorId filter events only");
+  if (kind !== "events" && actorId !== null)
+    return contract("actorId filters events only");
+  if (kind !== "events" && kind !== "reviews" && repoId !== null)
+    return contract("repoId filters events and reviews only");
   return {
     mode,
     kind,
@@ -652,7 +654,7 @@ async function routeReadsService(
           state: oneOf(url, "state", STATES),
           q: null,
           reviewKind: optionalReviewKind(url),
-          repoId: null,
+          repoId: optionalId(url, "repoId"),
           actorId: null,
         },
         REVIEWS_KIND,

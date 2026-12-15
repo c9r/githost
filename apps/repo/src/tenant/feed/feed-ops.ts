@@ -285,7 +285,7 @@ async function pull(
         {
           filter,
           state: q.state ?? "open",
-          repoId: null,
+          repoId: q.repoId,
           kind: q.reviewKind,
           cursor: q.cursor,
           limit: q.limit,
