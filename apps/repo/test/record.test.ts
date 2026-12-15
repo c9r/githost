@@ -1523,6 +1523,70 @@ describe("record: the board, similar issues, and decision files", () => {
     expect(json).not.toContain("red");
   });
 
+  it("sets, clears and drops a column's look, in YAML and in JSON (A-540, A-541)", () => {
+    const yaml =
+      "x-githost:\n" +
+      "  columns:\n" +
+      "    # Being worked on.\n" +
+      "    doing: {color: yellow, limit: 4}\n" +
+      "    done: {color: green}\n" +
+      "properties:\n" +
+      "  state:\n    enum: [todo, doing, done]\n";
+    const set = RecordSchema.withLook("issues/schema.yaml", yaml, "doing", {
+      color: "blue",
+      limit: null,
+      description: "Being worked on now",
+    });
+    const read = (text: string | undefined) =>
+      RecordSchema.parseSchema("issues/schema.yaml", text ?? "");
+    expect(read(set)).toMatchObject({
+      schema: {
+        "x-githost": {
+          columns: {
+            doing: { color: "blue", description: "Being worked on now" },
+            done: { color: "green" },
+          },
+        },
+      },
+    });
+    expect(set).toContain("# Being worked on.");
+    expect(set).not.toContain("limit");
+    // A new look for a column that had none; then every detail cleared drops its entry.
+    const todo = RecordSchema.withLook("issues/schema.yaml", yaml, "todo", {
+      limit: 2,
+    });
+    expect(read(todo)).toMatchObject({
+      schema: { "x-githost": { columns: { todo: { limit: 2 } } } },
+    });
+    const cleared = RecordSchema.withLook(
+      "issues/schema.yaml",
+      todo ?? "",
+      "todo",
+      { limit: null },
+    );
+    expect(cleared).not.toContain("todo:");
+    // A deleted column's look goes with it.
+    const dropped = RecordSchema.withLook("issues/schema.yaml", yaml, "doing", null);
+    expect(dropped).not.toContain("doing:");
+    expect(dropped).toContain("done: {color: green}");
+    const json = RecordSchema.withLook(
+      "issues/schema.json",
+      JSON.stringify({
+        "x-githost": { columns: { doing: { color: "yellow" } } },
+        properties: { state: { enum: ["todo", "doing", "done"] } },
+      }),
+      "doing",
+      { limit: 5, color: null },
+    );
+    expect(JSON.parse(json ?? "null")).toMatchObject({
+      "x-githost": { columns: { doing: { limit: 5 } } },
+    });
+    expect(json).not.toContain("yellow");
+    expect(RecordSchema.withLook("issues/schema.yaml", "a: [", "x", null)).toBe(
+      undefined,
+    );
+  });
+
   it("lists a roadmap: dated cards by start, due and path, then open undated ones, with parents, children and pages", async () => {
     const out = await withCollab(async (plain) => {
       const cards = [

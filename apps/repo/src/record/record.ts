@@ -639,9 +639,25 @@ interface Promotion {
 }
 
 /** POST and PATCH /record/board/columns: a column added (before `before`, else before the last), or renamed. */
+/** A column's details as a change sets them: each present one set, null clearing it. */
+interface ColumnSet {
+  readonly color?: string | null;
+  readonly description?: string | null;
+  readonly limit?: number | null;
+}
+
+/**
+ * A board's columns changed: one added; one edited (renamed to `to`, its issues moved with it,
+ * and its details set); or one removed (only an empty one, never the last, which closes).
+ */
 type ColumnChange =
   | { readonly add: string; readonly before: string | null }
-  | { readonly from: string; readonly to: string };
+  | {
+      readonly from: string;
+      readonly to: string | null;
+      readonly set: ColumnSet;
+    }
+  | { readonly remove: string };
 
 /** A columns change's answer: the schema file written, the columns now, and the issues moved. */
 interface ColumnsWritten {
@@ -919,6 +935,7 @@ export type {
   IssueEdit,
   Promotion,
   ColumnChange,
+  ColumnSet,
   BoardQuery,
   BoardList,
   ListCard,

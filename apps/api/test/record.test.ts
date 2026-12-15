@@ -103,4 +103,37 @@ describe("the record page", () => {
         .map((s) => s.path),
     ).toEqual(["/record/projects?after=a", "/record?project=web"]);
   });
+
+  it("changes a board's columns through the Repo, at main's paths (A-540, A-541)", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    await call(w, "POST", PIN + "/board/columns?project=web", {
+      auth,
+      body: { value: "review", before: "done" },
+    });
+    await call(w, "PATCH", PIN + "/record/board/columns/in%20review", {
+      auth,
+      body: { value: "checking", color: "blue", limit: null },
+    });
+    await call(w, "DELETE", PIN + "/board/columns/todo", { auth });
+    const anonymous = await call(w, "DELETE", PIN + "/board/columns/todo");
+    expect(anonymous.status).toBe(401);
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo" && s.path.includes("/board/columns"))
+        .map((s) => [s.method, s.path, s.body]),
+    ).toEqual([
+      [
+        "POST",
+        "/record/board/columns?project=web",
+        { value: "review", before: "done" },
+      ],
+      [
+        "PATCH",
+        "/record/board/columns?project=",
+        { from: "in review", to: "checking", color: "blue", limit: null },
+      ],
+      ["DELETE", "/record/board/columns?project=&value=todo", null],
+    ]);
+  });
 });

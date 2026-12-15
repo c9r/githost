@@ -24,6 +24,7 @@ export const BOUNDS = {
   getIssueSchema: 2,
   getValueCounts: 2,
   openConversations: 2,
+  changeColumns: 2,
 } as const;
 
 /** An id's login, else its id as text (an account the directory no longer has). */
@@ -544,4 +545,50 @@ export async function openConversations(
     commit: made.commit,
     similar: made.issues.map((): [] => []),
   };
+}
+
+/**
+ * A board's columns changed (main's /api/repos/:repo/board/columns[/:value]): POST adds `value`
+ * (before `before`, else the closed one); PATCH …/<value> renames it (`value`, its issues moved)
+ * or sets its color, description and limit (null clears one); DELETE …/<value> deletes an empty
+ * column. One commit as the caller; the Repo object decides contents:write and checks the details.
+ * The repository's row 1, the Repo 1.
+ */
+export async function changeColumns(
+  deps: Deps,
+  owner: string,
+  name: string,
+  project: string,
+  change:
+    | { readonly op: "add"; readonly body: Readonly<Record<string, unknown>> }
+    | {
+        readonly op: "edit";
+        readonly value: string;
+        readonly body: Readonly<Record<string, unknown>>;
+      }
+    | { readonly op: "delete"; readonly value: string },
+): Promise<Record_.ColumnsWritten> {
+  signedIn(deps);
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  if (change.op === "delete")
+    return RecordClient.deleteBoardColumn(
+      deps.collab,
+      repo.id,
+      project,
+      change.value,
+    );
+  const { value, before, color, description, limit } = change.body;
+  if (change.op === "add")
+    return RecordClient.addBoardColumn(deps.collab, repo.id, project, {
+      value: typeof value === "string" ? value : "",
+      ...(typeof before === "string" ? { before } : {}),
+    });
+  return RecordClient.editBoardColumn(deps.collab, repo.id, project, {
+    from: change.value,
+    ...(value !== undefined ? { to: value } : {}),
+    ...(color !== undefined ? { color } : {}),
+    ...(description !== undefined ? { description } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+  });
 }

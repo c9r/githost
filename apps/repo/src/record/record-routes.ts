@@ -154,7 +154,16 @@ const RECORD_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: WRITE_SUBREQUESTS,
     summary:
-      "Rename a board column (contents:write), ?project=<path>, {from, to}: one commit writing the schema file and moving the issue files in it that the schema governs (at most 50, within the board's read: past that, 422, git's to do). Record.ColumnsWritten.",
+      "Edit a board column (contents:write), ?project=<path>, {from, to?, color?, description? (≤200), limit? (1 to 10,000)}, null clearing a detail: one commit writing the schema file (its x-githost.columns look) and, for a rename, moving the issue files in it that the schema governs (at most 50, within the board's read: past that, 422, git's to do). Record.ColumnsWritten.",
+  },
+  {
+    aspect: "record",
+    method: "DELETE",
+    path: "/record/board/columns",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Delete a board column (contents:write), ?project=<path>&value=<column>: one commit writing the schema file without it and its look. 404 no such column; 422 the last (closed) column, or any issue file in it on any branch. Record.ColumnsWritten.",
   },
   {
     aspect: "record",

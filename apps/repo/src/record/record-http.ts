@@ -15,6 +15,7 @@ import * as RecordViews from "./record-views.ts";
 import * as ViewsFile from "./record-views-file.ts";
 import * as RecordWrites from "./record-writes.ts";
 import * as RecordProjects from "./record-projects.ts";
+import * as RecordSchema from "./record-schema.ts";
 import { RECORD_ROUTES } from "./record-routes.ts";
 
 /** An issue file's path as a body gives it, without a leading slash; null for none. */
@@ -86,6 +87,59 @@ function columnValue(v: unknown, field: string): string {
         " must be at most 64 characters, starting with a letter or digit, then letters, digits, spaces, _ . or -",
     });
   return s;
+}
+
+/** Longest column description (main's detailsIn). */
+const COLUMN_DESCRIPTION = 200;
+/** Largest column limit (main's detailsIn). */
+const COLUMN_LIMIT = 10_000;
+
+function invalid(message: string): never {
+  throw new HttpError({ status: 422, type: "validation", message });
+}
+
+/**
+ * A column's details from a request (PATCH /record/board/columns): each of `color`, `description`
+ * and `limit` that's present, null clearing it, as main's detailsIn took them.
+ */
+function columnSet(b: Readonly<Record<string, unknown>>): Record_.ColumnSet {
+  const out: {
+    color?: string | null;
+    description?: string | null;
+    limit?: number | null;
+  } = {};
+  const { color, description, limit } = b;
+  if (color !== undefined)
+    out.color =
+      color === null
+        ? null
+        : (RecordSchema.COLUMN_COLORS.find((k) => k === color) ??
+          invalid(
+            `color must be one of ${RecordSchema.COLUMN_COLORS.join(", ")}, or null`,
+          ));
+  if (description !== undefined) {
+    if (description !== null && typeof description !== "string")
+      invalid("description must be a string, or null");
+    if (description !== null && description.length > COLUMN_DESCRIPTION)
+      invalid(
+        `description must be at most ${String(COLUMN_DESCRIPTION)} characters`,
+      );
+    const d = (description ?? "").trim().replace(/\s+/g, " ");
+    out.description = d === "" ? null : d;
+  }
+  if (limit !== undefined)
+    out.limit =
+      limit === null
+        ? null
+        : typeof limit === "number" &&
+            Number.isInteger(limit) &&
+            limit > 0 &&
+            limit <= COLUMN_LIMIT
+          ? limit
+          : invalid(
+              `limit must be a whole number from 1 to ${String(COLUMN_LIMIT)}, or null`,
+            );
+  return out;
 }
 
 const VIEW_STRS = ["layout", "query", "group", "sort", "zoom"] as const;
@@ -488,19 +542,36 @@ async function routeWrite(
     }
     case "PATCH /record/board/columns": {
       const b = Parse.record(await readBody(request));
+      const to =
+        b["to"] === undefined || b["to"] === null
+          ? null
+          : columnValue(b["to"], "to");
+      const set = columnSet(b);
+      if (to === null && Object.keys(set).length === 0)
+        invalid("send to, color, description or limit");
+      return json(
+        await RecordWrites.changeColumns(
+          access,
+          answer,
+          projectParam(url),
+          { from: Parse.str(b["from"], "from"), to, set },
+          now,
+        ),
+      );
+    }
+    case "DELETE /record/board/columns":
       return json(
         await RecordWrites.changeColumns(
           access,
           answer,
           projectParam(url),
           {
-            from: Parse.str(b["from"], "from"),
-            to: columnValue(b["to"], "to"),
+            remove:
+              url.searchParams.get("value") ?? invalid("value is required"),
           },
           now,
         ),
       );
-    }
     case "POST /record/promote": {
       const b = Parse.record(await readBody(request));
       const item = Parse.str(b["item"], "item").trim();
