@@ -301,6 +301,59 @@ export function codeHandler(
       },
     };
   if (action === "contents") return contentsAt(named["path"]);
+  if (action === "compare")
+    return {
+      ok: true,
+      value: {
+        base: HEAD,
+        head: nth(2),
+        baseRef: "refs/heads/main",
+        headRef: "refs/heads/main",
+        mergeBase: named["head"] === "lonely" ? null : HEAD,
+        status: "ahead",
+        aheadBy: 600,
+        behindBy: 0,
+        countsCapped: false,
+        totalCommits: 600,
+        page: named["page"],
+        perPage: named["perPage"],
+        commits: [
+          { ...one, oid: nth(1) },
+          { ...one, oid: nth(2) },
+        ],
+        files: [],
+        filesTruncated: false,
+        totalFiles: 0,
+      },
+    };
+  if (action === "blame")
+    return {
+      ok: true,
+      value: {
+        ref: "refs/heads/main",
+        commit: HEAD,
+        path: named["path"],
+        lines: 2,
+        ranges: [
+          { start: 1, lines: 2, commit: HEAD, origStart: 1, origPath: "a.md" },
+        ],
+        commits: {},
+        stats: { commitsTraversed: 1, blobsDiffed: 0, ms: 1 },
+        cached: false,
+        asked: named["ranges"],
+      },
+    };
+  if (action === "archive")
+    return named["format"] === "zip"
+      ? { ok: false, status: 413, value: { error: "archive too large" } }
+      : new Response(named["head"] === true ? null : "tgz", {
+          headers: {
+            "Content-Type": "application/gzip",
+            "x-githost-oid": HEAD,
+            "x-githost-size": "3",
+            "x-githost-ref": "refs/heads/main",
+          },
+        });
   if (action === "readme")
     return named["path"] === ""
       ? {

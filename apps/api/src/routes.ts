@@ -973,6 +973,42 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/compare/*basehead",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "?page=&per_page=: base...head (or base..head; an owner: prefix dropped) as GitHub's compare: the commits from the merge base, a page of at most 250, and the files changed; counts_capped past the engine's 100,000 commits, files_truncated and total_files past its 300 files; Link rel=next while commits remain (rest compareCommits: the code read 1, the authors' accounts 2, the chains' names 1). 404 for a basehead that doesn't parse, an unknown ref or no common ancestor; 422 a page or per_page that isn't a positive integer.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/blame/*path",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "?ref=&ranges=1-10,20-30: ours (GitHub has blame only in GraphQL): each range of lines and the commit that last changed it, provenance joined for the first 2,000 commits; files of at most 1 MB (rest getBlame: the code read 1). 422 without a path or for a range that isn't 1-based with start <= end.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/tarball/*ref",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "The repository at a ref (none: HEAD's branch) as a tar.gz under <owner>-<name>-<ref>/: built by the engine into R2 and streamed back with its Content-Length, bounded by the engine's archive cap (100,000 files, 1 GiB, checked before it builds; past it 413); HEAD answers its size alone (rest getArchive: the code read 1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/zipball/*ref",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "As tarball/*ref, as a zip: bounded by the engine's archive cap (100,000 files, 1 GiB; past it 413) (rest getArchive: the code read 1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/git/trees/:sha",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 1,

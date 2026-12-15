@@ -28,7 +28,11 @@ export const BOUNDS = {
   getCommit: 4,
   getProvenance: 2,
   listCommits: 4,
+  compareCommits: 4,
 } as const;
+
+/** Commits one compare page lists, at most (GitHub's). */
+export const COMPARE_PER_PAGE = 250;
 
 /** Files a commit lists, at most: the engine's cap on one commit's diff. */
 export const MAX_FILES = 300;
@@ -370,5 +374,98 @@ export async function listCommits(
   return {
     items: commits.map((c) => commitShape(links, c, people, named)),
     next,
+  };
+}
+
+/**
+ * `GET /api/v3/repos/:owner/:repo/compare/:basehead?page=&per_page=`: `base...head` (or
+ * `base..head`), each a branch, tag or sha, an `owner:` prefix dropped (one repository here): the
+ * commits from the merge base to head, a page of at most COMPARE_PER_PAGE, and the files changed.
+ * The engine's caps are said: counts stop at 100,000 commits (`counts_capped`), the file list at its
+ * 300 (`files_truncated`, `total_files`). 404 for a basehead that doesn't parse, an unknown ref, or
+ * no common ancestor. 4 calls: the code read, the authors' accounts (2), the chains' names.
+ */
+export async function compareCommits(
+  deps: Deps,
+  owner: string,
+  name: string,
+  basehead: string,
+  q: { readonly page: number; readonly perPage: number },
+): Promise<{
+  readonly body: Readonly<Record<string, unknown>>;
+  readonly next: boolean;
+}> {
+  const m = /^(.+?)(\.\.\.?)(.+)$/.exec(basehead);
+  const [, baseName, , headName] = m ?? [];
+  if (baseName === undefined || headName === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  // `owner:branch` names a fork's branch on GitHub; a compare here is within the repository.
+  const strip = (x: string): string => x.replace(/^[^:]+:/, "");
+  const perPage = Math.min(q.perPage, COMPARE_PER_PAGE);
+  const c = listed<CodeActions["compare"]["answer"]>(
+    await codeClient.read(await deps.code(), {
+      repo: { owner, name },
+      action: "compare",
+      params: {
+        base: strip(baseName),
+        head: strip(headName),
+        page: q.page,
+        perPage,
+      },
+    }),
+  );
+  if (c.mergeBase === null && c.base !== c.head)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message:
+        "No common ancestor between " + baseName + " and " + headName + ".",
+    });
+  const [people, named] = await Promise.all([
+    commitPeople(
+      deps.directory,
+      deps.origin,
+      c.commits.flatMap((x) => [x.author.email, x.committer.email]),
+    ),
+    namedByIds(
+      deps.directory,
+      [...new Set(c.commits.flatMap((x) => chainIds(x.provenance)))].slice(
+        0,
+        MAX_LOOKUP,
+      ),
+    ),
+  ]);
+  const links = linksOf(deps.origin, owner, name);
+  const commitUrl = (sha: string) => ({
+    sha,
+    url: links.api + "/commits/" + sha,
+  });
+  return {
+    body: {
+      url: links.api + "/compare/" + basehead,
+      html_url: links.html + "/compare/" + basehead,
+      permalink_url: links.api + "/compare/" + c.base + "..." + c.head,
+      diff_url: links.html + "/compare/" + basehead + ".diff",
+      patch_url: links.html + "/compare/" + basehead + ".patch",
+      base_commit: commitUrl(c.base),
+      merge_base_commit: c.mergeBase === null ? null : commitUrl(c.mergeBase),
+      status: c.status,
+      ahead_by: c.aheadBy,
+      behind_by: c.behindBy,
+      total_commits: c.totalCommits,
+      commits: c.commits.map((x) => commitShape(links, x, people, named)),
+      ...(c.files !== null
+        ? { files: c.files.map((f) => fileShape(links, c.head, f)) }
+        : {}),
+      // Ours: where the engine's caps stopped the counts and the file list.
+      counts_capped: c.countsCapped,
+      files_truncated: c.filesTruncated,
+      total_files: c.totalFiles,
+    },
+    next: q.page * perPage < c.totalCommits,
   };
 }
