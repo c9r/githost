@@ -40,7 +40,9 @@ import {
   type Report,
 } from "./git.ts";
 import type { ReceiveAnswer } from "@githost/engine/contract";
+import { sessionError, validateSession } from "../provenance/session.ts";
 import { storageKey } from "./git-fetch.ts";
+import { RECEIVE_HEADER } from "./git-receive.ts";
 import {
   parseFetchHead,
   parseReceiveHead,
@@ -184,6 +186,20 @@ async function postReceive(
   const head = parseReceiveHead(raw);
   const repoId = await resolve(env, head.repo);
   if (repoId === undefined) return answer([line(missing(anonymous))]);
+  const session = pushSession(head.options.pushOptions);
+  // An invalid `-o session=` refuses the whole push before anything is reserved or stored.
+  if (session !== null && typeof session === "object")
+    return answer([
+      line({
+        report: {
+          unpack: "ok",
+          refs: head.commands.map((c) => ({
+            ref: c.ref,
+            error: session.error,
+          })),
+        },
+      }),
+    ]);
   const repo = env.RepoDomain.getByName(storageKey(repoId));
   const call = async (
     path: string,
@@ -194,6 +210,8 @@ async function postReceive(
       headers: {
         Authorization: request.headers.get("Authorization") ?? "",
         "Content-Type": "application/json",
+        // The commit names its receive, so it may present the start's claim after it expires.
+        ...("id" in body ? { [RECEIVE_HEADER]: body.id } : {}),
       },
       body: JSON.stringify(body),
     });
@@ -229,9 +247,26 @@ async function postReceive(
       bypass: s.bypass,
       scopes: s.scopes,
       outcome: outcomeOf(engineAnswer),
+      session,
     })
   ).json<{ report: Report }>();
   return answer([line({ report: inOrder(head.commands, committed.report) })]);
+}
+
+/**
+ * A push's `-o session=<url>` (provenance, docs/api/record.md): its normalized URL, null without
+ * one, or the refusal every ref gets.
+ */
+function pushSession(
+  options: readonly string[],
+): string | null | { readonly error: string } {
+  const named = options
+    .filter((o) => o.startsWith("session="))
+    .map((o) => o.slice("session=".length))
+    .at(-1);
+  if (named === undefined) return null;
+  const v = validateSession(named);
+  return v.ok ? v.href : { error: "session: " + sessionError(v.reason) };
 }
 
 /** What commit reads of the engine's answer. */
@@ -250,6 +285,7 @@ function outcomeOf(a: ReceiveAnswer): ReceiveOutcome {
     protect: a.protected ?? [],
     outside: a.paths_outside ?? [],
     forgotten: a.forgotten,
+    commits: a.commits,
   };
 }
 

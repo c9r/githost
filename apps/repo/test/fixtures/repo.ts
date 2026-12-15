@@ -333,6 +333,33 @@ const REPO_FIXTURES = {
     answer: { branches: 1, tags: 1 },
     match: ["branches", "tags"],
   } satisfies Fixture<null, Refs.Counts>,
+  webListsOneRefsKeptTips: {
+    name: "web lists one branch's kept tips, newest first, for its history",
+    method: "GET",
+    route: "/refs/kept",
+    path: "/refs/kept?ref=refs%2Fheads%2Ftopic&limit=30",
+    object: repoObject(REPOS.personRepo),
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 200,
+    answer: {
+      items: [
+        {
+          seq: 3,
+          ref: "refs/heads/topic",
+          oid: MAIN,
+          peeled: null,
+          at: 0,
+          expiresAt: RESTORE_WINDOW_MS,
+          reason: "deletion",
+          by: { accountId: ACCOUNTS.person, ownerId: null },
+          kind: "user",
+        },
+      ],
+      next: null,
+    },
+    match: ["next", "items.0.ref", "items.0.oid", "items.0.reason"],
+  } satisfies Fixture<null, Repo.Page<Refs.KeptVal>>,
   webListsDeletedBranches: {
     name: "web lists the deleted branches it can offer to restore, newest first",
     method: "GET",

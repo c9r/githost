@@ -379,15 +379,15 @@ async function routeIssues(
       if (onIssue) IssuesOps.mustIssue(access, subjectId);
       else if (IssuesSql.selectComment(sql, repoId, subjectId) === undefined)
         IssuesOps.notFound("comment not found");
-      return json({
-        items: IssuesSql.selectReactions(
+      return json(
+        IssuesSql.selectReactions(
           sql,
           onIssue ? "issue" : "issue-comment",
           subjectId,
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          Parse.reactionsCursor(url),
         ),
-        next: null,
-      });
+      );
     }
     case "POST /issues/:number(\\d+)/reactions":
     case "POST /issues/comments/:commentId(\\d+)/reactions": {
@@ -456,12 +456,15 @@ async function routeIssues(
     case "GET /milestones": {
       await can(access, "issues:read");
       const q = url.searchParams.get("q");
+      const state =
+        Parse.queryOneOf(url, "state", ["open", "closed", "all"]) ?? "open";
       if (q !== null)
         return json(
           IssuesSql.selectMilestonePicker(
             sql,
             repoId,
             q,
+            state,
             Parse.queryLimit(url, DEFAULT_LIMIT),
           ),
         );
@@ -469,7 +472,7 @@ async function routeIssues(
         IssuesSql.selectMilestones(
           sql,
           repoId,
-          Parse.queryOneOf(url, "state", ["open", "closed", "all"]) ?? "open",
+          state,
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
         ),

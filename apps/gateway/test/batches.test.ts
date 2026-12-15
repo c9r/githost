@@ -17,6 +17,7 @@ import { indexConsumer, Q, ROUTES, router } from "../src/events/queue";
 import { notifyConsumer } from "../src/events/notify";
 import { fakeBatch, fakeMessage, type FakeMessage } from "./batch";
 import { envWith, sink } from "./env-with";
+import type { SearchEnv } from "../src/search/seam";
 import { resources, type Mode } from "../resources";
 
 const N = 100;
@@ -120,5 +121,19 @@ describe("batches: each consumer takes its configured batch whole", () => {
     expect(retried(n.messages)).toEqual([]);
     // Three participants' notifications and the actor's look (events/slots.ts) an event.
     expect(new Set(out.map((d) => `${d.event} ${d.login}`)).size).toBe(N * 4);
+  });
+
+  it("a queue the router produces to and isn't bound fails the batch, so it retries: never dropped", async () => {
+    const routed: Record<string, QueueBody[]> = {};
+    const fakes = Object.fromEntries(
+      ROUTES.map((r) => [r.binding, sink((routed[r.binding] = []))]),
+    );
+    // Every queue the router produces to is a fake, then search's (optional) one is taken away.
+    const unbound: SearchEnv = Object.assign(envWith({}), fakes);
+    delete unbound.SEARCH_INDEX;
+    const r = delivered(Q.events, [ev(0)], BATCHES[Q.events]!);
+    for (const b of r.batches)
+      await expect(router(b, unbound)).rejects.toThrow("SEARCH_INDEX");
+    expect(Object.values(routed).flat()).toEqual([]);
   });
 });

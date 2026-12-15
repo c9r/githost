@@ -18,6 +18,7 @@ import type { Env } from "../cloudflare.ts";
 import type { Claims, IssuerName } from "@githost/lib/claims";
 import type * as Directory from "./directory-port.ts";
 import type * as Engine from "./engine-port.ts";
+import type * as Runner from "./runner-port.ts";
 import type * as Inbox from "./inbox-port.ts";
 import type * as Tenant from "./tenant-port.ts";
 
@@ -239,6 +240,7 @@ interface RepoPorts {
   readonly directory: Directory.Port;
   readonly inbox: Inbox.Port;
   readonly engine: Engine.Port;
+  readonly runner: Runner.Port;
 }
 
 /** For ops inside the Domain: the context, and who is asking (undefined: anonymous, or queued work). */
@@ -247,6 +249,23 @@ interface RepoContextAccess {
   readonly claims: Claims | undefined;
   /** The issuer of `claims`, which service-claim routes check. */
   readonly iss: IssuerName | undefined;
+  /** A push's start only: the SHA-256 (hex) of the claim token, which its commit may present late. */
+  readonly sealHash?: string;
+}
+
+/** `POST /repos`'s body, RepoService's create (parseCreate reads it). */
+interface RepoCreateBody {
+  readonly owner: { readonly id: number };
+  readonly name: string;
+  readonly visibility?: RepoVisibility | undefined;
+  readonly description?: string | null | undefined;
+}
+
+/** What RepoService's create answers: 201. */
+interface RepoCreated {
+  readonly repoId: number;
+  readonly name: string;
+  readonly owner: { readonly id: number };
 }
 
 /** For callers outside: the namespace and the seal the call carries. */
@@ -282,5 +301,7 @@ export type {
   RepoErrorType as ErrorType,
   RepoError as Error,
   RepoFieldError as FieldError,
+  RepoCreateBody as CreateBody,
+  RepoCreated as Created,
 };
 export { MAX_PAGE };

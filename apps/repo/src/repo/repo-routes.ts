@@ -30,7 +30,7 @@ const REPO_SERVICE_ROUTES: readonly Route[] = [
     ],
     subrequests: 4,
     summary:
-      "Create ({owner: {id}, name, visibility?, description?} → 201 {repoId, name, owner}): D1 claims the name, the payer's Tenant reserves the slot, RepoDomain constructs (and queues the slot's settle), D1 settles the row. 422 name taken, 409 a deleted repository holds it (restorable_until), 403 not the caller's account or over the limit, 404 no such owner.",
+      "Create ({owner: {id}, name, visibility?, description?} → 201 {repoId, name, owner}): D1 claims the name, the payer's Tenant reserves the slot, RepoDomain constructs (and queues the slot's settle), D1 settles the row. 422 name taken, 409 a deleted repository holds it (restorable_until), 403 a caller the owner's Tenant doesn't let create there (an org's members may; it checks in the reserve, no call of its own) or over the limit, 404 no such owner.",
   },
 ];
 
@@ -98,9 +98,10 @@ const REPO_ROUTES: readonly Route[] = [
       service(["api", "mcp", "web"], "transfer"),
       service(["auth"], "retire"),
     ],
-    subrequests: 1,
+    subrequests: 6,
     summary:
-      "Transfer to a new owner, after the front authorized it at both ends (or auth's retire hand-back). Reserves at the new payer when it changes; a stale generation is a no-op.",
+      "Transfer to a new owner, after the front authorized it at both ends (or auth's retire hand-back). Reserves at the new payer when it changes, then moves the directory row: 409 when the new owner has a repository by this name or isn't a live account. " +
+      "A retire hand-back that collides is renamed `<name>-<agent>` (then -2 to -10) first: 4 more directory calls. A stale generation is a no-op.",
   },
   // events
   {

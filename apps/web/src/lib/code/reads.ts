@@ -190,6 +190,9 @@ const shortHead = (name: string): string => name.replace(/^refs\/heads\//, "");
 /** The code reads, each named and shaped as lib/api.ts's (which they replace at the switch). */
 export function codeReads(d: CodeReadDeps) {
   return {
+    /** Markdown bodies to sanitized HTML, a page's in one call (@githost/rest/bodies' render). */
+    markdown: (r: string, params: CodeActions["markdown"]["params"]) =>
+      json(d, r, "markdown", params),
     /** Commits from `ref` (HEAD when absent), newest first; an empty repository has none. */
     commits: async (
       r: string,

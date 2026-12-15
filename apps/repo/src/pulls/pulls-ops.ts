@@ -493,7 +493,10 @@ interface HeadMove {
   readonly base: Repo.Oid;
   /** The head was rewritten, not fast-forwarded. */
   readonly forced: boolean;
-  /** The files the push changed, from the engine's bounded diff summary: their comments go stale. */
+  /**
+   * Files whose comments go stale now. A push passes none: it can't read the engine in its
+   * transaction, so pulls/outdate reads the pushed paths after it (PullsActor).
+   */
   readonly changedPaths: readonly string[];
   /** The base's protection keeps approvals across pushes (dismiss_stale_reviews off). */
   readonly keepApprovals: boolean;
@@ -723,6 +726,16 @@ function requestReviewers(
       ...change.accounts.map((a) => each("account", a)),
       ...change.teams.map((t) => each("team", t)),
     ];
+    // Refused whole (the transaction rolls back) past the pull's cap, so its reads stay bounded.
+    if (
+      change.mode === "add" &&
+      PullsSql.countReviewers(sql, change.number) > Pulls.MAX_REQUESTED
+    )
+      invalid(
+        "a pull request requests at most " +
+          String(Pulls.MAX_REQUESTED) +
+          " reviewers and teams",
+      );
     if (results.includes(true)) {
       keep(
         access,
@@ -841,6 +854,7 @@ function writeComments(
   const { sql } = access.context;
   comments.forEach((c, i) => {
     const inReplyTo = c.inReplyTo ?? null;
+    let at = c;
     if (inReplyTo !== null) {
       const parent = PullsSql.selectReviewCommentRow(sql, inReplyTo);
       if (
@@ -849,6 +863,22 @@ function writeComments(
         parent.deletedAt !== null
       )
         invalid("in_reply_to names no comment on this pull request");
+      // A reply sits where the comment it answers does, as GitHub's does: a path or line given
+      // with it is ignored.
+      at = {
+        ...c,
+        path: parent.path,
+        line: parent.line ?? parent.originalLine,
+        side: parent.side === "LEFT" ? "LEFT" : "RIGHT",
+        startLine: parent.startLine ?? undefined,
+        startSide:
+          parent.startSide === null
+            ? undefined
+            : parent.startSide === "LEFT"
+              ? "LEFT"
+              : "RIGHT",
+        diffHunk: parent.diffHunk,
+      };
     }
     const commentId = ids[i] ?? PullsSql.nextId(sql, "review-comment");
     PullsSql.insertReviewComment(sql, {
@@ -858,13 +888,13 @@ function writeComments(
       author: acting.actor,
       authorRelation: acting.relation,
       body: IssuesOps.checkBody(c.body),
-      path: c.path,
-      line: c.line,
-      side: c.side ?? "RIGHT",
-      startLine: c.startLine ?? null,
-      startSide: c.startSide ?? null,
+      path: at.path,
+      line: at.line,
+      side: at.side ?? "RIGHT",
+      startLine: at.startLine ?? null,
+      startSide: at.startSide ?? null,
       commitOid,
-      diffHunk: c.diffHunk ?? "",
+      diffHunk: at.diffHunk ?? "",
       inReplyTo,
       at: now,
     });
@@ -873,7 +903,7 @@ function writeComments(
       acting,
       "pulls.review_comment_created",
       { kind: "review-comment", id: String(commentId) },
-      { pull: number, path: c.path, line: c.line, inReplyTo },
+      { pull: number, path: at.path, line: at.line, inReplyTo },
       now,
     );
   });
@@ -1535,6 +1565,7 @@ function threads(
     after,
     limit,
     THREAD_COMMENTS,
+    Pulls.MAX_THREAD_BYTES,
   );
 }
 
@@ -1819,7 +1850,9 @@ function restoreVersion(
         const want = (key: string): number[] => {
           const v = fieldOf(prior, key);
           return Array.isArray(v)
-            ? v.filter((x): x is number => typeof x === "number")
+            ? v
+                .filter((x): x is number => typeof x === "number")
+                .slice(0, Pulls.MAX_REQUESTED)
             : [];
         };
         for (const a of before.accounts)
@@ -2082,6 +2115,7 @@ function readPullPage(
       0,
       Pulls.PAGE_THREADS,
       Pulls.PAGE_THREAD_COMMENTS,
+      Pulls.MAX_THREAD_BYTES,
     ),
     pending: own ?? null,
     labels: page.labels,

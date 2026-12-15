@@ -39,9 +39,15 @@ const PROXY_LABEL = "githost/image-proxy/v1";
 export type EngineSecrets = readonly string[];
 
 export interface EgressClaims {
-  v: 2;
+  v: 3;
   /** The repository's storage key: the only prefix the call may write, and one it may read. */
   w: string;
+  /**
+   * Whether the call may write the repository's lasting objects (packs/, search/): a push, a job,
+   * a merge. False for a read, which writes only the tmp/ objects it builds (a fetch's pack, an
+   * archive).
+   */
+  p: boolean;
   /** This call's id: what its grants are bound to. */
   id: string;
   /** Expiry, ms since the epoch. */
@@ -144,14 +150,16 @@ export async function mintEgress(
   secrets: EngineSecrets,
   repo: string,
   reads: readonly string[],
+  writes: boolean,
   now = Date.now(),
 ): Promise<Egress | undefined> {
   const secret = secrets[0];
   if (secret === undefined || !validPrefix(repo)) return undefined;
   const key = await egressKey(secret);
   const claims: EgressClaims = {
-    v: 2,
+    v: 3,
     w: repo,
+    p: writes,
     id: b64url(crypto.getRandomValues(new Uint8Array(16))),
     exp: now + EGRESS_TOKEN_MS,
   };
@@ -228,15 +236,17 @@ export async function verifyEgressToken(
   if (typeof c !== "object" || c === null) return undefined;
   const v: unknown = Reflect.get(c, "v");
   const w: unknown = Reflect.get(c, "w");
+  const p: unknown = Reflect.get(c, "p");
   const id: unknown = Reflect.get(c, "id");
   const exp: unknown = Reflect.get(c, "exp");
   if (
-    v !== 2 ||
+    v !== 3 ||
     typeof w !== "string" ||
+    typeof p !== "boolean" ||
     typeof id !== "string" ||
     typeof exp !== "number" ||
     exp <= now
   )
     return undefined;
-  return { v: 2, w, id, exp };
+  return { v: 3, w, p, id, exp };
 }

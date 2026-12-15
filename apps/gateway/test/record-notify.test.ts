@@ -7,6 +7,7 @@ import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import {
   applyIssues,
+  commentFileId,
   type Front,
   noteCommitted,
   type RawIssueFile,
@@ -52,6 +53,7 @@ type Told = {
       login: string;
       reason: string;
       state?: { now: Record<string, string>; was: Record<string, string> };
+      reach?: "now" | "send";
     }[];
     state?: { now: Record<string, string>; was: Record<string, string> };
   } | null;
@@ -519,6 +521,37 @@ describe("the record pass's notifications", () => {
         ["kin", "mention"],
         ["yo", "mention"],
       ]);
+      // A comment written through githost keeps its judged reach with its id (issues/reach.ts): each
+      // mention it chose for carries the choice to notify; one it didn't carries none.
+      const reached = "issues/mentions/2026-12-14-ana-2.md";
+      commentFileId(sql, reached, { kin: "now", yo: "send" });
+      const comment = (body: string): RawIssueFile => ({
+        path: reached,
+        project: "",
+        kind: "comment",
+        issue: path,
+        title: "",
+        front: {},
+        body,
+        body_truncated: false,
+        added_by: null,
+      });
+      const reachOf = (n: Told["notify"]) =>
+        n?.participants.map((p) => [p.login, p.reason, p.reach]);
+      expect(
+        reachOf(push([comment("@kin, @yo and @zed: look.\n")])),
+        "a new comment's reach",
+      ).toEqual([
+        ["bo", "comment", undefined],
+        ["kin", "mention", "now"],
+        ["yo", "mention", "send"],
+        ["zed", "mention", undefined],
+      ]);
+      // An edited comment file tells no one, so its reach is never said again: edits never wake.
+      expect(
+        push([comment("@kin, @yo, @zed and @kin2: look.\n")]),
+        "an edited comment",
+      ).toBeNull();
     });
   });
 });
