@@ -809,6 +809,31 @@ describe("RepoService /code", () => {
     ]);
   });
 
+  it("reads HEAD as the default branch wherever a ref is taken, as git and GitHub do", async () => {
+    const calls = await repository(3131, "head", "public", REFS, () => ({
+      ok: true,
+      value: {
+        type: "dir",
+        name: "",
+        path: "",
+        oid: "d".repeat(40),
+        entries: [],
+        truncated: false,
+        total: 0,
+      },
+    }));
+    const listed = await codeClient.read(access(owner, serviceEngine([])), {
+      repo: { owner: "acme", name: "head" },
+      action: "contents",
+      params: { ref: "HEAD", path: "" },
+    });
+    expect(listed).toMatchObject({
+      ok: true,
+      value: { ref: "refs/heads/main", commit: MAIN },
+    });
+    expect(calls.map((c) => c.params["commit"])).toEqual([MAIN]);
+  });
+
   it("streams a blob by its id as the engine's object, base64 when asked, and refuses a malformed one", async () => {
     await repository(3112, "object", "public", REFS, () => {
       throw new Error("a blob's bytes skip the Domain's engine");
