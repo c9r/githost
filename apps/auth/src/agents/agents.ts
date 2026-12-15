@@ -64,7 +64,10 @@ interface AgentsCreateBody {
   readonly name: string;
   /** Its display name; null: the name. */
   readonly displayName: string | null;
-  /** Micro-dollars allotted from the creator's budget when the creator is an agent; null: none. */
+  /**
+   * What it may spend, in micro-dollars; null: no limit of its own. Out of its creator's headroom when
+   * an agent makes it (required when that agent has a budget).
+   */
   readonly budget: number | null;
   /** Its grant: required when an agent creates it (no wider than its own), optional for a person. */
   readonly grant: AgentsGrant | null;
@@ -73,6 +76,8 @@ interface AgentsCreateBody {
 /** POST /agents' answer: the agent, and its first token, shown once. */
 interface AgentsCreated {
   readonly agent: AgentsKey;
+  /** Who made it, up to the root: its creator first. */
+  readonly chain: readonly number[];
   readonly token: Credential.TokenCreated;
 }
 
@@ -233,6 +238,26 @@ interface TreeChildBody {
   readonly childId: number;
   /** The creator's personal token that made it, recorded with it; null: none did (or it moved). */
   readonly tokenId: string | null;
+  /** The creator's grant version the child's grant was checked against (TreeMaking); absent: none was. */
+  readonly grantVersion?: number | undefined;
+}
+
+/**
+ * POST /tree/making, at the agent making another, before the child's Account exists: `childId`, the
+ * grant it's to have and the budget it's to have out of the maker's (micro-dollars; null: none).
+ */
+interface TreeMakingBody {
+  readonly childId: number;
+  readonly grant: AgentsGrant;
+  readonly budget: number | null;
+}
+
+/** POST /tree/making's answer: what the child is constructed with. */
+interface TreeMaking {
+  /** The child's chain: the maker first, up to the root. */
+  readonly chain: readonly number[];
+  /** The maker's grant version the child's grant was checked against. */
+  readonly grantVersion: number;
 }
 
 /**
@@ -449,6 +474,9 @@ export type {
   TreeCreatorBody as CreatorBody,
   TreeAdopted as Adopted,
   TreeChildBody as ChildBody,
+  TreeMakingBody as MakingBody,
+  TreeMaking as Making,
+  AgentsGrantBody as NarrowBody,
   TreeRevoked as Revoked,
   TreeRestored as Restored,
   AgentsReplaced as Replaced,

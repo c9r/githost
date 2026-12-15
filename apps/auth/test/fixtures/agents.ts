@@ -29,6 +29,7 @@ const create = {
       login: "mona/builder",
       revoked: false,
     },
+    chain: [ACCOUNTS.person],
     token: {
       token: "ghp_",
       view: {
@@ -154,6 +155,53 @@ const child = {
   answer: null,
   match: [],
 } satisfies Fixture<Agents.ChildBody, null>;
+
+const narrow = {
+  name: "only an agent's own creator narrows it with its grant",
+  method: "POST",
+  route: "/tree/narrow",
+  path: "/tree/narrow",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "tree", for: "stranger" },
+  body: {
+    grant: {
+      scopes: {},
+      repos: [],
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    },
+  },
+  status: 403,
+  answer: {
+    type: "forbidden",
+    message: "Only the agent's creator narrows it with its own grant",
+  },
+  match: [],
+} satisfies Fixture<Agents.NarrowBody, unknown>;
+
+const making = {
+  name: "only an agent makes a child at its own object",
+  method: "POST",
+  route: "/tree/making",
+  path: "/tree/making",
+  account: "person",
+  caller: { kind: "service", iss: "auth", purpose: "tree", for: "person" },
+  body: {
+    childId: ACCOUNTS.agent,
+    grant: {
+      scopes: {},
+      repos: [],
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    },
+    budget: null,
+  },
+  status: 403,
+  answer: { type: "forbidden", message: "Only an agent makes an agent here" },
+  match: [],
+} satisfies Fixture<Agents.MakingBody, unknown>;
 
 const rechain = {
   name: "only an agent's own creator moves it up its tree",
@@ -379,6 +427,8 @@ const AGENTS_FIXTURES = {
   list,
   retire,
   child,
+  making,
+  narrow,
   rechain,
   markListed,
   code,

@@ -210,6 +210,48 @@ async function addChild(
   });
 }
 
+/** `POST /tree/making`: the agent making a child checks and records it (auth `tree`). */
+async function startMaking(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.MakingBody,
+): Promise<Agents.Making> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/tree/making",
+    { json: body },
+  );
+  return response.json<Agents.Making>();
+}
+
+/** `DELETE /tree/making/:id`: a child that wasn't made after all (auth `tree`). */
+async function cancelMaking(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  childId: string,
+): Promise<void> {
+  await Client.callAccount(
+    access,
+    ref,
+    "DELETE",
+    "/tree/making/" + segment(childId),
+    null,
+  );
+}
+
+/** `POST /tree/narrow`: a creator's narrower grant reaches the child (auth `tree`, for the creator). */
+async function narrowAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.NarrowBody,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/tree/narrow", {
+    json: body,
+  });
+}
+
 /** `POST /tree/rechain`: a retiring creator moves its child up (auth `tree`, for the creator). */
 async function rechainAgent(
   access: Client.AccountAccess,
@@ -259,11 +301,14 @@ export {
   listAgents,
   revokeAccount,
   markAgentListed,
+  narrowAgent,
   rechainAgent,
   replaceAgentTokens,
   restoreAgent,
   retireAgent,
   setCreator,
   addChild,
+  startMaking,
+  cancelMaking,
   dropChild,
 };
