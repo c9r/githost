@@ -851,6 +851,7 @@ export class RepoDomain {
         timeline: {
           total: items.length,
           head: items,
+          headNext: null,
           middle: null,
           tailFrom: items.length,
           tail: [],

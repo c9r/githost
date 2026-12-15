@@ -8,7 +8,7 @@ import * as IssuesOps from "../src/issues/issues-ops.ts";
 import { actingOf } from "../src/repo/acting.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
-import type * as Issues from "../src/issues/issues.ts";
+import * as Issues from "../src/issues/issues.ts";
 import * as StoredSql from "../src/stored/stored-sql.ts";
 import {
   OTHER,
@@ -501,7 +501,7 @@ describe("issues: the page read", () => {
       Array.from({ length: 50 }, (_, i) => "c" + String(30 + i)),
     );
     // A slice never runs into the tail.
-    expect(out.late).toEqual({ from: 81, items: [] });
+    expect(out.late).toEqual({ from: 81, items: [], next: null });
   });
 
   it("holds a window's bodies to a budget, newest first, and a page of /timeline too", async () => {
@@ -525,14 +525,59 @@ describe("issues: the page read", () => {
           },
           T0 + i,
         );
-      const window = (from: number | undefined, maxBytes: number) =>
-        IssuesSql.selectTimelineWindow(sql, 1001, n, from, maxBytes);
+      const window = (
+        slice: IssuesSql.SliceFrom | undefined,
+        maxBytes: number,
+      ) => IssuesSql.selectTimelineWindow(sql, 1001, n, slice, maxBytes);
+      const cursor = (text: string | null | undefined) => {
+        const c =
+          text === null || text === undefined
+            ? undefined
+            : Issues.parseTimelineCursor(text);
+        if (c === undefined) throw new Error("no cursor: " + String(text));
+        return c;
+      };
+      const plain = window(undefined, 2550);
+      const sliced = window({ after: cursor(plain.headNext) }, 2550);
+      const again = window({ after: cursor(sliced.middle?.next) }, 2550);
+      const page = IssuesSql.selectTimeline(sql, 1001, n, null, 10, 350);
+      const page2 = IssuesSql.selectTimeline(
+        sql,
+        1001,
+        n,
+        cursor(page.next),
+        10,
+        350,
+      );
+      // A page at offset 44 (after c44): the last item, and no next.
+      let at = page2;
+      while (at.next !== null && cursor(at.next).offset < 44)
+        at = IssuesSql.selectTimeline(
+          sql,
+          1001,
+          n,
+          cursor(at.next),
+          44 - cursor(at.next).offset,
+          1e9,
+        );
+      const last = IssuesSql.selectTimeline(
+        sql,
+        1001,
+        n,
+        cursor(at.next),
+        10,
+        350,
+      );
       return {
-        plain: window(undefined, 2550),
-        sliced: window(5, 2550),
+        plain,
+        sliced,
+        again,
+        offsetSlice: window({ offset: 5 }, 2550),
         tight: window(undefined, 150),
-        page: IssuesSql.selectTimeline(sql, 1001, n, 0, 10, 350),
-        last: IssuesSql.selectTimeline(sql, 1001, n, 44, 10, 350),
+        page,
+        page2,
+        last,
+        lastFrom: cursor(at.next).offset,
       };
     });
     const names = (items: readonly Issues.TimelineItem[]): string[] =>
@@ -549,17 +594,91 @@ describe("issues: the page read", () => {
     expect(names(out.plain.tail)).toEqual(range(26, 45));
     expect(out.plain.tailFrom).toBe(25);
     expect(names(out.plain.head)).toEqual(range(1, 5));
-    // A slice asked for always makes progress, even with the budget spent.
+    expect(out.plain.headNext).toMatch(/\.5$/);
+    // A slice asked for always makes progress, even with the budget spent, and says where next.
     expect(out.sliced.middle?.from).toBe(5);
     expect(names(out.sliced.middle?.items ?? [])).toEqual(range(6, 6));
+    expect(out.sliced.middle?.next).toMatch(/\.6$/);
+    expect(out.again.middle?.from).toBe(6);
+    expect(names(out.again.middle?.items ?? [])).toEqual(range(7, 7));
+    // The older offset slice reads the same.
+    expect(out.offsetSlice.middle?.from).toBe(5);
+    expect(names(out.offsetSlice.middle?.items ?? [])).toEqual(range(6, 6));
     // The newest item always comes.
     expect(names(out.tight.tail)).toEqual(range(45, 45));
     expect(out.tight.tailFrom).toBe(44);
     expect(out.tight.head).toEqual([]);
     expect(names(out.page.items)).toEqual(range(1, 3));
-    expect(out.page.next).toBe("3");
+    expect(out.page.next).toMatch(/\.3$/);
+    expect(names(out.page2.items)).toEqual(range(4, 6));
+    expect(out.lastFrom).toBe(44);
     expect(names(out.last.items)).toEqual(range(45, 45));
     expect(out.last.next).toBeNull();
+  });
+
+  it("pages through comments and events written in the same millisecond in the window's order", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Ties" }, mentions: [] },
+        T0,
+      ).number;
+      // Three instants, each with two comments and two events.
+      for (let t = 1; t <= 3; t++)
+        for (let k = 0; k < 2; k++) {
+          IssuesOps.commentOn(
+            access,
+            person,
+            { number: n, body: "c" + String(t) + String(k), mentions: [] },
+            T0 + t,
+          );
+          IssuesSql.insertEvent(
+            sql,
+            n,
+            null,
+            { event: "renamed", from: "e" + String(t) + String(k), to: "x" },
+            T0 + t,
+          );
+        }
+      const label = (item: Issues.TimelineItem): string =>
+        item.kind === "comment"
+          ? item.comment.body
+          : item.event.data.event === "renamed"
+            ? item.event.data.from
+            : "?";
+      const window = IssuesSql.selectTimelineWindow(sql, 1001, n, undefined);
+      // One item a page, each page after the last's cursor.
+      const paged: string[] = [];
+      const offsets: number[] = [];
+      let after: Issues.TimelineCursor | null = null;
+      for (;;) {
+        const p = IssuesSql.selectTimeline(sql, 1001, n, after, 1);
+        paged.push(...p.items.map(label));
+        if (p.next === null) break;
+        after = Issues.parseTimelineCursor(p.next) ?? null;
+        offsets.push(after?.offset ?? -1);
+      }
+      return { window: window.head.map(label), paged, offsets };
+    });
+    // At one time comments come before events, each by id.
+    expect(out.window).toEqual([
+      "c10",
+      "c11",
+      "e10",
+      "e11",
+      "c20",
+      "c21",
+      "e20",
+      "e21",
+      "c30",
+      "c31",
+      "e30",
+      "e31",
+    ]);
+    expect(out.paged).toEqual(out.window);
+    expect(out.offsets).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   });
 
   it("reads a window from the timeline's two ends, not by sorting the whole of it", async () => {
@@ -591,20 +710,63 @@ describe("issues: the page read", () => {
           };
         },
       });
+      const rows = (): number => {
+        const sum = cursors.reduce((n, c) => n + c.rowsRead, 0);
+        cursors.length = 0;
+        return sum;
+      };
       const window = IssuesSql.selectTimelineWindow(
         counted,
         1001,
         n,
         undefined,
       );
+      const windowRows = rows();
+      // Page on past item 900 (to 920), then read a page and a slice there, counting only those.
+      let next: string | null = window.headNext;
+      let deep = window.head.length;
+      while (deep < 900 && next !== null) {
+        const p = IssuesSql.selectTimeline(
+          sql,
+          1001,
+          n,
+          Issues.parseTimelineCursor(next) ?? null,
+          100,
+        );
+        deep += p.items.length;
+        next = p.next;
+      }
+      const there =
+        next === null ? undefined : Issues.parseTimelineCursor(next);
+      if (there === undefined) throw new Error("no cursor");
+      const page = IssuesSql.selectTimeline(counted, 1001, n, there, 50);
+      const pageRows = rows();
+      const slice = IssuesSql.selectTimelineWindow(counted, 1001, n, {
+        after: there,
+      });
+      const sliceRows = rows();
       return {
         total: window.total,
         head: window.head.length,
         tail: window.tail.length,
-        rows: cursors.reduce((sum, c) => sum + c.rowsRead, 0),
+        rows: windowRows,
+        deep: there.offset,
+        page: page.items.length,
+        pageRows,
+        sliceFrom: slice.middle?.from,
+        sliceItems: slice.middle?.items.length,
+        sliceRows,
       };
     });
     expect(out).toMatchObject({ total: 1000, head: 20, tail: 20 });
+    expect(out.deep).toBe(920);
+    expect(out.page).toBe(50);
+    // About 2 × 51 keys, and the 50 items with their reactions: nothing walks the 900 before it.
+    expect(out.pageRows).toBeLessThan(260);
+    expect(out.sliceFrom).toBe(920);
+    expect(out.sliceItems).toBe(50);
+    // The window's own reads, plus the slice's ~2 × 50 keys and 50 items.
+    expect(out.sliceRows - out.rows).toBeLessThan(260);
     // Two counts over the indexes (1,000 entries) and about 40 rows for each end, plus the 40 items
     // and their reactions; sorting the whole timeline once per part read 3,000 more.
     expect(out.rows).toBeLessThan(1400);

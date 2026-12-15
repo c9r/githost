@@ -148,6 +148,11 @@ async function routePulls(
       );
       return json(
         PullsOps.readPullPage(access, readerOf(access, answer), number(), {
+          // Checked here (400), read again by the window.
+          timelineAfter:
+            Parse.timelineCursor(url, "timeline_after") === undefined
+              ? undefined
+              : (url.searchParams.get("timeline_after") ?? undefined),
           timelineFrom: Parse.queryInt(url, "timeline_from"),
         }),
       );

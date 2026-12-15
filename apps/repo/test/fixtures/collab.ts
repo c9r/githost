@@ -156,7 +156,8 @@ const COLLAB_FIXTURES = {
       timeline: {
         total: 0,
         head: [],
-        middle: { from: 0, items: [] },
+        headNext: null,
+        middle: { from: 0, items: [], next: null },
         tailFrom: 0,
         tail: [],
       },
