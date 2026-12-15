@@ -2,6 +2,10 @@
 // A pull request's commits, oldest first, each linked to its page. Past a page, the first and the
 // newest stay and the middle is a "N more" row (MoreRow, lib/paging.ts moreWindow): at most three
 // reads of the list, whatever its length; Load more opens ?commits_page=.
+//
+// The repository (2); the pull (1) and the people it names (1); then each page of its commits,
+// compare's from its base to its head with their authors' accounts (2 each, at most 3 pages). At
+// most 10.
 import Blankslate from "../../../../../components/Blankslate.astro";
 import Oid from "../../../../../components/Oid.astro";
 import Time from "../../../../../components/Time.astro";
@@ -12,18 +16,41 @@ import Layout from "../../../../../layouts/Layout.astro";
 import { kindOf, ms } from "../../../../../lib/collab";
 import { commitPath, commitsPath, subject, repoParam } from "../../../../../lib/format";
 import { flash, load } from "../../../../../lib/page";
+import { repoPage } from "../../../../../lib/repo/page";
+import { pullCommitOf, readPull } from "../../../../../lib/repo/collab";
 import MoreRow from "../../../../../components/MoreRow.astro";
 import { fromList, moreWindow, pageParam, withParam } from "../../../../../lib/paging";
 import type { PullCommit } from "../../../../../lib/collab";
 
 const name = repoParam(Astro.params);
 const n = Astro.params.n!;
-const { api } = Astro.locals;
+const num = /^\d{1,9}$/.test(n) ? Number(n) : 0;
+if (num === 0) return Astro.rewrite("/404");
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+const s = Astro.locals.services;
+const code = await s.code();
 const PER = 100;
 const at = pageParam(Astro.url, "commits_page");
-const data = await load(Astro, () => Promise.all([api.repo(name), api.pull(name, n), moreWindow((p) => api.pullCommits(name, n, p).then((l) => fromList(l, PER)), at)]));
+const data = await load(Astro, async () => {
+  const { pull } = await readPull(s, found.repoId, num);
+  const { sha: base } = pull.base;
+  const { sha: head } = pull.head;
+  // With its head or base gone there's nothing to compare: no commits listed.
+  const none = { commits: [], page: 1, total: 0 };
+  const w = await moreWindow(
+    (page) =>
+      (base === null || head === null ? Promise.resolve(none) : code.pullCommits(name, { base, head, page })).then((r) => {
+        const last = Math.max(1, Math.ceil(r.total / PER));
+        return fromList({ items: r.commits.map(pullCommitOf), page: r.page, next: r.page < last ? r.page + 1 : null, last, total: r.total }, PER);
+      }),
+    at,
+  );
+  return { pull, w };
+});
 if (data instanceof Response) return data;
-const [repo, pull, w] = data;
+const { pull, w } = data;
 const listed = w.total.n;
 // The API lists a pull request's first 250 commits (as GitHub does); the pull says how many it has.
 // Null when the API didn't count them: then what's listed is all we know.
@@ -38,7 +65,7 @@ const rows: Row[] = [
   ...w.tail.map((c) => ({ c })),
 ];
 ---
-<Layout title={`Commits · ${pull.title} · Pull request #${pull.number} · ${name}`} repo={{ name, tab: "pulls", detail: repo }}>
+<Layout title={`Commits · ${pull.title} · Pull request #${pull.number} · ${name}`} repo={{ name, tab: "pulls", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg">
     <PullHeader me={Astro.locals.me?.name} repo={name} pull={pull} tab="commits" note={flash(Astro.url)} commits={total} />
     {listed === 0 ? (

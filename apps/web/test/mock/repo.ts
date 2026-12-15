@@ -205,6 +205,16 @@ function code(action: string, p: Record<string, unknown>): Response {
       });
     case "log":
       return answered(commits);
+    // A pull request's commits, oldest first: the stand-in's two newest, whatever the range.
+    case "compare":
+      return answered({
+        totalCommits: 2,
+        page: Number(p.page ?? 1),
+        commits: commits.slice(0, 2).reverse(),
+        files: [],
+        filesTruncated: false,
+        totalFiles: 0,
+      });
     case "history":
       return answered({ commits: commits.slice(0, 1), next: null, scanned: 3 });
     case "commit": {
@@ -809,6 +819,13 @@ export class RepoDomain {
     }
     if (url.pathname === "/pulls")
       return listed(pulls, (p) => p.issue.state, url.searchParams.get("state"));
+    const one = /^\/pulls\/(\d+)$/.exec(url.pathname);
+    if (one !== null && request.method === "GET") {
+      const p = pulls.find((x) => x.number === Number(one[1]));
+      return p === undefined
+        ? json({ error: "no such pull request" }, 404)
+        : json({ ...p, autoMerge: null, queue: null, queueRequired: false });
+    }
     if (url.pathname === "/refs") {
       // A page of refs under the prefix, by name, as repo pages them: past `limit`, `next` names the last.
       const prefix = url.searchParams.get("prefix") ?? "";

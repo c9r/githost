@@ -742,6 +742,22 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("a pull request's commits are compare's, oldest first, from repo's pull", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/pull/3/commits`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    const older = page.indexOf("Add parse()");
+    const newer = page.indexOf("parse: split on commas outside quotes");
+    assert.ok(older > 0 && newer > older);
+    assert.match(page, /Quote-aware CSV parsing/);
+    const none = await fetch(`${base}/acceptance/atlas/pull/99/commits`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(none.status, 404);
+  });
+
   void test("New issue opens one on repo and goes to it", async () => {
     const form = await (
       await fetch(`${base}/acceptance/atlas/issues/new`, {

@@ -612,7 +612,9 @@ export function pullCommitOf(c: {
       committer: sig(c.committer),
     },
     author:
-      c.account === null ? null : { login: c.account.login, type: c.account.type },
+      c.account === null
+        ? null
+        : { login: c.account.login, type: c.account.type },
     parents: c.parents.map((sha) => ({ sha })),
     provenance: c.provenance,
   };
