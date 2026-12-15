@@ -135,7 +135,7 @@ describe("H4: rate limits everywhere", () => {
       expect(last!.headers.get("content-type")).toMatch(/^text\/plain/);
       expect(last!.headers.get("x-ratelimit-limit")).toBeNull();
       expect(await last!.text()).toMatch(
-        /^Too many anonymous git requests from your address\. Try again in \d+ s/,
+        /^This host serves at most 200 anonymous git requests in 10 s from one address\./,
       );
     },
     WINDOW_TEST_MS,
