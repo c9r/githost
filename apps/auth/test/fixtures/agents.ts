@@ -20,7 +20,7 @@ const create: Fixture<Agents.CreateBody, Agents.Created> = {
   path: "/agents",
   account: "person",
   caller: { kind: "seal", as: "person", token: "session" },
-  body: { name: "builder", displayName: null, budget: null },
+  body: { name: "builder", displayName: null, budget: null, grant: null },
   status: 201,
   answer: {
     agent: {
@@ -59,7 +59,7 @@ const createTaken: Fixture<Agents.CreateBody, Agents.Created> = {
   path: "/agents",
   account: "person",
   caller: { kind: "seal", as: "person", token: "session" },
-  body: { name: "scout", displayName: null, budget: null },
+  body: { name: "scout", displayName: null, budget: null, grant: null },
   status: 422,
   answer: { type: "already_exists", message: "mona/scout already exists" },
   match: ["type"],
@@ -72,7 +72,7 @@ const createElsewhere: Fixture<Agents.CreateBody, Agents.Created> = {
   path: "/agents",
   account: "person",
   caller: { kind: "seal", as: "stranger", token: "session" },
-  body: { name: "spy", displayName: null, budget: null },
+  body: { name: "spy", displayName: null, budget: null, grant: null },
   status: 403,
   answer: { message: "Forbidden" },
   match: ["message"],
@@ -215,7 +215,46 @@ const code: Fixture<Connector.CodeBody, Connector.Code> = {
   match: [],
 };
 
+const narrowed: Agents.Grant = {
+  scopes: { contents: "read" },
+  repos: [7],
+  refs: null,
+  paths: null,
+  expiresAt: null,
+};
+
+const narrowGrant: Fixture<Agents.GrantBody, Agents.GrantView> = {
+  name: "an agent's person owner narrows its grant: the version goes up",
+  method: "PUT",
+  route: "/grant",
+  path: "/grant",
+  account: "agent",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: { grant: narrowed },
+  status: 200,
+  answer: { grant: narrowed, version: 2 },
+  match: ["grant", "version"],
+};
+
+const widenGrant: Fixture<Agents.GrantBody, Agents.GrantView> = {
+  name: "a grant wider than the one it replaces is refused, naming the excess",
+  method: "PUT",
+  route: "/grant",
+  path: "/grant",
+  account: "agent",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: { grant: { ...narrowed, scopes: { contents: "write" } } },
+  status: 422,
+  answer: {
+    type: "invalid",
+    message: "grant: wider than the agent's (contents: write)",
+  },
+  match: ["type"],
+};
+
 const AGENTS_FIXTURES = [
+  narrowGrant,
+  widenGrant,
   create,
   createTaken,
   createElsewhere,
