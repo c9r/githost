@@ -249,6 +249,25 @@ void describe("egress uploads", () => {
     assert.equal(await bucket.head(storedPackKey(died)), null);
   });
 
+  void it("never stores a fetch's pack: the engine streams it, so the egress refuses its key", async () => {
+    const bucket = await mf.getR2Bucket("packs");
+    const read = await mintEgress(secrets, REPO, [], false);
+    assert.ok(read !== undefined);
+    for (const t of [read.token, await token()]) {
+      const key = `${REPO}/fetch-${String(seq++)}-1-0.pack`;
+      assert.equal((await call(t, "PUT", key, "PACK")).status, 404, "put");
+      assert.equal(
+        (await call(t, "POST", `${key}/uploads`)).status,
+        404,
+        "parts",
+      );
+    }
+    assert.deepEqual(
+      (await bucket.list({ prefix: "tmp/" })).objects.map((o) => o.key),
+      [],
+    );
+  });
+
   void it("aborts at most ten a turn, and comes back at once for the rest", async () => {
     const t = await token();
     const o = await owner();

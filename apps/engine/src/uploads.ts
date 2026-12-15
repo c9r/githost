@@ -45,6 +45,31 @@ export function ownUpload(
   );
 }
 
+/** What startOwned needs of a multipart upload: its id, and its abort. */
+export interface Abortable {
+  readonly uploadId: string;
+  abort(): Promise<void>;
+}
+
+/**
+ * Start an upload and give it its owner. An upload nobody owns would stay open with no one to
+ * abort it, and its id never reaches whoever would finish it: when owning fails, it's aborted
+ * here and the start fails.
+ */
+export async function startOwned<U extends Abortable>(
+  start: () => Promise<U>,
+  own: (uploadId: string) => Promise<void>,
+): Promise<U> {
+  const up = await start();
+  try {
+    await own(up.uploadId);
+  } catch (error) {
+    await up.abort().catch(() => undefined);
+    throw error;
+  }
+  return up;
+}
+
 /** An upload completed or aborted: nothing left to abort. */
 export function forgetUpload(sql: SqlStorage, uploadId: string): void {
   sql.exec("DELETE FROM engine_uploads WHERE upload_id = ?", uploadId);
