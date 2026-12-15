@@ -606,6 +606,8 @@ async function pullTenantFeed(
           after: q.after,
           q: q.q,
           reviewKind: q.reviewKind,
+          repoId: q.repoId,
+          actorId: q.actorId,
         }),
     )
   ).json<Feed.PullAnswer>();
@@ -631,7 +633,12 @@ async function tenantFeedEvents(
       ref,
       "GET",
       "/feed/events" +
-        query({ cursor: q.cursor, limit: q.limit, actorId: q.actorId }),
+        query({
+          cursor: q.cursor,
+          limit: q.limit,
+          actorId: q.actorId,
+          repoId: q.repoId,
+        }),
     )
   ).json<Feed.EventsAnswer>();
 }
