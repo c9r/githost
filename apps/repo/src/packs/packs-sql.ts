@@ -514,11 +514,18 @@ function selectJob(sql: SqlStorage, jobId: string): PackJobVal | undefined {
   };
 }
 
-/** Whether a job is running: at most one is (the table's unique index). */
+/**
+ * Whether a job is under way: running, or reported and not yet swapped. A job reported is still
+ * the repository's one job until its packs/swap: a second started in between would plan against
+ * the list before the swap (rev-engine's E1).
+ */
 function selectJobRunning(sql: SqlStorage): boolean {
   return (
-    sql.exec("SELECT 1 FROM pack_jobs WHERE state = 'running'").toArray()
-      .length > 0
+    sql
+      .exec(
+        "SELECT 1 FROM pack_jobs WHERE state IN ('running', 'reported') LIMIT 1",
+      )
+      .toArray().length > 0
   );
 }
 
@@ -719,6 +726,12 @@ interface CollectVal {
   readonly pick: string;
   readonly key: string;
   readonly extras: readonly string[];
+  /**
+   * The packs listed before `pick` when the output was first planned: the rewrite left out what
+   * they held. The output is good only while every one is still listed (stillOlder); undefined on a
+   * row written before this was kept, which is never good.
+   */
+  readonly older?: readonly string[] | undefined;
 }
 
 function selectCollect(sql: SqlStorage): CollectVal | undefined {
@@ -733,11 +746,20 @@ function selectCollect(sql: SqlStorage): CollectVal | undefined {
   const pick: unknown = "pick" in v ? v.pick : undefined;
   const key: unknown = "key" in v ? v.key : undefined;
   const extras: unknown = "extras" in v ? v.extras : undefined;
+  const older: unknown = "older" in v ? v.older : undefined;
   return typeof pick === "string" &&
     typeof key === "string" &&
     Array.isArray(extras) &&
     extras.every((x) => typeof x === "string")
-    ? { pick, key, extras }
+    ? {
+        pick,
+        key,
+        extras,
+        older:
+          Array.isArray(older) && older.every((x) => typeof x === "string")
+            ? older
+            : undefined,
+      }
     : undefined;
 }
 

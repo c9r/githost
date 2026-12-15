@@ -167,6 +167,32 @@ function next(sql: SqlStorage, repoId: number, now: number): void {
   console.info(`packs: r${String(repoId)} reclaim settled: ${v.why}`);
 }
 
+/** The keys listed before `pick`, oldest first: the packs a rewrite of it leaves their objects to. */
+function olderThan(packs: readonly PacksSql.Val[], pick: string): string[] {
+  const at = packs.findIndex((p) => p.key === pick);
+  return packs.slice(0, Math.max(at, 0)).map((p) => p.key);
+}
+
+/**
+ * Why a rewrite's stored output can't replace its pack, or undefined when it still can. The engine
+ * left out of it every reachable object a pack listed before the pick held; a repack that merged
+ * one of those packs since left out of its output what the pick still held (a kept pack), so
+ * swapping the rewrite in would drop the object from every pack (rev-engine's E1). So the output
+ * is good only while its pack and every pack older than it at planning are still listed.
+ */
+function staleOf(
+  packs: readonly PacksSql.Val[],
+  collect: PacksSql.Collect,
+): string | undefined {
+  const listed = new Set(packs.map((p) => p.key));
+  if (!listed.has(collect.pick)) return "its pack left the list";
+  if (collect.older === undefined)
+    return "planned before older packs were kept";
+  return collect.older.every((k) => listed.has(k))
+    ? undefined
+    : "a pack older than it left the list";
+}
+
 /** A pack key under the repository's prefix, new. */
 const newKey = (repoId: number, now: number): string =>
   `${storageKey(repoId)}/${String(now)}-${crypto.randomUUID()}.pack`;
@@ -203,10 +229,11 @@ async function reclaim(context: Repo.Context): Promise<void> {
     );
     const packs = PacksSql.select(sql);
     let collect = PacksSql.selectCollect(sql);
-    if (collect !== undefined && !packs.some((p) => p.key === collect?.pick)) {
-      // A repack merged the pack meanwhile: what its rewrite stored goes.
+    const stale = collect === undefined ? undefined : staleOf(packs, collect);
+    if (collect !== undefined && stale !== undefined) {
+      // A repack merged the pack, or a pack older than it, meanwhile: what its rewrite stored goes.
       for (const k of [collect.key, ...collect.extras])
-        PacksSql.insertGarbage(sql, k, "its pack left the list", now);
+        PacksSql.insertGarbage(sql, k, stale, now);
       PacksSql.setCollect(sql, undefined);
       collect = undefined;
     }
@@ -236,6 +263,7 @@ async function reclaim(context: Repo.Context): Promise<void> {
         pick: job.pack,
         key: job.key,
         extras: collect?.extras ?? [],
+        older: collect?.older ?? olderThan(packs, job.pack),
       });
     }
     QueueSql.enqueue<SwapMessage>(
@@ -315,11 +343,18 @@ function swapRewrite(
 ): boolean {
   const [pick] = job.inputs;
   const stored = [value.key, ...value.extras.map((x) => x.key)];
-  if (pick === undefined || !PacksSql.select(sql).some((p) => p.key === pick)) {
-    for (const k of stored)
-      PacksSql.insertGarbage(sql, k, "its pack left the list", now);
+  const collect = PacksSql.selectCollect(sql);
+  const stale =
+    pick === undefined
+      ? "its pack left the list"
+      : collect === undefined || collect.pick !== pick
+        ? "its collect record is gone"
+        : staleOf(PacksSql.select(sql), collect);
+  if (pick === undefined || stale !== undefined) {
+    const why = stale ?? "its pack left the list";
+    for (const k of stored) PacksSql.insertGarbage(sql, k, why, now);
     PacksSql.setCollect(sql, undefined);
-    PacksSql.endJob(sql, job.jobId, "refused", "its pack left the list");
+    PacksSql.endJob(sql, job.jobId, "refused", why);
     markReclaim(sql, now);
     return false;
   }
@@ -339,6 +374,7 @@ function swapRewrite(
       pick,
       key: value.key,
       extras: value.extras.map((x) => x.key),
+      older: collect?.older,
     });
     PacksSql.endJob(
       sql,
