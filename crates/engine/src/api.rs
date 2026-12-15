@@ -1092,7 +1092,7 @@ mod tests {
 /// to move. Body: `{packs, spec?, commands: [[ref, old, new]], head?: [ref, tip]}`, where `spec` is
 /// the `x-githost-hooks` value and `head` the default branch (what a new branch is compared
 /// against, and whose `.githost/` change registers hooks). Answers `pushhooks::Answer`.
-fn push_hooks(g: &gix::Repository, o: &Value) -> Res<Out> {
+pub fn push_hooks(g: &gix::Repository, o: &Value) -> Res<Out> {
     let commands: Vec<(String, String, String)> = serde_json::from_value(o.get("commands").cloned().unwrap_or(Value::Null))?;
     Ok(match hooks_answer(&g.objects, o, &commands) {
         Ok(a) => Out::Json(200, serde_json::to_value(&a)?),
