@@ -2286,6 +2286,21 @@ describe("roles for an Inbox's settle", () => {
     expect(await assignable()).toEqual({
       roles: [at(A.person, "admin"), at(A.member, "read"), at(A.orgAgent, "admin")],
     });
+    // Asked a decision, a reader is enough; an organization never is.
+    expect(
+      await ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
+        repos: [REPOS.orgRepo],
+        accounts: [A.person, A.member, A.stranger, A.org, A.orgAgent],
+        people: true,
+      }),
+    ).toEqual({
+      roles: [
+        at(A.person, "admin"),
+        at(A.member, "read"),
+        at(A.stranger, "read"),
+        at(A.orgAgent, "admin"),
+      ],
+    });
     await grant("write");
     expect(await assignable()).toEqual({
       roles: [
