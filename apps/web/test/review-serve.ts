@@ -1,5 +1,5 @@
 // A serve for reviewing web's pages as a person sees them, signed in and out, while the system
-// serve can't make an account yet: web's Build Output with the stand-in auth and repo beside it
+// serve can't make an account yet: web's Build Output with the stand-ins for auth and repo beside it
 // (mock/auth.ts, mock/repo.ts), joining open and the first-administrator claim unclaimed, so every sign-in page shows
 // each of its states. Not a test: it runs until stopped.
 //
@@ -43,8 +43,7 @@ const server = await startWorkers({
   onLog: (l) => console.error(l),
 });
 const base = (await server.ready).origin;
-// The directory's tables and acceptance/atlas (and ada, her agent builder-1, empty-repo), as
-// ui.test seeds them: the repository pages read names and ids there.
+// The directory names atlas and the people repo's stand-in answers for (ada's Inbox, from grace).
 await seedDirectory(server);
 const stop = async (): Promise<void> => {
   await server.dispose();

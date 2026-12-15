@@ -82,6 +82,29 @@ function eventsPage(
     .toArray();
 }
 
+/** The events after `after`, oldest first, at most `limit`, each with the reader's rank: the tail. */
+function eventsAfter(
+  sql: SqlStorage,
+  q: {
+    readonly after: number;
+    readonly rank: ReachSql.RankSql;
+    readonly limit: number;
+  },
+): EventRow[] {
+  return sql
+    .exec<EventRow>(
+      "SELECT f.seq, f.at, f.repo_id AS repoId, f.actor_id AS actorId, f.kind, f.payload, " +
+        "COALESCE((SELECT " +
+        q.rank.sql +
+        " FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS rank FROM feed_events AS f" +
+        " WHERE f.seq > ? ORDER BY f.seq ASC LIMIT ?",
+      ...q.rank.args,
+      q.after,
+      q.limit,
+    )
+    .toArray();
+}
+
 /** The newest event's seq and time; zeros before the first. */
 function selectHead(sql: SqlStorage): { seq: number; at: number } {
   return (
@@ -178,6 +201,7 @@ export {
   pruneEvents,
   insertEvent,
   removeRepoEvents,
+  eventsAfter,
   selectHead,
   selectLowSeq,
 };

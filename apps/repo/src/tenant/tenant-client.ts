@@ -255,6 +255,22 @@ async function expandTenantTeams(
   ).json<Reach.TeamsExpandAnswer>();
 }
 
+/** `GET /reach/assignable` (a reader of the repository, or repo `reads` on its seal): ids only. */
+async function tenantAssignable(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repoId: number,
+): Promise<Reach.AssignableAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/assignable" + query({ repoId }),
+    )
+  ).json<Reach.AssignableAnswer>();
+}
+
 /** `GET /reach/members` (a principal inside): with `role`, only owners or only members. */
 async function listTenantMembers(
   access: Tenant.DomainAccess,
@@ -587,6 +603,9 @@ async function pullTenantFeed(
           limit: q.limit,
           filter: q.filter,
           state: q.state,
+          after: q.after,
+          q: q.q,
+          reviewKind: q.reviewKind,
         }),
     )
   ).json<Feed.PullAnswer>();
@@ -645,6 +664,7 @@ async function tenantReviews(
           filter: q.filter,
           state: q.state,
           repoId: q.repoId,
+          kind: q.kind,
           cursor: q.cursor,
           limit: q.limit,
         }),
@@ -741,21 +761,10 @@ async function listTenantRepoTeams(
   ).json<Reach.RepoTeamsAnswer>();
 }
 
-/** `GET /views/invitations` (the home's principal): invitations received. */
-async function tenantReceivedInvitations(
-  access: Tenant.DomainAccess,
-  ref: Tenant.Ref,
-): Promise<Reach.InvitationsAnswer> {
-  return (
-    await callTenant(access, ref, "GET", "/views/invitations")
-  ).json<Reach.InvitationsAnswer>();
-}
-
 export {
   createTenantTeam as createTeam,
   listTenantTeamMembers as teamMembers,
   listTenantRepoTeams as repoTeams,
-  tenantReceivedInvitations as receivedInvitations,
   acceptTenantInvitation as acceptInvitation,
   admitTenantCi as admitCi,
   chargeTenantCi as chargeCi,
@@ -796,6 +805,7 @@ export {
   tenantGrant as grant,
   tenantMembersWhich as membersWhich,
   tenantTeamsWhich as teamsWhich,
+  tenantAssignable as assignable,
   expandTenantTeams as expandTeams,
   tenantPeople as people,
   tenantReposByName as reposByName,
