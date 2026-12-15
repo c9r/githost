@@ -264,11 +264,20 @@ interface SubjectsReadBody {
   }[];
 }
 
-/** A takeable delivery: the agents' channel sends it, and the agent acks it over HTTP. */
-interface Takeable {
+/**
+ * One delivery on the agents' channel: what was ready, oldest first, leased together and acked
+ * together by its one id.
+ */
+interface Taken {
+  /**
+   * 16 hex digits, a hash of the threads and where each stood: the same content offered again
+   * carries the same id, so a session that has it already knows it.
+   */
   readonly deliveryId: string;
-  readonly thread: Thread;
-  /** The lease's end: unacked past it, it's takeable again. */
+  readonly threads: readonly Thread[];
+  /** Ready threads past this delivery's: they come in the next one. */
+  readonly more: number;
+  /** The lease's end: unacked past it, they're takeable again. */
   readonly leaseUntil: number;
 }
 
@@ -280,13 +289,13 @@ interface Takeable {
  */
 type RepoScope = readonly number[] | null;
 
-/** `POST /deliveries/take`: what was ready, leased to the taker; empty when nothing is. */
+/** `POST /deliveries/take`: what was ready, leased to the taker; null when nothing is. */
 interface TakeAnswer {
-  readonly deliveries: readonly Takeable[];
+  readonly delivery: Taken | null;
 }
 
 type ChannelFrame =
-  | { readonly kind: "ready"; readonly deliveries: readonly Takeable[] }
+  | { readonly kind: "ready"; readonly delivery: Taken }
   | { readonly kind: "hello"; readonly pending: number };
 
 interface AsleepBody {
@@ -584,7 +593,7 @@ export type {
   CountAnswer,
   ReadBody,
   SubjectsReadBody,
-  Takeable,
+  Taken,
   ChannelFrame,
   RepoScope,
   TakeAnswer,

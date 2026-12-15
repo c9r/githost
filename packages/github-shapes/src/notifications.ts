@@ -172,6 +172,122 @@ export function threadShape<R>(t: ThreadFacts, s: ThreadShaping<R>) {
   };
 }
 
+/** The parts of an Inbox thread a delivery's line reads, besides a thread's (Inbox.Thread's). */
+export interface LineFacts extends ThreadFacts {
+  readonly repo: { readonly repoId: number } | null;
+  readonly subject: ThreadFacts["subject"] & {
+    readonly number?: number | undefined;
+    readonly path?: string | undefined;
+  };
+  readonly change:
+    | (NonNullable<ThreadFacts["change"]> & { readonly text: string })
+    | null;
+}
+
+/** A leased delivery as the Inbox answers it (Inbox.Taken). */
+export interface TakenFacts {
+  readonly deliveryId: string;
+  readonly threads: readonly LineFacts[];
+  readonly more: number;
+}
+
+/** What a delivery's shape needs besides the Inbox's value. */
+export interface DeliveryShaping {
+  readonly origin: string;
+  /** A repository's `owner/name` now; undefined when it has left the directory. */
+  readonly repository: (repoId: number) => string | undefined;
+  readonly people: (id: number) => Account | undefined;
+}
+
+/** How long a delivery is leased, in seconds (the Inbox's LEASE_MS). */
+const LEASE_S = 120;
+
+/** A line's subject types, in the agents' words; another type is its own, in lower case. */
+const LINE_TYPES: Readonly<Record<string, string>> = {
+  Issue: "issue",
+  // An issue file is an issue to its reader: the line names its path instead of a number.
+  File: "issue",
+  PullRequest: "pull_request",
+  Commit: "watch",
+};
+
+/** The page to open: a numbered subject's by its repository's name now, else the subject's own. */
+function pageOf(origin: string, repo: string, s: LineFacts["subject"]): string {
+  if (s.number !== undefined && s.type === "PullRequest")
+    return origin + "/" + repo + "/pull/" + String(s.number);
+  if (s.number !== undefined && s.type === "Issue")
+    return origin + "/" + repo + "/issues/" + String(s.number);
+  return s.url.startsWith("/") ? origin + s.url : s.url;
+}
+
+/** One subject in a delivery: a pointer, not the content; a message's is its sender and text. */
+function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
+  const by = (t.change?.by ?? []).flatMap((id) => s.people(id)?.login ?? []);
+  const words = t.change?.text ?? "";
+  const actor = actorOf(t, {
+    origin: s.origin,
+    repository: null,
+    people: s.people,
+  });
+  return {
+    thread: String(t.threadId),
+    reason: t.reason,
+    subject: {
+      type: LINE_TYPES[t.subject.type] ?? t.subject.type.toLowerCase(),
+      /** "" for a subject with no repository: a goal, a message. */
+      repo,
+      ...(t.subject.number === undefined ? {} : { number: t.subject.number }),
+      ...(t.subject.path === undefined ? {} : { path: t.subject.path }),
+      title: t.subject.title,
+      url: pageOf(s.origin, repo, t.subject),
+    },
+    /** The net change since the agent last read the subject. */
+    change:
+      words === ""
+        ? t.reason.replace(/_/g, " ")
+        : words + (by.length === 0 ? "" : " by " + by.join(", ")),
+    ...(t.watch === null
+      ? {}
+      : {
+          range: {
+            seen: t.watch.before,
+            now: t.watch.after,
+            paths: t.watch.paths,
+          },
+        }),
+    ...(t.text === null
+      ? {}
+      : {
+          ...(actor === null
+            ? {}
+            : {
+                from: {
+                  login: actor.login,
+                  kind: actor.type === "Bot" ? "agent" : "user",
+                  ...(actor.owner === undefined ? {} : { owner: actor.owner }),
+                },
+              }),
+          text: t.text,
+        }),
+  };
+}
+
+/**
+ * Ours, the agents' channel (`GET /notifications?wait=`, mcp's `take_delivery`; docs/api/mcp.md
+ * "Deliveries"): what settled, as one delivery to acknowledge by its id, or null. A thread whose
+ * repository has left the directory (a deletion in flight) is left out.
+ */
+export function deliveryShape(d: TakenFacts | null, s: DeliveryShaping) {
+  if (d === null) return null;
+  const lines = d.threads.flatMap((t) => {
+    const repo = t.repo === null ? "" : s.repository(t.repo.repoId);
+    return repo === undefined ? [] : [lineShape(t, repo, s)];
+  });
+  return lines.length === 0
+    ? null
+    : { id: d.deliveryId, lease_s: LEASE_S, lines, more: d.more };
+}
+
 /** A mute as its subscription shapes read it. */
 export interface MuteFacts {
   readonly kind: "repo" | "thread" | "subject";
