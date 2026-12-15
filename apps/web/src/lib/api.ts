@@ -385,6 +385,8 @@ export interface BranchRow {
 export interface Branches {
   default: string | null;
   total: number;
+  /** "committed": latest commit first; "name": by name, past 1,000 (each tip's commit isn't read). */
+  order?: "committed" | "name" | undefined;
   page: number;
   perPage: number;
   branches: BranchRow[];
@@ -429,6 +431,8 @@ export interface TagRow {
 }
 export interface Tags {
   total: number;
+  /** "committed": latest commit first; "name": by name, past 1,000 (each tip's commit isn't read). */
+  order?: "committed" | "name" | undefined;
   page: number;
   perPage: number;
   tags: TagRow[];

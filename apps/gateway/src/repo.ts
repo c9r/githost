@@ -574,6 +574,13 @@ export const RESTORE_WINDOW_DAYS = 90;
  * Every ref but the kept tips, as a table: two ranges of the refs primary key ('0' follows '/').
  * Two unioned ranges, not an OR, which SQLite answers by scanning every row, kept tips included.
  */
+/** The branch list's `protected=` filter scans at most this many branches (Repo.refsUnder). */
+export const REF_SCAN = 10_000;
+/**
+ * The web's branch and tag lists sort by latest commit up to this many refs (the engine reads
+ * each tip); past it they page by name.
+ */
+export const REF_SORT = 1_000;
 const LIVE_REFS =
   "(SELECT name, oid, peeled FROM refs WHERE name < 'refs/archive/' UNION ALL SELECT name, oid, peeled FROM refs WHERE name >= 'refs/archive0')";
 /** Above every kept tip's name and below every later ref's ('/' + the highest code point < '0'). */
@@ -7526,6 +7533,100 @@ export class Repo extends CountedDurableObject<Env> {
       items,
       next: rows.length === DELETED_SCAN ? (rows.at(-1)?.seq ?? null) : null,
     };
+  }
+
+  /**
+   * The branch and tag lists' page (`prefix` is refs/heads/ or refs/tags/): `limit` refs by name
+   * from `offset`, and how many there are. With `only`, the refs whose protection (`patterns`)
+   * is `protected`: those are scanned in name order, at most REF_SCAN refs, and `truncated` says
+   * the scan stopped there (the total then counts what it saw). Indexed reads otherwise.
+   */
+  refsUnder(o: {
+    prefix: string;
+    limit: number;
+    offset: number;
+    desc: boolean;
+    only: { patterns: string[]; protected: boolean } | null;
+  }): { refs: RefRow[]; total: number; truncated: boolean } {
+    // The prefix as an index range: refs/heads/ ≤ name < refs/heads0 ("0" follows "/").
+    const lo = o.prefix;
+    const hi = `${o.prefix.slice(0, -1)}0`;
+    const order = o.desc ? "DESC" : "ASC";
+    if (o.only === null)
+      return {
+        refs: this.sql
+          .exec<RefRow>(
+            `SELECT name, oid, peeled FROM refs WHERE name >= ? AND name < ? ORDER BY name ${order} LIMIT ? OFFSET ?`,
+            lo,
+            hi,
+            o.limit,
+            o.offset,
+          )
+          .toArray(),
+        total: this.sql
+          .exec<{
+            n: number;
+          }>(
+            "SELECT count(*) AS n FROM refs WHERE name >= ? AND name < ?",
+            lo,
+            hi,
+          )
+          .one().n,
+        truncated: false,
+      };
+    const { patterns, protected: want } = o.only;
+    const refs: RefRow[] = [];
+    let total = 0;
+    let seen = 0;
+    for (const r of this.sql.exec<RefRow>(
+      `SELECT name, oid, peeled FROM refs WHERE name >= ? AND name < ? ORDER BY name ${order} LIMIT ?`,
+      lo,
+      hi,
+      REF_SCAN + 1,
+    )) {
+      if (++seen > REF_SCAN) break;
+      if (matchesAny(r.name, patterns) !== want) continue;
+      if (total >= o.offset && refs.length < o.limit) refs.push(r);
+      total++;
+    }
+    return { refs, total, truncated: seen > REF_SCAN };
+  }
+
+  /**
+   * The tips a web branch or tag list hands the engine, in one read: up to REF_SORT refs, all of
+   * them, for it to sort by latest commit and page; past REF_SORT, the page's refs by name (tags
+   * newest name first). With the true total, and the state the engine call needs (HEAD, its
+   * ref, the packs: stateFor([null])), so the list is one Repo call.
+   */
+  listTips(o: {
+    prefix: "refs/heads/" | "refs/tags/";
+    page: number;
+    perPage: number;
+  }): {
+    refs: RefRow[];
+    total: number;
+    order: "committed" | "name";
+    state: ReturnType<Repo["stateFor"]>;
+  } {
+    const state = this.stateFor([null]);
+    const desc = o.prefix === "refs/tags/";
+    const all = this.refsUnder({
+      prefix: o.prefix,
+      limit: REF_SORT + 1,
+      offset: 0,
+      desc,
+      only: null,
+    });
+    if (all.total <= REF_SORT)
+      return { refs: all.refs, total: all.total, order: "committed", state };
+    const one = this.refsUnder({
+      prefix: o.prefix,
+      limit: o.perPage,
+      offset: (o.page - 1) * o.perPage,
+      desc,
+      only: null,
+    });
+    return { refs: one.refs, total: one.total, order: "name", state };
   }
 
   /** Refs under `prefix`, by name (descending by default), one page (tags lists). */
