@@ -11,7 +11,8 @@
 // In order:
 //   1. the account: the one holding the host's zone, through cf's `githost` profile
 //   2. resources, from every Worker's resources.ts in production: D1 (and their migrations), R2,
-//      KV, queues (and dead-letter queues), the containers' images (CI's, pinned by digest)
+//      KV, queues (and dead-letter queues), the containers' images (pinned by digest; one
+//      the account's registry doesn't hold is built here with Docker and pushed)
 //   3. secrets: the key set (config/keys.ts) and the instance's own values, kept in the secrets
 //      folder before anything uploads them (githost-system.<env>.env); the sign-in providers from
 //      githost-auth.<env>.env; R2's S3 credentials, a bucket-scoped API token
@@ -43,7 +44,9 @@ import {
   type WorkerResources,
 } from "../config/resources.ts";
 import { edgesIn, WORKERS, type Role } from "../config/workers.ts";
+import { buildAndPush } from "./selfhost/build-image.ts";
 import {
+  authProfile,
   isNotFound,
   jsonOf,
   realCf,
@@ -55,6 +58,7 @@ import { loadConfig, validHost } from "./selfhost/config.ts";
 import { deployInOrder } from "./selfhost/deploy-in-order.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
+import { zoneOf, type Zone } from "./selfhost/zone.ts";
 import {
   defaultSecretsDir,
   envFileName,
@@ -153,15 +157,15 @@ const must = async (args: string[], opts?: RunOptions): Promise<CfResult> => {
 };
 const mustJson = async <T>(args: string[]): Promise<T> =>
   jsonOf<T>(await must(args), `cf ${args.join(" ")}`);
-const zoneName = host.split(".").slice(-2).join(".");
-const zones = await mustJson<{ name: string; account: { id: string } }[]>([
-  "zones",
-  "list",
-  "--name",
-  zoneName,
-]);
-const accountId = zones[0]?.account.id;
-if (accountId === undefined) fail(`cf's profile reaches no zone ${zoneName}.`);
+const zone = await zoneOf(host, (name) =>
+  mustJson<Zone[]>(["zones", "list", "--name", name]),
+);
+if (zone === undefined)
+  fail(
+    `cf's profile (${authProfile()}) reaches no zone that holds ${host}. Add the domain to your Cloudflare account, or sign the profile in to the account that has it: cf auth create ${authProfile()}`,
+  );
+const zoneName = zone.name;
+const accountId = zone.account.id;
 if (cfg.accountId !== undefined && cfg.accountId !== accountId)
   fail(
     `${relative(root, flags.config)} names another account than the one holding ${zoneName}.`,
@@ -375,7 +379,7 @@ for (const q of [...queueNames].sort())
   else await create(`queue ${q}`, ["queues", "create", "--queue-name", q]);
 say(`  ${queueNames.size} queues; ${queuesExisting} existed`);
 
-step("Container images (CI's, pinned by digest)");
+step("Container images (pinned by digest)");
 const REG = "registry.cloudflare.com";
 const regCreds = await mustJson<{ username?: string; password: string }>([
   "containers",
@@ -384,9 +388,10 @@ const regCreds = await mustJson<{ username?: string; password: string }>([
   "generate",
   REG,
   "--expiration-minutes",
-  "30",
+  "60",
   "--permissions",
   "pull",
+  ...(plan ? [] : ["--permissions", "push"]),
 ]);
 const reg = registry(`https://${REG}`, {
   auth: { basic: `${regCreds.username ?? "v1"}:${regCreds.password}` },
@@ -397,18 +402,30 @@ for (const w of WORKERS)
     const dockerfile = relative(root, resolve(roleDir(w.role), c.dockerfile));
     const tag = imageTag(dockerfile);
     const repo = `${accountId}/githost-${c.key}`;
-    const m = await reg.manifest(repo, tag);
+    let m = await reg.manifest(repo, tag);
     if (m === null && plan) {
       images[c.key] = `${REG}/${repo}@sha256:${"0".repeat(64)}`;
       say(
-        `  ${c.key} ${tag}: not in the registry yet (a deploy waits for CI's push)`,
+        `  ${c.key} ${tag}: not in the registry: a deploy builds it here with Docker and pushes it`,
       );
       continue;
     }
-    if (m === null)
-      fail(
-        `${c.key} ${tag} isn't in the account's registry: CI's images workflow pushes each commit's on main. Wait for it, then rerun.`,
+    if (m === null) {
+      say(
+        `  ${c.key} ${tag}: not in the registry; building it (linux/amd64; the first build takes a while)`,
       );
+      const problem = buildAndPush({
+        dockerfile,
+        name: `${REG}/${repo}:${tag}`,
+        registry: REG,
+        user: regCreds.username ?? "v1",
+        password: regCreds.password,
+      });
+      if (problem !== null) fail(`${c.key}: ${problem}`);
+      m = await reg.manifest(repo, tag);
+      if (m === null)
+        fail(`${c.key} ${tag} isn't in the registry after its push.`);
+    }
     images[c.key] = `${REG}/${repo}@${m.digest}`;
     say(`  ${c.key} ${tag} @${m.digest.slice(0, 19)}…`);
   }
