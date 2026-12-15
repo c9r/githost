@@ -50,17 +50,17 @@ export const GAPS = {
     missing:
       "the revision a review was of (ReviewVal), and a head push's revision in the feed's synchronize events",
     meanwhile:
-      "a review reads as of revision 1 and a push in the feed names none; /pulls and Home rows say none until they read the pull's own (web-home)",
+      "a review reads as of revision 1, and a push in the feed names none",
     closes:
       "collab-port (revision on Pulls.ReviewVal; the synchronize event's payload)",
   },
+
   "pull-queue": {
     missing:
-      "who queued a pull and its merge group, on GET /pulls/:n (its queue place and state are there)",
+      "a pull's place in its base's merge queue on the merged reviews' items (Tenant's reviews), for /pulls",
     meanwhile:
-      "a queued pull's own pages (its conversation's merge box and header), and /pulls across repositories, don't show it in the queue; the queue page and a repository's Pull requests do",
-    closes:
-      "collab-port (the whole queue entry on PullVal), plat-git (a queue place on the merged reviews' pulls)",
+      "/pulls rows don't say a pull is queued; its repository's Pull requests, its own page and the queue page do",
+    closes: "plat-git (the queue place on Reviews' pull items)",
   },
   "recent-pushes": {
     missing:

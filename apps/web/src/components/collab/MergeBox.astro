@@ -184,7 +184,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
             <span class="mb-row-d ink-links">
               {group ? (
                 <>Onto {base} at <Oid oid={group.base_sha} href={commitPath(repo, group.base_sha)} />{groupRuns.size > 0 ? <>: {[...groupRuns].map(([nm, x], i) => <>{i > 0 && ", "}{x.href ? <a href={x.href} class="mono">{nm}</a> : <span class="mono">{nm}</span>} {x.ok ? "passed" : x.bad ? "failed" : x.reportedBy ? `reported by ${x.reportedBy}, waiting for githost's run` : "running"}</>)}.</> : <>. Waiting for its checks.</>}</>
-              ) : <>Built with the pull requests ahead of it when its turn comes.</>}
+              ) : <>Built with the ones ahead of it.</>}
             </span>
           </div>
         </li>
