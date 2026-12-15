@@ -20,6 +20,8 @@ import * as CiRetentionOps from "./ci-retention-ops.ts";
 import { CI_ROUTES } from "./ci-routes.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSecretsOps from "./ci-secrets-ops.ts";
+import * as CiStopOps from "./ci-stop-ops.ts";
+import * as CiCachesOps from "./ci-caches-ops.ts";
 import * as CiSql from "./ci-sql.ts";
 
 const STATUSES: readonly Ci.Status[] = [
@@ -457,6 +459,112 @@ async function routeCi(
         settle,
       );
       return new Response(null, { status: 204 });
+    }
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/caches/lookup": {
+      const id = liveDispatch(access, params, now);
+      return json(
+        CiCachesOps.lookup(
+          access.context,
+          { dispatchId: id },
+          Parse.numberParam(params, "jobId"),
+          await readBody(request),
+          now,
+        ),
+      );
+    }
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/caches": {
+      const id = liveDispatch(access, params, now);
+      return json(
+        await CiCachesOps.reserve(
+          access.context,
+          { dispatchId: id },
+          Parse.numberParam(params, "jobId"),
+          await readBody(request),
+          now,
+        ),
+        201,
+      );
+    }
+    case "GET /ci/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)": {
+      const id = liveDispatch(access, params, now);
+      return json(
+        CiCachesOps.download(
+          access.context,
+          { dispatchId: id },
+          Parse.numberParam(params, "jobId"),
+          Parse.numberParam(params, "cacheId"),
+        ),
+      );
+    }
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)/upload":
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)/part":
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)/complete":
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)/abort": {
+      const id = liveDispatch(access, params, now);
+      const ref = { dispatchId: id };
+      const jobId = Parse.numberParam(params, "jobId");
+      const cacheId = Parse.numberParam(params, "cacheId");
+      const body = await readBody(request);
+      const step = route.path.slice(route.path.lastIndexOf("/") + 1);
+      if (step === "upload")
+        return json(
+          CiCachesOps.started(access.context, ref, jobId, cacheId, body),
+        );
+      if (step === "part")
+        return json(
+          CiCachesOps.part(access.context, ref, jobId, cacheId, body),
+        );
+      if (step === "complete")
+        return json(
+          CiCachesOps.complete(access.context, ref, jobId, cacheId, body, now),
+        );
+      return json(CiCachesOps.abort(access.context, ref, jobId, cacheId, now));
+    }
+    case "GET /ci/caches": {
+      await allows(access, "actions:read");
+      return json(
+        CiCachesOps.list(
+          access.context,
+          url,
+          Parse.queryLimit(url, MAX_PAGE),
+          Parse.queryInt(url, "offset") ?? 0,
+        ),
+      );
+    }
+    case "DELETE /ci/caches": {
+      await can(access, "actions:write");
+      return json(
+        CiCachesOps.remove(
+          access.context,
+          {
+            key: url.searchParams.get("key") ?? "",
+            ref: url.searchParams.get("ref") ?? "",
+          },
+          now,
+        ),
+      );
+    }
+    case "DELETE /ci/caches/:cacheId(\\d+)": {
+      await can(access, "actions:write");
+      return json(
+        CiCachesOps.remove(
+          access.context,
+          { id: Parse.numberParam(params, "cacheId") },
+          now,
+        ),
+      );
+    }
+    case "GET /ci/caches/usage": {
+      await allows(access, "actions:read");
+      return json(CiCachesOps.usage(access.context, now));
+    }
+    case "GET /ci/caches/policy": {
+      await allows(access, "actions:read");
+      return json(CiCachesOps.policy(access.context, undefined));
+    }
+    case "PUT /ci/caches/policy": {
+      await can(access, "settings:write");
+      return json(CiCachesOps.policy(access.context, await readBody(request)));
     }
     case "GET /ci/secrets/public-key": {
       await can(access, "secrets:write");

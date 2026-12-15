@@ -94,12 +94,18 @@ describe("Actions secrets (/ci/secrets)", () => {
   it("keeps a value sealed, shows names and dates only, and refuses GitHub's bad names", async () => {
     const r = await repository();
     expect(
-      (await call(r, "PUT", "/ci/secrets/npm_token", OWNER, { value: "v1" }))
-        .status,
+      (
+        await call(r, "PUT", "/ci/secrets/npm_token", OWNER, {
+          value: "first-plaintext",
+        })
+      ).status,
     ).toBe(201);
     expect(
-      (await call(r, "PUT", "/ci/secrets/NPM_TOKEN", OWNER, { value: "v2" }))
-        .status,
+      (
+        await call(r, "PUT", "/ci/secrets/NPM_TOKEN", OWNER, {
+          value: "second-plaintext",
+        })
+      ).status,
     ).toBe(204);
     const list = await call<{
       totalCount: number;
@@ -107,7 +113,7 @@ describe("Actions secrets (/ci/secrets)", () => {
     }>(r, "GET", "/ci/secrets", OWNER);
     expect(list.body.totalCount).toBe(1);
     expect(list.body.secrets.map((s) => s.name)).toEqual(["NPM_TOKEN"]);
-    expect(JSON.stringify(list.body)).not.toContain("v2");
+    expect(JSON.stringify(list.body)).not.toContain("second-plaintext");
     const one = await call<Record<string, unknown>>(
       r,
       "GET",
@@ -127,7 +133,7 @@ describe("Actions secrets (/ci/secrets)", () => {
         )
         .one().value;
       expect(stored.startsWith("s1.")).toBe(true);
-      expect(stored).not.toContain("v2");
+      expect(stored).not.toContain("second-plaintext");
     });
     for (const bad of ["GITHUB_X", "1ABC", "A-B", "x".repeat(256)])
       expect([

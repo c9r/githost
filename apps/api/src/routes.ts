@@ -714,6 +714,60 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/caches",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's {total_count, actions_caches}: the repository's ready cache entries (actions:read), filtered by ref and a key prefix, sorted (created_at, last_accessed_at, size_in_bytes; desc by default), paged: directory repoByName (1), the Repo's GET /ci/caches (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/actions/caches",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Delete the cache entries with `key` (required), on `ref` if given (actions:write): directory repoByName (1), the Repo's DELETE /ci/caches (1), which releases their bytes and queues their objects' deletes. 200 with the entries deleted.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/actions/caches/:cache_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Delete one cache entry (actions:write): directory repoByName (1), the Repo's DELETE /ci/caches/:id (1). 204; 404 none.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/cache/usage",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's {full_name, active_caches_size_in_bytes, active_caches_count} (actions:read): directory repoByName (1), the Repo's GET /ci/caches/usage (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/cache/usage-policy",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's {repo_cache_size_limit_in_gb}, the cap past which the oldest entries are evicted (actions:read): directory repoByName (1), the Repo's GET /ci/caches/policy (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/actions/cache/usage-policy",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Set {repo_cache_size_limit_in_gb} (settings:write; 1 to 10): directory repoByName (1), the Repo's PUT /ci/caches/policy (1). 204.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/actions/secrets/public-key",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
@@ -2179,6 +2233,59 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Live part `seq` (0, 1, …) of a running job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log/parts/:seq (1), which counts it at the Repo and stores it through the engine (its own 2). 204; 413 past a MiB, 409 once the whole log is stored, 422 past 1000 parts. No runner sends parts yet: githost's runner uploads the whole log when the job ends.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/lookup",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "The entry a job would restore ({keys, version}: the key, then each restore key as a prefix), passed on to RepoService's lookup (1).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "Reserve a cache entry ({key, version, size}), passed on to RepoService (1), which reserves it at the Repo against the plan, evicting oldest-first past the cap, and starts its multipart upload. 201 {cacheId, scope, uploadId, partSize}.",
+  },
+  {
+    aspect: "runner",
+    method: "GET",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary: "A ready entry's bytes, streamed from RepoService (1).",
+  },
+  {
+    aspect: "runner",
+    method: "PUT",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/parts/:n",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "Part n of an entry's upload (x-githost-upload-id, Content-Length at most 64 MiB), streamed on to RepoService (1). {partNumber, etag}.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/complete",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "Complete an entry's upload ({uploadId, parts}), passed on to RepoService (1).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/abort",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "Abandon an entry's upload ({uploadId}), passed on to RepoService (1). 204.",
   },
 ];
 

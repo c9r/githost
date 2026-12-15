@@ -1,7 +1,10 @@
 // RepoService's ci routes, as a typed client (backend-client): a job's log, streamed in and out, and
 // a run's logs as one ZIP. Server-only (they stream bodies, so they type with Workers' own Request):
 // api's routes and web's downloads call them.
-import type { ReadableStream } from "@cloudflare/workers-types";
+import type {
+  ReadableStream,
+  Response as WorkersResponse,
+} from "@cloudflare/workers-types";
 import { formatAuthorization } from "@githost/lib/domain-fetch";
 import {
   type DomainStreamStub,
@@ -85,6 +88,51 @@ async function uploadLogPart(
   );
   if (!response.ok) throw await fromHttpErrorResponse(response);
   await response.body?.cancel();
+}
+
+/**
+ * `…/ci/:repoId/dispatches/:id/jobs/:jobId/caches/<rest>`: the runner's dependency-cache call,
+ * passed on to RepoService as it came (method, body, its length and type, the upload id), and its
+ * answer passed back, streamed. One subrequest (RepoService makes at most 3).
+ */
+async function forwardCache(
+  access: CiServiceAccess,
+  repoId: number,
+  dispatchId: string,
+  jobId: number,
+  rest: readonly string[],
+  request: {
+    readonly method: string;
+    readonly headers: { get(name: string): string | null };
+    readonly body: ReadableStream<Uint8Array> | null;
+  },
+): Promise<WorkersResponse> {
+  const headers: Record<string, string> = formatAuthorization(access.token);
+  for (const name of [
+    "content-length",
+    "content-type",
+    "x-githost-upload-id",
+  ]) {
+    const v = request.headers.get(name);
+    if (v !== null) headers[name] = v;
+  }
+  const hasBody = request.method === "POST" || request.method === "PUT";
+  return await fetchDomainStream(
+    access.RepoService,
+    "https://repo/ci/" +
+      String(repoId) +
+      "/dispatches/" +
+      encodeURIComponent(dispatchId) +
+      "/jobs/" +
+      String(jobId) +
+      "/caches" +
+      rest.map((r) => "/" + encodeURIComponent(r)).join(""),
+    {
+      method: request.method,
+      headers,
+      ...(hasBody && request.body !== null ? { body: request.body } : {}),
+    },
+  );
 }
 
 /** RepoService, and the caller's claims passed on (none: an anonymous read of a public repository). */
@@ -193,4 +241,5 @@ export {
   runLogsFilename,
   uploadJobLog,
   uploadLogPart,
+  forwardCache,
 };
