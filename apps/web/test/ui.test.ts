@@ -1747,7 +1747,7 @@ void describe("server rendering", () => {
       ),
       /failed=The branch moved since this diff was drawn/,
     );
-    // Applying a suggestion isn't served yet: refused, saying so.
+    // Applying a suggestion commits it onto the head (repo's /suggestions), and says so.
     const applied = await fetch(`${base}/acceptance/atlas/pull/3/files`, {
       method: "POST",
       body: new URLSearchParams({ action: "apply", comment: "71" }),
@@ -1759,8 +1759,8 @@ void describe("server rendering", () => {
       redirect: "manual",
     });
     assert.match(
-      applied.headers.get("location")!,
-      /failed=Applying\+a\+suggestion/,
+      decodeURIComponent(applied.headers.get("location")!).replace(/\+/g, " "),
+      /done=Suggestion applied as 5a5a5a5a: the pull request has a new head\./,
     );
   });
 
