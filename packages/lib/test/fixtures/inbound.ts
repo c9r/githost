@@ -8,6 +8,8 @@ import * as Inbound from "../../src/inbound.ts";
 const ACCOUNTS = {
   /** A person. */
   person: 101,
+  /** Another person: a teammate, in a wake's writers. */
+  stranger: 102,
   /** An agent `person` owns. */
   agent: 2 ** 40 + 1,
 } as const;
@@ -52,6 +54,18 @@ const moved: Inbound.SessionMovedMessage = {
 const INBOUND_FIXTURES: readonly InboundFixture[] = [
   { name: "a wake", queue: Inbound.WAKE_QUEUE, message: wake, accepted: true },
   { name: "a took", queue: Inbound.WAKE_QUEUE, message: took, accepted: true },
+  {
+    name: "a wake with a teammate among its writers",
+    queue: Inbound.WAKE_QUEUE,
+    message: { ...wake, writers: [ACCOUNTS.stranger] },
+    accepted: true,
+  },
+  {
+    name: "a wake naming a writer by login is refused: ids only",
+    queue: Inbound.WAKE_QUEUE,
+    message: { ...wake, writers: ["hubot"] },
+    accepted: false,
+  },
   {
     name: "a wake naming an author by login is refused: ids only",
     queue: Inbound.WAKE_QUEUE,

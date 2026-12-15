@@ -144,6 +144,8 @@ async function principalSeal(
   token: "session" | "full" | "fine-grained",
   // A connector (an OAuth client) acting as this person.
   connector = false,
+  // The agent's session the seal is bound to (a runner-held `a` token's), or none.
+  session: string | null = null,
 ): Promise<string> {
   const def = WORLD[as];
   const sub: Principal = {
@@ -163,7 +165,7 @@ async function principalSeal(
             paths: null,
           }
         : null,
-    session: null,
+    session,
   };
   const key = await importSigningKey(inject("rings").principal, {
     iss: "auth",
@@ -172,6 +174,23 @@ async function principalSeal(
   return await signClaims(key, {
     sub,
     aud: ["auth"],
+    exp: Date.now() + 60_000,
+    rid: "test",
+  });
+}
+
+/** Runner claims for `runner` of `owner`'s, as POST /runner/verify mints them, signed now. */
+async function runnerSeal(
+  runner: string,
+  owner: FixtureAccount,
+): Promise<string> {
+  const key = await importSigningKey(inject("rings").principal, {
+    iss: "auth",
+    ring: "principal",
+  });
+  return await signClaims(key, {
+    sub: { kind: "runner", runner, owner: ACCOUNTS[owner], queues: [runner] },
+    aud: ["repo", "auth"],
     exp: Date.now() + 60_000,
     rid: "test",
   });
@@ -320,7 +339,7 @@ async function authorizationOf(
     case "raw":
       return "Bearer " + (await rawToken(caller.as, caller.token, called));
     case "runner":
-      throw new Error("not replayed yet: a runner caller");
+      return "Bearer " + (await runnerSeal(caller.runner, caller.owner));
   }
 }
 
@@ -548,6 +567,7 @@ function matched(value: unknown, fields: readonly string[]): unknown {
 
 export type { AnyFixture };
 export {
+  runnerSeal,
   WORLD,
   construct,
   makeWorld,

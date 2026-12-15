@@ -15,6 +15,7 @@ import type {
   ConcatRequest,
   DeleteRequest,
   Granted,
+  JobRequest,
   ListRequest,
   PutRequest,
   ReceiveHead,
@@ -64,6 +65,10 @@ export default {
           if (r.kind === "json") return Response.json(r);
           return new Response(r.body, { headers: { "x-oid": r.oid } });
         }
+        case "startJob":
+          return Response.json(
+            await engineDomain.startJob(domain, head as JobRequest),
+          );
         case "concat":
           return new Response(
             await engineService.concat(service, head as ConcatRequest),

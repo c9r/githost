@@ -20,19 +20,42 @@ import { readerOf } from "../repo/acting.ts";
 import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
+import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
 import * as NotifyTeams from "../notify/notify-teams.ts";
+import * as MergeArranged from "../merge-queue/merge-arranged.ts";
+import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
+import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
+import * as Path from "../merge-queue/merge-queue-path.ts";
 import * as PullsOps from "./pulls-ops.ts";
 import * as PullsParse from "./pulls-parse.ts";
 import { PULLS_ROUTES } from "./pulls-routes.ts";
 import * as PullsSql from "./pulls-sql.ts";
 import * as Pulls from "./pulls.ts";
 
+/** Branches one heads read names, and the pulls it answers, at most. */
+const HEADS_PAGE = 100;
+
 /** How many pulls a commit page lists. */
 const COMMIT_PULLS = 100;
 
 function notFound(message: string): never {
   throw new HttpError({ status: 404, type: "not-found", message });
+}
+
+/**
+ * A review submitted directly answers its reviewer's open review decisions (decisions-ops), in the
+ * review's transaction.
+ */
+function settled(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  review: Pulls.ReviewVal,
+  now: number,
+): void {
+  const s = review.state;
+  if (s === "APPROVED" || s === "CHANGES_REQUESTED")
+    DecisionsOps.settleBy(access, acting, review.pull, s, now);
 }
 
 /** Every route of PULLS_ROUTES: the row, the caller, one op. */
@@ -68,6 +91,18 @@ async function routePulls(
         ),
       );
     }
+    case "GET /pulls/heads": {
+      await can(access, "pulls:read");
+      const raw = url.searchParams.get("refs") ?? "";
+      const refs = [...new Set(raw.split(",").filter((r) => r !== ""))];
+      if (refs.length > HEADS_PAGE)
+        return Parse.contract(
+          "refs names at most " + String(HEADS_PAGE) + " branches",
+        );
+      return json({
+        items: PullsSql.selectOpenPullsForHeads(sql, repoId, refs, HEADS_PAGE),
+      });
+    }
     case "POST /pulls": {
       const parsed = PullsParse.parsePullOpen(await readBody(request));
       const acting = await writer(access, "pulls:write");
@@ -91,7 +126,7 @@ async function routePulls(
         number(),
       );
       return json(
-        MergeOps.pullVal(access, PullsOps.mustPull(access, number())),
+        MergeQueueOps.pullVal(access, PullsOps.mustPull(access, number())),
       );
     }
     case "GET /pulls/:number(\\d+)/page": {
@@ -119,10 +154,22 @@ async function routePulls(
           { number: number(), patch, mentions },
           now,
         );
-        // Closing turns auto-merge off; reopening or a new base lists it and computes it again.
-        if (patch.state === "closed") MergeOps.closed(access, e.number, now);
-        else if (patch.state === "open" || patch.base !== undefined)
-          MergeOps.opened(access, e.number, e.base.ref, now);
+        // Closing, a draft or a new base: auto-merge and the queue follow (merge-queue-ops).
+        MergeQueueOps.pullEdited(
+          access,
+          Path.domainPath,
+          e.number,
+          {
+            state: patch.state,
+            draft: patch.draft,
+            baseChanged: patch.base !== undefined,
+          },
+          e.base.ref,
+          now,
+        );
+        // Closed: its open decisions are withdrawn (decisions-ops).
+        if (patch.state === "closed")
+          DecisionsOps.withdraw(access, acting, e.number, null, now);
         return e;
       });
       return json(edited);
@@ -133,18 +180,22 @@ async function routePulls(
         await readBody(request),
       );
       const acting = await writer(access, "pulls:write");
+      const mode = route.method === "POST" ? "add" : "remove";
       return json(
-        PullsOps.requestReviewers(
-          access,
-          acting,
-          {
-            number: number(),
-            accounts,
-            teams,
-            mode: route.method === "POST" ? "add" : "remove",
-          },
-          now,
-        ),
+        tx(() => {
+          const p = PullsOps.requestReviewers(
+            access,
+            acting,
+            { number: number(), accounts, teams, mode },
+            now,
+          );
+          // Each account asked is asked a review decision; each removed has theirs taken back.
+          for (const a of accounts)
+            if (mode === "add")
+              DecisionsOps.askReview(access, acting, number(), a, now);
+            else DecisionsOps.withdraw(access, acting, number(), a, now);
+          return p;
+        }),
       );
     }
     case "GET /pulls/:number(\\d+)/reviews": {
@@ -172,6 +223,7 @@ async function routePulls(
             review,
             now,
           );
+          settled(access, acting, r, now);
           MergeOps.reconsider(access, number(), now);
           return r;
         }),
@@ -208,6 +260,7 @@ async function routePulls(
             body,
             now,
           );
+          settled(access, acting, r, now);
           MergeOps.reconsider(access, number(), now);
           return r;
         }),
