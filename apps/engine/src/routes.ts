@@ -12,6 +12,7 @@
 import {
   maxSubrequests,
   packs,
+  service,
   type Method,
   type Route,
 } from "@githost/lib/route-table";
@@ -125,6 +126,32 @@ const DOMAIN_ROUTES: readonly Route[] = [
   },
 ];
 
+/**
+ * RunnerDomain (one per CI dispatch, named by its id): repo's dispatch and cancel. Each starts the
+ * runner's Container if it isn't running and makes one call to it (SEND). Until the Runner is
+ * ported, RunnerDomain answers 503 and makes none, which the bound holds too.
+ */
+const RUNNER_ROUTES: readonly Route[] = [
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/dispatch",
+    accepts: [service(["repo"], "runner.dispatch")],
+    subrequests: SEND,
+    summary:
+      "A dispatch from repo: the runner's Container started if need be, and the dispatch handed to it (SEND).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/cancel",
+    accepts: [service(["repo"], "runner.dispatch")],
+    subrequests: SEND,
+    summary:
+      "A dispatch cancelled: one call to its Container, started if need be (SEND).",
+  },
+];
+
 /** EngineEgress: the Container's calls out, each its own invocation and one R2 call. */
 /**
  * Its paths, `/internal/<space>/<key>[/uploads…]`: a key has slashes of its own (`r1/<id>.pack`), and
@@ -152,6 +179,7 @@ const EGRESS_ROUTES: readonly Route[] = EGRESS_PATHS.map(
 const ENGINE_ROUTES: readonly Route[] = [
   ...SERVICE_ROUTES,
   ...DOMAIN_ROUTES,
+  ...RUNNER_ROUTES,
   ...EGRESS_ROUTES,
 ];
 
@@ -167,6 +195,7 @@ export {
   HEALTH_TRIES,
   HEALTH_WAITS_MS,
   MAX_CONCAT,
+  RUNNER_ROUTES,
   SERVICE_ROUTES,
   engineMaxSubrequests,
 };
