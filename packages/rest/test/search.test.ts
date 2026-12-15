@@ -8,11 +8,14 @@ import {
   MAX_REPO_QUALIFIERS,
   searchCode,
   searchCommits,
+  searchIssues,
+  searchRepositories,
   type CodeSearchQuery,
   type CommitSearchQuery,
+  type MetaSearchQuery,
 } from "../src/search.ts";
 import { HEAD, PARENT, TREE } from "./code-fake.ts";
-import { ORIGIN, mona, world } from "./fakes.ts";
+import { AGENT, ORIGIN, READS_ASKED, WEB, mona, world } from "./fakes.ts";
 
 /** A search for `q`, its first page as GitHub's default. */
 function query(
@@ -347,6 +350,159 @@ void describe("search commits", () => {
     await assert.rejects(
       searchCommits(world().deps, commits("wrap repo:mona/secret")),
       refused(404, "Not Found"),
+    );
+  });
+});
+
+void describe("search issues and repositories", () => {
+  const meta = (q: string, more: Partial<MetaSearchQuery> = {}) => ({
+    q,
+    page: null,
+    perPage: null,
+    sort: null,
+    order: null,
+    ...more,
+  });
+  /** The last merged read's query params. */
+  const lastAsked = (): URLSearchParams => {
+    const u = READS_ASKED.at(-1);
+    assert.ok(u !== undefined);
+    return u.searchParams;
+  };
+
+  void it("gives issues and pull requests as GitHub's issue search items, gh's repository_url included", async () => {
+    const { deps } = world(mona);
+    const body = await searchIssues(deps, meta("header"));
+    assert.equal(body["total_count"], 2);
+    const api = ORIGIN + "/api/v3/repos/hubber/web";
+    const pull = first(body);
+    assert.equal(pull["repository_url"], api);
+    assert.equal(pull["html_url"], ORIGIN + "/hubber/web/pull/7");
+    assert.deepEqual(pull["user"], {
+      login: "mona/helper",
+      id: AGENT,
+      type: "Bot",
+    });
+    assert.deepEqual(pull["pull_request"], {
+      url: api + "/pulls/7",
+      html_url: ORIGIN + "/hubber/web/pull/7",
+      merged_at: "2026-01-10T00:00:00Z",
+    });
+    assert.equal(pull["state"], "closed");
+    assert.deepEqual(pull["labels"], [{ name: "bug", color: "d73a4a" }]);
+    assert.equal(lastAsked().get("q"), "header");
+  });
+
+  void it("narrows by the query's qualifiers, @me as the caller, and a login nobody has matches nothing", async () => {
+    const { deps, counts } = world(mona);
+    await searchIssues(deps, meta("is:issue is:open author:@me header"));
+    const p = lastAsked();
+    assert.equal(p.get("kind"), "issue");
+    assert.equal(p.get("state"), "open");
+    const before = counts.reads;
+    const none = await searchIssues(deps, meta("author:nobody-here header"));
+    assert.deepEqual(none, {
+      total_count: 0,
+      incomplete_results: false,
+      items: [],
+    });
+    assert.equal(counts.reads, before);
+  });
+
+  void it("orders the window by created or comments when asked, and says a larger set is cut", async () => {
+    const { deps } = world(mona);
+    const byComments = await searchIssues(
+      deps,
+      meta("header", { sort: "comments" }),
+    );
+    const numbers = (b: Readonly<Record<string, unknown>>) => {
+      const items = b["items"];
+      assert.ok(Array.isArray(items));
+      return items.map((it: unknown) =>
+        typeof it === "object" && it !== null && "number" in it
+          ? it.number
+          : null,
+      );
+    };
+    assert.deepEqual(numbers(byComments), [3, 7]);
+    const oldest = await searchIssues(
+      deps,
+      meta("header", { sort: "created", order: "asc" }),
+    );
+    assert.deepEqual(numbers(oldest), [3, 7]);
+    // A second page reads the window to its end and cuts it.
+    const second = await searchIssues(
+      deps,
+      meta("header", { page: "2", perPage: "1" }),
+    );
+    assert.deepEqual(numbers(second), [3]);
+    assert.equal(lastAsked().get("limit"), "2");
+  });
+
+  void it("searches one repo: the caller reads, and refuses one it doesn't as code search does", async () => {
+    const { deps } = world(mona);
+    await searchIssues(deps, meta("header repo:hubber/web"));
+    assert.equal(lastAsked().get("repoId"), String(WEB));
+    await assert.rejects(
+      searchIssues(deps, meta("header repo:hubber/secret")),
+      refused(422, CANNOT),
+    );
+    await assert.rejects(
+      searchIssues(world().deps, meta("header repo:hubber/secret")),
+      refused(404, "Not Found"),
+    );
+    await assert.rejects(
+      searchIssues(deps, meta("header repo:hubber/web repo:octo-org/docs")),
+      refused(422, "one repo:"),
+    );
+    await assert.rejects(
+      searchIssues(deps, meta("header", { sort: "reactions" })),
+      refused(422, "sort must be"),
+    );
+    await assert.rejects(
+      searchIssues(deps, meta("header", { page: "2", perPage: "100" })),
+      refused(422, "first 100 results"),
+    );
+  });
+
+  void it("gives repositories as GitHub's, ranked, narrowed by user: and in:, and sorted by the latest push", async () => {
+    const { deps, counts } = world(mona);
+    const before = counts.reads;
+    const body = await searchRepositories(
+      deps,
+      meta("web user:hubber in:name"),
+    );
+    assert.equal(counts.reads - before, 1);
+    const p = lastAsked();
+    assert.equal(p.get("rank"), "bm25");
+    assert.equal(p.get("q"), "web");
+    assert.equal(body["total_count"], 3);
+    const repo = first(body);
+    assert.equal(repo["full_name"], "hubber/web");
+    assert.equal(repo["private"], false);
+    assert.equal(repo["default_branch"], "main");
+    assert.equal(repo["fork"], false);
+    assert.deepEqual(
+      typeof repo["owner"] === "object" && repo["owner"] !== null
+        ? Object.fromEntries(
+            Object.entries(repo["owner"]).filter(([k]) =>
+              ["login", "type"].includes(k),
+            ),
+          )
+        : null,
+      { login: "hubber", type: "User" },
+    );
+    await searchRepositories(deps, meta("web", { sort: "updated" }));
+    assert.equal(lastAsked().get("sort"), "updated");
+    // A sort there's nothing to order by: best match, said so.
+    const stars = await searchRepositories(
+      deps,
+      meta("web", { sort: "stars" }),
+    );
+    assert.equal(stars["incomplete_results"], true);
+    await assert.rejects(
+      searchRepositories(deps, meta("web", { sort: "size" })),
+      refused(422, "sort must be"),
     );
   });
 });

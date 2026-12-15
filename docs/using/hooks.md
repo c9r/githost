@@ -166,9 +166,12 @@ it, and it can't refuse anything. "Try it locally" has one. It acts through `$`:
   told about their own push, and no one who can't read the repository is told anything.
 - **`$.comment({pull: n} | {issue: n}, body)`** comments on a pull request or an issue as the
   pusher, who could have written it themselves. The comment ends with a line naming the hook and
-  the pusher. An issue file (an issue that's a file in the repository) can't be commented on from
-  a hook yet. A number that's neither a pull request nor an issue githost can comment on fails the
-  hook's run, saying so; the reaction's other effects still apply.
+  the pusher. On an issue file (an issue that's a file in the repository, numbered as GitHub's
+  issue routes number it), the comment is a file beside it, committed on the default branch as the
+  pusher, with their authority as it stands then: their push to that branch, their path grants and
+  its protection. At most 3 comments on issue files a push, over all its hooks. A number that's
+  neither a pull request nor an issue, or a write the pusher couldn't make, fails the hook's run,
+  saying so; the reaction's other effects still apply.
 - **`$.log(...)`** lines become the hook's run's message, each as `<hook>: <line>`, since a reaction
   has no `remote:` lines.
 - **All or nothing:** a reaction that throws does nothing, and its run records `threw` with the
