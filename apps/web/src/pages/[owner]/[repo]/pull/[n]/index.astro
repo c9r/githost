@@ -34,7 +34,7 @@ import * as MergeClient from "@githost/repo/merge-client";
 import * as OverlapClient from "@githost/repo/overlap-client";
 import * as PullsClient from "@githost/repo/pulls-client";
 import { gap } from "../../../../../lib/gaps";
-import { bodies, decisionIds, decisionOf, labelOf, lineCommentOf, milestoneOf, onRepo, overlapIds, overlapOf, pendingOf, people as nameAll, provenanceOf, pullIds, pullOf, pullViewerOf, reactionsOf, reviewIds as reviewerIds, reviewOf, timelineIds, windowOf, withMergeBox } from "../../../../../lib/repo/collab";
+import { bodies, decisionIds, decisionOf, labelOf, lineCommentOf, milestoneOf, onRepo, overlapIds, overlapOf, pendingOf, people as nameAll, provenanceOf, pullIds, pullOf, pullQueueEntry, pullViewerOf, queueIds, reactionsOf, reviewIds as reviewerIds, reviewOf, timelineIds, windowOf, withMergeBox } from "../../../../../lib/repo/collab";
 import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../../lib/repo/page";
 import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
@@ -106,6 +106,7 @@ const data = await load(Astro, async () => {
       ...sessions.map((x) => x.agentId),
       ...page.verdicts.items.map((r) => r.author.accountId),
       ...overlapIds(overlaps),
+      ...(whole.queueEntry === null ? [] : queueIds([whole.queueEntry])),
     ]),
     bodies(s, place, [page.pull.issue.body, ...comments.map((c) => c.body), ...page.reviews.map((r) => r.body), ...lineComments.map((c) => c.body)]),
   ]);
@@ -117,6 +118,7 @@ const data = await load(Astro, async () => {
     overlaps,
     sessionsTotal: whole.sessionsTotal ?? sessions.length,
     queue: { required: whole.queueRequired, queued: whole.queue !== null },
+    whole,
     who,
     labels: byLabel?.labels ?? page.labels,
     milestones: (menuQ.milestones === menuQ.labels ? byLabel : byOther)?.milestones ?? page.milestones,
@@ -131,7 +133,7 @@ const data = await load(Astro, async () => {
 if (data instanceof Response) return data;
 const { page, who } = data;
 const pull = withMergeBox(
-  { ...pullOf(page.pull, who), ...(data.html.body === undefined ? {} : { body_html: data.html.body }), viewer: pullViewerOf(page.viewer), provenance: provenanceOf(data.sessions, data.sessionsTotal, who), merge_queue_entry: gap("pull-queue", null) },
+  { ...pullOf(page.pull, who), ...(data.html.body === undefined ? {} : { body_html: data.html.body }), viewer: pullViewerOf(page.viewer), provenance: provenanceOf(data.sessions, data.sessionsTotal, who), merge_queue_entry: pullQueueEntry(data.whole, who) },
   data.box,
   who,
   { required: data.queue.required, queued: data.queue.queued, mayMerge: repo.permissions?.push === true, me: me?.name },

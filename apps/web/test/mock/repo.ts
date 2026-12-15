@@ -1770,7 +1770,11 @@ export class RepoDomain {
           updatedAt: now - 2 * H,
           pushedAt: now - 2 * H,
         },
-        permission: "admin",
+        // ada administers atlas; her agent builder-1 (its own seal) only reads it.
+        permission:
+          request.headers.get("authorization") === "Bearer v2.seal.builder-1"
+            ? "read"
+            : "admin",
         empty: false,
         protectedRefs: ["refs/heads/main"],
         openPulls: 2,
@@ -1876,6 +1880,9 @@ export class RepoDomain {
           head: p.head.oid,
           tip: p.base.oid,
           bypassed: [],
+          // Divergence: repo derives the queue rule from main's ruleset (merge-gate.ts), so every open
+          // pull into main would carry this blocker. The stand-in gives it only to #2, the queued one,
+          // so the other pulls' boxes still merge directly as their own tests drive them.
           blockers: conflict
             ? [
                 {
@@ -1885,14 +1892,24 @@ export class RepoDomain {
                   scope: "pull",
                 },
               ]
-            : [],
+            : p.number === 2
+              ? [
+                  {
+                    rule: "merge_queue",
+                    reason: "merge queue required",
+                    hint: "main merges through its merge queue: add the pull request to it",
+                    scope: "you",
+                  },
+                ]
+              : [],
           failing: [],
           mergeableState: conflict ? "dirty" : "clean",
           methods: { merge: clean, squash: clean, rebase: clean },
         },
         allowed: ["merge", "squash", "rebase"],
         autoMerge: null,
-        canMerge: !conflict,
+        // Through the queue, not by this caller (the merge_queue blocker is scope "you").
+        canMerge: !conflict && p.number !== 2,
         canAutoMerge: true,
       });
     }
@@ -1969,6 +1986,9 @@ export class RepoDomain {
       });
     if (request.method === "GET" && url.pathname === "/record/board") {
       const asked = url.searchParams.get("project") ?? "";
+      // A reader (builder-1's seal) moves no card and changes no column, as repo works it out.
+      const writes =
+        request.headers.get("authorization") !== "Bearer v2.seal.builder-1";
       if (asked !== "" && asked !== "csv")
         return json(
           { type: "not-found", message: `no project at ${asked}` },
@@ -2000,7 +2020,7 @@ export class RepoDomain {
         fields: {},
         parent: null,
         children: null,
-        movable: true,
+        movable: writes,
         schema: null,
         ...extra,
       });
@@ -2024,7 +2044,7 @@ export class RepoDomain {
           due: "due",
           start: "start",
           sums: [],
-          states: ["todo", "doing", "done"],
+          states: ["todo", "doing", "review", "done"],
           closed: "done",
         },
         due: null,
@@ -2051,6 +2071,8 @@ export class RepoDomain {
               due: "2026-12-20",
             }),
           ]),
+          // An empty column: nothing in review yet.
+          column("review", []),
           column("done", [
             card("issues/csv/quoting/bom.md", "Skip a BOM", "done", "1", {}),
           ]),
@@ -2069,7 +2091,7 @@ export class RepoDomain {
                 truncated: false,
                 branch: null,
               },
-        columnsEditable: true,
+        columnsEditable: writes,
       });
     }
     if (request.method === "GET" && url.pathname === "/record") {
@@ -2813,7 +2835,31 @@ export class RepoDomain {
       const p = pulls.find((x) => x.number === Number(one[1]));
       return p === undefined
         ? json({ error: "no such pull request" }, 404)
-        : json({ ...p, autoMerge: null, queue: null, queueRequired: false });
+        : json({
+            ...p,
+            autoMerge: null,
+            // #2 is first in main's queue, its entry as /merge-queue lists it.
+            ...(p.number === 2
+              ? {
+                  queue: { position: 1, state: "queued", enqueuedAt: now - H },
+                  queueEntry: {
+                    number: 2,
+                    title: p.issue.title,
+                    author: { accountId: ADA, ownerId: null },
+                    base: "main",
+                    position: 1,
+                    state: "QUEUED",
+                    enqueuer: { accountId: ADA, ownerId: null },
+                    jump: false,
+                    enqueuedAt: now - H,
+                    head: oid(0xa2),
+                    group: null,
+                  },
+                  // Only #2: see the merge box's divergence note above.
+                  queueRequired: true,
+                }
+              : { queue: null, queueEntry: null, queueRequired: false }),
+          });
     }
     if (url.pathname === "/refs") {
       // A page of refs under the prefix, by name, as repo pages them: past `limit`, `next` names the last.
