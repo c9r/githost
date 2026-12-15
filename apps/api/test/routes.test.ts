@@ -48,6 +48,7 @@ import {
   type FakeWorld,
 } from "./fakes.ts";
 import { ADMIN_AUTH, call } from "./http.ts";
+import { SESSION, sessionAccount } from "./session-fakes.ts";
 
 function boundOf(method: string, path: string): number {
   const route = API_ROUTES.find((r) => r.method === method && r.path === path);
@@ -2082,6 +2083,84 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  // An agent's sessions (sessions-ops.ts): each reaches its bound on the live session.
+  ...(
+    [
+      ["GET", "", "", undefined, "person"],
+      ["POST", "", "", { message: "go" }, "person"],
+      ["PATCH", "/:session_id", "/" + SESSION, { goal: null }, "person"],
+      ["POST", "/:session_id/renew", "/" + SESSION + "/renew", {}, "person"],
+      [
+        "POST",
+        "/:session_id/stop",
+        "/" + SESSION + "/stop",
+        undefined,
+        "person",
+      ],
+      [
+        "POST",
+        "/:session_id/wake",
+        "/" + SESSION + "/wake",
+        undefined,
+        "person",
+      ],
+      [
+        "GET",
+        "/:session_id/transcript",
+        "/" + SESSION + "/transcript",
+        undefined,
+        "person",
+      ],
+      [
+        "POST",
+        "/:session_id/usage",
+        "/" + SESSION + "/usage",
+        { turns: [] },
+        "agent",
+      ],
+    ] as const
+  ).map(([method, suffix, rest, body, who]): Case => ({
+    method,
+    route: "/api/v3/users/:agent/sessions" + suffix,
+    name: "an agent's sessions",
+    // One under: the caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld({ account: sessionAccount });
+      const r = await call(
+        w,
+        method,
+        "/api/v3/users/mona/scout/sessions" + rest,
+        {
+          auth: "Bearer " + w.accounts[who].token,
+          ...(body === undefined ? {} : { body }),
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+      return w;
+    },
+  })),
+  {
+    method: "POST",
+    route: "/api/v3/user/sessions/:session_id/usage",
+    name: "the caller's own usage report",
+    // One under: the caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld({ account: sessionAccount });
+      const r = await call(
+        w,
+        "POST",
+        "/api/v3/user/sessions/" + SESSION + "/usage",
+        {
+          auth: "Bearer " + w.accounts.agent.token,
+          body: { turns: [] },
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
   ...PRINCIPAL_CALLS.map(([route, path, body]): Case => ({
     method: "POST",
     route,

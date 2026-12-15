@@ -1,0 +1,201 @@
+// An agent's sessions over REST through api (src/rest/sessions-ops.ts): auth's session routes at
+// the agent's Account on the caller's seal, main's shapes back, people by login; a route naming a
+// session acts only when it is the live one.
+import { describe, expect, it } from "vitest";
+import { fakeWorld } from "./fakes.ts";
+import { call } from "./http.ts";
+import { SESSION, sessionAccount } from "./session-fakes.ts";
+
+const AGENT = "/api/v3/users/mona/scout/sessions";
+const world = () => fakeWorld({ account: sessionAccount });
+const toAccount = (w: ReturnType<typeof world>) =>
+  w.sent
+    .filter((s) => s.to === "account" && s.path !== "/rate/charge")
+    .map((s) => [s.method, s.path]);
+
+describe("REST v3 agent sessions", () => {
+  it("lists the sessions in main's shape, people by login, Link to the next page", async () => {
+    const w = world();
+    const r = await call(w, "GET", AGENT + "?per_page=1", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({
+      state: "asleep",
+      session: SESSION,
+      pruned_before: null,
+      sessions: [
+        {
+          id: SESSION,
+          agent: "mona/scout",
+          started_by: "mona",
+          goal_set_by: "mona",
+          reported_usage: {
+            models: [
+              {
+                model: "m",
+                uncached_input_tokens: 6,
+                cached_input_tokens: 5,
+                output_tokens: 3,
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(r.headers.get("link")).toContain("before=1000");
+    expect(toAccount(w)).toEqual([["GET", "/session/list?limit=1"]]);
+  });
+
+  it("the agent's login in one segment reaches the same", async () => {
+    const w = world();
+    const r = await call(w, "GET", "/api/v3/users/mona%2Fscout/sessions", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+  });
+
+  it("starts, resuming unless fresh; a bad goal is refused before any call", async () => {
+    const w = world();
+    const r = await call(w, "POST", AGENT, {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { goal: { repo: "acceptance/pin", number: 3 }, message: "hi" },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body).toMatchObject({ state: "starting", agent: "mona/scout" });
+    expect(w.sent.find((s) => s.path === "/session")?.body).toEqual({
+      runner: null,
+      goal: { repo: "acceptance/pin", number: 3 },
+      message: "hi",
+      role: null,
+      fresh: false,
+      resume: true,
+    });
+    const bad = await call(w, "POST", AGENT, {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { goal: { repo: "nope" } },
+    });
+    expect(bad.status).toBe(422);
+    expect(toAccount(w)).toEqual([["POST", "/session"]]);
+  });
+
+  it("acts on a named session only when it is the live one", async () => {
+    const w = world();
+    const other = "f".repeat(20);
+    for (const act of ["stop", "wake", "renew"]) {
+      const r = await call(w, "POST", `${AGENT}/${other}/${act}`, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status, act).toBe(404);
+    }
+    expect(toAccount(w)).toEqual([
+      ["GET", "/session"],
+      ["GET", "/session"],
+      ["GET", "/session"],
+    ]);
+  });
+
+  it("stops, wakes, renews and sets the goal of the live session", async () => {
+    const w = world();
+    const auth = "Bearer " + w.accounts.person.token;
+    const stop = await call(w, "POST", `${AGENT}/${SESSION}/stop`, { auth });
+    expect(stop.status).toBe(202);
+    expect(stop.body).toEqual({ id: SESSION, state: "stopping" });
+    const wake = await call(w, "POST", `${AGENT}/${SESSION}/wake`, { auth });
+    expect(wake.status).toBe(202);
+    const renew = await call(w, "POST", `${AGENT}/${SESSION}/renew`, {
+      auth,
+      body: { message: "again" },
+    });
+    expect(renew.status).toBe(201);
+    const goal = await call(w, "PATCH", `${AGENT}/${SESSION}`, {
+      auth,
+      body: { goal: null },
+    });
+    expect(goal.status).toBe(200);
+    expect(goal.body).toMatchObject({ goal_version: 1, waking: true });
+    expect(toAccount(w)).toEqual([
+      ["GET", "/session"],
+      ["DELETE", "/session"],
+      ["GET", "/session"],
+      ["POST", "/session/wake"],
+      ["GET", "/session"],
+      ["POST", "/session"],
+      ["GET", "/session"],
+      ["PUT", "/session/goal"],
+    ]);
+    expect(
+      w.sent.filter((s) => s.path === "/session" && s.method === "POST")[0]
+        ?.body,
+    ).toMatchObject({ fresh: true, resume: false, message: "again" });
+  });
+
+  it("reads a transcript page, Link to the rest", async () => {
+    const w = world();
+    const r = await call(w, "GET", `${AGENT}/${SESSION}/transcript`, {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status).toBe(200);
+    expect(r.headers.get("x-githost-transcript-complete")).toBe("false");
+    expect(r.headers.get("link")).toContain("offset=16");
+    const bad = await call(
+      w,
+      "GET",
+      `${AGENT}/${SESSION}/transcript?offset=x`,
+      {
+        auth: "Bearer " + w.accounts.person.token,
+      },
+    );
+    expect(bad.status).toBe(422);
+  });
+
+  it("takes the agent's usage report in main's terms, as auth's", async () => {
+    const w = world();
+    const r = await call(w, "POST", `/api/v3/user/sessions/${SESSION}/usage`, {
+      auth: "Bearer " + w.accounts.agent.token,
+      body: {
+        turns: [
+          {
+            turn: "t1",
+            state: "idle",
+            at: "2026-12-15T00:00:00Z",
+            usage: [{ model: "m", input_tokens: 7 }],
+          },
+        ],
+      },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({
+      exhausted: false,
+      budget: { budget_usd: 5, spent_usd: 1 },
+    });
+    expect(w.sent.find((s) => s.path === "/session/usage")?.body).toEqual({
+      session: SESSION,
+      turns: [
+        {
+          turn: "t1",
+          state: "idle",
+          at: Date.parse("2026-12-15T00:00:00Z"),
+          usage: [
+            {
+              model: "m",
+              input: 7,
+              output: 0,
+              cacheCreation: 0,
+              cacheRead: 0,
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("refuses a stranger and an unknown agent", async () => {
+    const w = world();
+    expect((await call(w, "GET", AGENT, {})).status).toBe(401);
+    const r = await call(w, "GET", "/api/v3/users/mona/nobody/sessions", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status).toBe(404);
+  });
+});

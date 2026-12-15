@@ -16,7 +16,8 @@ pub struct Config {
     /// Where the credential helpers ask: a Unix socket path (default `<home>/githostd.sock`), or
     /// `tcp:127.0.0.1:<port>` (port 0: chosen once, then reused) where Unix sockets can't be bound.
     pub helper: Option<String>,
-    /// The `claude` program.
+    /// The `claude` program: a bare name found on PATH, or an absolute path. Not a relative one:
+    /// sessions start from inside each agent's folder.
     pub claude: String,
     /// githost's plugin (the mod), passed as `--plugin-dir`. None: no plugin.
     pub plugin_dir: Option<PathBuf>,

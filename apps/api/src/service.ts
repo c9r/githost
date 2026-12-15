@@ -40,6 +40,7 @@ import * as RepoTeamGrantOps from "./rest/repo-team-grant-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
 import * as RunnersOps from "./rest/runners-ops.ts";
+import * as SessionsOps from "./rest/sessions-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import {
   RateRefused,
@@ -394,6 +395,25 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     (s.length === 3 || s.length === 4)
   )
     return await RunnersOps.runnersRoute(call, { kind: "org", login: b }, s[3]);
+  // An agent's sessions (sessions-ops.ts), its `owner/name` one segment (%2F) or two.
+  if (a === "users" && b !== undefined) {
+    const [agent, rest] =
+      b.includes("/") && c === "sessions"
+        ? [b, s.slice(3)]
+        : c !== undefined && s[3] === "sessions"
+          ? [b + "/" + c, s.slice(4)]
+          : [undefined, []];
+    if (agent !== undefined && rest.length <= 3)
+      return await SessionsOps.sessionsRoute(call, agent, rest);
+  }
+  if (
+    s.length === 4 &&
+    a === "user" &&
+    b === "sessions" &&
+    c !== undefined &&
+    s[3] === "usage"
+  )
+    return await SessionsOps.ownUsage(call, c);
   if (s.length === 2 && a === "user" && b === "repos") {
     if (routing.request.method === "POST")
       return await ReposOps.postUserRepo(call);

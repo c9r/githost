@@ -2682,6 +2682,87 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
   {
     aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/sessions",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "An agent's state and sessions, newest first, Link-paged by `before`: the agent by login (1), auth's GET /session/list at its Account on the caller's seal (1), the people's names (1). auth decides who may read (its person, its chain, an administrator, the agent itself).",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/users/:agent/sessions",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{runner?, goal?, message?, role?, program?, fresh?}: start it, resuming its stopped session unless fresh: the agent by login (1), auth's POST /session (1), which decides who may and queues the runner's job, the names (1). 201.",
+  },
+  {
+    aspect: "principals",
+    method: "PATCH",
+    path: "/api/v3/users/:agent/sessions/:session_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{goal, message?} or {role, program?}: the live session's goal or role set anew: the agent (1), its live session, which must be this one (1), auth's PUT /session/goal or /session/role (1), the names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/users/:agent/sessions/:session_id/renew",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{goal?, message?, role?, program?}: a fresh session in the same folder on the same runner, replacing the live one: the agent (1), its live session (1), auth's POST /session with fresh (1), the names (1). 201.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/users/:agent/sessions/:session_id/stop",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Stop the live session, keeping its work: the agent (1), its live session (1), auth's DELETE /session (1). 202.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/users/:agent/sessions/:session_id/wake",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Wake the asleep session now: the agent (1), its live session (1), auth's POST /session/wake (1). 202.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/sessions/:session_id/transcript",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?offset=N[&limit=B]: a page of the session's transcript, Link to the next: the agent (1), auth's GET /transcripts/:session (1), which bounds the page.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/users/:agent/sessions/:session_id/usage",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{turns}: the agent's own report of what its harness used: the agent (1), auth's POST /session/usage (1), which admits only the agent itself, with a session token only that session's.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/user/sessions/:session_id/usage",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{turns}: the caller's own usage report, auth's POST /session/usage at its own Account (1).",
+  },
+  {
+    aspect: "principals",
     method: "POST",
     path: "/api/v3/admin/users",
     accepts: [raw],
