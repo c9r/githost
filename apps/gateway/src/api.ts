@@ -1732,6 +1732,22 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     return json(await c.stub.treeMirror());
   }
 
+  // Reclaim's state (Repo.reclaimState): what the repository stores against what it holds, and why
+  // reclaim does what it does next, or nothing. For measurements; administrators only. 1 call
+  // besides authorization.
+  if (
+    parts[0] === "admin" &&
+    parts[1] === "repos" &&
+    parts[2] !== undefined &&
+    parts[3] === "reclaim" &&
+    parts.length === 4 &&
+    m === "GET"
+  ) {
+    if (!p.admin) fail(403, "administrators only");
+    const c = await repoCtx(env, req, url, parts[2]);
+    return json(await c.stub.reclaimState());
+  }
+
   // Expire a repository's kept tips now (Repo.expireKept): all of them, or those archived at or
   // before `before` (ISO 8601); the frozen-pack rewrite then releases packs only they reached.
   // Administrators only: it ends the restore window the kept tips promised. 202: the Repo DO's
