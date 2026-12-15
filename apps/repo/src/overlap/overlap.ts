@@ -13,6 +13,15 @@ const NOTICE_PATHS = 20;
 const NOTICE_REFS = 50;
 /** A branch with no push this long is stale, not active work: its rows go. */
 const STALE_MS = 30 * 86_400_000;
+/** Watched for every agent with open work (the gateway's WATCHED): changed on the default branch. */
+const WATCHED: readonly string[] = [
+  "AGENTS.md",
+  "CLAUDE.md",
+  ".github/AGENTS.md",
+  "CODEOWNERS",
+];
+/** Agents one step of the built-in watch tells, at most. */
+const WATCH_PAGE = 50;
 
 /** One other ref's row for a path. */
 interface OverlapHit {
@@ -60,4 +69,12 @@ export type {
   OverlapGroup as Group,
   OverlapGroups as Groups,
 };
-export { REF_PATHS, API_ROWS, NOTICE_PATHS, NOTICE_REFS, STALE_MS };
+export {
+  REF_PATHS,
+  API_ROWS,
+  NOTICE_PATHS,
+  NOTICE_REFS,
+  STALE_MS,
+  WATCHED,
+  WATCH_PAGE,
+};
