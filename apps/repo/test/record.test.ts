@@ -536,7 +536,7 @@ describe("record: whom a diff tells", () => {
         sha: string,
       ): CodeRecordFile =>
         issue(path, {
-          front: { state, rank, assignees: [who] },
+          front: { state, rank: String(rank), assignees: [who] },
           ...(sha === B
             ? { added_by: commit(B, SECOND, "7+alice@noreply.127.0.0.1") }
             : {}),
@@ -558,7 +558,7 @@ describe("record: whom a diff tells", () => {
               index(
                 B,
                 [
-                  card("issues/a.md", "todo", 1, "bob", B),
+                  card("issues/a.md", "todo", 1, "erin", B),
                   card("issues/b.md", "todo", 2, "carol", B),
                 ],
                 "diff",
@@ -567,7 +567,7 @@ describe("record: whom a diff tells", () => {
             // Dave moves a to doing: b is todo's top now, and a is doing's.
             full(
               C,
-              index(C, [card("issues/a.md", "doing", 1, "bob", C)], "diff"),
+              index(C, [card("issues/a.md", "doing", 1, "erin", C)], "diff"),
             ),
           ],
           [],
@@ -586,7 +586,7 @@ describe("record: whom a diff tells", () => {
     });
     expect(out.slice(-2)).toEqual([
       ["issues/b.md", [{ accountId: 12, reason: "next" }]],
-      ["issues/a.md", [{ accountId: 11, reason: "next" }]],
+      ["issues/a.md", [{ accountId: 14, reason: "next" }]],
     ]);
   });
 
