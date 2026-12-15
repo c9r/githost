@@ -471,6 +471,7 @@ function prune(sql: SqlStorage, now: number): void {
 
 export type { LargestRepo, CiNotice, CiChargeResult };
 export {
+  USES,
   RESERVATION_TTL_MS,
   KEEP_MS,
   periodOf,

@@ -26,6 +26,14 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.accountConstructsAPersonsTenant,
     call: (a) => TenantClient.create(a, F.accountConstructsAPersonsTenant.body),
   },
+  accountConstructsAnOrgsTenant: {
+    f: F.accountConstructsAnOrgsTenant,
+    call: (a) => TenantClient.create(a, F.accountConstructsAnOrgsTenant.body),
+  },
+  anOrgWithoutAFirstOwnerIs: {
+    f: F.anOrgWithoutAFirstOwnerIs,
+    call: (a) => TenantClient.create(a, F.anOrgWithoutAFirstOwnerIs.body),
+  },
   aSecondConstructionIsRefused: {
     f: F.aSecondConstructionIsRefused,
     call: (a) => TenantClient.create(a, F.aSecondConstructionIsRefused.body),
@@ -115,7 +123,7 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
       TenantClient.putMember(
         a,
         org,
-        ACCOUNTS.agent,
+        ACCOUNTS.orgAgent,
         F.anAgentCantBeAMember.body,
       ),
   },
