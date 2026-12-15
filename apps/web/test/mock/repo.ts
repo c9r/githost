@@ -1132,6 +1132,7 @@ const pull = (
     waitingOn?: { kind: string; accounts: number[] };
     labels?: unknown[];
     draft?: boolean;
+    revision?: number;
     at: number;
   },
 ) => ({
@@ -1171,6 +1172,7 @@ const pull = (
   deletions: 2,
   changedFiles: 1,
   reviewComments: 0,
+  revision: o.revision ?? 1,
   sessions: null,
   sessionsTotal: null,
 });
@@ -1180,6 +1182,7 @@ const pulls = [
     mergeable: "conflicting",
     waitingOn: { kind: "author", accounts: [BUILDER] },
     labels: [BUG],
+    revision: 3,
     at: now - H,
   }),
   pull(2, "Document the parse API", ADA, {

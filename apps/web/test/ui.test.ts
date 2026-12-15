@@ -1253,6 +1253,8 @@ void describe("server rendering", () => {
     assert.match(open, /href="\/acceptance\/atlas\/pull\/2"/);
     assert.doesNotMatch(open, /href="\/acceptance\/atlas\/pull\/1"/);
     assert.match(open, />builder-1<\/a>/);
+    // A pull whose head moved twice since it opened says so.
+    assert.match(open, /revision 3/);
     assert.doesNotMatch(open, />ada\/builder-1<\/a>/);
     // #2 is first in main's queue, from the list's own items: its row says so, and the head links
     // the queue.

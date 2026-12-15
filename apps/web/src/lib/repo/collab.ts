@@ -241,7 +241,7 @@ export function pullOf(p: Pulls.Stored, who: People): Pull {
     closed_at: isoOrNull(i.closedAt),
     locked: i.locked,
     review_state: reviewStateOf(p),
-    revision: gap("pull-revision", 1),
+    revision: p.revision,
     source: "",
     topic: null,
     merge_method: p.merged?.method ?? null,
@@ -719,6 +719,7 @@ export function reviewOf(r: Pulls.ReviewVal, who: People): PullReview | null {
     state: r.state,
     commit_id: r.commitOid,
     submitted_at: iso(r.submittedAt),
+    // The revision a review was of isn't on ReviewVal.
     revision: gap("pull-revision", 1),
   };
 }

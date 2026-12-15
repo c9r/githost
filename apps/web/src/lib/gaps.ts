@@ -54,9 +54,11 @@ export const GAPS = {
   },
   "pull-revision": {
     missing:
-      "how many times a pull request's head was pushed (the gateway's revision)",
-    meanwhile: 'no "revision N" on a pull request row',
-    closes: "collab-port (a head-push count on Pulls.Stored)",
+      "the revision a review was of (ReviewVal), and a head push's revision in the feed's synchronize events",
+    meanwhile:
+      "a review reads as of revision 1 and a push in the feed names none; /pulls and Home rows say none until they read the pull's own (web-home)",
+    closes:
+      "collab-port (revision on Pulls.ReviewVal; the synchronize event's payload)",
   },
   "pull-queue": {
     missing:
