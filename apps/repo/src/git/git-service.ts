@@ -249,6 +249,8 @@ async function postReceive(
       refused: s.refused,
       bypass: s.bypass,
       scopes: s.scopes,
+      hooksRule: s.hooksRule,
+      admin: s.admin,
       outcome:
         engineAnswer === STALLED
           ? { kind: "stalled", error: PUSH_STALLED }
@@ -352,6 +354,7 @@ function outcomeOf(a: ReceiveAnswer): ReceiveOutcome {
     commits: a.commits,
     carriedBy: a.carried_by ?? null,
     sessions: a.sessions ?? [],
+    githost: a.hooks?.githost?.ref ?? null,
   };
 }
 
