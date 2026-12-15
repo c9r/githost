@@ -262,6 +262,8 @@ export interface AgentName {
   readonly id: number;
   readonly ownerId: number;
   readonly name: string;
+  /** Who made it: an agent, or the person its chain starts from (a display copy, for standIns). */
+  readonly makerId?: number | undefined;
 }
 
 /**
@@ -279,11 +281,11 @@ export async function putAgent(
   const [[row]] = await write(w, [
     statement<{ id: number; owner_id: number; name: string }[]>({
       sql:
-        "INSERT INTO agents (id, owner_id, name, name_lc, created_at) VALUES (?, ?, ?, ?, ?) " +
+        "INSERT INTO agents (id, owner_id, name, name_lc, created_at, maker_id) VALUES (?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (id) DO UPDATE SET owner_id = excluded.owner_id, name = excluded.name, " +
-        "name_lc = excluded.name_lc " +
+        "name_lc = excluded.name_lc, maker_id = COALESCE(excluded.maker_id, maker_id) " +
         "RETURNING id, owner_id, name",
-      params: [a.id, a.ownerId, a.name, lc(a.name), at],
+      params: [a.id, a.ownerId, a.name, lc(a.name), at, a.makerId ?? null],
     }),
   ]);
   if (row === undefined)
@@ -313,6 +315,8 @@ export async function retireAgent(
 export interface AgentMark {
   readonly revoked: boolean;
   readonly retired: boolean;
+  /** Who made it, as it stands then: an adoption or its maker's retirement changes it. */
+  readonly makerId?: number | undefined;
   /** The agent's clock at the mark: an older mark than the row's changes nothing. */
   readonly at: number;
 }
@@ -331,12 +335,13 @@ export async function markAgent(
   const [rows] = await write(w, [
     statement<{ id: number }[]>({
       sql:
-        "UPDATE agents SET revoked = ?, mark_at = ?, " +
+        "UPDATE agents SET revoked = ?, mark_at = ?, maker_id = COALESCE(?, maker_id), " +
         "retired_at = CASE WHEN ? = 1 THEN COALESCE(retired_at, ?) ELSE retired_at END " +
         "WHERE id = ? AND mark_at <= ? RETURNING id",
       params: [
         mark.revoked ? 1 : 0,
         mark.at,
+        mark.makerId ?? null,
         mark.retired ? 1 : 0,
         mark.at,
         id,

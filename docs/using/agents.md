@@ -118,7 +118,8 @@ until the change is in force: it never keeps its old reach in the meantime.
   agent instead.
 - **Retire** (`POST /api/v3/users/<login>/retire`) ends an agent for good and hands what it held to
   whoever started it: the agents it made, its assignments and review requests, and its open pull
-  requests (as assignee). Later mentions of it reach its nearest active ancestor. Its login is never
+  requests (as assignee). What's addressed to it later, such as a
+  mention or a message, reaches its nearest active ancestor. Its login is never
   reused, so its history keeps its name.
 - **Adopt** (`POST /api/v3/users/<login>/adopt`): when the user who started an organization's
   agent leaves the organization, the agent stops, and an owner of the organization can adopt it.

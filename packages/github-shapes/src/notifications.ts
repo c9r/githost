@@ -240,6 +240,8 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
     repository: null,
     people: s.people,
   });
+  const retired =
+    t.retiredMentionId === null ? undefined : s.people(t.retiredMentionId);
   return {
     thread: String(t.threadId),
     reason: t.reason,
@@ -257,6 +259,10 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
       words === ""
         ? t.reason.replace(/_/g, " ")
         : words + (by.length === 0 ? "" : " by " + by.join(", ")),
+    /** Meant for this agent, retired since: you're its nearest active ancestor. */
+    ...(retired === undefined
+      ? {}
+      : { retired_mention: { login: retired.login } }),
     /** How its commenter asked to be heard: `now`, or `send`, at the agent's next pause. */
     ...(t.reach === null ? {} : { reach: t.reach }),
     ...(t.watch === null

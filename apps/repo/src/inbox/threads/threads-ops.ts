@@ -13,7 +13,6 @@ import {
   isObject,
   isStr,
 } from "../../tenant/tenant-parse.ts";
-import type { Principal as ClaimsPrincipal } from "@githost/lib/claims";
 import { agentPage } from "../../provenance/session.ts";
 import type * as Ctx from "../inbox-context.ts";
 import { isSubjectType } from "../inbox-json.ts";
@@ -53,6 +52,8 @@ function deliverIn(
   t: number,
 ): void {
   const sql = context.sql;
+  // A retired agent keeps nothing: what was addressed to it has gone on (heir-ops.ts).
+  if (context.entity.retiredAt !== null) return;
   // One push can match several of one principal's watches: each is its own delivery of the event.
   const d =
     delivery.watch === null
@@ -142,7 +143,7 @@ const topOf = (chain: readonly number[] | undefined): number | undefined =>
  */
 async function requireMessageable(
   context: Ctx.Context,
-  sender: ClaimsPrincipal,
+  sender: Inbox.Sender,
 ): Promise<void> {
   const ends = await messageEnds(
     reads(context.env.directory),
@@ -188,8 +189,10 @@ const noOne = (): never => {
  */
 function message(
   context: Ctx.Context,
-  sender: ClaimsPrincipal,
+  sender: Inbox.Sender,
   m: Inbox.MessageBody,
+  /** The retired agent it was sent to; null for one sent here. */
+  meantFor: number | null = null,
 ): Inbox.MessageAnswer {
   if (sender.id === context.entity.accountId)
     throw new HttpError({
@@ -218,7 +221,7 @@ function message(
       kind: sender.kind === "agent" ? "Bot" : "User",
       ownerId: sender.owner,
     },
-    retiredMentionId: null,
+    retiredMentionId: meantFor,
     watch: null,
     state: { v: 1, now: { message: m.text }, was: { message: "" } },
     look: false,
@@ -270,6 +273,7 @@ function readKeys(
 }
 
 export {
+  noOne,
   deliver,
   deliverIn,
   message,

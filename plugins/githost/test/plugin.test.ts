@@ -136,6 +136,7 @@ void describe("the message", () => {
     },
     message: undefined,
     reach: undefined,
+    meantFor: undefined,
   };
 
   /** githost's line for a message (notify-core's Inbox): the sender, the text whole. */
@@ -218,6 +219,31 @@ void describe("the message", () => {
     );
     assert.equal(from, "- Message from maya (your person):");
     assert.equal(text, "  > Look at #4.");
+  });
+
+  void test("what was meant for a retired agent says whose it was", () => {
+    const meant = { retired_mention: { login: "acme/wren" } };
+    const d = parseDelivery({
+      delivery: {
+        id: "m3",
+        lease_s: 120,
+        more: 0,
+        lines: [
+          { ...said("maya", "user", "Is it in?"), ...meant },
+          { ...line, message: undefined, ...meant },
+        ],
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    const [, from, , subject] = render(d).split("\n");
+    assert.equal(
+      from,
+      "- Message from maya (your person) (meant for acme/wren, now retired, so it comes to you):",
+    );
+    assert.match(
+      subject ?? "",
+      /\(meant for acme\/wren, now retired, so it comes to you\)\. Read: /,
+    );
   });
 
   void test("a message line without its sender or text is counted, not guessed at", () => {

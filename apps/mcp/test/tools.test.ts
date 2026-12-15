@@ -2258,6 +2258,20 @@ describe("send", () => {
         { to: "nobody", status: 404, error: "no such account" },
       ],
     });
+    // A retired agent's went to who stands in for it, and the answer says who.
+    const passed = fakeWorld({
+      inbox: () => ({
+        status: 201,
+        body: { messageId: "m-9", to: { id: 101, login: "mona" } },
+      }),
+    });
+    const on = await callTool(passed, passed.accounts.agent.token, "send", {
+      to: "mona/scout",
+      text: "hi",
+    });
+    expect(at(on.body, "result", "structuredContent", "sent")).toEqual([
+      { to: "mona", id: "m-9", retired: "mona/scout" },
+    ]);
     const many = await callTool(w, w.accounts.agent.token, "send", {
       to: ["a", "b", "c", "d", "e", "f"],
       text: "hi",

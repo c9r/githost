@@ -134,6 +134,10 @@ interface Fake {
   grantVersion: number;
   /** The agent's grant at its home; null for one with no limits. */
   grant: Reach.AgentGrant | null;
+  /** Who stands in for each retired agent. */
+  heirs: Map<number, number>;
+  /** The forwarded call that fails, once. */
+  forwardFails: boolean;
   /** Outside calls made, by port. */
   calls: string[];
 }
@@ -152,6 +156,8 @@ const freshFake = (): Fake => ({
   standing: new Map(),
   grantVersion: AGENT_GRANT,
   grant: null,
+  heirs: new Map(),
+  forwardFails: false,
   calls: [],
 });
 
@@ -171,6 +177,33 @@ const ports: Ctx.Ports = {
       fake.calls.push("wake");
       if (fake.wakeThrows) throw new Error("the wake queue is down");
       fake.wakes.push(message);
+    },
+  },
+  heir: {
+    async of(accountId) {
+      fake.calls.push("heir");
+      const id = fake.heirs.get(accountId);
+      return id === undefined ? null : { id, login: LOGINS.person };
+    },
+    async deliver(accountId, body) {
+      fake.calls.push("forward");
+      if (fake.forwardFails) {
+        fake.forwardFails = false;
+        throw new Error("the heir's Inbox is down");
+      }
+      await InboxClient.forwardDeliveries(
+        await forwardAccess("i" + String(accountId)),
+        { accountId },
+        body,
+      );
+    },
+    async message(accountId, body) {
+      fake.calls.push("forward");
+      return InboxClient.forwardMessage(
+        await forwardAccess("i" + String(accountId)),
+        { accountId },
+        body,
+      );
     },
   },
   tenant: {
@@ -204,6 +237,14 @@ const ports: Ctx.Ports = {
     },
   },
 };
+
+/** repo's claim on another Inbox's forwarded routes, as the port signs it. */
+async function forwardAccess(name: string): Promise<Inbox.DomainAccess> {
+  return {
+    InboxDomain: { getByName: () => stubOf(name) },
+    token: (await sealFor(repoSvc("forward"))) ?? "",
+  };
+}
 
 const inboxName = (as: Account): string => "i" + String(A[as]);
 const stubOf = (name: string): DurableObjectStub =>
@@ -2399,6 +2440,163 @@ describe("what a credential's permissions show", () => {
     await deliver(name, delivery(2, { event: "w2" }));
     await settle(name, 5 * 60_000);
     expect(fake.wakes).toMatchObject([{ kind: "wake", agentId: A.agent }]);
+  });
+});
+
+describe("a retired agent", () => {
+  beforeEach(async () => {
+    fake = freshFake();
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'helper', 'helper')",
+      )
+      .bind(A.agent, A.person)
+      .run();
+  });
+
+  /** The agent's Inbox, retired, and its person's, who stands in for it. */
+  async function retired(): Promise<{
+    readonly gone: string;
+    readonly heir: string;
+  }> {
+    const heir = await fresh("person");
+    const gone = await fresh("agent");
+    fake.heirs.set(A.agent, A.person);
+    await ok(gone, "PUT", "/retired", auth("retire"), { at: 5 });
+    return { gone, heir };
+  }
+
+  it("has what's addressed to it passed on, saying whom it was meant for, and nothing else", async () => {
+    const { gone, heir } = await retired();
+    await deliver(gone, delivery(1, { event: "r1" }));
+    await deliver(
+      gone,
+      delivery(2, { event: "r2", reason: "assign", admin: true }),
+    );
+    // What it followed, its own look, and what its heir did themselves stay behind.
+    await deliver(gone, delivery(3, { event: "r3", reason: "comment" }));
+    await deliver(gone, delivery(4, { event: "r4", look: true }));
+    await deliver(
+      gone,
+      delivery(5, {
+        event: "r5",
+        actor: { accountId: A.person, kind: "User", ownerId: null },
+      }),
+    );
+    // Sent again: heard once.
+    await deliver(gone, delivery(1, { event: "r1" }));
+    await settle(heir);
+    const got = await threadsOf(heir, "person");
+    expect(
+      got.threads
+        .map((t) => [t.subject.title, t.reason, t.retiredMentionId].join(" "))
+        .toSorted(),
+    ).toEqual([
+      "Issue 1 mention " + String(A.agent),
+      "Issue 2 assign " + String(A.agent),
+    ]);
+    const kept = await runInDurableObject(
+      stubOf(gone),
+      (_d: InboxDomain, state) =>
+        state.storage.sql
+          .exec<{ n: number }>("SELECT COUNT(*) AS n FROM slots")
+          .one().n,
+    );
+    expect(kept).toBe(0);
+  });
+
+  it("passes nothing on where its heir can't read", async () => {
+    const { gone, heir } = await retired();
+    fake.readable.set(778, false);
+    await deliver(
+      gone,
+      delivery(1, {
+        event: "x1",
+        repo: { ...personRepo, repoId: 778, visibility: "private" },
+      }),
+    );
+    await settle(heir);
+    expect((await threadsOf(heir, "person")).threads).toEqual([]);
+  });
+
+  it("acks a repository's batch only once it's passed on, in two calls", async () => {
+    const { gone, heir } = await retired();
+    const batch = {
+      stream: { kind: "repo", id: REPOS.personRepo, epoch: 0 },
+      events: [1, 2].map((seq) => ({
+        seq,
+        at: seq,
+        type: "inbox/delivery",
+        delivery: delivery(seq, { event: "b" + String(seq) }),
+      })),
+    };
+    const send = () =>
+      call(gone, "POST", "/replication/deliver", repoSvc("replication"), batch);
+    fake.forwardFails = true;
+    const failed = await send();
+    expect(failed.status).toBe(500);
+    await failed.text();
+    fake.calls = [];
+    const sent = await send();
+    expect(await sent.json()).toEqual({ acked: 2, refused: [] });
+    expect(fake.calls).toEqual(["heir", "forward"]);
+    // Acked: a resend asks nothing.
+    const again = await send();
+    expect(await again.json()).toEqual({ acked: 2, refused: [] });
+    expect(fake.calls).toEqual(["heir", "forward"]);
+    await settle(heir);
+    expect((await threadsOf(heir, "person")).threads).toHaveLength(2);
+  });
+
+  it("has a message passed on, and its sender told to whom", async () => {
+    const { gone, heir } = await retired();
+    const other = A.agent + 1;
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...principal("agent"),
+        id: other,
+        login: LOGINS.person + "/other",
+        chain: [A.person],
+      },
+    });
+    const send = async (name: string, token: string): Promise<Response> =>
+      stubOf(name).fetch("https://inbox.local/messages", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ text: "The build is green.", repoId: null }),
+      });
+    const sent = await send(gone, seal);
+    expect(sent.status).toBe(201);
+    expect(await sent.json()).toMatchObject({
+      to: { id: A.person, login: LOGINS.person },
+    });
+    await settle(heir);
+    expect((await threadsOf(heir, "person")).threads).toMatchObject([
+      {
+        reason: "message",
+        text: "The build is green.",
+        actor: { accountId: other },
+        retiredMentionId: A.agent,
+      },
+    ]);
+    // Whoever stands in for it is told so, a stranger that there's no one, and so is anyone once no
+    // one stands in.
+    const own = await send(gone, (await sealFor(as("person"))) ?? "");
+    expect(own.status).toBe(422);
+    await own.text();
+    const stranger = await send(gone, (await sealFor(as("stranger"))) ?? "");
+    expect(stranger.status).toBe(404);
+    await stranger.text();
+    fake.heirs.clear();
+    const none = await send(gone, seal);
+    expect(none.status).toBe(404);
+    await none.text();
   });
 });
 

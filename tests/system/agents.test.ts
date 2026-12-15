@@ -540,6 +540,35 @@ void describe("an agent makes, runs and retires another", () => {
     const left = await settled(orgLead, ORG + "/lead");
     strictEqual(field(left, "allotted_usd"), 0, JSON.stringify(left));
     strictEqual(field(left, "headroom_usd"), 5);
+    // What's sent to it now reaches whoever made it, and the sender hears who.
+    const until = Date.now() + 20_000;
+    let sent: unknown;
+    do {
+      await new Promise((r) => setTimeout(r, 250));
+      const answer = await tool(person, "send", {
+        to: ORG + "/worker",
+        text: "Is the launch planned?",
+      });
+      sent = list(answer, "sent")[0];
+    } while (field(sent, "retired") === undefined && Date.now() < until);
+    strictEqual(field(sent, "retired"), ORG + "/worker", JSON.stringify(sent));
+    strictEqual(field(sent, "to"), ORG + "/lead");
+    let heard: unknown;
+    do {
+      await new Promise((r) => setTimeout(r, 250));
+      heard = await tool(orgLead, "take_delivery", {});
+    } while (
+      !JSON.stringify(heard).includes("Is the launch planned?") &&
+      Date.now() < until
+    );
+    const line = list(field(heard, "delivery"), "lines").find(
+      (l) => field(l, "reason") === "message",
+    );
+    strictEqual(
+      field(line, "retired_mention", "login"),
+      ORG + "/worker",
+      JSON.stringify(heard),
+    );
   });
 
   void it("left no error in the serve's log, and kept every subrequest bound", async (t) => {

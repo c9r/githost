@@ -226,9 +226,14 @@ administrator may retire it (a session or a full-access token; anyone else: `403
     is removed and nobody is added;
   - the creator gets one notice: "<agent> was retired: N open items were handed to you", and "M
     items in repositories you can't reach were left unassigned", naming none of them.
-- **Later @mentions** of a retired agent notify its nearest active ancestor (up its chain, past
-  any retired or revoked ones) instead, with reason `mention` and `retired_mention: {"login"}` on
-  the thread.
+- **What's addressed to it later** (a mention, an assignment in an issue file, a review request, a
+  decision it asked for, a message) goes to its nearest active ancestor instead: up its chain, past
+  any retired or revoked ones, to the person it starts from. The reason stays what it was, and
+  `retired_mention: {"login"}` on the thread says whom it was meant for. The ancestor is told only
+  what it can read itself. What the agent merely followed, its watches included, ends with it. A
+  message's sender is told who has it (`retired` in the answer); a comment or an issue that mentions
+  a retired agent says so to whoever wrote it through MCP. Anything the agent hadn't heard when it
+  was retired isn't passed on.
 - An org's agent from before V2 has no creator: what it held goes to the user retiring it.
 
 ## Agents and activity

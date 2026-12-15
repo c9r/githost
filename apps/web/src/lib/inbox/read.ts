@@ -182,7 +182,7 @@ export interface Sender {
 
 /**
  * Send `text` to `to` as a message to their Inbox. 404 when the directory hasn't the name (an
- * account gone, an agent retired); the Inbox refuses someone the viewer may not message.
+ * account gone); the Inbox refuses someone the viewer may not message, and passes a retired agent's on.
  */
 export async function message(
   s: Services,
@@ -192,7 +192,9 @@ export async function message(
   const dir = await s.directory();
   s.budget.spend("directory account by login");
   const accountId = to.login.includes("/")
-    ? (await agentsByLogins(dir, [to.login])).get(to.login.toLowerCase())?.id
+    ? (await agentsByLogins(dir, [to.login], "retired-too")).get(
+        to.login.toLowerCase(),
+      )?.id
     : (await accountByLogin(dir, to.login))?.id;
   if (accountId === undefined)
     throw new HttpError({

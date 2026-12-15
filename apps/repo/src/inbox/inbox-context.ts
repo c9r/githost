@@ -7,6 +7,7 @@ import type {
   SqlStorage,
 } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare.ts";
+import type { StandIn } from "@githost/directory/read";
 import type { OpenedClaims } from "@githost/lib/claims";
 import type * as Reach from "../tenant/reach/reach.ts";
 import type * as Inbox from "./inbox.ts";
@@ -62,6 +63,17 @@ interface InboxTenantPort {
   standing(orgId: number, personId: number): Promise<"owner" | "member" | null>;
 }
 
+/** Who stands in for a retired agent, and their Inbox: one subrequest each. */
+interface HeirPort {
+  /** The directory's answer (standIns): the nearest active ancestor, or the person above; or null. */
+  of(accountId: number): Promise<StandIn | null>;
+  deliver(accountId: number, body: Inbox.ForwardedDeliveries): Promise<void>;
+  message(
+    accountId: number,
+    body: Inbox.ForwardedMessage,
+  ): Promise<Inbox.MessageAnswer>;
+}
+
 /** What the Inbox reaches outside its storage. The Worker wires the real ones; tests give fakes. */
 interface InboxPorts {
   /** The clock every time the Domain writes comes from. */
@@ -69,6 +81,7 @@ interface InboxPorts {
   readonly push: PushPort;
   readonly wake: WakePort;
   readonly tenant: InboxTenantPort;
+  readonly heir: HeirPort;
 }
 
 /** The Domain's state for one invocation: what every aspect's ops read and write. */
@@ -94,6 +107,7 @@ interface InboxContextAccess {
 }
 
 export type {
+  HeirPort,
   InboxContext as Context,
   InboxContextAccess as ContextAccess,
   InboxPorts as Ports,

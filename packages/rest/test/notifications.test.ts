@@ -203,6 +203,30 @@ void describe("takeDelivery", () => {
     assert.deepEqual(some, { delivery: null, withheld: ["issues"] });
   });
 
+  void it("names the retired agent a line was meant for", async () => {
+    const { deps } = world(mona);
+    const { delivery } = await namedDelivery(deps, {
+      delivery: {
+        deliveryId: DELIVERY,
+        threads: [
+          {
+            ...MESSAGE_THREAD,
+            retiredMentionId: MESSAGE_THREAD.actor?.accountId ?? 0,
+          },
+          MESSAGE_THREAD,
+        ],
+        more: 0,
+        leaseUntil: 0,
+      },
+    });
+    assert.deepEqual(
+      delivery?.lines.map((l) =>
+        "retired_mention" in l ? l.retired_mention.login : null,
+      ),
+      ["mona/helper", null],
+    );
+  });
+
   void it("acks a delivery by the id it gave", async () => {
     const { deps, inboxCalls } = world(mona);
     const { delivery } = await takeDelivery(deps, 0);

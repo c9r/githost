@@ -137,7 +137,8 @@ function idsOf(
 /**
  * Who a text @mentions, as ids, from the logins rest's bodies link (bodies.ts candidates). An
  * `owner/name` is that owned agent. A bare `@name` is the repository owner's agent of that name
- * when there is one, as the engine links it, else the person. Unknown names mention no one.
+ * when there is one, as the engine links it, else the person. A retired agent is
+ * named where no one live is: its Inbox passes the mention on. Unknown names mention no one.
  */
 function mentionIds(
   names: WriteNames,
@@ -149,12 +150,48 @@ function mentionIds(
   for (const login of mentionLogins(text, full)) {
     const key = login.toLowerCase();
     const id = key.includes("/")
-      ? names.agents.get(key)?.id
-      : (names.agents.get(owner + "/" + key)?.id ??
-        names.accounts.get(key)?.id);
+      ? (names.agents.get(key) ?? names.retired.get(key))?.id
+      : (
+          names.agents.get(owner + "/" + key) ??
+          names.accounts.get(key) ??
+          names.retired.get(owner + "/" + key)
+        )?.id;
     if (id !== undefined) ids.add(id);
   }
   return [...ids];
+}
+
+/**
+ * What a write's answer says of the retired agents its text mentions: who they are, and that
+ * someone else hears it. Not who: that's for whoever may see the agent's chain. Nothing when there
+ * are none.
+ */
+function retiredIn(
+  names: WriteNames,
+  text: string | undefined,
+  full: string,
+): {
+  readonly fields: { readonly retired?: readonly string[] };
+  readonly words: string;
+} {
+  const ids = new Set(mentionIds(names, text, full));
+  const retired = [
+    ...new Set(
+      [...names.retired.values()]
+        .filter((g) => ids.has(g.id))
+        .map((g) => g.login),
+    ),
+  ];
+  return retired.length === 0
+    ? { fields: {}, words: "" }
+    : {
+        fields: { retired },
+        words:
+          " (" +
+          retired.join(", ") +
+          (retired.length === 1 ? " is" : " are") +
+          " retired: the nearest active agent or person above hears it)",
+      };
 }
 
 /** The logins a text might mention, for the directory batch: rest's candidates. */
@@ -235,6 +272,7 @@ export {
   loginOf,
   mentionIds,
   mentionLogins,
+  retiredIn,
   pageOf,
   positive,
   repoName,
