@@ -18,6 +18,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -105,6 +106,23 @@ const jobTokenKeys = JSON.stringify([
 // in the state directory, so a device subscribed before a restart stays subscribed.
 const vapidKeys =
   env("GITHOST_VAPID_KEYS") ?? (await vapidKeysIn(join(state, "vapid.json")));
+/** The text kept in `file`, made by `make` the first time. */
+function keptIn(file: string, make: () => string): string {
+  if (existsSync(file)) return readFileSync(file, "utf8").trim();
+  const made = make();
+  writeFileSync(file, made + "\n", { mode: 0o600 });
+  return made;
+}
+// CI secrets' keys (apps/gateway/src/ci/at-rest.ts): kept in the state directory, so a secret
+// stored before a restart still opens after it.
+const ciSecretsKeys = keptIn(join(state, "ci-secrets-keys.json"), () =>
+  JSON.stringify([
+    {
+      kid: randomBytes(4).toString("hex"),
+      key: randomBytes(32).toString("base64"),
+    },
+  ]),
+);
 const log = (s: string) => process.stderr.write(`[serve] ${s}\n`);
 const children: ChildProcess[] = [];
 
@@ -435,6 +453,7 @@ function gatewayText(): Record<string, string> {
     ["ACCEPTANCE_TOKEN", token],
     ["INTERNAL_SECRET", secret],
     ["JOB_TOKEN_KEYS", jobTokenKeys],
+    ["CI_SECRETS_KEYS", ciSecretsKeys],
     ["ENGINE_URL", `http://${engineAddr}`],
     ["RUNNER_URL", runnerUrl ?? ""],
     ["RUN_ID", runId],

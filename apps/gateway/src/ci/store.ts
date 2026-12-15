@@ -54,6 +54,7 @@ import * as Uploads from "../repo/uploads";
 import { headChecksChanged } from "../pulls/store";
 import { approveRun, askRunApproval } from "../repo/decisions";
 import { b64, newKeyPair, sealOpen, unb64 } from "./sealed";
+import { atRest, openPlainOnly, type AtRest } from "./at-rest";
 import {
   RUNNER_APP_ID,
   type Base,
@@ -1231,7 +1232,8 @@ export class CiStore {
     // Variables aren't secret: every run gets them, a fork's too (as on GitHub), unmasked.
     return {
       ...out,
-      secrets: this.fromFork(out.runId) ? {} : this.secretValues(),
+      // As stored: ciOpRaw opens them (at-rest.ts), outside the transaction.
+      secrets: this.fromFork(out.runId) ? {} : this.storedSecrets(),
     };
   }
 
@@ -2222,8 +2224,9 @@ export class CiStore {
   }
 
   // ---- secrets (write-only: values leave only in the runner's /runs reply) ----
+  // Stored encrypted (at-rest.ts): these methods see only the stored form; ciOpRaw seals and opens.
 
-  private secretValues(): Record<string, string> {
+  private storedSecrets(): Record<string, string> {
     const out: Record<string, string> = {};
     for (const s of this.sql.exec<{ name: string; value: string }>(
       "SELECT name, value FROM ci_secrets ORDER BY name LIMIT ?",
@@ -2254,42 +2257,69 @@ export class CiStore {
       .toArray()[0];
     return s !== undefined ? secretShape(s) : err(404, "secret not found");
   }
-  /** The repository's sealed-box key (GitHub's `actions/secrets/public-key`), made on first use. */
-  publicKey(): { key_id: string; key: string } {
-    let id = this.meta("secrets_key_id");
-    if (id === undefined) {
-      const kp = newKeyPair();
-      id = String(
+  /**
+   * The repository's sealed-box key (GitHub's `actions/secrets/public-key`): its id, public key, and
+   * private key as stored (encrypted, at-rest.ts); undefined before the first use.
+   */
+  keyPair(): { id: string; pk: string; skStored: string } | undefined {
+    const id = this.meta("secrets_key_id");
+    const pk = this.meta("secrets_pk");
+    const sk = this.meta("secrets_sk");
+    return id !== undefined && pk !== undefined && sk !== undefined
+      ? { id, pk, skStored: sk }
+      : undefined;
+  }
+
+  /**
+   * Keep a new key pair (the private key already sealed), unless another was kept meanwhile:
+   * when there was none, or it is still `replacing` (one whose private key doesn't open here).
+   */
+  setKeyPair(
+    pk: string,
+    skStored: string,
+    replacing?: string,
+  ): { key_id: string; key: string } {
+    return this.tx(() => {
+      const had = this.keyPair();
+      if (had !== undefined && had.skStored !== replacing)
+        return { key_id: had.id, key: had.pk };
+      const id = String(
         crypto
           .getRandomValues(new Uint32Array(2))
           .reduce((a, x) => a * 2 ** 32 + x, 0) % 1e16,
       ).padStart(16, "1");
-      this.tx(() => {
-        this.setMeta("secrets_pk", b64(kp.publicKey));
-        this.setMeta("secrets_sk", b64(kp.secretKey));
-        this.setMeta("secrets_key_id", id!);
-      });
-    }
-    return { key_id: id, key: this.meta("secrets_pk")! };
+      this.setMeta("secrets_pk", pk);
+      this.setMeta("secrets_sk", skStored);
+      this.setMeta("secrets_key_id", id);
+      return { key_id: id, key: pk };
+    });
   }
 
-  /** Open a value sealed to this repository's public key; a CiError if it wasn't. */
-  openSealed(encrypted: string, keyId: string): string | CiError {
-    const id = this.meta("secrets_key_id");
-    if (id === undefined || keyId !== id)
+  /** Store the private key sealed again (another key, or plain before), if it's still `from`. */
+  resealKey(from: string, to: string): void {
+    this.sql.exec(
+      "UPDATE ci_meta SET v = ? WHERE k = 'secrets_sk' AND v = ?",
+      to,
+      from,
+    );
+  }
+
+  /** Open a value sealed to this repository's public key with its private key `sk`; a CiError if it wasn't. */
+  openSealed(
+    encrypted: string,
+    keyId: string,
+    pair: { id: string; pk: string },
+    sk: Uint8Array,
+  ): string | CiError {
+    if (keyId !== pair.id)
       return err(
         422,
         "key_id is not this repository's current public key; fetch actions/secrets/public-key",
       );
     const c = unb64(encrypted);
+    const pk = unb64(pair.pk);
     const m =
-      c !== undefined
-        ? sealOpen(
-            c,
-            unb64(this.meta("secrets_pk")!)!,
-            unb64(this.meta("secrets_sk")!)!,
-          )
-        : undefined;
+      c !== undefined && pk !== undefined ? sealOpen(c, pk, sk) : undefined;
     if (m === undefined)
       return err(
         422,
@@ -2304,10 +2334,16 @@ export class CiStore {
     }
   }
 
-  putSecret(name: string, value: string) {
+  /** A secret's value checked before it is sealed; a CiError if it can't be one. */
+  checkSecret(value: string): CiError | undefined {
+    return new TextEncoder().encode(value).length > MAX_SECRET_BYTES
+      ? err(422, `a secret is at most ${MAX_SECRET_BYTES} bytes`)
+      : undefined;
+  }
+
+  /** Keep `stored` (the value sealed, at-rest.ts) as secret `name`. */
+  putSecret(name: string, stored: string) {
     const now = Date.now();
-    if (new TextEncoder().encode(value).length > MAX_SECRET_BYTES)
-      return err(422, `a secret is at most ${MAX_SECRET_BYTES} bytes`);
     return this.tx(() => {
       const had =
         this.sql.exec("SELECT 1 FROM ci_secrets WHERE name = ?", name).toArray()
@@ -2322,12 +2358,21 @@ export class CiStore {
       this.sql.exec(
         "INSERT INTO ci_secrets (name, value, created_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
         name,
-        value,
+        stored,
         now,
         now,
       );
       return { created: !had };
     });
+  }
+  /** Store a secret sealed again (another key, or plain before), if it's still `from`. */
+  resealSecret(name: string, from: string, to: string): void {
+    this.sql.exec(
+      "UPDATE ci_secrets SET value = ? WHERE name = ? AND value = ?",
+      to,
+      name,
+      from,
+    );
   }
   deleteSecret(name: string) {
     return {
@@ -3644,6 +3689,98 @@ async function withArchive<T>(s: CiStore, id: number, out: T): Promise<T> {
   return out;
 }
 
+// ---- secrets at rest (at-rest.ts): sealed and opened here, outside the store's transactions ----
+
+const NO_KEYS = err(
+  503,
+  "this instance has no CI_SECRETS_KEYS, so it can't keep secrets (docs/selfhost/deploy.md)",
+);
+
+/** Open the stored secrets a run gets; one that doesn't open is left out (and logged). */
+async function openSecrets(
+  s: CiStore,
+  stored: Record<string, string>,
+): Promise<Record<string, string>> {
+  const names = Object.keys(stored);
+  if (names.length === 0) return {};
+  const at = await atRest(s.env, s.key);
+  const out: Record<string, string> = {};
+  for (const name of names) {
+    const v = stored[name] ?? "";
+    const o = await openStored(at, name, v);
+    if (o === undefined) {
+      console.error(
+        `ci: secret ${name} of ${s.key} doesn't open with CI_SECRETS_KEYS`,
+      );
+      continue;
+    }
+    out[name] = o.text;
+    if (o.stale && at !== undefined)
+      s.resealSecret(name, v, await at.seal(name, o.text));
+  }
+  return out;
+}
+
+const openStored = (at: AtRest | undefined, name: string, stored: string) =>
+  at !== undefined ? at.open(name, stored) : openPlainOnly(stored);
+
+/** The name the private key is sealed under: no secret can have it (names are [A-Z0-9_]). */
+const SK_NAME = "secrets_sk";
+
+/**
+ * The repository's public key, made on first use. A kept pair whose private key doesn't open here
+ * is replaced: one a restore brought from another repository (bound to that one), or one under a
+ * key no longer listed. Values sealed to the old key are refused (key_id), so clients fetch this.
+ */
+async function publicKey(s: CiStore): Promise<Json> {
+  const at = await atRest(s.env, s.key);
+  const had = s.keyPair();
+  if (
+    had !== undefined &&
+    (await openStored(at, SK_NAME, had.skStored)) !== undefined
+  )
+    return { key_id: had.id, key: had.pk };
+  if (at === undefined) return NO_KEYS;
+  const kp = newKeyPair();
+  return s.setKeyPair(
+    b64(kp.publicKey),
+    await at.seal(SK_NAME, b64(kp.secretKey)),
+    had?.skStored,
+  );
+}
+
+async function putSecret(
+  s: CiStore,
+  args: Record<string, unknown>,
+): Promise<Json> {
+  const name = String(args.name);
+  const at = await atRest(s.env, s.key);
+  if (at === undefined) return NO_KEYS;
+  let value: string;
+  if (typeof args.encrypted === "string") {
+    const pair = s.keyPair();
+    if (pair === undefined)
+      return err(
+        422,
+        "key_id is not this repository's current public key; fetch actions/secrets/public-key",
+      );
+    const sk = await at.open(SK_NAME, pair.skStored);
+    const bytes = sk !== undefined ? unb64(sk.text) : undefined;
+    if (sk === undefined || bytes === undefined)
+      return err(
+        503,
+        "this repository's secrets key doesn't open with CI_SECRETS_KEYS",
+      );
+    if (sk.stale) s.resealKey(pair.skStored, await at.seal(SK_NAME, sk.text));
+    const v = s.openSealed(args.encrypted, text(args.keyId), pair, bytes);
+    if (isErr(v)) return v;
+    value = v;
+  } else value = String(args.value);
+  const bad = s.checkSecret(value);
+  if (bad !== undefined) return bad;
+  return s.putSecret(name, await at.seal(name, value));
+}
+
 async function ciOpRaw(
   storage: DurableObjectStorage,
   env: Env,
@@ -3656,8 +3793,9 @@ async function ciOpRaw(
   switch (op) {
     case "register": {
       const out = s.register(args as never);
-      if (!isErr(out)) await s.armWatchdog();
-      return out;
+      if (isErr(out)) return out;
+      await s.armWatchdog();
+      return { ...out, secrets: await openSecrets(s, out.secrets) };
     }
     case "jobUpdate": {
       const out = s.jobUpdate(n("id"), args.update as never);
@@ -3755,14 +3893,9 @@ async function ciOpRaw(
     case "getSecret":
       return s.getSecret(String(args.name));
     case "publicKey":
-      return s.publicKey();
-    case "putSecret": {
-      const v =
-        typeof args.encrypted === "string"
-          ? s.openSealed(args.encrypted, text(args.keyId))
-          : String(args.value);
-      return isErr(v) ? v : s.putSecret(String(args.name), v);
-    }
+      return await publicKey(s);
+    case "putSecret":
+      return await putSecret(s, args);
     case "runLogs":
       return s.runLogs(n("id"), n("max"));
     case "deleteSecret":

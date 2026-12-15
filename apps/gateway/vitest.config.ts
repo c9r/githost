@@ -57,6 +57,9 @@ export default defineConfig({
           JOB_TOKEN_KEYS: JSON.stringify([
             { kid: "t1", key: btoa("k".repeat(32)) },
           ]),
+          CI_SECRETS_KEYS: JSON.stringify([
+            { kid: "t1", key: btoa("c".repeat(32)) },
+          ]),
           GITHOST_SCALE: process.env.GITHOST_SCALE ?? "",
           // A fixed VAPID pair for tests only (scripts/vapid-keys.ts makes real ones).
           VAPID_KEYS: JSON.stringify({

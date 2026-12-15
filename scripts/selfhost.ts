@@ -163,13 +163,18 @@ const GENERATED: Record<string, () => string> = {
   AUTH_SECRET: () => randomBytes(32).toString("base64"),
   JOB_TOKEN_KEYS: () =>
     JSON.stringify([{ kid: "k1", key: randomBytes(32).toString("base64") }]),
+  // CI secrets are stored under it (apps/gateway/src/ci/at-rest.ts): made once, and never
+  // replaced by --rotate, which would make every stored secret unreadable. To rotate, put a new
+  // key first and keep the old one (docs/selfhost/deploy.md).
+  CI_SECRETS_KEYS: () =>
+    JSON.stringify([{ kid: "k1", key: randomBytes(32).toString("base64") }]),
   // Web Push's key pair (docs/selfhost/push.md): made once, kept forever; a new one unsubscribes every device.
   VAPID_KEYS: () => JSON.stringify(vapidKeysSync()),
 };
 
 /** What --rotate can replace: the generated secrets, the claim and the acceptance token. */
 const ROTATABLE = [
-  ...Object.keys(GENERATED),
+  ...Object.keys(GENERATED).filter((k) => k !== "CI_SECRETS_KEYS"),
   "ADMIN_CLAIM",
   "ACCEPTANCE_TOKEN",
 ];
