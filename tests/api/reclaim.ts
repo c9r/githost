@@ -206,6 +206,11 @@ async function main() {
       body: { at: new Date(Date.now() - 20 * 60_000).toISOString() },
     });
   const realClock = () => ok("PUT", "/api/dev/clock", { body: { at: null } });
+  /** 20 minutes ahead: garbage stamped on the real clock is past PACK_GRACE_MS (15 minutes). */
+  const ahead = () =>
+    ok("PUT", "/api/dev/clock", {
+      body: { at: new Date(Date.now() + 20 * 60_000).toISOString() },
+    });
   /**
    * Push away with the clock 91 days behind, then come back to 20 minutes behind: a kept tip
    * (refs/archive/, ARCHITECTURE.md "Kept tips") is then past the 90-day restore window, so the
@@ -578,8 +583,25 @@ async function main() {
         await until("both kept tips expired", async () =>
           (await kept()).length === 0 ? true : null,
         );
-        await behind();
-        await reclaimed(name, pack);
+        // The expiry's cutoff is the gateway's clock, so it runs on the real one, and the rewrite
+        // may follow before any step here could move the clock behind: its garbage is stamped
+        // now. Once the rewrite is in, the clock moves past the grace, then back.
+        await until(
+          `the rewrite of ${pack}`,
+          async () => !(await net(name)).packs.includes(pack),
+        );
+        await ahead();
+        try {
+          const key = (await net(name)).key;
+          await until(
+            `${pack} gone from R2`,
+            async () =>
+              (await net(name)).garbage.length === 0 &&
+              !(await r2(`packs/${key}/`)).includes(`packs/${pack}`),
+          );
+        } finally {
+          await realClock();
+        }
         const packsAfter = (await net(name)).packs.length;
         expect(
           packsAfter < packsBefore + 1,
