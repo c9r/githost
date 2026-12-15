@@ -522,27 +522,35 @@ function applyReceive(
         ),
       );
     // Each update goes through the one recorder, which feeds the payer's Tenant (the push feed) and
-    // notify; RefsOps.apply set pushed_at and sent the repository's facts.
+    // notify; RefsOps.apply set pushed_at and sent the repository's facts. What one push fans out
+    // to is bounded (pushFanout): a push of many tags records none for its tags, and past the
+    // first MAX_PUSH_WORKFLOWS refs the events start no workflow runs.
+    const fanout = pushFanout(
+      applied.map((u) => u.name),
+      "refs/heads/" + context.entity.defaultBranch,
+    );
     const act = ActsSql.put(sql, write.act);
     for (const u of applied)
-      RecordEvent.event(
-        context,
-        {
-          type: "refs.pushed",
-          actor,
-          subject: { kind: "ref", id: u.name },
-          payload: {
-            ref: u.name,
-            old: u.old,
-            new: u.new,
-            forced: u.forced ?? null,
-            // Why it moved, as the ref log says it (the feed reads it).
-            reason: write.reason,
-            session,
+      if (!fanout.quiet.has(u.name))
+        RecordEvent.event(
+          context,
+          {
+            type: "refs.pushed",
+            actor,
+            subject: { kind: "ref", id: u.name },
+            payload: {
+              ref: u.name,
+              old: u.old,
+              new: u.new,
+              forced: u.forced ?? null,
+              // Why it moved, as the ref log says it (the feed reads it).
+              reason: write.reason,
+              session,
+              ...(fanout.runless.has(u.name) ? { workflowsSkipped: true } : {}),
+            },
           },
-        },
-        now,
-      );
+          now,
+        );
     // Pulls' provenance: the open pulls a pushed branch heads keep the push's session option and
     // its pack's trailer sessions, as the pusher's (a few pulls per branch, local rows).
     const urls = [...(session === null ? [] : [session]), ...o.sessions];
@@ -599,7 +607,9 @@ function applyReceive(
           r.ok ? { ref: r.name, ok: true } : { ref: r.name, error: r.reason },
         ),
       ],
-      ...(told.lines.length === 0 ? {} : { messages: told.lines }),
+      ...(told.lines.length + fanout.lines.length === 0
+        ? {}
+        : { messages: [...fanout.lines, ...told.lines] }),
       ...(told.link === null ? {} : { link: told.link }),
     };
   });
@@ -608,8 +618,57 @@ function applyReceive(
 /** The receive a commit is for (RepoService sets it): lets the commit present its start's claim. */
 const RECEIVE_HEADER = "x-githost-receive";
 
+/** As GitHub: a push of more tags than this records no events for its tags. */
+const MAX_PUSH_TAG_EVENTS = 3;
+
+/**
+ * Refs of one push whose events start workflow runs, at most, the default branch always among
+ * them: the rest get their events, marked `workflowsSkipped`, so one push never queues hundreds.
+ */
+const MAX_PUSH_WORKFLOWS = 20;
+
+/**
+ * What one push's events leave out: `quiet`, refs that get none (every tag when the push carries
+ * more than MAX_PUSH_TAG_EVENTS); `runless`, refs whose events start no runs (past the first
+ * MAX_PUSH_WORKFLOWS); and the pusher's lines saying so. Each ref still moves and is in the log.
+ * Pure.
+ */
+function pushFanout(
+  refs: readonly string[],
+  head: string,
+): { quiet: Set<string>; runless: Set<string>; lines: string[] } {
+  const tags = refs.filter((r) => r.startsWith("refs/tags/"));
+  const quiet = new Set(tags.length > MAX_PUSH_TAG_EVENTS ? tags : []);
+  const runless = new Set<string>();
+  let left = MAX_PUSH_WORKFLOWS;
+  for (const r of refs) {
+    if (r === head || quiet.has(r)) continue;
+    if (left > 0) left -= 1;
+    else runless.add(r);
+  }
+  const n = (k: number, one: string, many: string) =>
+    `${String(k)} ${k === 1 ? one : many}`;
+  return {
+    quiet,
+    runless,
+    lines: [
+      ...(quiet.size > 0
+        ? [
+            `githost: ${n(quiet.size, "tag", "tags")} in this push got no events (no webhooks, workflows or feed entries): a push of more than ${String(MAX_PUSH_TAG_EVENTS)} tags creates none for its tags`,
+          ]
+        : []),
+      ...(runless.size > 0
+        ? [
+            `githost: ${n(runless.size, "ref", "refs")} in this push got events but start no workflow runs: githost starts runs for at most ${String(MAX_PUSH_WORKFLOWS)} refs a push`,
+          ]
+        : []),
+    ],
+  };
+}
+
 export {
   hooksRuled,
+  pushFanout,
   applyReceive,
   commitReceive,
   MAX_PUSH_BYTES,
