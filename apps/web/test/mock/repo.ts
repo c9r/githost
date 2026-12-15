@@ -49,7 +49,9 @@ const commits = [
   {
     oid: oid(0xa0),
     parents: [oid(0x9f)],
-    author: sig("Ada Lovelace", now - 26 * H),
+    // Written days before it was committed here (a rebase), and pushed an hour after: its pages
+    // date it by the commit (design-head, 2026-12-15), and the push only on its own page.
+    author: sig("Ada Lovelace", now - 74 * H),
     committer: sig("Ada Lovelace", now - 26 * H),
     message: "Add parse()",
     pushedBy: { agent: "builder-1", at: now - 25 * H, seq: 2 },

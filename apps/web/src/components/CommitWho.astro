@@ -14,7 +14,7 @@ import Time from "./Time.astro";
 import Who from "./Who.astro";
 interface Props {
   commit: Commit;
-  /** Show when it was pushed (or authored, without a recorded push). */
+  /** Show when it was committed: the commit's own date, never the push's (design-head, 2026-12-15). */
   when?: boolean;
   /** Show the session link (the commits list and the Code tab do; it's the "why"). */
   session?: boolean;
@@ -30,21 +30,26 @@ const sessionUrl = p?.sessions.at(-1)?.url ?? null;
 // The pusher is said only when it isn't the author (an agent pushing a person's commit, a mirror, a merge).
 const author = c.author.name;
 const by = pusher && pusher !== author ? pusher : null;
-const at = c.pushedBy?.at ?? c.author.at;
+// When the change became part of this history is its committer date, which follows history's
+// order (an author date doesn't, after a rebase); when it was pushed is provenance, said on the
+// commit's page and in the pusher's title here (design-head, 2026-12-15).
+const at = c.committer.at;
+const pushedAt = c.pushedBy?.at ?? null;
+const pushedTitle = pushedAt !== null ? `pushed ${absolute(pushedAt)}: recorded by the host` : "pushed: recorded by the host";
 // Profiles need an account: signed out, names are text.
 const linked = Astro.locals.me !== null;
 ---
 <span class:list={["cw", cls]}>
-  <span class="cw-who" title={by || !pusher ? `${c.author.email}: the author the commit names` : `pushed ${absolute(at)}: recorded by the host`}>
+  <span class="cw-who" title={by || !pusher ? `${c.author.email}: the author the commit names` : pushedTitle}>
     <Who name={author} kind={pusher === author ? kind : undefined} link={pusher === author} forWhom={pusher === author ? owner : undefined} size={size} />
   </span>
   {by && (
-    <span class="cw-by" title={`pushed ${absolute(at)}: recorded by the host`}>
+    <span class="cw-by" title={pushedTitle}>
       pushed by {linked ? <a href={profilePath(by)}>{by}</a> : by}{owner !== undefined && <> for {linked ? <a href={profilePath(owner)}>{owner}</a> : owner}</>}
     </span>
   )}
   {!pusher && <span class="cw-none" title="This commit arrived in the same push as a newer one; the ref log names who pushed it.">within a push</span>}
-  {when && <span class="cw-when"><Time at={at} /></span>}
+  {when && <span class="cw-when"><Time at={at} title={`committed ${absolute(at)}`} /></span>}
   {session && sessionUrl && <Session url={sessionUrl} commit={c.oid} />}
 </span>
 <style>
