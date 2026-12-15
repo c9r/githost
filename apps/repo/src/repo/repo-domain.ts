@@ -21,6 +21,7 @@ import { routeProtection } from "../protection/protection-http.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
 import { routeCode } from "../code/code-routes.ts";
+import { ownsCommitsPath, routeCommits } from "../commits/commits-http.ts";
 import * as CiSql from "../ci/ci-sql.ts";
 import * as EventsSql from "../events/events-sql.ts";
 import { routeIssues } from "../issues/issues-http.ts";
@@ -106,9 +107,11 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
         : routePulls(access, routing),
   "merge-queue": routeMergeQueue,
   decisions: routeDecisions,
-  // GET /commits/:oid/pulls only, for now: POST /commits (RepoService's write path) takes this
-  // segment over when it lands, and hands that one row to routePulls.
-  commits: routePulls,
+  // POST /commits is the commits aspect's; GET /commits/:oid/pulls is the pulls aspect's.
+  commits: (access, routing) =>
+    ownsCommitsPath(routing.request.method, routing.url.pathname)
+      ? routeCommits(access, routing)
+      : routePulls(access, routing),
   git: GitRoutes.routeGit,
   code: routeCode,
   ci: routeCi,
