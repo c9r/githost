@@ -17,6 +17,7 @@ import type * as Issues from "../issues/issues.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
+import * as MergeSql from "../merge/merge-sql.ts";
 import type * as Merge from "../merge/merge.ts";
 import type * as Protection from "../protection/protection.ts";
 import * as PullsActor from "../pulls/pulls-actor.ts";
@@ -1109,7 +1110,7 @@ function headMoved(
   access.context.storage.transactionSync(() => {
     MergeOps.headMoved(access, by, move, now);
     // A merge decision approved another head: it opens again for its holder.
-    DecisionsOps.headMoved(access, move.number, now);
+    DecisionsOps.changed(access, move.number, "the head moved", now);
     remove(
       access,
       path,
@@ -1182,8 +1183,8 @@ function pushedHead(
 
 /**
  * A pull's edit, in its transaction (the PATCH routes): closing turns auto-merge off and takes it
- * out of the queue; turning it draft or moving its base takes it out (auto-merge stays for a new
- * base); reopening or a new base lists it for mergeability and computes it.
+ * out of the queue; turning it draft or moving its base takes it out; a new base reopens its
+ * approved merge decision, and keeps auto-merge only when its enabler moved it; reopening or a new base lists it for mergeability and computes it.
  */
 function pullEdited(
   access: Repo.ContextAccess,
@@ -1192,11 +1193,13 @@ function pullEdited(
   change: {
     readonly state?: "open" | "closed" | undefined;
     readonly draft?: boolean | undefined;
-    readonly baseChanged: boolean;
+    /** Who gave it another base, when it got one. */
+    readonly baseBy?: Repo.AccountId | undefined;
   },
   baseRef: string,
   now: number,
 ): void {
+  const { sql } = access.context;
   const leave = (detail: string, keepAuto: boolean): void => {
     remove(
       access,
@@ -1222,8 +1225,20 @@ function pullEdited(
       now,
     );
   }
-  if (change.baseChanged) leave("its base changed", true);
-  if (change.state === "open" || change.baseChanged)
+  if (change.baseBy !== undefined) {
+    leave("its base changed", true);
+    DecisionsOps.changed(access, number, "the base changed", now);
+    const auto = MergeSql.selectAutoMerge(sql, number);
+    if (auto !== null && auto.enabledBy.accountId !== change.baseBy)
+      MergeOps.disableAutoMerge(
+        access,
+        null,
+        number,
+        "the base was changed by someone other than its enabler",
+        now,
+      );
+  }
+  if (change.state === "open" || change.baseBy !== undefined)
     MergeOps.opened(access, number, baseRef, now);
 }
 

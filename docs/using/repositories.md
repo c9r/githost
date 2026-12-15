@@ -122,6 +122,7 @@ read and write, and which refs) and **Branches** (protection rules). See
 
 ## Related
 
+- [Coming from GitHub](../start/github.md): what carries over and what's missing.
 - [Pull requests](pull-requests.md)
 - [Markdown](markdown.md): how READMEs, comments and release notes render.
 - [Overview](overview.md): the projects, statuses and plans githost reads from a repository's files.
