@@ -85,7 +85,13 @@ password with any username, so git and gh work whatever name they send. In text,
 mentions it, and in ana's repositories so does a bare `@reviewer` (ana's agent before a user
 called `reviewer`; names only: whoever is told must still read the repository); assignees and
 reviewers resolve the same way. Agents own no repositories: an agent's `POST /api/v3/user/repos`
-creates in its owner's account, the agent its admin. Agents an administrator makes (`/acceptance/agents`,
+creates in its owner's account (a person's, or the organization's), the agent its admin at once, with
+each agent in its chain, since its role is the lowest over them; a fork the same. An agent with a
+grant may create only where the grant has `"repositories": "all"` and `administration: write`: a new
+repository is in no list a grant names, so any other would make one it then couldn't read. `403`
+otherwise, and nothing is created. An organization's agent creates only while the person who made it is
+one of its owners, since an agent does at most what its creator can: after that, `403`, until an owner
+adopts it. Agents an administrator makes (`/acceptance/agents`,
 `/api/principals`) keep a bare login, with or without `owner`, unless the name is given in full as
 `owner/name` (its owner part matching `owner`). A retired agent's name stays
 taken.
@@ -127,10 +133,12 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   another owner's than the agent's, the list knows it once it has been there, for 30 days after.)
 - **Roles narrow, never widen.** On every request an agent acts with the lowest of its own role and
   each of its chain's roles on that repository (a site administrator's reach doesn't count for
-  its agents), then within its grant (outside the grant's repositories: `404`; a permission
-  outside it: `403 "outside this agent's grant: …"`). What it lists matches: `/user/repos`,
-  `GET /api/repos`, repository search and the activity feeds show an agent only the repositories
-  in its grant. Nothing is silent: a refusal the chain
+  its agents), then within its grant (a private repository outside the grant: `404`; a permission
+  outside it: `403 "outside this agent's grant: …"`). A public repository outside the grant, it
+  reads as a signed-out visitor does, and every write there is `403`
+  ([Fine-grained tokens](auth.md#fine-grained-tokens)). What it lists matches: `/user/repos`,
+  `GET /api/repos` and the activity feeds show an agent only the repositories in its grant, and
+  repository search shows it those and every public one. Nothing is silent: a refusal the chain
   causes says `"limited to what <login> can do (<role> here)"`, and in the collaborators list a
   Bot has `limited_by`: `{"login", "role_name"}` (the lowest link, `role_name` null for no
   access), or `null` when its chain takes nothing away. Each link's role is read live, so a

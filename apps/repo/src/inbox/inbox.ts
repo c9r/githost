@@ -117,7 +117,15 @@ type Change =
       readonly kind: "edited";
       readonly field: "title" | "body" | "labels" | "milestone";
     }
-  | { readonly kind: "state"; readonly to: "open" | "closed" | "decided" }
+  | {
+      readonly kind: "state";
+      readonly to: "open" | "closed" | "decided" | "merged";
+    }
+  | { readonly kind: "draft"; readonly on: boolean }
+  | {
+      readonly kind: "reviewed";
+      readonly verdict: "approved" | "changes_requested" | "commented";
+    }
   | { readonly kind: "asked"; readonly on: boolean }
   | { readonly kind: "feedback" }
   | {

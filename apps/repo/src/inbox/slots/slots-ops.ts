@@ -43,6 +43,7 @@ import * as MutesSql from "../mutes/mutes-sql.ts";
 import * as PushOps from "../push/push-ops.ts";
 import * as PushSql from "../push/push-sql.ts";
 import * as ThreadsSql from "../threads/threads-sql.ts";
+import { isAgentId } from "@githost/directory/read";
 import type { Role } from "../../repo/actions.ts";
 import * as Reach from "../../tenant/reach/reach.ts";
 import * as ChainSql from "../chain/chain-sql.ts";
@@ -114,11 +115,31 @@ function kindOf(reason: string): SettleKind {
     reason === "comment" ||
     reason === "mention" ||
     reason === "team_mention" ||
-    reason === "hook"
+    reason === "hook" ||
+    // An overlap, or the repository's guidance changed: the work under way may be wrong already.
+    reason === "subscribed"
   )
     return "comment";
   if (reason === "next" || reason === "watch") return "board";
   return "file";
+}
+
+/** The facets that are what's said or done on a subject, not what's asked of whoever hears. */
+const FACET_KIND: Readonly<Record<string, SettleKind>> = {
+  comments: "comment",
+  title: "file",
+  body: "file",
+  labels: "file",
+  milestone: "file",
+  state: "file",
+  draft: "file",
+  head: "file",
+};
+
+/** How long a facet waits: an assignee's comments and edits aren't asks, though their reason is. */
+function facetKind(k: string, reason: string): SettleKind {
+  const kind = kindOf(reason);
+  return kind === "ask" ? (FACET_KIND[k] ?? kind) : kind;
 }
 
 /**
@@ -244,10 +265,14 @@ function deliverSlot(
   }
   // The slot waits as its most pressing pending change does: a slower one folds in behind an ask
   // rather than holding it back.
-  const pending = (row?.due ?? null) === null ? [] : differing(seen, now);
-  const kind = pending
-    .map((k) => kindOf(now[k]?.[2] ?? reason))
-    .reduce((a, b) => (SETTLE_MS[b] < SETTLE_MS[a] ? b : a), kindOf(reason));
+  const moving =
+    (row?.due ?? null) === null ? Object.keys(st.now) : differing(seen, now);
+  const kind = moving
+    .map((k) => facetKind(k, now[k]?.[2] ?? reason))
+    .reduce<SettleKind>(
+      (a, b) => (SETTLE_MS[b] < SETTLE_MS[a] ? b : a),
+      "board",
+    );
   const firstAt = row?.firstAt ?? t;
   const due =
     kind === "ask"
@@ -393,7 +418,13 @@ function fireSlot(
   const acc = stored(row.watch, watchMatchOf);
   const change = netChange(seen, now, acc, stored(row.by, idsOf) ?? []);
   const thread = ThreadsSql.selectByKey(sql, key);
-  const open = thread !== undefined && thread.unread === 1 && thread.done === 0;
+  // Unread and not yet heard: later changes fold in. An agent that acknowledged it has heard it,
+  // opened or not, so what came since is a ring of its own.
+  const open =
+    thread !== undefined &&
+    thread.unread === 1 &&
+    thread.done === 0 &&
+    !(row.heard === 1 && isAgentId(context.entity.accountId));
   if (change.items.length === 0) {
     SlotsSql.settleNothing(sql, key, t);
     PushSql.count(sql, "nil", 1, t);
@@ -579,8 +610,17 @@ function changeFor(
     case "state":
       return {
         kind: "state",
-        to: to === "closed" || to === "decided" ? to : "open",
+        to:
+          to === "closed" || to === "decided" || to === "merged" ? to : "open",
       };
+    case "draft":
+      return { kind: "draft", on: to === "1" };
+    case "approved":
+      return { kind: "reviewed", verdict: "approved" };
+    case "changes":
+      return { kind: "reviewed", verdict: "changes_requested" };
+    case "reviewed":
+      return { kind: "reviewed", verdict: "commented" };
     case "asked":
       return { kind: "asked", on: to === "1" };
     case "feedback":
@@ -613,6 +653,14 @@ function changeFor(
 
 const short = (oid: string): string => oid.slice(0, 7);
 
+const VERDICT: Readonly<
+  Record<Extract<Inbox.Change, { kind: "reviewed" }>["verdict"], string>
+> = {
+  approved: "approved",
+  changes_requested: "changes requested",
+  commented: "reviewed",
+};
+
 /** One change as the agents' plain line says it. */
 function say(c: Inbox.Change): string {
   switch (c.kind) {
@@ -628,12 +676,16 @@ function say(c: Inbox.Change): string {
       return c.field + " edited";
     case "state":
       return c.to === "open" ? "reopened" : c.to;
+    case "draft":
+      return c.on ? "back to draft" : "ready for review";
+    case "reviewed":
+      return VERDICT[c.verdict];
     case "asked":
       return c.on ? "decision asked of you" : "no longer asked of you";
     case "feedback":
       return "feedback";
     case "head":
-      return "head " + short(c.from) + ".." + short(c.to);
+      return "new commits " + short(c.from) + ".." + short(c.to);
     case "range":
       return (
         (c.total === 1 ? "1 path" : String(c.total) + " paths") +
@@ -867,13 +919,17 @@ const FNV_OFFSET = 0xcbf29ce484222325n;
 const FNV_PRIME = 0x100000001b3n;
 
 /**
- * A delivery's id: 64-bit FNV-1a, in hex, of its slots and their rings, whatever order they were
- * read in. It names a delivery within one Inbox and guards nothing, and it's computed inside the
+ * A delivery's id: 64-bit FNV-1a, in hex, of its slots, their rings and what folded in since,
+ * whatever order they were read in. It names a delivery within one Inbox and guards nothing, and it's computed inside the
  * lease's transaction, so a synchronous hash does where crypto.subtle couldn't.
  */
 function deliveryIdOf(rows: readonly SlotsSql.ReadyRow[]): string {
   const text = JSON.stringify(
-    rows.map((r) => r.key + "\t" + r.fired).toSorted(),
+    rows
+      .map(
+        (r) => r.key + "\t" + r.fired + "\t" + tokenOf(SlotsSql.heldOf(r.now)),
+      )
+      .toSorted(),
   );
   let h = FNV_OFFSET;
   for (const byte of new TextEncoder().encode(text))
@@ -960,7 +1016,10 @@ function pending(
 
 /**
  * `POST /deliveries/:deliveryId/ack`: the agent took the delivery in. Each of its slots within the
- * token's scope, still at the token it carried, is delivered; a goal or message heard is read.
+ * token's scope, still at the token it carried, is delivered; a goal or message heard is read. An
+ * agent has seen what the delivery said, whether or not it opens the subject (it may read the file
+ * with git): the next change rings, and says only what came since. One that folded in between the
+ * take and this acknowledgment is due at once. A person's thread waits until they read it.
  * Idempotent: an unknown id changes nothing.
  */
 function ack(
@@ -972,15 +1031,38 @@ function ack(
   const sql = context.sql;
   context.storage.transactionSync(() => {
     const rows = SlotsSql.ack(sql, deliveryId, scope);
+    const agent = isAgentId(context.entity.accountId);
     let taken = 0;
+    let again = false;
     for (const r of rows) {
       if (r.acked !== 1) continue;
       taken++;
+      if (agent && r.repoId !== null && r.leased !== null) {
+        const seen = SlotsSql.heldOf(r.seen);
+        for (const [k, [value, v]] of Object.entries(
+          SlotsSql.heldOf(r.leased),
+        )) {
+          const s0 = seen[k];
+          if (s0 === undefined || s0[2] === "w" || s0[1] < v)
+            seen[k] = [value, v, "r"];
+        }
+        const more = differing(seen, SlotsSql.heldOf(r.now)).length > 0;
+        SlotsSql.heardSoFar(sql, r.key, seen, more ? t : null);
+        again ||= more && r.due === null;
+      }
       if (r.repoId === null) {
         SlotsSql.heard(sql, r.key);
         ThreadsSql.readKeys(sql, [r.key], t);
       }
     }
+    if (again)
+      armMark(
+        sql,
+        SlotsSql.SETTLE_MARK,
+        t,
+        SETTLE_BIT.ask,
+        settleMessage(SETTLE_BIT.ask),
+      );
     if (taken > 0) {
       PushSql.count(sql, "takes", 1, t);
       PushSql.count(sql, "taken", taken, t);

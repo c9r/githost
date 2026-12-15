@@ -138,6 +138,18 @@ interface RepoCreatedEvent extends StreamEventBase {
 }
 
 /**
+ * An owner's agent made the repository: it and its chain's agents become the repository's admins.
+ * Sent once, right behind its `repo/created`, in the transaction that makes the repository; never
+ * with a restore's or a transfer's, so a role taken away since doesn't come back.
+ */
+interface RepoMadeEvent extends StreamEventBase {
+  readonly type: "repo/made";
+  readonly repoId: number;
+  /** The agent that made it, then its chain's agents: at most 1 + MAX_CHAIN. */
+  readonly makers: readonly number[];
+}
+
+/**
  * The repository was deleted and is in its restore window: it leaves the listing, while its
  * collaborators, team grants, invitations, reviews and feed stay for a restore (`repo/created`
  * re-lists it). `repo/removed` follows at the purge and takes the rest.
@@ -245,6 +257,7 @@ interface ReviewRemovedEvent extends StreamEventBase {
 
 type RepoEvent =
   | RepoCreatedEvent
+  | RepoMadeEvent
   | RepoRenamedEvent
   | RepoVisibilityEvent
   | RepoFactsEvent
@@ -291,6 +304,7 @@ export type {
   AccountGrantEvent,
   RepoEvent,
   RepoCreatedEvent,
+  RepoMadeEvent,
   RepoRenamedEvent,
   RepoVisibilityEvent,
   RepoFactsEvent,

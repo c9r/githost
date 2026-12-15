@@ -2,6 +2,7 @@
 // these functions. Every statement is synchronous, so a caller composes them in one transaction.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/slots/0001-slots.sql";
+import migration0002 from "../../../migrations/slots/0002-leased.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { scopeTerm } from "../inbox-scope.ts";
 import type * as Inbox from "../inbox.ts";
@@ -11,6 +12,7 @@ import type { MarkSpec } from "../inbox-marks.ts";
 
 const slotsMigrations: readonly Migration[] = [
   { aspect: "slots", version: 1, name: "slots", sql: migration0001 },
+  { aspect: "slots", version: 2, name: "leased", sql: migration0002 },
 ];
 
 /** slots/settle's mark. */
@@ -49,11 +51,14 @@ type SlotRow = {
   readonly due: number | null;
   readonly attempts: number;
   readonly at: number;
+  /** The ring it last fired at was acknowledged (1), so whoever took it has heard it. */
+  readonly heard: number;
 };
 
 const COLUMNS =
   "key, repo, subject, reason, seen_facets AS seen, now_facets AS now, actor, by, watch, " +
-  "retired_mention_id AS retiredMentionId, admin, first_at AS firstAt, due, attempts, at";
+  "retired_mention_id AS retiredMentionId, admin, first_at AS firstAt, due, attempts, at, " +
+  "(fired IS NOT NULL AND delivered IS NOT NULL AND delivered = fired) AS heard";
 
 function selectSlot(sql: SqlStorage, key: string): SlotRow | undefined {
   return sql
@@ -272,6 +277,7 @@ const READY =
 type ReadyRow = {
   readonly key: string;
   readonly fired: string;
+  readonly now: string;
   readonly threadId: number;
 };
 
@@ -285,7 +291,7 @@ function readySlots(
   const scoped = scopeTerm(scope, "th.repo_id");
   return sql
     .exec<ReadyRow>(
-      "SELECT s.key, s.fired, th.thread_id AS threadId" +
+      "SELECT s.key, s.fired, s.now_facets AS now, th.thread_id AS threadId" +
         READY +
         " AND " +
         scoped.sql +
@@ -320,7 +326,7 @@ function leaseSlot(
 ): void {
   sql
     .exec(
-      "UPDATE slots SET lease = ?, lease_until = ? WHERE key = ? RETURNING key",
+      "UPDATE slots SET lease = ?, lease_until = ?, leased_facets = now_facets WHERE key = ? RETURNING key",
       lease,
       until,
       key,
@@ -332,6 +338,11 @@ type AckedRow = {
   readonly key: string;
   readonly repoId: number | null;
   readonly acked: number;
+  /** What the delivery said (leased_facets), and what the slot holds. */
+  readonly leased: string | null;
+  readonly seen: string;
+  readonly now: string;
+  readonly due: number | null;
 };
 
 /**
@@ -351,11 +362,31 @@ function ackSlots(
       "UPDATE slots SET delivered = CASE WHEN fired = substr(lease, ?) THEN fired ELSE delivered END, " +
         "lease = NULL, lease_until = NULL WHERE substr(lease, 1, ?) = ? AND " +
         scoped.sql +
-        " RETURNING key, repo_id AS repoId, CASE WHEN delivered = fired THEN 1 ELSE 0 END AS acked",
+        " RETURNING key, repo_id AS repoId, CASE WHEN delivered = fired THEN 1 ELSE 0 END AS acked, " +
+        "leased_facets AS leased, seen_facets AS seen, now_facets AS now, due",
       prefix.length + 1,
       prefix.length,
       prefix,
       ...scoped.args,
+    )
+    .toArray();
+}
+
+/** An agent heard a delivery: what it saw moves to what it said; due again when more came since. */
+function heardSoFar(
+  sql: SqlStorage,
+  key: string,
+  seen: Held,
+  due: number | null,
+): void {
+  sql
+    .exec(
+      "UPDATE slots SET seen_facets = ?, by = CASE WHEN ? IS NULL THEN '[]' ELSE by END, due = COALESCE(due, ?), first_at = COALESCE(first_at, ?) WHERE key = ? RETURNING key",
+      JSON.stringify(seen),
+      due,
+      due,
+      due,
+      key,
     )
     .toArray();
 }
@@ -448,6 +479,7 @@ export {
   dropSlot as drop,
   dueSlots as due,
   heardSlot as heard,
+  heardSoFar,
   heldOf,
   leaseSlot as lease,
   lookSlot as look,

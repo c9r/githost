@@ -48,7 +48,14 @@ function actingOf(
 ): Issues.Acting {
   const id = answer.subject.accountId;
   // A caller with no account (a job's claim) may be let through can(), but writes are someone's:
-  // refused as main's needUser refused it, never a 500.
+  // refused as main's needUser refused it, never a 500. A good credential that only reads here as a
+  // visitor is 403, so its client isn't sent for another.
+  if (answer.visitor === true)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "this credential reads this repository only as a visitor",
+    });
   if (id === null)
     throw new HttpError({
       status: 401,

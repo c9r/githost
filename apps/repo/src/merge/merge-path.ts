@@ -599,13 +599,12 @@ function apply(
           key: receive.packKey,
           objects: made.pack.objects,
           bytes: made.pack.bytes,
-          // Its objects may repeat the packs it was merged from: counted as duplicating.
-          duplicates: 1,
           agent: String(as.acting.actor.accountId),
           cut: null,
           merged: null,
         },
-        null,
+        // Its objects may repeat the packs it was merged from.
+        PacksSql.UNCOUNTED,
         now,
       );
       JobsOps.noteInsert(sql, now);
@@ -790,12 +789,11 @@ async function queueGroup(
           key: receive.packKey,
           objects: pack.objects,
           bytes: pack.bytes,
-          duplicates: 1,
           agent: String(by),
           cut: null,
           merged: null,
         },
-        null,
+        PacksSql.UNCOUNTED,
         at,
       );
       JobsOps.noteInsert(sql, at);

@@ -1438,12 +1438,47 @@ try {
           { auth: `Bearer ${ada.token}`, body: { permission: "push" } },
         );
         const assigned = heard("Warm the cache");
-        await api("POST", `/api/v3/repos/${repo.full_name}/issues`, {
+        const issues = `/api/v3/repos/${repo.full_name}/issues`;
+        const asked = Date.now();
+        const warm = await api<{ number: number }>("POST", issues, {
           auth: `Bearer ${ada.token}`,
           body: { title: "Warm the cache", assignees: [agent.login] },
         });
         const line = await assigned;
+        const took = Date.now() - asked;
         expect(line.includes("assigned to you"), `no reason: ${line}`);
+        // An agent with nothing else to do is waiting for this.
+        expect(took < 10_000, `the assignment took ${String(took)} ms`);
+        console.log(
+          `INFO an assignment reached the session in ${String(took)} ms`,
+        );
+        // Acknowledged but never opened (it may read the file with git), then commented on with no
+        // mention: it still hears, and hears how many.
+        const comments = heard("Warm the cache");
+        for (const body of ["Start with the index.", "Then the packs."])
+          await api("POST", `${issues}/${String(warm.number)}/comments`, {
+            auth: `Bearer ${ada.token}`,
+            body: { body },
+          });
+        const talk = await comments;
+        expect(talk.includes("2 comments"), `not what changed: ${talk}`);
+        const after = heard("Warm the cache");
+        await api("POST", `${issues}/${String(warm.number)}/comments`, {
+          auth: `Bearer ${ada.token}`,
+          body: { body: "And log it." },
+        });
+        const more = await after;
+        expect(more.includes("1 comment"), `not only what's new: ${more}`);
+        // Taken back before it settled: never heard of.
+        const mistake = await api<{ number: number }>("POST", issues, {
+          auth: `Bearer ${ada.token}`,
+          body: { title: "Wrong one", assignees: [agent.login] },
+        });
+        await api("PATCH", `${issues}/${String(mistake.number)}`, {
+          auth: `Bearer ${ada.token}`,
+          body: { assignees: [] },
+        });
+        await new Promise((done) => setTimeout(done, 5_000));
         // Acknowledged: nothing is left to offer.
         const left = await s.client.callTool({
           name: "take_delivery",
@@ -5888,10 +5923,7 @@ try {
       expect(
         /Part of\s*<a href="\/acceptance\/brd\/issues\/launch\/issues\/goal\.md"[^>]*>Ship the docs<\/a>/.test(
           kid.html,
-        ) &&
-          />gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(
-            stray.html,
-          ),
+        ) && />gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(stray.html),
         "a child names the issue it's part of; a parent that isn't there reads as written, not found",
       );
       const gv = await audit(issue, g.html);
@@ -6156,9 +6188,10 @@ try {
         "someone signed out gets no Convert to issue",
       );
       // As the form posts it: with the blob the page showed, which the page refuses to do without.
-      const base = /<form[^>]*class="convert"[^>]*>[\s\S]*?name="base" value="([0-9a-f]+)"/.exec(
-        r.html,
-      )?.[1];
+      const base =
+        /<form[^>]*class="convert"[^>]*>[\s\S]*?name="base" value="([0-9a-f]+)"/.exec(
+          r.html,
+        )?.[1];
       expect(base !== undefined, "the form carries the blob the page showed");
       const made = await b.post(page, {
         action: "promote",
@@ -6755,7 +6788,7 @@ try {
       );
       const confirm = await b.get(`${at}?confirm=revoke`);
       expect(
-        confirm.html.includes("Yes, revoke access"),
+        confirm.html.includes("Revoke ada-keys</"),
         "no confirmation step",
       );
       const v = await audit(`${at}?confirm=revoke`, confirm.html);
@@ -7619,6 +7652,19 @@ try {
         rowOf((await b.get(page)).html).includes("Read"),
         "the role didn't change to Read",
       );
+      // The Access panel beside the files lists who is added directly.
+      for (const at of ["/ada/e2e-new", "/ada/e2e-new/tree"]) {
+        const side = await b.get(at);
+        const panel =
+          side.html.split('id="access-h"')[1]?.split("</section>")[0] ?? "";
+        expect(
+          />(ada\/)?ada-bot</.test(panel) && panel.includes("reader"),
+          `${at}: the Access panel doesn't list ada-bot as a reader: ${panel
+            .replace(/<[^>]+>/g, " ")
+            .replace(/\s+/g, " ")
+            .slice(0, 300)}`,
+        );
+      }
       const c = await b.get(`${page}?confirm=remove&login=ada%2Fada-bot`);
       expect(c.html.includes("Yes, remove access"), "no confirmation");
       const rm = await b.post(page, { action: "remove", login: "ada/ada-bot" });
@@ -8395,7 +8441,6 @@ try {
         "/notifications",
         "/repos",
         "/new",
-        "/ada",
       ]) {
         const r = await out.get(path);
         expect(

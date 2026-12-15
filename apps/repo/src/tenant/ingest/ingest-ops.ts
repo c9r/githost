@@ -10,6 +10,7 @@ import * as FactsOps from "../facts/facts-ops.ts";
 import * as FeedSql from "../feed/feed-sql.ts";
 import * as MadeOps from "../reach/made-ops.ts";
 import { grantOf } from "../reach/reach-grant.ts";
+import * as ReachOps from "../reach/reach-ops.ts";
 import * as Reach from "../reach/reach.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as ReviewsSql from "../reviews/reviews-sql.ts";
@@ -265,6 +266,12 @@ function parseEvent(v: unknown): StreamEvent | null {
             createdAt: isInt(v.createdAt) ? v.createdAt : undefined,
           }
         : null;
+    case "repo/made":
+      return isInt(v.repoId) &&
+        isIds(v.makers) &&
+        v.makers.length <= 1 + Reach.MAX_CHAIN
+        ? { ...base, type: v.type, repoId: v.repoId, makers: v.makers }
+        : null;
     case "repo/renamed":
       return isInt(v.repoId) && isStr(v.name)
         ? { ...base, type: v.type, repoId: v.repoId, name: v.name }
@@ -415,6 +422,7 @@ function applyEvent(
       if (stream.kind !== "account" || stream.id !== e.accountId) return false;
       break;
     case "repo/created":
+    case "repo/made":
     case "repo/renamed":
     case "repo/visibility":
     case "repo/facts":
@@ -492,6 +500,9 @@ function applyEvent(
         visibility: e.visibility,
         createdAt: e.createdAt ?? e.at,
       });
+      return true;
+    case "repo/made":
+      ReachOps.made(context, e.repoId, e.makers, Date.now());
       return true;
     case "repo/renamed":
       DirectorySql.renameRepo(sql, e.repoId, e.name);

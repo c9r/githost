@@ -4,8 +4,10 @@
 // apps/engine/test/fixtures do), and has RepoDomain commit what it answered. The Tenant is a fake
 // port, so the reservation and the settle can be watched.
 import { runInDurableObject } from "cloudflare:test";
+import { listPack } from "./fixtures/packs.ts";
 import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
+import type * as Inbox from "../src/inbox/inbox.ts";
 import type {
   DurableObjectState,
   DurableObjectStub,
@@ -138,6 +140,7 @@ async function repository(
         roles: () => Promise.reject(new Error("no roles batch here")),
         role: async () => ({
           role: tenant.role,
+          inside: tenant.role !== null,
           epoch: 1,
           refs: [],
           paths:
@@ -1618,7 +1621,7 @@ describe("RepoService POST /git/receive", () => {
     const old = `r${String(r.repoId)}/1-old.pack`;
     const repacked = `r${String(r.repoId)}/2-repacked.pack`;
     await sql(r.repoId, (s) => {
-      PacksSql.insert(
+      listPack(
         s,
         {
           key: old,
@@ -1629,7 +1632,6 @@ describe("RepoService POST /git/receive", () => {
           cut: null,
           merged: null,
         },
-        null,
         1,
       );
     });
@@ -1637,7 +1639,7 @@ describe("RepoService POST /git/receive", () => {
     const { engine } = fakeEngine(async (h) => {
       await sql(r.repoId, (s) => {
         PacksSql.deletePack(s, old);
-        PacksSql.insert(
+        listPack(
           s,
           {
             key: repacked,
@@ -1648,7 +1650,6 @@ describe("RepoService POST /git/receive", () => {
             cut: null,
             merged: [old],
           },
-          null,
           2,
         );
       });
@@ -1685,8 +1686,8 @@ describe("RepoService POST /git/receive", () => {
       merged,
     });
     await sql(r.repoId, (s) => {
-      PacksSql.insert(s, pack(key("1-old"), null), null, 1);
-      PacksSql.insert(s, pack(key("1-empty"), null), null, 1);
+      listPack(s, pack(key("1-old"), null), 1);
+      listPack(s, pack(key("1-empty"), null), 1);
     });
     // What swapRepack does, twice for one pack, and once with an output that held nothing.
     const repack = (
@@ -1698,7 +1699,7 @@ describe("RepoService POST /git/receive", () => {
         PacksSql.deletePack(s, k);
         PacksSql.insertGarbage(s, k, "repacked", Date.now());
       }
-      if (out !== undefined) PacksSql.insert(s, pack(out, inputs), null, 2);
+      if (out !== undefined) listPack(s, pack(out, inputs), 2);
     };
     const { engine } = fakeEngine(async (h) => {
       await sql(r.repoId, (s) => {
@@ -1727,7 +1728,7 @@ describe("RepoService POST /git/receive", () => {
     const r = await repository("private");
     const old = `r${String(r.repoId)}/1-old.pack`;
     await sql(r.repoId, (s) => {
-      PacksSql.insert(
+      listPack(
         s,
         {
           key: old,
@@ -1738,7 +1739,6 @@ describe("RepoService POST /git/receive", () => {
           cut: null,
           merged: null,
         },
-        null,
         1,
       );
     });
@@ -1788,7 +1788,7 @@ describe("RepoService POST /git/receive", () => {
     );
     await sql(r.repoId, (s) => {
       for (const key of [p0, p1])
-        PacksSql.insert(
+        listPack(
           s,
           {
             key: key ?? "",
@@ -1799,7 +1799,6 @@ describe("RepoService POST /git/receive", () => {
             cut: null,
             merged: null,
           },
-          null,
           1,
         );
     });
@@ -1837,7 +1836,7 @@ describe("RepoService POST /git/receive", () => {
     // A pack listed while the push was out may share its objects.
     const raced = await pushed("refs/heads/other", () =>
       sql(r.repoId, (s) => {
-        PacksSql.insert(
+        listPack(
           s,
           {
             key: late,
@@ -1848,7 +1847,6 @@ describe("RepoService POST /git/receive", () => {
             cut: null,
             merged: null,
           },
-          null,
           1,
         );
       }),
@@ -2688,10 +2686,7 @@ describe("pushed reactions", () => {
         },
       }),
     );
-    const delivered: {
-      dest: string;
-      delivery: { subject: { type: string; path: string }; reason: string };
-    }[] = [];
+    const delivered: { dest: string; delivery: Inbox.Delivery }[] = [];
     await runInDurableObject(domain(r.repoId), (instance: RepoDomain) => {
       const ports = instance.portsOf();
       instance.ports = {
@@ -2699,6 +2694,7 @@ describe("pushed reactions", () => {
         hooks: leaf,
         directory: {
           ...ports.directory,
+          logins: async () => new Map([[OWNER_ID, "acme"]]),
           ids: async (logins) =>
             new Map<string, number>(
               [...logins].flatMap((l): [string, number][] =>
@@ -2725,10 +2721,8 @@ describe("pushed reactions", () => {
         inbox: {
           deliver: async (a, b) => {
             for (const e of b.events)
-              delivered.push({
-                dest: String(a),
-                delivery: (e as unknown as { delivery: never }).delivery,
-              });
+              if ("delivery" in e)
+                delivered.push({ dest: String(a), delivery: e.delivery });
             return { acked: b.events.at(-1)?.seq ?? 0, refused: [] };
           },
         },
@@ -2819,6 +2813,29 @@ describe("pushed reactions", () => {
     );
     await drain(r.repoId);
     expect(pushedCalls).toHaveLength(1);
+    // A write with no login at hand (the merge queue's): the directory names its pusher.
+    await sql(r.repoId, (s) =>
+      QueueSql.enqueue(
+        s,
+        {
+          type: "pushhooks/pushed",
+          event: `999:${MAIN}`,
+          ref: MAIN,
+          old: A,
+          new: B,
+          pusher: {
+            name: null,
+            kind: "user",
+            accountId: OWNER_ID,
+            ownerId: null,
+          },
+          attempt: 1,
+        },
+        { priority: 0, scheduled: 0 },
+      ),
+    );
+    await drain(r.repoId);
+    expect(pushedCalls[1]?.pusher.name).toBe("acme");
   });
 });
 

@@ -25,8 +25,9 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/orgs/<org>/rep
 A repository is private unless you make it public. Anyone can clone a public repository, read it
 through the API and browse its pages, signed in or not, and only those you add can push. Who has
 access to it is shown only to those in it (anyone holding a role there); everyone else sees its
-owner. Signed out, a private repository reads exactly as one that doesn't exist. Users and agents may create repositories under their own name;
-an organization's owners create them in the organization.
+owner. Signed out, a private repository reads exactly as one that doesn't exist. People create repositories under
+their own name, and an organization's owners create them in the organization. An agent creates them in
+its owner's account, or its organization's, and is their admin.
 
 Its address is `https://<host>/<owner>/<name>`, and git's is the same with `.git`.
 

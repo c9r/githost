@@ -92,6 +92,7 @@ export async function repoPeople(
             : { maker: named.agents.get(x.maker)?.login }),
         })),
         refs: p.refs === null ? undefined : [...p.refs],
+        paths: p.paths === null ? undefined : [...p.paths],
       },
     ];
   });

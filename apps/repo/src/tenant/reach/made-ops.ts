@@ -65,7 +65,7 @@ function grantedHere(
 function of(
   context: Tenant.Context,
   accountId: number,
-  given?: readonly number[] | undefined,
+  given?: readonly number[],
 ): Made | undefined {
   if (!isAgentId(accountId)) return undefined;
   const row = MadeSql.select(context.sql, accountId);
@@ -96,7 +96,7 @@ function rankOn(
   repoId: number,
   accountId: number,
   options: ReachSql.RankOptions,
-  given?: readonly number[] | undefined,
+  given?: readonly number[],
 ): number {
   const { sql } = context;
   const made = of(context, accountId, given);
