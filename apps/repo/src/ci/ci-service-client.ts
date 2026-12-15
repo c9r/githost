@@ -242,7 +242,7 @@ async function downloadArtifact(
   access: CiServiceReadAccess,
   repoId: number,
   artifactId: number,
-): Promise<Response> {
+): Promise<WorkersResponse> {
   const response = await fetchDomainStream(
     access.RepoService,
     "https://repo/ci/" +
@@ -272,7 +272,7 @@ async function artifactUploadCall(
     readonly headers: Readonly<Record<string, string>>;
     readonly body: ReadableStream<Uint8Array>;
   },
-): Promise<Response> {
+): Promise<WorkersResponse> {
   const response = await fetchDomainStream(
     access.RepoService,
     "https://repo/ci/" +
