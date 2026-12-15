@@ -688,6 +688,8 @@ async function startSession(
   now: number,
 ): Promise<Session.View> {
   const by = await requireMayRun(access);
+  // Being above it lets an agent steer and stop it; a new session takes its grant's `agents: "write"`.
+  if (by.kind === "agent") await AgentsOps.requireStartsAgents(access, by, now);
   const { context } = access;
   const asked = body.goal === null ? null : await keptDays(access, body.goal);
   let agent = requireRunnable(refreshAgent(context));
