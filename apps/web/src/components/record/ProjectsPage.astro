@@ -172,7 +172,7 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
           )}
           </div>
           <Menu label="Display" caret align="end" summaryClass="btn btn-sm pj-display" panelClass="pj-display-panel">
-            <span slot="summary" class="pj-disp-in"><Icon name="sliders" />Display</span>
+            <span slot="summary" class="pj-disp-in"><Icon name="sliders" /><span class="pj-disp-l">Display</span></span>
             {roadmap ? (
               <>
                 <p class="pj-sec">Group by</p>
@@ -374,12 +374,13 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
     .pj-sum:not(:has(> :not(p))) { display: none; }
     /* One row under the filter field: Filter (the four shortcuts folded), Display, Board | Table and
        New issue, so the work keeps its height (projects-ux). */
-    .pj-filters { width: 100%; } /* one row from 375px; narrower, New issue wraps rather than clips */
+    .pj-filters { width: 100%; } /* one row at 375px and up; narrower, New issue wraps rather than clips */
     .pj-short { display: none; }
     :global(.pj-filter-one) { display: block; }
     .pj-filters > :global(.pj-views) { margin-inline-start: auto; }
-    /* Four controls in 358px: Board | Table by their icons (each keeps its name, read aloud), and
-       Filter and Display without their carets, which their labels and panels make plain. */
+    /* Four controls in 358px, Filter's count included: the layouts and Display by their icons (each
+       keeps its name, read aloud), Filter and Display without carets; Filter and New issue keep words. */
+    .pj-filters :global(.pj-disp-l),
     .pj-filters :global(.pj-views .subnav-label) { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .pj-filters :global(.pj-views a > .octicon) { align-self: center; top: 0; margin-block-start: 0; }
     .pj-filters :global(.menu-btn > .caret) { display: none; }
