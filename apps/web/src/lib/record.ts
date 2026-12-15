@@ -389,10 +389,12 @@ export type Record = {
   branches_truncated: boolean;
   notes: RecordNote[];
   activity: RecordActivity[];
+  /** A project page: it has more commits than these (the rest are in its history). */
+  activity_more: boolean;
   for_you: RecordForYou[];
   decisions: Decisions | null;
   /** Open issues assigned to this viewer, here and below; null without `issues:` in .githost/config. */
-  issues: { for_you: Card[] } | null;
+  issues: { for_you: Card[]; for_you_more: boolean } | null;
 };
 
 /** Whether a repository holds any project: a status or plan file at its root or in a folder. Every
