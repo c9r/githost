@@ -86,6 +86,16 @@ export const resources: ResourcesOf = (mode) => ({
         DEAD,
         perMessage("githost-session-moved"),
       ),
+      // A member's leaving: retried as the others are; a lost one would leave their tokens live.
+      consumer(
+        mode,
+        "githost-member-left",
+        batch("githost-member-left"),
+        batch("githost-member-left"),
+        10,
+        DEAD,
+        perMessage("githost-member-left"),
+      ),
     ],
   },
   // Its apex paths are public (config/workers.ts), so it sheds for itself, as every public Worker

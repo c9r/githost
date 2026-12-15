@@ -202,7 +202,12 @@ async function restore(
     queueStep(context, now);
     return AgentsOps.bumpGrantVersion(context, now);
   });
-  const token = await CredentialOps.createToken(context, RESTORED_TOKEN, now);
+  const token = await CredentialOps.createToken(
+    context,
+    RESTORED_TOKEN,
+    now,
+    AccountOps.principalOf(access)?.id ?? null,
+  );
   if (bumped)
     await AgentsOps.deliverGrantChange(access, "The agent is restored");
   const slash = agent.login.indexOf("/");

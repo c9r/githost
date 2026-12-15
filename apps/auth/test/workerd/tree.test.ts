@@ -19,6 +19,8 @@ import {
   makeWorld,
   principalSeal,
   sentTo,
+  serviceSeal,
+  setMembers,
   stubOf,
 } from "./replay.ts";
 
@@ -634,5 +636,73 @@ describe("an organization's profile", () => {
       (await call(stubOf("org"), "stranger", "PATCH", "/", { bio: "mine" }))
         .status,
     ).toBe(403);
+  });
+});
+
+describe("a member who left an organization", () => {
+  it("loses the tokens they made for its agents; another owner's stay", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    for (const account of ["org", "stranger"] as const)
+      expect((await construct(account)).status).toBe(201);
+    await setMembers("org", ["person", "stranger"], []);
+    // The person makes the org's agent (its first token is theirs) and a second token for it.
+    const made = await call(stubOf("org"), "person", "POST", "/agents", {
+      name: "deployer",
+      displayName: null,
+      budget: null,
+      grant: null,
+    });
+    expect(made.status).toBe(201);
+    const id = field(made.body, "agent", "accountId");
+    const first = field(made.body, "token", "token");
+    if (typeof id !== "number" || typeof first !== "string")
+      throw new Error("no agent");
+    const body = {
+      name: "ci",
+      full: true,
+      permissions: {},
+      repositories: "all",
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    };
+    const mintAs = async (as: "person" | "stranger"): Promise<string> => {
+      const minted = await call(agentStub(id), as, "POST", "/tokens", body);
+      expect(minted.status).toBe(201);
+      const token = field(minted.body, "token");
+      if (typeof token !== "string") throw new Error("no token");
+      return token;
+    };
+    const second = await mintAs("person");
+    const others = await mintAs("stranger");
+
+    // The person leaves: githost-member-left reaches the org's Account, whose walk ends theirs.
+    const left = await stubOf("org").fetch("https://auth/agents/member-left", {
+      method: "POST",
+      headers: {
+        Authorization:
+          "Bearer " +
+          (await serviceSeal("auth", "member-left", {
+            for: ACCOUNTS.person,
+          })),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ memberId: ACCOUNTS.person, at: Date.now() }),
+    });
+    expect(left.status).toBe(204);
+    expect(await verifies(id, first)).toBe(true);
+    await runDurableObjectAlarm(stubOf("org"));
+    expect(await verifies(id, first)).toBe(false);
+    expect(await verifies(id, second)).toBe(false);
+    expect(await verifies(id, others)).toBe(true);
+    // The walk is done: nothing left queued for it.
+    expect(
+      await runInDurableObject(
+        stubOf("org"),
+        (_instance, state) =>
+          state.storage.sql.exec("SELECT memberId FROM MemberLeft").toArray()
+            .length,
+      ),
+    ).toBe(0);
   });
 });

@@ -5,6 +5,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/credential/0001-initial.sql";
 import migration0002 from "../../migrations/credential/0002-session-tokens.sql";
+import migration0003 from "../../migrations/credential/0003-made-by.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Credential from "./credential.ts";
 
@@ -17,6 +18,7 @@ const credentialMigrations: readonly Migration[] = [
     name: "session-tokens",
     sql: migration0002,
   },
+  { aspect: "credential", version: 3, name: "made-by", sql: migration0003 },
 ];
 
 const TOKEN_COLUMNS =
@@ -64,15 +66,17 @@ function selectToken(
   return row === undefined ? undefined : Credential.fromRow(row);
 }
 
+/** A new token; `madeBy`: who minted it (null: a session, or no principal). */
 function insertToken(
   sql: SqlStorage,
   params: Credential.Def & Partial<Credential.Val>,
+  madeBy: number | null = null,
 ): Credential.Val {
   const row = sql
     .exec<Credential.Row>(
       "INSERT INTO Token (" +
         TOKEN_COLUMNS +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+        ", madeBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
         TOKEN_COLUMNS,
       params.accountId,
       params.tokenId,
@@ -89,6 +93,7 @@ function insertToken(
       params.revokedAt ?? null,
       params.createdAt ?? Date.now(),
       params.openedBy,
+      madeBy,
     )
     .one();
   return Credential.fromRow(row);
@@ -181,6 +186,25 @@ function revokeToken(
 }
 
 /** End every credential of the account: personal tokens revoked, sessions deleted. Returns the ids ended. */
+/** Revoke the live personal tokens `madeBy` made for the account; their ids (TokenMadeBy). */
+function revokeTokensMadeBy(
+  sql: SqlStorage,
+  accountId: number,
+  madeBy: number,
+  now: number,
+): readonly string[] {
+  return sql
+    .exec<{ tokenId: string }>(
+      "UPDATE Token SET revokedAt = ? WHERE accountId = ? AND madeBy = ? AND kind = 'p' " +
+        "AND revokedAt IS NULL RETURNING tokenId",
+      now,
+      accountId,
+      madeBy,
+    )
+    .toArray()
+    .map((r) => r.tokenId);
+}
+
 function revokeAllTokens(
   sql: SqlStorage,
   accountId: number,
@@ -384,6 +408,7 @@ export {
   selectTokenByHash as selectByHash,
   selectToken as select,
   insertToken as insert,
+  revokeTokensMadeBy,
   touchToken as touch,
   countLiveTokens as countLive,
   listTokens as list,

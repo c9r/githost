@@ -235,6 +235,7 @@ export const QUEUES: Readonly<
   // What repo tells Account (system-design.md: repo never calls auth).
   "githost-wake": { consumer: "auth", producers: ["repo"] },
   "githost-session-moved": { consumer: "auth", producers: ["repo"] },
+  "githost-member-left": { consumer: "auth", producers: ["repo"] },
 };
 
 /**

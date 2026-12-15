@@ -148,19 +148,28 @@ async function postTokens(
 ): Promise<Response> {
   const { caller } = access;
   const issued =
-    caller.kind === "claims" && caller.opened.claims.kind === "service";
-  if (!issued) {
+    caller.kind === "claims" && caller.opened.claims.kind === "service"
+      ? caller.opened.claims
+      : undefined;
+  if (issued === undefined) {
     AccountOps.requireNotSession(access);
     AccountOps.requireFullCredential(access);
     await AccountOps.requireSelfOwnerOrAdmin(access);
   }
+  // Who made it: auth issues a new agent's first token for its creator; else the caller.
+  const madeBy =
+    issued === undefined
+      ? (AccountOps.principalOf(access)?.id ?? null)
+      : issued.acting.kind === "for"
+        ? issued.acting.id
+        : null;
   const now = Date.now();
   const body = CredentialOps.parseTokenBody(
     await AccountOps.readJson(request),
     now,
   );
   return AccountOps.json(
-    await CredentialOps.createToken(access.context, body, now),
+    await CredentialOps.createToken(access.context, body, now, madeBy),
     201,
   );
 }
@@ -175,6 +184,37 @@ async function deleteToken(
   await AccountOps.requireSelfOwnerOrAdmin(access);
   if (CredentialOps.revokeToken(access.context, tokenId, Date.now()))
     await AgentsOps.deliverGrantChange(access, "The token is revoked");
+  return new Response(null, { status: 204 });
+}
+
+/**
+ * POST /tokens/made-by `{memberId}`: the tokens that person made here end (they left the
+ * organization that owns this agent; its walk calls, under `S(auth, member-left)`). Its grant
+ * version goes up and reaches its home Tenant (1) when any did.
+ */
+async function postTokensMadeBy(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = await AccountOps.readJson(request);
+  const memberId: unknown = AccountOps.isRecord(body)
+    ? body["memberId"]
+    : undefined;
+  if (
+    typeof memberId !== "number" ||
+    !Number.isSafeInteger(memberId) ||
+    memberId <= 0
+  )
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "memberId: an account id",
+    });
+  if (CredentialOps.revokeMadeBy(access.context, memberId, Date.now()))
+    await AgentsOps.deliverGrantChange(
+      access,
+      "Tokens its maker made are revoked",
+    );
   return new Response(null, { status: 204 });
 }
 
@@ -195,6 +235,7 @@ async function postTokenRotate(
     access.context,
     tokenId,
     Date.now(),
+    AccountOps.principalOf(access)?.id ?? null,
   );
   // The new token is shown either way: a 503 here would lose it, and the old one is already over.
   if (bumped)
@@ -213,6 +254,7 @@ export {
   postSessionsOidc,
   postTokenRotate,
   postTokens,
+  postTokensMadeBy,
   postVerify,
   postVerifyFront,
 };

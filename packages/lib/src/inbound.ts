@@ -7,12 +7,14 @@
 // (plat-retire removes auth's when auth imports this one). Pure: no Env and no I/O.
 //
 // The producers' contract: repo's Inbox puts `WakeMessage` and `TookMessage` on `githost-wake`,
-// and repo's RunnerQueue puts `SessionMovedMessage` on `githost-session-moved`. The validators
+// repo's RunnerQueue puts `SessionMovedMessage` on `githost-session-moved`, and repo's Tenant puts
+// `MemberLeftMessage` on `githost-member-left`. The validators
 // below are what auth's consumers accept, and repo's producer tests use them too.
 
 /** The queues auth consumes. */
 const WAKE_QUEUE = "githost-wake";
 const SESSION_MOVED_QUEUE = "githost-session-moved";
+const MEMBER_LEFT_QUEUE = "githost-member-left";
 
 /** The most authors one wake names; the producer cuts to these, newest first. */
 const WAKE_AUTHORS = 100;
@@ -129,6 +131,29 @@ function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
   );
 }
 
+/**
+ * A person left an organization (removed, or left themselves): the credentials they made for its
+ * agents end (rev-authority A2b). `at` is the Tenant's clock at the removal; a rejoin after it
+ * doesn't bring them back.
+ */
+interface InboundMemberLeftMessage {
+  readonly kind: "member-left";
+  readonly orgId: number;
+  readonly memberId: number;
+  readonly at: number;
+}
+
+/** Is `v` a message auth's `githost-member-left` consumer accepts? */
+function isMemberLeftMessage(v: unknown): v is InboundMemberLeftMessage {
+  return (
+    isRecord(v) &&
+    v["kind"] === "member-left" &&
+    isId(v["orgId"]) &&
+    isId(v["memberId"]) &&
+    isTime(v["at"])
+  );
+}
+
 /** Is `v` a message auth's `githost-session-moved` consumer accepts? */
 function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
   return (
@@ -156,12 +181,15 @@ export type {
   InboundSessionState as SessionState,
   InboundKeptWork as KeptWork,
   InboundSessionMovedMessage as SessionMovedMessage,
+  InboundMemberLeftMessage as MemberLeftMessage,
 };
 export {
   WAKE_QUEUE,
   SESSION_MOVED_QUEUE,
+  MEMBER_LEFT_QUEUE,
   WAKE_AUTHORS,
   SESSION_STATES,
   isWakeQueueMessage,
   isSessionMovedMessage,
+  isMemberLeftMessage,
 };

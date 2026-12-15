@@ -60,6 +60,23 @@ const fullToken: Credential.View = {
 };
 
 const CREDENTIAL_FIXTURES = {
+  theTokensALeavingMemberMadeEnd: {
+    name: "the tokens a member who left made for an org's agent end",
+    method: "POST",
+    route: "/tokens/made-by",
+    path: "/tokens/made-by",
+    account: "agent",
+    caller: {
+      kind: "service",
+      iss: "auth",
+      purpose: "member-left",
+      for: "person",
+    },
+    body: { memberId: ACCOUNTS.person },
+    status: 204,
+    answer: null,
+    match: [],
+  } satisfies Fixture<{ readonly memberId: number }, null>,
   gitVerifiesAPersonalTokenThroughAuthService: {
     name: "git verifies a personal token through AuthService: the tail's account seals it",
     method: "POST",

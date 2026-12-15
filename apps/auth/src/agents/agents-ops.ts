@@ -548,11 +548,12 @@ async function makeOwned(
     },
     { id: held.accountId, ownerId: owner.accountId, name: body.name },
   );
+  // For its creator, who the token is recorded as made by (it ends if they leave its org).
   const issue = await signService({
     keys: context.env.SERVICE_KEYS,
     purpose: "issue",
     aud: ["auth"],
-    acting: { for: held.accountId },
+    acting: { for: creatorId },
     rid,
   });
   const token = await CredentialClient.createToken(
