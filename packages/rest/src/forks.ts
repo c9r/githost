@@ -13,7 +13,7 @@ import {
   mergeUpstream as mergeUpstreamAt,
 } from "@githost/repo/forks-client";
 import { flag, invalid, text, type Body } from "./body.ts";
-import type { Deps } from "./deps.ts";
+import { homeOf, type Deps } from "./deps.ts";
 import { cloneUrl, namesOf, notFound, orgNamed, signedIn } from "./names.ts";
 import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 import { found, type RepoFound } from "./repos.ts";
@@ -41,7 +41,7 @@ export type ForkCreate = (body: {
 
 /**
  * `POST /repos/:owner/:repo/forks {organization?, name?, default_branch_only?}`: a fork under the
- * caller's own account or an org's, named as the parent unless `name` says otherwise. A fork in
+ * caller's own account (an owned agent's owner's, homeOf) or an org's, named as the parent unless `name` says otherwise. A fork in
  * the parent's own owner (where its name is taken) defaults to `<repo>-<caller's login>`. repo's
  * service decides the rest: 422 a name taken, 403 another's
  * account or over the limit, 404 a parent the caller can't read, 409 retry. The fork keeps its
@@ -63,7 +63,7 @@ export async function createFork(
   const parent = await repoByName(deps.directory, owner, name);
   if (parent === undefined) throw notFound();
   const ownerId =
-    org === undefined ? viewer.accountId : (await orgNamed(deps, org)).id;
+    org === undefined ? homeOf(viewer) : (await orgNamed(deps, org)).id;
   let forkName = asked ?? parent.name;
   if (asked === undefined && ownerId === parent.ownerId) {
     // The parent's own name is taken there: the caller's login tells the fork apart.
