@@ -1453,6 +1453,12 @@ void describe("server rendering", () => {
     assert.match(page, /<p>Parses CSV\.<\/p>/);
     assert.match(page, /href="\/acceptance\/atlas\/releases\/tag\/v0\.1"/);
     assert.match(page, />ada</);
+    // The draft has no notes: no empty band between its header and its footer.
+    const draft = page.slice(
+      page.indexOf(">v0.2<"),
+      page.indexOf(">First cut<"),
+    );
+    assert.doesNotMatch(draft, /rel-body|No release notes/);
     // identify, the unread count, the repository (2), the page, then its people and one render.
     assert.equal(list.headers.get("x-githost-web-subrequests"), "7");
 
@@ -1550,6 +1556,24 @@ void describe("server rendering", () => {
       })
     ).text();
     assert.match(page, /href="\/acceptance\/atlas\/pull\/3"[^>]*>#3/);
+    // Deleted branches, from repo's kept tips: ada's old-idea, with its restore.
+    const deleted = page.slice(page.indexOf("old-idea"));
+    assert.ok(page.includes("old-idea"));
+    assert.match(deleted, />ada</);
+    assert.match(
+      page,
+      /archive=refs%2Farchive%2Fheads%2Fold-idea%2F\d{8}T\d{6}Z-40|archive=refs\/archive\/heads\/old-idea\/\d{8}T\d{6}Z-40/,
+    );
+  });
+
+  void test("Tags names each tag's published release", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/tags`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(page, /href="\/acceptance\/atlas\/releases\/tag\/v0\.1"/);
+    assert.match(page, /First cut/);
   });
 
   void test("every code page's header names the owner, the viewer's role and the open pulls", async () => {
@@ -2114,7 +2138,11 @@ void describe("server rendering", () => {
     assert.doesNotMatch(pushed, /pushed before githost kept a record/);
     const before = sentence(await (await get("decisions/naming.md")).text());
     assert.match(before, /^Decided by \S*ada /i, before);
-    assert.match(before, /pushed before githost kept a record of who pushed it\.$/, before);
+    assert.match(
+      before,
+      /pushed before githost kept a record of who pushed it\.$/,
+      before,
+    );
   });
 
   void test("New issue opens one on repo and goes to it", async () => {
