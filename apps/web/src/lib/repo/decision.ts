@@ -140,11 +140,17 @@ export function decisionPageOf(
   if (f.kind !== "decision" || facts === null) return null;
   const d = decisionOf(f, facts, who);
   const me = viewer.login?.toLowerCase();
+  // A decision file may name an agent bare (`critic`) or by its login (`owner/critic`), as issue
+  // files name assignees: an agent viewer is asked by either.
+  const named = (x: string) => {
+    const n = x.replace(/^@/, "").toLowerCase();
+    return (
+      n === me ||
+      (me !== undefined && !n.includes("/") && me.endsWith(`/${n}`))
+    );
+  };
   const asked =
-    d.for.length === 0
-      ? viewer.admin
-      : me !== undefined &&
-        d.for.some((x) => x.replace(/^@/, "").toLowerCase() === me);
+    d.for.length === 0 ? viewer.admin : me !== undefined && d.for.some(named);
   return {
     ...d,
     oid: facts.oid ?? "",

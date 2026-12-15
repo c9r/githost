@@ -44,6 +44,7 @@ import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as RecordSchema from "./record-schema.ts";
 import type { Role } from "../repo/actions.ts";
 import * as RecordSql from "./record-sql.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
 import * as Record_ from "./record.ts";
 
 const HEADS = "refs/heads/";
@@ -2021,7 +2022,7 @@ function board(
       type: "not-found",
       message: `no project at ${project}`,
     });
-  return RecordBoard.readBoard(
+  const read = RecordBoard.readBoard(
     sql,
     project,
     due,
@@ -2030,6 +2031,16 @@ function board(
     view,
     writes,
   );
+  // Pending while the index is behind the default branch's tip too, not only while it rebuilds: a
+  // page drawn straight after a commit (a card moved) shows what that commit wrote until the index
+  // reads it (old main's issuesBuilding || recordStale).
+  const tip = RefsSql.select(
+    sql,
+    "refs/heads/" + access.context.entity.defaultBranch,
+  )?.oid;
+  const behind =
+    read.builtFrom !== null && tip !== undefined && read.builtFrom !== tip;
+  return behind && !read.pending ? { ...read, pending: true } : read;
 }
 
 /** The issue folder when the repository names none: the default's. */
