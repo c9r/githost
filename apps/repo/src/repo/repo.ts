@@ -25,6 +25,7 @@ import type * as Runner from "./runner-port.ts";
 import type * as Inbox from "./inbox-port.ts";
 import type * as Tenant from "./tenant-port.ts";
 import type * as Usage from "../tenant/usage/usage.ts";
+import type * as WebhooksPort from "../webhooks/webhooks-port.ts";
 
 /** An account's id (directory.accounts): a user, an organization or an agent. */
 type AccountId = number;
@@ -262,6 +263,8 @@ interface RepoPorts {
   readonly beacon: BeaconPort.Port;
   /** Cross-references to other repositories (issues-xref.ts): their ids, and telling them. */
   readonly crossRefs: CrossRefsPort.Port;
+  /** Webhook deliveries' queue, and the names a delivery body carries (webhooks-port.ts). */
+  readonly webhooks: WebhooksPort.Port;
 }
 
 /** For ops inside the Domain: the context, and who is asking (undefined: anonymous, or queued work). */

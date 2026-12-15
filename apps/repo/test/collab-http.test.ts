@@ -40,6 +40,7 @@ import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
+import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 
 const OWNER = 11;
 const OTHER = 22;
@@ -73,6 +74,7 @@ function fakes(
     ports: {
       beacon: NO_BEACON,
       crossRefs: NO_CROSS_REFS,
+      webhooks: NO_WEBHOOKS,
       forks: unusedForks,
       runner: NO_RUNNER,
       tenant: {

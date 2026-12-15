@@ -200,6 +200,16 @@ const as =
   (event: string): Mapping =>
   (action) => [{ event, action }];
 
+/** Repo's comment and review actions carry their noun (`comment_created`); GitHub's don't (`created`). */
+const stripped =
+  (event: string, prefix: string): Mapping =>
+  (action) => [
+    {
+      event,
+      action: action.startsWith(prefix) ? action.slice(prefix.length) : action,
+    },
+  ];
+
 /** One mapping per subject kind: GitHub's events for Repo's, by the type's action. */
 const BY_KIND: Readonly<Record<SubjectKind, Mapping>> = {
   // repo.forked is GitHub's `fork`, which has no action; the rest are `repository`'s.
@@ -218,13 +228,22 @@ const BY_KIND: Readonly<Record<SubjectKind, Mapping>> = {
           ...(isZero(p["new"]) ? [{ event: "delete", action: null }] : []),
         ],
   issue: as("issues"),
-  "issue-comment": as("issue_comment"),
-  // pulls.merged is `pull_request` `closed`, its pull's `merged` true.
+  "issue-comment": stripped("issue_comment", "comment_"),
+  // pulls.merged is `pull_request` `closed`, its pull's `merged` true; pulls.synchronized is
+  // GitHub's `synchronize`.
   pull: (action) => [
-    { event: "pull_request", action: action === "merged" ? "closed" : action },
+    {
+      event: "pull_request",
+      action:
+        action === "merged"
+          ? "closed"
+          : action === "synchronized"
+            ? "synchronize"
+            : action,
+    },
   ],
-  review: as("pull_request_review"),
-  "review-comment": as("pull_request_review_comment"),
+  review: stripped("pull_request_review", "review_"),
+  "review-comment": stripped("pull_request_review_comment", "review_comment_"),
   release: as("release"),
   run: as("workflow_run"),
   job: as("workflow_job"),
