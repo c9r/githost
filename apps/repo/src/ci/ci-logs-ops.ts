@@ -1,6 +1,6 @@
 // A job's log (program design/ci.md, "Logs"). The runner uploads it whole when the job ends, under a
-// `log` grant this Domain mints for that one key; api's passthrough carries the bytes to
-// EngineService, and the runner's word that it's stored records its size here. A read takes one
+// `log` grant this Domain mints for that one key; RepoService's log upload (ci-service.ts)
+// carries the bytes to EngineService, then records here the size the engine answered. A read takes one
 // bounded range from the engine at a time, cut at a character, and names where the next starts, so
 // a long log reads in pieces and no request holds more than LOG_RANGE_BYTES of it.
 //
