@@ -1,0 +1,61 @@
+{
+  "call": "RepoService POST /code/markdown",
+  "claim": "api's service claim for a reader",
+  "request": {
+    "repo": {
+      "owner": "acme",
+      "name": "atlas"
+    },
+    "action": "markdown",
+    "params": {
+      "docs": [
+        "Fixes #12, see abcdef1, thanks @rhea.",
+        ""
+      ],
+      "shas": [
+        "abcdef1"
+      ],
+      "refs": {
+        "issues": {
+          "12": false
+        },
+        "accounts": {
+          "rhea": "User"
+        }
+      }
+    }
+  },
+  "engine": {
+    "note": "what the Repo DO sends EngineDomain: refs.full added, the grant's scope keys the live packs",
+    "params": {
+      "docs": [
+        "Fixes #12, see abcdef1, thanks @rhea.",
+        ""
+      ],
+      "shas": [
+        "abcdef1"
+      ],
+      "refs": {
+        "full": "acme/atlas",
+        "issues": {
+          "12": false
+        },
+        "accounts": {
+          "rhea": "User"
+        }
+      }
+    }
+  },
+  "response": {
+    "ok": true,
+    "value": {
+      "html": [
+        "<p>Fixes <a href=\"/acme/atlas/issues/12\" class=\"issue-link\" rel=\"nofollow ugc noopener\">#12</a>, see <a href=\"/acme/atlas/commit/abcdef1234567890abcdef1234567890abcdef12\" class=\"commit-link\" rel=\"nofollow ugc noopener\"><code>abcdef1</code></a>, thanks <a href=\"/rhea\" class=\"user-mention\" rel=\"nofollow ugc noopener\">@rhea</a>.</p>\n",
+        ""
+      ],
+      "commits": {
+        "abcdef1": "abcdef1234567890abcdef1234567890abcdef12"
+      }
+    }
+  }
+}
