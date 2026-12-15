@@ -490,3 +490,146 @@ describe("record: reading it", () => {
     expect(out.closed).toBe(1);
   });
 });
+
+describe("record: whom a diff tells", () => {
+  const DIRECTORY: Record<string, number> = {
+    bob: 11,
+    carol: 12,
+    dave: 13,
+    erin: 14,
+    // The owner's agent named bob: a bare @bob in the owner's repository is this agent.
+    "acme/bob": 90,
+  };
+  const directory = (_owner: number, names: readonly string[]) =>
+    Promise.resolve({
+      owner: { login: "acme", organization: true },
+      ids: new Map(
+        names.flatMap((n) => {
+          const id = DIRECTORY[n];
+          return id === undefined ? [] : [[n, id] as const];
+        }),
+      ),
+    });
+
+  it("tells whom an issue file newly names (an edit only whom it adds), its new assignees, and a comment's issue's people", async () => {
+    const out = await withCollab(async (plain) => {
+      const wrap = (body: string, at: number, sha: string): CodeRecordFile =>
+        issue("issues/wrap.md", {
+          front: { state: "open", assignees: ["dave"] },
+          body,
+          ...(sha === B ? { added_by: commit(B, at) } : {}),
+          changed_by: commit(sha, at),
+        });
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(
+              B,
+              index(
+                B,
+                [wrap("@bob and @carol, see `@nobody`.", SECOND, B)],
+                "diff",
+              ),
+            ),
+            full(
+              C,
+              index(
+                C,
+                [
+                  wrap(
+                    "@bob and @carol, see `@nobody`. Also @erin.",
+                    SECOND,
+                    C,
+                  ),
+                ],
+                "diff",
+              ),
+            ),
+            full(
+              "d".repeat(40),
+              index(
+                "d".repeat(40),
+                [
+                  {
+                    path: "issues/wrap/2026-12-15-carol.md",
+                    project: "",
+                    kind: "comment",
+                    issue: "issues/wrap.md",
+                    title: "",
+                    front: {},
+                    body: "On it.",
+                    body_truncated: false,
+                    added_by: commit(
+                      "d".repeat(40),
+                      SECOND,
+                      "12+carol@noreply.127.0.0.1",
+                    ),
+                    changed_by: commit(
+                      "d".repeat(40),
+                      SECOND,
+                      "12+carol@noreply.127.0.0.1",
+                    ),
+                  },
+                ],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+        directory,
+      );
+      push(access, ZERO, A, T0);
+      for (let i = 0; i < 4; i += 1) await RecordOps.compute(access, T0 + i);
+      const sql = access.context.sql;
+      return {
+        tells: sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
+          )
+          .toArray()
+          .map((r) => (JSON.parse(r.payload) as { tell: unknown }).tell),
+        delivered: sql
+          .exec<{ dest: string; event: string }>(
+            "SELECT dest, event FROM replication_out WHERE event LIKE '%inbox/delivery%' ORDER BY seq",
+          )
+          .toArray()
+          .map((r) => {
+            const d = (
+              JSON.parse(r.event) as {
+                delivery: {
+                  reason: string;
+                  subject: { type: string; path: string };
+                };
+              }
+            ).delivery;
+            return [r.dest, d.reason, d.subject.type, d.subject.path];
+          }),
+      };
+    });
+    expect(out.tells).toEqual([
+      // Opened by Alice (account 7): the bare @bob is the owner's agent; code spans name no one.
+      [
+        { accountId: 90, reason: "mention" },
+        { accountId: 12, reason: "mention" },
+        { accountId: 13, reason: "assign" },
+      ],
+      // The edit adds @erin only.
+      [{ accountId: 14, reason: "mention" }],
+      // Carol's comment: the issue's assignee and its filer, never Carol herself.
+      [
+        { accountId: 13, reason: "comment" },
+        { accountId: 7, reason: "comment" },
+      ],
+    ]);
+    expect(out.delivered.length).toBe(6);
+    expect(out.delivered[0]).toEqual([
+      expect.stringContaining("90"),
+      "mention",
+      "File",
+      "issues/wrap.md",
+    ]);
+  });
+});

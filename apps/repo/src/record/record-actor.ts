@@ -25,8 +25,8 @@ function receiveRecordMessage(
 const recordPolicies: Queue.Policies<RecordMessage> = {
   "record/compute": {
     kind: "may-be-dropped",
-    why: "A derived index, rebuilt from git: a lost pass leaves the record at its last tip until the next branch update arms another (a mark older than a minute is taken as lost and replaced). The engine's record pass 1, a directory batch for authors' logins 1.",
-    cost: 2,
+    why: "A derived index, rebuilt from git: a lost pass leaves the record at its last tip until the next branch update arms another (a mark older than a minute is taken as lost and replaced). The engine's record pass 1; a directory batch for the logins authors and @names name 1, and for the owner's agents of bare @names 1.",
+    cost: 3,
   },
 };
 

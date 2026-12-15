@@ -28,6 +28,8 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { codeGrant } from "../code/code-ops.ts";
+import * as RecordEvent from "../events/record.ts";
+import type * as Inbox from "../inbox/inbox.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RecordPeople from "./record-people.ts";
@@ -415,6 +417,138 @@ function put(
   else if (f.kind === "comment") RecordSql.commentId(sql, f.path);
 }
 
+// ---- who a diff tells (R2) ----
+
+/** @names a text mentions, GitHub's way: not inside a word, an email or code. At most MAX_NAMED. */
+const MENTION =
+  /(?<![\w@/.`])@([a-z0-9][a-z0-9-]{0,38}(?:\/[a-z0-9][a-z0-9._-]{0,38})?)(?![\w-])/gi;
+const MAX_NAMED = 50;
+
+function mentionsOf(text: string): string[] {
+  const prose = text.replace(/```[\s\S]*?```/g, "").replace(/`[^`\n]*`/g, "");
+  const out = new Set<string>();
+  for (const m of prose.matchAll(MENTION)) {
+    const name = m[1];
+    if (name !== undefined) out.add(name.toLowerCase());
+    if (out.size >= MAX_NAMED) break;
+  }
+  return [...out];
+}
+
+/** A front matter's assignees: a list or a string of names, `@` optional. */
+function assigneesOf(front: Record_.Front | undefined): string[] {
+  const v = front?.["assignees"] ?? front?.["assignee"];
+  const list = v === undefined ? [] : typeof v === "string" ? v.split(",") : v;
+  return [
+    ...new Set(
+      list
+        .map((n) => n.trim().replace(/^@/, "").toLowerCase())
+        .filter((n) => n !== ""),
+    ),
+  ].slice(0, MAX_NAMED);
+}
+
+function frontOf(json: string | undefined): Record_.Front | undefined {
+  return json === undefined ? undefined : (JSON.parse(json) as Record_.Front);
+}
+
+/** Every name a diff's issue and comment files mention or assign, for the directory batch. */
+function namesOf(sql: SqlStorage, i: CodeRecordIssues | null): string[] {
+  if (i === null || i.mode !== "diff") return [];
+  const out = new Set<string>();
+  for (const f of i.files) {
+    if ("deleted" in f || (f.kind !== "issue" && f.kind !== "comment"))
+      continue;
+    for (const n of mentionsOf(f.body)) out.add(n);
+    for (const n of assigneesOf(f.front)) out.add(n);
+    // A new comment tells its issue's assignees.
+    if (f.kind === "comment" && f.issue !== undefined)
+      for (const n of assigneesOf(
+        frontOf(RecordSql.selectFileRow(sql, "record_files", f.issue)?.front),
+      ))
+        out.add(n);
+  }
+  return [...out];
+}
+
+interface Told {
+  readonly accountId: Repo.AccountId;
+  readonly reason: Inbox.Reason;
+}
+
+/** The most accounts one file's event tells (notify reads no more of a `tell`). */
+const TELL_MAX = 20;
+
+/**
+ * Whom a diff tells, by issue file: each @name its body or a comment's names that it didn't before
+ * (mention: an edit tells only whom it adds), each assignee added (assign), a new comment's issue's
+ * assignees and filer (comment), and a close or reopen's assignees and filer (state_change). The
+ * first reason given an account is its own; the commit's author (the actor) is never told. Read
+ * before the diff is applied: the live rows are what the files were.
+ */
+function tellsOf(
+  sql: SqlStorage,
+  files: readonly CodeRecordFile[],
+  people: RecordPeople.People,
+): Map<string, { actor: Repo.AccountId | null; tell: Told[] }> {
+  const out = new Map<
+    string,
+    { actor: Repo.AccountId | null; tell: Map<number, Inbox.Reason> }
+  >();
+  const live = (path: string) =>
+    RecordSql.selectFileRow(sql, "record_files", path);
+  const accounts = (names: readonly string[]) =>
+    names.flatMap((n) => {
+      const a = people.account(n);
+      return a === null ? [] : [a];
+    });
+  for (const f of files) {
+    if ("deleted" in f || (f.kind !== "issue" && f.kind !== "comment"))
+      continue;
+    const subject = f.kind === "issue" ? f.path : f.issue;
+    if (subject === undefined) continue;
+    const actor =
+      f.changed_by === undefined || f.changed_by === null
+        ? null
+        : people.who(f.changed_by.author).accountId;
+    let entry = out.get(subject);
+    if (entry === undefined) {
+      entry = { actor, tell: new Map() };
+      out.set(subject, entry);
+    }
+    const tell = (ids: readonly number[], reason: Inbox.Reason) => {
+      for (const id of ids) if (!entry.tell.has(id)) entry.tell.set(id, reason);
+    };
+    const was = live(f.path);
+    const before = new Set(mentionsOf(was?.body ?? ""));
+    tell(accounts(mentionsOf(f.body).filter((n) => !before.has(n))), "mention");
+    const issueRow = f.kind === "issue" ? was : live(subject);
+    const issueFront = f.kind === "issue" ? f.front : frontOf(issueRow?.front);
+    const filer = parseWho(issueRow?.added_by ?? null)?.accountId ?? null;
+    const holders = accounts(assigneesOf(issueFront));
+    if (f.kind === "issue") {
+      const had = new Set(assigneesOf(frontOf(was?.front)));
+      tell(accounts(assigneesOf(f.front).filter((n) => !had.has(n))), "assign");
+      const state = f.front["state"];
+      if (was !== undefined && typeof state === "string" && was.state !== state)
+        tell([...holders, ...(filer === null ? [] : [filer])], "state_change");
+    } else if (was === undefined)
+      tell([...holders, ...(filer === null ? [] : [filer])], "comment");
+  }
+  const result = new Map<
+    string,
+    { actor: Repo.AccountId | null; tell: Told[] }
+  >();
+  for (const [path, e] of out) {
+    if (e.actor !== null) e.tell.delete(e.actor);
+    const tell = [...e.tell]
+      .slice(0, TELL_MAX)
+      .map(([accountId, reason]) => ({ accountId, reason }));
+    if (tell.length > 0) result.set(path, { actor: e.actor, tell });
+  }
+  return result;
+}
+
 function finishIndex(sql: SqlStorage, i: CodeRecordIssues): void {
   RecordSql.metaSet(sql, "issues_cursor", undefined);
   RecordSql.metaSet(sql, "issues_build", undefined);
@@ -429,18 +563,22 @@ function finishIndex(sql: SqlStorage, i: CodeRecordIssues): void {
  * rebuild's page staged, the last page replacing the live files whole. Inside the pass's transaction.
  */
 function applyIssues(
-  sql: SqlStorage,
+  context: Repo.Context,
   ask: CodeRecordIssuesAsk,
   i: CodeRecordIssues | null,
-  who: Who,
+  people: RecordPeople.People,
   now: number,
 ): void {
+  const { sql } = context;
+  const who = people.who;
   if (i === null) {
     RecordSql.clearFiles(sql);
     clearIndexMeta(sql);
     return;
   }
   if (i.mode === "diff") {
+    // Who is told, read before the rows change: what each file names that it didn't.
+    const tells = tellsOf(sql, i.files, people);
     for (const f of i.files) {
       if ("deleted" in f) RecordSql.deleteFile(sql, f.path);
       else put(sql, "record_files", f, i.built_from, who, now);
@@ -455,6 +593,31 @@ function applyIssues(
         comments: e.comments,
         created: e.created,
       });
+    for (const [path, t] of tells) {
+      const number = IssuesSql.selectFileNumber(sql, path) ?? null;
+      const title =
+        RecordSql.selectFileRow(sql, "record_files", path)?.title ?? path;
+      RecordEvent.event(
+        context,
+        {
+          type: "record.file_changed",
+          actor:
+            t.actor === null ? null : { accountId: t.actor, ownerId: null },
+          subject: { kind: "file", id: path },
+          payload: {
+            path,
+            number,
+            title,
+            tell: t.tell.map((x) => ({
+              accountId: x.accountId,
+              reason: x.reason,
+            })),
+          },
+        },
+        now,
+        { act: Acts.NOBODY },
+      );
+    }
     finishIndex(sql, i);
     return;
   }
@@ -523,10 +686,15 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
     }
     raw = answer.value;
   }
-  const who: Who =
+  const people: RecordPeople.People =
     raw === null
-      ? (a) => ({ accountId: null, name: a.name })
-      : await RecordPeople.people(context, emailsOf(raw));
+      ? { who: (a) => ({ accountId: null, name: a.name }), account: () => null }
+      : await RecordPeople.people(
+          context,
+          emailsOf(raw),
+          raw.githost === true ? namesOf(sql, raw.issues) : [],
+        );
+  const who = people.who;
   context.storage.transactionSync(() => {
     if (raw === null || raw.githost !== true) {
       // No branches, or no default branch: nothing to read. Kept as a row, so a read isn't pending.
@@ -544,7 +712,7 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
       RecordSql.replaceProjects(sql, projects);
     }
     RecordSql.metaSet(sql, "places", JSON.stringify(raw.places));
-    applyIssues(sql, ask, raw.issues, who, now);
+    applyIssues(context, ask, raw.issues, people, now);
     const building = RecordSql.metaGet(sql, "issues_cursor") !== undefined;
     const firstDone = snap !== undefined && !building;
     if (firstDone) RecordSql.metaSet(sql, "build_tips", undefined);

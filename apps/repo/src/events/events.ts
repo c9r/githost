@@ -22,6 +22,7 @@ type EventSubjectKind =
   | "ref"
   | "issue"
   | "issue-comment"
+  | "file"
   | "label"
   | "milestone"
   | "pull"
@@ -155,7 +156,9 @@ type CollabEventType =
   | "decisions.decided"
   | "decisions.reopened"
   | "decisions.withdrawn"
-  | "decisions.restored";
+  | "decisions.restored"
+  // The record (record-ops.ts): a diff changed an issue file or its comments; tells whom it names.
+  | "record.file_changed";
 
 type EventType = ShellEventType | CollabEventType;
 
