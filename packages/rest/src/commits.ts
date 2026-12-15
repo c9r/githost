@@ -23,7 +23,17 @@ import type { CodeAnswered, CodeFailed, Refused } from "@githost/repo/packs";
 import type { Deps } from "./deps.ts";
 
 /** Each function's subrequests at most: the code read, the people's 2 directory reads, the chain's names. */
-export const BOUNDS = { getCommit: 4, getProvenance: 2 } as const;
+export const BOUNDS = {
+  getCommit: 4,
+  getProvenance: 2,
+  listPullFiles: 1,
+  listPullCommits: 4,
+} as const;
+
+/** A pull request's files GitHub lists, at most (Repo's cap: past it, empty pages, truncated). */
+export const PULL_FILES_MAX = 3000;
+/** A pull request's commits GitHub lists, at most (Repo's PULL_COMMITS). */
+export const PULL_COMMITS_MAX = 250;
 
 /** Files a commit lists, at most: the engine's cap on one commit's diff. */
 export const MAX_FILES = 300;
@@ -88,7 +98,7 @@ function chainIds(p: CodeProvenance): number[] {
 
 function commitShape(
   links: { readonly api: string; readonly html: string },
-  c: CodeCommit & { readonly tree: string },
+  c: CodeCommit & { readonly tree?: string | undefined },
   people: (email: string) => Person | null,
   named: Named,
 ) {
@@ -104,7 +114,11 @@ function commitShape(
       author: person(c.author),
       committer: person(c.committer),
       message: c.message.replace(/\n$/, ""),
-      tree: { sha: c.tree, url: links.api + "/git/trees/" + c.tree },
+      // A compare's commits carry no tree (a pull request's list): null there.
+      tree:
+        c.tree === undefined
+          ? null
+          : { sha: c.tree, url: links.api + "/git/trees/" + c.tree },
       url: links.api + "/git/commits/" + c.oid,
       comment_count: 0,
       verification: {
@@ -204,6 +218,90 @@ export async function getCommit(
     // Ours: how many files the commit changes, and whether the list stops short of them.
     total_files: c.totalFiles,
     files_truncated: c.filesTruncated || c.totalFiles > listed.length,
+  };
+}
+
+/** A page by GitHub's numbers (`page`, `per_page`): the pull lists page as the engine does. */
+export interface NumberedPage {
+  readonly page: number;
+  readonly perPage: number;
+}
+
+/** A page of a pull request's list, and whether another follows. */
+export interface PullPage<T> {
+  readonly items: readonly T[];
+  readonly more: boolean;
+}
+
+/**
+ * `GET /api/v3/repos/:owner/:repo/pulls/:number/files`: a page of the pull request's files (its
+ * head against its merge base with its base), the engine building only this page; at most 3000,
+ * past which pages are empty. 1 call.
+ */
+export async function listPullFiles(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  q: NumberedPage,
+): Promise<PullPage<ReturnType<typeof fileShape>>> {
+  const d = answered<CodeActions["diff"]["answer"]>(
+    await codeClient.read(await deps.code(), {
+      repo: { owner, name },
+      action: "diff",
+      params: { page: q.page, perPage: q.perPage },
+      pull: number,
+    }),
+  );
+  const links = linksOf(deps.origin, owner, name);
+  const listed = Math.min(d.totalFiles, PULL_FILES_MAX);
+  // The diff names no head commit: the pull's own ref names it for the files' links.
+  const head = "refs/pull/" + String(number) + "/head";
+  return {
+    items: d.files.map((f) => fileShape(links, head, f)),
+    more: q.page * q.perPage < listed,
+  };
+}
+
+/**
+ * `GET /api/v3/repos/:owner/:repo/pulls/:number/commits`: a page of the pull request's commits,
+ * oldest first; at most 250, past which pages are empty. 4 calls: the code read, the authors'
+ * accounts (2), the provenance chains' names.
+ */
+export async function listPullCommits(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  q: NumberedPage,
+): Promise<PullPage<ReturnType<typeof commitShape>>> {
+  const c = answered<CodeActions["compare"]["answer"]>(
+    await codeClient.read(await deps.code(), {
+      repo: { owner, name },
+      action: "compare",
+      params: { page: q.page, perPage: q.perPage, files: false },
+      pull: number,
+    }),
+  );
+  const [people, named] = await Promise.all([
+    commitPeople(
+      deps.directory,
+      deps.origin,
+      c.commits.flatMap((m) => [m.author.email, m.committer.email]),
+    ),
+    namedByIds(
+      deps.directory,
+      [...new Set(c.commits.flatMap((m) => chainIds(m.provenance)))].slice(
+        0,
+        MAX_LOOKUP,
+      ),
+    ),
+  ]);
+  const links = linksOf(deps.origin, owner, name);
+  const listed = Math.min(c.totalCommits, PULL_COMMITS_MAX);
+  return {
+    items: c.commits.map((m) => commitShape(links, m, people, named)),
+    more: q.page * q.perPage < listed,
   };
 }
 
