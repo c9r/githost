@@ -173,10 +173,72 @@ const REST_ROUTES: readonly Route[] = [
   },
 ];
 
+/**
+ * Making people, organizations and agents (rest/principals-ops.ts): GitHub Enterprise's admin
+ * routes for people and organizations, and ours for agents. auth decides who may.
+ */
+const PRINCIPAL_ROUTES: readonly Route[] = [
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/admin/users",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{login, name?}: a person, for a site administrator: auth's POST /service/accounts with S(api, create) on the caller's seal (1). 201.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/admin/organizations",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{login, profile_name?, admin?}: an organization whose first owner is the caller: auth's POST /service/accounts (1). 201; 422 for an admin who isn't the caller.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/user/agents",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{name, display_name?}: an agent of the caller's, its token answered once: the caller's Account POST /agents (1). 201.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/orgs/:org/agents",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, display_name?}: an agent of the organization's: the org by login (1), its Account POST /agents on the caller's seal (1). 201.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/agents/:owner/:name/revoke",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Revoke an agent (and the agents it made): the owner by login (1), the agent on its owner (1), its POST /revoke (1).",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/agents/:owner/:name/restore",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Restore a revoked agent with a new token, answered once: the owner (1), the agent (1), its POST /restore (1).",
+  },
+];
+
 const API_ROUTES: readonly Route[] = [
   ...ACCEPTANCE_ROUTES,
   ...ADMIN_ROUTES,
   ...REST_ROUTES,
+  ...PRINCIPAL_ROUTES,
 ];
 
 /** api's `limits.subrequests`: its worst route. */
@@ -188,6 +250,7 @@ export {
   ACCEPTANCE_ROUTES,
   ADMIN_ROUTES,
   API_ROUTES,
+  PRINCIPAL_ROUTES,
   REST_ROUTES,
   apiMaxSubrequests,
 };
