@@ -8,7 +8,7 @@
  * @example <CommitWho repo={name} commit={c} />
  */
 import type { Commit } from "../lib/api";
-import { absolute, profilePath } from "../lib/format";
+import { moment, profilePath } from "../lib/format";
 import Session from "./Session.astro";
 import Time from "./Time.astro";
 import Who from "./Who.astro";
@@ -35,11 +35,11 @@ const at = c.pushedBy?.at ?? c.author.at;
 const linked = Astro.locals.me !== null;
 ---
 <span class:list={["cw", cls]}>
-  <span class="cw-who" title={by || !pusher ? `${c.author.email}: the author the commit names` : `pushed ${absolute(at)}: recorded by the host`}>
+  <span class="cw-who" title={by || !pusher ? `${c.author.email}: the author the commit names` : `Pushed ${moment(at)}: recorded by the host`}>
     <Who name={author} kind={pusher === author ? kind : undefined} link={pusher === author} forWhom={pusher === author ? owner : undefined} size={size} />
   </span>
   {by && (
-    <span class="cw-by" title={`pushed ${absolute(at)}: recorded by the host`}>
+    <span class="cw-by" title={`Pushed ${moment(at)}: recorded by the host`}>
       pushed by {linked ? <a href={profilePath(by)}>{by}</a> : by}{owner !== undefined && <> for {linked ? <a href={profilePath(owner)}>{owner}</a> : owner}</>}
     </span>
   )}
