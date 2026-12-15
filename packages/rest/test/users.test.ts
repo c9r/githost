@@ -65,14 +65,14 @@ void describe("getUser", () => {
 });
 
 void describe("userRepos", () => {
-  void it("pages an account's repositories from its Tenant, with an opaque next", async () => {
+  void it("pages an account's repositories from its Tenant by name, with an opaque next", async () => {
     const { deps, counts } = world();
     const first = await userRepos(deps, "hubber", { limit: 1 });
     assert.deepEqual(
       first.items.map((r) => r.id),
-      [WEB],
+      [SECRET],
     );
-    assert.equal(first.items[0]?.full_name, "hubber/web");
+    assert.equal(first.items[0]?.full_name, "hubber/secret");
     assert.notEqual(first.next, null);
     within(counts, BOUNDS.userRepos, 2);
     const again = world();
@@ -82,7 +82,7 @@ void describe("userRepos", () => {
     });
     assert.deepEqual(
       second.items.map((r) => r.id),
-      [SECRET],
+      [WEB],
     );
     assert.equal(second.next, null);
     within(again.counts, BOUNDS.userRepos, 2);

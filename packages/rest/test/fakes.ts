@@ -213,7 +213,15 @@ const entry = (
   ownerId: number,
   ownerLogin: string,
   visibility: Directory.Visibility,
-): Directory.RepoEntry => ({ repoId, name, ownerId, ownerLogin, visibility });
+): Directory.RepoEntry => ({
+  repoId,
+  name,
+  ownerId,
+  ownerLogin,
+  visibility,
+  createdAt: 0,
+  role: null,
+});
 
 const tenantRepos = new Map<number, readonly Directory.RepoEntry[]>([
   [
@@ -231,8 +239,8 @@ const orgMembers: readonly Reach.Member[] = [
   { accountId: INVITEE, role: "member", state: "pending" },
 ];
 const orgTeams: readonly Reach.Team[] = [
-  { teamId: 1, slug: "core", name: "Core" },
-  { teamId: 2, slug: "docs", name: "Docs" },
+  { teamId: 1, slug: "core", name: "Core", members: 2 },
+  { teamId: 2, slug: "docs", name: "Docs", members: 0 },
 ];
 const sources = new Map<number, Views.SourcesAnswer>([
   [
@@ -255,10 +263,24 @@ function tenantHandler(
   const id = Number(object.slice(1));
   const path = method + " " + url.pathname;
   if (path === "GET /directory/repos") {
-    const p = idPage(tenantRepos.get(id) ?? [], (r) => r.repoId, url);
+    // The Tenant's order by name, case-insensitive; the fake's cursor is the last name.
+    const owner = url.searchParams.get("ownerId");
+    const after = url.searchParams.get("cursor") ?? "";
+    const limit = Number(url.searchParams.get("limit") ?? "30");
+    const rest = (tenantRepos.get(id) ?? [])
+      .filter((r) => owner === null || r.ownerId === Number(owner))
+      .filter((r) => r.name.toLowerCase() > after)
+      .toSorted((a, b) =>
+        a.name.toLowerCase().localeCompare(b.name.toLowerCase()),
+      );
+    const repos = rest.slice(0, limit);
+    const last = repos.at(-1);
     return {
-      repos: p.items,
-      next: p.next,
+      repos,
+      next:
+        rest.length > limit && last !== undefined
+          ? last.name.toLowerCase()
+          : null,
     } satisfies Directory.ListReposAnswer;
   }
   if (path === "POST /reach/members/which") {
