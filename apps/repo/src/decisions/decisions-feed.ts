@@ -4,6 +4,8 @@
 // that moved it (DecisionsOps' `said`, in its transaction) withdraws it from whoever held it when
 // they no longer do (decided, withdrawn, handed on) and tells whoever holds it now, at most two
 // puts on the replication outbox, which delivers each Inbox's stream in order. Local SQL only.
+// Closing an issue or pull withdraws its decisions through `said` (DecisionsOps.withdraw), so their
+// cards leave; a route that deletes or transfers one (none yet) must withdraw them the same way.
 import type * as Inbox from "../inbox/inbox.ts";
 import * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
