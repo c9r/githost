@@ -148,6 +148,7 @@ const user = (id: number, login = "u" + String(id)): Principal => ({
   chain: [],
   token: null,
   grantVersion: null,
+  credential: { kind: "signed-in" },
   session: null,
 });
 

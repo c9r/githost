@@ -2070,6 +2070,7 @@ describe("job logs", () => {
           chain: [],
           token: null,
           grantVersion: null,
+          credential: { kind: "signed-in" },
           session: null,
         },
       }));
@@ -2725,6 +2726,7 @@ describe("the dependency cache", () => {
         chain: [],
         token: null,
         grantVersion: null,
+        credential: { kind: "signed-in" },
         session: null,
       },
     }));
@@ -2923,6 +2925,7 @@ describe("artifacts", () => {
         chain: [],
         token: null,
         grantVersion: null,
+        credential: { kind: "signed-in" },
         session: null,
       },
     });

@@ -92,6 +92,7 @@ const user = (id: number): Principal => ({
   chain: [],
   token: null,
   grantVersion: null,
+  credential: { kind: "signed-in" },
   session: null,
 });
 

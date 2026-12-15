@@ -197,6 +197,7 @@ const ADMIN: Principal = {
   owner: null,
   chain: [],
   token: null,
+  credential: { kind: "signed-in" },
   session: null,
   grantVersion: null,
 };
@@ -208,6 +209,7 @@ const AGENT: Principal = {
   owner: 101,
   chain: [101],
   token: null,
+  credential: { kind: "signed-in" },
   session: null,
   grantVersion: 0,
 };
@@ -239,7 +241,8 @@ type AccountName =
   | "agent"
   | "connector"
   | "narrow"
-  | "wide";
+  | "wide"
+  | "manager";
 
 /** Each world's accounts, with fresh tokens: the seal cache is per isolate, shared by tests. */
 function newAccounts(): Readonly<Record<AccountName, FakeAccount>> {
@@ -264,6 +267,8 @@ function newAccounts(): Readonly<Record<AccountName, FakeAccount>> {
           repos: [501],
           refs: null,
           paths: null,
+          expiresAt: null,
+          agentsOrg: null,
         },
       },
       kind: "p",
@@ -278,6 +283,25 @@ function newAccounts(): Readonly<Record<AccountName, FakeAccount>> {
           repos: "all",
           refs: null,
           paths: null,
+          expiresAt: null,
+          agentsOrg: null,
+        },
+      },
+      kind: "p",
+    },
+    // hubot's that manages an organization's agents; auth says whose (the fakes don't).
+    manager: {
+      token: newToken("p", 102) + "m",
+      principal: {
+        ...PERSON,
+        token: {
+          id: "t-manager",
+          scopes: { issues: "write" },
+          repos: [501],
+          refs: null,
+          paths: null,
+          expiresAt: null,
+          agentsOrg: 1,
         },
       },
       kind: "p",
@@ -955,6 +979,11 @@ function fakeAccount(s: Sent): Answer {
     return { status: 200, body: { started: true } };
   if (s.method === "POST" && s.path === "/retire")
     return { status: 204, body: null };
+  if (s.method === "POST" && s.path === "/tokens/replace")
+    return {
+      status: 201,
+      body: { agent: agentKey("acceptance", 1, "w"), token },
+    };
   if (s.method === "POST" && s.path === "/restore")
     return {
       status: 200,

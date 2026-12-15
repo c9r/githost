@@ -2,8 +2,10 @@
 // API for these, so the paths are ours:
 //
 //   GET    /api/v3/user/tokens               the caller's tokens (never the secrets)
-//   POST   /api/v3/user/tokens               mint one: {name, permissions, repositories, refs?, paths?, expires_at?}
+//   POST   /api/v3/user/tokens               mint one: {name, permissions, repositories, organization?, refs?,
+//                                            paths?, expires_at?}; a person's only from a session they signed in to
 //   DELETE /api/v3/user/tokens/:id           revoke it; the next request's verify sees it
+//   GET    /api/v3/user/tokens/:id/agents    the agents it made or issued a token for, revoked or not
 //   …      /api/v3/users/:login/tokens[/:id] the same for another account: an agent by its owner,
 //                                            its chain, or an owner of the org that owns it
 //
@@ -15,20 +17,21 @@
 // listing names them from the directory (one batch).
 //
 // Subrequests, past the caller's (CALLER_CALLS): the account by login (1, none for the caller's
-// own); then list 2 (auth's list, the repositories' names), create 2 (the names, auth's create),
-// revoke 1.
+// own); then list 3 (auth's list, the repositories' and the organizations' names), create 3 (the
+// repositories, the organization, auth's create), revoke 1, its agents 2 (auth's page, their names).
 import type * as Credential from "@githost/auth/credential";
 import * as CredentialClient from "@githost/auth/credential-client";
 import {
   accountByLogin,
+  accountsByIds,
   agentsByLogins,
+  namedByIds,
   reads,
   reposByIds,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
-import { MAX_GRANT_REPOS } from "@githost/lib/claims";
-import * as ReadsClient from "@githost/repo/reads";
-import { serviceClaim } from "../claims/service-claims.ts";
+import { idsOf, parseLimits } from "@githost/rest/limits";
+import { readableBy } from "./limits.ts";
 import { json } from "./rest-http.ts";
 import {
   READ_METER,
@@ -100,6 +103,7 @@ const access = (call: RestCall, r: Resolved) => ({
 function tokenOut(
   t: Credential.View,
   names: readonly string[] | "all",
+  org: string | null,
   secret: string | undefined,
 ) {
   return {
@@ -108,6 +112,8 @@ function tokenOut(
     full_access: t.full,
     permissions: t.permissions,
     repositories: names,
+    organization:
+      org === null ? null : { login: org, permissions: { agents: "write" } },
     refs: t.refs,
     paths: t.paths,
     expires_at: iso(t.expiresAt),
@@ -131,7 +137,14 @@ async function list(call: RestCall, holder: Holder): Promise<Response> {
     ),
   ];
   // A deleted repository the directory no longer names drops out of the list.
-  const named = await reposByIds(reads(call.env.directory), ids);
+  const directory = reads(call.env.directory);
+  const orgIds = page.tokens.flatMap((t) =>
+    t.agentsOrg === null ? [] : [t.agentsOrg],
+  );
+  const [named, orgs] = await Promise.all([
+    reposByIds(directory, ids),
+    accountsByIds(directory, orgIds),
+  ]);
   const response = json(
     page.tokens.map((t) =>
       tokenOut(
@@ -142,6 +155,7 @@ async function list(call: RestCall, holder: Holder): Promise<Response> {
               const repo = named.get(id);
               return repo === undefined ? [] : [`${repo.owner}/${repo.name}`];
             }),
+        t.agentsOrg === null ? null : (orgs.get(t.agentsOrg)?.login ?? "ghost"),
         undefined,
       ),
     ),
@@ -151,98 +165,28 @@ async function list(call: RestCall, holder: Holder): Promise<Response> {
   return response;
 }
 
-/** `repositories`: "all" when left out, else at most MAX_GRANT_REPOS `owner/name`s (422). */
-function repositoriesOf(v: unknown): readonly string[] | "all" {
-  if (v === undefined || v === "all") return "all";
-  if (
-    Array.isArray(v) &&
-    v.length <= MAX_GRANT_REPOS &&
-    v.every((x) => typeof x === "string" && /^[^/\s]+\/[^/\s]+$/.test(x))
-  )
-    return [...new Set(v.map(String))];
-  throw fail(
-    422,
-    `repositories must be "all" or a list of at most ${String(MAX_GRANT_REPOS)} "owner/name"`,
-  );
-}
-
-/** A list field auth checks itself (refs, paths): null when left out. */
-function listOf(v: unknown, key: string): readonly string[] | null {
+/**
+ * `organization`: `{login, permissions: {agents: "write"}}`, the one organization whose agents the
+ * token manages; null when left out.
+ */
+function organizationOf(v: unknown): string | null {
   if (v === undefined || v === null) return null;
-  if (Array.isArray(v) && v.every((x) => typeof x === "string"))
-    return v.map(String);
-  throw fail(422, `${key} must be a list of strings`);
-}
-
-/** `permissions`: an object of read or write (auth checks the names). */
-function permissionsOf(v: unknown): Record<string, "read" | "write"> {
-  if (typeof v !== "object" || v === null || Array.isArray(v))
+  const login: unknown = typeof v === "object" ? Reflect.get(v, "login") : null;
+  const permissions: unknown =
+    typeof v === "object" ? Reflect.get(v, "permissions") : null;
+  if (
+    typeof login !== "string" ||
+    login === "" ||
+    typeof permissions !== "object" ||
+    permissions === null ||
+    Object.keys(permissions).length !== 1 ||
+    Reflect.get(permissions, "agents") !== "write"
+  )
     throw fail(
       422,
-      'permissions must be an object, e.g. {"contents": "write"}',
+      'organization must be {"login", "permissions": {"agents": "write"}}',
     );
-  const out: Record<string, "read" | "write"> = {};
-  for (const k of Object.keys(v)) {
-    const level: unknown = Reflect.get(v, k);
-    if (level !== "read" && level !== "write")
-      throw fail(422, `permission ${k} must be read or write`);
-    out[k] = level;
-  }
-  return out;
-}
-
-/**
- * `expires_at`: an ISO 8601 time (or ms) in the future. Left out or null: never for an agent's
- * token, as main's (auth refuses never for a person's), and auth's default for a person's.
- */
-function expiresOf(v: unknown, now: number): number | undefined {
-  if (v === undefined || v === null) return undefined;
-  const at =
-    typeof v === "number"
-      ? v
-      : typeof v === "string"
-        ? Date.parse(v)
-        : Number.NaN;
-  if (!Number.isFinite(at) || at <= now)
-    throw fail(422, "expires_at must be an ISO 8601 time in the future");
-  return at;
-}
-
-/** The repositories' ids, as the caller reads them: one it can't see is one that isn't there. */
-async function idsOf(
-  call: RestCall,
-  r: Resolved,
-  names: readonly string[],
-): Promise<number[]> {
-  const claim = await serviceClaim(
-    call.env.SERVICE_KEYS,
-    {
-      callee: "repo",
-      purpose: "reads",
-      acting: { kind: "on", seal: r.caller.seal },
-      rid: r.caller.rid,
-    },
-    r.caller.now,
-  );
-  const found = await ReadsClient.readable(
-    { RepoService: call.env.RepoService, token: claim },
-    {
-      names: names.map((n) => {
-        const [owner = "", name = ""] = n.split("/");
-        return { owner, name };
-      }),
-    },
-  );
-  const byAsked = new Map(
-    found.found.map((f) => [f.asked.toLowerCase(), f.repo.repoId]),
-  );
-  const missing = names.filter((n) => !byAsked.has(n.toLowerCase()));
-  if (missing.length > 0)
-    throw fail(422, `No repository named ${missing.join(", ")}`);
-  return names.flatMap((n) => {
-    const id = byAsked.get(n.toLowerCase());
-    return id === undefined ? [] : [id];
-  });
+  return login;
 }
 
 async function create(call: RestCall, holder: Holder): Promise<Response> {
@@ -250,13 +194,23 @@ async function create(call: RestCall, holder: Holder): Promise<Response> {
   const now = Date.now();
   const name = b["name"] ?? "";
   if (typeof name !== "string") throw fail(422, "name must be text");
-  const permissions = permissionsOf(b["permissions"]);
-  const names = repositoriesOf(b["repositories"]);
-  const refs = listOf(b["refs"], "refs");
-  const paths = listOf(b["paths"], "paths");
-  const expiresAt = expiresOf(b["expires_at"], now);
+  const {
+    permissions,
+    repositories: names,
+    refs,
+    paths,
+    expiresAt,
+  } = parseLimits(b, now);
+  const login = organizationOf(b["organization"]);
   const r = await resolve(call, holder, true);
-  const repositories = names === "all" ? "all" : await idsOf(call, r, names);
+  const repositories =
+    names === "all" ? "all" : await idsOf(names, readableBy(call, r.caller));
+  const org =
+    login === null
+      ? undefined
+      : await accountByLogin(reads(call.env.directory), login);
+  if (login !== null && org?.type !== "Organization")
+    throw fail(422, `No organization named ${login}`);
   const made = await CredentialClient.createToken(
     access(call, r),
     { accountId: r.accountId },
@@ -267,15 +221,16 @@ async function create(call: RestCall, holder: Holder): Promise<Response> {
       repositories,
       refs,
       paths,
+      agentsOrg: org?.id ?? null,
       expires:
-        expiresAt !== undefined
-          ? { kind: "at", at: expiresAt }
-          : r.agent
+        expiresAt === undefined
+          ? { kind: r.agent ? "never" : "default" }
+          : expiresAt === null
             ? { kind: "never" }
-            : { kind: "default" },
+            : { kind: "at", at: expiresAt },
     },
   );
-  return json(tokenOut(made.view, names, made.token), 201);
+  return json(tokenOut(made.view, names, org?.login ?? null, made.token), 201);
 }
 
 async function revoke(
@@ -319,5 +274,47 @@ async function tokensRoute(
   });
 }
 
+/** A whole number in the query, or null when left out; 422 otherwise. */
+function countOf(call: RestCall, key: string): number | null {
+  const text = new URL(call.request.url).searchParams.get(key);
+  if (text === null) return null;
+  const n = Number(text);
+  if (text === "" || !Number.isSafeInteger(n) || n < 0)
+    throw fail(422, `${key} must be a whole number`);
+  return n;
+}
+
+/**
+ * @route GET /api/v3/user/tokens/:token_id/agents
+ * The agents the caller's token made or issued a token for, by id, `?after=&limit=` (100 at most):
+ * what to look at once it has leaked. An agent the directory no longer names keeps its id.
+ */
+async function getTokenAgents(call: RestCall, id: string): Promise<Response> {
+  const after = countOf(call, "after");
+  const limit = countOf(call, "limit");
+  const r = await resolve(call, { kind: "self" }, false);
+  const page = await CredentialClient.listTokenAgents(
+    access(call, r),
+    { accountId: r.accountId },
+    id,
+    { after, limit },
+  );
+  const { agents } = await namedByIds(
+    reads(call.env.directory),
+    page.agents.map((a) => a.agentId),
+  );
+  return json({
+    agents: page.agents.map((a) => {
+      const named = agents.get(a.agentId);
+      return {
+        login: named === undefined ? null : `${named.owner}/${named.name}`,
+        id: a.agentId,
+        at: iso(a.at),
+      };
+    }),
+    next: page.next,
+  });
+}
+
 export type { Holder };
-export { tokensRoute };
+export { getTokenAgents, tokensRoute };

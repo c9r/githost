@@ -306,15 +306,15 @@ const MAX_PRINCIPAL_JSON =
   MAX_CLAIMS_CHAIN * JSON_ID +
   // login: the longest of any kind.
   jsonStrings(1, MAX_LOGIN) +
-  // token.id and session.
-  jsonStrings(2, MAX_CLAIMS_NAME) +
-  // id and owner.
-  2 * JSON_ID +
+  // token.id, credential and session.
+  jsonStrings(3, MAX_CLAIMS_NAME) +
+  // id, owner, token.expiresAt and token.agentsOrg.
+  4 * JSON_ID +
   // grantVersion: an agent's, at its longest (a person's or connector's null is shorter).
   '"grantVersion":'.length +
   JSON_ID +
-  // Every key, brace, bracket and colon of sub and token, and the kind's name: about 150 bytes.
-  192;
+  // Every key, brace, bracket and colon of sub and token, and the kind's name: about 220 bytes.
+  256;
 
 /**
  * The longest principal seal signed or opened: a principal at every cap. Every list and string in a
@@ -363,10 +363,31 @@ interface ClaimsToken {
   readonly refs: readonly string[] | null;
   /** Folders and files narrowing writes (at most MAX_TOKEN_PATHS); null: every path. */
   readonly paths: readonly string[] | null;
+  /**
+   * When the token ends, ms since the epoch; null: never. Verify has refused an ended one already:
+   * this bounds what the token makes, so an agent's grant never outlasts the token it fits in.
+   */
+  readonly expiresAt: number | null;
+  /**
+   * The one organization whose agents the token manages (its `agents: write`); null: none. Only a
+   * person's token has it, and each route that takes it checks the person owns the organization.
+   */
+  readonly agentsOrg: number | null;
 }
 
 /** The kinds of principal with an account: a person, an agent, or a connector acting for its owner. */
 type ClaimsPrincipalKind = "user" | "agent" | "connector";
+
+/** The credential a principal's seal was signed for. */
+type ClaimsCredential =
+  /** A web session the person signed in to. */
+  | { readonly kind: "signed-in" }
+  /** A personal token by its id, or a web session that token opened, which ends with it. */
+  | { readonly kind: "token"; readonly id: string }
+  /** An agent's session token, its runner's (`session` names the session). */
+  | { readonly kind: "session" }
+  /** A connected app's access token. */
+  | { readonly kind: "connector" };
 
 /**
  * A principal with an account: who, and the credential's own ceiling, never what they may do. No
@@ -391,6 +412,11 @@ interface ClaimsPrincipal {
    * fine-grained token is never null, however wide its limits.
    */
   readonly token: ClaimsToken | null;
+  /**
+   * What the principal presented, so what a token made can be found after it's revoked, and an act
+   * that takes a person signed in can tell. It narrows nothing (`token` does).
+   */
+  readonly credential: ClaimsCredential;
   /** An agent's session (a session token, kind `a`) when it acts in one; else null. */
   readonly session: string | null;
   /**
@@ -797,7 +823,15 @@ function parseNarrowing(
 }
 
 /** The keys of each wire shape: a claim with any other is refused. */
-const TOKEN_KEYS = ["id", "scopes", "repos", "refs", "paths"] as const;
+const TOKEN_KEYS = [
+  "id",
+  "scopes",
+  "repos",
+  "refs",
+  "paths",
+  "expiresAt",
+  "agentsOrg",
+] as const;
 const PRINCIPAL_KEYS = [
   "kind",
   "id",
@@ -805,6 +839,7 @@ const PRINCIPAL_KEYS = [
   "owner",
   "chain",
   "token",
+  "credential",
   "session",
   "grantVersion",
 ] as const;
@@ -839,10 +874,37 @@ function parseToken(value: unknown): ClaimsToken | undefined {
     scopes === undefined ||
     repos === undefined ||
     refs === undefined ||
-    paths === undefined
+    paths === undefined ||
+    !(value.expiresAt === null || isId(value.expiresAt)) ||
+    !(value.agentsOrg === null || isId(value.agentsOrg))
   )
     return undefined;
-  return { id: value.id, scopes, repos, refs, paths };
+  return {
+    id: value.id,
+    scopes,
+    repos,
+    refs,
+    paths,
+    expiresAt: value.expiresAt,
+    agentsOrg: value.agentsOrg,
+  };
+}
+
+/** A principal's credential, or undefined: an absent or unknown one never reads as signed in. */
+function parseCredential(value: unknown): ClaimsCredential | undefined {
+  if (!isRecord(value)) return undefined;
+  switch (value.kind) {
+    case "signed-in":
+    case "session":
+    case "connector":
+      return hasOnly(value, ["kind"]) ? { kind: value.kind } : undefined;
+    case "token":
+      return hasOnly(value, ["kind", "id"]) && isName(value.id)
+        ? { kind: "token", id: value.id }
+        : undefined;
+    default:
+      return undefined;
+  }
 }
 
 function parsePrincipal(
@@ -850,6 +912,7 @@ function parsePrincipal(
   kind: ClaimsPrincipalKind,
 ): ClaimsPrincipal | undefined {
   const token = value.token === null ? null : parseToken(value.token);
+  const credential = parseCredential(value.credential);
   // An agent's is required and a number; anyone else's is null. Undefined: neither, refused.
   const grantVersion =
     kind === "agent"
@@ -876,6 +939,7 @@ function parsePrincipal(
     !isIds(value.chain) ||
     value.chain.length > MAX_CLAIMS_CHAIN ||
     token === undefined ||
+    credential === undefined ||
     !(value.session === null || isName(value.session)) ||
     grantVersion === undefined
   )
@@ -887,6 +951,7 @@ function parsePrincipal(
     owner,
     chain: value.chain,
     token,
+    credential,
     session: value.session,
     grantVersion,
   };
@@ -1568,6 +1633,7 @@ export type {
   ClaimsPacks as Packs,
   ClaimsPacksScope as PacksScope,
   ClaimsPrincipal as Principal,
+  ClaimsCredential as Credential,
   ClaimsPrincipalKind as PrincipalKind,
   ClaimsRing as Ring,
   ClaimsRingKeys as RingKeys,
