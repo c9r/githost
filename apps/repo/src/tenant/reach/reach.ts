@@ -473,7 +473,29 @@ interface RepoTeamsAnswer {
   readonly next: number | null;
 }
 
+/** A repository a team is granted, with the facts GitHub's repository shape needs. */
+type TeamRepo = {
+  readonly repoId: number;
+  readonly name: string;
+  readonly visibility: string;
+  readonly description: string | null;
+  readonly defaultBranch: string | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly pushedAt: number | null;
+  readonly role: Role;
+};
+
+/** `GET /reach/team-slugs/:slug/repos`: a team's repositories by id, and its role on each. */
+interface TeamReposAnswer {
+  readonly repos: readonly TeamRepo[];
+  /** The last repository's id when another page may follow (`after`), else null. */
+  readonly next: number | null;
+}
+
 export type {
+  TeamRepo,
+  TeamReposAnswer,
   MembersQuery,
   TeamCreate,
   TeamMembersAnswer,

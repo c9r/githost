@@ -341,6 +341,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "GET",
+    path: "/reach/team-slugs/:slug/repos",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "A team's repositories by id (?after=<repoId>&limit= ≤100), each with its facts and the team's role (api's GET /orgs/:org/teams/:team_slug/repos). A principal inside only: anyone else, and an unknown slug, 404.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
     path: "/reach/repos/:repoId/teams",
     accepts: [principal],
     subrequests: 1,
@@ -579,9 +588,9 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/views/invitations",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 3,
     summary:
-      "At the principal's home: the invitations it has received from other Tenants, unexpired, oldest first, ≤100 a page with `cursor`. Each names its tenantId, where it's accepted or declined.",
+      "At the principal's home: the invitations it has received from other Tenants, unexpired, oldest first, ≤100 a page with `cursor`. Each names its tenantId, where it's accepted or declined. With ?accountId=, an agent's homed here, for whoever answers for it (its person, or an owner of its org: the agent's owner from the directory, 1; the org's Tenant asked, 1); anyone else 404.",
   },
   {
     aspect: "views",

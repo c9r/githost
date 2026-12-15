@@ -705,6 +705,31 @@ function repoTeams(
     .toArray();
 }
 
+/**
+ * A team's repositories, by id, with the facts the directory aspect keeps for each (team_grants by
+ * its team index, each repository by its key): a grant whose repository isn't listed here is left
+ * out, as it reaches nothing.
+ */
+function teamRepos(
+  sql: SqlStorage,
+  teamId: number,
+  after: number,
+  limit: number,
+): Reach.TeamRepo[] {
+  return sql
+    .exec<Reach.TeamRepo>(
+      "SELECT r.repo_id AS repoId, r.name AS name, r.visibility AS visibility, " +
+        "r.description AS description, r.default_branch AS defaultBranch, " +
+        "r.created_at AS createdAt, r.updated_at AS updatedAt, r.pushed_at AS pushedAt, " +
+        "g.role AS role FROM team_grants g JOIN repos r ON r.repo_id = g.repo_id " +
+        "WHERE g.team_id = ? AND g.repo_id > ? ORDER BY g.repo_id LIMIT ?",
+      teamId,
+      after,
+      limit,
+    )
+    .toArray();
+}
+
 /** The account's teams in this org (for protection's team bypass); empty for a non-member. */
 function teamsOf(sql: SqlStorage, accountId: number): number[] {
   return sql
@@ -1501,6 +1526,7 @@ export {
   selectTeamGrant,
   removeTeamGrant,
   repoTeams,
+  teamRepos,
   putAccess,
   removeAccess,
   selectAccess,

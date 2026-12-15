@@ -890,6 +890,50 @@ describe("membership", () => {
     await gone.text();
   });
 
+  it("lists a team's repositories by id with its role, to the org's members only", async () => {
+    await ok(t(), "POST", "/reach/teams", as("person"), {
+      slug: "docs",
+      name: "Docs",
+    });
+    await ok(t(), "PUT", "/reach/members/" + String(A.member), as("person"), {
+      role: "member",
+    });
+    const repos = "/reach/team-slugs/docs/repos";
+    expect(await ok(t(), "GET", repos, as("member"))).toEqual({
+      repos: [],
+      next: null,
+    });
+    await ok(
+      t(),
+      "PUT",
+      "/reach/team-slugs/docs/grants/" + String(REPOS.orgRepo),
+      as("person"),
+      { role: "maintain" },
+    );
+    expect(
+      await ok(t(), "GET", repos + "?limit=1", as("member")),
+    ).toMatchObject({
+      repos: [{ repoId: REPOS.orgRepo, role: "maintain" }],
+      next: REPOS.orgRepo,
+    });
+    expect(
+      await ok(
+        t(),
+        "GET",
+        repos + "?after=" + String(REPOS.orgRepo),
+        as("member"),
+      ),
+    ).toEqual({ repos: [], next: null });
+    for (const [who, path] of [
+      ["stranger", repos],
+      ["member", "/reach/team-slugs/nope/repos"],
+    ] as const) {
+      const r = await call(t(), "GET", path, as(who));
+      expect(r.status).toBe(404);
+      await r.text();
+    }
+  });
+
   it("keeps a team's members to the org's members, and drops them with the membership", async () => {
     const team = await ok(t(), "POST", "/reach/teams", as("person"), {
       slug: "core",
@@ -2916,6 +2960,50 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     ]);
     await drainOrg();
     expect(await sources()).toEqual({ sources: [], total: 0 });
+  });
+
+  it("shows an agent's received invitations at its home to its person, and to no one else", async () => {
+    // The agent as the directory has it: person's, from its id block and its row.
+    await applyDirectory(env.directory);
+    await env.directory
+      .prepare("INSERT OR REPLACE INTO id_blocks (b, owner_id) VALUES (?, ?)")
+      .bind(blockOf(A.agent), A.person)
+      .run();
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'scout', 'scout')",
+      )
+      .bind(A.agent, A.person)
+      .run();
+    const made = await ok(org(), "POST", "/reach/invitations", as("person"), {
+      kind: "repo",
+      repoId: REPOS.orgRepo,
+      inviteeId: A.agent,
+      role: "read",
+      refs: null,
+      paths: null,
+    });
+    const inviteId = Number(Reflect.get(Object(made), "inviteId"));
+    await drainOrg();
+    const path = "/views/invitations?accountId=" + String(A.agent);
+    expect(
+      await ok(tenantName("person"), "GET", path, as("person")),
+    ).toMatchObject({
+      invitations: [{ tenantId: A.org, inviteId, inviteeId: A.agent }],
+    });
+    // The person's own list doesn't hold it; a stranger can't read the agent's.
+    expect(
+      await ok(tenantName("person"), "GET", "/views/invitations", as("person")),
+    ).toMatchObject({ invitations: [] });
+    const stranger = await call(
+      tenantName("person"),
+      "GET",
+      path,
+      as("stranger"),
+    );
+    expect(stranger.status).toBe(404);
+    await stranger.text();
   });
 
   it("tells another owner's agent's home of an invitation, its home read from the directory", async () => {
