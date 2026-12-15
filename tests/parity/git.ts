@@ -134,8 +134,8 @@ const GIT: readonly Row[] = [
     check:
       "Basic username must match the token's login, except `x-access-token`, scoped agents and job tokens.",
     system: null,
-    status: "missing",
-    how: "[G-git-10] Weaker: apps/git/src/serve.ts basicCredential drops the Basic username, so `https://alice:<bob's token>@host/…` authenticates as bob; main refused it with 401.",
+    status: "declined",
+    how: "[G-git-10] Declined by plat-d1 (2026-12-15): the token alone names the principal, and the username adds no secret, since anyone holding the token can write the matching login. Main already ignored it for job tokens and owned agents (credentials.ts:155-166), and GitHub accepts any username with a token; refusing a mismatch would only reject clients main accepted for the same token.",
     owner: "plat-retire",
   },
   {
