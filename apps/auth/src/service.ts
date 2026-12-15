@@ -6,6 +6,7 @@ import { importIssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { errorResponse } from "./error-response.ts";
 import type { Env } from "./cloudflare.ts";
+import * as AccountService from "./account/account-service.ts";
 import * as AgentsService from "./agents/agents-service.ts";
 import * as CredentialService from "./credential/credential-service.ts";
 import * as OAuthService from "./oauth/oauth-service.ts";
@@ -40,6 +41,8 @@ async function route(request: Request, env: Env): Promise<Response> {
       return await OAuthService.getConnections(signin);
     case "DELETE /service/connections/:id":
       return await OAuthService.deleteConnection(signin, param("id"));
+    case "POST /service/accounts":
+      return await AccountService.postAccounts(env, caller, request, rid);
     case "POST /service/acceptance/agents":
       return await AgentsService.postAcceptanceAgent(env, request, rid);
     case "GET /service/signin/info":

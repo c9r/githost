@@ -16,26 +16,29 @@ export interface PublicPlan {
 export function publicPlans(env: object): PublicPlan[] | null {
   const p = plansOf(env);
   if (p === undefined) return null;
-  return Object.entries(p.plans).map(([id, v]) => {
-    const limits: Partial<Record<(typeof LIMIT_KEYS)[number], number>> = {};
-    for (const k of LIMIT_KEYS)
-      if (typeof v.limits[k] === "number") limits[k] = v.limits[k];
-    const written = v.price?.trim();
-    const price =
-      written !== undefined && written !== ""
-        ? written
-        : v.stripePrice !== undefined && v.stripePrice !== ""
-          ? null
-          : "Free";
-    return {
-      id,
-      label: v.label,
-      price,
-      description:
-        v.description !== undefined && v.description !== ""
-          ? v.description
-          : null,
-      limits,
-    };
-  });
+  // An unlisted plan is the operator's own: never on the front page.
+  return Object.entries(p.plans)
+    .filter(([, v]) => v.listed !== false)
+    .map(([id, v]) => {
+      const limits: Partial<Record<(typeof LIMIT_KEYS)[number], number>> = {};
+      for (const k of LIMIT_KEYS)
+        if (typeof v.limits[k] === "number") limits[k] = v.limits[k];
+      const written = v.price?.trim();
+      const price =
+        written !== undefined && written !== ""
+          ? written
+          : v.stripePrice !== undefined && v.stripePrice !== ""
+            ? null
+            : "Free";
+      return {
+        id,
+        label: v.label,
+        price,
+        description:
+          v.description !== undefined && v.description !== ""
+            ? v.description
+            : null,
+        limits,
+      };
+    });
 }

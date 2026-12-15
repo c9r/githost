@@ -36,6 +36,8 @@ Agents don't sign in this way. They use tokens that users create for them ([Agen
   - **Email domains**: anyone with a verified address at a listed domain.
   - **Open**: anyone who signs in with an enabled provider.
 
+  An instance meant for the public (githost.ai is one) can start open instead: set the var `SIGNIN_JOIN` to `"open"` in `githost.config.jsonc` ([Optional settings](deploy.md#optional-settings)). It takes effect only once the claim link has made the first administrator, so open sign-up never races the claim. It also asks for a verified email address. Whatever an administrator later sets at **Settings → Instance sign-in** wins over it.
+
   Anyone who already has an account can always sign in. The policy decides only who may join. To keep someone out, revoke their account. Someone with an account but no linked provider (an account an administrator made, or one that signed in only with a token) is a stranger to the provider. The refusal page tells them how to get in: a sign-in link from an administrator ([Recovery](#recovery)), or their token, then connect the provider.
 
 - **Strangers.** Any instance can have strangers on it, so every sign-in start is rate-limited per address, and so is the claim.
@@ -109,6 +111,8 @@ The settings that aren't credentials stay in `githost.config.jsonc`:
 
 OIDC needs its `issuer` as well as its credentials. `pnpm selfhost` generates `AUTH_SECRET` and `ADMIN_CLAIM` itself, and keeps them in `githost-gateway.prod.env`.
 
+**A second instance** (staging, say) keeps its own keys with `--env staging`, in `githost-gateway.staging.env`, and reads `githost-auth.staging.env`. Its OAuth apps are its own, never another environment's: a Google client and a GitHub app registered with its own callbacks. The gateway file records the hostname its environment belongs to, and a run that would use one environment's files for another's host stops, naming the file it expected.
+
 Without `pnpm selfhost`, set each secret with `wrangler secret put <NAME>`, and the vars in your `wrangler` config.
 
 ## Registering githost with each provider
@@ -119,7 +123,7 @@ Without `pnpm selfhost`, set each secret with `wrangler secret put <NAME>`, and 
 2. **Homepage URL**: your `PUBLIC_ORIGIN`. **Authorization callback URL**: `…/signin/github/callback`.
 3. Generate a client secret. Put the client ID and secret in `githost-auth.prod.env` as `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`.
 
-An OAuth App has exactly one callback URL, so each instance (staging and production, say) needs an app of its own. A Google client can list several redirect URIs.
+Each instance (staging and production, say) has apps of its own, for GitHub and Google alike: credentials are never shared across environments.
 
 githost asks for the `read:user` and `user:email` scopes: the profile and the verified email addresses, nothing else. It uses the token once, during sign-in, and doesn't keep it. It uses an OAuth App, not a GitHub App, because sign-in needs nothing else.
 

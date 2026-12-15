@@ -79,10 +79,14 @@ async function routeRecord(
   requireAccepted(route, openedOf(access));
   if (route.method !== "GET")
     return routeWrite(access, routing, route.method + " " + route.path);
-  await can(access, "contents:read");
+  const allowed = await can(access, "contents:read");
   switch (route.method + " " + route.path) {
     case "GET /record":
-      return json(RecordOps.summary(access, projectParam(url)));
+      return json(
+        RecordOps.summary(access, projectParam(url), {
+          owner: allowed.role === "admin",
+        }),
+      );
     case "GET /record/files":
       return json(RecordOps.files(access, parseFiles(url)));
     case "GET /record/board": {

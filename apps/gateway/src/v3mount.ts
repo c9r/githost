@@ -9,7 +9,7 @@
 import type { Authorized } from "./auth/authorize";
 import type { RepoRef } from "./accounts/names";
 import type { Env, repoStub } from "./env";
-import type { Principal } from "./registry";
+import type { Principal } from "./directory/directory";
 
 export interface V3Ctx {
   env: Env;

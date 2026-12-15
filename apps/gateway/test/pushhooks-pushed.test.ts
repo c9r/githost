@@ -42,7 +42,6 @@ async function registered(code: string) {
 function counting() {
   let calls = 0;
   const loader = env.HookLoader;
-  if (loader === undefined) throw new Error("tests bind HookLoader");
   const counted: WorkerLoader = {
     get: (...a: Parameters<WorkerLoader["get"]>) => (calls++, loader.get(...a)),
     load: (...a: Parameters<WorkerLoader["load"]>) => (
