@@ -5,11 +5,15 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Forks from "./forks.ts";
 
 interface ForksPort {
-  /** The parent's refs after `after`, and its live packs; "gone" once it isn't live or forgot the fork. */
+  /**
+   * The parent's refs after `after`, and its live packs; "gone" once it isn't live, forgot the
+   * fork, or is less widely read than the fork's `visibility`.
+   */
   refsPage(
     parentId: number,
     forkId: number,
     after: string,
+    visibility: Repo.Visibility,
   ): Promise<Forks.RefsPage | "gone">;
   /**
    * The head's live pack keys, lent to `baseRepoId` for one call's grant (the head's `forks/lend`):
