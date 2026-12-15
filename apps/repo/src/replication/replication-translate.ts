@@ -223,6 +223,8 @@ function translate(
     type: "feed/event",
     repoId,
     actorId: event.actor?.accountId ?? null,
+    // An agent's home is its owner's Tenant: its activity is copied there.
+    actorHome: event.actor?.ownerId ?? null,
     kind: event.type,
     payload: feedPayload(event.payload),
     involved: event.mentions ?? [],

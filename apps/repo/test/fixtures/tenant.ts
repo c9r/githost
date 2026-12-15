@@ -761,6 +761,19 @@ const TENANT_FIXTURES = {
     },
     match: ["repos", "next"],
   } satisfies Fixture<null, Views.AgentReposAnswer>,
+  aPersonReadsTheirAgentsActivity: {
+    name: "a person reads their agent's activity at its home: newest first, from what's kept (none yet)",
+    method: "GET",
+    route: "/views/activity",
+    path: "/views/activity?accountId=" + String(ACCOUNTS.agent) + "&limit=100",
+    object: tenant("person"),
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 200,
+    // retainedSince is the time of the read less 90 days: not matched.
+    answer: { events: [], cursor: null, retainedSince: 0 },
+    match: ["events", "cursor"],
+  } satisfies Fixture<null, Views.ActivityAnswer>,
   theMergeSignsASourceItDoesntHold: {
     name: "the merge can't sign a source the reader doesn't read",
     method: "PUT",
