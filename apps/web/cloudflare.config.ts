@@ -1,6 +1,7 @@
 // The web Worker (config/workers.ts; program system-design.md): its bindings come from its entry
 // there and its resources.ts, built by config/worker-config.ts like every Worker's. Its entrypoint
-// is Astro's: `cf build` delegates to `astro build`, which runs the pages through the adapter.
+// is its own (src/entry/worker.ts: the www redirect and git's paths), which hands the rest
+// to the adapter's handler; `cf build` delegates to `astro build`, which bundles it.
 //
 // Astro hands this config `production` for every build and for `astro sync`, whatever was asked
 // (Vite also refuses `local` as a mode name). A deploy is the build that names its instance
@@ -13,7 +14,7 @@ import { readInstance } from "../../scripts/selfhost/instance.ts";
 export default defineConfig(({ mode }) =>
   workerConfig(
     "web",
-    "@astrojs/cloudflare/entrypoints/server",
+    "./src/entry/worker.ts",
     mode === "production" && readInstance() !== undefined ? mode : "local",
   ),
 );
