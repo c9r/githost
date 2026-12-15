@@ -1292,8 +1292,8 @@ export const area: Area = {
       check:
         "PUT /api/admin/orgs/:org/members/:login and PUT /api/admin/repos/:r/grants/:login (restore membership/collaborator without invitation): site admin only; role validated.",
       system: null,
-      status: "missing",
-      how: "route not ported: no admin restore-by-add; members and collaborators come only through invitations.",
+      status: "declined",
+      how: "No route adds an org member without an invitation, so there's nothing here to guard. A site administrator restores a collaborator's grant through PUT /reach/restore (service(api, admin) only). If backups ever need org members restored, that route lands behind the same site-administrator check.",
       owner: "plat-git",
     },
     {
@@ -1694,8 +1694,8 @@ export const area: Area = {
       check:
         "CI artifact and cache uploads are refused when they'd take storage past the plan's refusal point.",
       system: null,
-      status: "missing",
-      how: "route not ported: no CI artifact or cache upload routes in apps/repo/src/ci yet; when they land they must reserve storage.",
+      status: "declined",
+      how: "The system has no CI artifact or cache upload routes, so nothing is stored to reserve. When they land, they reserve storage through the Tenant's usage reserve, as pushes do.",
       owner: "plat-git",
     },
     {
@@ -2994,9 +2994,9 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2161",
       check:
         "principals() with an org (GET /api/agents?org=): null (404) unless the caller is an org member with a role or an agent the org owns (or a site admin).",
-      system: null,
-      status: "missing",
-      how: "GET /reach/users (reach-ops.ts:947) also admits any agent whose owner is a member of the org (viewer.owner is a member), which main refused: a member's agent can list the org's people, their standing and their elevated repositories.",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:1060",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -3005,9 +3005,9 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2348",
       check:
         "principals(): the repositories listed as shared with another principal are only those both rank on, narrowed by the caller's fine-grained token list and agent grant (only()).",
-      system: null,
-      status: "missing",
-      how: "/reach/users (reach-ops.ts:955) bounds the listed repos by the viewer's chain rank only; it ignores the viewer's token repos and agent grant (no reposWithin/refusalWithin), so a token narrowed to one repo, or a narrowly granted agent, sees which other repos (ids, roles) each person holds elevated grants on.",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:1121",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -3038,9 +3038,9 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2497",
       check:
         "readersOf: an @org/team mention expands to the team's members only when the mention's actor is a member of the org (or a site admin), on any route that notifies (issue/PR bodies, comments).",
-      system: null,
-      status: "missing",
-      how: "notify-teams.ts:13 expands any slugs a writer mentions via POST /reach/teams/expand (reach-ops.ts:331), which takes no actor: an outside collaborator or any commenter on a public org repo can notify every member of any org team.",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:371",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -3049,9 +3049,9 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2486",
       check:
         "readersOf: at most 100 items and 500 logins each, and at most MAX_TEAMS 10 team mentions per item (members paged TEAM_MEMBERS 50 at a time).",
-      system: null,
-      status: "missing",
-      how: "POST /reach/teams/expand takes up to MAX_MENTION_TEAMS 16 teams (reach-ops.ts:335; reach.ts:110), looser than 10, each answering up to 100 members (truncated); /reach/roles caps pairs at 20 repos x 64 accounts (reach-ops.ts:195). The team-count limit is looser than main.",
+      system: "apps/repo/src/tenant/reach/reach.ts:110",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -3071,9 +3071,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:704",
       check:
         "hideRemoved on direct-collaborator removal (DELETE /repos/:o/:r/collaborators/:u): the owner's Tenant revokes the grant and the person's home hides that repo's fed copies (views, feed, reviews) in the request.",
-      system: null,
-      status: "missing",
-      how: "removeAccess (reach-ops.ts:707, route tenant-domain.ts:930) writes the grantChanged/standingChanged items to the outbox only; nothing is delivered in the request, contrary to the route's own summary. The home keeps listing the repo (views/repos, granted rows) until the async delivery; content reads stay live at the source (epoch bumped), so the lag is of names/roles only.",
+      system: "apps/repo/src/tenant/tenant-domain.ts:966",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -3389,8 +3389,8 @@ export const area: Area = {
       check:
         "A collaborator is added without the invitee's acceptance only when they already hold the requested role or more (a raise or a new grant becomes a pending invitation), on PUT collaborators and /api/repos/:repo/grants.",
       system: null,
-      status: "missing",
-      how: "Tenant PUT /reach/access/:repoId/:accountId grants at once to anyone with ANY existing direct grant (a read collaborator can be raised to admin with no acceptance) and to any org member with no grant at all; web lib/repo/access.ts:242 uses it for 'change'. Weaker than main's held-role-or-more rule: a repo admin can push a person into a higher role (and the liability that goes with it) without their consent. (System side: apps/repo/src/tenant/reach/reach-ops.ts:641.)",
+      status: "declined",
+      how: "Kept as GitHub has it, and written in design/tenant.md: an org member, or a person who already holds a direct grant, is added or changed directly; only a person new to the repository is invited. An agent goes directly only when its owner is the caller or the repository's owner, as on main (reach-ops.ts putAccess).",
       owner: "plat-git",
     },
     {
@@ -3454,9 +3454,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo/access.ts:500",
       check:
         "A repository makes at most INVITATIONS_PER_DAY (50) new invitations in 24 hours (422 past it), on PUT collaborators and /api/repos/:repo/grants.",
-      system: null,
-      status: "missing",
-      how: "The system has no per-day rate: putInvitation only caps LIVE invitations per Tenant at MAX_INVITATIONS (1000, reach-ops.ts:68). A repo admin can issue 1000 invitations at once (and re-issue as they are declined), 20x main's daily cap, spamming invitees' inboxes. (System side: apps/repo/src/tenant/reach/reach-sql.ts:1209.)",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:1267",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -3465,9 +3465,9 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1142",
       check:
         "An organization makes at most INVITATIONS_PER_DAY (50) new membership invitations in 24 hours (PUT /orgs/:org/memberships/:u, PUT /api/orgs/:org/members/:u, POST /api/orgs owners).",
-      system: null,
-      status: "missing",
-      how: "Only a live cap of 1000 per Tenant (shared with repo invitations), no per-day rate: an org owner can send 1000 invitations at once. (System side: apps/repo/src/tenant/reach/reach-sql.ts:1209.)",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:420",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -3476,9 +3476,9 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1028",
       check:
         "An invitee (and an invited agent's owner) holds at most MAX_HELD_INVITATIONS (100) pending invitations, repository (account.ts:1028) and org (account.ts:1255); a new one past it is withdrawn with 422.",
-      system: null,
-      status: "missing",
-      how: "ViewsOps.invited appends every invitation to the invitee's home with no per-invitee cap: any number of Tenants (each up to 1000) can pile invitations onto one person's home and received list, which main bounded at 100. (System side: apps/repo/src/tenant/views/views-ops.ts:323.)",
+      system: "apps/repo/src/tenant/views/views-sql.ts:259",
+      status: "different",
+      how: "The invitee's home keeps at most 100 waiting invitations for one account. Past that, a new one isn't kept (the invitee sees it once some are answered or lapse) rather than being withdrawn with a 422 to the inviter, because the home learns of an invitation from the inviting Tenant's outbox after the invitation is made. With the 50-a-day limit per repository and org, no number of senders can pile invitations onto one person.",
       owner: "plat-git",
     },
     {
@@ -3487,9 +3487,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:743",
       check:
         "GET /repos/:o/:r/invitations requires can(members:admin): admin role and a fine-grained token's administration:write.",
-      system: null,
-      status: "missing",
-      how: "REST route not ported; the Tenant GET /reach/invitations shows a repository's invitations to whoever ranks admin via rankWithin, which checks only metadata:read on a token/grant (tenant-auth.ts:179), not administration. A repo admin's fine-grained token or agent grant with only metadata:read lists the repo's invitees, roles and ref/path limits. (System side: apps/repo/src/tenant/reach/reach-ops.ts:1241.)",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:1388",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -3509,9 +3509,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:530",
       check:
         "GET and DELETE /orgs/:org/invitations[/:id] are for the org's owners only (404 otherwise); DELETE, a user-route write, also refuses every fine-grained token (v3.ts:717 fineGrainedWrite).",
-      system: null,
-      status: "missing",
-      how: "REST routes not ported; Tenant DELETE /reach/invitations/:id for an org invitation calls requireOwner, which lets a fine-grained token through when it names repositories 'all' with administration:write (requireWithin null). Main refused all fine-grained tokens on org-level writes; the same weakness covers POST /reach/invitations kind org (reach-ops.ts:1142). Owner check itself is the same. (System side: apps/repo/src/tenant/reach/reach-ops.ts:1272.)",
+      system: "apps/repo/src/tenant/tenant-auth.ts:201",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -3586,9 +3586,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:395",
       check:
         "GET collaborators is trimmed to direct grants and owners (no org/team sources, no chain limits) for an org-owned repo unless the caller is a site admin, an org member, or passes can(contents:write) (write role AND a token/grant with contents:write).",
-      system: null,
-      status: "missing",
-      how: "System untrims for any reader ranking write (own rank, roles only); it never checks the token's or agent grant's contents:write. A writer using a fine-grained token or agent grant with only metadata:read sees org members' and teams' sources, which main hid from it. (System side: apps/repo/src/tenant/reach/reach-ops.ts:787.)",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:894",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -3847,9 +3847,9 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:3736",
       check:
         "createTeam (POST /api/orgs/:org/teams, POST /api/v3/orgs/:org/teams) refuses a slug that one of the org's agents already has as its name, because teams and agents share one namespace (`@org/x` in CODEOWNERS and in mentions reaches either).",
-      system: null,
-      status: "missing",
-      how: "slugTaken (reach-ops.ts:475) checks only other teams. An org can have a team `security` and an agent `acme/security` at the same time. merge-owners.ts resolves `@org/x` to the owned agent first, so a CODEOWNERS rule meant for the team is satisfied by that agent alone.",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:553",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -3869,9 +3869,9 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:3700",
       check:
         "Team ids come from a monotonic counter (nextTeamId), so a team deleted and created again (DELETE then POST /api/v3/orgs/:org/teams) never inherits the old team's id. Repo DO grants and code-owner team references keyed by that id are left matching nothing (deleteTeam's note at account.ts:3766).",
-      system: null,
-      status: "missing",
-      how: "insertTeam takes MAX(team_id)+1 (reach-sql.ts:462), and PUT /reach/teams/:teamId lets an owner pick any id, so a deleted team's id is reused. removeTeam drops the Tenant's team_grants and team_members (reach-sql.ts:524), but reviews keep reviewers' team ids (migrations/pulls/0001-pulls.sql:90) for code owners. A review by a member of a deleted team can then count as the new team's code-owner approval.",
+      system: "apps/repo/src/tenant/reach/reach-sql.ts:471",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -3891,9 +3891,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:459",
       check:
         "A team's grant on a repository (setTeamGrant via PUT/DELETE /api/v3/orgs/:org/teams/:team_slug/repos/:owner/:repo) is changed only by an org owner (needOwner), for the org's own repositories.",
-      system: null,
-      status: "missing",
-      how: "(Weaker check at apps/repo/src/tenant/reach/reach-ops.ts:587.) putTeamGrant and removeTeamGrant require only requireRepoAdmin (reach-ops.ts:587, 606), so any repository admin who isn't an org owner can grant a whole team, up to admin, on that repository. An outside collaborator with admin is one such caller, and so is an org agent whose chain holds admin. Main reserved this to org owners. (May duplicate the parent's route-handler row.)",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:657",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -3903,8 +3903,8 @@ export const area: Area = {
       check:
         "teamRepos (GET /api/orgs/:org/teams/:slug/repos, GET /api/v3/orgs/:org/teams/:team_slug/repos) narrows the team's repositories to a fine-grained token's list (tokenScope) in the read and caps a page at 501 rows.",
       system: null,
-      status: "missing",
-      how: "Route not ported: nothing in the system lists a team's repositories. The Tenant has only the inverse, GET /reach/repos/:repoId/teams (tenant-domain.ts:898).",
+      status: "declined",
+      how: "No route lists a team's repositories, so there's no read to narrow. The org's settings show each repository's teams instead. A listing that lands narrows by the token and grant (reposWithin), as /reach/users does.",
       owner: "plat-git",
     },
     {
@@ -3979,9 +3979,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:717",
       check:
         "Every org-level write refuses fine-grained tokens outright (fineGrainedWrite with no opt-in, also api.ts:1170 for /api/orgs): PATCH /orgs/:org, PUT/DELETE /orgs/:org/memberships/:u, DELETE /orgs/:org/members/:u (self-leave included), POST /orgs/:org/teams, DELETE /orgs/:org/teams/:slug, PUT/DELETE team memberships, PUT/DELETE team repos, and POST/PATCH/PUT/DELETE under /api/orgs; connector tokens verify as nothing outside /mcp (auth/authorize.ts:178), so they reach none of these routes.",
-      system: null,
-      status: "missing",
-      how: "The Tenant's gate for these writes is requireOwner (apps/repo/src/tenant/tenant-auth.ts:192-194), which admits a fine-grained token naming every repository with administration:write. A member's self-leave (reach-ops.ts:445) checks no token at all. principalOf (tenant-auth.ts:36) also admits connector seals, which carry the owner's id. Today these writes are reachable only from web forms on a session seal (apps/web/src/lib/account/org-settings.ts), so no token reaches them yet. Any front that forwards a token-bearing or connector seal (the api's rest layer already does so for collaborator PUTs) would let a narrowed token or a third-party connector change an org's members, owners, teams and base role. Main refused every such credential.",
+      system: "apps/repo/src/tenant/tenant-auth.ts:201",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -4155,9 +4155,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:246",
       check:
         "POST /orgs/:org/teams (and /api/orgs teams, orgs.ts:252): a team name is required, non-blank, and at most 100 characters.",
-      system: null,
-      status: "missing",
-      how: "teamOf allows up to 200 characters (apps/repo/src/tenant/tenant-domain.ts:257), a looser cap. Low impact: display text.",
+      system: "apps/repo/src/tenant/tenant-domain.ts:257",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -4222,8 +4222,8 @@ export const area: Area = {
       check:
         "PUT /api/admin/orgs/:org/members/:login (backup restore: adds a member without an invitation) is for site administrators only, and the org and target are checked (404).",
       system: null,
-      status: "missing",
-      how: "Route not ported: no system route restores an org member without an invitation. This leaves no hole, but restores from a backup can't put members back.",
+      status: "declined",
+      how: "No route adds an org member without an invitation, so there's nothing here to guard. If backups ever need org members restored, that route lands behind a site-administrator check, as PUT /reach/restore does for grants.",
       owner: "plat-git",
     },
     {
@@ -4505,9 +4505,9 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:451",
       check:
         "Team @mentions in one text: at most 10 teams (rest ignored), each expanded to at most 50 readable members.",
-      system: null,
-      status: "missing",
-      how: "System allows up to MAX_MENTION_TEAMS 16 teams (issues-parse.ts:97, tenant/reach/reach.ts:110) and MAX_TEAM_MENTION_MEMBERS 100 per team: a looser limit (up to 1600 vs 500 recipients per write).",
+      system: "apps/repo/src/issues/issues-parse.ts:97",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -6992,9 +6992,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:640",
       check:
         "Org-admin writes — DELETE /orgs/:org/members/:u (:640), PUT/DELETE /orgs/:org/memberships/:u (:652, :658), POST/DELETE teams (:664, :670), team memberships (:684, :690), team repos (:697, :703), DELETE /orgs/:org/invitations/:id (v3-invitations.ts:796) — refuse every fine-grained token.",
-      system: null,
-      status: "missing",
-      how: "Tenant ops admit a fine-grained token when it has repositories all + administration:write (apps/repo/src/tenant/tenant-auth.ts:194 requireOwner via reach-ops.ts:445, :492, :517, :534, :563, :1272); team repos need administration:write on that one repository (tenant-auth.ts:236 via reach-ops.ts:587, :606). Weaker: a token main refused can reshape org membership and teams.",
+      system: "apps/repo/src/tenant/tenant-auth.ts:201",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -7003,9 +7003,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:658",
       check:
         "Leaving an organization (DELETE /orgs/:org/members/:self or /memberships/:self) with a fine-grained token is refused.",
-      system: null,
-      status: "missing",
-      how: "apps/repo/src/tenant/reach/reach-ops.ts:445 checks only when removing someone else; removing oneself has no credential check, so any fine-grained (or narrowed) token can take its person out of an org.",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:479",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {

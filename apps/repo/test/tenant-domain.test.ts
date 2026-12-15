@@ -2574,6 +2574,20 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     expect(await sources()).toEqual({ sources: [], total: 0 });
   });
 
+  it("tells the home of a withdrawn grant before the withdrawal answers", async () => {
+    await grantByInvitation(org(), REPOS.orgRepo, "stranger", { role: "read" });
+    await drainOrg();
+    expect(await sources()).toMatchObject({ total: 1 });
+    await ok(
+      org(),
+      "DELETE",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.stranger),
+      as("person"),
+    );
+    // No drain: the withdrawal delivered it itself (main's hideRemoved).
+    expect(await sources()).toEqual({ sources: [], total: 0 });
+  });
+
   it("makes a direct grant a source with no role, until the last grant goes", async () => {
     const access =
       "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.stranger);
