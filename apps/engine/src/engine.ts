@@ -827,6 +827,16 @@ export interface DeleteRequest extends Granted {
   keys: string[];
 }
 
+/**
+ * POST /packs/put (framed: this head, then the pack's `bytes` bytes): a pack Repo built itself (a
+ * server-side commit's, commit.wasm), stored at `key` under the push grant's write prefix. Never
+ * over an existing object: a second put of the key is 409.
+ */
+export interface PutRequest extends Granted {
+  key: string;
+  bytes: number;
+}
+
 /** POST /packs/list: one page of the orphan sweep under the grant's write prefix. */
 export interface ListRequest extends Granted {
   cursor: string | null;
@@ -947,6 +957,12 @@ export interface EngineServiceClient {
     req: DeleteRequest,
   ): Promise<{ deleted: number }>;
   list(access: ServiceAccess, req: ListRequest): Promise<ListPage>;
+  /** POST /packs/put: `pack` stored at `req.key`. */
+  put(
+    access: ServiceAccess,
+    req: Omit<PutRequest, "bytes">,
+    pack: Uint8Array,
+  ): Promise<{ key: string; bytes: number }>;
   importStart(access: ServiceAccess, req: ImportStart): Promise<ImportUpload>;
   importPart(
     access: ServiceAccess,

@@ -564,8 +564,37 @@ async function tags(call: CodeCall, p: Params): Answer<"tags"> {
   };
 }
 
+/** A short name for archive prefixes and file names: branch or tag name, else 7 hex (the gateway's). */
+function shortRef(ref: string, oid: string): string {
+  const n = ref.replace(/^refs\/(heads|tags)\//, "");
+  return (n === oid ? oid.slice(0, 7) : n).replace(/[^A-Za-z0-9._-]+/g, "-");
+}
+
 /**
- * A streamed action's plan: the engine's call for RepoService to make, under a code grant. A blob
+ * An archive of `ref` (HEAD's branch when absent) as tar.gz or zip, its entries under
+ * `<owner>-<name>-<ref>/` (`<name>-<ref>/` for an acceptance repository, whose pages name it bare),
+ * the gateway's name, which web gives the file too. `head`: its size only.
+ */
+async function planArchive(call: CodeCall, p: Params): Promise<StreamPlanned> {
+  const format = p.format;
+  if (format !== "zip" && format !== "tar.gz")
+    return fail(400, "format must be tar.gz or zip");
+  const { ref, oid } = resolve(call.context, optString(p, "ref"));
+  const { owner, name } = call.repo;
+  const handle = owner === "acceptance" ? name : `${owner}-${name}`;
+  const params: Engine.Params = {
+    commit: oid,
+    format,
+    prefix: `${handle}-${shortRef(ref, oid)}/`,
+    ...(optBool(p, "head") ? { head: true } : {}),
+  };
+  const granted = await codeGrant(call.context, call.forId);
+  return { ok: true, plan: { ...granted, action: "archive", params }, ref };
+}
+
+/**
+ * A streamed action's plan: the engine's call for RepoService to make, under a code grant. An
+ * archive is built and stored by the engine, which streams it (EngineDomain's archive). A blob
  * is read at `ref` (HEAD's branch when absent) by path; `head` caps the bytes that cross.
  */
 async function planStream(
@@ -574,8 +603,7 @@ async function planStream(
   p: Params,
 ): Promise<StreamPlanned> {
   try {
-    if (action === "archive")
-      return fail(501, "archives aren't served on the /code path yet");
+    if (action === "archive") return await planArchive(call, p);
     if (p.oid !== undefined && p.oid !== null)
       return fail(400, "a blob is read by ref and path");
     const { ref, oid } = resolve(call.context, optString(p, "ref"));

@@ -20,6 +20,9 @@ const noEngine: Engine.Port = {
   deletePacks() {
     return unexpected("deletePacks");
   },
+  putPack() {
+    return unexpected("putPack");
+  },
 };
 
 /**

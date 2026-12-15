@@ -500,8 +500,13 @@ class TenantDomain extends DurableObject<Env> {
         const sort = url.searchParams.get("sort") ?? "name";
         const direction = url.searchParams.get("direction");
         const owner = url.searchParams.get("ownerId");
-        if (sort !== "name" && sort !== "created")
-          return contract("sort must be name or created");
+        if (
+          sort !== "name" &&
+          sort !== "created" &&
+          sort !== "updated" &&
+          sort !== "pushed"
+        )
+          return contract("sort must be name, created, updated or pushed");
         if (direction !== null && direction !== "asc" && direction !== "desc")
           return contract("direction must be asc or desc");
         return json(

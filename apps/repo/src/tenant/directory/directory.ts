@@ -17,6 +17,15 @@ interface RepoEntry {
   readonly visibility: Visibility;
   /** When Repo created it: the repo/created event's time, ms since the epoch. */
   readonly createdAt: number;
+  /** Repo's own facts (repo/facts); null until the first arrives. */
+  readonly description: string | null;
+  readonly defaultBranch: string | null;
+  /** The repository this is a fork of; null when it isn't one. */
+  readonly parentId: number | null;
+  /** When the repository last changed, ms since the epoch: its creation until facts say otherwise. */
+  readonly updatedAt: number;
+  /** The last push to any ref; null before the first. */
+  readonly pushedAt: number | null;
   /**
    * The reader's role by the one rule: the lowest over the principal and each link of its chain,
    * before an agent's grant narrows what it may do. Null for a service reading every repository,
@@ -53,15 +62,15 @@ interface AccountEntry {
 
 /**
  * How a repository list orders (GitHub's orders, platform-lead 2026-12-14): `name`, which within one
- * owner is GitHub's full_name (case-insensitive), or `created`. Each pages by a keyset on (key,
+ * owner is GitHub's full_name (case-insensitive), `created`, `updated` or `pushed` (repo/facts). Each pages by a keyset on (key,
  * repoId) over its own index, never an offset.
  */
-type RepoSort = "name" | "created";
+type RepoSort = "name" | "created" | "updated" | "pushed";
 
 type Direction = "asc" | "desc";
 
 /**
- * `GET /directory/repos`. GitHub's defaults: `name` ascending; `created` descending. `cursor` is
+ * `GET /directory/repos`. GitHub's defaults: `name` ascending; the times descending. `cursor` is
  * the last answer's `next`, opaque, and only good for the same sort and direction (400 otherwise).
  */
 interface ListReposQuery {

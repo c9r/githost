@@ -4,6 +4,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import * as AccountOps from "../account/account-ops.ts";
 import type { Env } from "../cloudflare.ts";
+import type { Caller } from "../route-guard.ts";
 import * as Credential from "./credential.ts";
 import * as CredentialClient from "./credential-client.ts";
 import * as CredentialOps from "./credential-ops.ts";
@@ -42,7 +43,12 @@ function parseServiceVerifyBody(body: unknown): Credential.ServiceVerifyBody {
 async function postServiceVerify(
   env: Env,
   request: Request,
+  caller: Caller,
 ): Promise<Response> {
+  // The front that asked, from its service claim (the route accepts nothing else): never from
+  // its JSON, so no front can say it's mcp.
+  if (caller.kind !== "claims") throw badCredentials();
+  const via = caller.opened.iss;
   const { credential, ...body } = parseServiceVerifyBody(
     await AccountOps.readJson(request),
   );
@@ -52,7 +58,7 @@ async function postServiceVerify(
     const verified = await CredentialClient.verifyCredential(
       { AccountDomain: env.AccountDomain, token: credential },
       { accountId: parsed.accountId },
-      body,
+      { ...body, via },
     );
     return AccountOps.json(verified);
   } catch (error) {
