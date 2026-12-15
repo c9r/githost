@@ -33,6 +33,7 @@ import {
 import * as RepoSql from "../repo/repo-sql.ts";
 import * as PacksSql from "./packs-sql.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
+import * as SearchOps from "../search/search-ops.ts";
 import {
   MAX_STREAM_PACKS,
   REPACK_MAX_BYTES,
@@ -140,6 +141,7 @@ async function repack(context: Repo.Context): Promise<void> {
         Date.now(),
       );
       ReclaimOps.afterJob(sql, Date.now());
+      SearchOps.afterJob(sql, Date.now());
     });
     throw error;
   }
@@ -189,6 +191,7 @@ function swap(context: Repo.Context, message: SwapMessage): void {
       if (now >= job.deadline) {
         refuse(context, job.jobId, "no report by its deadline", now);
         ReclaimOps.afterJob(sql, now);
+        SearchOps.afterJob(sql, now);
       }
       return;
     }
@@ -206,7 +209,9 @@ function swap(context: Repo.Context, message: SwapMessage): void {
         for (const x of result.value.extras)
           PacksSql.insertGarbage(sql, x.key, "job refused", now);
       refuse(context, job.jobId, "the repository is being deleted", now);
-    } else if (result.kind === "scan")
+    } else if (result.kind === "index")
+      SearchOps.swapIndex(context, job, result.value, now);
+    else if (result.kind === "scan")
       ReclaimOps.swapScan(sql, context.entity.repoId, job, result.value, now);
     else if (result.kind === "rewrite") {
       if (
@@ -220,8 +225,9 @@ function swap(context: Repo.Context, message: SwapMessage): void {
       )
         noteInsert(sql, now);
     } else swapRepack(context, job, result.value, now);
-    // A reclaim that found this job running goes now.
+    // A reclaim step or an index build that found this job running goes now.
     ReclaimOps.afterJob(sql, now);
+    SearchOps.afterJob(sql, now);
   });
 }
 
@@ -298,7 +304,8 @@ function refuse(
     PacksSql.selectCollect(context.sql)?.key !== job.outputKey
   )
     PacksSql.insertGarbage(context.sql, job.outputKey, "job refused", now);
-  if (job.kind !== "repack") ReclaimOps.refused(context.sql, now);
+  if (job.kind === "index") SearchOps.refused(context.sql, reason, now);
+  else if (job.kind !== "repack") ReclaimOps.refused(context.sql, now);
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -390,8 +397,34 @@ function parseResult(v: unknown): JobResult {
           missing: count(value.missing) ? value.missing : 0,
         },
       };
+    case "index":
+      if (
+        typeof value.indexed !== "string" ||
+        !Array.isArray(value.segments) ||
+        !Array.isArray(value.drop)
+      )
+        return bad("an index names its commit, segments and dropped keys");
+      return {
+        ok: true,
+        kind: "index",
+        value: {
+          indexed: value.indexed,
+          segments: value.segments.map((x: unknown) =>
+            isRecord(x) &&
+            typeof x.key === "string" &&
+            count(x.docs) &&
+            count(x.bytes)
+              ? { key: x.key, docs: x.docs, bytes: x.bytes }
+              : bad("an index's segments name their key, docs and bytes"),
+          ),
+          drop: value.drop.map((k: unknown) =>
+            typeof k === "string" ? k : bad("an index drops keys"),
+          ),
+          stats: isRecord(value.stats) ? value.stats : {},
+        },
+      };
     default:
-      return bad("result.kind must be repack, scan or rewrite");
+      return bad("result.kind must be repack, scan, rewrite or index");
   }
 }
 

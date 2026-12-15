@@ -44,7 +44,8 @@ const stored = new Map<string, string[]>();
 
 /** The roots a job was started with: its roots object, as stored before the start. */
 function rootsOf(job: Job): string[] {
-  if (job.kind === "repack") throw new Error("a repack has no roots");
+  if (job.kind === "repack" || job.kind === "index")
+    throw new Error(`a ${job.kind} has no roots`);
   const roots = stored.get(job.rootsKey);
   if (roots === undefined) throw new Error(`${job.rootsKey} not stored`);
   return roots;
@@ -289,7 +290,8 @@ describe("reclaim", () => {
       expect(PacksSql.selectJob(c.sql, req.job_id)?.state).toBe("swapped");
       // Each job's roots object is garbage from its start, collected a grace after its deadline.
       for (const j of [scan, req]) {
-        if (j.job.kind === "repack") throw new Error("not a reclaim job");
+        if (j.job.kind === "repack" || j.job.kind === "index")
+          throw new Error("not a reclaim job");
         const [row] = c.sql
           .exec<{ at: number }>(
             "SELECT at FROM pack_garbage WHERE key = ?",

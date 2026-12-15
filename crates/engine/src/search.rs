@@ -859,9 +859,40 @@ pub struct IndexRes {
     pub stats: Value,
 }
 
+/// A repository's index build in flight, from before it fills its packs until it answers.
+/// githost.ai, 2026-12-15: about 30 builds of one repository's index queued behind each other (the
+/// process runs one build at a time), each holding a thread, its packs' `Using` and a gateway
+/// call for some 640 s, until the container's connection dropped and all failed together.
+pub(crate) struct IndexFlight(String);
+
+impl IndexFlight {
+    fn flights() -> &'static Mutex<std::collections::HashSet<String>> {
+        static F: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+        F.get_or_init(Mutex::default)
+    }
+
+    /// The repository's flight, or None while another holds it.
+    pub(crate) fn take(repo: &str) -> Option<IndexFlight> {
+        Self::flights().lock().unwrap_or_else(|e| e.into_inner()).insert(repo.to_owned()).then(|| IndexFlight(repo.to_owned()))
+    }
+}
+
+impl Drop for IndexFlight {
+    fn drop(&mut self) {
+        Self::flights().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
 pub fn handle(cfg: &Cfg, repo: &str, op: &str, body: &[u8]) -> (u16, Value) {
     let r = match op {
-        "index" => serde_json::from_slice(body).map_err(Into::into).and_then(|r| index_in_background(cfg, repo, r)).map(|r| json!(r)),
+        "index" => {
+            // One build per repository at a time: another one asked meanwhile is answered at
+            // once, not queued (the gateway retries it later, from the manifest this one leaves).
+            let Some(_flight) = IndexFlight::take(repo) else {
+                return (409, json!({"error": "indexing", "message": "an index build for this repository is already running"}));
+            };
+            serde_json::from_slice(body).map_err(Into::into).and_then(|r| index_in_background(cfg, repo, r)).map(|r| json!(r))
+        }
         "query" => match serde_json::from_slice(body) {
             Err(e) => return (422, json!({"error": e.to_string()})),
             Ok(r) => match crate::search_query::query(cfg, r) {
@@ -1357,5 +1388,24 @@ pub(crate) mod tests {
         assert_eq!(key_name("search/r/../x.seg", "r"), None);
         assert_eq!(key_name("search/rr/a.seg", "r"), None);
         assert_eq!(key_name("packs/r/a.seg", "r"), None);
+    }
+}
+
+#[cfg(test)]
+mod flight_tests {
+    use super::*;
+
+    /// One index build per repository: a second asked while the first runs is refused at once;
+    /// another repository's isn't held up; once the first ends, the next is taken.
+    #[test]
+    fn index_builds_are_single_flight_per_repository() {
+        let first = IndexFlight::take("r-flight").expect("the first build");
+        assert!(IndexFlight::take("r-flight").is_none(), "a second build of the same repository waits for nothing");
+        let other = IndexFlight::take("r-other").expect("another repository");
+        let busy = handle(&crate::upload_tests::cfg(""), "r-flight", "index", b"{}");
+        assert_eq!(busy.0, 409, "answered at once, busy: {:?}", busy.1);
+        drop(first);
+        assert!(IndexFlight::take("r-flight").is_some(), "taken again once the first ends");
+        drop(other);
     }
 }

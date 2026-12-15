@@ -14,6 +14,9 @@ import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { MAX_PACK_HEAD, splitAt } from "./split-stream.ts";
 import type {
   CodeRequest,
+  SearchCodeItem,
+  SearchCodeRequest,
+  SearchCodeResult,
   CodeResult,
   ConcatRequest,
   DeleteRequest,
@@ -226,13 +229,44 @@ const isIndexes = (v: unknown): v is number[] =>
     (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= -1,
   );
 
+/** One code search hit, as search_query.rs answers it. */
+const isSearchItem = (v: unknown): v is SearchCodeItem =>
+  isRecord(v) &&
+  typeof v.repo === "string" &&
+  typeof v.path === "string" &&
+  typeof v.sha === "string" &&
+  (v.language === null || typeof v.language === "string") &&
+  typeof v.score === "number" &&
+  Array.isArray(v.matches) &&
+  v.matches.every(
+    (m: unknown) =>
+      isRecord(m) &&
+      typeof m.line === "number" &&
+      typeof m.text === "string" &&
+      Array.isArray(m.ranges) &&
+      m.ranges.every(
+        (r: unknown) =>
+          Array.isArray(r) &&
+          r.length === 2 &&
+          r.every((n: unknown) => typeof n === "number"),
+      ),
+  ) &&
+  (v.match_lines === undefined || typeof v.match_lines === "number") &&
+  (v.content_indexed === undefined || typeof v.content_indexed === "boolean");
+
 const isImportedRef = (v: unknown): v is ImportedRef =>
   isRecord(v) && typeof v.ref === "string" && typeof v.oid === "string";
 
 /** EngineDomain's client. */
 export const engineDomain: Pick<
   EngineDomainClient,
-  "receivePack" | "uploadPack" | "code" | "warm" | "startJob" | "importPack"
+  | "receivePack"
+  | "uploadPack"
+  | "code"
+  | "searchCode"
+  | "warm"
+  | "startJob"
+  | "importPack"
 > = {
   async receivePack(access, head: ReceiveHead, pack) {
     const res = await post(
@@ -313,6 +347,55 @@ export const engineDomain: Pick<
       oid: res.headers.get("x-githost-oid") ?? "",
       size: size === null ? null : count(Number(size)),
       ref: null,
+    };
+  },
+
+  async searchCode(access, req: SearchCodeRequest): Promise<SearchCodeResult> {
+    const res = await post(
+      domain(access, req),
+      "/search/query",
+      JSON.stringify(req),
+    );
+    const v: unknown = await jsonWithin(res, MAX_CODE_JSON_BYTES);
+    // The engine's own refusal of a query it can't read (400 or 422, with its `error`): the
+    // searcher's to fix. EngineDomain's refusal of the call itself (a grant, a segment not this
+    // repository's: `message`) keeps its status; anything else is the engine failing.
+    if (
+      (res.status === 400 || res.status === 422) &&
+      isRecord(v) &&
+      typeof v.error === "string"
+    )
+      throw new HttpError({
+        status: 422,
+        type: "validation",
+        message: v.error,
+      });
+    if (res.status >= 400 && res.status < 500)
+      throw new HttpError({
+        status: res.status,
+        message:
+          isRecord(v) && typeof v.message === "string"
+            ? v.message
+            : `The engine refused the search (${String(res.status)})`,
+      });
+    if (!res.ok)
+      throw new HttpError({
+        status: 502,
+        message: `The engine's search failed (${String(res.status)})`,
+      });
+    if (
+      !isRecord(v) ||
+      !Array.isArray(v.items) ||
+      !v.items.every(isSearchItem) ||
+      typeof v.total_count !== "number"
+    )
+      return bad();
+    return {
+      total_count: count(v.total_count),
+      incomplete_results: v.incomplete_results === true,
+      path_only:
+        typeof v.path_only === "number" ? count(v.path_only) : undefined,
+      items: v.items,
     };
   },
 

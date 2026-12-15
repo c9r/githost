@@ -12,6 +12,8 @@ import type {
   JobRequest,
   ListPage,
   LogRange,
+  SearchCodeRequest,
+  SearchCodeResult,
 } from "@githost/engine/contract";
 
 /**
@@ -42,11 +44,19 @@ interface EnginePort {
     params: EngineParams,
   ): Promise<EngineAnswer<T>>;
   /**
-   * One page of the packs stored under `repo` (its storage key), for collection: EngineService
-   * list, under a job grant that writes only that prefix. One subrequest.
+   * One page of the packs stored under `repo` (its storage key), or of its code search segments
+   * (`area` "search", keys whole), for collection: EngineService list, under a job grant that writes
+   * only that prefix. One subrequest.
    */
-  listPacks(repo: string, cursor: string | null): Promise<ListPage>;
-  /** Delete `keys` (≤ 1,000, each under `repo`'s prefix): EngineService delete. One subrequest. */
+  listPacks(
+    repo: string,
+    cursor: string | null,
+    area?: "search",
+  ): Promise<ListPage>;
+  /**
+   * Delete `keys` (≤ 1,000, each a pack under `repo`'s prefix, or a segment under
+   * `search/<repo>/`): EngineService delete. One subrequest.
+   */
   deletePacks(repo: string, keys: readonly string[]): Promise<number>;
   /**
    * Store a pack the Domain built itself (a server-side commit's) at `key`, under a push grant
@@ -70,6 +80,11 @@ interface EnginePort {
    * or no answer is a throw. One subrequest.
    */
   startJob(req: JobRequest): Promise<JobAccepted>;
+  /**
+   * A page of code search over this repository's own index segments, under a code grant:
+   * EngineDomain /search/query. A query the engine can't read is an HttpError 422. One subrequest.
+   */
+  searchCode(req: SearchCodeRequest): Promise<SearchCodeResult>;
   /**
    * At most `length` bytes of the CI log at `key` from byte `from`, under a `log` grant naming that
    * key (ci-logs-ops.ts), and the log's whole size: EngineService /logs/range. A log not stored is
