@@ -9,11 +9,11 @@ import { tagsPath } from "../../../lib/format";
 import { blobPath, branchesPath, bytes, commitsPath, rawPath, refName, treePath, repoParam } from "../../../lib/format";
 import { frontMatter, outline, splitTitle } from "../../../lib/doc";
 import { load } from "../../../lib/page";
-import { gap } from "../../../lib/gaps";
 import { repoPage } from "../../../lib/repo/page";
 import { readRefs } from "../../../lib/repo/read";
 import WatchButton from "../../../components/WatchButton.astro";
-import type { Watch } from "../../../lib/api";
+import * as WatchesClient from "@githost/repo/watches-client";
+import { onRepo } from "../../../lib/repo/collab";
 import { fileGlob, findWatch, watchable } from "../../../lib/watch";
 
 const name = repoParam(Astro.params);
@@ -39,11 +39,14 @@ const data = await load(Astro, () => Promise.all([
   code.blob(name, { ref: ref || undefined, path }),
   code.history(name, { ref: ref || undefined, path, limit: 1 }).catch(() => null),
   markdown && !plain ? code.readme(name, { ref: ref || undefined, path }).catch(() => null) : Promise.resolve(null),
+  // The viewer's watches in this repository, its own list (one call, signed in only). Failing, Watch
+  // shows as not watching: it's an extra, not the file.
+  canWatch
+    ? onRepo(Astro.locals.services, "repo watches", (a) => WatchesClient.listWatches(a, found.repoId)).then((w) => w.watches, () => [])
+    : Promise.resolve([]),
 ]));
 if (data instanceof Response) return data;
-const [{ refs, capped }, blob, hist, rendered] = data;
-// The viewer's watches here: Watch shows as not watching until repo answers them by repository.
-const watches = gap("watches", [] as Watch[]);
+const [{ refs, capped }, blob, hist, rendered, watches] = data;
 const shown = ref || (repo.defaultBranch ?? "");
 const current = refs.find((r) => r.name === shown || refName(r.name) === shown)?.name ?? shown;
 const base = repo.defaultBranch ?? "main";
