@@ -407,7 +407,7 @@ void describe("server rendering", () => {
     const scout = await (await get("/agents/scout")).text();
     assert.match(
       scout,
-      /class="profile-for"[^>]*>for <a href="\/grace"[^>]*>grace</,
+      /class="profile-owner"[^>]*>for <a href="\/grace"[^>]*>grace</,
     );
     assert.match(scout, /Updated <time/);
     // An organization shows a stranger its Overview, and no tab that leads to a sign-in or a 404.
