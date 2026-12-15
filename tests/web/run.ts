@@ -5390,6 +5390,50 @@ try {
       );
       const lv = await audit(byWho, lanes.html);
       expect(lv.length === 0, lv.join("\n    "));
+      // The table: a real table, its columns the view's fields, each group a row group that ends
+      // with Add item; `fields=` picks and orders the columns, `sort=-key` sorts descending.
+      const table = await b.get(`${page}?view=list`);
+      const heads = (html: string) =>
+        [
+          ...(/<thead[^>]*>([\s\S]*?)<\/thead>/.exec(html)?.[1] ?? "").matchAll(
+            /class="bt-head-in"[^>]*>([^<]+)/g,
+          ),
+        ].map((m) => m[1]);
+      expect(
+        table.status === 200 &&
+          table.html.includes('<table class="btable"') &&
+          heads(table.html).join(",") ===
+            "Title,Assignees,Labels,Progress,Due,Project,Updated" &&
+          table.html.includes('scope="rowgroup"') &&
+          /class="bt-add-a"[^>]*>[\s\S]*?Add item/.test(table.html) &&
+          table.html.includes("issues/new?kind=file"),
+        `the table: ${table.status}, heads ${heads(table.html).join(",")}, table ${table.html.includes('<table class="btable"')}, rowgroup ${table.html.includes('scope="rowgroup"')}, add ${table.html.includes("issues/new?kind=file")}`,
+      );
+      const picked = await b.get(
+        `${page}?view=list&fields=due,title,nope&sort=-due`,
+      );
+      expect(
+        picked.status === 200 &&
+          heads(picked.html).join(",") === "Title,Due" &&
+          /aria-sort="descending"[^>]*>[\s\S]*?Due/.test(picked.html) &&
+          // Its head's menu moves it, hides it and sorts it back; each a link that keeps the rest.
+          picked.html.includes("sort=due") &&
+          picked.html.includes("fields=title"),
+        `fields and sort from the URL: ${picked.status}, heads ${heads(picked.html).join(",")}`,
+      );
+      // Grouped by a field, its column hides until chosen; grouping by another brings it back.
+      const byPerson = await b.get(`${page}?view=list&group=assignee`);
+      expect(
+        byPerson.status === 200 &&
+          heads(byPerson.html).join(",") ===
+            "Title,State,Labels,Progress,Due,Project,Updated" &&
+          heads(
+            (await b.get(`${page}?view=list&fields=title,state`)).html,
+          ).join(",") === "Title,State",
+        `the grouped-by field's column: ${heads(byPerson.html).join(",")}`,
+      );
+      const tablev = await audit(`${page}?view=list`, table.html);
+      expect(tablev.length === 0, tablev.join("\n    "));
       const given = await b.post(byWho, {
         path: "launch/issues/copy.md",
         assignee: "ada",

@@ -32,6 +32,15 @@ import { viewerCan } from "./can";
 import { failure } from "./collab-forms";
 import { withKeys } from "../../../gateway/src/repo/front-matter";
 import { repoParam } from "./format";
+import {
+  defaultFields,
+  fieldsOf,
+  sameFields,
+  sortOf,
+  sortParam,
+  type FieldKey,
+  type SortBy,
+} from "./table-fields";
 import { load } from "./page";
 import {
   boardPath,
@@ -46,7 +55,7 @@ import {
 export type View = "board" | "list";
 export type Lanes = "none" | "assignee" | "project" | "parent";
 export type Group = "state" | "assignee" | "project" | "parent" | "none";
-export type Sort = "priority" | "due" | "updated" | "title";
+export type { SortBy as Sort } from "./table-fields";
 export type Filters = {
   assignee: string | null;
   label: string | null;
@@ -60,7 +69,9 @@ export type Arrangement = {
   view: View;
   lanes: Lanes;
   group: Group;
-  sort: Sort;
+  sort: SortBy;
+  /** The table's columns as chosen; null: the defaults for its grouping (shownFields). */
+  fields: FieldKey[] | null;
   filters: Filters;
 };
 
@@ -102,11 +113,8 @@ export function arrangementOf(
       ["state", "assignee", "project", "parent", "none"],
       "state",
     ),
-    sort: pick(
-      params.get("sort"),
-      ["priority", "due", "updated", "title"],
-      "priority",
-    ),
+    sort: sortOf(params.get("sort")),
+    fields: fieldsOf(params.get("fields")),
     filters: {
       assignee,
       label: label !== null && label.length <= 100 ? label : null,
@@ -123,7 +131,14 @@ export function arrangementParams(a: Arrangement): [string, string][] {
   if (a.view !== "board") q.push(["view", a.view]);
   if (a.view === "board" && a.lanes !== "none") q.push(["lanes", a.lanes]);
   if (a.view === "list" && a.group !== "state") q.push(["group", a.group]);
-  if (a.view === "list" && a.sort !== "priority") q.push(["sort", a.sort]);
+  const sort = sortParam(a.sort);
+  if (a.view === "list" && sort !== null) q.push(["sort", sort]);
+  if (
+    a.view === "list" &&
+    a.fields !== null &&
+    !sameFields(a.fields, defaultFields(a.group))
+  )
+    q.push(["fields", a.fields.join(",")]);
   if (a.filters.assignee !== null) q.push(["assignee", a.filters.assignee]);
   if (a.filters.label !== null) q.push(["label", a.filters.label]);
   if (a.filters.project !== null) q.push(["project", a.filters.project]);
@@ -131,6 +146,10 @@ export function arrangementParams(a: Arrangement): [string, string][] {
   if (a.filters.due !== undefined) q.push(["due", a.filters.due]);
   return q;
 }
+
+/** The table's columns: as chosen, else the defaults for its grouping. */
+export const shownFields = (a: Arrangement): FieldKey[] =>
+  a.fields ?? defaultFields(a.group);
 
 export const filtering = (f: Filters) =>
   f.assignee !== null ||
