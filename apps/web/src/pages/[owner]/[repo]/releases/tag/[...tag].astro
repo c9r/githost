@@ -1,11 +1,11 @@
 ---
 /**
  * A release, at the page its html_url names (`/<owner>/<repo>/releases/tag/<tag>`): the notes
- * rendered by the engine's markdown, the assets with sizes (downloads at their
- * browser_download_url), the source archives, and the tag's commit. Two API calls: the release
- * (html+json) and the tag's commit (none for a draft whose tag doesn't exist yet).
+ * rendered by /code's markdown, the uploaded assets with sizes (downloads at web's
+ * releases/download route), the source archives, and the tag's commit. On repo's releases client
+ * (lib/repo/releases.ts). Subrequests, at most: the repository (2), the release (1), then together
+ * its author (1), its notes (3) and the tag's commit (1): 8.
  */
-import { nested } from "../../../../../lib/nest";
 import Icon from "../../../../../components/Icon.astro";
 import Label from "../../../../../components/Label.astro";
 import Oid from "../../../../../components/Oid.astro";
@@ -13,61 +13,58 @@ import PageHeader from "../../../../../components/PageHeader.astro";
 import Time from "../../../../../components/Time.astro";
 import Who from "../../../../../components/Who.astro";
 import Layout from "../../../../../layouts/Layout.astro";
-import { ApiError } from "../../../../../lib/api";
+import { nested } from "../../../../../lib/nest";
 import { archivePath, bytes, commitPath, releasesPath, repoParam, subject, treePath } from "../../../../../lib/format";
 import { load } from "../../../../../lib/page";
+import { repoPage } from "../../../../../lib/repo/page";
+import { readRelease } from "../../../../../lib/repo/releases";
 
 const name = repoParam(Astro.params);
 const tag = Astro.params.tag ?? "";
-const { api } = Astro.locals;
-const data = await load(Astro, () => api.releaseByTag(name, tag));
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const data = await load(Astro, () => readRelease(Astro.locals.services, found, tag));
 if (data instanceof Response) return data;
-const r = data;
-// The tag's commit: a draft's tag may not exist until it's published.
-const commit = await api.commits(name, { ref: `refs/tags/${tag}`, limit: 1 }).then((c) => c[0] ?? null).catch((e) => {
-  if (e instanceof ApiError && e.status === 404) return null;
-  throw e;
-});
-const title = r.name || r.tag_name;
-const path = (u: string) => new URL(u, Astro.url).pathname;
+const { release: r, commit } = data;
+const title = r.name || r.tag;
 ---
-<Layout title={`${title} · Releases · ${name}`} repo={{ name, tab: "code", code: "releases" }}>
+<Layout title={`${title} · Releases · ${name}`} repo={{ name, tab: "code", code: "releases", detail: found.detail, openPulls: found.openPulls }}>
   <p class="small"><a href={releasesPath(name)}>← Releases</a></p>
   <PageHeader title={title}>
     <Fragment slot="description">
       <span class="rel-meta">
         {r.draft && <Label size="sm">Draft</Label>}
         {r.prerelease && <Label size="sm">Pre-release</Label>}
-        <span class="ref"><Icon name="tag" /><span class="ref-t">{r.tag_name}</span></span>
-        <Who name={r.author.login} kind={r.author.kind ?? r.author.type} size={16} />
-        {r.published_at ? <span>released <Time at={Date.parse(r.published_at)} /></span> : <span>drafted <Time at={Date.parse(r.created_at)} /></span>}
+        <span class="ref"><Icon name="tag" /><span class="ref-t">{r.tag}</span></span>
+        <Who name={r.author.login} kind={r.author.kind} size={16} />
+        {r.publishedAt !== null ? <span>released <Time at={r.publishedAt} /></span> : <span>drafted <Time at={r.createdAt} /></span>}
         {commit && <span><Icon name="git-commit" /> <Oid oid={commit.oid} href={commitPath(name, commit.oid)} /> <span class="muted">{subject(commit.message)}</span></span>}
       </span>
     </Fragment>
   </PageHeader>
   <div class="stack-lg">
     <section class="panel" aria-label="Release notes">
-      {r.body_html ? <div class="markdown notes panel-pad rel-body" set:html={nested(r.body_html)} /> : <p class="panel-pad muted">No release notes.</p>}
+      {r.bodyHtml !== undefined ? <div class="markdown notes panel-pad rel-body" set:html={nested(r.bodyHtml)} /> : r.body ? <p class="panel-pad rel-body rel-text">{r.body}</p> : <p class="panel-pad muted">No release notes.</p>}
     </section>
     <section class="panel" aria-labelledby="assets">
       <h2 id="assets" class="panel-pad assets-h">Assets <span class="muted small">{r.assets.length + (commit ? 2 : 0)}</span></h2>
       <ul class="assets">
         {r.assets.map((a) => (
           <li>
-            <a class="icon-text" href={path(a.browser_download_url)} download><Icon name="download" />{a.name}</a>
+            <a class="icon-text" href={a.href} download><Icon name="download" />{a.name}</a>
             {a.label && <span class="muted small">{a.label}</span>}
-            <span class="muted small size">{bytes(a.size)}</span>
+            <span class="muted small size">{bytes(a.bytes)}</span>
           </li>
         ))}
         {commit && (
           <>
-            <li><a href={archivePath(name, `refs/tags/${r.tag_name}`, "zip")} class="icon-text"><Icon name="file-diff" />Source code (zip)</a></li>
-            <li><a href={archivePath(name, `refs/tags/${r.tag_name}`, "tar.gz")} class="icon-text"><Icon name="file-diff" />Source code (tar.gz)</a></li>
+            <li><a href={archivePath(name, `refs/tags/${r.tag}`, "zip")} class="icon-text"><Icon name="file-diff" />Source code (zip)</a></li>
+            <li><a href={archivePath(name, `refs/tags/${r.tag}`, "tar.gz")} class="icon-text"><Icon name="file-diff" />Source code (tar.gz)</a></li>
           </>
         )}
         {r.assets.length === 0 && !commit && <li class="muted">No assets.</li>}
       </ul>
-      {commit && <p class="panel-pad small"><a href={treePath(name, `refs/tags/${r.tag_name}`)}>Browse the files at {r.tag_name}</a></p>}
+      {commit && <p class="panel-pad small"><a href={treePath(name, `refs/tags/${r.tag}`)}>Browse the files at {r.tag}</a></p>}
     </section>
   </div>
 </Layout>
@@ -76,6 +73,8 @@ const path = (u: string) => new URL(u, Astro.url).pathname;
   /* An icon in the line centers on its text's cap height. */
   .rel-meta :global(.octicon) { vertical-align: calc((1cap - 16px) / 2); }
   .rel-body { overflow-wrap: anywhere; }
+  /* Notes past what one render takes, as their text. */
+  .rel-text { white-space: pre-wrap; margin: 0; }
   .assets-h { margin: 0; font-size: var(--fs-md, 1rem); border-bottom: 1px solid var(--border-muted); }
   .assets { list-style: none; margin: 0; padding: 0; }
   .assets li { display: flex; gap: var(--space-2); align-items: baseline; padding: var(--space-2) var(--sheet-inset); border-bottom: 1px solid var(--border-muted); overflow-wrap: anywhere; }

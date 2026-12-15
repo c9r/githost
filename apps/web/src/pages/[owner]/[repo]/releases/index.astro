@@ -1,29 +1,33 @@
 ---
 /**
- * Code → Releases: a page of releases, newest first (drafts too, for writers), each with its
- * notes rendered by the engine's markdown and its assets. One API call (GitHub's list, as
- * html+json, so `body_html` comes with it).
+ * Code → Releases: a page of releases, newest first (drafts too, for writers), each with its notes
+ * rendered by /code's markdown and its uploaded assets. On repo's releases client
+ * (lib/repo/releases.ts). Subrequests, at most: the repository (2), the page (1), then together
+ * its authors (1) and its notes (3): 7.
  */
-import { nested } from "../../../../lib/nest";
 import Label from "../../../../components/Label.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Pagination from "../../../../components/Pagination.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
 import Layout from "../../../../layouts/Layout.astro";
+import { nested } from "../../../../lib/nest";
 import { plural, releasePath, releasesPath, repoParam, tagsPath } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
+import { repoPage } from "../../../../lib/repo/page";
+import { readReleases } from "../../../../lib/repo/releases";
 
 const name = repoParam(Astro.params);
-const pageNo = Math.max(1, Number.parseInt(Astro.url.searchParams.get("page") ?? "1", 10) || 1);
-const data = await load(Astro, () => Astro.locals.api.releases(name, { page: pageNo, per_page: 10 }));
+const before = Astro.url.searchParams.get("before");
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const data = await load(Astro, () => readReleases(Astro.locals.services, found, before));
 if (data instanceof Response) return data;
-const { items, next, prev } = data;
-const at = (p: number) => (p === 1 ? releasesPath(name) : `${releasesPath(name)}?page=${p}`);
-// The latest: the newest published, non-prerelease release (GitHub's "Latest"), if it's on this page.
-const latest = pageNo === 1 ? items.find((r) => !r.draft && !r.prerelease)?.id : undefined;
+const { items, next } = data;
+// The latest: the newest published, non-prerelease release (GitHub's "Latest"), if it's on the first page.
+const latest = before === null ? items.find((r) => !r.draft && !r.prerelease)?.id : undefined;
 ---
-<Layout title={`Releases · ${name}`} repo={{ name, tab: "code", code: "releases" }}>
+<Layout title={`Releases · ${name}`} repo={{ name, tab: "code", code: "releases", detail: found.detail, openPulls: found.openPulls }}>
   <PageHeader title="Releases" named><Fragment slot="description">Newest first · <a href={tagsPath(name)}>Tags</a></Fragment></PageHeader>
   {items.length === 0 ? (
     <div class="empty stack"><p>No releases yet. A writer publishes one with <code>POST /api/v3/repos/…/releases</code> (<a href="/docs/using/repositories#releases">Releases</a>).</p></div>
@@ -33,21 +37,21 @@ const latest = pageNo === 1 ? items.find((r) => !r.draft && !r.prerelease)?.id :
         <li>
           <article class="panel release" aria-labelledby={`rel-${r.id}`}>
             <header class="panel-pad rel-head">
-              <h2 id={`rel-${r.id}`}><a href={releasePath(name, r.tag_name)}>{r.name || r.tag_name}</a></h2>
+              <h2 id={`rel-${r.id}`}><a href={releasePath(name, r.tag)}>{r.name || r.tag}</a></h2>
               <span class="rel-badges">
                 {r.id === latest && <Label size="sm" class="latest">Latest</Label>}
                 {r.draft && <Label size="sm">Draft</Label>}
                 {r.prerelease && <Label size="sm">Pre-release</Label>}
               </span>
               <p class="small muted rel-meta">
-                <span class="ref"><span class="ref-t">{r.tag_name}</span></span>
-                <Who name={r.author.login} kind={r.author.kind ?? r.author.type} size={16} />
-                {r.published_at ? <>released <Time at={Date.parse(r.published_at)} /></> : <>drafted <Time at={Date.parse(r.created_at)} /></>}
+                <span class="ref"><span class="ref-t">{r.tag}</span></span>
+                <Who name={r.author.login} kind={r.author.kind} size={16} />
+                {r.publishedAt !== null ? <>released <Time at={r.publishedAt} /></> : <>drafted <Time at={r.createdAt} /></>}
               </p>
             </header>
-            {r.body_html ? <div class="markdown notes panel-pad rel-body" set:html={nested(r.body_html, 2)} /> : <p class="panel-pad muted small">No release notes.</p>}
+            {r.bodyHtml !== undefined ? <div class="markdown notes panel-pad rel-body" set:html={nested(r.bodyHtml, 2)} /> : r.body ? <p class="panel-pad rel-body rel-text">{r.body}</p> : <p class="panel-pad muted small">No release notes.</p>}
             <footer class="panel-pad small rel-foot">
-              <a href={`${releasePath(name, r.tag_name)}#assets`}>{plural(r.assets.length + (r.draft ? 0 : 2), "asset")}</a>
+              <a href={`${releasePath(name, r.tag)}#assets`}>{plural(r.assets.length + (r.draft ? 0 : 2), "asset")}</a>
               {!r.draft && <span class="muted"> (including the source code archives)</span>}
             </footer>
           </article>
@@ -55,7 +59,7 @@ const latest = pageNo === 1 ? items.find((r) => !r.draft && !r.prerelease)?.id :
       ))}
     </ol>
   )}
-  <Pagination label="Release pages" newest={pageNo > 2 ? at(1) : undefined} newer={prev ? at(prev) : undefined} older={next ? at(next) : undefined} />
+  <Pagination label="Release pages" newest={before !== null ? releasesPath(name) : undefined} older={next !== null ? `${releasesPath(name)}?${new URLSearchParams({ before: next })}` : undefined} />
 </Layout>
 <style>
   .releases { list-style: none; margin: 0; padding: 0; }
@@ -66,5 +70,7 @@ const latest = pageNo === 1 ? items.find((r) => !r.draft && !r.prerelease)?.id :
   /* An icon in the line centers on its text's cap height. */
   .rel-meta :global(.octicon) { vertical-align: calc((1cap - 16px) / 2); }
   .rel-body { overflow-wrap: anywhere; }
+  /* Notes past what one render takes, as their text. */
+  .rel-text { white-space: pre-wrap; margin: 0; }
   .rel-foot { border-top: 1px solid var(--border-muted); }
 </style>
