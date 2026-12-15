@@ -34,6 +34,16 @@ async function listRefs(
   ).json<Repo.Page<Refs.Val>>();
 }
 
+/** `GET /refs/counts`: how many branches and tags the repository has (contents:read). */
+async function refCounts(
+  access: CollabAccess,
+  repoId: number,
+): Promise<Refs.Counts> {
+  return (
+    await callRepo(access, repoId, "GET", "/refs/counts")
+  ).json<Refs.Counts>();
+}
+
 /** `GET /log?after=&limit=`: up to `limit` ref updates after seq `after`, oldest first. */
 async function logAfter(
   access: CollabAccess,
@@ -208,5 +218,6 @@ export {
   listRefs as list,
   logAfter,
   logBefore,
+  refCounts as counts,
   restoreKept,
 };

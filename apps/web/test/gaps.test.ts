@@ -47,7 +47,6 @@ const CEILING: readonly string[] = [
   "admin-principals",
   // plat-web's, for the Overview and /tree (2026-12-15); asked of platform-lead.
   "tree-commits",
-  "ref-counts",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");

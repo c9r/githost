@@ -29,12 +29,6 @@ export const GAPS = {
       "a folder's rows, and Code's front page's, show each file's size instead of its last commit and when; the folder's latest commit still heads the list",
     closes: "plat-pack (repo's /code serving the engine's tree-commits)",
   },
-  "ref-counts": {
-    missing:
-      "a repository's branch and tag totals past the 100 of each a page reads (repo's GET /refs/counts has no client)",
-    meanwhile: 'About counts the first 100 and says "100+"',
-    closes: "plat-actors (refs-client: counts, GET /refs/counts)",
-  },
   "tag-releases": {
     missing: "the releases of a page of tags",
     meanwhile: "no release labels on Tags",
