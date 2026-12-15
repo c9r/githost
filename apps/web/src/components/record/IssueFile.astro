@@ -21,6 +21,7 @@ import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 import Comment from "../collab/Comment.astro";
+import EventNote from "../collab/EventNote.astro";
 import EventRow from "../collab/EventRow.astro";
 import type { Readme } from "../../lib/api";
 import type { IssueEvent, User } from "../../lib/collab";
@@ -98,7 +99,9 @@ const asEvent = (f: FileEvent, i: number): IssueEvent => ({
   ...(f.assignee !== undefined ? { assignee: { login: login(f.assignee), type: "User" } } : {}),
   ...(f.kind === "renamed" && f.from != null ? { rename: { from: f.from, ...(f.to != null ? { to: f.to } : {}) } } : {}),
 });
-const timeline = fileEntries(comments, conv.events.map(asEvent));
+// The read gives the events newest first, and commits keep time to the second: oldest first,
+// so a sort by time leaves a second's moves in the order they were made.
+const timeline = fileEntries(comments, conv.events.toReversed().map(asEvent));
 const historyHref = commitsPath(name, { ref: branch, path });
 ---
   <article class="issue stack-lg">
@@ -172,6 +175,9 @@ const historyHref = commitsPath(name, { ref: branch, path });
         {timeline.length > 0 && (
           <section aria-label="Comments and history">
             <ol class="conv-list file-tl">
+            {conv.events_earlier !== null && (
+              <EventNote icon="history">Changes before these are in <a href={historyHref}>the file's history</a>.</EventNote>
+            )}
             {timeline.map((x) => x.k === "event" ? <EventRow repo={name} e={x.e} /> : x.k === "comment" ? ((c) => (
               <li class="tl-c"><Comment id={anchorOf(c.id)} user={userOf(c.author)} at={c.at} edited={c.edited} body={c.markdown} note={c === closing ? "The assignee's account" : undefined}
                 actions={viewer.write && !c.truncated ? { edit: `${here}?edit-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}`, remove: `${here}?delete-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}-delete` } : undefined}
@@ -182,7 +188,6 @@ const historyHref = commitsPath(name, { ref: branch, path });
               </Comment></li>
             ))(x.c) : null)}
             </ol>
-            {conv.events_earlier !== null && <p class="small muted">Earlier changes are in <a href={historyHref}>the file's history</a>.</p>}
             {conv.next !== null && <p class="small muted">{conv.count - comments.length} more in <a href={blobPath(name, branch, path.replace(/\.md$/, ""))}>its folder</a>.</p>}
           </section>
         )}
