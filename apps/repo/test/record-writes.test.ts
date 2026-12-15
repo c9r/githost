@@ -208,6 +208,7 @@ function owner(): CanAnswer {
     pushes: true,
     bypass: null,
     countsAs: null,
+    refs: [],
     paths: pathGate([], "admin", (ref) => ref === "refs/heads/main", false),
   };
 }

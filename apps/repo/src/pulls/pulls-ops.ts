@@ -26,6 +26,7 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { recorded } from "../repo/acting.ts";
+import { matchesAny } from "../repo/patterns.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Pulls from "./pulls.ts";
 import * as PullsChecks from "./pulls-checks.ts";
@@ -433,7 +434,6 @@ function insertOpened(
     maintainerCanModify: pull.maintainerCanModify,
     topic: pull.topic,
     act: acting.act,
-    countsAs: acting.countsAs,
     waitingOn: draft
       ? { kind: "author", accounts: [acting.actor.accountId] }
       : { kind: "reviewers", accounts: [] },
@@ -523,6 +523,38 @@ interface PullEdit {
   readonly mentions: readonly Repo.AccountId[];
 }
 
+/** Whether a verdict by `acting` is inside the branches they're held to; never when that's unknown. */
+function mayJudge(acting: Issues.Acting, base: string): boolean {
+  return acting.act.credential.refs.every((list) =>
+    matchesAny("refs/heads/" + base, list),
+  );
+}
+
+/** A new base: what was approved was another change, so each approval is dismissed, kept as a version. */
+function dismissApprovals(
+  access: Repo.ContextAccess,
+  row: PullsSql.PullRow,
+  now: number,
+): void {
+  const { sql } = access.context;
+  for (const r of PullsSql.selectStaleApprovals(
+    sql,
+    row.number,
+    row.revision + 1,
+  )) {
+    keep(
+      access,
+      null,
+      "review/" + String(r.reviewId),
+      { state: r.state, body: r.body },
+      "base",
+      now,
+    );
+    PullsSql.updateReview(sql, r.reviewId, "DISMISSED", r.body, now);
+  }
+  decide(access, row.number);
+}
+
 /**
  * PATCH /pulls/:n. Title, body and state through the issue part's rules (the author or triage);
  * base, draft and maintainer edits: the author or write. Prior values are kept as versions.
@@ -591,6 +623,7 @@ function editPull(
         now,
       );
       PullsSql.update(context.sql, { number: edit.number, base });
+      dismissApprovals(access, row, now);
       happened(
         access,
         acting,
@@ -669,8 +702,7 @@ function moveHead(
       revision,
       move.head,
       move.base,
-      by?.actor ?? null,
-      by?.countsAs,
+      move.act,
       now,
     );
     PullsSql.update(sql, {
@@ -990,9 +1022,14 @@ interface Counted {
 }
 
 /** A pull's author, as required reviews count it. */
-function authorOf(issue: IssuesSql.IssueRow, row: PullsSql.PullRow): Counted {
+function authorOf(
+  sql: SqlStorage,
+  issue: IssuesSql.IssueRow,
+  row: PullsSql.PullRow,
+): Counted {
   return {
     accountId: issue.authorId,
+    countsAs: ActsSql.select(sql, row.act).roleFrom,
   };
 }
 
@@ -1006,13 +1043,15 @@ function authorish(acting: Issues.Acting, author: Counted): boolean {
   return (
     acting.actor.accountId === author.accountId ||
     acting.actor.ownerId === author.accountId ||
-    ((acting.chain ?? []).includes(author.accountId) &&
+    (acting.act.chain.includes(author.accountId) &&
       (!isAgentId(author.accountId) ||
-        Reach.countedAs(acting.actor.accountId, acting.countsAs) ===
+        Reach.countedAs(acting.actor.accountId, acting.act.roleFrom) ===
           Reach.countedAs(author.accountId, author.countsAs)))
   );
 }
 
+const OUTSIDE_VERDICT =
+  "approving or requesting changes is limited to the branches you may push to, and this pull request's base isn't one";
 const OWN_VERDICT =
   "you can't approve or request changes on your own pull request, nor as an agent acting for its author";
 
@@ -1226,8 +1265,7 @@ function settleReview(
         : (PullsSql.selectRevisionOf(sql, row.number, commitOid) ?? 0),
     commitOid,
     teams,
-    chain: acting.chain ?? [],
-    countsAs: acting.countsAs,
+    act: acting.act,
     delegatedBy,
     at: now,
     reach: IssuesReach.storedReach(reach),
@@ -1294,6 +1332,12 @@ function submitReview(
     if (row.mergedAt !== null || issue.state === "closed")
       if (create.event !== undefined && create.event !== "COMMENT")
         invalid("this pull request is closed");
+    if (
+      create.event !== undefined &&
+      create.event !== "COMMENT" &&
+      !mayJudge(acting, row.baseRef)
+    )
+      forbidden(OUTSIDE_VERDICT);
     const commitOid = create.commitOid ?? row.headOid;
     if (
       comments.some(
@@ -1573,6 +1617,8 @@ function submitPending(
     const state = stateOfVerdict(event);
     const text = IssuesOps.checkBody(body ?? p.body);
     const comments = PullsSql.selectPendingComments(sql, p.reviewId);
+    if (state !== "COMMENTED" && !mayJudge(acting, row.baseRef))
+      forbidden(OUTSIDE_VERDICT);
     if (state !== "COMMENTED" && authorish(acting, authorOf(issue, row)))
       invalid(ownVerdict(acting));
     // The gate weighs at most MAX_VERDICTS reviewers: a new one past them comments instead, as
@@ -2154,6 +2200,17 @@ function restoreVersion(
       const restoresVerdict = state !== r.state;
       if (restoresVerdict && !IssuesOps.atLeast(acting, "write"))
         forbidden("this needs write access");
+      // Only a person's dismissal is undone: an approval a push or a new base ended was of another
+      // change, and one given before the base changed was never weighed against this one.
+      if (
+        restoresVerdict &&
+        state === "APPROVED" &&
+        (PullsSql.wasDismissedByGithost(sql, id) ||
+          PullsSql.baseChangedSince(sql, number, version.at))
+      )
+        invalid(
+          "the pull request changed since this approval: ask for a new review",
+        );
       if (!restoresVerdict && r.authorId !== acting.actor.accountId)
         forbidden("only the review's author can edit it");
       keep(
@@ -2353,33 +2410,16 @@ function restoreVersion(
             acting.actor.accountId,
             now,
           );
-      } else if (part === "base" || part === "draft") {
+      } else if (part === "base")
+        // Not a plain undo: approvals, auto-merge and the queue follow a base (editPull's callers).
+        invalid("change the pull request's base instead of restoring it");
+      else if (part === "draft") {
         if (!own && !IssuesOps.atLeast(acting, "write"))
           forbidden(
             "only the author or someone with write access can change this",
           );
-        if (part === "base") {
-          if (row.mergedAt !== null) invalid("this pull request is merged");
-          const ref = fieldOf(prior, "ref");
-          const oid = fieldOf(prior, "oid");
-          if (typeof ref !== "string" || typeof oid !== "string")
-            invalid("version holds no base");
-          keep(
-            access,
-            acting,
-            restore.thingId,
-            { ref: row.baseRef, oid: row.baseOid },
-            reason,
-            now,
-          );
-          PullsSql.update(sql, {
-            number: id,
-            base: { ref, oid, repoId: context.entity.repoId },
-          });
-        } else {
-          keep(access, acting, restore.thingId, row.draft !== 0, reason, now);
-          PullsSql.update(sql, { number: id, draft: prior === true });
-        }
+        keep(access, acting, restore.thingId, row.draft !== 0, reason, now);
+        PullsSql.update(sql, { number: id, draft: prior === true });
       } else notFound("no such thing " + restore.thingId);
       IssuesSql.insertEvent(
         sql,
@@ -2588,6 +2628,7 @@ function readPullPage(
     viewer: {
       ...page.viewer,
       pull: pullAllowances(
+        access.context.sql,
         acting,
         issueRow,
         mustPullRow(access, number),
@@ -2639,6 +2680,7 @@ export {
   openPull,
   openProposal,
   editPull,
+  mayJudge,
   moveHead,
   recordFacts,
   turnAt,

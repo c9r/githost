@@ -678,6 +678,7 @@ async function followStep(
             // A gap: the head's push doesn't say whom its pusher counts as here, so an agent that
             // pushed there counts as itself (docs/using/pull-requests.md).
             countsAs: null,
+            refs: null,
           },
       {
         branch: m.ref,

@@ -1331,6 +1331,7 @@ const ownerAnswer: CanAnswer = {
   pushes: true,
   bypass: null,
   countsAs: null,
+  refs: [],
   paths: pathGate([], "admin", () => false, false),
 };
 
@@ -2676,6 +2677,7 @@ describe("a fork's runs", () => {
     role: "write",
     relation: "collaborator",
     countsAs: null,
+    refs: [],
   });
 
   it("holds a non-writer's run for approval, which the author can't give and a writer's starts read-only", async () => {
