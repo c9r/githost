@@ -442,3 +442,41 @@ export async function namedByIds(
     agents: new Map(g.map((x) => [x.id, agent(x)])),
   };
 }
+
+/**
+ * Owned agents by `owner/name` login, any case: one query, for display (a mention's link). The
+ * owner goes by its login or an old one; an agent's current name only. Retired agents are left
+ * out: a new mention names a live agent. Resolving a name for anything but display goes to the
+ * owner's object, which is the authority.
+ */
+export function agentsByLoginsQuery(
+  logins: readonly string[],
+): Query<(AgentRow & { asked: string })[]> {
+  const pairs = capped(logins).flatMap((l) => {
+    const slash = l.indexOf("/");
+    return slash > 0 && slash === l.lastIndexOf("/")
+      ? [[l.slice(0, slash).toLowerCase(), l.slice(slash + 1).toLowerCase()]]
+      : [];
+  });
+  return {
+    sql:
+      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, " +
+      "p.value ->> 0 || '/' || (p.value ->> 1) AS asked " +
+      "FROM json_each(?) p " +
+      "JOIN accounts a ON a.id = coalesce(" +
+      "(SELECT id FROM accounts WHERE login_lc = p.value ->> 0), " +
+      "(SELECT account_id FROM owner_redirects WHERE login_lc = p.value ->> 0)) " +
+      "JOIN agents g ON g.owner_id = a.id AND g.name_lc = p.value ->> 1 AND g.retired_at IS NULL",
+    params: [JSON.stringify(pairs)],
+  };
+}
+
+/** Owned agents by `owner/name` login, keyed by the login as asked, lowercased: one query. */
+export async function agentsByLogins(
+  r: Reads,
+  logins: readonly string[],
+): Promise<Map<string, DirectoryAgent>> {
+  if (logins.length === 0) return new Map();
+  const rows = await query(r, agentsByLoginsQuery([...new Set(logins)]));
+  return new Map(rows.map((x) => [x.asked, agent(x)]));
+}

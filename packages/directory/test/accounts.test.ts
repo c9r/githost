@@ -20,6 +20,7 @@ import {
   accountsByIds,
   ownersOfAgents,
   namedByIds,
+  agentsByLogins,
   tenantsOf,
 } from "../src/read.ts";
 import { DIRECTORY_MIGRATIONS } from "../src/schema.ts";
@@ -226,6 +227,17 @@ void describe("accounts' writes", () => {
         // Retired agents keep their row: history still names them.
         [scout + 1, "Octo/aide", 50],
       ],
+    );
+    // By login, for a mention: any case, a live agent only, and not a person's login.
+    const byLogin = await agentsByLogins(w.reads, [
+      "octo/SCOUT",
+      "Octo/aide",
+      "Octo",
+      "nobody/scout",
+    ]);
+    assert.deepEqual(
+      [...byLogin].map(([k, a]) => [k, a.id]),
+      [["octo/scout", scout]],
     );
     assert.deepEqual(await namedByIds(w.reads, []), {
       accounts: new Map(),
