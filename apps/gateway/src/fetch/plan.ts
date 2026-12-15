@@ -60,7 +60,8 @@ export interface StreamPlan {
  * The fewest packs (in live order, at most MAX_STREAM_PACKS) a client with `haves` can take whole
  * for `wants`: the packs whose heads are the wants, and the packs whose heads are their bottoms,
  * down to bottoms the client has. Undefined when there are none: a want or bottom no streamable
- * pack holds, too many packs, or more than MAX_REDUNDANT_BYTES in packs the client has a head of.
+ * pack holds, too many packs, or more than MAX_REDUNDANT_BYTES in packs the client has a head of
+ * or in packs that reach back to the first commit.
  */
 export function planStream(
   packs: CutRow[],
@@ -89,6 +90,15 @@ export function planStream(
     .filter((p) => p.cut!.heads.some((h) => have.has(h)))
     .reduce((n, p) => n + p.bytes, 0);
   if (redundant > MAX_REDUNDANT_BYTES) return undefined;
+  // A pack with no bottom reaches back to the first commit: after a repack, the whole repository.
+  // A client that sent haves likely holds most of it, whether or not a have is one of the pack's
+  // recorded heads (they're the refs at each push; a client's haves are its own tips and their
+  // history). Past MAX_REDUNDANT_BYTES the engine sends only the difference: a fetch a few
+  // commits behind was sent a 1.1 GB repository whole (the dogfood, 2026-12-15).
+  const rootward = [...chosen]
+    .filter((p) => p.cut!.bottom.length === 0)
+    .reduce((n, p) => n + p.bytes, 0);
+  if (rootward > MAX_REDUNDANT_BYTES) return undefined;
   const known = new Set([
     ...byHead.keys(),
     ...[...chosen].flatMap((p) => p.cut!.bottom),
