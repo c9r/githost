@@ -72,6 +72,13 @@ export const GAPS = {
     closes:
       "plat-git (Tenant's collaborators of a repository; then the directory's assignable)",
   },
+  "kept-tips": {
+    missing:
+      "the deleted branches whose tips repo still keeps, and restoring one (main's restore)",
+    meanwhile:
+      'Branches says "No branches deleted in the last 90 days." and restores none',
+    closes: "plat-actors (Repo: read kept tips, restore one, with a client)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }

@@ -5,6 +5,7 @@ import { ApiError, type Api } from "./api";
 import { formText } from "./form";
 import type { ReactionContent } from "./collab";
 import { REACTIONS } from "./collab";
+import { reachChoices } from "./reach";
 
 export type Outcome = { done: string; anchor?: string | undefined };
 
@@ -18,10 +19,12 @@ export async function issueAction(
 ): Promise<Outcome | null> {
   const action = formText(form, "action");
   const body = formText(form, "body").trim();
+  // How each mentioned agent hears the comment, when the reach line was there (lib/reach.ts).
+  const reach = reachChoices(form);
   switch (action) {
     case "comment": {
       if (body === "") throw new ApiError(422, "A comment needs some text.");
-      const c = await api.issueComment(repo, n, body);
+      const c = await api.issueComment(repo, n, body, reach);
       return { done: "Comment posted.", anchor: `issuecomment-${c.id}` };
     }
     case "close":
@@ -31,7 +34,7 @@ export async function issueAction(
         formText(form, "reason") === "not_planned"
           ? "not_planned"
           : "completed";
-      if (body !== "") await api.issueComment(repo, n, body);
+      if (body !== "") await api.issueComment(repo, n, body, reach);
       await api.updateIssue(repo, n, {
         state: "closed",
         ...(noun === "issue" ? { state_reason: reason } : {}),
@@ -46,7 +49,7 @@ export async function issueAction(
       };
     }
     case "reopen": {
-      if (body !== "") await api.issueComment(repo, n, body);
+      if (body !== "") await api.issueComment(repo, n, body, reach);
       await api.updateIssue(repo, n, { state: "open" });
       return { done: "Reopened." };
     }

@@ -7,6 +7,8 @@ import AuthSheet from "../../components/AuthSheet.astro";
 import Button from "../../components/Button.astro";
 import { shownAs } from "../../lib/signin";
 
+// Signed in: home. The middleware has already asked who the cookie is (one identify, which a
+// stale cookie fails), so this costs no call of its own.
 if (Astro.locals.me !== null) return Astro.redirect("/", 303);
 const reason = Astro.url.searchParams.get("reason") ?? "";
 const PROVIDER_NAMES: Record<string, string> = { github: "GitHub", google: "Google" };

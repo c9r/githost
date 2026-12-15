@@ -95,8 +95,14 @@ function findChrome() {
 /** The notification page's subrequests: identify, the unread count, and two Inbox reads each with the directory's names. */
 const SUBREQUESTS_NOTIFICATIONS = "6";
 
-const PAGES: readonly (readonly [path: string, heading: string])[] = [
-  // Signed in, as every page here is visited: the sign-in page says so instead.
+// Pages as ada sees them, signed in; "signed out" pages as a stranger does (/signin's form is
+// only shown signed out: signed in, it says who you are).
+const PAGES: readonly (readonly [
+  path: string,
+  heading: string,
+  who?: "signed out",
+])[] = [
+  ["/signin", "Sign in", "signed out"],
   ["/signin", "already signed in"],
   ["/join?provider=github&login=grace&as=grace%40example.com", "Welcome to"],
   ["/join/claim?code=not-the-code", "Claim this instance"],
@@ -1058,11 +1064,12 @@ void describe("axe in jsdom (structure, names, ARIA; no layout, so contrast is c
   void test("every page is axe-clean", async () => {
     const { JSDOM, VirtualConsole } = require("jsdom") as Jsdom;
     const failures: string[] = [];
-    for (const [path, heading] of PAGES) {
+    for (const [path, heading, who] of PAGES) {
       // A page web doesn't serve yet: its area isn't ported (src/lib/pending-pages.ts).
       if ((await pendingAt(path)) !== undefined) continue;
       const res = await fetch(base + path, {
-        headers: { cookie: `githost_session=${SESSION}` },
+        headers:
+          who === "signed out" ? {} : { cookie: `githost_session=${SESSION}` },
       });
       const html = await res.text();
       const dom = new JSDOM(html, {
@@ -1147,11 +1154,17 @@ void describe("in a browser", () => {
       void test(`every page is axe-clean (${scheme}, ${width})`, async (t) => {
         if (browser === undefined) return t.skip(browserError);
         const ctx = await signedIn(scheme, width);
-        const page = await ctx.newPage();
+        const signedInPage = await ctx.newPage();
+        const out = await browser.newContext({
+          colorScheme: scheme,
+          viewport: { width, height: width < 600 ? 844 : 900 },
+        });
+        const signedOutPage = await out.newPage();
         const failures: string[] = [];
-        for (const [path, heading] of PAGES) {
+        for (const [path, heading, who] of PAGES) {
           // A page web doesn't serve yet: its area isn't ported (src/lib/pending-pages.ts).
           if ((await pendingAt(path)) !== undefined) continue;
+          const page = who === "signed out" ? signedOutPage : signedInPage;
           // "load", not "networkidle": the activity island long-polls, so the network is never idle.
           await page.goto(base + path, { waitUntil: "load" });
           const h1 = (await page.locator("h1").first().innerText()).trim();
@@ -1210,6 +1223,7 @@ void describe("in a browser", () => {
             );
         }
         await ctx.close();
+        await out.close();
         assert.deepEqual(failures, [], `\n${failures.join("\n")}`);
       });
     }

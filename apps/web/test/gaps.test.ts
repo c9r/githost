@@ -21,6 +21,8 @@ const CEILING: readonly string[] = [
   "recent-pushes",
   "issue-files",
   "assignable",
+  // main's branch restore, which came with the sync from main; raised with platform-lead (2026-12-15).
+  "kept-tips",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
