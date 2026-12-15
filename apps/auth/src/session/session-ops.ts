@@ -311,19 +311,18 @@ async function requireMayRun(
   if (principal === undefined || principal.id === context.entity.accountId)
     throw notFound();
   if (AccountOps.isPersonOwner(access)) return principal;
-  if (chainOf(context).includes(principal.id)) return principal;
+  if (await AccountOps.isChainMember(access, chainOf(context)))
+    return principal;
   if (await AccountOps.isSiteAdmin(access)) return principal;
   throw notFound();
 }
 
-/** Who may read its sessions: the agent itself, its person owner or its chain. 404 otherwise. */
-function requireReader(access: Account.ContextAccess): void {
+/** Who may read its sessions: the agent itself, its person owner or its chain (still a member, 1). 404 otherwise. */
+async function requireReader(access: Account.ContextAccess): Promise<void> {
   const { context } = access;
   if (context.entity.type !== "Bot") throw notFound();
   if (AccountOps.isSelf(access) || AccountOps.isPersonOwner(access)) return;
-  const principal = AccountOps.principalOf(access);
-  if (principal !== undefined && chainOf(context).includes(principal.id))
-    return;
+  if (await AccountOps.isChainMember(access, chainOf(context))) return;
   throw notFound();
 }
 
@@ -1055,8 +1054,10 @@ function undoStart(
 }
 
 /** GET /session: its newest session; 404 when it has none. */
-function getSession(access: Account.ContextAccess): Session.View {
-  requireReader(access);
+async function getSession(
+  access: Account.ContextAccess,
+): Promise<Session.View> {
+  await requireReader(access);
   const { context } = access;
   const newest = SessionSql.list(
     context.sql,
@@ -1117,11 +1118,11 @@ function currentSession(context: Account.Context): Session.View | null {
 }
 
 /** GET /session/list?before=&limit=: a page of its sessions, newest first. */
-function listSessions(
+async function listSessions(
   access: Account.ContextAccess,
   params: URLSearchParams,
-): Session.List {
-  requireReader(access);
+): Promise<Session.List> {
+  await requireReader(access);
   const limitText = params.get("limit");
   const limit = limitText === null ? Session.LIST_PAGE : Number(limitText);
   if (
@@ -1142,18 +1143,52 @@ function listSessions(
     limit + 1,
   );
   const page = rows.slice(0, limit);
+  const details = await detailsOf(access, page);
   return {
     sessions: page.map((row) => detailOf(context, row)),
     next: rows.length > limit ? (page.at(-1)?.startedAt ?? null) : null,
   };
 }
 
+/** Sessions with what each used, by model (1 call for each budget the agent has spent from but its own). */
+async function detailsOf(
+  access: Account.ContextAccess,
+  sessions: readonly Session.Val[],
+): Promise<Session.Detail[]> {
+  const { context, rid } = access;
+  const { accountId } = context.entity;
+  const used =
+    sessions.length === 0
+      ? []
+      : await BudgetSpendOps.usedOf(context, rid, {
+          by: "session",
+          sessions: sessions.map((s) => s.id),
+        });
+  return sessions.map((session) => {
+    const { id, doing } = session;
+    return {
+      ...Session.viewOf(session),
+      usage:
+        doing === null
+          ? null
+          : {
+              ...activityOf(doing, session),
+              models: used
+                .filter((u) => u.key === id && u.model !== "")
+                .map(UsageOps.modelOf)
+                .sort((a, b) => (a.model < b.model ? -1 : 1)),
+            },
+      renewedBy: SessionSql.selectRenewedBy(context.sql, { accountId, id }),
+    };
+  });
+}
+
 /** GET /session/:id: one of the agent's sessions with its usage, for who may read GET /session. */
-function sessionById(
+async function sessionById(
   access: Account.ContextAccess,
   id: string,
-): Session.Detail {
-  requireReader(access);
+): Promise<Session.Detail> {
+  await requireReader(access);
   const { context } = access;
   const session =
     id === "" || id.length > 128

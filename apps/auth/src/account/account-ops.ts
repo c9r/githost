@@ -138,6 +138,42 @@ async function isOrgOwner(access: Account.ContextAccess): Promise<boolean> {
 }
 
 /**
+ * Is the caller in this agent's chain (its creator, or one above), and still entitled to it? A
+ * person in an organization's agent's chain counts only while they're a member of the
+ * organization (its Tenant says, 1): someone removed keeps nothing over the agents they made
+ * there. The person owner of a person's agent needs no call, nor does an agent in the chain,
+ * whose own revocation or retirement ends what it may do.
+ */
+async function isChainMember(
+  access: Account.ContextAccess,
+  chain: readonly number[],
+): Promise<boolean> {
+  const { context } = access;
+  const { entity } = context;
+  const principal = principalOf(access);
+  if (
+    entity.type !== "Bot" ||
+    principal === undefined ||
+    !chain.includes(principal.id)
+  )
+    return false;
+  if (principal.kind !== "user" || principal.id === entity.ownerId) return true;
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "members",
+    aud: ["repo"],
+    acting: { for: principal.id },
+    rid: access.rid,
+  });
+  const which = await TenantClient.membersWhich(
+    { TenantDomain: context.env.TenantDomain, token },
+    { tenantId: entity.ownerId },
+    { ids: [principal.id] },
+  );
+  return which.members.includes(principal.id);
+}
+
+/**
  * Is the caller a site administrator? A person only, read from their own Account's row (the seal
  * never says): itself when it's this one, else one call to theirs.
  */
@@ -561,6 +597,7 @@ async function putSiteAdmin(
 }
 
 export {
+  isChainMember,
   requireFullCredential,
   requireNotSession,
   constructExternal,

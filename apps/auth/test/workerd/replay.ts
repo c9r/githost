@@ -585,8 +585,54 @@ function matched(value: unknown, fields: readonly string[]): unknown {
 }
 
 export type { AnyFixture };
+/**
+ * Put `chain` (its creator first) on an agent's tree row, replacing what it had: who made it, as a
+ * test needs it.
+ */
+async function setChain(
+  agent: FixtureAccount,
+  chain: readonly FixtureAccount[],
+): Promise<void> {
+  const ids = chain.map((a) => ACCOUNTS[a]);
+  await runInDurableObject(stubOf(agent), (_instance, state) => {
+    state.storage.sql
+      .exec(
+        "INSERT INTO AgentTree (accountId, creatorId, chain) VALUES (?, ?, ?) " +
+          "ON CONFLICT (accountId) DO UPDATE SET creatorId = excluded.creatorId, " +
+          "chain = excluded.chain RETURNING accountId",
+        ACCOUNTS[agent],
+        ids[0] ?? null,
+        JSON.stringify(ids),
+      )
+      .toArray();
+  });
+}
+
+/** The fake Tenant `tenant`'s owners and members, as its whichMembers answers them. */
+async function setMembers(
+  tenant: FixtureAccount,
+  owners: readonly FixtureAccount[],
+  members: readonly FixtureAccount[],
+): Promise<void> {
+  await runInDurableObject(
+    env.TenantDomain.getByName("t" + String(ACCOUNTS[tenant])),
+    async (_instance, state) => {
+      await state.storage.put(
+        "owners",
+        owners.map((a) => ACCOUNTS[a]),
+      );
+      await state.storage.put(
+        "members",
+        members.map((a) => ACCOUNTS[a]),
+      );
+    },
+  );
+}
+
 export {
   runnerSeal,
+  setChain,
+  setMembers,
   WORLD,
   construct,
   makeWorld,
