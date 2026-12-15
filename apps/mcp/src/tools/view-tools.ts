@@ -12,15 +12,18 @@
 // against the blob that was shown: a file changed since is refused (stale), never overwritten.
 import { withDecided } from "@githost/lib/front-matter";
 import * as CommitsClient from "@githost/repo/commits-client";
+import * as InboxClient from "@githost/repo/inbox";
+import * as RecordClient from "@githost/repo/record-client";
 import * as SessionClient from "../session/session-client.ts";
 import type * as Session from "../session/session.ts";
-import { DECISION_VIEW } from "../ui/ui.ts";
+import { DECISION_VIEW, PROJECT_VIEW } from "../ui/ui.ts";
 import { CODE_PURPOSE, readText } from "./code-tools.ts";
 import {
   COLLAB_PURPOSE,
   S,
   collab,
   isResult,
+  iso,
   repoName,
   resolve,
 } from "./collab-kit.ts";
@@ -36,6 +39,8 @@ import {
   type ToolResult,
 } from "./tool.ts";
 
+/** S(mcp, inbox): the reader's own markers (POST /marks/:thing). */
+const INBOX_PURPOSE = "inbox";
 /** S(mcp, session): mcp's own call to the connection's session, where the bindings are. */
 const SESSION_PURPOSE = "session";
 /** How long a view may act on what it drew. */
@@ -47,6 +52,30 @@ interface DecideBinding {
   readonly path: string;
   readonly oid: string;
   readonly options: readonly string[];
+}
+
+/** What a project view showed: the reader's marker for the page, and its newest change (ms). */
+interface SeenBinding {
+  readonly thing: string;
+  readonly at: number;
+}
+
+/** A seen binding's payload read back; undefined when it isn't one. */
+function seenBindingOf(payload: string): SeenBinding | undefined {
+  let v: unknown;
+  try {
+    v = JSON.parse(payload);
+  } catch {
+    return undefined;
+  }
+  return isRecord(v) &&
+    typeof v.thing === "string" &&
+    /^record:\d+\//.test(v.thing) &&
+    typeof v.at === "number" &&
+    Number.isSafeInteger(v.at) &&
+    v.at > 0
+    ? { thing: v.thing, at: v.at }
+    : undefined;
 }
 
 const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
@@ -82,7 +111,11 @@ const sessionAccess = (
 });
 
 /** A new binding in this connection's session; "" when the request names no session. */
-async function bind(ctx: ToolContext, b: DecideBinding): Promise<string> {
+async function bind(
+  ctx: ToolContext,
+  b: DecideBinding | SeenBinding,
+  use: Session.BindingUse = "view-decide",
+): Promise<string> {
   const session = ctx.session;
   if (session === undefined) return "";
   const bindingId = crypto.randomUUID();
@@ -93,7 +126,7 @@ async function bind(ctx: ToolContext, b: DecideBinding): Promise<string> {
         sessionAccess(ctx, token),
         { sessionId: session.id, bindingId },
         {
-          use: "view-decide",
+          use,
           payload: JSON.stringify(b),
           expiresAt: Date.now() + BINDING_MS,
         },
@@ -103,11 +136,12 @@ async function bind(ctx: ToolContext, b: DecideBinding): Promise<string> {
   return bindingId;
 }
 
-/** The binding `id` names in this connection's session, if it's a live view-decide one. */
-async function boundTo(
+/** The payload of the binding `id` names in this connection's session, if it's a live one for `use`. */
+async function boundPayload(
   ctx: ToolContext,
   id: string,
-): Promise<DecideBinding | undefined> {
+  use: Session.BindingUse,
+): Promise<string | undefined> {
   const session = ctx.session;
   if (session === undefined || !/^[A-Za-z0-9_-]{1,64}$/.test(id))
     return undefined;
@@ -121,13 +155,22 @@ async function boundTo(
         }),
       SESSION_PURPOSE,
     );
-    return got.use === "view-decide" && got.expiresAt > Date.now()
-      ? decideBindingOf(got.payload)
+    return got.use === use && got.expiresAt > Date.now()
+      ? got.payload
       : undefined;
   } catch {
     // Not found, expired, or another connection's session: no binding of this view's.
     return undefined;
   }
+}
+
+/** The view-decide binding `id` names, if it's this connection's and live. */
+async function boundTo(
+  ctx: ToolContext,
+  id: string,
+): Promise<DecideBinding | undefined> {
+  const payload = await boundPayload(ctx, id, "view-decide");
+  return payload === undefined ? undefined : decideBindingOf(payload);
 }
 
 /** A view tool's refusal, with the code the view and the model read (`reason`). */
@@ -293,4 +336,219 @@ const viewDecide: Tool = {
   },
 };
 
-export { showDecision, viewDecide };
+/** The board's column for work under way. */
+const DOING = /^(doing|in progress|in-progress|wip)$/i;
+/** Doing cards and unseen changes the project view lists; it counts the rest. */
+const DOING_SHOWN = 5;
+const CHANGED_SHOWN = 10;
+
+/** A status document's opening: its first paragraph that isn't a heading, at most 600 characters. */
+function openingOf(md: string | null | undefined): string {
+  if (typeof md !== "string") return "";
+  const paras = md
+    .replace(/^---\n[\s\S]*?\n---\n/, "")
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter((p) => p !== "" && !p.startsWith("#"));
+  return (paras[0] ?? "").slice(0, 600);
+}
+
+/** A plan's outline: its second-level headings. */
+const outlineOf = (md: string | undefined): string[] =>
+  md === undefined
+    ? []
+    : [...md.matchAll(/^##\s+(.+)$/gm)]
+        .map((m) => (m[1] ?? "").trim())
+        .slice(0, 12);
+
+const showProject: Tool = {
+  name: "show_project",
+  title: "Show a project",
+  description:
+    "Shows where a project stands as a view: its status's opening, its plan's outline, its board's counts with what's in Doing and who has it, and what changed since you last looked. Read-only, with links to the project and its board. Showing it doesn't mark it seen: that's the view's Mark seen.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      project: {
+        type: "string",
+        description: 'The project\'s directory, e.g. "projects/web".',
+      },
+    },
+    ["repo", "project"],
+  ),
+  annotations: { title: "Show a project", ...READ },
+  purpose: COLLAB_PURPOSE,
+  otherPurposes: [CODE_PURPOSE, INBOX_PURPOSE, SESSION_PURPOSE],
+  // The directory batch, the project's page, its plan, its board, the marker, the binding.
+  bound: 6,
+  write: false,
+  view: "show",
+  resource: PROJECT_VIEW,
+  async handler(a, ctx) {
+    const r = repoName(a);
+    if (typeof r === "string") return badArguments(r);
+    const project = (str(a, "project") ?? "").replace(/^\/+|\/+$/g, "");
+    if (
+      project === "" ||
+      project.split("/").some((x) => x === "" || x === "." || x === "..")
+    )
+      return badArguments(
+        "project must be a project's path in the program repository",
+      );
+    const names = await resolve(ctx, r.owner, r.name, []);
+    if (isResult(names)) return names;
+    const repoId = names.repo.id;
+    const page = await ctx.call("repo", (token) =>
+      RecordClient.readRecord(collab(ctx, token), repoId, project),
+    );
+    const planPath = page.project?.plan?.path ?? page.plan?.path;
+    const plan =
+      planPath === undefined
+        ? undefined
+        : await readText(ctx, names.repo, planPath, "show_project");
+    const board = await ctx
+      .call("repo", (token) =>
+        RecordClient.readBoard(collab(ctx, token), repoId, { project }),
+      )
+      .catch(() => undefined);
+    // The reader's marker for this page, read (at 0 never moves it), as web's project page reads it.
+    const thing = "record:" + String(repoId) + "/" + project;
+    const mark = await ctx.call(
+      "repo",
+      (token) =>
+        InboxClient.mark(
+          { InboxDomain: ctx.bindings.InboxDomain, token },
+          { accountId: ctx.principal.id },
+          thing,
+          { at: 0 },
+        ),
+      INBOX_PURPOSE,
+    );
+    const seen =
+      mark.previous !== null && mark.previous > 0 ? mark.previous : null;
+    const activity = page.projectActivity;
+    const unseen = activity.filter((c) => seen === null || c.at > seen);
+    const changed = unseen.slice(0, CHANGED_SHOWN).map((c) => ({
+      subject: c.subject,
+      date: iso(c.at),
+      author: c.author.name,
+    }));
+    const newest = Math.max(0, ...activity.map((c) => c.at));
+    // Mark seen moves the reader's marker to the newest change this view showed, and no further.
+    const binding =
+      newest > 0
+        ? await bind(ctx, { thing, at: newest }, "view-mark-seen")
+        : "";
+    const doingCol = board?.columns.find(
+      (c) => c.value !== null && DOING.test(c.value),
+    );
+    const repoPage = ctx.links + "/" + names.repo.owner + "/" + names.repo.name;
+    const pageUrl =
+      repoPage +
+      "/projects/" +
+      project.split("/").map(encodeURIComponent).join("/");
+    const opening = openingOf(page.status?.markdown);
+    const out = {
+      repo: names.repo.owner + "/" + names.repo.name,
+      project,
+      page: pageUrl,
+      board_page:
+        repoPage +
+        "/board/" +
+        project.split("/").map(encodeURIComponent).join("/"),
+      status: {
+        path: page.status?.path ?? null,
+        opening: opening !== "" ? opening : (page.project?.statusLine ?? ""),
+      },
+      plan: {
+        path: planPath ?? null,
+        outline:
+          plan !== undefined && "text" in plan ? outlineOf(plan.text) : [],
+      },
+      board:
+        board === undefined
+          ? null
+          : {
+              columns: board.columns.map((c) => ({
+                value: c.value,
+                count: c.count,
+              })),
+              doing_more: Math.max(0, (doingCol?.count ?? 0) - DOING_SHOWN),
+              doing: (doingCol?.cards ?? []).slice(0, DOING_SHOWN).map((c) => ({
+                title: c.title,
+                assignees: c.assignees,
+                page:
+                  repoPage +
+                  "/issues/" +
+                  c.path.split("/").map(encodeURIComponent).join("/"),
+              })),
+            },
+      changed,
+      changed_more: unseen.length - changed.length,
+      seen_at: seen === null ? null : iso(seen),
+      binding,
+    };
+    return toolResult(
+      false,
+      out,
+      project +
+        " in " +
+        out.repo +
+        ": " +
+        (out.status.opening.split("\n")[0] ?? "") +
+        " " +
+        pageUrl,
+    );
+  },
+};
+
+const viewMarkSeen: Tool = {
+  name: "view_mark_seen",
+  title: "Mark seen (from the view)",
+  description:
+    "The project view's Mark seen: records that you've seen what the view showed, up to its newest change, as you. Only for the view that drew it.",
+  inputSchema: object(
+    { binding: { type: "string", description: "The view's binding." } },
+    ["binding"],
+  ),
+  annotations: {
+    title: "Mark seen (from the view)",
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  purpose: INBOX_PURPOSE,
+  otherPurposes: [SESSION_PURPOSE],
+  // The binding, the marker.
+  bound: 2,
+  write: true,
+  view: "app",
+  resource: PROJECT_VIEW,
+  async handler(a, ctx) {
+    const payload = await boundPayload(
+      ctx,
+      str(a, "binding") ?? "",
+      "view-mark-seen",
+    );
+    const b = payload === undefined ? undefined : seenBindingOf(payload);
+    if (b === undefined)
+      return refusal(
+        "view_mark_seen",
+        "not_yours",
+        "that view wasn't drawn for this connection in the last 15 minutes: show the project again",
+      );
+    // The marker moves to the newest change the view showed, and never back.
+    await ctx.call("repo", (token) =>
+      InboxClient.mark(
+        { InboxDomain: ctx.bindings.InboxDomain, token },
+        { accountId: ctx.principal.id },
+        b.thing,
+        { at: b.at },
+      ),
+    );
+    return toolResult(false, { seen: true, at: iso(b.at) }, "marked seen");
+  },
+};
+
+export { showDecision, showProject, viewDecide, viewMarkSeen };

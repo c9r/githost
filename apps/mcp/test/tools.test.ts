@@ -92,6 +92,8 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     decision: { repo: "mona/kiosk", path: "decisions/ship.md" },
     show_decision: { repo: "mona/kiosk", item: "decisions/ship.md" },
     view_decide: { binding: "none", option: "yes" },
+    show_project: { repo: "mona/kiosk", project: "app" },
+    view_mark_seen: { binding: "none" },
     ask_decision: {
       repo: "mona/kiosk",
       path: "decisions/new.md",
@@ -569,6 +571,25 @@ function repoAnswer(s: Sent): Answer {
           "",
       ),
     };
+  if (s.path === "/record/board?project=app")
+    return {
+      status: 200,
+      body: {
+        project: "app",
+        schema: null,
+        columns: [
+          { value: "todo", count: 4, cards: [] },
+          {
+            value: "doing",
+            count: 7,
+            cards: [
+              { title: "Wrap", path: "issues/wrap.md", assignees: ["mona"] },
+            ],
+          },
+        ],
+        outside: [],
+      },
+    };
   if (s.path.startsWith("/record/board"))
     return {
       status: 200,
@@ -713,6 +734,35 @@ function repoAnswer(s: Sent): Answer {
         version: "v1",
       },
     };
+  if (s.path === "/record?project=app")
+    return {
+      status: 200,
+      body: {
+        ...RECORD,
+        project: {
+          ...RECORD_PROJECT,
+          path: "app",
+          plan: { path: "app/PLAN.md", heading: "Plan" },
+        },
+        status: { ...RECORD.status, markdown: "# App\n\nShipping the app.\n" },
+        projectActivity: [
+          {
+            ...RECORD_COMMIT,
+            subject: "Old",
+            at: Date.UTC(2026, 11, 2),
+            branch: "refs/heads/main",
+            project: "app",
+          },
+          {
+            ...RECORD_COMMIT,
+            subject: "New",
+            at: Date.UTC(2026, 11, 4),
+            branch: "refs/heads/main",
+            project: "app",
+          },
+        ],
+      },
+    };
   if (s.path === "/record" || s.path.startsWith("/record?"))
     return { status: 200, body: RECORD };
   if (s.path.startsWith("/issues?"))
@@ -769,6 +819,14 @@ function repoAnswer(s: Sent): Answer {
 /** Answers a Domain gives each tool's call, as its client decodes them. */
 function answerFor(s: Sent): Answer {
   const code = /^\/code\/(\w+)$/.exec(s.path)?.[1];
+  if (code !== undefined && at(s.body, "params", "path") === "app/PLAN.md")
+    return {
+      status: 200,
+      body: new TextEncoder().encode("# Plan\n\n## First\n\n## Second\n"),
+      headers: { "x-githost-oid": "f".repeat(40) },
+    };
+  if (s.path.startsWith("/marks/"))
+    return { status: 200, body: { previous: Date.UTC(2026, 11, 3) } };
   if (code !== undefined)
     return String(at(s.body, "params", "path")).startsWith("decisions/")
       ? {
@@ -2338,6 +2396,76 @@ describe("the view tools", () => {
       "stale",
     );
     expect(w.repoCalls().filter((c) => c.path === "/commits")).toEqual([]);
+  });
+});
+
+describe("the project view", () => {
+  async function viewSession(w: ReturnType<typeof fakeWorld>): Promise<string> {
+    const r = await rpc(w, {
+      token: w.accounts.connector.token,
+      method: "initialize",
+      modern: false,
+      params: {
+        protocolVersion: "2025-06-18",
+        clientInfo: { name: "x" },
+        capabilities: { "io.modelcontextprotocol/ui": {} },
+      },
+    });
+    return String(r.headers.get("mcp-session-id"));
+  }
+
+  it("show_project reads the page, plan, board and marker; Mark seen moves the marker to the newest change shown", async () => {
+    const w = fakeWorld({
+      repo: repoAnswer,
+      reads: answerFor,
+      inbox: answerFor,
+    });
+    const token = w.accounts.connector.token;
+    const id = await viewSession(w);
+    const shown = await callTool(
+      w,
+      token,
+      "show_project",
+      { repo: "mona/kiosk", project: "app" },
+      { modern: false, sessionId: id },
+    );
+    const out = at(shown.body, "result", "structuredContent");
+    expect(at(out, "status", "opening")).toBe("Shipping the app.");
+    expect(at(out, "plan", "outline")).toEqual(["First", "Second"]);
+    expect(at(out, "board", "doing_more")).toBe(2);
+    expect(arrayAt(at(out, "changed")).map((c) => at(c, "subject"))).toEqual([
+      "New",
+    ]);
+    // Showing reads the marker (at 0) and moves nothing.
+    const marks = () =>
+      w.repoCalls().filter((c) => c.path.startsWith("/marks/"));
+    expect(marks().map((c) => at(c.body, "at"))).toEqual([0]);
+    const binding = String(at(out, "binding"));
+    const seen = await callTool(
+      w,
+      token,
+      "view_mark_seen",
+      { binding },
+      { modern: false, sessionId: id },
+    );
+    expect(at(seen.body, "result", "isError")).toBeUndefined();
+    expect(marks().map((c) => [c.path, at(c.body, "at")])).toEqual([
+      ["/marks/record%3A501%2Fapp", 0],
+      ["/marks/record%3A501%2Fapp", Date.UTC(2026, 11, 4)],
+    ]);
+    // Another connection's session doesn't hold it.
+    const other = await viewSession(w);
+    const refused = await callTool(
+      w,
+      token,
+      "view_mark_seen",
+      { binding },
+      { modern: false, sessionId: other },
+    );
+    expect(at(refused.body, "result", "structuredContent", "reason")).toBe(
+      "not_yours",
+    );
+    expect(marks()).toHaveLength(2);
   });
 });
 
