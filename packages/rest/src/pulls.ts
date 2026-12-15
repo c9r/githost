@@ -18,6 +18,7 @@ import { branchTip } from "@githost/repo/refs-client";
 import { enqueue, readQueue } from "@githost/repo/merge-queue-client";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import {
+  commitPulls,
   commentOnLine,
   edit as editStored,
   get as getStored,
@@ -43,6 +44,7 @@ import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
+  listCommitPulls: 5,
   createPull: 6,
   openStoredPull: 4,
   listPulls: 5,
@@ -370,6 +372,28 @@ export async function listPulls(
     items: list.items.map((p) => pullOf(deps, d, seen, p)),
     next: list.next === null ? null : cursorOf("pulls", list.next),
   };
+}
+
+/**
+ * `GET /repos/:owner/:repo/commits/:commit_sha/pulls`: the pull requests a commit is in (its head or
+ * merged into the base), GitHub's bare array, at most the Repo's page. A branch name reads as its
+ * tip. Calls: directory repoByName (1), a branch's tip (≤1), the Repo's (1; pulls:read), the pulls'
+ * names and visibility (seenOf, 2).
+ */
+export async function listCommitPulls(
+  deps: Deps,
+  owner: string,
+  name: string,
+  ref: string,
+) {
+  const d = await repoNamed(deps, owner, name);
+  const oid = /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(ref)
+    ? ref
+    : await branchTip(deps.collab, d.id, ref);
+  if (oid === undefined) throw invalid("No commit found for SHA: " + ref);
+  const { items } = await commitPulls(deps.collab, d.id, oid);
+  const seen = await seenOf(deps, d, items);
+  return items.map((p) => pullOf(deps, d, seen, p));
 }
 
 /** `GET /repos/:owner/:repo/pulls/:number`. 4 calls. */

@@ -48,6 +48,28 @@ async function getSuite(
   ).json<Ci.SuiteVal>();
 }
 
+/** `GET /ci/suites/:id/checks`: a page of a check suite's check runs, the newest per name or all. */
+async function suiteChecks(
+  access: CollabAccess,
+  repoId: number,
+  suiteId: number,
+  q: Repo.PageParams & { readonly filter?: "latest" | "all" | undefined },
+): Promise<Ci.SuiteChecks> {
+  const params = query({
+    cursor: q.cursor ?? null,
+    limit: q.limit ?? null,
+    filter: q.filter ?? null,
+  });
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/suites/" + seg(suiteId) + "/checks" + params,
+    )
+  ).json<Ci.SuiteChecks>();
+}
+
 /** `GET /ci/commits/:oid/suites`: a commit's check suites, at most 100. */
 async function commitSuites(
   access: CollabAccess,
@@ -1128,6 +1150,7 @@ export {
   startArtifact,
   commitSuites,
   getSuite,
+  suiteChecks,
   getRetention,
   setRetention,
   approveRun,

@@ -403,6 +403,15 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "GET",
+    path: "/ci/suites/:id(\\d+)/checks",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A check suite's check runs, oldest first, by cursor (checks:read through allows()): the newest per name at the commit (filter=latest, the default) or every one (filter=all), with their count. 404 no such suite.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
     path: "/ci/commits/:oid/suites",
     accepts: read,
     subrequests: 1,
