@@ -34,7 +34,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { loadavg, tmpdir } from "node:os";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
@@ -104,7 +104,9 @@ const SERVE_SCRIPT =
     : "acceptance:serve";
 // Real flows: the instance's claim code and first administrator, and the person who owns the
 // battery's agents and repositories, with their API tokens once made.
-const CLAIM_CODE = randomBytes(12).toString("hex");
+// At least 32 characters, as the instance requires; setup makes 43 base64url ones.
+const CLAIM_CODE = randomBytes(32).toString("base64url");
+const EARLY_PATH = REAL ? "/healthz" : "/acceptance/agents";
 const FIRST_ADMIN = `admin-${RUN}`;
 const REAL_STATE: { admin?: string; owner?: { login: string; token: string } } =
   REAL && env("BATTERY_ADMIN_TOKEN") !== ""
@@ -197,6 +199,10 @@ const errMsg = (e: unknown): string => {
     : base;
 };
 const info = (msg: string) => console.log(`INFO ${msg}`);
+/** A timing, with the machine's 1-minute load average: local timings swing with load (workerd
+ * pumps a body in 4 KiB chunks on one thread), so they compare only at similar load. */
+const timing = (msg: string) =>
+  info(`${msg} (load ${loadavg()[0]?.toFixed(0) ?? "?"})`);
 
 function report(ok: boolean, name: string, ms: number, detail = "") {
   if (ok) passed++;
@@ -663,19 +669,22 @@ async function earlyRequest(
     await new Promise((r) => setTimeout(r, 50));
   }
   const beforeReady = !isReady();
-  const body = JSON.stringify({ name: `early-${process.pid}` });
+  // Real flows hold no token before ready, so their early request is the health check.
+  const body = REAL ? "" : JSON.stringify({ name: `early-${process.pid}` });
   return new Promise<EarlyResult>((resolve) => {
     const req = http.request(
       {
         host: "127.0.0.1",
         port: Number(PORT),
-        method: "POST",
-        path: "/acceptance/agents",
-        headers: {
-          authorization: `Bearer ${TOKEN}`,
-          "content-type": "application/json",
-          "content-length": Buffer.byteLength(body),
-        },
+        method: REAL ? "GET" : "POST",
+        path: EARLY_PATH,
+        headers: REAL
+          ? {}
+          : {
+              authorization: `Bearer ${TOKEN}`,
+              "content-type": "application/json",
+              "content-length": Buffer.byteLength(body),
+            },
       },
       (res) => {
         let text = "";
@@ -1498,7 +1507,7 @@ async function manyPushesPhase(S: State, tmp: string) {
         pushes.push({ sha, code: r.code, stderr: r.stderr });
         if (i === 9) await gitOk(["clone", "-q", url!, early]);
       }
-      info(
+      timing(
         `${MANY_PUSHES} pushes: ${((performance.now() - t0) / MANY_PUSHES).toFixed(0)} ms each`,
       );
       const failed = pushes.flatMap((p, i) =>
@@ -1528,7 +1537,7 @@ async function manyPushesPhase(S: State, tmp: string) {
           url!,
           d,
         ]);
-        info(
+        timing(
           `clone after ${MANY_PUSHES} pushes (v${v}): ${(performance.now() - t0).toFixed(0)} ms`,
         );
         await gitOk(["fsck", "--full", "--strict"], { cwd: d });
@@ -1836,7 +1845,7 @@ async function importPhase(S: State, tmp: string) {
       const out = await done.text();
       expect(done.ok, `complete: HTTP ${done.status} ${oneLine(out)}`);
       const s = (performance.now() - t0) / 1000;
-      info(
+      timing(
         `import: ${parts.length} parts, ${s.toFixed(1)} s, ${(gen.mb / s).toFixed(1)} MB/s`,
       );
     },
@@ -1896,7 +1905,7 @@ async function largePhase(S: State, tmp: string) {
       const t0 = performance.now();
       await gitOk(["push", "-q", wUrl, "main"], { cwd: src, timeout: LONG });
       const s = (performance.now() - t0) / 1000;
-      info(`large push: ${s.toFixed(1)} s, ${(gen.mb / s).toFixed(1)} MiB/s`);
+      timing(`large push: ${s.toFixed(1)} s, ${(gen.mb / s).toFixed(1)} MiB/s`);
     },
   );
 
@@ -1912,7 +1921,7 @@ async function largePhase(S: State, tmp: string) {
     const t0 = performance.now();
     await gitOk(["clone", "-q", wUrl, clone], { timeout: LONG });
     const s = (performance.now() - t0) / 1000;
-    info(`large clone: ${s.toFixed(1)} s, ${(gen.mb / s).toFixed(1)} MB/s`);
+    timing(`large clone: ${s.toFixed(1)} s, ${(gen.mb / s).toFixed(1)} MB/s`);
   });
 
   await check("large: git fsck the clone", () =>
@@ -2119,7 +2128,7 @@ async function main() {
         () => readySeen,
         new Promise<void>((r) => (spawned = r)),
       );
-      await check("serve: pnpm acceptance:serve prints ready", async () => {
+      await check(`serve: pnpm ${SERVE_SCRIPT} prints ready`, async () => {
         SERVER = await startServer(logPath, spawned);
         readySeen = true;
       });
@@ -2130,9 +2139,9 @@ async function main() {
             const r = await early;
             if (!r.beforeReady)
               throw new Error("the port opened only at ready; nothing to test");
-            if (r.status !== 201)
+            if (r.status !== (REAL ? 200 : 201))
               throw new Error(
-                `POST /acceptance/agents sent before ready: ${r.status} ${r.body.slice(0, 200)}`,
+                `${EARLY_PATH} sent before ready: ${r.status} ${r.body.slice(0, 200)}`,
               );
           },
         );
