@@ -7,6 +7,7 @@ import migration0001 from "../../migrations/issues/0001-issues.sql";
 import migration0002 from "../../migrations/issues/0002-sweep.sql";
 import migration0003 from "../../migrations/issues/0003-reactions-order.sql";
 import migration0004 from "../../migrations/issues/0004-timeline-order.sql";
+import migration0005 from "../../migrations/issues/0005-open-pulls.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 
@@ -25,6 +26,7 @@ const issuesMigrations: readonly Migration[] = [
     name: "timeline-order",
     sql: migration0004,
   },
+  { aspect: "issues", version: 5, name: "open-pulls", sql: migration0005 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -690,15 +692,14 @@ function selectLinkFacts(
   };
 }
 
-/** How many open pulls the repository has: the repo header's count. */
+/**
+ * How many open pulls the repository has: the repo header's count, and its Tenant row's. One row
+ * the triggers keep (migration 0005), never a count over the issues.
+ */
 function countOpenPulls(sql: SqlStorage): number {
-  return (
-    sql
-      .exec<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM issues WHERE is_pull = 1 AND state = 'open'",
-      )
-      .toArray()[0]?.n ?? 0
-  );
+  return sql
+    .exec<{ count: number }>("SELECT count FROM open_pulls WHERE one = 1")
+    .one().count;
 }
 
 // ---- labels ----

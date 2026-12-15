@@ -91,6 +91,46 @@ describe("pulls: opening", () => {
     expect(out.types).toEqual(["issues.opened", "pulls.opened"]);
   });
 
+  it("counts open pulls as they open, close, reopen and merge, and never an issue", async () => {
+    const counts = await withCollab((access) => {
+      const { sql } = access.context;
+      const seen: number[] = [IssuesSql.countOpenPulls(sql)];
+      IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "An issue" }, mentions: [] },
+        T0,
+      );
+      const a = open(access, "one").number;
+      const b = open(access, "two").number;
+      seen.push(IssuesSql.countOpenPulls(sql));
+      const state = (number: number, to: "open" | "closed"): void => {
+        IssuesOps.editIssue(
+          access,
+          owner,
+          { number, patch: { state: to }, mentions: [] },
+          T0 + 1,
+        );
+        seen.push(IssuesSql.countOpenPulls(sql));
+      };
+      state(a, "closed");
+      state(a, "closed");
+      state(1, "closed");
+      state(a, "open");
+      PullsOps.recordMerged(access, owner, b, {
+        at: T0 + 2,
+        by: owner.actor,
+        oid: B,
+        method: "merge",
+      });
+      seen.push(IssuesSql.countOpenPulls(sql));
+      return seen;
+    });
+    // None; two pulls (the issue isn't one); a closes; closing it again moves nothing; the issue
+    // closing moves nothing; a reopens; b merges.
+    expect(counts).toEqual([0, 2, 1, 1, 1, 2, 1]);
+  });
+
   it("makes a draft wait on its author, and ready for review hands it to reviewers", async () => {
     const out = await withCollab((access) => {
       const n = open(access, "feature", true).number;
