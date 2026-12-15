@@ -17,10 +17,6 @@
 // Inventoried by plat-record from scripts/backup.ts's calls (every c.req and c.json), 2026-12-15.
 import type { Area } from "./parity.ts";
 
-/** A route the system doesn't serve: each of its checks is missing until it's ported or declined. */
-const UNPORTED =
-  "the system has no such route (apps/api/src/service.ts routeApi answers 404)";
-
 export const area: Area = {
   id: "backup",
   reviewer: "plat-record",
