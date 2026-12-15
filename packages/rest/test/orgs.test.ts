@@ -48,14 +48,16 @@ void describe("getOrg", () => {
     assert.equal("viewer_role" in o, false);
     within(counts, BOUNDS.getOrg, 3);
   });
-  void it("asks the Tenant nothing for an anonymous caller or a site administrator", async () => {
+  void it("asks the Tenant nothing for an anonymous caller", async () => {
     const anon = world();
     assert.equal("viewer_role" in (await getOrg(anon.deps, "octo-org")), false);
     within(anon.counts, BOUNDS.getOrg, 2);
+  });
+  void it("gives a site administrator who isn't a member the public view: rest widens nothing", async () => {
     const site = world(admin);
     const o = await getOrg(site.deps, "octo-org");
-    assert.equal("viewer_role" in o ? o.viewer_role : undefined, "owner");
-    within(site.counts, BOUNDS.getOrg, 2);
+    assert.equal("viewer_role" in o, false);
+    within(site.counts, BOUNDS.getOrg, 3);
   });
   void it("is 404 for a person's login and a missing one", async () => {
     const { deps, counts } = world(mona);
@@ -174,7 +176,7 @@ void describe("userOrgs", () => {
     const anon = world();
     assert.deepEqual(await userOrgs(anon.deps, {}), { items: [], next: null });
     within(anon.counts, BOUNDS.userOrgs, 0);
-    const agent = world({ accountId: AGENT, siteAdmin: false });
+    const agent = world({ accountId: AGENT });
     assert.deepEqual(await userOrgs(agent.deps, {}), {
       items: [],
       next: null,
