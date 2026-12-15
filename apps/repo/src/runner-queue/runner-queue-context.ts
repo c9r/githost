@@ -9,11 +9,29 @@ import type { Env } from "../cloudflare.ts";
 import type { OpenedClaims } from "@githost/lib/claims";
 import type * as RunnerQueue from "./runner-queue.ts";
 
+/** The runner whose container is wanted, and whose it is. */
+interface RunnerQueueBoot {
+  readonly runnerId: string;
+  readonly ownerId: number;
+  readonly agentId: number;
+}
+
+/**
+ * How asking went: it's up or starting; not now, so ask again; or never, so don't. An `error` is
+ * shown to the person whose agent it is.
+ */
+type RunnerQueueBooted =
+  | { readonly kind: "up" }
+  | { readonly kind: "retry"; readonly error: string }
+  | { readonly kind: "refused"; readonly error: string };
+
 /**
  * What the queue reaches outside itself, each one subrequest. The Worker wires them from env
  * (runner-queue-ports.ts); a test sets fakes before the first call.
  */
 interface RunnerQueuePorts {
+  /** Have this `container` runner's container up. It answers, and never throws. */
+  boot(runner: RunnerQueueBoot): Promise<RunnerQueueBooted>;
   /** One sendBatch to githost-session-moved (at most 100 messages). */
   sendMoves(
     messages: readonly RunnerQueue.SessionMovedMessage[],
@@ -40,6 +58,8 @@ interface RunnerQueueContextAccess {
 }
 
 export type {
+  RunnerQueueBoot as Boot,
+  RunnerQueueBooted as Booted,
   RunnerQueueContext as Context,
   RunnerQueueContextAccess as ContextAccess,
   RunnerQueuePorts as Ports,

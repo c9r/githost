@@ -1,11 +1,13 @@
 // The runner-queue aspect's table: the one runner this queue is. Only this module writes it.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/runner-queue/runner/0001-runner.sql";
+import migration0002 from "../../migrations/runner-queue/runner/0002-agent.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as RunnerQueue from "./runner-queue.ts";
 
 const runnerMigrations: readonly Migration[] = [
   { aspect: "runner-queue", version: 1, name: "runner", sql: migration0001 },
+  { aspect: "runner-queue", version: 2, name: "agent", sql: migration0002 },
 ];
 
 type RunnerRow = {
@@ -15,6 +17,7 @@ type RunnerRow = {
   readonly name: string;
   readonly kind: RunnerQueue.RunnerKind;
   readonly capacity: number;
+  readonly agentId: number | null;
   readonly createdAt: number;
   readonly revokedAt: number | null;
   readonly seenAt: number | null;
@@ -23,6 +26,7 @@ type RunnerRow = {
 
 const COLUMNS =
   "runner_id AS runnerId, owner_id AS ownerId, owner_type AS ownerType, name, kind, capacity, " +
+  "agent_id AS agentId, " +
   "created_at AS createdAt, revoked_at AS revokedAt, seen_at AS seenAt, disk_free AS diskFree";
 
 function selectRunner(sql: SqlStorage): RunnerQueue.Val | undefined {
@@ -34,13 +38,13 @@ function selectRunner(sql: SqlStorage): RunnerQueue.Val | undefined {
 /** The runner as registered; undefined when this queue holds one already. */
 function insertRunner(
   sql: SqlStorage,
-  def: RunnerQueue.Def,
+  def: RunnerQueue.Def & { readonly agentId?: number | undefined },
   now: number,
 ): RunnerQueue.Val | undefined {
   return sql
     .exec<RunnerRow>(
-      "INSERT INTO runner (k, runner_id, owner_id, owner_type, name, kind, capacity, created_at) " +
-        "VALUES (1, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (k) DO NOTHING RETURNING " +
+      "INSERT INTO runner (k, runner_id, owner_id, owner_type, name, kind, capacity, agent_id, created_at) " +
+        "VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (k) DO NOTHING RETURNING " +
         COLUMNS,
       def.runnerId,
       def.ownerId,
@@ -48,6 +52,7 @@ function insertRunner(
       def.name,
       def.kind,
       def.capacity,
+      def.agentId ?? null,
       now,
     )
     .toArray()[0];

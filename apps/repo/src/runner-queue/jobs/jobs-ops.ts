@@ -44,6 +44,8 @@ function enqueue(
   if (r.revokedAt !== null) return refuse("revoked", "This runner was removed");
   if (r.ownerId !== body.ownerId)
     return refuse("wrong-owner", "A runner runs only its owner's agents");
+  if (r.agentId !== null && r.agentId !== body.agentId)
+    return refuse("wrong-agent", "This container is another agent's");
   if (JobsSql.countOpen(sql) >= JobsSql.MAX_OPEN_JOBS)
     return full(
       r,
@@ -267,4 +269,13 @@ function ack(
   return { job: JobsSql.stored(after) };
 }
 
-export { ack, enqueue, take };
+/**
+ * The jobs waiting to be taken fail with `why`, as the runner's own answer would: nothing will come
+ * for them (boot-actor.ts). At most 20 a call.
+ */
+function failWaiting(context: Ctx.Context, why: string, now: number): void {
+  for (const job of JobsSql.selectWaiting(context.sql, now))
+    finish(context, job, { ok: false, error: why }, now);
+}
+
+export { ack, enqueue, failWaiting, take };

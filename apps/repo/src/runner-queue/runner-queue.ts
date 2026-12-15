@@ -14,7 +14,11 @@ interface RunnerQueueRef {
   readonly runnerId: string;
 }
 
-const RUNNER_KINDS = ["local"] as const;
+/**
+ * What a runner is: a computer somebody registered (`local`), or a container githost starts for one
+ * agent when a job waits (`container`; program projects/runner/notebooks/hosted.md).
+ */
+const RUNNER_KINDS = ["local", "container"] as const;
 type RunnerKind = (typeof RUNNER_KINDS)[number];
 
 /** Most sessions a runner runs at once. */
@@ -31,6 +35,8 @@ interface RunnerQueueDef extends RunnerQueueRef {
 }
 
 interface RunnerQueueVal extends RunnerQueueDef {
+  /** The one agent a `container` runner runs; null for a registered computer. */
+  readonly agentId: number | null;
   readonly createdAt: number;
   readonly revokedAt: number | null;
   readonly seenAt: number | null;
@@ -101,11 +107,23 @@ interface EnqueueBody {
   readonly agentId: number;
   /** The agent's owner: checked against the runner row's owner. */
   readonly ownerId: number;
+  /**
+   * For a `container` runner, which nobody registers: what its queue is made from when this is its
+   * first job. It's the agent's alone. Ignored once the queue exists, and taken only from auth.
+   */
+  readonly container?: ContainerDef | undefined;
+}
+
+/** A `container` runner's own part of its row; the rest is the job's agent and owner. */
+interface ContainerDef extends RunnerQueueRef {
+  readonly ownerType: "User" | "Organization";
+  readonly name: string;
 }
 
 type EnqueueRefusal =
   | "revoked"
   | "wrong-owner"
+  | "wrong-agent"
   | "jobs-full"
   | "sessions-full"
   | "busy"
@@ -269,6 +287,7 @@ export type {
   KeptWork,
   Job,
   JobSpec,
+  ContainerDef,
   EnqueueBody,
   EnqueueRefusal,
   EnqueueAnswer,

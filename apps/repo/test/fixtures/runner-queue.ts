@@ -20,6 +20,7 @@ const runnerVal: RunnerQueue.Val = {
   name: "studio",
   kind: "local",
   capacity: 2,
+  agentId: null,
   createdAt: 0,
   revokedAt: null,
   seenAt: null,
