@@ -204,6 +204,18 @@ const INBOX_FIXTURES = {
     answer: null,
     match: [],
   } satisfies Fixture<Inbox.AsleepBody, null>,
+  theAgentTakesWhatsReady: {
+    name: "the agent takes what's ready, with no wait",
+    method: "POST",
+    route: "/deliveries/take",
+    path: "/deliveries/take",
+    object: inbox("agent"),
+    caller: { kind: "seal", as: "agent" },
+    body: null,
+    status: 200,
+    answer: { deliveries: [] },
+    match: ["deliveries"],
+  } satisfies Fixture<null, Inbox.TakeAnswer>,
   theAgentAcksATakenDelivery: {
     name: "the agent acks a taken delivery",
     method: "POST",
