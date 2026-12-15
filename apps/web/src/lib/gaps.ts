@@ -15,13 +15,6 @@ export const GAPS = {
     closes:
       "plat-pack (repo's commit index over the engine's log, beside code search)",
   },
-  "uploading-assets": {
-    missing:
-      "a release's assets still uploading, shown to whoever may write it (repo answers them; the page leaves them out)",
-    meanwhile:
-      "a release lists only its uploaded assets, so an upload in progress or stuck isn't seen on the page",
-    closes: "plat-actors (the release pages: an uploading row for writers)",
-  },
   "ci-live": {
     missing:
       "a runner that uploads a running job's log in live parts (the server takes them: api's POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq, and GET …/actions/jobs/:id/logs/live pages them)",
@@ -40,10 +33,11 @@ export const GAPS = {
   },
   "agent-repos": {
     missing:
-      "on /agents, which repositories each of the owner's agents writes or reads (main named them); on an agent's page, its repositories for a viewer its home doesn't answer",
+      "on an agent's page, the repositories it shares with a viewer who isn't the agent, its chain or its home's owners (main listed those in the viewer's own home); its home answers only them",
     meanwhile:
-      "/agents counts each agent's repositories (/feed/agents), and its page lists them to the agent, its chain and its home's owners",
-    closes: "plat-git (agent-repos)",
+      "its page lists its repositories to the agent, its chain and its home's owners; anyone else sees its activity, not its repositories",
+    closes:
+      "plat-git (an agent's grants in the viewer's home, or the home answering a stranger what the stranger reads)",
   },
   // The parity record (tests/parity/): main's checks not yet all located in the system. Each is
   // listed while its area is incomplete, and apps/web/test/gaps.test.ts holds it to the record.

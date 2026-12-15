@@ -1570,6 +1570,19 @@ void describe("server rendering", () => {
     assert.match(asset.headers.get("content-disposition") ?? "", /attachment/);
     assert.equal(await asset.text(), "atlas bytes");
     assert.equal((await get("/releases/download/v0.1/other.zip")).status, 404);
+
+    // An asset still uploading (repo answers it only to a writer): listed as uploading, with no
+    // download link, and not downloadable.
+    const draftPage = await get("/releases/tag/v0.2");
+    assert.equal(draftPage.status, 200);
+    const d = await draftPage.text();
+    assert.match(d, />atlas-0\.2\.tar\.gz<\/span>/);
+    assert.match(d, /Uploading · 2(\.0)? KB|Uploading · 2,048/);
+    assert.doesNotMatch(d, /download\/v0\.2\/atlas-0\.2\.tar\.gz/);
+    assert.equal(
+      (await get("/releases/download/v0.2/atlas-0.2.tar.gz")).status,
+      404,
+    );
   });
 
   void test("the Overview of an empty repository is the way to a first push", async () => {
@@ -3335,6 +3348,11 @@ void describe("server rendering", () => {
     // ada's agents, the revoked one marked; acceptance's scout, granted one of her repositories,
     // by its short name for its owner; grace, granted two, under Users, with no epoch join date.
     assert.match(page, /href="\/agents\/ada\/builder-1"/);
+    // Which of her repositories each works in, by what it may do (main's rows), with more beyond.
+    assert.match(
+      page,
+      />builder-1<\/a>[\s\S]*?Writes <a href="\/ada\/notes"[^>]*>ada\/notes<\/a>[\s\S]*?>and more</,
+    );
     assert.match(page, /ada\/old-bot[\s\S]*?revoked/);
     // Revoked last: after the other owners' agents too.
     const scoutAt = page.indexOf(">scout</a>");

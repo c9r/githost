@@ -13,7 +13,7 @@ import type * as Tenant from "../tenant.ts";
 import * as ViewsSql from "../views/views-sql.ts";
 import * as FeedSql from "./feed-sql.ts";
 import type * as Feed from "./feed.ts";
-import { NO_SIG } from "./feed.ts";
+import { NO_SIG, SHARED_LISTED } from "./feed.ts";
 
 /** Most rows one page scans for a reader who sees few: a short page and a cursor, never more work. */
 const MAX_SCAN = 2000;
@@ -156,13 +156,37 @@ function head(context: Tenant.Context): Feed.Head {
  * `GET /feed/agents`: the owner's agents this Tenant holds (≤ MAX_AGENTS), or those among `ids`
  * (≤ MAX_AGENTS; any other account is left out), each with what it did at any Tenant (its home's
  * actor_feed: events counted to AGENT_EVENTS_CAP, its latest event's and latest push's times), and
- * the repositories it holds a grant on, here and at other Tenants (received_grants).
+ * the repositories it holds a grant on, here and at other Tenants (received_grants); and those here
+ * the reader sees, named, at most SHARED_LISTED (main's /agents rows).
  */
 function agents(
   context: Tenant.Context,
+  reader: Directory.Reader,
   ids: readonly number[] | null,
+  now: number,
 ): Feed.AgentsAnswer {
   const owner = context.entity.tenantId;
+  const rank = DirectoryOps.readerRank(reader);
+  const granted = DirectoryOps.readerGrants(reader, now);
+  const sharedOf = (
+    agentId: number,
+  ): Pick<Feed.AgentStats, "shared" | "sharedMore"> => {
+    const rows = FeedSql.sharedRepos(
+      context.sql,
+      agentId,
+      rank,
+      granted,
+      SHARED_LISTED + 1,
+    );
+    return {
+      shared: rows.slice(0, SHARED_LISTED).map((r) => ({
+        repoId: r.repoId,
+        name: r.owner + "/" + r.name,
+        role: r.level === 3 ? "admin" : r.level === 2 ? "writer" : "reader",
+      })),
+      sharedMore: rows.length > SHARED_LISTED,
+    };
+  };
   const rows =
     ids === null
       ? DirectorySql.selectAgentsOf(context.sql, owner, MAX_AGENTS)
@@ -176,6 +200,7 @@ function agents(
       repos:
         FeedSql.grantedRepos(context.sql, a.accountId) +
         ViewsSql.countGrants(context.sql, a.accountId, AGENT_EVENTS_CAP),
+      ...sharedOf(a.accountId),
     })),
   };
 }
