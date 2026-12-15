@@ -1,6 +1,7 @@
 // The issues and pulls aspects' contract fixtures: one per kind of caller and answer the fronts rely
 // on. The world is repo.ts's: personRepo (`r501`) public and owned by person, with main at MAIN.
 // Its replay seeds issue 1 (person's, labeled bug) and pull 2 (agent's, wrap-header into main).
+import type { VersionSummary } from "@githost/lib/versions";
 import type * as Issues from "../../src/issues/issues.ts";
 import type * as Pulls from "../../src/pulls/pulls.ts";
 import type * as Repo from "../../src/repo/repo.ts";
@@ -26,6 +27,12 @@ const none: Issues.ReactionCounts = {
     rocket: 0,
     eyes: 0,
   },
+};
+
+const signIn: Issues.Allowance = {
+  allowed: false,
+  reason: "You're not signed in.",
+  hint: "Sign in to take part.",
 };
 
 const person: Repo.Actor = { accountId: ACCOUNTS.person, ownerId: null };
@@ -119,9 +126,61 @@ const COLLAB_FIXTURES = {
     caller: { kind: "anonymous" },
     body: null,
     status: 200,
-    answer: { items: [issueOne], next: null },
-    match: ["next"],
-  } satisfies Fixture<null, Repo.Page<Issues.Val>>,
+    answer: { items: [issueOne], next: null, counts: { open: 1, closed: 0 } },
+    match: ["next", "counts"],
+  } satisfies Fixture<null, Issues.List<Issues.Val>>,
+  anyoneReadsAnIssuePage: {
+    name: "anyone reads an issue page, with a middle slice of its timeline, and is told to sign in",
+    method: "GET",
+    route: "/issues/:number(\\d+)/page",
+    path: "/issues/1/page?timeline_from=20",
+    object: personRepo,
+    caller: { kind: "anonymous" },
+    body: null,
+    status: 200,
+    answer: {
+      issue: issueOne,
+      viewer: {
+        account: null,
+        role: null,
+        can: {
+          comment: signIn,
+          edit: signIn,
+          close: signIn,
+          triage: signIn,
+          lock: signIn,
+          react: signIn,
+        },
+        reactions: [],
+      },
+      timeline: {
+        total: 0,
+        head: [],
+        middle: { from: 0, items: [] },
+        tailFrom: 0,
+        tail: [],
+      },
+      labels: { items: [bug], total: 1 },
+      milestones: { items: [], total: 0 },
+    },
+    match: ["issue", "viewer", "timeline", "labels", "milestones"],
+  } satisfies Fixture<null, Issues.PageRead>,
+  theOwnerListsBodyVersions: {
+    name: "the owner lists an issue body's prior versions: a literal beside /issues/:number",
+    method: "GET",
+    route: "/issues/versions",
+    path: "/issues/versions?thing=issue/1/body",
+    object: personRepo,
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 200,
+    answer: {
+      items: [
+        { version: 1, actor: ACCOUNTS.person, reason: "edit", at: 0, bytes: 2 },
+      ],
+    },
+    match: ["items"],
+  } satisfies Fixture<null, { items: readonly VersionSummary[] }>,
   aPersonOpensAnIssue: {
     name: "a person opens an issue with a label, as its owner",
     method: "POST",
@@ -156,7 +215,7 @@ const COLLAB_FIXTURES = {
   anAgentComments: {
     name: "an agent comments on an issue",
     method: "POST",
-    route: "/issues/:number/comments",
+    route: "/issues/:number(\\d+)/comments",
     path: "/issues/1/comments",
     object: personRepo,
     caller: { kind: "seal", as: "agent" },
@@ -210,7 +269,7 @@ const COLLAB_FIXTURES = {
   theOwnerApproves: {
     name: "the owner approves an agent's pull request",
     method: "POST",
-    route: "/pulls/:number/reviews",
+    route: "/pulls/:number(\\d+)/reviews",
     path: "/pulls/2/reviews",
     object: personRepo,
     caller: { kind: "seal", as: "person" },
@@ -233,7 +292,7 @@ const COLLAB_FIXTURES = {
   theAuthorCantApprove: {
     name: "an agent can't approve its own pull request",
     method: "POST",
-    route: "/pulls/:number/reviews",
+    route: "/pulls/:number(\\d+)/reviews",
     path: "/pulls/2/reviews",
     object: personRepo,
     caller: { kind: "seal", as: "agent" },

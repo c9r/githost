@@ -256,6 +256,34 @@ interface PendingReviewVal {
   readonly comments: readonly ReviewCommentCreate[];
 }
 
+/** What a caller may do with a pull's reviews, beside the issue part's `Issues.Viewer`. */
+type PullViewerAction = "review" | "approve" | "dismiss" | "resolve";
+
+interface PullViewer extends Issues.Viewer {
+  readonly pull: Readonly<Record<PullViewerAction, Issues.Allowance>>;
+}
+
+/** How many threads the pull page carries, each with at most this many comments. */
+const PAGE_THREADS = 50;
+const PAGE_THREAD_COMMENTS = 20;
+
+/**
+ * GET /pulls/:n/page: everything the conversation tab reads, in one call. The timeline is the issue
+ * part's window; `reviews` holds the reviews its `reviewed` events name, in that window only. The
+ * merge box (merge aspect), files and commits (the code aspect) are read beside it.
+ */
+interface PullPageRead {
+  readonly pull: PullStored;
+  readonly viewer: PullViewer;
+  readonly timeline: Issues.TimelineWindow;
+  readonly reviews: readonly ReviewVal[];
+  readonly threads: Repo.Page<ReviewThreadVal>;
+  /** The caller's own pending review, if they have one. */
+  readonly pending: PendingReviewVal | null;
+  readonly labels: Issues.Picker<Issues.LabelVal>;
+  readonly milestones: Issues.Picker<Issues.MilestoneVal>;
+}
+
 export type {
   PullMergeMethod as MergeMethod,
   PullBranch as Branch,
@@ -286,5 +314,13 @@ export type {
   ReviewCommentVal,
   ReviewThreadVal,
   PendingReviewVal,
+  PullViewerAction as ViewerAction,
+  PullViewer as Viewer,
+  PullPageRead as PageRead,
 };
-export { MAX_REVIEW_COMMENTS, MAX_REVIEWERS };
+export {
+  MAX_REVIEW_COMMENTS,
+  MAX_REVIEWERS,
+  PAGE_THREAD_COMMENTS,
+  PAGE_THREADS,
+};

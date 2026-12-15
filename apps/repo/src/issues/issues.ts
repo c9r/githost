@@ -300,6 +300,12 @@ type IssueEventData =
       readonly reason: string | null;
     }
   | {
+      /** A review was submitted: the pulls aspect's review, read by id. */
+      readonly event: "reviewed";
+      readonly reviewId: number;
+      readonly state: "COMMENTED" | "APPROVED" | "CHANGES_REQUESTED";
+    }
+  | {
       /** A prior version was restored from the history (undo). */
       readonly event: "restored";
       readonly thing: string;
@@ -316,15 +322,95 @@ interface IssueEventVal {
   readonly data: IssueEventData;
 }
 
-/** One entry of GET /issues/:n/timeline, in time order. Reviews are the pulls aspect's. */
+/**
+ * One entry of the timeline, in time order: a comment or an event. A submitted review is a
+ * `reviewed` event naming it, so the whole timeline lives in this aspect's tables and an offset into
+ * it is stable; the pull page reads the reviews in its window by id.
+ */
 type IssueTimelineItem =
   | { readonly kind: "comment"; readonly comment: CommentVal }
-  | { readonly kind: "event"; readonly event: IssueEventVal }
-  | {
-      readonly kind: "review";
-      readonly reviewId: number;
-      readonly at: Repo.Millis;
-    };
+  | { readonly kind: "event"; readonly event: IssueEventVal };
+
+/** How many items a timeline window's head, tail and middle slice hold. */
+const TIMELINE_HEAD = 20;
+const TIMELINE_TAIL = 20;
+const TIMELINE_SLICE = 50;
+
+/**
+ * A page's view of a long timeline (plat-web's window): its head, its tail, and optionally a middle
+ * slice from an offset (Load more). Offsets count items from the start, in time order; `head` holds
+ * items [0, head.length), `tail` items [tailFrom, total), and they never overlap.
+ */
+interface IssueTimelineWindow {
+  readonly total: number;
+  readonly head: readonly IssueTimelineItem[];
+  /** null unless the read asked for a slice (`timelineFrom`). */
+  readonly middle: {
+    readonly from: number;
+    readonly items: readonly IssueTimelineItem[];
+  } | null;
+  readonly tailFrom: number;
+  readonly tail: readonly IssueTimelineItem[];
+}
+
+/** What a caller may do on an issue or pull page, and if not, why (the page's disabled controls). */
+type IssueViewerAction =
+  | "comment"
+  | "edit"
+  | "close"
+  | "triage"
+  | "lock"
+  | "react";
+
+interface IssueAllowance {
+  readonly allowed: boolean;
+  /** Why not, in a sentence the page shows; null when allowed. */
+  readonly reason: string | null;
+  /** What would let them, if anything ("Sign in to comment."). */
+  readonly hint: string | null;
+}
+
+interface IssueViewer {
+  /** null for an anonymous caller. */
+  readonly account: Repo.AccountId | null;
+  readonly role: Role | null;
+  readonly can: Readonly<Record<IssueViewerAction, IssueAllowance>>;
+  /** The caller's own reactions on the issue (none for an anonymous caller). */
+  readonly reactions: readonly IssueReaction[];
+}
+
+/** A picker's first page and how many there are in all (filter with the list route's `q`). */
+interface IssuePicker<T> {
+  readonly items: readonly T[];
+  readonly total: number;
+}
+
+/** GET /issues/:n/page: everything the issue page reads, in one call. */
+interface IssuePageRead {
+  readonly issue: IssueVal;
+  readonly viewer: IssueViewer;
+  readonly timeline: IssueTimelineWindow;
+  /** The label and milestone pickers (assignee candidates are the Tenant's collaborators). */
+  readonly labels: IssuePicker<LabelVal>;
+  readonly milestones: IssuePicker<MilestoneVal>;
+}
+
+/** GET /issues/:n/page's parameters. */
+interface IssuePageParams {
+  /** A middle slice of the timeline from this offset. */
+  readonly timelineFrom?: number | undefined;
+}
+
+/** Open and closed counts under a list's other filters: a list page's tabs. */
+interface IssueCounts {
+  readonly open: number;
+  readonly closed: number;
+}
+
+/** A list answer: a page, and the tab counts under the same filters but state. */
+interface IssueList<T> extends Repo.Page<T> {
+  readonly counts: IssueCounts;
+}
 
 /** POST …/versions/:v/restore: which prior version to bring back. */
 interface IssueRestore {
@@ -366,6 +452,24 @@ export type {
   IssueEventName as EventName,
   IssueEventVal as EventVal,
   IssueTimelineItem as TimelineItem,
+  IssueTimelineWindow as TimelineWindow,
+  IssueViewerAction as ViewerAction,
+  IssueAllowance as Allowance,
+  IssueViewer as Viewer,
+  IssuePicker as Picker,
+  IssuePageRead as PageRead,
+  IssuePageParams as PageParams,
+  IssueCounts as Counts,
+  IssueList as List,
   IssueRestore as Restore,
 };
-export { MAX_ASSIGNEES, MAX_BODY, MAX_LABELS, MAX_TITLE, REACTIONS };
+export {
+  MAX_ASSIGNEES,
+  MAX_BODY,
+  MAX_LABELS,
+  MAX_TITLE,
+  REACTIONS,
+  TIMELINE_HEAD,
+  TIMELINE_SLICE,
+  TIMELINE_TAIL,
+};

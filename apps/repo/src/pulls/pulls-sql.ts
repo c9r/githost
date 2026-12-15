@@ -510,14 +510,9 @@ function selectPulls(
   repoId: number,
   query: Pulls.Query,
   limit: number,
-): Repo.Page<Pulls.Stored> {
+): Issues.List<Pulls.Stored> {
   const where: string[] = [];
   const values: (string | number)[] = [];
-  const state = query.state ?? "open";
-  if (state !== "all") {
-    where.push("i.state = ?");
-    values.push(state);
-  }
   if (query.base !== undefined) {
     where.push("p.base_ref = ?");
     values.push(query.base);
@@ -525,6 +520,17 @@ function selectPulls(
   if (query.head !== undefined) {
     where.push("p.head_repo_id = ? AND p.head_ref = ?");
     values.push(query.head.repoId, query.head.ref);
+  }
+  const counts = IssuesSql.countStates(
+    sql,
+    "pulls p JOIN issues i ON i.number = p.number",
+    where,
+    values,
+  );
+  const state = query.state ?? "open";
+  if (state !== "all") {
+    where.push("i.state = ?");
+    values.push(state);
   }
   const key =
     (query.sort ?? "created") === "created" ? "p.number" : "i.updated_at";
@@ -577,6 +583,7 @@ function selectPulls(
       rows.length > limit && last !== undefined
         ? String(last.sortKey) + "." + String(last.number)
         : null,
+    counts,
   };
 }
 
@@ -787,6 +794,17 @@ function selectReviewRow(
       reviewId,
     )
     .toArray()[0];
+}
+
+/** One review, read by id: a timeline's `reviewed` event names it. */
+function selectReview(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+  reviewId: number,
+): Pulls.ReviewVal | undefined {
+  const row = selectReviewRow(sql, number, reviewId);
+  return row === undefined ? undefined : fromReviewRow(repoId, row);
 }
 
 /** One page of a pull's submitted reviews, oldest first, after review `after`. */
@@ -1523,6 +1541,7 @@ export {
   insertReview,
   selectReviewRow,
   selectReviews,
+  selectReview,
   selectStanding,
   selectStaleApprovals,
   updateReview,
