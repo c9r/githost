@@ -57,6 +57,8 @@ interface QueueRule {
   readonly config: Protection.QueueConfig;
   /** The rule's required contexts: what a group waits for. */
   readonly contexts: readonly string[];
+  /** Of those, the ones githost's runner must produce (CiSql.checkStates). */
+  readonly runner: readonly string[];
 }
 
 /** The base's merge queue, from its protection rule, or null when it has none. */
@@ -64,7 +66,11 @@ function queueOf(sql: Repo.Context["sql"], base: string): QueueRule | null {
   const found = MergeOps.ruleFor(sql, base);
   const config = found?.rule.mergeQueue ?? null;
   if (found === null || config === null) return null;
-  return { config, contexts: found.rule.checks?.contexts ?? [] };
+  return {
+    config,
+    contexts: found.rule.checks?.contexts ?? [],
+    runner: found.rule.checks?.runner ?? [],
+  };
 }
 
 /** Whether pull `number`'s base merges through a queue. */
@@ -700,7 +706,7 @@ function settle(access: Repo.ContextAccess, number: number, now: number): void {
   if (q === null) return;
   const verdict = verdictOf(
     q.contexts,
-    CiSql.checkStates(sql, e.groupHead, q.contexts),
+    CiSql.checkStates(sql, e.groupHead, q.contexts, q.runner),
   );
   const to: MergeQueue.EntryState =
     verdict === "success"

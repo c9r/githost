@@ -20,11 +20,11 @@ function failingRequired(sql: SqlStorage, pull: PullAt): string[] {
   const base = pull.baseRef.startsWith("refs/")
     ? pull.baseRef
     : "refs/heads/" + pull.baseRef;
-  const contexts =
-    mostSpecific(base, ProtectionSql.list(sql))?.rule.checks?.contexts ?? [];
+  const checks = mostSpecific(base, ProtectionSql.list(sql))?.rule.checks;
+  const contexts = checks?.contexts ?? [];
   if (contexts.length === 0) return [];
   const required = new Set(contexts);
-  return CiSql.checkStates(sql, pull.headOid, contexts)
+  return CiSql.checkStates(sql, pull.headOid, contexts, checks?.runner ?? [])
     .filter((c) => c.state === "failure" && required.has(c.context))
     .map((c) => c.context)
     .slice(0, MAX_FAILING_REQUIRED);

@@ -77,6 +77,7 @@ type BlockerRule =
   | "require_code_owner_reviews"
   | "required_conversation_resolution"
   | "required_status_checks"
+  | "required_check_source"
   | "strict"
   | "merge_queue";
 
@@ -134,7 +135,11 @@ interface Gate {
 /** A check's state at a head, as the ci aspect reads it (CiSql.checkStates). */
 interface CheckState {
   readonly context: string;
-  readonly state: "pending" | "success" | "failure";
+  /**
+   * reported: the rule wants githost's runner to produce this context and only someone's report
+   * of it exists (a status, or a check run posted through the API): shown, and it doesn't count.
+   */
+  readonly state: "pending" | "success" | "failure" | "reported";
 }
 
 /** PUT /pulls/:n/auto-merge. */
