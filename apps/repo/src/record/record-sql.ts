@@ -3,6 +3,7 @@
 import type * as Acts from "../acts/acts.ts";
 import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
+import type * as Repo from "../repo/repo.ts";
 import migration0001 from "../../migrations/record/0001-record.sql";
 import migration0002 from "../../migrations/record/0002-board.sql";
 import migration0003 from "../../migrations/record/0003-noted.sql";
@@ -11,6 +12,7 @@ import migration0005 from "../../migrations/record/0005-board-index.sql";
 import migration0006 from "../../migrations/record/0006-decision-feed.sql";
 import migration0007 from "../../migrations/record/0007-parent.sql";
 import migration0008 from "../../migrations/record/0008-renames.sql";
+import migration0009 from "../../migrations/record/0009-assigned-by.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
@@ -22,6 +24,7 @@ const migrations: readonly Migration[] = [
   { aspect: "record", version: 6, name: "decision-feed", sql: migration0006 },
   { aspect: "record", version: 7, name: "parent", sql: migration0007 },
   { aspect: "record", version: 8, name: "renames", sql: migration0008 },
+  { aspect: "record", version: 9, name: "assigned-by", sql: migration0009 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
@@ -687,6 +690,16 @@ function selectComments(
     .toArray();
 }
 
+/** How many comment files the index holds on `issue` (record_files_issue's range). */
+function countComments(sql: SqlStorage, issue: string): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM record_files WHERE issue = ? AND kind = 'comment'",
+      issue,
+    )
+    .one().n;
+}
+
 /** A comment file's id: given the first time its path is indexed, kept after. Two statements. */
 /** A comment file's judged reach choices (stored JSON), set when githost wrote it. */
 function setCommentReach(
@@ -947,7 +960,63 @@ function schemaFilesIn(sql: SqlStorage, project: string): string[] {
     .map((r) => r.path);
 }
 
+/** Who assigned each of an issue file's assignees, where a diff pass recorded it. */
+function selectAssignedBy(
+  sql: SqlStorage,
+  path: string,
+): Map<string, Repo.AccountId> {
+  return new Map(
+    sql
+      .exec<{ assignee: string; by: number }>(
+        "SELECT assignee, assigned_by AS by FROM record_assigned WHERE path = ?",
+        path,
+      )
+      .toArray()
+      .map((r) => [r.assignee, r.by]),
+  );
+}
+
+/** `assignee` of `path` was assigned by `by` (a name assigned again replaces who did it before). */
+function putAssignedBy(
+  sql: SqlStorage,
+  path: string,
+  assignee: string,
+  by: Repo.AccountId,
+): void {
+  sql.exec(
+    "INSERT OR REPLACE INTO record_assigned (path, assignee, assigned_by) VALUES (?, ?, ?)",
+    path,
+    assignee,
+    by,
+  );
+}
+
+/** Forget who assigned whom `path` no longer names (all of them for a file deleted: `keep` empty). */
+function keepAssignedBy(
+  sql: SqlStorage,
+  path: string,
+  keep: readonly string[],
+): void {
+  sql.exec(
+    "DELETE FROM record_assigned WHERE path = ? AND assignee NOT IN (SELECT value FROM json_each(?))",
+    path,
+    JSON.stringify(keep),
+  );
+}
+
+/** After a finished rebuild: who-assigned rows for files no longer in the index. */
+function pruneAssignedBy(sql: SqlStorage): void {
+  sql.exec(
+    "DELETE FROM record_assigned WHERE path NOT IN (SELECT path FROM record_files)",
+  );
+}
+
 export {
+  countComments,
+  selectAssignedBy,
+  putAssignedBy,
+  keepAssignedBy,
+  pruneAssignedBy,
   markFeed,
   markFeedAll,
   selectFeedPending,
