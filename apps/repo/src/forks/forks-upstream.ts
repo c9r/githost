@@ -1,7 +1,7 @@
 // A fork's merge-upstream (GitHub's sync fork, forks.md "merge-upstream"): bring one branch up to
-// its parent's. The parent lends its keys and the branch's tip; packs this fork doesn't list yet
-// are borrowed through the ledger and listed for good, since the branch will reference their
-// objects. The engine then merges the parent's tip in, fast-forwarding when it can, so a branch
+// its parent's. The parent lends its keys and the branch's tip. A public fork lists the packs it
+// doesn't list yet for good, borrowed through the ledger; any other fork borrows them for this
+// call only, and the merge carries into its own pack what the branch reaches (below). The engine then merges the parent's tip in, fast-forwarding when it can, so a branch
 // that diverged gets a merge commit, as on GitHub. Like a pull's merge (merge-path.ts), the merge's
 // pack key is held as a receive under the payer's reservation, and one transaction moves the ref,
 // records the pack and settles.
@@ -129,8 +129,19 @@ async function mergeUpstream(
   ): Forks.MergedUpstream => ({ mergeType, branch, parentId });
   if (theirs === ours) return done("none");
 
+  // What the fork takes of its parent (rev-git's G-fork-23). A public fork's parent is public too
+  // (a loan is never more widely read than its lender), so its packs are listed here for good: no
+  // reader of the fork lacks them. Any other fork borrows them for this call's grants only, and the
+  // engine carries into the merge's own pack just what the parent's branch reaches and the fork
+  // lacks, as a pull's merge from a fork does (merge-path.ts): the fork's readers, who may not read
+  // the parent, can fetch none of its other objects (unmerged branches, anything pushed since).
+  // Past the engine class's object limit the carry is a 422 before any write.
+  const carry = context.entity.visibility !== "public";
+  const borrowed = carry ? upstream.keys : [];
   const listed = new Set(PacksSql.select(context.sql).map((p) => p.key));
-  const fresh = (upstream.packs ?? []).filter((p) => !listed.has(p.key));
+  const fresh = carry
+    ? []
+    : (upstream.packs ?? []).filter((p) => !listed.has(p.key));
   if (fresh.length > 0) {
     await context.ports.forks.borrow(
       networkId,
@@ -143,11 +154,11 @@ async function mergeUpstream(
   }
 
   // A path-limited writer, or the hooks rule on the default branch: the change's paths, checked as
-  // a push's would be (the parent's packs are listed here now, so the grant reads them).
+  // a push's would be (the parent's packs are listed here, or borrowed for the grant).
   if (allowed.paths.needed(ref)) {
     const dry = await context.ports.engine.code<
       CodeActions["mergeability"]["answer"]
-    >(await grantWith(context, null, "code", []), "mergeability", {
+    >(await grantWith(context, null, "code", borrowed), "mergeability", {
       ours,
       theirs,
       methods: [],
@@ -178,11 +189,12 @@ async function mergeUpstream(
     subject.accountId,
     noreplyHost(context.env.PUBLIC_ORIGIN),
   );
-  // The parent's packs are this fork's now (listed above), so the grant needs no loan or carry.
+  // Listed above, or borrowed and carried: the merge's pack then holds what the fork lacks.
   const r = await context.ports.engine.code<EngineMerge>(
-    await grantWith(context, subject.accountId, "push", []),
+    await grantWith(context, subject.accountId, "push", borrowed),
     "merge",
     {
+      ...(carry ? { carry: true } : {}),
       key: receive.key,
       ours,
       theirs,
