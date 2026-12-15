@@ -36,11 +36,23 @@ type CallerOutcome =
  */
 const VERIFY_AUD: readonly IssuerName[] = ["api", "auth", "repo"];
 
-/** The bearer of an Authorization header, or undefined for none or another scheme. */
+/**
+ * The token an Authorization header presents, as GitHub reads it: `Bearer <t>` or `token <t>`.
+ * Undefined for no header, and for one that presents nothing this reads (malformedAuthorization).
+ */
 function bearerOf(authorization: string | null): string | undefined {
   if (authorization === null) return undefined;
-  return /^Bearer\s+(\S+)$/i.exec(authorization.trim())?.[1];
+  return /^(?:Bearer|token)\s+(\S+)$/i.exec(authorization.trim())?.[1];
+}
+
+/**
+ * An Authorization header that's there but presents no token this reads (another scheme, Basic,
+ * a blank bearer): refused 401 Bad credentials, as main refused it, never read as no one, so a
+ * client whose credential is mangled hears so instead of being served as a stranger.
+ */
+function malformedAuthorization(authorization: string | null): boolean {
+  return authorization !== null && bearerOf(authorization) === undefined;
 }
 
 export type { Caller, CallerOutcome };
-export { VERIFY_AUD, bearerOf };
+export { VERIFY_AUD, bearerOf, malformedAuthorization };
