@@ -24,12 +24,15 @@ import type { Env } from "../cloudflare.ts";
 import * as AgentsDomain from "../agents/agents-domain.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
+import * as BudgetDomain from "../budget/budget-domain.ts";
+import * as LedgerSql from "../budget/ledger-sql.ts";
 import * as CredentialDomain from "../credential/credential-domain.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
 import * as RateLimitDomain from "../ratelimit/ratelimit-domain.ts";
 import * as RateLimitSql from "../ratelimit/ratelimit-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import * as StreamSql from "../stream/stream-sql.ts";
+import * as UsageDomain from "../usage/usage-domain.ts";
 import { matchRoute, readCaller, requireAccepted } from "../route-guard.ts";
 import { ACCOUNT_ROUTES, maxSubrequests, type Route } from "../routes.ts";
 import * as Account from "./account.ts";
@@ -45,6 +48,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...RateLimitSql.migrations,
   ...StreamSql.migrations,
   ...AgentsSql.migrations,
+  ...LedgerSql.migrations,
 ];
 
 const notFound = (): HttpError =>
@@ -203,6 +207,14 @@ class AccountDomain extends DurableObject<Env> {
         return AgentsDomain.getGrant(access);
       case "PUT /grant":
         return await AgentsDomain.putGrant(access, request);
+      case "POST /session/usage":
+        return await UsageDomain.postUsage(access, request);
+      case "GET /budget":
+        return BudgetDomain.getBudget(access, url);
+      case "PUT /budget/children/:id":
+        return await BudgetDomain.putChild(access, params["id"] ?? "", request);
+      case "POST /budget/fund":
+        return await BudgetDomain.postFund(access, request);
       case "GET /site-admin":
         return AccountOps.json({ siteAdmin: context.entity.siteAdmin });
       case "PUT /site-admin":
