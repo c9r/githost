@@ -56,6 +56,7 @@ import {
   withLimit,
 } from "./engine-size.ts";
 import { commandList, nativeHead } from "./framing.ts";
+import { restartAt } from "./restart.ts";
 import {
   packKey,
   readWhole,
@@ -338,6 +339,10 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   private stopping: Promise<void> | null = null;
   /** The stop in progress, when one waits for calls in flight. */
   private go: (() => void) | null = null;
+  /** Jobs running (runJob), by job id: when each started. */
+  private readonly jobs = new Map<string, number>();
+  /** A memory restart held for the jobs running (restart), and its deadline's timer. */
+  private restartHeld: ReturnType<typeof setTimeout> | null = null;
 
   override async fetch(req: Request): Promise<Response> {
     try {
@@ -727,6 +732,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                 },
                 rootsKey: job.rootsKey,
               };
+    this.jobs.set(jobId, Date.now());
     this.ctx.waitUntil(this.runJob(v, jobId, job.kind, headers, native));
     // The forget list is retired when the job runs, after this answer: nothing is confirmed yet.
     return Response.json(
@@ -758,6 +764,15 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         : { ok: false, error: errorOf(value, res.status) };
     } catch (e) {
       result = { ok: false, error: e instanceof Error ? e.message : String(e) };
+    } finally {
+      this.jobs.delete(jobId);
+      // The last job ended: a restart held for it goes now.
+      if (this.jobs.size === 0 && this.restartHeld !== null) {
+        clearTimeout(this.restartHeld);
+        this.restartHeld = null;
+        const c = this.container();
+        if (c?.running === true) this.stop(c);
+      }
     }
     const report: PackJobReport = {
       repo: v.claim.repo,
@@ -1251,7 +1266,26 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   private ingest(n: number, c: Container): void {
     const total = (this.ctx.storage.kv.get<number>("ingested") ?? 0) + n;
     this.ctx.storage.kv.put("ingested", total);
-    if (total >= restartAfter(this.running())) this.stop(c);
+    if (total >= restartAfter(this.running())) this.restart(c);
+  }
+
+  /**
+   * The memory restart: held while a job runs, until it ends or reaches its deadline (restartAt),
+   * since a stop would end the job. Calls go on meanwhile on this container. A stop for a class
+   * outgrown or a push refused isn't held: the job would fail there anyway, and fails fast.
+   */
+  private restart(c: Container): void {
+    const at = restartAt(this.jobs.values(), Date.now());
+    if (at === undefined) {
+      if (this.restartHeld !== null) clearTimeout(this.restartHeld);
+      this.restartHeld = null;
+      this.stop(c);
+      return;
+    }
+    this.restartHeld ??= setTimeout(() => {
+      this.restartHeld = null;
+      this.restart(c);
+    }, at - Date.now());
   }
 
   /**
