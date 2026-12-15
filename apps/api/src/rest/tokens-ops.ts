@@ -26,7 +26,8 @@ import {
   reposByIds,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
-import { idsOf, parseLimits } from "./limits.ts";
+import { idsOf, parseLimits } from "@githost/rest/limits";
+import { readableBy } from "./limits.ts";
 import { json } from "./rest-http.ts";
 import {
   READ_METER,
@@ -163,7 +164,7 @@ async function create(call: RestCall, holder: Holder): Promise<Response> {
   } = parseLimits(b, now);
   const r = await resolve(call, holder, true);
   const repositories =
-    names === "all" ? "all" : await idsOf(call, r.caller, names);
+    names === "all" ? "all" : await idsOf(names, readableBy(call, r.caller));
   const made = await CredentialClient.createToken(
     access(call, r),
     { accountId: r.accountId },
