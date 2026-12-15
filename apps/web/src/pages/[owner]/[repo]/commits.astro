@@ -9,7 +9,7 @@ import Layout from "../../../layouts/Layout.astro";
 import { branchesPath, commitsPath, refName, tagsPath, treePath, repoParam } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { ApiError, overCap } from "../../../lib/api";
-import { gap } from "../../../lib/gaps";
+import { commitMarks } from "../../../lib/ci/read";
 import { repoPage } from "../../../lib/repo/page";
 import { readRefs } from "../../../lib/repo/read";
 
@@ -40,8 +40,8 @@ if (data instanceof Response) return data;
 const [{ refs, capped }, page] = data;
 const repo = found.detail;
 const commits = page.commits;
-// Each commit's checks, rolled up: none shown until CI's commit states are served.
-const checks = gap("commit-checks", null);
+// Each commit's checks, rolled up (one call for the page's commits; none shown if it fails).
+const checks = await commitMarks(Astro.locals.services, found.repoId, commits.map((c) => c.oid)).catch(() => null);
 // The ref the history shows: the one asked for, else the default branch (so the picker marks it).
 const current = ref ?? (repo.defaultBranch ? `refs/heads/${refName(repo.defaultBranch)}` : undefined);
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/") || r.name.startsWith("refs/tags/"));

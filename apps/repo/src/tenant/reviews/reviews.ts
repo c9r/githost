@@ -26,10 +26,18 @@ interface ReviewPull {
    * keeps each by (pull, reviewer), so one that changed earlier is already held.
    */
   readonly verdicts: readonly ReviewVerdict[];
+  /**
+   * The checks the base's protection rule requires that fail at the head, in the rule's order (at
+   * most 10): why it waits on its author, named on a list's row. [] in entries from before.
+   */
+  readonly failingRequired: readonly string[];
 }
 
 /** The most reviewers' verdicts one entry carries. */
 const MAX_VERDICTS = 30;
+
+/** The most failing required checks one entry names (pulls-checks.ts keeps to it). */
+const MAX_FAILING_REQUIRED = 10;
 
 /** A reviewer's latest verdict on a pull request. */
 interface ReviewVerdict {
@@ -247,4 +255,10 @@ export type {
   ReviewQueue as Queue,
   ReviewListedQueue as ListedQueue,
 };
-export { MAX_COUNT, MAX_LABELS, MAX_NARROW_LABELS, MAX_VERDICTS };
+export {
+  MAX_COUNT,
+  MAX_FAILING_REQUIRED,
+  MAX_LABELS,
+  MAX_NARROW_LABELS,
+  MAX_VERDICTS,
+};

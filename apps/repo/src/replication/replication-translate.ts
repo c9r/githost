@@ -3,6 +3,7 @@
 // It reads only this repository's rows (the repository, an issue or pull request), never a call.
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
+import * as PullsChecks from "../pulls/pulls-checks.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Events from "../events/events.ts";
@@ -77,6 +78,10 @@ function pullOf(
     deletions: p.deletions,
     changedFiles: p.changedFiles,
     ...verdictsOf(sql, number),
+    failingRequired: PullsChecks.failingRequired(sql, {
+      baseRef: p.base.ref,
+      headOid: p.head.oid,
+    }),
   };
 }
 

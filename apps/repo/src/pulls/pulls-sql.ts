@@ -1903,8 +1903,26 @@ const ROOTS: readonly string[] = [
   "SELECT merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL",
 ];
 
+/** The open pulls whose head is at `oid`, by number, at most `limit` (the pulls_head_oid index). */
+function selectOpenAtHead(
+  sql: SqlStorage,
+  oid: Repo.Oid,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT p.number FROM pulls p JOIN issues i ON i.number = p.number " +
+        "WHERE p.head_oid = ? AND p.merged_at IS NULL AND i.state = 'open' ORDER BY p.number LIMIT ?",
+      oid,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
 export {
   ROOTS,
+  selectOpenAtHead,
   selectMergedBy,
   selectLatestVerdicts,
   selectRevision,
