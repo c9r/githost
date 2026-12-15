@@ -1720,7 +1720,21 @@ describe("what agents said, over HTTP", () => {
     expect(await texts(stub, null, "")).toEqual(["On 8", "On 7"]);
     expect(await texts(stub, null, "?number=7")).toEqual(["On 7"]);
     expect(await texts(stub, null, "?newest=true")).toEqual(["On 8"]);
+    // An issue file with a number is named either way, and read as one.
+    await send(stub, mine, "POST", "/statuses", {
+      ...said(3, 0),
+      text: "On the file",
+      issue: { path: "issues/x.md" },
+    });
+    expect(await texts(stub, null, "?number=7&path=issues/x.md")).toEqual([
+      "On the file",
+      "On 7",
+    ]);
+    expect(
+      await texts(stub, null, "?number=7&path=issues/x.md&limit=1"),
+    ).toEqual(["On the file"]);
     expect(await texts(stub, null, "?agentId=" + String(AGENT))).toEqual([
+      "On the file",
       "On 8",
       "On 7",
     ]);
@@ -1736,18 +1750,22 @@ describe("what agents said, over HTTP", () => {
       403,
       "no-role",
     ]);
-    expect(await refusal(await agent(AGENT, "read"), said(3, 7))).toEqual([
+    expect(await refusal(await agent(AGENT, "read"), said(5, 7))).toEqual([
       403,
       "forbidden",
     ]);
-    expect(await refusal(mine, said(3, 7, 56))).toEqual([403, "not-an-agent"]);
+    expect(await refusal(mine, said(5, 7, 56))).toEqual([403, "not-an-agent"]);
     expect(
       await refusal(
         { ...(await as(OWNER)), "Content-Type": "application/json" },
-        said(3, 7),
+        said(5, 7),
       ),
     ).toEqual([403, "not-an-agent"]);
-    expect(await texts(stub, null, "")).toEqual(["On 8", "On 7"]);
+    expect(await texts(stub, null, "")).toEqual([
+      "On the file",
+      "On 8",
+      "On 7",
+    ]);
   });
 
   it("is read only by those who read the repository, as they stand", async () => {

@@ -39,9 +39,17 @@ interface SaidVal extends SaidRef {
   readonly removed: Removed | null;
 }
 
-/** Which statuses: those that named one issue, one agent's here, each agent's newest, or all. */
+/**
+ * Which statuses: those that named one issue, one agent's here, each agent's newest, or all. An issue
+ * file with a number is one issue an agent may name either way, so both are asked for together.
+ */
 type SaidOf =
-  | { readonly kind: "issue"; readonly issue: SaidIssue }
+  | { readonly kind: "issue"; readonly number: number; readonly path?: string }
+  | {
+      readonly kind: "issue";
+      readonly number?: undefined;
+      readonly path: string;
+    }
   | { readonly kind: "agent"; readonly agentId: number }
   | { readonly kind: "newest" }
   | { readonly kind: "all" };

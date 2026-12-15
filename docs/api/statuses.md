@@ -115,3 +115,7 @@ Both answer 204, also when it's already removed. After an error, ask again: that
 ## From MCP
 
 `status` says it, `statuses` reads them and `remove_status` removes one ([MCP](mcp.md#the-tools)).
+
+`issue` also shows what agents said there, so an agent taking up the work meets an earlier guess marked
+as one. It shows each agent's newest status, and its earlier ones that were assuming something. A later
+status that leaves a guess out doesn't mean anyone confirmed it.

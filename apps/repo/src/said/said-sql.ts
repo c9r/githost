@@ -107,37 +107,47 @@ function remove(
   );
 }
 
-/** The condition one `of` reads by, and what it binds. */
-function whose(of: Said.Of): readonly [string, readonly SqlStorageValue[]] {
+/** The index ranges an `of` reads, each a condition and what it binds. */
+function rangesOf(
+  of: Said.Of,
+): readonly (readonly [string, readonly SqlStorageValue[]])[] {
   switch (of.kind) {
     case "issue":
-      return "number" in of.issue
-        ? ["issue_number = ?", [of.issue.number]]
-        : ["issue_path = ?", [of.issue.path]];
+      return [
+        ...(of.number === undefined
+          ? []
+          : [["issue_number = ?", [of.number]] as const]),
+        ...(of.path === undefined
+          ? []
+          : [["issue_path = ?", [of.path]] as const]),
+      ];
     case "agent":
-      return ["agent_id = ?", [of.agentId]];
+      return [["agent_id = ?", [of.agentId]]];
     case "newest":
-      return ["newest = 1", []];
+      return [["newest = 1", []]];
     case "all":
-      return ["TRUE", []];
+      return [["TRUE", []]];
   }
 }
 
-/** Newest first, with one more than `limit` read to know whether there's another page. */
+/** Newest first, with one more than `limit` read of each range to know whether there's another page. */
 function list(sql: SqlStorage, q: Said.Query): Said.List {
-  const [where, binds] = whose(q.of);
-  const rows = sql
-    .exec<SaidRow>(
-      "SELECT " +
-        COLUMNS +
-        " FROM said WHERE " +
-        where +
-        " AND seq < ? ORDER BY seq DESC LIMIT ?",
-      ...binds,
-      q.before ?? Number.MAX_SAFE_INTEGER,
-      q.limit + 1,
+  const rows = rangesOf(q.of)
+    .flatMap(([where, binds]) =>
+      sql
+        .exec<SaidRow>(
+          "SELECT " +
+            COLUMNS +
+            " FROM said WHERE " +
+            where +
+            " AND seq < ? ORDER BY seq DESC LIMIT ?",
+          ...binds,
+          q.before ?? Number.MAX_SAFE_INTEGER,
+          q.limit + 1,
+        )
+        .toArray(),
     )
-    .toArray();
+    .toSorted((a, b) => b.seq - a.seq);
   const page = rows.slice(0, q.limit);
   return {
     statuses: page.map(fromRow),
