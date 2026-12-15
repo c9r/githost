@@ -107,21 +107,11 @@ function refusal(r: Refused): never {
 const isRefused = <T extends object>(r: T | Refused): r is Refused =>
   "refused" in r;
 
-/** The engine's refusals say `{error}`, the Repo DO's `{message}`. */
-function messageOf(value: unknown): string {
-  if (typeof value === "object" && value !== null) {
-    if ("error" in value && typeof value.error === "string") return value.error;
-    if ("message" in value && typeof value.message === "string")
-      return value.message;
-  }
-  return "code read failed";
-}
-
-/** An action that couldn't answer; a timeout's 422 keeps its cap and counts, which a page can say. */
+/** An action that couldn't answer: the engine's `{error}` or the Repo DO's `{message}`. A timeout's
+ * 422 keeps its cap and counts in the error's body, which a page can say. */
 function failed(f: CodeFailed): never {
-  const body: Record<string, unknown> =
-    typeof f.value === "object" && f.value !== null ? { ...f.value } : {};
-  throw new ApiError(f.status, messageOf(f.value), body);
+  const message = "error" in f.value ? f.value.error : f.value.message;
+  throw new ApiError(f.status, message, { ...f.value });
 }
 
 async function json<A extends keyof CodeActions>(
