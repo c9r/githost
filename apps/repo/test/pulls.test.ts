@@ -8,12 +8,14 @@ import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsParse from "../src/pulls/pulls-parse.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import type * as Issues from "../src/issues/issues.ts";
 import type * as Pulls from "../src/pulls/pulls.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import {
   AGENT,
   OTHER,
   OWNER,
+  PERSON,
   T0,
   acting,
   eventTypes,
@@ -1185,6 +1187,81 @@ describe("pulls: every change can be undone", () => {
     expect(out.restored).toBe("approved");
     expect(out.stranger).toBe(403);
     expect(out.back?.comments.map((c) => c.body)).toEqual(["Note."]);
+  });
+});
+
+describe("pulls: verdicts from the author's side", () => {
+  it("refuses an approval or a change request from an agent the author owns or whose chain holds the author, submitted or pending", async () => {
+    const out = await withCollab((access) => {
+      const n = PullsOps.openPull(
+        access,
+        owner,
+        {
+          create: {
+            title: "Wrap the header",
+            head: { ref: "feature", oid: B, repoId: 1001 },
+            base: { ref: "main", oid: A, repoId: 1001 },
+          },
+          mentions: [],
+        },
+        T0,
+      ).number;
+      // Delegated down the author's chain, though owned by someone else.
+      const delegated = withAct(acting(OTHER, "write", PERSON), {
+        chain: [OWNER],
+      });
+      const approve = (who: Issues.Acting) =>
+        thrown(() =>
+          PullsOps.submitReview(access, who, n, { event: "APPROVE" }, T0 + 1),
+        ).status;
+      const owned = approve(agent);
+      const chained = approve(delegated);
+      const changes = thrown(() =>
+        PullsOps.submitReview(
+          access,
+          agent,
+          n,
+          { event: "REQUEST_CHANGES", body: "No." },
+          T0 + 2,
+        ),
+      ).status;
+      // A pending review, then its submission as a verdict.
+      PullsOps.submitReview(
+        access,
+        agent,
+        n,
+        { comments: [{ path: "b.ts", line: 2, body: "Note." }] },
+        T0 + 3,
+      );
+      const pending = thrown(() =>
+        PullsOps.submitPending(access, agent, n, "APPROVE", undefined, T0 + 4),
+      ).status;
+      // Commenting is still theirs, and anyone else's verdict stands.
+      const commented = PullsOps.submitReview(
+        access,
+        delegated,
+        n,
+        { event: "COMMENT", body: "Looks right." },
+        T0 + 5,
+      ).state;
+      return {
+        owned,
+        chained,
+        changes,
+        pending,
+        commented,
+        page: PullsOps.readPullPage(access, agent, n, {}).viewer.pull.approve
+          .allowed,
+      };
+    });
+    expect(out).toEqual({
+      owned: 422,
+      chained: 422,
+      changes: 422,
+      pending: 422,
+      commented: "COMMENTED",
+      page: false,
+    });
   });
 });
 
