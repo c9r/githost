@@ -87,6 +87,12 @@ function excessOf(current: Agents.Grant | null, next: Agents.Grant): string[] {
   return excess;
 }
 
+/** The two allow the same, whatever the order of their lists. */
+function sameGrant(a: Agents.Grant | null, b: Agents.Grant | null): boolean {
+  if (a === null || b === null) return a === b;
+  return excessOf(a, b).length === 0 && excessOf(b, a).length === 0;
+}
+
 /**
  * An agent's grant as its construction makes it: version 0, and its account/grant fact recorded in
  * the same stretch as the row. The construction delivers it.
@@ -639,6 +645,38 @@ function withToken(made: Made): Agents.Created {
   return { agent: made.agent, token: made.token };
 }
 
+/**
+ * A half-made agent has the grant this retry asks for (its own GET /grant, 1), 422 when it doesn't:
+ * finishing it would answer an agent that may do other than was asked.
+ */
+async function requireMadeWith(
+  access: Account.ContextAccess,
+  agentRef: Account.Ref,
+  login: string,
+  grant: Agents.Grant | null,
+): Promise<void> {
+  const { context, rid } = access;
+  const view = await AgentsClient.getGrant(
+    {
+      AccountDomain: context.env.AccountDomain,
+      token: await signService({
+        keys: context.env.SERVICE_KEYS,
+        purpose: "grant",
+        aud: ["auth"],
+        acting: { for: context.entity.accountId },
+        rid,
+      }),
+    },
+    agentRef,
+  );
+  if (!sameGrant(view.grant, grant))
+    throw invalid(
+      "grant: an earlier attempt at " +
+        login +
+        " stopped partway with a different grant: ask for the one it had, or use another name",
+    );
+}
+
 async function makeOwned(
   access: Account.ContextAccess,
   body: Agents.CreateBody,
@@ -712,6 +750,8 @@ async function makeOwned(
     );
   } catch (error) {
     if (!(error instanceof HttpError && error.status === 409)) throw error;
+    // An attempt that stopped partway constructed it, with that attempt's grant, not this body's.
+    await requireMadeWith(access, agentRef, login, body.grant);
   }
   // The directory's display index names it for the fronts (design/directory.md, "Agents' names"):
   // an upsert, so a retried creation writes it again harmlessly.

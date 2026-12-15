@@ -4,8 +4,8 @@
 //   profile_name?, admin?}`: GitHub Enterprise's site-administrator routes, onto auth's
 //   POST /service/accounts with S(api, create) on the caller's seal. auth decides: a person only
 //   for a site administrator, an organization for any person, who becomes its first owner.
-// - `POST /api/v3/user/agents` and `POST /api/v3/orgs/:org/agents {name, display_name?}`: an owned
-//   agent, made by its owner's Account object on the caller's seal, its token answered once.
+// - `POST /api/v3/user/agents` and `POST /api/v3/orgs/:org/agents {name, display_name?, grant?}`: an
+//   owned agent, made by its owner's Account object on the caller's seal, its token answered once.
 //   GitHub has no agents; these are ours.
 // - `POST /api/v3/admin/users/:username/authorizations {scopes?, note?}`: GitHub Enterprise's path,
 //   but only for yourself, and only with your own web session's text as the bearer (an operator's
@@ -31,6 +31,7 @@ import { simpleUser } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
 import { bearerOf } from "../caller/caller.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
+import { grantOf, parseGrant, requireKnown } from "./limits.ts";
 import { json } from "./rest-http.ts";
 import {
   WRITE_METER,
@@ -227,6 +228,9 @@ function agentAnswer(
   };
 }
 
+/** What an agent's creation takes: anything else is refused, so nothing asked for is dropped. */
+const AGENT_FIELDS: readonly string[] = ["name", "display_name", "grant"];
+
 /**
  * @route POST /api/v3/user/agents
  * @route POST /api/v3/orgs/:org/agents
@@ -237,8 +241,10 @@ async function postAgent(
   org: string | undefined,
 ): Promise<Response> {
   const body = await bodyOf(call.request);
+  requireKnown(body, AGENT_FIELDS, "");
   const name = requiredText(body, "name");
   const displayName = optionalText(body, "display_name") ?? null;
+  const asked = parseGrant(body["grant"], Date.now());
   const caller = await signedIn(call);
   let ownerId = caller.principal?.id ?? 0;
   if (org !== undefined) {
@@ -246,10 +252,11 @@ async function postAgent(
     if (o?.type !== "Organization") throw notFound();
     ownerId = o.id;
   }
+  const grant = await grantOf(call, caller, asked);
   const made = await createAgent(
     { AccountDomain: call.env.AccountDomain, token: caller.seal },
     { accountId: ownerId },
-    { name, displayName, budget: null, grant: null },
+    { name, displayName, budget: null, grant },
   );
   return json(agentAnswer(call, made.agent, made.token.token), 201);
 }
