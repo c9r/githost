@@ -52,6 +52,7 @@ import {
   readFile,
   search,
 } from "./code-tools.ts";
+import { commitFiles } from "./commit-tools.ts";
 import { unwatch, watch } from "./watch-tools.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
@@ -71,6 +72,7 @@ const AGENT_TOOLS: readonly Tool[] = [
   log,
   compare,
   search,
+  commitFiles,
   pullRequest,
   pullFiles,
   openPullRequest,
