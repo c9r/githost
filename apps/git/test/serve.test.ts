@@ -20,6 +20,7 @@ import {
   serveGit,
   type Verified,
 } from "../src/serve.ts";
+import { maxSubrequests, SUBREQUEST_CEILING } from "../src/routes.ts";
 import { pkt } from "../src/wire/wire.ts";
 
 const enc = new TextEncoder();
@@ -283,6 +284,19 @@ describe("grant-stale: one retry with a fresh seal, never more", () => {
     const res = await serveGit(req(), deps, "r");
     expect(res.status).toBe(401);
     expect(asked.refs).toHaveLength(2);
+  });
+
+  it("the worst case, uncached and stale twice, is the route table's bound, within the ceiling", async () => {
+    const { deps, asked } = world({ refs: () => STALE });
+    await serveGit(req(), deps, "r");
+    const made =
+      asked.ip +
+      asked.verify.length +
+      asked.refs.length +
+      asked.fetch.length +
+      asked.receive.length;
+    expect(made).toBe(maxSubrequests());
+    expect(maxSubrequests()).toBeLessThanOrEqual(SUBREQUEST_CEILING / 2);
   });
 
   it("a stopped agent: auth refuses the fresh seal, a challenge, and repo isn't asked again", async () => {
