@@ -84,7 +84,7 @@ interface ProtectionSummary extends ProtectionRef {
   /** Nothing changes the ref. */
   readonly lock: boolean;
   readonly deletions: boolean;
-  /** Read by the push path, not by can(). */
+  /** can()'s `force`: off, only a bypass may replace a tip with one that doesn't contain it. */
   readonly forcePushes: boolean;
   readonly linearHistory: boolean;
   /** The branch has a merge queue: its refs/heads/gh-readonly-queue/<branch>/* are the queue's alone. */

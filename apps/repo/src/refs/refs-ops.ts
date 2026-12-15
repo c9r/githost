@@ -1,0 +1,104 @@
+// Restoring a kept tip: the one write the refs aspect makes itself. Checked as a push of that tip
+// would be (contents:write on the ref; a create, or a force over the tip there now), then one
+// transaction re-reads the kept tip and the ref and moves it with RefsSql.apply. What the restore
+// replaces is kept in turn, so a restore is undone the same way.
+import { HttpError } from "@githost/lib/http-error";
+import { can, decidingClaims } from "../repo/can.ts";
+import type * as Repo from "../repo/repo.ts";
+import type * as Refs from "./refs.ts";
+import { isRefName, ZERO_OID } from "./refs.ts";
+import * as RefsSql from "./refs-sql.ts";
+
+const notKept = (): never => {
+  throw new HttpError({
+    status: 404,
+    type: "not-found",
+    message: "no kept tip with that id: it was never kept, or it expired",
+  });
+};
+
+/**
+ * Put kept tip `seq` back at its ref, or at `restore.ref`. To its own ref it replaces whatever is
+ * there (force); to another ref, that ref must not exist (422). 409 when the ref moved between the
+ * check and the write.
+ */
+async function restoreKept(
+  access: Repo.ContextAccess,
+  seq: number,
+  restore: Refs.KeptRestore,
+  now: number,
+): Promise<Refs.KeptRestored> {
+  const { context } = access;
+  const kept = RefsSql.selectKept(context.sql, seq);
+  const target = restore.ref ?? kept?.ref;
+  if (kept === undefined || target === undefined || !isRefName(target)) {
+    // Checked first, so only a writer learns whether the tip is kept.
+    await can(access, "contents:write");
+    if (kept === undefined) return notKept();
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: `${target ?? ""} is not a valid ref name`,
+    });
+  }
+  const current = RefsSql.select(context.sql, target);
+  const answer = await can(access, "contents:write", {
+    ref: target,
+    create: current === undefined,
+    force: current !== undefined,
+  });
+  if (target !== kept.ref && current !== undefined)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: `${target} already exists: restore to a new ref, or to ${kept.ref}`,
+    });
+  if (current?.oid === kept.oid) return { ref: target, oid: kept.oid };
+  const claims = decidingClaims(access.claims);
+  const session =
+    claims !== undefined && "session" in claims ? claims.session : null;
+  const subject = answer.subject;
+  return context.storage.transactionSync(() => {
+    // Re-read both after the await: expiry, a push or another restore may have run.
+    if (RefsSql.selectKept(context.sql, seq) === undefined) notKept();
+    const now2 = RefsSql.select(context.sql, target)?.oid ?? ZERO_OID;
+    if (now2 !== (current?.oid ?? ZERO_OID))
+      throw new HttpError({
+        status: 409,
+        type: "conflict",
+        message: `${target} moved while restoring: it's at ${now2} now`,
+      });
+    const [result] = RefsSql.apply(
+      context.sql,
+      [
+        {
+          name: target,
+          old: now2,
+          new: kept.oid,
+          peeled: kept.peeled,
+          forced: true,
+        },
+      ],
+      {
+        by:
+          subject.accountId === null
+            ? null
+            : { accountId: subject.accountId, ownerId: subject.ownerId },
+        kind: subject.kind === "agent" ? "agent" : "user",
+        reason: answer.bypass !== null ? "bypass" : "restore",
+        session,
+        chain: subject.chain,
+      },
+      now,
+    );
+    if (result?.ok !== true)
+      throw new HttpError({
+        status: 409,
+        type: "conflict",
+        message: `${target} moved while restoring`,
+      });
+    return { ref: target, oid: kept.oid };
+  });
+}
+
+export { restoreKept };
