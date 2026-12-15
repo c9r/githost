@@ -480,3 +480,37 @@ export async function agentsByLogins(
   const rows = await query(r, agentsByLoginsQuery([...new Set(logins)]));
   return new Map(rows.map((x) => [x.asked, agent(x)]));
 }
+
+/** A write's names: its repository, and the people and owned agents it names, by login as asked. */
+export interface WriteNames {
+  readonly repo: DirectoryRepo | undefined;
+  /** People and organizations, keyed by the login asked, lowercased. */
+  readonly accounts: Map<string, DirectoryAccount>;
+  /** Owned agents (`owner/name`), keyed by the login asked, lowercased. */
+  readonly agents: Map<string, DirectoryAgent>;
+}
+
+/**
+ * `owner/name` and the logins a write names (assignees, @mentions): one batch, one subrequest,
+ * at most MAX_LOOKUP logins (more are refused, as every lookup here). What a front calls before a
+ * write to the repository's object, which takes account ids. The object decides who may be named.
+ */
+export async function repoAndLogins(
+  r: Reads,
+  owner: string,
+  name: string,
+  logins: readonly string[],
+): Promise<WriteNames> {
+  const unique = [...new Set(logins)];
+  const [found, people, owned] = await batch(r, [
+    repoByNameQuery(owner, name),
+    accountsByLoginsQuery(unique),
+    agentsByLoginsQuery(unique),
+  ] as const);
+  const row = found[0];
+  return {
+    repo: row === undefined ? undefined : repo(row),
+    accounts: new Map(people.map((x) => [x.asked, account(x)])),
+    agents: new Map(owned.map((x) => [x.asked, agent(x)])),
+  };
+}

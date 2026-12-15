@@ -540,12 +540,18 @@ importers:
       '@githost/auth':
         specifier: workspace:*
         version: link:../auth
+      '@githost/directory':
+        specifier: workspace:*
+        version: link:../../packages/directory
       '@githost/lib':
         specifier: workspace:*
         version: link:../../packages/lib
       '@githost/repo':
         specifier: workspace:*
         version: link:../repo
+      '@githost/rest':
+        specifier: workspace:*
+        version: link:../../packages/rest
     devDependencies:
       '@cloudflare/vitest-plugin':
         specifier: 'catalog:'
