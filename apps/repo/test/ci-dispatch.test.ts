@@ -64,6 +64,8 @@ interface World {
   readonly logs: Map<string, Uint8Array>;
   /** The roles the payer's Tenant answers, by account; anyone else's read is a mistake here. */
   readonly roles: Map<number, Reach.RoleAnswer["role"]>;
+  /** Accounts whose writes are limited to docs/. */
+  readonly limited: Set<number>;
   /** An agent's grant version at its home, by account; none: unversioned. */
   readonly versions: Map<number, number>;
   readonly repoId: number;
@@ -114,6 +116,7 @@ async function world(): Promise<World> {
     engineCalls: [],
     logs: new Map(),
     roles: new Map(),
+    limited: new Set(),
     versions: new Map(),
     repoId,
     runner: { kind: "taken" },
@@ -143,7 +146,15 @@ async function world(): Promise<World> {
                   q.chain.every((id) => w.roles.get(id) !== null),
                 epoch: 1,
                 refs: [],
-                paths: [],
+                paths: w.limited.has(q.accountId)
+                  ? [
+                      {
+                        accountId: q.accountId,
+                        login: "limited",
+                        patterns: ["docs/"],
+                      },
+                    ]
+                  : [],
                 hooks: false,
                 grantVersion: w.versions.get(q.accountId) ?? null,
                 grant: null,

@@ -340,7 +340,6 @@ function insertPull(sql: SqlStorage, pull: PullInsert): void {
     .exec(
       "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, draft, " +
         "maintainer_can_modify, waiting_on, act, topic) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING number",
       pull.number,
       pull.head.ref,
       pull.head.oid,

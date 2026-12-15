@@ -255,9 +255,9 @@ error as `<path>:<line>: <message>`, such as
 Third-party actions don't run. Replace the step with `run:` commands that do the same.
 [Steps](ci.md#steps)
 
-### `This run is from a fork and hasn't started`
-A pull request from a fork whose author can't write here waits until someone with write access
-chooses **Approve and run**. [Secrets and forks](ci.md#secrets-and-forks)
+### `This run needs approval and hasn't started`
+A pull request from a fork whose author can't write here waits until someone who can write to the
+whole repository chooses **Approve and run**. [Secrets and forks](ci.md#secrets-and-forks)
 
 ### `Not started: CI minutes used up`
 On an instance with plans, the account used its CI minutes for the month. New runs start again on

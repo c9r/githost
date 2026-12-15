@@ -2111,6 +2111,94 @@ describe("RepoService POST /git/receive", () => {
     expect(JSON.stringify(got)).not.toContain('"ok":true');
   });
 
+  it("restores a kept tip for a path-limited writer only to a new ref, and only when its changes lie in its paths", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    r.tenant.paths = ["docs/"];
+    let changed = [".github/workflows/ci.yml"];
+    const asked: Engine.Params[] = [];
+    await runInDurableObject(
+      domain(r.repoId),
+      (instance: RepoDomain, state: DurableObjectState) => {
+        const ports = instance.ports;
+        if (ports === undefined) throw new Error("no ports");
+        instance.ports = {
+          ...ports,
+          engine: {
+            ...noEngine,
+            code<T>(
+              _granted: Granted,
+              action: CodeAction,
+              params: Engine.Params,
+            ): Promise<Engine.Answer<T>> {
+              if (action !== "mergeability")
+                return Promise.reject(new Error("unexpected: " + action));
+              asked.push(params);
+              const value: CodeActions["mergeability"]["answer"] = {
+                paths: { paths: changed, truncated: false },
+              };
+              return Promise.resolve({ ok: true, value: value as T });
+            },
+          },
+        };
+        instance.context = undefined;
+        const at = (old: string, next: string, now: number) =>
+          RefsSql.apply(
+            state.storage.sql,
+            [{ name: "refs/heads/gone", old, new: next }],
+            {
+              by: { accountId: OWNER_ID, ownerId: null },
+              kind: "user",
+              reason: "push",
+              session: null,
+              chain: [],
+              login: "octo",
+            },
+            now,
+            true,
+          );
+        at(ZERO_OID, B, 1);
+        at(B, ZERO_OID, Date.now());
+      },
+    );
+    const seq = await sql(
+      r.repoId,
+      (s) => s.exec<{ seq: number }>("SELECT seq FROM kept_tips").one().seq,
+    );
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: OTHER,
+    });
+    const restore = (body: unknown) =>
+      domain(r.repoId).fetch(
+        "https://repo/refs/kept/" + String(seq) + "/restore",
+        {
+          method: "POST",
+          headers: { authorization: "Bearer " + seal },
+          body: JSON.stringify(body),
+        },
+      );
+    const refused = await restore({ ref: "refs/heads/again" });
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toContain(
+      "this changes .github/workflows/ci.yml",
+    );
+    expect(asked[0]).toMatchObject({ ours: A, theirs: B });
+    changed = ["docs/a.md"];
+    expect((await restore({ ref: "refs/heads/again" })).status).toBe(200);
+    // Over a ref that's there, even its own: refused before anything is asked.
+    await sql(r.repoId, (s) => {
+      s.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/gone', ?, NULL)",
+        C,
+      );
+    });
+    const over = await restore({});
+    expect(over.status).toBe(403);
+    expect(await over.text()).toContain("restore this tip to a new ref");
+    expect(asked).toHaveLength(2);
+  });
+
   it("refuses a path-limited writer's tag that holds changes outside its paths, or that the engine didn't check", async () => {
     const tagged = async (paths_outside: PathsOutside[]) => {
       const r = await repository("private");

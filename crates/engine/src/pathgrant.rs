@@ -101,15 +101,19 @@ pub struct Want {
 }
 
 /// Which refs are checked: every branch or tag created or updated (`refs/heads/*`, `refs/tags/*`,
-/// deletions aside). A tag counts because it can hold commits no branch has, and CI runs what a
+/// deletions aside), and every proposal (`refs/for/*`). A tag counts because it can hold commits no branch has, and CI runs what a
 /// pushed tag holds. A tag compares with the default branch, as a branch does.
-/// `refs/for/*` proposals aren't: what a pull request changes is checked when it's merged.
+/// A proposal is never refused for what it changes (that's checked when it's merged), but CI gives one
+/// that reaches outside the scopes no secrets.
 pub fn wants(commands: &[(String, String, String)], head: Option<(&str, ObjectId)>) -> Vec<Want> {
     let zero = |s: &str| s.bytes().all(|b| b == b'0');
     commands
         .iter()
         .filter(|(name, _, new)| {
-            (name.starts_with("refs/heads/") || name.starts_with("refs/tags/")) && !zero(new)
+            ["refs/heads/", "refs/tags/", "refs/for/"]
+                .iter()
+                .any(|p| name.starts_with(p))
+                && !zero(new)
         })
         .filter_map(|(name, old, new)| {
             let new = ObjectId::from_hex(new.as_bytes()).ok()?;
@@ -623,6 +627,7 @@ mod tests {
             [
                 ("refs/heads/main", false),
                 ("refs/heads/work", true),
+                ("refs/for/main", true),
                 ("refs/tags/v1", true)
             ]
         );

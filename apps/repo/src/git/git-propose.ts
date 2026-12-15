@@ -27,8 +27,6 @@ interface Proposal {
   readonly title: string;
   /** `-o description=`: the body of a new pull, and of an updated one when given; null without. */
   readonly description: string | null;
-  /** HeadMove.pastPaths: it changes files its pusher may not, or nobody could say. */
-  readonly pastPaths: boolean;
 }
 
 /** What a proposal did: the pull's number, and whether it opened it. */
@@ -75,12 +73,7 @@ function propose(
   const row = PullsSql.selectRow(sql, open);
   if (row === undefined) throw new Error("proposal " + String(open) + " gone");
   if (row.headOid !== p.head)
-    moveProposal(
-      access,
-      acting,
-      { number: open, head: p.head, pastPaths: p.pastPaths },
-      now,
-    );
+    moveProposal(access, acting, open, p.head, now);
   if (p.description !== null)
     IssuesOps.editIssue(
       access,

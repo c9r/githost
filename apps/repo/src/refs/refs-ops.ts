@@ -6,6 +6,8 @@
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
+import type { CodeActions } from "@githost/engine/contract";
+import { grantWith } from "../code/code-ops.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import * as IssuesClosing from "../issues/issues-closing.ts";
 import { HttpError } from "@githost/lib/http-error";
@@ -19,6 +21,7 @@ import { pusherOf } from "../repo/acting.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import { can, decidingClaims } from "../repo/can.ts";
+import type { PathGate } from "../repo/path-gate.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
 import { isRefName, keptName, ZERO_OID } from "./refs.ts";
@@ -153,6 +156,52 @@ const notKept = (): never => {
   });
 };
 
+/** The most paths a path-limited restore reads, as a merge does (merge-path.ts). */
+const PATHS_CHECKED = 10_000;
+
+/**
+ * Why a path-limited writer may not bring `oid` back at `target`, or null: what it changes that the
+ * default branch lacks must lie inside its paths, as a push of it must. CI runs what a restored ref
+ * holds. Over a ref that exists, a push would be judged against that ref too, which this doesn't
+ * read, so it's refused. One engine call.
+ */
+async function restoreOutside(
+  context: Repo.Context,
+  gate: PathGate,
+  target: string,
+  oid: Repo.Oid,
+  exists: boolean,
+): Promise<string | null> {
+  if (exists)
+    return "your writes are limited to some paths, so restore this tip to a new ref";
+  const tip = RefsSql.select(
+    context.sql,
+    HEADS + context.entity.defaultBranch,
+  )?.oid;
+  if (tip === undefined) return "there's no default branch to check it against";
+  const r = await context.ports.engine.code<
+    CodeActions["mergeability"]["answer"]
+  >(await grantWith(context, null, "code", []), "mergeability", {
+    ours: tip,
+    theirs: oid,
+    methods: [],
+    paths: PATHS_CHECKED,
+  });
+  if (!r.ok && r.status >= 500)
+    throw new HttpError({
+      status: 503,
+      type: "unavailable",
+      message: r.message,
+    });
+  const changed = r.ok ? r.value.paths : undefined;
+  const ok = gate.check(
+    target,
+    changed?.paths ?? [],
+    changed !== undefined && !changed.truncated,
+  );
+  return ok.ok ? null : ok.reason;
+}
+
 /**
  * Put kept tip `seq` back at its ref, or at `restore.ref`. To its own ref it replaces whatever is
  * there (force); to another ref, that ref must not exist (422). 409 when the ref moved between the
@@ -196,6 +245,21 @@ async function restoreKept(
       message: `${target} already exists: restore to a new ref, or to ${kept.ref}`,
     });
   if (current?.oid === kept.oid) return { ref: target, oid: kept.oid };
+  if (answer.paths.limited) {
+    const outside = await restoreOutside(
+      context,
+      answer.paths,
+      target,
+      kept.peeled ?? kept.oid,
+      current !== undefined,
+    );
+    if (outside !== null)
+      throw new HttpError({
+        status: 403,
+        type: "forbidden",
+        message: outside,
+      });
+  }
   // Judged by the push hooks as a push of the kept tip would be (main's restore).
   const hooks = await judged(access, {
     ref: target,
@@ -203,8 +267,7 @@ async function restoreKept(
     new: kept.oid,
     admin: answer.role === "admin",
     hooksGranted: answer.paths.hooksGranted,
-    adminOnly:
-      "a restore checks no path grants: putting back a tip whose .githost/ differs is an admin's",
+    adminOnly: "putting back a tip whose .githost/ differs is an admin's",
   });
   const claims = decidingClaims(access.claims);
   const subject = answer.subject;

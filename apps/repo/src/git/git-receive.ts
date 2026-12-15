@@ -60,7 +60,11 @@ import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
-import { updateRefusal, type PushFacts } from "./git-push-checks.ts";
+import {
+  pathRefusal,
+  updateRefusal,
+  type PushFacts,
+} from "./git-push-checks.ts";
 import {
   anonymous,
   GIT_PUSH,
@@ -531,7 +535,8 @@ function applyReceive(
     const refusals: RefReport[] = [];
     const going: Refs.Command[] = [];
     const bypass = new Set(req.bypass);
-    // refs/for refs become pull requests, never refs: protection and path grants are a branch's.
+    // refs/for refs become pull requests, never refs: protection and path grants are a branch's. What
+    // one changes outside its pusher's paths only makes its runs a fork's (proposeAll).
     const proposing: Command[] = [];
     // Deletions of refs already gone: nothing moves, so nothing is judged or logged. Stock
     // receive-pack reports them ok with a warning (receive-pack.c update()), and mirror tools
@@ -816,10 +821,6 @@ function proposeAll(
               facts.tips.get(c.new)?.subject ??
               "Pull request for " + base,
             description: req.propose.description,
-            pastPaths:
-              pathRefusal(req.scopes, facts.outside.get(c.ref), (oid) =>
-                RefsSql.wasTip(sql, oid),
-              ) !== null,
           },
           now,
         ),

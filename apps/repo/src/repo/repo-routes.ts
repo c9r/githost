@@ -215,9 +215,9 @@ const REPO_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/refs/kept/:seq(\\d+)/restore",
     accepts: [principal, COLLAB],
-    subrequests: 4,
+    subrequests: 5,
     summary:
-      "Put a kept tip back at its ref (replacing what's there), or at a new `ref` (contents:write, checked as a push): can (1), then the push hooks as a push of that tip (pushhooks-write.ts judgeWrite: ≤ 1 engine call and ≤ 2 hooks calls, none when no hook covers the ref and it isn't the default branch). `name` is the kept tip's whole name; another for its seq is 404. 422 with the hooks' refusal.",
+      "Put a kept tip back at its ref (replacing what's there), or at a new `ref` (contents:write, checked as a push): can (1), for a path-limited writer the engine's read of what it changes (1; only to a new ref, 403 outside its paths), then the push hooks as a push of that tip (pushhooks-write.ts judgeWrite: ≤ 1 engine call and ≤ 2 hooks calls, none when no hook covers the ref and it isn't the default branch). `name` is the kept tip's whole name; another for its seq is 404. 422 with the hooks' refusal.",
   },
 ];
 
