@@ -16,22 +16,6 @@ export const GAPS = {
     closes:
       "plat-md: the runner posts each part (≤1 MiB, every few seconds, at most 1000) before the whole log; then web's job page tails …/logs/live (JobLog already polls it) and jobOf reads logParts",
   },
-  "admin-principals": {
-    missing:
-      "on a site administrator's /agents, how many repositories each agent reaches (main's count): an agent's reach is its home's, which the directory doesn't hold, and one call per agent isn't bounded",
-    meanwhile:
-      "the administrators' agent rows say when each joined and whether it's revoked, and its page lists its repositories",
-    closes:
-      "plat-git (a count the directory keeps, or a bounded read of every home's)",
-  },
-  "agent-repos": {
-    missing:
-      "on an agent's page, the repositories it shares with a viewer who isn't the agent, its chain or its home's owners (main listed those in the viewer's own home); its home answers only them",
-    meanwhile:
-      "its page lists its repositories to the agent, its chain and its home's owners; anyone else sees its activity, not its repositories",
-    closes:
-      "plat-git (an agent's grants in the viewer's home, or the home answering a stranger what the stranger reads)",
-  },
   // The parity record (tests/parity/): main's checks not yet all located in the system. Each is
   // listed while its area is incomplete, and apps/web/test/gaps.test.ts holds it to the record.
   "parity-authority": {
