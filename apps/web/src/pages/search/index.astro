@@ -51,6 +51,7 @@ let repos: SearchPage<SearchRepo> | null = null;
 let next: string | null = null;
 let error: string | null = null;
 let issues: SearchPage<SearchIssue> | null = null;
+let unknown: readonly string[] = [];
 // Involving you with nothing typed: what's open and yours, latest first.
 const asIssues = issueQuery(q, { filter: "involved", kind: null, state: q === "" ? "open" : "all" });
 if (moved === null && q.length > MAX_QUERY) {
@@ -60,6 +61,7 @@ if (moved === null && q.length > MAX_QUERY) {
   if (r instanceof Response) return r;
   issues = r.page;
   next = r.next;
+  unknown = r.unknown;
 } else if (moved === null && type === "repositories" && q !== "") {
   const r = await load(Astro, () => searchRepos(s, q, cursor));
   if (r instanceof Response) return r;
@@ -89,6 +91,11 @@ const ignored = type === "issues" ? gap("issue-search-body", asIssues.ignored) :
     label={type === "issues" ? "Search issues and pull requests that involve you" : "Search repositories"}
     start={{ title: "Search repositories", text: `${gap("search-ranking", "Type a name.")} For code and commits, open a repository and search there.` }}
   >
+    {unknown.length > 0 && (
+      <p slot="lines" class="sr-line" role="status">
+        Nothing matches {unknown.map((t, i) => <>{i > 0 && ", "}<span class="mono">{t}</span></>)}: {unknown.length === 1 ? "nothing here goes by that name." : "nothing here goes by those names."}
+      </p>
+    )}
     {ignored.length > 0 && (
       <p slot="lines" class="sr-line" role="status">
         Searched without {ignored.map((t, i) => <>{i > 0 && ", "}<span class="mono">{t}</span></>)}: {ignored.length === 1 ? "that qualifier isn't" : "those qualifiers aren't"} searched yet.

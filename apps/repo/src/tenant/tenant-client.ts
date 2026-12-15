@@ -13,6 +13,7 @@ import type * as Directory from "./directory/directory.ts";
 import type * as Feed from "./feed/feed.ts";
 import type * as Ingest from "./ingest/ingest.ts";
 import type * as Reach from "./reach/reach.ts";
+import * as ReviewsNarrow from "./reviews/reviews-narrow.ts";
 import type * as Reviews from "./reviews/reviews.ts";
 import type * as Tenant from "./tenant.ts";
 import { objectName } from "./tenant.ts";
@@ -694,6 +695,7 @@ async function pullTenantFeed(
           reviewKind: q.reviewKind,
           repoId: q.repoId,
           actorId: q.actorId,
+          ...(q.narrow === null ? {} : ReviewsNarrow.narrowParams(q.narrow)),
         }),
     )
   ).json<Feed.PullAnswer>();
@@ -766,6 +768,9 @@ async function tenantReviews(
           kind: q.kind,
           q: q.q,
           sort: q.sort ?? null,
+          ...(q.narrow === undefined
+            ? {}
+            : ReviewsNarrow.narrowParams(q.narrow)),
           cursor: q.cursor,
           limit: q.limit,
         }),
