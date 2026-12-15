@@ -24,6 +24,7 @@ import accounts0009 from "../migrations/d1-accounts/0009-lookups.sql";
 import accounts0010 from "../migrations/d1-accounts/0010-recency.sql";
 import accounts0011 from "../migrations/d1-accounts/0011-kinds.sql";
 import accounts0012 from "../migrations/d1-accounts/0012-direct.sql";
+import accounts0013 from "../migrations/d1-accounts/0013-fts-on-text.sql";
 
 export interface D1Migration {
   version: number;
@@ -47,6 +48,7 @@ export const D1_MIGRATIONS = {
     { version: 10, name: "0010-recency.sql", sql: accounts0010 },
     { version: 11, name: "0011-kinds.sql", sql: accounts0011 },
     { version: 12, name: "0012-direct.sql", sql: accounts0012 },
+    { version: 13, name: "0013-fts-on-text.sql", sql: accounts0013 },
   ],
 } as const satisfies Record<string, readonly D1Migration[]>;
 

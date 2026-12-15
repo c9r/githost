@@ -10,7 +10,7 @@
 
 import type { Container, Fetcher } from "@cloudflare/workers-types";
 import { CEILINGS } from "./ceilings";
-import { StartOnce, type StartPlan } from "./container-start";
+import { readyOrRefused, StartOnce, type StartPlan } from "./container-start";
 import { engineInbound, engineProxyKey } from "./engine-auth";
 import {
   budgetEntryPoints,
@@ -121,8 +121,14 @@ export class Engine extends CountedDurableObject<Env> {
     if (this.container().running && outgrown(this.running(), size)) this.stop();
     // A stop in progress (a restart): wait for it, and start the next container after it.
     while (this.stopping !== null) await this.stopping;
-    // One start, however many calls arrive while the engine comes up (container-start.ts).
-    await this.starts.ready(this.container(), this.plan());
+    // One start, however many calls arrive while the engine comes up (container-start.ts); a start
+    // the platform refuses is a 503 with Retry-After.
+    const refused = await readyOrRefused(
+      this.starts,
+      this.container(),
+      this.plan(),
+    );
+    if (refused !== undefined) return refused;
     this.quiesce.begin();
     let res: Response;
     try {
