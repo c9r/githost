@@ -36,6 +36,7 @@ interface AccountLine {
 
 /** The seed's grants on upa (seed.ts): a restore keeps the target's access, so they're granted again. */
 const GRANTS: Record<string, string> = {
+  ada: "admin",
   "acceptance-agents/bot-a": "push",
   "hal/bot-b": "push",
   hal: "push",
@@ -74,7 +75,7 @@ function aimed(
       full: `acceptance/${name}`,
       api: name,
       v3: `/api/v3/repos/acceptance/${name}`,
-      git: name,
+      git: `acceptance/${name}`,
     },
   };
   return { ...manifest, principals, repos };
@@ -187,7 +188,13 @@ export async function exportRestoreCheck({
         { body: { permission } },
       );
       if (r?.id === undefined) continue;
-      const invited = Object.values(principals).find((p) => p.name === who);
+      // A person accepts their own; an agent's owner accepts for it (H6).
+      const accepter = who.includes("/")
+        ? who.slice(0, who.lastIndexOf("/"))
+        : who;
+      const invited = Object.values(principals).find(
+        (p) => p.name === accepter,
+      );
       if (invited === undefined)
         throw new Error(`the manifest has no principal ${who}`);
       await client(at, invited.token).json(

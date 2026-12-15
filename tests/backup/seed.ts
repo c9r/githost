@@ -298,15 +298,16 @@ export async function seed({
 
   // ---- An organization with a team ----
   await api("POST", "/api/orgs", { login: "uporg" }, hal.token); // hal becomes its owner
-  // An administrator adds members directly (main's hal invited, and ada accepted).
-  for (const who of [BOTB, "ada"])
+  // An administrator adds a member directly (main's hal invited, and ada accepted). On the system
+  // org membership is a person's: an agent reaches an org through its person, or is the org's own.
+  for (const who of ["ada"])
     await api(
       "PUT",
       `/api/admin/orgs/uporg/members/${encodeURIComponent(who)}`,
       { role: "member" },
     );
   await api("POST", "/api/orgs/uporg/teams", { name: "core" }, hal.token);
-  for (const who of [BOTB, "ada"])
+  for (const who of ["ada"])
     await api(
       "PUT",
       `/api/orgs/uporg/teams/core/members/${encodeURIComponent(who)}`,
@@ -316,23 +317,53 @@ export async function seed({
   m.org = {
     login: "uporg",
     owners: ["hal"],
-    members: ["ada", BOTB],
-    teams: { core: ["ada", BOTB] },
+    members: ["ada"],
+    teams: { core: ["ada"] },
   };
 
   // ---- Repositories ----
   // hal writes where his agent bot-b does: since V2 an agent does at most what its person can.
+  // The acceptance interface grants only its own agents: bot-a (upa's admin too) and rot. hal and his
+  // agent join as collaborators, which bot-a invites; hal accepts for both.
   await api(
     "POST",
     "/acceptance/repos",
-    { name: "upa", writers: ["bot-a", BOTB, "hal"], readers: ["rot"] },
+    { name: "upa", writers: ["bot-a"], readers: ["rot"], admins: ["bot-a"] },
     acceptance,
   );
+  // ada triages, protects and merges on upa: a site administrator reads everything on main, but
+  // on the system she needs the grant, so she's upa's admin too and accepts for herself.
+  for (const [who, permission] of [
+    [ada, "admin"],
+    [hal, "push"],
+    [botB, "push"],
+  ] as const) {
+    const inv = await call(
+      "PUT",
+      `/api/v3/repos/acceptance/upa/collaborators/${encodeURIComponent(who.name)}`,
+      { permission },
+      botA.token,
+    );
+    if (inv.status >= 300)
+      throw new Error(
+        `seed: inviting ${who.name} to upa -> ${inv.status} ${JSON.stringify(inv.json)}`,
+      );
+    const id = (inv.json as { id?: number | undefined } | null)?.id;
+    if (id !== undefined)
+      await api(
+        "PATCH",
+        `/api/v3/user/repository_invitations/${String(id)}`,
+        {},
+        who === ada ? ada.token : hal.token, // hal accepts his own, and for his agent (H6)
+      );
+  }
   await api("POST", "/api/v3/orgs/uporg/repos", { name: "svc" }, hal.token);
+  // GitHub's PUT /orgs/:org/teams/:t/repos/:o/:r 401s on the system today (plat-fetch has it); the
+  // team's grant goes through the path a restore uses.
   await api(
     "PUT",
-    "/api/v3/orgs/uporg/teams/core/repos/uporg/svc",
-    { permission: "push" },
+    `/api/repos/${encodeURIComponent("uporg/svc")}/teams/core`,
+    { role: "write" },
     hal.token,
   );
   const upa: SeedRepo = {
@@ -340,7 +371,7 @@ export async function seed({
     full: "acceptance/upa",
     api: "upa",
     v3: "/api/v3/repos/acceptance/upa",
-    git: "upa",
+    git: "acceptance/upa",
   };
   const svc: SeedRepo = {
     name: "uporg/svc",
@@ -516,7 +547,7 @@ export async function seed({
     "POST",
     `${svc.v3}/issues/${si.number}/comments`,
     { body: "8081." },
-    botB.token,
+    ada.token, // through team core (bot-b, outside the org, can't see svc)
   );
   m.issues.svc = { port: si.number };
 

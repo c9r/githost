@@ -158,7 +158,12 @@ export async function snapshot({
     "/api/v3/user",
     principal("rot").oldToken,
   );
-  s.refused.revokedGit = gitStatus(base, "upa", principal("gone"), work);
+  s.refused.revokedGit = gitStatus(
+    base,
+    "acceptance/upa",
+    principal("gone"),
+    work,
+  );
   // Tokens: bot-b's, listed by its owner.
   s.tokens["hal/bot-b"] = await body(
     "/api/v3/users/hal%2Fbot-b/tokens",
