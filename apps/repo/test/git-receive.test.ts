@@ -511,12 +511,11 @@ describe("RepoService POST /git/receive", () => {
       report: {
         unpack: "ok",
         refs: [{ ref: "refs/heads/geo", ok: true }],
-        messages: [
-          "overlap: src/map.ts also changing on maps",
-          "overlap: see GET /repos/" +
-            String(r.repoId) +
-            "/overlaps?ref=geo (overlaps MCP tool, the pull request page)",
-        ],
+        messages: ["overlap: src/map.ts also changing on maps"],
+        link: {
+          text: "overlap: see maps compared with main",
+          path: "/compare?base=main&head=maps",
+        },
       },
     });
   });

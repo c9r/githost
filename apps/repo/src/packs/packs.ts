@@ -178,6 +178,11 @@ export type ReceiveLine =
          * ≤ 200 characters, written on band 2 (`remote:`) before report-status, quiet or not.
          */
         messages?: string[];
+        /**
+         * Where to read the rest, a page under the repository's own (git writes the line as
+         * `<text>: <origin>/<owner>/<name><path>`, the name as the client pushed to it).
+         */
+        link?: { text: string; path: string };
       };
     };
 

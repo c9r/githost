@@ -315,7 +315,16 @@ export async function serveGit(
   if (isRefusedLine(answer)) return refusedResponse(answer, caller);
   return result(
     service,
-    renderReceive(answer.rest, { max: push.max, quiet: push.quiet }),
+    renderReceive(answer.rest, {
+      max: push.max,
+      quiet: push.quiet,
+      site:
+        new URL(req.url).origin +
+        "/" +
+        encodeURIComponent(route.repo.owner) +
+        "/" +
+        encodeURIComponent(route.repo.name),
+    }),
   );
 }
 
