@@ -2800,7 +2800,7 @@ export class RepoDomain {
           parent: "parent",
           rank: "rank",
         },
-        viewer: { write: true, comment: true, triage: true },
+        viewer: { admin: true, write: true, comment: true, triage: true },
       });
     }
     // The record: decision files from ada. release.md is open, asked of no one (so of the
@@ -2885,7 +2885,7 @@ export class RepoDomain {
           parent: null,
           children: null,
           schema: null,
-          viewer: { write: true, comment: true, triage: true },
+          viewer: { admin: true, write: true, comment: true, triage: true },
         });
       }
       return json({
@@ -2921,7 +2921,7 @@ export class RepoDomain {
         parent: null,
         children: null,
         schema: null,
-        viewer: { write: true, comment: true, triage: true },
+        viewer: { admin: true, write: true, comment: true, triage: true },
       });
     }
     // The viewer's open decisions on a subject: none.

@@ -210,6 +210,39 @@ function textOf(bytes: Uint8Array): string | null {
   }
 }
 
+/**
+ * A text file's blob id and text on the default branch (S(mcp, code)), for a tool that rewrites it
+ * against what it read; a tool error when it can't be read, is over MAX_FILE, or isn't text.
+ */
+async function readText(
+  ctx: ToolContext,
+  repo: { readonly owner: string; readonly name: string },
+  path: string,
+  what: string,
+): Promise<{ readonly oid: string; readonly text: string } | ToolResult> {
+  const got: CodeStreamed | CodeFailed | Refused = await ctx.call(
+    "repo",
+    (token) =>
+      codeClient.stream(code(ctx, token), {
+        repo,
+        action: "blob",
+        params: { path },
+      }),
+    CODE_PURPOSE,
+  );
+  if ("refused" in got || !got.ok) return codeError(got, what);
+  const bytes =
+    got.body === null ? new Uint8Array(0) : await bytesOf(got.body, MAX_FILE);
+  const text = bytes === null ? null : textOf(bytes);
+  if (text === null)
+    return toolResult(
+      true,
+      { error: path + " isn't a text file" },
+      what + ": " + path + " isn't a text file",
+    );
+  return { oid: got.oid, text };
+}
+
 const readFile: Tool = {
   name: "read_file",
   title: "Read a file",
@@ -639,4 +672,13 @@ const search: Tool = {
   },
 };
 
-export { compare, listTree, log, pullFiles, readFile, search };
+export {
+  CODE_PURPOSE,
+  compare,
+  listTree,
+  log,
+  pullFiles,
+  readFile,
+  readText,
+  search,
+};

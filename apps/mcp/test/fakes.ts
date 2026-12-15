@@ -84,7 +84,12 @@ function sentOf(
 
 function respond(answer: Answer): Response {
   return new Response(
-    answer.body === null ? null : JSON.stringify(answer.body),
+    // Bytes are sent as they are (a blob's text); anything else as JSON.
+    answer.body === null
+      ? null
+      : answer.body instanceof Uint8Array
+        ? answer.body
+        : JSON.stringify(answer.body),
     {
       status: answer.status,
       headers: { "Content-Type": "application/json", ...answer.headers },

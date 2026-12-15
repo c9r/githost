@@ -2960,11 +2960,17 @@ describe("record: an issue file's parent and children", () => {
     });
     expect(out.epic.parent).toBeNull();
     expect(out.epic.viewer).toEqual({
+      admin: false,
       write: false,
       comment: false,
       triage: false,
     });
-    expect(out.a.viewer).toEqual({ write: true, comment: true, triage: true });
+    expect(out.a.viewer).toEqual({
+      admin: false,
+      write: true,
+      comment: true,
+      triage: true,
+    });
     expect(
       out.epic.children?.items.map((c) => [c.path, c.state, c.column]),
     ).toEqual([

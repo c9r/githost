@@ -33,7 +33,7 @@ import type { User } from "../../../../lib/collab";
 import { onRepo, people } from "../../../../lib/repo/collab";
 import { decisionPageOf, decisionPeople } from "../../../../lib/repo/decision";
 import { repoPage } from "../../../../lib/repo/page";
-import { withDecided, withFeedback, withFor } from "../../../../lib/record-text/front-matter";
+import { withDecided, withFeedback, withFor } from "@githost/lib/front-matter";
 // The file with its answer, undefined when it isn't a decision file, or UNLISTED when the file
 // (newer than the index) doesn't list the answer.
 const UNLISTED = Symbol("unlisted");
