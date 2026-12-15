@@ -24,6 +24,8 @@ import * as CiSql from "../src/ci/ci-sql.ts";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as RefsSql from "../src/refs/refs-sql.ts";
+import * as MergeSql from "../src/merge/merge-sql.ts";
 import { MAX_REQUESTED } from "../src/pulls/pulls.ts";
 import { CI_FIXTURES } from "./fixtures/ci.ts";
 import { CI_RUN_FIXTURES, CI_RUNS_WORLD } from "./fixtures/ci-runs.ts";
@@ -1306,6 +1308,68 @@ describe("decisions over HTTP", () => {
     ]);
   });
 
+  it("takes a review decision only from a credential that may write pull requests, as a review is", async () => {
+    const { stub, repoId } = await repo(
+      "public",
+      fakes(new Map([[MEMBER, "write"]])),
+    );
+    await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const requested = await call(
+      stub,
+      OWNER,
+      "POST",
+      "/pulls/1/requested_reviewers",
+      { reviewers: [MEMBER] },
+    );
+    expect(requested.status).toBe(200);
+    const mine = await call(stub, MEMBER, "GET", "/decisions?for=me");
+    const id = String(
+      (mine.body as { items: readonly { id: number }[] }).items[0]?.id,
+    );
+    const act = async (
+      scopes: Readonly<Record<string, "read" | "write">>,
+      body: unknown,
+    ): Promise<number> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          ...user(MEMBER),
+          token: {
+            id: "t",
+            scopes,
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            agentsOrg: null,
+          },
+        },
+      });
+      const res = await stub.fetch("https://repo/decisions/" + id, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + seal,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+      await res.text();
+      return res.status;
+    };
+    const issues = { issues: "write" } as const;
+    expect(await act(issues, { action: "approve" })).toBe(403);
+    expect(await act(issues, { action: "feedback", note: "Split it." })).toBe(
+      403,
+    );
+    const pulls = { pull_requests: "write" } as const;
+    expect(await act(pulls, { action: "approve" })).toBe(200);
+  });
+
   it("asks a requested reviewer, lists it for them, takes their approval as the review, and reads it anonymously", async () => {
     const { stub, repoId } = await repo(
       "public",
@@ -1631,5 +1695,246 @@ describe("merge routes for someone who can't read", () => {
     ).toMatchObject({
       message: "pull request 999 not found",
     });
+  });
+});
+
+describe("a pull's new base", () => {
+  const S = "5".repeat(40);
+  const M = "6".repeat(40);
+  const ZERO = "0".repeat(40);
+
+  interface Stack {
+    readonly stub: DurableObjectStub<RepoDomain>;
+    readonly repoId: number;
+    /** Move (or create, or delete) a branch as a push does, the kept tips included. */
+    readonly push: (
+      branch: string,
+      old: string,
+      to: string,
+      forced?: boolean,
+    ) => Promise<void>;
+    readonly sql: <T>(
+      fn: (sql: DurableObjectState["storage"]["sql"]) => T,
+    ) => Promise<T>;
+    /** OWNER gives pull 2 the base `ref`; answers the status, and its one review's state after. */
+    readonly rebase: (
+      ref: string,
+    ) => Promise<{ status: number; review: string }>;
+  }
+
+  /**
+   * main at A; pull 1 from feature/one (at S) into main; pull 2 from feature/two (at B) stacked on
+   * feature/one, approved by MEMBER. main's rule asks for a review and keeps approvals, unless `rule`.
+   */
+  async function stack(
+    over: { readonly scope?: readonly string[] } = {},
+  ): Promise<Stack> {
+    const f = fakes(
+      new Map([[MEMBER, "write"]]),
+      new Map(),
+      over.scope === undefined ? new Map() : new Map([[MEMBER, over.scope]]),
+    );
+    const { stub, repoId } = await repo("public", f);
+    const sql: Stack["sql"] = (fn) =>
+      runInDurableObject(stub, (_i: RepoDomain, state: DurableObjectState) =>
+        fn(state.storage.sql),
+      );
+    const push: Stack["push"] = (branch, old, to, forced = false) =>
+      sql((db) => {
+        const [r] = RefsSql.apply(
+          db,
+          [{ name: "refs/heads/" + branch, old, new: to, forced }],
+          {
+            act: actOf(OWNER, null, { login: "u11" }),
+            reason: "push",
+            session: null,
+            chain: [],
+            login: "u11",
+          },
+          Date.now(),
+          true,
+        );
+        expect(r?.ok).toBe(true);
+      });
+    await push("main", ZERO, A);
+    await push("feature/one", ZERO, S);
+    await push("feature/two", ZERO, B);
+    await sql((db) => {
+      ProtectionSql.put(
+        db,
+        "main",
+        {
+          ...Protection.MIGRATED,
+          reviews: {
+            count: 1,
+            dismissStale: false,
+            lastPush: false,
+            codeOwners: false,
+          },
+        },
+        OWNER,
+        Date.now(),
+      );
+    });
+    for (const [head, oid, base, at] of [
+      ["feature/one", S, "main", A],
+      ["feature/two", B, "feature/one", S],
+    ] as const)
+      expect(
+        (
+          await call(stub, OWNER, "POST", "/pulls", {
+            title: head,
+            head: { ref: head, oid, repoId },
+            base: { ref: base, oid: at, repoId },
+          })
+        ).status,
+      ).toBe(201);
+    expect(
+      (
+        await call(stub, MEMBER, "POST", "/pulls/2/reviews", {
+          event: "APPROVE",
+        })
+      ).status,
+    ).toBe(201);
+    return {
+      stub,
+      repoId,
+      push,
+      sql,
+      rebase: async (ref) => {
+        const { status } = await call(stub, OWNER, "PATCH", "/pulls/2", {
+          base: { ref, oid: A, repoId },
+        });
+        const review = await sql(
+          (db) => PullsSql.selectVerdicts(db, 2)[0]?.state ?? "none",
+        );
+        return { status, review };
+      },
+    };
+  }
+
+  /** Pull 1 merged into main at its head, and main at the merge. */
+  async function landOne(s: Stack): Promise<void> {
+    await s.sql((db) => {
+      db.exec(
+        "UPDATE pulls SET merged_at = ?, merged_oid = ? WHERE number = 1",
+        Date.now(),
+        M,
+      );
+    });
+    await s.push("main", A, M);
+  }
+
+  it("dismisses an approval on a new base, even one the pull below merged into: it was given to another change", async () => {
+    const s = await stack();
+    await landOne(s);
+    expect(await s.rebase("main")).toEqual({
+      status: 200,
+      review: "DISMISSED",
+    });
+    const apart = await stack();
+    expect((await apart.rebase("main")).review).toBe("DISMISSED");
+  });
+
+  it("dismisses an approval when the old base was rewritten after it: what it dropped was never shown", async () => {
+    const s = await stack();
+    // The head may hold what feature/one held at the approval; feature/one no longer does.
+    await s.push("feature/one", S, "8".repeat(40), true);
+    await s.sql((db) => {
+      db.exec("UPDATE pulls SET head_oid = ? WHERE number = 1", "8".repeat(40));
+    });
+    await landOne(s);
+    expect((await s.rebase("main")).review).toBe("DISMISSED");
+  });
+
+  it("dismisses an approval when the new base was rewritten after the lower pull landed there", async () => {
+    const s = await stack();
+    await landOne(s);
+    await s.push("main", M, A, true);
+    expect((await s.rebase("main")).review).toBe("DISMISSED");
+  });
+
+  it("dismisses an approval by someone held to other branches, and one whose branches aren't known", async () => {
+    const held = await stack({ scope: ["feature/*"] });
+    await landOne(held);
+    expect((await held.rebase("main")).review).toBe("DISMISSED");
+    const again = await call(held.stub, MEMBER, "POST", "/pulls/2/reviews", {
+      event: "APPROVE",
+    });
+    expect(again.status).toBe(403);
+  });
+
+  it("changes nothing for the base it has, and keeps a change request whatever the base", async () => {
+    const s = await stack();
+    expect((await s.rebase("feature/one")).review).toBe("APPROVED");
+    expect(
+      (
+        await call(s.stub, MEMBER, "POST", "/pulls/2/reviews", {
+          event: "REQUEST_CHANGES",
+          body: "Not yet.",
+        })
+      ).status,
+    ).toBe(201);
+    expect((await s.rebase("main")).review).toBe("CHANGES_REQUESTED");
+  });
+
+  it("restores neither an approval a new base ended, nor one dismissed before it, nor the base itself", async () => {
+    const s = await stack();
+    const restore = (thingId: string, version: number) =>
+      call(s.stub, OWNER, "POST", "/pulls/versions/restore", {
+        thingId,
+        version,
+      });
+    await s.rebase("main");
+    expect((await restore("review/1", 1)).status).toBe(422);
+    expect((await restore("pull/2/base", 1)).status).toBe(422);
+    const t = await stack();
+    const dismissed = await call(
+      t.stub,
+      OWNER,
+      "PUT",
+      "/pulls/2/reviews/1/dismissals",
+      { message: "Wait." },
+    );
+    expect(dismissed.status).toBe(200);
+    await t.rebase("main");
+    expect(
+      (
+        await call(t.stub, OWNER, "POST", "/pulls/versions/restore", {
+          thingId: "review/1",
+          version: 1,
+        })
+      ).status,
+    ).toBe(422);
+  });
+
+  it("turns auto-merge off when someone other than its enabler changes the base", async () => {
+    for (const [enabler, stays] of [
+      [OWNER, true],
+      [MEMBER, false],
+    ] as const) {
+      const s = await stack();
+      await s.sql((db) => {
+        MergeSql.putAutoMerge(
+          db,
+          2,
+          {
+            method: "merge",
+            commitTitle: null,
+            commitMessage: null,
+            enabledBy: { accountId: enabler, ownerId: null },
+          },
+          actOf(enabler),
+          Date.now(),
+        );
+      });
+      // The base it has is no change: it stays either way.
+      await s.rebase("feature/one");
+      const same = await s.sql((db) => MergeSql.selectAutoMerge(db, 2));
+      expect(same?.enabledBy.accountId).toBe(enabler);
+      await s.rebase("main");
+      const after = await s.sql((db) => MergeSql.selectAutoMerge(db, 2));
+      expect(after !== null).toBe(stays);
+    }
   });
 });
