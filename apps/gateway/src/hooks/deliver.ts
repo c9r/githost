@@ -94,13 +94,12 @@ export async function hooksConsumer(
         });
   }
   const queue = env.HookDeliveriesQueue;
-  if (queue !== undefined)
-    for (let i = 0; i < out.length; i += 100)
-      await queue.sendBatch(
-        out
-          .slice(i, i + 100)
-          .map((body) => ({ body, contentType: "json" as const })),
-      );
+  for (let i = 0; i < out.length; i += 100)
+    await queue.sendBatch(
+      out
+        .slice(i, i + 100)
+        .map((body) => ({ body, contentType: "json" as const })),
+    );
 }
 
 export interface PreparedDelivery {

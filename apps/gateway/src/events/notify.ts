@@ -118,7 +118,7 @@ export async function notifyConsumer(
   for (const m of all.slice(NOTIFY_EVENTS)) m.retry();
   const first = all.slice(0, NOTIFY_EVENTS);
   const deliver = env.NotifyDeliverQueue;
-  if (first.length === 0 || deliver === undefined) return;
+  if (first.length === 0) return;
   // Involvement (search/involve.ts): everyone the item involves, and the owners of the agents
   // among them (in the directory batch below), get the snapshot.
   const peopleOfMsg = (m: Message<NotifyBody>) =>
@@ -485,16 +485,12 @@ export async function notifyConsumer(
   for (const r of resumes) {
     const body = { ...r.m.body, resume_after: r.after };
     const n = byteSize(body);
-    if (
-      again !== undefined &&
-      next.length < SEND &&
-      bytes + n <= MAX_BATCH_BYTES
-    ) {
+    if (next.length < SEND && bytes + n <= MAX_BATCH_BYTES) {
       next.push(body);
       bytes += n;
     } else r.m.retry({ delaySeconds: 1 });
   }
-  if (again !== undefined && next.length > 0)
+  if (next.length > 0)
     await again.sendBatch(
       next.map((body) => ({ body, contentType: "json" as const })),
     );
@@ -590,8 +586,8 @@ export async function notifyAccount(
   const to = [...recipients]
     .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
     .slice(0, NOTICE_RECIPIENTS);
-  const deliver = to[0] === undefined ? undefined : env.NotifyDeliverQueue;
-  if (deliver === undefined) return;
+  if (to[0] === undefined) return;
+  const deliver = env.NotifyDeliverQueue;
   const body = (login: string): Delivery => ({
     login,
     event,

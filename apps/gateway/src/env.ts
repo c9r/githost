@@ -31,18 +31,18 @@ export interface Env {
   /** The directory (program projects/platform/notebooks/registry-design.md; src/directory/): accounts, repositories, sign-in. */
   accounts: D1Database;
   /** Queues (MODEL.md §5, src/events/queue.ts). Repo DOs produce to EVENTS; the router to the rest. */
-  EVENTS?: Queue<QueueBody>;
-  INDEX_QUEUE?: Queue<QueueBody>;
-  CI_QUEUE?: Queue<QueueBody>;
-  COLLAB_QUEUE?: Queue<QueueBody>;
+  EVENTS: Queue<QueueBody>;
+  INDEX_QUEUE: Queue<QueueBody>;
+  CI_QUEUE: Queue<QueueBody>;
+  COLLAB_QUEUE: Queue<QueueBody>;
   /** register.ts's `pushed` reactions (pushhooks/consumer.ts). */
-  PUSHED_QUEUE?: Queue<QueueBody>;
-  NOTIFY_QUEUE?: Queue<NotifyMessage>;
-  NotifyDeliverQueue?: Queue<unknown>;
+  PUSHED_QUEUE: Queue<QueueBody>;
+  NOTIFY_QUEUE: Queue<NotifyMessage>;
+  NotifyDeliverQueue: Queue<unknown>;
   /** An agent has a delivery waiting and isn't taking (events/wake.ts); the runner consumes it. */
-  WakeQueue?: Queue<unknown>;
-  HOOKS_QUEUE?: Queue<QueueBody>;
-  HookDeliveriesQueue?: Queue<unknown>;
+  WakeQueue: Queue<unknown>;
+  HOOKS_QUEUE: Queue<QueueBody>;
+  HookDeliveriesQueue: Queue<unknown>;
   /** Webhook retry delays in seconds, comma-separated (default 60,300,1800,7200,21600). */
   HOOK_BACKOFF?: string;
   /** `allow`: the image proxy may fetch from loopback and private addresses (imageproxy.ts; tests' fixture servers). Off by default. */
