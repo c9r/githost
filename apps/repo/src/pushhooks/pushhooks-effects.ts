@@ -244,6 +244,7 @@ function applyEffect(
         act: byHook(writer.act, m),
         role: writer.role,
         relation: "none",
+        refs: null,
       }),
       {
         number: n,

@@ -389,6 +389,7 @@ What's missing, and meant to come:
   comments, releases, builds, checks and the rest) sets off no hook.
 - **An issue that's a file in the repository sets off no `issues` hook.** Use a `pushed` hook with its
   path.
+- **An issue closed by a commit or a merge reaches only `issues` hooks that say `from: "anyone"`.**
 - **What they can do is refuse, notify and comment.** Starting an agent, opening or moving an issue,
   requesting a review, starting a CI run, effects that land only with the push (`$.stage`) and
   rewriting a push aren't there.

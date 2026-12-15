@@ -207,6 +207,7 @@ function owner(): CanAnswer {
     },
     pushes: true,
     bypass: null,
+    refs: [],
     paths: pathGate([]),
   };
 }

@@ -272,6 +272,7 @@ const acting = (accountId: number): Issues.Acting => ({
   actor: { accountId, ownerId: null },
   role: accountId === STRANGER ? "read" : "write",
   relation: "none",
+  refs: null,
 });
 
 /** `by`, with `role` here. */

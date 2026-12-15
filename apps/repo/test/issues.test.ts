@@ -567,6 +567,7 @@ describe("actingOf", () => {
         subject: subject(accountId),
         pushes: true,
         bypass: null,
+        refs: [],
         paths: pathGate([]),
       });
       return [
@@ -593,6 +594,7 @@ describe("actingOf", () => {
           },
           pushes: true,
           bypass: null,
+          refs: [],
           paths: pathGate([]),
         });
         return "let through";
