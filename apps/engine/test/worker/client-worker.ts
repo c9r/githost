@@ -11,6 +11,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { engineDomain, engineService } from "../../src/engine-client.ts";
 import type {
+  AdoptRequest,
   CodeRequest,
   ConcatRequest,
   DeleteRequest,
@@ -74,6 +75,10 @@ export default {
           if (r.kind === "json") return Response.json(r);
           return new Response(r.body, { headers: { "x-oid": r.oid } });
         }
+        case "adopt":
+          return Response.json(
+            await engineDomain.adopt(domain, head as AdoptRequest),
+          );
         case "importPack":
           return Response.json(
             await engineDomain.importPack(domain, head as ImportRequest),
