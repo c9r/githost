@@ -171,6 +171,19 @@ async function editRepo(
   if (edit.defaultBranch !== undefined && edit.defaultBranch.length === 0)
     return invalid("default_branch", "Empty default branch");
   const { context } = access;
+  // The default branch is a branch that exists, by its short name (main's v3 PATCH), whoever edits:
+  // the web front checks it too, but api's and mcp's callers reach here directly.
+  if (
+    edit.defaultBranch !== undefined &&
+    edit.defaultBranch !== context.entity.defaultBranch &&
+    (edit.defaultBranch.startsWith("refs/") ||
+      RefsSql.select(context.sql, "refs/heads/" + edit.defaultBranch) ===
+        undefined)
+  )
+    return invalid(
+      "default_branch",
+      `${edit.defaultBranch} is not a branch of this repository`,
+    );
   // A fork reads its parent's packs, so it shows them to whoever can read it: it keeps the
   // visibility it was made with, its parent's, as on GitHub (forks.md, "Visibility").
   if (
@@ -241,6 +254,9 @@ async function removeRepo(
 ): Promise<void> {
   const { subject, act } = await can(access, "members:admin");
   const { context } = access;
+  // The acceptance battery's repositories stay, as on main: the battery writes there.
+  if (context.entity.ownerId === ACCEPTANCE_ORG_ID)
+    return invalid("repository", "acceptance repositories can't be deleted");
   context.storage.transactionSync(() => {
     const current = liveRow(context);
     const lastSeq = RecordEvent.event(
