@@ -26,7 +26,7 @@ async function postVerify(
   request: Request,
 ): Promise<Response> {
   const credential = credentialOf(access);
-  const body = CredentialOps.parseVerifyBody(
+  const body = CredentialOps.parseAccountVerifyBody(
     await AccountOps.readJson(request),
   );
   return AccountOps.json(
