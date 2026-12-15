@@ -4,6 +4,7 @@ import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/agents/0001-initial.sql";
 import migration0002 from "../../migrations/agents/0002-owned.sql";
 import migration0003 from "../../migrations/agents/0003-tree.sql";
+import migration0004 from "../../migrations/agents/0004-revoked.sql";
 import * as Agents from "./agents.ts";
 
 /** The agents aspect's migrations, spread into the Domain's list. Append only. */
@@ -11,6 +12,7 @@ const agentsMigrations: readonly Migration[] = [
   { aspect: "agents", version: 1, name: "initial", sql: migration0001 },
   { aspect: "agents", version: 2, name: "owned", sql: migration0002 },
   { aspect: "agents", version: 3, name: "tree", sql: migration0003 },
+  { aspect: "agents", version: 4, name: "revoked", sql: migration0004 },
 ];
 
 const OWNED_COLUMNS =
@@ -57,7 +59,7 @@ function selectLiveByName(sql: SqlStorage, name: string): Owned | undefined {
     .exec<OwnedRow>(
       "SELECT " +
         OWNED_COLUMNS +
-        " FROM OwnedAgent WHERE nameLc = ? AND revokedAt IS NULL",
+        " FROM OwnedAgent WHERE nameLc = ? AND retiredAt IS NULL",
       name.toLowerCase(),
     )
     .toArray()[0];
@@ -124,7 +126,7 @@ function pageOwned(
     .exec<OwnedRow>(
       "SELECT " +
         OWNED_COLUMNS +
-        " FROM OwnedAgent WHERE revokedAt IS NULL AND made = 1 AND nameLc > ? " +
+        " FROM OwnedAgent WHERE retiredAt IS NULL AND made = 1 AND nameLc > ? " +
         "ORDER BY nameLc LIMIT ?",
       (after ?? "").toLowerCase(),
       limit + 1,
@@ -250,12 +252,43 @@ function insertTree(sql: SqlStorage, accountId: number, tree: Tree): Tree {
   return { creatorId: row.creatorId, chain: decodeChain(row.chain) };
 }
 
+/**
+ * The owner's listing marks its agent revoked (`at`, the agent's clock) or live again (null), when
+ * `at` is newer than the last mark it had: a late, older mark changes nothing. Whether it applied;
+ * undefined when the owner has no such made agent.
+ */
+function markRevoked(
+  sql: SqlStorage,
+  accountId: number,
+  revoked: boolean,
+  at: number,
+): boolean | undefined {
+  const row = sql
+    .exec<{ markedAt: number }>(
+      "SELECT markedAt FROM OwnedAgent WHERE accountId = ? AND made = 1 AND retiredAt IS NULL",
+      accountId,
+    )
+    .toArray()[0];
+  if (row === undefined) return undefined;
+  if (at <= row.markedAt) return false;
+  sql
+    .exec(
+      "UPDATE OwnedAgent SET revokedAt = ?, markedAt = ? WHERE accountId = ? RETURNING accountId",
+      revoked ? at : null,
+      at,
+      accountId,
+    )
+    .one();
+  return true;
+}
+
 export type { Owned, Tree };
 export {
   agentsMigrations as migrations,
   insertOwned,
   insertTree,
   markMade,
+  markRevoked,
   pageOwned,
   selectGrant,
   selectLiveByName,

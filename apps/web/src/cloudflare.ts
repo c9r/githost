@@ -36,6 +36,8 @@ export interface Env {
   readonly directory: D1Like;
   /** The facts D1 (repo's): repositories' public facts, read only. */
   readonly facts: D1Like;
+  /** git's service: the entry hands it git's smart HTTP paths, unchanged (src/entry/worker.ts). */
+  readonly GitService: Service;
   /** Strangers' page views and cookies that don't verify, by address (config/resources.ts). */
   readonly AnonLimiter: RateLimit;
   /** The static assets; the runtime serves them before the Worker runs, and no code calls it. */

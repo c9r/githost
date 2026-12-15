@@ -118,8 +118,8 @@ function build(spec: WorkerSpec, mode: Mode, instance?: string): Built {
   };
 }
 
-/** An instance as selfhost renders one: names prefixed, images pinned (so no Docker), hooks set. */
-function instanceFile(hooks: boolean): string {
+/** An instance as selfhost renders one: names prefixed, images pinned (so no Docker). */
+function instanceFile(): string {
   const workers: Partial<Record<Role, WorkerInstance>> = {};
   for (const w of WORKERS) {
     const r: WorkerResources = RESOURCES[w.role]("production");
@@ -139,7 +139,7 @@ function instanceFile(hooks: boolean): string {
         })),
       },
       vars: {},
-      ...(w.role === "router" ? { host: "git.example.com" } : {}),
+      ...(w.role === "web" ? { host: "git.example.com" } : {}),
       ...(w.role === "mcp" ? { host: "mcp.example.com" } : {}),
     };
   }
@@ -149,7 +149,6 @@ function instanceFile(hooks: boolean): string {
     host: "git.example.com",
     vars: {},
     withWeb: true,
-    hooks,
     resources: {
       d1: [],
       r2: [],
@@ -161,7 +160,7 @@ function instanceFile(hooks: boolean): string {
     },
     workers,
   };
-  const path = join(scratch, `instance-${hooks ? "hooks" : "nohooks"}.json`);
+  const path = join(scratch, "instance.json");
   writeFileSync(path, JSON.stringify(instance));
   return path;
 }
@@ -170,7 +169,6 @@ interface Case {
   readonly label: string;
   readonly mode: Mode;
   readonly instance: string | undefined;
-  readonly hooks: boolean;
   readonly prefix: string;
 }
 
@@ -179,21 +177,12 @@ const CASES: readonly Case[] = [
     label: "local",
     mode: "local",
     instance: undefined,
-    hooks: true,
     prefix: "githost",
   },
   {
     label: "an instance",
     mode: "production",
-    instance: instanceFile(true),
-    hooks: true,
-    prefix: "t1",
-  },
-  {
-    label: "an instance with hooks off",
-    mode: "production",
-    instance: instanceFile(false),
-    hooks: false,
+    instance: instanceFile(),
     prefix: "t1",
   },
 ];
@@ -322,8 +311,8 @@ for (const c of CASES) {
         }
         strictEqual(
           b.env.HookLoader?.type === "worker-loader",
-          spec.role === "hooks" && c.hooks,
-          "HookLoader is bound in the hooks Worker exactly when hooks are on",
+          spec.role === "hooks",
+          "HookLoader is bound in the hooks Worker, and only there",
         );
       });
 
@@ -561,7 +550,7 @@ void it("config reaches only data: an app's resources.ts, route table and CONFIG
 
 void it("an instance can't set MCP_ORIGIN for one Worker, nor leave mcp without a host", () => {
   const instance = (vars: Record<string, string>, host?: string): Instance => {
-    const base = readInstance({ GITHOST_INSTANCE: instanceFile(true) });
+    const base = readInstance({ GITHOST_INSTANCE: instanceFile() });
     const auth = base?.workers?.auth;
     const mcp = base?.workers?.mcp;
     ok(base !== undefined && auth !== undefined && mcp !== undefined);
@@ -596,7 +585,7 @@ void it("an instance can't set MCP_ORIGIN for one Worker, nor leave mcp without 
 
 void it("a cycle is found, naming the Workers along it", () => {
   const g = new Map<Role, Set<Role>>([
-    ["router", new Set<Role>(["git"])],
+    ["web", new Set<Role>(["git"])],
     ["git", new Set<Role>(["repo"])],
     ["repo", new Set<Role>(["auth"])],
     ["auth", new Set<Role>(["repo"])],

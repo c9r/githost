@@ -21,6 +21,7 @@ import {
   openIssue,
   updateIssue,
 } from "./issue-tools.ts";
+import { cancelMerge, mergePullRequest } from "./merge-tools.ts";
 import {
   openPullRequest,
   pullRequest,
@@ -29,6 +30,17 @@ import {
 } from "./pull-tools.ts";
 import { repos } from "./repos-tool.ts";
 import { reportUsage, whoami } from "./session-tools.ts";
+import {
+  agent,
+  agents,
+  budget,
+  fund,
+  renewAgent,
+  setGoal,
+  startAgent,
+  stopAgent,
+  transcript,
+} from "./supervisor-tools.ts";
 import type { Tool } from "./tool.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
@@ -45,6 +57,8 @@ const AGENT_TOOLS: readonly Tool[] = [
   openPullRequest,
   updatePullRequest,
   reviewPullRequest,
+  mergePullRequest,
+  cancelMerge,
   watches,
   notifications,
   readNotification,
@@ -55,8 +69,21 @@ const AGENT_TOOLS: readonly Tool[] = [
   reportUsage,
 ];
 
-/** A supervisor's tools (the gateway's supervise.ts): none until auth's client for them lands. */
-const SUPERVISOR_TOOLS: readonly Tool[] = [];
+/**
+ * A supervisor's tools, in the gateway's SUPERVISOR_TOOLS order (supervise.ts). retire_agent waits
+ * for the Account's POST /retire to take a front's claim.
+ */
+const SUPERVISOR_TOOLS: readonly Tool[] = [
+  startAgent,
+  agents,
+  agent,
+  setGoal,
+  stopAgent,
+  renewAgent,
+  transcript,
+  budget,
+  fund,
+];
 
 /** What a person's own connection sees, in the gateway's CONNECTOR_TOOLS order. */
 const CONNECTOR_TOOLS: readonly Tool[] = [repos];

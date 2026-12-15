@@ -40,6 +40,10 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.anAgentPostsAStatus,
     call: (a) => CiClient.createStatus(a, R, HEAD, F.anAgentPostsAStatus.body),
   },
+  anyoneReadsCommitStates: {
+    f: F.anyoneReadsCommitStates,
+    call: (a) => CiClient.commitStates(a, R, [HEAD]),
+  },
   anyoneReadsTheCombinedStatus: {
     f: F.anyoneReadsTheCombinedStatus,
     call: (a) => CiClient.combinedStatus(a, R, HEAD),

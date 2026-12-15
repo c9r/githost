@@ -3,13 +3,12 @@
 // take a raw bearer (an account's credential, which auth's verify turns into a seal, or the
 // acceptance interface's ACCEPTANCE_TOKEN, which api checks itself) and turn it into service
 // claims. config's `limits.subrequests` for api is the most of these (resources.ts).
-import { maxSubrequests, raw, type Route } from "@githost/lib/route-table";
-
-/**
- * The most pages of the ref log one acceptance log request reads (each repo's LOG_LIMIT_MAX,
- * 1,000, updates). Here, not in acceptance.ts, so the table config reads has no runtime imports.
- */
-export const LOG_PAGES = 5;
+import {
+  anonymous,
+  maxSubrequests,
+  raw,
+  type Route,
+} from "@githost/lib/route-table";
 
 /**
  * An authenticated caller's fixed calls before its route's own: the limiter (two when a cached seal
@@ -41,9 +40,9 @@ const ACCEPTANCE_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/acceptance/repos/:name/log",
     accepts: [raw],
-    subrequests: 1 + LOG_PAGES + 1,
+    subrequests: 2,
     summary:
-      "ACCEPTANCE_TOKEN, then the repository by name (1), the ref log oldest first in pages of 1,000 (≤LOG_PAGES; longer is refused whole) and the updates' agents named in one directory batch (≤1). 200 [{agent, ref, old, new}]; 404 not found.",
+      "ACCEPTANCE_TOKEN, then the repository by name, one directory query (1), and repo's GET /log?format=acceptance (1), streamed through whatever its length: repo names each update's agent. 200 [{agent, ref, old, new}]; 404 not found.",
   },
 ];
 
@@ -68,11 +67,127 @@ const ADMIN_ROUTES: readonly Route[] = [
   },
 ];
 
-const API_ROUTES: readonly Route[] = [...ACCEPTANCE_ROUTES, ...ADMIN_ROUTES];
+/**
+ * REST v3's reads. Each bound is the caller's (CALLER_CALLS) plus the @githost/rest function's own
+ * (its BOUNDS, repeated here as numbers: config reads this table, and must not reach rest's runtime
+ * code; test/routes.test.ts checks each against rest's BOUNDS). An anonymous caller makes one
+ * limiter call instead of the caller's three; signing S(api, reads) is local.
+ */
+const REST_ROUTES: readonly Route[] = [
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/users/:username",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "A person, an organization (as anyone sees it) or an owned agent (`owner/name`, its tree included): rest getUser (≤5).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/users/:username/repos",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The account's repositories the caller reaches, by name, Link-paged: rest userRepos (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/repos",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The repositories the caller reads, from repo's merged reads, Link-paged; [] for anonymous: rest accountRepos (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/orgs",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary: "The caller's organizations, Link-paged: rest userOrgs (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "An organization, with the caller's standing in it: rest getOrg (≤4).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/repos",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The organization's repositories the caller reaches, Link-paged: rest orgRepos (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/members",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "The organization's members (`?role=all|admin|member`), Link-paged: rest orgMembers (≤4).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/teams",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary: "The organization's teams, Link-paged: rest orgTeams (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The repository with the caller's permissions, ETag from its version (304 for If-None-Match); 301 to /repositories/:id for an old name: rest getRepo (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repositories/:id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The repository by id (where a moved repository's 301 points), ETag as by name: rest getRepoById (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{title, head, base, body?, draft?, maintainer_can_modify?}: a pull request from a branch of the repository, opened by the Repo object on the caller's seal: rest createPull (≤3). 201 with Location; 401 for anonymous; 422 invalid or a fork's head.",
+  },
+];
+
+const API_ROUTES: readonly Route[] = [
+  ...ACCEPTANCE_ROUTES,
+  ...ADMIN_ROUTES,
+  ...REST_ROUTES,
+];
 
 /** api's `limits.subrequests`: its worst route. */
 function apiMaxSubrequests(): number {
   return maxSubrequests(API_ROUTES, []);
 }
 
-export { ACCEPTANCE_ROUTES, ADMIN_ROUTES, API_ROUTES, apiMaxSubrequests };
+export {
+  ACCEPTANCE_ROUTES,
+  ADMIN_ROUTES,
+  API_ROUTES,
+  REST_ROUTES,
+  apiMaxSubrequests,
+};

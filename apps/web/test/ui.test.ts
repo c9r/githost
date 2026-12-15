@@ -22,6 +22,7 @@ import { makeKeys } from "../../../config/keys.ts";
 import { MOVED, docsHref, movedTo } from "../src/lib/docs/sections.ts";
 import { startWorkers } from "../../../scripts/workers.ts";
 import { SESSION, TOKEN, mockAuth } from "./mock/auth-worker.ts";
+import { mockRepo, seedDirectory } from "./mock/repo-worker.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -101,6 +102,7 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/connect?error=invalid_client", "Can't connect this app"],
   ["/settings/connections", "Connections"],
   ["/settings/sign-in", "Sign-in methods"],
+  ["/settings/profile", "Profile"],
   ["/settings/instance/sign-in?claimed=1", "Instance sign-in"],
   ["/", "Home"],
   ["/repos", "Repositories"],
@@ -122,7 +124,15 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   // A folder is the repository's page, as its front page is: its name is the h1.
   ["/acceptance/atlas/tree?ref=refs/heads/main", "atlas"],
   ["/acceptance/atlas/tree?ref=refs/heads/main&path=src", "atlas"],
-  ["/acceptance/atlas/blob?ref=refs/heads/main&path=README.md", "README.md"],
+  // A Markdown file opens on its preview, whose own h1 titles the page; &plain=1 is its code.
+  ["/acceptance/atlas/blob?ref=refs/heads/main&path=README.md", "atlas"],
+  [
+    "/acceptance/atlas/blob?ref=refs/heads/main&path=README.md&plain=1",
+    "README.md",
+  ],
+  ["/acceptance/atlas/blame?ref=refs/heads/main&path=README.md", "README.md"],
+  ["/acceptance/atlas/branches", "Branches"],
+  ["/acceptance/atlas/tags", "Tags"],
   ["/acceptance/atlas/pulls", "Pull requests"],
   ["/acceptance/atlas/pulls?state=all", "Pull requests"],
   ["/acceptance/atlas/pull/3", "Quote-aware CSV parsing"],
@@ -185,12 +195,14 @@ before(async () => {
     workers: [
       { dir: app, text: { SERVICE_KEYS: makeKeys().service.web ?? "" } },
       mockAuth(SIGN_IN),
+      mockRepo(),
     ],
     port: 0,
     persist: join(state, "workers"),
     onLog: (l) => (out += `${l}\n`),
   });
   base = (await server.ready).origin;
+  await seedDirectory(server);
   const deadline = Date.now() + 60_000;
   for (;;) {
     try {
@@ -447,6 +459,145 @@ void describe("server rendering", () => {
       end.headers.get("location") ?? "",
       /done=The\+connection\+is\+ended/,
     );
+  });
+
+  void test("a commit links the pull request it landed in", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/commit/${"a1".repeat(20)}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(
+      page,
+      /Merged in <a href="\/acceptance\/atlas\/pull\/3"[^>]*>#3<\/a>/,
+    );
+  });
+
+  void test("Branches shows the open pull request from each branch", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/branches`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(page, /href="\/acceptance\/atlas\/pull\/3"[^>]*>#3/);
+  });
+
+  void test("Pull requests lists repo's pulls, naming their people from the directory", async () => {
+    const get = async (q: string) =>
+      (
+        await fetch(`${base}/acceptance/atlas/pulls${q}`, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+    const open = await get("");
+    // Both states' counts come with the page; an agent author reads as owner/name, for its owner.
+    assert.match(open, /href="\/acceptance\/atlas\/pull\/3"/);
+    assert.match(open, /href="\/acceptance\/atlas\/pull\/2"/);
+    assert.doesNotMatch(open, /href="\/acceptance\/atlas\/pull\/1"/);
+    assert.match(open, /ada\/builder-1/);
+    const closed = await get("?state=closed");
+    assert.match(closed, /href="\/acceptance\/atlas\/pull\/1"/);
+    assert.match(closed, /merged/);
+  });
+
+  void test("Issues lists repo's issues, filtered by a label or a person the directory names", async () => {
+    const get = async (q: string) =>
+      (
+        await fetch(`${base}/acceptance/atlas/issues${q}`, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+    const open = await get("");
+    assert.match(open, /href="\/acceptance\/atlas\/issues\/5"/);
+    assert.doesNotMatch(open, /href="\/acceptance\/atlas\/issues\/4"/);
+    // The label menu lists repo's labels, and the milestone menu its milestones.
+    assert.match(open, /v1\.0/);
+    assert.match(open, /label=docs/);
+    const closed = await get("?state=closed");
+    assert.match(closed, /href="\/acceptance\/atlas\/issues\/4"/);
+    const byAgent = await get("?assignee=ada%2Fbuilder-1");
+    assert.match(byAgent, /href="\/acceptance\/atlas\/issues\/5"/);
+    const byNoOne = await get("?assignee=nobody-here");
+    assert.doesNotMatch(byNoOne, /href="\/acceptance\/atlas\/issues\/5"/);
+  });
+
+  void test("a ref picker past its first 100 branches says so, and links them all", async () => {
+    const page = await (
+      await fetch(
+        `${base}/acceptance/atlas/blob?ref=refs/heads/main&path=README.md`,
+        {
+          headers: { cookie: `githost_session=${SESSION}` },
+        },
+      )
+    ).text();
+    assert.match(
+      page,
+      /The first 100 branches · <a href="\/acceptance\/atlas\/branches"[^>]*>View all branches<\/a>/,
+    );
+    assert.doesNotMatch(page, /The first \d+ tags/);
+  });
+
+  void test("raw files and archives download next to the pages, as bytes that set no cookie", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const raw = await fetch(
+      `${base}/acceptance/atlas/raw?ref=refs%2Fheads%2Fmain&path=README.md`,
+      { headers: { cookie }, redirect: "manual" },
+    );
+    assert.equal(raw.status, 200);
+    assert.match(raw.headers.get("content-type") ?? "", /^text\/plain/);
+    assert.equal(raw.headers.get("content-security-policy") !== null, true);
+    assert.equal(raw.headers.get("set-cookie"), null);
+    assert.match(await raw.text(), /^# atlas/);
+    const missing = await fetch(
+      `${base}/acceptance/atlas/raw?ref=refs%2Fheads%2Fmain&path=nope.txt`,
+      { headers: { cookie }, redirect: "manual" },
+    );
+    assert.equal(missing.status, 404);
+    assert.equal(await missing.text(), "404: Not Found\n");
+    const zip = await fetch(
+      `${base}/acceptance/atlas/archive/refs/heads/main.zip`,
+      {
+        headers: { cookie },
+        redirect: "manual",
+      },
+    );
+    assert.equal(zip.status, 200);
+    assert.equal(zip.headers.get("content-type"), "application/zip");
+    assert.match(
+      zip.headers.get("content-disposition") ?? "",
+      // An acceptance repository's archive is `<name>-<ref>`, as the gateway named it.
+      /^attachment; filename=atlas-main\.zip$/,
+    );
+    assert.equal(zip.headers.get("set-cookie"), null);
+    await zip.arrayBuffer();
+  });
+
+  void test("the profile reads and writes the viewer's own Account on auth", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const page = await (
+      await fetch(`${base}/settings/profile`, { headers: { cookie } })
+    ).text();
+    assert.match(page, /Ada Lovelace/);
+    assert.match(page, />Administrator</);
+    assert.match(page, /Writes the first programs\./);
+    const save = (bio: string) =>
+      fetch(`${base}/settings/profile`, {
+        method: "POST",
+        body: new URLSearchParams({ name: "Ada", bio }),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const saved = await save("Counts things.");
+    assert.equal(saved.status, 303);
+    assert.match(saved.headers.get("location") ?? "", /done=Your\+profile/);
+    // auth's refusal of a bio past its bound comes back as the page's flash, not an error page.
+    const refused = await save("x".repeat(161));
+    assert.equal(refused.status, 303);
+    assert.match(refused.headers.get("location") ?? "", /failed=Not\+saved/);
   });
 
   void test("the sign-in settings read auth: linked identities, and the instance's settings for an administrator", async () => {

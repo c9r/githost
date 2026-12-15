@@ -5,6 +5,7 @@
 // ≤ 4 sources or splits into ≤ 4 grandchildren. The cursor is compound (one position per source)
 // and opaque to the reader; one outside the window answers 410 `cursor-gone`.
 
+import type * as DirectoryRead from "@githost/directory/read";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import type * as Directory from "../tenant/directory/directory.ts";
 import type * as Feed from "../tenant/feed/feed.ts";
@@ -47,10 +48,16 @@ interface ReviewsAnswer {
   readonly cursor: string | null;
 }
 
+/**
+ * Newest first a page at a time (`cursor`), or the tail (`after`, from an answer's `tail`): what
+ * arrived since, oldest first, waiting up to `wait` seconds for something when nothing has.
+ */
 interface EventsQuery {
   readonly cursor: string | null;
   readonly limit: number;
-  /** Seconds to wait for a new event when there's none past the cursor (0 to MAX_WAIT_S). */
+  /** The tail's position; when set, `cursor` is unused. */
+  readonly after: string | null;
+  /** The tail only: seconds to wait when nothing's new (0 to MAX_WAIT_S). */
   readonly wait: number;
 }
 
@@ -61,8 +68,13 @@ interface MergedEvent extends Feed.Item {
 
 interface EventsAnswer {
   readonly events: readonly MergedEvent[];
-  /** Never null: the next read starts here, and waits if nothing's new. */
-  readonly cursor: string;
+  /** The next page, older; null once every source is done, and always for the tail. */
+  readonly cursor: string | null;
+  /**
+   * Where the tail resumes (`after=`): from a first page, every source's newest; from the tail,
+   * past what it answered. Null when a source didn't answer, so the reader asks again.
+   */
+  readonly tail: string | null;
 }
 
 interface SearchQuery {
@@ -74,6 +86,23 @@ interface SearchQuery {
 interface SearchAnswer {
   readonly repos: readonly Directory.RepoEntry[];
   readonly cursor: string | null;
+}
+
+/** `GET /reads/assignable`: a repository's assignee picker, by login prefix. */
+interface AssignableQuery {
+  readonly owner: string;
+  readonly name: string;
+  /** A login prefix, any case; "" for everyone. */
+  readonly q: string;
+  /** 1–100. */
+  readonly limit: number;
+}
+
+interface AssignableAnswer {
+  /** By login: people as their login, owned agents as `owner/name`. */
+  readonly assignees: readonly DirectoryRead.Assignable[];
+  /** The repository's Tenant stopped at its bound (500 candidates): some may be missing. */
+  readonly more: boolean;
 }
 
 /** One source as the root hands it to a child: the org's Tenant and the (sig, epoch) the home holds for the reader. */
@@ -94,6 +123,11 @@ interface SourcesBody {
   readonly mode: "page" | "probe";
   readonly kind: Feed.PullKind;
   readonly limit: number;
+  /** Reviews only (null otherwise): whose, and which state. */
+  readonly filter: Reviews.Query["filter"] | null;
+  readonly state: Reviews.Query["state"] | null;
+  /** Search only (null otherwise): the words a repository's name contains. */
+  readonly q: string | null;
   /** ≤ 16; past MAX_CHILD_SOURCES the child splits. */
   readonly sources: readonly SourceRef[];
 }
@@ -118,6 +152,8 @@ export type {
   EventsAnswer,
   SearchQuery,
   SearchAnswer,
+  AssignableQuery,
+  AssignableAnswer,
   SourceRef,
   SourcesBody,
   SourcesAnswer,

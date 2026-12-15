@@ -143,6 +143,16 @@ function cursorParam(url: URL): string | null {
   return v === null || v === "" ? null : v;
 }
 
+/** An optional seq in the query (0 or more); null when absent. */
+function optionalSeq(url: URL, name: string): number | null {
+  const v = url.searchParams.get(name);
+  if (v === null || v === "") return null;
+  const n = Number(v);
+  return Number.isSafeInteger(n) && n >= 0
+    ? n
+    : contract(name + " must be a seq, 0 or more");
+}
+
 /** An optional id in the query; null when absent. */
 function optionalId(url: URL, name: string): number | null {
   const v = url.searchParams.get(name);
@@ -813,6 +823,10 @@ class TenantDomain extends DurableObject<Env> {
           param(params, "accountId"),
         );
         return noContent();
+      case "GET /reach/assignable":
+        return json(
+          ReachOps.assignable(access, requiredIntParam(url, "repoId")),
+        );
       case "GET /reach/people": {
         const via = url.searchParams.get("via");
         if (via !== null && via !== "" && !isVia(via))
@@ -889,7 +903,12 @@ class TenantDomain extends DurableObject<Env> {
     const context = access.context;
     switch (key) {
       case "GET /feed/pull": {
-        const kind = oneOf(url, "kind", ["events", "repos", "reviews"]);
+        const kind = oneOf(url, "kind", [
+          "events",
+          "repos",
+          "reviews",
+          "search",
+        ]);
         const reviews = kind === "reviews";
         const filter = oneOf(url, "filter", ["all", "involved", "authored"]);
         const state = oneOf(url, "state", ["open", "closed", "all"]);
@@ -903,6 +922,8 @@ class TenantDomain extends DurableObject<Env> {
               limit: limitParam(url, PAGE_LIMIT),
               filter: reviews ? filter : null,
               state: reviews ? state : null,
+              after: kind === "events" ? optionalSeq(url, "after") : null,
+              q: kind === "search" ? (url.searchParams.get("q") ?? "") : null,
             },
             Date.now(),
           ),
