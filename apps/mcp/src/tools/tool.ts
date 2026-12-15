@@ -12,14 +12,15 @@ import type { Reads } from "@githost/directory/read";
 import type { IssuerName, Principal } from "@githost/lib/claims";
 import type { DomainAccess as InboxAccess } from "@githost/repo/inbox";
 import type { CollabAccess } from "@githost/repo/issues-client";
-import type { Access as ReadsAccess } from "@githost/repo/reads";
+import type { DomainStreamStub } from "@githost/lib/domain-fetch-stream";
 
 /** The bindings the registered tools' clients use: auth's Account namespace, repo's Repo and Inbox namespaces and its service. */
 interface ToolBindings {
   readonly AccountDomain: AccountAccess["AccountDomain"];
   readonly RepoDomain: CollabAccess["RepoDomain"];
   readonly InboxDomain: InboxAccess["InboxDomain"];
-  readonly RepoService: ReadsAccess["RepoService"];
+  /** repo's service: the merged reads and the code surface (whose answers stream). */
+  readonly RepoService: DomainStreamStub;
 }
 
 /** What a handler is given: who asks, where links point, and the one way to call a Domain. */
@@ -35,11 +36,15 @@ interface ToolContext {
    */
   readonly directory: Reads;
   /**
-   * One client call to `callee`, made with `token`, mcp's service claim for the tool's purpose on
-   * the caller's seal. `fn` makes exactly one client call. A Domain's 401 `grant-stale` re-verifies
+   * One client call to `callee`, made with `token`, mcp's service claim for the tool's purpose (or
+   * `purpose`, one of its otherPurposes) on the caller's seal. `fn` makes exactly one client call. A Domain's 401 `grant-stale` re-verifies
    * the credential and retries `fn` once (transport-ops.ts).
    */
-  call<T>(callee: IssuerName, fn: (token: string) => Promise<T>): Promise<T>;
+  call<T>(
+    callee: IssuerName,
+    fn: (token: string) => Promise<T>,
+    purpose?: string,
+  ): Promise<T>;
 }
 
 type ToolArgs = Readonly<Record<string, unknown>>;
@@ -57,8 +62,13 @@ interface Tool {
   readonly description: string;
   readonly inputSchema: Readonly<Record<string, unknown>>;
   readonly annotations: Readonly<Record<string, boolean | string>>;
-  /** The purpose of every service claim its calls carry: what the callee's route accepts. */
+  /** The purpose its service claims carry: what the callee's route accepts. */
   readonly purpose: string;
+  /**
+   * Other purposes a call of it may name (`ctx.call`'s third argument), when one tool reads two
+   * surfaces (pull_files: the pull on collab, its diff on code). Any other is refused.
+   */
+  readonly otherPurposes?: readonly string[] | undefined;
   /** Subrequests one call makes at most (client calls and directory reads): 1 to MAX_TOOL_BOUND. */
   readonly bound: number;
   /** Charged as a write (auth's secondary limit). */

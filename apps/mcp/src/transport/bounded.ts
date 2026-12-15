@@ -91,7 +91,7 @@ function boundedBindings(env: Bindings): Bindings {
     AccountDomain: boundedNamespace(env.AccountDomain),
     RepoDomain: boundedNamespace(env.RepoDomain),
     InboxDomain: boundedNamespace(env.InboxDomain),
-    RepoService: boundedStub(env.RepoService),
+    RepoService: boundedStreamStub(env.RepoService),
   };
 }
 

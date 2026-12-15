@@ -13,7 +13,6 @@ import type { DomainStub } from "@githost/lib/domain-fetch";
 import type { D1Like } from "@githost/directory/read";
 import type { DomainStreamStub } from "@githost/lib/domain-fetch-stream";
 import type { DomainAccess as InboxAccess } from "@githost/repo/inbox";
-import type { Access as ReadsAccess } from "@githost/repo/reads";
 
 interface McpEnv {
   /** The Domain this Worker defines: one object per MCP session. */
@@ -73,7 +72,8 @@ interface McpBindings {
   readonly AccountDomain: { getByName(name: string): DomainStub };
   readonly RepoDomain: { getByName(name: string): DomainStub };
   readonly InboxDomain: InboxAccess["InboxDomain"];
-  readonly RepoService: ReadsAccess["RepoService"];
+  /** repo's service: the merged reads and the code surface (whose answers stream). */
+  readonly RepoService: DomainStreamStub;
   /** The directory's D1, read only (a D1Database satisfies D1Like). */
   readonly directory: D1Like;
   readonly AnonLimiter: McpLimiter;

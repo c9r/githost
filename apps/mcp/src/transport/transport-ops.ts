@@ -287,13 +287,14 @@ function toolContext(call: McpCall, tool: Tool): ToolContext {
   const attempt = async <T>(
     callee: Parameters<ToolContext["call"]>[0],
     fn: (token: string) => Promise<T>,
+    purpose: string,
   ): Promise<T> =>
     await fn(
       await serviceClaim(
         call.env.SERVICE_KEYS,
         {
           callee,
-          purpose: tool.purpose,
+          purpose,
           acting: { kind: "on", seal },
           rid: call.req.rid,
         },
@@ -305,12 +306,18 @@ function toolContext(call: McpCall, tool: Tool): ToolContext {
     principal: call.caller.principal,
     links: publicOrigin(call.env, call.url),
     directory: reads(call.env.directory),
-    async call(callee, fn) {
+    async call(callee, fn, asked) {
+      const purpose = asked ?? tool.purpose;
+      if (
+        purpose !== tool.purpose &&
+        !(tool.otherPurposes ?? []).includes(purpose)
+      )
+        throw new Error(tool.name + " doesn't call with purpose " + purpose);
       try {
-        return await attempt(callee, fn);
+        return await attempt(callee, fn, purpose);
       } catch (error) {
         if (grantPendingOf(error) !== undefined)
-          return await retryPending(error, () => attempt(callee, fn));
+          return await retryPending(error, () => attempt(callee, fn, purpose));
         if (!isGrantStale(error) || reverified) throw error;
         reverified = true;
         const again = await reverify(call.env, call.credential, current, {
@@ -321,9 +328,11 @@ function toolContext(call: McpCall, tool: Tool): ToolContext {
         current = again.caller;
         seal = again.caller.seal;
         try {
-          return await attempt(callee, fn);
+          return await attempt(callee, fn, purpose);
         } catch (retried) {
-          return await retryPending(retried, () => attempt(callee, fn));
+          return await retryPending(retried, () =>
+            attempt(callee, fn, purpose),
+          );
         }
       }
     },
