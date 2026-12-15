@@ -1,6 +1,7 @@
 ---
 // The Actions tab: workflow runs, newest first, filtered by workflow, status, branch and actor.
-// Every filter is a URL. Two API calls: the workflows and one page of runs. It reads as the pull
+// Every filter is a URL. On repo's CI client (lib/ci/read.ts): the repository (2), the workflows
+// and a page of runs (2), and the people they name (1): 5 subrequests. It reads as the pull
 // request and issue lists do (ListSheet, ListRow): the workflows down the left, as on GitHub; each
 // run is its state, its name and number, then what started it, where, on which commit and who;
 // what holds it (a waiting runner, an approval) where a list says whose move it is; how long it took
@@ -22,7 +23,10 @@ import Layout from "../../../../layouts/Layout.astro";
 import { actionsPath, ciState, ciWord, runTitle, commitPath, ms, runPath, took as tookOf, DIDNT_START, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 import { viewerCan } from "../../../../lib/can";
-import { pageParam, withParam } from "../../../../lib/paging";
+import { gap } from "../../../../lib/gaps";
+import { withParam } from "../../../../lib/paging";
+import { runsPage, type RunsAsk } from "../../../../lib/ci/read";
+import { repoPage } from "../../../../lib/repo/page";
 
 const PER_PAGE = 25;
 const name = repoParam(Astro.params);
@@ -31,31 +35,28 @@ const filter = {
   workflow: q.get("workflow") ?? "",
   status: q.get("status") ?? "",
   branch: q.get("branch") ?? "",
-  actor: q.get("actor") ?? "",
+  // repo's runs can't be filtered by who started them yet.
+  actor: gap("ci-run-actor", ""),
 };
-// The API lists runs to 10,000 deep (ci/api.ts MAX_OFFSET): that many pages, then a filter.
-const MAX_RUNS = 10_000;
-const MAX_PAGE = Math.floor(MAX_RUNS / PER_PAGE);
-const pageNo = Math.max(1, Math.min(MAX_PAGE, Number(q.get("page")) || 1));
-const { api } = Astro.locals;
-// The workflows nav, 100 a page (wf_page) past its first.
-const wfPage = pageParam(Astro.url, "wf_page");
+const cursor = q.get("cursor") ?? undefined;
+const wfCursor = q.get("wf_cursor") ?? undefined;
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+const STATUSES: readonly NonNullable<RunsAsk["status"]>[] = ["in_progress", "queued", "success", "failure", "cancelled"];
+const status = STATUSES.find((v) => v === filter.status);
 const data = await load(Astro, () =>
-  Promise.all([
-    api.ci.workflows(name, wfPage),
-    api.repo(name),
-    api.ci.runs(name, { workflow: filter.workflow || undefined, status: filter.status || undefined, branch: filter.branch || undefined, actor: filter.actor || undefined, page: pageNo, per_page: PER_PAGE }),
-  ]),
+  runsPage(Astro.locals.services, found.repoId, { workflow: filter.workflow, status, branch: filter.branch !== "" ? filter.branch : undefined, cursor, limit: PER_PAGE }, wfCursor),
 );
 if (data instanceof Response) return data;
-const [{ workflows, total_count: wfTotal }, repo, { total_count, workflow_runs: runs }] = data;
-const wfLast = Math.max(1, Math.ceil(wfTotal / 100));
+const { workflows, runs } = data;
+const narrowed = filter.branch || filter.actor;
 // No workflow has ever run: one empty state, without filters over nothing, and the way to add one
 // only for someone who can push it.
-const none = workflows.length === 0 && total_count === 0;
+const none = workflows.length === 0 && runs.length === 0 && wfCursor === undefined && cursor === undefined && !filter.status && !narrowed && !filter.workflow;
 const canWrite = viewerCan(repo, "contents:write");
-const at = (over: Partial<typeof filter> & { page?: number | undefined }) => actionsPath(name, { ...filter, page: undefined, ...over });
-const wf = workflows.find((w) => String(w.id) === filter.workflow || w.path.endsWith(`/${filter.workflow}`));
+const at = (over: Partial<typeof filter> & { cursor?: string | undefined }) => actionsPath(name, { ...filter, cursor: undefined, ...over });
+const wf = data.workflow;
 const statuses = [
   { v: "", label: "All" },
   { v: "in_progress", label: "In progress" },
@@ -64,11 +65,9 @@ const statuses = [
   { v: "failure", label: "Failure" },
   { v: "cancelled", label: "Canceled" },
 ];
-const narrowed = filter.branch || filter.actor;
-const lastPage = Math.ceil(total_count / PER_PAGE);
 const title = wf ? wf.name : "All workflows";
 ---
-<Layout title={`Actions · ${name}`} repo={{ name, tab: "actions", detail: repo }}>
+<Layout title={`Actions · ${name}`} repo={{ name, tab: "actions", detail: repo, openPulls: found.openPulls }}>
   {/* No workflow has ever run: the empty state alone. A workflows list holding only "All workflows",
       and a heading saying it again over "No workflow runs yet", said one thing three times. */}
   {none ? (
@@ -87,19 +86,18 @@ const title = wf ? wf.name : "All workflows";
           <li><a href={at({ workflow: String(w.id) })} aria-current={wf?.id === w.id ? "page" : undefined} title={w.path}><span class="wf-name">{w.name}</span><span class="wf-file mono">{w.path.split("/").pop()}</span></a></li>
         ))}
       </ul>
-      {wfLast > 1 && <Pagination label="Workflow pages" page={wfPage} last={wfLast} next={wfPage < wfLast ? wfPage + 1 : null} href={(p) => withParam(Astro.url, "wf_page", p > 1 ? p : null, "wf-h")} />}
+      {(wfCursor !== undefined || data.wfNext !== null) && <Pagination label="Workflow pages" newest={wfCursor !== undefined ? withParam(Astro.url, "wf_cursor", null, "wf-h") : undefined} older={data.wfNext !== null ? withParam(Astro.url, "wf_cursor", data.wfNext, "wf-h") : undefined} />}
     </nav>
     <div class="stack-lg">
       <PageHeader title={title}>
         {wf && <Fragment slot="description"><span class="mono">{wf.path}</span></Fragment>}
       </PageHeader>
-      <ListSheet caption={`${total_count} ${total_count === 1 ? "run" : "runs"}${wf ? ` of ${wf.name}` : ""}, newest first`} empty={runs.length === 0}>
+      <ListSheet caption={`${gap("ci-run-count", "Runs")}${wf ? ` of ${wf.name}` : ""}, newest first`} empty={runs.length === 0}>
         <ListState slot="tabs" label="Filter runs by status" items={statuses.map((s) => ({ label: s.label, href: at({ status: s.v }), current: filter.status === s.v }))} />
-        <form slot="filters" method="get" action={actionsPath(name)} class="run-search" role="search" aria-label="Filter runs by branch and actor">
+        <form slot="filters" method="get" action={actionsPath(name)} class="run-search" role="search" aria-label={gap("ci-run-actor", "Filter runs by branch")}>
           {filter.workflow && <input type="hidden" name="workflow" value={filter.workflow} />}
           {filter.status && <input type="hidden" name="status" value={filter.status} />}
           <label for="f-branch" class="sr-only">Branch</label><input id="f-branch" type="text" name="branch" value={filter.branch} class="input" placeholder="Branch" autocomplete="off" spellcheck="false" />
-          <label for="f-actor" class="sr-only">Actor</label><input id="f-actor" type="text" name="actor" value={filter.actor} class="input" placeholder="Actor" autocomplete="off" spellcheck="false" />
           <Button type="submit" size="sm" icon="filter">Filter</Button>{narrowed && <Button size="sm" variant="invisible" href={at({ branch: "", actor: "" })}>Clear</Button>}
         </form>
         <Blankslate slot="empty" level={2} icon="play" title={filter.status || narrowed || filter.workflow ? "No runs match" : "No workflow runs yet"}>
@@ -131,8 +129,7 @@ const title = wf ? wf.name : "All workflows";
           );
         })}
       </ListSheet>
-      <Pagination label="Run pages" page={pageNo} last={Math.min(lastPage, MAX_PAGE)} next={pageNo < Math.min(lastPage, MAX_PAGE) ? pageNo + 1 : null} href={(p) => at({ page: p > 1 ? p : undefined })} />
-      {lastPage > MAX_PAGE && pageNo === MAX_PAGE && <p class="hint">The newest {MAX_RUNS.toLocaleString("en-US")} of {total_count.toLocaleString("en-US")} runs are listed. Filter by workflow, branch or actor to reach older ones.</p>}
+      <Pagination label="Run pages" newest={cursor !== undefined ? at({}) : undefined} older={data.next !== null ? at({ cursor: data.next }) : undefined} />
     </div>
   </div>}
 </Layout>

@@ -15,7 +15,7 @@ import { pullPath, pullsPath } from "../lib/format";
 import { gap } from "../lib/gaps";
 import { load } from "../lib/page";
 import { waitOf } from "../lib/pull-row";
-import { reviewsPage } from "../lib/reviews/read";
+import { leftOut, reviewsPage } from "../lib/reviews/read";
 
 const s = Astro.locals.services;
 const { me } = Astro.locals;
@@ -34,6 +34,7 @@ const caption = `${view === "all" ? "All" : view === "open" ? "Open" : "Closed"}
 <Layout title="Pull requests" section="pulls">
   <div class="stack-lg">
     <PageHeader title="Pull requests" description="Across the repositories you can read, most recently updated first." />
+    {leftOut(page.omitted) !== null && <p class="hint">{leftOut(page.omitted)}</p>}
     <ListSheet caption={caption} empty={list.length === 0}>
       <ListState slot="tabs" label="Pull request state" items={[
         { label: "Open", href: pullsPath(), icon: "git-pull-request", current: view === "open" },
