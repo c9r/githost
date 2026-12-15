@@ -4,6 +4,8 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Job } from "@githost/engine/contract";
 import type { Migration } from "@githost/lib/migrate";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import migration0001 from "../../migrations/packs/0001-packs.sql";
 import migration0002 from "../../migrations/packs/0002-pack-jobs.sql";
 import migration0003 from "../../migrations/packs/0003-receive-seal.sql";
@@ -146,7 +148,17 @@ function insertPack(
   );
 }
 
-/** A pack no ref needs: collect deletes it after the grace. */
+/**
+ * How long a garbage pack stays in R2: a fetch or clone planned from the list just before can still
+ * be reading it (the gateway's PACK_GRACE_MS). Engines stop serving a rewritten pack at once
+ * (`forget`), so the grace is for readers of R2 alone.
+ */
+const COLLECT_GRACE_MS = 15 * 60_000;
+
+/**
+ * A pack no ref needs: packs/collect deletes it from R2 after the grace. Every garbage row arms the
+ * `collect` mark if it isn't armed, with its message, so no writer can leave garbage uncollected.
+ */
 function insertGarbage(
   sql: SqlStorage,
   key: string,
@@ -159,6 +171,68 @@ function insertGarbage(
     now,
     reason,
   );
+  const at = now + COLLECT_GRACE_MS;
+  if (markWork(sql, "collect", at))
+    QueueSql.enqueue(
+      sql,
+      { type: "packs/collect" },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: at },
+    );
+}
+
+/**
+ * Up to `limit` garbage keys stored at or before `before`, oldest first, none of them listed again
+ * (a key re-listed stays in R2).
+ */
+function selectCollectable(
+  sql: SqlStorage,
+  before: number,
+  limit: number,
+): string[] {
+  return sql
+    .exec<{ key: string }>(
+      "SELECT g.key FROM pack_garbage g WHERE g.at <= ? AND NOT EXISTS (SELECT 1 FROM packs p WHERE p.key = g.key) ORDER BY g.at LIMIT ?",
+      before,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.key);
+}
+
+/** When the oldest garbage left was recorded, or undefined when there's none. */
+function selectGarbageOldest(sql: SqlStorage): number | undefined {
+  const [row] = sql
+    .exec<{ at: number | null }>("SELECT MIN(at) AS at FROM pack_garbage")
+    .toArray();
+  return row?.at ?? undefined;
+}
+
+/** Garbage deleted from R2 (or handed to the network's ledger): its rows go. */
+function deleteGarbage(sql: SqlStorage, keys: readonly string[]): void {
+  for (const key of keys)
+    sql.exec("DELETE FROM pack_garbage WHERE key = ?", key);
+}
+
+/** A named counter in pack_work's cursor (a step's failures so far), 0 when unset. */
+function selectCount(sql: SqlStorage, name: string): number {
+  const [row] = sql
+    .exec<{ cursor: string | null }>(
+      "SELECT cursor FROM pack_work WHERE name = ?",
+      name,
+    )
+    .toArray();
+  const n = Number(row?.cursor ?? 0);
+  return Number.isSafeInteger(n) ? n : 0;
+}
+
+function setCount(sql: SqlStorage, name: string, n: number): void {
+  if (n === 0) sql.exec("DELETE FROM pack_work WHERE name = ?", name);
+  else
+    sql.exec(
+      "INSERT OR REPLACE INTO pack_work (name, due_at, cursor) VALUES (?, NULL, ?)",
+      name,
+      String(n),
+    );
 }
 
 function insertReceive(sql: SqlStorage, r: ReceiveVal): void {
@@ -628,6 +702,12 @@ export type {
   ReceiveVal as Receive,
 };
 export {
+  COLLECT_GRACE_MS,
+  selectCollectable,
+  selectGarbageOldest,
+  deleteGarbage,
+  selectCount,
+  setCount,
   bumpCacheEpoch,
   selectCacheEpoch,
   packsMigrations as migrations,
