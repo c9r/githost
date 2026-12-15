@@ -141,7 +141,8 @@ const valueOf = (v: string | string[] | undefined): string =>
  */
 export function withKeys(
   text: string,
-  values: { [key: string]: string | string[] },
+  /** A key's new value; null removes the key. */
+  values: { [key: string]: string | string[] | null },
 ): string | undefined {
   const front = frontOf(text);
   if (front === null) return undefined;
@@ -155,13 +156,16 @@ export function withKeys(
       dropping = k !== undefined && keys.includes(k);
       if (k !== undefined && dropping && !set.has(k)) {
         set.add(k);
-        lines.push(`${k}: ${valueOf(values[k])}`);
+        const v = values[k];
+        if (v !== null && v !== undefined) lines.push(`${k}: ${valueOf(v)}`);
       }
     }
     if (!dropping) lines.push(l);
   }
-  for (const k of keys)
-    if (!set.has(k)) lines.push(`${k}: ${valueOf(values[k])}`);
+  for (const k of keys) {
+    const v = values[k];
+    if (!set.has(k) && v !== null && v !== undefined) lines.push(`${k}: ${valueOf(v)}`);
+  }
   return `${text.slice(0, front.open)}${lines.join("\n")}\n${text.slice(front.end)}`;
 }
 

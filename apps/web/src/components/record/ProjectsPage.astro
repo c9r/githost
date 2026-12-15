@@ -21,6 +21,7 @@ import BoardAddColumn from "./BoardAddColumn.astro";
 import BoardColumns from "./BoardColumns.astro";
 import BoardDrag from "./BoardDrag.astro";
 import BoardTable from "./BoardTable.astro";
+import BoardRoadmap from "./BoardRoadmap.astro";
 import ProjectPicker from "./ProjectPicker.astro";
 import StartProject from "./StartProject.astro";
 import ViewTabs from "./ViewTabs.astro";
@@ -28,10 +29,11 @@ import QueryBox from "./QueryBox.astro";
 import Unset from "./Unset.astro";
 import { nested } from "../../lib/nest";
 import { titleOf } from "../../lib/board-order";
-import { CARD_FIELDS, filtering, shortcutsOf, shownFields, type BoardPage, type Group, type Lanes } from "../../lib/board-page";
+import { CARD_FIELDS, filtering, shortcutsOf, shownFields, type BoardPage, type Group, type Lanes, type RoadmapOrder } from "../../lib/board-page";
 import { FIELDS, fieldOf, sortWords, type FieldKey } from "../../lib/table-fields";
 import { blobPath, repoPath, treePath } from "../../lib/format";
 import { recordPath, shortRef } from "../../lib/record";
+import { dayLabel, dayOf, rangeLabel, yearOf } from "../../lib/roadmap";
 import { appliedText, withKeyFixed } from "../../lib/views-page";
 import { strangeKeys } from "../../../../gateway/src/repo/view-query";
 
@@ -42,6 +44,8 @@ const { page: p } = Astro.props;
 const { name, project, arrangement: a, board } = p;
 const f = { ...a.filters, ...shortcutsOf(a.filters.q) };
 const list = a.view === "list";
+const roadmap = a.view === "roadmap";
+const viewName = roadmap ? "roadmap" : list ? "table" : "board";
 const rootName = name.split("/").pop() ?? name;
 const total = board?.columns.reduce((n, c) => n + c.count, 0) ?? 0;
 const totalAll = board?.columns.reduce((n, c) => n + c.total, 0) ?? 0;
@@ -75,6 +79,15 @@ const ownLag = board?.pending === true && (p.views.said !== null || p.moved !== 
 const catchUp = ownLag ? " The board catches up in a moment." : "";
 // Sorting: priority (the board's own order), or any field that sorts, either way.
 const SORTS: ["priority" | FieldKey, string][] = [["priority", "Priority"], ...FIELDS.filter((x) => x.sort !== undefined && x.key !== "state").map((x): [FieldKey, string] => [x.key, x.label])];
+const RSORTS: [RoadmapOrder, string][] = [["start", "Start date"], ["due", "Due date"], ["priority", "Priority"]];
+// Dates just written, in words: ", Dec 3 – Dec 21", ", due Jan 9", ", from Dec 3", or nothing when cleared.
+const datedWords = (d: { start: string | null; due: string | null }) => {
+  const y = yearOf(dayOf(p.today));
+  if (d.start !== null && d.due !== null) return `, ${rangeLabel(dayOf(d.start), dayOf(d.due), y)}`;
+  if (d.due !== null) return `, due ${dayLabel(dayOf(d.due), y)}`;
+  if (d.start !== null) return `, from ${dayLabel(dayOf(d.start), y)}`;
+  return "";
+};
 // Display › Fields: the ones shown, in order, then the rest; title always.
 const shown = shownFields(a);
 const fieldList: FieldKey[] = [...shown, ...FIELDS.map((x) => x.key).filter((k) => !shown.includes(k))];
@@ -84,7 +97,7 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
 ---
 <Layout title={title} repo={{ name, tab: "projects", detail: p.repo }}>
   <div class="projects stack">
-    <h1 class="sr-only">{project !== "" ? `${p.projectName}: ${list ? "table" : "board"}` : `Every project: ${list ? "table" : "board"}`}</h1>
+    <h1 class="sr-only">{project !== "" ? `${p.projectName}: ${viewName}` : `Every project: ${viewName}`}</h1>
     <div class="pj-where">
       <ProjectPicker current={project} name={p.projectName} projects={p.projects} more={p.projectsMore} href={p.scopeHref} all={`${repoPath(name)}#projects`} start={startId} />
       {/* One project's status line beside the picker; on every project there's no single one (the
@@ -160,7 +173,15 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
           </div>
           <Menu label="Display" caret align="end" summaryClass="btn btn-sm pj-display" panelClass="pj-display-panel">
             <span slot="summary" class="pj-disp-in"><Icon name="sliders" />Display</span>
-            {list ? (
+            {roadmap ? (
+              <>
+                <p class="pj-sec">Group by</p>
+                <ul class="menu-list">{GROUPS.map(([v, l]) => <li><a href={p.href({ group: v })} aria-current={a.group === v ? "true" : undefined}><Icon name="check" class="pj-check" />{l}</a></li>)}</ul>
+                <p class="pj-sec">Sort by</p>
+                <ul class="menu-list">{RSORTS.map(([v, l]) => <li><a href={p.href({ order: v })} aria-current={a.order === v ? "true" : undefined}><Icon name="check" class="pj-check" />{l}</a></li>)}</ul>
+                <p class="menu-note small muted">Bars run from <code>start</code> to <code>due</code>, the issues' front matter.</p>
+              </>
+            ) : list ? (
               <>
                 <div class="pj-disp-cols"><div>
                 <p class="pj-sec">Group by</p>
@@ -189,7 +210,7 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
               </>
             )}
           </Menu>
-          <SubNav label="Layout" class="pj-views" items={[{ label: "Board", icon: "project", href: p.href({ view: "board" }), current: !list }, { label: "Table", icon: "table", href: p.href({ view: "list" }), current: list }]} />
+          <SubNav label="Layout" class="pj-views" items={[{ label: "Board", icon: "project", href: p.href({ view: "board" }), current: a.view === "board" }, { label: "Table", icon: "table", href: p.href({ view: "list" }), current: list }, { label: "Roadmap", icon: "calendar", href: p.href({ view: "roadmap" }), current: roadmap }]} />
           <a class="btn btn-sm btn-primary" href={newIssue}>New issue</a>
           </div>
         </div>
@@ -222,7 +243,9 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
               <Flash variant={p.error.kind} title="Not moved." focus>{p.error.text}</Flash>
             </div>
           )}
-          {p.moved !== undefined && <Flash variant="success" title={`${p.moved.said}:`}>{p.all.find((k) => k.path === p.moved!.path)?.title}, as a commit by you.{catchUp}</Flash>}
+          {p.moved !== undefined && (p.dated !== undefined ? (
+            <Flash variant="success" title={p.dated.start === null && p.dated.due === null ? "Dates cleared:" : "Dates set:"}>{p.all.find((k) => k.path === p.moved!.path)?.title}{datedWords(p.dated)}, as a commit by you.{catchUp}</Flash>
+          ) : <Flash variant="success" title={`${p.moved.said}:`}>{p.all.find((k) => k.path === p.moved!.path)?.title}, as a commit by you.{catchUp}</Flash>)}
           {p.added !== null && <Flash variant="success" title="Column added:" focus>{titleOf(p.added)}, as a commit by you.{catchUp}</Flash>}
           {p.edited !== null && (
             p.edited.limit === undefined ? <Flash variant="success" title="Column updated:" focus>{titleOf(p.edited.value)}, as a commit by you.{catchUp}</Flash>
@@ -235,12 +258,12 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
         {board.pending && !ownLag && <p class="flash flash-attention small" role="status">Catching up with the latest push. This is the last complete board.</p>}
         <div class="pj-sum">
           <p class="small muted">
-            {filtered ? <>{total} of {issues(totalAll)} match</> : <>{openAll === 1 ? "1 open issue" : `${openAll} open issues`}{doneAll > 0 && <> and {doneAll} done</>}</>}{project !== "" ? <> in {p.projectName}{p.projects.some((x) => x.path.startsWith(`${project}/`)) && " and the projects below it"}</> : <> in every project</>}{!list && a.lanes !== "none" && <>, in lanes by {a.lanes === "parent" ? "goal" : a.lanes}</>}{list && a.group !== "state" && <>, by {a.group === "parent" ? "goal" : a.group}</>}.
+            {filtered ? <>{total} of {issues(totalAll)} match</> : <>{openAll === 1 ? "1 open issue" : `${openAll} open issues`}{doneAll > 0 && <> and {doneAll} done</>}</>}{project !== "" ? <> in {p.projectName}{p.projects.some((x) => x.path.startsWith(`${project}/`)) && " and the projects below it"}</> : <> in every project</>}{roadmap && a.group !== "none" && <>, by {a.group === "parent" ? "goal" : a.group}</>}{a.view === "board" && a.lanes !== "none" && <>, in lanes by {a.lanes === "parent" ? "goal" : a.lanes}</>}{list && a.group !== "state" && <>, by {a.group === "parent" ? "goal" : a.group}</>}.
             {filtered && <> <a href={p.href({ filters: { q: "" } })}>Clear filters</a></>}
           </p>
-          {p.canColumns && !list && a.lanes === "none" && <BoardAddColumn action={p.action} before={board.closed !== null ? titleOf(board.closed) : null} open={p.columnForm?.op === "add" ? p.columnForm : undefined} />}
+          {p.canColumns && a.view === "board" && a.lanes === "none" && <BoardAddColumn action={p.action} before={board.closed !== null ? titleOf(board.closed) : null} open={p.columnForm?.op === "add" ? p.columnForm : undefined} />}
         </div>
-        {p.description !== null && !list && (
+        {p.description !== null && a.view === "board" && (
           <section class="pj-about" aria-label="About this board">
             {p.about !== null ? <article class="markdown" set:html={nested(p.about.html)} /> : <p class="small muted"><a href={blobPath(name, p.description.branch !== null ? shortRef(p.description.branch) : p.base, p.description.path)}>{p.description.path}</a> says what this board is for.</p>}
           </section>
@@ -257,12 +280,14 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
             {fix !== undefined && <><a href={`?${new URLSearchParams([...p.keep, ["q", withKeyFixed(board.query.text, fix.token, fix.key, fix.suggest!)]])}`}>Did you mean <code>{fix.suggest}</code>?</a>{" "}</>}
             {p.views.changed.length > 0 && p.views.current.query !== f.q.trim() ? <a href={p.views.href(p.views.current)}>Back to {p.views.current.name} as saved</a> : <a href={p.href({ filters: { q: "" } })}>Clear the filter</a>}
           </Blankslate>
+        ) : roadmap ? (
+          <BoardRoadmap repo={name} board={board} group={a.group} sort={a.order} zoom={a.zoom} at={a.at} today={p.today} href={(c) => p.href(c)} steer={steer} written={p.dated} />
         ) : list ? (
           <BoardTable repo={name} board={board} group={a.group} sort={a.sort} fields={shown} href={p.href} steer={steer} file={p.canSteer ? { project } : undefined} />
         ) : (
           <BoardColumns repo={name} board={board} base={p.base} me={p.me} lanes={a.lanes} cardHide={a.cardHide} steer={steer} file={p.canSteer ? { project } : undefined} more={(s) => p.href({ view: "list" }) + (s !== null ? `#${encodeURIComponent(s)}` : "")} edit={p.canColumns && a.lanes === "none" ? { action: p.action, open: p.columnForm } : undefined} hide={{ hidden: a.hide, href: (hide) => p.href({ hide }) }} />
         )}
-        {p.canSteer && <BoardDrag />}
+        {p.canSteer && !roadmap && <BoardDrag />}
       </>
     )}
 
