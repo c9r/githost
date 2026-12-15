@@ -562,6 +562,7 @@ function applyReceive(
         facts,
         rules,
         req.scopes,
+        (oid) => RefsSql.wasTip(sql, oid),
         req.admin,
         hooksRule.has(c.ref),
       );
@@ -609,6 +610,8 @@ function applyReceive(
       session,
       chain: subject.chain,
       login: subject.login,
+      // Every ref going was checked whole against its pusher's paths (updateRefusal).
+      accepted: true,
     };
     const results =
       going.length === 0
@@ -808,8 +811,9 @@ function proposeAll(
     }
     const base = target.base;
     try {
-      const done = access.context.storage.transactionSync(() =>
-        GitPropose.propose(
+      const { sql } = access.context;
+      const done = access.context.storage.transactionSync(() => {
+        return GitPropose.propose(
           access,
           acting,
           {
@@ -823,8 +827,8 @@ function proposeAll(
             description: req.propose.description,
           },
           now,
-        ),
-      );
+        );
+      });
       refs.push({ ref: c.ref, ok: true });
       links.push({
         text:

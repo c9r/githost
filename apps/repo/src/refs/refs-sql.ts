@@ -618,6 +618,8 @@ export {
   countRefs as count,
   selectFacts,
   applyRefCommands as apply,
+  accept,
+  accepted,
   deleteKept,
   selectRefLog as selectLog,
   selectAcceptanceLog,

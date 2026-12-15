@@ -391,6 +391,8 @@ const forkWrite = (act: Acts.Def): Refs.Write => ({
   reason: "fork",
   session: null,
   chain: [],
+  // The branches whoever forked chose to start from.
+  accepted: true,
 });
 
 /**

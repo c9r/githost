@@ -250,9 +250,12 @@ export interface HookGithost {
 /**
  * One branch's path-grant check. `outside`: the first 5 paths (sorted) outside the writer's
  * scopes, of `count` in all; any makes repo refuse the push, so the rest are only for the message
- * (the whole set is a code read: `compare`). `unknown`: couldn't tell; repo refuses.
+ * (the whole set is a code read: `compare`). `unknown`: couldn't tell; repo refuses. `excused`:
+ * something outside them didn't count because `base`, the merge base with the default branch, has it
+ * too: the first such path. Repo asks whether `base` was ever accepted.
  */
 export interface PathsOutside {
+  excused?: { base: string; path: string } | undefined;
   ref: string;
   outside?: string[] | undefined;
   count?: number | undefined;
