@@ -1,0 +1,278 @@
+// Accounts' tables in the directory (program design/directory.md): accounts, owner_redirects,
+// tenants, account_tenants and id_blocks. auth is their one writer, and this its one module. Each
+// write is one `write()` batch (one subrequest, one transaction), so a claim, its tenant and the
+// redirect it ends land together or not at all. `login_lc UNIQUE` decides a login: a create that
+// loses a race gets a Conflict on accounts.login_lc and writes nothing.
+
+import { primary, write, type Query, type Reads, type Writer } from "./d1.ts";
+import {
+  AGENT_IDS,
+  BLOCK_SIZE,
+  MAX_LOOKUP,
+  TooMany,
+  type AccountType,
+  type DirectoryAccount,
+} from "./read.ts";
+
+/** A new top-level account. */
+export interface AccountDef {
+  readonly login: string;
+  readonly type: AccountType;
+  /** Who made it (a display copy); none for a first account or the instance's own. */
+  readonly creatorId?: number | undefined;
+}
+
+/** The most accounts one exportAccounts page holds. */
+export const EXPORT_PAGE = 500;
+
+const lc = (s: string): string => s.toLowerCase();
+
+/** A statement whose rows are `T`. */
+const statement = <T>(q: Query<T>): Query<T> => q;
+
+// ---- queries ----
+
+/** A create or rename at a login that an old one redirects from takes the login: the redirect ends. */
+function endRedirectQuery(loginLc: string): Query<{ account_id: number }[]> {
+  return {
+    sql: "DELETE FROM owner_redirects WHERE login_lc = ? RETURNING account_id",
+    params: [loginLc],
+  };
+}
+
+function insertAccountQuery(
+  a: AccountDef,
+  at: number,
+): Query<{ id: number }[]> {
+  return {
+    sql:
+      "INSERT INTO accounts (login, login_lc, type, created_at, creator_id) " +
+      "VALUES (?, ?, ?, ?, ?) RETURNING id",
+    params: [a.login, lc(a.login), a.type, at, a.creatorId ?? null],
+  };
+}
+
+/** A person or an organization is its own tenant; found by login, so no id crosses statements. */
+function insertAccountTenantQuery(
+  loginLc: string,
+): Query<{ id: number; tenant: number }[]> {
+  return {
+    sql:
+      "INSERT INTO account_tenants (id, tenant) " +
+      "SELECT id, id FROM accounts WHERE login_lc = ? RETURNING id, tenant",
+    params: [loginLc],
+  };
+}
+
+function insertTenantQuery(loginLc: string): Query<{ id: number }[]> {
+  return {
+    sql:
+      "INSERT INTO tenants (id, kind) " +
+      "SELECT id, CASE type WHEN 'Organization' THEN 'org' ELSE 'person' END " +
+      "FROM accounts WHERE login_lc = ? RETURNING id",
+    params: [loginLc],
+  };
+}
+
+// ---- operations ----
+
+/**
+ * Claim a login (any case) for a new person or organization, with its tenant (its own id), and end
+ * any redirect from that login. One subrequest. Throws Conflict (on accounts.login_lc) when the
+ * login is taken, with nothing written.
+ */
+export async function createAccount(
+  w: Writer,
+  a: AccountDef,
+  at = Date.now(),
+): Promise<{ id: number; tenant: number }> {
+  const l = lc(a.login);
+  const [, [made], [t]] = await write(w, [
+    endRedirectQuery(l),
+    insertAccountQuery(a, at),
+    insertAccountTenantQuery(l),
+    insertTenantQuery(l),
+  ] as const);
+  if (made === undefined || t === undefined)
+    throw new Error("account insert returned no row");
+  return { id: made.id, tenant: t.tenant };
+}
+
+/**
+ * Rename an account: its login, login_lc and login_v + 1, a redirect from the old login, and the
+ * end of any redirect at the new one. One subrequest. The new login_v, or undefined when there's
+ * no such live account or it already goes by `login` (so a repeated call changes nothing). Throws
+ * Conflict (on accounts.login_lc) when another account has the login.
+ */
+export async function renameAccount(
+  w: Writer,
+  id: number,
+  login: string,
+  at = Date.now(),
+): Promise<number | undefined> {
+  const l = lc(login);
+  // Each statement holds only while the rename is still to do, so a repeated call writes nothing.
+  const toDo = "id = ? AND retired_at IS NULL AND login != ?";
+  const [, , [renamed]] = await write(w, [
+    statement<{ account_id: number }[]>({
+      sql:
+        "DELETE FROM owner_redirects WHERE login_lc = ? " +
+        "AND EXISTS (SELECT 1 FROM accounts WHERE " +
+        toDo +
+        ") RETURNING account_id",
+      params: [l, id, login],
+    }),
+    // Before the update, while the row still has the old login; a change of case needs none.
+    statement<{ account_id: number }[]>({
+      sql:
+        "INSERT INTO owner_redirects (login_lc, account_id, at) " +
+        "SELECT login_lc, id, ? FROM accounts WHERE " +
+        toDo +
+        " AND login_lc != ? RETURNING account_id",
+      params: [at, id, login, l],
+    }),
+    statement<{ login_v: number }[]>({
+      sql:
+        "UPDATE accounts SET login = ?, login_lc = ?, login_v = login_v + 1 WHERE " +
+        toDo +
+        " RETURNING login_v",
+      params: [login, l, id, login],
+    }),
+  ] as const);
+  return renamed?.login_v;
+}
+
+/** Mark an account's credentials revoked (or live again), a listing copy. One subrequest. Whether it changed. */
+export async function setRevoked(
+  w: Writer,
+  id: number,
+  revoked: boolean,
+): Promise<boolean> {
+  const v = revoked ? 1 : 0;
+  const [rows] = await write(w, [
+    statement<{ id: number }[]>({
+      sql: "UPDATE accounts SET revoked = ? WHERE id = ? AND revoked != ? RETURNING id",
+      params: [v, id, v],
+    }),
+  ]);
+  return rows.length > 0;
+}
+
+/**
+ * Accounts that move up to a new creator (theirs retired), a display copy; at most MAX_LOOKUP
+ * (TooMany above it). One subrequest, none for an empty list. How many changed.
+ */
+export async function setCreator(
+  w: Writer,
+  ids: readonly number[],
+  creatorId: number,
+): Promise<number> {
+  if (ids.length === 0) return 0;
+  if (ids.length > MAX_LOOKUP) throw new TooMany(ids.length);
+  const [rows] = await write(w, [
+    statement<{ id: number }[]>({
+      sql:
+        "UPDATE accounts SET creator_id = ? " +
+        "WHERE id IN (SELECT value FROM json_each(?)) AND creator_id IS NOT ? RETURNING id",
+      params: [creatorId, JSON.stringify(ids), creatorId],
+    }),
+  ]);
+  return rows.length;
+}
+
+/**
+ * Retire an account: revoked, retired_at, and its login freed (login_lc becomes `<login>#<id>`, which
+ * no login can be), so the name can be claimed again. Never undone. One subrequest. Whether it
+ * changed (false when already retired or absent).
+ */
+export async function setRetired(
+  w: Writer,
+  id: number,
+  at = Date.now(),
+): Promise<boolean> {
+  const [rows] = await write(w, [
+    statement<{ id: number }[]>({
+      sql:
+        "UPDATE accounts SET revoked = 1, retired_at = ?, login_lc = login_lc || '#' || id " +
+        "WHERE id = ? AND retired_at IS NULL RETURNING id",
+      params: [at, id],
+    }),
+  ]);
+  return rows.length > 0;
+}
+
+/** An owned agents' id block: ids first..last, all the owner's. */
+export interface IdBlock {
+  readonly block: number;
+  readonly first: number;
+  readonly last: number;
+}
+
+/**
+ * Take a new block of BLOCK_SIZE owned agents' ids for `ownerId`, recorded before any id from it is
+ * handed out, so a lost answer wastes a block and never reuses one (a retry takes another). One
+ * subrequest. Undefined when the owner isn't a live account.
+ */
+export async function takeIdBlock(
+  w: Writer,
+  ownerId: number,
+): Promise<IdBlock | undefined> {
+  const [[row]] = await write(w, [
+    statement<{ b: number }[]>({
+      sql:
+        "INSERT INTO id_blocks (owner_id) " +
+        "SELECT id FROM accounts WHERE id = ? AND retired_at IS NULL RETURNING b",
+      params: [ownerId],
+    }),
+  ]);
+  if (row === undefined) return undefined;
+  const first = AGENT_IDS + row.b * BLOCK_SIZE;
+  return { block: row.b, first, last: first + BLOCK_SIZE - 1 };
+}
+
+interface ExportRow {
+  id: number;
+  login: string;
+  login_lc: string;
+  type: AccountType;
+  created_at: number;
+  creator_id: number | null;
+  revoked: number;
+  retired_at: number | null;
+  login_v: number;
+}
+
+/**
+ * Every account by login_lc after `after` (exclusive), at most EXPORT_PAGE, for the accounts export
+ * (docs/selfhost/backup.md): on the primary, so the export misses nothing a write just made. One
+ * subrequest. `next` is the key the next page starts after, if there is one.
+ */
+export async function exportAccounts(
+  r: Reads,
+  after = "",
+  limit = EXPORT_PAGE,
+): Promise<{ items: DirectoryAccount[]; next: string | undefined }> {
+  const n = Math.max(1, Math.min(limit, EXPORT_PAGE));
+  const [rows] = await primary(r, [
+    statement<ExportRow[]>({
+      sql:
+        "SELECT id, login, login_lc, type, created_at, creator_id, revoked, retired_at, login_v " +
+        "FROM accounts WHERE login_lc > ? ORDER BY login_lc LIMIT ?",
+      params: [lc(after), n + 1],
+    }),
+  ]);
+  const page = rows.slice(0, n);
+  return {
+    items: page.map((x) => ({
+      id: x.id,
+      login: x.login,
+      type: x.type,
+      createdAt: x.created_at,
+      creatorId: x.creator_id ?? undefined,
+      revoked: x.revoked === 1,
+      retiredAt: x.retired_at ?? undefined,
+      loginV: x.login_v,
+    })),
+    next: rows.length > n ? page.at(-1)?.login_lc : undefined,
+  };
+}

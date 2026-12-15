@@ -33,6 +33,13 @@ CREATE TRIGGER repo_recency_ai AFTER INSERT ON repo_facts BEGIN INSERT OR REPLAC
 CREATE TRIGGER repo_recency_au AFTER UPDATE OF pushed_at ON repo_facts BEGIN INSERT OR REPLACE INTO repo_recency (id, at) VALUES (new.id, coalesce(new.pushed_at, new.created_at)); END;
 CREATE TRIGGER repo_recency_ad AFTER DELETE ON repo_facts BEGIN DELETE FROM repo_recency WHERE id = old.id; END;
 
+-- The schema guard (src/d1.ts `write`): its insert fails this named CHECK while D1 is behind the
+-- code's migrations, rolling the batch back. Nothing is ever stored here.
+CREATE TABLE refusals (
+  reason TEXT NOT NULL,
+  CONSTRAINT refused_upgrading CHECK (reason != 'upgrading')
+);
+
 -- How many repositories each account reaches, per tenant, for the administrators' agents view.
 CREATE TABLE account_reach (
   id INTEGER PRIMARY KEY,
