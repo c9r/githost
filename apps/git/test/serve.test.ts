@@ -26,6 +26,7 @@ import {
 } from "../src/serve.ts";
 import { maxSubrequests, SUBREQUEST_CEILING } from "../src/routes.ts";
 import { pkt } from "../src/wire/wire.ts";
+import { AS_IT_ARRIVES } from "../src/protocol.ts";
 
 const enc = new TextEncoder();
 
@@ -111,6 +112,8 @@ function world(o: {
   const deps: GitDeps = {
     repo: NO_FETCHER,
     packs,
+    // Node has no readAtLeast: bodies come as they arrive.
+    slices: AS_IT_ARRIVES,
     async verify(credential) {
       asked.verify.push(credential);
       return (
