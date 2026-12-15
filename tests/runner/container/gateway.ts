@@ -5,7 +5,13 @@
 //   POST /test/job {…}     queue a job
 //   GET  /test/state       what it has been told and holds
 import { createServer, type IncomingMessage } from "node:http";
+import { startStub } from "../../../plugins/githost/test/stub.ts";
 import { standIn } from "./stand-in.ts";
+
+// githost's own tools, as the plugin asks for them. Without an answer about the budget the plugin
+// sends nothing to the model, as it should.
+const mcp = await startStub();
+mcp.setBudget({ budget_usd: 25, spent_usd: 0, headroom_usd: 25 });
 
 type Job = { id: string; kind: string; session: string } & Record<string, unknown>;
 
@@ -17,6 +23,8 @@ const disk = new Map<string, Buffer>();
 const transcripts = new Map<string, Buffer>();
 /** Every credential the container sent, by where it sent it. */
 const sent = { runner: new Set<string>(), claude: new Set<string>(), disk: new Set<string>() };
+/** When each session started. */
+const started = new Map<string, string>();
 let saves = 0;
 
 async function body(req: IncomingMessage): Promise<Buffer> {
@@ -44,11 +52,23 @@ createServer((req, res) => {
         disk: Object.fromEntries([...disk].map(([k, v]) => [k, v.length])),
         transcripts: Object.fromEntries([...transcripts].map(([k, v]) => [k, v.length])),
         answers: standIn.answers,
+        usage: mcp.usage.length,
         sent: { runner: [...sent.runner], claude: [...sent.claude], disk: [...sent.disk] },
       });
     if (path === "/test/job") {
       jobs.push(JSON.parse((await body(req)).toString()) as Job);
       return json({});
+    }
+    if (path === "/mcp") {
+      const answer = await fetch(mcp.url, {
+        method: req.method ?? "POST",
+        ...(req.method === "POST" ? { body: await body(req) } : {}),
+      });
+      res.writeHead(answer.status, {
+        "content-type": answer.headers.get("content-type") ?? "application/json",
+      });
+      res.end(Buffer.from(await answer.arrayBuffer()));
+      return;
     }
     if (path.startsWith("/claude/")) {
       sent.claude.add(
@@ -78,7 +98,18 @@ createServer((req, res) => {
       const { wait } = JSON.parse((await body(req)).toString()) as { wait: number };
       for (let i = 0; i < Math.min(wait, 5) * 10 && jobs.length === 0; i++)
         await new Promise((r) => setTimeout(r, 100));
-      return json({ job: jobs.shift() ?? null });
+      const job = jobs.shift() ?? null;
+      // The agent's live session, as githost's `session` tool tells the plugin.
+      if (job !== null && job.kind !== "stop") {
+        if (!started.has(job.session)) started.set(job.session, new Date().toISOString());
+        mcp.setSession({
+          id: job.session,
+          state: "working",
+          started_at: started.get(job.session),
+          started_by: "maya",
+        });
+      }
+      return json({ job });
     }
     const ack = /^\/api\/runner\/jobs\/([^/]+)\/ack$/.exec(path)?.[1];
     if (ack !== undefined) {

@@ -235,6 +235,9 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
         person.join(".claude/plugins/marketplaces"),
         home.join("tmp"),
         home.join("githostd.sock"),
+        // A person's own sign-in to Claude, where someone signed in here: theirs, and never
+        // githost's to keep. It ends with the container.
+        person.join(".claude/.credentials.json"),
     ];
     let store = crate::memory::Http::new(&format!("{}/disk", c.gateway), token);
     let mut memory = Memory::new(&person, skip, Box::new(store));
@@ -272,6 +275,9 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
     }
     Ok(memory)
 }
+
+/// How long after its launch a session may take to be listed as alive.
+const LAUNCH_SECS: i64 = 5;
 
 impl Runner {
     pub fn new(
@@ -1155,6 +1161,7 @@ impl Runner {
     /// tick takes no lock a job holds for long, so it never waits behind a clone.
     pub fn tick(&self) {
         let env = self.base_env();
+        let listed_at = now();
         let rows = match self.claude.list(&env) {
             Ok(r) => Some(r),
             Err(e) => {
@@ -1180,15 +1187,14 @@ impl Runner {
                         || (!s.native.id.is_empty() && r.id.as_deref() == Some(&s.native.id))
                 });
                 let mut alive = row.map(|r| r.alive()).unwrap_or(false);
-                // Idle: the harness says it isn't working (first), and its transcript has been
-                // quiet a while (second), so a long tool call mid-turn never looks idle. Claude
-                // Code would keep the finished process for an hour; stop it, keeping the
-                // conversation, and it's asleep.
+                // Idle, as Row::may_sleep says. Claude Code would keep the finished process for an
+                // hour; stop it, keeping the conversation, and it's asleep.
                 if s.state == "running"
                     && alive
                     && self.cfg.idle_sleep_secs > 0
-                    && row.map(|r| r.idle()).unwrap_or(false)
-                    && self.quiet_for(&s) >= self.cfg.idle_sleep_secs as i64
+                    && row
+                        .map(|r| r.may_sleep(self.quiet_for(&s), self.cfg.idle_sleep_secs as i64))
+                        .unwrap_or(false)
                 {
                     match self.claude.stop(&s.native, &env) {
                         Ok(()) => alive = false,
@@ -1198,7 +1204,10 @@ impl Runner {
                         ),
                     }
                 }
-                if s.state == "running" && !alive {
+                // One launched since the list was made isn't in it, and a new one takes a moment to
+                // be: called asleep, its container would end under it.
+                let launching = s.launched_at.is_some_and(|at| at + LAUNCH_SECS > listed_at);
+                if s.state == "running" && !alive && !launching {
                     let swept = sweep::sweep(&s.nonce, &s.workdir, &[], Duration::from_secs(5));
                     self.upload_transcript(&s, false);
                     self.with_state(|st| {
