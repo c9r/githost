@@ -653,8 +653,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/billing/checkout",
     accepts: [principal],
-    subrequests: 2,
-    summary: "A Stripe Checkout URL: Stripe, and whichMembers for an org.",
+    subrequests: 3,
+    summary:
+      "A Stripe Checkout URL: the customer the first time (1) and the session (1), and whichMembers for an org (1).",
   },
   {
     aspect: "billing",
@@ -858,10 +859,10 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "POST",
     path: "/billing/webhook",
     shed: "address",
-    subrequests: 2,
+    subrequests: 1,
     redirects: [],
     summary:
-      "Stripe's events, signature checked before anything else: the customer's account from signin, then its POST /billing/stripe.",
+      "Stripe's events, signature checked before anything else (404 without Stripe configured): the account by the id githost put in the event's metadata, then its POST /billing/stripe (1), which checks the customer it recorded.",
   },
 ];
 
