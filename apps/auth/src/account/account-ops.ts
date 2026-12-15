@@ -182,6 +182,9 @@ async function isChainMember(
 async function isSiteAdmin(access: Account.ContextAccess): Promise<boolean> {
   const principal = principalOf(access);
   if (principal === undefined || principal.kind !== "user") return false;
+  // An administrator's authority goes only with a full credential: a fine-grained token of theirs
+  // is as narrow as it says, never an administrator's (rev-authority A1b).
+  if (principal.token !== null) return false;
   const { context } = access;
   if (principal.id === context.entity.accountId)
     return context.entity.siteAdmin;

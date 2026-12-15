@@ -96,6 +96,7 @@ async function requireRevoker(access: Account.ContextAccess): Promise<void> {
     throw forbidden("A cascade revokes only the agents its account made");
   }
   AccountOps.requireNotSession(access);
+  AccountOps.requireFullCredential(access);
   if (AccountOps.isPersonOwner(access)) return;
   if (await AccountOps.isOrgOwner(access)) return;
   if (await AccountOps.isSiteAdmin(access)) return;
@@ -225,6 +226,7 @@ async function restore(
  * retiring the helpers it made is the usual case.
  */
 async function requireRetirer(access: Account.ContextAccess): Promise<void> {
+  AccountOps.requireFullCredential(access);
   if (AccountOps.isPersonOwner(access)) return;
   const chain =
     AgentsSql.selectTree(access.context.sql, access.context.entity.accountId)

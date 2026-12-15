@@ -128,6 +128,8 @@ async function requireRunnerRole(
   // registers, sizes or removes one, never a connector acting for them (an MCP client).
   if (role === "owner" && principal.kind !== "user")
     throw forbidden("Runners are changed by a person, not a connector");
+  // Nor by a fine-grained token: the runner would hold more than it does (rev-authority A1b).
+  if (role === "owner") AccountOps.requireFullCredential(access);
   if (entity.type === "User") {
     if (!AccountOps.isSelf(access)) throw forbidden();
     return principal.id;
