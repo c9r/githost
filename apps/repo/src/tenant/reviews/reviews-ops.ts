@@ -7,7 +7,7 @@ import type * as Directory from "../directory/directory.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ReviewsSql from "./reviews-sql.ts";
-import type * as Reviews from "./reviews.ts";
+import * as Reviews from "./reviews.ts";
 
 const MAX_SCAN = 2000;
 const STEP = 100;
@@ -82,6 +82,11 @@ function parsePull(v: unknown): Reviews.Pull | null {
     !isCount(changedFiles)
   )
     return null;
+  // An entry written before verdicts were carried has none.
+  const verdicts: unknown = Reflect.get(v, "verdicts") ?? [];
+  const verdictsMore: unknown = Reflect.get(v, "verdictsMore") ?? false;
+  if (!Array.isArray(verdicts) || typeof verdictsMore !== "boolean")
+    return null;
   return {
     baseRef,
     draft,
@@ -94,6 +99,43 @@ function parsePull(v: unknown): Reviews.Pull | null {
     additions,
     deletions,
     changedFiles,
+    verdicts: verdicts
+      .slice(0, Reviews.MAX_VERDICTS)
+      .map(verdictOf)
+      .filter((x): x is Reviews.Verdict => x !== null),
+    verdictsMore,
+  };
+}
+
+/** A verdict from JSON; null when it isn't one. */
+function verdictOf(v: unknown): Reviews.Verdict | null {
+  if (typeof v !== "object" || v === null) return null;
+  const accountId: unknown = Reflect.get(v, "accountId");
+  const state: unknown = Reflect.get(v, "state");
+  const current: unknown = Reflect.get(v, "current");
+  return typeof accountId === "number" &&
+    Number.isSafeInteger(accountId) &&
+    (state === "approved" ||
+      state === "changes_requested" ||
+      state === "dismissed") &&
+    typeof current === "boolean"
+    ? { accountId, state, current }
+    : null;
+}
+
+/** A pull as `self` lists it: their own verdict, not everyone's. */
+function listedPull(
+  pull: Reviews.Pull | null,
+  self: number | null,
+): Reviews.ListedPull | null {
+  if (pull === null) return null;
+  const { verdicts, ...rest } = pull;
+  const mine =
+    self === null ? undefined : verdicts.find((v) => v.accountId === self);
+  return {
+    ...rest,
+    myVerdict:
+      mine === undefined ? null : { state: mine.state, current: mine.current },
   };
 }
 
@@ -114,7 +156,10 @@ function entryOf(
       : [],
     updatedAt: r.updatedAt,
     comments: r.comments,
-    pull: pullOf(r.pull),
+    pull: listedPull(
+      pullOf(r.pull),
+      reader.kind === "account" ? (reader.accounts[0] ?? null) : null,
+    ),
     role: reader.kind === "account" ? ReachSql.roleAt(r.rank) : null,
   };
 }
