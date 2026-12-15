@@ -2265,7 +2265,7 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
       effective: false,
     };
     // Its person's repository, with the role it acts with; org's, as granted.
-    expect(await repos("person", "&chain=" + String(A.person))).toEqual({
+    expect(await repos("person", "")).toEqual({
       repos: [mine, granted],
       next: null,
     });
@@ -2275,12 +2275,6 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     expect(
       await repos("agent", "&limit=1&after=" + String(REPOS.personRepo)),
     ).toEqual({ repos: [granted], next: null });
-    // A link that only reads the (public) repository caps the agent there at read, as GET
-    // /reach/role does.
-    expect(await repos("person", "&chain=" + String(A.stranger))).toEqual({
-      repos: [{ ...mine, role: "read" }, granted],
-      next: null,
-    });
     // The agent's merged reads now reach org's Tenant: a source at its home.
     expect(await ok(at, "GET", "/views/sources", as("agent"))).toMatchObject({
       sources: [{ sourceId: A.org, role: null }],
@@ -2297,16 +2291,42 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
       expect(refused.status).toBe(404);
       await refused.text();
     }
-    // Anyone in the agent's chain reads it, as auth's agent pages admit them (here the chain is
-    // one a test makes up, so the member's own reach caps the agent at read).
-    expect(await repos("member", "&chain=" + String(A.member))).toEqual({
+    // A chain a caller names is no one's word: the home's own record says who's in it.
+    const forged = await call(
+      at,
+      "GET",
+      "/views/repos?accountId=" +
+        String(A.agent) +
+        "&chain=" +
+        String(A.member),
+      as("member"),
+    );
+    expect(forged.status).toBe(404);
+    await forged.text();
+    // auth's tree says the member is in its chain (account/chain): now the member reads it, as
+    // auth's agent pages admit them, and a link that only reads the (public) repository caps the
+    // agent there at read, as GET /reach/role does.
+    await deliver(at, { kind: "account", id: A.agent }, [
+      {
+        type: "account/chain",
+        seq: 3,
+        at: 0,
+        accountId: A.agent,
+        chain: [A.member],
+      },
+    ]);
+    expect(await repos("member", "")).toEqual({
       repos: [{ ...mine, role: "read" }, granted],
       next: null,
     });
     // Withdrawn, the grant and the source go from its home.
     await ok(org(), "DELETE", access, as("person"));
     await drainOrg();
-    expect(await repos("person", "")).toEqual({ repos: [mine], next: null });
+    // (The member in its chain still caps its person's repository at read.)
+    expect(await repos("person", "")).toEqual({
+      repos: [{ ...mine, role: "read" }],
+      next: null,
+    });
     expect(await ok(at, "GET", "/views/sources", as("agent"))).toEqual({
       sources: [],
       total: 0,
@@ -2573,10 +2593,50 @@ describe("the feed and reviews, as a reader sees them", () => {
     );
     expect(refused.status).toBe(404);
     await refused.text();
-    // Anyone in the agent's chain reads it, as auth's agent pages admit them.
+    // A chain a caller names is refused as if it weren't there; the one the home keeps admits.
+    const forged = await call(
+      home,
+      "GET",
+      "/views/activity?accountId=" +
+        String(A.agent) +
+        "&chain=" +
+        String(A.stranger),
+      as("stranger"),
+    );
+    expect(forged.status).toBe(404);
+    await forged.text();
+    await deliver(home, { kind: "account", id: A.agent }, [
+      {
+        type: "account/chain",
+        seq: 3,
+        at: 0,
+        accountId: A.agent,
+        chain: [A.stranger],
+      },
+    ]);
+    expect(await activity("stranger", "")).toMatchObject({
+      events: [{ tenantId: A.person }, { tenantId: A.org }],
+    });
+    // An unreadable chain (past MAX_CHAIN, here) is refused and kept as none (fail closed).
     expect(
-      await activity("stranger", "&chain=" + String(A.stranger)),
-    ).toMatchObject({ events: [{ tenantId: A.person }, { tenantId: A.org }] });
+      await deliver(home, { kind: "account", id: A.agent }, [
+        {
+          type: "account/chain",
+          seq: 4,
+          at: 0,
+          accountId: A.agent,
+          chain: [A.stranger, 1, 2, 3, 4, 5, 6, 7, 8],
+        },
+      ]),
+    ).toEqual({ acked: 4, refused: [4] });
+    const closed = await call(
+      home,
+      "GET",
+      "/views/activity?accountId=" + String(A.agent),
+      as("stranger"),
+    );
+    expect(closed.status).toBe(404);
+    await closed.text();
     const bad = await call(
       home,
       "GET",

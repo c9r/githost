@@ -275,6 +275,22 @@ describe("retiring an agent", () => {
     const tree = await call(agentStub(helper.id), "person", "GET", "/tree");
     expect(field(tree.body, "creatorId")).toBe(person);
     expect(field(tree.body, "chain")).toEqual([person]);
+    // Its home was told the new chain on its stream (account/chain): who may read its pages there.
+    const chains = (await sentTo(env.TenantDomain, "t" + String(person)))
+      .filter((sent) => sent.path === "/replication/deliver")
+      .flatMap((sent) => {
+        const events: unknown = field(sent.body, "events");
+        return Array.isArray(events)
+          ? events.map((e: unknown): unknown => e)
+          : [];
+      })
+      .filter(
+        (e) =>
+          field(e, "type") === "account/chain" &&
+          field(e, "accountId") === helper.id,
+      )
+      .map((e) => field(e, "chain"));
+    expect(chains.at(-1)).toEqual([person]);
     const recorded = await runInDurableObject(stubOf("person"), (_i, state) =>
       state.storage.sql
         .exec("SELECT childId FROM TreeChild WHERE childId = ?", helper.id)

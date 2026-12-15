@@ -90,6 +90,8 @@ describe("the Account stream", () => {
         version: 0,
         grant: { scopes: { contents: "read" }, repos: "all" },
       },
+      // Its chain, which its home keeps: who may read the agent's pages there.
+      { seq: 3, type: "account/chain", accountId: ACCOUNTS.agent },
     ]);
     expect(await heldEvents()).toBe(0);
   });
@@ -99,7 +101,7 @@ describe("the Account stream", () => {
     await makeWorld(f);
     expect((await send(f)).status).toBe(200);
     expect((await delivered(ACCOUNTS.agent)).at(-1)).toMatchObject({
-      seq: 3,
+      seq: 4,
       type: "account/grant",
       version: 1,
       grant: { repos: [7] },
@@ -151,7 +153,7 @@ describe("the Account stream", () => {
     await runQueuedDelivery();
     expect(await heldEvents()).toBe(0);
     expect((await delivered(ACCOUNTS.agent)).at(-1)).toMatchObject({
-      seq: 3,
+      seq: 4,
       version: 1,
     });
   });
@@ -161,8 +163,8 @@ describe("the Account stream", () => {
     await makeWorld(f);
     await onTenant("deliverFails", true);
     expect((await send(f)).status).toBe(503);
-    // Meanwhile another delivery got seq 3 through: the home answers resendFrom 4.
-    await onTenant("ack:" + String(ACCOUNTS.agent), 3);
+    // Meanwhile another delivery got seq 4 through: the home answers resendFrom 5.
+    await onTenant("ack:" + String(ACCOUNTS.agent), 4);
     await runQueuedDelivery();
     expect(await heldEvents()).toBe(0);
   });
