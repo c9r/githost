@@ -26,6 +26,7 @@ import {
   type GrantScope,
   type Invitation,
   type InvitationCreate,
+  type InvitationsAnswer,
   type Member,
   type MemberRole,
   type PeopleAnswer,
@@ -43,6 +44,10 @@ import {
 
 /** How long an invitation stays open: 7 days, as GitHub's. */
 const INVITATION_MS = 7 * 86_400_000;
+/** Live invitations a Tenant holds at most; one more is refused 422 until some are answered or lapse. */
+const MAX_INVITATIONS = 1_000;
+/** Invitations one GET /reach/invitations answers at most. */
+const INVITATIONS_LISTED = 100;
 
 const refuse = (status: number, type: string, message: string): never => {
   throw new HttpError({ status, type, message });
@@ -359,12 +364,15 @@ function putMember(
   return context.storage.transactionSync(() => {
     const current = ReachSql.selectMember(context.sql, accountId);
     if (current === undefined) {
-      const made = ReachSql.putInvitation(
-        context.sql,
-        { kind: "org", repoId: null, inviteeId: accountId, role: memberRole },
-        p.id,
-        now,
-        now + INVITATION_MS,
+      const made = written(
+        ReachSql.putInvitation(
+          context.sql,
+          { kind: "org", repoId: null, inviteeId: accountId, role: memberRole },
+          p.id,
+          now,
+          now + INVITATION_MS,
+          MAX_INVITATIONS,
+        ),
       );
       ViewsOps.invited(context, toInvitation(made), now);
       const member: Member = { accountId, role: memberRole, state: "pending" };
@@ -661,12 +669,15 @@ function people(
 
 /** Most assignable ids one read answers: what the directory's assignable() names in one query. */
 const MAX_ASSIGNABLE_IDS = 500;
+/** Candidates one read ranks at most, kept or not: an org's members who can't be assigned still cost. */
+const MAX_ASSIGNABLE_SCANNED = 2_000;
 
 /**
  * `GET /reach/assignable`: who an issue or pull request here may be assigned to, as GitHub has it:
  * anyone the rule ranks write or above, and the org's members who can read it. Ids only, by id:
  * the directory names them (one query), so no login is copied here. `more` when the scan stopped
- * at MAX_ASSIGNABLE_IDS. The reader must see the repository.
+ * at MAX_ASSIGNABLE_IDS kept or MAX_ASSIGNABLE_SCANNED ranked, with candidates left. The reader must
+ * see the repository.
  */
 function assignable(
   access: Tenant.ContextAccess,
@@ -685,7 +696,13 @@ function assignable(
   const ids: number[] = [];
   const write = ReachSql.rankOf("write");
   let cursor = 0;
-  for (;;) {
+  // Stopped at a bound: more only when a candidate is left past the last one ranked.
+  const stopped = (): AssignableAnswer => ({
+    ids,
+    more: ReachSql.candidates(context.sql, repoId, cursor, 1).length > 0,
+  });
+  for (let scanned = 0; ; scanned += 100) {
+    if (scanned >= MAX_ASSIGNABLE_SCANNED) return stopped();
     const page = ReachSql.candidates(context.sql, repoId, cursor, 100);
     for (const id of page) {
       cursor = id;
@@ -698,7 +715,7 @@ function assignable(
         continue;
       const member = ReachSql.selectMember(context.sql, id) !== undefined;
       if (rank >= write || (member && rank > 0)) ids.push(id);
-      if (ids.length === MAX_ASSIGNABLE_IDS) return { ids, more: true };
+      if (ids.length === MAX_ASSIGNABLE_IDS) return stopped();
     }
     if (page.length < 100) return { ids, more: false };
   }
@@ -747,40 +764,89 @@ function invite(
         TenantAuth.requireRepoAdmin(access, i.repoId ?? 0));
   return context.storage.transactionSync(() => {
     const made = toInvitation(
-      ReachSql.putInvitation(context.sql, i, p.id, now, now + INVITATION_MS),
+      written(
+        ReachSql.putInvitation(
+          context.sql,
+          i,
+          p.id,
+          now,
+          now + INVITATION_MS,
+          MAX_INVITATIONS,
+        ),
+      ),
     );
     ViewsOps.invited(context, made, now);
     return made;
   });
 }
 
-/** `GET /reach/invitations`: an owner sees all; a repository admin, theirs. */
+/** An invitation as written, or 422 when the Tenant holds MAX_INVITATIONS already. */
+function written(
+  row: ReachSql.InvitationRow | undefined,
+): ReachSql.InvitationRow {
+  return (
+    row ??
+    refuse(
+      422,
+      "too-many-invitations",
+      "At most " +
+        String(MAX_INVITATIONS) +
+        " invitations can wait here at once; some must be answered or withdrawn first",
+    )
+  );
+}
+
+/**
+ * `GET /reach/invitations`: an owner sees all; a repository admin, theirs; an invitee, its own and
+ * a person their agents'. The first INVITATIONS_LISTED by id, `more` when others follow. The rows
+ * are filtered as they are read, a page at a time, so what a viewer may see is never cut by what
+ * it may not; the reads stop at MAX_INVITATIONS rows, all a Tenant holds.
+ */
 function invitations(
   access: Tenant.ContextAccess,
   now: number,
-): readonly Invitation[] {
+): InvitationsAnswer {
   const p = TenantAuth.principalOf(access);
   const sql = access.context.sql;
-  if (TenantAuth.isOwner(access, p))
-    return ReachSql.listInvitations(sql, null, now).map(toInvitation);
+  const owner = TenantAuth.isOwner(access, p);
   // The invitee sees its own here, and a person their agents' (they answer for them); a
   // repository admin sees the repository's.
-  const mine = (inviteeId: number): boolean => {
-    if (inviteeId === p.id) return true;
-    const a = DirectorySql.selectAccount(sql, inviteeId);
-    return a?.kind === "Bot" && a.ownerId === p.id;
+  const admin = new Map<number, boolean>();
+  const sees = (r: ReachSql.InvitationRow): boolean => {
+    if (owner || r.inviteeId === p.id) return true;
+    const a = DirectorySql.selectAccount(sql, r.inviteeId);
+    if (a?.kind === "Bot" && a.ownerId === p.id) return true;
+    if (r.repoId === null) return false;
+    let is = admin.get(r.repoId);
+    if (is === undefined) {
+      is =
+        ReachSql.rankOn(sql, r.repoId, p.id, { public: false, direct: true }) >=
+        5;
+      admin.set(r.repoId, is);
+    }
+    return is;
   };
-  return ReachSql.listInvitations(sql, null, now)
-    .filter(
-      (r) =>
-        mine(r.inviteeId) ||
-        (r.repoId !== null &&
-          ReachSql.rankOn(sql, r.repoId, p.id, {
-            public: false,
-            direct: true,
-          }) >= 5),
-    )
-    .map(toInvitation);
+  const out: Invitation[] = [];
+  let after = 0;
+  for (let read = 0; read < MAX_INVITATIONS;) {
+    const page = ReachSql.listInvitations(
+      sql,
+      null,
+      now,
+      after,
+      INVITATIONS_LISTED,
+    );
+    for (const r of page) {
+      after = r.inviteId;
+      if (!sees(r)) continue;
+      if (out.length === INVITATIONS_LISTED)
+        return { invitations: out, more: true };
+      out.push(toInvitation(r));
+    }
+    read += page.length;
+    if (page.length < INVITATIONS_LISTED) break;
+  }
+  return { invitations: out, more: false };
 }
 
 /** `DELETE /reach/invitations/:inviteId`: revoke (who could invite), or decline (the invitee). */

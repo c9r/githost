@@ -692,6 +692,33 @@ describe("threads: settling, counts and reads", () => {
     ).toEqual([3000]);
   });
 
+  it("pages past a thread it can't show: a short page still says where the next begins", async () => {
+    const name = await fresh("stranger");
+    await deliver(name, delivery(1, { event: "a", at: 1000 }));
+    await deliver(name, delivery(2, { event: "b", at: 2000 }));
+    await deliver(name, delivery(3, { event: "c", at: 3000 }));
+    await settle(name);
+    // The middle thread's subject is one this version no longer understands: it's left out.
+    await runInDurableObject(stubOf(name), (_: InboxDomain, state) => {
+      state.storage.sql.exec(
+        "UPDATE threads SET subject = '{}' WHERE updated_at = 2000",
+      );
+    });
+    const first = await threadsOf(name, "stranger", "?limit=2");
+    expect(first.threads.map((t) => t.updatedAt)).toEqual([3000]);
+    if (first.next === null) throw new Error("the list ended early");
+    const rest = await threadsOf(
+      name,
+      "stranger",
+      "?limit=2&cursor=" + encodeURIComponent(first.next),
+    );
+    expect(rest.threads.map((t) => t.updatedAt)).toEqual([1000]);
+    expect(rest.next).toBeNull();
+    const many = await call(name, "GET", "/threads?limit=101", as("stranger"));
+    expect(many.status).toBe(400);
+    await many.text();
+  });
+
   it("reading a subject moves what was seen: the next change says only what's new", async () => {
     const name = await fresh("stranger");
     const comments = (v: number, n: number): Inbox.Delivery =>
