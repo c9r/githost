@@ -8,6 +8,7 @@ import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import * as Acceptance from "./acceptance/acceptance.ts";
 import * as AcceptanceOps from "./acceptance/acceptance-ops.ts";
+import * as AdminAccounts from "./admin/admin-accounts.ts";
 import * as AdminGrants from "./admin/admin-grants.ts";
 import * as AdminPitr from "./admin/admin-pitr.ts";
 import * as AdminLists from "./admin/admin-lists.ts";
@@ -200,6 +201,16 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
   )
     return get ? await AdminRepos.getReclaimState(call, repo) : notAllowed();
   if (
+    s.length === 3 &&
+    area === "repos" &&
+    repo !== undefined &&
+    kept === "check"
+  )
+    // A GET only: it may start a check, which a HEAD mustn't.
+    return routing.request.method === "GET"
+      ? await AdminRepos.getCheck(call, repo)
+      : notAllowed();
+  if (
     s.length === 4 &&
     area === "repos" &&
     repo !== undefined &&
@@ -208,6 +219,17 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
   )
     return routing.request.method === "POST"
       ? await AdminRepos.postKeptExpire(call, repo)
+      : notAllowed();
+  // An account by login (backup.ts's restore of its pieces).
+  const [, account, piece] = s;
+  if (
+    s.length === 3 &&
+    area === "accounts" &&
+    account !== undefined &&
+    piece === "identities"
+  )
+    return routing.request.method === "POST"
+      ? await AdminAccounts.postAccountIdentity(call, account)
       : notAllowed();
   // The repository as one segment (`owner%2Fname`, as backup.ts sends it).
   const [, full, grants, login] = s;

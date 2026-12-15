@@ -50,7 +50,7 @@ const FORKS_ROUTES: readonly Route[] = [
     accepts: [FORK],
     subrequests: 1,
     summary:
-      "In a pull's head repository, for a base following its push ({readers: [{accountId, ownerId}] ≤ 64} → {readers}): those who read it here now. Everyone for a public repository; the owner and the owner's agents; else the Tenant's roles 1. A pull follows its head only while its author reads it (hardening M1).",
+      "In a pull's head repository, for a base following its push ({readers: [{accountId, ownerId}] ≤ 64, branch?} → {readers, tip?}): those who read it here now, and `branch`'s tip here now (null: gone), so the base never follows a push its branch has since moved past. Everyone for a public repository; the owner and the owner's agents; else the Tenant's roles 1. A pull follows its head only while its author reads it (hardening M1).",
   },
   {
     aspect: "forks",

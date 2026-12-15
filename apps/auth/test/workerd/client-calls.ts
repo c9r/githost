@@ -650,6 +650,13 @@ const CALLS = {
     const access = service(f, sent);
     return ServiceClient.checkSiteAdmin(access);
   },
+  "POST /service/signin/accounts/:login/identities": (
+    f: Fixture<Service.IdentityRestoreBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.restoreIdentity(access, arg(f, 0), f.body);
+  },
   "GET /service/signin/identities": (f: AnyFixture, sent: Sent[]) => {
     const access = service(f, sent);
     return ServiceClient.listIdentities(access);

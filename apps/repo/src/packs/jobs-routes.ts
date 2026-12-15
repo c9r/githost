@@ -4,6 +4,8 @@
 //   repeat or a late report answers the state it finds.
 // - `GET /packs/reclaim`: reclaim's state (Packs.ReclaimState), for an administrator through api's
 //   `reclaim-state` seal, made once auth has said they're a site administrator.
+// - `POST /packs/check` and `GET /packs/check/:id`: an administrator's connectivity check, started
+//   and read through api's `check` seal (check-ops.ts).
 import type { PackJobReport } from "@githost/engine/contract";
 import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
@@ -13,11 +15,12 @@ import { opened } from "../git/git.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import type * as Repo from "../repo/repo.ts";
 import { PACK_JOBS } from "./jobs.ts";
-import { RECLAIM_STATE } from "./jobs-table.ts";
+import { CHECK, RECLAIM_STATE } from "./jobs-table.ts";
+import * as CheckOps from "./check-ops.ts";
 import { parseResult, recordReport } from "./jobs-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
 
-const KINDS = ["repack", "scan", "rewrite"] as const;
+const KINDS = ["repack", "scan", "rewrite", "check"] as const;
 
 const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -39,6 +42,7 @@ async function routePacks(
     const { context } = access;
     return Response.json(ReclaimOps.state(context.sql, context.entity.repoId));
   }
+  if (segment === "check") return routeCheck(access, routing, rest);
   const [jobId, end] = nextPathSegment(rest);
   if (segment !== "jobs" || jobId === undefined || !isPathEnd(end))
     return notFound();
@@ -78,11 +82,44 @@ function parseReport(v: unknown, jobId: string): PackJobReport {
   const kind = KINDS.find((k) => k === get("kind"));
   if (typeof repo !== "string") return bad("repo must be a string");
   if (get("job_id") !== jobId) return bad("job_id must be the path's");
-  if (kind === undefined) return bad("kind must be repack, scan or rewrite");
+  if (kind === undefined)
+    return bad("kind must be repack, scan, rewrite or check");
   const result = parseResult(get("result"));
   if (result.ok && result.kind !== kind)
     return bad("the result's kind must be the job's");
   return { repo, job_id: jobId, kind, result };
+}
+
+/** `POST /packs/check` (start) and `GET /packs/check/:id` (read), under api's `check` seal. */
+function routeCheck(
+  access: Repo.ContextAccess,
+  routing: Routing<Env>,
+  rest: string,
+): Response {
+  const method = routing.request.method;
+  const [id, end] = nextPathSegment(rest);
+  const start = id === undefined;
+  if (!start && !isPathEnd(end)) return notFound();
+  if (method !== (start ? "POST" : "GET"))
+    throw new HttpError({
+      status: 405,
+      type: "method",
+      message: "Method not allowed",
+    });
+  requireService(opened(access), CHECK);
+  const { context } = access;
+  if (start) {
+    const started = CheckOps.request(context);
+    return Response.json(started, { status: started.id === null ? 200 : 202 });
+  }
+  const state = CheckOps.state(context.sql, id);
+  if (state === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: `no check ${id} in this repository`,
+    });
+  return Response.json(state, { status: "running" in state ? 202 : 200 });
 }
 
 async function readJson(request: Request): Promise<unknown> {

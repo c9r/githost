@@ -323,15 +323,23 @@ export interface DiffFile {
   path: string;
   oldPath: string | null;
   status: "added" | "modified" | "deleted" | "renamed" | "copied";
-  additions: number;
-  deletions: number;
+  /** Null where the engine didn't read the file (a side past 4 MiB, or past its read budget). */
+  additions: number | null;
+  deletions: number | null;
   binary: boolean;
   patch: string | null;
+  /** Additions plus deletions, null where unread. */
+  lines?: number | null;
+  /** Why `patch` is null under the diff budget (docs/api/repositories.md); null when inline. */
+  omitted?: "budget" | "large" | "binary" | "generated" | null;
   /** With compare's hl=1: per patch line, `[class, text]` tokens or null (docs/API.md). */
   hl?: (Array<[string, string]> | null)[];
 }
 export interface CommitDetail extends Commit {
   files: DiffFile[];
+  /** More files changed than `files` lists (300). */
+  filesTruncated?: boolean;
+  totalFiles?: number;
 }
 /** History by path: one page, and the cursor for the next (from the Link header). */
 /** A directory's README, rendered to sanitized HTML by the engine (docs/api/repositories.md, "README"). */
@@ -450,10 +458,17 @@ export interface Compare {
   aheadBy: number;
   behindBy: number;
   totalCommits: number;
+  /** Commits a page (250) and this one's number. */
+  page: number;
+  perPage: number;
   commits: Commit[];
   files: DiffFile[] | null;
   filesTruncated: boolean;
   totalFiles: number | null;
+  /** The change has more than `totalFiles` (3,000) files. */
+  totalFilesCapped?: boolean;
+  /** Sums over `files`; `partial` when that isn't every file. */
+  stats?: { additions: number; deletions: number; partial: boolean };
 }
 export interface TreeEntry {
   name: string;
@@ -1959,7 +1974,7 @@ export function api(
     ) => call<ReviewPage>("GET", "/pulls", q),
     compare: (
       r: string,
-      q: { base: string; head: string; page?: number; hl?: 1 },
+      q: { base: string; head: string; page?: number; hl?: 1; path?: string },
     ) => call<Compare>("GET", `${repo(r)}/compare`, q),
     /** History of a file or directory; `next` is the cursor for the following page. */
     history: async (
