@@ -325,7 +325,7 @@ async function admin(method: string, p: string, body?: unknown, token = TOKEN) {
   } catch {
     json = undefined;
   }
-  return { status: res.status, json, text };
+  return { status: res.status, json, text, link: res.headers.get("link") };
 }
 
 async function adminOk(
@@ -376,8 +376,44 @@ async function createRepo(
   return { name, url: new URL(r.url, BASE).toString() };
 }
 
-const getLog = async (repo: string) =>
-  (await adminOk("GET", `/acceptance/repos/${repo}/log`)) as LogEntry[];
+// The log comes in pages: each answer is a bare array, and a `Link: <…>; rel="next"` header names
+// the next page until the last. Followed to the end, on this host only, never looping.
+const nextLink = (link: string | null): string | undefined =>
+  link
+    ?.split(",")
+    .map((part) => /<([^>]*)>\s*;\s*rel="?next"?/i.exec(part)?.[1])
+    .find((u) => u !== undefined);
+
+async function getLogPages(repo: string): Promise<LogEntry[][]> {
+  const pages: LogEntry[][] = [];
+  const seen = new Set<string>();
+  let p = `/acceptance/repos/${repo}/log`;
+  for (;;) {
+    expect(!seen.has(p), `log pages loop back to ${p}`);
+    seen.add(p);
+    const r = await admin("GET", p);
+    expect(
+      r.status === 200,
+      `GET ${p} -> HTTP ${r.status}: ${oneLine(r.text, 200)}`,
+    );
+    expect(Array.isArray(r.json), `GET ${p}: not a JSON array`);
+    const page = r.json as LogEntry[];
+    pages.push(page);
+    const next = nextLink(r.link);
+    if (next === undefined) break;
+    expect(page.length > 0, `GET ${p}: an empty page that names a next one`);
+    const url = new URL(next, BASE + p);
+    expect(
+      url.origin === new URL(BASE).origin &&
+        url.pathname === `/acceptance/repos/${repo}/log`,
+      `log's next page is off this log: ${next}`,
+    );
+    p = url.pathname + url.search;
+  }
+  return pages;
+}
+
+const getLog = async (repo: string) => (await getLogPages(repo)).flat();
 
 // Log normalisation: zero ids become Z so create/delete compare by meaning.
 const zn = (s: string) => (/^0+$/.test(s) ? Z : s);
@@ -1248,7 +1284,55 @@ async function manyPushesPhase(S: State, tmp: string) {
       `log has ${log.length} of ${MANY_PUSHES} entries`,
     );
   });
+  // More updates than a page of the log holds: one push creating PAGE_BRANCHES branches, then one
+  // more push to main. Followed page by page, the log still has every update once, in order.
+  await check(
+    `many pushes: the log, followed page by page, has ${PAGE_BRANCHES} more updates in order`,
+    async () => {
+      const name = need(S.repos.many, "many repo").name;
+      const before = await getLog(name);
+      const tip = await head();
+      const refs = Array.from(
+        { length: PAGE_BRANCHES },
+        (_, i) => `refs/heads/page-${String(i).padStart(4, "0")}`,
+      );
+      // One push of every branch, named on the command line (about 45 KB of arguments).
+      await gitOk(["push", "-q", "origin", ...refs.map((r) => `${tip}:${r}`)], {
+        cwd: src,
+      });
+      const last = await commitFile(src, "after-pages.txt", "x\n", "after");
+      await gitOk(["push", "-q", "origin", "main"], { cwd: src });
+      const pages = await getLogPages(name);
+      const log = pages.flat();
+      info(
+        `log of ${log.length} entries in ${pages.length} pages (${pages.map((p) => p.length).join(", ")})`,
+      );
+      expectJson(
+        normLog(log.slice(0, before.length)),
+        normLog(before),
+        "the entries before, unchanged and first",
+      );
+      const created = log.slice(before.length, before.length + PAGE_BRANCHES);
+      expectJson(
+        created.map((e) => e.ref).sort(),
+        refs,
+        "each new branch once, after the earlier entries",
+      );
+      for (const e of created)
+        expect(
+          e.agent === w.name && zn(e.old) === Z && e.new === tip,
+          `branch entry ${JSON.stringify(e)}`,
+        );
+      expectJson(
+        normLog(log.slice(before.length + PAGE_BRANCHES)),
+        [[w.name, "refs/heads/main", tip, last]],
+        "the push after them, last",
+      );
+      checkChain(log, await lsRemote(url!));
+    },
+  );
 }
+const PAGE_BRANCHES = 1500;
 
 function xorshift(seed: number) {
   // A zero state stays zero: start from 1 instead.
