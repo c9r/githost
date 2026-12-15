@@ -56,6 +56,8 @@ const PORTED = new Set([
   "GET /tree",
   "GET /grant",
   "PUT /grant",
+  "PUT /agents/revoked",
+  "POST /tree/children",
   "GET /service/signin/info",
   "GET /service/signin/settings",
   "PUT /service/signin/settings",

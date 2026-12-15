@@ -149,6 +149,22 @@ async function setCreator(
   await Client.callAccount(access, ref, "PUT", "/creator", { json: body });
 }
 
+/** `PUT /agents/revoked`, at the owner: an agent's mark in its owner's list (auth `tree`, for the agent). */
+async function markAgentRevoked(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.RevokedMark,
+): Promise<Agents.RevokedMarked> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "PUT",
+    "/agents/revoked",
+    { json: body },
+  );
+  return response.json<Agents.RevokedMarked>();
+}
+
 /** `POST /tree/children`: a creator records a child (auth `tree`). */
 async function addChild(
   access: Client.AccountAccess,
@@ -184,6 +200,7 @@ export {
   createAgent,
   listAgents,
   revokeAccount,
+  markAgentRevoked,
   restoreAgent,
   retireAgent,
   setCreator,

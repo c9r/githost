@@ -169,6 +169,17 @@ interface TreeChildBody {
   readonly childId: number;
 }
 
+/** PUT /agents/revoked, at the owner: the agent's mark in its owner's list, as of `at` (its clock). */
+interface TreeRevokedMark {
+  readonly revoked: boolean;
+  readonly at: number;
+}
+
+/** PUT /agents/revoked's answer: whether the mark was newer than the last, and applied. */
+interface TreeRevokedMarked {
+  readonly applied: boolean;
+}
+
 /** POST /restore's answer: the agent, and its new token, shown once. */
 interface TreeRestored {
   readonly agent: AgentsKey;
@@ -273,5 +284,7 @@ export type {
   TreeChildBody as ChildBody,
   TreeRevoked as Revoked,
   TreeRestored as Restored,
+  TreeRevokedMark as RevokedMark,
+  TreeRevokedMarked as RevokedMarked,
 };
 export { MAX_AGENTS, MAX_NARROWED_SHOWN, decodeGrant, readGrant };
