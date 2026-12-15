@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import {
+  createAccount,
+  exportAccounts,
+  renameAccount,
+  setCreator,
+  setRetired,
+  setRevoked,
+  takeIdBlock,
+} from "../src/accounts.ts";
+import { Conflict, reads, type Writer } from "../src/d1.ts";
+import {
+  AGENT_IDS,
+  BLOCK_SIZE,
+  accountByLogin,
+  accountsByIds,
+  ownersOfAgents,
+  tenantsOf,
+} from "../src/read.ts";
+import { DIRECTORY_MIGRATIONS } from "../src/schema.ts";
+import { SqliteD1 } from "./sqlite-d1.ts";
+
+const MIGRATIONS = join(import.meta.dirname, "..", "migrations", "directory");
+
+function fresh(): { d1: SqliteD1; w: Writer } {
+  const d1 = new SqliteD1();
+  d1.migrate(MIGRATIONS);
+  return { d1, w: { reads: reads(d1), expected: DIRECTORY_MIGRATIONS.length } };
+}
+
+const count = (d1: SqliteD1, sql: string): number => {
+  const [row] = d1.db.prepare(sql).all();
+  return Number(row?.n);
+};
+
+void describe("accounts' writes", () => {
+  void it("claims an account with its own tenant, and refuses a taken login whole", async () => {
+    const { d1, w } = fresh();
+    const made = await createAccount(w, { login: "Octo", type: "User" }, 5);
+    assert.equal(made.tenant, made.id);
+    const org = await createAccount(w, {
+      login: "acme",
+      type: "Organization",
+      creatorId: made.id,
+    });
+    const kinds = d1.db
+      .prepare("SELECT id, kind FROM tenants ORDER BY id")
+      .all();
+    assert.deepEqual(
+      kinds.map((k) => [k.id, k.kind]),
+      [
+        [1, "org"],
+        [made.id, "person"],
+        [org.id, "org"],
+      ],
+    );
+    const t = await tenantsOf(w.reads, [made.id, org.id], []);
+    assert.deepEqual(
+      [...t.accounts],
+      [
+        [made.id, made.id],
+        [org.id, org.id],
+      ],
+    );
+    const before = count(d1, "SELECT count(*) AS n FROM tenants");
+    await assert.rejects(
+      createAccount(w, { login: "OCTO", type: "Organization" }),
+      (e) => e instanceof Conflict && e.on === "accounts.login_lc",
+    );
+    assert.equal(
+      count(d1, "SELECT count(*) AS n FROM tenants"),
+      before,
+      "nothing half-written",
+    );
+    assert.equal(
+      count(d1, "SELECT count(*) AS n FROM account_tenants"),
+      before,
+    );
+    assert.equal((await accountByLogin(w.reads, "octo"))?.type, "User");
+  });
+
+  void it("lets only one of two claims at one login through", async () => {
+    const { w } = fresh();
+    const out = await Promise.allSettled([
+      createAccount(w, { login: "twin", type: "User" }),
+      createAccount(w, { login: "Twin", type: "Organization" }),
+    ]);
+    assert.deepEqual(
+      out.map((o) => o.status),
+      ["fulfilled", "rejected"],
+    );
+    const lost = out[1];
+    assert.ok(lost.status === "rejected" && lost.reason instanceof Conflict);
+  });
+
+  void it("renames with a redirect the reads follow, and a create at the old login ends it", async () => {
+    const { d1, w } = fresh();
+    const { id } = await createAccount(w, { login: "octocat", type: "User" });
+    assert.equal(await renameAccount(w, id, "Octo"), 1);
+    assert.equal(
+      await renameAccount(w, id, "Octo"),
+      undefined,
+      "a repeat changes nothing",
+    );
+    const viaOld = await accountByLogin(w.reads, "OctoCat");
+    assert.deepEqual(
+      [viaOld?.id, viaOld?.login, viaOld?.loginV],
+      [id, "Octo", 1],
+    );
+
+    const other = await createAccount(w, {
+      login: "octocat",
+      type: "Organization",
+    });
+    assert.equal((await accountByLogin(w.reads, "octocat"))?.id, other.id);
+    assert.equal(count(d1, "SELECT count(*) AS n FROM owner_redirects"), 0);
+    assert.equal((await accountByLogin(w.reads, "octo"))?.id, id);
+
+    await assert.rejects(
+      renameAccount(w, id, "OCTOCAT"),
+      (e) => e instanceof Conflict && e.on === "accounts.login_lc",
+    );
+    assert.equal(
+      (await accountByLogin(w.reads, "octo"))?.loginV,
+      1,
+      "rolled back",
+    );
+  });
+
+  void it("renames back onto its own old login, ending that redirect", async () => {
+    const { d1, w } = fresh();
+    const { id } = await createAccount(w, { login: "a1", type: "User" });
+    await renameAccount(w, id, "b1");
+    assert.equal(await renameAccount(w, id, "A1"), 2);
+    const rows = d1.db.prepare("SELECT login_lc FROM owner_redirects").all();
+    assert.deepEqual(
+      rows.map((r) => r.login_lc),
+      ["b1"],
+    );
+  });
+
+  void it("sets the display copies once, and retiring frees the login", async () => {
+    const { w } = fresh();
+    const a = await createAccount(w, { login: "eve", type: "User" });
+    const b = await createAccount(w, {
+      login: "bob",
+      type: "User",
+      creatorId: a.id,
+    });
+    assert.equal(await setRevoked(w, a.id, true), true);
+    assert.equal(await setRevoked(w, a.id, true), false);
+    assert.equal(await setCreator(w, [b.id], 1), 1);
+    assert.equal(await setCreator(w, [b.id], 1), 0);
+    assert.equal(await setRetired(w, a.id, 99), true);
+    assert.equal(await setRetired(w, a.id, 100), false);
+    const got = await accountsByIds(w.reads, [a.id, b.id]);
+    assert.equal(got.get(a.id)?.retiredAt, 99);
+    assert.equal(got.get(a.id)?.revoked, true);
+    assert.equal(got.get(b.id)?.creatorId, 1);
+    assert.equal(await accountByLogin(w.reads, "eve"), undefined);
+    const again = await createAccount(w, { login: "eve", type: "User" });
+    assert.notEqual(again.id, a.id);
+  });
+
+  void it("takes id blocks whose ranges the reads map back to their owner", async () => {
+    const { w } = fresh();
+    const { id } = await createAccount(w, { login: "owner", type: "User" });
+    const one = await takeIdBlock(w, id);
+    const two = await takeIdBlock(w, id);
+    assert.ok(one !== undefined && two !== undefined);
+    assert.equal(one.first, AGENT_IDS + one.block * BLOCK_SIZE);
+    assert.equal(one.last - one.first + 1, BLOCK_SIZE);
+    assert.equal(two.block, one.block + 1, "a retry takes another block");
+    const owners = await ownersOfAgents(w.reads, [
+      one.first,
+      one.last,
+      two.first,
+    ]);
+    assert.deepEqual([...owners.values()], [id, id, id]);
+    assert.equal(await takeIdBlock(w, 999), undefined, "no such owner");
+  });
+
+  void it("exports every account in pages", async () => {
+    const { w } = fresh();
+    for (const l of ["b", "c", "d"])
+      await createAccount(w, { login: l, type: "User" });
+    const p1 = await exportAccounts(w.reads, "", 2);
+    assert.deepEqual(
+      p1.items.map((a) => a.login),
+      ["acceptance", "b"],
+    );
+    assert.equal(p1.next, "b");
+    const p2 = await exportAccounts(w.reads, p1.next, 2);
+    assert.deepEqual(
+      p2.items.map((a) => a.login),
+      ["c", "d"],
+    );
+    assert.equal(p2.next, undefined);
+  });
+});
