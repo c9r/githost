@@ -139,6 +139,7 @@ async function decide(c: Case): Promise<Outcome> {
           reserve: async () => ({ ok: true, reservationId: "r" }),
           settle: async () => {},
           teamIds: async () => [],
+          expandTeams: async () => [],
           deliver: async (_t, b) => ({
             acked: b.events.at(-1)?.seq ?? 0,
             refused: [],
@@ -573,6 +574,7 @@ describe("can: path grants", () => {
             reserve: async () => ({ ok: true, reservationId: "r" }),
             settle: async () => {},
             teamIds: async () => [],
+            expandTeams: async () => [],
             deliver: async (_t, b) => ({
               acked: b.events.at(-1)?.seq ?? 0,
               refused: [],

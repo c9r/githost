@@ -79,6 +79,14 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.verifyCredential(access, ref, f.body);
   },
+  "POST /verify/front": (
+    f: Fixture<Credential.FrontVerifyBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.verifyForFront(access, ref, f.body);
+  },
   "POST /sessions": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

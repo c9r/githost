@@ -14,6 +14,7 @@ const ACCEPTANCE_OWNER = "acceptance";
 
 // LOG_PAGES lives in routes.ts, beside the bound it sets: config reads that table, and must not
 // reach this module's runtime code (crypto.subtle.timingSafeEqual is a Workers extension).
+import { ACCEPTANCE_AGENTS } from "@githost/auth/names";
 import { LOG_PAGES } from "../routes.ts";
 
 /** The most writers and readers one repository is made with: one Tenant call's grants. */
@@ -98,9 +99,12 @@ function validRepoName(name: string): boolean {
   );
 }
 
-/** An acceptance agent's login in the directory: `acceptance/<name>`. */
+/**
+ * An acceptance agent's login in the directory: `acceptance-agents/<name>`. auth holds them under a
+ * person that owns no repository, so only the grants made here give them any reach.
+ */
 function agentLogin(name: string): string {
-  return ACCEPTANCE_OWNER + "/" + name;
+  return ACCEPTANCE_AGENTS + "/" + name;
 }
 
 export type {

@@ -1,18 +1,21 @@
-// The transcript aspect's DO SQL (migrations/transcript/0001-initial.sql), at an agent's own
+// The transcript aspect's DO SQL (migrations/transcript/0001-initial.sql, 0002-merge.sql), at an agent's own
 // object. Ported from the gateway's src/runners/transcripts-sql.ts, keyed by account ids. Every
 // statement reads by a key or an index, or a page; the retention reads join the session aspect's
 // Session row for when a transcript's session ended, and whether the record still keeps it.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/transcript/0001-initial.sql";
+import migration0002 from "../../migrations/transcript/0002-merge.sql";
 import * as Transcript from "./transcript.ts";
 
 /** The transcript aspect's migrations, spread into the Domain's list. Append only. */
 const transcriptMigrations: readonly Migration[] = [
   { aspect: "transcript", version: 1, name: "initial", sql: migration0001 },
+  { aspect: "transcript", version: 2, name: "merge", sql: migration0002 },
 ];
 
-const COLUMNS = "accountId, session, bytes, keptFrom, parts, finalAt, keepDays";
+const COLUMNS =
+  "accountId, session, bytes, keptFrom, parts, finalAt, keepDays, runFrom";
 const PART_COLUMNS = "start, length, objectKey";
 
 function selectTranscript(
@@ -77,7 +80,7 @@ function appendPart(
     .exec<Transcript.Val>(
       "INSERT INTO Transcript (" +
         COLUMNS +
-        ") VALUES (?, ?, ?, 0, ?, ?, NULL) ON CONFLICT (accountId, session) DO UPDATE SET " +
+        ") VALUES (?, ?, ?, 0, ?, ?, NULL, 0) ON CONFLICT (accountId, session) DO UPDATE SET " +
         "bytes = bytes + excluded.bytes, parts = parts + excluded.parts, finalAt = excluded.finalAt " +
         "RETURNING " +
         COLUMNS,
@@ -148,34 +151,235 @@ function selectPartAt(
     .toArray()[0];
 }
 
-/** A transcript let go: its parts' keys to the gone list, its rows deleted. */
+/**
+ * A transcript let go, a page at a time: its first `limit` parts' keys to the gone list and their
+ * rows deleted (its keptFrom moved past them), and once no part is left, its row too. How many keys
+ * moved: at most `limit`, so one pass's transaction stays small however many parts it has.
+ */
 function dropTranscript(
   sql: SqlStorage,
   ref: Transcript.Ref,
   after: number,
-): void {
+  limit: number,
+): number {
+  const page = sql
+    .exec<{ n: number; last: number | null; end: number | null }>(
+      "SELECT count(*) AS n, max(start) AS last, max(start + length) AS end FROM " +
+        "(SELECT start, length FROM TranscriptPart WHERE accountId = ? AND session = ? " +
+        "ORDER BY start LIMIT ?)",
+      ref.accountId,
+      ref.session,
+      limit,
+    )
+    .one();
+  if (page.last !== null && page.end !== null) {
+    sql
+      .exec(
+        "INSERT INTO TranscriptGone (accountId, objectKey, after) SELECT accountId, objectKey, ? " +
+          "FROM TranscriptPart WHERE accountId = ? AND session = ? AND start <= ? " +
+          "ON CONFLICT (accountId, objectKey) DO NOTHING RETURNING objectKey",
+        after,
+        ref.accountId,
+        ref.session,
+        page.last,
+      )
+      .toArray();
+    sql
+      .exec(
+        "DELETE FROM TranscriptPart WHERE accountId = ? AND session = ? AND start <= ? RETURNING start",
+        ref.accountId,
+        ref.session,
+        page.last,
+      )
+      .toArray();
+  }
+  const left =
+    sql
+      .exec(
+        "SELECT start FROM TranscriptPart WHERE accountId = ? AND session = ? LIMIT 1",
+        ref.accountId,
+        ref.session,
+      )
+      .toArray().length > 0;
+  if (left)
+    sql
+      .exec(
+        "UPDATE Transcript SET keptFrom = max(keptFrom, ?), parts = parts - ? " +
+          "WHERE accountId = ? AND session = ? RETURNING session",
+        page.end ?? 0,
+        page.n,
+        ref.accountId,
+        ref.session,
+      )
+      .toArray();
+  else
+    sql
+      .exec(
+        "DELETE FROM Transcript WHERE accountId = ? AND session = ? RETURNING session",
+        ref.accountId,
+        ref.session,
+      )
+      .toArray();
+  return page.n;
+}
+
+// ---- Merging
+
+/** The first `limit` parts of the transcript's run (from `runFrom`), small or not, in order. */
+function selectRun(
+  sql: SqlStorage,
+  ref: Transcript.Ref,
+  runFrom: number,
+  limit: number,
+): Transcript.Part[] {
+  return sql
+    .exec<Transcript.Part>(
+      "SELECT " +
+        PART_COLUMNS +
+        " FROM TranscriptPart WHERE accountId = ? AND session = ? AND start >= ? " +
+        "ORDER BY start LIMIT ?",
+      ref.accountId,
+      ref.session,
+      runFrom,
+      limit,
+    )
+    .toArray();
+}
+
+/** Whether the transcript is due for a merge. */
+function setMergeDue(sql: SqlStorage, ref: Transcript.Ref, due: boolean): void {
   sql
     .exec(
-      "INSERT INTO TranscriptGone (accountId, objectKey, after) SELECT accountId, objectKey, ? " +
-        "FROM TranscriptPart WHERE accountId = ? AND session = ? " +
-        "ON CONFLICT (accountId, objectKey) DO NOTHING RETURNING objectKey",
-      after,
+      "UPDATE Transcript SET mergeDue = ? WHERE accountId = ? AND session = ? RETURNING session",
+      due ? 1 : 0,
       ref.accountId,
       ref.session,
     )
     .toArray();
+}
+
+/** A transcript due for a merge; undefined when none is. */
+function selectMergeDue(
+  sql: SqlStorage,
+  accountId: number,
+): string | undefined {
+  return sql
+    .exec<{ session: string }>(
+      "SELECT session FROM Transcript WHERE accountId = ? AND mergeDue = 1 LIMIT 1",
+      accountId,
+    )
+    .toArray()[0]?.session;
+}
+
+/** The run begins at `from` at the earliest: what's before it is settled. */
+function settleRun(sql: SqlStorage, ref: Transcript.Ref, from: number): void {
   sql
     .exec(
-      "DELETE FROM TranscriptPart WHERE accountId = ? AND session = ? RETURNING start",
+      "UPDATE Transcript SET runFrom = max(runFrom, ?) WHERE accountId = ? AND session = ? " +
+        "RETURNING session",
+      from,
       ref.accountId,
       ref.session,
     )
     .toArray();
-  sql
-    .exec(
-      "DELETE FROM Transcript WHERE accountId = ? AND session = ? RETURNING session",
+}
+
+/**
+ * The merge's object is in R2: if its parts are still the transcript's as planned, their rows become
+ * the merged one's (the same bytes at the same offsets), their keys go to the gone list, and the
+ * merged key comes off it. The run then begins past the merged part if it isn't small, and past
+ * the plan's `settle` if it has one. False when the transcript
+ * changed under it (its parts dropped or let go meanwhile): nothing changes, and the merged key
+ * stays on the gone list. Call it in a transaction.
+ */
+function swapMerged(
+  sql: SqlStorage,
+  plan: Transcript.MergePlan,
+  after: number,
+): boolean {
+  const { ref, parts, merged } = plan;
+  const first = parts[0];
+  const last = parts.at(-1);
+  if (first === undefined || last === undefined) return false;
+  const now = sql
+    .exec<Transcript.Part>(
+      "SELECT " +
+        PART_COLUMNS +
+        " FROM TranscriptPart WHERE accountId = ? AND session = ? AND start >= ? AND start <= ? " +
+        "ORDER BY start",
       ref.accountId,
       ref.session,
+      first.start,
+      last.start,
+    )
+    .toArray();
+  const keyOf = (p: Transcript.Part): string =>
+    String(p.start) + ":" + String(p.length) + ":" + p.objectKey;
+  if (now.map(keyOf).join("/") !== parts.map(keyOf).join("/")) return false;
+  for (const p of parts) markGone(sql, ref.accountId, p.objectKey, after);
+  sql
+    .exec(
+      "DELETE FROM TranscriptPart WHERE accountId = ? AND session = ? AND start >= ? AND start <= ? " +
+        "RETURNING start",
+      ref.accountId,
+      ref.session,
+      first.start,
+      last.start,
+    )
+    .toArray();
+  sql
+    .exec(
+      "INSERT INTO TranscriptPart (accountId, session, " +
+        PART_COLUMNS +
+        ") VALUES (?, ?, ?, ?, ?) RETURNING start",
+      ref.accountId,
+      ref.session,
+      merged.start,
+      merged.length,
+      merged.objectKey,
+    )
+    .toArray();
+  const settle = Math.max(
+    merged.length >= Transcript.SMALL ? merged.start + merged.length : 0,
+    plan.settle ?? 0,
+  );
+  sql
+    .exec(
+      "UPDATE Transcript SET parts = parts - ?, runFrom = max(runFrom, ?) " +
+        "WHERE accountId = ? AND session = ? RETURNING session",
+      parts.length - 1,
+      settle,
+      ref.accountId,
+      ref.session,
+    )
+    .toArray();
+  deleteGone(sql, ref.accountId, [merged.objectKey]);
+  return true;
+}
+
+/**
+ * Set the merge's wake mark. True when it was unset, so the caller enqueues the one
+ * transcript/merge message.
+ */
+function markMerge(sql: SqlStorage, accountId: number, now: number): boolean {
+  return (
+    sql
+      .exec(
+        "INSERT INTO TranscriptMerge (accountId, markedAt) VALUES (?, ?) " +
+          "ON CONFLICT (accountId) DO NOTHING RETURNING accountId",
+        accountId,
+        now,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** The transcript/merge message runs: its mark clears first. */
+function clearMerge(sql: SqlStorage, accountId: number): void {
+  sql
+    .exec(
+      "DELETE FROM TranscriptMerge WHERE accountId = ? RETURNING accountId",
+      accountId,
     )
     .toArray();
 }
@@ -305,6 +509,13 @@ function deleteRetention(sql: SqlStorage, accountId: number): void {
 export {
   transcriptMigrations as migrations,
   appendPart,
+  clearMerge,
+  markMerge,
+  selectMergeDue,
+  selectRun,
+  setMergeDue,
+  settleRun,
+  swapMerged,
   deleteGone,
   deleteRetention,
   dropTranscript,
