@@ -2,7 +2,14 @@
 // surfaces call, and RepoDomain's, which RepoService forwards to. Only the surfaces' code claims
 // are accepted, and auth's `session` (on an agent's seal, `blobs` only: code.ts requireCodeRead).
 import { service, type Route } from "@githost/lib/route-table";
-import { CODE_READ } from "./code.ts";
+
+/** The surfaces' service claim for a code read: web, api or mcp, for whom it serves. */
+const SURFACE_READ = { iss: ["api", "mcp", "web"], purpose: "code" } as const;
+/** auth's for a session's files: on the agent's own seal, `blobs` only (code.ts requireCodeRead). */
+const SESSION_READ = { iss: ["auth"], purpose: "session" } as const;
+/** The service claims a code read takes: the surfaces', and auth's for a session. Data, here, so
+ * config reads it without reaching code.ts. */
+const CODE_READ = [SURFACE_READ, SESSION_READ] as const;
 
 const CODE = CODE_READ.map((a) => service(a.iss, a.purpose));
 
@@ -32,4 +39,10 @@ const CODE_OBJECT_ROUTES: readonly Route[] = [
   },
 ];
 
-export { CODE_OBJECT_ROUTES, CODE_SERVICE_ROUTES };
+export {
+  CODE_OBJECT_ROUTES,
+  CODE_READ,
+  CODE_SERVICE_ROUTES,
+  SESSION_READ,
+  SURFACE_READ,
+};

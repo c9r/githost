@@ -14,6 +14,7 @@ import {
   requireService,
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import { CODE_READ, SESSION_READ, SURFACE_READ } from "./code-table.ts";
 import type {
   CodeActions,
   CodeRequest,
@@ -25,13 +26,6 @@ import type {
   Refused,
   RepoName,
 } from "../packs/packs.ts";
-
-/** The surfaces' service claim for a code read: web, api or mcp, for whom it serves. */
-const SURFACE_READ = { iss: ["api", "mcp", "web"], purpose: "code" } as const;
-/** auth's for a session's files: on the agent's own seal, `blobs` only (sessionRead). */
-const SESSION_READ = { iss: ["auth"], purpose: "session" } as const;
-/** The service claims a code read takes: the surfaces', and auth's for a session. */
-const CODE_READ = [SURFACE_READ, SESSION_READ] as const;
 
 /** The JSON actions /code serves (CodeActions less what only the Domain asks: merges). */
 const READ_ACTIONS = [
