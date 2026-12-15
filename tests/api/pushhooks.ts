@@ -30,7 +30,7 @@ interface Runs {
 }
 
 const REGISTER = `// The program's own rules for this repository.
-interface Change { path: string; status: string; old?: string; new?: string }
+interface Change { path: string; status: string; oldOid?: string; old?: string; new?: string }
 interface Push { ref: string; changes: Change[] }
 type Verdict = { refuse: string } | null | undefined;
 type Next = (e: Push) => Promise<Verdict>;
@@ -46,7 +46,7 @@ export function register(on: (event: "push", m: object, hook: Function) => { cat
   // Shows what a content hook sees.
   on("push", { paths: ["echo/**"], content: true }, function echo(_$: unknown, e: Push) {
     const c = e.changes[0]!;
-    return { refuse: \`old=\${JSON.stringify(c.old)} new=\${JSON.stringify(c.new)}\` };
+    return { refuse: \`\${c.status} old=\${JSON.stringify(c.old)} new=\${JSON.stringify(c.new)} oldOid=\${c.oldOid === undefined ? "none" : "set"}\` };
   });
   on("push", { paths: ["boom/**"] }, function thrower(): never {
     throw new Error("kaboom");
@@ -245,6 +245,16 @@ export async function pushHooks(t: Helpers) {
       r.err,
     );
   });
+
+  await check(
+    "push hooks: a content hook sees a deletion as its path and oldOid, with no text",
+    async () => {
+      await git(wd, "rm", "-q", "echo/x.txt");
+      const r = await push(wd, "delete the echo");
+      expect(!r.ok, "refused");
+      expect(r.err.includes("D old=undefined new=undefined oldOid=set"), r.err);
+    },
+  );
 
   await check(
     "push hooks: a program hook refuses with its own message",
