@@ -4,6 +4,7 @@
 // reads, so it counts as starting here; the runner's settled list drops what it doesn't start. A
 // file that doesn't parse starts too: the runner shows it as a failed run.
 import { parse } from "yaml";
+import { checkSchedule, CronError, type Schedule } from "./ci-cron.ts";
 
 /** The event as the filters see it: its name, the branch or tag it's on, and a pull's action. */
 interface TriggerEvent {
@@ -135,6 +136,78 @@ function triggerOf(content: string, e: TriggerEvent): Trigger {
   return { starts: passes(cfg ?? {}, e), name };
 }
 
+/**
+ * The events that run the default branch's workflows at its tip, whatever they're about, with the
+ * types GitHub starts them for when a workflow names none: all of them.
+ */
+const DEFAULT_BRANCH_EVENTS = ["issues", "issue_comment"] as const;
+type DefaultBranchEvent = (typeof DEFAULT_BRANCH_EVENTS)[number];
+
+/** A workflow of the default branch: what it listens for there besides pushes and pulls. */
+interface Listening {
+  readonly name: string | null;
+  readonly events: readonly {
+    readonly event: DefaultBranchEvent;
+    /** Its `types:`; null when it names none, for every one. */
+    readonly types: readonly string[] | null;
+  }[];
+  readonly schedules: readonly Schedule[];
+  /** What's wrong with its `schedule:`, in words: a workflow with any runs on no schedule. */
+  readonly problem: string | null;
+}
+
+/** The most entries a workflow's `schedule:` may have. */
+const MAX_SCHEDULES = 50;
+
+function schedulesOf(v: unknown): readonly Schedule[] {
+  if (!Array.isArray(v))
+    throw new CronError("schedule is a list of entries, each with a cron");
+  if (v.length > MAX_SCHEDULES)
+    throw new CronError(
+      `a workflow has at most ${String(MAX_SCHEDULES)} schedules`,
+    );
+  return v.map((entry): Schedule => {
+    const e = record(entry);
+    const cron = e?.["cron"];
+    const timezone = e?.["timezone"] ?? null;
+    if (typeof cron !== "string")
+      throw new CronError("each entry needs a cron, in quotes");
+    if (timezone !== null && typeof timezone !== "string")
+      throw new CronError("a timezone is an IANA name, in quotes");
+    const s = { cron: cron.trim(), timezone };
+    checkSchedule(s);
+    return s;
+  });
+}
+
+/** What workflow file `content`, on the default branch, listens for; null for one that doesn't parse. */
+function listeningOf(content: string): Listening | null {
+  let top: Record<string, unknown> | null;
+  try {
+    top = record(parse(content));
+  } catch {
+    return null;
+  }
+  if (top === null) return null;
+  const name = typeof top["name"] === "string" ? top["name"] : null;
+  const on = "on" in top ? top["on"] : top["true"];
+  const list = strings(on);
+  const map = list === null ? (record(on) ?? {}) : {};
+  const events = DEFAULT_BRANCH_EVENTS.flatMap((event) =>
+    (list !== null ? list.includes(event) : event in map)
+      ? [{ event, types: strings(record(map[event])?.["types"]) }]
+      : [],
+  );
+  const asked = list !== null ? list.includes("schedule") : "schedule" in map;
+  if (!asked) return { name, events, schedules: [], problem: null };
+  try {
+    return { name, events, schedules: schedulesOf(map["schedule"]), problem: null };
+  } catch (error) {
+    if (!(error instanceof CronError)) throw error;
+    return { name, events, schedules: [], problem: error.message };
+  }
+}
+
 /** One of `on.workflow_dispatch`'s inputs, as a form asks for it. */
 interface DispatchInput {
   readonly name: string;
@@ -193,5 +266,17 @@ function dispatchInputsOf(content: string): readonly DispatchInput[] | null {
   });
 }
 
-export type { DispatchInput, Trigger, TriggerEvent };
-export { dispatchInputsOf, matches, triggerOf };
+export type {
+  DefaultBranchEvent,
+  DispatchInput,
+  Listening,
+  Trigger,
+  TriggerEvent,
+};
+export {
+  DEFAULT_BRANCH_EVENTS,
+  dispatchInputsOf,
+  listeningOf,
+  matches,
+  triggerOf,
+};

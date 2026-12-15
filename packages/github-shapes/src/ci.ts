@@ -37,12 +37,19 @@ export type CiConclusion =
   | "stale"
   | "startup_failure";
 
+/** A workflow on, or why it is off: by hand, its repository idle for 60 days, or brought by a fork (GitHub's). */
+export type WorkflowState =
+  | "active"
+  | "disabled_manually"
+  | "disabled_inactivity"
+  | "disabled_fork";
+
 /** The parts of Repo's WorkflowVal the workflow shape reads. */
 export interface WorkflowFacts {
   readonly workflowId: number;
   readonly path: string;
   readonly name: string;
-  readonly state: "active" | "disabled_manually";
+  readonly state: WorkflowState;
   readonly createdAt: number;
   readonly updatedAt: number;
 }

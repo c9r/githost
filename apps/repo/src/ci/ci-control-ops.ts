@@ -213,7 +213,9 @@ function workflowDispatch(
           : ".github/workflows/" + ask.workflow);
     if (path === undefined || !WORKFLOW_PATH.test(path))
       fail(404, "not-found", "workflow not found");
-    if (registered !== undefined && registered.state !== "active")
+    const state =
+      registered?.state ?? CiRunsSql.workflowAt(sql, repoId, path)?.state;
+    if (state !== undefined && state !== "active")
       fail(422, "validation", "the workflow is disabled: enable it to run it");
     const found = SHA.test(ask.ref) ? undefined : refOf(sql, ask.ref);
     if (found === undefined)

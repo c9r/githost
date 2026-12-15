@@ -27,11 +27,18 @@ interface WorkflowRef extends Repo.Ref {
   readonly workflowId: number;
 }
 
+/** A workflow on, or why it is off: by hand, its repository idle for 60 days, or brought by a fork (GitHub's). */
+type WorkflowState =
+  | "active"
+  | "disabled_manually"
+  | "disabled_inactivity"
+  | "disabled_fork";
+
 interface WorkflowVal extends WorkflowRef {
   /** `.githost/workflows/ci.yml` (or `.github/workflows/…`). */
   readonly path: string;
   readonly name: string;
-  readonly state: "active" | "disabled_manually";
+  readonly state: WorkflowState;
   readonly createdAt: Repo.Millis;
   readonly updatedAt: Repo.Millis;
 }
@@ -568,6 +575,7 @@ interface CiWorkflowDispatched {
 }
 
 export type {
+  WorkflowState,
   CiConcurrencyAnswer as ConcurrencyAnswer,
   CiWorkflowDispatchAsk as WorkflowDispatchAsk,
   CiWorkflowDispatched as WorkflowDispatched,

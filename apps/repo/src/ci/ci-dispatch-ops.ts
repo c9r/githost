@@ -666,8 +666,9 @@ function triggerEventOf(body: Dispatch.Body): CiTriggers.TriggerEvent {
 
 /**
  * A dispatch's placeholders (ci/0018-placeholders): a queued run for each workflow it will start,
- * as GitHub's runs are queued the moment a push lands. A workflow_dispatch names its one workflow;
- * a re-run has its run already; any other event reads the commit's workflow files (one engine
+ * as GitHub's runs are queued the moment a push lands, and none for a disabled one. A
+ * workflow_dispatch names its one workflow, and an event judged here its several; a re-run has its
+ * run already; any other event reads the commit's workflow files (one engine
  * call) and keeps those whose `on:` it passes (CiTriggers). A push to the default branch also lists
  * its other workflows, as GitHub does, so one that only runs by hand can be found before it has.
  * Made once: when the engine can't read them, the next try reads again.
@@ -681,17 +682,18 @@ async function placehold(
   let found: { readonly path: string; readonly name: string | null }[];
   let listed: typeof found = [];
   if (d.body.rerun !== undefined) found = [];
-  else if (d.body.event === "workflow_dispatch")
-    found =
-      d.body.workflow === undefined
-        ? []
-        : [
-            {
-              path: d.body.workflow,
-              name: CiPlaceholderSql.knownName(sql, d.body.workflow),
-            },
-          ];
-  else {
+  else if (
+    d.body.event === "workflow_dispatch" ||
+    d.body.workflows !== undefined
+  ) {
+    const off = CiRunsSql.disabledPaths(sql);
+    found = (
+      d.body.workflows ??
+      (d.body.workflow === undefined ? [] : [d.body.workflow])
+    )
+      .filter((path) => !off.has(path))
+      .map((path) => ({ path, name: CiPlaceholderSql.knownName(sql, path) }));
+  } else {
     let files: Dispatch.Workflows;
     try {
       const answer = await context.ports.engine.code<Dispatch.Workflows>(
@@ -712,7 +714,8 @@ async function placehold(
           path: f.path,
           ...CiTriggers.triggerOf(f.content, e),
         }));
-    found = all.filter((f) => f.starts);
+    const off = CiRunsSql.disabledPaths(sql);
+    found = all.filter((f) => f.starts && !off.has(f.path));
     if (
       d.body.event === "push" &&
       d.body.ref === "refs/heads/" + context.entity.defaultBranch
@@ -741,7 +744,7 @@ async function placehold(
 /** A queued run, no jobs yet, of the dispatch's workflow: undefined for one made for no one. */
 function insertQueued(
   context: Repo.Context,
-  d: Dispatch.Val,
+  d: Pick<Dispatch.Def, "body" | "actorId" | "actorOwnerId">,
   workflow: { readonly path: string; readonly name: string | null },
   now: number,
 ): Ci.RunVal | undefined {
@@ -880,10 +883,22 @@ function parseSettled(body: unknown): readonly string[] {
   return v as string[];
 }
 
+/** Whether the dispatch may run a workflow file: not disabled, and among those judged here, if it was. */
+function runs(
+  sql: Repo.Context["sql"],
+  body: Dispatch.Body,
+): (file: { readonly path: string }) => boolean {
+  if (body.rerun !== undefined) return () => true;
+  const off = CiRunsSql.disabledPaths(sql);
+  return ({ path }) =>
+    !off.has(path) && (body.workflows?.includes(path) ?? true);
+}
+
 /**
  * GET /ci/dispatches/:id/workflows: a sent dispatch's workflow files at its own commit, one engine
  * read. 404 for a dispatch that isn't sent (pending, ended or unknown): the runner only has one once
- * it's sent. The engine's refusal of the commit (404) is a 404; any other failure a 502.
+ * it's sent. The engine's refusal of the commit (404) is a 404; any other failure a 502. Without the
+ * disabled workflows, and only those an event judged here starts; a re-run's was judged when asked.
  */
 async function dispatchWorkflows(
   context: Repo.Context,
@@ -901,7 +916,11 @@ async function dispatchWorkflows(
     "workflows",
     { commit: d.body.sha },
   );
-  if (answer.ok) return answer.value;
+  if (answer.ok)
+    return {
+      ...answer.value,
+      files: answer.value.files.filter(runs(context.sql, d.body)),
+    };
   throw new HttpError(
     answer.status === 404
       ? {
@@ -1117,7 +1136,7 @@ function registerInTransaction(
       repoId,
       {
         workflowId: workflow.workflowId,
-        title: d.body.pr?.title ?? reg.title ?? null,
+        title: d.body.pr?.title ?? d.body.headTitle ?? reg.title ?? null,
         event: d.body.event,
         headOid: d.body.sha,
         headBranch,
@@ -1408,6 +1427,10 @@ export {
   DISPATCH_HORIZON_MS,
   MAX_IN_FLIGHT,
   retryDelay,
+  MAX_TITLE,
+  insertQueued,
+  failRun,
+  messageOf,
   dispatchFor,
   pullDispatchFor,
   recordDispatch as record,
