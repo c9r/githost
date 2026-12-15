@@ -533,7 +533,7 @@ function parentColumns(
   };
   if (f.kind !== "issue") return none;
   let keys = parentKeys.get(sql);
-  if (keys === undefined) parentKeys.set(sql, (keys = new Map()));
+  if (keys === undefined) parentKeys.set(sql, (keys = new Map<string, string>()));
   let key = keys.get(f.project);
   if (key === undefined) {
     key = issueKeysOf(sql, f.project, issuesFolderOf(sql)).parent;
