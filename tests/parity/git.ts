@@ -4124,7 +4124,6 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:198",
     check: 'PATCH repo: rename refused 422 "rename not supported yet".',
     system: null,
-    anchor: 'if (name === "") throw invalid("name can\'t be empty");',
     status: "declined",
     how: "[G-rest-69] Declined (plat-fetch, GitHub's contract): main refused a rename 422 while renames were designed; the system renames, as GitHub's PATCH does. The Repo holds the new name to construction's rule (repo-ops.ts validName: [A-Za-z0-9_-] first, so no leading dot; 1 to 100 of [A-Za-z0-9._-]; no .git suffix), claims it in the directory first (422 when the owner has one by it), and the old name redirects only a caller who can read the repository (W1). An acceptance repository keeps its guarantees through a rename: they're held by its owner, not its name (always private, can't be deleted: repo-ops.ts ACCEPTANCE_ORG_ID).",
     owner: "plat-fetch",
