@@ -399,13 +399,13 @@ export interface CodeCommit extends Omit<
 > {
   /**
    * Who first pushed it, when, its ref log row, and the ref that carried it in (refs/heads/main),
-   * where that's known: absent or null otherwise.
+   * or null where that isn't known.
    */
   pushedBy: {
     agent: string;
     at: number;
     seq: number;
-    ref?: string | null | undefined;
+    ref: string | null;
   } | null;
   provenance: CodeProvenance;
 }
