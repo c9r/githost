@@ -159,14 +159,21 @@ interface RolesAnswer {
   }[];
 }
 
-/** `POST /reach/teams/which`: at most MAX_WHICH team slugs (more is 422, never truncated). */
-interface TeamsWhichBody {
-  readonly slugs: readonly string[];
-}
+/**
+ * `POST /reach/teams/which`: at most MAX_WHICH team slugs, or team ids (a pull request's requested
+ * teams, named for its readers); more is 422, never truncated.
+ */
+type TeamsWhichBody =
+  | { readonly slugs: readonly string[] }
+  | { readonly ids: readonly number[] };
 
-/** The teams among the slugs this org has, slug to id; an unknown slug is left out. */
+/** The teams among those asked that this org has; an unknown slug or id is left out. */
 interface TeamsWhichAnswer {
-  readonly teams: readonly { readonly slug: string; readonly teamId: number }[];
+  readonly teams: readonly {
+    readonly slug: string;
+    readonly teamId: number;
+    readonly name: string;
+  }[];
 }
 
 /**
@@ -473,7 +480,29 @@ interface RepoTeamsAnswer {
   readonly next: number | null;
 }
 
+/** A repository a team is granted, with the facts GitHub's repository shape needs. */
+type TeamRepo = {
+  readonly repoId: number;
+  readonly name: string;
+  readonly visibility: string;
+  readonly description: string | null;
+  readonly defaultBranch: string | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly pushedAt: number | null;
+  readonly role: Role;
+};
+
+/** `GET /reach/team-slugs/:slug/repos`: a team's repositories by id, and its role on each. */
+interface TeamReposAnswer {
+  readonly repos: readonly TeamRepo[];
+  /** The last repository's id when another page may follow (`after`), else null. */
+  readonly next: number | null;
+}
+
 export type {
+  TeamRepo,
+  TeamReposAnswer,
   MembersQuery,
   TeamCreate,
   TeamMembersAnswer,

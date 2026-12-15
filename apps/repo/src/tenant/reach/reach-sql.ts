@@ -516,17 +516,33 @@ function selectTeamBySlug(sql: SqlStorage, slug: string): TeamRow | undefined {
 }
 
 /** Of `slugs` (≤ 100; the caller bounds them), the teams this org has, by slug. */
-function teamsBySlugs(
-  sql: SqlStorage,
-  slugs: readonly string[],
-): { readonly slug: string; readonly teamId: number }[] {
+type TeamNamed = {
+  readonly slug: string;
+  readonly teamId: number;
+  readonly name: string;
+};
+
+function teamsBySlugs(sql: SqlStorage, slugs: readonly string[]): TeamNamed[] {
   if (slugs.length === 0) return [];
   return sql
-    .exec<{ readonly slug: string; readonly teamId: number }>(
-      "SELECT slug, team_id AS teamId FROM teams WHERE slug IN (" +
+    .exec<TeamNamed>(
+      "SELECT slug, team_id AS teamId, name FROM teams WHERE slug IN (" +
         slugs.map(() => "?").join(", ") +
         ") ORDER BY slug",
       ...slugs,
+    )
+    .toArray();
+}
+
+/** The teams among `ids` this org has, by the primary key. */
+function teamsByIds(sql: SqlStorage, ids: readonly number[]): TeamNamed[] {
+  if (ids.length === 0) return [];
+  return sql
+    .exec<TeamNamed>(
+      "SELECT slug, team_id AS teamId, name FROM teams WHERE team_id IN (" +
+        ids.map(() => "?").join(", ") +
+        ") ORDER BY slug",
+      ...ids,
     )
     .toArray();
 }
@@ -699,6 +715,31 @@ function repoTeams(
         "FROM team_grants g JOIN teams t ON t.team_id = g.team_id " +
         "WHERE g.repo_id = ? AND g.team_id > ? ORDER BY g.team_id LIMIT ?",
       repoId,
+      after,
+      limit,
+    )
+    .toArray();
+}
+
+/**
+ * A team's repositories, by id, with the facts the directory aspect keeps for each (team_grants by
+ * its team index, each repository by its key): a grant whose repository isn't listed here is left
+ * out, as it reaches nothing.
+ */
+function teamRepos(
+  sql: SqlStorage,
+  teamId: number,
+  after: number,
+  limit: number,
+): Reach.TeamRepo[] {
+  return sql
+    .exec<Reach.TeamRepo>(
+      "SELECT r.repo_id AS repoId, r.name AS name, r.visibility AS visibility, " +
+        "r.description AS description, r.default_branch AS defaultBranch, " +
+        "r.created_at AS createdAt, r.updated_at AS updatedAt, r.pushed_at AS pushedAt, " +
+        "g.role AS role FROM team_grants g JOIN repos r ON r.repo_id = g.repo_id " +
+        "WHERE g.team_id = ? AND g.repo_id > ? ORDER BY g.repo_id LIMIT ?",
+      teamId,
       after,
       limit,
     )
@@ -1480,6 +1521,7 @@ export {
   selectBase,
   selectCounts,
   teamsBySlugs,
+  teamsByIds,
   whichMembers,
   putBase,
   insertTeam,
@@ -1501,6 +1543,7 @@ export {
   selectTeamGrant,
   removeTeamGrant,
   repoTeams,
+  teamRepos,
   putAccess,
   removeAccess,
   selectAccess,

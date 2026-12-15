@@ -945,3 +945,37 @@ describe("a member who left an organization", () => {
     ).toBe(0);
   });
 });
+
+describe("an organization's agent's rate caps", () => {
+  it("are its org's owners' to set, and not a member's who made it", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    for (const account of ["org", "stranger"] as const)
+      expect((await construct(account)).status).toBe(201);
+    await setMembers("org", ["person", "stranger"], []);
+    const made = await call(stubOf("org"), "stranger", "POST", "/agents", {
+      name: "limited",
+      displayName: null,
+      budget: null,
+      grant: null,
+    });
+    expect(made.status).toBe(201);
+    const id = field(made.body, "agent", "accountId");
+    if (typeof id !== "number") throw new Error("no agent");
+    // The stranger who made it is a member now, no longer an owner.
+    await setMembers("org", ["person"], ["stranger"]);
+    const caps = {
+      caps: {
+        core: 1000,
+        graphql: null,
+        writesPerMinute: null,
+        writesPerHour: null,
+      },
+    };
+    expect(
+      (await call(agentStub(id), "stranger", "PUT", "/rate", caps)).status,
+    ).toBe(403);
+    const set = await call(agentStub(id), "person", "PUT", "/rate", caps);
+    expect(set.status).toBe(200);
+    expect(field(set.body, "caps", "core")).toBe(1000);
+  });
+});

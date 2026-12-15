@@ -346,15 +346,23 @@ function bulkAccess(
  */
 function teamsWhich(
   context: Tenant.Context,
-  slugs: readonly string[],
+  asked:
+    | { readonly slugs: readonly string[] }
+    | { readonly ids: readonly number[] },
 ): TeamsWhichAnswer {
-  if (slugs.length > MAX_WHICH)
+  const n = "slugs" in asked ? asked.slugs.length : asked.ids.length;
+  if (n > MAX_WHICH)
     refuse(
       422,
       "too-many-slugs",
-      "At most " + String(MAX_WHICH) + " team slugs",
+      "At most " + String(MAX_WHICH) + " team slugs or ids",
     );
-  return { teams: ReachSql.teamsBySlugs(context.sql, slugs) };
+  return {
+    teams:
+      "slugs" in asked
+        ? ReachSql.teamsBySlugs(context.sql, asked.slugs)
+        : ReachSql.teamsByIds(context.sql, asked.ids),
+  };
 }
 
 /**
@@ -386,7 +394,8 @@ function expandTeams(
         MAX_TEAM_MENTION_MEMBERS + 1,
       );
       return {
-        ...t,
+        slug: t.slug,
+        teamId: t.teamId,
         members: members.slice(0, MAX_TEAM_MENTION_MEMBERS),
         truncated: members.length > MAX_TEAM_MENTION_MEMBERS,
       };
@@ -1707,6 +1716,7 @@ async function accept(
 }
 
 export {
+  answersFor,
   restoreMember,
   assignable,
   bulkAccess,

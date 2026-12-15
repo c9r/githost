@@ -45,7 +45,11 @@ const write: Protection.RuleWrite = {
 /** `access` with a Tenant that knows the owner org's teams `teams`. */
 function withTeams(
   access: Repo.ContextAccess,
-  teams: readonly { readonly slug: string; readonly teamId: number }[],
+  teams: readonly {
+    readonly slug: string;
+    readonly teamId: number;
+    readonly name: string;
+  }[],
   calls: string[],
 ): Repo.ContextAccess {
   const { ports } = access.context;
@@ -164,7 +168,11 @@ describe("a protection rule's writes", () => {
   it("names bypass teams by the owner org's id, and refuses a team it doesn't have", () =>
     withCollab(async (plain) => {
       const calls: string[] = [];
-      const access = withTeams(plain, [{ slug: "core", teamId: 7 }], calls);
+      const access = withTeams(
+        plain,
+        [{ slug: "core", teamId: 7, name: "Core" }],
+        calls,
+      );
       const made = await ProtectionOps.putRule(
         access,
         admin,

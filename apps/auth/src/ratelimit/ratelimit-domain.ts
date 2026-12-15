@@ -132,8 +132,9 @@ async function getRate(access: Account.ContextAccess): Promise<Response> {
 }
 
 /**
- * PUT /rate: a site administrator sets any cap; an agent's person owner core and graphql, on a full
- * credential (isSiteAdmin already refuses a fine-grained token).
+ * PUT /rate: a site administrator sets any cap; an agent's person owner, or an owner of the
+ * organization that owns it (its Tenant says, 1), core and graphql, on a full credential
+ * (isSiteAdmin already refuses a fine-grained token).
  */
 async function putRate(
   access: Account.ContextAccess,
@@ -142,7 +143,11 @@ async function putRate(
   AccountOps.requireNotSession(access);
   AccountOps.requireFullCredential(access);
   const admin = await AccountOps.isSiteAdmin(access);
-  if (!admin && !AccountOps.isPersonOwner(access))
+  if (
+    !admin &&
+    !AccountOps.isPersonOwner(access) &&
+    !(await AccountOps.isOrgOwner(access))
+  )
     throw new HttpError({
       status: 403,
       type: "forbidden",

@@ -56,6 +56,7 @@ import {
   type MemberRole,
   type MembersAnswer,
   type RepoTeamsAnswer,
+  type TeamReposAnswer,
   type TeamNamedAnswer,
   type TeamsAnswer,
   type Role,
@@ -852,9 +853,11 @@ class TenantDomain extends DurableObject<Env> {
         // A principal (api's org routes by slug) must be inside, as for the teams list.
         if (TenantAuth.isPrincipal(access)) TenantAuth.requireInside(access);
         const body = await readObject(request);
+        if (isIds(body.ids))
+          return json(ReachOps.teamsWhich(context, { ids: body.ids }));
         if (!isStrs(body.slugs))
-          return contract("slugs must be a list of slugs");
-        return json(ReachOps.teamsWhich(context, body.slugs));
+          return contract("slugs must be a list of slugs, or ids of ids");
+        return json(ReachOps.teamsWhich(context, { slugs: body.slugs }));
       }
       case "POST /reach/teams/expand": {
         const body = await readObject(request);
@@ -992,6 +995,26 @@ class TenantDomain extends DurableObject<Env> {
         const team = ReachOps.teamBySlug(context, params["slug"] ?? "");
         ReachOps.removeTeamGrant(access, team.teamId, param(params, "repoId"));
         return noContent();
+      }
+      case "GET /reach/team-slugs/:slug/repos": {
+        // Members only: anyone else gets the 404 an unknown slug gets.
+        TenantAuth.requireInside(access);
+        const team = ReachSql.selectTeamBySlug(context.sql, params.slug ?? "");
+        if (team === undefined) return notFound();
+        const limit = limitParam(url, PAGE);
+        const repos = ReachSql.teamRepos(
+          context.sql,
+          team.teamId,
+          intParam(url, "after", 0),
+          limit,
+        );
+        const last = repos.at(-1);
+        const answer: TeamReposAnswer = {
+          repos,
+          next:
+            repos.length === limit && last !== undefined ? last.repoId : null,
+        };
+        return json(answer);
       }
       case "GET /reach/repos/:repoId/teams": {
         const repoId = param(params, "repoId");
@@ -1141,15 +1164,25 @@ class TenantDomain extends DurableObject<Env> {
         return json(
           ViewsOps.receive(context, receiveOf(await readObject(request))),
         );
-      case "GET /views/invitations":
+      case "GET /views/invitations": {
+        // The principal's own, or with ?accountId= an agent's homed here, to whoever answers for
+        // it (its person, an owner of its organization); anyone else gets the 404 of no such list.
+        const url = new URL(request.url);
+        const p = TenantAuth.principalOf(access);
+        const asked = url.searchParams.has("accountId")
+          ? requiredIntParam(url, "accountId")
+          : p.id;
+        if (asked !== p.id && !(await ReachOps.answersFor(access, p, asked)))
+          return notFound();
         return json(
           ViewsOps.received(
             context,
-            TenantAuth.principalOf(access).id,
-            new URL(request.url).searchParams.get("cursor"),
+            asked,
+            url.searchParams.get("cursor"),
             Date.now(),
           ),
         );
+      }
       case "GET /views/repos": {
         const url = new URL(request.url);
         return json(

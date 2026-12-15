@@ -16,6 +16,7 @@ import {
   threadShape,
   type ForkNaming,
 } from "@githost/github-shapes/pulls";
+import type { Team } from "@githost/github-shapes/orgs";
 import type { Account } from "@githost/github-shapes/users";
 import { mergePull as merge } from "@githost/repo/merge-client";
 import { branchTip } from "@githost/repo/refs-client";
@@ -51,13 +52,13 @@ import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
-  listCommitPulls: 5,
-  createPull: 6,
+  listCommitPulls: 6,
+  createPull: 7,
   openStoredPull: 4,
-  listPulls: 5,
-  getPull: 4,
-  editPull: 4,
-  requestReviewers: 5,
+  listPulls: 6,
+  getPull: 5,
+  editPull: 5,
+  requestReviewers: 6,
   mergePull: 2,
   createReview: 3,
   listReviews: 3,
@@ -218,12 +219,54 @@ interface PullsSeen {
   readonly names: Names;
   /** Whether a repository reads as private to the caller: anything not public, or not readable. */
   readonly private: (repoId: number) => boolean;
+  /** The requested teams the caller may see, by team id. */
+  readonly teams: ReadonlyMap<number, Team>;
+}
+
+/** The most team ids one read names: the Tenant's MAX_WHICH. Teams past it on a page go unnamed. */
+const MAX_TEAMS_NAMED = 100;
+
+/**
+ * The org's teams among `ids`, named by its Tenant on the caller's own seal, so the caller sees the
+ * teams the Tenant shows them (an org's teams read only inside it). None to ask, a repository a
+ * person owns, an anonymous caller or the Tenant's refusal: none named, and no call for the first
+ * three. At most 1 call.
+ */
+async function teamsSeen(
+  deps: Deps,
+  d: DirectoryRepo,
+  ids: readonly number[],
+): Promise<ReadonlyMap<number, Team>> {
+  const asked = [...new Set(ids)].slice(0, MAX_TEAMS_NAMED);
+  if (
+    asked.length === 0 ||
+    d.ownerType !== "Organization" ||
+    deps.viewer === undefined
+  )
+    return new Map();
+  try {
+    const { teams } = await TenantClient.teamsWhich(
+      deps.tenant,
+      { tenantId: d.ownerId },
+      { ids: asked },
+    );
+    return new Map(
+      teams.map((t) => [
+        t.teamId,
+        { id: t.teamId, slug: t.slug, name: t.name, members: null },
+      ]),
+    );
+  } catch (e) {
+    if (e instanceof HttpError && [401, 403, 404].includes(e.status))
+      return new Map();
+    throw e;
+  }
 }
 
 /**
- * The names `pulls` take (one directory batch, 1) and the visibility of their repository and every
- * fork head (repo's merged `readable` on the caller's seal, 1), in parallel: 2 calls whatever the
- * page holds.
+ * The names `pulls` take (one directory batch, 1), the visibility of their repository and every
+ * fork head (repo's merged `readable` on the caller's seal, 1), and their requested teams' names
+ * (teamsSeen, at most 1), in parallel: 3 calls whatever the page holds.
  */
 async function seenOf(
   deps: Deps,
@@ -231,19 +274,24 @@ async function seenOf(
   pulls: readonly Pulls.Stored[],
 ): Promise<PullsSeen> {
   const forks = pulls.flatMap((p) => forkIdsOf(d, p));
-  const [names, found] = await Promise.all([
+  const [names, found, teams] = await Promise.all([
     namesOf(deps, forks, pulls.flatMap(accountIdsOf)),
     readReadable(deps.reads, {
       names: [],
       ids: [...new Set([d.id, ...forks])],
     }),
+    teamsSeen(
+      deps,
+      d,
+      pulls.flatMap((p) => p.requestedTeams),
+    ),
   ]);
   const open = new Set(
     found.found.flatMap((f) =>
       f.repo.visibility === "public" ? [f.repo.repoId] : [],
     ),
   );
-  return { names, private: (repoId) => !open.has(repoId) };
+  return { names, private: (repoId) => !open.has(repoId), teams };
 }
 
 /** A pull's shape on its repository's names: a list row or a stored pull reads as one with none. */
@@ -268,6 +316,10 @@ function pullOf(
       ...shapingOf(deps, d, seen.names),
       private: seen.private(d.id),
       forks: forksOf(seen.names, seen.private),
+      teams: {
+        org: { id: d.ownerId, login: d.owner },
+        named: (id) => seen.teams.get(id),
+      },
     },
     val,
   );
