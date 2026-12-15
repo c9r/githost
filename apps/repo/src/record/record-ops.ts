@@ -90,6 +90,7 @@ function refsMoved(access: Repo.ContextAccess, now: number): void {
   if (
     RecordSql.metaGet(sql, "issues_from") === undefined &&
     RecordSql.metaGet(sql, "issues_cursor") === undefined &&
+    RecordSql.metaGet(sql, "issues_off") === undefined &&
     RecordSql.metaGet(sql, "build_tips") === undefined
   )
     RecordSql.metaSet(sql, "build_tips", JSON.stringify(currentTips(sql)));
@@ -140,6 +141,7 @@ function clearIndexMeta(sql: SqlStorage): void {
     "issues_cursor",
     "issues_build",
     "issues_build_sources",
+    "issues_build_truncated",
   ] as const)
     RecordSql.metaSet(sql, k, undefined);
 }
@@ -677,8 +679,10 @@ function applyIssues(
   if (i === null) {
     RecordSql.clearFiles(sql);
     clearIndexMeta(sql);
+    RecordSql.metaSet(sql, "issues_off", "1");
     return;
   }
+  RecordSql.metaSet(sql, "issues_off", undefined);
   if (i.mode === "diff") {
     // Who is told, read before the rows change: what each file names that it didn't.
     const tells = tellsOf(sql, i.files, people);
@@ -741,9 +745,14 @@ function applyIssues(
     RecordSql.metaSet(sql, "issues_cursor", "");
     RecordSql.metaSet(sql, "issues_build", i.built_from);
     RecordSql.metaSet(sql, "issues_build_sources", sources);
+    RecordSql.metaSet(sql, "issues_build_truncated", undefined);
     return;
   }
-  if (!("cursor" in ask)) RecordSql.clearNext(sql);
+  if (!("cursor" in ask)) {
+    RecordSql.clearNext(sql);
+    RecordSql.metaSet(sql, "issues_build_truncated", undefined);
+  }
+  if (i.truncated) RecordSql.metaSet(sql, "issues_build_truncated", "1");
   for (const f of i.files)
     if (!("deleted" in f))
       put(sql, "record_files_next", f, i.built_from, who, now);
@@ -754,7 +763,9 @@ function applyIssues(
     return;
   }
   RecordSql.swapNext(sql);
-  RecordSql.pruneHistory(sql);
+  // A rebuild the engine cut short leaves files out that still exist: their history stays.
+  if (RecordSql.metaGet(sql, "issues_build_truncated") === undefined)
+    RecordSql.pruneHistory(sql);
   RecordSql.clearNoted(sql, "all");
   finishIndex(sql, i);
 }
@@ -793,6 +804,18 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
           `record/compute: the engine failed (${String(answer.status)}): ${answer.message}`,
         );
       console.info(`record/compute: refused: ${answer.message}`);
+      // Refused at pinned tips: unpin, so the next pass (armed once here) reads the branches as
+      // they are, rather than every later pass asking again at the tips that were refused.
+      if (snap !== undefined)
+        context.storage.transactionSync(() => {
+          RecordSql.metaSet(sql, "build_tips", undefined);
+          RecordSql.metaSet(sql, "issues_cursor", undefined);
+          RecordSql.metaSet(sql, "issues_build", undefined);
+          RecordSql.metaSet(sql, "issues_build_sources", undefined);
+          RecordSql.metaSet(sql, "issues_build_truncated", undefined);
+          RecordSql.clearNext(sql);
+          arm(sql, now, now);
+        });
       return;
     }
     raw = answer.value;
@@ -815,6 +838,14 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
       RecordSql.clearFiles(sql);
       clearIndexMeta(sql);
       RecordSql.metaSet(sql, "build_tips", undefined);
+      // Read at pinned tips that are no longer the branches (the default branch renamed during a
+      // rebuild), or the refs moved: look again at the branches as they are.
+      if (
+        (snap !== undefined &&
+          JSON.stringify(tips) !== JSON.stringify(currentTips(sql))) ||
+        RecordSql.gen(sql) !== g
+      )
+        arm(sql, now, now);
       return;
     }
     if ("config" in raw) {
