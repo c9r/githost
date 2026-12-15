@@ -1,0 +1,65 @@
+// Who an issue or pull request event notifies, and why (the gateway's rule, issues/store.ts
+// record()): the author, each assignee and each mention, with the event's own reason in place of
+// the author's where it has one, the one it names (an assignee, a requested reviewer) last, and
+// the actor never. One reason per account and event: ranking across events is the Inbox's (slots).
+import type * as Events from "../events/events.ts";
+import type * as Inbox from "../inbox/inbox.ts";
+import type * as Notify from "./notify.ts";
+
+/** What the recipients are computed from: the event and its item, as the transaction holds them. */
+interface RecipientsInput {
+  readonly type: Events.Type;
+  readonly actorId: number | null;
+  readonly authorId: number;
+  readonly assignees: readonly number[];
+  readonly mentions: readonly number[];
+  /** The account the event names: an assigned account, or a requested reviewer. */
+  readonly named: number | null;
+}
+
+/** What the author is told, by event type; a type not here notifies no one. */
+const AUTHOR_REASON: Partial<Readonly<Record<Events.Type, Inbox.Reason>>> = {
+  "issues.opened": "author",
+  "pulls.opened": "author",
+  "issues.comment_created": "comment",
+  "pulls.review_submitted": "comment",
+  "pulls.review_comment_created": "comment",
+  "issues.closed": "state_change",
+  "issues.reopened": "state_change",
+  "pulls.closed": "state_change",
+  "pulls.reopened": "state_change",
+  "pulls.merged": "state_change",
+  "pulls.ready_for_review": "state_change",
+  "issues.assigned": "author",
+  "pulls.assigned": "author",
+  "pulls.review_requested": "author",
+};
+
+/** What the account an event names is told. */
+const NAMED_REASON: Partial<Readonly<Record<Events.Type, Inbox.Reason>>> = {
+  "issues.assigned": "assign",
+  "pulls.assigned": "assign",
+  "pulls.review_requested": "review_requested",
+};
+
+/** Does this event type notify anyone? */
+function notifies(type: Events.Type): boolean {
+  return AUTHOR_REASON[type] !== undefined;
+}
+
+function recipientsOf(input: RecipientsInput): Notify.Recipients {
+  const authorReason = AUTHOR_REASON[input.type];
+  const out = new Map<number, Inbox.Reason>();
+  if (authorReason === undefined) return out;
+  out.set(input.authorId, authorReason);
+  for (const a of input.assignees) out.set(a, "assign");
+  for (const m of input.mentions) out.set(m, "mention");
+  const namedReason = NAMED_REASON[input.type];
+  if (input.named !== null && namedReason !== undefined)
+    out.set(input.named, namedReason);
+  if (input.actorId !== null) out.delete(input.actorId);
+  return out;
+}
+
+export type { RecipientsInput as Input };
+export { notifies, recipientsOf as recipients };
