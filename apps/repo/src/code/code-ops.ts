@@ -4,6 +4,8 @@
 // and code/engine.ts (resolveRef, intParam, TREE_MAX, the branches and tags pages), with JSON
 // params where those read a query string. Who pushed each commit is joined from records the
 // target doesn't keep yet, so `pushedBy` is null and provenance is the commit's own trailers.
+import * as Acts from "../acts/acts.ts";
+import * as ForksOps from "../forks/forks-ops.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type {
   CodeActions,
@@ -69,8 +71,31 @@ async function codeGrant(
   context: Repo.Context,
   forId: number | null,
   purpose: "code" | "push" = "code",
+  pull: number | null = null,
 ): Promise<Granted> {
-  return grantFor(context, purpose, forId, PacksSql.select(context.sql));
+  // A read of a pull whose head is a fork's borrows the head's packs for this one grant (1 call).
+  return grantWith(
+    context,
+    forId,
+    purpose,
+    await ForksOps.borrowedFor(context, pull),
+  );
+}
+
+/** codeGrant with a fork head's keys already lent: a merge asks the head once for all its calls. */
+async function grantWith(
+  context: Repo.Context,
+  forId: number | null,
+  purpose: "code" | "push",
+  borrowed: readonly string[],
+): Promise<Granted> {
+  return grantFor(
+    context,
+    purpose,
+    forId,
+    PacksSql.select(context.sql),
+    borrowed,
+  );
 }
 
 /**
@@ -303,6 +328,8 @@ interface CodeCall {
   readonly forId: number | null;
   /** The repository as the surface named it: markdown's references link under it. */
   readonly repo: RepoName;
+  /** The pull request the read is for, when its head may be a fork's (its grant borrows it). */
+  readonly pull: number | null;
 }
 
 /** The engine's JSON for `action` under a fresh code grant; its refusal is the action's failure. */
@@ -324,7 +351,7 @@ async function engine<T>(
     params,
     async () =>
       context.ports.engine.code<T>(
-        await codeGrant(context, call.forId),
+        await codeGrant(context, call.forId, "code", call.pull),
         action,
         params,
       ),
@@ -697,7 +724,7 @@ async function planArchive(call: CodeCall, p: Params): Promise<StreamPlanned> {
     prefix: `${handle}-${shortRef(ref, oid)}/`,
     ...(optBool(p, "head") ? { head: true } : {}),
   };
-  const granted = await codeGrant(call.context, call.forId);
+  const granted = await codeGrant(call.context, call.forId, "code", call.pull);
   return {
     ok: true,
     plan: { ...granted, action: "archive", params },
@@ -729,7 +756,7 @@ async function planStream(
         ? { head: intParam(p, "head", 0, Number.MAX_SAFE_INTEGER) }
         : {}),
     };
-    const granted = await codeGrant(call.context, call.forId);
+    const granted = await codeGrant(call.context, call.forId, "code", call.pull);
     return {
       ok: true,
       plan: { ...granted, action, params },
@@ -748,4 +775,5 @@ async function planStream(
 }
 
 export type { CodeCall };
-export { MAX_TIPS, codeGrant, planStream, readAction };
+export { MAX_TIPS, codeGrant,
+  grantWith, planStream, readAction };

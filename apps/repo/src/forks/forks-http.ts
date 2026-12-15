@@ -62,6 +62,14 @@ async function routeForks(
       const req = parseSnapshot(await readObject(request));
       return json(await ForksOps.snapshot(access, req, now));
     }
+    case "/forks/lend": {
+      const body = await readObject(request);
+      const base = body["base"];
+      const networkId = body["networkId"];
+      if (!isId(base) || !isId(networkId))
+        return Parse.contract("lend takes {base, networkId}");
+      return json(ForksOps.lend(access.context, base, networkId));
+    }
     case "/forks/refs": {
       const fork = Parse.queryInt(url, "fork");
       if (fork === undefined) return Parse.contract("fork is required");

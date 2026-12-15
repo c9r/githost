@@ -452,6 +452,25 @@ function forksPort(env: Env): ForksPort.Port {
       if (!res.ok) throw await fromHttpErrorResponse(res);
       return await res.json<Forks.RefsPage>();
     },
+    async lend(headRepoId, baseRepoId, networkId) {
+      const res = await env.RepoDomain.getByName(storageKey(headRepoId)).fetch(
+        "https://repo/forks/lend",
+        {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + (await seal("fork")),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ base: baseRepoId, networkId }),
+        },
+      );
+      if (res.status === 403 || res.status === 404) {
+        await res.body?.cancel();
+        return "refused";
+      }
+      if (!res.ok) throw await fromHttpErrorResponse(res);
+      return (await res.json<Forks.Lent>()).keys;
+    },
     async borrow(networkId, holder, keys) {
       await NetworkClient.borrow(
         { NetworkDomain: env.NetworkDomain, token: await seal("network") },
