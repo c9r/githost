@@ -28,6 +28,7 @@ import {
   eventRows,
   eventsPage,
   readEvents,
+  SHOWN_KINDS,
   shownEvents,
 } from "../events/read";
 import { gap } from "../gaps";
@@ -367,10 +368,10 @@ async function readableOf(
  * The agent `login` with what its page shows on `tab`; 404 (HttpError) for no such agent. `at`
  * is the Activity tab's cursor, or the Repositories tab's key.
  *
- * Bounds, in subrequests: the directory 1; its Account, tree, sessions, budget, tokens and its
- * owner's runners, together, 6; then its repositories and its activity at its home, 2 (the merged
- * reads instead, where the home refuses the viewer, 1 more; a refused cursor, 1 more); then the
- * names and the repositories, 2; then which of them the viewer reads, 1: 13 at most.
+ * Bounds, in subrequests: the directory 1; its Account, tree, sessions, budget, tokens, its
+ * owner's runners, its repositories and its activity at its home, together, 8 (the merged reads
+ * instead, where the home refuses the viewer, 1 more; a refused cursor, 1 more); then the names
+ * and the repositories, 2; then which of them the viewer reads, 1: 13 at most.
  */
 export async function agentProfile(
   s: Services,
@@ -380,52 +381,17 @@ export async function agentProfile(
 ): Promise<AgentProfile> {
   const agent = await agentNamed(s, login);
   const ref = { accountId: agent.id };
-  const [account, tree, list, budget, tokens, runners] = await Promise.all([
-    onAccount(s, "auth account", (a) => AccountClient.getAccount(a, ref)),
-    onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)),
-    unlessRefused(
-      onAccount(s, "auth sessions", (a) =>
-        SessionClient.listSessions(a, ref, {
-          before: null,
-          limit: SESSIONS_LISTED,
-        }),
-      ),
-    ),
-    unlessRefused(
-      onAccount(s, "auth budget", (a) =>
-        BudgetClient.getBudget(a, ref, {
-          before: null,
-          limit: tab === "sessions" ? LEDGER_LISTED : 1,
-        }),
-      ),
-    ),
-    // Its Credentials card is the overview's; auth lists its tokens to whoever may manage them.
-    tab === "overview"
-      ? unlessRefused(
-          onAccount(s, "auth tokens", (a) =>
-            CredentialClient.listTokens(a, ref),
-          ),
-        )
-      : Promise.resolve(null),
-    listRunners(s, { id: agent.ownerId, login: agent.owner }).catch(
-      (e: unknown): Runner[] => {
-        // Another owner's runners aren't the viewer's to list: the page names a runner by id.
-        if (e instanceof HttpError && e.status < 500) return [];
-        throw e;
-      },
-    ),
-  ]);
-  const chain = [...tree.chain];
   const home = { tenantId: agent.ownerId };
   const feedAt = tab === "activity" ? at : null;
   const wantsFeed = tab === "overview" || tab === "activity";
-  // Its home answers the agent, its chain and the home's owners; anyone else, 404.
+  // Its home answers the agent, its chain and the home's owners; anyone else, 404. The home
+  // derives the chain itself.
   const homeActivity = (cursor: string | null) =>
     s.withSeal(async (on) => {
       s.budget.spend("tenant agent activity");
       return Tenant.agentActivity(await tenantAccess(s, on), home, {
         accountId: agent.id,
-        chain,
+        kinds: [...SHOWN_KINDS],
         cursor,
         limit: PROFILE_EVENTS,
       });
@@ -438,49 +404,83 @@ export async function agentProfile(
       limit: PROFILE_EVENTS,
       actorId: agent.id,
     });
-  const [repos, feedRead] = await Promise.all([
-    unlessRefused(
-      s.withSeal(async (on) => {
-        s.budget.spend("tenant agent repos");
-        const access = await tenantAccess(s, on);
-        const ask = (after: string | null) =>
-          Tenant.agentRepos(access, home, {
-            accountId: agent.id,
-            chain,
-            after,
-            limit: AGENT_REPOS_PAGE,
-          });
-        const after = tab === "repositories" ? at : null;
-        return after === null
-          ? ask(null)
-          : unlessBadCursor(ask(after), () => ask(null));
-      }),
-    ),
-    wantsFeed
-      ? unlessBadCursor(
-          unlessRefused(homeActivity(feedAt)).then(async (h) =>
-            h !== null
-              ? { events: h.events, cursor: h.cursor, home: true }
-              : mergedActivity(feedAt).then((m) => ({
-                  events: m.events,
-                  cursor: m.cursor,
-                  home: false,
-                })),
-          ),
-          // A cursor the read refuses (edited, or from the other source): the newest page.
-          () =>
-            unlessRefused(homeActivity(null)).then(async (h) =>
+  const [account, tree, list, budget, tokens, runners, repos, feedRead] =
+    await Promise.all([
+      onAccount(s, "auth account", (a) => AccountClient.getAccount(a, ref)),
+      onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)),
+      unlessRefused(
+        onAccount(s, "auth sessions", (a) =>
+          SessionClient.listSessions(a, ref, {
+            before: null,
+            limit: SESSIONS_LISTED,
+          }),
+        ),
+      ),
+      unlessRefused(
+        onAccount(s, "auth budget", (a) =>
+          BudgetClient.getBudget(a, ref, {
+            before: null,
+            limit: tab === "sessions" ? LEDGER_LISTED : 1,
+          }),
+        ),
+      ),
+      // Its Credentials card is the overview's; auth lists its tokens to whoever may manage them.
+      tab === "overview"
+        ? unlessRefused(
+            onAccount(s, "auth tokens", (a) =>
+              CredentialClient.listTokens(a, ref),
+            ),
+          )
+        : Promise.resolve(null),
+      listRunners(s, { id: agent.ownerId, login: agent.owner }).catch(
+        (e: unknown): Runner[] => {
+          // Another owner's runners aren't the viewer's to list: the page names a runner by id.
+          if (e instanceof HttpError && e.status < 500) return [];
+          throw e;
+        },
+      ),
+      unlessRefused(
+        s.withSeal(async (on) => {
+          s.budget.spend("tenant agent repos");
+          const access = await tenantAccess(s, on);
+          const ask = (after: string | null) =>
+            Tenant.agentRepos(access, home, {
+              accountId: agent.id,
+              after,
+              limit: AGENT_REPOS_PAGE,
+            });
+          const after = tab === "repositories" ? at : null;
+          return after === null
+            ? ask(null)
+            : unlessBadCursor(ask(after), () => ask(null));
+        }),
+      ),
+      wantsFeed
+        ? unlessBadCursor(
+            unlessRefused(homeActivity(feedAt)).then(async (h) =>
               h !== null
                 ? { events: h.events, cursor: h.cursor, home: true }
-                : mergedActivity(null).then((m) => ({
+                : mergedActivity(feedAt).then((m) => ({
                     events: m.events,
                     cursor: m.cursor,
                     home: false,
                   })),
             ),
-        )
-      : Promise.resolve(null),
-  ]);
+            // A cursor the read refuses (edited, or from the other source): the newest page.
+            () =>
+              unlessRefused(homeActivity(null)).then(async (h) =>
+                h !== null
+                  ? { events: h.events, cursor: h.cursor, home: true }
+                  : mergedActivity(null).then((m) => ({
+                      events: m.events,
+                      cursor: m.cursor,
+                      home: false,
+                    })),
+              ),
+          )
+        : Promise.resolve(null),
+    ]);
+  const chain = [...tree.chain];
   const kept =
     feedRead === null
       ? []
@@ -560,11 +560,7 @@ export async function agentProfile(
       feedRead === null
         ? null
         : {
-            // Fewer than main's 50 shown when the latest 50 events hold other kinds.
-            events: gap(
-              "agent-acts",
-              feedRead.home ? rows.filter((r) => reads(r.repo)) : rows,
-            ),
+            events: feedRead.home ? rows.filter((r) => reads(r.repo)) : rows,
             older: feedRead.cursor,
           },
     sessions:

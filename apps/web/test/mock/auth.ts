@@ -57,7 +57,13 @@ export class AccountDomain {
     const plan = planRoutes(this, request.method, path);
     if (plan !== undefined) return plan;
     if (request.method === "GET" && path === "/")
-      return json(this.name === "a1" ? JSON.stringify(ORG) : this.env.ACCOUNT);
+      return json(
+        this.name === "a1"
+          ? JSON.stringify(ORG)
+          : this.name in PUBLIC
+            ? JSON.stringify(PUBLIC[this.name])
+            : this.env.ACCOUNT,
+      );
     if (request.method === "PATCH" && path === "/") {
       // auth's bounds on a profile change (account.ts MAX_BIO), refused as auth refuses them.
       const change = (await request.json()) as { name?: string; bio?: string };
@@ -357,6 +363,57 @@ async function agentRoutes(
   return undefined;
 }
 
+/** Others' accounts as anyone reads them (auth's public view): grace, and ada's agents. */
+const view = (
+  accountId: number,
+  login: string,
+  type: "User" | "Bot",
+  name: string,
+  more: { ownerId?: number; revokedAt?: number } = {},
+) => ({
+  accountId,
+  login,
+  type,
+  name,
+  bio: type === "User" ? "Compilers, mostly." : "",
+  createdAt: Date.UTC(2026, 10, 1),
+  retiredAt: null,
+  ownerId: more.ownerId ?? null,
+  revokedAt: more.revokedAt ?? null,
+  siteAdmin: false,
+});
+const PUBLIC: Record<string, ReturnType<typeof view>> = {
+  a102: view(102, "grace", "User", "Grace"),
+  [`a${String(2 ** 40 + 1)}`]: view(
+    2 ** 40 + 1,
+    "ada/builder-1",
+    "Bot",
+    "Builder",
+    {
+      ownerId: 101,
+    },
+  ),
+  [`a${String(2 ** 40 + 2)}`]: view(
+    2 ** 40 + 2,
+    "acceptance/scout",
+    "Bot",
+    "scout",
+    {
+      ownerId: 1,
+    },
+  ),
+  [`a${String(2 ** 40 + 3)}`]: view(
+    2 ** 40 + 3,
+    "ada/old-bot",
+    "Bot",
+    "old-bot",
+    {
+      ownerId: 101,
+      revokedAt: Date.UTC(2026, 10, 20),
+    },
+  ),
+};
+
 /** The acceptance org's profile, as anyone reads it (auth's public view). */
 const ORG = {
   accountId: 1,
@@ -463,6 +520,16 @@ function sessionRoutes(
   if (Object.keys(fixture).length === 0) return undefined;
   const byId = record(fixture.byId);
   const notFound = () => refused(404, "no-session", "Not Found");
+  // Its sessions, newest first, each with its usage and what renewed it.
+  if (method === "GET" && path === "/session/list")
+    return json(
+      JSON.stringify({
+        sessions: Object.values(byId).sort(
+          (a, b) => Number(record(b).startedAt) - Number(record(a).startedAt),
+        ),
+        next: null,
+      }),
+    );
   if (method === "GET" && path.startsWith("/session/")) {
     const one = byId[decodeURIComponent(path.slice("/session/".length))];
     return one === undefined ? notFound() : json(JSON.stringify(one));
