@@ -947,7 +947,8 @@ class TenantDomain extends DurableObject<Env> {
               after: kind === "events" ? optionalSeq(url, "after") : null,
               q: kind === "search" ? (url.searchParams.get("q") ?? "") : null,
               reviewKind: reviews ? optionalKind(url, "reviewKind") : null,
-              repoId: kind === "events" ? optionalId(url, "repoId") : null,
+              repoId:
+                kind === "events" || reviews ? optionalId(url, "repoId") : null,
               actorId: kind === "events" ? optionalId(url, "actorId") : null,
             },
             Date.now(),
