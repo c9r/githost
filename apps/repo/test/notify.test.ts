@@ -25,7 +25,7 @@ const agent = acting(AGENT, "write", OWNER);
 
 interface Put {
   readonly dest: string;
-  readonly item: Notify.Item;
+  readonly item: Notify.DeliveryItem;
 }
 
 /** Record every event after `after` into a fake outbox; what was put, by event type. */

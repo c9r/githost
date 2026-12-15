@@ -16,7 +16,8 @@ import { flash } from "../../lib/page";
 // Settings → Watching: every path you watch, in every repository, from a page's Watch button, an
 // agent's MCP call or the API, with the branch it follows and when it last notified you; Unwatch on each.
 // Unwatching asks nothing first: nothing is lost, and Watch on the page makes it again.
-// The viewer's Inbox's watches, named by the directory (lib/account/watching.ts).
+// The viewer's Inbox's copies of their watches, named by the directory; Unwatch goes to the
+// watch's repository (lib/account/watching.ts).
 
 const { services } = Astro.locals;
 const here = settingsPath("watching");
@@ -26,9 +27,10 @@ if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   const repo = String(form.get("repo") ?? "");
   const id = String(form.get("id") ?? "");
-  if (String(form.get("action") ?? "") === "unwatch" && id !== "") {
+  const repoId = Number(form.get("repoId") ?? "");
+  if (String(form.get("action") ?? "") === "unwatch" && id !== "" && Number.isSafeInteger(repoId) && repoId > 0) {
     try {
-      await unwatch(services, id);
+      await unwatch(services, repoId, id);
       return Astro.redirect(withQ({ done: `Unwatched${repo !== "" ? ` in ${repo}` : ""}. Notifications it already sent stay in Notifications.` }), 303);
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
@@ -121,6 +123,7 @@ const words = (glob: string): string => {
                         <input type="hidden" name="action" value="unwatch" />
                         <input type="hidden" name="repo" value={repo ?? ""} />
                         <input type="hidden" name="id" value={w.id} />
+                        <input type="hidden" name="repoId" value={String(w.repoId)} />
                         <Button type="submit" size="sm" aria-label={`Unwatch ${w.paths.map(words).join(", ")} in ${repo ?? "a deleted repository"}`}>Unwatch</Button>
                       </form>
                     </div>
