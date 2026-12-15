@@ -22,13 +22,6 @@ export const GAPS = {
     closes:
       "web-collab: read the repository's own list (repo's watches-client listWatches, one call) on the file page",
   },
-  "tree-commits": {
-    missing:
-      "each entry's last commit in a folder's list (the engine's tree-commits, which repo's /code doesn't serve)",
-    meanwhile:
-      "a folder's rows, and Code's front page's, show each file's size instead of its last commit and when; the folder's latest commit still heads the list",
-    closes: "plat-pack (repo's /code serving the engine's tree-commits)",
-  },
   "pull-revision": {
     missing:
       "the revision a review was of (ReviewVal), and a head push's revision in the feed's synchronize events",

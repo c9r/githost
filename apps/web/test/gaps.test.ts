@@ -39,7 +39,6 @@ const CEILING: readonly string[] = [
   // Asked of platform-lead (2026-12-15), owner plat-git: plat-web's /11 review, item 4.
   "admin-principals",
   // plat-web's, for the Overview and /tree (2026-12-15); asked of platform-lead.
-  "tree-commits",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
