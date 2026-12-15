@@ -972,8 +972,10 @@ export class RepoDomain {
     )
       return json({ commentId: 72 }, 201);
     // A pull's page read: its reviews (ada's approval), one thread with a line comment by builder-1,
-    // and no pending review.
-    const pullPaged = /^\/pulls\/(\d+)\/page$/.exec(url.pathname)?.[1];
+    // cut at the page read's cap, and no pending review. /threads holds that thread whole, with
+    // ada's reply.
+    const pullRead = /^\/pulls\/(\d+)\/(page|threads)$/.exec(url.pathname);
+    const pullPaged = pullRead?.[1];
     if (pullPaged !== undefined) {
       const p = pulls.find((x) => x.number === Number(pullPaged));
       if (p === undefined)
@@ -1003,6 +1005,31 @@ export class RepoDomain {
         createdAt: now - H,
         updatedAt: null,
       };
+      if (pullRead?.[2] === "threads")
+        return json({
+          items: [
+            {
+              threadId: 71,
+              pull: p.number,
+              path: "src/parse.ts",
+              resolved: null,
+              outdated: false,
+              comments: [
+                line,
+                {
+                  ...line,
+                  commentId: 73,
+                  author: { accountId: ADA, ownerId: null },
+                  body: "Thanks, that settles it.",
+                  inReplyTo: 71,
+                  createdAt: now - H / 2,
+                },
+              ],
+              more: false,
+            },
+          ],
+          next: null,
+        });
       return json({
         pull: p,
         viewer: {
@@ -1044,6 +1071,8 @@ export class RepoDomain {
               resolved: null,
               outdated: false,
               comments: [line],
+              // More than the page read's 10: /threads holds it whole.
+              more: true,
             },
           ],
           next: null,

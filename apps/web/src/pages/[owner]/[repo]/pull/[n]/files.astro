@@ -24,7 +24,7 @@ import { bodies, lineCommentOf, onRepo, pendingOf, people as named, pullFileOf, 
 import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../../lib/repo/page";
 import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
-import { threads } from "../../../../../lib/threads";
+import { threads, withMore } from "../../../../../lib/threads";
 
 const name = repoParam(Astro.params);
 const n = Astro.params.n!;
@@ -51,7 +51,10 @@ if (Astro.request.method === "POST") {
 const code = await s.code();
 // Threads come a page at a time, newest first as repo pages them: the page read's first, or the
 // page `?cursor=` asks for. Past the first, a line in the file tree pages through the rest.
+// `?replies=1` (from the conversation, for a thread cut short) reads the first page from /threads,
+// whose threads hold up to 100 comments each, not the page read's 10.
 const at = cursorAt(Astro.url);
+const replies = Astro.url.searchParams.get("replies") === "1";
 const data = await load(Astro, async () => {
   const page = await onRepo(s, "repo pull page", (a) => PullsClient.page(a, found.repoId, num));
   const later = at.cursor;
@@ -59,7 +62,7 @@ const data = await load(Astro, async () => {
   const { oid: head } = page.pull.head;
   // The threads shown: the page read's, or the later page asked for (read first, so its people are named).
   const [ts, files] = await Promise.all([
-    later === undefined ? page.threads : onRepo(s, "repo pull threads", (a) => PullsClient.listThreads(a, found.repoId, num, { cursor: later, limit: 100 })),
+    later === undefined && !replies ? page.threads : onRepo(s, "repo pull threads", (a) => PullsClient.listThreads(a, found.repoId, num, { cursor: later, limit: 100 })),
     base === null || head === null ? { files: [], total: 0, truncated: false } : code.pullFiles(name, { base, head }),
   ]);
   const lines = ts.items.flatMap((t) => t.comments);
@@ -92,7 +95,7 @@ const notesMore = notes ? notes.total_count - notes.annotations.length + notes.d
 // Your pending review's comments sit on their lines with everyone's, labeled (only you get them).
 // Whom each agent here acts for, so its comments read "builder-1 for ada", as on the conversation.
 const owners = ownersOf(undefined, [pull.user, ...comments.map((c) => c.user)]);
-const ts = threads([...comments, ...(pending?.comments ?? [])], pull.head.sha);
+const ts = withMore(threads([...comments, ...(pending?.comments ?? [])], pull.head.sha), new Set(data.ts.items.filter((t) => t.more).map((t) => t.threadId)));
 const draft = pending === null ? null : { id: pending.review.id, comments: pending.comments.length };
 const open = Astro.url.searchParams.get("line");
 const [openFile, ...openAt] = (open ?? "").split(":");

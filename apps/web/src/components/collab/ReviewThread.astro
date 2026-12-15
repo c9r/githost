@@ -50,8 +50,10 @@ interface Props {
   /** Posted comments the viewer may edit and delete: whose (`may`), the page they post to, and the
    *  comment being edited or deleted now (the page's `edit-line` or `delete-line`), if any. */
   change?: { may: (login: string) => boolean; here: string; editing: string | null; deleting: string | null } | undefined;
+  /** Where a thread cut short (`thread.more`) is read further; absent, it only says it's cut. */
+  moreHref?: string | undefined;
 }
-const { thread: t, canReply, canApply, context = false, original, head, author, tokensAt, owners, rootNamed = false, pending = null, change } = Astro.props;
+const { thread: t, canReply, canApply, context = false, original, head, author, tokensAt, owners, rootNamed = false, pending = null, change, moreHref } = Astro.props;
 // Its ⋯ menu: a posted comment its viewer may change.
 const mayChange = (c: { user: { login: string }; pull_request_review_id: number | null }) => change !== undefined && !(pending !== null && c.pull_request_review_id === pending) && change.may(c.user.login);
 // The page with `edit-line` or `delete-line` set (its own query kept: the Files tab's page).
@@ -161,6 +163,7 @@ const replyId = `reply-${t.id}`;
       </li>
     ))}
   </ol>
+  {t.more === true && <p class="tc-more small muted">{moreHref !== undefined ? <>Later replies aren't shown here. <a href={moreHref}>See them on Files changed</a>.</> : "Later replies past these aren't shown."}</p>}
   {draftThread ? null : canReply.ok ? (
     <details class="thread-reply">
       <summary><Icon name="reply" /> Reply…</summary>
@@ -182,6 +185,7 @@ const replyId = `reply-${t.id}`;
   .thread-comments { list-style: none; margin: 0; padding: 0; }
   .thread-comment { padding: var(--space-3) var(--space-4); font-size: var(--text-body); line-height: var(--lh-body); border-top: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-2); }
   .thread-comment:first-child { border-top: 0; }
+  .tc-more { margin: 0; padding: var(--space-2) var(--space-4); border-top: 1px solid var(--border-muted); }
   /* The card already names the first comment's author: its head holds only the ⋯ menu, which sits
      in the comment's corner beside the text rather than on a row of its own. */
   .thread-comment:has(> .tc-menu-only) { position: relative; padding-inline-end: calc(var(--space-4) + 2rem); }
