@@ -48,7 +48,9 @@ interface Write {
   /** The write's own pack, stored and not yet listed: the engine reads it. */
   readonly pack?: string | null;
   /** The engine's push-hooks answer, when the call that made the commit carried it (a merge's). */
-  readonly given?: (HookChanges & { readonly error?: string | undefined }) | null;
+  readonly given?:
+    | (HookChanges & { readonly error?: string | undefined })
+    | null;
 }
 
 type WriteJudged =
