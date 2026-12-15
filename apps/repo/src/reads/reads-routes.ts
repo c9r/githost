@@ -22,7 +22,7 @@ const READS_ROUTES: readonly Route[] = [
     accepts: [service(FRONTS, "reads")],
     subrequests: 4,
     summary:
-      "The reader's reviews, merged (?filter=&state=&cursor=&limit=), narrowed by a search's qualifiers as the Tenant's /reviews takes them; ?count=1 sums each source's count on a first page.",
+      "The reader's reviews, merged (?filter=&state=&cursor=&limit=), narrowed by a search's qualifiers as the Tenant's /reviews takes them; ?count=1 sums each source's count on a first page. With ?repoId=, that repository's reviews from its own Tenant, as it ranks the reader (a stranger too).",
   },
   {
     aspect: "reads",
