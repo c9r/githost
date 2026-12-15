@@ -199,15 +199,14 @@ export async function message(
  * moves back. 401 for a stranger, before any call.
  */
 export async function markFeedSeen(s: Services, at: number): Promise<void> {
-  const deps = await s.rest(s.seal);
-  if (deps.viewer === undefined)
+  const accountId = s.viewerId;
+  if (accountId === null)
     throw new HttpError({
       status: 401,
       type: "unauthenticated",
       message: "Requires authentication",
     });
   const e = await s.env();
-  const accountId = deps.viewer.accountId;
   await s.withSeal((on) => {
     s.budget.spend("inbox feed mark");
     return InboxClient.mark(
