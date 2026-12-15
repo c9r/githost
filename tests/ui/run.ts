@@ -39,7 +39,6 @@
 // with page, theme, width and selector; with --baselines, on any differing page, its diff, actual
 // and baseline images written to $UI_DIFF_DIR (else a temp dir) and their paths printed.
 // --plant injects a known violation into every page, to see a failing run (docs/contributing/ui.md).
-import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import {
   existsSync,
@@ -53,9 +52,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { Browser } from "playwright-core";
+import { serveDemo } from "../../scripts/demo-served.ts";
 import { servePort } from "../port.ts";
 import {
   baselineRule,
@@ -376,41 +375,17 @@ try {
 
   // 2. A seeded host.
   if (BASE === "" || seedFile === "") {
-    const port = await servePort();
-    BASE = `http://127.0.0.1:${port}`;
     work = mkdtempSync(join(resolve(tmpdir()), "githost-ui-"));
-    const demo = spawn(
-      process.execPath,
-      [join(root, "scripts/demo-system.ts"), work],
-      {
-        cwd: root,
-        env: {
-          ...process.env,
-          PORT: String(port),
-          ACCEPTANCE_TOKEN: `ui-gate-${process.pid}`,
-        },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    server = demo;
-    // Its last lines, for a serve or a seed that fails.
-    const last: string[] = [];
-    const heard = (l: string): void => {
-      last.push(l);
-      if (last.length > 20) last.shift();
-    };
-    createInterface({ input: demo.stderr }).on("line", heard);
-    await new Promise<void>((ok, bad) => {
-      createInterface({ input: demo.stdout }).on("line", (l) => {
-        heard(l);
-        if (l.startsWith("githost ready on")) say(`serving ${BASE}`);
-        if (l.startsWith("demo: ")) ok();
-      });
-      demo.on("exit", (c) =>
-        bad(new Error(`demo-system exited (${c}):\n${last.join("\n")}`)),
-      );
+    const demo = serveDemo({
+      root,
+      work,
+      port: await servePort(),
+      serving: (base) => say(`serving ${base}`),
     });
-    seedFile = join(work, "seed.json");
+    server = demo.child;
+    BASE = demo.base;
+    seedFile = demo.seedFile;
+    await demo.seeded;
     say("seeded");
   }
   // The platform's endpoints close a connection left idle for minutes, as one is through a seed:
