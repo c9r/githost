@@ -100,6 +100,19 @@ const policy = {
   match: ["join", "domains", "verifiedEmail"],
 } satisfies Fixture<Service.SignInPolicy, Service.SignInPolicy>;
 
+const policyKeepingVerified = {
+  name: "an administrator opens joining, leaving out verifiedEmail, which keeps it",
+  method: "PUT",
+  route: "/service/signin/settings",
+  path: "/service/signin/settings",
+  account: null,
+  caller: { kind: "service", iss: "api", purpose: "admin", for: "admin" },
+  body: { join: "open", domains: [] },
+  status: 200,
+  answer: { join: "open", domains: [], verifiedEmail: true },
+  match: ["join", "domains", "verifiedEmail"],
+} satisfies Fixture<Service.SignInPolicyChange, Service.SignInPolicy>;
+
 const instance = {
   name: "an administrator names the instance",
   method: "PUT",
@@ -443,6 +456,7 @@ const SERVICE_FIXTURES = {
   settings,
   settingsRefused,
   policy,
+  policyKeepingVerified,
   instance,
   invite,
   uninvite,

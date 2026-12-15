@@ -239,6 +239,12 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
       JSON.stringify({ accountId: ACCOUNTS.admin, at: 0 }),
     );
   },
+  "an administrator opens joining, leaving out verifiedEmail, which keeps it":
+    async () => {
+      await seedSignIn(
+        "INSERT INTO settings (key, value) VALUES ('verifiedEmail', 'true')",
+      );
+    },
   "the sign-in page's info, to anyone": async () => {
     await seedSignIn(
       "INSERT INTO settings (key, value) VALUES ('claimed', ?)",

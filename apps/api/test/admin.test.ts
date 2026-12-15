@@ -781,7 +781,7 @@ describe("the sign-in settings (B-14..B-16)", () => {
     for (const bad of [
       { join: "anyone", domains: [], verifiedEmail: true },
       { join: "open", domains: "example.com", verifiedEmail: true },
-      { join: "open", domains: [] },
+      { join: "open", domains: [], verifiedEmail: "yes" },
     ])
       expect(
         (await call(w, "PUT", "/api/admin/signin", { auth, body: bad })).status,
@@ -789,6 +789,17 @@ describe("the sign-in settings (B-14..B-16)", () => {
     expect(w.sent.slice(before).map((s) => s.path)).not.toContain(
       "/service/signin/settings",
     );
+  });
+
+  it("leaves verifiedEmail as it is when the body leaves it out, as main did (B-14)", async () => {
+    const w = fakeWorld();
+    const set = await call(w, "PUT", "/api/admin/signin", {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { join: "open", domains: [] },
+    });
+    expect(set.status).toBe(200);
+    const sent = w.sent.find((s) => s.path === "/service/signin/settings");
+    expect(sent?.body).toEqual({ join: "open", domains: [] });
   });
 
   it("restores an invite with its people resolved here, a login nobody has as 0 (B-15)", async () => {

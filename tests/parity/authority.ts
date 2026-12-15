@@ -1478,7 +1478,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/signin/api.ts:133",
       check: "The instance name must be 1 to 60 characters (normalized).",
-      system: "apps/auth/src/signin/signin-ops.ts:181",
+      system: "apps/auth/src/signin/signin-ops.ts:200",
       anchor:
         "function parseInstanceName(body: unknown): Service.InstanceName {",
       status: "same",
@@ -1516,7 +1516,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/api.ts:221",
       check:
         "A sign-in link lasts 1 to 168 hours, and only for an existing person (404 otherwise).",
-      system: "apps/auth/src/signin/signin-ops.ts:482",
+      system: "apps/auth/src/signin/signin-ops.ts:498",
       anchor: 'typeof hours !== "number" ||',
       status: "same",
       how: "",
@@ -1528,7 +1528,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/api.ts:86",
       check:
         "Linked identities (GET/DELETE /api/me/identities) are only a person's; unlinking the last identity is refused (409).",
-      system: "apps/auth/src/signin/signin-ops.ts:656",
+      system: "apps/auth/src/signin/signin-ops.ts:672",
       anchor: 'type: "last",',
       status: "same",
       how: "",
@@ -1624,7 +1624,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/signin-ops.ts:99",
       check:
         "Joining is admitted by the policy: refused for an email another person uses, no verified email when required, a domain not admitted, or no invite.",
-      system: "apps/auth/src/signin/signin-ops.ts:356",
+      system: "apps/auth/src/signin/signin-ops.ts:375",
       anchor:
         'if (external.emails.length > 0 && inUse.length > 0) return no("email_in_use");',
       status: "same",

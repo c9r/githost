@@ -126,9 +126,10 @@ async function putSettings(
   request: Request,
 ): Promise<Response> {
   await requireSiteAdmin(access);
-  const policy = SignInOps.parsePolicy(await AccountOps.readJson(request));
-  await SignInOps.setPolicy(reads(access.env.signin), policy);
-  return AccountOps.json(policy);
+  const change = SignInOps.parsePolicy(await AccountOps.readJson(request));
+  return AccountOps.json(
+    await SignInOps.setPolicy(reads(access.env.signin), change),
+  );
 }
 
 /** PUT /service/signin/instance: name the instance. */
