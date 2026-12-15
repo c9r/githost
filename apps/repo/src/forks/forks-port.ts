@@ -22,6 +22,16 @@ interface ForksPort {
     track: string | null,
   ): Promise<readonly string[] | "refused">;
   /**
+   * The parent's live keys and its branch `branch`'s tip, lent to fork `forkId` (the parent's
+   * `forks/lend` with `ref`): merge-upstream's one read of its parent. "refused" outside the network.
+   */
+  upstream(
+    parentId: number,
+    forkId: number,
+    networkId: number,
+    branch: string,
+  ): Promise<Forks.Lent | "refused">;
+  /**
    * Tell base `baseRepoId` that branch `body.ref` here moved (its `forks/synchronized`): how many
    * of its open pulls it heads, or "gone" once the base isn't live.
    */

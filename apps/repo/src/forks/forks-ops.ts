@@ -9,7 +9,10 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import type { CodeActions } from "@githost/engine/contract";
+import { codeGrant } from "../code/code-ops.ts";
 import * as RecordEvent from "../events/record.ts";
+import * as RefsOps from "../refs/refs-ops.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
@@ -186,6 +189,7 @@ function lend(
   base: number,
   networkId: number,
   track: string | null,
+  ref: string | null,
 ): Forks.Lent {
   if (
     base === context.entity.repoId ||
@@ -201,7 +205,117 @@ function lend(
     context.storage.transactionSync(() =>
       ForksSql.trackOutgoing(context.sql, track, base),
     );
-  return { keys: lent(context.sql).map((p) => p.key) };
+  const packs = lent(context.sql);
+  const keys = packs.map((p) => p.key);
+  if (ref === null) return { keys };
+  return {
+    keys,
+    tip: RefsSql.select(context.sql, HEADS + ref)?.oid ?? null,
+    packs,
+  };
+}
+
+/**
+ * POST /forks/merge-upstream, in a fork: bring `branch` up to its parent's (GitHub's sync fork). The
+ * caller may write the branch (can(), 1). The parent lends its keys and the branch's tip (1); keys
+ * this fork doesn't list yet are borrowed through the ledger (1) and listed for good, since the
+ * branch will reference their objects. The engine says how the tips relate (mergeability, 1). A
+ * branch that already has the parent's moves nothing; one behind it fast-forwards, recorded as a
+ * merge by the caller. One that diverged is a 409: a merge commit here isn't built yet.
+ */
+async function mergeUpstream(
+  access: Repo.ContextAccess,
+  branch: string,
+  now: number,
+): Promise<Forks.MergedUpstream> {
+  const ref = HEADS + branch;
+  const answer = await can(access, "contents:write", { ref });
+  const { context } = access;
+  const parentId = context.entity.parentId;
+  const networkId = ForksSql.selectNetwork(context.sql);
+  if (parentId === null || networkId === undefined)
+    return invalid("repository", "this repository isn't a fork");
+  const ours = RefsSql.select(context.sql, ref)?.oid;
+  if (ours === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "no branch " + branch + " here",
+    });
+  const upstream = await context.ports.forks.upstream(
+    parentId,
+    context.entity.repoId,
+    networkId,
+    branch,
+  );
+  if (upstream === "refused")
+    return invalid("repository", "the parent isn't in this fork's network");
+  const theirs = upstream.tip ?? null;
+  if (theirs === null)
+    return invalid("branch", "the parent has no branch " + branch);
+  const done = (mergeType: Forks.MergedUpstream["mergeType"]) => ({
+    mergeType,
+    branch,
+    parentId,
+  });
+  if (theirs === ours) return done("none");
+  const listed = new Set(PacksSql.select(context.sql).map((p) => p.key));
+  const fresh = (upstream.packs ?? []).filter((p) => !listed.has(p.key));
+  if (fresh.length > 0) {
+    await context.ports.forks.borrow(
+      networkId,
+      context.entity.repoId,
+      fresh.map((p) => p.key),
+    );
+    context.storage.transactionSync(() => addPacks(context.sql, fresh, now));
+  }
+  const relation = await context.ports.engine.code<
+    CodeActions["mergeability"]["answer"]
+  >(await codeGrant(context, null), "mergeability", {
+    ours,
+    theirs,
+    methods: ["merge"],
+  });
+  if (!relation.ok)
+    throw new HttpError({
+      status: relation.status === 422 ? 422 : 503,
+      type: relation.status === 422 ? "validation" : "unavailable",
+      message: relation.message,
+    });
+  const state = relation.value.merge?.state;
+  if (state === "up-to-date") return done("none");
+  if (state !== "fast-forward")
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message:
+        "the branch has diverged from its parent's: merging it here isn't supported yet",
+    });
+  const moved = context.storage.transactionSync(() =>
+    RefsOps.apply(
+      access,
+      [{ name: ref, old: ours, new: theirs, forced: false }],
+      {
+        by: answer.subject.accountId === null
+          ? null
+          : { accountId: answer.subject.accountId, ownerId: answer.subject.ownerId },
+        kind: answer.subject.ownerId === null ? "user" : "agent",
+        reason: "merge",
+        session: null,
+        chain: answer.subject.chain,
+        login: answer.subject.login,
+      },
+      now,
+      true,
+    ),
+  );
+  if (moved[0]?.ok !== true)
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message: "the branch moved meanwhile: try again",
+    });
+  return done("fast-forward");
 }
 
 /**
@@ -517,6 +631,7 @@ export type {
   ForksSyncOutgoingMessage as SyncOutgoingMessage,
 };
 export {
+  mergeUpstream,
   borrowedFor,
   copyRefsStep,
   headPushed,
