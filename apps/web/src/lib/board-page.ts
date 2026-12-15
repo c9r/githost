@@ -222,6 +222,8 @@ export type BoardPage = {
   scopeHref: (project: string) => string;
   /** Saved views: the tabs, the current one, what the URL changed, and where they're written. */
   views: ViewsState;
+  /** The filter form's other keys: the view and its overrides but the query. */
+  keep: [string, string][];
 };
 
 export type ViewsState = {
@@ -558,6 +560,7 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
     started: made !== null ? { path: made, as: params.get("as") ?? "" } : null,
     href,
     scopeHref,
+    keep: viewQuery(cur, curIndex === 0, savedArrangement, arrangement).filter(([k]) => k !== "q"),
     views: {
       list: viewsFile.views.length > 0 ? viewsFile.views : [cur],
       builtIn: viewsFile.views.length === 0,
