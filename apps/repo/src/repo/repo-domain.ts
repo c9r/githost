@@ -21,6 +21,10 @@ import { routeIssues } from "../issues/issues-http.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import { routePulls } from "../pulls/pulls-http.ts";
 import { ownsMergePath, routeMerge } from "../merge/merge-http.ts";
+import {
+  ownsMergeQueuePath,
+  routeMergeQueue,
+} from "../merge-queue/merge-queue-http.ts";
 import * as MergeSql from "../merge/merge-sql.ts";
 import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
@@ -89,7 +93,10 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   pulls: (access, routing) =>
     ownsMergePath(routing.url.pathname)
       ? routeMerge(access, routing)
-      : routePulls(access, routing),
+      : ownsMergeQueuePath(routing.url.pathname)
+        ? routeMergeQueue(access, routing)
+        : routePulls(access, routing),
+  "merge-queue": routeMergeQueue,
   // GET /commits/:oid/pulls only, for now: POST /commits (RepoService's write path) takes this
   // segment over when it lands, and hands that one row to routePulls.
   commits: routePulls,

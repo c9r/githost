@@ -13,6 +13,10 @@ import type { CodeActions } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Repo from "../repo/repo.ts";
+import { HttpError } from "@githost/lib/http-error";
+import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
+import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as MergeOps from "./merge-ops.ts";
 import * as MergeOwners from "./merge-owners.ts";
 import type * as Merge from "./merge.ts";
@@ -167,6 +171,33 @@ function receiveMergeAuto(
 ): Promise<void> {
   const due = MergeOps.attemptDue(access, message.number);
   if (due === null) return Promise.resolve();
+  // A base that merges through a queue: auto-merge enters it as its enabler (GitHub's behavior),
+  // and the queue lands it. A refusal (not ready yet, full) leaves auto-merge on for the next cause.
+  const baseRef = PullsSql.selectRow(
+    access.context.sql,
+    message.number,
+  )?.baseRef;
+  if (
+    baseRef !== undefined &&
+    MergeQueueOps.hasQueue(access.context.sql, baseRef)
+  ) {
+    try {
+      MergeQueueOps.enqueue(
+        access,
+        MergeQueuePath.domainPath,
+        { actor: due.auto.enabledBy, bypass: false },
+        message.number,
+        { expectedHead: due.gate.head },
+        Date.now(),
+      );
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+      console.info(
+        `merge/auto: pull ${String(message.number)} can't enter the queue yet: ${error.message}`,
+      );
+    }
+    return Promise.resolve();
+  }
   // TODO(plat-actors MergePath): `await MergePath.merge(context, acting of due.auto.enabledBy,
   // pull, due.auto.method)`; on a Merge.Refusal (hooks or paths) call MergeOps.autoMergeRefused.
   console.info(
