@@ -717,6 +717,11 @@ void describe("server rendering", () => {
       !history.includes(`datetime="${pushed}"`),
       "no row dated by the push",
     );
+    // A row's date sits beside its author, before who pushed it: after the push it read as the push's.
+    assert.match(
+      history,
+      /Rhea Moon[\s\S]*?<time datetime="2026-11-24T11:00:00.000Z"[\s\S]*?pushed by[\s\S]*?builder-1/,
+    );
     const file = await get(
       "/acceptance/legacy/blob?ref=refs%2Fheads%2Fmain&path=tides.md",
     );
