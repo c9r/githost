@@ -37,6 +37,8 @@ import * as OverlapSql from "../overlap/overlap-sql.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
+import { routeSaid } from "../said/said-http.ts";
+import * as SaidSql from "../said/said-sql.ts";
 import { routeProvenance } from "../provenance/provenance-http.ts";
 import { routeRecord } from "../record/record-http.ts";
 import * as RecordSql from "../record/record-sql.ts";
@@ -104,6 +106,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...MergeSql.migrations,
   ...MergeQueueSql.migrations,
   ...DecisionsSql.migrations,
+  ...SaidSql.migrations,
   ...RecordSql.migrations,
   ...CiSql.migrations,
   ...StoredSql.migrations,
@@ -145,6 +148,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
         : routePulls(access, routing),
   "merge-queue": routeMergeQueue,
   decisions: routeDecisions,
+  statuses: routeSaid,
   record: routeRecord,
   provenance: routeProvenance,
   "push-hooks": routePushHooks,

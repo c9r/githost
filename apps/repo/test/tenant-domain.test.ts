@@ -4405,6 +4405,67 @@ describe("the feed and reviews, as a reader sees them", () => {
     }
   });
 
+  it("is removed by the agent or its owner, its place kept; from a repository, only one that named it", async () => {
+    const home = tenantName("person");
+    const say = async (): Promise<number> =>
+      Number(
+        Reflect.get(
+          Object(
+            await ok(home, "POST", "/statuses", as("agent"), {
+              text: "The key is hunter2",
+              issue: { repoId: 999_999, repo: "x/gone", number: 1 },
+              assuming: ["It works"],
+            }),
+          ),
+          "id",
+        ),
+      );
+    const read = (id: number): Promise<unknown> =>
+      ok(home, "GET", "/statuses/" + String(id), as("person"));
+    const gone = (by: number) => ({
+      text: "",
+      assuming: [],
+      agentId: A.agent,
+      removed: { by, at: expect.any(Number) as unknown },
+    });
+    // The repository it named is gone, which holds nothing: removed all the same.
+    const mine = await say();
+    const stranger = await call(
+      home,
+      "DELETE",
+      "/statuses/" + String(mine),
+      as("stranger"),
+    );
+    expect(stranger.status).toBe(404);
+    await stranger.text();
+    for (const who of ["agent", "person"] as const) {
+      const id = await say();
+      const r = await call(home, "DELETE", "/statuses/" + String(id), as(who));
+      expect(r.status).toBe(204);
+      expect(await read(id)).toMatchObject(gone(A[who]));
+    }
+    const repo: Caller = {
+      kind: "service",
+      iss: "repo",
+      purpose: "status",
+      for: null,
+    };
+    const from = async (repoId: number): Promise<number> => {
+      const r = await call(
+        home,
+        "DELETE",
+        `/statuses/${String(mine)}?repoId=${String(repoId)}&by=${String(A.stranger)}&at=5`,
+        repo,
+      );
+      await r.text();
+      return r.status;
+    };
+    expect(await from(1)).toBe(404);
+    expect(await read(mine)).toMatchObject({ removed: null });
+    expect(await from(999_999)).toBe(204);
+    expect(await read(mine)).toMatchObject(gone(A.stranger));
+  });
+
   it("leaves a retired agent out of the latest, and keeps what it said", async () => {
     const home = tenantName("person");
     await deliver(home, { kind: "account", id: A.agent }, [

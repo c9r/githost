@@ -489,6 +489,10 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await get(() => StatusesOps.getAgentsStatuses(call, login));
     if (what === "statuses" && rest.length === 1 && rest[0] === "latest")
       return await get(() => StatusesOps.getLatestStatuses(call, login));
+    if (what === "statuses" && rest.length === 1 && rest[0] !== undefined)
+      return routing.request.method === "DELETE"
+        ? await StatusesOps.deleteStatus(call, login, rest[0])
+        : notAllowed();
     if (what === "tokens" && rest.length <= 1)
       return await TokensOps.tokensRoute(
         call,
@@ -970,6 +974,24 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     // Who else is changing these files (main's api/v3-overlaps.ts; rest/watches-ops.ts).
     if (tail.length === 1 && tail[0] === "overlaps")
       return await get(() => WatchesOps.overlaps(call, b, c));
+    // What agents said about the issues here (rest/statuses-ops.ts). An agent's login is one segment
+    // (%2F) or two.
+    if (tail[0] === "agent-statuses") {
+      if (tail.length === 1)
+        return await get(() => StatusesOps.getRepoStatuses(call, b, c));
+      const id = tail.at(-1);
+      if ((tail.length !== 3 && tail.length !== 4) || id === undefined)
+        return notFound();
+      return routing.request.method === "DELETE"
+        ? await StatusesOps.deleteRepoStatus(
+            call,
+            b,
+            c,
+            tail.slice(1, -1).join("/"),
+            id,
+          )
+        : notAllowed();
+    }
     // The caller's watches in the repository (main's api/v3-watches.ts; rest/watches-ops.ts).
     if (tail[0] === "watches" && tail.length <= 2)
       return await WatchesOps.watches(call, b, c, tail[1]);

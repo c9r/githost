@@ -8,8 +8,13 @@
 // organization's agent must still be a member, and a person's token narrowed to some repositories
 // reads none.
 //
-// Nothing here makes a call or awaits.
+// A status that names an issue is also read by whoever reads that repository, from the copy the
+// front delivers there (said/). Removing one empties the words in both places.
+//
+// Only remove() makes a call (1). Its await comes before its one write, which a repeat makes again.
 import { HttpError } from "@githost/lib/http-error";
+import { mintRepoSeal } from "../../repo/mint.ts";
+import * as SaidClient from "../../said/said-client.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as RetentionOps from "../retention/retention-ops.ts";
@@ -218,4 +223,61 @@ function latest(
   };
 }
 
-export { get, latest, list, parseBody, say };
+/**
+ * `DELETE /statuses/:id`: the agent itself, on any of its tokens (as it says one), or the Tenant's
+ * owners. The repository it named goes first (1), so a failure leaves it listed here and asking again
+ * finishes. A repository that's gone holds nothing.
+ */
+async function remove(
+  access: Tenant.ContextAccess,
+  id: number,
+  now: number,
+): Promise<void> {
+  const { context } = access;
+  const p = TenantAuth.principalOf(access);
+  const status = StatusSql.select(context.sql, id);
+  if (status === undefined) throw notFound();
+  if (p.id !== status.agentId) {
+    requireAgent(access, status.agentId);
+    if (!readsAll(access))
+      throw new HttpError({
+        status: 403,
+        type: "forbidden",
+        message: "Only the agent that said it or its owner removes a status",
+      });
+  }
+  if (status.removed !== null) return;
+  if (status.issue !== null) {
+    const token = await mintRepoSeal(context.env.SERVICE_KEYS, {
+      sub: { kind: "service", purpose: "status", anonymous: true },
+      rid: crypto.randomUUID(),
+    });
+    try {
+      await SaidClient.removeFromHome(
+        { RepoDomain: context.env.RepoDomain, token },
+        status.issue.repoId,
+        { homeId: context.entity.tenantId, statusId: id },
+        { by: p.id, agentId: status.agentId },
+      );
+    } catch (error) {
+      if (!(error instanceof HttpError && error.status === 404)) throw error;
+    }
+  }
+  StatusSql.remove(context.sql, id, { by: p.id, at: now });
+}
+
+/**
+ * The same from the repository whose issue it named, which has judged who asks: 404 for a status that
+ * named no issue there, so a repository removes only what was said about it.
+ */
+function removeFrom(
+  context: Tenant.Context,
+  id: number,
+  from: Status.RemovedFrom,
+): void {
+  const status = StatusSql.select(context.sql, id);
+  if (status?.issue?.repoId !== from.repoId) throw notFound();
+  StatusSql.remove(context.sql, id, from);
+}
+
+export { get, latest, list, parseBody, remove, removeFrom, say };

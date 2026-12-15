@@ -1,11 +1,14 @@
-// The status aspect's table (migrations/status): rows are added and read, never changed.
+// The status aspect's table (migrations/status): rows are added and read, and change only by being
+// removed, which empties their words.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../../migrations/status/0001-status.sql";
+import migration0002 from "../../../migrations/status/0002-removed.sql";
 import type * as Status from "./status.ts";
 
 const statusMigrations: readonly Migration[] = [
   { aspect: "status", version: 1, name: "status", sql: migration0001 },
+  { aspect: "status", version: 2, name: "removed", sql: migration0002 },
 ];
 
 type StatusRow = {
@@ -19,11 +22,13 @@ type StatusRow = {
   readonly issueNumber: number | null;
   readonly issuePath: string | null;
   readonly assuming: string;
+  readonly removedBy: number | null;
+  readonly removedAt: number | null;
 };
 
 const COLUMNS =
   "seq AS id, at, agent_id AS agentId, session, text, issue_repo_id AS issueRepoId, issue_repo AS issueRepo, " +
-  "issue_number AS issueNumber, issue_path AS issuePath, assuming";
+  "issue_number AS issueNumber, issue_path AS issuePath, assuming, removed_by AS removedBy, removed_at AS removedAt";
 
 function issueOf(row: StatusRow): Status.Issue | null {
   if (row.issueRepoId === null || row.issueRepo === null) return null;
@@ -45,6 +50,10 @@ function fromRow(row: StatusRow): Status.Val {
     assuming: Array.isArray(assuming)
       ? assuming.filter((a): a is string => typeof a === "string")
       : [],
+    removed:
+      row.removedBy === null || row.removedAt === null
+        ? null
+        : { by: row.removedBy, at: row.removedAt },
   };
 }
 
@@ -84,6 +93,21 @@ function selectStatus(sql: SqlStorage, id: number): Status.Val | undefined {
     .exec<StatusRow>("SELECT " + COLUMNS + " FROM status WHERE seq = ?", id)
     .toArray()[0];
   return row === undefined ? undefined : fromRow(row);
+}
+
+/** Empty one's words, keeping its place; the first removal stands. */
+function removeStatus(
+  sql: SqlStorage,
+  id: number,
+  removed: Status.Removed,
+): void {
+  sql.exec(
+    "UPDATE status SET text = '', assuming = '[]', removed_by = ?, removed_at = ? " +
+      "WHERE seq = ? AND removed_at IS NULL",
+    removed.by,
+    removed.at,
+    id,
+  );
 }
 
 /** Statuses newest first, older than `before`: each `of` reads one index range. */
@@ -135,6 +159,7 @@ export {
   statusMigrations as migrations,
   insertStatus as insert,
   listStatuses as list,
+  removeStatus as remove,
   selectLatest,
   selectStatus as select,
 };

@@ -1,0 +1,45 @@
+// The said aspect's routes, within the repository's object `r<repoId>`.
+import {
+  anonymous,
+  FRONTS,
+  job,
+  principal,
+  service,
+  type Route,
+} from "@githost/lib/route-table";
+
+const COLLAB = service(FRONTS, "collab");
+/** An agent's home telling the repository that a status is removed (tenant/status). */
+const HOME = service(["repo"], "status");
+
+const SAID_ROUTES: readonly Route[] = [
+  {
+    aspect: "said",
+    method: "POST",
+    path: "/statuses",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "An agent's status that names an issue here, as its home kept it (Said.Def): read from now on by whoever reads the issues. issues:write, and a role here: 403 `no-role` for one that reads only because the repository is public or internal. 201 with who can read it (Said.Readers). A repeat changes nothing.",
+  },
+  {
+    aspect: "said",
+    method: "GET",
+    path: "/statuses",
+    accepts: [anonymous, principal, job, COLLAB],
+    subrequests: 1,
+    summary:
+      "What agents said here, newest first (issues:read): ?number= or ?path= (an issue's), ?agentId= (one agent's), ?newest=true (each agent's newest), or all; before, limit (at most 100). Said.List.",
+  },
+  {
+    aspect: "said",
+    method: "DELETE",
+    path: "/statuses/:homeId(\\d+)/:statusId(\\d+)",
+    accepts: [principal, COLLAB, HOME],
+    subrequests: 2,
+    summary:
+      "Remove one, here and at the agent's home (1): its words go, and who removed it and when stay. The agent itself, or triage (whoever may delete a comment here). From the agent's home (?by=&agentId=), which has judged it: only here. 204, also when it's already removed.",
+  },
+];
+
+export { SAID_ROUTES };

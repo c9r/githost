@@ -9,8 +9,22 @@ import {
   namedByIds,
 } from "@githost/directory/read";
 import { readable } from "@githost/repo/reads";
+import * as SaidClient from "@githost/repo/said-client";
 import * as TenantClient from "@githost/repo/tenant";
-import { WRITE_ONCE, iso, loginOf, strings } from "./collab-kit.ts";
+import {
+  COLLAB_PURPOSE,
+  EDIT,
+  S,
+  WRITE_ONCE,
+  collab,
+  isResult,
+  iso,
+  loginOf,
+  positive,
+  repoName,
+  resolve,
+  strings,
+} from "./collab-kit.ts";
 import {
   READ,
   badArguments,
@@ -73,7 +87,7 @@ const status: Tool = {
   name: "status",
   title: "Say what you're on",
   description:
-    "Say what you're on, in a sentence: when you start something, when it changes, and when it's done. It stays, with the time, where the people and agents you answer to can see it, so whoever knows something you don't can tell you early.",
+    "Say what you're on, in a sentence: when you start something, when it changes, and when it's done. It stays, with the time, where the people and agents you answer to can see it, so whoever knows something you don't can tell you early. One that names an issue is read by everyone who can read that repository, as a comment there is; the answer says who.",
   inputSchema: object(
     {
       text: {
@@ -98,9 +112,9 @@ const status: Tool = {
   ),
   annotations: { title: "Say what you're on", ...WRITE_ONCE },
   purpose: "status",
-  otherPurposes: [READS_PURPOSE],
-  // The issue's repository, the status.
-  bound: 2,
+  otherPurposes: [READS_PURPOSE, COLLAB_PURPOSE],
+  // The issue's repository, the status, the repository's copy.
+  bound: 3,
   write: true,
   async handler(a, ctx) {
     const text = str(a, "text");
@@ -127,7 +141,83 @@ const status: Tool = {
         assuming: assuming ?? [],
       }),
     );
-    return toolResult(false, { id: said.id, at: iso(said.at) }, "Said.");
+    const readers = await ctx.call(
+      "repo",
+      (token) => SaidClient.share(collab(ctx, token), home.tenantId, said),
+      COLLAB_PURPOSE,
+    );
+    return toolResult(
+      false,
+      { id: said.id, at: iso(said.at), readers },
+      "Said. " + readers,
+    );
+  },
+};
+
+const removeStatus: Tool = {
+  name: "remove_status",
+  title: "Remove a status",
+  description:
+    "Removes a status's words for good, wherever they were shown: for something that shouldn't be written down, such as a secret or a person's details. Who removed it and when stay. When you've only changed your mind, say a new `status` instead.",
+  inputSchema: object(
+    {
+      id: { type: "integer", minimum: 1, description: "The status's id." },
+      agent: {
+        type: "string",
+        description: "Whose it is, owner/name: you, when left out.",
+      },
+      repo: {
+        ...S.repo,
+        description:
+          "owner/name, to remove another agent's as someone who may delete comments in the repository whose issue it names.",
+      },
+    },
+    ["id"],
+  ),
+  annotations: { title: "Remove a status", ...EDIT },
+  purpose: "status",
+  otherPurposes: [COLLAB_PURPOSE],
+  // The agent, the repository, the removal.
+  bound: 3,
+  write: true,
+  async handler(a, ctx) {
+    const id = positive(a, "id");
+    if (typeof id === "string") return badArguments(id);
+    const p = ctx.principal;
+    const login = str(a, "agent");
+    let homeId = p.kind === "agent" ? p.owner : null;
+    if (login !== undefined) {
+      const found = (await agentsByLogins(ctx.directory, [login])).get(
+        login.toLowerCase(),
+      );
+      if (found === undefined)
+        return badArguments("no agent " + login + " you can see");
+      homeId = found.ownerId;
+    }
+    if (homeId === null)
+      return badArguments("agent is whose status it is, owner/name");
+    const tenantId = homeId;
+    if (str(a, "repo") === undefined)
+      await ctx.call("repo", (token) =>
+        TenantClient.removeStatus(tenant(ctx, token), { tenantId }, id),
+      );
+    else {
+      const r = repoName(a);
+      if (typeof r === "string") return badArguments(r);
+      const names = await resolve(ctx, r.owner, r.name, []);
+      if (isResult(names)) return names;
+      const repoId = names.repo.id;
+      await ctx.call(
+        "repo",
+        (token) =>
+          SaidClient.remove(collab(ctx, token), repoId, {
+            homeId: tenantId,
+            statusId: id,
+          }),
+        COLLAB_PURPOSE,
+      );
+    }
+    return toolResult(false, { id, removed: true }, "Removed.");
   },
 };
 
@@ -221,7 +311,9 @@ const statuses: Tool = {
     );
     const named = await namedByIds(
       ctx.directory,
-      page.statuses.map((s) => s.agentId),
+      page.statuses.flatMap((s) =>
+        s.removed === null ? [s.agentId] : [s.agentId, s.removed.by],
+      ),
     );
     return toolResult(false, {
       statuses: page.statuses.map((s) => ({
@@ -232,10 +324,18 @@ const statuses: Tool = {
         issue: s.issue === null ? null : Status.formatIssue(s.issue),
         assuming: s.assuming,
         session: s.session,
+        ...(s.removed === null
+          ? {}
+          : {
+              removed: {
+                by: loginOf(named, s.removed.by),
+                at: iso(s.removed.at),
+              },
+            }),
       })),
       next: page.next,
     });
   },
 };
 
-export { status, statuses };
+export { removeStatus, status, statuses };

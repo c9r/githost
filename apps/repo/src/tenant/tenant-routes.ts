@@ -662,6 +662,19 @@ const TENANT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "status",
+    method: "DELETE",
+    path: "/statuses/:id",
+    accepts: [
+      principal,
+      service(FRONTS, "status"),
+      service(["repo"], "status"),
+    ],
+    subrequests: 1,
+    summary:
+      "Remove one: its words go, here and at the repository whose issue it named (1), and who removed it and when stay. The agent that said it, or the Tenant's owners. From that repository (?repoId=&by=&at=), which has judged it: only here. 204, also when it's already removed.",
+  },
+  {
+    aspect: "status",
     method: "GET",
     path: "/statuses/latest",
     accepts: [principal, service(FRONTS, "status")],

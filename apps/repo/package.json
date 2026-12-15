@@ -51,6 +51,8 @@
     "./repo": "./src/repo/repo.ts",
     "./repo-client": "./src/repo/repo-client.ts",
     "./repo-service-client": "./src/repo/repo-service-client.ts",
+    "./said": "./src/said/said.ts",
+    "./said-client": "./src/said/said-client.ts",
     "./runner-queue": "./src/runner-queue/index.ts",
     "./tenant": "./src/tenant/index.ts",
     "./watches": "./src/watches/watches.ts",

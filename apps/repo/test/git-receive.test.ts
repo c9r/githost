@@ -184,6 +184,7 @@ async function repository(
           acked: b.events.at(-1)?.seq ?? 0,
           refused: [],
         }),
+        removeStatus: () => Promise.resolve(),
         unlist: async () => {},
         usage: () =>
           Promise.resolve({
