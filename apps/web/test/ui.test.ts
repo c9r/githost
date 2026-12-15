@@ -756,7 +756,7 @@ void describe("server rendering", () => {
     const runs = await list.text();
     assert.match(runs, /href="\/acceptance\/atlas\/actions\/runs\/11"/);
     assert.match(runs, /Waiting for a runner/);
-    assert.match(runs, />builder-1</);
+    assert.match(runs, />ada\/builder-1</);
     // identify, the unread count, the repository (2), the workflows and runs, their people.
     assert.equal(list.headers.get("x-githost-web-subrequests"), "7");
     // A workflow named by its file, as GitHub's workflow URL does.
