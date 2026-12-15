@@ -403,6 +403,9 @@ export interface CodeEngineCommit {
 }
 
 /** A commit on the /code path: the Repo DO drops `tree` and `sessions` and joins who pushed it. */
+/** A commit in a list (log, history): with its tree, which REST's commit.tree names. */
+export type CodeListedCommit = CodeCommit & { tree: string };
+
 export interface CodeCommit extends Omit<
   CodeEngineCommit,
   "tree" | "sessions"
@@ -455,6 +458,46 @@ export interface CodeCarryRefusal {
   cap: "objects";
   objects: number;
   limit: number;
+}
+
+/** What a path holds at a commit (code.rs contents). */
+export type CodeContents =
+  | {
+      type: "dir";
+      name: string;
+      path: string;
+      oid: string;
+      entries: CodeTreeEntry[];
+      truncated: boolean;
+      total: number;
+    }
+  | {
+      type: "file" | "symlink";
+      name: string;
+      path: string;
+      oid: string;
+      /** Six octal digits, "100644". */
+      mode: string;
+      size: number;
+      /** Base64; absent past 1 MiB, except a symlink's. */
+      content?: string;
+      target?: string;
+    }
+  | { type: "submodule"; name: string; path: string; oid: string };
+
+/** GitHub's git/trees body (code.rs git_tree). */
+export interface CodeGitTree {
+  sha: string;
+  url: string;
+  tree: {
+    path: string;
+    mode: string;
+    type: "blob" | "tree" | "commit";
+    sha: string;
+    size?: number;
+    url?: string;
+  }[];
+  truncated: boolean;
 }
 
 export interface CodeTreeEntry {
@@ -733,6 +776,24 @@ export interface CodeActions {
     };
     answer: CodeRecordAnswer;
   };
+  /**
+   * What is at a path (code.rs contents): a directory's entries (at most `limit`, `truncated` past
+   * them, `total` all of them), a file or symlink with its content as base64 (absent past 1 MiB;
+   * a symlink's target), or a submodule. 404 "path not found".
+   */
+  contents: {
+    params: { ref?: string; path?: string; limit?: number };
+    answer: CodeContents & { ref: string; commit: string };
+  };
+  /**
+   * A tree by its id, or a commit's or tag's (a ref names one too), as GitHub's git/trees body
+   * (code.rs object): its entries' URLs under `api`, at most 100,000 entries and 7,000,000 bytes of
+   * them, `truncated` past either. 404 "tree not found".
+   */
+  gitTree: {
+    params: { sha: string; recursive?: boolean; api: string };
+    answer: CodeGitTree;
+  };
   /** 404 "directory not found". */
   tree: {
     params: {
@@ -776,13 +837,13 @@ export interface CodeActions {
   /** Newest first; resumes after `after` (an oid). 422 CodeTimeout. */
   log: {
     params: { ref?: string; limit?: number; after?: string };
-    answer: CodeCommit[];
+    answer: CodeListedCommit[];
   };
   /** History of a path, a page at a time: `next` is an opaque cursor. */
   history: {
     params: { ref?: string; path: string; limit?: number; cursor?: string };
     answer: {
-      commits: CodeCommit[];
+      commits: CodeListedCommit[];
       next: string | null;
       scanned: number;
       skipped?: number;
@@ -1092,7 +1153,13 @@ export interface CodeOwners {
  * (`head: true` answers its size and no body, building it if it isn't cached).
  */
 export interface CodeStreams {
-  blob: { ref?: string; oid?: string; path: string; head?: number };
+  /**
+   * A file at a ref by its path (at most `head` bytes), or a blob by its id (git/blobs: base64
+   * text with `encoding`). Past 100 MB, 413 either way.
+   */
+  blob:
+    | { ref?: string; path: string; head?: number }
+    | { oid: string; encoding?: "base64" };
   archive: { ref?: string; format: "zip" | "tar.gz"; head?: boolean };
   /**
    * A pull request as text (with the body's `pull`): its diff or its commits as patches, at most

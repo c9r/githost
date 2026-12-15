@@ -135,6 +135,111 @@ function searchAnswer(body: unknown, params: unknown): unknown {
   };
 }
 
+/** A blob's id the fake has, one past 100 MB, and a README's bytes. */
+export const BLOB = "a".repeat(40);
+export const HUGE = "f".repeat(40);
+export const README = "# Kiosk\n";
+
+/** A commit of the log after HEAD: the i-th, its id made of i. */
+const nth = (i: number): string => i.toString(16).padStart(40, "0");
+
+/** Bytes as RepoService streams them: `x-githost-oid` says they're bytes, not a refusal. */
+function bytes(text: string, oid: string, size: number): Response {
+  return new Response(text, {
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "x-githost-oid": oid,
+      "x-githost-size": String(size),
+    },
+  });
+}
+
+/** Reads named by an object's id rather than a ref: git trees and blobs. */
+function byId(
+  action: string,
+  params: Readonly<Record<string, unknown>>,
+): unknown {
+  if (action === "gitTree")
+    return params["sha"] === TREE || params["sha"] === "main"
+      ? {
+          ok: true,
+          value: {
+            sha: TREE,
+            url: String(params["api"]) + "/git/trees/" + TREE,
+            tree: [],
+            truncated: params["recursive"] === true,
+          },
+        }
+      : { ok: false, status: 404, value: { error: "tree not found" } };
+  if (params["oid"] === HUGE)
+    return { ok: false, status: 413, value: { error: "blob too large" } };
+  if (params["oid"] === BLOB)
+    return params["encoding"] === "base64"
+      ? bytes(btoa(README), BLOB, README.length)
+      : bytes(README, BLOB, README.length);
+  return { ok: false, status: 404, value: { error: "object not found" } };
+}
+
+/** What a path holds at main: a big directory, the README, or nothing. */
+function contentsAt(path: unknown): unknown {
+  if (path === "docs")
+    return {
+      ok: true,
+      value: {
+        type: "dir",
+        name: "docs",
+        path: "docs",
+        oid: TREE,
+        entries: [
+          {
+            name: "a.md",
+            path: "docs/a.md",
+            type: "blob",
+            mode: "100644",
+            oid: BLOB,
+            size: 8,
+          },
+          {
+            name: "img",
+            path: "docs/img",
+            type: "tree",
+            mode: "040000",
+            oid: TREE,
+            size: null,
+          },
+          {
+            name: "link",
+            path: "docs/link",
+            type: "blob",
+            mode: "120000",
+            oid: BLOB,
+            size: 4,
+          },
+        ],
+        truncated: true,
+        total: 1500,
+        ref: "refs/heads/main",
+        commit: HEAD,
+      },
+    };
+  if (path === "README.md")
+    return {
+      ok: true,
+      value: {
+        type: "file",
+        name: "README.md",
+        path: "README.md",
+        oid: BLOB,
+        mode: "100644",
+        size: README.length,
+        content: btoa(README),
+        ref: "refs/heads/main",
+        commit: HEAD,
+      },
+    };
+  return { ok: false, status: 404, value: { error: "path not found" } };
+}
+
 /** RepoService's answer to a code read: the commit, its log, or not found. */
 export function codeHandler(
   _object: string,
@@ -148,6 +253,10 @@ export function codeHandler(
       ? body.params
       : undefined;
   if (action === "search") return searchAnswer(body, params);
+  const named: Readonly<Record<string, unknown>> =
+    typeof params === "object" && params !== null ? { ...params } : {};
+  if (action === "gitTree" || (action === "blob" && "oid" in named))
+    return byId(action, named);
   const ref =
     typeof params === "object" && params !== null
       ? "oid" in params
@@ -156,19 +265,63 @@ export function codeHandler(
           ? params.ref
           : undefined
       : undefined;
-  if (method !== "POST" || (ref !== "main" && ref !== HEAD))
+  // No ref is the default branch, main, as the Repo object reads it.
+  if (
+    method !== "POST" ||
+    (ref !== undefined && ref !== "main" && ref !== HEAD)
+  )
     return { ok: false, status: 404, value: { error: "unknown ref" } };
   if (action === "commit") return { ok: true, value: COMMIT };
+  const {
+    stats: _s,
+    files: _f,
+    filesTruncated: _t,
+    totalFiles: _n,
+    ...one
+  } = COMMIT;
   if (action === "log") {
-    const {
-      tree: _tree,
-      stats: _s,
-      files: _f,
-      filesTruncated: _t,
-      totalFiles: _n,
-      ...one
-    } = COMMIT;
-    return { ok: true, value: [one] };
+    // Seven commits: HEAD, then the i-th; `after` resumes past the one it names.
+    const all = [
+      one,
+      ...[1, 2, 3, 4, 5, 6].map((i) => ({ ...one, oid: nth(i) })),
+    ];
+    const after = named["after"];
+    const from =
+      after === undefined ? 0 : all.findIndex((c) => c.oid === after) + 1;
+    const limit = typeof named["limit"] === "number" ? named["limit"] : 50;
+    return { ok: true, value: all.slice(from, from + limit) };
   }
+  if (action === "history")
+    return {
+      ok: true,
+      value: {
+        commits: [one, { ...one, oid: nth(1) }],
+        next: "page-2",
+        scanned: 2,
+      },
+    };
+  if (action === "contents") return contentsAt(named["path"]);
+  if (action === "readme")
+    return named["path"] === ""
+      ? {
+          ok: true,
+          value: {
+            ref: "refs/heads/main",
+            commit: HEAD,
+            path: "README.md",
+            name: "README.md",
+            oid: BLOB,
+            size: README.length,
+            markup: "markdown",
+            html: "<h1>Kiosk</h1>",
+            truncated: true,
+            links: named["links"],
+          },
+        }
+      : { ok: false, status: 404, value: { error: "README not found" } };
+  if (action === "blob")
+    return named["path"] === "README.md"
+      ? bytes(README, BLOB, README.length)
+      : { ok: false, status: 404, value: { error: "file not found" } };
   return { ok: false, status: 404, value: { error: "no such action" } };
 }
