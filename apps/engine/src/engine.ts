@@ -632,6 +632,24 @@ export interface CodeActions {
     answer: CodeBranches;
   };
   /**
+   * Files' text at one commit, in the order asked (code.rs `blobs`): `oid` null where there's no
+   * file, `text` null for one past the engine's size caps (256 KiB each, 4 MiB in all). The Repo DO
+   * resolves `ref` (HEAD's branch when absent) and takes at most 16 paths. auth reads a session's
+   * guide and its goal repository's `.githost/config` with it.
+   */
+  blobs: {
+    params: { ref?: string; paths: string[] };
+    answer: {
+      ref: string;
+      commit: string;
+      files: {
+        path: string;
+        oid: string | null;
+        text?: string | null;
+      }[];
+    };
+  };
+  /**
    * A dry run of each merge method of `theirs` into `ours` (oids), writing nothing; with `owners`
    * the code owners of the change (CODEOWNERS at `ours`), with `paths: N` the change's paths, with
    * `size` its sums. 422 when the merge base is too far (compare's answer). The merge aspect's

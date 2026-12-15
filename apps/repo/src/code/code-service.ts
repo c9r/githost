@@ -1,6 +1,7 @@
 // The code aspect's service route (RepoService, no Domain entered until the name resolves):
-// `POST /code/:action`, what web, api and mcp call with S(web|api|mcp, code). RepoService checks
-// the claim, resolves `owner/name` in D1's directory, and forwards to the repository's RepoDomain
+// `POST /code/:action`, what web, api and mcp call with S(web|api|mcp, code), and auth with
+// S(auth, session) on an agent's seal for its session's files (code.ts requireCodeRead). RepoService
+// checks the claim, resolves `owner/name` in D1's directory, and forwards to the repository's RepoDomain
 // with the same claim, which decides and answers.
 //
 // - A JSON action: 2 subrequests (D1, RepoDomain, which calls the engine itself). Its answer is
@@ -10,11 +11,7 @@
 //   R2 and reads back itself); the answer's headers say what they are
 //   (`x-githost-oid`, `x-githost-size`, `x-githost-ref`), and a refusal or failure is JSON without
 //   them.
-import {
-  getAuthClaims,
-  importIssuerKeys,
-  requireService,
-} from "@githost/lib/claims";
+import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import { repoByName } from "@githost/directory/read";
@@ -24,10 +21,10 @@ import { storageKey } from "../git/git-fetch.ts";
 import type { EnginePort } from "../packs/engine-port.ts";
 import type { CodeFailed, Refused, RepoName } from "../packs/packs.ts";
 import {
-  CODE_READ,
   type StreamPlanned,
   isReadAction,
   isStreamAction,
+  requireCodeRead,
 } from "./code.ts";
 import { parseCodeBody } from "./code-messages.ts";
 
@@ -50,7 +47,7 @@ async function routeCodeService(
       type: "method",
       message: "Method not allowed",
     });
-  const anonymous = await surfaceClaim(env, request);
+  const anonymous = await surfaceClaim(env, request, action);
   const raw = await readJson(request);
   const body = parseCodeBody(raw);
   const repoId = await resolve(env, body.repo);
@@ -106,16 +103,21 @@ function engineFailure(status: number, value: unknown): CodeFailed {
 }
 
 /**
- * A surface's code claim, checked before the name is looked up: anything else is refused (an
- * HttpError: only the surfaces call this route). True when it acts for no one.
+ * A code read's claim for `action`, checked before the name is looked up: anything else is refused
+ * (an HttpError: only the surfaces, and auth for a session's files, call this route). True when it
+ * acts for no one.
  */
-async function surfaceClaim(env: Env, request: Request): Promise<boolean> {
+async function surfaceClaim(
+  env: Env,
+  request: Request,
+  action: string,
+): Promise<boolean> {
   const keys = await importIssuerKeys(
     env.PRINCIPAL_PUBLIC_KEYS,
     env.SERVICE_PUBLIC_KEYS,
   );
   const opened = await getAuthClaims(request, { keys, self: "repo" });
-  const claims = requireService(opened, CODE_READ);
+  const claims = requireCodeRead(opened, action);
   return claims.acting.kind === "anonymous";
 }
 

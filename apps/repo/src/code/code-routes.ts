@@ -1,12 +1,11 @@
 // The code aspect's route in RepoDomain, `POST /code/:action` (ASPECT_ROUTES): what RepoService
-// forwards for a surface's code read, with the surface's service claim. The claim's principal must
-// read the repository; a refusal is an answer (packs.ts's Refused), sent 200, as is an action's
-// failure (CodeFailed).
+// forwards for a surface's code read, with the surface's service claim (or auth's, for a session's
+// files: code.ts requireCodeRead). The claim's principal must read the repository; a refusal is an
+// answer (packs.ts's Refused), sent 200, as is an action's failure (CodeFailed).
 //
 // - A JSON action (code.ts's READ_ACTIONS): its answer. ≤ 2 subrequests: can()'s reach, the engine.
 // - A streamed action (blob, archive): the engine's call for RepoService to make (StreamPlanned).
 //   ≤ 1 subrequest: can()'s reach.
-import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
@@ -15,11 +14,11 @@ import type { Refused } from "../packs/packs.ts";
 import { can, subjectOf } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import {
-  CODE_READ,
   type CodeRead,
   type StreamPlanned,
   isReadAction,
   isStreamAction,
+  requireCodeRead,
 } from "./code.ts";
 import { parseCodeBody } from "./code-messages.ts";
 import { planStream, readAction } from "./code-ops.ts";
@@ -47,7 +46,7 @@ async function routeCode(
       message: "Method not allowed",
     });
   const body = parseCodeBody(await readJson(routing.request));
-  const refusal = await authorize(access);
+  const refusal = await authorize(access, action);
   if (refusal !== undefined) return json(refusal);
   const call = {
     context: access.context,
@@ -61,12 +60,13 @@ async function routeCode(
   );
 }
 
-/** The surface's claim, and read for its principal: a refusal, or undefined when it may. */
+/** The claim for `action`, and read for its principal: a refusal, or undefined when it may. */
 async function authorize(
   access: Repo.ContextAccess,
+  action: string,
 ): Promise<Refused | undefined> {
   try {
-    requireService(opened(access), CODE_READ);
+    requireCodeRead(opened(access), action);
     await can(access, "contents:read");
     return undefined;
   } catch (error) {

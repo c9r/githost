@@ -32,7 +32,11 @@ import type * as Engine from "../src/repo/engine-port.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { handleRepoService } from "../src/service.ts";
+import type * as Reach from "../src/tenant/reach/reach.ts";
 import { addRepo } from "./directory.ts";
+import { expectFixtureAnswer } from "./domain-replay.ts";
+import { CODE_FILES, CODE_FIXTURES, CODE_MAIN } from "./fixtures/code.ts";
+import { ACCOUNTS, type Caller } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 
@@ -70,19 +74,49 @@ type Answering = (
   params: Engine.Params,
 ) => Engine.Answer<unknown>;
 
-/** A repository in the directory and its RepoDomain, with refs, a pack, and the engine faked. */
+/** Who owns a repository: its id and login. */
+interface Owner {
+  readonly id: number;
+  readonly login: string;
+}
+
+const ACME: Owner = { id: 11, login: "acme" };
+
+/** The Tenant's answer for anyone it's asked about: no role of their own, an unrestricted agent. */
+const NO_ROLE: Reach.RoleAnswer = {
+  role: null,
+  epoch: 0,
+  refs: [],
+  paths: [],
+  grantVersion: 0,
+  grant: null,
+  teams: [],
+};
+
+/**
+ * A repository in the directory and its RepoDomain, with refs, a pack, and the engine faked; its
+ * Tenant gives no one a role of their own (NO_ROLE).
+ */
 async function repository(
   repoId: number,
   name: string,
   visibility: Repo.Visibility,
   refs: readonly (readonly [string, string, string | null])[],
   answering: Answering,
+  owner: Owner = ACME,
 ): Promise<DomainCall[]> {
   const calls: DomainCall[] = [];
-  await addRepo(env.directory, { ownerId: 11, owner: "acme", repoId, name });
+  await addRepo(env.directory, {
+    ownerId: owner.id,
+    owner: owner.login,
+    repoId,
+    name,
+  });
   await runInDurableObject(stub(repoId), (instance: RepoDomain) => {
+    const ports = instance.portsOf();
     instance.ports = {
-      ...instance.portsOf(),
+      ...ports,
+      tenant: { ...ports.tenant, role: () => Promise.resolve(NO_ROLE) },
       engine: {
         code<T>(granted: Granted, action: CodeAction, params: Engine.Params) {
           calls.push({ granted, action, params });
@@ -109,8 +143,8 @@ async function repository(
     },
     body: JSON.stringify({
       repoId,
-      ownerId: 11,
-      tenantId: 11,
+      ownerId: owner.id,
+      tenantId: owner.id,
       name,
       visibility,
     }),
@@ -141,7 +175,7 @@ async function repository(
         null,
         1,
       );
-      ProtectionSql.put(sql, "main", null, 11, 1);
+      ProtectionSql.put(sql, "main", null, owner.id, 1);
     },
   );
   return calls;
@@ -582,5 +616,142 @@ describe("RepoService /code", () => {
         { commit: TAGGED, format: "zip", prefix: "acme-arch-v1/", head: true },
       ],
     ]);
+  });
+});
+
+// ---- auth's reads of a session's files: the fixtures' world, replayed through RepoService.
+
+/** The fixtures' agent, as auth seals it: person's, no chain, its grant at version 0. */
+const AGENT: Principal = {
+  kind: "agent",
+  id: ACCOUNTS.agent,
+  login: "mona/scout",
+  owner: ACCOUNTS.person,
+  chain: [],
+  token: null,
+  session: null,
+  grantVersion: 0,
+};
+
+/** A fixture's caller as auth signs it: its session claim on the agent's seal, or for its id. */
+async function authClaim(caller: Caller): Promise<string> {
+  if (caller.kind !== "service" || caller.for !== "agent")
+    throw new Error("the code fixtures' callers are auth's, for the agent");
+  const acting =
+    caller.on === true
+      ? {
+          on: await testSeal({
+            iss: "auth",
+            key: TEST_KEYS.authPrivate,
+            sub: AGENT,
+          }),
+        }
+      : { for: AGENT.id };
+  return testSeal({
+    iss: "auth",
+    key: TEST_KEYS.authPrivate,
+    sub: { kind: "service", purpose: caller.purpose, ...acting },
+  });
+}
+
+/** The engine's blobs over the program's files: an oid per file ("a", "b", "c"), none elsewhere. */
+function programBlobs(action: CodeAction, params: Engine.Params) {
+  if (action !== "blobs") throw new Error("auth reads blobs only");
+  const oids = ["a", "b", "c"];
+  const paths = Array.isArray(params.paths) ? params.paths : [];
+  return {
+    ok: true as const,
+    value: {
+      files: paths.map((path: unknown) => {
+        const at = Object.keys(CODE_FILES).indexOf(String(path));
+        const text = CODE_FILES[String(path)];
+        return text === undefined
+          ? { path, oid: null }
+          : { path, oid: (oids[at] ?? "d").repeat(40), text };
+      }),
+    },
+  };
+}
+
+describe("RepoService /code for auth's session reads", () => {
+  let program: DomainCall[] = [];
+  let elsewhere: DomainCall[] = [];
+  beforeAll(async () => {
+    program = await repository(
+      3201,
+      "program",
+      "private",
+      [["refs/heads/main", CODE_MAIN, null]],
+      programBlobs,
+      { id: ACCOUNTS.person, login: "mona" },
+    );
+    elsewhere = await repository(
+      3202,
+      "elsewhere",
+      "private",
+      [["refs/heads/main", CODE_MAIN, null]],
+      () => {
+        throw new Error("a refused read asks no engine");
+      },
+      { id: ACCOUNTS.stranger, login: "hubot" },
+    );
+  });
+
+  for (const f of Object.values(CODE_FIXTURES))
+    it("answers its fixture: " + f.name, async () => {
+      const claim = await authClaim(f.caller);
+      const { RepoService } = access(claim, serviceEngine([]));
+      const res = await RepoService.fetch("https://repo.local" + f.path, {
+        method: f.method,
+        headers: {
+          Authorization: "Bearer " + claim,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(f.body),
+      });
+      await expectFixtureAnswer(f, res);
+    });
+
+  it("reads under a code grant for the agent, and only what the engine was asked", async () => {
+    const before = program.length;
+    const claim = await authClaim(CODE_FIXTURES.authReadsASessionsFiles.caller);
+    const out = await codeClient.read(access(claim, serviceEngine([])), {
+      repo: { owner: "mona", name: "program" },
+      action: "blobs",
+      params: { ref: CODE_MAIN, paths: ["CLAUDE.md"] },
+    });
+    expect(out).toMatchObject({
+      ok: true,
+      value: { ref: CODE_MAIN, commit: CODE_MAIN },
+    });
+    const call = program[before];
+    if (call === undefined) throw new Error("no engine call");
+    expect([call.action, call.params]).toEqual([
+      "blobs",
+      { commit: CODE_MAIN, paths: ["CLAUDE.md"] },
+    ]);
+    expect(await grantOf(call.granted)).toMatchObject({
+      purpose: "code",
+      for: ACCOUNTS.agent,
+    });
+    expect(elsewhere).toEqual([]);
+  });
+
+  it("takes 1 to 16 paths, each a name", async () => {
+    const claim = await authClaim(CODE_FIXTURES.authReadsASessionsFiles.caller);
+    const a = access(claim, serviceEngine([]));
+    const repo = { owner: "mona", name: "program" };
+    for (const paths of [
+      [],
+      [""],
+      Array.from({ length: 17 }, (_, i) => String(i)),
+    ])
+      expect(
+        await codeClient.read(a, { repo, action: "blobs", params: { paths } }),
+      ).toEqual({
+        ok: false,
+        status: 400,
+        value: { message: "paths: 1 to 16 paths" },
+      });
   });
 });

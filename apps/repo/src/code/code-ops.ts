@@ -54,6 +54,8 @@ const ALL = Number.MAX_SAFE_INTEGER;
 const TREE_MAX = 10_000;
 /** Blame's commits joined with provenance at most (the gateway's MAX_JOIN). */
 const MAX_JOIN = 2000;
+/** Paths one `blobs` read takes, at most (the engine takes 100; a session's reads ask ≤ 7). */
+const BLOBS_MAX = 16;
 
 /**
  * The engine's grant over this repository's live packs, for `forId` (null: a signed-out reader, or
@@ -321,6 +323,8 @@ async function answerOf(
       return branches(call, p);
     case "tags":
       return tags(call, p);
+    case "blobs":
+      return blobs(call, p);
   }
 }
 
@@ -562,6 +566,28 @@ async function tags(call: CodeCall, p: Params): Answer<"tags"> {
     perPage,
     branches: out.branches.map((x) => ({ ...x, protected: false })),
   };
+}
+
+/** Files' text at `ref` (HEAD's branch when absent), by path, at most BLOBS_MAX: auth's session reads. */
+async function blobs(call: CodeCall, p: Params): Answer<"blobs"> {
+  const asked: unknown = p.paths;
+  const paths = Array.isArray(asked)
+    ? asked.filter((x): x is string => typeof x === "string" && x !== "")
+    : [];
+  if (
+    !Array.isArray(asked) ||
+    paths.length !== asked.length ||
+    paths.length === 0 ||
+    paths.length > BLOBS_MAX
+  )
+    return fail(400, `paths: 1 to ${String(BLOBS_MAX)} paths`);
+  const { ref, oid } = resolve(call.context, optString(p, "ref"));
+  const out = await engine<Pick<CodeActions["blobs"]["answer"], "files">>(
+    call,
+    "blobs",
+    { commit: oid, paths },
+  );
+  return { ref, commit: oid, files: out.files };
 }
 
 /** A short name for archive prefixes and file names: branch or tag name, else 7 hex (the gateway's). */

@@ -50,6 +50,8 @@ type FixtureCaller =
       readonly iss: IssuerName;
       readonly purpose: string;
       readonly for: FixtureAccount | null;
+      /** The claim acts on `for`'s own principal seal rather than for its id (auth's session reads). */
+      readonly on?: boolean | undefined;
     };
 
 /** An error answer: lib's HttpError body. */

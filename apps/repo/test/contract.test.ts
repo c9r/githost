@@ -9,6 +9,7 @@ import { matchRoute } from "../src/route-guard.ts";
 import * as Routes from "../src/routes.ts";
 import type { Caller, Fixture } from "./fixtures/fixture.ts";
 import { CI_FIXTURES } from "./fixtures/ci.ts";
+import { CODE_FIXTURES } from "./fixtures/code.ts";
 import { PROTECTION_FIXTURES } from "./fixtures/protection.ts";
 import { COMMITS_FIXTURES } from "./fixtures/commits.ts";
 import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
@@ -37,6 +38,7 @@ const OBJECT_FIXTURES: Readonly<
 /** The service scope's fixtures (no object). */
 const SERVICE_FIXTURES: readonly Fixture<unknown, unknown>[] = [
   ...Object.values(READS_FIXTURES),
+  ...Object.values(CODE_FIXTURES),
 ];
 
 function pattern(route: string): RegExp {
