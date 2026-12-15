@@ -600,6 +600,16 @@ function inboxHandler(calls: InboxCall[]): Handler {
   };
 }
 
+/** The caller's one watch in a repository, as Repo answers it. */
+export const REPO_WATCH = {
+  accountId: MONA,
+  watchId: "agents",
+  ref: null,
+  paths: ["**/AGENTS.md"],
+  createdAt: Date.UTC(2026, 0, 3),
+  updatedAt: Date.UTC(2026, 0, 3),
+};
+
 /** When the fake Inbox says a mute was made. */
 export const MUTED_AT = Date.UTC(2026, 0, 2);
 
@@ -621,6 +631,23 @@ function collabHandler(calls: CollabCall[]): Handler {
     calls.push({ object, method, path: url.pathname, body });
     if (method === "POST" && url.pathname === "/pulls")
       return COLLAB_FIXTURES.anAgentOpensAPull.answer;
+    // The caller's watches: one, `agents`, on the default branch; `none` isn't one.
+    if (url.pathname === "/watches" && method === "GET")
+      return { watches: [REPO_WATCH] };
+    const watch = /^\/watches\/([^/]+)$/.exec(url.pathname);
+    if (watch !== null) {
+      const id = decodeURIComponent(watch[1] ?? "");
+      if (method === "PUT") {
+        const def = body as { ref: string | null; paths: string[] };
+        return {
+          watch: { ...REPO_WATCH, watchId: id, ref: def.ref, paths: def.paths },
+          created: id !== REPO_WATCH.watchId,
+        };
+      }
+      if (id !== REPO_WATCH.watchId) throw notFound();
+      if (method === "GET") return REPO_WATCH;
+      if (method === "DELETE") return null;
+    }
     const issue = COLLAB_FIXTURES.aPersonOpensAnIssue.answer;
     if (method === "POST" && url.pathname === "/issues") return issue;
     if (/^\/issues\/\d+$/.test(url.pathname)) {

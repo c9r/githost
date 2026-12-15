@@ -7,13 +7,18 @@ import {
   deleteMute,
   deleteRepoSubscription,
   listMutes,
+  deleteRepoWatch,
   listWatches,
+  putRepoWatch,
+  readRepoWatch,
+  repoWatches,
   setRepoSubscription,
 } from "../src/watches.ts";
 import {
   KIOSK,
   ORIGIN,
   REPO_MUTE,
+  REPO_WATCH,
   SECRET_ERROR,
   WATCH,
   WEB,
@@ -172,5 +177,72 @@ void describe("an anonymous caller", () => {
     await assert.rejects(deleteMute(deps, "repo", "1"), unauthenticated);
     await assert.rejects(listWatches(deps, {}), unauthenticated);
     within(counts, 0, 0);
+  });
+});
+
+void describe("a repository's watches (the Repo object's)", () => {
+  void it("lists, reads, makes and removes the caller's watches there, in two calls each", async () => {
+    const list = world(mona);
+    const ws = await repoWatches(list.deps, "hubber", "web");
+    assert.equal(ws.length, 1);
+    assert.equal(ws[0]?.id, "agents");
+    assert.equal(
+      ws[0]?.url,
+      ORIGIN + "/api/v3/repos/hubber/web/watches/agents",
+    );
+    assert.equal(ws[0]?.repository.full_name, "hubber/web");
+    assert.deepEqual(ws[0]?.paths, REPO_WATCH.paths);
+    assert.equal(ws[0]?.branch, null);
+    assert.equal("last_rang_at" in (ws[0] ?? {}), false);
+    assert.equal(
+      list.collabCalls[0]?.method + " " + list.collabCalls[0]?.path,
+      "GET /watches",
+    );
+    within(list.counts, BOUNDS.repoWatches, 2);
+
+    const read = world(mona);
+    assert.equal(
+      (await readRepoWatch(read.deps, "hubber", "web", "agents")).id,
+      "agents",
+    );
+    within(read.counts, BOUNDS.readRepoWatch, 2);
+
+    const put = world(mona);
+    const made = await putRepoWatch(put.deps, "hubber", "web", "docs", {
+      ref: "refs/heads/dev",
+      paths: ["docs/**"],
+    });
+    assert.equal(made.created, true);
+    assert.equal(made.watch.branch, "dev");
+    assert.deepEqual(put.collabCalls[0]?.body, {
+      ref: "refs/heads/dev",
+      paths: ["docs/**"],
+    });
+    within(put.counts, BOUNDS.putRepoWatch, 2);
+
+    const del = world(mona);
+    await deleteRepoWatch(del.deps, "hubber", "web", "agents");
+    assert.equal(
+      del.collabCalls[0]?.method + " " + del.collabCalls[0]?.path,
+      "DELETE /watches/agents",
+    );
+    within(del.counts, BOUNDS.deleteRepoWatch, 2);
+  });
+
+  void it("refuses an anonymous caller before any call, and answers 404 for no such repository or watch", async () => {
+    const anon = world();
+    await assert.rejects(
+      repoWatches(anon.deps, "hubber", "web"),
+      status(401, "unauthenticated"),
+    );
+    assert.equal(anon.counts.d1 + anon.counts.repo, 0);
+    await assert.rejects(
+      repoWatches(world(mona).deps, "hubber", "nope"),
+      status(404, "not-found"),
+    );
+    await assert.rejects(
+      deleteRepoWatch(world(mona).deps, "hubber", "web", "none"),
+      (e: unknown) => e instanceof HttpError && e.status === 404,
+    );
   });
 });
