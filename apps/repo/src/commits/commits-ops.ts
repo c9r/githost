@@ -16,11 +16,18 @@
 // reserves the content's bytes once, held as a receive, so a crash mid-try releases it and leaves
 // the pack garbage (packs/receive-expire).
 //
-// Subrequests, a fixed bound: can() 1, the Tenant's reserve 1, the directory's login 1 when the seal
-// has none, and per try the engine's dirs 1 and putPack 1. With TRIES 3: ≤ 9.
+// Push hooks judge each try's commit as a push of it would be (PushHooksWrite.judgeWrite, main's
+// pushhooks/write.ts), after its pack is stored and before the transaction: a refusal is a 422 with
+// the hooks' lines, the pack garbage and the reserve released; the verdict's runs and any
+// registration it makes land in the transaction (commitWrite), which a registration changed since
+// rolls back (409). The edited paths are known whole, so nothing is read when no hook could match.
 //
-// Not here yet, each plainly: push hooks (Repo has no hook registration yet; git-receive.ts skips
-// them the same way), and a tree mirror (each try reads its directories from the engine).
+// Subrequests, a fixed bound: can() 1, the Tenant's reserve 1, the directory's login 1 when the seal
+// has none, and per try the engine's dirs 1, putPack 1, and the hooks' ≤ 3 (judgeWrite: the
+// engine's push-hooks 1, the leaf's /register 1 and /push 1), none when nothing could match. With
+// TRIES 3: ≤ 18.
+//
+// Not here yet, plainly: a tree mirror (each try reads its directories from the engine).
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -33,6 +40,7 @@ import * as RecordEvent from "../events/record.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -315,6 +323,19 @@ async function commitFiles(
         key,
         pack,
       );
+      // Judged as a push of this commit would be: the caller's role and .githost/ grant, the
+      // paths whole (path grants were checked above, so adminOnly is null).
+      const judged = await PushHooksWrite.judgeWrite(access, {
+        ref,
+        old: tip ?? ZERO_OID,
+        new: out.commit,
+        admin: answer.role === "admin",
+        hooksGranted: answer.paths.hooksGranted,
+        adminOnly: null,
+        paths: req.edits.map((e) => e.path),
+        pack: key,
+      });
+      if ("refused" in judged) fail(422, "hooks", judged.refused);
       const live = receive;
       const done = context.storage.transactionSync((): TryEnd => {
         const at = Date.now();
@@ -374,6 +395,7 @@ async function commitFiles(
           at,
         );
         PacksActor.enqueueSettle(context, taken, out.pack_bytes);
+        PushHooksWrite.commitWrite(access, judged.verdict, true, at);
         // As a push records it (git-receive): the one recorder, which feeds the payer's Tenant (the
         // push feed) and notify, not only the repository's own log. RefsOps.apply set pushed_at.
         RecordEvent.event(
