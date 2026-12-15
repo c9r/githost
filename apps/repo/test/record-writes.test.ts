@@ -296,7 +296,12 @@ describe("record: writes", () => {
       const said = await RecordWrites.comment(
         access,
         owner(),
-        { issue: one.path, body: "Seen it on mobile too." },
+        {
+          issue: one.path,
+          body: "Seen it on mobile too.",
+          mentions: [],
+          reach: new Map(),
+        },
         T0 + 2_200,
       );
       await keep(
@@ -396,6 +401,21 @@ describe("record: writes", () => {
         },
         T0 + 2_000,
       );
+      await keep(fake, written.path, "# Wrap the header\n");
+      const said = await RecordWrites.comment(
+        access,
+        owner(),
+        {
+          issue: written.path,
+          body: "@bob, could you look now?",
+          mentions: [9],
+          reach: new Map([[9, "now"]]),
+        },
+        T0 + 2_100,
+      );
+      const marks = RecordOps.conversation(access, written.path).comments.map(
+        (c) => c.reach,
+      );
       const before = eventTypes(access).filter(
         (t) => t === "record.file_changed",
       ).length;
@@ -408,7 +428,10 @@ describe("record: writes", () => {
         sha: written.commit,
         subject: "Open Wrap the header",
         at: SECOND + 10_000,
-        author: { name: "octo", email: "1+octo@noreply.127.0.0.1" },
+        author: {
+          name: "octo",
+          email: String(OWNER) + "+octo@noreply.127.0.0.1",
+        },
       };
       fake.records.push(
         first(written.commit, {
@@ -429,12 +452,31 @@ describe("record: writes", () => {
               added_by: at,
               changed_by: at,
             },
+            {
+              path: said.path,
+              project: "",
+              kind: "comment",
+              issue: written.path,
+              title: "",
+              front: {},
+              body: "@bob, could you look now?",
+              body_truncated: false,
+              added_by: at,
+              changed_by: at,
+            },
           ],
         }),
       );
       await RecordOps.compute(access, T0 + 5_000);
       return {
         before,
+        marks,
+        tell: access.context.sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = 'record.file_changed'",
+          )
+          .toArray()
+          .map((r) => (JSON.parse(r.payload) as { tell: unknown }).tell),
         noted: row?.built_from,
         after: eventTypes(access).filter((t) => t === "record.file_changed")
           .length,
@@ -445,6 +487,11 @@ describe("record: writes", () => {
     expect(out.noted).toBe("noted");
     expect(out.before).toBe(0);
     expect(out.after).toBe(1);
+    // The comment asked bob to look now: its reads show it, and the pass tells notify so.
+    expect(out.marks).toEqual([[{ accountId: 9, act: "now" }]]);
+    expect(out.tell).toEqual([
+      [{ accountId: 9, reason: "mention", reach: "now" }],
+    ]);
     expect(out.left).toBe(0);
   });
 });

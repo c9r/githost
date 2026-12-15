@@ -2,6 +2,7 @@
 // each one call to `r<repoId>`, on issues-client.ts's callRepo.
 import { queryString as query } from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
+import type * as Issues from "../issues/issues.ts";
 import type * as Record_ from "./record.ts";
 
 /** `GET /record`: the root's page, or `project`'s. */
@@ -91,7 +92,83 @@ async function similarIssues(
   ).json<Record_.Similar>();
 }
 
+/** A comment's reach as the wire carries it: account id to "now" or "send". */
+type WireReach = { readonly [accountId: string]: Issues.ReachChoice };
+
+/** `POST /record/projects`. */
+async function createProject(
+  access: CollabAccess,
+  repoId: number,
+  input: Record_.NewProject,
+): Promise<Record_.Written> {
+  return (
+    await callRepo(access, repoId, "POST", "/record/projects", input)
+  ).json<Record_.Written>();
+}
+
+/** `POST /record/issues`: state, assignees and labels optional. */
+async function openIssueFile(
+  access: CollabAccess,
+  repoId: number,
+  input: Pick<Record_.NewIssue, "project" | "title"> &
+    Partial<Omit<Record_.NewIssue, "project" | "title">>,
+): Promise<Record_.Written> {
+  return (
+    await callRepo(access, repoId, "POST", "/record/issues", input)
+  ).json<Record_.Written>();
+}
+
+/** `POST /record/comments`: `mentions` the accounts its text names, `reach` how they hear it. */
+async function commentOnFile(
+  access: CollabAccess,
+  repoId: number,
+  input: {
+    readonly issue: string;
+    readonly body: string;
+    readonly mentions?: readonly number[];
+    readonly reach?: WireReach;
+  },
+): Promise<Record_.Written> {
+  return (
+    await callRepo(access, repoId, "POST", "/record/comments", input)
+  ).json<Record_.Written>();
+}
+
+/** `PATCH /record/file`: `base` the blob read; null removes a key. */
+async function editIssueFile(
+  access: CollabAccess,
+  repoId: number,
+  input: Record_.IssueEdit,
+): Promise<Record_.Written> {
+  return (
+    await callRepo(access, repoId, "PATCH", "/record/file", input)
+  ).json<Record_.Written>();
+}
+
+/** `DELETE /record/file`: a comment file, `base` the blob read. */
+async function deleteCommentFile(
+  access: CollabAccess,
+  repoId: number,
+  path: string,
+  base: string,
+): Promise<Record_.Written> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "DELETE",
+      "/record/file" + query({ path, base }),
+    )
+  ).json<Record_.Written>();
+}
+
+export type { WireReach };
 export {
+  createProject,
+  openIssueFile,
+  commentOnFile,
+  editIssueFile,
+  deleteCommentFile,
   readRecord,
   listRecordFiles,
   readRecordFile,

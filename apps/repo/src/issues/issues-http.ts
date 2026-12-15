@@ -302,7 +302,9 @@ async function routeIssues(
       );
     }
     case "POST /issues/:number(\\d+)/comments": {
-      const { body, mentions } = Parse.parseText(await readBody(request));
+      const { body, mentions, reach } = Parse.parseText(
+        await readBody(request),
+      );
       const acting = await writer(
         access,
         issueAction("issues:write", "pulls:write"),
@@ -315,7 +317,7 @@ async function routeIssues(
       const posted = IssuesOps.commentOn(
         access,
         acting,
-        { number: n, body, mentions },
+        { number: n, body, mentions, reach },
         at,
       );
       // A reply can hand the turn back: the pull's stored waiting-on follows it.

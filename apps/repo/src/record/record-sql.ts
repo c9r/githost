@@ -6,12 +6,14 @@ import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/record/0001-record.sql";
 import migration0002 from "../../migrations/record/0002-board.sql";
 import migration0003 from "../../migrations/record/0003-noted.sql";
+import migration0004 from "../../migrations/record/0004-reach.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
   { aspect: "record", version: 1, name: "record", sql: migration0001 },
   { aspect: "record", version: 2, name: "board", sql: migration0002 },
   { aspect: "record", version: 3, name: "noted", sql: migration0003 },
+  { aspect: "record", version: 4, name: "reach", sql: migration0004 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
@@ -297,6 +299,7 @@ function pruneHistory(sql: SqlStorage): void {
 type ListedRow = FileRow & {
   readonly number: number | null;
   readonly comment_id: number | null;
+  readonly comment_reach: string | null;
 };
 
 const LISTED =
@@ -304,7 +307,7 @@ const LISTED =
   FILE_COLUMNS.split(", ")
     .map((c) => "f." + c)
     .join(", ") +
-  ", n.number AS number, c.id AS comment_id FROM record_files f " +
+  ", n.number AS number, c.id AS comment_id, c.reach AS comment_reach FROM record_files f " +
   "LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path " +
   "LEFT JOIN record_comment_ids c ON c.path = f.path";
 
@@ -366,6 +369,30 @@ function selectComments(
 }
 
 /** A comment file's id: given the first time its path is indexed, kept after. Two statements. */
+/** A comment file's judged reach choices (stored JSON), set when githost wrote it. */
+function setCommentReach(
+  sql: SqlStorage,
+  path: string,
+  reach: string | null,
+): void {
+  sql.exec(
+    "UPDATE record_comment_ids SET reach = ? WHERE path = ?",
+    reach,
+    path,
+  );
+}
+
+function selectCommentReach(sql: SqlStorage, path: string): string | null {
+  return (
+    sql
+      .exec<{ reach: string | null }>(
+        "SELECT reach FROM record_comment_ids WHERE path = ?",
+        path,
+      )
+      .toArray()[0]?.reach ?? null
+  );
+}
+
 function commentId(sql: SqlStorage, path: string): number {
   sql.exec(
     "INSERT OR IGNORE INTO record_comment_ids (id, path) " +
@@ -502,6 +529,8 @@ export {
   selectComments,
   selectRecentIssues,
   commentId,
+  setCommentReach,
+  selectCommentReach,
   noteWas,
   selectNotedWas,
   clearNoted,

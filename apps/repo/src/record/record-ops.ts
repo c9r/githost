@@ -30,6 +30,8 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { codeGrant } from "../code/code-ops.ts";
 import * as RecordEvent from "../events/record.ts";
 import type * as Inbox from "../inbox/inbox.ts";
+import type * as Issues from "../issues/issues.ts";
+import * as IssuesReach from "../issues/issues-reach.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RecordBoard from "./record-board.ts";
@@ -526,6 +528,8 @@ function namesOf(sql: SqlStorage, i: CodeRecordIssues | null): string[] {
 interface Told {
   readonly accountId: Repo.AccountId;
   readonly reason: Inbox.Reason;
+  /** How a mentioned agent hears it, when a comment githost wrote chose (issues-reach.ts). */
+  readonly reach?: Issues.ReachChoice;
 }
 
 /** The most accounts one file's event tells (notify reads no more of a `tell`). */
@@ -545,7 +549,11 @@ function tellsOf(
 ): Map<string, { actor: Repo.AccountId | null; tell: Told[] }> {
   const out = new Map<
     string,
-    { actor: Repo.AccountId | null; tell: Map<number, Inbox.Reason> }
+    {
+      actor: Repo.AccountId | null;
+      tell: Map<number, Inbox.Reason>;
+      reach: Map<number, Issues.ReachChoice>;
+    }
   >();
   const live = (path: string) =>
     RecordSql.selectFileRow(sql, "record_files", path);
@@ -585,6 +593,7 @@ function tellsOf(
       out.set(f.path, {
         actor: by === null ? null : people.who(by.author).accountId,
         tell,
+        reach: new Map(),
       });
       continue;
     }
@@ -598,7 +607,7 @@ function tellsOf(
         : people.who(f.changed_by.author).accountId;
     let entry = out.get(subject);
     if (entry === undefined) {
-      entry = { actor, tell: new Map() };
+      entry = { actor, tell: new Map(), reach: new Map() };
       out.set(subject, entry);
     }
     const tell = (ids: readonly number[], reason: Inbox.Reason) => {
@@ -617,8 +626,14 @@ function tellsOf(
       const state = f.front["state"];
       if (was !== undefined && typeof state === "string" && was.state !== state)
         tell([...holders, ...(filer === null ? [] : [filer])], "state_change");
-    } else if (was === undefined)
+    } else if (was === undefined) {
       tell([...holders, ...(filer === null ? [] : [filer])], "comment");
+      // A comment githost wrote: how each agent it mentions hears it, as judged then.
+      for (const [id, c] of IssuesReach.choicesOf(
+        RecordSql.selectCommentReach(sql, f.path),
+      ))
+        entry.reach.set(id, c);
+    }
   }
   const result = new Map<
     string,
@@ -626,9 +641,12 @@ function tellsOf(
   >();
   for (const [path, e] of out) {
     if (e.actor !== null) e.tell.delete(e.actor);
-    const tell = [...e.tell]
-      .slice(0, TELL_MAX)
-      .map(([accountId, reason]) => ({ accountId, reason }));
+    const tell = [...e.tell].slice(0, TELL_MAX).map(([accountId, reason]) => {
+      const reach = e.reach.get(accountId);
+      return reach === undefined
+        ? { accountId, reason }
+        : { accountId, reason, reach };
+    });
     if (tell.length > 0) result.set(path, { actor: e.actor, tell });
   }
   return result;
@@ -697,6 +715,7 @@ function applyIssues(
             tell: t.tell.map((x) => ({
               accountId: x.accountId,
               reason: x.reason,
+              ...(x.reach === undefined ? {} : { reach: x.reach }),
             })),
           },
         },
@@ -858,7 +877,15 @@ function fileOf(r: RecordSql.ListedRow): Record_.File {
       r.added_sha !== null &&
       r.changed_sha !== null &&
       r.added_sha !== r.changed_sha,
+    ...reachOf(r.comment_reach),
   };
+}
+
+function reachOf(stored: string | null): {
+  readonly reach?: readonly Issues.ReachMark[];
+} {
+  const reach = IssuesReach.marksOf(stored);
+  return reach.length > 0 ? { reach } : {};
 }
 
 function fullOf(r: RecordSql.ListedRow): Record_.FileFull {
@@ -978,8 +1005,7 @@ function conversation(
 function issuesFolderOf(sql: SqlStorage): string | null {
   const row = RecordSql.selectSummary(sql);
   if (row === undefined || row.githost === 0) return null;
-  // A summary from before the folders were kept has none: no folder until the next pass.
-  return (JSON.parse(row.body) as Partial<Record_.Stored>).issuesFolder ?? null;
+  return (JSON.parse(row.body) as Record_.Stored).issuesFolder;
 }
 
 /** GET /record/board: 404 for a project the record doesn't have. */

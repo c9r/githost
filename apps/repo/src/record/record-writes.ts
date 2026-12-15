@@ -8,13 +8,16 @@
 // Read-your-writes: the commit's files go into the index at once (noted), and what each row was
 // before is kept so the record pass's diff of that commit still tells whom it names.
 //
-// Subrequests, a fixed bound: can() 1, the caller's login 1 (when the seal has none), the engine's
-// blobs 1 (an edit reads the file), then commitFiles ≤ 9 (commits-ops.ts). ≤ 12.
+// Subrequests, a fixed bound: can() 1, the caller's login 1 (when the seal has none), then the
+// engine's blobs 1 (an edit reads the file) or, for a comment that asks agents to look now, their
+// logins 1 (its Reach-Now trailers), then commitFiles ≤ 9 (commits-ops.ts). ≤ 12.
 import type { CodeActions, CodeRecordFile } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import { codeGrant } from "../code/code-ops.ts";
 import * as CommitsOps from "../commits/commits-ops.ts";
 import type * as Commits from "../commits/commits.ts";
+import type * as Issues from "../issues/issues.ts";
+import * as IssuesReach from "../issues/issues-reach.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
@@ -243,7 +246,10 @@ async function comment(
     RecordText.commentPath(input.issue, caller.login, at, n),
   );
   const text = RecordText.commentText(input.body);
-  const message = `Comment on ${issue.title}`;
+  // The caller can write here (the commit needs it), so a `now` stands (issues-reach.ts).
+  const reach = IssuesReach.judgeReach(input.mentions, input.reach, true);
+  const message =
+    `Comment on ${issue.title}` + (await trailers(context, reach));
   const committed = await commit(access, answer, message, [
     { path, content: encoder.encode(text), base: null },
   ]);
@@ -264,7 +270,26 @@ async function comment(
     ],
     now,
   );
+  RecordSql.setCommentReach(context.sql, path, IssuesReach.storedReach(reach));
   return { path, commit: committed.commit, number: null };
+}
+
+/**
+ * The commit trailers a comment carries for its `now` choices (`Reach-Now: <login>`), git's own
+ * record of them: one directory call, only when there are any.
+ */
+async function trailers(
+  context: Repo.Context,
+  reach: Issues.ReachChoices,
+): Promise<string> {
+  const now = [...reach].flatMap(([id, c]) => (c === "now" ? [id] : []));
+  if (now.length === 0) return "";
+  const logins = await context.ports.directory.logins(now);
+  const lines = now.flatMap((id) => {
+    const login = logins.get(id);
+    return login === undefined ? [] : ["Reach-Now: " + login];
+  });
+  return lines.length === 0 ? "" : "\n\n" + lines.join("\n");
 }
 
 /** The file's text and blob at the branch's tip: one engine read. 404 without one. */
