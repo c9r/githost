@@ -7,7 +7,8 @@
 // A report is named by its login, `owner/name`, or by its name alone for the caller's own owner's
 // agent; one directory read finds its id.
 //
-// Not yet here: start_agent's `grant` (making the agent first, onto POST /agents).
+// start_agent with a `grant` makes the agent first, at its owner's Account (S(mcp, agents)): the
+// maker's own Account holds the new one to its grant and budget before it exists.
 import type * as Budget from "@githost/auth/budget";
 import * as AgentsClient from "@githost/auth/agents-client";
 import * as BudgetClient from "@githost/auth/budget-client";
@@ -18,6 +19,9 @@ import {
   namedByIds,
   type Named,
 } from "@githost/directory/read";
+import { HttpError } from "@githost/lib/http-error";
+import * as ReadsClient from "@githost/repo/reads";
+import { parseGrant, withGrant, type GrantBody } from "@githost/rest/limits";
 import { iso, loginOf } from "./collab-kit.ts";
 import { budgetView } from "./session-tools.ts";
 import {
@@ -49,6 +53,42 @@ const AGENT = {
   type: "string",
   description:
     "The agent's login (an owned agent's in full, `owner/name`): one you made, or one in your tree.",
+};
+const GRANT = {
+  type: "object",
+  description:
+    'Make it first, with this grant, within your own: `{"permissions": {"contents": "write", …}, "repositories": ["owner/name", …] | "all", "refs"?, "paths"?, "expires_at"?, "budget_usd"?}`. `budget_usd` is what it may spend, out of your own headroom; when you have a budget, it needs one. Leave `grant` out to start an agent that exists.',
+  properties: {
+    permissions: {
+      type: "object",
+      description: 'Each permission it has, `"read"` or `"write"`.',
+      additionalProperties: { enum: ["read", "write"] },
+    },
+    repositories: {
+      description: 'Those it may reach: "all" yours, or their names.',
+      anyOf: [
+        { type: "string", enum: ["all"] },
+        { type: "array", items: { type: "string" }, maxItems: 100 },
+      ],
+    },
+    refs: {
+      type: "array",
+      items: { type: "string" },
+      description: "Ref patterns it may push to. Default: any.",
+    },
+    paths: {
+      type: "array",
+      items: { type: "string" },
+      description: "Paths it may change. Default: any.",
+    },
+    expires_at: {
+      type: "string",
+      description: "When it ends, ISO 8601. Default: never.",
+    },
+    budget_usd: { type: "number", exclusiveMinimum: 0 },
+  },
+  required: ["permissions", "repositories"],
+  additionalProperties: false,
 };
 const GOAL = {
   type: ["object", "null"],
@@ -218,6 +258,90 @@ const at = (ctx: ToolContext, token: string) => ({
   token,
 });
 
+/** What start_agent makes: the new agent's bare name, its display name, its grant and budget. */
+interface Making {
+  readonly name: string;
+  readonly displayName: string | null;
+  readonly grant: GrantBody;
+}
+
+/** start_agent's `grant` and `name`: null for none given, or the message why they aren't right. */
+function makingOf(a: ToolArgs, ctx: ToolContext): Making | null | string {
+  const displayName = str(a, "name") ?? null;
+  let grant: GrantBody | null;
+  try {
+    grant = parseGrant(a.grant, Date.now());
+  } catch (error) {
+    if (error instanceof HttpError) return error.message;
+    throw error;
+  }
+  if (grant === null)
+    return a.name === undefined ? null : "name goes with a grant";
+  const given = str(a, "agent");
+  if (given === undefined || !LOGIN.test(given)) return "agent is a login";
+  const slash = given.indexOf("/");
+  const owner = ownerLogin(ctx);
+  if (slash >= 0 && given.slice(0, slash).toLowerCase() !== owner.toLowerCase())
+    return "an agent you make is " + owner + "'s: name it " + owner + "/<name>";
+  return { name: given.slice(slash + 1), displayName, grant };
+}
+
+/**
+ * Make an agent under the caller, at its owner's Account: which of the named repositories the
+ * caller reads (repo, 1), then POST /agents (auth, 1). A refusal throws, in auth's words.
+ */
+async function makeAgent(ctx: ToolContext, making: Making): Promise<Report> {
+  const p = ctx.principal;
+  const owner = p.kind === "agent" ? p.owner : p.id;
+  if (owner === null)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "an agent with no owner makes no agents",
+    });
+  try {
+    const made = await withGrant(
+      making.grant,
+      (names) =>
+        ctx.call(
+          "repo",
+          (token) =>
+            ReadsClient.readable(
+              { RepoService: ctx.bindings.RepoService, token },
+              { names },
+            ),
+          "reads",
+        ),
+      (given) =>
+        ctx.call(
+          "auth",
+          (token) =>
+            AgentsClient.createAgent(
+              at(ctx, token),
+              { accountId: owner },
+              { name: making.name, displayName: making.displayName, ...given },
+            ),
+          "agents",
+        ),
+    );
+    return { id: made.agent.accountId, login: made.agent.login };
+  } catch (error) {
+    if (
+      error instanceof HttpError &&
+      error.status === 422 &&
+      error.message.endsWith(" already exists")
+    )
+      throw new HttpError({
+        status: 422,
+        type: error.type,
+        message:
+          error.message +
+          ": to start it, leave out `grant`; to make another, use another name",
+      });
+    throw error;
+  }
+}
+
 // ---- agents, agent ----
 
 const agents: Tool = {
@@ -316,10 +440,19 @@ const startAgent: Tool = {
   name: "start_agent",
   title: "Start an agent",
   description:
-    "Start one of your reports on a runner with a goal and your first words to it: a recorded act (started by you, with this goal, on this runner). Without `runner`, githost picks your person's runner: an online one with room, else the one seen last, where the start waits. A stopped report resumes its last conversation, with its memory, on the runner that holds its folder; `fresh: true` starts it fresh instead, from its record.",
+    "Start an agent on a runner with a goal and your first words to it: a recorded act (started by you, with this goal, on this runner). With `grant`, it makes the agent first, as yours (you're its creator, and it's in your chain): it can do at most what the grant says, and no more than you can. Without `grant`, it starts a report you have. Without `runner`, githost picks your person's runner: an online one with room, else the one seen last, where the start waits. A stopped report resumes its last conversation, with its memory, on the runner that holds its folder; `fresh: true` starts it fresh instead, from its record.",
   inputSchema: object(
     {
-      agent: AGENT,
+      agent: {
+        type: "string",
+        description:
+          "The agent's login (an owned agent's in full, `owner/name`, or its name alone). With `grant`, the new agent's name.",
+      },
+      grant: GRANT,
+      name: {
+        type: "string",
+        description: "With `grant`: its display name.",
+      },
       goal: GOAL,
       message: MESSAGE,
       runner: {
@@ -338,8 +471,9 @@ const startAgent: Tool = {
   ),
   annotations: { title: "Start an agent", ...WRITE_ONCE },
   purpose: "session",
-  // The directory read, the start.
-  bound: 2,
+  otherPurposes: ["agents", "reads"],
+  // Making it (its repositories' read, its creation) or the directory read, then the start.
+  bound: 3,
   write: true,
   async handler(a, ctx) {
     const goal = goalOf(a);
@@ -351,32 +485,57 @@ const startAgent: Tool = {
     const runner = str(a, "runner") ?? null;
     if (a.fresh !== undefined && typeof a.fresh !== "boolean")
       return badArguments("fresh is true or false");
-    const report = await reportOf(ctx, a);
+    const making = makingOf(a, ctx);
+    if (typeof making === "string") return badArguments(making);
+    const report =
+      making === null ? await reportOf(ctx, a) : await makeAgent(ctx, making);
     if (!isReport(report)) return report;
-    const started = await ctx.call("auth", (token) =>
-      SessionClient.startSession(
-        at(ctx, token),
-        { accountId: report.id },
+    const made = making !== null;
+    let started: Session.View;
+    try {
+      started = await ctx.call("auth", (token) =>
+        SessionClient.startSession(
+          at(ctx, token),
+          { accountId: report.id },
+          {
+            runner,
+            goal: goal ?? null,
+            message: message ?? null,
+            role,
+            fresh: false,
+            resume: a.fresh !== true,
+          },
+        ),
+      );
+    } catch (error) {
+      // Made, and it stays: what's left to do is start it.
+      if (!made || !(error instanceof HttpError)) throw error;
+      return toolResult(
+        true,
         {
-          runner,
-          goal: goal ?? null,
-          message: message ?? null,
-          role,
-          fresh: false,
-          resume: a.fresh !== true,
+          agent: report.login,
+          made,
+          status: error.status,
+          error: error.message,
         },
-      ),
-    );
+        "Made " +
+          report.login +
+          ", but it didn't start: " +
+          error.message +
+          ". Start it with start_agent, leaving out `grant`.",
+      );
+    }
     return toolResult(
       false,
       {
         agent: report.login,
+        made,
         session: started.id,
         state: started.state,
         runner: started.runner,
         resumes: started.resumes,
       },
-      "Started " +
+      (made ? "Made and started " : "Started ") +
         report.login +
         " on runner " +
         started.runner +
