@@ -100,6 +100,8 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/connect?req=r1", "Connect"],
   ["/connect?error=invalid_client", "Can't connect this app"],
   ["/settings/connections", "Connections"],
+  ["/settings/sign-in", "Sign-in methods"],
+  ["/settings/instance/sign-in?claimed=1", "Instance sign-in"],
   ["/", "Home"],
   ["/repos", "Repositories"],
   ["/pulls", "Pull requests"],
@@ -445,6 +447,33 @@ void describe("server rendering", () => {
       end.headers.get("location") ?? "",
       /done=The\+connection\+is\+ended/,
     );
+  });
+
+  void test("the sign-in settings read auth: linked identities, and the instance's settings for an administrator", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const methods = await (
+      await fetch(`${base}/settings/sign-in`, { headers: { cookie } })
+    ).text();
+    assert.match(methods, /ada@example\.com/);
+    assert.match(methods, /Your only sign-in method/);
+    const instance = await (
+      await fetch(`${base}/settings/instance/sign-in?claimed=1`, {
+        headers: { cookie },
+      })
+    ).text();
+    assert.match(instance, /Instance claimed\./);
+    const renamed = await fetch(`${base}/settings/instance/sign-in`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "name", name: "Acme" }),
+      headers: {
+        cookie,
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      redirect: "manual",
+    });
+    assert.equal(renamed.status, 303);
+    assert.match(renamed.headers.get("location") ?? "", /done=Saved/);
   });
 
   void test("sign-in never redirects off-site", async () => {

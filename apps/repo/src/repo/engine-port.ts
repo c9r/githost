@@ -1,29 +1,38 @@
 // What the Repo Domain needs of its engine, as one interface, so tests fake it with no namespace:
 // one JSON code action against this repository's own packs, one DO subrequest to EngineDomain; and
 // collection's list and delete, one EngineService subrequest each.
-// The real port mints a pack grant scoped to the repository's own prefix (write only for `push`)
-// and calls EngineDomainClient.code (ports.ts). merge/compute asks `mergeability`; MergePath will
-// ask `merge`.
-import type { CodeActions, ListPage } from "@githost/engine/contract";
+// The caller mints the pack grant from the Domain's own packs (the code aspect's codeGrant), and the
+// real port calls EngineDomainClient.code with it (ports.ts). merge/compute asks `mergeability`;
+// the /code path every read action; MergePath `mergeability` and `merge`, under a push grant.
+import type { CodeAction, Granted, ListPage } from "@githost/engine/contract";
 
 /**
  * An action's answer, or the engine's refusal as a value (422 a merge base too far, 404 an oid).
  * The engine has two failure channels, and MergePath and merge/compute treat them alike: a refusal
  * is a value the caller records and shows; a transient failure (the engine unreachable, a 5xx) is a
  * throw, which the queue retries. A throw records nothing, so a pull's facts stay empty
- * ("checking…") rather than guessed. Until EngineDomainClient lands, the Worker's port answers a 503
- * refusal (ports.ts), so no message holds the drain retrying a call that can't succeed.
+ * ("checking…") rather than guessed. A refusal is a 4xx; a 5xx, or no answer, is the throw.
  */
 type EngineAnswer<T> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly status: number; readonly message: string };
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly message: string;
+      /** The engine's whole `{error, …}` (a timeout's cap and counts), which /code passes on. */
+      readonly detail?: Readonly<Record<string, unknown>> | undefined;
+    };
 
 interface EnginePort {
-  code<A extends keyof CodeActions>(
-    action: A,
-    params: CodeActions[A]["params"],
-    purpose: "code" | "push",
-  ): Promise<EngineAnswer<CodeActions[A]["answer"]>>;
+  /**
+   * One JSON action under `granted`, with the engine's own params (refs already resolved to oids)
+   * and its own answer, `T` (as the gateway's codeJson read it: the engine's JSON, unchecked).
+   */
+  code<T>(
+    granted: Granted,
+    action: CodeAction,
+    params: EngineParams,
+  ): Promise<EngineAnswer<T>>;
   /**
    * One page of the packs stored under `repo` (its storage key), for collection: EngineService
    * list, under a job grant that writes only that prefix. One subrequest.
@@ -31,6 +40,22 @@ interface EnginePort {
   listPacks(repo: string, cursor: string | null): Promise<ListPage>;
   /** Delete `keys` (≤ 1,000, each under `repo`'s prefix): EngineService delete. One subrequest. */
   deletePacks(repo: string, keys: readonly string[]): Promise<number>;
+  /**
+   * Store a pack the Domain built itself (a server-side commit's) at `key`, under a push grant
+   * (codeGrant(context, forId, "push")), which writes only this repository's prefix: EngineService
+   * put, so R2 has one writer for packs. A key already stored is a 409 HttpError. One subrequest.
+   */
+  putPack(granted: Granted, key: string, pack: Uint8Array): Promise<void>;
 }
 
-export type { EngineAnswer as Answer, EnginePort as Port };
+/**
+ * An action's parameters as the engine takes them (crates/engine/src/code.rs): commits by oid, and
+ * what the Repo DO fills in (tips, the default branch). The surfaces' are CodeActions' params.
+ */
+type EngineParams = Readonly<Record<string, unknown>>;
+
+export type {
+  EngineAnswer as Answer,
+  EngineParams as Params,
+  EnginePort as Port,
+};

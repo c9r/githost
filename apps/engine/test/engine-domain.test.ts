@@ -339,6 +339,41 @@ void describe("EngineDomain", () => {
     );
   });
 
+  void it("builds an archive into tmp/ and streams it back, its size alone for head", async () => {
+    const scope: GrantScope = { read: [REPO], keys: [packKey], forget: [] };
+    const call = async (head: boolean): Promise<Response> =>
+      domain(
+        "/code/archive",
+        JSON.stringify({
+          grant: await grant("code", scope),
+          scope,
+          action: "archive",
+          params: {
+            commit: tip,
+            format: "tar.gz",
+            prefix: "acme-r-main/",
+            ...(head ? { head: true } : {}),
+          },
+        }),
+      );
+    const res = await call(false);
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.equal(res.headers.get("content-type"), "application/x-gzip");
+    assert.equal(res.headers.get("x-githost-oid"), tip);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    assert.equal(res.headers.get("x-githost-size"), String(bytes.byteLength));
+    const file = join(tmp, "archive.tar.gz");
+    writeFileSync(file, bytes);
+    assert.equal(
+      execFileSync("tar", ["-tzf", file], { encoding: "utf8" }).trim(),
+      "acme-r-main/README.md",
+    );
+    const sized = await call(true);
+    assert.equal(sized.status, 200);
+    assert.equal(sized.headers.get("x-githost-size"), String(bytes.byteLength));
+    assert.equal((await sized.arrayBuffer()).byteLength, 0);
+  });
+
   void it("refuses a call whose grant is for another purpose, or whose scope was changed", async () => {
     const scope: GrantScope = { read: [REPO], keys: [packKey], forget: [] };
     const fetchGrant = await grant("fetch", scope);
@@ -517,5 +552,33 @@ void describe("engine clients", () => {
     assert.equal(res.status, 200, await res.clone().text());
     assert.deepEqual(record(await res.json()), { deleted: 1 });
     assert.deepEqual(await listed(), [packKey]);
+  });
+
+  void it("puts a pack Repo built under its own push grant, once, and nowhere else", async () => {
+    const scope: GrantScope = { read: [REPO], keys: [], forget: [] };
+    const push = await grant("push", scope, REPO);
+    const key = `${REPO}/1700000000999-commit.pack`;
+    // A real pack of the pushed history, as commit.wasm's would be: the engine stores bytes as given.
+    const pack = new Uint8Array(
+      execFileSync("git", ["-C", work, "pack-objects", "--stdout", "--revs"], {
+        input: "HEAD\n",
+      }),
+    );
+    const put = (g: string, k: string): Promise<Response> =>
+      client("put", { grant: g, scope, key: k }, pack);
+    const res = await put(push, key);
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.deepEqual(record(await res.json()), { key, bytes: pack.byteLength });
+    const stored = await (
+      await mf.getR2Bucket("packs", "githost-engine")
+    ).get(`packs/${key}`);
+    assert.ok(stored !== null);
+    assert.deepEqual(new Uint8Array(await stored.arrayBuffer()), pack);
+    assert.equal((await put(push, key)).status, 409);
+    assert.equal(
+      (await put(await grant("fetch", scope), `${REPO}/other.pack`)).status,
+      403,
+    );
+    assert.equal((await put(push, "r999999/other.pack")).status, 403);
   });
 });
