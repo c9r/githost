@@ -194,7 +194,7 @@ function linksParam(p: Params): Record<string, string> | undefined {
 /**
  * A commit's provenance: who first pushed it and for whom (its commit_pushes row, when githost saw
  * the push), the session stored with it, then its Agent-Session trailers (claimed by the commit),
- * each URL once. The chain's logins aren't kept here: GET …/provenance/{ref} names it.
+ * each URL once. The chain is kept by id: it answers null with `chain_ids` for a front to name.
  */
 function provenanceOf(
   sessions: readonly string[] | undefined,
@@ -228,7 +228,9 @@ function provenanceOf(
             kind: Acts.kindOf(row.act),
           },
     on_behalf_of: owner,
-    chain: [],
+    // The chain's ids only: a front names them (GET …/provenance/{ref}), never a shorter list.
+    chain: row !== undefined && row.act.chain.length > 0 ? null : [],
+    chain_ids: row === undefined ? [] : [...row.act.chain],
     sessions: [...stored, ...trailers],
     ...(row?.origin != null ? { origin: row.origin } : {}),
   };

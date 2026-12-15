@@ -102,5 +102,70 @@ function selectCommitPushes(
   return new Map(rows.map((r) => [r.oid, fromRow(r, acts)]));
 }
 
-export type { CommitPush, Via };
-export { recordCommits, selectCommitPushes };
+/** What an attach answers: done, or refused with the commits at fault. */
+type AttachResult =
+  | { readonly ok: true; readonly commits: readonly string[] }
+  | {
+      readonly ok: false;
+      readonly status: 403 | 422;
+      readonly type: "forbidden" | "validation";
+      readonly message: string;
+      readonly commits: readonly string[];
+    };
+
+/**
+ * Attach `session` to `oids` by API, all or nothing: each must have a recorded push and no session
+ * yet, and the caller must be its pusher, that pusher's owner (by id), or a repository admin.
+ */
+function attachSessions(
+  sql: SqlStorage,
+  who: { readonly id: Repo.AccountId | null; readonly admin: boolean },
+  oids: readonly string[],
+  session: string,
+): AttachResult {
+  const rows = selectCommitPushes(sql, oids);
+  const unknown = oids.filter((o) => !rows.has(o));
+  if (unknown.length > 0)
+    return {
+      ok: false,
+      status: 422,
+      type: "validation",
+      message: "no recorded push for these commits",
+      commits: unknown,
+    };
+  const mine = (r: CommitPush): boolean =>
+    who.admin ||
+    (who.id !== null && (r.agentId === who.id || r.ownerId === who.id));
+  const forbidden = oids.filter((o) => {
+    const r = rows.get(o);
+    return r !== undefined && !mine(r);
+  });
+  if (forbidden.length > 0)
+    return {
+      ok: false,
+      status: 403,
+      type: "forbidden",
+      message:
+        "only the commit's pusher, its owner or a repository admin may attach a session",
+      commits: forbidden,
+    };
+  const taken = oids.filter((o) => rows.get(o)?.session != null);
+  if (taken.length > 0)
+    return {
+      ok: false,
+      status: 422,
+      type: "validation",
+      message: "these commits already have a session (sessions are write-once)",
+      commits: taken,
+    };
+  for (const oid of oids)
+    sql.exec(
+      "UPDATE commit_pushes SET session = ?, session_via = 'api' WHERE oid = ? AND session IS NULL",
+      session,
+      oid,
+    );
+  return { ok: true, commits: oids };
+}
+
+export type { AttachResult, CommitPush, Via };
+export { attachSessions, recordCommits, selectCommitPushes };
