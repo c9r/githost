@@ -33,6 +33,20 @@ type SignInInviteVal = SignInInviteDef & {
   readonly usedAt: number | null;
 };
 
+/** A one-time sign-in link: the hash of its code (the code itself is never stored). */
+type SignInLinkRef = {
+  readonly hash: string;
+};
+type SignInLinkDef = SignInLinkRef & {
+  /** The person's account it signs in to. */
+  readonly login: string;
+  readonly createdBy: string;
+  readonly expiresAt: number;
+};
+type SignInLinkVal = SignInLinkDef & {
+  readonly createdAt: number;
+};
+
 /** An enabled provider and who it trusts: an identity is usable only at the same issuer. */
 interface SignInIssuerRef {
   readonly provider: string;
@@ -87,6 +101,9 @@ export type {
   SignInInviteRef as InviteRef,
   SignInInviteDef as InviteDef,
   SignInInviteVal as InviteVal,
+  SignInLinkRef as LinkRef,
+  SignInLinkDef as LinkDef,
+  SignInLinkVal as LinkVal,
   JoinMode,
   SignInIssuerRef as IssuerRef,
   SignInClaim as Claim,

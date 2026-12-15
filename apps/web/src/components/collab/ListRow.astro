@@ -96,11 +96,15 @@ const s: { icon: IconName; tone: string; word: string } =
   .lr-why { grid-column: 3; }
   .lr-side { grid-column: 4; }
   .lr-why:empty, .lr-side:empty { visibility: hidden; }
+  /* A phone: the side (a face or three, a count, a duration) ends the title's line, as GitHub sets
+     it, rather than taking a line of its own under the row: a list of thirteen ran three screens. */
   @media (max-width: 47.99rem) {
-    .lr { grid-template-columns: 2rem minmax(0, 1fr); row-gap: var(--space-1); padding: var(--space-3) var(--card-pad); }
-    .lr-state { justify-self: start; margin-inline-start: 0; }
-    .lr-side { padding-right: 0; }
-    .lr-why, .lr-side { grid-column: 2; justify-content: flex-start; }
+    .lr { grid-template-columns: 2rem minmax(0, 1fr) auto; row-gap: var(--space-1); padding: var(--space-3) var(--card-pad); }
+    .lr-state { grid-row: 1; grid-column: 1; justify-self: start; margin-inline-start: 0; }
+    .lr-main { grid-row: 1; grid-column: 2; }
+    .lr-side { grid-row: 1; grid-column: 3; align-self: start; padding-right: 0; }
+    .lr-why { grid-column: 2 / -1; justify-content: flex-start; }
+    .lr-main:has(~ .lr-side:empty) { grid-column: 2 / -1; }
     .lr-why:empty, .lr-side:empty { display: none; }
   }
 </style>

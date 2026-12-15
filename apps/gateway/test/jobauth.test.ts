@@ -1,6 +1,7 @@
 // A job's GITHUB_TOKEN through authorize() and can(): github-actions with write on its own
 // repository (by key), capped by the token's permissions; refused once the job has finished;
 // no role on any other repository; refused by authenticate(). Sessions are gho_ now.
+import { constructed } from "./construct";
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoName } from "../src/accounts/names";
@@ -41,37 +42,40 @@ async function setup(owner: string, names: string[]) {
 async function liveJob(
   full: string,
 ): Promise<{ key: string; run: number; job: number }> {
-  return runInDurableObject(repoStub(env, full), (inst: Repo, state) => {
-    const sql = state.storage.sql;
-    // Make sure CI's schema exists (any CI read does it).
-    inst.policy("x", { run: 1, job: 1, att: 1 });
-    const now = Date.now();
-    sql.exec(
-      `INSERT INTO ci_runs (workflow_id, run_number, attempt, dispatch_id, dispatch, event, sha, ref, actor, triggering_actor, status, suite_id, created_at, updated_at, run_started_at, last_seen)
+  return runInDurableObject(
+    await constructed(repoStub(env, full)),
+    (inst: Repo, state) => {
+      const sql = state.storage.sql;
+      // Make sure CI's schema exists (any CI read does it).
+      inst.policy("x", { run: 1, job: 1, att: 1 });
+      const now = Date.now();
+      sql.exec(
+        `INSERT INTO ci_runs (workflow_id, run_number, attempt, dispatch_id, dispatch, event, sha, ref, actor, triggering_actor, status, suite_id, created_at, updated_at, run_started_at, last_seen)
        VALUES (1, 1, 1, 'd', '{}', 'push', 'abc', 'refs/heads/main', 'x', 'x', 'in_progress', 1, ?, ?, ?, ?)`,
-      now,
-      now,
-      now,
-      now,
-    );
-    const run = sql
-      .exec<{ id: number }>("SELECT last_insert_rowid() AS id")
-      .one().id;
-    sql.exec(
-      `INSERT INTO ci_checks (kind, run_id, attempt, suite_id, head_sha, name, status, created_at, updated_at, creator)
+        now,
+        now,
+        now,
+        now,
+      );
+      const run = sql
+        .exec<{ id: number }>("SELECT last_insert_rowid() AS id")
+        .one().id;
+      sql.exec(
+        `INSERT INTO ci_checks (kind, run_id, attempt, suite_id, head_sha, name, status, created_at, updated_at, creator)
        VALUES ('job', ?, 1, 1, 'abc', 'build', 'in_progress', ?, ?, 'x')`,
-      run,
-      now,
-      now,
-    );
-    const job = sql
-      .exec<{ id: number }>("SELECT last_insert_rowid() AS id")
-      .one().id;
-    const key = sql
-      .exec<{ v: string }>("SELECT v FROM meta WHERE k = 'key'")
-      .one().v;
-    return { key, run, job };
-  });
+        run,
+        now,
+        now,
+      );
+      const job = sql
+        .exec<{ id: number }>("SELECT last_insert_rowid() AS id")
+        .one().id;
+      const key = sql
+        .exec<{ v: string }>("SELECT v FROM meta WHERE k = 'key'")
+        .one().v;
+      return { key, run, job };
+    },
+  );
 }
 
 const req = (headers: Record<string, string>) =>
@@ -148,12 +152,15 @@ describe("job tokens in authorize()", () => {
     expect((await authorize(env, req(h), ra)).can("contents:read").ok).toBe(
       true,
     );
-    await runInDurableObject(repoStub(env, ra.full), (_: Repo, state) => {
-      state.storage.sql.exec(
-        "UPDATE ci_checks SET status = 'completed' WHERE id = ?",
-        j.job,
-      );
-    });
+    await runInDurableObject(
+      await constructed(repoStub(env, ra.full)),
+      (_: Repo, state) => {
+        state.storage.sql.exec(
+          "UPDATE ci_checks SET status = 'completed' WHERE id = ?",
+          j.job,
+        );
+      },
+    );
     const done = await authorize(env, req(h), ra);
     expect(done.badCredentials).toBe(true);
     expect(done.can("contents:read").ok).toBe(false);

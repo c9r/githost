@@ -2,6 +2,7 @@
 // "started by X, goal Y, on runner Z", recorded on the session in the agent's Account DO; at most
 // one live session per agent; the runner's answers reach the agent's record and its compact state,
 // and the owner's list shows that state without fetching sessions.
+import { constructed } from "./construct";
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { runnerQueueStub } from "../src/env";
 import { describe, expect, it } from "vitest";
@@ -410,9 +411,12 @@ describe("starting an agent on a runner", () => {
     );
     await ack(runner, (await take(runner))!, { ok: true });
     // Past its 30 days, the queue no longer has it.
-    await runInDurableObject(runnerQueueStub(env, runnerId), (_, state) => {
-      state.storage.sql.exec("DELETE FROM sessions WHERE id = ?", s.id);
-    });
+    await runInDurableObject(
+      await constructed(runnerQueueStub(env, runnerId)),
+      (_, state) => {
+        state.storage.sql.exec("DELETE FROM sessions WHERE id = ?", s.id);
+      },
+    );
     expect(
       (await call("POST", `/api/v3/users/${agent}/retire`, undefined, person))
         .status,

@@ -185,6 +185,16 @@ which end in the same `githost_session` cookie as `POST /api/session`. The API a
 - `POST /api/admin/signin/invites` (admin) `{"email"}` → `201`; `DELETE
   /api/admin/signin/invites/:email` → `204`. A restore also gives `"invitedBy"`, `"createdAt"`,
   `"usedBy"` and `"usedAt"`, as `GET /api/admin/signin` listed them.
+- `POST /api/admin/signin/links` (admin) `{"login", "hours"?}` → `201 {"login", "url",
+  "expiresAt"}`: a one-time sign-in link for an existing person. Whoever opens `url` and
+  continues with any enabled provider has that identity connected to `login` and is signed in as
+  them, whatever the join policy (an administrator chose the account). It works once, for
+  `hours` (1 to 168, default 24). An account has at most one link: issuing another replaces it.
+  githost keeps only its hash, so `url` is shown this once. An identity already connected to
+  another account is refused, and the link stays usable. Used on an administrator's account, it
+  also claims an unclaimed instance. `404` when no person signs in as `login`.
+- `DELETE /api/admin/signin/links/:login` (admin) → `204`, revoking the link; `404` when there is
+  none.
 
 ## Fine-grained tokens
 

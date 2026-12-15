@@ -109,16 +109,21 @@ describe("a stranger's search, scoped to public repositories", () => {
     expect(otto200.status).toBe(200);
     expect((await otto200.json<{ total_count: number }>()).total_count).toBe(1);
 
-    // Each search counts against the address's anonymous limit (60 a minute in tests).
+    // Each search counts against the address's anonymous limit (60 a minute in tests). The limiter's
+    // window is a fixed minute, so a run that straddles its boundary starts a fresh 60: the refusal
+    // comes by the 121st request whatever the clock, never sooner than the 61st.
     let last: Response | null = null;
-    for (let i = 0; i < 61; i++) {
+    let served = 0;
+    for (let i = 0; i < 121; i++) {
       last = await stranger(
         "/api/v3/search/issues?q=quokka+repo:ss-ann/open",
         "198.51.100.99",
       );
       if (last.status !== 200) break;
+      served++;
       await last.body?.cancel();
     }
+    expect(served).toBeGreaterThanOrEqual(60);
     expect(last?.status).toBe(403);
     expect(await last?.text()).toMatch(
       /rate limit exceeded for your IP address/,

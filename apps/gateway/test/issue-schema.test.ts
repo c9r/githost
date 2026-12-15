@@ -1,5 +1,6 @@
 // An issue folder's schema (src/repo/issue-schema.ts): the nearest file up the project tree that
 // reads, else an old `board:`, else the default.
+import { constructed } from "./construct";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -38,7 +39,7 @@ describe("issue schemas", () => {
   });
 
   it("takes the nearest file up the project tree, whole; a malformed one falls through with a warning", async () => {
-    const stub = repoStub(env, `issue-schema-${Date.now()}`);
+    const stub = await constructed(repoStub(env, `issue-schema-${Date.now()}`));
     await stub.state();
     await runInDurableObject(stub, (_: Repo, s) => {
       const sql = s.storage.sql;
@@ -114,7 +115,9 @@ describe("issue schemas", () => {
   });
 
   it("reads an old board: until v0.8.0 only where no file applies", async () => {
-    const stub = repoStub(env, `issue-schema-board-${Date.now()}`);
+    const stub = await constructed(
+      repoStub(env, `issue-schema-board-${Date.now()}`),
+    );
     await stub.state();
     await runInDurableObject(stub, (_: Repo, s) => {
       const sql = s.storage.sql;

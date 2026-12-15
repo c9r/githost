@@ -214,12 +214,9 @@ export async function run(t: Helpers) {
         204,
         "db's read access removed",
       );
-      const l = await poll(
-        () => list(db),
-        (x) => mine(x).length === 0,
-        "db's list without the repository",
-      );
-      eq(mine(l), [], "nothing from a repository db can't read");
+      // Readability is decided at the read, and the removal reached db's index in its own
+      // request: the first read after the 204 already shows nothing.
+      eq(mine(await list(db)), [], "nothing from a repository db can't read");
     },
   );
 
