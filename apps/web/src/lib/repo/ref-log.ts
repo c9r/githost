@@ -100,7 +100,7 @@ export function proposedTips(
 ): { name: string; oid: string; pull?: number }[] {
   const heads = new Map<string, number>();
   for (const l of log)
-    if (l.pull_request !== undefined && !heads.has(l.new))
+    if (l.pull_request !== undefined && l.new !== null && !heads.has(l.new))
       heads.set(l.new, l.pull_request);
   return refs.map((r) => {
     const pull = heads.get(r.oid);
@@ -118,6 +118,8 @@ export function logTips(
   log: readonly LogEntry[],
 ): { name: string; oid: string }[] {
   const tips = new Map<string, string>();
-  for (const l of log) if (!tips.has(l.ref)) tips.set(l.ref, l.new);
+  // A ref's newest update keeps its new id: only a later one could have taken it back.
+  for (const l of log)
+    if (l.new !== null && !tips.has(l.ref)) tips.set(l.ref, l.new);
   return [...tips].map(([name, oid]) => ({ name, oid }));
 }

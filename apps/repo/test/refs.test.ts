@@ -560,13 +560,79 @@ describe("refs", () => {
     ).json<KeptPage>();
     expect(deleted.items.map((k) => k.ref)).toEqual(["refs/tags/v1"]);
     const log = await (
-      await stub.fetch("https://repo/log?ref=refs/heads/main")
+      await stub.fetch("https://repo/log?ref=refs/heads/main", {
+        headers: await owner(),
+      })
     ).json<LogPage>();
     expect(log.items.map((u) => [u.new, u.kept])).toEqual([
       [C, true],
       [B, false],
       [A, false],
     ]);
+  });
+
+  it("leaves what was taken back out of the log for who can't write, removed or not, and nothing that's still shown", async () => {
+    const stub = await fresh("refs-log-withheld", "public");
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        const by = pushBy(7, 11);
+        const move = (
+          name: string,
+          old: string,
+          to: string,
+          at: number,
+          forced: boolean,
+        ): void => {
+          RefsSql.apply(sql, [{ name, old, new: to, forced }], by, at, true);
+        };
+        // A secret pushed (B), built on (C), then both forced away: A stays shown, as v's target.
+        move("refs/heads/main", ZERO_OID, A, 1, false);
+        move("refs/heads/main", A, B, 2, false);
+        move("refs/heads/main", B, C, 3, false);
+        move("refs/heads/main", C, D, 4, true);
+        move("refs/heads/v", ZERO_OID, A, 5, false);
+        move("refs/heads/gone", ZERO_OID, E, 6, false);
+        move("refs/heads/gone", E, ZERO_OID, 7, true);
+      },
+    );
+    const headers = await owner();
+    const log = async (
+      init: RequestInit,
+    ): Promise<readonly (readonly [string | null, string | null, boolean])[]> =>
+      (
+        await (
+          await stub.fetch("https://repo/log?after=0", init)
+        ).json<LogPage>()
+      ).items.map((u) => [u.old, u.new, u.kept]);
+    const whole = [
+      [ZERO_OID, A, false],
+      [A, B, false],
+      [B, C, false],
+      [C, D, true],
+      [ZERO_OID, A, false],
+      [ZERO_OID, E, false],
+      [E, ZERO_OID, true],
+    ];
+    const without = [
+      [ZERO_OID, A, false],
+      [A, null, false],
+      [null, null, false],
+      [null, D, false],
+      [ZERO_OID, A, false],
+      [ZERO_OID, null, false],
+      [null, ZERO_OID, false],
+    ];
+    expect(await log({ headers })).toEqual(whole);
+    expect(await log({})).toEqual(without);
+    // Removed for good: still left out, though nothing is kept to tell by.
+    await stub.fetch("https://repo/refs/kept", { method: "DELETE", headers });
+    await runInDurableObject(stub, (instance: RepoDomain) => instance.alarm());
+    expect(await log({})).toEqual(without);
+    expect(await log({ headers })).toEqual(
+      whole.map(([old, to]) => [old, to, false]),
+    );
   });
 
   it("removes a kept tip for good, named whole, or every one, by the repository's administrator, with reclaim due now", async () => {
@@ -854,7 +920,9 @@ describe("refs", () => {
     const undo = await restore(force?.seq, {}, await owner());
     expect(await undo.json()).toEqual({ ref: "refs/heads/main", oid: A });
     const log = await (
-      await stub.fetch("https://repo/log?ref=refs/heads/main&limit=1")
+      await stub.fetch("https://repo/log?ref=refs/heads/main&limit=1", {
+        headers: await owner(),
+      })
     ).json<LogPage>();
     expect(log.items[0]).toMatchObject({
       old: C,
@@ -972,7 +1040,9 @@ describe("refs", () => {
       422,
     );
     const log = await (
-      await stub.fetch("https://repo/log?ref=refs/heads/topic&limit=1")
+      await stub.fetch("https://repo/log?ref=refs/heads/topic&limit=1", {
+        headers: await owner(),
+      })
     ).json<LogPage>();
     expect(log.items[0]).toMatchObject({
       old: B,

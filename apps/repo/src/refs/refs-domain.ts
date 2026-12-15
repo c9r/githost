@@ -168,7 +168,17 @@ async function routeLog(
     return acceptanceLog(access.context.sql);
   }
   const q = logQuery(routing.url);
-  const items = RefsSql.selectLog(access.context.sql, q);
+  const updates = RefsSql.selectLog(access.context.sql, q);
+  // Who the reader is gets asked only when there's something to leave out, so most reads stay off
+  // the owner's Tenant.
+  const without =
+    opened?.claims.kind === "service"
+      ? undefined
+      : RefsOps.withoutTakenBack(access.context.sql, updates);
+  const items =
+    without === undefined || (await RefsOps.mayWrite(access))
+      ? updates
+      : without;
   const last = items.at(-1);
   const page: Repo.Page<Repo.RefUpdate> = {
     items,

@@ -28,8 +28,8 @@ void describe("activity", () => {
         a.ref,
         a.activity_type,
         a.actor?.login,
-        a.before.slice(0, 1),
-        a.after.slice(0, 1),
+        a.before?.slice(0, 1),
+        a.after?.slice(0, 1),
       ]),
       [
         [6, "refs/heads/topic", "branch_creation", "mona/helper", "0", "a"],

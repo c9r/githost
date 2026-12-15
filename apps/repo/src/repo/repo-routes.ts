@@ -154,9 +154,9 @@ const REPO_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/log",
     accepts: [anonymous, principal, service(["api"], "acceptance"), COLLAB],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "The ref log: `?before=` newest first (contents:read), `?after=` oldest first, or `?format=acceptance` (api's acceptance claim only): the whole log as the acceptance interface's JSON array, streamed in pages, whatever its size.",
+      "The ref log: `?before=` newest first (contents:read), `?after=` oldest first, or `?format=acceptance` (api's acceptance claim only): the whole log as the acceptance interface's JSON array, streamed in pages, whatever its size. What a later deletion or forced update took back has null ids for a reader who can't write (contents:write, asked when a page holds any: 1).",
   },
   {
     aspect: "refs",

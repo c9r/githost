@@ -15,6 +15,7 @@ import migration0007 from "../../migrations/refs/0007-ref-facts.sql";
 import migration0008 from "../../migrations/refs/0008-commit-push-ref.sql";
 import migration0009 from "../../migrations/refs/0009-kept-expiry-asked.sql";
 import migration0010 from "../../migrations/refs/0010-kept-removals.sql";
+import migration0011 from "../../migrations/refs/0011-ref-log-replaced.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -41,24 +42,10 @@ const refsMigrations: readonly Migration[] = [
     sql: migration0006,
   },
   { aspect: "refs", version: 7, name: "ref-facts", sql: migration0007 },
-  {
-    aspect: "refs",
-    version: 8,
-    name: "commit-push-ref",
-    sql: migration0008,
-  },
-  {
-    aspect: "refs",
-    version: 9,
-    name: "kept-expiry-asked",
-    sql: migration0009,
-  },
-  {
-    aspect: "refs",
-    version: 10,
-    name: "kept-removals",
-    sql: migration0010,
-  },
+  { aspect: "refs", version: 8, name: "commit-push-ref", sql: migration0008 },
+  { aspect: "refs", version: 9, name: "kept-expiry-asked", sql: migration0009 },
+  { aspect: "refs", version: 10, name: "kept-removals", sql: migration0010 },
+  { aspect: "refs", version: 11, name: "ref-log-replaced", sql: migration0011 },
 ];
 
 /** The merge queue's own branches: rebuilt as the queue moves, never anyone's work to restore. */
@@ -240,8 +227,8 @@ function applyRefCommands(
       );
     const { seq } = sql
       .exec<{ seq: number }>(
-        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, kind, reason, session, chain, login, at) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, kind, reason, session, chain, login, at, replaced) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
         c.name,
         c.old,
         c.new,
@@ -251,6 +238,7 @@ function applyRefCommands(
         c.reason ?? write.reason,
         write.session,
         now,
+        keeps(c) ? 1 : 0,
       )
       .one();
     if (keeps(c)) {
@@ -287,12 +275,14 @@ type RefLogRow = {
   readonly at: number;
   /** 1 when the tip this update replaced is still kept. */
   readonly kept: number;
+  /** 1 when it replaced its old tip, kept still or not. */
+  readonly replaced: number;
 };
 
 const LOG_COLUMNS =
   "l.seq AS seq, l.ref AS ref, l.old AS old, l.new AS new, l.agent_id AS agentId, " +
-  "l.agent_owner_id AS agentOwnerId, l.kind AS kind, l.reason AS reason, l.session AS session, " +
-  "l.chain AS chain, l.at AS at, k.seq IS NOT NULL AS kept";
+  "l.agent_owner_id AS agentOwnerId, l.act AS act, l.reason AS reason, l.session AS session, " +
+  "l.at AS at, k.seq IS NOT NULL AS kept, l.replaced AS replaced";
 
 /** The log joined to what it kept: one primary-key probe of kept_tips per row. */
 const LOG_FROM = "ref_log l LEFT JOIN kept_tips k ON k.seq = l.seq";
@@ -317,6 +307,7 @@ function fromRefLogRow(
     chain: act.chain,
     at: r.at,
     kept: r.kept !== 0,
+    replaced: r.replaced !== 0,
   };
 }
 
@@ -348,6 +339,32 @@ function selectRefLog(sql: SqlStorage, q: Refs.LogQuery): Repo.RefUpdate[] {
     page.map((r) => r.act),
   );
   return page.map((r) => fromRefLogRow(r, acts));
+}
+
+/** The seq of `ref`'s latest update that replaced its old tip, or 0 (ref_log_replaced). */
+function selectLastReplaced(sql: SqlStorage, ref: string): number {
+  return (
+    sql
+      .exec<{ seq: number }>(
+        "SELECT seq FROM ref_log WHERE ref = ? AND replaced = 1 ORDER BY seq DESC LIMIT 1",
+        ref,
+      )
+      .toArray()[0]?.seq ?? 0
+  );
+}
+
+/** Whether a ref points at `oid` now: any ref's target (refs_target), or `ref`'s own tag object. */
+function isTip(sql: SqlStorage, ref: string, oid: string): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM refs WHERE COALESCE(peeled, oid) = ? UNION ALL SELECT 1 FROM refs WHERE name = ? AND oid = ? LIMIT 1",
+        oid,
+        ref,
+        oid,
+      )
+      .toArray().length > 0
+  );
 }
 
 /** One row of the acceptance log: who by name, as recorded, and the update. */
@@ -701,6 +718,8 @@ export {
   deleteKept,
   insertKeptRemoval,
   selectKeptRemovals,
+  selectLastReplaced,
+  isTip,
   selectRefLog as selectLog,
   selectAcceptanceLog,
   lastLogSeq,

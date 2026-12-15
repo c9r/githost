@@ -1201,6 +1201,7 @@ function collabHandler(calls: CollabCall[]): Handler {
             chain: [MONA],
             at: Date.UTC(2026, 11, 14, 9, 0, 0),
             kept: false,
+            replaced: false,
           },
           {
             seq: 7,
@@ -1214,6 +1215,7 @@ function collabHandler(calls: CollabCall[]): Handler {
             chain: [],
             at: Date.UTC(2026, 11, 14, 9, 5, 0),
             kept: false,
+            replaced: false,
           },
         ],
         next: url.searchParams.get("limit") === "2" ? "7" : null,

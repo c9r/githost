@@ -51,7 +51,7 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
       // A tag's id is an annotated tag's own object as often as a commit, which the log can't tell
       // apart: unlinked, rather than a link to a commit page that isn't there. The ref links the tag.
       const tag = l.ref.startsWith("refs/tags/");
-      const idHref = (oid: string) => (tag ? undefined : commitPath(repo, oid));
+      const idHref = (oid: string | null) => (tag || oid === null ? undefined : commitPath(repo, oid));
       const oldHref = kept || (what === "updated" && l.at > now - RESTORE_WINDOW_DAYS * 86_400_000) ? idHref(l.old) : undefined;
       const again = kept && restore ? restore(kept.name) : undefined;
       return (
@@ -60,9 +60,10 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
           <td class="clip"><Who name={l.agent} kind={l.kind} saidFor={l.on_behalf_of?.login} /></td>
           {!oneRef && <td class="refcell"><Ref name={l.ref} href={l.pull_request ? pullPath(repo, l.pull_request) : refHref?.(l.ref)} /></td>}
           <td class="nowrap ink-links">
-            {what === "created" && <>created at <Oid oid={l.new} href={idHref(l.new)} /></>}
-            {what === "deleted" && <>deleted, was <Oid oid={l.old} href={oldHref} /></>}
-            {what === "updated" && <><Oid oid={l.old} href={oldHref} /> → <Oid oid={l.new} href={idHref(l.new)} /></>}
+            {/* An id that was taken back, for a viewer who can't write, is left out: the change still reads. */}
+            {what === "created" && <>created{l.new !== null && <> at <Oid oid={l.new} href={idHref(l.new)} /></>}</>}
+            {what === "deleted" && <>deleted{l.old !== null && <>, was <Oid oid={l.old} href={oldHref} /></>}</>}
+            {what === "updated" && (l.new === null ? "updated" : <>{l.old === null ? "replaced" : <Oid oid={l.old} href={oldHref} />} → <Oid oid={l.new} href={idHref(l.new)} /></>)}
           </td>
           <td><Label size="sm">{kept && what === "updated" && l.reason === "push" ? "force push" : reasonLabel(l.reason)}</Label></td>
           <td class="nowrap muted"><Time at={l.at} /></td>
@@ -71,7 +72,7 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
               {kept ? (
                 <span class="kept-in">
                   <span class="muted"><time datetime={new Date(kept.until).toISOString()}>{longDate(kept.until)}</time></span>
-                  {again && <Button size="sm" href={again} aria-label={`Restore ${refName(l.ref)} to ${l.old.slice(0, 8)}`}>Restore…</Button>}
+                  {again && <Button size="sm" href={again} aria-label={`Restore ${refName(l.ref)} to ${l.old?.slice(0, 8) ?? ""}`}>Restore…</Button>}
                 </span>
               ) : <span class="muted"><span aria-hidden="true">—</span><span class="sr-only">nothing kept</span></span>}
             </td>
