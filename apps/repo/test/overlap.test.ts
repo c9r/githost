@@ -681,3 +681,51 @@ describe("overlap: review round 2", () => {
     });
   });
 });
+
+describe("overlap: the built-in watch (the gateway's WATCHED)", () => {
+  it("a change to AGENTS.md on the default branch tells every agent with open work once, never the pusher or a person, a page at a time", async () => {
+    await withCollab(async (access) => {
+      const { sql } = access.context;
+      push(access, person, "main", A, changed("README.md"));
+      push(access, agent, "tiles", B, changed("src/tiles.ts"));
+      push(access, agent2, "nav", C, changed("src/nav.ts"));
+      push(access, person, "docs", D, changed("docs/a.md"));
+      await foldAll(access);
+      const before = (id: number) => notices(access, id).length;
+      const wasAgent = before(AGENT);
+      const wasAgent2 = before(AGENT2);
+      const wasOther = before(OTHER);
+      // A change that touches none of the watched files tells no one.
+      push(access, person, "main", B, changed("README.md"));
+      await foldAll(access);
+      // AGENTS.md and CODEOWNERS, by AGENT: AGENT2 hears, AGENT (the pusher) and people don't.
+      push(access, agent, "main", C, changed("AGENTS.md", "CODEOWNERS", "src/x.ts"));
+      await foldAll(access);
+      const told = notices(access, AGENT2).slice(wasAgent2);
+      expect(told.map((d) => [d.subject.title, d.subject.url, d.actor?.accountId])).toEqual([
+        ["AGENTS.md, CODEOWNERS changed on main (" + C.slice(0, 7) + ")", "/repos/1001/commits/" + C, AGENT],
+      ]);
+      expect([before(AGENT), before(OTHER)]).toEqual([wasAgent, wasOther]);
+
+      // More agents than a page: each is told once, over steps of at most WATCH_PAGE.
+      const many = Array.from({ length: Overlap.WATCH_PAGE + 5 }, (_, i) => 1000 + i);
+      access.context.storage.transactionSync(() => {
+        for (const id of many)
+          sql.exec(
+            "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, 'x.md', ?, ?, ?)",
+            HEADS + "w" + String(id),
+            id,
+            PERSON,
+            T0,
+          );
+      });
+      push(access, person, "main", D, changed("CLAUDE.md"));
+      let steps = 0;
+      while (await OverlapOps.foldStep(access, T0 + 2)) steps += 1;
+      expect(steps).toBeGreaterThanOrEqual(1);
+      expect(many.map((id) => notices(access, id).length)).toEqual(many.map(() => 1));
+      expect(notices(access, AGENT).length - wasAgent).toBe(1);
+      expect(sql.exec("SELECT seq FROM overlap_pending").toArray()).toEqual([]);
+    });
+  });
+});

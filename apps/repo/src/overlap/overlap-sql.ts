@@ -4,10 +4,12 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/overlap/0001-overlap.sql";
+import migration0002 from "../../migrations/overlap/0002-watched.sql";
 import type * as Repo from "../repo/repo.ts";
 
 const overlapMigrations: readonly Migration[] = [
   { aspect: "overlap", version: 1, name: "overlap", sql: migration0001 },
+  { aspect: "overlap", version: 2, name: "watched", sql: migration0002 },
 ];
 
 /** A JSON column holding a list of strings (written by this module); [] if it isn't one. */
@@ -323,7 +325,7 @@ function putSeen(
 // --- pending pushes ---
 
 /** What a pending row asks of the fold (the migration's overlap_pending). */
-type PendingKind = "push" | "measure" | "replace" | "forget";
+type PendingKind = "push" | "measure" | "replace" | "forget" | "watched";
 
 type PendingRow = {
   readonly seq: number;
@@ -336,6 +338,8 @@ type PendingRow = {
   readonly actor: number | null;
   readonly actorOwner: number | null;
   readonly at: number;
+  /** A watched row's last agent told (0: none yet). */
+  readonly cursor: number;
 };
 
 interface PendingInsert {
@@ -369,11 +373,44 @@ function insertPending(sql: SqlStorage, p: PendingInsert): void {
 function selectPending(sql: SqlStorage, limit: number): PendingRow[] {
   return sql
     .exec<PendingRow>(
-      "SELECT seq, kind, attempts, ref, oid, paths, reverted, actor, actor_owner AS actorOwner, at " +
+      "SELECT seq, kind, attempts, ref, oid, paths, reverted, actor, actor_owner AS actorOwner, at, cursor " +
         "FROM overlap_pending ORDER BY seq LIMIT ?",
       limit,
     )
     .toArray();
+}
+
+/** A watched row told the agents through `cursor`. */
+function setPendingCursor(sql: SqlStorage, seq: number, cursor: number): void {
+  sql
+    .exec(
+      "UPDATE overlap_pending SET cursor = ? WHERE seq = ? RETURNING seq",
+      cursor,
+      seq,
+    )
+    .toArray();
+}
+
+/** The next ≤ `limit` agents with open work after `after`, by id: one indexed seek each. */
+function selectAgentsAfter(
+  sql: SqlStorage,
+  after: number,
+  limit: number,
+): number[] {
+  const out: number[] = [];
+  let from = after;
+  while (out.length < limit) {
+    const next = sql
+      .exec<{ agentId: number }>(
+        "SELECT agent_id AS agentId FROM branch_paths INDEXED BY branch_paths_agents WHERE owner_id IS NOT NULL AND agent_id > ? ORDER BY agent_id LIMIT 1",
+        from,
+      )
+      .toArray()[0];
+    if (next === undefined) break;
+    out.push(next.agentId);
+    from = next.agentId;
+  }
+  return out;
 }
 
 /** A measure answered: the branch's paths, to replace its rows with. */
@@ -492,6 +529,8 @@ function setSweepDue(sql: SqlStorage, due: number | null): void {
 export type { PathRow, PendingInsert, PendingKind, PendingRow, Pusher };
 export {
   overlapMigrations as migrations,
+  setPendingCursor,
+  selectAgentsAfter,
   strings,
   forgetPage,
   deleteRefRows,
