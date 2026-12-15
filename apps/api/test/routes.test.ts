@@ -26,6 +26,7 @@ import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
 import * as Search from "@githost/rest/search";
 import * as Users from "@githost/rest/users";
+import * as Overlaps from "@githost/rest/overlaps";
 import * as Watches from "@githost/rest/watches";
 import * as DecisionsRest from "@githost/rest/decisions";
 import * as Tags from "@githost/rest/tags";
@@ -1826,6 +1827,19 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/v3/repos/:owner/:repo/overlaps",
+    name: "who else is changing these files, the Repo's overlap index",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", PIN_ + "/overlaps?ref=fix", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  },
   ...(
     [
       ["GET", ""],
@@ -2381,6 +2395,7 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repos/:owner/:repo/teams": 3 + Collaborator.BOUNDS.getRepoTeams,
       "/api/v3/repos/:owner/:repo/subscription":
         3 + Watches.BOUNDS.getRepoSubscription,
+      "/api/v3/repos/:owner/:repo/overlaps": 3 + Overlaps.BOUNDS.listOverlaps,
       "/api/v3/repos/:owner/:repo/watches": 3 + Watches.BOUNDS.repoWatches,
       "/api/v3/repos/:owner/:repo/watches/:id": 3 + Watches.BOUNDS.putRepoWatch,
       "/api/v3/repos/:owner/:repo/decisions":

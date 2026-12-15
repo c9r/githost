@@ -8,6 +8,7 @@
 //
 // Subrequests: the caller (CALLER_CALLS), then @githost/rest's watches functions (its BOUNDS, 3).
 import { HttpError } from "@githost/lib/http-error";
+import * as Overlaps from "@githost/rest/overlaps";
 import * as Watches from "@githost/rest/watches";
 import {
   READ_METER,
@@ -143,4 +144,41 @@ async function watches(
   return json({ message: "Method Not Allowed" }, 405);
 }
 
-export { deleteSubscription, getSubscription, putSubscription, watches };
+/**
+ * @route GET /api/v3/repos/:owner/:repo/overlaps
+ * Who else is changing these files (docs/api/overlaps.md): `x-githost-truncated: true` when more
+ * work shares the paths than the answer holds.
+ */
+async function overlaps(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const q = call.url.searchParams;
+  const given = (k: string): string | undefined => {
+    const v = q.get(k);
+    return v === null || v === "" ? undefined : v;
+  };
+  const per = Number(q.get("per_page") ?? Number.NaN);
+  const list = await Overlaps.listOverlaps(
+    await depsOf(call, READ_METER),
+    owner,
+    name,
+    {
+      ref: given("ref"),
+      path: given("path")?.replace(/^\/+|\/+$/g, "") || undefined,
+      perPage: Number.isFinite(per) && per >= 1 ? per : 50,
+    },
+  );
+  const res = json(list.rows);
+  if (list.truncated) res.headers.set("x-githost-truncated", "true");
+  return res;
+}
+
+export {
+  deleteSubscription,
+  getSubscription,
+  overlaps,
+  putSubscription,
+  watches,
+};
