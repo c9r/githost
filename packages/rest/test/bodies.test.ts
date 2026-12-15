@@ -59,6 +59,7 @@ void describe("what a body might link", () => {
       {
         numbers: [3, 4],
         logins: ["mona", "Mona", "mona/helper", "hubber/mona", "hubber/Mona"],
+        teams: [],
         shas: ["abcdef1"],
       },
     );
@@ -67,8 +68,18 @@ void describe("what a body might link", () => {
   void test("an email, a path and a word aren't mentions or references", () => {
     assert.deepEqual(
       candidates("me@example.com a/b#1 x#2 deadbeefcafe-x", "o/r"),
-      { numbers: [], logins: [], shas: [] },
+      { numbers: [], logins: [], teams: [], shas: [] },
     );
+  });
+
+  void test("the owner's teams: `@owner/slug` in any case, not another org's, not in code", () => {
+    const c = candidates(
+      "cc @Hubber/Core-Team. and @hubber/design, @other/core, `@hubber/ops`",
+      "hubber/web",
+    );
+    assert.deepEqual(c.teams, ["core-team", "design"]);
+    // The same text still offers them as agents' logins: the directory says which they are.
+    assert.ok(c.logins.includes("hubber/core-team"));
   });
 
   void test("each kind is capped per text", () => {
