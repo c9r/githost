@@ -907,8 +907,8 @@ const TENANT_FIXTURES = {
     },
     match: ["type"],
   } satisfies Fixture<Usage.ReserveBody, Usage.ReserveAnswer>,
-  repoReservesAMembersCreateInTheOrg: {
-    name: "Repo reserves a member's new repository in the org",
+  repoReservesAnOwnersCreateInTheOrg: {
+    name: "Repo reserves an owner's new repository in the org",
     method: "POST",
     route: "/usage/reserve",
     path: "/usage/reserve",
@@ -919,7 +919,7 @@ const TENANT_FIXTURES = {
       bytes: 0,
       use: "push",
       repo: true,
-      creator: ACCOUNTS.member,
+      creator: ACCOUNTS.person,
     },
     status: 200,
     answer: { reservationId: "r1", warnings: [] },

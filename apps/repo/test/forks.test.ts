@@ -305,6 +305,7 @@ describe("forks", () => {
     );
     const asked: unknown[] = [];
     const reserved: number[] = [];
+    let changedPaths: readonly string[] = ["README.md"];
     // The engine's merge: a fast-forward first; then, after both sides moved, a merge commit.
     let merged: {
       method: string;
@@ -330,6 +331,14 @@ describe("forks", () => {
         engine: {
           ...ports.engine,
           code: async <T>(_g: unknown, action: string, params: unknown) => {
+            // The paths dry run a non-admin's sync asks first: what the change touches.
+            if (action === "mergeability")
+              return {
+                ok: true as const,
+                value: {
+                  paths: { paths: [...changedPaths], truncated: false },
+                } as T,
+              };
             const {
               key: _key,
               now: _now,
@@ -459,6 +468,69 @@ describe("forks", () => {
       ),
     ).toBe(mine);
     await linearRule(false);
+
+    // #5: a writer who isn't an admin brings no change to the hooks in (main's adminOnly rule; a
+    // grant naming .githost/ would): the paths dry run finds .githost/register.ts, and it's refused.
+    const WRITER = 4310;
+    await addAccount(env.directory, { id: WRITER, login: "writer" });
+    await runInDurableObject(domain(forkId), (instance: RepoDomain) => {
+      const ports = instance.ports ?? instance.portsOf();
+      instance.ports = {
+        ...ports,
+        tenant: {
+          ...ports.tenant,
+          role: async () => ({
+            role: "write",
+            epoch: 1,
+            refs: [],
+            paths: [],
+            hooks: false,
+            grantVersion: null,
+            grant: null,
+            teams: [],
+          }),
+        },
+      };
+      instance.context = undefined;
+    });
+    // The public parent reads to anyone: its Tenant answers the writer no role of their own.
+    await runInDurableObject(domain(parentId), (instance: RepoDomain) => {
+      const ports = instance.ports ?? instance.portsOf();
+      instance.ports = {
+        ...ports,
+        tenant: {
+          ...ports.tenant,
+          role: async () => ({
+            role: null,
+            epoch: 1,
+            refs: [],
+            paths: [],
+            hooks: false,
+            grantVersion: null,
+            grant: null,
+            teams: [],
+          }),
+        },
+      };
+      instance.context = undefined;
+    });
+    changedPaths = ["README.md", ".githost/register.ts"];
+    const hooked = await domain(forkId).fetch(
+      "https://repo/forks/merge-upstream",
+      {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + (await seal(user(WRITER, "writer"))),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ branch: "main" }),
+      },
+    );
+    expect(hooked.status).toBe(403);
+    expect(await hooked.json()).toMatchObject({
+      message: expect.stringContaining(".githost/register.ts"),
+    });
+    changedPaths = ["README.md"];
 
     const diverged = await sync();
     expect(diverged.status).toBe(200);
