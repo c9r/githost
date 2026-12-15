@@ -2,6 +2,8 @@
 // resolved to oids (the front reads this repository's refs, or a fork's through its own route), and
 // people as account ids.
 import * as Parse from "../issues/issues-parse.ts";
+import * as IssuesReach from "../issues/issues-reach.ts";
+import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Pulls from "./pulls.ts";
 
@@ -107,6 +109,8 @@ function lineComment(v: unknown, field: string): Pulls.ReviewCommentCreate {
     startSide: Parse.optOneOf(SIDES, c["startSide"], field + ".startSide"),
     diffHunk: Parse.optStr(c["diffHunk"], field + ".diffHunk"),
     inReplyTo: Parse.optId(c["inReplyTo"], field + ".inReplyTo"),
+    mentions: Parse.optIds(c["mentions"], field + ".mentions"),
+    reach: IssuesReach.parseReach(c["reach"]),
   };
 }
 
@@ -132,6 +136,8 @@ function parseReview(body: unknown): Pulls.ReviewCreate {
       lineComment(c, "comments[" + String(i) + "]"),
     ),
     teams: Parse.optIds(b["teams"], "teams"),
+    mentions: Parse.optIds(b["mentions"], "mentions"),
+    reach: IssuesReach.parseReach(b["reach"]),
   };
 }
 
@@ -139,11 +145,16 @@ function parseReview(body: unknown): Pulls.ReviewCreate {
 function parseSubmit(body: unknown): {
   readonly event: Pulls.ReviewVerdict;
   readonly body: string | undefined;
+  /** What the whole review mentions, and how they hear it: asked at submit, not per draft. */
+  readonly mentions: readonly Repo.AccountId[];
+  readonly reach: Issues.ReachChoices;
 } {
   const b = Parse.record(body);
   return {
     event: Parse.oneOf(VERDICTS, b["event"], "event"),
     body: Parse.optStr(b["body"], "body"),
+    mentions: Parse.optIds(b["mentions"], "mentions") ?? [],
+    reach: IssuesReach.parseReach(b["reach"]),
   };
 }
 

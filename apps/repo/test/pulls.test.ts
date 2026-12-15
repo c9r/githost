@@ -603,3 +603,91 @@ describe("pulls: linked pull requests on an issue page", () => {
     ]);
   });
 });
+
+describe("pulls: reach on reviews and line comments", () => {
+  it("judges a line comment's and a review's reach like a comment's, and a pending review's at submit", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = open(access).number;
+      const asked = new Map<number, "now" | "send">([
+        [21, "now"],
+        [22, "send"],
+        [99, "now"],
+      ]);
+      const line = { path: "a.ts", body: "@a look", line: 3 };
+      const byWriter = PullsOps.commentOnLine(
+        access,
+        owner,
+        n,
+        { ...line, mentions: [21, 22], reach: asked },
+        T0 + 1,
+      );
+      // `now` stands only from someone who can write here.
+      const byReader = PullsOps.commentOnLine(
+        access,
+        reader,
+        n,
+        { ...line, mentions: [21, 22], reach: asked },
+        T0 + 2,
+      );
+      const review = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        {
+          event: "COMMENT",
+          body: "@a see",
+          mentions: [21],
+          reach: new Map([[21, "now"]]),
+        },
+        T0 + 3,
+      );
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { body: "draft", comments: [line] },
+        T0 + 4,
+      );
+      const pending = PullsOps.submitPending(
+        access,
+        owner,
+        n,
+        "COMMENT",
+        undefined,
+        T0 + 5,
+        { mentions: [22], reach: new Map([[22, "now"]]) },
+      );
+      const payloads = (type: string) =>
+        sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = ? ORDER BY seq",
+            type,
+          )
+          .toArray()
+          .map((r) => (JSON.parse(r.payload) as { reach?: unknown }).reach);
+      return {
+        writer: byWriter.reach,
+        reader: "reach" in byReader,
+        review: review.reach,
+        pending: pending.reach,
+        reread: PullsSql.selectReviewComment(sql, 1001, byWriter.commentId)
+          ?.reach,
+        comments: payloads("pulls.review_comment_created"),
+        reviews: payloads("pulls.review_submitted"),
+      };
+    });
+    expect(out.writer).toEqual([{ accountId: 21, act: "now" }]);
+    expect(out.reader).toBe(false);
+    expect(out.review).toEqual([{ accountId: 21, act: "now" }]);
+    expect(out.pending).toEqual([{ accountId: 22, act: "now" }]);
+    expect(out.reread).toEqual([{ accountId: 21, act: "now" }]);
+    expect(out.comments).toEqual([
+      { "21": "now", "22": "send" },
+      { "21": "send", "22": "send" },
+      // The pending review's draft comment: its reach was asked for the review, at submit.
+      undefined,
+    ]);
+    expect(out.reviews).toEqual([{ "21": "now" }, { "22": "now" }]);
+  });
+});
