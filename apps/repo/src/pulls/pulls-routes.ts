@@ -18,13 +18,18 @@
 // through the front as well, so these routes stay at 1.
 import {
   anonymous,
+  FRONTS,
   job,
   principal,
+  service,
   type Route,
 } from "@githost/lib/route-table";
 
-const read = [anonymous, principal, job];
-const write = [principal, job];
+/** A front (api, mcp, web) calling for the caller on its seal: S(front, "collab"). */
+const COLLAB = service(FRONTS, "collab");
+
+const read = [anonymous, principal, job, COLLAB];
+const write = [principal, job, COLLAB];
 
 const PULLS_ROUTES: readonly Route[] = [
   {
@@ -110,7 +115,7 @@ const PULLS_ROUTES: readonly Route[] = [
     aspect: "pulls",
     method: "GET",
     path: "/pulls/:number(\\d+)/reviews/pending",
-    accepts: [principal],
+    accepts: [principal, COLLAB],
     subrequests: 1,
     summary: "The caller's own pending review and its draft comments, or 404.",
   },
@@ -118,7 +123,7 @@ const PULLS_ROUTES: readonly Route[] = [
     aspect: "pulls",
     method: "POST",
     path: "/pulls/:number(\\d+)/reviews/pending/comments",
-    accepts: [principal],
+    accepts: [principal, COLLAB],
     subrequests: 1,
     summary: "Add a draft comment to the caller's pending review.",
   },
@@ -126,7 +131,7 @@ const PULLS_ROUTES: readonly Route[] = [
     aspect: "pulls",
     method: "POST",
     path: "/pulls/:number(\\d+)/reviews/pending/events",
-    accepts: [principal],
+    accepts: [principal, COLLAB],
     subrequests: 1,
     summary:
       "Submit the caller's pending review with an event; it and its comments keep their ids.",
@@ -135,7 +140,7 @@ const PULLS_ROUTES: readonly Route[] = [
     aspect: "pulls",
     method: "DELETE",
     path: "/pulls/:number(\\d+)/reviews/pending",
-    accepts: [principal],
+    accepts: [principal, COLLAB],
     subrequests: 1,
     summary:
       "Discard the caller's pending review: kept for the window, restorable by them only. 204.",
@@ -248,7 +253,7 @@ const PULLS_ROUTES: readonly Route[] = [
     aspect: "pulls",
     method: "GET",
     path: "/pulls/versions",
-    accepts: [principal],
+    accepts: [principal, COLLAB],
     subrequests: 1,
     summary:
       "A thing's prior versions, newest first (`thing`: review/40, review-comment/7, thread/7, pending/41, pull/3/base…). A discarded pending review's versions show only to its author.",
@@ -257,7 +262,7 @@ const PULLS_ROUTES: readonly Route[] = [
     aspect: "pulls",
     method: "POST",
     path: "/pulls/versions/restore",
-    accepts: [principal],
+    accepts: [principal, COLLAB],
     subrequests: 1,
     summary:
       "Restore `{thingId, version}` under the same rules as the change it undoes; a new version, never a rewrite.",
