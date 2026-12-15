@@ -588,6 +588,12 @@ importers:
       '@githost/auth':
         specifier: workspace:*
         version: link:../auth
+      '@githost/engine':
+        specifier: workspace:*
+        version: link:../engine
+      '@githost/repo':
+        specifier: workspace:*
+        version: link:../repo
       '@types/react':
         specifier: 'catalog:'
         version: 19.3.3
