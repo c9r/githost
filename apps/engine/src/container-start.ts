@@ -22,9 +22,11 @@ export interface Startable<Egress> {
 export interface StartPlan<Egress> {
   /** For errors: "Engine", "Runner". */
   name: string;
-  /** The host its calls out go to, and what answers them. */
-  host: string;
-  egress: () => Egress;
+  /**
+   * Its calls out: to `host`, answered by `egress` (the engine's, its only way out), or "internet",
+   * left as they are (the runner's, to the public origin's /api/runner).
+   */
+  out: { host: string; egress: () => Egress } | "internet";
   /** Its image, instance and environment. */
   options: () => Promise<ContainerStartupOptions>;
   idleMs: number;
@@ -49,7 +51,8 @@ export async function startContainer<Egress>(
   // Read afresh each time: the Container's state moves while this awaits.
   const running = (): boolean => c.running;
   if (!running()) {
-    await c.interceptOutboundHttp(plan.host, plan.egress());
+    if (plan.out !== "internet")
+      await c.interceptOutboundHttp(plan.out.host, plan.out.egress());
     const options = await plan.options();
     if (!running()) {
       try {

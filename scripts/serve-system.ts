@@ -13,8 +13,13 @@
 // GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts),
 // ADMIN_CLAIM and AUTH_* (sign-in's providers, as acceptance:serve takes them).
 //
-// RunnerDomain is still a placeholder, so no runner stands in yet.
+// The CI runner (crates/runner) stands in for RunnerDomain's Container the same way: a native
+// process on loopback at RUNNER_URL, behind a door secret made fresh each start (RUNNER_SECRET), that
+// reports to this origin's /api/runner/ci. RUNNER_URL in the environment means someone else's runner
+// (a test's fake): then none is started here. Ours starts after "ready", and its failing doesn't stop
+// serve. GITHOST_RUNNER_ALLOW_UNISOLATED passes through from serve's own environment.
 import { type ChildProcess, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -156,6 +161,14 @@ try {
   process.exit(1);
 }
 const enginePort = await freePort();
+const ownRunner = (process.env.RUNNER_URL ?? "") === "";
+const runnerPort = await freePort();
+const runnerUrl = ownRunner
+  ? `http://127.0.0.1:${String(runnerPort)}`
+  : (process.env.RUNNER_URL ?? "");
+const runnerSecret = ownRunner
+  ? randomBytes(32).toString("hex")
+  : (process.env.RUNNER_SECRET ?? "");
 const egressPort = await freePort();
 
 // ---- build: wire.wasm, every Worker, and the native engine ----
@@ -163,12 +176,14 @@ const egressPort = await freePort();
 log(`building (state in ${state})`);
 const unlock = await lock();
 let engineBin: string | undefined;
+let runnerBin: string | undefined;
 try {
   await buildWasm();
   await Promise.all([
     buildNative({
       onBinary: (name, path) => {
         if (name === "githost-engine") engineBin = path;
+        if (name === "githost-runner") runnerBin = path;
       },
     }),
     Promise.resolve().then(() => {
@@ -206,6 +221,8 @@ for (const role of systemRoles())
 vars.engine = {
   ...vars.engine,
   ENGINE_URL: `http://127.0.0.1:${String(enginePort)}`,
+  RUNNER_URL: runnerUrl,
+  RUNNER_SECRET: runnerSecret,
 };
 // Sign-in (docs/selfhost/signin.md), passed through as serve.ts passes it: ADMIN_CLAIM, each
 // provider's AUTH_<P>_CLIENT_ID and _SECRET (auth's <P>_CLIENT_ID and _SECRET), and the provider
@@ -339,3 +356,39 @@ await until(
   async () => (await fetch(`http://127.0.0.1:${String(port)}/healthz`)).ok,
 );
 console.log(`githost ready on http://127.0.0.1:${String(port)}`);
+
+// ---- the native runner, standing in for RunnerDomain's Container, after "ready" ----
+
+if (ownRunner) {
+  const why =
+    runnerBin === undefined
+      ? "cargo built no githost-runner"
+      : staleBinary("githost-runner", runnerBin);
+  if (why !== null || runnerBin === undefined)
+    log(`runner not started: ${why ?? "no binary"}; serving on without it`);
+  else {
+    const runner = spawn(
+      runnerBin,
+      [
+        "--listen",
+        `127.0.0.1:${String(runnerPort)}`,
+        "--data",
+        join(state, "runner"),
+        "--gateway",
+        origin,
+      ],
+      {
+        env: { ...process.env, GITHOST_RUNNER_SECRET: runnerSecret },
+        stdio: ["ignore", "pipe", "pipe"],
+        detached: true,
+      },
+    );
+    children.push(runner);
+    forward(runner.stdout, "[runner]");
+    forward(runner.stderr, "[runner]");
+    runner.on("exit", (code, sig) => {
+      if (!stopping) log(`runner exited (${String(sig ?? code)})`);
+    });
+    log(`runner on ${runnerUrl}`);
+  }
+}
