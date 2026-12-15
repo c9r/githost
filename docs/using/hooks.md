@@ -95,7 +95,7 @@ the push lands, and a few seconds later the reaction shows:
     update of a matching ref runs it, even one that changes no file (a branch deleted, say).
   - `ref`: ref names or globs (`refs/heads/main`, `refs/heads/release-*`). Without it, every branch.
   - `content: true`: the hook also gets each change's old and new text, as raw text: a file's
-    front matter is the hook's to parse.
+    front matter is the hook's to parse. A deletion comes with its path and `oldOid` but no text.
   - `partial: true`: the hook can judge part of a push (see "Limits").
   - `name`: the name refusals and records use. Without it, the function's name, else `push#<n>`
     (`pushed#<n>`).
