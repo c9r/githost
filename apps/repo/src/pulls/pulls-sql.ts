@@ -481,6 +481,7 @@ function fromPullRow(
     additions: row.additions,
     deletions: row.deletions,
     changedFiles: row.changedFiles,
+    revision: row.revision,
     reviewComments: sql
       .exec<{ n: number }>(
         "SELECT COUNT(*) AS n FROM review_comments WHERE number = ? AND deleted_at IS NULL",

@@ -113,8 +113,16 @@ interface PullStored extends PullDef, Repo.Versioned {
   readonly deletions: number;
   readonly changedFiles: number;
   readonly reviewComments: number;
+  /** 1 at opening, one more each time the head moves ("revision N"). */
+  readonly revision: number;
   /** Read by GET /pulls/:n only (null in lists). */
   readonly sessions: readonly PullSession[] | null;
+}
+
+/** A pull as GET /pulls lists it: its stored part, and where it stands in its base's queue. */
+interface PullListed extends PullStored {
+  /** Null when it isn't queued. */
+  readonly queue: PullQueueEntry | null;
 }
 
 /** The whole pull: its stored part, and its auto-merge and queue entry (the merge aspect's). */
@@ -313,6 +321,7 @@ export type {
   PullRef as Ref,
   PullDef as Def,
   PullStored as Stored,
+  PullListed as Listed,
   PullVal as Val,
   PullCreate as Create,
   PullPatch as Patch,
