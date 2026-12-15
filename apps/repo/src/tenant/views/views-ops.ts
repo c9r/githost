@@ -328,13 +328,24 @@ function uninvited(
 
 /**
  * A repository here is going: each of its invitations' and direct grants' homes is told, before
- * they go with it.
+ * they go with it. Then, once `remove` has taken its rows, each grantee's standing is re-sent: the
+ * last direct grant here may have been all of it (unsource).
  */
-function repoGone(context: Tenant.Context, repoId: number, now: number): void {
+function repoGone<T>(
+  context: Tenant.Context,
+  repoId: number,
+  now: number,
+  remove: () => T,
+): T {
   for (const i of ReachSql.selectRepoInvitations(context.sql, repoId))
     uninvited(context, i.inviteeId, i.inviteId, now);
-  for (const g of ReachSql.repoGrants(context.sql, repoId))
+  const grantees = ReachSql.repoGrants(context.sql, repoId).map((g) => {
     grantChanged(context, repoId, g.accountId, null, now);
+    return g.accountId;
+  });
+  const removed = remove();
+  for (const id of grantees) standingChanged(context, id, now);
+  return removed;
 }
 
 /** Repo's `views` claim for one call to `home`. */
