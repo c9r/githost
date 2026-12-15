@@ -38,6 +38,7 @@ function fakes(
   roles: ReadonlyMap<number, Reach.RoleAnswer["role"]> = new Map(),
 ): Fakes {
   const calls: string[] = [];
+  const renamedRepos = new Set<number>();
   const tenant = { up: true, full: false };
   const sent: { readonly type: string; readonly createdAt?: number }[] = [];
   const stored = new Set<string>();
@@ -108,15 +109,24 @@ function fakes(
           calls.push(`release ${String(repoId)}`);
         },
         codeOwners: async () => ({ owner: null, ids: new Map() }),
-        logins: async () => new Map(),
+        // Every account asked about is an agent named `person/scout`.
+        logins: async (ids) => new Map(ids.map((id) => [id, "person/scout"])),
         move: async (repoId, ownerId, tenantId) => {
           calls.push(
             `move ${String(repoId)} ${String(ownerId)} ${String(tenantId)}`,
           );
-          return ownerId === TAKEN_OWNER ? "taken" : "moved";
+          return ownerId === TAKEN_OWNER && !renamedRepos.has(repoId)
+            ? "taken"
+            : "moved";
+        },
+        takenNames: async (_owners, names) => {
+          calls.push(`taken ${names.join(",")}`);
+          // The owner already has the first candidate: the second is free.
+          return new Set([names[0]?.toLowerCase() ?? ""]);
         },
         rename: async (repoId, name) => {
           calls.push(`rename ${String(repoId)} ${name}`);
+          if (name !== "taken") renamedRepos.add(repoId);
           return name === "taken" ? "taken" : "renamed";
         },
       },
@@ -641,5 +651,43 @@ describe("Repo shell", () => {
       message: "the new owner already has a repository named web",
     });
     expect(await owner()).toBe(88);
+  });
+
+  it("names a retire hand-back that collides `<name>-<agent>-N` rather than leave it with the agent", async () => {
+    const f = fakes();
+    const { stub, repoId } = await repo("public", f);
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: { kind: "service", purpose: "retire", for: TAKEN_OWNER },
+    });
+    const res = await stub.fetch("https://repo/transfer", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + seal,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: OWNER,
+        to: TAKEN_OWNER,
+        toTenant: OWNER,
+        generation: 5,
+        reason: "retire",
+      } satisfies Repo.Transfer),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json<Repo.Val>()).toMatchObject({
+      ownerId: TAKEN_OWNER,
+      name: "web-scout-2",
+    });
+    const id = String(repoId);
+    expect(
+      f.calls.filter((c) => /^(move|taken|rename) /.test(c)).slice(0, 4),
+    ).toEqual([
+      `move ${id} ${String(TAKEN_OWNER)} ${String(OWNER)}`,
+      "taken web-scout,web-scout-2,web-scout-3,web-scout-4,web-scout-5,web-scout-6,web-scout-7,web-scout-8,web-scout-9,web-scout-10",
+      `rename ${id} web-scout-2`,
+      `move ${id} ${String(TAKEN_OWNER)} ${String(OWNER)}`,
+    ]);
   });
 });
