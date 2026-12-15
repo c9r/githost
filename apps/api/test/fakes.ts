@@ -3016,6 +3016,8 @@ interface FakeWorld {
 }
 
 interface FakeOptions {
+  /** The VAPID public key api answers GET /user/push with; "" (push off) unless given. */
+  readonly vapidPublicKey?: string | undefined;
   /** The repository's acceptance log, as repo names it, for its `GET /log?format=acceptance`. */
   readonly log?: readonly Refs.AcceptanceLogEntry[] | undefined;
   /** ACCEPTANCE_TOKEN; the pool's by default. */
@@ -3236,6 +3238,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       PRINCIPAL_PUBLIC_KEYS: env.PRINCIPAL_PUBLIC_KEYS,
       SERVICE_PUBLIC_KEYS: env.SERVICE_PUBLIC_KEYS,
       PUBLIC_ORIGIN: env.PUBLIC_ORIGIN,
+      VAPID_PUBLIC_KEY: options.vapidPublicKey ?? "",
     },
     sent,
     anon,

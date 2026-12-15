@@ -46,6 +46,8 @@ interface ApiEnv {
   readonly SERVICE_PUBLIC_KEYS: string;
   /** The instance's public origin (the apex): where clone URLs point. */
   readonly PUBLIC_ORIGIN: string;
+  /** Web Push's VAPID public key, for a browser's subscription (GET /user/push); "" when push is off. */
+  readonly VAPID_PUBLIC_KEY: string;
 }
 
 /** A rate-limit binding, as far as the shed uses it. */
@@ -85,6 +87,7 @@ interface ApiBindings {
   readonly PRINCIPAL_PUBLIC_KEYS: string;
   readonly SERVICE_PUBLIC_KEYS: string;
   readonly PUBLIC_ORIGIN: string;
+  readonly VAPID_PUBLIC_KEY: string;
 }
 
 export type { ApiEnv as Env, ApiBindings as Bindings, ApiLimiter as Limiter };

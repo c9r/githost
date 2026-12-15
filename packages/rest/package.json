@@ -37,7 +37,8 @@
     "./names": "./src/names.ts",
     "./webhooks": "./src/webhooks.ts",
     "./search": "./src/search.ts",
-    "./search-query": "./src/search-query.ts"
+    "./search-query": "./src/search-query.ts",
+    "./push": "./src/push.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -28,6 +28,7 @@ import * as Search from "@githost/rest/search";
 import * as Users from "@githost/rest/users";
 import * as Watches from "@githost/rest/watches";
 import * as NotificationsRest from "@githost/rest/notifications";
+import * as Push from "@githost/rest/push";
 import * as DecisionsRest from "@githost/rest/decisions";
 import * as Tags from "@githost/rest/tags";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
@@ -249,6 +250,59 @@ const HOOK_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     undefined,
   ],
 ];
+
+/** The caller's own Inbox (user-inbox-ops.ts): push devices, mutes, watches, read markers. */
+const USER_INBOX_CALLS: readonly (readonly [
+  string,
+  string,
+  string,
+  unknown,
+])[] = [
+  ["GET", "/api/v3/user/push", "/api/v3/user/push", undefined],
+  ["GET", "/api/v3/user/push/devices", "/api/v3/user/push/devices", undefined],
+  [
+    "POST",
+    "/api/v3/user/push/devices",
+    "/api/v3/user/push/devices",
+    { subscription: {}, name: "phone" },
+  ],
+  [
+    "PATCH",
+    "/api/v3/user/push/devices/:id",
+    "/api/v3/user/push/devices/d1",
+    { name: "phone" },
+  ],
+  [
+    "DELETE",
+    "/api/v3/user/push/devices/:id",
+    "/api/v3/user/push/devices/d1",
+    undefined,
+  ],
+  [
+    "POST",
+    "/api/v3/user/push/devices/:id/test",
+    "/api/v3/user/push/devices/d1/test",
+    undefined,
+  ],
+  ["GET", "/api/v3/user/mutes", "/api/v3/user/mutes", undefined],
+  [
+    "DELETE",
+    "/api/v3/user/mutes",
+    "/api/v3/user/mutes?kind=repo&target=501",
+    undefined,
+  ],
+  ["GET", "/api/v3/user/watches", "/api/v3/user/watches", undefined],
+  [
+    "PUT",
+    "/api/v3/user/marks/*thing",
+    "/api/v3/user/marks/record:501/roadmap",
+    { at: 1 },
+  ],
+];
+
+/** A route of the caller's own Inbox. */
+const userInboxRoute = (path: string): boolean =>
+  /^\/api\/v3\/user\/(push|mutes|watches|marks)(\/|$)/.test(path);
 
 /** Repository writes, the caller's profile, site administrators and collaborators. */
 const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
@@ -2223,6 +2277,7 @@ const CASES: readonly Case[] = [
     ...RELEASE_CALLS,
     ...HOOK_CALLS,
     ...ACCOUNT_CALLS,
+    ...USER_INBOX_CALLS,
   ].map(([method, route, path, body]): Case => ({
     method,
     route,
@@ -2446,6 +2501,28 @@ describe("each route's subrequest bound", () => {
     });
   });
 
+  it("the caller's own Inbox: the caller's 3 and rest's push and watches BOUNDS", () => {
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => userInboxRoute(r.path)).map((r) => [
+          r.method + " " + r.path,
+          r.subrequests,
+        ]),
+      ),
+    ).toEqual({
+      "GET /api/v3/user/push": 3 + Push.BOUNDS.pushInfo,
+      "GET /api/v3/user/push/devices": 3 + Push.BOUNDS.listDevices,
+      "POST /api/v3/user/push/devices": 3 + Push.BOUNDS.addDevice,
+      "PATCH /api/v3/user/push/devices/:id": 3 + Push.BOUNDS.updateDevice,
+      "DELETE /api/v3/user/push/devices/:id": 3 + Push.BOUNDS.removeDevice,
+      "POST /api/v3/user/push/devices/:id/test": 3 + Push.BOUNDS.testDevice,
+      "GET /api/v3/user/mutes": 3 + Watches.BOUNDS.listMutes,
+      "DELETE /api/v3/user/mutes": 3 + Watches.BOUNDS.deleteMute,
+      "GET /api/v3/user/watches": 3 + Watches.BOUNDS.listWatches,
+      "PUT /api/v3/user/marks/*thing": 3 + Push.BOUNDS.mark,
+    });
+  });
+
   it("REST's bounds are the caller's 3 and rest's own BOUNDS", () => {
     expect(
       Object.fromEntries(
@@ -2460,6 +2537,7 @@ describe("each route's subrequest bound", () => {
             !exportRoute(r.path) &&
             !r.path.startsWith("/api/orgs/") &&
             r.path !== "/api/repos/:repo/teams/:slug" &&
+            !userInboxRoute(r.path) &&
             !accountRoute(r.method + " " + r.path) &&
             !notificationsRoute(r.path),
         ).map((r) => [r.path, r.subrequests]),
