@@ -480,6 +480,16 @@ function branchAt(sql: SqlStorage, oid: Repo.Oid): string | undefined {
     .toArray()[0]?.name;
 }
 
+/**
+ * What draft releases keep reachable (reclaim's roots, packs/reclaim-ops.ts): a draft's tag isn't
+ * made until it's published, so a target given as a commit id pins that commit until then. A
+ * branch name is covered by the branch (reclaim keeps only 40-hex values). A SELECT of `oid` that
+ * reclaim runs inside its own SQL.
+ */
+const ROOTS: readonly string[] = [
+  "SELECT target AS oid FROM releases WHERE draft = 1",
+];
+
 export type {
   ReleaseRow as Row,
   AssetRow,
@@ -490,6 +500,7 @@ export type {
   AssetUpdate,
 };
 export {
+  ROOTS,
   releasesMigrations as migrations,
   selectRelease as select,
   selectReleaseRow as selectRow,
