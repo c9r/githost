@@ -59,6 +59,11 @@ import {
 } from "../../scripts/selfhost/preflight.ts";
 import type { Finding, Lookup } from "../../scripts/selfhost/preflight.ts";
 import { covered, LIFECYCLE } from "../../scripts/selfhost/lifecycle.ts";
+import {
+  contractPlan,
+  deployTag,
+  missingCommit,
+} from "../../scripts/selfhost/across.ts";
 import { LEGACY_TEMPLATE } from "../../scripts/selfhost/prune.ts";
 import { inside, readEnvFile } from "../../scripts/selfhost/secrets.ts";
 import { gitIn } from "../../scripts/selfhost/stops.ts";
@@ -477,8 +482,17 @@ await check(
       assert(r2.stdout.includes(url), `the summary doesn't print ${url}`);
     }
     assert(
-      gw.ratelimits.every((x) => x.namespaceId === "4242"),
-      "rate limit namespace",
+      gw.ratelimits.length >= 2 &&
+        gw.ratelimits.every(
+          (x, i) =>
+            Number(x.namespaceId) ===
+            4242 +
+              Number(production.ratelimits[i]!.namespaceId) -
+              Number(production.ratelimits[0]!.namespaceId),
+        ) &&
+        new Set(gw.ratelimits.map((x) => x.namespaceId)).size ===
+          gw.ratelimits.length,
+      "rate limit namespaces: 4242 for the first limiter, the others at their distance from it, none shared",
     );
     // eventShards 3, from before one queue each (scripts/selfhost/render.ts drainShards): shards 1
     // and 2 of each queue drain through consumers configured as shard 0's, nothing sends to them,
@@ -556,6 +570,11 @@ await check(
   "rerun (the upgrade): creates nothing, keeps every secret but SETUP_TOKEN, deploys gateway then web",
   () => {
     const r3 = selfhost("acme-again", acmeArgs);
+    assert(
+      r2.stdout.includes("skipped: no deploy record") &&
+        r3.stdout.includes("skipped: the instance already runs this commit"),
+      "the contract step: a first deploy skips for want of a record, a rerun of the same commit has nothing to pair",
+    );
     eqSet(r3.created, [], "created");
     eqSet(r3.put, ["SETUP_TOKEN", ...SIGNIN_PUT], "secrets set");
     assert(
@@ -566,6 +585,69 @@ await check(
       deploys(r3).join(", ") ===
         "acme-gateway instance.json, acme-web instance.json",
       `deploy order: ${deploys(r3).join(", ")}`,
+    );
+  },
+);
+
+await check(
+  "across a deploy: the contract check runs against the recorded commit or says why not; the tag names host, time and commit",
+  () => {
+    const head = gitIn(root)("rev-parse", "HEAD")!;
+    const other = gitIn(root)("rev-parse", "HEAD~1")!;
+    const target = { version: head, commit: head };
+    const deployed = { version: other, commit: other };
+    const base: Parameters<typeof contractPlan>[0] = {
+      deployed,
+      target,
+      dryRun: false,
+      hasScript: true,
+      skipFlag: false,
+    };
+    const plan = contractPlan(base);
+    assert(
+      plan.run && plan.other === other,
+      "a deploy over a record pairs with its commit",
+    );
+    const why = (o: Partial<typeof base>) => {
+      const p = contractPlan({ ...base, ...o });
+      return p.run ? "runs" : p.why;
+    };
+    assert(
+      why({ deployed: null }).startsWith("no deploy record"),
+      "first deploy",
+    );
+    assert(
+      why({ deployed: { version: head, commit: head } }) ===
+        "the instance already runs this commit",
+      "same commit",
+    );
+    assert(why({ dryRun: true }).startsWith("a dry run"), "dry run");
+    assert(why({ hasScript: false }).includes("predates"), "an older checkout");
+    assert(
+      why({ skipFlag: true }).startsWith("--no-contract"),
+      "--no-contract",
+    );
+    assert(
+      missingCommit(gitIn(root), other) === undefined,
+      "a commit the checkout has",
+    );
+    assert(
+      missingCommit(gitIn(root), "0".repeat(40))?.includes("git fetch") ===
+        true,
+      "a commit it lacks is refused with what to do",
+    );
+    const tag = deployTag(
+      "githost.ai",
+      head,
+      new Date(Date.UTC(2026, 11, 5, 9, 7)),
+    );
+    assert(
+      tag === `deployed/githost.ai/20261205-0907-${head.slice(0, 9)}`,
+      `tag ${tag}`,
+    );
+    assert(
+      gitIn(root)("check-ref-format", `refs/tags/${tag}`) !== null,
+      "a valid ref name",
     );
   },
 );
