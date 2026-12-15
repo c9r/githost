@@ -4,11 +4,13 @@
 import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/decisions-repo/0001-decisions.sql";
+import migration0002 from "../../migrations/decisions-repo/0002-feed.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Decisions from "./decisions.ts";
 
 const migrations: readonly Migration[] = [
   { aspect: "decisions", version: 1, name: "decisions", sql: migration0001 },
+  { aspect: "decisions", version: 2, name: "feed", sql: migration0002 },
 ];
 
 const VERSIONS_TABLE = "decisions_versions";
@@ -507,7 +509,39 @@ function selectNextSweepDue(sql: SqlStorage): number | null {
 }
 
 export type { DecisionInsert as Insert };
+// ---- the feed (decisions-feed.ts) ----
+
+type FeedTold = {
+  readonly holder: number | null;
+  readonly card: string | null;
+  readonly v: number;
+};
+
+/** What decision `id`'s holder was last told, if anything was. */
+function selectFeedTold(sql: SqlStorage, id: number): FeedTold | undefined {
+  return sql
+    .exec<FeedTold>(
+      "SELECT holder, card, v FROM decisions_feed_told WHERE id = ?",
+      id,
+    )
+    .toArray()[0];
+}
+
+function putFeedTold(sql: SqlStorage, id: number, told: FeedTold): void {
+  sql.exec(
+    "INSERT INTO decisions_feed_told (id, holder, card, v) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT (id) DO UPDATE SET holder = excluded.holder, card = excluded.card, v = excluded.v",
+    id,
+    told.holder,
+    told.card,
+    told.v,
+  );
+}
+
+export type { FeedTold };
 export {
+  selectFeedTold,
+  putFeedTold,
   migrations,
   VERSIONS_TABLE,
   select,
