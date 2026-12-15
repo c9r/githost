@@ -40,18 +40,18 @@ import * as TreeSql from "./tree-sql.ts";
 /** Children revoked per tree/step: with the listing's call, its cost fits any invocation's budget. */
 const CASCADE_PAGE = 8;
 /** Children moved up per tree/step: each is two calls (recorded at the creator, then rechained). */
-const MOVE_PAGE = 4;
+const MOVE_PAGE = 3;
 /** Children told a new chain per tree/step: one call each. */
 const RECHAIN_PAGE = 8;
 /** Repositories handed back per tree/step, after the Tenant's page (1). */
 const HAND_PAGE = 7;
 /**
  * What one tree/step may call: the listing (1) and one page of work, whichever runs: a revoke's
- * children (CASCADE_PAGE), a retirement's children (2 × MOVE_PAGE) or its repositories (1 + HAND_PAGE),
+ * children (CASCADE_PAGE), a retirement's return and children (1 + 2 × MOVE_PAGE) or its repositories (1 + HAND_PAGE),
  * or children told a new chain (RECHAIN_PAGE).
  */
 const STEP_COST =
-  1 + Math.max(CASCADE_PAGE, 2 * MOVE_PAGE, 1 + HAND_PAGE, RECHAIN_PAGE);
+  1 + Math.max(CASCADE_PAGE, 1 + 2 * MOVE_PAGE, 1 + HAND_PAGE, RECHAIN_PAGE);
 /** A failed step tries again after this, doubling up to the cap. */
 const RETRY_BASE_MS = 2_000;
 const RETRY_CAP_MS = 5 * 60_000;
@@ -509,21 +509,22 @@ function requireTreeService(access: Account.ContextAccess): void {
  */
 function addChild(
   access: Account.ContextAccess,
-  childId: number,
+  body: Agents.ChildBody,
   now: number,
 ): void {
   requireTreeService(access);
-  recordChild(access.context, childId, now);
+  recordChild(access.context, body, now);
 }
 
 /** Record a child here (a creator's own act, or POST /tree/children), in one transaction. */
 function recordChild(
   context: Account.Context,
-  childId: number,
+  { childId, moved }: Agents.ChildBody,
   now: number,
 ): void {
   context.storage.transactionSync(() => {
-    TreeSql.insertChild(context.sql, childId, now);
+    // Once: a saga's repeat finds it recorded, and its share already its own.
+    if (TreeSql.insertChild(context.sql, childId, now) && moved !== undefined)
     // A child that arrives at a retired account (its own creator retired meanwhile) moves on up.
     if (context.entity.retiredAt !== null) {
       TreeSql.rewindRetire(context.sql, childId);
@@ -538,6 +539,26 @@ function recordChild(
 
 const invalid = (message: string): HttpError =>
   new HttpError({ status: 422, type: "invalid", message });
+
+/** POST /tree/children's body. */
+function parseChild(body: unknown): Agents.ChildBody {
+  const isId = (v: unknown): v is number =>
+    typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { childId, moved } = body;
+  if (!isId(childId)) throw invalid("childId: an account id");
+  if (moved === undefined) return { childId };
+  if (!AccountOps.isRecord(moved)) throw invalid("moved: {from, allotted}");
+  const { from, allotted } = moved;
+  if (
+    !isId(from) ||
+    typeof allotted !== "number" ||
+    !Number.isSafeInteger(allotted) ||
+    allotted < 0
+  )
+    throw invalid("moved: {from: an account id, allotted: micro-dollars}");
+  return { childId, moved: { from, allotted } };
+}
 
 /** POST /tree/making's body. */
 function parseMaking(body: unknown): Agents.MakingBody {
@@ -746,7 +767,12 @@ async function moveChild(
         token: await claimFor(context, "tree", "auth", tree.creatorId, rid),
       },
       { accountId: tree.creatorId },
-      { childId },
+      {
+        childId,
+        moved: {
+          from: context.entity.accountId,
+        },
+      },
     );
     await AgentsClient.rechainAgent(
       {
@@ -843,6 +869,12 @@ async function retirePage(
   if (state.retirePhase === "children") {
     const tree = AgentsSql.selectTree(sql, entity.accountId);
     if (tree === undefined) return false;
+    // Its budget first: what its children take up with them is the creator's once it's back there.
+    try {
+    } catch (error) {
+      console.error("tree/step: giving the budget back", error);
+      if (!isFinal(error)) return true;
+    }
     const children = TreeSql.pageChildren(sql, state.retireAfter, MOVE_PAGE);
     const done = await Promise.all(
       children.map((id) => moveChild(context, tree, id, rid)),
@@ -1005,6 +1037,7 @@ export {
   CASCADE_PAGE,
   STEP_COST,
   addChild,
+  parseChild,
   cancelMaking,
   dropChild,
   adopt,

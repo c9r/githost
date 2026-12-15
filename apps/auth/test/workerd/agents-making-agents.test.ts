@@ -368,4 +368,50 @@ describe("the budget an agent is made with", () => {
     expect((await asPerson(9_000_000)).status).toBe(422);
     expect((await asPerson(5_000_000)).status).toBe(201);
   });
+
+  it("comes back when it's retired, each agent it made keeping its own, down to the last", async () => {
+    await world();
+    const maker = await lead(GRANT, 5_000_000);
+    const worker = madeOf(await makes(maker, body("worker", READ, 3_000_000)));
+    const helper = madeOf(await makes(worker, body("helper", READ, 1_000_000)));
+    await within(worker.id, (c) => {
+      BudgetOps.spend(c, 500_000, [], "s1", Date.now());
+    });
+    const retires = async (agent: Agent) => {
+      const answer = await send(
+        agent.id,
+        await verified(maker.id, maker.token),
+        "POST",
+        "/retire",
+        { reason: null },
+      );
+      expect(answer.status).toBe(202);
+      for (let i = 0; i < 8; i++)
+        if (!(await runDurableObjectAlarm(stub(agent.id)))) break;
+    };
+    await retires(worker);
+    // $1.50 came back, $0.50 was spent, and the helper, the lead's now, holds its dollar.
+    expect(await within(maker.id, BudgetOps.stateOf)).toMatchObject({
+      budget: 5_000_000,
+      spent: 500_000,
+      allotted: 1_000_000,
+    });
+    expect(
+      await within(helper.id, (c) => ({
+        creatorId: AgentsSql.selectTree(c.sql, helper.id)?.creatorId,
+        budget: BudgetOps.stateOf(c).budget,
+      })),
+    ).toEqual({ creatorId: maker.id, budget: 1_000_000 });
+    await retires(helper);
+    expect(await within(maker.id, BudgetOps.stateOf)).toMatchObject({
+      budget: 5_000_000,
+      spent: 500_000,
+      allotted: 0,
+    });
+    expect(
+      await within(
+        maker.id,
+      ),
+    ).toBe(2);
+  });
 });

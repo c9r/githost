@@ -64,14 +64,7 @@ async function postChild(
   request: Request,
 ): Promise<Response> {
   const body = await AccountOps.readJson(request);
-  const childId = AccountOps.isRecord(body) ? body["childId"] : undefined;
-  if (
-    typeof childId !== "number" ||
-    !Number.isSafeInteger(childId) ||
-    childId <= 0
-  )
-    throw invalidChild();
-  TreeOps.addChild(access, childId, Date.now());
+  TreeOps.addChild(access, TreeOps.parseChild(body), Date.now());
   return new Response(null, { status: 204 });
 }
 

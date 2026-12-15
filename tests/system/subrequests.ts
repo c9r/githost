@@ -49,7 +49,12 @@ const TABLES: Readonly<Record<Role, Table>> = {
   auth: {
     routes: [
       ...Auth.ACCOUNT_ROUTES,
-      ...Auth.PUBLIC_ROUTES,
+      // Each sheds first, by the limiter its row names: a call beside those its bound counts.
+      ...Auth.PUBLIC_ROUTES.map((r) => ({
+        method: r.method,
+        path: r.path,
+        subrequests: r.subrequests + 1,
+      })),
       ...Auth.SERVICE_ROUTES,
     ],
   },
@@ -145,8 +150,8 @@ ORDER BY i.start_ms`;
 function pathPattern(path: string): RegExp {
   const body = path
     .replace(/\./g, "\\.")
-    .replace(/:[A-Za-z]+\(\\d\+\)/g, "\\d+")
-    .replace(/:[A-Za-z]+/g, "[^/]+")
+    .replace(/:\w+\(\\d\+\)/g, "\\d+")
+    .replace(/:\w+/g, "[^/]+")
     .replace(/\*$/, ".*");
   return new RegExp("^" + body + "$");
 }

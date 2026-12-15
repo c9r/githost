@@ -236,6 +236,10 @@ interface TreeAdopted {
 /** POST /tree/children, at the creator's object. */
 interface TreeChildBody {
   readonly childId: number;
+  /** One moving up from the agent that made it, which retired: that agent, and what it allotted it. */
+  readonly moved?:
+    | { readonly from: number; readonly allotted: number }
+    | undefined;
 }
 
 /**
