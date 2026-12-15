@@ -380,14 +380,14 @@ describe("forks", () => {
       };
       instance.context = undefined;
     });
-    const sync = async (): Promise<Response> =>
+    const sync = async (branch = "main"): Promise<Response> =>
       domain(forkId).fetch("https://repo/forks/merge-upstream", {
         method: "POST",
         headers: {
           authorization: "Bearer " + (await seal(user(OWNER, "upstreamer"))),
           "content-type": "application/json",
         },
-        body: JSON.stringify({ branch: "main" }),
+        body: JSON.stringify({ branch }),
       });
     const synced = await sync();
     expect(synced.status).toBe(200);
@@ -431,6 +431,37 @@ describe("forks", () => {
       pushed: [["refs/heads/main", ahead]],
     });
     expect(await borrows(parentId)).toContain(`${third}@${String(forkId)}`);
+
+    // A branch the parent made since the fork: the fork gets it at the parent's tip, with nothing
+    // to merge and its packs listed here already. One neither has is refused.
+    const branched = oid(0xa12);
+    await runInDurableObject(
+      domain(parentId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [{ name: "refs/heads/newer", old: "0".repeat(40), new: branched }],
+          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          Date.now(),
+          false,
+        );
+      },
+    );
+    const created = await sync("newer");
+    expect(created.status).toBe(200);
+    expect(await created.json()).toMatchObject({ mergeType: "fast-forward" });
+    expect(asked).toHaveLength(1);
+    expect(
+      await runInDurableObject(
+        domain(forkId),
+        (_: RepoDomain, state: DurableObjectState) =>
+          RefsSql.select(state.storage.sql, "refs/heads/newer")?.oid,
+      ),
+    ).toBe(branched);
+    expect(await (await sync("newer")).json<object>()).toMatchObject({
+      mergeType: "none",
+    });
+    expect((await sync("nowhere")).status).toBe(422);
 
     // Both moved: the fork's main has a commit of its own, the parent's another. The engine's
     // merge commit is the fork's main now, and its pack is the fork's own.
@@ -939,10 +970,18 @@ describe("forks", () => {
           Date.now(),
           false,
         );
+        RefsSql.apply(
+          state.storage.sql,
+          [{ name: "refs/heads/newer", old: "0".repeat(40), new: oid(0xa22) }],
+          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          Date.now(),
+          false,
+        );
         addPack(state.storage.sql, later);
       },
     );
     const asked: unknown[] = [];
+    const adopted: unknown[] = [];
     await runInDurableObject(domain(forkId), (instance: RepoDomain) => {
       const ports = instance.portsOf();
       instance.ports = {
@@ -958,6 +997,10 @@ describe("forks", () => {
         },
         engine: {
           ...ports.engine,
+          adopt: async ({ source, from, head, have }) => {
+            adopted.push({ source, from, head, have });
+            return { objects: 2, bytes: 200, duplicates: 0 };
+          },
           code: async <T>(_g: unknown, action: string, params: unknown) => {
             const { carry, theirs } = params as Record<string, unknown>;
             asked.push({ action, carry, theirs });
@@ -1011,6 +1054,33 @@ describe("forks", () => {
         RefsSql.select(state.storage.sql, "refs/heads/main")?.oid,
     );
     expect(main).toBe(ahead);
+
+    // A branch the fork lacks: what it reaches beyond the fork's main is stored here, and again
+    // none of the parent's packs is listed.
+    const created = await domain(forkId).fetch(
+      "https://repo/forks/merge-upstream",
+      {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + (await seal(who)),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ branch: "newer" }),
+      },
+    );
+    expect(created.status, await created.clone().text()).toBe(200);
+    expect(adopted).toEqual([
+      {
+        source: `r${String(parentId)}`,
+        from: [`r${String(parentId)}/p1.pack`, later],
+        head: [oid(0xa22)],
+        have: [ahead],
+      },
+    ]);
+    const withNewer = await seen(forkId);
+    expect(withNewer.packs).not.toContain(later);
+    expect(withNewer.packs).toHaveLength(after.packs.length + 1);
+    expect(withNewer.refs).toBe(after.refs + 1);
   });
 
   it("takes the lender's counts only while it lists nothing the lender doesn't", async () => {

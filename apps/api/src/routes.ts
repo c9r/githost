@@ -1231,7 +1231,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{branch}: bring a fork's branch up to its parent's (GitHub's Sync fork): {message, merge_type: none|fast-forward, base_branch: parent-owner:branch}. rest mergeUpstream (≤3). 409 diverged, 422 not a fork or no such branch upstream, 404 no such branch here.",
+      "{branch}: bring a fork's branch up to its parent's (GitHub's Sync fork): {message, merge_type: none|fast-forward|merge, base_branch: parent-owner:branch}; a branch the fork lacks is created. rest mergeUpstream (≤3). 409 on conflicts, 422 not a fork or no such branch upstream.",
   },
   {
     aspect: "rest",

@@ -11,6 +11,10 @@
 // merge commit is checked as a push of it would be (below), so it brings nothing a push couldn't
 // (platform-lead, 2026-12-15).
 //
+// A branch the fork doesn't have is created at the parent's tip, as main did and a push of it
+// would: there's nothing to merge, so a fork that isn't public stores what the branch reaches
+// beyond its default branch through the engine's adopt instead.
+//
 // It holds what a push of the result would (rev-git F4): a path-limited writer's change stays in
 // its grants (the engine's dry run of the change's paths, as a pull's merge checks), and a branch
 // that requires linear history takes no merge commit, and the push hooks judge the sync as a push
@@ -19,7 +23,7 @@
 // (commitWrite).
 //
 // Subrequests, a fixed bound: can() ≤2, the parent's loan 1, the ledger's borrow ≤1, the paths'
-// dry run ≤1, the Tenant's reserve 1, the engine's merge 1, the hooks' ≤3 (the engine's push-hooks
+// dry run ≤1, the Tenant's reserve 1, the engine's merge or adopt 1, the hooks' ≤3 (the engine's push-hooks
 // 1, the leaf's /register 1 and /push 1; none when nothing could match). ≤10.
 import type { CodeActions } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
@@ -35,6 +39,7 @@ import * as PacksSql from "../packs/packs-sql.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import type { Verdict } from "../pushhooks/pushhooks.ts";
+import { ZERO_OID } from "../refs/refs.ts";
 import type * as Refs from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -73,9 +78,9 @@ interface UpstreamReceive {
 
 /**
  * POST /forks/merge-upstream, in a fork: the caller may write `branch` (can(), 1). "none" when the
- * branch has the parent's tip already, "fast-forward" when it moved to it, "merge" when the engine
- * made a merge commit of the two. 409 on conflicts (nothing changes), or when the branch moved
- * meanwhile; 422 when this isn't a fork or the parent has no such branch; 404 no branch here.
+ * branch has the parent's tip already, "fast-forward" when it moved to it or was created there,
+ * "merge" when the engine made a merge commit of the two. 409 on conflicts (nothing changes), or
+ * when the branch moved meanwhile; 422 when this isn't a fork or the parent has no such branch.
  */
 async function mergeUpstream(
   access: Repo.ContextAccess,
@@ -83,9 +88,13 @@ async function mergeUpstream(
   now: number,
 ): Promise<Forks.MergedUpstream> {
   const ref = HEADS + branch;
-  const allowed = await can(access, "contents:write", { ref });
-  const { subject } = allowed;
   const { context } = access;
+  const ours = RefsSql.select(context.sql, ref)?.oid;
+  const allowed = await can(access, "contents:write", {
+    ref,
+    create: ours === undefined,
+  });
+  const { subject } = allowed;
   // The parent is read for the caller, who must read it there now (a fork outlives its owner's access).
   if (subject.accountId === null)
     throw new HttpError({
@@ -99,13 +108,6 @@ async function mergeUpstream(
   const networkId = ForksSql.selectNetwork(context.sql);
   if (parentId === null || networkId === undefined)
     return invalid("repository", "this repository isn't a fork");
-  const ours = RefsSql.select(context.sql, ref)?.oid;
-  if (ours === undefined)
-    throw new HttpError({
-      status: 404,
-      type: "not-found",
-      message: "no branch " + branch + " here",
-    });
   const upstream = await context.ports.forks.upstream(
     parentId,
     { repoId: context.entity.repoId, visibility: context.entity.visibility },
@@ -157,23 +159,32 @@ async function mergeUpstream(
   }
 
   // A path-limited writer, or the hooks rule on the default branch: the change's paths, checked as
-  // a push's would be (the parent's packs are listed here, or borrowed for the grant).
+  // a push's would be (the parent's packs are listed here, or borrowed for the grant). A new
+  // branch's change is what it brings beyond the default branch.
+  const mainTip = RefsSql.select(
+    context.sql,
+    HEADS + context.entity.defaultBranch,
+  )?.oid;
   if (allowed.paths.needed(ref)) {
-    const dry = await context.ports.engine.code<
-      CodeActions["mergeability"]["answer"]
-    >(await grantWith(context, null, "code", borrowed), "mergeability", {
-      ours,
-      theirs,
-      methods: [],
-      paths: PATHS_CHECKED,
-    });
-    if (!dry.ok)
+    const from = ours ?? mainTip;
+    const dry =
+      from === undefined
+        ? undefined
+        : await context.ports.engine.code<
+            CodeActions["mergeability"]["answer"]
+          >(await grantWith(context, null, "code", borrowed), "mergeability", {
+            ours: from,
+            theirs,
+            methods: [],
+            paths: PATHS_CHECKED,
+          });
+    if (dry?.ok === false)
       throw new HttpError({
         status: dry.status === 422 ? 422 : 503,
         type: "unavailable",
         message: dry.message,
       });
-    const changed = dry.value.paths;
+    const changed = dry?.value.paths;
     const ok = allowed.paths.check(
       ref,
       changed?.paths ?? [],
@@ -193,22 +204,48 @@ async function mergeUpstream(
     noreplyHost(context.env.PUBLIC_ORIGIN),
   );
   // Listed above, or borrowed and carried: the merge's pack then holds what the fork lacks.
-  const r = await context.ports.engine.code<EngineMerge>(
-    await grantWith(context, subject.accountId, "push", borrowed),
-    "merge",
-    {
-      ...(carry ? { carry: true } : {}),
-      key: receive.key,
-      ours,
-      theirs,
-      method: "merge",
-      fastForward: true,
-      dryRun: false,
-      message: `Merge branch '${branch}' of its parent repository into ${branch}`,
-      ...identity,
-      now: Math.floor(now / 1000),
-    },
-  );
+  const granted = await grantWith(context, subject.accountId, "push", borrowed);
+  const r: Engine.Answer<EngineMerge> =
+    ours !== undefined
+      ? await context.ports.engine.code<EngineMerge>(granted, "merge", {
+          ...(carry ? { carry: true } : {}),
+          key: receive.key,
+          ours,
+          theirs,
+          method: "merge",
+          fastForward: true,
+          dryRun: false,
+          message: `Merge branch '${branch}' of its parent repository into ${branch}`,
+          ...identity,
+          now: Math.floor(now / 1000),
+        })
+      : {
+          ok: true,
+          value: {
+            oid: theirs,
+            method: "fast-forward",
+            conflicts: [],
+            conflictsTotal: 0,
+            rewritten: [],
+            ...(carry
+              ? {
+                  pack: {
+                    ...(await context.ports.engine.adopt({
+                      ...granted,
+                      source: storageKey(parentId),
+                      from: [...borrowed],
+                      head: [theirs],
+                      have: mainTip === undefined ? [] : [mainTip],
+                      ancestor: null,
+                      key: receive.key,
+                      objects: 0,
+                      bytes: 0,
+                    })),
+                  },
+                }
+              : {}),
+          },
+        };
 
   // Judged as a push of the sync would be, when it moves the branch: the caller's role and
   // .githost/ grant; paths unknown here, so the engine reads the change (its pack, stored and not
@@ -221,7 +258,7 @@ async function mergeUpstream(
   ) {
     const judged = await PushHooksWrite.judgeWrite(access, {
       ref,
-      old: ours,
+      old: ours ?? ZERO_OID,
       new: r.value.oid,
       admin: allowed.role === "admin",
       hooksGranted: allowed.paths.hooksGranted,
@@ -310,7 +347,8 @@ function land(
   held: UpstreamReceive,
   r: Engine.Answer<EngineMerge>,
   ref: string,
-  ours: Repo.Oid,
+  /** The branch's tip as it was read; undefined: there was none. */
+  ours: Repo.Oid | undefined,
   write: Refs.Write,
   linear: boolean,
   verdict: Verdict | null,
@@ -347,10 +385,11 @@ function land(
       "protected: merge commits are not allowed (required_linear_history); rebase this branch onto its parent's instead",
       "linear history",
     );
+  const old = ours ?? ZERO_OID;
   if (out.method !== "up-to-date") {
     const [moved] = RefsOps.apply(
       access,
-      [{ name: ref, old: ours, new: out.oid, forced: false }],
+      [{ name: ref, old, new: out.oid, forced: false }],
       write,
       now,
       true,
@@ -370,7 +409,7 @@ function land(
         "push",
         ref,
       );
-    RefsOps.recordPushed(access, { ref, old: ours, new: out.oid }, write, now);
+    RefsOps.recordPushed(access, { ref, old, new: out.oid }, write, now);
   }
   const pack = out.pack;
   if (pack === undefined || pack.objects === 0) {
