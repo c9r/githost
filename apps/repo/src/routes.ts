@@ -94,8 +94,8 @@ const SERVICE_ROUTES: readonly Route[] = [
  * message type (test/alarms.test.ts), or that message would never run.
  */
 const ALARM_BUDGETS = {
-  /** Its costliest message is merge's land (9); the rest wait for the next alarm. */
-  RepoDomain: 12,
+  /** Its costliest message is a hook's comment on an issue file (15); the rest wait for the next alarm. */
+  RepoDomain: 15,
   /** Its views' deliveries (1 each). */
   TenantDomain: 4,
   /** Its outbox's sends (1 each). */
