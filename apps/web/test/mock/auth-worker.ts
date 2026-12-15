@@ -27,6 +27,8 @@ type WorkerOptions = Exclude<
 export const SESSION = mint("s", 101);
 /** builder-1's id: ada's agent, ada/builder-1. */
 export const BUILDER_ID = 2 ** 40 + 1;
+/** builder-1's seal: repo's stand-in gives it read on atlas, so pages show a read-only viewer. */
+export const AGENT_SEAL = "v2.seal.builder-1";
 /** A session as ada's agent builder-1, for what an agent viewer sees. */
 export const AGENT_SESSION = mint("s", BUILDER_ID);
 /** ada's personal token: the stand-in opens SESSION for it at POST /sessions. */
@@ -55,6 +57,8 @@ function verifiedAgent(): Credential.Verified {
   const v = verified();
   return {
     ...v,
+    // Its own seal, which the repository stand-in reads as a reader's (a read-only viewer).
+    seal: AGENT_SEAL,
     principal: {
       ...v.principal,
       accountId: BUILDER_ID,
