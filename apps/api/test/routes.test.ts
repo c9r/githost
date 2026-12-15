@@ -1716,6 +1716,7 @@ const CASES: readonly Case[] = [
     method: "GET",
     route: "/api/instance",
     name: "a stranger",
+    exact: true,
     async run() {
       const w = fakeWorld();
       await call(w, "GET", "/api/instance");
@@ -1726,6 +1727,7 @@ const CASES: readonly Case[] = [
     method: "GET",
     route: "/api/signin",
     name: "a stranger",
+    exact: true,
     async run() {
       const w = fakeWorld();
       await call(w, "GET", "/api/signin");
