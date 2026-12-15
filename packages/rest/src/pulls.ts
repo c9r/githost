@@ -46,7 +46,7 @@ import { readable as readReadable } from "@githost/repo/reads";
 import { HttpError } from "@githost/lib/http-error";
 import type { Deps } from "./deps.ts";
 import { count, flag, invalid, oneOf, text, type Body } from "./body.ts";
-import { namesOf, notFound, type Names } from "./names.ts";
+import { namesOf, notFound, repoAndMentions, type Names } from "./names.ts";
 import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
@@ -180,8 +180,10 @@ export async function openStoredPull(
     typeof body.maintainer_can_modify !== "boolean"
   )
     throw invalid("maintainer_can_modify must be a boolean");
-  const d = await repoByName(deps.directory, owner, name);
-  if (d === undefined) throw notFound();
+  const said = typeof body.body === "string" ? body.body : undefined;
+  const { repo: d, mentionsIn } = await repoAndMentions(deps, owner, name, [
+    said,
+  ]);
   const at = headOf(body.head, body.head_repo, d);
   let head: Pulls.Create["head"] = { ref: at.ref, repoId: d.id };
   if (at.owner !== undefined && at.repo !== undefined) {
@@ -201,11 +203,12 @@ export async function openStoredPull(
   }
   const stored = await openPull(deps.collab, d.id, {
     title: body.title,
-    body: typeof body.body === "string" ? body.body : undefined,
+    body: said,
     head,
     base: { ref: body.base, repoId: d.id },
     draft: body.draft,
     maintainerCanModify: body.maintainer_can_modify,
+    ...mentionsIn(said),
   });
   return { d, stored };
 }
@@ -436,8 +439,13 @@ export async function editPull(
     state: oneOf(b, "state", ["open", "closed"] as const),
     maintainerCanModify: flag(b, "maintainer_can_modify"),
   };
-  const d = await repoNamed(deps, owner, name);
-  const p = await editStored(deps.collab, d.id, number, patch);
+  const { repo: d, mentionsIn } = await repoAndMentions(deps, owner, name, [
+    patch.body,
+  ]);
+  const p = await editStored(deps.collab, d.id, number, {
+    ...patch,
+    ...mentionsIn(patch.body),
+  });
   const seen = await seenOf(deps, d, [p]);
   return pullOf(deps, d, seen, p);
 }
@@ -608,17 +616,25 @@ export async function createReview(
   const comments = (Array.isArray(raw) ? raw : []).map((c: unknown, i) =>
     lineCommentOf(c, "comments[" + String(i) + "]"),
   );
+  const body = text(b, "body");
+  const { repo: d, mentionsIn } = await repoAndMentions(deps, owner, name, [
+    body,
+    ...comments.map((c) => c.body),
+  ]);
   const review: WireReview = {
     event: oneOf(b, "event", [
       "APPROVE",
       "REQUEST_CHANGES",
       "COMMENT",
     ] as const),
-    body: text(b, "body"),
+    body,
     commitOid: text(b, "commit_id"),
-    comments: comments.length === 0 ? undefined : comments,
+    comments:
+      comments.length === 0
+        ? undefined
+        : comments.map((c) => ({ ...c, ...mentionsIn(c.body) })),
+    ...mentionsIn(body),
   };
-  const d = await repoNamed(deps, owner, name);
   const v = await submitReview(deps.collab, d.id, number, review);
   const names = await namesOf(deps, [], actorIds(v.author));
   return reviewShape(shapingOf(deps, d, names), v);
@@ -724,8 +740,13 @@ async function commentAs(
   number: number,
   comment: WireLineComment,
 ) {
-  const d = await repoNamed(deps, owner, name);
-  const m = await commentOnLine(deps.collab, d.id, number, comment);
+  const { repo: d, mentionsIn } = await repoAndMentions(deps, owner, name, [
+    comment.body,
+  ]);
+  const m = await commentOnLine(deps.collab, d.id, number, {
+    ...comment,
+    ...mentionsIn(comment.body),
+  });
   const names = await namesOf(deps, [], actorIds(m.author));
   return reviewCommentShape(shapingOf(deps, d, names), m);
 }

@@ -756,10 +756,28 @@ export const GONE_THREAD: Inbox.Thread = {
     visibility: "public",
   },
 };
+/** A message to Mona from her agent: a thread with no repository (GET /user/notices). */
+export const MESSAGE_THREAD: Inbox.Thread = {
+  ...THREAD,
+  threadId: 4,
+  repo: null,
+  subject: {
+    type: "Message",
+    title: "Done with the parser",
+    url: "/notifications",
+  },
+  reason: "message",
+  actor: { accountId: AGENT, kind: "Bot", ownerId: MONA },
+  retiredMentionId: null,
+  watch: null,
+  change: null,
+  text: "Done with the parser; the tests pass.",
+};
 const inboxThreads: readonly Inbox.Thread[] = [
   THREAD,
   WATCH_THREAD,
   GONE_THREAD,
+  MESSAGE_THREAD,
 ];
 /** The next-page cursor the fake Inbox gives a full first page. */
 export const INBOX_NEXT = "1700000000000.1";
@@ -810,9 +828,12 @@ function inboxHandler(calls: InboxCall[]): Handler {
     const key = method + " /" + (p[0] ?? "");
     if (key === "GET /threads" && p.length === 1) {
       const repoId = url.searchParams.get("repoId");
+      const place = url.searchParams.get("place");
       const page = inboxPage(
         inboxThreads.filter(
-          (t) => repoId === null || String(t.repo?.repoId) === repoId,
+          (t) =>
+            (repoId === null || String(t.repo?.repoId) === repoId) &&
+            (place === null || (place === "account") === (t.repo === null)),
         ),
         url,
         INBOX_NEXT,

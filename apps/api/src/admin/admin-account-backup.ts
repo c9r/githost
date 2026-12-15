@@ -269,4 +269,4 @@ async function patchRateLimit(
   return json({ login, rate_limit: view.caps });
 }
 
-export { getAdminAccount, getAdminPlan, patchRateLimit, putAdminPlan };
+export { getAdminAccount, getAdminPlan, idOf, patchRateLimit, putAdminPlan };

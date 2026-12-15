@@ -27,6 +27,7 @@ import {
   threads as inboxThreads,
   type Ref as InboxRef,
   type Thread,
+  type ThreadPlace,
 } from "@githost/repo/inbox";
 import type { Deps } from "./deps.ts";
 import {
@@ -42,6 +43,7 @@ import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
   listNotifications: 2,
+  listNotices: 2,
   repoNotifications: 4,
   getThread: 2,
   markThreadRead: 1,
@@ -126,11 +128,15 @@ function shapeThread(
   });
 }
 
-/** A page of the Inbox's threads, shaped. Inbox threads, then the directory batch (2). */
+/**
+ * A page of the Inbox's threads in `place`, shaped. Inbox threads, then the directory batch (2).
+ */
 async function threadPage(
   deps: Deps,
   q: NotificationsQuery,
   repoId: number | null,
+  /** Not given with a repository: its threads are in one. */
+  place: ThreadPlace | undefined,
 ): Promise<Page<NotificationThread>> {
   const ref = inboxOf(deps);
   const limit = limitOf({ limit: q.limit ?? NOTIFICATIONS_LIMIT });
@@ -141,6 +147,7 @@ async function threadPage(
     since: q.since ?? null,
     before: q.before ?? null,
     repoId,
+    place,
     cursor: cursor ?? null,
     limit,
   });
@@ -157,14 +164,28 @@ async function threadPage(
 }
 
 /**
- * `GET /notifications`: the caller's threads, newest first; unread only unless `all`. 401 for an
- * anonymous caller. Calls: Inbox threads, then the directory batch of the page's names (2).
+ * `GET /notifications`: the caller's threads in repositories, as GitHub lists them, newest first;
+ * unread only unless `all`. 401 for an anonymous caller. Calls: Inbox threads, then the directory
+ * batch of the page's names (2).
  */
 export async function listNotifications(
   deps: Deps,
   q: NotificationsQuery,
 ): Promise<Page<NotificationThread>> {
-  return threadPage(deps, q, null);
+  return threadPage(deps, q, null, "repository");
+}
+
+/**
+ * `GET /user/notices` (githost's own): the caller's threads with no repository, which GitHub's
+ * list leaves out: account notices (a plan's warnings, billing) and messages, newest first; unread
+ * only unless `all`. Each has `repository: null`, and a message its whole text. Calls: Inbox
+ * threads, then the directory batch of their people (2).
+ */
+export async function listNotices(
+  deps: Deps,
+  q: NotificationsQuery,
+): Promise<Page<NotificationThread>> {
+  return threadPage(deps, q, null, "account");
 }
 
 /**
@@ -179,7 +200,7 @@ export async function repoNotifications(
 ): Promise<Page<NotificationThread>> {
   signedIn(deps);
   const d = await readableRepo(deps, owner, name);
-  return threadPage(deps, q, d.id);
+  return threadPage(deps, q, d.id, undefined);
 }
 
 /**

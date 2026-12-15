@@ -3,3 +3,4 @@
 export * from "./inbox.ts";
 export * from "./inbox-client.ts";
 export * as Stream from "./stream/stream.ts";
+export { STATS_PURPOSE } from "./inbox-routes.ts";

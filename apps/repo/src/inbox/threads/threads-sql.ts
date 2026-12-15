@@ -296,6 +296,8 @@ function listThreads(
     where.push("t.repo_id = ?");
     args.push(q.repoId);
   }
+  if (q.place === "repository") where.push("t.repo_id IS NOT NULL");
+  if (q.place === "account") where.push("t.repo_id IS NULL");
   if (after !== null) {
     where.push("(t.updated_at < ? OR (t.updated_at = ? AND t.thread_id < ?))");
     args.push(after.updatedAt, after.updatedAt, after.threadId);

@@ -485,7 +485,9 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
 
 /** A route of the notifications area: the caller's own Inbox. */
 const notificationsRoute = (path: string): boolean =>
-  /^\/api\/v3\/(notifications|repos\/:owner\/:repo\/notifications$)/.test(path);
+  /^\/api\/v3\/(notifications|user\/notices$|repos\/:owner\/:repo\/notifications$)/.test(
+    path,
+  );
 
 const N_ = "/api/v3/notifications";
 
@@ -497,6 +499,7 @@ const NOTIFICATION_CALLS: readonly (readonly [
   unknown,
 ])[] = [
   ["GET", N_, N_ + "?all=true", undefined],
+  ["GET", "/api/v3/user/notices", "/api/v3/user/notices?all=true", undefined],
   ["GET", N_, N_ + "?wait=5", undefined],
   ["PUT", N_, N_, { last_read_at: "2026-12-15T00:00:00Z" }],
   ["GET", N_ + "/count", N_ + "/count", undefined],
@@ -1964,6 +1967,22 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/v3/admin/users/:login/notification-stats",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        "GET",
+        "/api/v3/admin/users/mona/notification-stats?hours=2",
+        { auth: "Bearer " + w.accounts.admin.token },
+      );
+      return w;
+    },
+  },
   // REST v3: each read with a person's credential on a cold seal cache (the caller's worst). The
   // fakes answer what api's own steps reach; rest's own calls are bounded by its BOUNDS (below).
   {
@@ -2706,6 +2725,7 @@ describe("each route's subrequest bound", () => {
       ["POST " + N_ + "/read"]: 3 + B.readSubject,
       ["GET " + R_ + "/notifications"]: 3 + B.repoNotifications,
       ["PUT " + R_ + "/notifications"]: 3 + B.markRepoRead,
+      ["GET /api/v3/user/notices"]: 3 + B.listNotices,
     });
   });
 

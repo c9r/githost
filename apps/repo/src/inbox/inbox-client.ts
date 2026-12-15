@@ -104,6 +104,7 @@ async function listInboxThreads(
           since: q.since,
           before: q.before,
           repoId: q.repoId,
+          place: q.place ?? null,
           cursor: q.cursor,
           limit: q.limit,
         }),
@@ -446,13 +447,22 @@ async function inboxViewing(
   await callInbox(access, ref, "POST", "/viewing", body);
 }
 
-/** `GET /stats` (the owner). */
+/**
+ * `GET /stats?hours=` (the owner, or a site administrator on api's `notification-stats` seal):
+ * the last `hours` hours that counted anything; a week when not given.
+ */
 async function inboxStats(
   access: Inbox.DomainAccess,
   ref: Inbox.Ref,
+  hours?: number,
 ): Promise<Inbox.StatsAnswer> {
   return (
-    await callInbox(access, ref, "GET", "/stats")
+    await callInbox(
+      access,
+      ref,
+      "GET",
+      "/stats" + (hours === undefined ? "" : "?hours=" + String(hours)),
+    )
   ).json<Inbox.StatsAnswer>();
 }
 
