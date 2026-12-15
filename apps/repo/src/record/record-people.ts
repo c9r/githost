@@ -1,0 +1,118 @@
+// Commit authors as accounts. A commit's email names an account on this host when it's one of the
+// addresses githost writes: `<id>+<login>@noreply.<host>` (the id is the account), `<login>@noreply.<host>`
+// (GitHub's `users.noreply.` forms too), or an agent's `<name>@agents.invalid` or
+// `<owner>/<name>@agents.invalid`. Logins without an id are resolved in one directory batch. Display
+// and notification only: anyone can write any email into a commit, so this is never used for access.
+import type * as Repo from "../repo/repo.ts";
+import * as DirectoryPort from "../repo/directory-port.ts";
+import type * as Record_ from "./record.ts";
+
+const NOREPLY = /^(?:(\d+)\+)?([^@+\s]+)@(?:users\.)?noreply\.(.+)$/;
+const AGENT =
+  /^([a-z0-9][a-z0-9-]{0,38}(?:\/[a-z0-9][a-z0-9._-]{0,38})?)@agents\.invalid$/;
+
+/** An author as git writes it. */
+interface GitAuthor {
+  readonly name: string;
+  readonly email: string;
+}
+
+type Claim =
+  | { readonly id: Repo.AccountId }
+  | { readonly login: string }
+  | null;
+
+function hostOf(origin: string): string {
+  try {
+    return new URL(origin).hostname.toLowerCase();
+  } catch {
+    return "localhost";
+  }
+}
+
+/** What an email claims on this host: an account id, a login to look up, or nothing. */
+function claimOf(email: string, host: string): Claim {
+  const e = email.trim().toLowerCase();
+  const agent = AGENT.exec(e)?.[1];
+  if (agent !== undefined) return { login: agent };
+  const m = NOREPLY.exec(e);
+  if (m === null) return null;
+  const [, id, login, at] = m;
+  if (login === undefined || at === undefined) return null;
+  if (at !== host) return null;
+  return id === undefined ? { login } : { id: Number(id) };
+}
+
+/** Authors as accounts, and the accounts @names name. */
+interface People {
+  readonly who: (a: GitAuthor) => Record_.Who;
+  /** A mentioned or assigned name's account: a bare name is the owner's agent of that name first, then the login. */
+  readonly account: (name: string) => Repo.AccountId | null;
+}
+
+/**
+ * Authors and names → accounts: the ids emails carry, then one directory batch for the logins emails
+ * and names name (with the repository's owner, read in the same batch), then, when any name is bare,
+ * one more for the owner's agents of those names. At most MAX_OWNER_NAMES names a batch; past them a
+ * name is unknown (null), never guessed. 0 to 2 subrequests.
+ */
+async function people(
+  context: Repo.Context,
+  emails: readonly string[],
+  names: readonly string[] = [],
+): Promise<People> {
+  const host = hostOf(context.env.PUBLIC_ORIGIN);
+  const claims = new Map<string, Claim>();
+  for (const e of emails) {
+    const k = e.trim().toLowerCase();
+    if (!claims.has(k)) claims.set(k, claimOf(k, host));
+  }
+  const named = [...new Set(names.map((n) => n.toLowerCase()))];
+  const logins = [
+    ...new Set([
+      ...[...claims.values()].flatMap((c) =>
+        c !== null && "login" in c ? [c.login] : [],
+      ),
+      ...named,
+    ]),
+  ].slice(0, DirectoryPort.MAX_OWNER_NAMES);
+  const first =
+    logins.length === 0
+      ? { owner: null, ids: new Map<string, number>() }
+      : await context.ports.directory.codeOwners(
+          context.entity.ownerId,
+          logins,
+        );
+  const bare = named.filter((n) => !n.includes("/"));
+  const owner = first.owner?.login.toLowerCase();
+  const agents =
+    bare.length === 0 || owner === undefined
+      ? new Map<string, number>()
+      : (
+          await context.ports.directory.codeOwners(
+            context.entity.ownerId,
+            bare
+              .map((n) => owner + "/" + n)
+              .slice(0, DirectoryPort.MAX_OWNER_NAMES),
+          )
+        ).ids;
+  return {
+    who: (a) => {
+      const c = claims.get(a.email.trim().toLowerCase()) ?? null;
+      const accountId =
+        c === null ? null : "id" in c ? c.id : (first.ids.get(c.login) ?? null);
+      return { accountId, name: a.name };
+    },
+    account: (name) => {
+      const n = name.toLowerCase();
+      if (!n.includes("/") && owner !== undefined) {
+        const agent = agents.get(owner + "/" + n);
+        if (agent !== undefined) return agent;
+      }
+      return first.ids.get(n) ?? null;
+    },
+  };
+}
+
+export type { GitAuthor, People };
+export { people, claimOf };

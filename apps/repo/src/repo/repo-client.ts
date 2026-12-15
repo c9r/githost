@@ -43,8 +43,24 @@ async function restoreRepo(
   return (await callRepo(access, repoId, "POST", "/restore")).json<Repo.Val>();
 }
 
+/**
+ * `POST /transfer`: a new owner (a front's admin transfer, or auth's `retire` hand-back to an agent's
+ * owner). Applied only while the owner is still `from` and `generation` is newer, so a repeat is a
+ * no-op answered with the row as it stands. One subrequest.
+ */
+async function transferRepo(
+  access: CollabAccess,
+  repoId: number,
+  transfer: Repo.Transfer,
+): Promise<Repo.Val> {
+  return (
+    await callRepo(access, repoId, "POST", "/transfer", transfer)
+  ).json<Repo.Val>();
+}
+
 export {
   getRepo as get,
+  transferRepo as transfer,
   editRepo as edit,
   deleteRepo as remove,
   restoreRepo as restore,

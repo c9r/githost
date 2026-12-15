@@ -159,7 +159,8 @@ async function decide(c: Case): Promise<Outcome> {
           release: async () => {},
           codeOwners: async () => ({ owner: null, ids: new Map() }),
           logins: async () => new Map(),
-          move: async () => {},
+          move: async () => "moved" as const,
+          takenNames: async () => new Set<string>(),
           rename: () => Promise.resolve("renamed" as const),
         },
       };
@@ -595,7 +596,8 @@ describe("can: path grants", () => {
             release: async () => {},
             codeOwners: async () => ({ owner: null, ids: new Map() }),
             logins: async () => new Map(),
-            move: async () => {},
+            move: async () => "moved" as const,
+            takenNames: async () => new Set<string>(),
             rename: () => Promise.resolve("renamed" as const),
           },
         });

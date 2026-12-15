@@ -358,7 +358,17 @@ const TENANT_FIXTURES = {
     caller: { kind: "seal", as: "person" },
     body: null,
     status: 200,
-    answer: { agents: [{ agentId: ACCOUNTS.agent, events: 0, lastAt: null }] },
+    answer: {
+      agents: [
+        {
+          agentId: ACCOUNTS.agent,
+          events: 0,
+          lastAt: null,
+          lastPushAt: null,
+          repos: 0,
+        },
+      ],
+    },
     match: ["agents"],
   } satisfies Fixture<null, Feed.AgentsAnswer>,
   aMemberReadsOpenReviews: {

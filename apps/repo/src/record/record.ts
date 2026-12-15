@@ -1,0 +1,258 @@
+// The record aspect's types: the repository's Markdown record as githost reads it (projects with
+// their status and plan files, issue files with their comment files, decision files), indexed from
+// git by the engine's record pass and kept in this Domain's SQL. The files are the truth; the
+// index is derived and rebuilt from git when it's lost. Principals are account ids: a commit's
+// author is the account its email names on this host, or null (its name is still shown).
+import type * as Repo from "../repo/repo.ts";
+
+/** Front matter as the index reads it: top-level strings and lists. */
+type Front = Readonly<Record<string, string | readonly string[]>>;
+
+/** A commit's author: the account its email names here (null when none), and its git name. */
+interface RecordWho {
+  readonly accountId: Repo.AccountId | null;
+  readonly name: string;
+}
+
+/** A commit: sha, subject, time (ms; git's are whole seconds) and author. */
+interface RecordCommit {
+  readonly sha: string;
+  readonly subject: string;
+  readonly at: number;
+  readonly author: RecordWho;
+  readonly merge?: true;
+}
+
+/** A commit as a file's row keeps it: which, when, by whom. */
+interface Signed {
+  readonly sha: string;
+  readonly at: number;
+  readonly author: RecordWho;
+}
+
+/** An activity row: a commit, its branch, and the deepest project holding its work. */
+interface Activity extends RecordCommit {
+  readonly branch: string;
+  readonly project: string;
+}
+
+/** A status document: its markdown (at most 16 KiB), rendered, and its last change. */
+interface Doc {
+  readonly path: string;
+  readonly branch: string;
+  readonly markdown: string | null;
+  readonly html: string | null;
+  readonly truncated: boolean;
+  readonly tooLarge: number | null;
+  readonly last: RecordCommit | null;
+}
+
+/** A project's branch (`project/{name}`) against the default branch. */
+interface ProjectBranch {
+  readonly name: string;
+  readonly sha: string;
+  readonly ahead: number;
+  readonly behind: number;
+  readonly capped: boolean;
+  readonly last: RecordCommit;
+  readonly statusLine: string | null;
+}
+
+/** A project: a directory holding a status or plan file; the root is "", its parent null. */
+interface Project {
+  readonly path: string;
+  readonly name: string;
+  readonly parent: string | null;
+  readonly statusPath: string | null;
+  readonly statusLine: string | null;
+  readonly plan: { readonly path: string; readonly heading: string } | null;
+  readonly last: RecordCommit | null;
+  readonly authors: readonly RecordWho[];
+  readonly branch: ProjectBranch | null;
+}
+
+/** A branch of the repository against the default branch (the root page only). */
+interface Branch {
+  readonly name: string;
+  readonly sha: string;
+  readonly ahead: number;
+  readonly behind: number;
+  readonly capped: boolean;
+  readonly last: RecordCommit;
+}
+
+/** A line under a "For you" heading in a status or plan file. */
+interface ForYou {
+  readonly path: string;
+  readonly branch: string;
+  readonly project: string | null;
+  readonly line: number;
+  readonly text: string;
+  readonly last: RecordCommit | null;
+}
+
+/** What one pass stores whole (record_summary.body). */
+interface Stored {
+  readonly ref: string | null;
+  readonly builtFrom: string | null;
+  readonly configError: string | null;
+  readonly configWarnings: readonly string[];
+  readonly status: Doc | null;
+  readonly plan: { readonly path: string; readonly heading: string } | null;
+  readonly projectsTruncated: boolean;
+  readonly notes: readonly {
+    readonly path: string;
+    readonly project: string | null;
+    readonly heading: string;
+    readonly last: RecordCommit;
+  }[];
+  readonly branches: readonly Branch[];
+  readonly branchesTotal: number;
+  readonly activity: readonly Activity[];
+  readonly forYou: readonly ForYou[];
+}
+
+/**
+ * GET /record (?project=): the root's page, or one project's. `pending` until the first pass is
+ * stored. A project page carries its own status document and activity, and its sub-projects.
+ */
+interface Summary extends Stored {
+  readonly pending: boolean;
+  readonly computedAt: number | null;
+  readonly project: Project | null;
+  readonly projects: readonly Project[];
+  readonly projectsTotal: number;
+  readonly projectActivity: readonly Activity[];
+}
+
+type FileKind =
+  | "issue"
+  | "comment"
+  | "decision"
+  | "issue_readme"
+  | "decision_readme"
+  | "issue_schema";
+
+/**
+ * An index file. `added` is the commit that added it and `changed` the newest that changed it,
+ * null where the engine's walks didn't reach them (unknown, never guessed); `edited` is whether
+ * they're different commits. An issue has its `number` (the repository's one sequence), a comment
+ * its `id` and its `issue` file's path.
+ */
+interface RecordFile {
+  readonly path: string;
+  readonly project: string;
+  readonly kind: FileKind;
+  readonly number: number | null;
+  readonly id: number | null;
+  readonly issue: string | null;
+  readonly title: string;
+  readonly front: Front;
+  readonly state: string | null;
+  readonly branch: string | null;
+  readonly diverged: boolean;
+  readonly added: Signed | null;
+  readonly changed: Signed | null;
+  readonly edited: boolean;
+}
+
+/** A file with its body (the text after the front matter; cut at 16 KiB, `bodyTruncated`). */
+interface RecordFileFull extends RecordFile {
+  readonly body: string;
+  readonly bodyTruncated: boolean;
+}
+
+/** A decision file's own facts: who decided (the commit that set `decided:`), asked, gave feedback. */
+interface DecisionFacts {
+  readonly oid: string | null;
+  readonly decided: Signed | null;
+  readonly known: boolean;
+  readonly feedback: Signed | null;
+}
+
+/** One commit in an issue file's history: what it changed of state, assignees, labels and rank. */
+interface HistoryEntry {
+  readonly sha: string;
+  readonly at: number;
+  readonly author: RecordWho;
+  readonly changed: Readonly<
+    Record<
+      string,
+      {
+        readonly old: string | readonly string[] | null;
+        readonly new: string | readonly string[] | null;
+      }
+    >
+  >;
+  readonly body: boolean;
+  readonly comments: readonly string[];
+  readonly created: boolean;
+}
+
+/** GET /record/file?path=: a file, and for an issue its comments (oldest first) and history. */
+interface Conversation {
+  readonly file: RecordFileFull;
+  readonly decision: DecisionFacts | null;
+  readonly comments: readonly RecordFileFull[];
+  readonly commentsMore: boolean;
+  readonly history: readonly HistoryEntry[];
+}
+
+/** GET /record/files: index files of one kind under `project` (and below), by path after `after`. */
+interface FilesQuery {
+  readonly kind: "issue" | "decision";
+  readonly project: string;
+  readonly state: string | null;
+  readonly after: string;
+  readonly limit: number;
+}
+
+interface FilesPage {
+  readonly items: readonly RecordFile[];
+  readonly next: string | null;
+}
+
+/** Projects a page lists, at most; comments a conversation reads, at most; files a page lists. */
+const PAGE_PROJECTS = 100;
+const PAGE_COMMENTS = 100;
+const PAGE_FILES = 100;
+/** History kept per issue file. */
+const HISTORY_KEEP = 50;
+/** Branch tips one pass reads, at most (record.rs MAX_TIPS). */
+const MAX_TIPS = 10_000;
+/** A ref update's compute waits this long, so a burst of pushes is one pass. */
+const COMPUTE_DELAY_MS = 1_500;
+/** Comment files' ids start above this (far above the database's). */
+const COMMENT_ID_BASE = 1_500_000_000;
+
+export type {
+  Front,
+  RecordWho as Who,
+  RecordCommit as Commit,
+  Signed,
+  Activity,
+  Doc,
+  Project,
+  ProjectBranch,
+  Branch,
+  ForYou,
+  Stored,
+  Summary,
+  FileKind,
+  RecordFile as File,
+  RecordFileFull as FileFull,
+  DecisionFacts,
+  HistoryEntry,
+  Conversation,
+  FilesQuery,
+  FilesPage,
+};
+export {
+  PAGE_PROJECTS,
+  PAGE_COMMENTS,
+  PAGE_FILES,
+  HISTORY_KEEP,
+  MAX_TIPS,
+  COMPUTE_DELAY_MS,
+  COMMENT_ID_BASE,
+};

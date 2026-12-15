@@ -98,9 +98,10 @@ const REPO_ROUTES: readonly Route[] = [
       service(["api", "mcp", "web"], "transfer"),
       service(["auth"], "retire"),
     ],
-    subrequests: 1,
+    subrequests: 6,
     summary:
-      "Transfer to a new owner, after the front authorized it at both ends (or auth's retire hand-back). Reserves at the new payer when it changes; a stale generation is a no-op.",
+      "Transfer to a new owner, after the front authorized it at both ends (or auth's retire hand-back). Reserves at the new payer when it changes, then moves the directory row: 409 when the new owner has a repository by this name or isn't a live account. " +
+      "A retire hand-back that collides is renamed `<name>-<agent>` (then -2 to -10) first: 4 more directory calls. A stale generation is a no-op.",
   },
   // events
   {
