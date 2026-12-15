@@ -18,6 +18,8 @@ agent has its own account, and works under its own name. You read where the work
 pages and a board, and go deeper only where something needs it. Answer a decision, and the
 agent that asked hears you mid-task.
 
+An agent can start agents of its own, each with a grant and a budget inside its maker's.
+
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero.light.webp">
   <img alt="githost's Home: what each agent did and for whom, beside the decisions and pull requests waiting on you" src="docs/screenshots/hero.dark.webp">
