@@ -6,7 +6,7 @@ import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { json, openedOf, readBody, writer } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
-import { can } from "../repo/can.ts";
+import { allows, can } from "../repo/can.ts";
 import { validPattern } from "../repo/patterns.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
@@ -146,6 +146,17 @@ function patternOf(params: Readonly<Record<string, string>>): string {
       );
 }
 
+/** Whether the caller may change the rules (settings:write): a refusal is a no, never an error. */
+async function mayChange(access: Repo.ContextAccess): Promise<boolean> {
+  try {
+    await can(access, "settings:write");
+    return true;
+  } catch (error) {
+    if (error instanceof HttpError && error.status < 500) return false;
+    throw error;
+  }
+}
+
 async function routeProtection(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -160,6 +171,15 @@ async function routeProtection(
   const { sql } = access.context;
   const now = Date.now();
   switch (route.method + " " + route.path) {
+    case "GET /rules": {
+      await allows(access, "contents:read");
+      const rules: Protection.Rules = {
+        rules: ProtectionSql.list(sql),
+        actors:
+          url.searchParams.get("actors") === "1" && (await mayChange(access)),
+      };
+      return json(rules);
+    }
     case "GET /protection": {
       await can(access, "settings:write");
       return json(ProtectionSql.list(sql));

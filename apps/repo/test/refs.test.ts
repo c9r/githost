@@ -16,6 +16,9 @@ import type * as Refs from "../src/refs/refs.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import type { HooksService } from "@githost/hooks/client";
+import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
+import { engineHooks, type EngineCall } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 
@@ -48,6 +51,8 @@ async function owner(): Promise<Record<string, string>> {
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const C = "c".repeat(40);
+const D = "d".repeat(40);
+const E = "e".repeat(40);
 
 /** A push's provenance, as the receive path records it. */
 const pushBy = (
@@ -621,9 +626,17 @@ describe("refs", () => {
 
   it("restores a kept tip as a push of it would: to its ref, or a new one, keeping what it replaces", async () => {
     const stub = await fresh("refs-restore", "public");
+    const engineCalls: EngineCall[] = [];
     await runInDurableObject(
       stub,
-      (_instance: RepoDomain, state: DurableObjectState) => {
+      (instance: RepoDomain, state: DurableObjectState) => {
+        // The default branch's restore is judged by the push hooks: the engine reads its changes.
+        instance.ports = {
+          ...instance.portsOf(),
+          engine: engineHooks(engineCalls),
+        };
+        // Construction built the context with the Worker's ports: the next call builds it anew.
+        instance.context = undefined;
         const sql = state.storage.sql;
         const by = pushBy(7, 11);
         RefsSql.apply(
@@ -804,9 +817,15 @@ describe("refs", () => {
     });
     expect((await remove("refs/heads/a..b", await owner())).status).toBe(422);
     expect((await remove("refs/heads/main", await owner())).status).toBe(422);
-    // Protection's allow_deletions off: refused as the push would be.
-    expect((await remove("refs/heads/guarded", await owner())).status).toBe(
-      403,
+    // Protection's allow_deletions off: refused as the push would be, in GitHub's words.
+    const guarded = await remove("refs/heads/guarded", await owner());
+    expect(guarded.status).toBe(422);
+    expect((await guarded.json<{ message: string }>()).message).toMatch(
+      /^Cannot delete this protected branch: /,
+    );
+    // Only a branch or a tag: another ref doesn't exist to this route.
+    expect((await remove("refs/notes/commits", await owner())).status).toBe(
+      422,
     );
     const log = await (
       await stub.fetch("https://repo/log?ref=refs/heads/topic&limit=1")
@@ -818,12 +837,160 @@ describe("refs", () => {
       by: { accountId: 11, ownerId: null },
       kept: true,
     });
+    // Its seq under another ref's name isn't it: 404, as main answered.
+    const misnamed = await stub.fetch(
+      `https://repo/refs/kept/${String(answer.kept)}/restore`,
+      {
+        method: "POST",
+        headers: await owner(),
+        body: JSON.stringify({
+          name:
+            "refs/archive/heads/other/20990101T000000Z-" + String(answer.kept),
+        }),
+      },
+    );
+    expect(misnamed.status).toBe(404);
     // Kept, so a restore undoes it.
     const back = await stub.fetch(
       `https://repo/refs/kept/${String(answer.kept)}/restore`,
       { method: "POST", headers: await owner(), body: "{}" },
     );
     expect(await back.json()).toEqual({ ref: "refs/heads/topic", oid: B });
+  });
+
+  it("judges a deletion and a restore by the push hooks, as git's push of them", async () => {
+    const stub = await fresh("refs-hooks", "public");
+    const engineCalls: EngineCall[] = [];
+    const asked: string[] = [];
+    // A hook on every ref that refuses whatever it's asked.
+    const leaf: HooksService = {
+      fetch: async (url) => {
+        asked.push(new URL(url).pathname);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ran: true,
+            ms: 1,
+            result: ["refs/heads/topic", "refs/heads/old"].map((ref) => ({
+              ref,
+              verdict: { refuse: "frozen", by: "freeze" },
+              runs: [
+                { hook: "freeze", outcome: "refuse", message: null, ms: 1 },
+              ],
+              logs: [],
+            })),
+          }),
+        };
+      },
+    };
+    await runInDurableObject(
+      stub,
+      (instance: RepoDomain, state: DurableObjectState) => {
+        instance.ports = {
+          ...instance.portsOf(),
+          engine: engineHooks(engineCalls),
+          hooks: leaf,
+        };
+        // Construction built the context with the Worker's ports: the next call builds it anew.
+        instance.context = undefined;
+        const sql = state.storage.sql;
+        const by = pushBy(7, 11);
+        RefsSql.apply(
+          sql,
+          [{ name: "refs/heads/main", old: ZERO_OID, new: A }],
+          by,
+          1,
+          true,
+        );
+        RefsSql.apply(
+          sql,
+          [{ name: "refs/heads/topic", old: ZERO_OID, new: B }],
+          by,
+          1,
+          true,
+        );
+        RefsSql.apply(
+          sql,
+          [{ name: "refs/heads/old", old: ZERO_OID, new: C }],
+          by,
+          1,
+          true,
+        );
+        RefsSql.apply(
+          sql,
+          [{ name: "refs/heads/old", old: C, new: ZERO_OID }],
+          by,
+          2,
+          true,
+        );
+        PushHooksSql.writeRegistration(
+          sql,
+          {
+            ref: "refs/heads/main",
+            registration: {
+              tree: D,
+              bundle: E,
+              hooks: [
+                {
+                  module: "register.ts",
+                  name: "freeze",
+                  event: "push",
+                  ref: null,
+                  // No path filter: every update to any ref, a deletion's too.
+                  paths: null,
+                  content: false,
+                  partial: false,
+                  catches: false,
+                },
+              ],
+              builtins: { "keep-comments": null },
+            },
+            code: "export default 1;",
+          },
+          "octo",
+          1,
+        );
+      },
+    );
+    const deleted = await stub.fetch(
+      "https://repo/refs?ref=" + encodeURIComponent("refs/heads/topic"),
+      { method: "DELETE", headers: await owner() },
+    );
+    expect(deleted.status).toBe(422);
+    expect((await deleted.json<{ message: string }>()).message).toContain(
+      "frozen",
+    );
+    const kept = await (
+      await stub.fetch("https://repo/refs/kept?deleted=1", {
+        headers: await owner(),
+      })
+    ).json<KeptPage>();
+    const restored = await stub.fetch(
+      `https://repo/refs/kept/${String(kept.items[0]?.seq)}/restore`,
+      { method: "POST", headers: await owner(), body: "{}" },
+    );
+    expect(restored.status).toBe(422);
+    expect((await restored.json<{ message: string }>()).message).toContain(
+      "frozen",
+    );
+    // Nothing moved, and each refusal's run is recorded.
+    const state = await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, s: DurableObjectState) => ({
+        topic: RefsSql.select(s.storage.sql, "refs/heads/topic")?.oid,
+        old: RefsSql.select(s.storage.sql, "refs/heads/old")?.oid,
+        runs: PushHooksSql.selectRuns(s.storage.sql, 10, null).map(
+          (r) => r.outcome,
+        ),
+      }),
+    );
+    expect(state).toEqual({
+      topic: B,
+      old: undefined,
+      runs: ["refuse", "refuse"],
+    });
+    expect(asked).toEqual(["/push", "/push"]);
   });
 
   it("refuses a restore over a protected branch that doesn't allow force pushes", async () => {
@@ -860,6 +1027,27 @@ describe("refs", () => {
     expect(refused.status).toBe(403);
     const body = await refused.json<{ message: string }>();
     expect(body.message).toContain("force pushes are not allowed");
+    // The branch list says main is protected, and filters by it.
+    const list = async (q: string): Promise<unknown> =>
+      (
+        await stub.fetch("https://repo/refs/branches" + q, {
+          headers: await owner(),
+        })
+      ).json();
+    expect(await list("?protected=true")).toEqual({
+      items: [{ name: "main", oid: B, protected: true }],
+      total: 1,
+    });
+    expect(await list("?protected=false")).toEqual({ items: [], total: 0 });
+    expect(await list("?name=main")).toEqual({
+      name: "main",
+      oid: B,
+      protected: true,
+    });
+    const none = await stub.fetch("https://repo/refs/branches?name=gone", {
+      headers: await owner(),
+    });
+    expect(none.status).toBe(404);
   });
 
   it("takes a front's collab claim on the caller's seal, deciding as that caller", async () => {
