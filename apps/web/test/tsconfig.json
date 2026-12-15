@@ -8,7 +8,7 @@
     "lib": ["es2024"],
     "module": "preserve",
     "moduleResolution": "bundler",
-    "types": ["node"],
+    "types": ["node", "astro/client"],
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
