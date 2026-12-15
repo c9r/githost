@@ -34,6 +34,8 @@ export interface Config {
    * settings"): PLANS, CI_MAX_INFLIGHT_DISPATCHES, ENGINE_IDLE_MS and the like. Never a secret.
    */
   vars?: Record<string, string>;
+  /** Push hooks (docs/selfhost/deploy.md): on unless false; off, the Worker Loader isn't bound. */
+  hooks?: boolean;
   [other: string]: unknown;
 }
 
