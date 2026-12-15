@@ -1,6 +1,7 @@
 // mcp's service scope (backend-service): every public route is here, since none enters a Domain by
 // its path; /mcp reaches SessionDomain through its client. routes.ts MCP_ROUTES lists them, with
 // what each accepts and its bound.
+import { boundedBindings } from "./transport/bounded.ts";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
@@ -75,7 +76,13 @@ async function handleMcpRequest(
 ): Promise<Response> {
   const url = new URL(request.url);
   try {
-    return await routeMcpService({ env, url, path: url.pathname, request });
+    // Every answer a tool reads from another Domain is capped at 8 MiB (bounded.ts).
+    return await routeMcpService({
+      env: boundedBindings(env),
+      url,
+      path: url.pathname,
+      request,
+    });
   } catch (error) {
     if (!(error instanceof HttpError) || error.status === 500)
       console.error(error);

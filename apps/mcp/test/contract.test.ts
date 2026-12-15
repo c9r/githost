@@ -37,7 +37,7 @@ const REPLAYS: readonly Replay[] = [
     tool: "notifications",
     args: {},
     purpose: "inbox",
-    result: { threads: thread, next: false },
+    result: { threads: thread, next: null },
   },
   {
     f: INBOX_FIXTURES.theAgentAcksATakenDelivery,
