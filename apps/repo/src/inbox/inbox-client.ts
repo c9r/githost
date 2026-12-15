@@ -425,7 +425,20 @@ async function messageInbox(
   ).json<Inbox.MessageAnswer>();
 }
 
+/** `POST /marks/:thing` (the owner): move a read marker, answering where it stood. */
+async function markInbox(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  thing: string,
+  body: Inbox.MarkBody,
+): Promise<Inbox.MarkAnswer> {
+  return (
+    await callInbox(access, ref, "POST", "/marks/" + seg(thing), body)
+  ).json<Inbox.MarkAnswer>();
+}
+
 export {
+  markInbox as mark,
   messageInbox as message,
   ackInboxDelivery as ack,
   countInboxUnread as count,
