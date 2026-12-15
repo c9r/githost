@@ -298,6 +298,23 @@ async function cancelRun(
   ).json<Ci.RunVal>();
 }
 
+/** `POST /ci/runs/:id/approve`: a fork's run waiting for approval starts its next attempt. */
+async function approveRun(
+  access: CollabAccess,
+  repoId: number,
+  runId: number,
+): Promise<Ci.Rerun> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      "/ci/runs/" + seg(runId) + "/approve",
+      {},
+    )
+  ).json<Ci.Rerun>();
+}
+
 /** `GET /ci/jobs/:id`: one workflow job. */
 async function getJob(
   access: CollabAccess,
@@ -377,6 +394,7 @@ interface JobListParams extends Repo.PageParams {
 
 export type { CheckListParams, JobListParams, RerunWhich };
 export {
+  approveRun,
   jobLog,
   logStored,
   logUpload,
