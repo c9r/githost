@@ -2331,7 +2331,6 @@ export {
   selectLastCommentAt,
   selectAuthorHistory,
   selectCommenters,
-  noReactions,
   selectReactionCounts,
   selectReactions,
   insertReaction,
