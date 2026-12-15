@@ -58,7 +58,7 @@ interface Props {
   within?: string | null;
   /** What the empty sheet says before a query. */
   start: { title: string; text: string };
-  /** This type can't be searched yet: the sheet says `start` whatever the query, and shows no results. */
+  /** This type can't be searched yet: the sheet says `start` whatever the query, shows no results, and the form offers no hint. */
   unavailable?: boolean;
   /** The field's visible label. */
   label: string;
@@ -102,12 +102,13 @@ const many = !within || /(^|\s)repo:/.test(q);
     <div class="sr-row">
       <span class="sr-field">
         <Icon name="search" />
-        <input id="q" type="search" name="q" value={q} aria-describedby="q-hint" autofocus={!q} placeholder={K.placeholder} />
+        <input id="q" type="search" name="q" value={q} aria-describedby={unavailable ? undefined : "q-hint"} autofocus={!q} placeholder={K.placeholder} />
       </span>
       {Object.entries({ type, ...hidden }).map(([k, v]) => <input type="hidden" name={k} value={v} />)}
       <Button variant="primary" type="submit" size="lg">Search</Button>
     </div>
-    <p id="q-hint" class="sr-hint">{K.hint}</p>
+    {/* No hint for a search that isn't served: its qualifiers would do nothing. */}
+    {!unavailable && <p id="q-hint" class="sr-hint">{K.hint}</p>}
     <slot name="scope" />
   </form>
 
@@ -154,6 +155,7 @@ const many = !within || /(^|\s)repo:/.test(q);
         <Icon name="search" size={24} />
         <p class="sr-start-h">{start.title}</p>
         <p class="sr-start-t">{start.text}</p>
+        <slot name="start" />
       </div>
     )}
 

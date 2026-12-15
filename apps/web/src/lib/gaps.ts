@@ -89,7 +89,7 @@ export const GAPS = {
     missing:
       "repository search's relevance order, total count, and the in:name, pushed: and org: qualifiers",
     meanwhile:
-      "results in the merged reads' order with Newest and Older, no count, and a hint without qualifiers",
+      "results in the merged reads' order with Newest and Older, no count, and a hint and start text that name only names, without qualifiers",
     closes: "plat-fetch (@githost/rest searchRepositories over /reads/search)",
   },
   "pull-checks": {
@@ -97,7 +97,14 @@ export const GAPS = {
       "each listed pull request's failing required checks, across repositories",
     meanwhile:
       "a pull request on Pull requests never reads as waiting on its author for a failing check",
-    closes: "plat-actors (checks on the merged reviews, or CI's commit states for a page of heads)",
+    closes:
+      "plat-actors (checks on the merged reviews, or CI's commit states for a page of heads)",
+  },
+  "recent-repos": {
+    missing: "the viewer's repositories, most recently updated first",
+    meanwhile:
+      "Search's links to your recent repositories pick from the first 100 you read, by id",
+    closes: "plat-git (a sort on /reads/repos)",
   },
 } as const satisfies Record<
   string,
