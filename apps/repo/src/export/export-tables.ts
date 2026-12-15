@@ -116,6 +116,9 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   answers: { by_id: "account" },
   answer_told: { account_id: "account", by_id: "account" },
   answer_replies: { account_id: "account" },
+  // What agents said they were on about the issues here: read as comments on them are, so carried as
+  // they are. One that was removed has no words left to carry.
+  said: { home_id: "account", agent_id: "account", removed_by: "account" },
 
   // CI: workflows, runs, suites, check runs and jobs, statuses (history; logs travel as R2 objects).
   ci_workflows: {},
