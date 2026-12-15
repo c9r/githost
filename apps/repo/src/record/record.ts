@@ -368,7 +368,6 @@ interface ColumnsWritten {
 /** Issues one column rename moves, at most: one commit, one engine read with the schema file. */
 const COLUMN_MOVES = 50;
 
-/** A board's query as applied: what didn't parse, keys no card has, and how many matched of how many read. */
 /** A card in a board's list layout (`?layout=list`): one flat list, dated first. */
 interface ListCard {
   readonly path: string;
@@ -398,7 +397,11 @@ interface ListCard {
   };
   readonly assignees: readonly string[];
   readonly labels: readonly string[];
-  /** Whether the viewer can change its dates here (on the default branch, with contents:write). */
+  /**
+   * Whether the page offers to change its dates: the viewer has contents:write on the default
+   * branch and the card is on it. A hint, not a promise: a path grant, a diverged file or an index
+   * still catching up can still refuse the write itself, which says why.
+   */
   readonly movable: boolean;
 }
 
@@ -422,9 +425,11 @@ interface BoardList {
   readonly next: string | null;
   /** The query as applied; its text is "" without one. */
   readonly query: BoardQuery;
+  /** The project has more than BOARD_SCAN issue files: the list holds only the first BOARD_SCAN by path, so later ones are missing. */
   readonly truncated: boolean;
 }
 
+/** A board's query as applied: what didn't parse, keys no card has, and how many matched of how many read. */
 interface BoardQuery {
   readonly text: string;
   /** Malformed tokens, with their places in `text`: the rest of the query still applied. */

@@ -3,6 +3,7 @@
 // list of the dated cards by where they begin (start, else due), then due, then path, and with include=undated the open cards
 // with neither date after them. Children are counted among the files read.
 import type { SqlStorage } from "@cloudflare/workers-types";
+import { HttpError } from "@githost/lib/http-error";
 import * as ViewQuery from "@githost/lib/view-query";
 import * as RecordBoard from "./record-board.ts";
 import * as RecordSchema from "./record-schema.ts";
@@ -66,9 +67,9 @@ function cursorOf(p: Place): string {
   return JSON.stringify(p);
 }
 
-/** A cursor read back; null when it isn't one (the first page then). */
+/** A cursor read back: null for the first page; a 422 when it isn't one a page gave. */
 function placeOf(cursor: string | null): Place | null {
-  if (cursor === null) return null;
+  if (cursor === null || cursor === "") return null;
   try {
     const v: unknown = JSON.parse(cursor);
     if (
@@ -79,9 +80,13 @@ function placeOf(cursor: string | null): Place | null {
     )
       return [v[0], String(v[1]), String(v[2]), String(v[3])];
   } catch {
-    // Not JSON: no cursor.
+    // Not JSON: refused below.
   }
-  return null;
+  throw new HttpError({
+    status: 422,
+    type: "validation",
+    message: "after: not a cursor a page gave (its next)",
+  });
 }
 
 /**

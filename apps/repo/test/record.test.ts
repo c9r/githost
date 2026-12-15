@@ -13,6 +13,7 @@ import type {
   Granted,
 } from "@githost/engine/contract";
 import { applyAspectMigrations } from "@githost/lib/migrate";
+import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
 import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
@@ -1093,6 +1094,14 @@ describe("record: the board, similar issues, and decision files", () => {
           q: "during:2026-12-01..2026-12-31",
           undated: true,
         }),
+        badAfter: (() => {
+          try {
+            RecordOps.list(access, "", now, { ...ask, after: "page-2" });
+            return 200;
+          } catch (e) {
+            return e instanceof HttpError ? e.status : 500;
+          }
+        })(),
         reader: RecordOps.list(access, "", now, {
           ...ask,
           q: "label:none",
@@ -1148,6 +1157,7 @@ describe("record: the board, similar issues, and decision files", () => {
       matched: 4,
       read: Record_.LIST_CARDS + 6,
     });
+    expect(out.badAfter).toBe(422);
     expect(out.reader.cards).toEqual([]);
     expect(out.reader.schema).toMatchObject({ start: "start", due: "due" });
   });
