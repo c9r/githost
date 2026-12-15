@@ -312,8 +312,8 @@ export interface Commit {
   author: Signature;
   committer: Signature;
   message: string;
-  /** The push that brought it in: who, when the host recorded it, and the ref it updated. */
-  pushedBy: { agent: string; at: number; ref?: string | null } | null;
+  /** The push that brought it in: who, and when the host recorded it. */
+  pushedBy: { agent: string; at: number } | null;
   /** Who pushed it, for whom, and the sessions behind it (docs/api/record.md "Provenance"), where the API joins it. */
   provenance?: CommitProvenance | undefined;
 }

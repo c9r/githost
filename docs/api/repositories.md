@@ -238,10 +238,10 @@ the internal ref unchanged). Page with
 Commit history from `ref` (default: the default branch), first-parent-agnostic, newest first
 by commit time. `after` continues a page from the last oid returned (exclusive).
 `[{"oid", "parents": [oid], "author": {"name", "email", "at"}, "committer": {…},
-"message", "pushedBy": {"agent", "at", "seq", "ref"}|null}]`. `pushedBy` is the push or merge
-that brought the commit into the repository, recorded for every commit in each accepted pack, not
-only the tips. `seq` is that push's entry in the ref log and `ref` the ref it updated, both null
-for a push that opened a review. `pushedBy.at` is when the host recorded the push: a history
+"message", "pushedBy": {"agent", "at", "seq"}|null}]`. `pushedBy` is the push or merge that
+brought the commit into the repository, recorded for every commit in each accepted pack, not
+only the tips. `seq` is that push's entry in the ref log, or null for a push that opened a
+review. `pushedBy.at` is when the host recorded the push: a history
 pushed at once shares it, so it says nothing about when the commit was made, which is the
 committer date (what the code pages show). Commits from before this was recorded fall back to the first ref update to them. A
 request reads at most 100,000 commits (what `after` skips included) in at most 10 s: past

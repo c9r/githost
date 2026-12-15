@@ -27,7 +27,6 @@ const row = (i: number): ProvRow => ({
   origin: null,
   at: 0,
   seq: i,
-  ref: "refs/heads/main",
   chain: null,
 });
 

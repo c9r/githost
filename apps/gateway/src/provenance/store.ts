@@ -37,8 +37,6 @@ export type ProvRow = {
   origin: string | null;
   at: number;
   seq: number | null;
-  /** The ref the push updated (its ref-log row's), or null for a push that opened a review. */
-  ref: string | null;
   /** V2: the agent's chain as stored (JSON [{id, login, type}]), or null. */
   chain: string | null;
 };
@@ -284,13 +282,13 @@ export function provenanceRows(
     const r =
       sql
         .exec<ProvRow>(
-          "SELECT agent, agent_id, coalesce(kind, 'agent') AS kind, owner, owner_id, session, session_via, origin, at, seq, (SELECT ref FROM ref_log WHERE ref_log.seq = commit_pushes.seq) AS ref, chain FROM commit_pushes WHERE oid = ?",
+          "SELECT agent, agent_id, coalesce(kind, 'agent') AS kind, owner, owner_id, session, session_via, origin, at, seq, chain FROM commit_pushes WHERE oid = ?",
           oid,
         )
         .toArray()[0] ??
       sql
         .exec<ProvRow>(
-          "SELECT agent, agent_id, kind, owner, owner_id, session, CASE WHEN session IS NULL THEN NULL ELSE 'push' END AS session_via, NULL AS origin, at, seq, ref, chain FROM ref_log WHERE new = ? ORDER BY seq LIMIT 1",
+          "SELECT agent, agent_id, kind, owner, owner_id, session, CASE WHEN session IS NULL THEN NULL ELSE 'push' END AS session_via, NULL AS origin, at, seq, chain FROM ref_log WHERE new = ? ORDER BY seq LIMIT 1",
           oid,
         )
         .toArray()[0];
