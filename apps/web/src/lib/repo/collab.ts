@@ -814,10 +814,7 @@ const NO_REACTIONS: Reactions = {
   eyes: 0,
 };
 
-/**
- * The viewer's pending review as the diff draws it. Its comments have no ids yet
- * (pending-comments): each gets a negative one, unique on the page, that no write accepts.
- */
+/** The viewer's pending review as the diff draws it: each draft comment by its id, to edit or delete. */
 export function pendingOf(
   p: Pulls.PendingReviewVal,
   who: People,
@@ -833,8 +830,8 @@ export function pendingOf(
       body: r.body === "" ? null : r.body,
       commit_id: r.commitOid,
     },
-    comments: p.comments.map((c, i) => ({
-      id: -(i + 1),
+    comments: p.comments.map((c) => ({
+      id: c.commentId,
       pull_request_review_id: r.reviewId,
       diff_hunk: c.diffHunk ?? "",
       path: c.path,

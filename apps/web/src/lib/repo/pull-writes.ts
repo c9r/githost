@@ -146,15 +146,19 @@ export function repoPullWrites(
         PullsClient.discardPending(a, repoId, number),
       );
     },
-    // A pending review's comments carry no ids yet, so one can't be changed alone.
-    editPending: () =>
-      gap<boolean>("pending-comments", true)
-        ? notYet("Changing one comment of a pending review")
-        : Promise.resolve(),
-    deletePending: () =>
-      gap<boolean>("pending-comments", true)
-        ? notYet("Deleting one comment of a pending review")
-        : Promise.resolve(),
+    // One draft comment of the viewer's pending review, by its id (pendingOf).
+    editPending: async (comment, body) => {
+      const id = idOf(comment, "comment");
+      await onRepo(s, "repo pending comment edit", (a) =>
+        PullsClient.editPendingComment(a, repoId, number, id, body),
+      );
+    },
+    deletePending: async (comment) => {
+      const id = idOf(comment, "comment");
+      await onRepo(s, "repo pending comment delete", (a) =>
+        PullsClient.deletePendingComment(a, repoId, number, id),
+      );
+    },
     lineComment: async (c) => {
       const out = await onRepo(s, "repo line comment", (a) =>
         PullsClient.commentOnLine(a, repoId, number, lineOf(c)),
