@@ -596,6 +596,12 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
     "/api/v3/search/commits",
     "/api/v3/search/commits?q=wrap+repo:a/b+repo:a/c+repo:a/d+repo:a/e+repo:a/f",
   ],
+  // A login and a repository named: every call the search makes.
+  [
+    "/api/v3/search/issues",
+    "/api/v3/search/issues?q=wrap+author:mona+repo:acceptance/pin",
+  ],
+  ["/api/v3/search/repositories", "/api/v3/search/repositories?q=pin"],
 ];
 
 const CASES: readonly Case[] = [
@@ -725,22 +731,26 @@ const CASES: readonly Case[] = [
       ["PATCH", "/board/columns", "/doing", { limit: 3 }],
       ["DELETE", "/board/columns", "/todo", undefined],
     ] as const
-  ).map(
-    ([method, path, value, body]): Case => ({
-      method,
-      route: "/api/repos/:owner/:repo/board/columns" + (value === "" ? "" : "/:value"),
-      name: "a signed-in caller changes a board's columns: " + method + " " + path + value,
-      exact: false,
-      async run() {
-        const w = fakeWorld();
-        await call(w, method, "/api/repos/acceptance/pin" + path + value, {
-          auth: "Bearer " + w.accounts.person.token,
-          ...(body === undefined ? {} : { body }),
-        });
-        return w;
-      },
-    }),
-  ),
+  ).map(([method, path, value, body]): Case => ({
+    method,
+    route:
+      "/api/repos/:owner/:repo/board/columns" + (value === "" ? "" : "/:value"),
+    name:
+      "a signed-in caller changes a board's columns: " +
+      method +
+      " " +
+      path +
+      value,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, "/api/repos/acceptance/pin" + path + value, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === undefined ? {} : { body }),
+      });
+      return w;
+    },
+  })),
   ...[
     "/api/repos/acceptance/pin/projects",
     "/api/repos/acceptance/pin/projects?path=",
@@ -1254,6 +1264,8 @@ describe("each route's subrequest bound", () => {
       "/api/v3/rate_limit": 3,
       "/api/v3/search/code": 3 + Search.BOUNDS.searchCode,
       "/api/v3/search/commits": 3 + Search.BOUNDS.searchCommits,
+      "/api/v3/search/issues": 3 + Search.BOUNDS.searchIssues,
+      "/api/v3/search/repositories": 3 + Search.BOUNDS.searchRepositories,
       "/api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
       "/api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
       "/api/repos/:owner/:repo/board/columns":

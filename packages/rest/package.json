@@ -32,7 +32,8 @@
     "./record": "./src/record.ts",
     "./names": "./src/names.ts",
     "./webhooks": "./src/webhooks.ts",
-    "./search": "./src/search.ts"
+    "./search": "./src/search.ts",
+    "./search-query": "./src/search-query.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

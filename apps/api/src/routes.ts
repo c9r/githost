@@ -1232,6 +1232,24 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/search/issues",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "GitHub's issue search over what the caller reads, as web's search reads it (repo's merged reviews, narrowed by GitHub's qualifiers: is:, author:, assignee:, label:, dates and more), newest update first or by created, updated or comments; at most one repo:, GitHub's 422 (404 to a stranger) for one the caller can't read. Pages past the first 100 results are refused. The names (1), the repository (1), the reviews (1), their authors and repositories (2) (rest searchIssues).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/search/repositories",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's repository search: every public repository and the caller's own, by BM25 with the exact name first, or sort=updated by the latest push; in:, user:, org: and pushed:. Pages past the first 100 results are refused. The search (1) and its owners (1) (rest searchRepositories).",
+  },
+  {
+    aspect: "rest",
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/provenance/sessions",
     accepts: [raw],
