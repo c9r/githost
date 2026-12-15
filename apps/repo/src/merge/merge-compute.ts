@@ -133,7 +133,9 @@ async function computeNow(
       owners,
       at: Date.now(),
     },
-    value.size ?? null,
+    value.size === undefined
+      ? null
+      : { ...value.size, commits: value.size.commits ?? null },
   );
   const paths = value.paths;
   if (paths !== undefined)

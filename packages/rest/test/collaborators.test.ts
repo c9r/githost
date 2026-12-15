@@ -33,10 +33,11 @@ const status = (n: number) => (e: unknown) =>
 void describe("collaborators", () => {
   void it("invites a person (GitHub's repository invitation) and grants an agent at once", async () => {
     const { deps, counts } = world(mona);
-    const inv = await putCollaborator(deps, "mona", "kiosk", "stranger", {
+    const put = await putCollaborator(deps, "mona", "kiosk", "stranger", {
       permission: "pull",
     });
-    assert.ok(inv !== undefined);
+    assert.ok("invited" in put);
+    const inv = put.invited;
     assert.deepEqual(
       [inv.id, inv.permissions, inv.invitee.login, inv.inviter.login],
       [invitationId(MONA, 12), "read", "stranger", "mona"],
@@ -53,7 +54,9 @@ void describe("collaborators", () => {
     const agent = await putCollaborator(deps, "mona", "kiosk", "mona/helper", {
       permission: "push",
     });
-    assert.equal(agent, undefined);
+    assert.deepEqual(agent, {
+      granted: { role: "write", refs: null, paths: null },
+    });
   });
 
   void it("refuses an unknown permission or login 422, an organization 404, a stranger 401", async () => {
@@ -97,7 +100,47 @@ void describe("collaborators", () => {
       ref_patterns: ["docs/*", "é".repeat(128)],
       paths: ["docs/", "文".repeat(133)],
     });
-    assert.equal(limited?.permissions, "write");
+    assert.ok("invited" in limited);
+    assert.equal(limited.invited.permissions, "write");
+    assert.deepEqual(limited.invited.paths, ["docs/", "文".repeat(133)]);
+  });
+
+  void it("sends the Tenant the refs and paths asked for, by either name, and refuses a field it would ignore", async () => {
+    for (const limit of [{ refs: ["bot/**"] }, { ref_patterns: ["bot/**"] }]) {
+      const { deps, tenantCalls } = world(mona);
+      await putCollaborator(deps, "mona", "kiosk", "mona/helper", {
+        permission: "push",
+        paths: ["docs/"],
+        ...limit,
+      });
+      assert.deepEqual(tenantCalls.at(-1)?.body, {
+        role: "write",
+        refs: ["refs/heads/bot/**"],
+        paths: ["docs/"],
+      });
+    }
+    // Left out, a limit is the Tenant's to keep; null lifts it.
+    const kept = world(mona);
+    await putCollaborator(kept.deps, "mona", "kiosk", "mona/helper", {
+      permission: "pull",
+      paths: null,
+    });
+    assert.deepEqual(kept.tenantCalls.at(-1)?.body, {
+      role: "read",
+      paths: null,
+    });
+    const { deps, counts } = world(mona);
+    for (const b of [
+      { refs: [] },
+      { refs: ["a"], ref_patterns: ["a"] },
+      { branches: ["bot/**"] },
+      { path: ["docs/"] },
+    ])
+      await assert.rejects(
+        putCollaborator(deps, "mona", "kiosk", "mona/helper", b),
+        status(422),
+      );
+    assert.equal(counts.tenant, 0);
   });
 });
 

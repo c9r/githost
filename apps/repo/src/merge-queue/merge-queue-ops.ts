@@ -10,6 +10,7 @@
 // so a build started from a check or a base move could stall unseen.)
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
+import * as CiDispatchOps from "../ci/ci-dispatch-ops.ts";
 import * as CiSql from "../ci/ci-sql.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Issues from "../issues/issues.ts";
@@ -438,11 +439,12 @@ function invalidateFrom(
   for (const e of entries)
     if ((seq === null || e.seq >= seq) && shownState(e.state) !== "queued")
       reshown(access, e.number, now);
-  // The refs go as each one's enqueuer wrote them.
+  // The refs go as each one's enqueuer wrote them, and the CI each group started is cancelled.
   for (const d of dropped) {
     const by = entries.find((e) => e.groupRef === d.ref)?.by;
     if (by !== undefined)
       path.writeRefs(access, [{ ref: d.ref, old: d.oid, new: null }], by);
+    CiDispatchOps.groupGone(sql, d.ref, now);
   }
 }
 
@@ -647,6 +649,18 @@ function built(
         { head: answer.oid, ref: groupRef },
         now,
       );
+      if (e.groupBase !== null)
+        CiDispatchOps.groupBuilt(
+          sql,
+          {
+            ref: groupRef,
+            head: answer.oid,
+            baseRef: refOf(e.base),
+            baseSha: e.groupBase,
+          },
+          e.by,
+          now,
+        );
       settle(access, e.number, now);
       schedule(access, e.base, now);
       return;
@@ -1006,12 +1020,14 @@ function land(
       throw new Error("the base moved inside the landing's transaction");
     }
     MergeOps.merged(access, e.number);
-    if (e.groupRef !== null)
+    if (e.groupRef !== null) {
       path.writeRefs(
         access,
         [{ ref: e.groupRef, old: ask.groupHead, new: null }],
         e.enqueuer,
       );
+      CiDispatchOps.groupGone(sql, e.groupRef, now);
+    }
     schedule(access, e.base, now);
   });
 }

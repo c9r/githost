@@ -1152,12 +1152,28 @@ export interface CodeActions {
       paths?: { paths: string[]; truncated: boolean };
       /** `partial` only when the sums don't cover the whole change (past the list or the read budget). */
       size?: {
+        /** The commits of `theirs` that `ours` lacks; absent when the count stopped at a cap. */
+        commits?: number | undefined;
         files: number;
         additions: number;
         deletions: number;
         partial?: true | undefined;
       };
     };
+  };
+  /**
+   * GitHub's diff_hunk and position for each comment on the diff base..head, or from their merge
+   * base with `mergeBase` (a pull's diff): null for a line that isn't in it. At most 300 comments
+   * (api.rs hunks). 422 when the merge base is too far.
+   */
+  hunks: {
+    params: {
+      base?: string | null;
+      head: string;
+      mergeBase?: boolean;
+      comments: { path: string; line: number; side?: "LEFT" | "RIGHT" }[];
+    };
+    answer: ({ diffHunk: string; position: number } | null)[];
   };
   /**
    * The entries of each directory in `dirs` ("" is the root) at `commit`, as git's tree rows

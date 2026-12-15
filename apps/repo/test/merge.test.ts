@@ -439,7 +439,7 @@ describe("merge: mergeability", () => {
                 conflicts: ["a.txt"],
                 conflictsTotal: 1,
               },
-              size: { files: 2, additions: 5, deletions: 1 },
+              size: { commits: 3, files: 2, additions: 5, deletions: 1 },
             },
           },
           calls,
@@ -449,9 +449,34 @@ describe("merge: mergeability", () => {
       MergeOps.requestCompute(access, n, T0);
       MergeOps.requestCompute(access, n, T0);
       const computes = queued(access).filter((m) => m.type === "merge/compute");
+      const counts = () => {
+        const p = PullsSql.selectRow(access.context.sql, n);
+        return [p?.commits, p?.changedFiles, p?.additions, p?.deletions];
+      };
+      const opened = counts();
       await receive(access, n);
       const pull = PullsSql.selectRow(access.context.sql, n);
+      const counted = counts();
+      // A push: the counts were the old head's.
+      PullsOps.moveHead(
+        access,
+        null,
+        {
+          number: n,
+          head: "d".repeat(40),
+          base: A,
+          forced: false,
+          pastPaths: false,
+          changedPaths: [],
+          keepApprovals: true,
+          act: Acts.nobody,
+        },
+        T0,
+      );
       return {
+        opened,
+        counted,
+        pushed: counts(),
         computes: computes.length,
         check: MergeSql.selectCheck(access.context.sql, n),
         facts: [pull?.mergeable, pull?.rebaseable, pull?.changedFiles],
@@ -472,6 +497,11 @@ describe("merge: mergeability", () => {
     ]);
     expect(out.check?.methods.rebase.state).toBe("conflict");
     expect(out.facts).toEqual(["clean", 0, 2]);
+    // Unknown until the engine answers, and again after a push: never 0.
+    const unknown = [null, null, null, null];
+    expect(out.opened).toEqual(unknown);
+    expect(out.counted).toEqual([3, 2, 5, 1]);
+    expect(out.pushed).toEqual(unknown);
   });
 
   it("records nothing when the engine throws, and a refusal as unavailable", async () => {
@@ -811,12 +841,36 @@ describe("merge: auto-merge", () => {
     expect(out.passedStates).toEqual([
       { context: "ci/test", runner: false, state: "success" },
     ]);
-    // A list row: rolled up, and its failing checks named, required first.
+    // A list row: rolled up, and its failing checks named, required first,
+    // each with the check run to link.
+    const anyId: unknown = expect.any(Number);
     expect(out.failedRow).toEqual([
-      { state: "failure", failing: [{ context: "ci/test", required: true }] },
+      {
+        state: "failure",
+        failing: [
+          {
+            context: "ci/test",
+            required: true,
+            checkId: anyId,
+            runId: null,
+            url: null,
+          },
+        ],
+      },
     ]);
     expect(out.passedRow).toEqual([
-      { state: "failure", failing: [{ context: "lint", required: false }] },
+      {
+        state: "failure",
+        failing: [
+          {
+            context: "lint",
+            required: false,
+            checkId: anyId,
+            runId: null,
+            url: null,
+          },
+        ],
+      },
     ]);
   });
 
@@ -845,6 +899,7 @@ describe("merge: auto-merge", () => {
           waiting: PullsSql.select(sql, repoId, n)?.waitingOn.kind,
           failing: pull?.failingRequired,
           urls: pull?.failingUrls,
+          checks: pull?.checks,
         };
       };
       const before = now();
@@ -881,18 +936,29 @@ describe("merge: auto-merge", () => {
         { name: "ci/test", headOid: B, conclusion: "success" },
         T0 + 3,
       );
-      return { before, optional, failed, passed: now() };
+      const passed = now();
+      CiOps.createCheck(
+        access,
+        agent,
+        { name: "lint", headOid: B, conclusion: "success" },
+        T0 + 4,
+      );
+      return { before, optional, failed, passed, green: now() };
     });
     const none = { waiting: "reviewers", failing: [], urls: [] };
-    expect(out.before).toEqual(none);
-    expect(out.optional).toEqual(none);
+    expect(out.before).toEqual({ ...none, checks: null });
+    // Rolled up over every check at the head, required or not.
+    expect(out.optional).toEqual({ ...none, checks: "failing" });
     // The failing check's details, by position: where the row's View check goes.
     expect(out.failed).toEqual({
       waiting: "author",
       failing: ["ci/test"],
       urls: ["https://ci.example/test/1"],
+      checks: "failing",
     });
-    expect(out.passed).toEqual(none);
+    // lint still fails.
+    expect(out.passed).toEqual({ ...none, checks: "failing" });
+    expect(out.green).toEqual({ ...none, checks: "passing" });
   });
 });
 

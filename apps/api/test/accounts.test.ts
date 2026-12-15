@@ -135,7 +135,18 @@ describe("REST v3 repository and account writes", () => {
       "/api/v3/repos/acceptance/pin/collaborators/mona",
       { auth, body: { permission: "pull" } },
     );
-    expect([demoted.status, demoted.body]).toEqual([204, null]);
+    // The limits in force, which a change of role keeps: neither was sent as null.
+    expect([demoted.status, demoted.body]).toEqual([
+      200,
+      { role_name: "read", ref_patterns: ["refs/heads/bot/**"], paths: null },
+    ]);
+    const lifted = await call(
+      w,
+      "PUT",
+      "/api/v3/repos/acceptance/pin/collaborators/mona",
+      { auth, body: { permission: "pull", refs: null } },
+    );
+    expect([lifted.status, lifted.body]).toEqual([204, null]);
     const removed = await call(
       w,
       "DELETE",
@@ -146,9 +157,11 @@ describe("REST v3 repository and account writes", () => {
     const tenant = w.sent.filter((s) => s.to === "tenant");
     expect(tenant.map((s) => s.method + " " + s.path)).toEqual([
       "PUT /reach/access/501/101",
+      "PUT /reach/access/501/101",
       "DELETE /reach/access/501/101",
     ]);
-    expect(tenant[0]?.body).toMatchObject({ role: "read" });
+    expect(tenant[0]?.body).toEqual({ role: "read" });
+    expect(tenant[1]?.body).toEqual({ role: "read", refs: null });
   });
 
   it("answers the caller as GitHub's authenticated user: a person, an agent with its owner; 401 signed out", async () => {
