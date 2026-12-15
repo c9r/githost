@@ -9,6 +9,8 @@
     "./issues-client": "./src/issues/issues-client.ts",
     "./packs": "./src/packs/packs.ts",
     "./packs-client": "./src/packs/packs-client.ts",
+    "./protection": "./src/protection/protection.ts",
+    "./protection-client": "./src/protection/protection-client.ts",
     "./pulls": "./src/pulls/pulls.ts",
     "./pulls-client": "./src/pulls/pulls-client.ts",
     "./reads": "./src/reads/index.ts",

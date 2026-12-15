@@ -6,6 +6,10 @@ import type * as Repo from "../repo/repo.ts";
 
 /** At most this many rules per repository. */
 const MAX_RULES = 100;
+/** At most this many required checks in a rule. */
+const MAX_CHECKS = 50;
+/** At most this many accounts, and as many teams, who may skip a rule's pull request requirement. */
+const MAX_BYPASS = 100;
 
 interface ProtectionReviews {
   /** Approvals of the current head needed to merge (0–6). */
@@ -73,6 +77,25 @@ interface ProtectionVal extends ProtectionRef {
   readonly updatedAt: Repo.Millis | null;
 }
 
+/**
+ * PUT /protection/:pattern's body: a rule, with its bypass teams by slug. Repo resolves each slug to
+ * the owner org's team id (one Tenant call), so a stored rule names teams by id and a renamed team
+ * keeps its place.
+ */
+interface ProtectionRuleWrite {
+  readonly reviews: ProtectionReviews | null;
+  readonly checks: ProtectionRequiredChecks | null;
+  readonly enforceAdmins: boolean;
+  readonly linearHistory: boolean;
+  readonly forcePushes: boolean;
+  readonly deletions: boolean;
+  readonly lock: boolean;
+  readonly conversationResolution: boolean;
+  readonly bypass: readonly Repo.AccountId[];
+  readonly bypassTeams: readonly string[];
+  readonly mergeQueue: ProtectionQueueConfig | null;
+}
+
 /** What can() and the push path need of a rule. */
 interface ProtectionSummary extends ProtectionRef {
   /** Changes go through a pull request (direct pushes refused, except for `bypass`). */
@@ -131,10 +154,17 @@ export type {
   ProtectionRef as Ref,
   ProtectionVal as Val,
   ProtectionRule as Rule,
+  ProtectionRuleWrite as RuleWrite,
   ProtectionReviews as Reviews,
   ProtectionRequiredChecks as RequiredChecks,
   ProtectionQueueConfig as QueueConfig,
   ProtectionBypassTeam as BypassTeam,
   ProtectionSummary as Summary,
 };
-export { MAX_RULES, MIGRATED, protectionSummary as summary };
+export {
+  MAX_RULES,
+  MAX_CHECKS,
+  MAX_BYPASS,
+  MIGRATED,
+  protectionSummary as summary,
+};
