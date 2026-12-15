@@ -16,6 +16,9 @@ import * as IssuesSql from "../../src/issues/issues-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as StoredSql from "../../src/stored/stored-sql.ts";
 import * as PullsSql from "../../src/pulls/pulls-sql.ts";
+import * as MergeSql from "../../src/merge/merge-sql.ts";
+import * as ProtectionSql from "../../src/protection/protection-sql.ts";
+import * as RefsSql from "../../src/refs/refs-sql.ts";
 import type { Role } from "../../src/repo/actions.ts";
 import type { RepoDomain } from "../../src/repo/repo-domain.ts";
 import type * as Repo from "../../src/repo/repo.ts";
@@ -67,6 +70,7 @@ const ports: Repo.Ports = {
   directory: {
     markDeleting: () => Promise.reject(new Error("unused")),
     release: () => Promise.reject(new Error("unused")),
+    codeOwners: () => Promise.resolve({ owner: null, ids: new Map() }),
     move: () => Promise.reject(new Error("unused")),
   },
 };
@@ -90,6 +94,9 @@ async function withCollab<T>(
         ...IssuesSql.migrations,
         ...PullsSql.migrations,
         ...StoredSql.migrations,
+        ...RefsSql.migrations,
+        ...MergeSql.migrations,
+        ...ProtectionSql.migrations,
       ]);
       const context: Repo.Context = {
         env,

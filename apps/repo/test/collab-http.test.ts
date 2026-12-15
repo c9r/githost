@@ -64,6 +64,7 @@ function fakes(
         release: async (repoId) => {
           calls.push(`release ${String(repoId)}`);
         },
+        codeOwners: async () => ({ owner: null, ids: new Map() }),
         move: async () => {},
       },
     },
