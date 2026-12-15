@@ -1219,6 +1219,59 @@ const jobsOf = (w: World, runId: number) =>
   });
 
 describe("run control", () => {
+  it("lets a sent dispatch's claims read its own private repository, and nothing more", async () => {
+    const w = await world();
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await step(w);
+    const id = await withAccess(
+      w,
+      (a) =>
+        a.context.sql
+          .exec<{ id: string }>("SELECT dispatch_id AS id FROM ci_dispatches")
+          .one().id,
+    );
+    const as =
+      (repoId: number, dispatch: string) =>
+      (action: "contents:read" | "contents:write") =>
+        runInDurableObject(w.stub, async (instance: RepoDomain) => {
+          const context = instance.context;
+          if (context === undefined) throw new Error("not constructed");
+          try {
+            await allows(
+              {
+                context,
+                claims: { kind: "dispatch", repoId, dispatch },
+                iss: "repo",
+              },
+              action,
+            );
+            return "ok";
+          } catch (e) {
+            if (e instanceof HttpError) return e.status;
+            throw e;
+          }
+        });
+    const own = as(w.repoId, id);
+    expect(await own("contents:read")).toBe("ok");
+    expect(await own("contents:write")).not.toBe("ok");
+    expect(await as(w.repoId + 1, id)("contents:read")).not.toBe("ok");
+    expect(await as(w.repoId, "d-unknown")("contents:read")).not.toBe("ok");
+    // Its runs finished, within the grace and past it.
+    const reg = await registerAs(w, id, JOBS);
+    const finish = (at: number) =>
+      withAccess(w, (a) =>
+        a.context.sql.exec(
+          "UPDATE ci_runs SET status = 'completed', conclusion = 'success', updated_at = ? WHERE run_id = ?",
+          at,
+          reg.runId,
+        ),
+      );
+    await finish(Date.now());
+    expect(await own("contents:read")).toBe("ok");
+    await finish(Date.now() - CiDispatchSql.DISPATCH_GRACE_MS - 1000);
+    expect(await own("contents:read")).not.toBe("ok");
+  });
+
   it("holds a concurrency group: one running, one pending, a newer pending replacing it, cancel-in-progress", async () => {
     const w = await world();
     for (const [ref, at] of [

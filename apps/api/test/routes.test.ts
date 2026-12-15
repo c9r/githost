@@ -2022,6 +2022,29 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(
+    [
+      ["GET", "/workflows", "/workflows", undefined],
+      ["POST", "/runs", "/runs", { workflowPath: ".github/workflows/ci.yml" }],
+      ["POST", "/jobs/:jobId", "/jobs/7", { status: "in_progress" }],
+      ["POST", "/runs/:n/concurrency", "/runs/3/concurrency", {}],
+      ["POST", "/jobs/:n/concurrency", "/jobs/7/concurrency", { group: "g" }],
+    ] as const
+  ).map(([method, route, path, body]) => ({
+    method,
+    route: "/api/runner/ci/dispatches/:id" + route,
+    name: "a runner's ask of its dispatch, " + route,
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, method, "/api/runner/ci/dispatches/d-1" + path, {
+        auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+        ...(body === undefined ? {} : { body }),
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  })),
   {
     method: "POST",
     route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/lookup",
@@ -2891,6 +2914,11 @@ describe("each route's subrequest bound", () => {
       "PUT /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/parts/:n": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/complete": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/abort": 1,
+      "GET /api/runner/ci/dispatches/:id/workflows": 1,
+      "POST /api/runner/ci/dispatches/:id/runs": 1,
+      "POST /api/runner/ci/dispatches/:id/jobs/:jobId": 1,
+      "POST /api/runner/ci/dispatches/:id/runs/:n/concurrency": 1,
+      "POST /api/runner/ci/dispatches/:id/jobs/:n/concurrency": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq": 1,
       "GET /api/runner": 3,

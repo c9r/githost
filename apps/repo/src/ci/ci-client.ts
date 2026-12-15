@@ -367,6 +367,53 @@ async function rerun(
   return (await callRepo(access, repoId, "POST", path, {})).json<Ci.Rerun>();
 }
 
+/**
+ * What the runner asks of a sent dispatch, passed on by api on that dispatch's own claims (the
+ * Repo checks them, and each body, whole): its workflow files, a run's registration, a job's
+ * report, or a run's or job's place in its `concurrency:` group.
+ */
+type RunnerAsk =
+  | { readonly kind: "workflows" }
+  | { readonly kind: "register"; readonly body: unknown }
+  | { readonly kind: "report"; readonly jobId: number; readonly body: unknown }
+  | {
+      readonly kind: "concurrency";
+      readonly of: "runs" | "jobs";
+      readonly id: number;
+      readonly body: unknown;
+    };
+
+/** The Repo's answer to a runner's ask, as JSON (the runner reads it; api doesn't). One call. */
+async function runnerAsk(
+  access: CollabAccess,
+  repoId: number,
+  dispatchId: string,
+  ask: RunnerAsk,
+): Promise<unknown> {
+  const base = "/ci/dispatches/" + seg(dispatchId);
+  const response =
+    ask.kind === "workflows"
+      ? await callRepo(access, repoId, "GET", base + "/workflows")
+      : ask.kind === "register"
+        ? await callRepo(access, repoId, "POST", base + "/runs", ask.body)
+        : ask.kind === "report"
+          ? await callRepo(
+              access,
+              repoId,
+              "POST",
+              base + "/jobs/" + seg(ask.jobId),
+              ask.body,
+            )
+          : await callRepo(
+              access,
+              repoId,
+              "POST",
+              base + "/" + ask.of + "/" + seg(ask.id) + "/concurrency",
+              ask.body,
+            );
+  return response.json<unknown>();
+}
+
 /** `POST /ci/workflows/dispatches`: a workflow_dispatch, sent like any dispatch. */
 async function workflowDispatch(
   access: CollabAccess,
@@ -821,7 +868,6 @@ interface JobListParams extends Repo.PageParams {
   readonly attempt?: number | undefined;
 }
 
-export type { CheckListParams, CheckPage, JobListParams, RerunWhich };
 // artifacts
 
 function artifactPath(
@@ -1100,6 +1146,13 @@ async function runnerArtifactZip(
   }>();
 }
 
+export type {
+  CheckListParams,
+  CheckPage,
+  JobListParams,
+  RerunWhich,
+  RunnerAsk,
+};
 export {
   runnerArtifacts,
   runnerArtifactZip,
@@ -1142,6 +1195,7 @@ export {
   logUpload,
   cancelRun,
   rerun,
+  runnerAsk,
   workflowDispatch,
   combinedStatus,
   commitAnnotations,

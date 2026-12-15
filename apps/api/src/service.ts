@@ -1621,6 +1621,30 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
           )
         : notAllowed();
     return notFound();
+  const method = routing.request.method;
+  if (ci === "ci" && dispatches === "dispatches" && id !== undefined) {
+    // The runner's JSON asks of its dispatch (runner-ops.ts askRepo).
+    if (s.length === 4 && jobs === "workflows")
+      return method === "GET"
+        ? await RunnerOps.getWorkflows(routing, id)
+        : notAllowed();
+    if (s.length === 4 && jobs === "runs")
+      return method === "POST"
+        ? await RunnerOps.postRun(routing, id)
+        : notAllowed();
+    if (s.length === 5 && jobs === "jobs" && jobId !== undefined)
+      return method === "POST"
+        ? await RunnerOps.postJobReport(routing, id, jobId)
+        : notAllowed();
+    if (
+      s.length === 6 &&
+      (jobs === "runs" || jobs === "jobs") &&
+      jobId !== undefined &&
+      log === "concurrency"
+    )
+      return method === "POST"
+        ? await RunnerOps.postConcurrency(routing, id, jobs, jobId)
+        : notAllowed();
   }
   if (
     s.length === 8 &&
