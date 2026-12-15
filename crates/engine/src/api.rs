@@ -45,7 +45,7 @@ pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {
             "highlight" => highlight(cfg, &g, o)?,
             "diff" => diff(cfg, &g, o)?,
             "rawdiff" => super::rawdiff::rawdiff(&g, o)?,
-            "merge" => merge(cfg, repo, g, o)?,
+            "merge" => merge(cfg, repo, g, o, None)?,
             "mergeability" => mergeability(g, o)?,
             "hunks" => hunks(&g, o)?,
             "suggest" => suggest(cfg, repo, g, o)?,
@@ -489,16 +489,26 @@ pub(crate) fn diff_with(cfg: &Cfg, g: &gix::Repository, o: &Value, merge_base: &
     Ok(Out::Json(200, v))
 }
 
-/// `{key, ours, theirs, method?, fastForward?, dryRun, message, name, email, author?: {name, email}, now?}`
+/// `{key, ours, theirs, method?, fastForward?, dryRun, message, name, email, author?: {name, email}, now?, carry?}`
 /// → `{method, oid, conflicts, conflictCommit?, commits?, pack?: {key, objects, bytes}, commit?}`; the pack is
 /// stored in R2 under `key`. `method` in: "merge" (default), "squash", "rebase" (see `merge.rs`).
+/// `carry: true` (a fork's pull, `theirs` in the head's packs): the pack also holds everything
+/// reachable from `theirs` and not from `ours`, a fast-forward's included, so the base holds the
+/// head's objects its new commits point at. Past `max_objects` (the class's limit) it is a 422
+/// with `cap: "objects"`, before anything is written.
 /// `method` out: "up-to-date" (theirs already in ours), "fast-forward", the method asked for, or
 /// "conflict" (with the paths, and for rebase the head-side commit that conflicted).
-pub(crate) fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
+pub(crate) fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value, max_objects: Option<u64>) -> Res<Out> {
     use super::merge::{Method, Opts, Outcome, Who, run};
     let ours = oid(o, "ours")?;
     let theirs = oid(o, "theirs")?;
     let dry = o.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
+    let carry = o.get("carry").and_then(Value::as_bool) == Some(true);
+    if carry && !dry
+        && let Some(refusal) = carry_capped(cfg, repo, &g, ours, theirs, max_objects)?
+    {
+        return Ok(Out::Json(422, refusal));
+    }
     let method = Method::parse(o.get("method").and_then(Value::as_str))?;
     let s = |v: &Value, k: &str, d: &str| v.get(k).and_then(Value::as_str).unwrap_or(d).to_owned();
     let author = o.get("author").filter(|a| a.is_object()).map(|a| Who { name: s(a, "name", "githost"), email: s(a, "email", "githost@githost") });
@@ -526,6 +536,10 @@ pub(crate) fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res
         }
         Outcome::FastForward(t) => {
             let mut v = json!({"method": "fast-forward", "oid": t.to_string(), "conflicts": [], "conflictsTotal": 0, "commit": described(t)?, "rewritten": []});
+            // A fork's fast-forward: the head's own objects, which the base doesn't hold.
+            if carry && !dry {
+                v["pack"] = store_pack(cfg, repo, o, &[t], &[ours])?;
+            }
             merge_hooks(&g, o, ours, t, &mut v);
             return Ok(Out::Json(200, v));
         }
@@ -540,7 +554,8 @@ pub(crate) fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res
             Some(c) => (method, c, commits, rewritten),
         },
     };
-    let pack = store_pack(cfg, repo, o, commit, &[ours, theirs])?;
+    // A fork's pull carries the head's objects; within one repository the base holds them.
+    let pack = if carry { store_pack(cfg, repo, o, &[commit, theirs], &[ours])? } else { store_pack(cfg, repo, o, &[commit], &[ours, theirs])? };
     let mut v = json!({
         "method": method.as_str(), "oid": commit.to_string(), "conflicts": [], "conflictsTotal": 0, "commits": commits, "pack": pack,
         "commit": described(commit)?,
@@ -580,7 +595,33 @@ fn new_commit_time(o: &Value) -> Res<i64> {
     }
 }
 
-fn store_pack(cfg: &Cfg, repo: &str, o: &Value, tip: ObjectId, common: &[ObjectId]) -> Res<Value> {
+/// Past `max`, objects reachable from `theirs` and not from `ours`: the 422 body, without
+/// counting further (the walk stops at the cap, so a fork that rewrote everything costs no more).
+fn carry_capped(cfg: &Cfg, repo: &str, g: &gix::Repository, ours: ObjectId, theirs: ObjectId, max: Option<u64>) -> Res<Option<Value>> {
+    let Some(max) = max else { return Ok(None) };
+    let max = usize::try_from(max).unwrap_or(usize::MAX);
+    let mut commits = Vec::new();
+    for info in g.rev_walk([theirs]).with_hidden([ours]).all()? {
+        commits.push(info?.id);
+        if commits.len() > max {
+            break;
+        }
+    }
+    let n = if commits.len() > max {
+        commits.len()
+    } else {
+        super::count(&super::odb(cfg, repo)?, commits, gix_pack::data::output::count::objects::ObjectExpansion::TreeAdditionsComparedToAncestor)?.len()
+    };
+    if n <= max {
+        return Ok(None);
+    }
+    Ok(Some(json!({
+        "error": format!("The pull carries more than {max} objects, the most this repository's engine holds: merge it with git, by pushing the head's branch to the base."),
+        "cap": "objects", "objects": n, "limit": max,
+    })))
+}
+
+fn store_pack(cfg: &Cfg, repo: &str, o: &Value, tips: &[ObjectId], common: &[ObjectId]) -> Res<Value> {
     let key = o.get("key").and_then(Value::as_str).ok_or("key required")?;
     if !super::valid_key(key, repo) {
         return Err("invalid pack key".into());
@@ -592,7 +633,7 @@ fn store_pack(cfg: &Cfg, repo: &str, o: &Value, tip: ObjectId, common: &[ObjectI
     let _cleanup = super::RemoveOnDrop(path.clone());
     {
         let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
-        super::write_pack_between(&db, &[tip], common, &mut file)?;
+        super::write_pack_between(&db, tips, common, &mut file)?;
         std::io::Write::flush(&mut file)?;
     }
     let bytes = std::fs::metadata(&path)?.len();
@@ -795,7 +836,7 @@ fn suggest(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
     match apply(&g, head, &edits, &message, &by, &co, now)? {
         Applied::Conflict { path, reason } => Ok(Out::Json(409, json!({"error": "conflict", "path": path, "reason": reason}))),
         Applied::Commit(c) => {
-            let pack = store_pack(cfg, repo, o, c, &[head])?;
+            let pack = store_pack(cfg, repo, o, &[c], &[head])?;
             let mut v = json!({"oid": c.to_string(), "pack": pack});
             // Push hooks on the head branch's move (the gateway judges it before it lands).
             merge_hooks(&g, o, head, c, &mut v);
@@ -928,4 +969,83 @@ fn hooks_answer(db: impl super::pushhooks::Db, o: &Value, commands: &[(String, S
         a.githost = ph::githost(db, &name, old, new);
     }
     Ok(a)
+}
+
+#[cfg(test)]
+mod carry_tests {
+    use super::*;
+    use crate::merge::tests::Repo;
+
+    /// A fork's pull merged into its base: the base doesn't hold the head's objects, so the merge's
+    /// pack carries them (`carry`): a squash's and a fast-forward's as much as a merge's. Past the
+    /// class's object limit it's a 422 before anything is stored, so a fork that rewrote everything
+    /// can't make one call unbounded.
+    #[test]
+    fn a_carrying_merge_stores_the_heads_objects_and_refuses_past_the_limit() {
+        let src = Repo::new("carry");
+        let ours = src.commit("base.txt", "the base\n", "base");
+        src.git(&["checkout", "-q", "-b", "side"]);
+        src.commit("head.txt", "the head's own file\n", "head");
+        let theirs = src.head();
+        // The engine's copy: every object in one pack, under the repository's objects.
+        let (url, seen) = crate::upload_tests::gateway();
+        let cfg = Cfg { data: src.dir.join("engine"), ..crate::upload_tests::cfg(&url) };
+        let repo = "fork1";
+        let pack = super::super::objects_dir(&cfg, repo).join("pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        src.git(&["pack-objects", "-q", "--all", "--delta-base-offset", pack.join("pack").to_str().unwrap()]);
+        let uploads = || seen.lock().unwrap().iter().filter(|c| c.0 == "PUT" || c.0 == "POST").count();
+        let mut n = 0;
+        let mut ask = |method: &str, carry: bool, dry: bool, max: Option<u64>| -> (u16, Value) {
+            n += 1;
+            let o = json!({"key": format!("{repo}/{n}-merge.pack"), "ours": ours.to_string(), "theirs": theirs.to_string(), "method": method, "dryRun": dry, "carry": carry, "now": 1_700_000_000});
+            match merge(&cfg, repo, open(&cfg, repo).unwrap(), &o, max).unwrap() {
+                Out::Json(s, v) => (s, v),
+                _ => panic!("not JSON"),
+            }
+        };
+        // The objects of the packs stored since the last look: the indexes added under the repository.
+        let mut known = std::collections::HashSet::new();
+        let mut stored = || -> Vec<String> {
+            let mut ids = Vec::new();
+            for p in std::fs::read_dir(&pack).unwrap().flatten().map(|e| e.path()) {
+                if p.extension().is_some_and(|x| x == "idx") && known.insert(p.clone()) {
+                    let listing = src.git(&["verify-pack", "-v", p.to_str().unwrap()]);
+                    ids.extend(listing.lines().filter_map(|l| l.split(' ').next().filter(|id| id.len() == 40)).map(str::to_owned));
+                }
+            }
+            ids
+        };
+        stored();
+        let theirs_id = theirs.to_string();
+        let head_blob = src.git(&["rev-parse", "side:head.txt"]).trim().to_owned();
+        // A squash's pack has the head's tree and file but not its commit, which carry adds.
+        let (_, plain) = ask("squash", false, false, None);
+        let plain_ids = stored();
+        assert!(plain_ids.contains(&head_blob) && !plain_ids.contains(&theirs_id), "{plain}");
+        let (_, carried) = ask("squash", true, false, None);
+        let carried_ids = stored();
+        assert!(carried_ids.contains(&theirs_id), "{carried}");
+        assert_eq!(carried["pack"]["objects"].as_u64(), Some(carried_ids.len() as u64), "the answer counts the carried objects");
+        assert_eq!(carried_ids.len(), plain_ids.len() + 1, "{carried}");
+        // A fast-forward writes no pack, but with carry the head's own objects.
+        let (_, ff) = ask("merge", false, false, None);
+        assert_eq!((ff["method"].as_str(), ff.get("pack")), (Some("fast-forward"), None));
+        assert!(stored().is_empty());
+        let (_, ff) = ask("merge", true, false, None);
+        let ff_ids = stored();
+        assert_eq!(ff["method"].as_str(), Some("fast-forward"), "{ff}");
+        assert!(ff_ids.contains(&theirs_id) && ff_ids.contains(&head_blob), "{ff}");
+        // Past the limit: a 422 naming it and the count, and nothing stored.
+        let before = uploads();
+        let (status, refused) = ask("squash", true, false, Some(1));
+        assert_eq!((status, refused["cap"].as_str(), refused["limit"].as_u64()), (422, Some("objects"), Some(1)), "{refused}");
+        let count = refused["objects"].as_u64().unwrap();
+        assert!(count > 1, "{refused}");
+        assert_eq!(ask("squash", true, false, Some(count - 1)).0, 422);
+        assert_eq!((uploads(), stored().len()), (before, 0), "nothing stored");
+        // Within it, and a dry run (which writes nothing) at any limit, go ahead.
+        assert_eq!(ask("squash", true, false, Some(count)).0, 200);
+        assert_eq!(ask("squash", true, true, Some(1)).0, 200);
+    }
 }

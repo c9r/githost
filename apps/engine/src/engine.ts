@@ -427,6 +427,17 @@ export interface CodeTimeout {
   ms: number;
 }
 
+/**
+ * 422 from a carrying merge past the class's object limit (x-githost-max-objects): the engine's
+ * advice, and how many objects the pull carries against the limit. Nothing was stored.
+ */
+export interface CodeCarryRefusal {
+  error: string;
+  cap: "objects";
+  objects: number;
+  limit: number;
+}
+
 export interface CodeTreeEntry {
   name: string;
   path: string;
@@ -933,7 +944,10 @@ export interface CodeActions {
   };
   /**
    * Merge `theirs` into `ours` by `method`, writing the result's pack to R2 under `key` (a push
-   * grant's write prefix). MergePath calls it, then moves the ref in one transaction.
+   * grant's write prefix). MergePath calls it, then moves the ref in one transaction. With
+   * `carry`, the pack also holds every object reachable from `theirs` and not from `ours` (a fork's
+   * pull, whose objects the base doesn't hold), a fast-forward's included; past the class's object
+   * limit that's a 422 CodeCarryRefusal before anything is written. A dry run writes nothing.
    */
   merge: {
     params: {
@@ -943,6 +957,7 @@ export interface CodeActions {
       method?: "merge" | "squash" | "rebase";
       fastForward?: boolean;
       dryRun: boolean;
+      carry?: boolean | undefined;
       message: string;
       name: string;
       email: string;
