@@ -14,6 +14,7 @@ import * as PacksActor from "../packs/packs-actor.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as RecordSql from "../record/record-sql.ts";
+import * as ReplicationOps from "../replication/replication-ops.ts";
 import type * as Usage from "../tenant/usage/usage.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as WatchesOps from "../watches/watches-ops.ts";
@@ -76,6 +77,7 @@ function constructRepo(
   reservationId: string | null,
   now: number,
   fork: ForkPart | null = null,
+  makers: readonly number[] = [],
 ): Repo.Val {
   if (!validName(def.name)) return invalid("name", "Invalid repository name");
   return context.storage.transactionSync(() => {
@@ -101,6 +103,8 @@ function constructRepo(
       now,
       { act: Acts.NOBODY },
     );
+    // Its makers' role, in the same batch as its listing: no moment when it's there and they aren't.
+    ReplicationOps.recordMakers(context, made, makers, now);
     // A fork's network, borrowed packs and first refs, in the same transaction (forks-ops.ts).
     if (fork !== null) ForksOps.initFork(context.sql, fork.init, fork.by, now);
     if (reservationId !== null)
