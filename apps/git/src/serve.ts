@@ -58,13 +58,15 @@ export type Verified =
 
 /**
  * What charging a request served on a cached seal answered (auth's POST /service/rate/charge):
- * charged, refused by the account's limits (with how long to wait), or the credential no longer
- * stands (revoked, expired, its account ended).
+ * charged, refused by the account's limits (with how long to wait), the credential no longer
+ * stands (revoked, expired, its account ended), or only the seal is old: its agent's grant changed
+ * since, and the credential may well stand.
  */
 export type Charged =
   | { readonly charged: true }
   | { readonly refused: "rate"; readonly retryAfter: number }
-  | { readonly refused: "credential" };
+  | { readonly refused: "credential" }
+  | { readonly refused: "grant-stale" };
 
 /** Everything git calls, given. */
 export interface GitDeps {
@@ -517,11 +519,13 @@ async function identify(
     if ("charged" in charged)
       return { kind: "credential", credential, seal: cached };
     if (charged.refused === "rate") return tooMany(charged.retryAfter);
-    // The credential no longer stands: its seal goes, and it's refused as a wrong one is.
     await deps.dropSeal(credential);
-    return challenge();
-  }
-  if (!(await deps.admitVerify(ip))) return tooMany(ANON_PERIOD_S);
+    // The credential no longer stands: it's refused as a wrong one is. A challenge has git forget
+    // the password it holds, so one that may still stand never gets it: an agent whose grant changed
+    // since its seal was cached goes on with a fresh seal, if auth gives one. It verified within the
+    // minute, so its address isn't charged again.
+    if (charged.refused === "credential") return challenge();
+  } else if (!(await deps.admitVerify(ip))) return tooMany(ANON_PERIOD_S);
   const v = await deps.verify(credential, rid);
   if ("seal" in v) {
     await deps.cacheSeal(credential, v.seal, v.exp);
