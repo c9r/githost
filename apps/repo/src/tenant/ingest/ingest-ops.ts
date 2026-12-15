@@ -6,6 +6,7 @@
 import { HttpError } from "../../lib/http-error.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as FeedSql from "../feed/feed-sql.ts";
+import { grantOf } from "../reach/reach-grant.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as ReviewsSql from "../reviews/reviews-sql.ts";
 import * as TenantSql from "../tenant-sql.ts";
@@ -133,15 +134,18 @@ function parseEvent(v: unknown): StreamEvent | null {
         ? { ...base, type: v.type, accountId: v.accountId, limits }
         : null;
     }
-    case "account/grant":
-      return isInt(v.accountId) && isInt(v.version)
+    case "account/grant": {
+      const grant = grantOf(v.grant);
+      return isInt(v.accountId) && isInt(v.version) && v.version >= 0
         ? {
             ...base,
             type: v.type,
             accountId: v.accountId,
             version: v.version,
+            grant: grant === undefined ? "unreadable" : grant,
           }
         : null;
+    }
     case "repo/created":
       return isInt(v.repoId) &&
         isStr(v.name) &&
@@ -297,8 +301,15 @@ function applyEvent(
       // Applied as no-ops until a listing shows them (plat-retire: never refused).
       return true;
     case "account/grant":
-      ReachSql.putGrantVersion(sql, e.accountId, e.version);
-      return true;
+      // An unreadable grant keeps its version with limits that read as no grant, so the agent is
+      // refused until a readable one arrives; and it's logged as refused.
+      ReachSql.putGrant(
+        sql,
+        e.accountId,
+        e.version,
+        e.grant === null ? null : JSON.stringify(e.grant),
+      );
+      return e.grant !== "unreadable";
     case "repo/created":
       DirectorySql.putRepo(sql, {
         repoId: e.repoId,

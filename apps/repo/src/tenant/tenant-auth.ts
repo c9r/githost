@@ -5,7 +5,9 @@
 import type { ClaimsPrincipal } from "../lib/claims.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { mintRepoSeal } from "../repo/mint.ts";
+import { noGrant, storedGrant } from "./reach/reach-grant.ts";
 import * as ReachSql from "./reach/reach-sql.ts";
+import type * as Reach from "./reach/reach.ts";
 import * as TenantClient from "./tenant-client.ts";
 import type * as Tenant from "./tenant.ts";
 import { objectName } from "./tenant.ts";
@@ -88,18 +90,29 @@ function requireRepoAdmin(
   return p;
 }
 
+/** An agent's grant at its home: the version, and the grant (null: unrestricted). */
+interface HomeGrant {
+  readonly version: number;
+  readonly grant: Reach.AgentGrant | null;
+}
+
 /**
- * An agent's latest grant version, from this Tenant's rows when it's the agent's home, else from
- * the home's `GET /reach/grants/:accountId` (one Tenant → Tenant call, repo's own seal). An agent
- * its home doesn't know is at version 0.
+ * An agent's grant, from this Tenant's rows when it's the agent's home, else from the home's
+ * `GET /reach/grants/:accountId` (one Tenant → Tenant call, repo's own seal). An agent whose home
+ * holds no grant row (or one that doesn't parse) is refused, 403 `no-grant`: auth delivers every
+ * agent's grant at its construction, so a missing row is never read as unrestricted.
  */
-async function grantVersion(
+async function homeGrant(
   context: Tenant.Context,
   accountId: number,
   homeId: number,
-): Promise<number> {
-  if (homeId === context.entity.tenantId)
-    return ReachSql.selectGrantVersion(context.sql, accountId);
+): Promise<HomeGrant> {
+  if (homeId === context.entity.tenantId) {
+    const row = ReachSql.selectGrant(context.sql, accountId);
+    const grant = row === undefined ? undefined : storedGrant(row.limits);
+    if (row === undefined || grant === undefined) return noGrant();
+    return { version: row.version, grant };
+  }
   const home: Tenant.Ref = { tenantId: homeId };
   const token = await mintRepoSeal(context.env.SERVICE_KEYS, {
     sub: { kind: "service", purpose: "authorize", for: accountId },
@@ -107,22 +120,22 @@ async function grantVersion(
     rid: crypto.randomUUID(),
   });
   try {
-    return (
-      await TenantClient.grantVersion(
-        { TenantDomain: context.env.TenantDomain, token },
-        home,
-        accountId,
-      )
-    ).version;
+    const answer = await TenantClient.grant(
+      { TenantDomain: context.env.TenantDomain, token },
+      home,
+      accountId,
+    );
+    return { version: answer.version, grant: answer.grant };
   } catch (error) {
-    if (error instanceof HttpError && error.status === 404) return 0;
+    if (error instanceof HttpError && error.status === 404) return noGrant();
     throw error;
   }
 }
 
+export type { HomeGrant };
 export {
   forbidden,
-  grantVersion,
+  homeGrant,
   isInside,
   isOwner,
   isPrincipal,
