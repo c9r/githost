@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-  orgListShape,
-  orgShape,
-  teamId,
-  teamNodeId,
-  teamShape,
-} from "../src/orgs.ts";
+import { orgListShape, orgShape, teamNodeId, teamShape } from "../src/orgs.ts";
 import { repoListShape } from "../src/repos.ts";
 
 const ORIGIN = "https://githost.test";
@@ -65,10 +59,9 @@ void describe("organizations", () => {
 });
 
 void describe("teams", () => {
-  void it("numbers a team by its org and its own id, as the gateway did", () => {
-    assert.equal(teamId(3, 7), 3_000_007);
+  void it("shows a team by the id its organization gave it", () => {
     const t = teamShape(ORIGIN, acme, {
-      id: 7,
+      id: 3_000_007,
       slug: "core",
       name: "Core",
       members: null,

@@ -96,18 +96,11 @@ export function orgListShape(
   };
 }
 
-/**
- * A team's id: the org's id and the team's own never-reused number, as one integer, so it is
- * unique across orgs and stable for the team's life.
- */
-export const teamId = (orgId: number, tid: number): number =>
-  orgId * 1_000_000 + tid;
-
 /** GitHub's REST `node_id` for a team: base64 of `T_<id>`. */
 export const teamNodeId = (id: number): string =>
   btoa("T_" + String(id)).replace(/=+$/, "");
 
-/** A team as its shape needs it: the org's own number for it, and its member count when known. */
+/** A team as its shape needs it: its id, no other organization's team's, and its member count when known. */
 export interface Team {
   readonly id: number;
   readonly slug: string;
@@ -124,10 +117,9 @@ export function teamShape(
   const path =
     encodeURIComponent(org.login) + "/teams/" + encodeURIComponent(t.slug);
   const api = origin + "/api/v3/orgs/" + path;
-  const id = teamId(org.id, t.id);
   return {
-    id,
-    node_id: teamNodeId(id),
+    id: t.id,
+    node_id: teamNodeId(t.id),
     url: api,
     html_url: origin + "/orgs/" + path,
     name: t.name,

@@ -660,7 +660,12 @@ async function createTeam(
   await agentHasSlug(context, slug);
   return context.storage.transactionSync(() => {
     slugTaken(context, slug, null);
-    return ReachSql.insertTeam(context.sql, slug, name);
+    return ReachSql.insertTeam(
+      context.sql,
+      context.entity.tenantId,
+      slug,
+      name,
+    );
   });
 }
 

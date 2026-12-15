@@ -549,8 +549,10 @@ describe("the one rule", () => {
               ReachSql.putMember(sql, id, role);
             ReachSql.putBase(sql, m.base);
             for (const [teamId, team] of m.teams) {
+              // Organization 0's range starts at 1, the model's own numbers.
               ReachSql.insertTeam(
                 sql,
+                0,
                 "team-" + String(teamId),
                 "Team " + String(teamId),
               );
@@ -959,6 +961,21 @@ describe("membership", () => {
       expect(r.status).toBe(404);
       await r.text();
     }
+  });
+
+  it("numbers its teams in its own range, so no other org's team has one's id", async () => {
+    const made = async (slug: string): Promise<unknown> =>
+      Reflect.get(
+        Object(
+          await ok(t(), "POST", "/reach/teams", as("person"), {
+            slug,
+            name: slug,
+          }),
+        ),
+        "teamId",
+      );
+    const first = A.org * 1_000_000 + 1;
+    expect([await made("one"), await made("two")]).toEqual([first, first + 1]);
   });
 
   it("keeps a team's members to the org's members, and drops them with the membership", async () => {

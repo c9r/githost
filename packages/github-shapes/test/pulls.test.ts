@@ -289,12 +289,12 @@ void describe("pull requests", () => {
         teams: {
           org: { id: 7, login: "acme" },
           named: (id) =>
-            id === 3
-              ? { id: 3, slug: "core", name: "Core", members: null }
+            id === 7_000_003
+              ? { id: 7_000_003, slug: "core", name: "Core", members: null }
               : undefined,
         },
       },
-      { ...draftPull, requestedTeams: [3, 4] },
+      { ...draftPull, requestedTeams: [7_000_003, 7_000_004] },
     );
     assert.deepEqual(
       j.requested_teams.map((t) => [t.id, t.slug, t.name, t.html_url]),
@@ -308,7 +308,8 @@ void describe("pull requests", () => {
       ],
     );
     assert.deepEqual(
-      pullShape(s, { ...draftPull, requestedTeams: [3] }).requested_teams,
+      pullShape(s, { ...draftPull, requestedTeams: [7_000_003] })
+        .requested_teams,
       [],
     );
   });
