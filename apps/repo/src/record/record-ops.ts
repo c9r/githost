@@ -79,8 +79,11 @@ function currentTips(sql: SqlStorage): Tips {
 function refsMoved(access: Repo.ContextAccess, now: number): void {
   const { sql } = access.context;
   RecordSql.bumpGen(sql);
+  // Before the index's first build (or after it was dropped, as when the default branch arrives
+  // after another), the tips this update left are what the build reads.
   if (
-    RecordSql.selectSummary(sql) === undefined &&
+    RecordSql.metaGet(sql, "issues_from") === undefined &&
+    RecordSql.metaGet(sql, "issues_cursor") === undefined &&
     RecordSql.metaGet(sql, "build_tips") === undefined
   )
     RecordSql.metaSet(sql, "build_tips", JSON.stringify(currentTips(sql)));
@@ -445,7 +448,8 @@ function applyIssues(
       if ("deleted" in f) RecordSql.deleteFile(sql, f.path);
       else put(sql, "record_files", f, i.built_from, who, now);
     }
-    for (const e of i.history?.entries ?? [])
+    // The engine walks newest first; history is kept in the order it happened.
+    for (const e of [...(i.history?.entries ?? [])].reverse())
       RecordSql.insertHistory(sql, e.subject, {
         sha: e.sha,
         at: e.at,
@@ -482,6 +486,7 @@ function applyIssues(
     return;
   }
   RecordSql.swapNext(sql);
+  RecordSql.pruneHistory(sql);
   finishIndex(sql, i);
 }
 
@@ -545,10 +550,18 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
     }
     RecordSql.metaSet(sql, "places", JSON.stringify(raw.places));
     applyIssues(sql, ask, raw.issues, who, now);
+    // Every rebuild reads one set of tips to its last page (pinned), so pushes meanwhile neither
+    // restart it nor go untold: the pass after it diffs from the pinned tip to the branch's.
     const building = RecordSql.metaGet(sql, "issues_cursor") !== undefined;
-    const firstDone = snap !== undefined && !building;
-    if (firstDone) RecordSql.metaSet(sql, "build_tips", undefined);
-    if (building || firstDone || RecordSql.gen(sql) !== g) arm(sql, now, now);
+    if (building && snap === undefined)
+      RecordSql.metaSet(sql, "build_tips", JSON.stringify(tips));
+    const caughtUp =
+      building ||
+      snap === undefined ||
+      JSON.stringify(tips) === JSON.stringify(currentTips(sql));
+    if (!building && snap !== undefined)
+      RecordSql.metaSet(sql, "build_tips", undefined);
+    if (building || !caughtUp || RecordSql.gen(sql) !== g) arm(sql, now, now);
   });
 }
 
