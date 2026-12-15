@@ -890,8 +890,7 @@ describe("record: whom a diff tells", () => {
                 tell: { accountId: number; reason: string }[];
               },
           )
-          // `next` is the column tops' own rule, apart from this one.
-          .map((p) => [p.path, p.tell.filter((t) => t.reason !== "next")]),
+          .map((p) => [p.path, p.tell]),
       };
     });
     expect(out.renamed).toBe("issues/moved.md");
@@ -902,9 +901,12 @@ describe("record: whom a diff tells", () => {
         [
           { accountId: 11, reason: "goal_closed" },
           { accountId: 14, reason: "goal_closed" },
+          // The close emptied todo's top: Carol hears `next` (Dave closed it).
+          { accountId: 12, reason: "next" },
         ],
       ],
-      // The move told only whom it added: Dave held it already.
+      // The move told only whom it added: Dave held it already, and a moved top is the same card,
+      // so no `next` (collab-watches-port).
       ["issues/moved.md", [{ accountId: 12, reason: "assign" }]],
     ]);
   });
