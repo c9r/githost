@@ -59,14 +59,8 @@ const fullToken: Credential.View = {
   createdAt: 0,
 };
 
-const CREDENTIAL_FIXTURES: readonly (
-  | Fixture<Credential.VerifyBody, Credential.Verified>
-  | Fixture<null, Credential.SessionOpened>
-  | Fixture<null, null>
-  | Fixture<null, Credential.TokenList>
-  | Fixture<Credential.TokenCreateBody, Credential.TokenCreated>
-)[] = [
-  {
+const CREDENTIAL_FIXTURES = {
+  verifyAPersonalTokenASealForTheNamedObjectsCharged: {
     name: "verify a personal token: a seal for the named objects, charged",
     method: "POST",
     route: "/verify",
@@ -86,8 +80,8 @@ const CREDENTIAL_FIXTURES: readonly (
       viewer: null,
     },
     match: ["principal", "kind", "limits", "scopes", "rate"],
-  },
-  {
+  } satisfies Fixture<Credential.VerifyBody, Credential.Verified>,
+  verifyASessionNoTokenLimits: {
     name: "verify a session: no token limits",
     method: "POST",
     route: "/verify",
@@ -107,8 +101,8 @@ const CREDENTIAL_FIXTURES: readonly (
       viewer: { siteAdmin: false },
     },
     match: ["principal", "kind", "limits", "scopes", "rate", "viewer"],
-  },
-  {
+  } satisfies Fixture<Credential.VerifyBody, Credential.Verified>,
+  anAdministratorSWebSessionTheViewerHintShowsItForDisplayOnly: {
     name: "an administrator's web session: the viewer hint shows it, for display only",
     method: "POST",
     route: "/verify",
@@ -133,8 +127,8 @@ const CREDENTIAL_FIXTURES: readonly (
       viewer: { siteAdmin: true },
     },
     match: ["kind", "viewer"],
-  },
-  {
+  } satisfies Fixture<Credential.VerifyBody, Credential.Verified>,
+  anAgentWhoseGrantHasExpiredIsRefusedAtVerifyNeverSealedWithoutOne: {
     name: "an agent whose grant has expired is refused at verify, never sealed without one",
     method: "POST",
     route: "/verify",
@@ -148,8 +142,8 @@ const CREDENTIAL_FIXTURES: readonly (
       message: "This agent's grant has expired",
     },
     match: ["type"],
-  },
-  {
+  } satisfies Fixture<Credential.VerifyBody, Credential.Verified>,
+  gitVerifiesATokenForRepoTheSealNamesTheWorkerNotAnObject: {
     name: "git verifies a token for repo: the seal names the Worker, not an object",
     method: "POST",
     route: "/verify",
@@ -169,8 +163,8 @@ const CREDENTIAL_FIXTURES: readonly (
       viewer: null,
     },
     match: ["principal", "kind"],
-  },
-  {
+  } satisfies Fixture<Credential.VerifyBody, Credential.Verified>,
+  aTokenWhoseTailWasChangedToAnotherAccountSIdIsRefusedThere: {
     name: "a token whose tail was changed to another account's id is refused there",
     method: "POST",
     route: "/verify",
@@ -181,8 +175,8 @@ const CREDENTIAL_FIXTURES: readonly (
     status: 401,
     answer: { type: "bad_credentials", message: "Bad credentials" },
     match: ["type", "message"],
-  },
-  {
+  } satisfies Fixture<Credential.VerifyBody, Credential.Verified>,
+  aRevokedTokenIsTheOne401: {
     name: "a revoked token is the one 401",
     method: "POST",
     route: "/verify",
@@ -193,8 +187,8 @@ const CREDENTIAL_FIXTURES: readonly (
     status: 401,
     answer: { type: "bad_credentials", message: "Bad credentials" },
     match: ["type", "message"],
-  },
-  {
+  } satisfies Fixture<Credential.VerifyBody, Credential.Verified>,
+  aSealAsTheBearerIsRefusedVerifyTakesRawTokensOnly: {
     name: "a seal as the bearer is refused: verify takes raw tokens only",
     method: "POST",
     route: "/verify",
@@ -205,8 +199,8 @@ const CREDENTIAL_FIXTURES: readonly (
     status: 401,
     answer: { type: "bad_credentials", message: "Bad credentials" },
     match: ["type"],
-  },
-  {
+  } satisfies Fixture<Credential.VerifyBody, Credential.Verified>,
+  anAudThatIsnT1To5WorkersIsTheCallerSError: {
     name: "an aud that isn't 1 to 5 Workers is the caller's error",
     method: "POST",
     route: "/verify",
@@ -221,8 +215,8 @@ const CREDENTIAL_FIXTURES: readonly (
     status: 422,
     answer: { type: "invalid", message: "aud: 1 to 5 Workers" },
     match: ["type"],
-  },
-  {
+  } satisfies Fixture<Credential.VerifyBody, Credential.Verified>,
+  signInWithAFullPersonalToken: {
     name: "sign in with a full personal token",
     method: "POST",
     route: "/sessions",
@@ -247,8 +241,8 @@ const CREDENTIAL_FIXTURES: readonly (
       },
     },
     match: ["account"],
-  },
-  {
+  } satisfies Fixture<null, Credential.SessionOpened>,
+  aFineGrainedTokenCanTSignIn: {
     name: "a fine-grained token can't sign in",
     method: "POST",
     route: "/sessions",
@@ -259,8 +253,8 @@ const CREDENTIAL_FIXTURES: readonly (
     status: 401,
     answer: { type: "bad_credentials", message: "Bad credentials" },
     match: ["type"],
-  },
-  {
+  } satisfies Fixture<null, Credential.SessionOpened>,
+  authSSignInOpensASessionForTheAccountItResolved: {
     name: "auth's sign-in opens a session for the account it resolved",
     method: "POST",
     route: "/sessions/oidc",
@@ -285,8 +279,8 @@ const CREDENTIAL_FIXTURES: readonly (
       },
     },
     match: ["account"],
-  },
-  {
+  } satisfies Fixture<null, Credential.SessionOpened>,
+  signOutWithTheSessionSOwnToken: {
     name: "sign out with the session's own token",
     method: "DELETE",
     route: "/sessions/current",
@@ -297,8 +291,8 @@ const CREDENTIAL_FIXTURES: readonly (
     status: 204,
     answer: null,
     match: [],
-  },
-  {
+  } satisfies Fixture<null, null>,
+  theAccountListsItsTokens: {
     name: "the account lists its tokens",
     method: "GET",
     route: "/tokens",
@@ -309,8 +303,8 @@ const CREDENTIAL_FIXTURES: readonly (
     status: 200,
     answer: { tokens: [fullToken], more: false },
     match: ["more"],
-  },
-  {
+  } satisfies Fixture<null, Credential.TokenList>,
+  aStrangerCanTListThem: {
     name: "a stranger can't list them",
     method: "GET",
     route: "/tokens",
@@ -321,8 +315,8 @@ const CREDENTIAL_FIXTURES: readonly (
     status: 403,
     answer: { type: "forbidden", message: "Not allowed" },
     match: ["type"],
-  },
-  {
+  } satisfies Fixture<null, Credential.TokenList>,
+  makeAFineGrainedToken: {
     name: "make a fine-grained token",
     method: "POST",
     route: "/tokens",
@@ -351,8 +345,8 @@ const CREDENTIAL_FIXTURES: readonly (
       },
     },
     match: [],
-  },
-  {
+  } satisfies Fixture<Credential.TokenCreateBody, Credential.TokenCreated>,
+  anAgentSPersonOwnerRevokesTheAgentSToken: {
     name: "an agent's person owner revokes the agent's token",
     method: "DELETE",
     route: "/tokens/:tokenId",
@@ -363,7 +357,7 @@ const CREDENTIAL_FIXTURES: readonly (
     status: 204,
     answer: null,
     match: [],
-  },
-];
+  } satisfies Fixture<null, null>,
+};
 
 export { CREDENTIAL_FIXTURES };
