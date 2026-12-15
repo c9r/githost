@@ -3459,6 +3459,39 @@ describe("a site administrator's org people and teams (S(api, admin), backup.ts'
     );
   });
 
+  it("grants a team a role on the org's repository (B-13), and refuses a member", async () => {
+    const { teamId } = (await ok(t(), "POST", "/reach/teams", api, {
+      slug: "core",
+      name: "Core",
+    })) as { readonly teamId: number };
+    await ok(
+      t(),
+      "PUT",
+      "/reach/teams/" + String(teamId) + "/members/" + String(A.member),
+      api,
+    );
+    const grant =
+      "/reach/teams/" + String(teamId) + "/grants/" + String(REPOS.orgRepo);
+    expect(
+      (await call(t(), "PUT", grant, as("member"), { role: "admin" })).status,
+    ).toBe(403);
+    expect((await call(t(), "PUT", grant, api, { role: "write" })).status).toBe(
+      204,
+    );
+    expect(
+      await ok(
+        t(),
+        "GET",
+        "/reach/role?repoId=" +
+          String(REPOS.orgRepo) +
+          "&accountId=" +
+          String(A.member) +
+          "&chain=",
+        repoSvc("authorize"),
+      ),
+    ).toMatchObject({ role: "write", teams: [teamId] });
+  });
+
   it("names a team by slug to the org's people, and to no one outside", async () => {
     await ok(t(), "POST", "/reach/teams", as("person"), {
       slug: "core",
