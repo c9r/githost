@@ -338,6 +338,58 @@ describe("merge over HTTP", () => {
   });
 });
 
+describe("triage and branch reads over HTTP", () => {
+  it("narrows the pickers with q, shows an issue's picks, and lists open pulls for a page of branches", async () => {
+    const { stub, repoId } = await repo("public", fakes(new Map()));
+    const ms = await call(stub, OWNER, "POST", "/milestones", {
+      title: "Spring release",
+    });
+    expect(ms.status).toBe(201);
+    await call(stub, OWNER, "POST", "/milestones", { title: "Autumn" });
+    const issue = await call(stub, OWNER, "POST", "/issues", {
+      title: "The header overlaps",
+      labels: ["bug", "header"],
+      milestone: 1,
+    });
+    const n = String((issue.body as Issues.Val).number);
+    const lists = await call(stub, null, "GET", "/issues/" + n + "/lists?q=bu");
+    expect(lists.status).toBe(200);
+    expect(lists.body).toMatchObject({
+      labels: { items: [{ name: "bug" }], total: 1 },
+      milestones: { items: [], total: 0 },
+      picked: { labels: ["bug", "header"], milestone: 1, assignees: [] },
+    });
+    const picked = await call(stub, null, "GET", "/milestones?q=spr");
+    expect(picked.body).toMatchObject({
+      items: [{ title: "Spring release" }],
+      total: 1,
+    });
+    for (const ref of ["wrap", "trim"])
+      await call(stub, OWNER, "POST", "/pulls", {
+        title: "Change " + ref,
+        head: { ref, oid: B, repoId },
+        base: { ref: "main", oid: A, repoId },
+      });
+    const heads = await call(
+      stub,
+      null,
+      "GET",
+      "/pulls/heads?refs=wrap,gone,trim",
+    );
+    expect(heads.status).toBe(200);
+    const items = (heads.body as { items: Pulls.Stored[] }).items;
+    expect(items.map((p) => p.head.ref)).toEqual(["trim", "wrap"]);
+    const tooMany = await call(
+      stub,
+      null,
+      "GET",
+      "/pulls/heads?refs=" +
+        Array.from({ length: 101 }, (_, i) => "b" + String(i)).join(","),
+    );
+    expect(tooMany.status).toBe(400);
+  });
+});
+
 describe("decisions over HTTP", () => {
   it("asks a requested reviewer, lists it for them, takes their approval as the review, and reads it anonymously", async () => {
     const { stub, repoId } = await repo(

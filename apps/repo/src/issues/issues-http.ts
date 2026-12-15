@@ -170,6 +170,17 @@ async function routeIssues(
         }),
       );
     }
+    case "GET /issues/:number(\\d+)/lists": {
+      await can(access, issueAction("issues:read", "pulls:read"));
+      return json(
+        IssuesOps.readLists(
+          access,
+          number(),
+          url.searchParams.get("q") ?? "",
+          Parse.queryLimit(url, DEFAULT_LIMIT),
+        ),
+      );
+    }
     case "PATCH /issues/:number(\\d+)": {
       const { patch, mentions } = Parse.parseIssuePatch(
         await readBody(request),
@@ -436,6 +447,16 @@ async function routeIssues(
     }
     case "GET /milestones": {
       await can(access, "issues:read");
+      const q = url.searchParams.get("q");
+      if (q !== null)
+        return json(
+          IssuesSql.selectMilestonePicker(
+            sql,
+            repoId,
+            q,
+            Parse.queryLimit(url, DEFAULT_LIMIT),
+          ),
+        );
       return json(
         IssuesSql.selectMilestones(
           sql,

@@ -610,6 +610,34 @@ function selectOpenPullsWithHead(
     .map((r) => r.number);
 }
 
+/**
+ * The open pulls whose head is one of `refs` in this repository, by head then number: the branches
+ * page's pulls, one statement for the page's heads. At most `limit`.
+ */
+function selectOpenPullsForHeads(
+  sql: SqlStorage,
+  repoId: number,
+  refs: readonly string[],
+  limit: number,
+): Pulls.Stored[] {
+  if (refs.length === 0) return [];
+  const numbers = sql
+    .exec<{ number: number }>(
+      "SELECT p.number FROM pulls p JOIN issues i ON i.number = p.number " +
+        "WHERE p.head_repo_id = ? AND p.head_ref IN (" +
+        refs.map(() => "?").join(", ") +
+        ") AND i.state = 'open' ORDER BY p.head_ref, p.number LIMIT ?",
+      repoId,
+      ...refs,
+      limit,
+    )
+    .toArray();
+  return numbers.flatMap((r) => {
+    const pull = selectPull(sql, repoId, r.number);
+    return pull === undefined ? [] : [pull];
+  });
+}
+
 /** The pulls that had `oid` as a head or merged as it: the commit page's pulls. */
 function selectCommitPulls(
   sql: SqlStorage,
@@ -1615,6 +1643,7 @@ export {
   selectPull as select,
   selectPulls as list,
   selectOpenPullsWithHead,
+  selectOpenPullsForHeads,
   selectCommitPulls,
   insertRevision,
   selectLastPushAt,

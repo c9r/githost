@@ -31,6 +31,9 @@ import { PULLS_ROUTES } from "./pulls-routes.ts";
 import * as PullsSql from "./pulls-sql.ts";
 import * as Pulls from "./pulls.ts";
 
+/** Branches one heads read names, and the pulls it answers, at most. */
+const HEADS_PAGE = 100;
+
 /** How many pulls a commit page lists. */
 const COMMIT_PULLS = 100;
 
@@ -85,6 +88,18 @@ async function routePulls(
           Parse.queryLimit(url, DEFAULT_LIMIT),
         ),
       );
+    }
+    case "GET /pulls/heads": {
+      await can(access, "pulls:read");
+      const raw = url.searchParams.get("refs") ?? "";
+      const refs = [...new Set(raw.split(",").filter((r) => r !== ""))];
+      if (refs.length > HEADS_PAGE)
+        return Parse.contract(
+          "refs names at most " + String(HEADS_PAGE) + " branches",
+        );
+      return json({
+        items: PullsSql.selectOpenPullsForHeads(sql, repoId, refs, HEADS_PAGE),
+      });
     }
     case "POST /pulls": {
       const open = PullsParse.parsePullOpen(await readBody(request));

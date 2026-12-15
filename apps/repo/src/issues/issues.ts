@@ -472,6 +472,20 @@ interface IssuePageRead {
   readonly milestones: IssuePicker<MilestoneVal>;
 }
 
+/**
+ * GET /issues/:n/lists: the triage pickers narrowed by `q`, with what the issue has picked now.
+ * Assignee candidates aren't here: who may be assigned is the Tenant's (its collaborators).
+ */
+interface IssueLists {
+  readonly labels: IssuePicker<LabelVal>;
+  readonly milestones: IssuePicker<MilestoneVal>;
+  readonly picked: {
+    readonly labels: readonly string[];
+    readonly milestone: number | null;
+    readonly assignees: readonly Repo.AccountId[];
+  };
+}
+
 /** GET /issues/:n/page's parameters. */
 interface IssuePageParams {
   /** A middle slice of the timeline from this offset. */
@@ -552,6 +566,7 @@ export type {
   IssueViewer as Viewer,
   IssuePicker as Picker,
   IssuePageRead as PageRead,
+  IssueLists as Lists,
   IssuePageParams as PageParams,
   IssueCounts as Counts,
   IssueList as List,
