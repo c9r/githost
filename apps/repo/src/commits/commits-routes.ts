@@ -1,0 +1,24 @@
+// The commits aspect's routes within the repository's object `r<repoId>`: a commit githost makes on
+// the caller's behalf. (GET /commits/:oid/pulls, under the same segment, is the pulls aspect's.)
+import {
+  FRONTS,
+  job,
+  principal,
+  service,
+  type Route,
+} from "@githost/lib/route-table";
+
+const COMMITS_ROUTES: readonly Route[] = [
+  {
+    aspect: "commits",
+    method: "POST",
+    path: "/commits",
+    // The fronts' writes (mcp's commit_files, the record's and the web's edits) on the caller's seal.
+    accepts: [principal, job, service(FRONTS, "collab")],
+    subrequests: 9,
+    summary:
+      "File edits on a branch as one commit by the caller (commits-ops.ts): {branch, expect?, from?, message?, edits: [{path, content | contentBase64 | delete, base?, mode?}]}. 201 Commits.Committed; 409 a stale tip or a file changed since its base (named), 404 no such branch, 422 the request, 403 path grants or the plan. can() 1, the Tenant's reserve 1, the directory's login ≤1, then per try (≤3) the engine's dirs 1 and putPack 1.",
+  },
+];
+
+export { COMMITS_ROUTES };
