@@ -282,6 +282,21 @@ describe("git's isolate caches and limiter", () => {
     expect(await deps.admitAnonymous("192.0.2.1")).toBe(false);
     expect(keys).toEqual([addressKey("192.0.2.1"), addressKey("192.0.2.1")]);
   });
+
+  it("charges a credential check to the IP's verify key, which anonymous requests don't drain", async () => {
+    const keys: string[] = [];
+    const deps = gitDeps(
+      env(fakeAuth([], 500, {}), {
+        limit: ({ key }) => {
+          keys.push(key);
+          return Promise.resolve({ success: true });
+        },
+      }),
+      NO_PACKS,
+    );
+    expect(await deps.admitVerify("192.0.2.1")).toBe(true);
+    expect(keys).toEqual(["verify:" + addressKey("192.0.2.1")]);
+  });
 });
 
 /** auth's fixtures for its git caller: what git sends AuthService, and what it gets back. */
