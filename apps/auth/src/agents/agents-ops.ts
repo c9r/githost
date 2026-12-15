@@ -141,6 +141,7 @@ async function setGrant(
       status: 403,
       message: "Only the agent's owner may change its grant",
     });
+  AccountOps.requireFullCredential(access);
   const { sql, entity } = context;
   const current = AgentsSql.selectGrant(sql, entity.accountId);
   if (current === undefined) throw notAnAgent();

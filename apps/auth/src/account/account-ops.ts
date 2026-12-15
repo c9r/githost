@@ -227,9 +227,9 @@ function requireNotSession(access: Account.ContextAccess): void {
 
 /**
  * A full credential: a signed-in person, or a full-access token. A fine-grained token is narrower
- * than whatever it would make, so it never makes, rotates or revokes a credential or an agent, for
- * its own account or (with a site administrator's) anyone else's. No permission a token can hold
- * grants it. 403 otherwise.
+ * than whatever it would make, so it never makes, rotates, lists or revokes a credential or an agent,
+ * changes an account's profile, caps or grant, or reports usage, for its own account or (with a site
+ * administrator's) anyone else's. No permission a token can hold grants it. 403 otherwise.
  */
 function requireFullCredential(access: Account.ContextAccess): void {
   const principal = principalOf(access);
@@ -238,7 +238,7 @@ function requireFullCredential(access: Account.ContextAccess): void {
       status: 403,
       type: "forbidden",
       message:
-        "A fine-grained token makes no credentials or agents: use a full-access token or sign in",
+        "A fine-grained token can't manage an account: use a full-access token or sign in",
     });
 }
 
@@ -471,13 +471,15 @@ function setProfile(
 }
 
 /**
- * May the caller change this profile? The account itself, never a session's token; or, for an
+ * May the caller change this profile? The account itself, on a full credential and never a session's
+ * token; or, for an
  * organization, one of its owners (its Tenant says, 1), whose description (bio) and name it is.
  */
 async function requireProfileEditor(
   access: Account.ContextAccess,
 ): Promise<void> {
   requireNotSession(access);
+  requireFullCredential(access);
   if (isSelf(access)) return;
   const { context } = access;
   const { entity } = context;

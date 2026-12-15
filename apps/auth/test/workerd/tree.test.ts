@@ -199,6 +199,31 @@ describe("revoking and restoring an agent", () => {
     ).toBe(200);
   });
 
+  it("an administrator's revoke is undone only by an administrator, and an owner's restore after it is outranked", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const { id } = await makeAgent("kept");
+    expect((await call(agentStub(id), "admin", "POST", "/revoke")).status).toBe(
+      200,
+    );
+    // The owner revoking it again doesn't lower the rank.
+    expect(
+      (await call(agentStub(id), "person", "POST", "/revoke")).status,
+    ).toBe(200);
+    const byOwner = await call(agentStub(id), "person", "POST", "/restore");
+    expect(byOwner.status).toBe(403);
+    expect(field(byOwner.body, "type")).toBe("outranked");
+    expect(
+      (await call(agentStub(id), "admin", "POST", "/restore")).status,
+    ).toBe(200);
+    // Restored, the rank is gone: the owner's own revoke is the owner's to undo.
+    expect(
+      (await call(agentStub(id), "person", "POST", "/revoke")).status,
+    ).toBe(200);
+    expect(
+      (await call(agentStub(id), "person", "POST", "/restore")).status,
+    ).toBe(200);
+  });
+
   it("is neither revoked nor retired on a fine-grained token, its owner's or an administrator's", async () => {
     await makeWorld(AGENTS_FIXTURES.create);
     const { id, token } = await makeAgent("kept");
@@ -575,9 +600,20 @@ describe("an organization's agent's tokens", () => {
 
     const listed = await call(agentStub(id), "person", "GET", "/tokens");
     expect(listed.status).toBe(200);
-    const token = await call(agentStub(id), "person", "POST", "/tokens", {
+    // An owner makes the agent fine-grained tokens, never a full-access one (as main).
+    const full = await call(agentStub(id), "person", "POST", "/tokens", {
       name: "ci",
       full: true,
+      permissions: {},
+      repositories: "all",
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    });
+    expect(full.status).toBe(403);
+    const token = await call(agentStub(id), "person", "POST", "/tokens", {
+      name: "ci",
+      full: false,
       permissions: {},
       repositories: "all",
       refs: null,
@@ -659,7 +695,7 @@ describe("a member who left an organization", () => {
       throw new Error("no agent");
     const body = {
       name: "ci",
-      full: true,
+      full: false,
       permissions: {},
       repositories: "all",
       refs: null,

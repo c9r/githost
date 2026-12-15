@@ -10,6 +10,7 @@
 import {
   CLAIMS_MS,
   ISSUER_NAMES,
+  MAX_GRANT_REPOS,
   MAX_SEAL_AUD,
   type IssuerName,
   type Principal,
@@ -21,6 +22,7 @@ import * as Queue from "@githost/lib/queue";
 import type * as Rate from "@githost/lib/ratelimit";
 import type * as Account from "../account/account.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
+import * as Agents from "../agents/agents.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
@@ -252,15 +254,21 @@ async function verify(
     context,
     principalOf(entity, token, grantVersion, chain),
     params,
+    token.expiresAt,
   );
   return { seal, ...answer };
 }
 
-/** A principal seal for `principal`, addressed as verify was asked, expiring CLAIMS_MS from now. */
+/**
+ * A principal seal for `principal`, addressed as verify was asked, expiring CLAIMS_MS from now or
+ * when its token does, whichever is first: an expired token's seal stops with it, as main's check
+ * at every request did.
+ */
 async function signPrincipal(
   context: Account.Context,
   principal: Principal,
   params: CredentialVerifyParams,
+  tokenExpiresAt: number | null,
 ): Promise<string> {
   const key = await importSigningKey(context.env.PRINCIPAL_KEYS, {
     iss: "auth",
@@ -271,7 +279,10 @@ async function signPrincipal(
     {
       sub: principal,
       aud: params.aud,
-      exp: params.now + CLAIMS_MS,
+      exp: Math.min(
+        params.now + CLAIMS_MS,
+        tokenExpiresAt ?? Number.MAX_SAFE_INTEGER,
+      ),
       rid: params.rid,
     },
     params.now,
@@ -351,6 +362,7 @@ async function verifySessionToken(
       session: token.session,
     },
     params,
+    token.expiresAt,
   );
   return { seal, ...answer };
 }
@@ -510,35 +522,27 @@ async function sealRunner(
   );
 }
 
-const MAX_TOKEN_NAME = 255;
-const MAX_TOKEN_REPOSITORIES = 1000;
-const MAX_TOKEN_PATTERNS = 100;
-const MAX_PATTERN = 255;
+/** A token's name, at most (main's tokens.ts). */
+const MAX_TOKEN_NAME = 200;
 
-function isPatterns(value: unknown): value is string[] {
-  return (
-    Array.isArray(value) &&
-    value.length <= MAX_TOKEN_PATTERNS &&
-    value.every(
-      (p) => typeof p === "string" && p.length > 0 && p.length <= MAX_PATTERN,
-    )
-  );
-}
+/**
+ * A full-access token is made or rotated only by the account itself (or a site administrator's
+ * rotation, or auth issuing an agent's first): an owner makes its agents fine-grained ones, as main.
+ */
+const fullIsTheAccounts = (): HttpError =>
+  new HttpError({
+    status: 403,
+    type: "forbidden",
+    message:
+      "Only the account itself makes or rotates a full-access token: make a fine-grained one",
+  });
 
-function isPermissions(
-  value: unknown,
-): value is Record<string, "read" | "write"> {
-  return (
-    AccountOps.isRecord(value) &&
-    Object.values(value).every((p) => p === "read" || p === "write")
-  );
-}
-
+/** A token's repositories: "all", or at most lib's MAX_GRANT_REPOS ids, so every token seals. */
 function isRepositories(value: unknown): value is "all" | number[] {
   return (
     value === "all" ||
     (Array.isArray(value) &&
-      value.length <= MAX_TOKEN_REPOSITORIES &&
+      value.length <= MAX_GRANT_REPOS &&
       value.every(
         (r) => typeof r === "number" && Number.isSafeInteger(r) && r > 0,
       ))
@@ -554,16 +558,18 @@ function parseTokenBody(
   const { name, full, permissions, repositories, refs, paths, expiresAt } =
     body;
   if (typeof name !== "string" || name.length > MAX_TOKEN_NAME)
-    throw invalid("name");
+    throw invalid("name: at most " + MAX_TOKEN_NAME + " characters");
   if (typeof full !== "boolean") throw invalid("full");
-  if (!isPermissions(permissions))
-    throw invalid("permissions: names to read or write");
+  const scopes = Agents.readScopes(permissions, "permissions");
+  if (typeof scopes === "string") throw invalid(scopes);
   if (!isRepositories(repositories))
-    throw invalid('repositories: "all" or repository ids');
-  if (refs !== null && !isPatterns(refs))
-    throw invalid("refs: at most " + MAX_TOKEN_PATTERNS + " patterns");
-  if (paths !== null && !isPatterns(paths))
-    throw invalid("paths: at most " + MAX_TOKEN_PATTERNS + " patterns");
+    throw invalid(
+      'repositories: "all" or at most ' + MAX_GRANT_REPOS + " repository ids",
+    );
+  const refList = refs === null ? null : Agents.readRefs(refs, "refs");
+  if (typeof refList === "string") throw invalid(refList);
+  const pathList = paths === null ? null : Agents.readPaths(paths, "paths");
+  if (typeof pathList === "string") throw invalid(pathList);
   if (
     expiresAt !== null &&
     (typeof expiresAt !== "number" ||
@@ -572,7 +578,15 @@ function parseTokenBody(
       expiresAt > now + Credential.MAX_TOKEN_MS)
   )
     throw invalid("expiresAt: within a year");
-  return { name, full, permissions, repositories, refs, paths, expiresAt };
+  return {
+    name,
+    full,
+    permissions: scopes,
+    repositories,
+    refs: refList,
+    paths: pathList,
+    expiresAt,
+  };
 }
 
 /** A token as its listing shows it: never its hash. */
@@ -806,11 +820,13 @@ async function rotateToken(
   tokenId: string,
   now: number,
   madeBy: number | null,
+  mayFull: boolean,
 ): Promise<{ rotated: Credential.TokenRotated; bumped: boolean }> {
   const ref = { accountId: context.entity.accountId, tokenId };
   const old = CredentialSql.select(context.sql, ref);
   if (old === undefined || old.kind !== "p" || !Credential.isLive(old, now))
     throw noSuchToken();
+  if (old.full && !mayFull) throw fullIsTheAccounts();
   const minted = await mint(
     context,
     {
@@ -965,6 +981,7 @@ function standsByHash(
 export {
   standsByHash,
   endCredentials,
+  fullIsTheAccounts,
   createToken,
   endSession,
   isMeter,
