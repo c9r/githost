@@ -654,6 +654,12 @@ class TenantDomain extends DurableObject<Env> {
           return contract("slugs must be a list of slugs");
         return json(ReachOps.teamsWhich(context, body.slugs));
       }
+      case "POST /reach/teams/expand": {
+        const body = await readObject(request);
+        if (!isStrs(body.slugs))
+          return contract("slugs must be a list of slugs");
+        return json(ReachOps.expandTeams(context, body.slugs));
+      }
       case "GET /reach/teams": {
         TenantAuth.requireInside(access);
         const limit = limitParam(url, PAGE);
