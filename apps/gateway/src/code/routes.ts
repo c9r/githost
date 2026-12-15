@@ -334,6 +334,8 @@ async function route(
         perPage: intParam(q.get("per_page"), 250, 250),
         // hl=1: files[] carry per-line highlighting tokens (docs/api/repositories.md, "Compare").
         hl: q.get("hl") === "1",
+        // path: that one file's diff, under the one-file budget (a page's "Load diff").
+        ...(q.get("path") !== null ? { path: q.get("path") } : {}),
       },
     );
     return json({

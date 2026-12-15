@@ -32,8 +32,18 @@ interface Props {
   pending?: number | null | undefined;
   /** Line comments the viewer may edit and delete (ReviewThread's `change`). */
   change?: ComponentProps<typeof ReviewThread>["change"];
+  /** Where this file's diff loads alone when the diff budget left it out (compare's `?file=`). */
+  load?: string | undefined;
 }
-const { file: f, index, threads, here, can, head, author, open, annotations = [], pending = null, change } = Astro.props;
+const { file: f, index, threads, here, can, head, author, open, annotations = [], pending = null, change, load } = Astro.props;
+// Why the patch isn't here, as Diff says it (the diff budget, docs/api/repositories.md).
+const leftOut =
+  f.changes === 0 ? { say: "No content changes.", loads: false }
+  : f.omitted === "generated" ? { say: "Generated file not shown", loads: true }
+  : f.omitted === "budget" ? { say: "Diff not shown here", loads: true }
+  : f.omitted === "large" ? { say: "Large diff not shown", loads: true }
+  : f.omitted === "binary" ? { say: "Binary file not shown.", loads: false }
+  : { say: "Binary file, or a diff too large to show.", loads: false };
 const lines = f.patch ? parsePatch(f.patch) : [];
 // Highlighting (the Files tab asks for hl=1): per line, plain text when absent or not matching.
 const tok = tokenLookup(lines, f.hl);
@@ -66,7 +76,7 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
     </div>
   )}
   <div class="body" {...(f.patch ? { tabindex: "0", role: "region", "aria-label": `Diff of ${f.filename}, scrollable` } : {})}>
-    {!f.patch ? <p class="panel-pad muted">{f.changes === 0 ? "No content changes." : "Binary file, or a diff too large to show."}</p> : (
+    {!f.patch ? <p class="panel-pad muted">{leftOut.say}{leftOut.loads && f.changes > 0 && <> · {f.changes.toLocaleString("en-US")} {f.changes === 1 ? "line" : "lines"} changed</>}{leftOut.loads && load !== undefined && <> · <a href={load} data-load-diff={f.filename}>Load diff<span class="sr-only"> of {f.filename}</span></a></>}</p> : (
       <table class:list={["code", f.hl && "hl", f.status === "added" && "only-new"]}>
         <caption class="sr-only">Changes to {f.filename}</caption>
         <thead class="sr-only"><tr><th scope="col">Old line</th><th scope="col">New line</th><th scope="col">Change</th><th scope="col">Content</th></tr></thead>

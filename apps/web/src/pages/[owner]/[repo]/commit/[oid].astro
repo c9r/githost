@@ -7,7 +7,7 @@ import Time from "../../../../components/Time.astro";
 import CommitWho from "../../../../components/CommitWho.astro";
 import Icon from "../../../../components/Icon.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { bodyOf, commitPath, pullPath, short, subject, treePath, repoParam } from "../../../../lib/format";
+import { bodyOf, commitPath, comparePath, pullPath, short, subject, treePath, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 import { moreWindow, pageParam, withParam } from "../../../../lib/paging";
 
@@ -37,6 +37,9 @@ const mergedIn = pulls.find((p) => p.merged_at !== null)?.number;
 // CommitWho leads with the author and adds "pushed by" only for someone else: the label says both then.
 const pusher = c.provenance?.pushed_by?.login ?? c.pushedBy?.agent;
 const pushedByOther = pusher !== undefined && pusher !== c.author.name;
+// A file the diff budget left out loads alone on compare's fragment URL, parent to commit.
+const parent = c.parents[0];
+const loadDiff = parent === undefined ? undefined : (path: string) => `${comparePath(name, parent, c.oid)}&${new URLSearchParams({ file: path })}#files-h`;
 ---
 <Layout title={`${subject(c.message)} · ${short(c.oid)}`} repo={{ name, tab: "code", code: "commits" }}>
   <div class="stack-lg">
@@ -64,7 +67,7 @@ const pushedByOther = pusher !== undefined && pusher !== c.author.name;
       <h2 id="changes-h" class="changes-h">Changes{c.parents.length > 1 ? " against the first parent" : ""}</h2>
       {/* Beside a file tree, as Files changed and compare show theirs: one summary, in the tree's card,
           rather than a loose line and list of its own. */}
-      {c.files.length === 0 ? <p class="empty">No file changes.</p> : <Diff files={c.files} tree />}
+      {c.files.length === 0 ? <p class="empty">No file changes.</p> : <Diff files={c.files} tree total={c.totalFiles} load={loadDiff} />}
     </section>
   </div>
 </Layout>
