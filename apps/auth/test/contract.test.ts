@@ -33,6 +33,16 @@ void describe("the route table", () => {
     }
   });
 
+  void it("counts the home Tenant's delivery in every route that narrows an agent", () => {
+    for (const n of Routes.NARROWING) {
+      const route = Routes.ACCOUNT_ROUTES.find(
+        (r) => r.method === n.method && r.path === n.path,
+      );
+      assert.ok(route !== undefined, n.method + " " + n.path);
+      assert.ok(route.subrequests >= 1, n.method + " " + n.path);
+    }
+  });
+
   void it("bounds every route and consumer by a small fixed number", () => {
     for (const r of Routes.PUBLIC_ROUTES)
       assert.ok(Number.isInteger(r.subrequests) && r.subrequests >= 0, r.path);

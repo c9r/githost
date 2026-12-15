@@ -20,6 +20,37 @@ interface AgentsKey {
   readonly revoked: boolean;
 }
 
+/**
+ * An agent's grant: the most it may do, set by whoever made it, in a fine-grained token's shape. A
+ * ceiling on the agent, never a widening: each Domain intersects it with what its rows allow. It
+ * rides in the agent's principal seal with its version (system-design.md, the claims section).
+ */
+interface AgentsGrant {
+  readonly scopes: Readonly<Record<string, "read" | "write">>;
+  readonly repos: readonly number[] | "all";
+  readonly refs: readonly string[] | null;
+  readonly paths: readonly string[] | null;
+  /** When the grant ends; verify refuses an agent whose grant has (401 `grant-expired`). */
+  readonly expiresAt: number | null;
+}
+
+/**
+ * GET /grant and PUT /grant's answer, at the agent's object. `version` goes up on every narrowing
+ * change (the grant narrowed or removed, an agent token revoked, the agent stopped, revoked or
+ * retired), and auth delivers it to the agent's home Tenant before the change answers, so a seal
+ * with an older version is refused on its next request (401 `grant-stale`).
+ */
+interface AgentsGrantView {
+  /** Null: no grant, the agent's whole reach. */
+  readonly grant: AgentsGrant | null;
+  readonly version: number;
+}
+
+/** PUT /grant: replace the agent's grant. Only narrowing is taken; a wider grant is 422, naming the excess. */
+interface AgentsGrantBody {
+  readonly grant: AgentsGrant;
+}
+
 /** POST /agents: a new agent of the owner this object is, made by the caller. */
 interface AgentsCreateBody {
   /** The name within its owner (`owner/name`'s second part). */
@@ -28,6 +59,8 @@ interface AgentsCreateBody {
   readonly displayName: string | null;
   /** Micro-dollars allotted from the creator's budget when the creator is an agent; null: none. */
   readonly budget: number | null;
+  /** Its grant: required when an agent creates it (no wider than its own), optional for a person. */
+  readonly grant: AgentsGrant | null;
 }
 
 /** POST /agents' answer: the agent, and its first token, shown once. */
@@ -82,6 +115,9 @@ interface TreeRevoked {
 
 export type {
   AgentsKey as Key,
+  AgentsGrant as Grant,
+  AgentsGrantView as GrantView,
+  AgentsGrantBody as GrantBody,
   AgentsCreateBody as CreateBody,
   AgentsCreated as Created,
   AgentsListed as Listed,
