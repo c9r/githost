@@ -8,8 +8,8 @@
 // A site administrator's own /agents lists every agent and every person in the directory instead,
 // as main did: agents by owner/name, people by login with how many repositories each owns.
 //
-// Bounds, in subrequests: auth agents 1, the Tenant's Users 1, then its agents' counts 1 (the
-// Tenant's /feed/agents) and the directory 1 (names, the site administrators in the page's logins,
+// Bounds, in subrequests: auth agents 1, the Tenant's Users 1, then its agents' repositories 1 (the
+// Tenant's /feed/agents: those the viewer sees, named, at most 10 each) and the directory 1 (names, the site administrators in the page's logins,
 // and the repositories, in one batch); a site administrator's: the directory 1.
 import * as AgentsClient from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
@@ -232,7 +232,7 @@ export async function peopleIndex(
     owner,
     sessions,
     ownerOf,
-    await agentCounts(s, owner, agents),
+    await agentStats(s, owner, agents),
   );
   const otherRows: Principal[] = [];
   /** Users rows by login, lowered, with the key the Tenant pages by. */
@@ -318,14 +318,15 @@ export async function peopleIndex(
 }
 
 /**
- * How many repositories each of the owner's agents on the page reaches, from the owner's Tenant
- * (GET /feed/agents: its owners and members); empty where it refuses the viewer. One call.
+ * The repositories each of the owner's agents on the page holds a grant on that the viewer sees,
+ * named, from the owner's Tenant (GET /feed/agents: its owners and members); empty where it refuses
+ * the viewer. One call.
  */
-async function agentCounts(
+async function agentStats(
   s: Services,
   owner: AgentsOwner,
   agents: Agents.Page | null,
-): Promise<ReadonlyMap<number, number>> {
+): Promise<ReadonlyMap<number, Tenant.Feed.AgentStats>> {
   const ids = (agents?.agents ?? []).map((a) => a.key.accountId);
   if (ids.length === 0) return new Map();
   const stats = await s.withSeal(async (on) => {
@@ -334,7 +335,7 @@ async function agentCounts(
       Tenant.feedAgents(await tenantAccess(s, on), { tenantId: owner.id }, ids),
     );
   });
-  return new Map((stats?.agents ?? []).map((x) => [x.agentId, x.repos]));
+  return new Map((stats?.agents ?? []).map((x) => [x.agentId, x]));
 }
 
 /** The owner's own agents, as their rows show them: revoked last, each "for <owner>". */
@@ -343,7 +344,7 @@ function ownAgentRows(
   owner: AgentsOwner,
   sessions: Map<string, ShownCompact>,
   ownerOf: Map<string, string>,
-  counts: ReadonlyMap<number, number>,
+  stats: ReadonlyMap<number, Tenant.Feed.AgentStats>,
 ): IndexList | null {
   if (agents === null) return null;
   // Revoked last, as main sorted them: within the page, since auth pages by name.
@@ -353,13 +354,19 @@ function ownAgentRows(
   const rows = listed.map((a): Principal => {
     sessions.set(a.key.login, compactOf(a));
     ownerOf.set(a.key.login, owner.login);
+    const shared = stats.get(a.key.accountId);
     return {
       name: a.key.login,
       kind: "agent",
       createdAt: a.createdAt,
       revoked: a.key.revoked,
-      // How many it reaches; which, and its role in each, are on its page (gap agent-repos).
-      ...gap("agent-repos", { reposCount: counts.get(a.key.accountId) }),
+      // The repositories it works in that the viewer sees, by its role, as main named them.
+      ...(shared === undefined
+        ? {}
+        : {
+            repos: shared.shared.map((r) => ({ name: r.name, role: r.role })),
+            reposMore: shared.sharedMore,
+          }),
     };
   });
   return { rows, next: agents.next, total: agents.total };

@@ -3996,7 +3996,8 @@ const TENANTS: Record<
     return undefined;
   },
   t101: (method, url) => {
-    // ada's agents' counts and latest acts: builder-1 in 2 repositories, active an hour ago.
+    // ada's agents' counts and latest acts: builder-1 in 2 repositories, active an hour ago; of
+    // them, her notes (which it writes) are hers, named, with more past the first.
     if (method === "GET" && url.pathname === "/feed/agents")
       return json({
         agents: [
@@ -4006,6 +4007,8 @@ const TENANTS: Record<
             lastAt: now - H,
             lastPushAt: now - 2 * H,
             repos: 2,
+            shared: [{ repoId: 10, name: "ada/notes", role: "writer" }],
+            sharedMore: true,
           },
         ],
       });

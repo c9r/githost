@@ -122,7 +122,24 @@ interface AgentStats {
   readonly lastPushAt: number | null;
   /** The repositories it holds a grant on: here, directly or through a team, and at other Tenants. */
   readonly repos: number;
+  /**
+   * Those here the reader sees, by name, at most SHARED_LISTED, each with its strongest grant
+   * (admin; writer for write or maintain; reader for read or triage). `sharedMore`: there are more.
+   */
+  readonly shared: readonly SharedRepo[];
+  readonly sharedMore: boolean;
 }
+
+/** A repository an agent holds a grant on, as /agents names it. */
+interface SharedRepo {
+  readonly repoId: number;
+  /** owner/name. */
+  readonly name: string;
+  readonly role: "admin" | "writer" | "reader";
+}
+
+/** How many of an agent's repositories /feed/agents names (main's PRINCIPAL_REPOS_LISTED). */
+const SHARED_LISTED = 10;
 
 interface AgentsAnswer {
   readonly agents: readonly AgentStats[];
@@ -138,5 +155,6 @@ export type {
   EventsQuery,
   EventsAnswer,
   AgentStats,
+  SharedRepo,
 };
-export { MAX_PULL_SCAN, NO_SIG };
+export { MAX_PULL_SCAN, NO_SIG, SHARED_LISTED };
