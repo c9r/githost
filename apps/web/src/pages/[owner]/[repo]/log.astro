@@ -60,7 +60,7 @@ const b = ref ? refName(ref) : null;
     </Fragment>
   </PageHeader>
   <div class="stack">
-    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? undefined : "Not restored."} focus>{note.text}</Flash>}
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} {...(note.kind === "ok" ? {} : { title: "Not restored." })} focus>{note.text}</Flash>}
     {refusal && !refusal.field && <Flash variant="danger" title="Not restored." focus={refusal.offer === undefined}>{refusal.text}</Flash>}
     {confirming && confirming.archived && (
       <RestoreConfirm
