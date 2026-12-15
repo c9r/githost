@@ -640,16 +640,18 @@ function selectSubtree(
       due: string | null;
     }>(
       "WITH RECURSIVE sub(path) AS (" +
-        "SELECT path FROM record_files WHERE parent = ? AND kind = 'issue' " +
+        "SELECT path FROM record_files WHERE parent = ?1 AND kind = 'issue' " +
         "UNION SELECT f.path FROM record_files f JOIN sub s ON f.parent = s.path WHERE f.kind = 'issue' " +
-        "LIMIT ?) " +
-        "SELECT r.path, r.parent, json_extract(r.front, ?) AS state, json_extract(r.front, ?) AS due " +
-        "FROM sub JOIN record_files r ON r.path = sub.path WHERE r.path <> ?",
+        "LIMIT ?2) " +
+        // A list given as a value is no state or date: only text is taken.
+        "SELECT r.path, r.parent, " +
+        "CASE WHEN json_type(r.front, ?3) = 'text' THEN json_extract(r.front, ?3) END AS state, " +
+        "CASE WHEN json_type(r.front, ?4) = 'text' THEN json_extract(r.front, ?4) END AS due " +
+        "FROM sub JOIN record_files r ON r.path = sub.path WHERE r.path <> ?1",
       root,
       limit,
       '$."' + stateKey.replace(/"/g, "") + '"',
       '$."' + dueKey.replace(/"/g, "") + '"',
-      root,
     )
     .toArray()
     .map((r) => ({
