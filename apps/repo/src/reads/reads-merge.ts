@@ -246,6 +246,64 @@ function mergeEvents(
   return { items: taken.map((x) => x.event), positions };
 }
 
+/**
+ * The tail: what each source added after its position, oldest first. As with the pages, `at` needn't
+ * rise with seq, so the merge orders by each source's running ceiling of `at` within this read: it
+ * rises with seq by construction, so a source with more to read (one that stopped at its scan or
+ * page limit) bounds what's safe to take. A position is the source's last seq read (as a string).
+ * The page's `cursor` says whether it has more; its `head`, where it stopped scanning.
+ */
+function mergeTail(
+  pages: readonly (SourcePage<Feed.Item> & { readonly head: number })[],
+  before: Positions,
+  limit: number,
+): {
+  readonly items: Reads.MergedEvent[];
+  readonly positions: Map<number, Position>;
+} {
+  let frontier: Key | null = null;
+  const all: { key: Key; event: Reads.MergedEvent }[] = [];
+  for (const p of pages) {
+    let ceiling = Number.NEGATIVE_INFINITY;
+    for (const item of p.items) {
+      ceiling = Math.max(ceiling, item.at);
+      all.push({
+        key: [ceiling, p.tenantId, item.seq],
+        event: { ...item, tenantId: p.tenantId },
+      });
+    }
+    if (p.cursor !== null) {
+      const k: Key = [ceiling, p.tenantId, p.head];
+      if (frontier === null || compare(k, frontier, false) < 0) frontier = k;
+    }
+  }
+  all.sort((a, b) => compare(a.key, b.key, false));
+  const taken = all
+    .filter((x) => frontier === null || compare(x.key, frontier, false) <= 0)
+    .slice(0, limit);
+  const positions = new Map<number, Position>(before);
+  for (const p of pages) {
+    const mine = taken.filter((x) => x.event.tenantId === p.tenantId);
+    const last = mine.at(-1);
+    if (mine.length === p.items.length)
+      positions.set(p.tenantId, String(p.head));
+    else if (last !== undefined)
+      positions.set(p.tenantId, String(last.event.seq));
+  }
+  return { items: taken.map((x) => x.event), positions };
+}
+
+/** A tail position's seq. */
+function tailSeq(position: Position | undefined): number {
+  const n = Number(position);
+  return position !== undefined &&
+    position !== null &&
+    Number.isSafeInteger(n) &&
+    n >= 0
+    ? n
+    : gone();
+}
+
 /** The items a source's pull answered for `kind`. */
 function itemsOf<T>(
   page: Feed.PullAnswer,
@@ -265,4 +323,6 @@ export {
   itemsOf,
   mergeEvents,
   mergePages,
+  mergeTail,
+  tailSeq,
 };
