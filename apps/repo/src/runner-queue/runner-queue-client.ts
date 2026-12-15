@@ -9,8 +9,8 @@ import {
   fetchDomain,
   formatAuthorization,
   type DomainResponse,
-} from "../lib/domain-fetch.ts";
-import { fromHttpErrorResponse } from "../lib/http-error.ts";
+} from "@githost/lib/domain-fetch";
+import { fromHttpErrorResponse } from "@githost/lib/http-error";
 import type * as RunnerQueue from "./runner-queue.ts";
 import { objectName } from "./runner-queue.ts";
 

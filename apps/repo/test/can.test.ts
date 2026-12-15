@@ -11,13 +11,8 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
-import type {
-  Claims,
-  ClaimsGrant,
-  ClaimsPrincipal,
-  ClaimsToken,
-} from "../src/lib/claims.ts";
-import { HttpError } from "../src/lib/http-error.ts";
+import type { Claims, Token as ClaimsToken } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import { MIGRATED } from "../src/protection/protection.ts";
 import type * as Protection from "../src/protection/protection.ts";
@@ -55,17 +50,16 @@ const person = (id: number, token: ClaimsToken | null = null): Claims => ({
   owner: null,
   chain: [],
   token,
-  grant: null,
   grantVersion: null,
-  siteAdmin: false,
+  session: null,
 });
 
 /** Each agent seal's grant, as its home Tenant holds it: decide() answers it in RoleAnswer.grant. */
-const homeGrants = new WeakMap<Claims, ClaimsGrant>();
+const homeGrants = new WeakMap<Claims, Reach.AgentGrant>();
 
 /** An agent's seal: its grant version only; the grant itself is its home Tenant's (homeGrants). */
 const agent = (
-  grant: ClaimsGrant | null = null,
+  grant: Reach.AgentGrant | null = null,
   owner: number = AGENT_OWNER,
   grantVersion = 1,
 ): Claims => {
@@ -76,15 +70,14 @@ const agent = (
     owner,
     chain: [owner],
     token: null,
-    grant: null,
     grantVersion,
-    siteAdmin: false,
+    session: null,
   };
   if (grant !== null) homeGrants.set(claims, grant);
   return claims;
 };
 
-const grant = (over: Partial<ClaimsGrant> = {}): ClaimsGrant => ({
+const grant = (over: Partial<Reach.AgentGrant> = {}): Reach.AgentGrant => ({
   scopes: { contents: "write" },
   repos: "all",
   refs: null,
@@ -104,8 +97,7 @@ async function decide(c: Case): Promise<Outcome> {
   const seal = await testSeal({
     iss: "repo",
     key: TEST_KEYS.repoPrivate,
-    sub: { kind: "service", purpose: "construct", for: null },
-    aud: [name],
+    sub: { kind: "service", purpose: "construct", anonymous: true },
   });
   const made = await stub.fetch("https://repo/", {
     method: "POST",
@@ -481,21 +473,6 @@ describe("can: an agent's grant", () => {
     ).toEqual(refused(401, "grant-stale"));
   });
 
-  it("reads the grant from the home Tenant, never from the seal", async () => {
-    // A seal still carrying a grant (before lib's claims v2 drops the field) doesn't narrow.
-    const sealed: ClaimsPrincipal = {
-      ...(agent(null, AGENT_OWNER, 1) as ClaimsPrincipal),
-      grant: grant({ repos: [2] }),
-    };
-    expect(
-      await decide({
-        claims: sealed,
-        action: "contents:read",
-        reach: { role: "read", grantVersion: 1 },
-      }),
-    ).toMatchObject({ ok: true });
-  });
-
   it("hides a repository outside the grant and refuses a permission it lacks", async () => {
     expect(
       await decide({
@@ -546,8 +523,7 @@ describe("can: path grants", () => {
     const seal = await testSeal({
       iss: "repo",
       key: TEST_KEYS.repoPrivate,
-      sub: { kind: "service", purpose: "construct", for: null },
-      aud: [name],
+      sub: { kind: "service", purpose: "construct", anonymous: true },
     });
     await stub.fetch("https://repo/", {
       method: "POST",

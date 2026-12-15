@@ -27,17 +27,18 @@ import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState, WebSocket } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare.ts";
 import {
+  checkGrantVersion,
   getAuthClaims,
   importIssuerKeys,
-  type ClaimsPrincipal,
+  type Principal as ClaimsPrincipal,
   type OpenedClaims,
-} from "../lib/claims.ts";
-import { HttpError } from "../lib/http-error.ts";
-import { toHttpErrorResponse } from "../lib/http-error-response.ts";
+} from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
+import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
-import { matchRoute, requireAccepted } from "../route-guard.ts";
+import { actingAgent, matchRoute, requireAccepted } from "../route-guard.ts";
 import {
   contract,
   intParam,
@@ -388,7 +389,7 @@ class InboxDomain extends DurableObject<Env> {
       this.env.PRINCIPAL_PUBLIC_KEYS,
       this.env.SERVICE_PUBLIC_KEYS,
     );
-    const opened = await getAuthClaims(request, { keys, self: this.self() });
+    const opened = await getAuthClaims(request, { keys, self: "repo" });
     const { route, params } = matchRoute(
       INBOX_ROUTES,
       request.method,
@@ -457,18 +458,12 @@ class InboxDomain extends DurableObject<Env> {
    */
   async requireFreshGrant(opened: OpenedClaims | undefined): Promise<void> {
     const context = this.context;
-    const c = principalOf(opened);
-    if (context === undefined || c === undefined) return;
-    if (c.kind !== "agent" || c.owner === null) return;
+    const c = actingAgent(opened);
+    if (context === undefined || opened === undefined || c === undefined)
+      return;
+    if (c.owner === null) return;
     const latest = await context.ports.tenant.grantVersion(c.owner, c.id);
-    if (latest === 0) return;
-    if (c.grantVersion === null || c.grantVersion < latest)
-      throw new HttpError({
-        status: 401,
-        type: "grant-stale",
-        message:
-          "This agent's grant has changed: fetch a fresh seal and retry once.",
-      });
+    checkGrantVersion(opened.claims, latest);
   }
 
   /** `POST /`: the body names this object (400 `wrong-inbox`); 409 `constructed` once it exists. */

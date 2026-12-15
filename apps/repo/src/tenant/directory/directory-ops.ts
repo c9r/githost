@@ -1,7 +1,7 @@
 // The directory aspect's ops: the Tenant's repositories as a principal reaches them (by the one
 // rule, a public repository counting as read), or all of them for Account and Repo; and the
 // accounts it holds, for display.
-import { HttpError } from "../../lib/http-error.ts";
+import { HttpError } from "@githost/lib/http-error";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";

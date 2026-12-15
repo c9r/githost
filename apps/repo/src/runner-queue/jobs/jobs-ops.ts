@@ -1,7 +1,7 @@
 // The jobs aspect's ops (design/runner-queue.md; the gateway's runner-queue-sql.ts, rekeyed to
 // account ids): enqueue, take, and the answer to a job, with what each does to its sessions. Each
 // runs inside the caller's transaction and makes no subrequest.
-import { HttpError } from "../../lib/http-error.ts";
+import { HttpError } from "@githost/lib/http-error";
 import type * as Ctx from "../runner-queue-context.ts";
 import type * as RunnerQueue from "../runner-queue.ts";
 import * as SessionsOps from "../sessions/sessions-ops.ts";

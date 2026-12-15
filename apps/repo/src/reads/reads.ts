@@ -5,7 +5,7 @@
 // ≤ 4 sources or splits into ≤ 4 grandchildren. The cursor is compound (one position per source)
 // and opaque to the reader; one outside the window answers 410 `cursor-gone`.
 
-import type { DomainStub } from "../lib/domain-fetch.ts";
+import type { DomainStub } from "@githost/lib/domain-fetch";
 import type * as Directory from "../tenant/directory/directory.ts";
 import type * as Feed from "../tenant/feed/feed.ts";
 import type * as Reviews from "../tenant/reviews/reviews.ts";

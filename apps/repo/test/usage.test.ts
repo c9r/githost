@@ -8,7 +8,7 @@ import type {
   SqlStorage,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
-import { HttpError } from "../src/lib/http-error.ts";
+import { HttpError } from "@githost/lib/http-error";
 import { applyAspectMigrations } from "@githost/lib/migrate";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import * as UsageOps from "../src/tenant/usage/usage-ops.ts";

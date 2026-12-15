@@ -4,14 +4,14 @@
 // repository: a session's goal, a message) goes into its subject's slot, and nothing reaches the
 // threads until slots/settle fires it; an account notice is its own thread at once. Every write is
 // one transaction; nothing here awaits.
-import { HttpError } from "../../lib/http-error.ts";
+import { HttpError } from "@githost/lib/http-error";
 import {
   isInt,
   isIntOrNull,
   isObject,
   isStr,
 } from "../../tenant/tenant-parse.ts";
-import type { ClaimsPrincipal } from "../../lib/claims.ts";
+import type { Principal as ClaimsPrincipal } from "@githost/lib/claims";
 import type * as Ctx from "../inbox-context.ts";
 import { isSubjectType } from "../inbox-json.ts";
 import type * as Inbox from "../inbox.ts";

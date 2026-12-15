@@ -1,4 +1,6 @@
 // The refs aspect: the atomic compare-and-swap a push runs, and the attributed log acceptance reads.
+import * as Acts from "../src/acts/acts.ts";
+import { actOf } from "./fixtures/acts.ts";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type {
@@ -22,9 +24,12 @@ const B = "b".repeat(40);
 const C = "c".repeat(40);
 
 /** A push's provenance, as the receive path records it. */
-const pushBy = (accountId: number, ownerId: number | null): Refs.Write => ({
-  by: { accountId, ownerId },
-  kind: ownerId === null ? "user" : "agent",
+const pushBy = (
+  accountId: number,
+  ownerId: number | null,
+  login: string | null = null,
+): Refs.Write => ({
+  act: actOf(accountId, ownerId, { login }),
   reason: "push",
   session: null,
   chain: ownerId === null ? [] : [ownerId],
@@ -38,8 +43,7 @@ async function fresh(
   const seal = await testSeal({
     iss: "repo",
     key: TEST_KEYS.repoPrivate,
-    sub: { kind: "service", purpose: "construct", for: null },
-    aud: [name],
+    sub: { kind: "service", purpose: "construct", anonymous: true },
   });
   const response = await stub.fetch("https://repo/", {
     method: "POST",
@@ -93,7 +97,7 @@ describe("refs", () => {
         RefsSql.apply(
           sql,
           [{ name: "refs/heads/main", old: A, new: ZERO_OID }],
-          { ...pushBy(11, null), by: null, reason: "bypass" },
+          { ...pushBy(11, null), act: Acts.nobody, reason: "bypass" },
           3,
         );
         expect(RefsSql.select(sql, "refs/heads/main")).toBeUndefined();
@@ -125,8 +129,7 @@ describe("refs", () => {
       testSeal({
         iss: "api",
         key: TEST_KEYS.apiPrivate,
-        sub: { kind: "service", purpose, for: null },
-        aud: ["refs-log"],
+        sub: { kind: "service", purpose, anonymous: true },
       });
     const ok = await stub.fetch("https://repo/log?after=0&limit=1", {
       headers: { authorization: "Bearer " + (await seal("acceptance")) },
@@ -162,7 +165,9 @@ describe("refs", () => {
     const wrong = await stub.fetch("https://repo/log", {
       headers: { authorization: "Bearer " + (await seal("transfer")) },
     });
-    expect(wrong.status).toBe(401);
+    // Service claims from the right issuer for another purpose: lib's requireService, 403.
+    expect(wrong.status).toBe(403);
+    expect(await wrong.json()).toMatchObject({ type: "service-refused" });
   });
 
   it("pages newest first before `before` for anyone who can read; a stranger to a private one finds nothing", async () => {

@@ -1,16 +1,16 @@
 // Who may call a Tenant route, from the claims verified at its edge. A route either takes service
 // claims (requireService, by issuer and purpose) or a principal's seal, and a principal's authority
 // here comes from this Tenant's own rows: the person whose Tenant it is, an org's owners and
-// members, a repository's admins by the one rule. Site administrators ride in the seal.
-import type { ClaimsPrincipal } from "../lib/claims.ts";
-import { HttpError } from "../lib/http-error.ts";
+// members, a repository's admins by the one rule. Site administration isn't sealed (system-design.md,
+// claims): an admin's action on repo's state arrives as auth's service claim for purpose `admin`.
+import type { Principal as ClaimsPrincipal } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
 import { mintRepoSeal } from "../repo/mint.ts";
 import { noGrant, storedGrant } from "./reach/reach-grant.ts";
 import * as ReachSql from "./reach/reach-sql.ts";
 import type * as Reach from "./reach/reach.ts";
 import * as TenantClient from "./tenant-client.ts";
 import type * as Tenant from "./tenant.ts";
-import { objectName } from "./tenant.ts";
 
 const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -46,7 +46,6 @@ function isPrincipal(access: Tenant.ContextAccess): boolean {
 
 /** The person whose Tenant this is, or an owner of the org whose Tenant it is. */
 function isOwner(access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean {
-  if (p.siteAdmin) return true;
   const t = access.context.entity;
   if (t.kind === "User") return p.kind === "user" && p.id === t.tenantId;
   return ReachSql.selectMember(access.context.sql, p.id)?.role === "owner";
@@ -116,7 +115,6 @@ async function homeGrant(
   const home: Tenant.Ref = { tenantId: homeId };
   const token = await mintRepoSeal(context.env.SERVICE_KEYS, {
     sub: { kind: "service", purpose: "authorize", for: accountId },
-    aud: [objectName(home)],
     rid: crypto.randomUUID(),
   });
   try {

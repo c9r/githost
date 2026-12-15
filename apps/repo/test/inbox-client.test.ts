@@ -1,7 +1,7 @@
 // The Inbox client against its contract fixtures (as tenant-client.test.ts).
 
 import { describe, it } from "vitest";
-import type { DomainStub } from "../src/lib/domain-fetch.ts";
+import type { DomainStub } from "@githost/lib/domain-fetch";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as InboxClient from "../src/inbox/inbox-client.ts";
 import { replay } from "./client-replay.ts";

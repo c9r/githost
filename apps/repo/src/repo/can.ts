@@ -7,8 +7,8 @@
 // - protection comes from this repository's own table.
 // Refusal follows GitHub's split: a caller who can't read the repository gets not-found, exactly as
 // for a missing one; one who can read but lacks the action gets forbidden, naming what it needs.
-import type { ClaimsToken } from "../lib/claims.ts";
-import { HttpError } from "../lib/http-error.ts";
+import type { Claims, Token as ClaimsToken } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import type * as Protection from "../protection/protection.ts";
 import { summary as protectionSummary } from "../protection/protection.ts";
@@ -103,8 +103,17 @@ const NO_ONE: CanSubject = {
   chain: [],
 };
 
+/**
+ * The claims can() decides on: a front's service claim acting on a seal is that seal's own claims
+ * (a principal's, a job's), so its token, grant version and job permissions apply as if presented
+ * bare. Every other claim is itself.
+ */
+function decidingClaims(c: Claims | undefined): Claims | undefined {
+  return c?.kind === "service" && c.acting.kind === "on" ? c.acting.claims : c;
+}
+
 function subjectOf(access: Repo.ContextAccess): CanSubject {
-  const c = access.claims;
+  const c = decidingClaims(access.claims);
   if (c === undefined) return NO_ONE;
   switch (c.kind) {
     case "user":
@@ -118,10 +127,14 @@ function subjectOf(access: Repo.ContextAccess): CanSubject {
         chain: c.chain,
       };
     case "service":
-      return { ...NO_ONE, accountId: c.for, kind: "service" };
+      // Acting for an id, or for a signed-out caller (a service claim on a seal was unwrapped).
+      return c.acting.kind === "for"
+        ? { ...NO_ONE, accountId: c.acting.id, kind: "service" }
+        : { ...NO_ONE, kind: "service" };
     case "job":
       return { ...NO_ONE, kind: "job" };
     case "runner":
+    case "packs":
       return NO_ONE;
   }
 }
@@ -137,7 +150,7 @@ async function factsOf(
   subject: CanSubject,
 ): Promise<CanFacts> {
   const repo = access.context.entity;
-  const c = access.claims;
+  const c = decidingClaims(access.claims);
   const principal =
     c !== undefined &&
     (c.kind === "user" || c.kind === "agent" || c.kind === "connector")

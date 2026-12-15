@@ -7,8 +7,8 @@ import type {
   SqlStorage,
 } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare.ts";
-import type { OpenedClaims } from "../lib/claims.ts";
-import type { DomainStub } from "../lib/domain-fetch.ts";
+import type { OpenedClaims } from "@githost/lib/claims";
+import type { DomainStub } from "@githost/lib/domain-fetch";
 
 /** The address of a Tenant: the User's or Organization's account id. */
 interface TenantRef {
