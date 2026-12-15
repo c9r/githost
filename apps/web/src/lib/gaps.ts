@@ -143,7 +143,7 @@ export const GAPS = {
   "ci-control": {
     missing: "re-running, canceling and approving a run",
     meanwhile:
-      "a run's page offers none of them, and a post to it says they aren't available yet",
+      "a run's page offers none of them, and a post to it says they aren't available yet. The run page doesn't switch until this closes (design-head, 2026-12-15): losing Re-run and Cancel is a step back from main",
     closes: "plat-actors (run control on repo's CI client)",
   },
   "ci-live": {
