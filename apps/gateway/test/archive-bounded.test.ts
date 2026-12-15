@@ -10,6 +10,7 @@ import type {
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
+import { constructed } from "./construct";
 import type { Repo } from "../src/repo";
 
 const KEPT = 10_000;
@@ -45,7 +46,7 @@ async function drain(s: ReadableStream<Uint8Array>): Promise<string> {
 describe("kept tips stay out of every ref read", () => {
   it("advertises and lists the live refs only, reading a bounded number of rows", async () => {
     await runInDurableObject(
-      repoStub(env, "archive/bounded"),
+      await constructed(repoStub(env, "archive/bounded")),
       async (repo: Repo, state) => {
         const sql = state.storage.sql;
         const oid = (n: number) => n.toString(16).padStart(40, "0");
