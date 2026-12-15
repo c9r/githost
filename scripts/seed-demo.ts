@@ -1663,6 +1663,9 @@ await orbit(
       "# Status\n\nReverse geocoding is on track for the 20th. Forward lookups are live; radius search is in review in atlas.\n\n## Projects\n\n- **geocoding:** radius search in review, the antimeridian next.\n- **billing:** the invoice line is being written; the cutover week isn't chosen.\n\n## Main issues\n\n- [Reverse geocoding GA](issues/reverse-ga.md)\n- [Write the launch note](issues/launch-note.md)\n",
     "issues/reverse-ga.md": ISSUES.ga,
     "issues/launch-note.md": ISSUES.note,
+    // The team's saved views: the Projects page's tabs (views-ux DIRECTION, program repository).
+    "issues/views.yaml":
+      "# The tabs on orbit's Projects page, in order; the first is where it opens.\n# A view's query is the filter box's text.\nviews:\n  - name: Team backlog\n    query: is:open\n    group: assignee\n  - name: My work\n    layout: table\n    query: is:open assignee:@me\n    sort: due\n  # Triage on Mondays: anything labeled bug that nobody has taken.\n  - name: Bug triage\n    layout: table\n    query: is:open label:bug\n  - name: Launch\n    query: label:launch\n  - name: Due this week\n    layout: table\n    query: is:open due:<=@today+7d\n    sort: due\n  - name: Roadmap\n    layout: roadmap\n    query: has:due\n    group: parent\n    zoom: month\n  - name: Latency\n    query: label:latency\n  - name: Done\n    layout: table\n    query: is:closed\n    sort: updated\n",
     [`${geo}/PLAN.md`]:
       "# Geocoding: the plan\n\nReverse lookups under 120 ms at p95, from every region.\n\n## Radius search\n\nThe nearest named place within a radius. In atlas.\n\n## The antimeridian\n\nA search window that wraps at 180°.\n\n## Cold tiles\n\nWarm the busiest tiles before peak, so the first lookup in a tile is rarely cold.\n",
     [`${geo}/STATUS.md`]:

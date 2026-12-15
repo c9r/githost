@@ -22,6 +22,7 @@ import BoardDrag from "./BoardDrag.astro";
 import BoardList from "./BoardList.astro";
 import ProjectPicker from "./ProjectPicker.astro";
 import StartProject from "./StartProject.astro";
+import ViewTabs from "./ViewTabs.astro";
 import Unset from "./Unset.astro";
 import { nested } from "../../lib/nest";
 import { titleOf } from "../../lib/board-order";
@@ -63,18 +64,27 @@ const keep = (skip: string) => Object.entries({ layout: list ? "table" : "", gro
 <Layout title={title} repo={{ name, tab: "projects", detail: p.repo }}>
   <div class="projects stack">
     <h1 class="sr-only">{project !== "" ? `${p.projectName}: ${list ? "list" : "board"}` : `Every project: ${list ? "list" : "board"}`}</h1>
+    <div class="pj-where">
+      <ProjectPicker current={project} name={p.projectName} projects={p.projects} more={p.projectsMore} href={p.scopeHref} all={`${repoPath(name)}#projects`} start={startId} />
+      {/* One project's status line beside the picker; on every project there's no single one (the
+          picker's rows carry each project's). */}
+      {project !== "" && (
+        <p class="pj-line small">
+          {p.line !== null && <span class="pj-status">{p.line}</span>}
+          <a href={recordPath(name, project)}>Status and plan</a>
+        </p>
+      )}
+    </div>
+    <ViewTabs repo={name} base={p.base} views={p.views} action={p.action} discard={p.views.href(p.views.current)} />
     <div class="pj-bar">
-      <div class="pj-where">
-        <ProjectPicker current={project} name={p.projectName} projects={p.projects} more={p.projectsMore} href={p.scopeHref} all={`${repoPath(name)}#projects`} start={startId} />
-        <SubNav label="View" class="pj-views" items={[{ label: "Board", icon: "project", href: p.href({ view: "board" }), current: !list }, { label: "List", icon: "list-unordered", href: p.href({ view: "list" }), current: list }]} />
-      </div>
       {board !== null && (
         <div class="pj-tools">
           <form method="get" class="pj-q" role="search" aria-label="Filter issues">
             {keep("q").map(([k, v]) => <input type="hidden" name={k} value={v} />)}
             <label for="pj-q" class="sr-only">Filter</label>
             <Icon name="search" class="pj-q-icon" />
-            <input id="pj-q" name="q" type="search" value={f.q} placeholder="Filter, like is:open assignee:@me label:bug" autocomplete="off" />
+            <input id="pj-q" name="q" type="search" value={f.q} placeholder="Filter, like is:open assignee:@me label:bug" autocomplete="off" spellcheck="false" aria-describedby="pj-q-count" />
+            <span id="pj-q-count" class="pj-q-count" aria-live="polite"><span aria-hidden="true">{filtered ? total : totalAll}</span><span class="sr-only">{filtered ? `${issues(total)} match` : `${issues(totalAll)}`}</span></span>
           </form>
           <div class="pj-filters">
           {p.me !== undefined && <a class:list={["btn btn-sm", { "pj-on": mine }]} href={p.href({ filters: { assignee: mine ? null : "@me" } })} aria-pressed={mine ? "true" : "false"} role="button">Mine</a>}
@@ -118,20 +128,28 @@ const keep = (skip: string) => Object.entries({ layout: list ? "table" : "", gro
               </>
             )}
           </Menu>
+          <SubNav label="Layout" class="pj-views" items={[{ label: "Board", icon: "project", href: p.href({ view: "board" }), current: !list }, { label: "Table", icon: "table", href: p.href({ view: "list" }), current: list }]} />
+          {p.views.changed.length > 0 && (
+            <span class="pj-save">
+              <a class="btn btn-sm btn-invisible" href={p.views.href(p.views.current)}>Discard</a>
+              {p.views.canSave ? (
+                <form method="post" action={p.action}>
+                  <input type="hidden" name="op" value="view-save" /><input type="hidden" name="name" value={p.views.current.name} /><input type="hidden" name="was" value={p.views.was} />
+                  <button class="btn btn-sm" type="submit">Save</button>
+                </form>
+              ) : <a class="btn btn-sm" href="" data-copy-here title="This view's address, with your changes">Copy link</a>}
+            </span>
+          )}
           <a class="btn btn-sm btn-primary" href={newIssue}>New issue</a>
           </div>
         </div>
       )}
     </div>
 
-    {/* One project's status line under the picker; on every project there's no single one (the
-        picker's rows carry each project's). */}
-    {project !== "" && (
-      <p class="pj-line small">
-        {p.line !== null && <span class="pj-status">{p.line}</span>}
-        <a href={recordPath(name, project)}>Status and plan</a>
-      </p>
-    )}
+    {p.views.said !== null && <Flash variant="success" title="Done:">{p.views.said}, as a commit by you.</Flash>}
+    {p.views.error !== undefined && <Flash variant={p.views.error.kind} title="Views unchanged." focus>{p.views.error.text}</Flash>}
+    {p.views.missing !== null && <Flash variant="attention">There's no view <code>{p.views.missing}</code> here now, so this is {p.views.current.name}. It may have been renamed or deleted.</Flash>}
+    {p.views.warnings.length > 0 && <Flash variant="attention" title={`${p.views.from ?? "views.yaml"}:`}>{p.views.warnings.join(" ")}</Flash>}
 
     {p.started !== null && (
       <Flash variant="success" title={`Started ${p.started.as !== "" ? p.started.as : p.started.path}:`}>
@@ -207,7 +225,13 @@ const keep = (skip: string) => Object.entries({ layout: list ? "table" : "", gro
   .pj-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
   .pj-q { position: relative; display: flex; align-items: center; }
   .pj-q :global(.pj-q-icon) { position: absolute; left: var(--space-2); color: var(--fg-muted); pointer-events: none; }
-  .pj-q input { width: 13rem; min-height: 28px; padding-left: calc(var(--space-2) + 20px); font-size: var(--text-sm); }
+  .pj-q-count { position: absolute; right: var(--space-2); color: var(--fg-muted); font-size: var(--text-xs, 12px); font-variant-numeric: tabular-nums; pointer-events: none; }
+  .pj-save { display: inline-flex; align-items: center; gap: var(--space-1); }
+  .pj-save form { margin: 0; }
+  .pj-where { margin-block-end: calc(-1 * var(--space-2)); }
+  .pj-q { flex: 1 1 22rem; min-width: 0; }
+  .pj-tools { flex: 1 1 auto; }
+  .pj-q input { width: 100%; padding-right: 3.5rem; min-height: 28px; padding-left: calc(var(--space-2) + 20px); font-size: var(--text-sm); }
   .pj-on { background: var(--bg-neutral-muted, var(--bg-subtle)); border-color: var(--border-control); font-weight: var(--fw-semibold); }
   :global(.pj-check) { visibility: hidden; }
   :global(.pj-display-panel a[aria-current] .pj-check) { visibility: visible; }
@@ -231,7 +255,7 @@ const keep = (skip: string) => Object.entries({ layout: list ? "table" : "", gro
   /* On a phone: the picker and the views on one row, the tools below, the filter field full width. */
   @media (max-width: 719.98px) {
     .pj-bar { align-items: stretch; }
-    .pj-where { justify-content: space-between; width: 100%; flex-wrap: nowrap; }
+    .pj-where { width: 100%; }
     .pj-where :global(.ppick) { min-width: 0; }
     .pj-tools { width: 100%; }
     .pj-q { flex: 1 0 100%; }
@@ -240,6 +264,6 @@ const keep = (skip: string) => Object.entries({ layout: list ? "table" : "", gro
        its end padding lets the last one scroll clear of the fade. */
     .pj-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--space-4)); padding: 2px var(--space-8, 2.5rem) 2px var(--space-4); width: calc(100% + 2 * var(--space-4)); mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent); }
     .pj-filters > * { flex: none; }
-    .pj-status { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: clip; }
+    .pj-status { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: clip; }
   }
 </style>
