@@ -1,6 +1,7 @@
 // Authenticating a request, once (program design/mcp.md; system-design.md "Claims on a call"):
 // - a bearer with a cached seal is charged to its own bucket and opened from the cache;
-// - any other is charged to its address first (shed.ts), then verified at auth's
+// - any other is charged to its address's verify bucket first (shed.ts chargeVerify: anonymous
+//   requests don't drain it, so agents behind one NAT or CI box still verify), then verified at auth's
 //   `POST /service/credentials/verify` with S(mcp, verify), and its seal cached until 10 s before
 //   its exp (lib's claims-cache), keyed by the credential's sha256;
 // - on a Domain's 401 `grant-stale`, the cached seal is forgotten and the credential re-verified,
@@ -31,7 +32,7 @@ import type { Bindings } from "../cloudflare.ts";
 import {
   ANON_PERIOD_S,
   CREDENTIAL_PERIOD_S,
-  chargeAddress,
+  chargeVerify,
   chargeCredential,
 } from "@githost/lib/shed";
 import { VERIFY_AUD, type Caller, type CallerOutcome } from "./caller.ts";
@@ -154,7 +155,7 @@ async function authenticate(
     // A cached seal that no longer opens (a key rotated away): verify afresh, as a miss.
     await forget(sealCache, credential);
   }
-  if (!(await chargeAddress(env.AnonLimiter, req.ip)))
+  if (!(await chargeVerify(env.AnonLimiter, req.ip)))
     return { kind: "limited", retryAfter: ANON_PERIOD_S };
   return await verify(env, credential, sealKey, req);
 }
