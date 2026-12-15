@@ -79,6 +79,10 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         chain: [ACCOUNTS.member],
       }),
   },
+  repoReadsAnAgentsGrantVersion: {
+    f: F.repoReadsAnAgentsGrantVersion,
+    call: (a) => TenantClient.grantVersion(a, person, ACCOUNTS.agent),
+  },
   accountAsksWhichAccountsAreThe: {
     f: F.accountAsksWhichAccountsAreThe,
     call: (a) =>

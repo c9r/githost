@@ -24,7 +24,7 @@ interface StreamEventBase {
 }
 
 // Account's facts (design/account.md and system-design.md's stream: created, renamed, profile,
-// deleted, plan, revoked, retired; keyed by id).
+// deleted, plan, revoked, retired, grant; keyed by id).
 
 interface AccountCreatedEvent extends StreamEventBase {
   readonly type: "account/created";
@@ -72,6 +72,18 @@ interface AccountRetiredEvent extends StreamEventBase {
   readonly accountId: number;
 }
 
+/**
+ * An agent's grant or token narrowed or revoked (system-design.md, claims): its new version,
+ * delivered to the agent's home Tenant on the same call, so a seal with an older version is refused
+ * on the next request (401 grant-stale).
+ */
+interface AccountGrantEvent extends StreamEventBase {
+  readonly type: "account/grant";
+  /** The agent. */
+  readonly accountId: number;
+  readonly version: number;
+}
+
 type AccountEvent =
   | AccountCreatedEvent
   | AccountRenamedEvent
@@ -79,7 +91,8 @@ type AccountEvent =
   | AccountDeletedEvent
   | AccountPlanEvent
   | AccountRevokedEvent
-  | AccountRetiredEvent;
+  | AccountRetiredEvent
+  | AccountGrantEvent;
 
 // A repository's facts (plat-actors' Repo stream; the types Tenant applies).
 
@@ -172,6 +185,7 @@ export type {
   AccountPlanEvent,
   AccountRevokedEvent,
   AccountRetiredEvent,
+  AccountGrantEvent,
   RepoEvent,
   RepoCreatedEvent,
   RepoRenamedEvent,

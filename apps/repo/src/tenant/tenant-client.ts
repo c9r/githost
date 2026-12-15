@@ -165,6 +165,17 @@ async function tenantRole(
   ).json<Reach.RoleAnswer>();
 }
 
+/** `GET /reach/grants/:accountId` (repo `authorize`): an agent's latest grant version at its home. */
+async function tenantGrantVersion(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+): Promise<Reach.GrantVersionAnswer> {
+  return (
+    await callTenant(access, ref, "GET", "/reach/grants/" + seg(accountId))
+  ).json<Reach.GrantVersionAnswer>();
+}
+
 /** `POST /reach/members/which` (auth `members`, or a principal). 422 `too-many-ids` past MAX_WHICH. */
 async function tenantMembersWhich(
   access: Tenant.DomainAccess,
@@ -643,6 +654,7 @@ export {
   tenantFeedAgents as feedAgents,
   tenantFeedEvents as feedEvents,
   tenantFeedHead as head,
+  tenantGrantVersion as grantVersion,
   tenantMembersWhich as membersWhich,
   tenantPeople as people,
   tenantReposByName as reposByName,
