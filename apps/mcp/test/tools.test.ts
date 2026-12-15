@@ -1206,6 +1206,7 @@ describe("each tool", () => {
       held,
       held.accounts.person.token,
       "notifications",
+      {},
     );
     expect(at(quiet.body, "result", "structuredContent")).toEqual({
       threads: [],
