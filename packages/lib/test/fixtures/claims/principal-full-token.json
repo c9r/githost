@@ -3,7 +3,7 @@
   "description": "An agent with a full-access token, in a session: token null",
   "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6WzVdLCJpZCI6MTIsImtpbmQiOiJhZ2VudCIsImxvZ2luIjoiYW5hL2hlbHBlciIsIm93bmVyIjo1LCJzZXNzaW9uIjoic2Vzcy0xIiwidG9rZW4iOm51bGx9LCJ2IjoyfQ.Ii8PsNLAjBV6xdc7NT4Q2wLp4ttgqk4pTL8p4236IoVqvfJzyYaKc9LvKvFVm_dDncozKfdnk76QwgT3H_dOCw"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6WzVdLCJncmFudFZlcnNpb24iOjMsImlkIjoxMiwia2luZCI6ImFnZW50IiwibG9naW4iOiJhbmEvaGVscGVyIiwib3duZXIiOjUsInNlc3Npb24iOiJzZXNzLTEiLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.BCK5AyN84oR4Dh4oBqm5ZNUz2FtcbOLLcCX8HP9GL1aIlI3HdW09ZGnRvHHrV-2SFfo8rXpfluEKdxeq_qz6DQ"
   },
   "expect": {
     "outcome": "opened",
@@ -17,7 +17,8 @@
         5
       ],
       "token": null,
-      "session": "sess-1"
+      "session": "sess-1",
+      "grantVersion": 3
     }
   }
 }

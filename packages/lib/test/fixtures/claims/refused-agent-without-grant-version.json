@@ -1,0 +1,13 @@
+{
+  "now": 1800000000000,
+  "description": "An agent's seal with no grantVersion: every agent's carries one, grant or none",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6WzVdLCJpZCI6MTMsImtpbmQiOiJhZ2VudCIsImxvZ2luIjoiYW5hL3J1bm5lci1ib3QiLCJvd25lciI6NSwic2Vzc2lvbiI6bnVsbCwidG9rZW4iOm51bGx9LCJ2IjoyfQ.DWpyh4oJ5wFXmSm_XzXv21HqY7fYK-6uC3j08tH6-iV3Yvluj7KCrrxKZeFZsmIcmCZKpKwlJgYZGdi_1bzhAw"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-invalid"
+  }
+}

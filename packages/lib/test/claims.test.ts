@@ -8,6 +8,7 @@ import { afterEach, describe, it, mock } from "node:test";
 import { b64url, unb64url, utf8Length } from "../src/bytes.ts";
 import {
   canonicalJson,
+  checkGrantVersion,
   type Claims,
   CLAIMS_MS,
   CLAIMS_SKEW_MS,
@@ -95,6 +96,7 @@ const user: Principal = {
   chain: [],
   token: userToken,
   session: null,
+  grantVersion: null,
 };
 const signedIn: Principal = { ...user, id: 1, login: "root", token: null };
 const agent: Principal = {
@@ -105,6 +107,7 @@ const agent: Principal = {
   chain: [5],
   token: null,
   session: "sess-1",
+  grantVersion: 3,
 };
 const connector: Principal = {
   kind: "connector",
@@ -120,6 +123,7 @@ const connector: Principal = {
     paths: ["docs/"],
   },
   session: null,
+  grantVersion: null,
 };
 const job: Job = {
   kind: "job",
@@ -838,12 +842,20 @@ void describe("a principal seal carries no authority", () => {
     holds<
       Same<
         keyof Principal,
-        "kind" | "id" | "login" | "owner" | "chain" | "token" | "session"
+        | "kind"
+        | "id"
+        | "login"
+        | "owner"
+        | "chain"
+        | "token"
+        | "session"
+        | "grantVersion"
       >
     >();
     holds<Same<keyof Token, "id" | "scopes" | "repos" | "refs" | "paths">>();
     assert.deepEqual([...PRINCIPAL_CLAIM_KEYS].sort(), [
       "chain",
+      "grantVersion",
       "id",
       "kind",
       "login",
@@ -906,6 +918,103 @@ void describe("a principal seal carries no authority", () => {
         await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
         invalid,
       );
+  });
+});
+
+void describe("an agent's grant version", () => {
+  const stale: Refusal = { status: 401, type: "grant-stale" };
+
+  /** What checkGrantVersion did: undefined when it passed, else its refusal. */
+  function verdict(claims: Claims, current: number): Refusal | undefined {
+    try {
+      checkGrantVersion(claims, current);
+      return undefined;
+    } catch (error) {
+      if (error instanceof HttpError)
+        return { status: error.status, type: error.type };
+      throw error;
+    }
+  }
+
+  void it("is required and a number for an agent, null for anyone else, at open and at signing", async () => {
+    at(T0);
+    const auth = await principalKey();
+    for (const grantVersion of [0, 1, Number.MAX_SAFE_INTEGER])
+      assert.deepEqual(
+        await open(await sign(auth, { ...agent, grantVersion })),
+        { ...agent, grantVersion },
+      );
+    assert.deepEqual(await open(await sign(auth, user)), user);
+    const { grantVersion: _gv, ...agentWithout } = agent;
+    const refusedAtOpen: readonly unknown[] = [
+      agentWithout,
+      { ...agent, grantVersion: null },
+      { ...agent, grantVersion: -1 },
+      { ...agent, grantVersion: 1.5 },
+      { ...agent, grantVersion: "1" },
+      { ...user, grantVersion: 2 },
+      { ...user, grantVersion: 0 },
+      { ...connector, grantVersion: 1 },
+    ];
+    for (const sub of refusedAtOpen)
+      assert.deepEqual(
+        await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
+        invalid,
+        JSON.stringify(sub),
+      );
+    for (const sub of [
+      { ...agent, grantVersion: null },
+      { ...agent, grantVersion: -1 },
+      { ...user, grantVersion: 2 },
+    ])
+      assert.deepEqual(await refusalOf(sign(auth, sub)), badClaims);
+  });
+
+  void it("refuses a seal older than the Tenant's version with grant-stale, and passes a current or newer one", () => {
+    assert.deepEqual(verdict({ ...agent, grantVersion: 3 }, 3), undefined);
+    assert.deepEqual(verdict({ ...agent, grantVersion: 4 }, 3), undefined);
+    assert.deepEqual(verdict({ ...agent, grantVersion: 2 }, 3), stale);
+    // An unrestricted agent whose token was revoked: auth bumped 0 to 1. The fresh seal passes,
+    // the one cached before the revocation doesn't.
+    assert.deepEqual(verdict({ ...agent, grantVersion: 1 }, 1), undefined);
+    assert.deepEqual(verdict({ ...agent, grantVersion: 0 }, 1), stale);
+  });
+
+  void it("checks the seal a service claim acts on, and passes everyone without a grant", () => {
+    const on = (claims: Principal): Claims => ({
+      kind: "service",
+      purpose: "fetch",
+      acting: { kind: "on", claims, seal: "v2.x.y" },
+    });
+    assert.deepEqual(verdict(on({ ...agent, grantVersion: 0 }), 1), stale);
+    assert.deepEqual(verdict(on({ ...agent, grantVersion: 1 }), 1), undefined);
+    for (const claims of [
+      user,
+      connector,
+      runner,
+      job,
+      packs,
+      on(user),
+      {
+        kind: "service",
+        purpose: "read",
+        acting: { kind: "anonymous" },
+      } satisfies Claims,
+      {
+        kind: "service",
+        purpose: "account",
+        acting: { kind: "for", id: 12 },
+      } satisfies Claims,
+    ])
+      assert.deepEqual(verdict(claims, 9), undefined, claims.kind);
+  });
+
+  void it("refuses a current version that isn't a non-negative integer, as a 500", () => {
+    for (const current of [-1, 0.5, Number.NaN])
+      assert.deepEqual(verdict(agent, current), {
+        status: 500,
+        type: undefined,
+      });
   });
 });
 
@@ -1023,8 +1132,9 @@ void describe("caps", () => {
     const wide = "€";
     const longest = (bytes: number, i: number) =>
       (String(i) + "/").padEnd(bytes, '"');
+    // An agent: the longest login, and the only kind with a grant version.
     const atCaps: Principal = {
-      kind: "connector",
+      kind: "agent",
       id: Number.MAX_SAFE_INTEGER,
       login: wide.repeat(MAX_LOGIN),
       owner: Number.MAX_SAFE_INTEGER,
@@ -1049,6 +1159,7 @@ void describe("caps", () => {
         ),
       },
       session: wide.repeat(MAX_CLAIMS_NAME),
+      grantVersion: Number.MAX_SAFE_INTEGER,
     };
     const seal = await sign(auth, atCaps, {
       aud: ISSUER_NAMES,

@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import {
   CACHE_MARGIN_MS,
   createCache,
+  forget,
   getCached,
   putCached,
   sealCacheKey,
@@ -15,6 +16,23 @@ const T0 = 1_800_000_000_000;
 const EXP = T0 + 60_000;
 
 void describe("a claims cache", () => {
+  void it("forgets a credential's seal, so a front that got grant-stale verifies afresh", async () => {
+    const cache = createCache(4);
+    const key = await sealCacheKey("ghp_one");
+    putCached(cache, key, { token: "v2.old.s", exp: EXP }, T0);
+    putCached(
+      cache,
+      await sealCacheKey("ghp_two"),
+      { token: "B", exp: EXP },
+      T0,
+    );
+    assert.equal(await forget(cache, "ghp_one"), true);
+    assert.equal(getCached(cache, key, T0), undefined);
+    assert.equal(await forget(cache, "ghp_one"), false);
+    // Only that credential's: another's seal stays.
+    assert.equal(getCached(cache, await sealCacheKey("ghp_two"), T0), "B");
+  });
+
   void it("hands a claim out until 10 s before its exp, then drops it", () => {
     const cache = createCache(4);
     putCached(cache, "a", { token: "v2.a.s", exp: EXP }, T0);

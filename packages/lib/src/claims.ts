@@ -27,7 +27,13 @@
 // This module verifies and formats; it holds no key and signs nothing. Signing is claims-sign.ts, a
 // subpath of its own so each Worker's lint can confine who imports it to its sender modules.
 //
-// Wire fields use null for "none" (`owner`, `token`, `session`, `for`, `write`): the payload is
+// One exception, and it's a version, not authority: an agent's seal carries `grantVersion`, the
+// version of the grant its owner set on it. The grant itself lives in the agent's home Tenant
+// (system-design.md); a Domain acting for an agent compares the two (checkGrantVersion) and refuses
+// a seal older than the Tenant's, so narrowing, revoking or stopping an agent takes effect on the
+// next request instead of within the seal's 60 s.
+//
+// Wire fields use null for "none" (`owner`, `token`, `session`, `grantVersion`, `for`, `write`): the payload is
 // JSON, where an undefined member vanishes, and a fixed shape makes "none" a stated fact.
 import { b64url, unb64url, utf8Length } from "./bytes.ts";
 import { HttpError } from "./http-error.ts";
@@ -283,6 +289,9 @@ const MAX_PRINCIPAL_JSON =
   jsonStrings(2, MAX_CLAIMS_NAME) +
   // id and owner.
   2 * JSON_ID +
+  // grantVersion: an agent's, at its longest (a person's or connector's null is shorter).
+  '"grantVersion":'.length +
+  JSON_ID +
   // Every key, brace, bracket and colon of sub and token, and the kind's name: about 150 bytes.
   192;
 
@@ -361,6 +370,13 @@ interface ClaimsPrincipal {
   readonly token: ClaimsToken | null;
   /** An agent's session (a session token, kind `a`) when it acts in one; else null. */
   readonly session: string | null;
+  /**
+   * An agent's grant version as auth read it at signing (0 or more), whether or not the agent has a
+   * grant: auth bumps it when the grant narrows, the agent's token is revoked or the agent is
+   * stopped. Null for a person or a connector, which have no grant. The parser refuses any other
+   * combination, so a seal never leaves the check out by omission.
+   */
+  readonly grantVersion: number | null;
 }
 
 /** A CI job's GITHUB_TOKEN: its repository, run and capped permissions. repo's to state. */
@@ -641,6 +657,11 @@ function isId(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
+/** A grant version: 0 (the agent's construction) or more. */
+function isGrantVersion(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 function isIds(value: unknown): value is number[] {
   return Array.isArray(value) && value.every((item) => isId(item));
 }
@@ -701,6 +722,7 @@ const PRINCIPAL_KEYS = [
   "chain",
   "token",
   "session",
+  "grantVersion",
 ] as const;
 const JOB_KEYS = ["kind", "repoId", "run", "job", "attempt", "perms"] as const;
 const RUNNER_KEYS = ["kind", "runner", "owner", "queues"] as const;
@@ -743,6 +765,15 @@ function parsePrincipal(
   kind: ClaimsPrincipalKind,
 ): ClaimsPrincipal | undefined {
   const token = value.token === null ? null : parseToken(value.token);
+  // An agent's is required and a number; anyone else's is null. Undefined: neither, refused.
+  const grantVersion =
+    kind === "agent"
+      ? isGrantVersion(value.grantVersion)
+        ? value.grantVersion
+        : undefined
+      : value.grantVersion === null
+        ? null
+        : undefined;
   if (
     !hasOnly(value, PRINCIPAL_KEYS) ||
     !isId(value.id) ||
@@ -751,7 +782,8 @@ function parsePrincipal(
     !isIds(value.chain) ||
     value.chain.length > MAX_CLAIMS_CHAIN ||
     token === undefined ||
-    !(value.session === null || isName(value.session))
+    !(value.session === null || isName(value.session)) ||
+    grantVersion === undefined
   )
     return undefined;
   return {
@@ -762,6 +794,7 @@ function parsePrincipal(
     chain: value.chain,
     token,
     session: value.session,
+    grantVersion,
   };
 }
 
@@ -1143,6 +1176,42 @@ function requireService(
 }
 
 /**
+ * Refuse an agent's seal whose grant version is older than `current`, the version the agent's home
+ * Tenant answered (system-design.md, "An agent's grant is read from rows"): 401 `grant-stale`. A
+ * front that gets it drops its cached seal (claims-cache.ts `forget`) and asks auth for a fresh one,
+ * once. A seal newer than `current` passes: the Tenant lags auth only while a widening is on its way.
+ * A service claim acting `on` a seal is checked by that seal; everything else (people, connectors,
+ * runners, jobs, anonymous and `for` work) has no grant, and passes.
+ */
+function checkGrantVersion(claims: Claims, current: number): void {
+  if (!isGrantVersion(current))
+    throw new HttpError({
+      status: 500,
+      message: "A grant version is a non-negative integer",
+    });
+  const sealed =
+    claims.kind === "service"
+      ? claims.acting.kind === "on"
+        ? claims.acting.claims
+        : undefined
+      : claims;
+  if (
+    sealed === undefined ||
+    sealed.kind !== "agent" ||
+    sealed.grantVersion === null ||
+    sealed.grantVersion >= current
+  )
+    return;
+  throw refused(
+    "grant-stale",
+    "This seal's grant version " +
+      String(sealed.grantVersion) +
+      " is older than the agent's " +
+      String(current),
+  );
+}
+
+/**
  * A seal's `exp`, read without verifying it: for a front caching the seal auth just answered with
  * (claims-cache.ts), which trusts auth's answer and verifies nothing. Undefined for a token that
  * isn't a v2 seal.
@@ -1325,6 +1394,7 @@ export {
   TOKEN_SCOPES,
   canonicalJson,
   capPerms,
+  checkGrantVersion,
   formatSeal,
   getAuthClaims,
   importIssuerKeys,
