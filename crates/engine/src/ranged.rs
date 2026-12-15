@@ -1,5 +1,5 @@
 //! A receive's view of the packs its cache doesn't hold: their indexes, and the objects it reads,
-//! by range.
+//! by range. An adopt (forks.rs) reads a fork's and its base's packs the same way.
 //!
 //! A receive used to fill the cache first (`ensure_packs`): on a cold Container a push downloaded
 //! the whole repository, and every other push waited on the fill locks (25 pushes at once after a
@@ -63,11 +63,13 @@ pub(crate) struct Pack {
     len: OnceLock<u64>,
     /// Where the last get ended, in blocks, and how many it read ahead.
     last: Mutex<(u64, u64)>,
+    /// Every entry's offset, sorted, once a copy needs where one ends (`end`).
+    offsets: OnceLock<Vec<u64>>,
 }
 
 impl Pack {
     pub(crate) fn new(key: &str, idx: gix_pack::index::File, file: Option<PathBuf>) -> Self {
-        Pack { key: key.into(), idx, file, len: OnceLock::new(), last: Mutex::new((u64::MAX, 0)) }
+        Pack { key: key.into(), idx, file, len: OnceLock::new(), last: Mutex::new((u64::MAX, 0)), offsets: OnceLock::new() }
     }
 }
 
@@ -255,6 +257,21 @@ impl<'a> Store<'a> {
         }
     }
 
+    /// Where the entry at `offset` of pack `p` ends: where the next begins or, for the last, where the
+    /// pack's checksum does.
+    fn end(&self, p: usize, offset: u64) -> Res<u64> {
+        let pack = &self.packs[p];
+        let all = pack.offsets.get_or_init(|| pack.idx.sorted_offsets());
+        if let Some(next) = all.get(all.partition_point(|o| *o <= offset)) {
+            return Ok(*next);
+        }
+        if pack.len.get().is_none() {
+            self.bytes(p, offset, offset + 1)?;
+        }
+        let len = pack.len.get().ok_or("a pack of unknown length")?;
+        Ok(len.checked_sub(20).filter(|e| *e > offset).ok_or("an entry past its pack's end")?)
+    }
+
     /// Where a delta's base is: None when the entry isn't a delta.
     fn base(&self, (p, offset): (usize, u64), e: &gix_pack::data::Entry) -> Res<Option<(usize, u64)>> {
         match e.header {
@@ -351,6 +368,37 @@ impl Live for Store<'_> {
     fn header_of(&self, id: &gix::oid) -> gix::Result<Option<gix::objs::Header>> {
         let Some(at) = self.locate(id) else { return Ok(None) };
         Ok(Some(self.header(at).map_err(|e| self.failed(id, &*e))?))
+    }
+}
+
+/// What writing a pack copies from (main.rs `write_counts`): entries as stored, deltas included.
+impl gix_pack::Find for Store<'_> {
+    fn contains(&self, id: &gix::oid) -> bool {
+        self.holds(id)
+    }
+    fn try_find_cached<'b>(
+        &self,
+        id: &gix::oid,
+        buffer: &'b mut Vec<u8>,
+        _: &mut dyn gix_pack::cache::DecodeEntry,
+    ) -> gix::Result<Option<(gix::objs::Data<'b>, Option<gix_pack::data::entry::Location>)>> {
+        let at = self.location_by_oid(id, &mut Vec::new())?;
+        Ok(self.find(id, buffer)?.map(|o| (o, at)))
+    }
+    fn location_by_oid(&self, id: &gix::oid, _: &mut Vec<u8>) -> gix::Result<Option<gix_pack::data::entry::Location>> {
+        let Some((p, pack_offset)) = self.locate(id) else { return Ok(None) };
+        let located = || -> Res<gix_pack::data::entry::Location> {
+            Ok(gix_pack::data::entry::Location { pack_id: u32::try_from(p)?, pack_offset, entry_size: usize::try_from(self.end(p, pack_offset)? - pack_offset)? })
+        };
+        Ok(Some(located().map_err(|e| self.failed(id, &*e))?))
+    }
+    fn pack_offsets_and_oid(&self, pack_id: u32) -> gix::Result<Option<Vec<(u64, gix::ObjectId)>>> {
+        Ok(self.packs.get(pack_id as usize).map(|p| p.idx.iter().map(|e| (e.pack_offset, e.oid)).collect()))
+    }
+    /// None when it can't be read: the writer then decodes the object, which says why.
+    fn entry_by_location(&self, l: &gix_pack::data::entry::Location) -> Option<gix_pack::find::Entry> {
+        let data = self.bytes(l.pack_id as usize, l.pack_offset, l.pack_offset + l.entry_size as u64).ok()?;
+        (data.len() == l.entry_size).then_some(gix_pack::find::Entry { data, version: gix_pack::data::Version::V2 })
     }
 }
 
@@ -889,5 +937,107 @@ mod tests {
         let log = lock(&log).clone();
         assert!(!log.iter().any(|l| l == "GET r/old.pack whole"), "{log:?}");
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// On a cold cache an adopt reads a fork's packs and its base's by range, never whole, and stores
+    /// exactly what the head has beyond what the base holds: bounded by a base's tip the fork never
+    /// saw, not by a head the base doesn't hold, and not past the byte limit.
+    #[test]
+    fn a_cold_adopt_reads_ranges_and_stores_what_the_base_lacks() {
+        let root = scratch("adopt");
+        let (src, pack, tip) = repository(&root, 60, &["--delta-base-offset"]);
+        let file = |p: &Path| std::fs::read(p).unwrap();
+        let packed = |name: &str, revs: String| {
+            let id = line(&src, &["pack-objects", "--revs", "-q", "--delta-base-offset", root.join(name).to_str().unwrap()], revs.as_bytes());
+            let p = root.join(format!("{name}-{id}.pack"));
+            (file(&p), file(&p.with_extension("idx")))
+        };
+        let mut text = git(&src, &["cat-file", "blob", &format!("{tip}:growing.txt")], b"");
+        let mut commit = |parent: &str, more: &str| {
+            text.extend_from_slice(more.as_bytes());
+            let blob = line(&src, &["hash-object", "-w", "--stdin"], &text);
+            let noise = line(&src, &["rev-parse", &format!("{tip}:noise.bin")], b"");
+            let tree = line(&src, &["mktree"], format!("100644 blob {blob}\tgrowing.txt\n100644 blob {noise}\tnoise.bin\n").as_bytes());
+            line(&src, &["commit-tree", &tree, "-p", parent, "-m", more], b"")
+        };
+        // The base moves on to `main`; the fork, from `tip`, to `one` and then `two`.
+        let main = commit(&tip, "main\n");
+        let one = commit(&tip, "one\n");
+        let two = commit(&one, "two\n");
+        let mut stored = HashMap::from([("r/old.pack".to_owned(), file(&pack)), ("r/old.idx".to_owned(), file(&pack.with_extension("idx")))]);
+        for (key, revs) in [("r/main", format!("{main}\n^{tip}\n")), ("f/one", format!("{one}\n^{tip}\n")), ("f/two", format!("{two}\n^{one}\n"))] {
+            let (p, i) = packed(&key.replace('/', "-"), revs);
+            stored.insert(format!("{key}.pack"), p);
+            stored.insert(format!("{key}.idx"), i);
+        }
+        let (url, log, stored) = gateway(stored);
+        let mut colds = 0;
+        let mut adopt = |packs: &[&str], have: &[&str], key: &str, max: Option<u64>| {
+            colds += 1;
+            let cfg = Cfg { data: root.join(format!("data-{colds}")), ..crate::upload_tests::cfg(&url) };
+            let body = serde_json::json!({"source": "f", "from": ["f/one.pack", "f/two.pack"], "packs": packs, "head": [two], "have": have, "key": key, "maxBytes": max});
+            crate::forks::adopt(&cfg, "r", body.to_string().as_bytes()).unwrap()
+        };
+        // What the pack under `key` holds, as git lists it.
+        let holds = |key: &str| {
+            let at = root.join("got.idx");
+            std::fs::write(&at, &lock(&stored)[&key.replace(".pack", ".idx")]).unwrap();
+            gix_pack::index::File::at(&at, gix::hash::Kind::Sha1).unwrap().iter().map(|e| e.oid.to_string()).collect::<Vec<_>>()
+        };
+        let beyond = |not: &str| {
+            let out = line(&src, &["rev-list", "--objects", "--no-object-names", &two, &format!("^{not}")], b"");
+            let mut ids: Vec<String> = out.lines().map(str::to_owned).collect();
+            ids.sort();
+            ids
+        };
+        let base = ["r/old.pack", "r/main.pack"];
+        let v = adopt(&base, &[&main], "r/a.pack", None);
+        assert_eq!((v["objects"].as_u64(), v["tooLarge"].as_bool()), (Some(6), Some(false)), "{v}");
+        assert_eq!(holds("r/a.pack"), beyond(&main));
+        let gets = lock(&log).clone();
+        assert!(!gets.iter().any(|l| l.starts_with("GET") && l.contains(".pack whole")), "{gets:?}");
+        // `one` is only the fork's: leaving it out would leave the base a pack with objects missing.
+        adopt(&base, &[&main, &one], "r/b.pack", None);
+        assert_eq!(holds("r/b.pack"), beyond(&main));
+        // Held, it bounds the next adopt.
+        let (p, i) = { let s = lock(&stored); (s["f/one.pack"].clone(), s["f/one.idx"].clone()) };
+        lock(&stored).extend([("r/one.pack".to_owned(), p), ("r/one.idx".to_owned(), i)]);
+        adopt(&["r/old.pack", "r/main.pack", "r/one.pack"], &[&main, &one], "r/c.pack", None);
+        assert_eq!(holds("r/c.pack"), beyond(&one));
+        // Past the limit, nothing is stored; at it, the pack is.
+        let size = v["bytes"].as_u64().unwrap();
+        let v = adopt(&base, &[&main], "r/d.pack", Some(size - 1));
+        assert_eq!((v["objects"].as_u64(), v["tooLarge"].as_bool()), (Some(0), Some(true)), "{v}");
+        assert!(!lock(&stored).keys().any(|k| k.starts_with("r/d.")));
+        assert_eq!(adopt(&base, &[&main], "r/e.pack", Some(size))["objects"], 6);
+        // A head neither's packs hold (here the fork's, its last pack not listed) is said so.
+        let cfg = Cfg { data: root.join("data-gone"), ..crate::upload_tests::cfg(&url) };
+        let body = serde_json::json!({"source": "f", "from": ["f/one.pack"], "packs": base, "head": [two], "have": [main], "key": "r/g.pack"});
+        let v = crate::forks::adopt(&cfg, "r", body.to_string().as_bytes()).unwrap();
+        assert_eq!((v["objects"].as_u64(), v["headMissing"].as_bool()), (Some(0), Some(true)), "{v}");
+        assert!(!lock(&stored).keys().any(|k| k.starts_with("r/g.")));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A pack copied entry by entry from ranges keeps its deltas, offset and reference alike, the
+    /// last entry's end included, and is what git reads.
+    #[test]
+    fn a_pack_copied_from_ranges_keeps_its_deltas() {
+        for (name, delta) in [("copy-ofs", &["--delta-base-offset", "--depth=40"][..]), ("copy-ref", &["--depth=40"][..])] {
+            let root = scratch(name);
+            let (_, pack, _) = repository(&root, 60, delta);
+            let ranges = FileRanges { path: pack.clone(), reads: AtomicUsize::new(0), good: usize::MAX };
+            let cache = Cache::default();
+            let s = Store::new(vec![Pack::new("r/a.pack", index_of(&pack), None)], &ranges, &cache);
+            let ids: Vec<ObjectId> = index_of(&pack).iter().map(|e| e.oid).collect();
+            let counts = ids.iter().map(|id| gix_pack::data::output::Count { id: *id, entry_pack_location: gix_pack::data::output::count::PackLocation::NotLookedUp }).collect();
+            let mut written = crate::Written::default();
+            let copy = root.join("copy.pack");
+            crate::write_counts(&s, counts, &mut std::fs::File::create(&copy).unwrap(), &mut written, None).unwrap();
+            assert!(written.deltas > 0 && written.whole == 0, "{written:?}");
+            git(&root, &["index-pack", "--strict", copy.to_str().unwrap()], b"");
+            assert_eq!(index_of(&copy).iter().map(|e| e.oid).collect::<Vec<_>>(), ids);
+            std::fs::remove_dir_all(&root).ok();
+        }
     }
 }

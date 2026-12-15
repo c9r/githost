@@ -1168,6 +1168,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     const head = field("head");
     const have = field("have");
     const ancestor = field("ancestor") ?? null;
+    const maxBytes = field("maxBytes");
     if (
       v.claim.write !== repo ||
       typeof key !== "string" ||
@@ -1194,11 +1195,16 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       !strings(head) ||
       head.length === 0 ||
       !strings(have) ||
-      (ancestor !== null && typeof ancestor !== "string")
+      (ancestor !== null && typeof ancestor !== "string") ||
+      (maxBytes !== undefined &&
+        (typeof maxBytes !== "number" ||
+          !Number.isSafeInteger(maxBytes) ||
+          maxBytes < 0))
     )
       throw new HttpError({
         status: 400,
-        message: "adopt takes {source, from, head, have, ancestor?, key}",
+        message:
+          "adopt takes {source, from, head, have, ancestor?, key, maxBytes?}",
       });
     const egress = await this.egressFor(v, true);
     const headers = new Headers({
@@ -1217,6 +1223,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         have,
         ancestor,
         key,
+        maxBytes,
         egress_grants: Object.fromEntries(egress.grants),
       }),
     );
