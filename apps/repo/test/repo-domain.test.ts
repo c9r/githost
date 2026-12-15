@@ -37,6 +37,7 @@ function fakes(
             epoch: 1,
             refs: [],
             paths: [],
+            grantVersion: null,
           };
         },
         reserve: async () => ({ ok: true, reservationId: "res-1" }),
