@@ -1859,6 +1859,45 @@ const ciJobs = [
   }),
 ];
 
+// Jobs whose logs are only live parts: 23's runner died four hours ago, its log never stored; 24
+// runs. Not in run 11's list.
+const ciLiveJobs = [
+  ciCheck(23, {
+    key: "deploy",
+    name: "deploy",
+    conclusion: "failure",
+    log: "live",
+    steps: [step(1, "Ship", "failure")],
+  }),
+  ciCheck(24, {
+    key: "soak",
+    name: "soak",
+    status: "in_progress",
+    conclusion: null,
+    completedAt: null,
+    log: "live",
+    steps: [
+      {
+        ...step(1, "Soak", "success"),
+        status: "in_progress",
+        conclusion: null,
+        completedAt: null,
+      },
+    ],
+  }),
+];
+/** Each one's parts, as many as its live log has: one line a part. */
+const CI_PARTS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["23", ["##[group]Run ship\n", "pushing\n", "stopped mid"]],
+  [
+    "24",
+    [
+      "##[group]Run soak\n",
+      ...Array.from({ length: 8 }, (_, i) => `tick ${String(i)}\n`),
+    ],
+  ],
+]);
+
 /** repo's CI routes for atlas, or undefined for a path that isn't one. */
 function ciAnswer(url: URL): Response | undefined {
   const p = url.pathname;
@@ -1879,6 +1918,23 @@ function ciAnswer(url: URL): Response | undefined {
       items,
       next: null,
       total: filters > 1 ? null : items.length,
+    });
+  }
+  // A live log, six parts a read, as repo's.
+  const live = /^\/ci\/jobs\/(\d+)\/log\/live$/.exec(p);
+  if (live !== null) {
+    const parts = CI_PARTS.get(live[1] ?? "");
+    if (parts === undefined)
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    const after = Number(url.searchParams.get("after") ?? "0");
+    const next = Math.max(after, Math.min(parts.length, after + 6));
+    return json({
+      jobId: Number(live[1]),
+      status: live[1] === "24" ? "in_progress" : "completed",
+      complete: false,
+      parts: parts.length,
+      next,
+      text: parts.slice(after, next).join(""),
     });
   }
   // A job's stored log a range at a time: test's (22) in one range; build's (21) runs on past
@@ -2003,7 +2059,7 @@ function ciAnswer(url: URL): Response | undefined {
   if (job !== null) {
     const id = Number(job[2]);
     const found =
-      ciJobs.find((j) => j.checkId === id) ??
+      [...ciJobs, ...ciLiveJobs].find((j) => j.checkId === id) ??
       (job[1] === "checks" && id === 30
         ? ciCheck(30, { kind: "check", runId: null, name: "lint" })
         : undefined);

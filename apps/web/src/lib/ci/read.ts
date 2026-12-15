@@ -8,7 +8,8 @@
 // runPage 3 (the run, a page of its jobs, the people); jobPage 3 (the job, its run, the people);
 // commitChecks 3 to 5 (a page of check runs and the combined status, then the people; +1 the slice
 // Load more opened, +1 the roll-up past one page); commitMarks 1 (a page of commits' states);
-// commitAnnotations 1 (a commit's annotations, its newest check run per name).
+// commitAnnotations 1 (a commit's annotations, its newest check run per name);
+// jobLogRange 1 and jobLiveLog 1; jobLogTick 2 (the job, its live log's page).
 // Each carries the viewer's seal (lib/repo/collab.ts onRepo).
 
 import { accountByLogin, agentsByLogins } from "@githost/directory/read";
@@ -26,7 +27,8 @@ import type {
   CommitStatus,
 } from "../api";
 import type { CiConclusion } from "../ci";
-import { jobPath, repoPath } from "../format";
+import { jobPath, repoPath, settledSteps } from "../format";
+import { type LogProgress, logProgress } from "../joblog";
 import { exactly, type Tally } from "../paging";
 import { namedOf } from "../reviews/read";
 import { onRepo, people, type People } from "../repo/collab";
@@ -556,23 +558,67 @@ export async function jobLogRange(
 }
 
 /**
- * A running job's live log from its first part: the parts its runner has posted, and the part to
- * ask after next (one call). Null when the job has none (it isn't running, or its log is stored).
+ * A job's live log from part `after`: the parts its runner has posted, and the part to ask after
+ * next (one call). Null when the job has no live log to read (no such job, or its log expired).
  */
 export async function jobLiveLog(
   s: Services,
   repoId: number,
   jobId: number,
+  after = 0,
 ): Promise<Ci.LiveLog | null> {
   try {
     return await onRepo(s, "repo ci job live log", (a) =>
-      CiClient.liveLog(a, repoId, jobId),
+      CiClient.liveLog(a, repoId, jobId, after),
     );
   } catch (e) {
     if (e instanceof HttpError && (e.status === 404 || e.status === 410))
       return null;
     throw e;
   }
+}
+
+/** What the job page's island polls (pages/[owner]/[repo]/actions/jobs/[id]/live.ts). */
+export interface JobLogTick {
+  readonly job: Pick<
+    CiJob,
+    "id" | "status" | "conclusion" | "steps" | "started_at" | "completed_at"
+  >;
+  /** The log's text since `after`, and the part to ask for next. */
+  readonly text: string;
+  readonly next: number;
+  readonly progress: LogProgress;
+  /** More parts are posted already: ask again at once. */
+  readonly behind: boolean;
+}
+
+/** A job and its live log from part `after` (two calls, in parallel). Null when it has none. */
+export async function jobLogTick(
+  s: Services,
+  repoId: number,
+  jobId: number,
+  after: number,
+): Promise<JobLogTick | null> {
+  const [val, page] = await Promise.all([
+    onRepo(s, "repo ci job", (a) => CiClient.getJob(a, repoId, jobId)),
+    jobLiveLog(s, repoId, jobId, after),
+  ]);
+  if (page === null) return null;
+  const job = jobOf(val);
+  return {
+    job: {
+      id: job.id,
+      status: job.status,
+      conclusion: job.conclusion,
+      steps: settledSteps(job),
+      started_at: job.started_at,
+      completed_at: job.completed_at,
+    },
+    text: page.text,
+    next: page.next,
+    progress: logProgress(job, { ...page, after }, Date.now()),
+    behind: page.next < page.parts,
+  };
 }
 
 /** What a writer asks of a run from its page. */
