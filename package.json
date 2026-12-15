@@ -11,6 +11,7 @@
     "build": "node scripts/build.ts",
     "gate:quick": "node scripts/gate.ts",
     "acceptance:serve": "node scripts/serve.ts",
+    "serve:system": "node scripts/serve-system.ts",
     "deploy:dry-run": "node scripts/selfhost.ts --dry-run --host git.example.com",
     "backup": "node scripts/backup.ts",
     "selfhost": "node scripts/selfhost.ts",
