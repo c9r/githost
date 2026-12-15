@@ -130,8 +130,6 @@ computes anyway, plus a read of the folder at each of the three commits. A push 
 branched folder's tree the same on both sides reads nothing more. A folder too large to read
 within the pass's budget rebuilds in pages, like any other.
 
-**Assignees' activity.** A card's `assignees_active` gives each assignee, as written, the time of their last ref update in this repository: a push, or a merge, branch or tag githost made as them. It's null for an assignee who never made one here, or whose login names no one. Logins match case aside, with a leading `@` allowed, as `assignees` is matched. It comes from the repository's own log (the acceptance log's rows), in the same read as the board: one query over the board's assignees, each a seek on an index of the log by login.
-
 **A folder's README.** A `README.md` (any case) in an issue folder, or a decision folder, describes
 the folder. It's never a card or a decision. The board's `description` is the page's own issue
 folder's README, and the record's `decisions.description` is its decision folder's: its markdown
@@ -332,6 +330,7 @@ that pushed, or `githost` when several did between two passes:
 | Each login `for:` names                                    | the decision's text changed while it asks them                   | `decision`                | the subject's `body` (a digest)                          |
 | The decision's asker (who pushed the file)                 | it was decided (`decided:` set), or undecided again              | `state_change`            | their own `state`, decided or open                       |
 | The decision's asker                                       | someone else's feedback grew its "## Feedback"                   | `comment`                 | their own `feedback` (the commit)                        |
+| The person a connected app answered as                     | the app set `decided` as them; taken back, it's withdrawn        | `decision`                | their own `answered` (the answer)                        |
 | A card's assignees                                         | the card became the top of its column, or stopped being it       | `next`                    | their own `top`, 1 or 0                                  |
 
 Mentions are a database issue's: a bare `@name` in a repository whose owner has an agent of that

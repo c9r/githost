@@ -435,6 +435,7 @@ async function commitFiles(
           session: null,
           chain: answer.subject.chain,
           login,
+          app: answer.subject.app,
           ...(req.hook === undefined ? {} : { hook: req.hook }),
         };
         const [result] = RefsOps.apply(

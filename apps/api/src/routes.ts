@@ -3128,7 +3128,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "?project=<path>: the schema a project's issues follow (its issue folder's schema file, the nearest above, or githost's default), its text, and writeTo, where the project's own file goes; contents:read in the Repo object: rest getIssueSchema (≤2). 404 for an unknown project.",
+      "?project=<path>: the schema a project's issues follow (its issue folder's schema file, the nearest above, or githost's default), its text, and write_to, where the project's own file goes; contents:read in the Repo object: rest getIssueSchema (≤2). 404 for an unknown project.",
   },
   {
     aspect: "rest",

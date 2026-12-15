@@ -560,6 +560,7 @@ describe("actingOf", () => {
         login: null,
         kind: "user" as const,
         chain: [],
+        app: null,
       });
       const answer = (accountId: number, role: "read" | "write") => ({
         role,
@@ -590,6 +591,7 @@ describe("actingOf", () => {
             login: null,
             kind: "user" as const,
             chain: [],
+            app: null,
           },
           pushes: true,
           bypass: null,

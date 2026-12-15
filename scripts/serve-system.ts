@@ -10,6 +10,7 @@
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token), GITHOST_STATE_DIR
 // (default: a fresh temporary directory per run, removed when serve stops),
+// GITHOST_TEST_RECEIVERS=1 (auth fetches a test's client documents on loopback by a public name),
 // GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts),
 // ADMIN_CLAIM and AUTH_* (sign-in's providers), GITHOST_PLANS and GITHOST_STRIPE_* (plans and billing).
 //
@@ -52,7 +53,7 @@ import {
   systemRoles,
 } from "./system.ts";
 import { vapidKeysIn } from "./vapid-keys.ts";
-import { ghLocalWorker, startWorkers } from "./workers.ts";
+import { ghLocalWorker, startWorkers, testReceivers } from "./workers.ts";
 
 const port = Number(env("PORT") ?? 8787);
 const token = process.env.ACCEPTANCE_TOKEN ?? "";
@@ -284,7 +285,9 @@ const projects = systemProjects({ acceptanceToken: token, keys, vars }).map(
             ],
           },
         }
-      : p,
+      : p.dir.endsWith("/apps/auth")
+        ? { ...p, outbound: testReceivers() }
+        : p,
 );
 try {
   miniflare = await startWorkers({

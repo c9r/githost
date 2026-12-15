@@ -1325,6 +1325,7 @@ const ownerAnswer: CanAnswer = {
     login: null,
     kind: "user",
     chain: [],
+    app: null,
   },
   pushes: true,
   bypass: null,

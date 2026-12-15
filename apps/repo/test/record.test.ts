@@ -1983,6 +1983,123 @@ describe("record: the board, similar issues, and decision files", () => {
     ]);
   });
 
+  it("an answer a connected app gave says so to its asker and to the person it answered as, until it's taken back", async () => {
+    const dave = "13+dave@noreply.127.0.0.1";
+    const decision = (
+      front: Record<string, string | string[]>,
+      over: Partial<Extract<CodeRecordFile, { kind: "decision" }>>,
+    ): CodeRecordFile => ({
+      path: "decisions/ship.md",
+      project: "",
+      kind: "decision",
+      title: "Ship it?",
+      front: { for: ["dave"], ...front },
+      oid: "e".repeat(40),
+      body: "Options.",
+      body_truncated: false,
+      asked_by: commit(B, SECOND),
+      decided_by: null,
+      known: true,
+      ...over,
+    });
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(
+              B,
+              index(
+                B,
+                [decision({}, { changed_by: commit(B, SECOND) })],
+                "diff",
+              ),
+            ),
+            full(
+              C,
+              index(
+                C,
+                [
+                  decision(
+                    { decided: "hold" },
+                    {
+                      decided_by: commit(C, SECOND, dave),
+                      changed_by: commit(C, SECOND, dave),
+                    },
+                  ),
+                ],
+                "diff",
+              ),
+            ),
+            full(
+              D,
+              index(
+                D,
+                [decision({}, { changed_by: commit(D, SECOND, dave) })],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+        (_owner, names) =>
+          Promise.resolve({
+            owner: { login: "acme", organization: true },
+            ids: new Map(
+              names.flatMap((n): [string, number][] =>
+                n === "dave" ? [[n, 13]] : [],
+              ),
+            ),
+          }),
+      );
+      // C came from dave's connection: what githost recorded of its caller, not what C says.
+      access.context.sql.exec(
+        "INSERT INTO commit_pushes (oid, agent_id, login, seq, at, kind, app) " +
+          "VALUES (?, 13, 'dave', 1, ?, 'user', 'Claude (claude.ai)')",
+        C,
+        T0,
+      );
+      push(access, ZERO, A, T0);
+      const facts: unknown[] = [];
+      for (let i = 0; i < 4; i += 1) {
+        await RecordOps.compute(access, T0 + i);
+        if (i > 0)
+          facts.push(
+            RecordOps.conversation(access, "decisions/ship.md", "read").decision
+              ?.decided?.app,
+          );
+      }
+      const events = access.context.sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
+        )
+        .toArray()
+        .map((r) => JSON.parse(r.payload) as Record<string, unknown>);
+      return { facts, events };
+    });
+    expect(out.facts).toEqual([undefined, "Claude (claude.ai)", undefined]);
+    const [, answered, back] = out.events;
+    // Dave is told of their own answer, since an app gave it; Alice, who asked, as ever.
+    expect(answered?.["tell"]).toEqual([
+      { accountId: 13, reason: "decision", mine: true },
+      { accountId: 7, reason: "state_change" },
+    ]);
+    expect(answered?.["change"]).toMatchObject({
+      now: { state: "decided", through: "Claude (claude.ai)" },
+      was: { state: "open", through: "" },
+    });
+    expect(answered?.["own"]).toMatchObject({
+      13: { now: { answered: "hold" }, was: { answered: "" } },
+    });
+    // Taken back: the asker is told it's open again, and nothing still says the app answered.
+    expect(back?.["tell"]).toEqual([{ accountId: 7, reason: "state_change" }]);
+    expect(back?.["change"]).toMatchObject({
+      now: { state: "open", through: "" },
+    });
+    expect(back?.["own"]).toMatchObject({ 13: { now: { answered: "" } } });
+  });
+
   it("a decision an agent asks for is delivered as an agent's, though the commit names no owner", async () => {
     const asker = 2 ** 40 + 1;
     const by = commit(
