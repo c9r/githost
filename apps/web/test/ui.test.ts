@@ -1220,6 +1220,129 @@ void describe("server rendering", () => {
     assert.doesNotMatch(page, /Get started/);
   });
 
+  void test("the Overview and /tree are served, not pending, and a root asked at a ref goes to /tree", async () => {
+    for (const p of [
+      "/acceptance/atlas",
+      "/acceptance/empty-repo",
+      "/acceptance/atlas/tree",
+      "/acceptance/atlas/tree?ref=refs/heads/main&path=src",
+    ])
+      assert.equal(await pendingAt(p), undefined, p);
+    const res = await fetch(`${base}/acceptance/atlas?ref=v0.1`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+      redirect: "manual",
+    });
+    assert.equal(res.status, 301);
+    assert.match(
+      res.headers.get("location") ?? "",
+      /^\/acceptance\/atlas\/tree/,
+    );
+  });
+
+  void test("the Overview of a repository with a README and no project: the README, About and its ref log", async () => {
+    const res = await fetch(`${base}/acceptance/legacy`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    // The README rendered, under the description, with no record roll-up.
+    assert.match(page, /id="readme"/);
+    assert.match(
+      page,
+      /<h1 aria-level="2">almanac<\/h1>\s*<p>Tides, moons and eclipses\.<\/p>/,
+    );
+    assert.match(page, /An almanac, its history pushed in one go\./);
+    assert.doesNotMatch(page, /No README yet/);
+    assert.match(page, /id="about-h"/);
+    assert.match(
+      page,
+      /Branches<\/dt><dd[^>]*><a href="\/acceptance\/legacy\/branches"[^>]*>1<\/a>/,
+    );
+    // Its log is empty: no pushes listed.
+    assert.match(page, /No pushes yet\./);
+    // identify, the unread count, the repository (2), refs (2), log, pulls, README, record: no one
+    // to name, so no directory batch.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "10");
+  });
+
+  void test("the Overview of a repository holding projects rolls them up beside the README, its pushes and pulls", async () => {
+    const res = await fetch(`${base}/acceptance/atlas`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    // The record's project, and the README after it.
+    assert.match(page, /href="\/acceptance\/atlas\/projects\/csv[^"]*"/);
+    assert.match(page, /<h1 aria-level="2">atlas<\/h1>/);
+    // Recent activity from repo's ref log, newest first, its agent named for its owner.
+    const activity = page.slice(page.indexOf('id="activity-h"'));
+    assert.match(activity, /topic\/000/);
+    assert.match(activity, /#3/);
+    // ada's new branch, an hour old with no pull request, is offered; builder-1's, the head of #3, isn't.
+    assert.match(page, /Compare &amp; pull request: topic\/000/);
+    assert.doesNotMatch(page, /Compare &amp; pull request: agents/);
+    // More branches than one page: About says so.
+    assert.match(
+      page,
+      /Branches<\/dt><dd[^>]*><a href="\/acceptance\/atlas\/branches"[^>]*>100\+<\/a>/,
+    );
+    // The open pull requests, as repo lists them.
+    assert.match(page, /href="\/acceptance\/atlas\/pull\/3"/);
+    // identify, the unread count, the repository (2), refs (2), log, pulls, README, record, people,
+    // the read marker and the watches (the root has no status file).
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "13");
+  });
+
+  void test("the Overview of an empty repository is the way to a first push", async () => {
+    const res = await fetch(`${base}/acceptance/empty-repo`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(page, /No commits yet/);
+    assert.doesNotMatch(page, /No README yet/);
+    // identify, the unread count, the repository (2), refs (2), log, pulls: no README or record.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "8");
+  });
+
+  void test("/tree at the root is Code's front page; in a folder, its entries under its latest commit", async () => {
+    const get = (q: string) =>
+      fetch(`${base}/acceptance/atlas/tree${q}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const root = await get("");
+    assert.equal(root.status, 200);
+    const home = await root.text();
+    // The tree's entries, sizes where repo gives no entry's last commit, the README below.
+    for (const e of ["src", "README.md", "build.sh"])
+      assert.match(home, new RegExp(`>${e.replace(".", "\\.")}<`), e);
+    assert.match(home, /1\.8 KB|1,834|1834/);
+    assert.match(home, /<h1 aria-level="2">atlas<\/h1>/);
+    assert.match(home, /id="activity-h"/);
+    // identify, the unread count, the repository (2), refs (2), log, pulls, tree, latest commit,
+    // README, people.
+    assert.equal(root.headers.get("x-githost-web-subrequests"), "12");
+    const folder = await get("?ref=refs/heads/main&path=src");
+    assert.equal(folder.status, 200);
+    const src = await folder.text();
+    assert.match(src, />parse\.ts</);
+    // The folder's latest commit heads the list (history), and ada already watches src/ on main.
+    assert.match(src, /href="\/acceptance\/atlas\/commit\/[0-9a-f]{40}"/);
+    assert.match(src, /Unwatch/);
+    // identify, the unread count, the repository (2), refs (2), tree, history, watches.
+    assert.equal(folder.headers.get("x-githost-web-subrequests"), "9");
+    // A path that is a file goes to its page.
+    const file = await fetch(
+      `${base}/acceptance/atlas/tree?ref=refs/heads/main&path=README.md`,
+      {
+        headers: { cookie: `githost_session=${SESSION}` },
+        redirect: "manual",
+      },
+    );
+    assert.equal(file.status, 303);
+    assert.match(file.headers.get("location") ?? "", /\/blob\?/);
+  });
+
   void test("Branches shows the open pull request from each branch", async () => {
     const page = await (
       await fetch(`${base}/acceptance/atlas/branches`, {
@@ -1253,7 +1376,16 @@ void describe("server rendering", () => {
           headers: { cookie: `githost_session=${SESSION}` },
         })
       ).text();
-    const open = await get("");
+    const res = await fetch(`${base}/acceptance/atlas/pulls`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    const open = await res.text();
+    // identify, the unread count, the repository (2), the page, and for a writer the ref log and
+    // the open pulls' heads, then their people: fixed, whatever the repository's size.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "8");
+    // The writer's own new branch, from the ref log, offered as a pull request; #3's head isn't.
+    assert.match(open, /Compare &amp; pull request: topic\/000/);
+    assert.doesNotMatch(open, /Compare &amp; pull request: agents/);
     // Both states' counts come with the page; an agent author reads by its own name, for its owner,
     // and links to its full name.
     assert.match(open, /href="\/acceptance\/atlas\/pull\/3"/);

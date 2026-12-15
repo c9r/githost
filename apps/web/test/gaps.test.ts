@@ -17,7 +17,6 @@ const CEILING: readonly string[] = [
   "tag-releases",
   // web-collab's, raised with platform-lead (2026-12-14).
   "pull-revision",
-  "recent-pushes",
   "issue-files",
   "assignable",
   // main's branch restore, which came with the sync from main; raised with platform-lead (2026-12-15).
@@ -49,6 +48,9 @@ const CEILING: readonly string[] = [
   "agent-repos",
   // Asked of platform-lead (2026-12-15), owner plat-git: plat-web's /11 review, item 4.
   "admin-principals",
+  // plat-web's, for the Overview and /tree (2026-12-15); asked of platform-lead.
+  "tree-commits",
+  "ref-counts",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
