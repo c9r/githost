@@ -19,6 +19,7 @@ import * as PacksActor from "../src/packs/packs-actor.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
+import { codeGrant } from "../src/code/code-ops.ts";
 import { portsFromEnv } from "../src/repo/ports.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
@@ -337,5 +338,82 @@ describe("forks", () => {
     // A borrow its owner never released stays the owner's to delete.
     await forks.borrow(net, 778, ["r777/c.pack"]);
     expect(await forks.release(net, 778, ["r777/c.pack"])).toEqual([]);
+  });
+  it("a pull from a fork reads under a grant that borrows the head's packs; one from outside the network is refused", async () => {
+    await addAccount(env.directory, { id: 4303, login: "lender" });
+    const who = user(4303, "lender");
+    const claim = await createClaim(who);
+    const make = async (name: string): Promise<number> => {
+      const made = await service("/repos", claim, {
+        owner: { id: 4303 },
+        name,
+        visibility: "public",
+      });
+      expect(made.status).toBe(201);
+      return (made.body as { repoId: number }).repoId;
+    };
+    const parentId = await make("lent");
+    const parentPack = `r${String(parentId)}/p1.pack`;
+    await seed(parentId, 2, parentPack);
+    const forked = await service("/forks", claim, {
+      parent: { id: parentId },
+      owner: { id: 4303 },
+      name: "lent-fork",
+    });
+    expect(forked.status).toBe(202);
+    const forkId = (forked.body as Forks.Created).repoId;
+    // The fork's own push: a branch and its pack under the fork's prefix.
+    const forkPack = `r${String(forkId)}/f1.pack`;
+    const feature = oid(0xfeed);
+    await runInDurableObject(
+      domain(forkId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [{ name: "refs/heads/feature", old: ZERO_OID, new: feature }],
+          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          Date.now(),
+          false,
+        );
+        addPack(state.storage.sql, forkPack);
+      },
+    );
+
+    const headers = {
+      authorization: "Bearer " + (await seal(who)),
+      "content-type": "application/json",
+    };
+    const open = (head: number): Promise<Response> =>
+      domain(parentId).fetch("https://repo/pulls", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          title: "From the fork",
+          head: { ref: "feature", repoId: head, oid: feature },
+          base: { ref: "main", repoId: parentId },
+        }),
+      });
+    const opened = await open(forkId);
+    expect(opened.status).toBe(201);
+    const number = (await opened.json<{ number: number }>()).number;
+
+    // The pull's reads borrow the head's live keys, after the base's own.
+    const keys = await runInDurableObject(
+      domain(parentId),
+      async (instance: RepoDomain) => {
+        instance.context = undefined;
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("no parent");
+        const plain = await codeGrant(context, null);
+        const forPull = await codeGrant(context, null, "code", number);
+        return { plain: plain.scope.keys, forPull: forPull.scope.keys };
+      },
+    );
+    expect(keys.plain).toEqual([parentPack]);
+    expect(keys.forPull).toEqual([parentPack, forkPack]);
+
+    // A head outside the network.
+    const strangerId = await make("unrelated");
+    expect((await open(strangerId)).status).toBe(422);
   });
 });

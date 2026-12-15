@@ -223,8 +223,8 @@ async function receiveMergeMessage(
 const mergePolicies: Queue.Policies<MergeMessage> = {
   "merge/compute": {
     kind: "may-be-dropped",
-    why: "Ordered behind the push that queued it and coalesced per pull by its mark, which clears as it starts: a lost compute leaves the pull's mergeability unknown until the next push or base move queues another. Engine, directory batch, Tenant team lookup.",
-    cost: 3,
+    why: "Ordered behind the push that queued it and coalesced per pull by its mark, which clears as it starts: a lost compute leaves the pull's mergeability unknown until the next push or base move queues another. Engine, directory batch, Tenant team lookup, and a fork head's loan of its packs (forks/lend).",
+    cost: 4,
   },
   "merge/base": {
     kind: "may-be-dropped",
@@ -233,8 +233,8 @@ const mergePolicies: Queue.Policies<MergeMessage> = {
   },
   "merge/auto": {
     kind: "may-be-dropped",
-    why: "Queued when a pull with auto-merge may have become mergeable (a check, a review, a compute), coalesced by its mark: a lost attempt waits for the next such cause. can() as the enabler 1, then MergePath's ≤8 (merge-path.ts).",
-    cost: 9,
+    why: "Queued when a pull with auto-merge may have become mergeable (a check, a review, a compute), coalesced by its mark: a lost attempt waits for the next such cause. can() as the enabler 1, then MergePath's ≤9 (merge-path.ts).",
+    cost: 10,
   },
   "merge/sweep": {
     kind: "must-not-be-lost",

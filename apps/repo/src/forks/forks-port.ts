@@ -10,6 +10,15 @@ interface ForksPort {
     forkId: number,
     after: string,
   ): Promise<Forks.RefsPage | "gone">;
+  /**
+   * The head's live pack keys, lent to `baseRepoId` for one call's grant (the head's `forks/lend`):
+   * "refused" when the head isn't in network `networkId` (or isn't live).
+   */
+  lend(
+    headRepoId: number,
+    baseRepoId: number,
+    networkId: number,
+  ): Promise<readonly string[] | "refused">;
   /** `holder` borrows `keys` (≤ MAX_LEDGER_KEYS) in network `networkId`. */
   borrow(
     networkId: number,
