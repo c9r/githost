@@ -16,6 +16,7 @@ import migration0009 from "../../migrations/ci/0009-logs-zip.sql";
 import migration0010 from "../../migrations/ci/0010-dispatch-attempts.sql";
 import migration0011 from "../../migrations/ci/0011-log-retention.sql";
 import migration0012 from "../../migrations/ci/0012-annotations.sql";
+import migration0013 from "../../migrations/ci/0013-log-parts.sql";
 import type * as Merge from "../merge/merge.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
@@ -38,6 +39,7 @@ const ciMigrations: readonly Migration[] = [
   },
   { aspect: "ci", version: 11, name: "log-retention", sql: migration0011 },
   { aspect: "ci", version: 12, name: "annotations", sql: migration0012 },
+  { aspect: "ci", version: 13, name: "log-parts", sql: migration0013 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -100,6 +102,7 @@ type CheckRow = {
   readonly logBytes: number | null;
   readonly logAt: number | null;
   readonly logGoneAt: number | null;
+  readonly logParts: number;
   readonly workflowName: string | null;
   readonly runEvent: string | null;
 };
@@ -113,7 +116,7 @@ const CHECK_COLUMNS =
   "c.output_title AS outputTitle, c.output_summary AS outputSummary, c.output_text AS outputText, " +
   "c.annotations AS annotations, c.annotations_dropped AS annotationsDropped, c.version AS version, " +
   "c.created_at AS createdAt, c.updated_at AS updatedAt, c.log_bytes AS logBytes, c.log_at AS logAt, " +
-  "c.log_gone_at AS logGoneAt, w.name AS workflowName, r.event AS runEvent";
+  "c.log_gone_at AS logGoneAt, c.log_parts AS logParts, w.name AS workflowName, r.event AS runEvent";
 
 /** A job's run and workflow, for its workflowName and runEvent (null for an app's check run). */
 const CHECK_RUN_JOIN =
@@ -165,7 +168,8 @@ function fromCheckRow(
       annotations: r.annotations,
       annotationsDropped: r.annotationsDropped,
     },
-    ...logOf(r.logAt, r.logGoneAt, retentionMs, Date.now()),
+    ...liveOf(logOf(r.logAt, r.logGoneAt, retentionMs, Date.now()), r.logParts),
+    logParts: r.logParts,
     workflowName: r.workflowName,
     runEvent: r.runEvent,
     summaryBytes: null,
@@ -228,6 +232,11 @@ function logOf(
   if (goneAt !== null)
     return { log: "expired", logExpiresAt: Math.min(expires, goneAt) };
   return { log: expires <= now ? "expired" : "stored", logExpiresAt: expires };
+}
+
+/** No whole log yet, but parts uploaded: the log is live (read by its parts). */
+function liveOf(log: CheckLog, parts: number): CheckLog {
+  return log.log === "none" && parts > 0 ? { ...log, log: "live" } : log;
 }
 
 /** The suite of `creator` at `head`: its own, made on its first check there. */

@@ -29,6 +29,8 @@ import type {
   LogBody,
   LogGetRequest,
   LogPutRequest,
+  LogParts,
+  LogPartsRequest,
   LogRange,
   LogRangeRequest,
   LogsDeleteRequest,
@@ -494,6 +496,7 @@ export const engineService: Pick<
   | "put"
   | "putStream"
   | "logPut"
+  | "logParts"
   | "logRange"
   | "logGet"
   | "logsDelete"
@@ -574,6 +577,29 @@ export const engineService: Pick<
         message: "The engine's log range isn't one",
       });
     return { bytes, size };
+  },
+  async logParts(
+    access: ServiceAccess,
+    req: LogPartsRequest,
+  ): Promise<LogParts> {
+    const res = await post(
+      access.EngineService,
+      "/logs/parts",
+      JSON.stringify(req),
+    );
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const v: unknown = await res.json();
+    const texts: unknown = isRecord(v) ? v.texts : undefined;
+    if (
+      !Array.isArray(texts) ||
+      texts.length !== req.keys.length ||
+      !texts.every((t) => typeof t === "string")
+    )
+      throw new HttpError({
+        status: 502,
+        message: "The engine's log parts aren't an answer",
+      });
+    return { texts };
   },
   async logGet(access: ServiceAccess, req: LogGetRequest): Promise<LogBody> {
     const res = await post(

@@ -58,6 +58,15 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
+    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/log/parts/:seq(\\d+)",
+    accepts: [dispatch],
+    subrequests: 2,
+    summary:
+      "Live part `seq` of a running job's log (raw bytes; Content-Length required, else 411; past LOG_PART_MAX_BYTES, 1 MiB, 413, before any call): the Repo's part grant for the job, which counts the part, then the engine's put. 204.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
     path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/log",
     accepts: [dispatch],
     subrequests: 3,
@@ -102,6 +111,15 @@ const CI_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "The grant the runner uploads a job's log under (that dispatch's claims only): {grant, scope, key, maxBytes}, a `log` grant that writes only `ci/<repo>/logs/<job id>`, for ten minutes. RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log (ci-service.ts) takes it, with the bytes, to EngineService /logs/put.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/log/parts/:seq(\\d+)",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "The grant the runner uploads live part `seq` of a running job's log under (that dispatch's claims only; 409 once the job's whole log is stored or its attempt was superseded; 422 for seq at or past MAX_LOG_PARTS, 1000): {grant, scope, key, maxBytes}, a `log` grant that writes only `ci/<repo>/logs/<job id>/parts/<seq>`. The part is counted first (log_parts), so readers name it at once. RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log/parts/:seq takes it, with the bytes, to EngineService /logs/put.",
   },
   {
     aspect: "ci",
@@ -307,6 +325,15 @@ const CI_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "A stored log's download plan, for RepoService's download (actions:read through allows()): {grant, scope, key, size}, a `log` grant that reads only the job's log. 404 while there's none, 410 once expired.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/jobs/:id(\\d+)/log/live",
+    accepts: read,
+    subrequests: 2,
+    summary:
+      "A running job's live log (actions:read through allows()): ?after=<part> (0), at most LIVE_PAGE (6) parts as one text, in one EngineService /logs/parts (none when there's nothing to read). {jobId, status, complete, parts, next, text}, main's live page: complete once the whole log is stored and every part was read. 410 once the log expired.",
   },
   {
     aspect: "ci",

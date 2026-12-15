@@ -1451,6 +1451,19 @@ export interface LogsDeleteRequest extends Granted {
   keys: string[];
 }
 
+/**
+ * POST /logs/parts: a running job's live log parts, under a `log` grant whose scope's keys are
+ * exactly `keys`, 1 to logs.ts LIVE_PAGE, each `ci/<repo>/logs/<job id>/parts/<seq>`.
+ */
+export interface LogPartsRequest extends Granted {
+  keys: string[];
+}
+
+/** /logs/parts' answer: each part's text in the order asked, "" for one not stored. */
+export interface LogParts {
+  texts: string[];
+}
+
 /** A whole log: its bytes as a stream, and its size (the stream's length). */
 export interface LogBody {
   body: ReadableStream<Uint8Array>;
@@ -1628,6 +1641,8 @@ export interface EngineServiceClient {
     req: LogPutRequest,
     log: ReadableStream<Uint8Array>,
   ): Promise<{ key: string; bytes: number }>;
+  /** POST /logs/parts: a running job's live log parts, LIVE_PAGE at most. */
+  logParts(access: ServiceAccess, req: LogPartsRequest): Promise<LogParts>;
   /** POST /logs/range: a bounded range of a stored log, and its size. */
   logRange(access: ServiceAccess, req: LogRangeRequest): Promise<LogRange>;
   /** POST /logs/get: the whole stored log, streamed, and its size. */

@@ -8,7 +8,12 @@ import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import type { EngineEnv } from "./cloudflare.ts";
 import { egress } from "./egress.ts";
 import { engineSecrets } from "./engine-domain.ts";
-import { logDeleteRoute, logGetRoute, logRangeRoute } from "./logs.ts";
+import {
+  logDeleteRoute,
+  logGetRoute,
+  logPartsRoute,
+  logRangeRoute,
+} from "./logs.ts";
 import { logPutRoute, packsRoute, putRoute } from "./service.ts";
 
 export { EngineDomain } from "./engine-domain.ts";
@@ -71,6 +76,11 @@ export default class EngineService extends WorkerEntrypoint<EngineEnv> {
           });
         if (route === "range")
           return await logRangeRoute(await req.json(), {
+            packs: this.env.packs,
+            keys,
+          });
+        if (route === "parts")
+          return await logPartsRoute(await req.json(), {
             packs: this.env.packs,
             keys,
           });

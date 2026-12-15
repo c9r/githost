@@ -97,6 +97,8 @@ export interface JobFacts {
   readonly startedAt: number | null;
   readonly completedAt: number | null;
   readonly log: "live" | "stored" | "expired" | "none";
+  /** Live parts uploaded while it ran (GET …/logs/live pages them). */
+  readonly logParts: number;
   readonly workflowName: string | null;
   readonly summaryBytes: number | null;
   readonly createdAt: number;
@@ -191,11 +193,14 @@ const ACTIONS_APP = {
   owner: null,
 };
 
-const apiOf = (s: Shaping): string =>
+/** What a shape needs to name the repository's URLs and node ids: no people. */
+type Naming = Pick<Shaping, "origin" | "repo">;
+
+const apiOf = (s: Naming): string =>
   s.origin + "/api/v3/repos/" + s.repo.owner + "/" + s.repo.name;
-const htmlOf = (s: Shaping): string =>
+const htmlOf = (s: Naming): string =>
   repoHtmlUrl(s.origin, s.repo.owner, s.repo.name);
-const node = (s: Shaping, type: NodeType, id: number): string =>
+const node = (s: Naming, type: NodeType, id: number): string =>
   nodeId(type, s.repo, id);
 const person = (s: Shaping, a: ActorFacts) =>
   simpleUser(s.origin, s.people(a.accountId));
@@ -324,7 +329,7 @@ export function stepShape(x: StepFacts) {
   };
 }
 
-export function jobShape(s: Shaping, j: JobFacts) {
+export function jobShape(s: Naming, j: JobFacts) {
   const api = apiOf(s);
   const url = api + "/actions/jobs/" + j.checkId;
   return {
@@ -351,12 +356,12 @@ export function jobShape(s: Shaping, j: JobFacts) {
     runner_group_id: null,
     runner_group_name: null,
     workflow_name: j.workflowName,
-    // Ours: where the log is, and whether it is whole yet (else read the live parts). Repo keeps
-    // the log's state, not its part count or when it expired: those are null.
+    // Ours: where the log is, whether it is whole yet (else read the live parts at live_url), and
+    // how many live parts there are. Repo doesn't say when a log expired: that is null.
     logs_url: url + "/logs",
     log: {
       complete: j.log === "stored",
-      parts: null,
+      parts: j.logParts,
       live_url: url + "/logs/live",
       expired_at: null,
     },

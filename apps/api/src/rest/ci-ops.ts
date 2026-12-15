@@ -68,6 +68,36 @@ async function getCheckRunAnnotations(
   return pageResponse(deps.origin, call.url, page);
 }
 
+/** @route GET /api/v3/repos/:owner/:repo/actions/jobs/:job_id */
+async function getJob(
+  call: RestCall,
+  owner: string,
+  name: string,
+  jobId: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(await Ci.getJob(deps, owner, name, jobId));
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/actions/jobs/:job_id/logs/live */
+async function getJobLogsLive(
+  call: RestCall,
+  owner: string,
+  name: string,
+  jobId: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(
+    await Ci.getJobLogsLive(
+      deps,
+      owner,
+      name,
+      jobId,
+      call.url.searchParams.get("after"),
+    ),
+  );
+}
+
 /** @route POST /api/v3/repos/:owner/:repo/statuses/:sha */
 async function postStatus(
   call: RestCall,
@@ -292,7 +322,9 @@ export {
   getLogRetention,
   putLogRetention,
   getRunLogs,
+  getJob,
   getJobLogs,
+  getJobLogsLive,
   deleteProtection,
   getProtection,
   getCheckRunAnnotations,

@@ -452,6 +452,21 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       const jobId = tail[2];
       return await get(() => CiOps.getJobLogs(call, b, c, jobId));
     }
+    // A job, and its live log as it's written: …/actions/jobs/:id[/logs/live].
+    if (
+      (tail.length === 3 || tail.length === 5) &&
+      tail[0] === "actions" &&
+      tail[1] === "jobs" &&
+      tail[2] !== undefined &&
+      (tail.length === 3 || (tail[3] === "logs" && tail[4] === "live"))
+    ) {
+      const jobId = tail[2];
+      return await get(() =>
+        tail.length === 3
+          ? CiOps.getJob(call, b, c, jobId)
+          : CiOps.getJobLogsLive(call, b, c, jobId),
+      );
+    }
     // A run's logs, its latest attempt's or one attempt's: …/runs/:id[/attempts/:n]/logs.
     if (
       (tail.length === 4 || tail.length === 6) &&
@@ -747,7 +762,21 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
 async function routeRunner(routing: ApiRouting): Promise<Response> {
   const s = segmentsOf(routing.path);
   if (s === undefined) return notFound();
-  const [ci, dispatches, id, jobs, jobId, log] = s;
+  const [ci, dispatches, id, jobs, jobId, log, parts, seq] = s;
+  if (
+    s.length === 8 &&
+    ci === "ci" &&
+    dispatches === "dispatches" &&
+    id !== undefined &&
+    jobs === "jobs" &&
+    jobId !== undefined &&
+    log === "log" &&
+    parts === "parts" &&
+    seq !== undefined
+  )
+    return routing.request.method === "POST"
+      ? await RunnerOps.postLogPart(routing, id, jobId, seq)
+      : notAllowed();
   if (
     s.length === 6 &&
     ci === "ci" &&

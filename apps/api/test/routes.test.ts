@@ -303,6 +303,13 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/actions/jobs/7/logs",
     undefined,
   ],
+  ["GET", R_ + "/actions/jobs/:job_id", PIN_ + "/actions/jobs/7", undefined],
+  [
+    "GET",
+    R_ + "/actions/jobs/:job_id/logs/live",
+    PIN_ + "/actions/jobs/7/logs/live?after=2",
+    undefined,
+  ],
   [
     "GET",
     R_ + "/actions/runs/:run_id/logs",
@@ -874,6 +881,27 @@ const CASES: readonly Case[] = [
   })),
   {
     method: "POST",
+    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq",
+    name: "a runner's live log part, on its dispatch's claims",
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(
+        w,
+        "POST",
+        "/api/runner/ci/dispatches/d-1/jobs/7/log/parts/0",
+        {
+          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+          headers: { "content-length": "4" },
+          raw: "log\n",
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(204);
+      return w;
+    },
+  },
+  {
+    method: "POST",
     route: "/api/runner/ci/dispatches/:id/jobs/:jobId/log",
     name: "a runner's job log, on its dispatch's claims",
     exact: true,
@@ -1049,6 +1077,8 @@ describe("each route's subrequest bound", () => {
       ),
     ).toEqual({
       "GET /actions/jobs/:job_id/logs": 3 + 2,
+      "GET /actions/jobs/:job_id": 3 + Ci.BOUNDS.getJob,
+      "GET /actions/jobs/:job_id/logs/live": 3 + Ci.BOUNDS.getJobLogsLive,
       "GET /actions/runs/:run_id/logs": 3 + 2,
       "GET /actions/runs/:run_id/attempts/:attempt_number/logs": 3 + 2,
       "GET /actions/permissions/artifact-and-log-retention": 3 + 2,
@@ -1218,6 +1248,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/repos/:owner/:repo/projects":
         3 + RecordRest.BOUNDS.createProject,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
+      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq": 1,
       "POST /api/graphql": 10,
       ...Object.fromEntries(
         ["/api/repos/:owner/:repo/imports", "/api/repos/:repo/imports"].flatMap(

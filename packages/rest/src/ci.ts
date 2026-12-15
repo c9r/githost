@@ -4,12 +4,15 @@
 // creator's name.
 //
 // Each write: the repository (1), the Repo object (1), the creator's name (1). A check run's
-// annotations: the repository (1), the Repo object's page (1).
+// annotations: the repository (1), the Repo object's page (1). A workflow job: the repository (1), the
+// Repo object's job (1). A running job's live log: the repository (1), the Repo object's live read
+// (1), whose engine call (1) reads at most six parts.
 
 import { repoByName, type DirectoryRepo } from "@githost/directory/read";
 import {
   annotationShape,
   checkRunShape,
+  jobShape,
   statusShape,
 } from "@githost/github-shapes/ci";
 import type { Shaping } from "@githost/github-shapes/people";
@@ -17,7 +20,9 @@ import type { Account } from "@githost/github-shapes/users";
 import {
   createCheck,
   createStatus,
+  getJob as repoJob,
   listCheckAnnotations,
+  liveLog,
 } from "@githost/repo/ci-client";
 import type * as Ci from "@githost/repo/ci";
 import {
@@ -44,6 +49,8 @@ export const BOUNDS = {
   createCheckRun: 3,
   createStatus: 3,
   listCheckRunAnnotations: 2,
+  getJob: 2,
+  getJobLogsLive: 3,
 } as const;
 
 export type { Body } from "./body.ts";
@@ -223,6 +230,65 @@ export async function listCheckRunAnnotations(
     items: page.items.map((a) => annotationShape(s, page.headOid, a)),
     next: Number.isSafeInteger(next) ? cursorOf("id", next) : null,
     total: page.total,
+  };
+}
+
+/** A job's id as a path names it, else 404. */
+function jobIdOf(jobId: string): number {
+  const id = Number(jobId);
+  if (!/^[1-9]\d{0,15}$/.test(jobId) || !Number.isSafeInteger(id))
+    throw notFound();
+  return id;
+}
+
+/**
+ * `GET /repos/:owner/:repo/actions/jobs/:job_id`: a workflow run's job, GitHub's shape with ours
+ * (`log`: complete, parts, live_url). Calls: directory repoByName (1), the Repo's job (1), which
+ * decides who reads it (actions:read). 404 for a check run that isn't a workflow job.
+ */
+export async function getJob(
+  deps: Deps,
+  owner: string,
+  name: string,
+  jobId: string,
+) {
+  const id = jobIdOf(jobId);
+  const d = await repoNamed(deps, owner, name);
+  const job = await repoJob(deps.collab, d.id, id);
+  if (job.kind !== "job") throw notFound();
+  return jobShape({ origin: deps.origin, repo: d }, job);
+}
+
+/**
+ * `GET /repos/:owner/:repo/actions/jobs/:job_id/logs/live?after=<part>`: ours, main's live page of a
+ * running job's log, `{job_id, status, complete, parts, next, text}`: at most six parts from `after`,
+ * then read on from `next` until `complete`. Calls: directory repoByName (1), the Repo's live read
+ * (1), which makes one engine call (1). 422 for an `after` that isn't a part number; 410 expired.
+ */
+export async function getJobLogsLive(
+  deps: Deps,
+  owner: string,
+  name: string,
+  jobId: string,
+  after: string | null,
+) {
+  const id = jobIdOf(jobId);
+  const from = after === null || after === "" ? 0 : Number(after);
+  if (
+    after !== null &&
+    after !== "" &&
+    (!/^\d{1,6}$/.test(after) || !Number.isSafeInteger(from))
+  )
+    throw invalid("after must be a part number");
+  const d = await repoNamed(deps, owner, name);
+  const page = await liveLog(deps.collab, d.id, id, from);
+  return {
+    job_id: page.jobId,
+    status: page.status,
+    complete: page.complete,
+    parts: page.parts,
+    next: page.next,
+    text: page.text,
   };
 }
 
