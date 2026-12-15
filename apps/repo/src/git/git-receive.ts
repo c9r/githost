@@ -61,7 +61,11 @@ import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as ObjectsSql from "../objects/objects-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
-import { updateRefusal, type PushFacts } from "./git-push-checks.ts";
+import {
+  pathRefusal,
+  updateRefusal,
+  type PushFacts,
+} from "./git-push-checks.ts";
 import {
   anonymous,
   GIT_PUSH,
@@ -551,7 +555,8 @@ function applyReceive(
     const refusals: RefReport[] = [];
     const going: Refs.Command[] = [];
     const bypass = new Set(req.bypass);
-    // refs/for refs become pull requests, never refs: protection and path grants are a branch's.
+    // refs/for refs become pull requests, never refs: protection and path grants are a branch's. What
+    // one changes outside its pusher's paths only makes its runs a fork's (proposeAll).
     const proposing: Command[] = [];
     // Deletions of refs already gone: nothing moves, so nothing is judged or logged. Stock
     // receive-pack reports them ok with a warning (receive-pack.c update()), and mirror tools
@@ -577,6 +582,7 @@ function applyReceive(
         facts,
         rules,
         req.scopes,
+        (oid) => RefsSql.wasTip(sql, oid),
         req.admin,
         hooksRule.has(c.ref),
       );
@@ -624,6 +630,8 @@ function applyReceive(
       session,
       chain: subject.chain,
       login: subject.login,
+      // Every ref going was checked whole against its pusher's paths (updateRefusal).
+      accepted: true,
     };
     const results =
       going.length === 0
@@ -829,8 +837,9 @@ function proposeAll(
     }
     const base = target.base;
     try {
-      const done = access.context.storage.transactionSync(() =>
-        GitPropose.propose(
+      const { sql } = access.context;
+      const done = access.context.storage.transactionSync(() => {
+        return GitPropose.propose(
           access,
           acting,
           {
@@ -848,8 +857,8 @@ function proposeAll(
               ) !== null,
           },
           now,
-        ),
-      );
+        );
+      });
       refs.push({ ref: c.ref, ok: true });
       links.push({
         text:
