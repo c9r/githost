@@ -28,6 +28,7 @@ import {
   type WireReview,
 } from "@githost/repo/pulls-client";
 import type * as Pulls from "@githost/repo/pulls";
+import { readable as readReadable } from "@githost/repo/reads";
 import type { Deps } from "./deps.ts";
 import { count, flag, invalid, oneOf, text, type Body } from "./body.ts";
 import { namesOf, notFound, type Names } from "./names.ts";
@@ -35,10 +36,11 @@ import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
-  createPull: 5,
-  listPulls: 4,
-  getPull: 3,
-  editPull: 3,
+  createPull: 6,
+  openStoredPull: 4,
+  listPulls: 5,
+  getPull: 4,
+  editPull: 4,
   mergePull: 2,
   createReview: 3,
   listReviewComments: 3,
@@ -108,9 +110,8 @@ function accountIdsOf(p: Pulls.Stored): number[] {
 
 /**
  * `POST /repos/:owner/:repo/pulls`: a pull request from a branch of this repository, or of a fork
- * in its network (`owner:branch`, `head_repo`). Calls: directory repoByName (1); for a fork's head,
- * its row (1) and its tip from its refs (1); the Repo's POST /pulls on the caller's seal (1), which
- * refuses a fork outside the network (422); then the names in one directory batch (1).
+ * in its network (`owner:branch`, `head_repo`): opened (openStoredPull, ≤4), then its names and
+ * visibility (seenOf, 2).
  */
 export async function createPull(
   deps: Deps,
@@ -118,6 +119,24 @@ export async function createPull(
   name: string,
   body: PullCreateBody,
 ) {
+  const { d, stored } = await openStoredPull(deps, owner, name, body);
+  const seen = await seenOf(deps, d, [stored]);
+  // A pull just opened has no auto-merge and no place in a queue; the shape reads neither else.
+  return pullOf(deps, d, seen, stored);
+}
+
+/**
+ * A pull request opened as `POST /repos/:owner/:repo/pulls` asks, as the Repo stored it, unshaped
+ * (GraphQL's createPullRequest reads it back itself). Calls: directory repoByName (1); for a fork's
+ * head, its row (1) and its tip from its refs (1); the Repo's POST /pulls on the caller's seal (1),
+ * which refuses a fork outside the network (422).
+ */
+export async function openStoredPull(
+  deps: Deps,
+  owner: string,
+  name: string,
+  body: PullCreateBody,
+): Promise<{ readonly d: DirectoryRepo; readonly stored: Pulls.Stored }> {
   if (typeof body.title !== "string" || body.title.trim() === "")
     throw invalid("title is required");
   if (typeof body.head !== "string" || body.head === "")
@@ -164,16 +183,44 @@ export async function createPull(
     draft: body.draft,
     maintainerCanModify: body.maintainer_can_modify,
   });
-  const names = await namesOf(deps, forkIdsOf(d, stored), accountIdsOf(stored));
-  // A pull just opened has no auto-merge and no place in a queue; the shape reads neither else.
-  return pullOf(deps, d, names, stored);
+  return { d, stored };
+}
+
+/** What pulls' shapes name besides themselves: people and forks, and which repositories read private. */
+interface PullsSeen {
+  readonly names: Names;
+  /** Whether a repository reads as private to the caller: anything not public, or not readable. */
+  readonly private: (repoId: number) => boolean;
+}
+
+/**
+ * The names `pulls` take (one directory batch, 1) and the visibility of their repository and every
+ * fork head (repo's merged `readable` on the caller's seal, 1), in parallel: 2 calls whatever the
+ * page holds.
+ */
+async function seenOf(
+  deps: Deps,
+  d: DirectoryRepo,
+  pulls: readonly Pulls.Stored[],
+): Promise<PullsSeen> {
+  const forks = pulls.flatMap((p) => forkIdsOf(d, p));
+  const [names, found] = await Promise.all([
+    namesOf(deps, forks, pulls.flatMap(accountIdsOf)),
+    readReadable(deps.reads, { names: [], ids: [...new Set([d.id, ...forks])] }),
+  ]);
+  const open = new Set(
+    found.found.flatMap((f) =>
+      f.repo.visibility === "public" ? [f.repo.repoId] : [],
+    ),
+  );
+  return { names, private: (repoId) => !open.has(repoId) };
 }
 
 /** A pull's shape on its repository's names: a list row or a stored pull reads as one with none. */
 function pullOf(
   deps: Deps,
   d: DirectoryRepo,
-  names: Names,
+  seen: PullsSeen,
   p: Pulls.Stored | Pulls.Val,
 ) {
   const val: Pulls.Val =
@@ -187,7 +234,11 @@ function pullOf(
           queueRequired: false,
         };
   return pullShape(
-    { ...shapingOf(deps, d, names), forks: forksOf(names) },
+    {
+      ...shapingOf(deps, d, seen.names),
+      private: seen.private(d.id),
+      forks: forksOf(seen.names, seen.private),
+    },
     val,
   );
 }
@@ -202,13 +253,25 @@ function shapingOf(deps: Deps, d: DirectoryRepo, names: Names): Shaping {
   };
 }
 
-/** A head's fork by id, as the directory named it; undefined for one it no longer names. */
-function forksOf(names: Names): (repoId: number) => ForkNaming | undefined {
+/**
+ * A head's fork by id, as the directory named it, private as `isPrivate` says; undefined for one it
+ * no longer names.
+ */
+function forksOf(
+  names: Names,
+  isPrivate: (repoId: number) => boolean,
+): (repoId: number) => ForkNaming | undefined {
   return (repoId) => {
     const r = names.repos.get(repoId);
     return r === undefined
       ? undefined
-      : { id: r.id, owner: r.owner, name: r.name, ownerId: r.ownerId };
+      : {
+          id: r.id,
+          owner: r.owner,
+          name: r.name,
+          ownerId: r.ownerId,
+          private: isPrivate(repoId),
+        };
   };
 }
 
@@ -249,7 +312,7 @@ const pick = <T extends string>(
 /**
  * `GET /repos/:owner/:repo/pulls`: a page of pull requests, newest first unless asked; `head` as
  * `branch` or a fork's `owner:branch`. Calls: directory repoByName (1), a fork head's repository
- * (≤1), the Repo's GET /pulls (1), the page's names in one batch (1).
+ * (≤1), the Repo's GET /pulls (1), the page's names and visibility (seenOf, 2).
  */
 export async function listPulls(
   deps: Deps,
@@ -285,18 +348,14 @@ export async function listPulls(
     cursor,
     limit,
   });
-  const names = await namesOf(
-    deps,
-    list.items.flatMap((p) => forkIdsOf(d, p)),
-    list.items.flatMap(accountIdsOf),
-  );
+  const seen = await seenOf(deps, d, list.items);
   return {
-    items: list.items.map((p) => pullOf(deps, d, names, p)),
+    items: list.items.map((p) => pullOf(deps, d, seen, p)),
     next: list.next === null ? null : cursorOf("pulls", list.next),
   };
 }
 
-/** `GET /repos/:owner/:repo/pulls/:number`. 3 calls. */
+/** `GET /repos/:owner/:repo/pulls/:number`. 4 calls. */
 export async function getPull(
   deps: Deps,
   owner: string,
@@ -305,13 +364,13 @@ export async function getPull(
 ) {
   const d = await repoNamed(deps, owner, name);
   const p = await getStored(deps.collab, d.id, number);
-  const names = await namesOf(deps, forkIdsOf(d, p), accountIdsOf(p));
-  return pullOf(deps, d, names, p);
+  const seen = await seenOf(deps, d, [p]);
+  return pullOf(deps, d, seen, p);
 }
 
 /**
  * `PATCH /repos/:owner/:repo/pulls/:number {title?, body?, state?, maintainer_can_modify?}`.
- * A new base needs its tip read, which this doesn't do yet: refused, not guessed. 3 calls.
+ * A new base needs its tip read, which this doesn't do yet: refused, not guessed. 4 calls.
  */
 export async function editPull(
   deps: Deps,
@@ -330,8 +389,8 @@ export async function editPull(
   };
   const d = await repoNamed(deps, owner, name);
   const p = await editStored(deps.collab, d.id, number, patch);
-  const names = await namesOf(deps, forkIdsOf(d, p), accountIdsOf(p));
-  return pullOf(deps, d, names, p);
+  const seen = await seenOf(deps, d, [p]);
+  return pullOf(deps, d, seen, p);
 }
 
 /**

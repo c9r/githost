@@ -5,6 +5,8 @@
 import { describe, expect, it } from "vitest";
 import { getOperationAST, parse } from "graphql";
 import { nodeId } from "@githost/github-shapes/ids";
+import * as RestPulls from "@githost/rest/pulls";
+import * as RestRepos from "@githost/rest/repos";
 import type * as Ci from "@githost/repo/ci";
 import type * as Issues from "@githost/repo/issues";
 import type * as Pulls from "@githost/repo/pulls";
@@ -13,6 +15,7 @@ import catalog from "../../../tests/gh/catalog.json";
 import { COLLAB_FIXTURES } from "../../repo/test/fixtures/collab.ts";
 import { MAX_QUERY_BYTES, PLAN_HEADER } from "../src/graphql/graphql-ops.ts";
 import { planOf } from "../src/graphql/graphql-plan.ts";
+import { sourceOf } from "../src/graphql/graphql-sources.ts";
 import { schema } from "../src/graphql/graphql-schema.ts";
 import { CALLER_CALLS, GRAPHQL_SUBREQUESTS } from "../src/routes.ts";
 import {
@@ -262,6 +265,15 @@ describe("gh's recorded GraphQL texts", () => {
       // Answered on acceptance/pin's data, with nothing refused.
       expect(answerOf(r).errors).toEqual([]);
     });
+});
+
+describe("the plan's sources", () => {
+  it("charge what the rest functions they call may make (their BOUNDS)", () => {
+    expect([
+      sourceOf("createPullRequest").cost,
+      sourceOf("createRepository").cost,
+    ]).toEqual([RestPulls.BOUNDS.openStoredPull, RestRepos.BOUNDS.createUserRepo]);
+  });
 });
 
 describe("POST /api/graphql", () => {

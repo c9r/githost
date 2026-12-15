@@ -20,7 +20,7 @@ import type {
   Reach,
   Views,
 } from "@githost/repo/tenant";
-import type { ReposAnswer } from "@githost/repo/reads";
+import type { ReadableAnswer, ReposAnswer } from "@githost/repo/reads";
 import type * as Inbox from "@githost/repo/inbox";
 import {
   INBOX_FIXTURES,
@@ -537,8 +537,37 @@ function tenantHandler(
   throw notFound();
 }
 
-/** repo's merged reads for Mona: her orgs' repositories and a public one, two pages. */
-function readsHandler(_object: string, method: string, url: URL): unknown {
+/** What `readable` answers by id: SECRET is left out, as a repository the reader can't see. */
+const READABLE: ReadonlyMap<number, Directory.RepoEntry> = new Map([
+  [KIOSK, entry(KIOSK, "kiosk", MONA, "mona", "public")],
+  [WEB, entry(WEB, "web", HUBBER, "hubber", "public")],
+  [DOCS, entry(DOCS, "docs", ORG, "octo-org", "private")],
+  [BLANK, entry(BLANK, "blank", HUBBER, "hubber", "private")],
+]);
+
+/**
+ * repo's merged reads for Mona: her orgs' repositories and a public one, two pages; and which
+ * repositories she reads, by id.
+ */
+function readsHandler(
+  _object: string,
+  method: string,
+  url: URL,
+  body: unknown,
+): unknown {
+  if (method === "POST" && url.pathname === "/reads/readable") {
+    const ids: unknown =
+      typeof body === "object" && body !== null && "ids" in body
+        ? body.ids
+        : [];
+    const found = (Array.isArray(ids) ? ids : []).flatMap((id: unknown) => {
+      const repo = typeof id === "number" ? READABLE.get(id) : undefined;
+      return repo === undefined
+        ? []
+        : [{ asked: repo.ownerLogin + "/" + repo.name, repo }];
+    });
+    return { found } satisfies ReadableAnswer;
+  }
   if (method !== "GET" || url.pathname !== "/reads/repos") throw notFound();
   const cursor = url.searchParams.get("cursor");
   return (
@@ -1014,7 +1043,20 @@ function collabHandler(calls: CollabCall[]): Handler {
         ? { items: [{ name: prefix, oid: "f".repeat(40) }], next: null }
         : { items: [], next: null };
     }
-    if (method === "POST" && url.pathname === "/pulls") return pull;
+    // The head as asked: a fork's repository and tip, or this repository's branch.
+    if (method === "POST" && url.pathname === "/pulls") {
+      const head: unknown =
+        typeof body === "object" && body !== null && "head" in body
+          ? body.head
+          : null;
+      const repoId: unknown =
+        typeof head === "object" && head !== null && "repoId" in head
+          ? head.repoId
+          : null;
+      return typeof repoId === "number"
+        ? { ...pull, head: { ...pull.head, repoId } }
+        : pull;
+    }
     if (method === "GET" && url.pathname === "/pulls")
       return {
         items: [pull],

@@ -452,16 +452,18 @@ class GraphqlData {
   }
 
   /**
-   * `createPullRequest`: REST's createPull (@githost/rest, its BOUNDS: 5 at most), which reads a
-   * fork's head on the caller's seal itself, so a fork's repository is never opened here.
+   * `createPullRequest`: REST's openStoredPull (@githost/rest, its BOUNDS: 4 at most), which reads
+   * a fork's head on the caller's seal itself, so a fork's repository is never opened here. The
+   * answer's fields read the pull back through its view (the plan charges that).
    */
   async createPull(
     r: GraphqlRepo,
     body: RestPulls.PullCreateBody,
-  ): Promise<ReturnType<typeof RestPulls.createPull>> {
-    return await failing(
-      RestPulls.createPull(this.deps, r.dir.owner, r.dir.name, body),
+  ): Promise<Pulls.Stored> {
+    const { stored } = await failing(
+      RestPulls.openStoredPull(this.deps, r.dir.owner, r.dir.name, body),
     );
+    return stored;
   }
 
   /** `addPullRequestReview`: the Repo's POST /pulls/:n/reviews (1) and its names (1). */
