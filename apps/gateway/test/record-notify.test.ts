@@ -1,5 +1,6 @@
 // What the record pass tells people about issue files (src/repo/record-notify.ts; docs/api/record.md
 // "Notifications from issue files"): diffs folded in by applyIssues, the outbox read back.
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
@@ -58,7 +59,9 @@ type Told = {
 
 describe("the record pass's notifications", () => {
   it("tells assignees, confirmers and the top of a column; sums the push", async () => {
-    const stub = repoStub(env, `record-notify-${Date.now()}`);
+    const stub = await constructed(
+      repoStub(env, `record-notify-${Date.now()}`),
+    );
     await stub.state(); // schema
     await runInDurableObject(stub, (_: Repo, s) => {
       const sql = s.storage.sql;
@@ -404,6 +407,118 @@ describe("the record pass's notifications", () => {
           .map((e) => e.notify?.participants[0]?.login),
         "every new issue's assignee told",
       ).toEqual(many.map((_, i) => `p${i}`));
+    });
+  });
+
+  it("tells whom an issue file's body or comments newly mention, as a database issue does", async () => {
+    const stub = await constructed(
+      repoStub(env, `record-mentions-${Date.now()}`),
+    );
+    await stub.state(); // schema
+    await runInDurableObject(stub, (_: Repo, s) => {
+      const sql = s.storage.sql;
+      sql.exec(
+        "INSERT OR REPLACE INTO record_summary (id, githost, config_tree, config, body, tips, gen, computed_at) VALUES (1, 1, NULL, ?, '{}', '[]', 0, 0)",
+        JSON.stringify({ keys: { issues: "issues/" }, warnings: [] }),
+      );
+      sql.exec(
+        "INSERT OR REPLACE INTO record_projects (path, parent, last_at, body, doc) VALUES ('', NULL, 0, '{}', NULL)",
+      );
+      sql.exec("INSERT OR REPLACE INTO meta VALUES ('issues_from', 'c0')");
+      let tip = 0;
+      const push = (files: RawIssueFile[]): Told["notify"] => {
+        const [old, now] = [`c${tip}`, `c${++tip}`];
+        sql.exec(
+          "INSERT INTO ref_log (agent, ref, old, new, at) VALUES ('ana', 'refs/heads/main', ?, ?, 0)",
+          old,
+          now,
+        );
+        const seen = sql
+          .exec<{ n: number | null }>("SELECT MAX(seq) AS n FROM repo_events")
+          .one().n;
+        applyIssues(
+          sql,
+          {},
+          {
+            mode: "diff",
+            sig: "s",
+            built_from: now,
+            sources: {},
+            at: 1,
+            files,
+          },
+          who,
+        );
+        const row = sql
+          .exec<{ notify: string | null }>(
+            "SELECT notify FROM repo_events WHERE seq > ? AND type = 'githost.issue_file' ORDER BY seq",
+            seen ?? 0,
+          )
+          .toArray()[0];
+        return row?.notify === null || row?.notify === undefined
+          ? null
+          : (JSON.parse(row.notify) as Told["notify"]);
+      };
+      const people = (n: Told["notify"]) =>
+        n?.participants.map((p) => [p.login, p.reason]);
+      const path = "issues/mentions.md";
+
+      // Opened: bo assigned (and mentioned: assign wins), kin and a team mentioned; ana's own push.
+      expect(
+        people(
+          push([
+            issue(
+              path,
+              { state: "todo", assignees: ["bo"] },
+              "For @kin, @bo and @acme/devs; not `@code` or me@example.com.\n",
+            ),
+          ]),
+        ),
+        "opened: each mention",
+      ).toEqual([
+        ["bo", "assign"],
+        ["kin", "mention"],
+        ["acme/devs", "team_mention"],
+      ]);
+      // Edited: only the login it didn't name before.
+      expect(
+        people(
+          push([
+            issue(
+              path,
+              { state: "todo", assignees: ["bo"] },
+              "For @KIN, @bo, @zed and @acme/devs.\n",
+            ),
+          ]),
+        ),
+        "edited: the new mention alone, beside the assignee's",
+      ).toEqual([
+        ["bo", "assign"],
+        ["zed", "mention"],
+      ]);
+      // A comment file: whom it names, though the body named them already.
+      expect(
+        people(
+          push([
+            {
+              path: "issues/mentions/2026-12-14-ana.md",
+              project: "",
+              kind: "comment",
+              issue: path,
+              title: "",
+              front: {},
+              body: "@kin, and @yo?\n",
+              body_truncated: false,
+              added_by: null,
+            },
+          ]),
+        ),
+        "a comment's mentions",
+      ).toEqual([
+        ["bo", "comment"],
+        ["kin", "mention"],
+        ["yo", "mention"],
+      ]);
     });
   });
 });

@@ -211,6 +211,15 @@ pub(super) fn place_of<'a>(path: &str, places: &[(Kind, String)], projects: &'a 
 impl Rec<'_> {
     /// The index's answer for this pass: a diff from `from`, or a page of a rebuild.
     #[allow(clippy::too_many_arguments)]
+    /// The index of a repository whose places hold nothing yet (record.rs `has_parts`): a finished
+    /// rebuild of no files, so the Repo DO keeps where it was built from, and the push that adds
+    /// the first issue file is a diff, told of like any other, not a rebuild that tells no one.
+    pub(super) fn empty_index(&mut self, head: ObjectId, places: &[(Kind, String)], projects: &[String], sources: &Sources) -> Res<Value> {
+        let read: Map<String, Value> = sources.values().map(|(b, t)| (b.clone(), json!(t.to_string()))).collect();
+        let at = self.g.find_commit(head)?.time().map(|t| t.seconds).unwrap_or(0) * 1000;
+        Ok(json!({"mode": "page", "sig": sig(places, projects, sources), "built_from": head.to_string(), "sources": read, "at": at, "files": [], "next": null, "truncated": false}))
+    }
+
     pub(super) fn issues(&mut self, head: ObjectId, places: &[(Kind, String)], projects: &[String], sources: &Sources, from: Option<ObjectId>, prev_sig: Option<&str>, prev_sources: &HashMap<String, ObjectId>, cursor: Option<&str>) -> Res<Value> {
         let now_sig = sig(places, projects, sources);
         // The branch tips this answer read, for the next pass's diff.

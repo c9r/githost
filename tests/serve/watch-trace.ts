@@ -1,7 +1,7 @@
 // Preloaded (NODE_OPTIONS=--import) into every Node process of the serve tests/serve starts: each
 // file watcher one opens (fs.watch, fs.watchFile, fs/promises watch) is appended to the file
 // GITHOST_WATCH_TRACE names, as `<pid> <call> <path>`, and then opened as asked. A serve should
-// open none (scripts/wrangler-nowatch.ts): each is a handle that many serves at once run out of.
+// open none (scripts/workers.ts): each is a handle that many serves at once run out of.
 import { appendFileSync } from "node:fs";
 import fs from "node:fs";
 import fsp from "node:fs/promises";

@@ -2,6 +2,7 @@
 // owner's view of each subject for up to a minute, so a busy org's Account DO is asked at most
 // once a minute per repository and subject. A refusal on cached facts is asked again, fresh, so a
 // member added seconds ago isn't refused; a removal takes effect within the minute (API.md).
+import { constructed } from "./construct";
 import type { DurableObjectId } from "@cloudflare/workers-types";
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -63,8 +64,8 @@ async function join(
 }
 
 /** Make every cached owner view in the repository's DO older than the cache keeps them. */
-const age = (full: string) =>
-  runInDurableObject(repoStub(env, full), (r: Repo) => {
+const age = async (full: string) =>
+  runInDurableObject(await constructed(repoStub(env, full)), (r: Repo) => {
     for (const f of r["facts"].values()) f.at -= OWNER_FACTS_MS + 1;
   });
 
@@ -100,7 +101,7 @@ describe("org facts, cached in the Repo DO", () => {
 
     // Not a member: refused, and the refusal's answer is now cached.
     expect((await call("GET", repo, undefined, mem.auth)).status).toBe(404);
-    const stub = repoStub(env, "of-org/svc");
+    const stub = await constructed(repoStub(env, "of-org/svc"));
     expect((await stub.access("of-mem")).cached).toBe(true);
 
     // Added (invited, and accepted): the cached "not a member" refuses, so authorize() asks again, fresh, at once.
@@ -257,9 +258,13 @@ describe("org facts, cached in the Repo DO", () => {
     expect((await legacy()).json.permission).toBe("read");
     expect((await v3()).json.permissions.push).toBe(false);
     // Cached as read by now; the base role goes to write: both GETs say so at once.
-    expect((await repoStub(env, "of-rorg/lib").access("of-rmem")).cached).toBe(
-      true,
-    );
+    expect(
+      (
+        await (
+          await constructed(repoStub(env, "of-rorg/lib"))
+        ).access("of-rmem")
+      ).cached,
+    ).toBe(true);
     expect(
       (
         await call(
@@ -277,7 +282,7 @@ describe("org facts, cached in the Repo DO", () => {
   it("concurrent misses share one call to the owner", async () => {
     await call("POST", "/api/repos", { name: "of-hot" });
     await runInDurableObject(
-      repoStub(env, "acceptance/of-hot"),
+      await constructed(repoStub(env, "acceptance/of-hot")),
       async (r: Repo) => {
         let calls = 0;
         const real = r["env"].ACCOUNT;
@@ -323,7 +328,7 @@ describe("org facts, cached in the Repo DO", () => {
     expect(OWNER_FACTS_MAX).toBe(1000);
     await call("POST", "/api/repos", { name: "of-many" });
     await runInDurableObject(
-      repoStub(env, "acceptance/of-many"),
+      await constructed(repoStub(env, "acceptance/of-many")),
       async (r: Repo) => {
         for (let i = 0; i < OWNER_FACTS_MAX + 5; i++)
           await r.ownerFacts("acceptance", `nobody-${i}`);

@@ -6,6 +6,7 @@
 // held to a fixed ceiling, so a change that makes it grow with the batch fails here. The table
 // is in program projects/platform/notebooks/events.md. CI, collab and search consumers are their
 // streams' (ci-gateway's ci/budget-audit pattern); the HTTP routes are plat-api's (tests/api/budget.ts).
+import { constructed } from "./construct";
 import type { MessageBatch } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { assert, describe, expect, it } from "vitest";
@@ -417,7 +418,9 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
     for (let i = 0; i < 5; i++) {
       const repo = `qa-org/r${i}`;
       for (let h = 0; h < MAX_HOOKS; h++)
-        await repoStub(env, repo).createHook(repo, {
+        await (
+          await constructed(repoStub(env, repo))
+        ).createHook(repo, {
           name: "web",
           active: true,
           events: ["*"],
@@ -450,7 +453,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
       body: JSON.stringify({ name: "qa-hd", writers: [] }),
     });
     expect(res.status).toBeLessThan(300);
-    const stub = repoStub(env, "acceptance/qa-hd");
+    const stub = await constructed(repoStub(env, "acceptance/qa-hd"));
     await stub.update(
       { repo: "qa-hd", name: "pusher", kind: "agent" },
       [{ ref: "refs/heads/main", old: "0".repeat(40), new: A }],
@@ -523,7 +526,9 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
     await made(() => QA);
     for (let i = 0; i < 5; i++)
       for (let k = 0; k < MAX_HOOKS; k++)
-        await repoStub(env, `qa-org/r${i}`).createHook(`qa-org/r${i}`, {
+        await (
+          await constructed(repoStub(env, `qa-org/r${i}`))
+        ).createHook(`qa-org/r${i}`, {
           name: "web",
           active: true,
           events: ["*"],

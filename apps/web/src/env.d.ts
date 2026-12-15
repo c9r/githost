@@ -1,5 +1,10 @@
 /// <reference types="astro/client" />
 
+interface ImportMetaEnv {
+  /** This instance's source repository, set at build by `pnpm selfhost` (lib/docs/sections.ts). */
+  readonly PUBLIC_SOURCE_REPO?: string;
+}
+
 declare namespace App {
   interface Locals {
     /** A /docs address with no page, for pages/-/docs-missing.astro. */

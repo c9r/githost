@@ -1,5 +1,6 @@
 // Listings past their caps (issue limits-listings-cut-2): a filter reads in SQL instead of after a
 // cut, a branch finds its pull request however old, and push-hook runs page past the first 100.
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { accountStubByLogin, repoStub } from "../src/env";
@@ -9,7 +10,7 @@ import { listRuns } from "../src/pushhooks/store";
 
 describe("org members by role", () => {
   it("finds owners past the first 1001 members, filtered in the read", async () => {
-    const stub = accountStubByLogin(env, "lc2-org");
+    const stub = await constructed(accountStubByLogin(env, "lc2-org"));
     expect(
       await stub.create({
         id: 990_601,
@@ -41,7 +42,7 @@ describe("org members by role", () => {
 
 describe("a branch's open pull request", () => {
   it("is found by head however many newer pull requests there are", async () => {
-    const stub = repoStub(env, "lc2/branches");
+    const stub = await constructed(repoStub(env, "lc2/branches"));
     await runInDurableObject(stub, async (r: Repo) => {
       r.state(); // schema
       const sql = r["sql"];
@@ -83,24 +84,27 @@ describe("a branch's open pull request", () => {
 
 describe("push-hook runs", () => {
   it("page past the newest 100 with `before`", async () => {
-    await runInDurableObject(repoStub(env, "lc2/hooks"), async (r: Repo) => {
-      r.state(); // schema
-      const sql = r["sql"];
-      sql.exec(
-        `WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < 250)
+    await runInDurableObject(
+      await constructed(repoStub(env, "lc2/hooks")),
+      async (r: Repo) => {
+        r.state(); // schema
+        const sql = r["sql"];
+        sql.exec(
+          `WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < 250)
          INSERT INTO push_hook_runs (agent, ref, old, new, hook, event, outcome, message, ms, bundle, at)
          SELECT 'a', 'refs/heads/main', 'o', 'n', 'h', 'push', 'pass', NULL, 1, NULL, i FROM c`,
-      );
-      const seen: number[] = [];
-      let before: number | undefined;
-      for (;;) {
-        const page = listRuns(sql, 101, before);
-        seen.push(...page.slice(0, 100).map((x) => x.seq));
-        if (page.length <= 100) break;
-        before = page[99]?.seq;
-      }
-      expect(seen).toHaveLength(250);
-      expect(new Set(seen).size).toBe(250);
-    });
+        );
+        const seen: number[] = [];
+        let before: number | undefined;
+        for (;;) {
+          const page = listRuns(sql, 101, before);
+          seen.push(...page.slice(0, 100).map((x) => x.seq));
+          if (page.length <= 100) break;
+          before = page[99]?.seq;
+        }
+        expect(seen).toHaveLength(250);
+        expect(new Set(seen).size).toBe(250);
+      },
+    );
   });
 });

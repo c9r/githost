@@ -206,6 +206,15 @@ async function main() {
       body: { at: new Date(Date.now() - 20 * 60_000).toISOString() },
     });
   const realClock = () => ok("PUT", "/api/dev/clock", { body: { at: null } });
+  /**
+   * Push away with the clock 91 days behind, then come back to 20 minutes behind: a kept tip
+   * (refs/archive/, ARCHITECTURE.md "Kept tips") is then past the 90-day restore window, so the
+   * expiry pass deletes it and the rewrite may take what only it kept.
+   */
+  const longAgo = () =>
+    ok("PUT", "/api/dev/clock", {
+      body: { at: new Date(Date.now() - 91 * 86_400_000).toISOString() },
+    });
   let n = 0;
   /** A fresh repository with a working copy, `alice` writing and `rita` reading. */
   const repo = async () => {
@@ -276,8 +285,9 @@ async function main() {
           await cloneHolds(name, rita, secret),
           "before: a clone holds the secret",
         );
-        await behind();
+        await longAgo();
         await git(work, "push", "-q", remote(name, alice), ":leak");
+        await behind();
         await reclaimed(name, leak);
         expect(
           !(await cloneHolds(name, rita, secret)),
@@ -298,9 +308,10 @@ async function main() {
         const secret = await commitFile(work, "secret.bin", 300_000);
         await git(work, "push", "-q", remote(name, alice), "main");
         const pack = await pushedPack(name, before);
-        await behind();
+        await longAgo();
         await git(work, "reset", "-q", "--hard", "HEAD~1");
         await git(work, "push", "-qf", remote(name, alice), "main");
+        await behind();
         await reclaimed(name, pack);
         const packs = (await net(name)).packs;
         expect(
@@ -340,9 +351,10 @@ async function main() {
           "the fork lists the parent's pack",
         );
         // The parent pushes it away; the fork still has it on its main.
-        await behind();
+        await longAgo();
         await git(work, "reset", "-q", "--hard", "HEAD~1");
         await git(work, "push", "-qf", remote(name, alice), "main");
+        await behind();
         await reclaimed(name, pack, true);
         expect(
           (await r2(`packs/${pack}`)).includes(`packs/${pack}`),
@@ -393,11 +405,12 @@ async function main() {
           body: { event: "APPROVE" },
         });
         // The head is pushed away: its commit, tree and secret are reachable from nothing now.
-        await behind();
+        await longAgo();
         await git(work, "reset", "-q", "--hard", "main");
         writeFileSync(join(work, "a.txt"), "one\nthree\n");
         await git(work, "commit", "-qam", "a again");
         await git(work, "push", "-qf", remote(name, alice), "feat");
+        await behind();
         await reclaimed(name, pack);
         expect(
           !(await cloneHolds(name, rita, secret)),
@@ -442,12 +455,81 @@ async function main() {
           threads.length === 1 && threads[0]?.is_outdated === true,
           `its thread reads outdated: ${JSON.stringify(threads)}`,
         );
-        // A read that raced the swap may have fetched the old pack back into the engine's cache;
-        // the forget step that follows R2's deletion takes it out again.
-        await until("the old head to read as missing", async () => {
-          const gone = await read(`${v3}/commits/${h1}`);
-          return gone === 404 || gone === 422;
+        // No retry: the forget step runs before any request reads the swapped list, and the engine
+        // never fetches the old pack again, so a pushed-away commit reads as missing at once.
+        const gone = await read(`${v3}/commits/${h1}`);
+        expect(
+          gone === 404 || gone === 422,
+          `the old head reads ${gone}, want 404 or 422`,
+        );
+      },
+    );
+
+    await check(
+      "a kept tip survives the rewrite that takes an expired one, and restores whole",
+      async () => {
+        const { name, work } = await repo();
+        const v3 = `/api/v3/repos/${full(name)}`;
+        await commitFile(work, "readme", 100);
+        await git(work, "push", "-q", remote(name, alice), "main");
+        const before = (await net(name)).packs;
+        // One push, one pack: `old` and `recent`, each with a file only it holds.
+        await git(work, "checkout", "-qb", "old");
+        const gone = await commitFile(work, "old.bin", 200_000);
+        await git(work, "checkout", "-q", "main");
+        await git(work, "checkout", "-qb", "recent");
+        const kept = await commitFile(work, "recent.bin", 200_000);
+        const tip = await git(work, "rev-parse", "HEAD");
+        await git(work, "push", "-q", remote(name, alice), "old", "recent");
+        const pack = await pushedPack(name, before);
+        // `old` deleted past the window; `recent` deleted within it, while nothing has expired yet,
+        // so no rewrite can race the deletion.
+        await longAgo();
+        await git(work, "push", "-q", remote(name, alice), ":old");
+        await ok("PUT", "/api/dev/clock", {
+          body: { at: new Date(Date.now() - 30 * 86_400_000).toISOString() },
         });
+        await git(work, "push", "-q", remote(name, alice), ":recent");
+        await behind();
+        await reclaimed(name, pack);
+        expect(
+          !(await cloneHolds(name, rita, gone)),
+          "the expired tip's file is gone",
+        );
+        const archived = await ok<{ name: string; ref: string; sha: string }[]>(
+          "GET",
+          `${v3}/archived-refs?ref=refs/heads/recent`,
+          {
+            auth: `Bearer ${alice.token}`,
+          },
+        );
+        expect(
+          archived.length === 1 && archived[0]?.sha === tip,
+          `recent's tip is kept: ${JSON.stringify(archived)}`,
+        );
+        const none = await ok<unknown[]>(
+          "GET",
+          `${v3}/archived-refs?ref=refs/heads/old`,
+          { auth: `Bearer ${alice.token}` },
+        );
+        expect(
+          none.length === 0,
+          `old's kept tip expired: ${JSON.stringify(none)}`,
+        );
+        await ok("POST", `${v3}/archived-refs/restore`, {
+          auth: `Bearer ${alice.token}`,
+          body: { archive: archived[0].name },
+        });
+        const d = join(tmp, `clone-${++n}`);
+        await git(tmp, "clone", "-q", "-b", "recent", remote(name, rita), d);
+        const f = await sh("git", ["fsck", "--strict", "--no-dangling"], d);
+        expect(f.code === 0, `the restored branch clones whole: ${f.stderr}`);
+        eq(await git(d, "rev-parse", "HEAD"), tip, "at its old tip");
+        expect(
+          (await sh("git", ["cat-file", "-e", kept], d)).code === 0,
+          "with the file only it held",
+        );
+        rmSync(d, { recursive: true, force: true });
       },
     );
 

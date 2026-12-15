@@ -2,6 +2,7 @@
 // auto-merge scan a change makes (AUTO_MERGE_SCAN) and the refresh CI's checks make on a head
 // (HEAD_CHECKS_PAGE) each work one page and queue the rest after its last id. tests/api's
 // protection check shows the 21st waiting pull request merging over HTTP.
+import { constructed } from "./construct";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -39,7 +40,7 @@ const steps = (sql: SqlStorage): MergeableStep[] =>
 describe("auto-merge and head checks page past their first", () => {
   it("the auto-merge scan works AUTO_MERGE_SCAN and queues the rest after the last", async () => {
     await runInDurableObject(
-      repoStub(env, "acceptance/am-pages"),
+      await constructed(repoStub(env, "acceptance/am-pages")),
       (_: Repo, state) => {
         const sql = state.storage.sql;
         seed(sql, AUTO_MERGE_SCAN + 5, true);
@@ -57,7 +58,7 @@ describe("auto-merge and head checks page past their first", () => {
 
   it("a head's checks refresh HEAD_CHECKS_PAGE pull requests and queue the rest after the last", async () => {
     await runInDurableObject(
-      repoStub(env, "acceptance/head-pages"),
+      await constructed(repoStub(env, "acceptance/head-pages")),
       (_: Repo, state) => {
         const sql = state.storage.sql;
         seed(sql, HEAD_CHECKS_PAGE + 5, false);

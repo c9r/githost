@@ -662,6 +662,13 @@ export function can(
     if (ref.startsWith("refs/for/")) return { ok: true, role };
     if (ref.startsWith("refs/reviews/"))
       return deny(403, "refs/reviews/* is managed by the server");
+    // Kept tips (repo.ts ARCHIVE_PREFIX): written only when an update replaces a tip.
+    if (ref.startsWith("refs/archive/"))
+      return deny(
+        403,
+        "refs/archive/* is kept by the server",
+        "restore a kept tip with POST /api/v3/repos/{owner}/{repo}/archived-refs/restore",
+      );
   }
   // An agent's ended work, beside its ref scope: its own new ref only, wherever it may write.
   const ended =

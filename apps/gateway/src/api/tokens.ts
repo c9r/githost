@@ -7,6 +7,7 @@
 // Managing tokens needs a full credential (a session or full-access token): a fine-grained
 // token can't mint or see others.
 import type { TokenRow } from "../accounts/account";
+import { MAX_GRANT_REFS, MAX_GRANT_REPOS } from "../accounts/grant";
 import { DEFAULT_TOKEN_MS, MAX_TOKEN_MS } from "../accounts/tokens";
 import { TOKEN_PERMISSIONS } from "../auth/actions";
 import { parsePaths } from "../auth/paths";
@@ -61,16 +62,49 @@ function permissions(v: unknown): Record<string, "read" | "write"> {
   return out;
 }
 
+/** Whether `text` has a control character (below U+0020, or DEL), which git refuses in a ref too. */
+function hasControl(text: string): boolean {
+  for (let i = 0; i < text.length; i++)
+    if (text.charCodeAt(i) < 0x20 || text.charCodeAt(i) === 0x7f) return true;
+  return false;
+}
+
+/**
+ * A token's `refs`: null (every ref) when absent. At most MAX_GRANT_REFS, as a grant's, each at
+ * most MAX_PATTERN bytes of UTF-8 (patterns() refuses longer) and text with no control character: a token
+ * carries its narrowing in every claims seal (auth/claims.ts), whose MAX_SEAL_BYTES assumes all
+ * three and which refuses a token over them rather than cutting it, so a token that couldn't mint
+ * a seal is never made.
+ */
+function refsOf(v: unknown): string[] | null {
+  if (v === undefined || v === null) return null;
+  const r = patterns(v, "refs");
+  if (r.length > MAX_GRANT_REFS)
+    return fail(
+      422,
+      `refs must be a list of at most ${MAX_GRANT_REFS} ref patterns`,
+    );
+  // Git refuses control characters in a ref name, and half a surrogate pair isn't text: JSON
+  // would carry either as a 6-byte escape, past the seal's bound per byte.
+  for (const ref of r)
+    if (/\p{Cs}/u.test(ref) || hasControl(ref))
+      fail(
+        422,
+        `refs: ${JSON.stringify(ref)} has a control character or isn't text`,
+      );
+  return r;
+}
+
 function repositories(v: unknown): string[] | "all" {
   if (v === undefined || v === "all") return "all";
   if (
     !Array.isArray(v) ||
-    v.length > 100 ||
+    v.length > MAX_GRANT_REPOS ||
     !v.every((x) => typeof x === "string" && /^[^/\s]+\/[^/\s]+$/.test(x))
   )
     return fail(
       422,
-      'repositories must be "all" or a list of at most 100 "owner/name"',
+      `repositories must be "all" or a list of at most ${MAX_GRANT_REPOS} "owner/name"`,
     );
   return v as string[];
 }
@@ -169,10 +203,7 @@ export async function tokenRoutes(
       full: false,
       permissions: permissions(v.permissions),
       repositories: repositories(v.repositories),
-      refs:
-        v.refs === undefined || v.refs === null
-          ? null
-          : patterns(v.refs, "refs"),
+      refs: refsOf(v.refs),
       paths: pathsOf(v.paths),
       expiresAt,
     });

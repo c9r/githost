@@ -18,6 +18,7 @@ interface Entry {
   markdown: string;
   truncated: boolean;
   edited: string | null;
+  body_html?: string;
 }
 interface Subject {
   id: string;
@@ -94,6 +95,7 @@ export async function run(t: Helpers) {
     until,
     R: base,
   } = t;
+  const expect: Helpers["expect"] = t.expect;
   const R = `conv-${base}`;
   const writer = await mk("conv-writer");
   const other = await mk("conv-other");
@@ -502,6 +504,23 @@ export async function run(t: Helpers) {
         true,
         "marked edited",
       );
+      // A comment's Markdown comes as HTML too, as a database comment's body_html: on the read
+      // right after it's written (githost indexes its own commit in the writing call).
+      const bold = await post(
+        `/${enc("file:issues/old-thing.md")}/entries`,
+        { markdown: "**Settle the launch date** by #1." },
+        writer,
+      );
+      eq(bold.status, 201, `bold comment: ${bold.text}`);
+      const shown = (await read("file:issues/old-thing.md")).json.entries.find(
+        (e) => e.id === bold.json.entry,
+      );
+      expect(
+        shown?.body_html?.includes(
+          "<strong>Settle the launch date</strong>",
+        ) === true && !shown.body_html.includes("**"),
+        `the comment as HTML: ${JSON.stringify(shown)}`,
+      );
       // By its file name alone, too; a reader is refused; a file outside the folder isn't a comment.
       const name = entry.slice(entry.lastIndexOf("/") + 1);
       const byName = `${api}/${enc("file:issues/old-thing.md")}/entries/${enc(name)}`;
@@ -535,7 +554,8 @@ export async function run(t: Helpers) {
         () => read("file:issues/old-thing.md"),
         (x) =>
           x.status === 200 &&
-          x.json.count === 2 &&
+          // One more than before the bold comment above.
+          x.json.count === 3 &&
           !x.json.entries.some((e) => e.id === entry),
         "the deletion indexed",
       );

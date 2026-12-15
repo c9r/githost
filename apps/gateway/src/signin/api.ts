@@ -10,9 +10,12 @@
 //   PUT    /api/admin/signin                    {join: open|domains|invite, domains: [...], verifiedEmail?: bool}
 //   POST   /api/admin/signin/invites            {email} (a restore adds invitedBy, createdAt, usedBy, usedAt)
 //   DELETE /api/admin/signin/invites/<email>
+//   POST   /api/admin/signin/links              {login, hours?}: a one-time sign-in link for an existing
+//                                               person (flow.ts); {login, url, expiresAt}
+//   DELETE /api/admin/signin/links/<login>      revoke it
 
 import type { Authenticated } from "../auth/authorize";
-import { type Env, json, registry } from "../env";
+import { type Env, json, publicOrigin, registry } from "../env";
 import {
   registryWrite,
   signinIdentities,
@@ -26,6 +29,11 @@ import {
   normalizeName,
 } from "./signin-ops";
 import { issuerOf, providers } from "./providers";
+import { randomToken, sha256b64url } from "./seal";
+
+/** How long a sign-in link lasts: a day unless the administrator says (1 hour to a week). */
+const LINK_HOURS = 24;
+const MAX_LINK_HOURS = 7 * 24;
 import { publicPlans } from "../plans/plans-public";
 
 const publicProviders = (env: Env) =>
@@ -70,6 +78,7 @@ export async function signInRoutes(
   env: Env,
   parts: string[],
   auth: Authenticated,
+  url?: URL,
 ): Promise<Response | null> {
   const m = req.method;
   if (parts[0] === "me" && parts[1] === "identities") {
@@ -208,6 +217,50 @@ export async function signInRoutes(
       if (r === "full")
         fail(422, "the invite list is full: remove used or old invites first");
       return json({ email, invitedBy }, r === "ok" ? 201 : 200);
+    }
+    if (parts[2] === "links" && parts.length === 3 && m === "POST") {
+      const v = await body(req);
+      const login = str(v.login, "login", 100);
+      const hours =
+        v.hours === undefined
+          ? LINK_HOURS
+          : Number.isInteger(v.hours) &&
+              (v.hours as number) >= 1 &&
+              (v.hours as number) <= MAX_LINK_HOURS
+            ? (v.hours as number)
+            : fail(
+                400,
+                `hours must be a whole number from 1 to ${MAX_LINK_HOURS}`,
+              );
+      // The code is the link's only secret: shown once, kept as its hash.
+      const code = randomToken();
+      const l = await registry(env).signinIssueLink({
+        hash: await sha256b64url(code),
+        login,
+        createdBy: by,
+        expiresAt: Date.now() + hours * 3600_000,
+      });
+      if (l === "missing")
+        return fail(404, `no person signs in here as ${login}`);
+      const origin = publicOrigin(env, url ?? new URL(req.url));
+      return json(
+        {
+          login: l.login,
+          url: `${origin}/signin/link?code=${code}`,
+          expiresAt: new Date(l.expiresAt).toISOString(),
+        },
+        201,
+      );
+    }
+    if (
+      parts[2] === "links" &&
+      parts[3] !== undefined &&
+      parts.length === 4 &&
+      m === "DELETE"
+    ) {
+      if (!(await registry(env).signinRevokeLink(parts[3])))
+        fail(404, "no sign-in link for that login");
+      return new Response(null, { status: 204 });
     }
     if (
       parts[2] === "invites" &&

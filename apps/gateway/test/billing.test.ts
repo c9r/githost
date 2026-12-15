@@ -1,6 +1,7 @@
 // Billing's units (src/billing): signature verification, Stripe's form encoding, when billing is
 // on, what an event points at, and the Account DO's side (accept, queue, apply) with Stripe faked.
 // End to end against stripe-mock and a real serve: tests/billing/run.ts.
+import { constructed } from "./construct";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -137,7 +138,7 @@ describe("configuration", () => {
       ).toBe(404);
     }
     await createAccount(env, { login: "billing-off", type: "User" });
-    const stub = accountStubByLogin(env, "billing-off");
+    const stub = await constructed(accountStubByLogin(env, "billing-off"));
     expect(await stub.billingView()).toBeNull();
     expect(
       await stub.acceptStripeEvent({
@@ -305,7 +306,7 @@ describe("the account's side", () => {
     notices = [];
     await createAccount(env, { login, type: "User" });
     await runInDurableObject(
-      accountStubByLogin(env, login),
+      await constructed(accountStubByLogin(env, login)),
       async (a: Account, state) => {
         const account = a.profile()!;
         const access: Billing.Access = {
