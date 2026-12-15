@@ -30,6 +30,25 @@ describe("plans config", () => {
     expect(
       plansError(
         JSON.stringify({
+          default: "free",
+          plans: { free: { label: "F", listed: false, limits: {} } },
+        }),
+      ),
+    ).toMatch(/default plan .* must be listed/);
+    expect(
+      plansError(
+        JSON.stringify({
+          default: "free",
+          plans: {
+            free: { label: "F", limits: {} },
+            own: { label: "O", listed: false },
+          },
+        }),
+      ),
+    ).toBeUndefined();
+    expect(
+      plansError(
+        JSON.stringify({
           default: "x",
           plans: { free: { label: "F", limits: {} } },
         }),

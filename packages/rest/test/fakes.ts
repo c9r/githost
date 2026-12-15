@@ -370,6 +370,7 @@ function tenantHandler(
         rest.length > limit && last !== undefined
           ? last.name.toLowerCase()
           : null,
+      // rest's lists page by cursor; none reads the owner's count yet.
       count: null,
     } satisfies Directory.ListReposAnswer;
   }
@@ -400,6 +401,8 @@ function tenantHandler(
     return {
       members: p.items,
       next: p.next,
+      // By id, as rest asks: the login cursor is null.
+      cursor: null,
       total: asked.length,
     } satisfies Reach.MembersAnswer;
   }
@@ -728,6 +731,29 @@ function collabHandler(calls: CollabCall[]): Handler {
   return (object, method, url, body) => {
     calls.push({ object, method, path: url.pathname, body });
     const asked = (body ?? {}) as Record<string, unknown>;
+    // Kept tips: one, replaced by Mona's force push, and its restore.
+    if (method === "GET" && url.pathname === "/refs/kept")
+      return {
+        items: [
+          {
+            seq: 41,
+            ref: "refs/heads/topic",
+            oid: "c".repeat(40),
+            peeled: null,
+            at: Date.UTC(2026, 11, 14, 9, 30, 5),
+            expiresAt: Date.UTC(2026, 11, 14, 9, 30, 5) + 90 * 86_400_000,
+            reason:
+              url.searchParams.get("deleted") === "1"
+                ? "deletion"
+                : "force_push",
+            by: { accountId: MONA, ownerId: null },
+            kind: "user",
+          },
+        ],
+        next: url.searchParams.get("limit") === "1" ? 41 : null,
+      };
+    if (method === "POST" && /^\/refs\/kept\/\d+\/restore$/.test(url.pathname))
+      return { ref: asked["ref"], oid: "c".repeat(40) };
     const ciAnswer = ci(method, url.pathname, asked);
     if (ciAnswer !== undefined) return ciAnswer;
     const pull = COLLAB_FIXTURES.anAgentOpensAPull.answer;

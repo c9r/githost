@@ -57,6 +57,7 @@ import {
   type Via,
 } from "./reach/reach.ts";
 import * as RetentionSql from "./retention/retention-sql.ts";
+import * as ReachLoginsOps from "./reach/reach-logins-ops.ts";
 import * as ReviewsOps from "./reviews/reviews-ops.ts";
 import * as ReviewsSql from "./reviews/reviews-sql.ts";
 import * as TenantAuth from "./tenant-auth.ts";
@@ -175,6 +176,18 @@ function agentIdsOf(url: URL): number[] | null {
   return ids;
 }
 
+/** A members-by-login cursor, `<accountId>:<lowered login>`; null from the start. */
+function loginCursorOf(
+  v: string | null,
+): { readonly login: string; readonly accountId: number } | null {
+  if (v === null || v === "") return null;
+  const colon = v.indexOf(":");
+  const accountId = Number(v.slice(0, colon));
+  return colon > 0 && Number.isSafeInteger(accountId)
+    ? { accountId, login: v.slice(colon + 1) }
+    : contract("cursor is not one this list gave");
+}
+
 /** A search's words (`q`, at most MAX_QUERY characters); null when absent. */
 function optionalQuery(url: URL): string | null {
   const q = url.searchParams.get("q");
@@ -245,15 +258,11 @@ function receiveOf(body: Json): Views.ReceiveBody {
   if (!isInt(body.from) || !isInt(body.first) || body.first < 1)
     return contract("from and first must be ids");
   if (!Array.isArray(body.items)) return contract("items must be a list");
-  const items = body.items.map((v: unknown): Views.Item => {
-    if (!isObject(v) || !isInt(v.accountId))
-      return contract("each item names an accountId");
-    if (v.kind === "unsource")
-      return { kind: "unsource", accountId: v.accountId };
-    if (v.kind === "source" && (v.role === null || isMemberRole(v.role)))
-      return { kind: "source", accountId: v.accountId, role: v.role };
-    return contract("an item is a source or an unsource");
-  });
+  const items = body.items.map(
+    (v: unknown): Views.Item =>
+      ViewsOps.parseItem(v) ??
+      contract("an item is a source, an unsource, an invited or an uninvited"),
+  );
   return { from: body.from, first: body.first, items };
 }
 
@@ -553,7 +562,10 @@ class TenantDomain extends DurableObject<Env> {
         ReachSql.putMember(storage.sql, firstOwner, "owner");
       return entity;
     });
-    this.initContext();
+    const context = this.initContext();
+    // The first owner's login, for the people list's order.
+    if (firstOwner !== null && context !== undefined)
+      ReachLoginsOps.joined(context, Date.now());
     return json(TenantSql.val(made), 201);
   }
 
@@ -675,13 +687,23 @@ class TenantDomain extends DurableObject<Env> {
         const role = url.searchParams.get("role");
         if (role !== null && role !== "" && !isMemberRole(role))
           return contract("role must be owner or member");
-        const rows = ReachSql.listMembers(
-          context.sql,
-          intParam(url, "after", 0),
-          limit,
-          role === null || role === "" ? null : role,
-        );
+        const asked = role === null || role === "" ? null : role;
+        const byLogin = oneOf(url, "sort", ["id", "login"]) === "login";
+        const rows = byLogin
+          ? ReachSql.listMembersByLogin(
+              context.sql,
+              loginCursorOf(url.searchParams.get("cursor")),
+              limit,
+              asked,
+            )
+          : ReachSql.listMembers(
+              context.sql,
+              intParam(url, "after", 0),
+              limit,
+              asked,
+            );
         const last = rows.at(-1);
+        const more = rows.length === limit && last !== undefined;
         const counts = ReachSql.selectCounts(context.sql);
         const answer: MembersAnswer = {
           members: rows.map((r) => ({
@@ -689,8 +711,11 @@ class TenantDomain extends DurableObject<Env> {
             role: r.role,
             state: "active",
           })),
-          next:
-            rows.length === limit && last !== undefined ? last.accountId : null,
+          next: more && !byLogin ? last.accountId : null,
+          cursor:
+            more && byLogin && "loginLc" in last
+              ? String(last.accountId) + ":" + last.loginLc
+              : null,
           total:
             role === "owner"
               ? counts.owner
@@ -921,6 +946,15 @@ class TenantDomain extends DurableObject<Env> {
       case "POST /views/receive":
         return json(
           ViewsOps.receive(context, receiveOf(await readObject(request))),
+        );
+      case "GET /views/invitations":
+        return json(
+          ViewsOps.received(
+            context,
+            TenantAuth.principalOf(access).id,
+            new URL(request.url).searchParams.get("cursor"),
+            Date.now(),
+          ),
         );
       case "GET /views/sources":
         return json(

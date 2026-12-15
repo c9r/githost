@@ -37,7 +37,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/actions/runs/[id].astro": 7,
   "[owner]/[repo]/actions/runs/[id]/job/[job].ts": 2,
   "[owner]/[repo]/actions/workflows/[file].ts": 2,
-  "[owner]/[repo]/branches.astro": 6,
+  "[owner]/[repo]/branches.astro": 8, // 6 with the deleted branches (…/archived-refs?deleted=1); a restore's post +1, and +1 more only when it's refused for a taken name
   "[owner]/[repo]/queue/[...branch].astro": 5, // repo, GET …/merge-queue?branch= (entries with titles and their merge groups' checks, from the Repo DO), plus the shell's fixed calls
   "[owner]/[repo]/releases/index.astro": 5, // GET …/releases as html+json (notes rendered in the same call), plus the shell's and page's fixed calls
   "[owner]/[repo]/releases/tag/[...tag].astro": 6, // the release by tag (html+json), the tag's commit (one commits call), plus the shell's and page's fixed calls
@@ -50,19 +50,22 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/compare.astro": 9, // refs, repo, compare, the open pull request for this head and base (branches, writers), plus the shell's and page's fixed calls; a refused "Create pull request" post adds POST /pulls
   "[owner]/[repo]/index.astro": 12, // the Overview: repo (with its description), refs, the ref log (30), open pulls (100), the README, the status-and-projects summary, the status rendered, the read marker, the watches, plus the shell's fixed calls (was 10, when a root was one or the other)
   "[owner]/[repo]/record/[...path].astro": 3, // where the Record tab's pages were: a 301, past the shell's fixed calls
-  "[owner]/[repo]/projects/index.astro": 6, // the Projects tab: repo, the root's record summary, plus the shell's fixed calls; a refused "Start project" post adds POST /projects (a started one redirects)
-  "[owner]/[repo]/projects/[...path].astro": 11, // a project: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
+  // The Projects page (lib/board-page.ts), every project's or one's: the shell's and the repository's
+  // fixed calls, the board, the projects for the picker, then the issue folder's README (or, with no
+  // board, the record, to tell a missing project from an unset board): 9. A move or a drop adds the
+  // card's blob read and the commit, and redirects before the README; Start a project adds POST
+  // /projects. Filters, swimlanes and the list are drawn from the same board read.
+  "[owner]/[repo]/projects/index.astro": 9,
+  "[owner]/[repo]/projects/[...path].astro": 11, // a project's board (9, above), or its overview: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
   "[owner]/[repo]/issues/[...path].astro": 6, // an issue file (…/issues/<path>.md): repo, its conversation, the file rendered (a comment, close or reopen: the entry and the state, then a redirect), plus the shell's fixed calls
   "[owner]/[repo]/decisions/[...path].astro": 10,
-  // The shell's and the repository's fixed calls, the board, then the issue folder's README (or,
-  // with no board, the record, to tell a missing project from an unset board): 6. A Move adds the
-  // card's blob read and the /files commit, and redirects before the README; a refused one renders.
-  "[owner]/[repo]/projects/[...path]/board.astro": 8,
+  // The older board address: a 301, or the board (9, above) of a folder named board or overview.
+  "[owner]/[repo]/projects/[...path]/board.astro": 9,
   "[owner]/[repo]/board/[...path].astro": 3, // where the boards were: a 301, past the shell's fixed calls
   "[owner]/[repo]/issues/[n].astro": 6, // repo, …/issues/:n/page (issue, its timeline's window: head, Load more slice, tail), …/issues/:n/lists (menus), plus the shell's and page's fixed calls (was 10: one call per list)
   "[owner]/[repo]/issues/index.astro": 10,
   "[owner]/[repo]/issues/new.astro": 7,
-  "[owner]/[repo]/log.astro": 5,
+  "[owner]/[repo]/log.astro": 7, // 5; a restore's post +1 (…/archived-refs/restore), and +1 more only when it's refused for a taken name (one check that the suggested name is free)
   "[owner]/[repo]/pull/[n]/commits.astro": 7, // 5, +1 the last page (the newest), +1 the slice Load more opened
   "[owner]/[repo]/pull/[n]/files.astro": 8, // +1 a later page of line comments (comments_page, only then); +1 the head's check-run annotations (…/commits/:sha/check-annotations, ci-runner, collab-lead ok); repo, …/pulls/:n/page (pull, reviews, review comments), …/pulls/:n/files?hl=1, plus the shell's and page's fixed calls (was 8: pull, reviews, review comments each a call)
   "[owner]/[repo]/pull/[n]/index.astro": 11, // +1 the head's check roll-up when it has more than 100 check runs; repo, …/pulls/:n/page (pull, reviews, review comments), …/issues/:n/page, …/issues/:n/lists, the viewer's held decision (…/decisions?for=@me&subject=n, one call), plus the shell's and page's fixed calls (was 15: one call per list)
@@ -78,7 +81,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/settings/index.astro": 6,
   // Watch or Unwatch: the session's calls, then at most your watches here and one write.
   "[owner]/[repo]/watch.ts": 4,
-  "[owner]/[repo]/tree.astro": 10, // at the top, Code's front page: repo, refs, the ref log, open pulls, the tree, the latest commit, README, plus the shell's; below it repo, refs (the branch picker), the tree, the folder's latest commit and the viewer's watches, plus the shell's
+  "[owner]/[repo]/tree.astro": 11, // at the top, Code's front page: repo, refs, the ref log, open pulls, the tree, the latest commit, each entry's last commit (one tree/commits walk), README, plus the shell's; below it repo, refs (the branch picker), the tree, each entry's last commit (which names the folder's latest too) and the viewer's watches, plus the shell's
   "activity.astro": 3,
   "agents/[...name].astro": 8, // the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's, and on the Sessions tab its budget ledger
   // A session: the agent's sessions, the transcript's first page, the agent's activity (its acts), its account, the owner's runners.
@@ -146,8 +149,8 @@ export const CEILINGS: Record<string, number> = {
   [ISLAND_FILE]: 2,
   "signin.astro": 2,
   "signin/claim.astro": 1,
-  "signin/link.astro": 2,
-  "signin/refused.astro": 1,
+  "signin/link.astro": 1,
+  "signin/refused.astro": 0,
   "signin/username.astro": 1,
   "signout.astro": 3,
 };

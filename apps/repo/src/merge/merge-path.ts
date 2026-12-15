@@ -270,6 +270,8 @@ async function mergePull(
       packKey: key,
       reservation: held.reservationId,
       exp,
+      sealHash: null,
+      startedAt: now,
     });
     QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
       context.sql,
