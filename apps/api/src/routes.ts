@@ -96,6 +96,15 @@ const ADMIN_ROUTES: readonly Route[] = [
   },
   {
     aspect: "admin",
+    method: "POST",
+    path: "/api/admin/accounts/:login/identities",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{provider, issuer, subject, email?, createdAt?, lastUsedAt?}: a person's sign-in identity restored from a backup (scripts/backup.ts), checked here (400), then auth's POST /service/signin/accounts/:login/identities with S(api, admin) for the caller (1), which checks they're a site administrator. 201 {provider, subject, status: linked}, 200 already theirs; 404 for no such person; 409 when it signs in as another account, or they have as many as they may.",
+  },
+  {
+    aspect: "admin",
     method: "PUT",
     path: "/api/admin/repos/:repo/grants/:login",
     accepts: [raw],

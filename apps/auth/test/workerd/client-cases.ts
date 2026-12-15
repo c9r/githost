@@ -409,6 +409,14 @@ const SERVICE_CASES: Readonly<Record<keyof typeof ServiceF, Case>> = {
     call: (sent) =>
       CALLS["GET /service/site-admin"](ServiceF.siteAdminRefused, sent),
   },
+  identityRestore: {
+    f: ServiceF.identityRestore,
+    call: (sent) =>
+      CALLS["POST /service/signin/accounts/:login/identities"](
+        ServiceF.identityRestore,
+        sent,
+      ),
+  },
   identities: {
     f: ServiceF.identities,
     call: (sent) =>

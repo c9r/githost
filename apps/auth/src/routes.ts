@@ -1048,6 +1048,15 @@ const SERVICE_ROUTES: readonly Route[] = [
   },
   {
     aspect: "signin",
+    method: "POST",
+    path: "/service/signin/accounts/:login/identities",
+    accepts: [service(["api"], "admin")],
+    subrequests: 3,
+    summary:
+      "A person's sign-in identity restored from a backup, as it was linked (`{provider, issuer, subject, email, createdAt?, lastUsedAt?}`; api's POST /api/admin/accounts/:login/identities): administrators (1), the person in the directory (1), the identity in signin (1). 201 linked, 200 already theirs; 404 for no such person; 409 when it's another account's, or they have as many as they may.",
+  },
+  {
+    aspect: "signin",
     method: "GET",
     path: "/service/signin/identities",
     accepts: [service(["web", "api"], "identities")],

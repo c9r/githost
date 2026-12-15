@@ -79,6 +79,7 @@ const PORTED = new Set([
   "DELETE /service/signin/invites/:email",
   "POST /service/signin/links",
   "DELETE /service/signin/links/:login",
+  "POST /service/signin/accounts/:login/identities",
   "GET /service/signin/identities",
   "DELETE /service/signin/identities/:provider/:subject",
   "POST /session",

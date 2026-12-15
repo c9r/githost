@@ -832,6 +832,24 @@ const CASES: readonly Case[] = [
   },
   {
     method: "POST",
+    route: "/api/admin/accounts/:login/identities",
+    name: "a caller not yet verified",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/admin/accounts/mona/identities", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: {
+          provider: "github",
+          issuer: "https://github.com",
+          subject: "1",
+        },
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
     route: "/api/admin/signin/links",
     name: "a caller not yet verified",
     exact: false,
@@ -1342,6 +1360,7 @@ describe("each route's subrequest bound", () => {
       "GET /api/admin/repos/:repo/reclaim": 6,
       "GET /api/admin/repos/:repo/check": 6,
       "PUT /api/admin/repos/:repo/grants/:login": 7,
+      "POST /api/admin/accounts/:login/identities": 4,
       "POST /api/admin/pitr": 7,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
