@@ -889,6 +889,7 @@ function fakeAccount(s: Sent): Answer {
       status: 201,
       body: {
         agent: agentKey("owner", 0, String(field(s.body, "name"))),
+        chain: [101],
         token,
       },
     };
@@ -967,7 +968,7 @@ function fakeAccount(s: Sent): Answer {
         status: 409,
         body: {
           type: "grant-set",
-          message: "This agent's grant is set; its creator makes a new agent",
+          message: "This agent's grant is set; its owner changes it",
         },
       };
     return { status: 200, body: { version: 1, grant: field(s.body, "grant") } };

@@ -171,7 +171,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 0,
     summary:
-      "The agents a personal token (or a session it opened) made or issued a token for, by id (?after=&limit=, ≤100 a page), live or revoked token: the account itself, on a full credential.",
+      "The agents a personal token (or a session it opened) made, issued a token for or changed the grant of, by id (?after=&limit=, ≤100 a page), live or revoked token: the account itself, on a full credential.",
   },
   {
     aspect: "credential",
@@ -362,7 +362,35 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/tree/children",
     accepts: [service(["auth"], "tree")],
     subrequests: 0,
-    summary: "A creator records a child (a saga's step).",
+    summary:
+      "A creator records a child (a saga's step); one moving up from an agent that retired brings what that agent allotted it, and once it's rechained (`arrived`) hears this account's grant.",
+  },
+  {
+    aspect: "tree",
+    method: "POST",
+    path: "/tree/narrow",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 1,
+    summary:
+      "At an agent whose creator's grant narrowed (auth `tree`, for that creator): its own grant becomes what lies within it, at the next version, delivered to its home Tenant (1), and the agents it made hear it from its queue. 403 from anyone but its creator. Told again, or told an older version than it has heard, it changes nothing.",
+  },
+  {
+    aspect: "tree",
+    method: "POST",
+    path: "/tree/making",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 6,
+    summary:
+      "At an agent making another, before the child's Account exists: in one transaction, the maker is live, the child's grant lies within its own, the chain has room, the budget comes out of its headroom, and the child is recorded. Answers the child's chain and the grant version it was checked against. 403 for a maker that may make none, 422 naming what's too wide, too deep or too much. Repeated for the same child, it allots nothing more.",
+  },
+  {
+    aspect: "tree",
+    method: "DELETE",
+    path: "/tree/making/:id",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 0,
+    summary:
+      "At the maker: the child wasn't made, so its record goes and any budget it was given comes back, from the queue (budget/land). 404 when it isn't recorded.",
   },
   {
     aspect: "tree",
@@ -390,18 +418,18 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/grant",
     accepts: [principal, service(FRONTS, "agents"), service(["auth"], "grant")],
-    subrequests: 0,
+    subrequests: 3,
     summary:
-      "The agent's grant and its version: the agent itself, its chain, its person owner or an administrator; or auth bounding a restored child's grant by its creator's (`grant`).",
+      "The agent's grant and its version: the agent itself or its person owner; an owner of its organization, on a full credential or their token with agents: write for it (its Tenant, 1); its chain (the same, 1); a site administrator (their Account, 1). Or auth bounding a child's grant by its creator's (`grant`).",
   },
   {
     aspect: "agents",
     method: "PUT",
     path: "/grant",
     accepts: [principal, service(["api"], "admin")],
-    subrequests: 2,
+    subrequests: 4,
     summary:
-      "Narrow the agent's grant: its creator, a chain member, its person owner or an administrator; an org owner (whichMembers, 1). Or S(api, admin), a site administrator's restore: set once while it has the restore's empty grant (409 after), within its creator's when that's an agent (its GET /grant, 1). The new version reaches its home Tenant (1) before this answers.",
+      "Set the agent's grant, wider or narrower, on the version read (409 once it has changed): its person owner, or an owner of its organization (its Tenant, 1), on a full credential or their token with agents: write for it, which the old grant and the new both fit inside. Never the agent, a session's token or a connector. Within its creator's when that's an agent (its GET /grant, 1), and recorded under the caller's token (their Account, 1). Or S(api, admin), a site administrator's restore: set once while it has the restore's empty grant (409 after). The new version reaches its home Tenant (1) before this answers.",
   },
   {
     aspect: "agents",
@@ -417,9 +445,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/agents",
     accepts: [principal, service(FRONTS, "agents")],
-    subrequests: 8,
+    subrequests: 9,
     summary:
-      "Create an owned agent: a person's own, or an organization's by one of its owners (its Tenant says, 1), who is its creator, on a full credential or a token with agents: write for it (then a grant that fits inside the token is required), under a name none of the org's teams has (its Tenant says, 1) and no retired agent had. Its POST /, its name in the directory's display index (D1), its first token, the child record at a creator who isn't the owner; D1's takeIdBlock once per 1,024 agents; and a half-made agent's GET /grant when a retry finishes it (422 when that isn't the grant asked for).",
+      "Create an owned agent: a person's own, an organization's by one of its owners (its Tenant says, 1), on a full credential or a token with agents: write for it (then a grant that fits inside the token is required), or one an agent of this owner makes (its own Account checks the grant, the chain and the budget, POST /tree/making, 1), who is its creator, under a name none of the org's teams has (its Tenant says, 1) and no retired agent had. Its POST /, its name in the directory's display index (D1), its first token, the child record at a creator who isn't the owner; D1's takeIdBlock once per 1,024 agents; and a half-made agent's GET /grant and, for a person, GET /budget when a retry finishes it (422 when they aren't what's asked for).",
   },
   {
     aspect: "agents",
@@ -678,17 +706,30 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "budget",
     method: "GET",
     path: "/budget",
-    accepts: [principal, service(FRONTS, "budget")],
+    accepts: [
+      principal,
+      service(FRONTS, "budget"),
+      service(["auth"], "budget"),
+    ],
     subrequests: 1,
     summary:
       "The budget, its spend and its allotments, with a page of its ledger: the agent itself, its person owner or an account in its chain.",
   },
   {
     aspect: "budget",
-    method: "PUT",
-    path: "/budget/children/:id",
-    accepts: [principal],
-    subrequests: 1,
+    method: "GET",
+    path: "/budget/used",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 0,
+    summary:
+      "What an agent used from this budget, for that agent's own pages (auth `budget`, for that agent): summed by `by` (total, session, goal or day) and model, of `sessions` and since the day `since`, when they're given.",
+  },
+  {
+    aspect: "budget",
+    method: "POST",
+    path: "/budget/ask",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 6,
     summary:
       "May a call to Claude go (auth's own for the agent's owner, POST /claude/spend)? `ended` once it was stopped or retired, `spent` when nothing is left of the budget it spends from, its own or one above it (POST /budget/below/ask there, 1, and 1 for each it's passed on to), else `go` and which budget that is. Nothing is held for the call: what it costs is written when it's known.",
   },
@@ -825,6 +866,7 @@ const NARROWING: readonly {
   readonly path: string;
 }[] = [
   { method: "PUT", path: "/grant" },
+  { method: "POST", path: "/tree/narrow" },
   { method: "DELETE", path: "/tokens/:tokenId" },
   { method: "POST", path: "/tokens/:tokenId/rotate" },
   { method: "POST", path: "/tokens/made-by" },

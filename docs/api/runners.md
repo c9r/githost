@@ -346,6 +346,11 @@ priced from what its sessions report ([Usage](#usage)). It's as good as the repo
 labeled `"basis": "reported"`; githost bills nobody for it. Models githost doesn't know are priced
 at the dearest it knows, and named in `unpriced_models`.
 
+**A budget limits what's spent running the agent, not what its token can do.** When it's spent, the
+agent's session stops, and messages don't wake it until it's funded. Its tokens still work: whatever
+holds one can still push and call the API. To end its access, revoke the token or the agent,
+or narrow its grant.
+
 - **Given with the grant.** `POST /api/v3/user/agents` takes `grant.budget_usd`. A person's agents
   may have one or not; an agent with a budget gives every agent it makes one, out of its own
   headroom, as a grant only narrows. Headroom is `budget − spent − allotted`, where `allotted` is

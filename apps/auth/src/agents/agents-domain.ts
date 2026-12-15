@@ -6,12 +6,12 @@ import { HttpError } from "@githost/lib/http-error";
 import * as AgentsOps from "./agents-ops.ts";
 import * as AgentsLeftOps from "./agents-left-ops.ts";
 
-/** GET /grant: the agent itself or its owner. */
-function getGrant(access: Account.ContextAccess): Response {
-  return AccountOps.json(AgentsOps.getGrant(access));
+/** GET /grant: the agent itself, its owner, its chain or an administrator. */
+async function getGrant(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await AgentsOps.getGrant(access));
 }
 
-/** PUT /grant: its owner narrows it; delivered to the home Tenant before this answers. */
+/** PUT /grant: its owner sets it, wider or narrower; delivered to the home Tenant before this answers. */
 async function putGrant(
   access: Account.ContextAccess,
   request: Request,
