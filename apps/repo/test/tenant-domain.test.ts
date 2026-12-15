@@ -1642,6 +1642,40 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
   });
 
+  it("answers a cursor past a full scan that found nothing the reader sees, never a false end", async () => {
+    const t = tenantName("org");
+    // 2,100 events on org's private repository: the stranger sees none of them.
+    for (let b = 0; b < 21; b++)
+      await deliver(
+        t,
+        orgStream,
+        Array.from({ length: 100 }, (_, i) =>
+          feed(2 + b * 100 + i, A.person, "issues.opened"),
+        ),
+      );
+    const first = eventsOf(
+      await ok(t, "GET", "/feed/events?limit=10", as("stranger")),
+    );
+    expect(first.events).toEqual([]);
+    // The scan stopped at 2,000 rows (seqs 2,100 down to 101): the cursor resumes below them.
+    expect(first.cursor).toBe("101");
+    const last = eventsOf(
+      await ok(
+        t,
+        "GET",
+        "/feed/events?limit=10&cursor=" + String(first.cursor),
+        as("stranger"),
+      ),
+    );
+    expect(last).toEqual({ events: [], cursor: null });
+    // A member who reads the repository gets full pages.
+    const member = eventsOf(
+      await ok(t, "GET", "/feed/events?limit=10", as("member")),
+    );
+    expect(member.events).toHaveLength(10);
+    expect(member.cursor).toBe("2091");
+  });
+
   it("answers 410 cursor-gone for a cursor older than the window", async () => {
     const t = await fill();
     await runInDurableObject(
