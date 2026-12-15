@@ -314,6 +314,8 @@ interface ApiBody {
 }
 /** ada's own token once she has claimed: the API's administrator (the acceptance token opens only /acceptance/*). */
 let adminAuth: string | undefined;
+/** The session ada claimed in: only a person signed in makes a sign-in link, never a token. */
+let adminSession: string | undefined;
 const api = async (
   method: string,
   path: string,
@@ -321,7 +323,9 @@ const api = async (
   auth: string | undefined = path.startsWith("/acceptance/") ||
   adminAuth === undefined
     ? `Bearer ${TOKEN}`
-    : adminAuth,
+    : method === "POST" && path === "/api/admin/signin/links"
+      ? adminSession
+      : adminAuth,
 ): Promise<{ status: number; body: ApiBody }> => {
   const res = await req(method, path, { json: body, auth });
   const text = await res.text();
@@ -430,6 +434,7 @@ const adminFrom = async (jar: Jar) => {
   const session = jar.m.get("githost_session");
   expect(session !== undefined, "ada has no session");
   adminAuth = `Bearer ${await ownToken("ada", session)}`;
+  adminSession = `Bearer ${session}`;
 };
 /** A token sign-in (web's /signin form): the session lands in `jar`. */
 const tokenIn = async (jar: Jar, name: string, token: string) => {

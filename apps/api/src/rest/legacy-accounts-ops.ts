@@ -350,7 +350,7 @@ async function postPrincipal(call: RestCall): Promise<Response> {
         owner: null,
         token: null,
         message:
-          "A person makes their own tokens once signed in. Give them a one-time sign-in link: POST /api/admin/signin/links " +
+          "A person makes their own tokens once signed in. Give them a one-time sign-in link, from a session you signed in to: POST /api/admin/signin/links " +
           JSON.stringify({ login: made.login }),
       },
       201,

@@ -278,7 +278,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1600",
       check:
         "POST /api/admin/accounts/:login/identities (a person's linked sign-in identities) is for administrators only (403).",
-      system: "apps/auth/src/signin/signin-service.ts:255",
+      system: "apps/auth/src/signin/signin-service.ts:265",
       anchor: "await requireSiteAdmin(access);",
       status: "different",
       how: "api's POST /api/admin/accounts/:login/identities (admin/admin-accounts.ts) checks the body with main's 400s, then auth's POST /service/signin/accounts/:login/identities, which asks the caller's own Account whether they're a site administrator (403) before linking. Stronger than main: api refuses an agent, a connector or a fine-grained token on sight (adminCaller), where main took any administrator's credential. As main: 404 for no such person, 409 for another account's identity or a full list, 201 linked or 200 already, the backup's times kept (test/admin.test.ts, auth test/workerd/signin.test.ts).",
