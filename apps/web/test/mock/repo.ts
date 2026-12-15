@@ -781,6 +781,10 @@ const atlasEntry = {
   parentId: null,
   updatedAt: now - 2 * H,
   pushedAt: now - 2 * H,
+  // ada's last push, to a branch that isn't the default: the row names both.
+  lastPush: { accountId: 101, ref: "refs/heads/csv-quoting" },
+  refs: 3,
+  openPulls: 2,
   role: "admin",
 };
 
