@@ -154,6 +154,7 @@ export function services(init: ServicesInit): Services {
             token: await claim("repo", "reads"),
           },
           repo: { get: (ref) => RepoClient.get(repo, ref.repoId) },
+          collab: repo,
           inbox: { InboxDomain: e.InboxDomain, token },
           viewer: viewerId === null ? undefined : { accountId: viewerId },
         };
