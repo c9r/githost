@@ -119,6 +119,15 @@ function insertOwned(
 }
 
 /** The agent is constructed: it counts among the owner's live agents. */
+function deleteUnmade(sql: SqlStorage, accountId: number): void {
+  sql
+    .exec(
+      "DELETE FROM OwnedAgent WHERE accountId = ? AND made = 0 RETURNING accountId",
+      accountId,
+    )
+    .toArray();
+}
+
 function markMade(sql: SqlStorage, accountId: number): Owned | undefined {
   const row = sql
     .exec<OwnedRow>(
@@ -433,6 +442,7 @@ export {
   ownedIdsAfter,
   insertOwned,
   insertTree,
+  deleteUnmade,
   markMade,
   markListed,
   rechain,

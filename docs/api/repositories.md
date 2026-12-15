@@ -69,10 +69,10 @@ such team.
 are `reader`, write and maintain `writer`). `permissions` is the same as GitHub's object,
 `{pull, triage, push, maintain, admin}`, each true at and below the caller's role.
 
-### `PUT /api/repos/:repo/grants/:name` (repository admins)
-`{"role": "read"|"triage"|"write"|"maintain"|"admin" (or "reader"|"writer"), "refs"?: [pattern]|null, "paths"?: [path]|null}` → `200 grant` when added
-at once, or `201 {"name", "invitation"}` when invited, by the same rule as the PUT collaborator
-of `/api/v3` (see "Repository invitations"). `DELETE` removes it (`204`).
+### Who has access
+A role, with limits on the branches (`refs`) and folders (`paths`) its pushes may change, is given
+and taken with `PUT` and `DELETE /api/v3/repos/:owner/:repo/collaborators/:username`
+([GitHub's API](v3.md)).
 
 ### `PUT /api/repos/:repo/protected` (maintainers and admins)
 `{"patterns": [pattern]}` → `200 {"patterns"}`. Default: none. Each pattern has a branch
@@ -136,9 +136,8 @@ lists, and anyone who can push the branch can put it back: [Kept tips](archived-
   grants instead. `bypass_pull_request_allowances.teams` names teams of the organization that
   owns the repository, by slug: each is kept by the organization's id for it, so a team deleted
   and made again under its name isn't on the list, and an unknown slug (or teams on a repository
-  no organization owns) is 422. Membership is read when the rule is checked. A merge through
-  `/api/repos` asks the organization fresh, so whoever leaves the team stops bypassing there at
-  once; a push or a call to `/api/v3` sees it within a minute, as it sees every change to a grant. The response lists them as
+  no organization owns) is 422. Membership is read when the rule is checked. A merge or a push
+  asks the organization fresh, so whoever leaves the team stops bypassing at once. The response lists them as
   `{id, slug, name, html_url}`. PUT adds the pattern to `protected`; DELETE removes it (`204`). The response
   is GitHub's protection object plus `pattern`, `migrated`, `updated_by` and `updated_at`.
   Each change emits `branch_protection_rule.created|edited|deleted`.

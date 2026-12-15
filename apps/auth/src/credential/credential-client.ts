@@ -133,7 +133,7 @@ async function revokeTokensMadeBy(
   });
 }
 
-/** `GET /tokens/:tokenId/agents`: the agents a token made or issued a token for, a page by id. */
+/** `GET /tokens/:tokenId/agents`: the agents a token made, issued a token for or changed the grant of, a page by id. */
 async function listTokenAgents(
   access: Client.AccountAccess,
   ref: Account.Ref,

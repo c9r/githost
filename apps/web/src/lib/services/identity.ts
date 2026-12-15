@@ -36,6 +36,8 @@ export interface Viewer {
   kind: ViewerKind;
   /** Display only: whether instance links show. Never a permission. */
   admin: boolean;
+  /** Display only: they signed in themselves, rather than with a token, which may make no token. */
+  signedIn: boolean;
   accountId: number;
 }
 
@@ -164,6 +166,7 @@ function viewerOf(v: Credential.Verified): Viewer {
     name: v.principal.login,
     kind: v.principal.type === "Bot" ? "agent" : "user",
     admin: v.viewer?.siteAdmin ?? false,
+    signedIn: v.viewer?.signedIn ?? false,
     accountId: v.principal.accountId,
   };
 }

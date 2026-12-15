@@ -785,6 +785,7 @@ fn adopt_staged(cfg: &Cfg, repo: &str, key: &str) -> Res<bool> {
     }
     let pack_dir = objects_dir(cfg, repo).join("pack");
     std::fs::create_dir_all(&pack_dir)?;
+    let _files = pack_files();
     let mut adopted = marker(cfg, repo, key).exists();
     if !adopted {
         let mut name = None;
@@ -800,7 +801,7 @@ fn adopt_staged(cfg: &Cfg, repo: &str, key: &str) -> Res<bool> {
         if let Some(n) = name {
             let m = marker(cfg, repo, key);
             std::fs::create_dir_all(m.parent().unwrap())?;
-            std::fs::write(m, n)?;
+            write_marker(cfg, repo, &m, &n)?;
             adopted = true;
         }
     }
@@ -1044,11 +1045,36 @@ impl Drop for RemoveOnDrop {
     }
 }
 
-fn record(cfg: &Cfg, repo: &str, key: &str, o: &gix_pack::bundle::write::Outcome) -> Res<()> {
+///
+/// False, and no marker, when its files are gone: a pack is deleted by name, so dropping an earlier
+/// copy of the same pack can take the files just written, until a marker names them. `pack_files`
+/// is held here and by every delete, so one sees the other's work whole.
+fn record(cfg: &Cfg, repo: &str, key: &str, o: &gix_pack::bundle::write::Outcome) -> Res<bool> {
     let m = marker(cfg, repo, key);
     std::fs::create_dir_all(m.parent().unwrap())?;
-    std::fs::write(m, o.index.data_hash.to_string())?;
+    let _files = pack_files();
+    write_marker(cfg, repo, &m, &o.index.data_hash.to_string())?;
+    if cached(cfg, repo, key) {
+        return Ok(true);
+    }
+    std::fs::remove_file(&m).ok();
+    Ok(false)
+}
+
+/// Write marker `m`, naming pack `name`, at once: a reader never finds it there and empty.
+pub(crate) fn write_marker(cfg: &Cfg, repo: &str, m: &Path, name: &str) -> Res<()> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tmp = RemoveOnDrop(cfg.data.join(repo).join(format!("marker-{}-{}.tmp", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed))));
+    std::fs::write(&tmp.0, name)?;
+    std::fs::rename(&tmp.0, m)?;
     Ok(())
+}
+
+/// Held while markers and the pack files they name are made to agree. Taken after a fill lock and
+/// before `in_use`, never the other way.
+pub(crate) fn pack_files() -> std::sync::MutexGuard<'static, ()> {
+    static L: Mutex<()> = Mutex::new(());
+    L.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Requests using each repository's packs, and retired pack files waiting for them. gix lists a
@@ -1185,7 +1211,8 @@ fn sweep_tmp(data: &Path) {
 
 impl Drop for Using {
     fn drop(&mut self) {
-        let due = {
+        let _files = pack_files();
+        let due: Vec<Retired> = {
             let mut m = in_use().lock().unwrap_or_else(|e| e.into_inner());
             let Some(u) = m.get_mut(&self.dir) else { return };
             u.live.remove(&self.seq);
@@ -1194,10 +1221,13 @@ impl Drop for Using {
             let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut u.doomed).into_iter().partition(|(seq, _)| *seq <= oldest);
             u.doomed = waiting;
             u.unmarked.retain(|(seq, _, _)| *seq > oldest);
+            let wanted: HashSet<String> = u.doomed.iter().map(|(_, r)| r.name.clone()).chain(u.unmarked.iter().map(|(_, _, n)| n.clone())).collect();
             if u.live.is_empty() && u.doomed.is_empty() && u.unmarked.is_empty() {
                 m.remove(&self.dir);
             }
-            due.into_iter().map(|(_, r)| r).collect()
+            // A pack dropped, fetched again and dropped again is here twice under one name: its files
+            // wait for the later, which a request still running may have seen.
+            due.into_iter().map(|(_, r)| r).filter(|r| !wanted.contains(&r.name)).collect()
         };
         delete_retired(&self.dir, due);
     }
@@ -1250,6 +1280,7 @@ fn delete_retired(dir: &Path, retired: Vec<Retired>) -> u64 {
 /// (or to be freed).
 pub(crate) fn retire_pack(cfg: &Cfg, repo: &str, name: &str) -> u64 {
     let dir = cfg.data.join(repo);
+    let _files = pack_files();
     // Another key's marker names the same pack (identical bytes): it isn't retired, it's still in use.
     if held_names(&dir).contains(name) {
         return 0;
@@ -1276,6 +1307,7 @@ pub(crate) fn retire_pack(cfg: &Cfg, repo: &str, name: &str) -> u64 {
 /// Remove marker `m` (naming pack `name`), remembering it for the requests in progress, which
 /// may still read it (`listed_index`). False when it was already gone.
 pub(crate) fn unmark(cfg: &Cfg, repo: &str, m: &Path, name: &str) -> bool {
+    let _files = pack_files();
     if std::fs::remove_file(m).is_err() {
         return false;
     }
@@ -1294,6 +1326,7 @@ pub(crate) fn unmark(cfg: &Cfg, repo: &str, m: &Path, name: &str) -> bool {
 /// index where it was or, once retired, where retiring moved it (kept until the request ends).
 pub(crate) fn listed_index(cfg: &Cfg, repo: &str, key: &str) -> Res<(String, gix_pack::index::File)> {
     let m = marker(cfg, repo, key);
+    let _files = pack_files();
     let name = match std::fs::read_to_string(&m) {
         Ok(n) => n.trim().to_owned(),
         Err(e) => {
@@ -1398,8 +1431,13 @@ pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], fille
         }
         if !forks::link_from_owner(cfg, repo, k)? {
             let at = std::time::Instant::now();
-            let o = fetch_and_index(cfg, repo, k)?;
-            record(cfg, repo, k, &o)?;
+            let mut tries = 0;
+            while !record(cfg, repo, k, &fetch_and_index(cfg, repo, k)?)? {
+                tries += 1;
+                if tries == 3 {
+                    return Err(format!("{k} was dropped from the cache each time it was fetched").into());
+                }
+            }
             filled.fetched += 1;
             filled.fetching += at.elapsed();
         }

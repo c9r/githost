@@ -120,6 +120,48 @@ describe("notify at ingest: the recorder", () => {
     });
   });
 
+  it("says how a comment asked each agent it mentions to hear it, a reader's `now` only sent", async () => {
+    const reaches = async (by: ReturnType<typeof acting>): Promise<unknown> => {
+      const out = await withCollab((access) => {
+        const n = IssuesOps.openIssue(
+          access,
+          person,
+          { create: { title: "Mine" }, mentions: [] },
+          T0,
+        ).number;
+        const after = EventsSql.lastSeq(access.context.sql);
+        IssuesOps.commentOn(
+          access,
+          by,
+          {
+            number: n,
+            body: "Look.",
+            mentions: [AGENT, OTHER],
+            reach: new Map([[AGENT, "now"]]),
+          },
+          T0 + 1,
+        );
+        return recordAll(access, after);
+      });
+      return Object.fromEntries(
+        (out[0]?.puts ?? [])
+          .filter((p) => !p.item.delivery.look)
+          .map((p) => [p.dest, p.item.delivery.reach]),
+      );
+    };
+    const author = { ["inbox:" + String(PERSON)]: null };
+    const other = { ["inbox:" + String(OTHER)]: null };
+    expect(await reaches(owner)).toEqual({
+      ...author,
+      ...other,
+      ["inbox:" + String(AGENT)]: "now",
+    });
+    expect(await reaches(person)).toEqual({
+      ...other,
+      ["inbox:" + String(AGENT)]: "send",
+    });
+  });
+
   it("tells the author of a close as a state change", async () => {
     const out = await withCollab((access) => {
       const n = IssuesOps.openIssue(

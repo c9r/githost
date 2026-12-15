@@ -521,6 +521,7 @@ describe("a site administrator sets a restored agent's grant once (B-22)", () =>
       paths: null,
       expiresAt: null,
     },
+    version: null,
   });
 
   it("sets it while it's the restore's empty grant, then refuses (409)", async () => {

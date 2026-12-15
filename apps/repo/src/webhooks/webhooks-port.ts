@@ -3,6 +3,7 @@
 // Worker gives webhooksPortFromEnv.
 import type { D1Database, Queue } from "@cloudflare/workers-types";
 import * as DirectoryRead from "@githost/directory/read";
+import type { ForkNaming } from "@githost/github-shapes/pulls";
 import type { Account } from "@githost/github-shapes/users";
 import type * as Webhooks from "./webhooks.ts";
 
@@ -12,8 +13,19 @@ const MAX_SEND = 100;
 interface WebhooksPort {
   /** Queue deliveries: one sendBatch, at most MAX_SEND messages. */
   send(messages: readonly Webhooks.DeliveryMessage[]): Promise<void>;
-  /** Accounts by id, in one D1 batch (at most the directory's MAX_NAMED); an id not found is left out. */
-  people(ids: readonly number[]): Promise<ReadonlyMap<number, Account>>;
+  /**
+   * Accounts and forks by id, with each fork's owner, in one D1 batch (at most the directory's
+   * MAX_NAMED accounts and MAX_LOOKUP forks); an id not found is left out.
+   */
+  names(
+    ids: readonly number[],
+    forks: readonly number[],
+  ): Promise<WebhookNames>;
+}
+
+interface WebhookNames {
+  readonly people: ReadonlyMap<number, Account>;
+  readonly forks: ReadonlyMap<number, ForkNaming>;
 }
 
 function webhooksPortFromEnv(env: {
@@ -29,12 +41,22 @@ function webhooksPortFromEnv(env: {
         messages.map((body) => ({ body, contentType: "json" as const })),
       );
     },
-    async people(ids) {
-      const named = await DirectoryRead.namedByIds(
+    async names(ids, forkIds) {
+      const named = await DirectoryRead.namedByIdsWithRepos(
         DirectoryRead.reads(env.directory),
         ids,
+        forkIds,
       );
       const out = new Map<number, Account>();
+      const forks = new Map<number, ForkNaming>();
+      for (const [id, r] of named.repos) {
+        forks.set(id, { id, owner: r.owner, name: r.name, ownerId: r.ownerId });
+        out.set(r.ownerId, {
+          id: r.ownerId,
+          login: r.owner,
+          type: r.ownerType,
+        });
+      }
       for (const [id, a] of named.accounts)
         out.set(id, { id, login: a.login, type: a.type });
       for (const [id, g] of named.agents)
@@ -44,10 +66,10 @@ function webhooksPortFromEnv(env: {
           type: "Bot",
           owner: { login: g.owner, type: g.ownerType },
         });
-      return out;
+      return { people: out, forks };
     },
   };
 }
 
-export type { WebhooksPort as Port };
+export type { WebhooksPort as Port, WebhookNames as Names };
 export { MAX_SEND, webhooksPortFromEnv as portFromEnv };

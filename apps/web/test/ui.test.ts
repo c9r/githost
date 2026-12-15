@@ -153,6 +153,7 @@ const PAGES: readonly (readonly [
   ["/orgs/acceptance/invitation", "Invitation to acceptance"],
   ["/settings/tokens", "Tokens"],
   ["/settings/tokens?new=1", "Tokens"],
+  ["/settings/tokens?agents=t3", "Tokens"],
   ["/settings/tokens?for=ada/builder-1", "Tokens for ada/builder-1"],
   ["/orgs/acceptance/agents?new=1", "Acceptance"],
   ["/orgs/acceptance/settings/runners/r2", "Acceptance"],
@@ -3267,6 +3268,99 @@ void describe("server rendering", () => {
     assert.match(
       await missing.text(),
       /No repository named acceptance\/nowhere/,
+    );
+    // A token that manages an organization's agents, with no end, is read back whole before it's made.
+    assert.match(form, /value="never"[^>]*>No expiration</);
+    assert.match(
+      form,
+      /<option value="acceptance"[^>]*>Write, for acceptance</,
+    );
+    const enroll = {
+      action: "create",
+      name: "enroll-hosts",
+      access: "fine-grained",
+      "perm-contents": "write",
+      "perm-metadata": "read",
+      repositories: "selected",
+      repos: "acceptance/atlas",
+      org: "acceptance",
+      expires: "never",
+    };
+    const check = await (await post("/settings/tokens", enroll)).text();
+    assert.doesNotMatch(check, /ghp_/);
+    const shown = (
+      check.split('id="check-h"')[1]?.split("</section>")[0] ?? ""
+    ).replace(/<[^>]+>/g, " ");
+    assert.match(
+      shown,
+      /acceptance[\s\S]*acceptance\/atlas[\s\S]*Contents: write[\s\S]*Metadata: read[\s\S]*Never\./,
+    );
+    // Change goes back to the form with everything as it was.
+    const back = await (
+      await post("/settings/tokens", { ...enroll, action: "edit" })
+    ).text();
+    assert.match(back, /value="enroll-hosts"/);
+    assert.match(back, /value="never" selected/);
+    assert.match(back, /<option value="acceptance" selected/);
+    assert.match(back, /acceptance\/atlas<\/textarea>/);
+    const enrolled = await post("/settings/tokens", {
+      ...enroll,
+      checked: "1",
+    });
+    assert.match(await enrolled.text(), /ghp_tokenonce/);
+    // An organization she doesn't own, and a full-access token with no end, are the form's errors.
+    assert.match(
+      await (
+        await post("/settings/tokens", { ...enroll, org: "elsewhere" })
+      ).text(),
+      /own an organization named elsewhere/,
+    );
+    assert.match(
+      await (
+        await post("/settings/tokens", {
+          ...enroll,
+          access: "full",
+        })
+      ).text(),
+      /A full-access token always ends/,
+    );
+    // The list says which organization's agents it manages. Revoking it counts the agents it made
+    // that still work, leaves them by default, and says what else to look at if it leaked.
+    assert.match(mine, /Agents: write for acceptance/);
+    assert.match(mine, /Never expires/);
+    const asks = await (
+      await get("/settings/tokens?confirm=revoke&id=t3")
+    ).text();
+    assert.match(asks, /It made 1 agent that(?:'|&#39;)s still working/);
+    assert.match(asks, /name="agents" value="keep" checked/);
+    assert.match(
+      asks,
+      /your agents, your runners and the people given access[\s\S]*href="\/docs\/using\/access#if-a-token-leaks"/,
+    );
+    const choose = await post("/settings/tokens", {
+      action: "revoke",
+      id: "t3",
+      agents: "choose",
+    });
+    assert.match(choose.headers.get("location") ?? "", /agents=t3/);
+    const theirs = await (await get("/settings/tokens?agents=t3")).text();
+    const rows = theirs.split('id="agents-h"')[1]?.split("</section>")[0] ?? "";
+    assert.match(rows, /acceptance\/scout/);
+    assert.match(rows, /type="checkbox"[^>]* disabled/);
+    assert.doesNotMatch(rows, / checked/);
+    const none = await post("/settings/tokens", {
+      action: "revoke-agents",
+      id: "t3",
+    });
+    assert.match(none.headers.get("location") ?? "", /failed=Choose/);
+    const gone = await post("/settings/tokens", {
+      action: "revoke-agents",
+      id: "t3",
+      agent: String(2 ** 40 + 2),
+    });
+    assert.match(
+      gone.headers.get("location") ?? "",
+      /done=1\+agent\+is\+revoked/,
     );
     const revoked = await post("/settings/tokens", {
       action: "revoke",
