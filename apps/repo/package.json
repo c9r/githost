@@ -17,6 +17,8 @@
     "./merge-client": "./src/merge/merge-client.ts",
     "./merge-queue": "./src/merge-queue/merge-queue.ts",
     "./merge-queue-client": "./src/merge-queue/merge-queue-client.ts",
+    "./overlap": "./src/overlap/overlap.ts",
+    "./overlap-client": "./src/overlap/overlap-client.ts",
     "./packs": "./src/packs/packs.ts",
     "./packs-client": "./src/packs/packs-client.ts",
     "./protection": "./src/protection/protection.ts",
