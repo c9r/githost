@@ -927,7 +927,7 @@ function requireAgentsRole(
 }
 
 /**
- * `GET /reach/grants/:repoId`: a page of the direct grants as they're written, what a restore puts
+ * `GET /reach/repos/:repoId/grants`: a page of the direct grants as they're written, what a restore puts
  * back, by account id: a repository admin's, or a site administrator's backup.
  */
 function grants(

@@ -1078,7 +1078,7 @@ class TenantDomain extends DurableObject<Env> {
         };
         return json(answer);
       }
-      case "GET /reach/grants/:repoId":
+      case "GET /reach/repos/:repoId/grants":
         return json(
           ReachOps.grants(
             access,

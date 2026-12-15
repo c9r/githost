@@ -363,7 +363,7 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "GET",
-    path: "/reach/grants/:repoId",
+    path: "/reach/repos/:repoId/grants",
     accepts: [principal, service(["api"], "admin")],
     subrequests: 1,
     summary:

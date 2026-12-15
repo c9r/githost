@@ -1760,7 +1760,7 @@ async function fakeTenant(
     return { status: 204, body: null };
   }
   // A repository's direct grants for its export: scout and one the directory doesn't name, then mona.
-  const direct = /^\/reach\/grants\/\d+(\?.*)?$/.exec(s.path);
+  const direct = /^\/reach\/repos\/\d+\/grants(\?.*)?$/.exec(s.path);
   if (s.method === "GET" && direct !== null)
     return new URLSearchParams(direct[1] ?? "").get("after") === "9999"
       ? {

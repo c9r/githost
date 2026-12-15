@@ -1032,7 +1032,7 @@ async function listTenantRepoTeams(
   ).json<Reach.RepoTeamsAnswer>();
 }
 
-/** `GET /reach/grants/:repoId` (a repository admin, or S(api, admin)): a page by account id. */
+/** `GET /reach/repos/:repoId/grants` (a repository admin, or S(api, admin)): a page by account id. */
 async function listTenantGrants(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -1044,8 +1044,9 @@ async function listTenantGrants(
       access,
       ref,
       "GET",
-      "/reach/grants/" +
+      "/reach/repos/" +
         seg(repoId) +
+        "/grants" +
         query({ after: q?.after ?? null, limit: q?.limit ?? null }),
     )
   ).json<Reach.GrantsAnswer>();

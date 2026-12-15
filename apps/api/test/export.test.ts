@@ -87,7 +87,7 @@ describe("export", () => {
     ] as const) {
       const w = fakeWorld();
       const auth = "Bearer " + w.accounts[who].token;
-      const at = `/api/repos/acme%2Fpin/export/${ID}`;
+      const at = `/api/repos/acceptance%2Fpin/export/${ID}`;
       const get = async (path: string) =>
         await call(w, "GET", at + path, { auth });
       expect(await get("/collaborators?after=0")).toMatchObject({
@@ -127,8 +127,13 @@ describe("export", () => {
     }
     const w = fakeWorld();
     expect(
-      (await call(w, "GET", `/api/repos/acme%2Fpin/export/${ID}/collaborators`))
-        .status,
+      (
+        await call(
+          w,
+          "GET",
+          `/api/repos/acceptance%2Fpin/export/${ID}/collaborators`,
+        )
+      ).status,
     ).toBe(401);
     expect(w.sent.filter((s) => s.to === "tenant")).toEqual([]);
   });

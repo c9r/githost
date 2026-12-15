@@ -3758,7 +3758,7 @@ describe("a repository's grants read for its export", () => {
     for: "stranger",
   };
   const repo = String(REPOS.orgRepo);
-  const grants = "/reach/grants/" + repo;
+  const grants = "/reach/repos/" + repo + "/grants";
   const teams = "/reach/repos/" + repo + "/teams";
 
   it("gives a site administrator with no role here both lists, in pages, with the limits as written", async () => {
@@ -3839,9 +3839,9 @@ describe("a repository's grants read for its export", () => {
     // The same person as the administrator above, on their own seal: being one is no role.
     expect(await status(as("stranger"))).toBe(404);
     expect(await status({ ...api, purpose: "acceptance" })).toBe(401);
-    expect((await call(t, "GET", "/reach/grants/987654", api)).status).toBe(
-      404,
-    );
+    expect(
+      (await call(t, "GET", "/reach/repos/987654/grants", api)).status,
+    ).toBe(404);
   });
 });
 

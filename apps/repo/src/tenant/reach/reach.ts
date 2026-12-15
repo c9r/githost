@@ -495,7 +495,7 @@ interface TeamNamedAnswer {
   readonly onTeam: boolean | null;
 }
 
-/** `GET /reach/grants/:repoId`: a repository's direct grants as written, for its export. */
+/** `GET /reach/repos/:repoId/grants`: a repository's direct grants as written, for its export. */
 interface GrantsAnswer {
   readonly grants: readonly (GrantPut & { readonly accountId: number })[];
   /** The last account's id when another page may follow (`after`), else null. */
