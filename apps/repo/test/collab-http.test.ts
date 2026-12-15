@@ -101,6 +101,7 @@ function fakes(
           calls.push(`role ${String(q.accountId)}`);
           return {
             role: roles.get(q.accountId) ?? null,
+            inside: (roles.get(q.accountId) ?? null) !== null,
             epoch: 1,
             refs: [...scoped]
               .filter(([id]) => id === q.accountId)

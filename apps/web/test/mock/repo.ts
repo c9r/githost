@@ -3982,7 +3982,7 @@ const TENANTS: Record<
                 role: "write",
                 sources: [{ kind: "direct", role: "write" }],
                 refs: ["refs/heads/feature/*"],
-                paths: null,
+                paths: ["docs/"],
                 // A stand-in's cap, to show the line: an owner with no role here (hopper).
                 limitedBy: { accountId: 103, role: null },
               },

@@ -138,6 +138,9 @@ async function world(): Promise<World> {
                 role: q.chain.some((id) => w.roles.get(id) === null)
                   ? null
                   : (w.roles.get(q.accountId) ?? null),
+                inside:
+                  w.roles.get(q.accountId) != null &&
+                  q.chain.every((id) => w.roles.get(id) !== null),
                 epoch: 1,
                 refs: [],
                 paths: [],

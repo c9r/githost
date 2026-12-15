@@ -645,6 +645,27 @@ void describe("server rendering", () => {
     assert.equal(res.headers.get("location"), "/signin?next=%2Frepos");
   });
 
+  void test("a repository's front pages list who is added directly, with their limits", async (t) => {
+    if (await skipPending(t, "/acceptance/atlas")) return;
+    for (const path of ["/acceptance/atlas", "/acceptance/atlas/tree"]) {
+      const res = await fetch(`${base}${path}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+      assert.equal(res.status, 200, path);
+      const panel =
+        (await res.text()).split('id="access-h"')[1]?.split("</section>")[0] ??
+        "";
+      const text = panel.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+      assert.match(
+        text,
+        /scout.*writer.*limited to branches under feature\/.*changing only docs\//,
+        path,
+      );
+      // ada and grace reach it through the org: they're on People, not here.
+      assert.doesNotMatch(text, /\b(grace|ada)\b/, path);
+    }
+  });
+
   void test("signed out, a profile shows what's public, and one with nothing public is not found", async (t) => {
     if (await skipPending(t, "/grace")) return;
     const get = (path: string) =>

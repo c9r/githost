@@ -845,7 +845,8 @@ function canAsCaller(
 
 /**
  * Whether the caller holds a role here rather than reading by the visibility's floor: a job of this
- * repository, the owner or the owner's agent, or anyone the Tenant answered a role for.
+ * repository, the owner or the owner's agent, or anyone the Tenant says holds one (its
+ * `role` counts a public repository's read, which makes no one an insider).
  */
 function insideOf(f: CanFacts, repo: Repo.Val): boolean {
   if (f.jobPerms !== null) return f.role !== null;
@@ -853,7 +854,7 @@ function insideOf(f: CanFacts, repo: Repo.Val): boolean {
   if (s.accountId === null) return false;
   if (s.kind === "user" && s.accountId === repo.ownerId) return true;
   if (s.ownerId !== null && s.ownerId === repo.ownerId) return true;
-  return f.reach !== null && f.reach.role !== null;
+  return f.reach !== null && f.reach.inside;
 }
 
 /** `exact`: the answer's role is the caller's own; else only the yes is (allows()). */

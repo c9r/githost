@@ -617,6 +617,7 @@ describe("the one rule", () => {
       await role(tenantName("person"), REPOS.personRepo, A.agent, [], A.person),
     ).toMatchObject({
       role: "read",
+      inside: false,
       grantVersion: 3,
     });
     expect(
@@ -627,7 +628,7 @@ describe("the one rule", () => {
         [A.person],
         A.person,
       ),
-    ).toMatchObject({ role: "read" });
+    ).toMatchObject({ role: "read", inside: false });
     // org's agent on org's private repository, ungranted: nothing, alone and with a member in its
     // chain.
     expect(
@@ -664,6 +665,7 @@ describe("the one rule", () => {
       await role(tenantName("person"), REPOS.personRepo, A.agent, [], A.person),
     ).toMatchObject({
       role: "admin",
+      inside: true,
       grantVersion: 3,
     });
     expect(
@@ -674,7 +676,30 @@ describe("the one rule", () => {
         [A.person],
         A.person,
       ),
-    ).toMatchObject({ role: "admin" });
+    ).toMatchObject({ role: "admin", inside: true });
+    // Someone with no role on the public repository reads it and isn't inside, and neither is the
+    // granted agent acting for them.
+    expect(
+      await ok(
+        tenantName("person"),
+        "GET",
+        "/reach/role?repoId=" +
+          String(REPOS.personRepo) +
+          "&accountId=" +
+          String(A.stranger) +
+          "&chain=",
+        repoSvc("authorize"),
+      ),
+    ).toMatchObject({ role: "read", inside: false });
+    expect(
+      await role(
+        tenantName("person"),
+        REPOS.personRepo,
+        A.agent,
+        [A.stranger],
+        A.person,
+      ),
+    ).toMatchObject({ role: "read", inside: false });
     expect(
       await role(tenantName("org"), REPOS.orgRepo, A.orgAgent, [], A.org),
     ).toMatchObject({
@@ -690,7 +715,7 @@ describe("the one rule", () => {
         [A.member],
         A.org,
       ),
-    ).toMatchObject({ role: "read" });
+    ).toMatchObject({ role: "read", inside: true });
     // person's agent has nothing on org's repository by being person's.
     expect(
       await role(tenantName("org"), REPOS.orgRepo, A.agent, [], A.person),

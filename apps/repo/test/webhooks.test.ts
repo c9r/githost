@@ -131,6 +131,7 @@ async function repository(): Promise<{
           calls.log.push("role " + String(q.accountId));
           return {
             role: ROLES.get(q.accountId) ?? null,
+            inside: (ROLES.get(q.accountId) ?? null) !== null,
             epoch: 1,
             refs: [],
             paths: [],

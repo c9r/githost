@@ -154,6 +154,7 @@ async function decideCounted(
         c.claims === undefined ? undefined : homeGrants.get(c.claims);
       const answer: Reach.RoleAnswer = {
         role: null,
+        inside: false,
         epoch: 1,
         refs: [],
         paths: [],
@@ -744,6 +745,7 @@ describe("can: path grants", () => {
       async (instance: RepoDomain) => {
         const reach = (paths: Reach.GrantScope[]): Reach.RoleAnswer => ({
           role: "write",
+          inside: true,
           epoch: 1,
           refs: [],
           paths,
