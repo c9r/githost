@@ -210,8 +210,7 @@ export type BoardPage = {
   /** Just moved: its path, what was said, and where it went. */
   moved: { path: string; said: string } | undefined;
   /** Why the last move wasn't made: a fault (danger) or someone else's change first (attention). */
-  /** A refused write: what happened to it (its title, "Not saved."), then why, in words. */
-  error: { title: string; text: string; kind: "danger" | "attention" } | undefined;
+  error: { text: string; kind: "danger" | "attention" } | undefined;
   columnForm: ColumnForm | undefined;
   added: string | null;
   renamed: { from: string; to: string; n: number } | null;
@@ -250,6 +249,7 @@ export type ViewsState = {
   was: string;
   /** What the last write said, from its redirect. */
   said: string | null;
+  /** A refused write: what happened to it (its title, "Not saved."), then why, in words. */
   /** A refused write: what happened to it (its title, "Not saved."), then why, in words. */
   error: { title: string; text: string; kind: "danger" | "attention" } | undefined;
   /** The New view and Rename forms' values after a refusal. */
