@@ -92,12 +92,13 @@ function insertRuns(
   agent: string,
   runs: readonly Run[],
   now: number,
-): void {
-  if (runs.length === 0) return;
+): number[] {
+  if (runs.length === 0) return [];
+  const seqs: number[] = [];
   for (const r of runs.slice(0, RUNS_PER_PUSH))
-    sql.exec(
+    seqs.push(sql.exec<{ seq: number }>(
       `INSERT INTO push_hook_runs (agent, ref, old, new, hook, event, outcome, message, ms, bundle, at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
       agent,
       r.ref,
       r.old,
@@ -109,10 +110,27 @@ function insertRuns(
       r.ms,
       r.bundle,
       now,
-    );
+    ).one().seq);
   sql.exec(
     "DELETE FROM push_hook_runs WHERE seq <= (SELECT max(seq) FROM push_hook_runs) - ?",
     RUNS_MAX,
+  );
+  return seqs;
+}
+
+/**
+ * A `pushed` run's effect that failed after it was recorded (an issue file's comment, its own
+ * message): the run becomes `threw`, its message saying what couldn't be done.
+ */
+function failRun(sql: SqlStorage, seq: number, why: string): void {
+  sql.exec(
+    `UPDATE push_hook_runs SET
+       message = substr(CASE WHEN outcome = 'pass' OR message IS NULL THEN 'couldn''t comment on ' || ?1
+                             ELSE message || '; ' || ?1 END, 1, 2000),
+       outcome = CASE WHEN outcome = 'pass' THEN 'threw' ELSE outcome END
+     WHERE seq = ?2`,
+    why,
+    seq,
   );
 }
 
@@ -230,6 +248,7 @@ export {
   countRegistering,
   selectPushedApplied,
   takePushed,
+  failRun,
   insertRuns,
   pushhooksMigrations as migrations,
   RUNS_PAGE_MAX,

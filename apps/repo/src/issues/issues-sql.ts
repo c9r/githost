@@ -367,6 +367,18 @@ function selectFileNumber(sql: SqlStorage, path: string): number | undefined {
     .toArray()[0]?.number;
 }
 
+/** The issue file that holds `number`, if one does. */
+function selectFilePath(sql: SqlStorage, number: number): string | undefined {
+  return (
+    sql
+      .exec<{ path: string | null }>(
+        "SELECT path FROM issue_numbers WHERE kind = 'file' AND number = ?",
+        number,
+      )
+      .toArray()[0]?.path ?? undefined
+  );
+}
+
 /** Which of `numbers` an issue file holds (issue_numbers' kind 'file' with a path). One read. */
 function selectFileNumbers(
   sql: SqlStorage,
@@ -2264,6 +2276,7 @@ export {
   decodeCursor,
   allocateNumber,
   selectFileNumber,
+  selectFilePath,
   selectFileNumbers,
   moveFileNumber,
   insertIssue as insert,
