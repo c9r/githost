@@ -102,6 +102,7 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/connect?error=invalid_client", "Can't connect this app"],
   ["/settings/connections", "Connections"],
   ["/settings/sign-in", "Sign-in methods"],
+  ["/settings/profile", "Profile"],
   ["/settings/instance/sign-in?claimed=1", "Instance sign-in"],
   ["/", "Home"],
   ["/repos", "Repositories"],
@@ -530,6 +531,34 @@ void describe("server rendering", () => {
     );
     assert.equal(zip.headers.get("set-cookie"), null);
     await zip.arrayBuffer();
+  });
+
+  void test("the profile reads and writes the viewer's own Account on auth", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const page = await (
+      await fetch(`${base}/settings/profile`, { headers: { cookie } })
+    ).text();
+    assert.match(page, /Ada Lovelace/);
+    assert.match(page, />Administrator</);
+    assert.match(page, /Writes the first programs\./);
+    const save = (bio: string) =>
+      fetch(`${base}/settings/profile`, {
+        method: "POST",
+        body: new URLSearchParams({ name: "Ada", bio }),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const saved = await save("Counts things.");
+    assert.equal(saved.status, 303);
+    assert.match(saved.headers.get("location") ?? "", /done=Your\+profile/);
+    // auth's refusal of a bio past its bound comes back as the page's flash, not an error page.
+    const refused = await save("x".repeat(161));
+    assert.equal(refused.status, 303);
+    assert.match(refused.headers.get("location") ?? "", /failed=Not\+saved/);
   });
 
   void test("the sign-in settings read auth: linked identities, and the instance's settings for an administrator", async () => {
