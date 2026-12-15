@@ -86,7 +86,7 @@ function sessionView(s: Session.View, named: Named): Record<string, unknown> {
 async function goalIssue(
   ctx: ToolContext,
   goal: { readonly repo: string; readonly number: number },
-  purpose?: string,
+  purpose: string,
 ): Promise<Record<string, unknown> | undefined> {
   const slash = goal.repo.indexOf("/");
   if (slash <= 0) return undefined;
@@ -123,6 +123,7 @@ const whoami: Tool = {
   inputSchema: object({}, []),
   annotations: { title: "Who you are", ...READ },
   purpose: "profile",
+  otherPurposes: [COLLAB_PURPOSE],
   // The Account's whoami, the names, and a goal issue's repository and issue.
   bound: 4,
   write: false,
@@ -156,7 +157,7 @@ const whoami: Tool = {
     const view = sessionView(session, named);
     const goal = session.goal;
     if (goal !== null && "number" in goal) {
-      const read = await goalIssue(ctx, goal);
+      const read = await goalIssue(ctx, goal, COLLAB_PURPOSE);
       if (read !== undefined) view.goal = { ...goal, ...read };
     }
     return toolResult(false, { ...who, session: view });

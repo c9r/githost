@@ -17,6 +17,7 @@ import * as PullsClient from "@githost/repo/pulls-client";
 import * as RefsClient from "@githost/repo/refs-client";
 import {
   COLLAB_PURPOSE,
+  INBOX_PURPOSE,
   S,
   WRITE_ONCE,
   collab,
@@ -150,6 +151,7 @@ const pullRequest: Tool = {
   inputSchema: object({ repo: S.repo, number: S.number }, ["repo", "number"]),
   annotations: { title: "A pull request", ...READ },
   purpose: COLLAB_PURPOSE,
+  otherPurposes: [INBOX_PURPOSE],
   // The directory batch, the pull, the names, the Inbox's mark.
   bound: 4,
   write: false,
@@ -165,14 +167,17 @@ const pullRequest: Tool = {
       PullsClient.get(collab(ctx, token), repoId, number),
     );
     const named = await namedByIds(ctx.directory, pullIds(pull));
-    await ctx.call("repo", (token) =>
-      InboxClient.markSubjectsRead(
-        { InboxDomain: ctx.bindings.InboxDomain, token },
-        { accountId: ctx.principal.id },
-        {
-          subjects: [{ repoId, type: "PullRequest", number, path: null }],
-        },
-      ),
+    await ctx.call(
+      "repo",
+      (token) =>
+        InboxClient.markSubjectsRead(
+          { InboxDomain: ctx.bindings.InboxDomain, token },
+          { accountId: ctx.principal.id },
+          {
+            subjects: [{ repoId, type: "PullRequest", number, path: null }],
+          },
+        ),
+      INBOX_PURPOSE,
     );
     return toolResult(
       false,
