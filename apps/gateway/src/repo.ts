@@ -412,6 +412,8 @@ export interface Actor {
 }
 
 export type Reason =
+  /** An archived tip past the restore window, deleted by githost (archiveExpiryPage). */
+  | "expired"
   | "push"
   | "merge"
   | "review"
@@ -629,6 +631,20 @@ const RECLAIM_EVERY_MS = 24 * 3600_000;
 const FORGET_RETRY_PAUSE_MS = 500;
 /** A rewrite refused because a root moved, or failed, is tried again after this. */
 const RECLAIM_RETRY_MS = 10 * 60_000;
+/**
+ * How long a replaced or deleted tip stays restorable under `refs/archive/` (ARCHITECTURE.md
+ * "Kept tips"): @githost/lib's RESTORE_WINDOW_DAYS, 90 days, one window for everything githost
+ * keeps so it can be undone. Tests move the demo clock past it (tests/api/reclaim.ts).
+ */
+const RESTORE_WINDOW_DAYS = 90;
+const RESTORE_WINDOW_MS = RESTORE_WINDOW_DAYS * 86_400_000;
+/** Archive refs the expiry pass reads in one alarm turn (archiveExpiryPage): local SQL only. */
+const ARCHIVE_EXPIRY_PAGE = 500;
+/** The archive namespace, as two bounds of refs' name key. */
+const ARCHIVE_FROM = "refs/archive/";
+const ARCHIVE_TO = "refs/archive0";
+/** `refs/archive/<ref>/<yyyymmddThhmmssZ>[-n]`: the time the tip was archived. */
+const ARCHIVED_AT = /\/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z(?:-\d+)?$/;
 /**
  * The orphan sweep (orphanPage): a pack in R2 that no row names is deleted once it's older than
  * this (`ORPHAN_AGE_MS` shortens it in tests), well past any push or merge still on its way to
@@ -2306,6 +2322,9 @@ export class Repo extends CountedDurableObject<Env> {
     await pass("ci charges", () => this.flushCiCharges());
     await pass("exports", () => exp.expireExportState(this.sql, Date.now()));
     await pass("retention", () => this.retention(Date.now()));
+    await retain(this.ctx.storage, "archive_expiry", Date.now(), (t) =>
+      this.archiveExpiryPage(t),
+    );
     if (failed.length > 0) await this.alarmBy(Date.now() + ALARM_RETRY_MS);
     // A record compute due later (or due now, armed meanwhile) keeps the alarm set for its turn.
     const recordNext = this.passDue("record");
@@ -3143,6 +3162,66 @@ export class Repo extends CountedDurableObject<Env> {
    * bases and group heads; open decisions' heads; draft releases' targets that are commit ids;
    * the push-hook registration's tree and bundle. Sorted, without repeats.
    */
+  /**
+   * One page of the kept tips' expiry (ARCHITECTURE.md "Kept tips"): archive refs whose time is
+   * past the restore window are deleted, each logged as githost's update, and the reclaim scan is
+   * then due, so the rewrite takes what only they kept. The namespace is read in name order from a
+   * cursor (meta archive_expiry_cursor), ARCHIVE_EXPIRY_PAGE rows a turn; a full page continues at
+   * once, and a finished scan comes back in a day, so a tip goes at most a day past its window.
+   * Nothing archived: no pass until an archive write arms it.
+   */
+  private archiveExpiryPage(now: number): number | undefined {
+    const cursor = this.meta("archive_expiry_cursor");
+    const from = cursor === undefined || cursor === "" ? ARCHIVE_FROM : cursor;
+    const rows = this.sql
+      .exec<{ name: string; oid: string }>(
+        "SELECT name, oid FROM refs WHERE name > ? AND name < ? ORDER BY name LIMIT ?",
+        from,
+        ARCHIVE_TO,
+        ARCHIVE_EXPIRY_PAGE,
+      )
+      .toArray();
+    const expired = rows.filter((r) => {
+      const m = ARCHIVED_AT.exec(r.name);
+      if (m === null) return false;
+      const [, y, mo, d, h, mi, se] = m.map(Number);
+      const at = Date.UTC(y!, mo! - 1, d!, h!, mi!, se!);
+      return at + RESTORE_WINDOW_MS <= now;
+    });
+    this.ctx.storage.transactionSync(() => {
+      for (const r of expired) {
+        this.sql.exec("DELETE FROM refs WHERE name = ?", r.name);
+        this.sql.exec(
+          "INSERT INTO ref_log (agent, ref, old, new, at, kind, reason) VALUES ('githost', ?, ?, ?, ?, 'admin', 'expired')",
+          r.name,
+          r.oid,
+          ZERO_ID,
+          now,
+        );
+      }
+      if (expired.length > 0) this.setMeta("reclaim_due", "1");
+      const last = rows.at(-1)?.name;
+      this.setMeta(
+        "archive_expiry_cursor",
+        rows.length === ARCHIVE_EXPIRY_PAGE && last !== undefined ? last : "",
+      );
+    });
+    if (expired.length > 0)
+      console.log(
+        `archive expiry: ${expired.length} kept tips past the restore window`,
+      );
+    if (rows.length === ARCHIVE_EXPIRY_PAGE) return now;
+    const any =
+      this.sql
+        .exec(
+          "SELECT 1 FROM refs WHERE name > ? AND name < ? LIMIT 1",
+          ARCHIVE_FROM,
+          ARCHIVE_TO,
+        )
+        .toArray().length > 0;
+    return any ? now + 86_400_000 : undefined;
+  }
+
   private reclaimRoots(): string[] {
     // One query each: Durable Objects' SQLite caps the terms of a compound SELECT. Only object
     // ids count (a queue entry's base or a release's target may name a branch).
