@@ -332,10 +332,12 @@ type DiffFile = {
   path: string;
   oldPath: string | null;
   status: string;
-  additions: number;
-  deletions: number;
+  /** Null where the engine didn't read the file (past its size or the read budget). */
+  additions: number | null;
+  deletions: number | null;
   binary: boolean;
   patch: string | null;
+  omitted?: "budget" | "large" | "binary" | "generated" | null;
   hl?: unknown[] | undefined;
 };
 
@@ -597,9 +599,9 @@ function fileJson(c: CollabCtx, head: string, f: DiffFile) {
     sha: null,
     filename: f.path,
     status: f.status,
-    additions: f.additions,
-    deletions: f.deletions,
-    changes: f.additions + f.deletions,
+    additions: f.additions ?? 0,
+    deletions: f.deletions ?? 0,
+    changes: (f.additions ?? 0) + (f.deletions ?? 0),
     blob_url: `${c.htmlBase}/blob/${head}/${f.path}`,
     raw_url: `${c.apiBase}/raw?ref=${head}&path=${encodeURIComponent(f.path)}`,
     contents_url: `${c.apiBase}/blob?ref=${head}&path=${encodeURIComponent(f.path)}`,
@@ -609,6 +611,10 @@ function fileJson(c: CollabCtx, head: string, f: DiffFile) {
       : {}),
     ...(f.hl !== undefined && f.patch !== null && !f.binary
       ? { hl: f.hl }
+      : {}),
+    // githost's: why the diff budget left the patch out (docs/api/repositories.md).
+    ...(f.omitted !== undefined && f.omitted !== null
+      ? { omitted: f.omitted }
       : {}),
   };
 }

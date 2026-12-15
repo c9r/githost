@@ -257,16 +257,21 @@ still have a next link, when the walk stopped at the cap before filling it.
 
 ### `GET /api/repos/:repo/commits/:oid`
 The commit, plus `"files": [diff file]` against its first parent (root commits: against the
-empty tree, at most 300 files), `"stats": {"additions", "deletions", "total"}`,
-`"filesTruncated": bool`, `"totalFiles"`.
+empty tree, at most 300 files, through the diff budget below), `"stats": {"additions",
+"deletions", "total", "partial"}`, `"filesTruncated": bool`, `"totalFiles"`. The stats sum the
+files listed; `partial` is true when that isn't every file (past 300, or a file not read).
 
-### `GET /api/repos/:repo/compare?base=<ref|oid>&head=<ref|oid>&page=1&per_page=250`
+### `GET /api/repos/:repo/compare?base=<ref|oid>&head=<ref|oid>&page=1&per_page=250&path=<file>`
 `{"base", "head", "baseRef", "headRef", "mergeBase": oid|null, "status": "identical"|"ahead"|
 "behind"|"diverged", "aheadBy", "behindBy", "countsCapped": bool, "totalCommits", "page",
 "perPage", "commits": [commit], "files": [diff file]|null, "filesTruncated": bool,
-"totalFiles"}`. `commits` are the commits in `head` not in `base`, oldest first, one page of at
-most 250 (as GitHub). `files` are the changes from the merge base to `head`, sorted by path:
-at most 300, on page 1 only (`null` on later pages). `aheadBy` and `behindBy` stop counting at
+"totalFiles", "totalFilesCapped": bool, "stats": {"additions", "deletions", "partial"}}`.
+`commits` are the commits in `head` not in `base`, oldest first, one page of at most 250 (as
+GitHub). `files` are the changes from the merge base to `head`, sorted by path: at most 300, on
+page 1 only (`null` on later pages), through the diff budget below. `totalFiles` counts the
+change up to 3,000 files (`totalFilesCapped` past that). `stats` sums the files listed
+(`partial` when that isn't all of them). With `path`, `files` is that one file alone, its patch
+under the one-file budget: what a page's "Load diff" asks for. `aheadBy` and `behindBy` stop counting at
 100,000 (`countsCapped`). The walks behind a compare (merge base, both counts) read at most
 300,000 commits in at most 10 s: past either, 422 `{"error": "Timeout: comparing <base>...<head>
 took too long to compute (…). Compare commits closer together, …", "cap", "commitsTraversed",
@@ -274,8 +279,20 @@ took too long to compute (…). Compare commits closer together, …", "cap", "c
 
 **Diff file**: `{"path", "oldPath": string|null, "status": "added"|"modified"|"deleted"|
 "renamed"|"copied", "additions", "deletions", "changes", "binary": bool, "patch": string|null,
-"sha": blob oid}`. `patch` is a unified diff (hunks only, no headers); omitted (`null`) for
-binary files and when the diff exceeds 1 MB. Pull requests (collab) carry the same shape.
+"sha": blob oid, "lines": number|null, "omitted": null|"budget"|"large"|"binary"|"generated"}`.
+`patch` is a unified diff (hunks only, no headers), or `null` with `omitted` saying why.
+Pull requests (collab) carry the same shape.
+
+**The diff budget**, one rule for compare, a commit and a pull request's files: every listed file
+has its header (path, status, counts); patches come inline for the first files until about 50
+files, 3,000 changed lines or 2 MiB of patch in the response, after which each file's is left
+out (`"budget"`). A file past 500 changed lines, or with a side past 4 MiB (sized from its object
+header, never loaded), is left out on its own (`"large"`), as are binary files (`"binary"`) and
+lockfiles (`"generated"`: Cargo.lock, pnpm-lock.yaml, package-lock.json, yarn.lock, go.sum and
+the like). A response reads at most 64 MiB of blobs: past that, and for a side past 4 MiB,
+`additions`, `deletions`, `changes` and `lines` are `null` (the v3 and pulls APIs say 0).
+`lines` is additions plus deletions. Ask for one left-out file with compare's `path`: up to
+20,000 changed lines and 1 MiB of patch.
 
 **Highlighting** (`hl=1` on this compare; not on the v3 compare): a diff file may also carry
 `"hl": [line | null]`, one entry per line of `patch` (split on `\n`, without the final empty
@@ -285,9 +302,9 @@ type, `t-g` tag, `t-a` attribute, `t-v` variable, `t-p` punctuation, `t-d`/`t-i`
 heading) or `""` for plain, and the texts concatenate to the line without its `+`, `-` or ` `
 marker. Hunk headers, `\ No newline` lines, and lines whose side wasn't highlighted are `null`;
 a file with no highlighted line has no `hl`. The tokens are data, not HTML: render the text
-escaped. A side is highlighted when its blob is at most 128 KiB and in a known language; a
-compare highlights at most 512 KiB of blobs not already cached (cached blobs are free), and the
-rest stay plain. Line numbers come from `patch`, never from `hl`.
+escaped. Only a file whose patch is inline under the diff budget is highlighted, when its blob
+is at most 128 KiB and in a known language; a compare highlights at most 512 KiB of blobs not
+already cached (cached blobs are free), and the rest stay plain. Line numbers come from `patch`, never from `hl`.
 
 ### `GET /api/repos/:repo/blame?ref=<ref|oid>&path=<file>&ranges=<a-b,c-d>`
 Who last changed each line of `path` at `ref`: `{"ref", "commit", "path", "lines",

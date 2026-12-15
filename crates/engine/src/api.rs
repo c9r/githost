@@ -370,14 +370,183 @@ pub(crate) fn file_diff(path: String, old_path: Option<String>, status: &str, ol
         "deletions": d.count_removals(), "binary": false, "patch": patch})
 }
 
-/// A tree diff, sorted by path. With `range` (offset, count), only those files are built (patches,
-/// `hl`): the change list itself is cheap, so memory and work follow the page, not the change.
-/// With `stats`, every file's additions and deletions are summed without keeping their patches.
-/// → (files, total files, Some((additions, deletions)) with `stats`).
+/// Most changes a tree diff lists before it stops (GitHub stops a pull request's files at 3,000):
+/// the list holds no blobs, but a change of a million files shouldn't list them all.
+pub(crate) const MAX_CHANGES: usize = 3_000;
+/// A side larger than this is never loaded to diff (it's sized from its object header).
+pub(crate) const FILE_SIZE: u64 = 4 << 20;
+/// Lockfiles: changed in bulk by tools, read by no one, so left out of a diff until asked for.
+const GENERATED: &[&str] = &[
+    "Cargo.lock", "pnpm-lock.yaml", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "bun.lockb", "bun.lock",
+    "composer.lock", "Gemfile.lock", "poetry.lock", "uv.lock", "Pipfile.lock", "go.sum", "flake.lock", "mix.lock",
+    "pubspec.lock", "Podfile.lock", "packages.lock.json", "gradle.lockfile",
+];
+
+pub(crate) fn is_generated(path: &str) -> bool {
+    GENERATED.contains(&path.rsplit('/').next().unwrap_or(path))
+}
+
+/// What one diff read shows inline, and what it reads to say so (design-head's large-diff rule;
+/// plat-limits2's read bounds). Patches come for the first files until `files`, `lines` changed
+/// lines or `bytes` of patch run out, whichever comes first; after that, every file's patch is
+/// left out (`omitted: "budget"`). A file past `file_lines` changed lines, or a side past
+/// FILE_SIZE, is left out on its own (`"large"`) without spending the budget. Highlighting spends
+/// from it too: only an inline patch is highlighted. `read` bounds the blob bytes loaded at all,
+/// for counts as much as patches: past it a file's counts are null.
+pub(crate) struct Budget {
+    files: usize,
+    lines: usize,
+    bytes: usize,
+    read: u64,
+    file_lines: usize,
+    spent: bool,
+    /// Asked for by name ("Load diff"): a lockfile comes like any other file.
+    asked: bool,
+}
+
+impl Budget {
+    /// A page of a compare, a commit or a pull request's files: about 50 files, 3,000 lines or
+    /// 2 MiB of patch inline; 500 changed lines a file; 64 MiB read.
+    pub(crate) fn page() -> Self {
+        Budget { files: 50, lines: 3_000, bytes: 2 << 20, read: 64 << 20, file_lines: 500, spent: false, asked: false }
+    }
+    /// One file asked for on its own ("Load diff"): up to 20,000 changed lines and PATCH_LIMIT.
+    pub(crate) fn one() -> Self {
+        Budget { files: 1, lines: 20_000, bytes: PATCH_LIMIT, read: 2 * FILE_SIZE, file_lines: 20_000, spent: false, asked: true }
+    }
+    /// Counting only (a pull request's size): no patches, `read` bounds the blobs loaded.
+    pub(crate) fn counts() -> Self {
+        Budget { files: 0, lines: 0, bytes: 0, read: 64 << 20, file_lines: 0, spent: true, asked: false }
+    }
+}
+
+/// One change of a tree diff: (path, old path, status, (old blob, mode), (new blob, mode)).
+type Side = (ObjectId, gix::objs::tree::EntryMode);
+pub(crate) struct Changed {
+    pub(crate) path: String,
+    pub(crate) from: Option<String>,
+    pub(crate) status: &'static str,
+    pub(crate) old: Side,
+    pub(crate) new: Side,
+}
+
+/// A tree diff's changed files (no trees), sorted by path, stopping once more than `cap` are
+/// listed: → (changes, more than `cap`). Listing reads trees only, never blobs.
+pub(crate) fn tree_changes(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, cap: usize, copies_as: &'static str) -> Res<(Vec<Changed>, bool)> {
+    use gix::object::tree::diff::ChangeDetached as C;
+    let old_tree = match old {
+        Some(id) => g.find_tree(id)?,
+        None => g.empty_tree(),
+    };
+    let new_tree = g.find_tree(new)?;
+    let null = ObjectId::null(g.object_hash());
+    let mut out: Vec<Changed> = Vec::new();
+    let mut more = false;
+    let walked = old_tree.changes()?.for_each_to_obtain_tree(&new_tree, |c| {
+        if c.entry_mode().is_tree() {
+            return Ok(std::ops::ControlFlow::Continue(()));
+        }
+        if out.len() >= cap {
+            more = true;
+            return Ok(std::ops::ControlFlow::Break(()));
+        }
+        out.push(match c.detach() {
+            C::Addition { location, entry_mode, id, .. } => Changed { path: location.to_string(), from: None, status: "added", old: (null, entry_mode), new: (id, entry_mode) },
+            C::Deletion { location, entry_mode, id, .. } => Changed { path: location.to_string(), from: None, status: "deleted", old: (id, entry_mode), new: (null, entry_mode) },
+            C::Modification { location, previous_entry_mode, previous_id, entry_mode, id, .. } => {
+                Changed { path: location.to_string(), from: None, status: "modified", old: (previous_id, previous_entry_mode), new: (id, entry_mode) }
+            }
+            C::Rewrite { source_location, source_entry_mode, source_id, entry_mode, id, location, copy, .. } => Changed {
+                path: location.to_string(),
+                from: Some(source_location.to_string()),
+                status: if copy { copies_as } else { "renamed" },
+                old: (source_id, source_entry_mode),
+                new: (id, entry_mode),
+            },
+        });
+        Ok(std::ops::ControlFlow::Continue(()))
+    });
+    // Stopped at the cap, the walk answers "cancelled": that's the cap, not a failure.
+    if let Err(e) = walked
+        && !more
+    {
+        return Err(e.into());
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok((out, more))
+}
+
+/// A blob's size from its object header (nothing loaded): 0 for none or a submodule.
+fn side_size(g: &gix::Repository, (id, mode): &Side) -> u64 {
+    if id.is_null() || mode.is_commit() { 0 } else { g.find_header(*id).map(|h| h.size()).unwrap_or(0) }
+}
+
+/// One changed file as a diff read returns it: `{path, oldPath, status, additions, deletions,
+/// binary, patch, lines, omitted, sha, changes}`. Its header (path, status, counts) always; its
+/// patch, and `hl`, only within `budget`. `omitted`: null (inline), "budget", "large", "binary" or
+/// "generated". `additions`, `deletions`, `lines` and `changes` are null where it wasn't read.
+pub(crate) fn budgeted(g: &gix::Repository, c: &Changed, budget: &mut Budget, hl: Option<&mut super::code::DiffHl>) -> Value {
+    let (osize, nsize) = (side_size(g, &c.old), side_size(g, &c.new));
+    let sha = if c.status == "deleted" { c.old.0 } else { c.new.0 }.to_string();
+    let head = |omitted: &str| {
+        json!({"path": c.path, "oldPath": c.from, "status": c.status, "additions": null, "deletions": null, "binary": false,
+            "patch": null, "lines": null, "changes": null, "omitted": omitted, "sha": sha})
+    };
+    if osize > FILE_SIZE || nsize > FILE_SIZE {
+        return head("large");
+    }
+    if osize + nsize > budget.read {
+        return head(if budget.spent { "budget" } else { "large" });
+    }
+    budget.read -= osize + nsize;
+    let od = blob_data(g, &c.old.0, c.old.1);
+    let nd = blob_data(g, &c.new.0, c.new.1);
+    let mut v = file_diff(c.path.clone(), c.from.clone(), c.status, &od, &nd);
+    let lines = v["additions"].as_u64().unwrap_or(0) + v["deletions"].as_u64().unwrap_or(0);
+    v["lines"] = json!(lines);
+    v["changes"] = json!(lines);
+    v["sha"] = json!(sha);
+    let patch_len = v["patch"].as_str().map_or(0, str::len);
+    let lines = lines as usize;
+    let omitted = if v["binary"] == json!(true) {
+        Some("binary")
+    } else if !budget.asked && is_generated(&c.path) {
+        Some("generated")
+    } else if v["patch"].is_null() || lines > budget.file_lines {
+        Some("large")
+    } else if budget.spent || budget.files == 0 || lines > budget.lines || patch_len > budget.bytes {
+        budget.spent = true;
+        Some("budget")
+    } else {
+        budget.files -= 1;
+        budget.lines -= lines;
+        budget.bytes -= patch_len;
+        None
+    };
+    match omitted {
+        Some(why) => {
+            v["patch"] = Value::Null;
+            v["omitted"] = json!(why);
+        }
+        None => {
+            v["omitted"] = Value::Null;
+            if let Some(h) = hl {
+                h.annotate(&mut v, c.from.as_deref().unwrap_or(&c.path), &c.path, (&c.old.0, &od), (&c.new.0, &nd));
+            }
+        }
+    }
+    v
+}
+
+/// A tree diff, sorted by path, listed up to MAX_CHANGES (`more` past it). With `range` (offset,
+/// count), only those files are built, each through one `Budget::page()`; the list itself reads no
+/// blobs, so memory and work follow the page. With `stats`, the files' additions and deletions are
+/// summed within `Budget::counts()`: `partial` when a file couldn't be read or the list was cut.
 pub(crate) struct Paged {
     pub(crate) files: Vec<Value>,
     pub(crate) total: usize,
-    pub(crate) stats: Option<(u64, u64)>,
+    pub(crate) more: bool,
+    pub(crate) stats: Option<(u64, u64, bool)>,
 }
 
 #[cfg(test)]
@@ -393,53 +562,27 @@ pub(crate) fn diff_paged(
     stats: bool,
     mut hl: Option<&mut super::code::DiffHl>,
 ) -> Res<Paged> {
-    use gix::object::tree::diff::ChangeDetached as C;
-    let old_tree = match old {
-        Some(id) => Some(g.find_tree(id)?),
-        None => None,
-    };
-    let new_tree = g.find_tree(new)?;
-    let null = ObjectId::null(g.object_hash());
-    let mut changes: Vec<C> = g.diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), None)?.into_iter().filter(|c| !c.entry_mode().is_tree()).collect();
-    changes.sort_by(|a, b| a.location().cmp(b.location()));
+    let (changes, more) = tree_changes(g, old, new, MAX_CHANGES, "added")?;
     let total = changes.len();
     let (from_i, count) = range.unwrap_or((0, total));
     let mut files = Vec::new();
-    let (mut adds, mut dels) = (0u64, 0u64);
-    for (i, c) in changes.into_iter().enumerate() {
-        let wanted = i >= from_i && i < from_i.saturating_add(count);
-        if !wanted && !stats {
-            continue;
-        }
-        // (path, old path, status, old blob, new blob)
-        let (path, from, status, (oid, omode), (nid, nmode)) = match c {
-            C::Addition { location, entry_mode, id, .. } => (location.to_string(), None, "added", (null, entry_mode), (id, entry_mode)),
-            C::Deletion { location, entry_mode, id, .. } => (location.to_string(), None, "deleted", (id, entry_mode), (null, entry_mode)),
-            C::Modification { location, previous_entry_mode, previous_id, entry_mode, id, .. } => {
-                (location.to_string(), None, "modified", (previous_id, previous_entry_mode), (id, entry_mode))
-            }
-            C::Rewrite { source_location, source_entry_mode, source_id, entry_mode, id, location, copy, .. } => (
-                location.to_string(),
-                Some(source_location.to_string()),
-                if copy { "added" } else { "renamed" },
-                (source_id, source_entry_mode),
-                (id, entry_mode),
-            ),
-        };
-        let od = if oid.is_null() { Vec::new() } else { blob_data(g, &oid, omode) };
-        let nd = if nid.is_null() { Vec::new() } else { blob_data(g, &nid, nmode) };
-        let mut v = file_diff(path.clone(), from.clone(), status, &od, &nd);
-        adds += v["additions"].as_u64().unwrap_or(0);
-        dels += v["deletions"].as_u64().unwrap_or(0);
-        if !wanted {
-            continue;
-        }
-        if let Some(h) = hl.as_deref_mut() {
-            h.annotate(&mut v, from.as_deref().unwrap_or(&path), &path, (&oid, &od), (&nid, &nd));
-        }
-        files.push(v);
+    let mut budget = Budget::page();
+    for c in changes.iter().skip(from_i).take(count) {
+        files.push(budgeted(g, c, &mut budget, hl.as_deref_mut()));
     }
-    Ok(Paged { files, total, stats: stats.then_some((adds, dels)) })
+    let stats = stats.then(|| {
+        let mut counting = Budget::counts();
+        let (mut adds, mut dels, mut partial) = (0u64, 0u64, more);
+        for c in &changes {
+            let v = budgeted(g, c, &mut counting, None);
+            match (v["additions"].as_u64(), v["deletions"].as_u64()) {
+                (Some(a), Some(d)) => (adds, dels) = (adds + a, dels + d),
+                _ => partial = true,
+            }
+        }
+        (adds, dels, partial)
+    });
+    Ok(Paged { files, total, more, stats })
 }
 
 /// Most files one `diff` call builds (GitHub's per_page limit for a pull request's files).
@@ -481,10 +624,11 @@ pub(crate) fn diff_with(cfg: &Cfg, g: &gix::Repository, o: &Value, merge_base: &
     let range = Some(((page - 1).saturating_mul(per_page), per_page));
     let stats = o.get("stats").and_then(Value::as_bool).unwrap_or(false);
     let d = diff_paged(g, old_tree, hc.tree_id()?.detach(), range, stats, hl.as_mut())?;
-    let mut v = json!({"mergeBase": mb.map(|m| m.to_string()), "files": d.files, "totalFiles": d.total});
-    if let Some((a, del)) = d.stats {
+    let mut v = json!({"mergeBase": mb.map(|m| m.to_string()), "files": d.files, "totalFiles": d.total, "truncated": d.more});
+    if let Some((a, del, partial)) = d.stats {
         v["additions"] = json!(a);
         v["deletions"] = json!(del);
+        v["statsPartial"] = json!(partial);
     }
     Ok(Out::Json(200, v))
 }
@@ -652,8 +796,13 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
         };
         let new_tree = g.find_commit(theirs)?.tree_id()?.detach();
         let d = diff_paged(&g, old_tree, new_tree, Some((0, 0)), true, None)?;
-        let (a, del) = d.stats.unwrap_or((0, 0));
-        Some(json!({"files": d.total, "additions": a, "deletions": del}))
+        let (a, del, partial) = d.stats.unwrap_or((0, 0, false));
+        let mut size = json!({"files": d.total, "additions": a, "deletions": del});
+        // Only when the sums don't cover the whole change (past the list or the read budget).
+        if partial || d.more {
+            size["partial"] = json!(true);
+        }
+        Some(size)
     } else {
         None
     };

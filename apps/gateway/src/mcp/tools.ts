@@ -659,7 +659,7 @@ const compare: Tool = {
   name: "compare",
   title: "Compare",
   description:
-    "What `head` has that `base` doesn't: its commits (oldest first) and the changed files with their patches (long patches are cut), `files_per_page` files at a time from `files_page`. Use it to read a branch's changes: base = the default branch, head = the branch.",
+    'What `head` has that `base` doesn\'t: its commits (oldest first) and the changed files, `files_per_page` files at a time from `files_page` (long patches are cut). Every file has its counts; patches come for the first files within one diff budget (about 50 files or 3,000 lines), and a file without one says why in `omitted` ("budget", "large", "binary" or "generated"): read its patch by asking again with `path`. Use it to read a branch\'s changes: base = the default branch, head = the branch.',
   inputSchema: object(
     {
       repo: S.repo,
@@ -679,6 +679,11 @@ const compare: Tool = {
         maximum: 100,
         description: "Files per page (default 20).",
       },
+      path: {
+        type: "string",
+        description:
+          "One changed file: its patch alone, under a one-file budget.",
+      },
     },
     ["repo", "base", "head"],
   ),
@@ -697,7 +702,7 @@ const compare: Tool = {
     if (typeof per === "string") return per;
     return {
       method: "GET",
-      path: `/api/repos/${r.api}/compare${qs({ base, head, page, per_page: per ?? 30 })}`,
+      path: `/api/repos/${r.api}/compare${qs({ base, head, page, per_page: per ?? 30, path: str(a, "path") })}`,
     };
   },
   shape(status, data, a, ctx) {

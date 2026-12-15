@@ -10,7 +10,7 @@ import FileTree from "../../../../../components/FileTree.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { abilities } from "../../../../../lib/collab";
 import { after, failure, issueAction, pullAction } from "../../../../../lib/collab-forms";
-import { plural, pullFilesPath, pullPath, repoParam } from "../../../../../lib/format";
+import { comparePath, plural, pullFilesPath, pullPath, repoParam } from "../../../../../lib/format";
 import { flash, load } from "../../../../../lib/page";
 import { threads } from "../../../../../lib/threads";
 import { pageParam, withParam } from "../../../../../lib/paging";
@@ -73,7 +73,7 @@ const total = pull.changed_files ?? files.items.length;
         <section class="files" aria-labelledby="files-h">
           <h2 id="files-h" class="sr-only">Changed files</h2>
           {files.items.map((f, i) => (
-            <FileDiff change={lineChange} file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} annotations={notesOf(f.filename)} pending={draft?.id ?? null} />
+            <FileDiff change={lineChange} file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} annotations={notesOf(f.filename)} pending={draft?.id ?? null} load={f.omitted === undefined ? undefined : `${comparePath(name, pull.base.sha ?? pull.base.ref, pull.head.sha)}&${new URLSearchParams({ file: f.filename })}#files-h`} />
           ))}
           <Pagination label="Changed file pages" newer={files.prev ? pullFilesPath(name, n) + `?page=${files.prev}` : undefined} older={files.next ? pullFilesPath(name, n) + `?page=${files.next}` : undefined} />
           <ReviewForm pull={pull} can={can} me={me?.name} pending={draft} />

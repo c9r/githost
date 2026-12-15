@@ -670,7 +670,8 @@ export async function run(t: Helpers) {
       await get(`${V()}/readme`);
       // Past the caps, said as GitHub says it (Link headers) or, where GitHub says nothing, in
       // x-githost-truncated. The first commit changes over 3,000 files: 300 at first, Link to
-      // pages of 100 up to 3,000, stats over every file.
+      // pages of 100 up to 3,000, stats over every file. The engine lists 3,000 changes at most
+      // (its diff budget), so the header may say "more than 3000".
       const first = await get(`${V()}/commits/${base}`);
       const fc = first.json<{
         files: unknown[];
@@ -686,7 +687,7 @@ export async function run(t: Helpers) {
           /per_page=100&page=30>; rel="last"/.test(
             first.res.headers.get("link") ?? "",
           ),
-          /^3000 of 30\d\d files listed$/.test(
+          /^3000 of (30\d\d|more than 3000) files listed$/.test(
             first.res.headers.get("x-githost-truncated") ?? "",
           ),
         ],

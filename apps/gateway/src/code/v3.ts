@@ -34,16 +34,22 @@ const HEX40 = /^[0-9a-f]{40}$/;
 
 type Sig = { name: string; email: string; at: number };
 type EngineCommit = Commit & { author: Sig; committer: Sig; tree: string };
+/**
+ * One changed file as the engine's diff budget returns it: counts are null where the file wasn't
+ * read (a side past 4 MiB, or past the response's read budget), and `omitted` says why the patch
+ * is left out ("budget", "large", "binary" or "generated"), null when it's inline.
+ */
 type EngineFile = {
   path: string;
   oldPath: string | null;
   status: string;
-  additions: number;
-  deletions: number;
-  changes: number;
+  additions: number | null;
+  deletions: number | null;
+  changes: number | null;
   binary: boolean;
   patch: string | null;
   sha: string;
+  omitted?: "budget" | "large" | "binary" | "generated" | null;
 };
 
 /**
@@ -186,9 +192,9 @@ function fileOut(c: V3Ctx, head: string, f: EngineFile) {
     sha: f.sha,
     filename: f.path,
     status: f.status === "deleted" ? "removed" : f.status,
-    additions: f.additions,
-    deletions: f.deletions,
-    changes: f.changes,
+    additions: f.additions ?? 0,
+    deletions: f.deletions ?? 0,
+    changes: f.changes ?? 0,
     blob_url: `${l.html}/blob?ref=${head}&path=${encodeURIComponent(f.path)}`,
     raw_url: `${origin(c)}/api/repos/${encodeURIComponent(c.repo.handle)}/raw?ref=${head}&path=${encodeURIComponent(f.path)}`,
     contents_url: `${l.api}/contents/${p}?ref=${head}`,
@@ -600,6 +606,7 @@ async function oneCommit(c: V3Ctx): Promise<Response> {
         stats: { additions: number; deletions: number; total: number };
         filesTruncated?: boolean;
         totalFiles?: number;
+        totalFilesCapped?: boolean;
       }
     >(c, s, "commit", { oid: r.oid });
     const [out] = await commitsOut(c, [x]);
@@ -640,7 +647,11 @@ async function oneCommit(c: V3Ctx): Promise<Response> {
       const next = paged ? page + 1 : shown / DIFF_PAGE + 1;
       headers.link = `<${at(next, n)}>; rel="next", <${at(Math.ceil(listed / n), n)}>; rel="last"`;
     }
-    if (total > COMMIT_FILES_MAX)
+    // The engine lists at most 3,000 changes (its diff budget): past that the total is "more than".
+    if (x.totalFilesCapped === true)
+      headers["x-githost-truncated"] =
+        `${COMMIT_FILES_MAX} of more than ${total} files listed`;
+    else if (total > COMMIT_FILES_MAX)
       headers["x-githost-truncated"] =
         `${COMMIT_FILES_MAX} of ${total} files listed`;
     return v3json(
