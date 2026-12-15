@@ -4253,6 +4253,8 @@ describe("the feed and reviews, as a reader sees them", () => {
       scopes: { metadata: "read" as const },
       refs: null,
       paths: null,
+      expiresAt: null,
+      agentsOrg: null,
     };
     const narrowed = await send(
       await sealed({
