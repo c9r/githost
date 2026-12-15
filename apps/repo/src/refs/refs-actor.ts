@@ -22,9 +22,17 @@ function receiveRefsMessage(
   const { context } = access;
   const now = Date.now();
   context.storage.transactionSync(() => {
-    const { due, expired } = RefsSql.expireKept(context.sql, now);
-    // What only the expired tips reached is unreachable now: reclaim's scan is due.
-    if (expired > 0) ReclaimOps.noteReclaim(context.sql, now);
+    // An administrator's ask (askExpireKept) moved the pass earlier and queued one for then: the
+    // one queued before it, or a pass's own next, finds the due moved and leaves the work to it.
+    const armed = RefsSql.selectKeptExpiryDue(context.sql);
+    if (armed === undefined || armed > now) return;
+    const { due, expired, asked } = RefsSql.expireKept(context.sql, now);
+    // What only the expired tips reached is unreachable now: reclaim's scan is due, a day after the
+    // last at most, or now when an administrator asked. Its own mark, which a scan in flight
+    // doesn't clear (reclaim clears it as a job starts), so the purge isn't held a day (main's /89).
+    if (expired > 0)
+      if (asked) ReclaimOps.markReclaim(context.sql, now);
+      else ReclaimOps.noteReclaim(context.sql, now);
     if (due !== null)
       QueueSql.enqueue(
         context.sql,

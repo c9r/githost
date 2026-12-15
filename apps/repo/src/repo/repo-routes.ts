@@ -159,6 +159,15 @@ const REPO_ROUTES: readonly Route[] = [
   {
     aspect: "refs",
     method: "POST",
+    path: "/refs/kept/expire",
+    accepts: [service(["api"], "kept-expire")],
+    subrequests: 0,
+    summary:
+      "`{before?}` (ms, at most now): an administrator's expiry, through api's `kept-expire` seal once auth says they're a site administrator. Every kept tip kept at or before it goes on the next pass, at once, and reclaim's scan is due now, so packs only they reached are released. 202 `{before, kept}`, kept counting the kept tips now.",
+  },
+  {
+    aspect: "refs",
+    method: "POST",
     path: "/refs/kept/:seq(\\d+)/restore",
     accepts: [principal, COLLAB],
     subrequests: 1,
