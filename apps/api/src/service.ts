@@ -447,6 +447,15 @@ async function routeCi(
   ): Promise<Response> => (method === m ? await answer() : notAllowed());
   if (s.length === 1 && a === "check-runs")
     return await only("POST", () => CiOps.postCheckRun(call, owner, name));
+  if (
+    s.length === 3 &&
+    a === "check-runs" &&
+    b !== undefined &&
+    c === "annotations"
+  )
+    return await only("GET", () =>
+      CiOps.getCheckRunAnnotations(call, owner, name, b),
+    );
   if (s.length === 2 && a === "statuses" && b !== undefined)
     return await only("POST", () => CiOps.postStatus(call, owner, name, b));
   if (

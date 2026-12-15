@@ -3,22 +3,47 @@
 // turns GitHub's body into Repo's (ISO times into milliseconds) and shapes the answer with its
 // creator's name.
 //
-// Each write: the repository (1), the Repo object (1), the creator's name (1).
+// Each write: the repository (1), the Repo object (1), the creator's name (1). A check run's
+// annotations: the repository (1), the Repo object's page (1).
 
 import { repoByName, type DirectoryRepo } from "@githost/directory/read";
-import { checkRunShape, statusShape } from "@githost/github-shapes/ci";
+import {
+  annotationShape,
+  checkRunShape,
+  statusShape,
+} from "@githost/github-shapes/ci";
 import type { Shaping } from "@githost/github-shapes/people";
 import type { Account } from "@githost/github-shapes/users";
-import { createCheck, createStatus } from "@githost/repo/ci-client";
+import {
+  createCheck,
+  createStatus,
+  listCheckAnnotations,
+} from "@githost/repo/ci-client";
 import type * as Ci from "@githost/repo/ci";
-import { invalid, oneOf, record, text, time, type Body } from "./body.ts";
+import {
+  count,
+  invalid,
+  oneOf,
+  record,
+  text,
+  time,
+  type Body,
+} from "./body.ts";
 import type { Deps } from "./deps.ts";
 import { namesOf, notFound } from "./names.ts";
+import {
+  cursorOf,
+  idKeyOf,
+  limitOf,
+  type Page,
+  type PageQuery,
+} from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
   createCheckRun: 3,
   createStatus: 3,
+  listCheckRunAnnotations: 2,
 } as const;
 
 export type { Body } from "./body.ts";
@@ -34,6 +59,57 @@ const CONCLUSIONS = [
   "action_required",
 ] as const;
 const STATES = ["error", "failure", "pending", "success"] as const;
+const LEVELS = ["notice", "warning", "failure"] as const;
+/** Annotations one write carries at most (GitHub's 50 a request; Repo refuses more too). */
+const MAX_ANNOTATIONS = 50;
+
+/**
+ * `output.annotations` in Repo's words: each field's type checked here under GitHub's name (422),
+ * so what Repo refuses after (a length, a path) is only what it alone knows. Undefined when absent.
+ */
+function annotationsOf(output: Body): Ci.AnnotationWrite[] | undefined {
+  const list = output["annotations"];
+  if (list === undefined || list === null) return undefined;
+  if (!Array.isArray(list))
+    throw invalid("output.annotations must be an array");
+  if (list.length > MAX_ANNOTATIONS)
+    throw invalid(
+      "output.annotations has more than " +
+        String(MAX_ANNOTATIONS) +
+        "; add more with further updates",
+    );
+  return list.map((v: unknown, i): Ci.AnnotationWrite => {
+    const at = "output.annotations[" + String(i) + "]";
+    if (typeof v !== "object" || v === null || Array.isArray(v))
+      throw invalid(at + " must be an object");
+    // Each field under its full name, so a refusal says which annotation.
+    const a: Body = Object.fromEntries(
+      Object.entries(v).map(([k, x]) => [at + "." + k, x]),
+    );
+    const required = <T>(key: string, x: T | undefined): T => {
+      if (x === undefined) throw invalid(at + "." + key + " is required");
+      return x;
+    };
+    const startLine = required("start_line", count(a, at + ".start_line"));
+    const endLine = required("end_line", count(a, at + ".end_line"));
+    if (endLine < startLine)
+      throw invalid(at + ".end_line is before start_line");
+    return {
+      path: required("path", text(a, at + ".path")),
+      startLine,
+      endLine,
+      startColumn: count(a, at + ".start_column"),
+      endColumn: count(a, at + ".end_column"),
+      level: required(
+        "annotation_level",
+        oneOf(a, at + ".annotation_level", LEVELS),
+      ),
+      title: text(a, at + ".title"),
+      message: required("message", text(a, at + ".message")),
+      rawDetails: text(a, at + ".raw_details"),
+    };
+  });
+}
 
 /** A commit's full object id, as GitHub's `head_sha` and `:sha` name it. */
 function oidOf(v: string | undefined, key: string): string {
@@ -77,8 +153,8 @@ async function shapingFor(
 /**
  * `POST /repos/:owner/:repo/check-runs {name, head_sha, status?, conclusion?, details_url?,
  * external_id?, started_at?, completed_at?, output?}`: a check run at a commit, its creator the
- * caller. Annotations aren't stored for a reported check run yet, so a body with any is refused
- * rather than having them dropped. 3 calls.
+ * caller. `output.annotations` (at most 50) go on to Repo in its words, which stores them (up to
+ * 1000 a check run, the rest counted). 3 calls.
  */
 export async function createCheckRun(
   deps: Deps,
@@ -90,9 +166,6 @@ export async function createCheckRun(
   if (checkName === undefined || checkName === "")
     throw invalid("name is required");
   const output = record(b, "output");
-  const annotations = output?.["annotations"];
-  if (Array.isArray(annotations) && annotations.length > 0)
-    throw invalid("output.annotations aren't supported on a check run yet");
   if (b["actions"] !== undefined)
     throw invalid("actions aren't supported on a check run yet");
   const write: Ci.CheckWrite = {
@@ -111,11 +184,46 @@ export async function createCheckRun(
             title: text(output, "title"),
             summary: text(output, "summary"),
             text: text(output, "text"),
+            annotations: annotationsOf(output),
           },
   };
   const d = await repoNamed(deps, owner, name);
   const c = await createCheck(deps.collab, d.id, write);
   return checkRunShape(await shapingFor(deps, d, c.creator), c);
+}
+
+/**
+ * `GET /repos/:owner/:repo/check-runs/:check_run_id/annotations`: a check run's stored annotations
+ * in the order they were made, GitHub's shape, Link's next on Repo's id. 404 for no such check
+ * run. Calls: the repository (1), the Repo's page (1).
+ */
+export async function listCheckRunAnnotations(
+  deps: Deps,
+  owner: string,
+  name: string,
+  checkRunId: string,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof annotationShape>>> {
+  const limit = limitOf(q);
+  const after = idKeyOf(q);
+  const id = Number(checkRunId);
+  if (!/^[1-9]\d{0,15}$/.test(checkRunId) || !Number.isSafeInteger(id))
+    throw notFound();
+  const d = await repoNamed(deps, owner, name);
+  const page = await listCheckAnnotations(deps.collab, d.id, id, {
+    cursor: after === 0 ? undefined : String(after),
+    limit,
+  });
+  const s = {
+    origin: deps.origin,
+    repo: { id: d.id, owner: d.owner, name: d.name },
+  };
+  const next = page.next === null ? NaN : Number(page.next);
+  return {
+    items: page.items.map((a) => annotationShape(s, page.headOid, a)),
+    next: Number.isSafeInteger(next) ? cursorOf("id", next) : null,
+    total: page.total,
+  };
 }
 
 /**

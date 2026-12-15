@@ -21,7 +21,10 @@ import { recorded } from "../src/repo/acting.ts";
 const HEAD = "a".repeat(40);
 const OTHER_HEAD = "b".repeat(40);
 
-async function fresh(name: string): Promise<DurableObjectStub<RepoDomain>> {
+async function fresh(
+  name: string,
+  visibility: "public" | "private" = "public",
+): Promise<DurableObjectStub<RepoDomain>> {
   const stub = env.RepoDomain.getByName(name) as DurableObjectStub<RepoDomain>;
   const seal = await testSeal({
     iss: "repo",
@@ -36,7 +39,7 @@ async function fresh(name: string): Promise<DurableObjectStub<RepoDomain>> {
       ownerId: 11,
       tenantId: 11,
       name,
-      visibility: "public",
+      visibility,
     }),
   });
   expect(made.status).toBe(201);
@@ -557,5 +560,273 @@ describe("ci checks and statuses", () => {
         ]);
       },
     );
+  });
+});
+
+describe("ci check-run annotations", () => {
+  /** An annotation as a write carries it, on `path`'s line `line`. */
+  const note = (path: string, line: number, extra: object = {}) => ({
+    path,
+    startLine: line,
+    endLine: line,
+    level: "warning",
+    message: "unused variable",
+    ...extra,
+  });
+  const output = (annotations: unknown) => ({
+    title: "lint",
+    summary: "found some",
+    annotations,
+  });
+
+  it("refuses more than 50 a write, and any annotation that isn't GitHub's", async () => {
+    const stub = await fresh("ci-annotations-bounds");
+    const fifty = Array.from({ length: 51 }, (_, i) => note("src/a.ts", i + 1));
+    const many = await post(stub, "/ci/checks", {
+      name: "lint",
+      headOid: HEAD,
+      output: output(fifty),
+    });
+    expect(many.status).toBe(422);
+    for (const bad of [
+      note("", 1),
+      note("x".repeat(1025), 1),
+      note("src/a.ts", 0),
+      note("src/a.ts", 3, { endLine: 2 }),
+      note("src/a.ts", 1, { level: "error" }),
+      note("src/a.ts", 1, { message: "" }),
+      note("src/a.ts", 1, { message: "m".repeat(65_536) }),
+      note("src/a.ts", 1, { title: "t".repeat(256) }),
+      note("src/a.ts", 1, { rawDetails: "r".repeat(65_536) }),
+      note("src/a.ts", 1, { startColumn: 1.5 }),
+      "not an object",
+    ])
+      expect(
+        (
+          await post(stub, "/ci/checks", {
+            name: "lint",
+            headOid: HEAD,
+            output: output([note("src/ok.ts", 1), bad]),
+          })
+        ).status,
+        JSON.stringify(bad).slice(0, 80),
+      ).toBe(422);
+    expect(
+      (
+        await post(stub, "/ci/checks", {
+          name: "lint",
+          headOid: HEAD,
+          output: output("not a list"),
+        })
+      ).status,
+    ).toBe(422);
+    // Nothing of a refused write is stored: no check run was made.
+    const page = await (
+      await stub.fetch("https://repo/ci/commits/" + HEAD + "/checks")
+    ).json<Repo.Page<Ci.CheckVal>>();
+    expect(page.items).toEqual([]);
+  });
+
+  it("stores a write's annotations and appends an update's, both read back", async () => {
+    const stub = await fresh("ci-annotations-append");
+    const made = await post(stub, "/ci/checks", {
+      name: "lint",
+      headOid: HEAD,
+      status: "in_progress",
+      output: output([
+        note("./src/b.ts", 7, { startColumn: 9, endColumn: 3, title: "t" }),
+        note("/src/a.ts", 2, { endLine: 4, startColumn: 1, endColumn: 2 }),
+      ]),
+    });
+    expect(made.status).toBe(201);
+    const check = await made.json<Ci.CheckVal>();
+    expect(check.output).toMatchObject({
+      annotations: 2,
+      annotationsDropped: 0,
+    });
+    const updated = await post(
+      stub,
+      "/ci/checks/" + String(check.checkId),
+      {
+        conclusion: "failure",
+        output: output([note("src/a.ts", 1, { level: "failure" })]),
+      },
+      "PATCH",
+    );
+    expect(updated.status).toBe(200);
+    expect((await updated.json<Ci.CheckVal>()).output).toMatchObject({
+      annotations: 3,
+      annotationsDropped: 0,
+    });
+    // Another check run's, at another commit, isn't this commit's.
+    await post(stub, "/ci/checks", {
+      name: "lint",
+      headOid: OTHER_HEAD,
+      output: output([note("src/a.ts", 1)]),
+    });
+    // The check run's, as made, paged by cursor.
+    const first = await (
+      await stub.fetch(
+        "https://repo/ci/checks/" +
+          String(check.checkId) +
+          "/annotations?limit=2",
+      )
+    ).json<Ci.CheckAnnotations>();
+    expect(first).toMatchObject({ headOid: HEAD, total: 3, dropped: 0 });
+    expect(
+      first.items.map((a) => [a.path, a.startLine, a.startColumn, a.endColumn]),
+    ).toEqual([
+      // The leading ./ and / gone; columns swapped on one line, dropped across lines.
+      ["src/b.ts", 7, 3, 9],
+      ["src/a.ts", 2, null, null],
+    ]);
+    expect(first.items[0]).toMatchObject({
+      checkId: check.checkId,
+      level: "warning",
+      title: "t",
+      message: "unused variable",
+      rawDetails: null,
+    });
+    expect(first.next).not.toBeNull();
+    const second = await (
+      await stub.fetch(
+        "https://repo/ci/checks/" +
+          String(check.checkId) +
+          "/annotations?limit=2&cursor=" +
+          String(first.next),
+      )
+    ).json<Ci.CheckAnnotations>();
+    expect(second.items.map((a) => [a.path, a.level])).toEqual([
+      ["src/a.ts", "failure"],
+    ]);
+    expect(second.next).toBeNull();
+    // The commit's, by path and line, with the check run each is from; one file's with `path`.
+    const all = await (
+      await stub.fetch("https://repo/ci/commits/" + HEAD + "/annotations")
+    ).json<Ci.CommitAnnotations>();
+    expect(all).toMatchObject({ oid: HEAD, total: 3, dropped: 0 });
+    expect(all.items.map((a) => [a.path, a.startLine])).toEqual([
+      ["src/a.ts", 1],
+      ["src/a.ts", 2],
+      ["src/b.ts", 7],
+    ]);
+    expect(all.items[0]).toMatchObject({
+      checkId: check.checkId,
+      checkName: "lint",
+      kind: "check",
+      runId: null,
+      conclusion: "failure",
+    });
+    const one = await (
+      await stub.fetch(
+        "https://repo/ci/commits/" + HEAD + "/annotations?path=./src/b.ts",
+      )
+    ).json<Ci.CommitAnnotations>();
+    expect(one.items.map((a) => [a.path, a.startLine])).toEqual([
+      ["src/b.ts", 7],
+    ]);
+    // A rerun at the name is what counts: the older run's annotations aren't the commit's.
+    await post(stub, "/ci/checks", {
+      name: "lint",
+      headOid: HEAD,
+      conclusion: "success",
+    });
+    const rerun = await (
+      await stub.fetch("https://repo/ci/commits/" + HEAD + "/annotations")
+    ).json<Ci.CommitAnnotations>();
+    expect(rerun).toEqual({ oid: HEAD, items: [], total: 0, dropped: 0 });
+    expect(
+      (await stub.fetch("https://repo/ci/checks/999/annotations")).status,
+    ).toBe(404);
+  });
+
+  it("stores MAX_PER_CHECK a check run and counts the rest as dropped", async () => {
+    const stub = await fresh("ci-annotations-cap");
+    const check = await (
+      await post(stub, "/ci/checks", { name: "lint", headOid: HEAD })
+    ).json<Ci.CheckVal>();
+    // Near the cap, with SQL: three short of it.
+    const near = CiSql.MAX_PER_CHECK - 3;
+    await runInDurableObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        sql.exec(
+          "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) " +
+            "INSERT INTO ci_annotations (check_id, path, start_line, end_line, level, message) " +
+            "SELECT ?, 'src/z.ts', i, i, 'notice', 'm' FROM n",
+          near,
+          check.checkId,
+        );
+        sql.exec(
+          "UPDATE ci_checks SET annotations = ? WHERE check_id = ?",
+          near,
+          check.checkId,
+        );
+      },
+    );
+    const five = Array.from({ length: 5 }, (_, i) => note("src/a.ts", i + 1));
+    const r = await post(
+      stub,
+      "/ci/checks/" + String(check.checkId),
+      { output: output(five) },
+      "PATCH",
+    );
+    expect(r.status).toBe(200);
+    expect((await r.json<Ci.CheckVal>()).output).toMatchObject({
+      annotations: CiSql.MAX_PER_CHECK,
+      annotationsDropped: 2,
+    });
+    // Past the cap, every one is counted and none stored.
+    const again = await post(
+      stub,
+      "/ci/checks/" + String(check.checkId),
+      { output: output([note("src/a.ts", 9)]) },
+      "PATCH",
+    );
+    expect((await again.json<Ci.CheckVal>()).output).toMatchObject({
+      annotations: CiSql.MAX_PER_CHECK,
+      annotationsDropped: 3,
+    });
+    await runInDurableObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        const { n } = state.storage.sql
+          .exec<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM ci_annotations WHERE check_id = ?",
+            check.checkId,
+          )
+          .one();
+        expect(n).toBe(CiSql.MAX_PER_CHECK);
+      },
+    );
+    // The commit's read is capped at MAX_FOR_SHA, its counts over everything stored and dropped.
+    const all = await (
+      await stub.fetch("https://repo/ci/commits/" + HEAD + "/annotations")
+    ).json<Ci.CommitAnnotations>();
+    expect(all.items).toHaveLength(CiSql.MAX_FOR_SHA);
+    expect(all).toMatchObject({ total: CiSql.MAX_PER_CHECK, dropped: 3 });
+  });
+
+  it("isn't read by a caller without checks:read", async () => {
+    const stub = await fresh("ci-annotations-private", "private");
+    const check = await (
+      await post(stub, "/ci/checks", {
+        name: "lint",
+        headOid: HEAD,
+        output: output([note("src/a.ts", 1)]),
+      })
+    ).json<Ci.CheckVal>();
+    expect(check.output.annotations).toBe(1);
+    for (const path of [
+      "/ci/checks/" + String(check.checkId) + "/annotations",
+      "/ci/commits/" + HEAD + "/annotations",
+    ]) {
+      expect((await stub.fetch("https://repo" + path)).status).toBe(404);
+      expect(
+        (await stub.fetch("https://repo" + path, { headers: await as(11) }))
+          .status,
+      ).toBe(200);
+    }
   });
 });

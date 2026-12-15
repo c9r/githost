@@ -8,13 +8,6 @@
 // A page whose gaps are all closed goes to design-head for review.
 
 export const GAPS = {
-  "commit-checks": {
-    missing: "a head's check-run annotations on Files changed",
-    meanwhile:
-      "Files changed shows the diff without check annotations (the merge box, the pull list's rows and the merge queue's entries show their checks)",
-    closes:
-      "plat-md: annotations stored with their check run (repo's ci aspect) and read at the pull's head",
-  },
   "code-search": {
     missing: "commit search in one repository (code search is served)",
     meanwhile:
