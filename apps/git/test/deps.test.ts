@@ -1,6 +1,7 @@
 // GitDeps on fake bindings, with Ed25519 keys made for the run: what git asks auth (its verify claim
 // and body), how it reads auth's answers, the service claims it hands repo (opened as repo opens
 // them), and its isolate caches.
+import { addressKey } from "@githost/lib/client-ip";
 import type {
   RateLimit,
   RequestInit,
@@ -108,6 +109,9 @@ function env(auth: DomainStreamStub, limiter?: RateLimit): GitEnv {
       },
     },
     AnonLimiter: limiter ?? {
+      limit: () => Promise.resolve({ success: true }),
+    },
+    CredentialLimiter: limiter ?? {
       limit: () => Promise.resolve({ success: true }),
     },
     SERVICE_KEYS: GIT.ring,
@@ -276,7 +280,7 @@ describe("git's isolate caches and limiter", () => {
     );
     expect(await deps.admitAnonymous("192.0.2.1")).toBe(true);
     expect(await deps.admitAnonymous("192.0.2.1")).toBe(false);
-    expect(keys).toEqual(["192.0.2.1", "192.0.2.1"]);
+    expect(keys).toEqual([addressKey("192.0.2.1"), addressKey("192.0.2.1")]);
   });
 });
 
