@@ -36,6 +36,10 @@ CREATE TABLE Session (
   goalVersion INTEGER NOT NULL,
   -- Who asked it to end (stop, renew); null when its runner ended it, or it hasn't.
   endedBy INTEGER,
+  -- Who last woke it and when ("Woken by …"): the author a wake was judged for, or whoever woke
+  -- it by hand; null until something does.
+  wokenBy INTEGER,
+  wokenAt INTEGER,
   -- JSON, the runner's kept work at its end (lib's Inbound.KeptWork[]).
   kept TEXT,
   -- The RunnerQueue outbox seq of the last move applied: a move at or below it changes nothing.

@@ -572,6 +572,11 @@ async function enqueueWake(
       ownerId: agent.ownerId,
     },
   );
+  // Queued: the session says who woke it ("Woken by …").
+  const now = Date.now();
+  context.storage.transactionSync(() => {
+    SessionSql.markWoken(context.sql, session, by.id, now);
+  });
 }
 
 /** An asleep session gets a wake (its goal or role set anew); a refusal leaves the change standing. */
@@ -1286,6 +1291,13 @@ async function wakeCheck(
       });
     return { wake: false, why: "running" };
   }
+  // The consumer queues this wake: the session says who it was for ("Woken by …"), the first
+  // author trusted to wake it.
+  const by = others.find((a) => trusted.has(a));
+  if (by !== undefined)
+    context.storage.transactionSync(() => {
+      SessionSql.markWoken(context.sql, live, by, now);
+    });
   return { ...go, ask: null };
 }
 
