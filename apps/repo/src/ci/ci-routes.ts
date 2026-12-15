@@ -170,7 +170,7 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
     accepts: [dispatch],
     subrequests: 3,
     summary:
-      "Reserve a cache entry for {key, version, size}: the Repo reserves it against the plan (with its Tenant's call) and evicts oldest-first past the repository's cap, R2 starts a multipart upload, the Repo records it. 201 {cacheId, scope, uploadId, partSize}; 409 one being written or the run over, 413 past the cap or the plan.",
+      "Reserve a cache entry for {key, version, size}: the Repo reserves it against the plan (with its Tenant's call) and evicts oldest-first past the repository's cap, R2 starts a multipart upload, the Repo records it (on a failure, R2's abort in its place). 201 {cacheId, scope, uploadId, partSize}; 409 one being written or the run over, 413 past the cap or the plan.",
   },
   {
     aspect: "ci",

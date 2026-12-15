@@ -290,6 +290,27 @@ function insertObject(
     sql.exec("DELETE FROM _r_uploads WHERE upload_id = ?", uploadId);
 }
 
+/** The staging's multipart uploads still open, at most `limit`; none when nothing is staged. */
+function selectOpenUploads(
+  sql: SqlStorage,
+  limit: number,
+): { r2Upload: string; key: string }[] {
+  const staged =
+    sql
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = '_r_uploads'",
+      )
+      .one().n > 0;
+  if (!staged) return [];
+  return sql
+    .exec<{ r2_upload: string; key: string }>(
+      "SELECT r2_upload, key FROM _r_uploads ORDER BY upload_id LIMIT ?",
+      limit,
+    )
+    .toArray()
+    .map((r) => ({ r2Upload: r.r2_upload, key: r.key }));
+}
+
 /** The bytes the restore stored in R2: what its commit reserves at the payer. */
 function selectBytes(sql: SqlStorage): number {
   return (
@@ -509,6 +530,7 @@ export {
   restorable,
   select,
   selectBytes,
+  selectOpenUploads,
   selectPeople,
   selectUpload,
 };

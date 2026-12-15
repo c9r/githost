@@ -412,7 +412,7 @@ const ANCHORS: Readonly<Record<string, string>> = {
     "const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(120);",
   "E-63": "receive.listed ?? o.used,",
   "E-79": "const COLLECT_GRACE_MS = 15 * 60_000;",
-  "E-39": "await c.uploads.own(scope.w, key, up.uploadId, scope.exp);",
+  "E-39": "(uploadId) => c.uploads.own(scope.w, key, uploadId, scope.exp),",
   "E-31": 'if ((first !== "packs" && first !== "logs") || route === undefined)',
   "E-32": 'const token = req.headers.get("x-githost-egress");',
   "E-33": "if (!isEgressToken(token)) return forbidden();",

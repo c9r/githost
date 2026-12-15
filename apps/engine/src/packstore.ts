@@ -9,19 +9,20 @@ import type { R2Bucket } from "@cloudflare/workers-types";
 export const PART = 64 << 20;
 
 /**
- * The R2 key of a pack. Temporary fetch packs (`<repo>/fetch-<id>.pack`, written by the engine
- * for one response) live under `tmp/`, where an R2 lifecycle rule expires any a failed
- * response left behind (docs/selfhost/deploy.md).
+ * The R2 key of a pack: `packs/<key>`. An archive the engine builds lives under `tmp/`, a cache
+ * an R2 lifecycle rule expires (docs/selfhost/deploy.md).
  */
 export const packKey = (key: string) =>
-  /\/(fetch|archive)-[^/]*$/.test(key) ? `tmp/${key}` : `packs/${key}`;
+  /\/archive-[^/]*$/.test(key) ? `tmp/${key}` : `packs/${key}`;
 
 /**
- * Pack keys are `<repo>/<id>.pack`. Archives the engine builds (src/code/archive.ts) share the
- * same door: `<repo>/archive-<tree>-<prefix hash>.(tar.gz|zip)`, kept under `tmp/` too.
+ * Pack keys are `<repo>/<id>.pack`. Archives the engine builds (crates/engine/src/code.rs) share
+ * the same door: `<repo>/archive-<tree>-<prefix hash>.(tar.gz|zip)`. A fetch's pack is never
+ * stored: the engine streams it as it writes it, so `<repo>/fetch-….pack` is refused, and no
+ * fetch can leave one behind.
  */
 export const validPackKey = (key: string) =>
-  /^[^/]+\/[A-Za-z0-9-]+\.pack$/.test(key) ||
+  (/^[^/]+\/[A-Za-z0-9-]+\.pack$/.test(key) && !/\/fetch-/.test(key)) ||
   /^[^/]+\/archive-[0-9a-f]{40}-[0-9a-f]{16}\.(tar\.gz|zip)$/.test(key);
 
 /**
