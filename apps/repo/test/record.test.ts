@@ -1921,6 +1921,7 @@ describe("record: the board and decisions under review (plat-actors' review of /
           parent_written: null,
           parent_rel: null,
           parent_top: null,
+          changed_keys: null,
         });
       access.context.storage.transactionSync(() => {
         for (let n = 0; n < Record_.BOARD_SCAN; n += 1) one(n);
@@ -3512,6 +3513,81 @@ describe("record: a parent named from the file or from the top (collab-lead, 202
     expect(out.after).toMatchObject({
       heads: [{ path: "issues/sweep.md", title: "Sweep" }, 0],
       sweepChildren: 2,
+    });
+  });
+});
+
+describe("record: quiet reordering, for watches (the gateway's changed_keys)", () => {
+  it("names the issue files whose last change only reordered them or changed no value, once the pass has read it", async () => {
+    const out = await withCollab(async (plain) => {
+      const file = (
+        name: string,
+        title: string,
+        front: Record<string, string>,
+        oid: string,
+      ) => issue("issues/" + name + ".md", { title, front, oid: oid.repeat(40) });
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(
+              A,
+              index(A, [
+                file("x", "X", { state: "todo", rank: "1" }, "1"),
+                file("y", "Y", { state: "todo", rank: "2" }, "2"),
+                file("z", "Z", { state: "todo" }, "3"),
+                file("s", "S", { state: "todo" }, "4"),
+              ]),
+            ),
+            full(
+              B,
+              index(
+                B,
+                [
+                  // Moved down: the order key alone.
+                  file("x", "X", { state: "todo", rank: "3" }, "5"),
+                  // Retitled, and moved.
+                  file("y", "Why", { state: "todo", rank: "4" }, "6"),
+                  // Reformatted: a new blob, the same values.
+                  file("z", "Z", { state: "todo" }, "7"),
+                  // Moved to another column.
+                  file("s", "S", { state: "doing" }, "8"),
+                ],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+      );
+      const paths = ["issues/x.md", "issues/y.md", "issues/z.md", "issues/s.md", "src/a.ts"];
+      const quiet = (after: string, tip: string | null) => {
+        const q = RecordOps.quietPaths(access.context.sql, after, tip, paths);
+        return q === "unread" ? q : [...q].toSorted();
+      };
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      // Built from scratch: nothing to compare with, so nothing is quiet.
+      const built = quiet(A, A);
+      push(access, A, B, T0 + 1);
+      const waiting = quiet(B, B);
+      const others = RecordOps.quietPaths(access.context.sql, B, B, ["src/a.ts"]);
+      await RecordOps.compute(access, T0 + 1);
+      return {
+        built,
+        waiting,
+        others: [...(others === "unread" ? ["unread"] : others)],
+        read: quiet(B, B),
+        // An older update whose branch's newer tip the pass has read: judged by the file's last change.
+        older: quiet(A, B),
+      };
+    });
+    expect(out).toEqual({
+      built: [],
+      waiting: "unread",
+      others: [],
+      read: ["issues/x.md", "issues/z.md"],
+      older: ["issues/x.md", "issues/z.md"],
     });
   });
 });
