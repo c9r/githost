@@ -9,7 +9,9 @@ import { CODE_OBJECT_ROUTES, CODE_SERVICE_ROUTES } from "./code/code-table.ts";
 import { COMMITS_ROUTES } from "./commits/commits-routes.ts";
 import { GIT_OBJECT_ROUTES, GIT_SERVICE_ROUTES } from "./git/git-table.ts";
 import { ISSUES_ROUTES } from "./issues/issues-routes.ts";
+import { DECISIONS_ROUTES } from "./decisions/decisions-routes.ts";
 import { MERGE_ROUTES } from "./merge/merge-routes.ts";
+import { MERGE_QUEUE_ROUTES } from "./merge-queue/merge-queue-routes.ts";
 import { PULLS_ROUTES } from "./pulls/pulls-routes.ts";
 import { READS_ROUTES } from "./reads/reads-routes.ts";
 import { REPO_ROUTES, REPO_SERVICE_ROUTES } from "./repo/repo-routes.ts";
@@ -26,6 +28,8 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...GIT_OBJECT_ROUTES,
     ...CODE_OBJECT_ROUTES,
     ...MERGE_ROUTES,
+    ...MERGE_QUEUE_ROUTES,
+    ...DECISIONS_ROUTES,
     ...CI_ROUTES,
     ...COMMITS_ROUTES,
   ],

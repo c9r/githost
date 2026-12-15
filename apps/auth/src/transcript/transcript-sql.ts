@@ -1,0 +1,320 @@
+// The transcript aspect's DO SQL (migrations/transcript/0001-initial.sql), at an agent's own
+// object. Ported from the gateway's src/runners/transcripts-sql.ts, keyed by account ids. Every
+// statement reads by a key or an index, or a page; the retention reads join the session aspect's
+// Session row for when a transcript's session ended, and whether the record still keeps it.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import type { Migration } from "@githost/lib/migrate";
+import migration0001 from "../../migrations/transcript/0001-initial.sql";
+import * as Transcript from "./transcript.ts";
+
+/** The transcript aspect's migrations, spread into the Domain's list. Append only. */
+const transcriptMigrations: readonly Migration[] = [
+  { aspect: "transcript", version: 1, name: "initial", sql: migration0001 },
+];
+
+const COLUMNS = "accountId, session, bytes, keptFrom, parts, finalAt, keepDays";
+const PART_COLUMNS = "start, length, objectKey";
+
+function selectTranscript(
+  sql: SqlStorage,
+  ref: Transcript.Ref,
+): Transcript.Val | undefined {
+  return sql
+    .exec<Transcript.Val>(
+      "SELECT " +
+        COLUMNS +
+        " FROM Transcript WHERE accountId = ? AND session = ?",
+      ref.accountId,
+      ref.session,
+    )
+    .toArray()[0];
+}
+
+/** A key to delete from R2 once `after` passes. */
+function markGone(
+  sql: SqlStorage,
+  accountId: number,
+  objectKey: string,
+  after: number,
+): void {
+  sql
+    .exec(
+      "INSERT INTO TranscriptGone (accountId, objectKey, after) VALUES (?, ?, ?) " +
+        "ON CONFLICT (accountId, objectKey) DO NOTHING RETURNING objectKey",
+      accountId,
+      objectKey,
+      after,
+    )
+    .toArray();
+}
+
+/**
+ * Record an append whose bytes are in R2 (none for an empty closing one), checked first by the
+ * caller in this transaction. Past MAX_BYTES kept, the oldest parts go (DROP_PER_APPEND at most):
+ * how many did.
+ */
+function appendPart(
+  sql: SqlStorage,
+  ref: Transcript.Ref,
+  part: Transcript.Part,
+  final: boolean,
+  now: number,
+): number {
+  if (part.length > 0)
+    sql
+      .exec(
+        "INSERT INTO TranscriptPart (accountId, session, " +
+          PART_COLUMNS +
+          ") VALUES (?, ?, ?, ?, ?) RETURNING start",
+        ref.accountId,
+        ref.session,
+        part.start,
+        part.length,
+        part.objectKey,
+      )
+      .toArray();
+  const t = sql
+    .exec<Transcript.Val>(
+      "INSERT INTO Transcript (" +
+        COLUMNS +
+        ") VALUES (?, ?, ?, 0, ?, ?, NULL) ON CONFLICT (accountId, session) DO UPDATE SET " +
+        "bytes = bytes + excluded.bytes, parts = parts + excluded.parts, finalAt = excluded.finalAt " +
+        "RETURNING " +
+        COLUMNS,
+      ref.accountId,
+      ref.session,
+      part.length,
+      part.length > 0 ? 1 : 0,
+      final ? now : null,
+    )
+    .one();
+  // Keep the newest MAX_BYTES: the oldest parts go, their keys to the gone list.
+  const end = t.bytes;
+  let keptFrom = t.keptFrom;
+  let dropped = 0;
+  for (const p of sql
+    .exec<Transcript.Part>(
+      "SELECT " +
+        PART_COLUMNS +
+        " FROM TranscriptPart WHERE accountId = ? AND session = ? ORDER BY start LIMIT ?",
+      ref.accountId,
+      ref.session,
+      Transcript.DROP_PER_APPEND,
+    )
+    .toArray()) {
+    if (end - keptFrom <= Transcript.MAX_BYTES) break;
+    markGone(sql, ref.accountId, p.objectKey, now + Transcript.GONE_GRACE_MS);
+    sql
+      .exec(
+        "DELETE FROM TranscriptPart WHERE accountId = ? AND session = ? AND start = ? RETURNING start",
+        ref.accountId,
+        ref.session,
+        p.start,
+      )
+      .toArray();
+    keptFrom = p.start + p.length;
+    dropped++;
+  }
+  if (dropped > 0)
+    sql
+      .exec(
+        "UPDATE Transcript SET keptFrom = ?, parts = parts - ? WHERE accountId = ? AND session = ? " +
+          "RETURNING session",
+        keptFrom,
+        dropped,
+        ref.accountId,
+        ref.session,
+      )
+      .toArray();
+  return dropped;
+}
+
+/** The part holding byte `from`, or the first after it; undefined past the end. */
+function selectPartAt(
+  sql: SqlStorage,
+  ref: Transcript.Ref,
+  from: number,
+): Transcript.Part | undefined {
+  return sql
+    .exec<Transcript.Part>(
+      "SELECT " +
+        PART_COLUMNS +
+        " FROM TranscriptPart WHERE accountId = ? AND session = ? AND start + length > ? " +
+        "ORDER BY start LIMIT 1",
+      ref.accountId,
+      ref.session,
+      from,
+    )
+    .toArray()[0];
+}
+
+/** A transcript let go: its parts' keys to the gone list, its rows deleted. */
+function dropTranscript(
+  sql: SqlStorage,
+  ref: Transcript.Ref,
+  after: number,
+): void {
+  sql
+    .exec(
+      "INSERT INTO TranscriptGone (accountId, objectKey, after) SELECT accountId, objectKey, ? " +
+        "FROM TranscriptPart WHERE accountId = ? AND session = ? " +
+        "ON CONFLICT (accountId, objectKey) DO NOTHING RETURNING objectKey",
+      after,
+      ref.accountId,
+      ref.session,
+    )
+    .toArray();
+  sql
+    .exec(
+      "DELETE FROM TranscriptPart WHERE accountId = ? AND session = ? RETURNING start",
+      ref.accountId,
+      ref.session,
+    )
+    .toArray();
+  sql
+    .exec(
+      "DELETE FROM Transcript WHERE accountId = ? AND session = ? RETURNING session",
+      ref.accountId,
+      ref.session,
+    )
+    .toArray();
+}
+
+const EXPIRES =
+  "s.endedAt + coalesce(t.keepDays, " +
+  String(Transcript.TRANSCRIPT_DAYS) +
+  ") * " +
+  String(Transcript.DAY_MS);
+
+/**
+ * Transcripts to let go now: their session's record is gone (pruned past KEEP_SESSIONS), or it
+ * ended their days ago. A page.
+ */
+function selectDue(
+  sql: SqlStorage,
+  accountId: number,
+  now: number,
+  limit: number,
+): string[] {
+  return sql
+    .exec<{ session: string }>(
+      "SELECT t.session FROM Transcript t LEFT JOIN Session s ON s.accountId = t.accountId " +
+        "AND s.id = t.session WHERE t.accountId = ? AND (s.id IS NULL OR (s.endedAt IS NOT NULL AND " +
+        EXPIRES +
+        " <= ?)) LIMIT ?",
+      accountId,
+      now,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.session);
+}
+
+/** When the next transcript falls due to go, by its session's end; null when none will. */
+function nextExpiry(sql: SqlStorage, accountId: number): number | null {
+  return sql
+    .exec<{ at: number | null }>(
+      "SELECT min(CASE WHEN s.id IS NULL THEN 0 ELSE " +
+        EXPIRES +
+        " END) AS at FROM Transcript t LEFT JOIN Session s ON s.accountId = t.accountId " +
+        "AND s.id = t.session WHERE t.accountId = ? AND (s.id IS NULL OR s.endedAt IS NOT NULL)",
+      accountId,
+    )
+    .one().at;
+}
+
+/** Gone keys past their grace: a page. */
+function selectGoneDue(
+  sql: SqlStorage,
+  accountId: number,
+  now: number,
+  limit: number,
+): string[] {
+  return sql
+    .exec<{ objectKey: string }>(
+      "SELECT objectKey FROM TranscriptGone WHERE accountId = ? AND after <= ? ORDER BY after LIMIT ?",
+      accountId,
+      now,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.objectKey);
+}
+
+/** Gone keys, deleted from R2: off the list. */
+function deleteGone(
+  sql: SqlStorage,
+  accountId: number,
+  keys: readonly string[],
+): void {
+  if (keys.length === 0) return;
+  sql
+    .exec(
+      "DELETE FROM TranscriptGone WHERE accountId = ? AND objectKey IN (SELECT value FROM json_each(?)) " +
+        "RETURNING objectKey",
+      accountId,
+      JSON.stringify(keys),
+    )
+    .toArray();
+}
+
+/** When the next gone key's grace ends; null when there are none. */
+function nextGone(sql: SqlStorage, accountId: number): number | null {
+  return sql
+    .exec<{ at: number | null }>(
+      "SELECT min(after) AS at FROM TranscriptGone WHERE accountId = ?",
+      accountId,
+    )
+    .one().at;
+}
+
+function selectRetention(
+  sql: SqlStorage,
+  accountId: number,
+): Transcript.Retention | undefined {
+  return sql
+    .exec<Transcript.Retention>(
+      "SELECT accountId, dueAt, generation FROM TranscriptRetention WHERE accountId = ?",
+      accountId,
+    )
+    .toArray()[0];
+}
+
+function upsertRetention(sql: SqlStorage, mark: Transcript.Retention): void {
+  sql
+    .exec(
+      "INSERT INTO TranscriptRetention (accountId, dueAt, generation) VALUES (?, ?, ?) " +
+        "ON CONFLICT (accountId) DO UPDATE SET dueAt = excluded.dueAt, generation = excluded.generation " +
+        "RETURNING accountId",
+      mark.accountId,
+      mark.dueAt,
+      mark.generation,
+    )
+    .toArray();
+}
+
+function deleteRetention(sql: SqlStorage, accountId: number): void {
+  sql
+    .exec(
+      "DELETE FROM TranscriptRetention WHERE accountId = ? RETURNING accountId",
+      accountId,
+    )
+    .toArray();
+}
+
+export {
+  transcriptMigrations as migrations,
+  appendPart,
+  deleteGone,
+  deleteRetention,
+  dropTranscript,
+  markGone,
+  nextExpiry,
+  nextGone,
+  selectDue,
+  selectGoneDue,
+  selectPartAt,
+  selectRetention,
+  selectTranscript as select,
+  upsertRetention,
+};

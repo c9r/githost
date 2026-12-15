@@ -57,6 +57,11 @@ function entry(
     ownerLogin: r.ownerLogin,
     visibility: r.visibility,
     createdAt: r.createdAt,
+    description: r.description,
+    defaultBranch: r.defaultBranch,
+    parentId: r.parentId,
+    updatedAt: r.updatedAt,
+    pushedAt: r.pushedAt === 0 ? null : r.pushedAt,
     role: reader.kind === "account" ? ReachSql.roleAt(r.rank) : null,
   };
 }
@@ -79,7 +84,7 @@ function cursorOf(
   direction: Directory.Direction,
   r: DirectorySql.ListedRow,
 ): string {
-  const key = sort === "name" ? r.nameLc : String(r.createdAt);
+  const key = sort === "name" ? r.nameLc : String(timeKey(sort, r));
   return sort + "." + direction + "." + String(r.repoId) + "." + key;
 }
 
@@ -103,7 +108,22 @@ function keysetOf(
 /** GitHub's defaults: by name ascending, newest first. */
 const DEFAULT_DIRECTION: Readonly<
   Record<Directory.RepoSort, Directory.Direction>
-> = { name: "asc", created: "desc" };
+> = { name: "asc", created: "desc", updated: "desc", pushed: "desc" };
+
+/** A time sort's key on a row. */
+function timeKey(
+  sort: Exclude<Directory.RepoSort, "name">,
+  r: DirectorySql.ListedRow,
+): number {
+  switch (sort) {
+    case "created":
+      return r.createdAt;
+    case "updated":
+      return r.updatedAt;
+    case "pushed":
+      return r.pushedAt;
+  }
+}
 
 /**
  * `GET /directory/repos`: the reader's repositories in the list's order, a page of at most `limit`,
@@ -142,7 +162,7 @@ function listRepos(
     if (rows.length < MAX_LIST_REPOS && repos.length < q.limit)
       return { repos, next: null };
     after = {
-      key: q.sort === "name" ? last.nameLc : last.createdAt,
+      key: q.sort === "name" ? last.nameLc : timeKey(q.sort, last),
       repoId: last.repoId,
     };
   }

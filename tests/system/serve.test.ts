@@ -74,7 +74,13 @@ void describe("serve:system", () => {
       },
     );
     strictEqual(repo.status, 201, await repo.clone().text());
-    await repo.text();
+    const created: unknown = await repo.json();
+    const url =
+      typeof created === "object" && created !== null
+        ? String(Reflect.get(created, "url"))
+        : "";
+    // The clone url reaches this serve, not config's default local origin.
+    strictEqual(new URL(url).origin, `http://127.0.0.1:${String(port)}`, url);
     serve.kill("SIGTERM");
     strictEqual(await exited, 143);
     ok(state !== undefined && !existsSync(state), "its state is removed");

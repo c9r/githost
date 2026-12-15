@@ -58,14 +58,15 @@ export const resources: ResourcesOf = (mode) => ({
   queues: {
     producers: [],
     consumers: [
-      // Wakes are worth nothing late: no dead letters.
+      // A failed wake is retried after 2, 10, then 30 s (src/session/session-queue.ts), then
+      // dead-lettered to githost-dead, which logs it; notify's producer re-wakes while nothing takes.
       consumer(
         mode,
         "githost-wake",
         batch("githost-wake"),
         batch("githost-wake"),
         3,
-        undefined,
+        DEAD,
       ),
       consumer(
         mode,
@@ -98,6 +99,9 @@ export const resources: ResourcesOf = (mode) => ({
   vars: {
     ...VERIFY_VARS,
     PUBLIC_ORIGIN: LOCAL_ORIGIN,
+    // mcp's origin: connector tokens are for exactly `<MCP_ORIGIN>/mcp`, the resource mcp serves.
+    // In an instance it is mcp's host, set for auth and mcp alike (config/worker-config.ts).
+    MCP_ORIGIN: LOCAL_ORIGIN,
     AUTH_GITHUB_URL: "",
     AUTH_GITHUB_API_URL: "",
     AUTH_OIDC_ISSUER: "",

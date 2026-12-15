@@ -241,6 +241,20 @@ async function tenantTeamsWhich(
   ).json<Reach.TeamsWhichAnswer>();
 }
 
+/**
+ * `POST /reach/teams/expand` (repo `teams`): each named team's members now, ≤100 a team with
+ * `truncated` past it, for ≤16 slugs in one call. 422 `too-many-slugs`.
+ */
+async function expandTenantTeams(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Reach.TeamsExpandBody,
+): Promise<Reach.TeamsExpandAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/reach/teams/expand", body)
+  ).json<Reach.TeamsExpandAnswer>();
+}
+
 /** `GET /reach/members` (a principal inside): with `role`, only owners or only members. */
 async function listTenantMembers(
   access: Tenant.DomainAccess,
@@ -782,6 +796,7 @@ export {
   tenantGrant as grant,
   tenantMembersWhich as membersWhich,
   tenantTeamsWhich as teamsWhich,
+  expandTenantTeams as expandTeams,
   tenantPeople as people,
   tenantReposByName as reposByName,
   tenantReviews as reviews,

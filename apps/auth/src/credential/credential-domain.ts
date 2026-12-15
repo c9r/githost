@@ -26,7 +26,7 @@ async function postVerify(
   request: Request,
 ): Promise<Response> {
   const credential = credentialOf(access);
-  const body = CredentialOps.parseVerifyBody(
+  const body = CredentialOps.parseAccountVerifyBody(
     await AccountOps.readJson(request),
   );
   return AccountOps.json(
@@ -107,7 +107,10 @@ async function postTokens(
   const { caller } = access;
   const issued =
     caller.kind === "claims" && caller.opened.claims.kind === "service";
-  if (!issued) await AccountOps.requireSelfOwnerOrAdmin(access);
+  if (!issued) {
+    AccountOps.requireNotSession(access);
+    await AccountOps.requireSelfOwnerOrAdmin(access);
+  }
   const now = Date.now();
   const body = CredentialOps.parseTokenBody(
     await AccountOps.readJson(request),
@@ -124,6 +127,7 @@ async function deleteToken(
   access: Account.ContextAccess,
   tokenId: string,
 ): Promise<Response> {
+  AccountOps.requireNotSession(access);
   await AccountOps.requireSelfOwnerOrAdmin(access);
   if (CredentialOps.revokeToken(access.context, tokenId, Date.now()))
     await AgentsOps.deliverGrantChange(access, "The token is revoked");
@@ -140,6 +144,7 @@ async function postTokenRotate(
   access: Account.ContextAccess,
   tokenId: string,
 ): Promise<Response> {
+  AccountOps.requireNotSession(access);
   await AccountOps.requireSelfOwnerOrAdmin(access);
   const { rotated, bumped } = await CredentialOps.rotateToken(
     access.context,

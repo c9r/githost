@@ -4,12 +4,19 @@ import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/merge/0001-merge.sql";
+import migration0002 from "../../migrations/merge/0002-auto-merge-decision.sql";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Merge from "./merge.ts";
 
 const mergeMigrations: readonly Migration[] = [
   { aspect: "merge", version: 1, name: "merge", sql: migration0001 },
+  {
+    aspect: "merge",
+    version: 2,
+    name: "auto-merge-decision",
+    sql: migration0002,
+  },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -182,7 +189,7 @@ function putAutoMerge(
       "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (number) DO UPDATE SET method = excluded.method, " +
       "commit_title = excluded.commit_title, commit_message = excluded.commit_message, " +
       "enabled_by_id = excluded.enabled_by_id, enabled_by_owner_id = excluded.enabled_by_owner_id, " +
-      "enabled_at = excluded.enabled_at",
+      "enabled_at = excluded.enabled_at, decision = NULL",
     number,
     auto.method,
     auto.commitTitle,
@@ -190,6 +197,34 @@ function putAutoMerge(
     auto.enabledBy.accountId,
     auto.enabledBy.ownerId,
     at,
+  );
+}
+
+/** The merge decision that turned pull `number`'s auto-merge on, or null (on directly, or off). */
+function selectAutoMergeDecision(
+  sql: SqlStorage,
+  number: number,
+): number | null {
+  return (
+    sql
+      .exec<{ decision: number | null }>(
+        "SELECT decision FROM auto_merge WHERE number = ?",
+        number,
+      )
+      .toArray()[0]?.decision ?? null
+  );
+}
+
+/** Link pull `number`'s auto-merge to the merge decision that turned it on. */
+function setAutoMergeDecision(
+  sql: SqlStorage,
+  number: number,
+  decision: number,
+): void {
+  sql.exec(
+    "UPDATE auto_merge SET decision = ? WHERE number = ?",
+    decision,
+    number,
   );
 }
 
@@ -323,6 +358,8 @@ export {
   putAutoMerge,
   deleteAutoMerge,
   selectAutoMergeAtHead,
+  selectAutoMergeDecision,
+  setAutoMergeDecision,
   putOpen,
   deleteOpen,
   selectOpenPage,

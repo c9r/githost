@@ -23,7 +23,17 @@ import {
   engineProxyKey,
   mintEgress,
 } from "./egress-auth.ts";
-import type { Purpose, ReceiveHead, UploadPackHead } from "./engine.ts";
+import type {
+  Job,
+  JobAccepted,
+  PackJobReport,
+  Purpose,
+  ReceiveHead,
+  RepackResult,
+  RewriteResult,
+  ScanResult,
+  UploadPackHead,
+} from "./engine.ts";
 import {
   BYTES,
   classFor,
@@ -42,6 +52,7 @@ import {
   withLimit,
 } from "./engine-size.ts";
 import { commandList, nativeHead } from "./framing.ts";
+import { packKey, readWhole, validPackKey } from "./packstore.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
 
 /** Where the engine listens inside the container (Dockerfile: --listen 0.0.0.0:8080). */
@@ -124,12 +135,94 @@ export async function readFramed(
   return { head, rest: body };
 }
 
+/** repo's pack_jobs ids: a UUID, or anything as plain. */
+const JOB_ID = /^[A-Za-z0-9-]{1,64}$/;
+
+const strings = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((s) => typeof s === "string");
+const OID = /^[0-9a-f]{40}$/;
+
+/**
+ * The job, checked against the grant: a repack merges only live packs (its scope's keys); a
+ * rewrite copies one of them; each writes a new key under the repository's prefix.
+ */
+function jobOf(raw: unknown, v: Verified): Job {
+  const bad = (message: string): never => {
+    throw new HttpError({ status: 400, message });
+  };
+  if (typeof raw !== "object" || raw === null) return bad("No job");
+  const get = (k: string): unknown => Reflect.get(raw, k);
+  const kind = get("kind");
+  const live = new Set(v.scope.keys);
+  const newKey = (): string => {
+    const key = get("key");
+    if (
+      typeof key !== "string" ||
+      !validPackKey(key) ||
+      !key.startsWith(`${v.claim.repo}/`) ||
+      live.has(key)
+    )
+      return bad("The job's key isn't a new pack of this repository");
+    return key;
+  };
+  const roots = (): string[] => {
+    const r = get("roots");
+    return strings(r) && r.every((o) => OID.test(o))
+      ? r
+      : bad("roots must be object ids");
+  };
+  switch (kind) {
+    case "repack": {
+      const merge = get("merge");
+      if (
+        !strings(merge) ||
+        merge.length < 2 ||
+        !merge.every((k) => live.has(k))
+      )
+        return bad("A repack merges two or more live packs");
+      return { kind, merge, key: newKey() };
+    }
+    case "scan":
+      return { kind, roots: roots() };
+    case "rewrite": {
+      const pack = get("pack");
+      if (typeof pack !== "string" || !live.has(pack))
+        return bad("A rewrite copies a live pack");
+      return { kind, pack, roots: roots(), key: newKey() };
+    }
+    default:
+      return bad("kind must be repack, scan or rewrite");
+  }
+}
+
+/** The engine's answer as the report's: its JSON, which repo reads by kind (engine.ts). */
+function jobResult(kind: Job["kind"], value: unknown): PackJobReport["result"] {
+  // The engine's own JSON for each job (main.rs repack, reclaim.rs scan and rewrite), as typed.
+  switch (kind) {
+    case "repack":
+      return { ok: true, kind, value: value as RepackResult };
+    case "scan":
+      return { ok: true, kind, value: value as ScanResult };
+    case "rewrite":
+      return { ok: true, kind, value: value as RewriteResult };
+  }
+}
+
+function errorOf(value: unknown, status: number): string {
+  const e: unknown =
+    typeof value === "object" && value !== null
+      ? Reflect.get(value, "error")
+      : undefined;
+  return typeof e === "string" ? e : `the engine answered ${String(status)}`;
+}
+
 /** A route's purposes: what a grant must be for to make the call. */
 const PURPOSES: Readonly<Record<string, readonly Purpose[]>> = {
   "receive-pack": ["push"],
   "upload-pack": ["fetch"],
   code: ["code", "fetch", "push", "job"],
   warm: ["fetch", "push", "code"],
+  jobs: ["job"],
 };
 
 export class EngineDomain extends DurableObject<EngineEnv> {
@@ -166,6 +259,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         if (action === undefined || action === "")
           throw new HttpError({ status: 404, message: "No action" });
         return this.code(action, await req.json(), keys);
+      case "jobs":
+        return this.startJob(await req.json(), keys);
       case "warm": {
         const v = await this.verified(await req.json(), keys, "warm");
         return this.native(v, "warm", new Headers(), null);
@@ -209,8 +304,18 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       typeof body === "object" && body !== null
         ? Reflect.get(body, "params")
         : undefined;
-    const own =
+    const own: Record<string, unknown> =
       typeof params === "object" && params !== null ? { ...params } : {};
+    if (action === "archive") return this.archive(v, own);
+    return this.codeCall(v, action, own);
+  }
+
+  /** The Container's code action, with the packs and the egress grants added. */
+  private async codeCall(
+    v: Verified,
+    action: string,
+    own: Record<string, unknown>,
+  ): Promise<Response> {
     const egress = await this.egressFor(v);
     const payload = JSON.stringify({
       ...own,
@@ -226,6 +331,136 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       headers,
       payload,
     );
+  }
+
+  /**
+   * POST /code/archive {commit, format, prefix, head?}: the Container builds the archive into R2
+   * under `tmp/` (or names the one it built for this tree and prefix), and this streams it back,
+   * with its length (the gateway's archive.ts). Its object gone (tmp/ expired), it is built once
+   * more (`force`). With `head`, only its size: no body. At most 2 Container calls and 3 R2 calls
+   * (a head each, and the get).
+   */
+  private async archive(
+    v: Verified,
+    own: Record<string, unknown>,
+  ): Promise<Response> {
+    const { head, ...params } = own;
+    const commit = params.commit;
+    const format = params.format;
+    for (const force of [false, true]) {
+      const built = await this.codeCall(v, "archive", { ...params, force });
+      if (!built.ok) return built;
+      const a: unknown = await built.json();
+      const key: unknown =
+        typeof a === "object" && a !== null ? Reflect.get(a, "key") : undefined;
+      if (
+        typeof key !== "string" ||
+        !validPackKey(key) ||
+        key.slice(0, key.indexOf("/")) !== v.claim.repo
+      )
+        throw new HttpError({
+          status: 502,
+          message: "The engine named no archive of this repository",
+        });
+      const obj = await this.env.packs.head(packKey(key));
+      if (obj === null) continue;
+      const headers = new Headers({
+        "content-type":
+          format === "zip" ? "application/zip" : "application/x-gzip",
+        "x-githost-size": String(obj.size),
+        "x-githost-oid": typeof commit === "string" ? commit : "",
+        etag: `"${key.slice(key.lastIndexOf("/") + 1)}"`,
+      });
+      if (head === true) return new Response(null, { headers });
+      // Read in 1 MiB steps (packstore.ts readWhole): R2 bodies arrive in small chunks, and each
+      // would cross every later hop on its own (#104). The length is kept.
+      const { readable, writable } = new FixedLengthStream(obj.size);
+      void readWhole(this.env.packs, key)
+        .pipeTo(writable)
+        .catch(() => undefined);
+      return new Response(readable, { headers });
+    }
+    return Response.json({ error: "archive unavailable" }, { status: 503 });
+  }
+
+  /**
+   * POST /jobs (JobRequest): a repack, scan or rewrite, accepted at once (202) and run against the
+   * Container's own route (main.rs repack, reclaim.rs scan and rewrite) as a call in flight, so
+   * the Container stays up and a stop waits for it. Its end, success or failure, goes to repo as a
+   * PackJobReport on githost-pack-jobs. A job lost with this object (a deploy, a restart) sends
+   * nothing; repo's deadline refuses it. A job grant that writes its own repository only.
+   */
+  private async startJob(body: unknown, keys: IssuerKeys): Promise<Response> {
+    const v = await this.verified(body, keys, "jobs");
+    if (v.claim.write !== v.claim.repo)
+      throw new HttpError({
+        status: 403,
+        type: "grant-purpose",
+        message: "A job writes only under its repository's prefix",
+      });
+    const r: unknown = body;
+    const jobId: unknown =
+      typeof r === "object" && r !== null
+        ? Reflect.get(r, "job_id")
+        : undefined;
+    if (typeof jobId !== "string" || !JOB_ID.test(jobId))
+      throw new HttpError({ status: 400, message: "No job_id" });
+    const job = jobOf(
+      typeof r === "object" && r !== null ? Reflect.get(r, "job") : undefined,
+      v,
+    );
+    const egress = await this.egressFor(v);
+    const headers = new Headers({
+      "content-type": "application/json",
+      "x-githost-egress": egress.token,
+      "x-githost-egress-grants": [...egress.grants]
+        .map(([p, g]) => `${p}:${g}`)
+        .join(","),
+    });
+    for (const [name, field] of [
+      [OBJECTS, "objects"],
+      [BYTES, "bytes"],
+    ] as const) {
+      const n: unknown =
+        typeof r === "object" && r !== null ? Reflect.get(r, field) : undefined;
+      if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0)
+        headers.set(name, String(n));
+    }
+    const { kind, ...rest } = job;
+    const native = JSON.stringify({ ...rest, packs: v.scope.keys });
+    this.ctx.waitUntil(this.runJob(v, jobId, kind, headers, native));
+    // The forget list is retired when the job runs, after this answer: nothing is confirmed yet.
+    return Response.json(
+      { job_id: jobId, forgotten: [] } satisfies JobAccepted,
+      { status: 202 },
+    );
+  }
+
+  /** The job's run, then its report: never a throw (a failure is the report's). */
+  private async runJob(
+    v: Verified,
+    jobId: string,
+    kind: Job["kind"],
+    headers: Headers,
+    body: string,
+  ): Promise<void> {
+    let result: PackJobReport["result"];
+    try {
+      const res = await this.forward(v, `/${kind}`, headers, body);
+      const value: unknown = await res.json();
+      result = res.ok
+        ? jobResult(kind, value)
+        : { ok: false, error: errorOf(value, res.status) };
+    } catch (e) {
+      result = { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+    const report: PackJobReport = {
+      repo: v.claim.repo,
+      job_id: jobId,
+      kind,
+      result,
+    };
+    await this.env.PackJobQueue.send(report);
   }
 
   /** POST /receive-pack: framed (ReceiveHead, then the pack bytes after the command list). */

@@ -14,7 +14,7 @@ const CODE_SERVICE_ROUTES: readonly Route[] = [
     accepts: CODE,
     subrequests: 3,
     summary:
-      "A code read (CodeReadRequest → CodeAnswered | CodeFailed | Refused; a stream's bytes): the directory D1, then RepoDomain /code/:action, which answers a JSON action itself; a blob's bytes come from EngineDomain, piped.",
+      "A code read (CodeReadRequest → CodeAnswered | CodeFailed | Refused; a stream's bytes): the directory D1, then RepoDomain /code/:action, which answers a JSON action itself; a blob's or an archive's bytes come from EngineDomain, piped (an archive's built and read back there).",
   },
 ];
 

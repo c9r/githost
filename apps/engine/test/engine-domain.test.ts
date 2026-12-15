@@ -213,6 +213,33 @@ before(async () => {
         },
       },
       {
+        config: {
+          // repo's side of githost-pack-jobs, as far as the test needs: each report kept by job id.
+          name: "jobs-sink",
+          compatibilityDate: built.config.compatibilityDate,
+          env: { REPORTS: { type: "kv", id: "reports" } },
+          triggers: [
+            { type: "queue", name: "githost-pack-jobs", maxBatchTimeout: 0 },
+          ],
+          manifest: {
+            mainModule: "sink.js",
+            modules: {
+              "sink.js": {
+                type: "esm",
+                contents: `export default {
+                  async queue(batch, env) {
+                    for (const m of batch.messages) {
+                      await env.REPORTS.put(m.body.job_id, JSON.stringify(m.body));
+                      m.ack();
+                    }
+                  },
+                };`,
+              },
+            },
+          },
+        },
+      },
+      {
         ...o,
         dev: {
           unsafeDirectSockets: [
@@ -337,6 +364,41 @@ void describe("EngineDomain", () => {
       ),
       ["README.md"],
     );
+  });
+
+  void it("builds an archive into tmp/ and streams it back, its size alone for head", async () => {
+    const scope: GrantScope = { read: [REPO], keys: [packKey], forget: [] };
+    const call = async (head: boolean): Promise<Response> =>
+      domain(
+        "/code/archive",
+        JSON.stringify({
+          grant: await grant("code", scope),
+          scope,
+          action: "archive",
+          params: {
+            commit: tip,
+            format: "tar.gz",
+            prefix: "acme-r-main/",
+            ...(head ? { head: true } : {}),
+          },
+        }),
+      );
+    const res = await call(false);
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.equal(res.headers.get("content-type"), "application/x-gzip");
+    assert.equal(res.headers.get("x-githost-oid"), tip);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    assert.equal(res.headers.get("x-githost-size"), String(bytes.byteLength));
+    const file = join(tmp, "archive.tar.gz");
+    writeFileSync(file, bytes);
+    assert.equal(
+      execFileSync("tar", ["-tzf", file], { encoding: "utf8" }).trim(),
+      "acme-r-main/README.md",
+    );
+    const sized = await call(true);
+    assert.equal(sized.status, 200);
+    assert.equal(sized.headers.get("x-githost-size"), String(bytes.byteLength));
+    assert.equal((await sized.arrayBuffer()).byteLength, 0);
   });
 
   void it("refuses a call whose grant is for another purpose, or whose scope was changed", async () => {
@@ -484,6 +546,71 @@ void describe("engine clients", () => {
       scope,
       packs: [`${REPO}/other.pack`],
       objects: 1,
+    });
+    assert.equal(refused.status, 403);
+  });
+
+  void it("runs a scan and a repack as jobs, each reported on githost-pack-jobs", async () => {
+    const scope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second],
+      forget: [],
+    };
+    const job = await grant("job", scope, REPO);
+    const reports = await mf.getKVNamespace("REPORTS", "jobs-sink");
+    const report = async (id: string): Promise<Record<string, unknown>> => {
+      for (let i = 0; i < 200; i++) {
+        const got = await reports.get(id, "text");
+        if (got !== null) return record(JSON.parse(got));
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw new Error(`no report for ${id}`);
+    };
+    const scan = await client("startJob", {
+      grant: job,
+      scope,
+      objects: 0,
+      bytes: 0,
+      job_id: "scan-1",
+      job: { kind: "scan", roots: [tip2] },
+    });
+    assert.equal(scan.status, 200, await scan.clone().text());
+    assert.deepEqual(record(await scan.json()), {
+      job_id: "scan-1",
+      forgotten: [],
+    });
+    const scanned = await report("scan-1");
+    assert.equal(scanned.repo, REPO);
+    assert.equal(scanned.kind, "scan");
+    const sr = record(scanned.result);
+    assert.equal(sr.ok, true, JSON.stringify(sr));
+    assert.equal(record(sr.value).missing, 0);
+
+    const merged = `${REPO}/1700000000002-merged.pack`;
+    const repack = await client("startJob", {
+      grant: job,
+      scope,
+      objects: 0,
+      bytes: 0,
+      job_id: "repack-1",
+      job: { kind: "repack", merge: [packKey, second], key: merged },
+    });
+    assert.equal(repack.status, 200, await repack.clone().text());
+    const rr = record((await report("repack-1")).result);
+    assert.equal(rr.ok, true, JSON.stringify(rr));
+    assert.equal(record(rr.value).key, merged);
+    const bucket = await mf.getR2Bucket("packs", "githost-engine");
+    assert.ok((await bucket.head(`packs/${merged}`)) !== null);
+    // Repo would swap it in; here it goes, so the listing test below sees the two packs it made.
+    await bucket.delete(`packs/${merged}`);
+
+    const refused = await client("startJob", {
+      grant: await grant("fetch", scope),
+      scope,
+      objects: 0,
+      bytes: 0,
+      job_id: "nope",
+      job: { kind: "scan", roots: [tip2] },
     });
     assert.equal(refused.status, 403);
   });

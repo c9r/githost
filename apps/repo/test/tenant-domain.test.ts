@@ -2114,3 +2114,207 @@ describe("the fed-views pull, and the reader's signature", () => {
     ).toBe(400);
   });
 });
+
+describe("team mentions, expanded live", () => {
+  beforeEach(buildWorld);
+
+  const t = (): string => tenantName("org");
+  const notify: Caller = {
+    kind: "service",
+    iss: "repo",
+    purpose: "teams",
+    for: null,
+  };
+
+  async function team(slug: string): Promise<string> {
+    const made = await ok(t(), "POST", "/reach/teams", as("person"), {
+      slug,
+      name: slug,
+    });
+    return String(Reflect.get(Object(made), "teamId"));
+  }
+
+  it("answers a team's members as they stand, a member who just joined included", async () => {
+    const core = await team("core");
+    await team("empty");
+    expect(
+      await ok(t(), "POST", "/reach/teams/expand", notify, {
+        slugs: ["core", "empty", "nobody"],
+      }),
+    ).toEqual({
+      teams: [
+        { slug: "core", teamId: Number(core), members: [], truncated: false },
+        {
+          slug: "empty",
+          teamId: Number(core) + 1,
+          members: [],
+          truncated: false,
+        },
+      ],
+    });
+    // Joined, then mentioned at once: the next expansion has them, with nothing to wait for.
+    await ok(
+      t(),
+      "PUT",
+      "/reach/teams/" + core + "/members/" + String(A.member),
+      as("person"),
+    );
+    expect(
+      await ok(t(), "POST", "/reach/teams/expand", notify, { slugs: ["core"] }),
+    ).toEqual({
+      teams: [
+        {
+          slug: "core",
+          teamId: Number(core),
+          members: [A.member],
+          truncated: false,
+        },
+      ],
+    });
+  });
+
+  it("answers at most 100 members a team, truncated, and refuses more than 16 teams", async () => {
+    const big = await team("big");
+    // 101 members, written directly: the routes would take 202 calls to make them.
+    await runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      (_i: unknown, state: DurableObjectState) => {
+        for (let i = 1; i <= 101; i++) {
+          state.storage.sql.exec(
+            "INSERT INTO members (account_id, role) VALUES (?, 'member')",
+            9000 + i,
+          );
+          state.storage.sql.exec(
+            "INSERT INTO team_members (team_id, account_id) VALUES (?, ?)",
+            Number(big),
+            9000 + i,
+          );
+        }
+      },
+    );
+    const answer: unknown = await ok(
+      t(),
+      "POST",
+      "/reach/teams/expand",
+      notify,
+      {
+        slugs: ["big"],
+      },
+    );
+    const teams: unknown = Reflect.get(Object(answer), "teams");
+    if (!Array.isArray(teams)) throw new Error("not an expansion");
+    const only: unknown = teams[0];
+    expect(only).toMatchObject({ slug: "big", truncated: true });
+    expect(Reflect.get(Object(only), "members")).toHaveLength(100);
+    const tooMany = await call(t(), "POST", "/reach/teams/expand", notify, {
+      slugs: Array.from({ length: 17 }, (_, i) => "t" + String(i)),
+    });
+    expect(tooMany.status).toBe(422);
+    // A principal can't ask: it's notify's.
+    expect(
+      (
+        await call(t(), "POST", "/reach/teams/expand", as("person"), {
+          slugs: ["big"],
+        })
+      ).status,
+    ).toBe(401);
+  });
+});
+
+describe("repository facts, and the updated and pushed orders", () => {
+  beforeEach(buildWorld);
+
+  const t = (): string => tenantName("org");
+  const OTHER = 777;
+  const facts = (
+    seq: number,
+    repoId: number,
+    pushedAt: number | null,
+    updatedAt: number,
+  ): Ingest.StreamEvent => ({
+    type: "repo/facts",
+    seq,
+    at: updatedAt,
+    repoId,
+    description: "about " + String(repoId),
+    defaultBranch: "main",
+    parentId: null,
+    updatedAt,
+    pushedAt,
+  });
+
+  /** The names of person's page of the org's repositories, and its next cursor. */
+  async function page(
+    query: string,
+  ): Promise<{ ids: number[]; next: string | null; first: unknown }> {
+    const v: unknown = await ok(
+      t(),
+      "GET",
+      "/directory/repos?" + query,
+      as("person"),
+    );
+    const repos: unknown = Reflect.get(Object(v), "repos");
+    const next: unknown = Reflect.get(Object(v), "next");
+    if (!Array.isArray(repos) || !(next === null || typeof next === "string"))
+      throw new Error("not a list");
+    return {
+      ids: repos.map((r): number => Number(Reflect.get(Object(r), "repoId"))),
+      next,
+      first: repos[0],
+    };
+  }
+
+  it("shows Repo's facts, and pages by pushed and updated, newest first", async () => {
+    await deliver(t(), { kind: "repo", id: OTHER }, [
+      {
+        type: "repo/created",
+        seq: 1,
+        at: 5,
+        repoId: OTHER,
+        name: "atlas",
+        ownerId: A.org,
+        visibility: "private",
+      },
+      facts(2, OTHER, 100, 300),
+    ]);
+    await deliver(t(), { kind: "repo", id: REPOS.orgRepo }, [
+      facts(2, REPOS.orgRepo, 200, 50),
+    ]);
+    const pushed = await page("sort=pushed&limit=1");
+    expect(pushed.ids).toEqual([REPOS.orgRepo]);
+    expect(pushed.first).toMatchObject({
+      description: "about " + String(REPOS.orgRepo),
+      defaultBranch: "main",
+      parentId: null,
+      updatedAt: 50,
+      pushedAt: 200,
+    });
+    expect(pushed.next).not.toBeNull();
+    const rest = await page(
+      "sort=pushed&limit=1&cursor=" + String(pushed.next),
+    );
+    expect(rest.ids).toEqual([OTHER]);
+    expect((await page("sort=updated")).ids).toEqual([OTHER, REPOS.orgRepo]);
+    expect((await page("sort=updated&direction=asc")).ids).toEqual([
+      REPOS.orgRepo,
+      OTHER,
+    ]);
+  });
+
+  it("answers null for a push that hasn't happened, and keeps no facts for a repository it doesn't list", async () => {
+    expect((await page("sort=pushed")).first).toMatchObject({
+      repoId: REPOS.orgRepo,
+      pushedAt: null,
+      description: null,
+      // A new row is as updated as it is created.
+      updatedAt: 0,
+    });
+    expect(
+      await deliver(t(), { kind: "repo", id: REPOS.orgRepo }, [
+        { type: "repo/deleted", seq: 2, at: 1, repoId: REPOS.orgRepo },
+        facts(3, REPOS.orgRepo, 9, 9),
+      ]),
+    ).toEqual({ acked: 3, refused: [] });
+    expect((await page("sort=pushed")).ids).toEqual([]);
+  });
+});

@@ -16,6 +16,8 @@ import {
   MAX_ROLES_ACCOUNTS,
   MAX_ROLES_REPOS,
   MAX_WHICH,
+  MAX_MENTION_TEAMS,
+  MAX_TEAM_MENTION_MEMBERS,
   type BulkAccessBody,
   type GrantAnswer,
   type GrantScope,
@@ -31,6 +33,7 @@ import {
   type Via,
   type RolesAnswer,
   type TeamsWhichAnswer,
+  type TeamsExpandAnswer,
   type WhichAnswer,
 } from "./reach.ts";
 
@@ -223,6 +226,38 @@ function teamsWhich(
       "At most " + String(MAX_WHICH) + " team slugs",
     );
   return { teams: ReachSql.teamsBySlugs(context.sql, slugs) };
+}
+
+/**
+ * `POST /reach/teams/expand`: ≤ MAX_MENTION_TEAMS slugs to each team's members as they stand now,
+ * read live from team_members (never a copy, so a member who just joined is there). An unknown
+ * slug is left out; a team past MAX_TEAM_MENTION_MEMBERS answers its first ones, truncated.
+ */
+function expandTeams(
+  context: Tenant.Context,
+  slugs: readonly string[],
+): TeamsExpandAnswer {
+  if (slugs.length > MAX_MENTION_TEAMS)
+    refuse(
+      422,
+      "too-many-slugs",
+      "At most " + String(MAX_MENTION_TEAMS) + " team slugs",
+    );
+  return {
+    teams: ReachSql.teamsBySlugs(context.sql, slugs).map((t) => {
+      const members = ReachSql.listTeamMembers(
+        context.sql,
+        t.teamId,
+        0,
+        MAX_TEAM_MENTION_MEMBERS + 1,
+      );
+      return {
+        ...t,
+        members: members.slice(0, MAX_TEAM_MENTION_MEMBERS),
+        truncated: members.length > MAX_TEAM_MENTION_MEMBERS,
+      };
+    }),
+  };
 }
 
 // ---- members ----
@@ -658,6 +693,7 @@ export {
   bulkAccess,
   roles,
   teamsWhich,
+  expandTeams,
   INVITATION_MS,
   accept,
   createTeam,

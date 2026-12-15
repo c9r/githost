@@ -41,6 +41,30 @@ export function workerName(role: Role, instance: Instance | undefined): string {
   return instance?.workers?.[role]?.name ?? `githost-${role}`;
 }
 
+/** The var naming mcp's origin: its resource is `<MCP_ORIGIN>/mcp`. */
+export const MCP_ORIGIN = "MCP_ORIGIN";
+
+/**
+ * mcp's origin in an instance, for every Worker that declares MCP_ORIGIN: mcp serves the protected
+ * resource `<origin>/mcp`, and auth grants connector tokens for exactly that resource, so both read
+ * it from one setting, mcp's host. A var can't set it, or the two could name different resources.
+ */
+export function mcpOriginOf(
+  role: Role,
+  instance: Instance | undefined,
+): string {
+  if (instance?.workers?.[role]?.vars?.[MCP_ORIGIN] !== undefined)
+    throw new Error(
+      `${role}: MCP_ORIGIN comes from mcp's host, the one setting auth and mcp share; remove it from ${role}'s vars`,
+    );
+  const host = instance?.workers?.mcp?.host;
+  if (host === undefined)
+    throw new Error(
+      `${role}: MCP_ORIGIN is mcp's host, and the instance gives mcp none`,
+    );
+  return `https://${host}`;
+}
+
 /** A Worker's resources in `mode`: the instance's, resolved by selfhost, or its own. */
 export function resourcesOf(
   role: Role,
@@ -127,6 +151,8 @@ export function workerConfig(
   if (production) {
     for (const [k, v] of Object.entries(instance?.workers?.[role]?.vars ?? {}))
       env[k] = bindings.text(v);
+    if (MCP_ORIGIN in own.vars)
+      env[MCP_ORIGIN] = bindings.text(mcpOriginOf(role, instance));
     for (const s of own.secrets) env[s] = bindings.secret();
   } else {
     // Locally a secret is a var serve fills in; empty, the code refuses at use.
