@@ -141,10 +141,12 @@ function seedDirectory(d1: SqliteD1): void {
       `(${String(DOCS)}, ${String(ORG)}, 'docs', 'docs', 1, 'ready', 1), ` +
       `(${String(KIOSK)}, ${String(MONA)}, 'kiosk', 'kiosk', 1, 'ready', 1), ` +
       `(${String(BLANK)}, ${String(HUBBER)}, 'blank', 'blank', 1, 'ready', 1);` +
-      // Mona's agent in the display index (auth's copy), so a page names it.
-      "INSERT INTO agents (id, owner_id, name, name_lc) VALUES " +
-      `(${String(AGENT)}, ${String(MONA)}, 'helper', 'helper'), ` +
-      `(${String(SCOUT)}, ${String(MONA)}, 'scout', 'scout');` +
+      // Mona's agents in the display index (auth's copy), so a page names them, and a retired one
+      // of hers (display names only).
+      "INSERT INTO agents (id, owner_id, name, name_lc, retired_at) VALUES " +
+      `(${String(AGENT)}, ${String(MONA)}, 'helper', 'helper', NULL), ` +
+      `(${String(SCOUT)}, ${String(MONA)}, 'scout', 'scout', NULL), ` +
+      `(${String(AGENT + 2)}, ${String(MONA)}, 'old', 'old', 1);` +
       "INSERT INTO repo_redirects (owner_id, name_lc, repo_id, at) VALUES " +
       `(${String(HUBBER)}, 'website', ${String(WEB)}, 1);`,
   );
@@ -410,6 +412,7 @@ const repoViews = new Map<number, RepoView>([
       permission: "write",
       empty: false,
       protectedRefs: ["main", "release/*"],
+      openPulls: 0,
     },
   ],
   [
@@ -419,6 +422,7 @@ const repoViews = new Map<number, RepoView>([
       permission: "admin",
       empty: true,
       protectedRefs: [],
+      openPulls: 0,
     },
   ],
 ]);
@@ -437,7 +441,6 @@ export const WATCH_THREAD: Inbox.Thread = {
     repoId: WEB,
     tenantId: HUBBER,
     visibility: "public",
-    ownerType: "User",
   },
   subject: {
     type: "File",
@@ -469,7 +472,6 @@ export const GONE_THREAD: Inbox.Thread = {
     repoId: GONE,
     tenantId: HUBBER,
     visibility: "public",
-    ownerType: "User",
   },
 };
 const inboxThreads: readonly Inbox.Thread[] = [

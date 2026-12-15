@@ -84,7 +84,12 @@ function scopedParts(login: string): { owner: string; name: string } | null {
   if (i < 0) return null;
   const owner = login.slice(0, i);
   const name = login.slice(i + 1);
-  return (LOGIN.test(owner) || ACCEPTANCE_LOGIN.test(owner)) && LOGIN.test(name)
+  // The acceptance org's agents keep the acceptance interface's name rule.
+  const nameOk =
+    owner.toLowerCase() === ACCEPTANCE_ORG
+      ? ACCEPTANCE_LOGIN.test(name)
+      : LOGIN.test(name);
+  return (LOGIN.test(owner) || ACCEPTANCE_LOGIN.test(owner)) && nameOk
     ? { owner, name }
     : null;
 }

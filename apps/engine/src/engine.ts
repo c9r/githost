@@ -82,12 +82,15 @@ export interface Command {
  * to check, the updates to check for force pushes and merges (protect.rs), the refs whose changed
  * paths are wanted (overlap.rs), and push hooks' and path grants' wants.
  */
+/**
+ * The engine's object limit isn't in it: EngineDomain knows the class it runs and adds that class's
+ * limit to what it forwards (engine-size.ts `x-githost-max-objects`), and after a too-large it
+ * keeps `needsObjects` and starts the next call a class up, as the gateway's Engine DO does.
+ */
 export interface ReceiveHead extends Granted, Sizing {
   /** Key to store the pushed pack under in R2: under the grant's `write` prefix. */
   key: string;
   commands: Command[];
-  /** The most objects this engine's class holds; null: no limit (engine-size.ts). */
-  maxObjects: number | null;
   /** The default branch and its tip: what new branches compare against; null: unborn. */
   head: { ref: string; oid: string } | null;
   /** The repository's push-hook matchers, when it has a registration; null: none. */
@@ -118,8 +121,8 @@ export interface TipInfo {
 
 /**
  * POST /receive-pack's answer: today's ReceiveRes (crates/engine/src/main.rs), and Forgotten; or a
- * push the engine's class can't hold (409): repo restarts the engine a class up and asks the client
- * to push again (engine-size.ts).
+ * push the engine's class can't hold (409): EngineDomain has already kept `needsObjects`, so its
+ * next start is a class up, and repo asks the client to push again (engine-size.ts).
  */
 export type ReceiveAnswer =
   | ({ kind: "received" } & ReceiveResult)

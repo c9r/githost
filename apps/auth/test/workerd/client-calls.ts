@@ -183,6 +183,14 @@ const CALLS = {
     const ref = refOf(f);
     return AgentsClient.createAgent(access, ref, f.body);
   },
+  "POST /acceptance/agents": (
+    f: Fixture<{ readonly name: string }, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.createAcceptanceAgent(access, ref, f.body);
+  },
   "GET /agents": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -487,6 +495,13 @@ const CALLS = {
   ) => {
     const access = service(f, sent);
     return ServiceClient.verifyCredential(access, f.body);
+  },
+  "POST /service/acceptance/agents": (
+    f: Fixture<Service.AcceptanceAgentBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.createAcceptanceAgent(access, f.body);
   },
   "GET /service/signin/info": (f: AnyFixture, sent: Sent[]) => {
     const access = service(f, sent);

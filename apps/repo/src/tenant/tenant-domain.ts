@@ -546,6 +546,18 @@ class TenantDomain extends DurableObject<Env> {
         ReachOps.putBase(access, body.base);
         return noContent();
       }
+      case "POST /reach/roles": {
+        const body = await readObject(request);
+        if (!isIds(body.repos) || !isIds(body.accounts))
+          return contract("repos and accounts must be lists of ids");
+        return json(ReachOps.roles(context, body.repos, body.accounts));
+      }
+      case "POST /reach/teams/which": {
+        const body = await readObject(request);
+        if (!isStrs(body.slugs))
+          return contract("slugs must be a list of slugs");
+        return json(ReachOps.teamsWhich(context, body.slugs));
+      }
       case "GET /reach/teams": {
         TenantAuth.requireInside(access);
         const limit = limitParam(url, PAGE);

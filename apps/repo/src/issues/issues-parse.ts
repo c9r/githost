@@ -1,0 +1,356 @@
+// The issues aspect's request parsing: bodies and query strings read once at the edge into the
+// types the ops take. A body this deploy can't read is a 400 contract error, never a guess; unknown
+// fields are ignored (tolerant readers). The pulls aspect reuses the field readers.
+import { HttpError } from "@githost/lib/http-error";
+import { MAX_PAGE } from "../repo/repo.ts";
+import type * as Repo from "../repo/repo.ts";
+import * as Issues from "./issues.ts";
+
+type Body = Readonly<Record<string, unknown>>;
+
+function contract(message: string): never {
+  throw new HttpError({ status: 400, type: "contract", message });
+}
+
+function isRecord(v: unknown): v is Body {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function record(v: unknown): Body {
+  return isRecord(v) ? v : contract("Body must be an object");
+}
+
+function str(v: unknown, field: string): string {
+  return typeof v === "string" ? v : contract(field + " must be a string");
+}
+
+function optStr(v: unknown, field: string): string | undefined {
+  return v === undefined ? undefined : str(v, field);
+}
+
+function nullableStr(v: unknown, field: string): string | null | undefined {
+  return v === null ? null : optStr(v, field);
+}
+
+function bool(v: unknown, field: string): boolean {
+  return typeof v === "boolean" ? v : contract(field + " must be a boolean");
+}
+
+function optBool(v: unknown, field: string): boolean | undefined {
+  return v === undefined ? undefined : bool(v, field);
+}
+
+function id(v: unknown, field: string): number {
+  return typeof v === "number" && Number.isSafeInteger(v) && v > 0
+    ? v
+    : contract(field + " must be a positive integer");
+}
+
+function optId(v: unknown, field: string): number | undefined {
+  return v === undefined ? undefined : id(v, field);
+}
+
+function millis(v: unknown, field: string): number {
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0
+    ? v
+    : contract(field + " must be a time in milliseconds");
+}
+
+function ids(v: unknown, field: string): number[] {
+  if (!Array.isArray(v)) return contract(field + " must be an array");
+  return v.map((x: unknown, i) => id(x, field + "[" + String(i) + "]"));
+}
+
+function optIds(v: unknown, field: string): number[] | undefined {
+  return v === undefined ? undefined : ids(v, field);
+}
+
+function strs(v: unknown, field: string): string[] {
+  if (!Array.isArray(v)) return contract(field + " must be an array");
+  return v.map((x: unknown, i) => str(x, field + "[" + String(i) + "]"));
+}
+
+function optStrs(v: unknown, field: string): string[] | undefined {
+  return v === undefined ? undefined : strs(v, field);
+}
+
+function oneOf<T extends string>(
+  values: readonly T[],
+  v: unknown,
+  field: string,
+): T {
+  const found = values.find((x) => x === v);
+  return found ?? contract(field + " must be one of " + values.join(", "));
+}
+
+function optOneOf<T extends string>(
+  values: readonly T[],
+  v: unknown,
+  field: string,
+): T | undefined {
+  return v === undefined ? undefined : oneOf(values, v, field);
+}
+
+/** A path parameter the route table already matched as digits. */
+function param(params: Readonly<Record<string, string>>, name: string): string {
+  return params[name] ?? contract("missing path parameter " + name);
+}
+
+function numberParam(
+  params: Readonly<Record<string, string>>,
+  name: string,
+): number {
+  return id(Number(param(params, name)), name);
+}
+
+/** A positive integer from the query string, or undefined when absent. */
+function queryInt(url: URL, name: string): number | undefined {
+  const raw = url.searchParams.get(name);
+  if (raw === null) return undefined;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n >= 0
+    ? n
+    : contract(name + " must be a non-negative integer");
+}
+
+/** `limit`: at most MAX_PAGE (a larger one is refused, not cut), `fallback` when absent. */
+function queryLimit(url: URL, fallback: number): number {
+  const limit = queryInt(url, "limit") ?? fallback;
+  if (limit < 1 || limit > MAX_PAGE)
+    return contract("limit must be between 1 and " + String(MAX_PAGE));
+  return limit;
+}
+
+function queryOneOf<T extends string>(
+  url: URL,
+  name: string,
+  values: readonly T[],
+): T | undefined {
+  const raw = url.searchParams.get(name);
+  return raw === null ? undefined : oneOf(values, raw, name);
+}
+
+/** `after`: a numeric cursor from a previous page's `next`, 0 when absent. */
+function queryAfter(url: URL): number {
+  return queryInt(url, "cursor") ?? 0;
+}
+
+const STATES: readonly Issues.State[] = ["open", "closed"];
+const LIST_STATES: readonly (Issues.State | "all")[] = [
+  "open",
+  "closed",
+  "all",
+];
+const STATE_REASONS: readonly Issues.StateReason[] = [
+  "completed",
+  "not_planned",
+  "reopened",
+  "duplicate",
+];
+const LOCK_REASONS: readonly Issues.LockReason[] = [
+  "off-topic",
+  "too heated",
+  "resolved",
+  "spam",
+];
+
+/** POST /issues. */
+function parseIssueOpen(body: unknown): {
+  readonly create: Issues.Create;
+  readonly mentions: readonly Repo.AccountId[];
+} {
+  const b = record(body);
+  const milestone = b["milestone"];
+  return {
+    create: {
+      title: str(b["title"], "title"),
+      body: optStr(b["body"], "body"),
+      labels: optStrs(b["labels"], "labels"),
+      assignees: optIds(b["assignees"], "assignees"),
+      milestone: milestone === null ? null : optId(milestone, "milestone"),
+    },
+    mentions: optIds(b["mentions"], "mentions") ?? [],
+  };
+}
+
+/** PATCH /issues/:n. */
+function parseIssuePatch(body: unknown): {
+  readonly patch: Issues.Patch;
+  readonly mentions: readonly Repo.AccountId[];
+} {
+  const b = record(body);
+  const milestone = b["milestone"];
+  const reason = b["stateReason"];
+  return {
+    patch: {
+      title: optStr(b["title"], "title"),
+      body: optStr(b["body"], "body"),
+      state: optOneOf(STATES, b["state"], "state"),
+      stateReason:
+        reason === null ? null : optOneOf(STATE_REASONS, reason, "stateReason"),
+      labels: optStrs(b["labels"], "labels"),
+      assignees: optIds(b["assignees"], "assignees"),
+      milestone: milestone === null ? null : optId(milestone, "milestone"),
+    },
+    mentions: optIds(b["mentions"], "mentions") ?? [],
+  };
+}
+
+/** PUT /issues/:n/lock (an empty body locks without a reason). */
+function parseLock(body: unknown): Issues.Lock {
+  const b = body === null ? {} : record(body);
+  return {
+    locked: true,
+    reason: optOneOf(LOCK_REASONS, b["reason"], "reason"),
+  };
+}
+
+/** A body and its resolved mentions: comments, and edits of a body. */
+function parseText(body: unknown): {
+  readonly body: string;
+  readonly mentions: readonly Repo.AccountId[];
+} {
+  const b = record(body);
+  return {
+    body: str(b["body"], "body"),
+    mentions: optIds(b["mentions"], "mentions") ?? [],
+  };
+}
+
+function parseLabelNames(body: unknown): string[] {
+  return strs(record(body)["labels"], "labels");
+}
+
+function parseAccounts(body: unknown): number[] {
+  return ids(record(body)["assignees"], "assignees");
+}
+
+function parseReaction(body: unknown): Issues.Reaction {
+  return oneOf(Issues.REACTIONS, record(body)["content"], "content");
+}
+
+function reactionParam(
+  params: Readonly<Record<string, string>>,
+): Issues.Reaction {
+  return oneOf(Issues.REACTIONS, param(params, "content"), "content");
+}
+
+/** PUT /labels/:name. */
+function parseLabelSave(name: string, body: unknown): Issues.LabelSave {
+  const b = record(body);
+  return {
+    name,
+    newName: optStr(b["newName"], "newName"),
+    color: optStr(b["color"], "color"),
+    description: nullableStr(b["description"], "description"),
+  };
+}
+
+/** POST /milestones and PATCH /milestones/:n. */
+function parseMilestoneSave(
+  number: number | undefined,
+  body: unknown,
+): Issues.MilestoneSave {
+  const b = record(body);
+  const due = b["dueOn"];
+  return {
+    number,
+    title: optStr(b["title"], "title"),
+    description: nullableStr(b["description"], "description"),
+    dueOn:
+      due === null
+        ? null
+        : due === undefined
+          ? undefined
+          : millis(due, "dueOn"),
+    state: optOneOf(STATES, b["state"], "state"),
+  };
+}
+
+function parseRestore(body: unknown): Issues.Restore {
+  const b = record(body);
+  return {
+    thingId: str(b["thingId"], "thingId"),
+    version: id(b["version"], "version"),
+  };
+}
+
+/** GET /issues's query. */
+function parseIssueQuery(url: URL): Issues.Query {
+  const q = url.searchParams;
+  const assignee = q.get("assignee");
+  const milestone = q.get("milestone");
+  const labels = q.get("labels");
+  return {
+    state: queryOneOf(url, "state", LIST_STATES),
+    labels:
+      labels === null
+        ? undefined
+        : labels.split(",").filter((name) => name !== ""),
+    assignee:
+      assignee === null
+        ? undefined
+        : assignee === "none" || assignee === "any"
+          ? assignee
+          : id(Number(assignee), "assignee"),
+    author: queryInt(url, "author"),
+    mentioned: queryInt(url, "mentioned"),
+    milestone:
+      milestone === null
+        ? undefined
+        : milestone === "none" || milestone === "any"
+          ? milestone
+          : id(Number(milestone), "milestone"),
+    since: queryInt(url, "since"),
+    sort: queryOneOf(url, "sort", ["created", "updated", "comments"]),
+    direction: queryOneOf(url, "direction", ["asc", "desc"]),
+    pulls: q.get("pulls") === "true",
+    cursor: q.get("cursor") ?? undefined,
+  };
+}
+
+/** GET /issues/link-facts: comma-separated numbers, at most MAX_LINK_NUMBERS. */
+function parseLinkNumbers(url: URL): number[] {
+  const raw = url.searchParams.get("numbers") ?? "";
+  const numbers = raw === "" ? [] : raw.split(",").map(Number);
+  if (numbers.length > Issues.MAX_LINK_NUMBERS)
+    return contract("numbers takes at most " + String(Issues.MAX_LINK_NUMBERS));
+  return numbers;
+}
+
+export type { Body };
+export {
+  contract,
+  record,
+  str,
+  optStr,
+  nullableStr,
+  bool,
+  optBool,
+  id,
+  optId,
+  ids,
+  optIds,
+  strs,
+  oneOf,
+  optOneOf,
+  param,
+  numberParam,
+  queryInt,
+  queryLimit,
+  queryOneOf,
+  queryAfter,
+  parseIssueOpen,
+  parseIssuePatch,
+  parseLock,
+  parseText,
+  parseLabelNames,
+  parseAccounts,
+  parseReaction,
+  reactionParam,
+  parseLabelSave,
+  parseMilestoneSave,
+  parseRestore,
+  parseIssueQuery,
+  parseLinkNumbers,
+};

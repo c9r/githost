@@ -1326,3 +1326,60 @@ describe("lists", () => {
     expect(await totals()).toEqual([1, 1, 0, 1]);
   });
 });
+
+describe("team slugs", () => {
+  beforeEach(buildWorld);
+
+  it("resolves slugs to the org's team ids, leaves out unknown ones, and refuses past 100", async () => {
+    const o = tenantName("org");
+    const core = await ok(o, "POST", "/reach/teams", as("person"), {
+      slug: "core",
+      name: "Core",
+    });
+    expect(
+      await ok(o, "POST", "/reach/teams/which", repoSvc("teams"), {
+        slugs: ["core", "ghosts"],
+      }),
+    ).toEqual({
+      teams: [
+        { slug: "core", teamId: Number(Reflect.get(Object(core), "teamId")) },
+      ],
+    });
+    const many = await call(o, "POST", "/reach/teams/which", repoSvc("teams"), {
+      slugs: Array.from({ length: 101 }, (_, i) => "t" + String(i)),
+    });
+    expect(many.status).toBe(422);
+    expect(await many.json()).toMatchObject({ type: "too-many-slugs" });
+    const asPerson = await call(o, "POST", "/reach/teams/which", as("person"), {
+      slugs: ["core"],
+    });
+    expect(asPerson.status).toBe(401);
+    await asPerson.text();
+  });
+});
+
+describe("roles for an Inbox's settle", () => {
+  beforeEach(buildWorld);
+
+  it("answers each pair's role in one call, leaves out the rest, and refuses past its bound", async () => {
+    const o = tenantName("org");
+    expect(
+      await ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
+        repos: [REPOS.orgRepo, 999],
+        accounts: [A.person, A.member, A.stranger, A.orgAgent],
+      }),
+    ).toEqual({
+      roles: [
+        { repoId: REPOS.orgRepo, accountId: A.person, role: "admin" },
+        { repoId: REPOS.orgRepo, accountId: A.member, role: "read" },
+        { repoId: REPOS.orgRepo, accountId: A.orgAgent, role: "admin" },
+      ],
+    });
+    const many = await call(o, "POST", "/reach/roles", repoSvc("authorize"), {
+      repos: [REPOS.orgRepo],
+      accounts: Array.from({ length: 65 }, (_, i) => i + 1),
+    });
+    expect(many.status).toBe(422);
+    expect(await many.json()).toMatchObject({ type: "too-many-pairs" });
+  });
+});

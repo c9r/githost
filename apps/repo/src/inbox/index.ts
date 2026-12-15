@@ -2,3 +2,4 @@
 // (backend-client). Code inside the repo Worker imports the layer files directly.
 export * from "./inbox.ts";
 export * from "./inbox-client.ts";
+export * as Stream from "./stream/stream.ts";
