@@ -1981,6 +1981,16 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
     return routing.request.method === "GET" || routing.request.method === "HEAD"
       ? await InstanceOps.getInstance(routing.env, routing.request)
       : notAllowed();
+  // Who the caller is, with its commit identity, in main's shape (rest/me.ts): what an agent
+  // reads before anything else.
+  if (v3 === "me" && isPathEnd(rest))
+    return routing.request.method === "GET" || routing.request.method === "HEAD"
+      ? await RestOps.getMe({
+          env: routing.env,
+          request: routing.request,
+          url: routing.url,
+        })
+      : notAllowed();
   if (v3 === "runner") return await routeRunner({ ...routing, path: rest });
   if (v3 === "orgs") return await routeOrgs({ ...routing, path: rest });
   if (v3 === "repos") return await routeRepos({ ...routing, path: rest });
