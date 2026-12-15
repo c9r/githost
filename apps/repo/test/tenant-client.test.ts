@@ -71,6 +71,16 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.anInboxAsksWhoCanDoWhat,
     call: (a) => TenantClient.roles(a, org, F.anInboxAsksWhoCanDoWhat.body),
   },
+  apiReachSeesWhatItsViewerMay: {
+    f: F.apiReachSeesWhatItsViewerMay,
+    call: (a) =>
+      TenantClient.roles(a, org, F.apiReachSeesWhatItsViewerMay.body),
+  },
+  apiReachLearnsNothingForAStranger: {
+    f: F.apiReachLearnsNothingForAStranger,
+    call: (a) =>
+      TenantClient.roles(a, org, F.apiReachLearnsNothingForAStranger.body),
+  },
   acceptanceGrantsWritersAndReaders: {
     f: F.acceptanceGrantsWritersAndReaders,
     call: (a) =>
@@ -158,6 +168,26 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         ACCOUNTS.org,
         F.theMergeSignsASourceItDoesntHold.body,
       ),
+  },
+  authWakeAsksItsAgentsRole: {
+    f: F.authWakeAsksItsAgentsRole,
+    call: (a) =>
+      TenantClient.role(a, org, {
+        repoId: REPOS.orgRepo,
+        accountId: ACCOUNTS.member,
+        chain: [],
+        homeId: null,
+      }),
+  },
+  authWakeIsRefusedAnothersRole: {
+    f: F.authWakeIsRefusedAnothersRole,
+    call: (a) =>
+      TenantClient.role(a, org, {
+        repoId: REPOS.orgRepo,
+        accountId: ACCOUNTS.member,
+        chain: [],
+        homeId: null,
+      }),
   },
   repoAsksAMembersRoleOn: {
     f: F.repoAsksAMembersRoleOn,

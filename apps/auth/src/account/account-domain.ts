@@ -271,6 +271,8 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postUndo(access, request);
       case "GET /session":
         return SessionDomain.getSession(access);
+      case "GET /session/reach":
+        return SessionDomain.getReach(access);
       case "GET /session/list":
         return SessionDomain.getList(access, url);
       case "GET /session/token":
