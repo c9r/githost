@@ -65,7 +65,8 @@ interface Fixture<Body, Answer> {
   readonly route: string;
   /** The path called, parameters filled in. */
   readonly path: string;
-  readonly account: FixtureAccount;
+  /** The Account object called, or null for a service route. */
+  readonly account: FixtureAccount | null;
   readonly caller: FixtureCaller;
   readonly body: Body;
   readonly status: number;
