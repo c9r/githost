@@ -1105,16 +1105,38 @@ export class RepoDomain {
   readonly empty: boolean;
   readonly hidden: boolean;
   readonly notes: boolean;
+  /** `r11` is ada's deleted old-notes, `r12` the org's deleted retired. */
+  readonly deleted: string | null;
   constructor(ctx: { id: { name?: string | undefined } }) {
     this.empty = ctx.id.name === "r8";
     this.hidden = ctx.id.name === "r9";
     this.notes = ctx.id.name === "r10";
+    this.deleted =
+      ctx.id.name === "r11" || ctx.id.name === "r12" ? ctx.id.name : null;
   }
   async fetch(request: Request): Promise<Response> {
     if (this.hidden)
       return json({ type: "not-found", message: "Not Found" }, 404);
     if (this.empty) return emptyRepo(request);
     if (this.notes) return notesRepo(request);
+    // A deleted repository answers only its restore: old-notes comes back; retired's delete is
+    // still settling.
+    if (this.deleted !== null)
+      return new URL(request.url).pathname === "/restore" &&
+        request.method === "POST"
+        ? this.deleted === "r11"
+          ? json({
+              repoId: 11,
+              ownerId: 101,
+              tenantId: 101,
+              name: "old-notes",
+              state: "live",
+            })
+          : json(
+              { type: "conflict", message: "its delete is still settling" },
+              409,
+            )
+        : json({ type: "not-found", message: "Not Found" }, 404);
     if (request.headers.get("authorization") === null)
       return json({ type: "not-found", message: "Not Found" }, 404);
     const url = new URL(request.url);

@@ -112,6 +112,8 @@ const PAGES: readonly (readonly [
   ["/settings/connections", "Connections"],
   ["/settings/sign-in", "Sign-in methods"],
   ["/settings/profile", "Profile"],
+  ["/settings/repositories", "Repositories"],
+  ["/orgs/acceptance/settings/repositories", "Acceptance"],
   ["/orgs", "Your organizations"],
   ["/orgs/acceptance/people", "Acceptance"],
   ["/acceptance/atlas/people", "Members"],
@@ -2020,7 +2022,63 @@ void describe("server rendering", () => {
           verify: "ada/notes",
         }),
       ),
-      /^\/repos\?done=ada\/notes is deleted\. For 90 days it can be restored and its name stays taken\./,
+      /^\/repos\?done=ada\/notes is deleted\. For 90 days it can be restored from Settings › Repositories, and its name stays taken\./,
+    );
+  });
+
+  void test("deleted repositories are listed to their owner and restored on the Repo object", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: Record<string, string>) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    // ada's own: old-notes, with Restore… behind its confirmation.
+    const mine = await get("/settings/repositories");
+    assert.match(mine, /ada\/old-notes/);
+    assert.match(mine, /restorable until <time/);
+    assert.doesNotMatch(mine, /acceptance\/retired/);
+    assert.match(
+      await get("/settings/repositories?confirm=restore&id=11"),
+      /Restore ada\/old-notes\?/,
+    );
+    const back = await post("/settings/repositories", {
+      action: "restore",
+      id: "11",
+    });
+    assert.equal(where(back), "/settings/repositories?restored=ada/old-notes");
+    // The flash links to the repository.
+    assert.match(
+      await get("/settings/repositories?restored=ada/old-notes"),
+      /<a href="\/ada\/old-notes">ada\/old-notes<\/a> is back as it was/,
+    );
+    // The org's, for its owners; a delete still settling says so.
+    const org = await get("/orgs/acceptance/settings/repositories");
+    assert.match(org, /acceptance\/retired/);
+    assert.match(
+      where(
+        await post("/orgs/acceptance/settings/repositories", {
+          action: "restore",
+          id: "12",
+        }),
+      ),
+      /failed=It.s still being deleted\. Try again in a minute\./,
+    );
+    assert.match(
+      await get("/orgs/acceptance/settings"),
+      /href="\/orgs\/acceptance\/settings\/repositories"/,
     );
   });
 
