@@ -28,7 +28,6 @@ import {
 import { HttpError } from "@githost/lib/http-error";
 import * as Tenant from "@githost/repo/tenant";
 import type { Principal } from "../api";
-import { gap } from "../gaps";
 import type { Compact } from "../sessions";
 import type { Services } from "../services/request";
 import type { AgentsOwner } from "./agents";
@@ -379,10 +378,9 @@ export const agentKey = (k: string): boolean =>
 /**
  * A site administrator's own /agents: every agent in the directory by owner/name after
  * `agentsAfter` (an agentKey), retired ones left out, a revoked one marked (the directory's copy
- * of its owner's list); and every person by login after
- * `usersAfter`'s, each with how many repositories they own (the directory's count), the
- * administrators marked. A repository count of an agent is its home's, not the directory's, so its
- * row has none: its page lists them. Bounds: the directory 1.
+ * of its owner's list), with how many repositories it reaches as its home last counted (none
+ * until it has); and every person by login after `usersAfter`'s, each with how many repositories
+ * they own (the directory's count), the administrators marked. Bounds: the directory 1.
  */
 async function everyoneIndex(
   s: Services,
@@ -413,8 +411,8 @@ async function everyoneIndex(
           kind: "agent",
           createdAt: a.created_at,
           ...(a.revoked === 1 ? { revoked: true } : {}),
-          // How many repositories it reaches is its home's, not the directory's.
-          reposCount: gap("admin-principals", undefined),
+          // How many repositories it reaches, as its home last counted (the directory's copy).
+          reposCount: a.repos ?? undefined,
         };
       }),
       next:
