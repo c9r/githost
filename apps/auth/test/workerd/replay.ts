@@ -12,11 +12,14 @@ import { inject } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
+import * as Credential from "../../src/credential/credential.ts";
+import * as CredentialSql from "../../src/credential/credential-sql.ts";
 import {
   ACCOUNTS,
   type Account as FixtureAccount,
   type Caller,
   type Fixture,
+  type Token as FixtureToken,
 } from "../fixtures/fixture.ts";
 
 declare module "vitest" {
@@ -133,8 +136,100 @@ async function principalSeal(
   });
 }
 
+/**
+ * Put a stored token into an account's own rows, as its routes would make it, and give its text.
+ * `tokenId` names it (a fixture's path may).
+ */
+async function storeToken(
+  account: FixtureAccount,
+  kind: Credential.StoredKind,
+  shape: {
+    readonly full: boolean;
+    readonly revoked: boolean;
+    readonly tokenId: string;
+  },
+): Promise<string> {
+  const accountId = ACCOUNTS[account];
+  const text = Credential.mint(kind, accountId);
+  const hash = await Credential.hash(text);
+  await runInDurableObject(stubOf(account), (_instance, state) => {
+    const now = Date.now();
+    CredentialSql.insert(state.storage.sql, {
+      accountId,
+      tokenId: shape.tokenId,
+      kind,
+      name: kind === "s" ? "" : "laptop",
+      hash,
+      full: shape.full,
+      permissions: shape.full ? {} : { contents: "read" },
+      repositories: "all",
+      refs: null,
+      paths: null,
+      expiresAt: kind === "s" ? now + Credential.SESSION_MS : null,
+      openedBy: null,
+      createdAt: now,
+    });
+    if (shape.revoked)
+      CredentialSql.revoke(
+        state.storage.sql,
+        { accountId, tokenId: shape.tokenId },
+        now,
+      );
+  });
+  return text;
+}
+
+/** A raw credential of `as`'s, of the kind a fixture names, stored in `as`'s Account. */
+async function rawToken(
+  as: FixtureAccount,
+  token: FixtureToken,
+  called: FixtureAccount | null,
+): Promise<string> {
+  const id = "t-" + token;
+  switch (token) {
+    case "personal":
+      return await storeToken(as, "p", {
+        full: true,
+        revoked: false,
+        tokenId: id,
+      });
+    case "session":
+      return await storeToken(as, "s", {
+        full: true,
+        revoked: false,
+        tokenId: id,
+      });
+    case "fine-grained":
+      return await storeToken(as, "p", {
+        full: false,
+        revoked: false,
+        tokenId: id,
+      });
+    case "revoked":
+      return await storeToken(as, "p", {
+        full: true,
+        revoked: true,
+        tokenId: id,
+      });
+    case "tail-swapped": {
+      const text = await storeToken(as, "p", {
+        full: true,
+        revoked: false,
+        tokenId: id,
+      });
+      const tail = "." + String(ACCOUNTS[called ?? as]);
+      return text.replace(/\.\d+$/, tail);
+    }
+    case "runner":
+      throw new Error("not replayed yet: a runner credential");
+  }
+}
+
 /** The Authorization a fixture's caller sends, or undefined for an anonymous one. */
-async function authorizationOf(caller: Caller): Promise<string | undefined> {
+async function authorizationOf(
+  caller: Caller,
+  called: FixtureAccount | null,
+): Promise<string | undefined> {
   switch (caller.kind) {
     case "anonymous":
       return undefined;
@@ -152,8 +247,9 @@ async function authorizationOf(caller: Caller): Promise<string | undefined> {
         ))
       );
     case "raw":
+      return "Bearer " + (await rawToken(caller.as, caller.token, called));
     case "runner":
-      throw new Error("not replayed yet: a " + caller.kind + " caller");
+      throw new Error("not replayed yet: a runner caller");
   }
 }
 
@@ -208,21 +304,30 @@ async function makeWorld(f: AnyFixture): Promise<void> {
     });
   });
   const accounts = new Set<FixtureAccount>();
-  if (f.account !== null && f.status !== 201 && f.status !== 404)
-    accounts.add(f.account);
+  // A construction's own target, and a never-made account, stay unmade.
+  const unmade =
+    f.status === 404 ||
+    (f.method === "POST" && f.route === "/" && f.status === 201);
+  if (f.account !== null && !unmade) accounts.add(f.account);
   if (f.caller.kind === "seal" || f.caller.kind === "raw")
     accounts.add(f.caller.as);
   if (f.caller.kind === "service" && f.caller.for !== null)
     accounts.add(f.caller.for);
-  // A construction's own target, and a never-made account, stay unmade.
-  if (f.account !== null && (f.status === 201 || f.status === 404))
-    accounts.delete(f.account);
+  if (f.account !== null && unmade) accounts.delete(f.account);
   accounts.delete("admin");
   for (const account of accounts) {
     const made = await construct(account);
     if (made.status !== 201)
       throw new Error(account + ": " + (await made.text()));
   }
+  // A token a fixture's path names exists in the account it calls.
+  const named = /^\/tokens\/([^/]+)/.exec(f.path)?.[1];
+  if (named !== undefined && f.account !== null)
+    await storeToken(f.account, "p", {
+      full: true,
+      revoked: false,
+      tokenId: named,
+    });
 }
 
 /** Send a fixture's request to the Account it calls; the response's status and JSON body. */
@@ -230,7 +335,7 @@ async function send(
   f: AnyFixture,
 ): Promise<{ readonly status: number; readonly body: unknown }> {
   if (f.account === null) throw new Error(f.name + ": a service route");
-  const authorization = await authorizationOf(f.caller);
+  const authorization = await authorizationOf(f.caller, f.account);
   const response = await stubOf(f.account).fetch("https://auth" + f.path, {
     method: f.method,
     headers: {
@@ -246,13 +351,47 @@ async function send(
   };
 }
 
-/** The fields of `value` the fixture compares exactly. */
-function matched(value: unknown, fields: readonly string[]): unknown {
+/** Fields that hold a time: a fixture holds no time, so these compare by shape (a number or null). */
+const TIMES = new Set([
+  "createdAt",
+  "expiresAt",
+  "lastUsedAt",
+  "revokedAt",
+  "retiredAt",
+  "reset",
+  "since",
+]);
+
+/** `value` with every time field, at any depth, as its shape. */
+function timeless(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(timeless);
   if (typeof value !== "object" || value === null) return value;
   return Object.fromEntries(
-    fields.map((field) => [field, Reflect.get(value, field)]),
+    Object.entries(value).map(([key, v]) => [
+      key,
+      TIMES.has(key) && typeof v === "number" ? "a time" : timeless(v),
+    ]),
+  );
+}
+
+/** The fields of `value` the fixture compares exactly, times as their shape. */
+function matched(value: unknown, fields: readonly string[]): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  return timeless(
+    Object.fromEntries(
+      fields.map((field) => [field, Reflect.get(value, field)]),
+    ),
   );
 }
 
 export type { AnyFixture };
-export { WORLD, makeWorld, matched, resetWorld, send, stubOf };
+export {
+  WORLD,
+  makeWorld,
+  matched,
+  principalSeal,
+  rawToken,
+  resetWorld,
+  send,
+  stubOf,
+};

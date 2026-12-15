@@ -16,8 +16,12 @@ CREATE TABLE Token (
   lastUsedAt INTEGER,
   revokedAt INTEGER,
   createdAt INTEGER NOT NULL,
+  -- A session's: the personal token whose sign-in opened it (rotating that token ends it); null
+  -- for a session sign-in opened, and for every token.
+  openedBy TEXT,
   PRIMARY KEY (accountId, tokenId)
 ) STRICT;
+CREATE INDEX TokenOpenedBy ON Token (accountId, openedBy) WHERE openedBy IS NOT NULL;
 -- Retention (docs/RETENTION.md): ended personal tokens go 90 days after they ended, oldest first.
 CREATE INDEX TokenEnded ON Token (min(coalesce(revokedAt, expiresAt), coalesce(expiresAt, revokedAt))) WHERE kind = 'p';
 -- The retention pass's wake mark (one row per account at most): when ended tokens are next due to

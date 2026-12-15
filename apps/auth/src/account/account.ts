@@ -133,6 +133,8 @@ interface AccountContext {
   readonly selfName: string;
   /** The account row: every write that changes it reassigns it. */
   entity: AccountVal;
+  /** The queued message running now, if any (lib's actor queue). */
+  activeStream: AbortController | undefined;
 }
 
 /** The Context, and who is calling (route-guard.ts): what a route's ops take. */

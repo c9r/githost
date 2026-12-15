@@ -14,7 +14,7 @@ const credentialMigrations: readonly Migration[] = [
 
 const TOKEN_COLUMNS =
   "accountId, tokenId, kind, name, hash, full, permissions, repositories, refs, paths, " +
-  "expiresAt, lastUsedAt, revokedAt, createdAt";
+  "expiresAt, lastUsedAt, revokedAt, createdAt, openedBy";
 
 /** When a token ended: the earlier of its revocation and its expiry (TokenEnded's expression). */
 const ENDED =
@@ -65,7 +65,7 @@ function insertToken(
     .exec<Credential.Row>(
       "INSERT INTO Token (" +
         TOKEN_COLUMNS +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
         TOKEN_COLUMNS,
       params.accountId,
       params.tokenId,
@@ -81,6 +81,7 @@ function insertToken(
       params.lastUsedAt ?? null,
       params.revokedAt ?? null,
       params.createdAt ?? Date.now(),
+      params.openedBy,
     )
     .one();
   return Credential.fromRow(row);
@@ -211,6 +212,17 @@ function deleteTokenSession(
   return row === undefined ? undefined : Credential.fromRow(row);
 }
 
+/** Delete the web sessions a personal token's sign-in opened (its rotation or revocation ends them). */
+function deleteSessionsOpenedBy(sql: SqlStorage, ref: Credential.Ref): number {
+  return sql
+    .exec<{ tokenId: string }>(
+      "DELETE FROM Token WHERE accountId = ? AND kind = 's' AND openedBy = ? RETURNING tokenId",
+      ref.accountId,
+      ref.tokenId,
+    )
+    .toArray().length;
+}
+
 /** Delete the account's web sessions that expired before `now` (as new ones are made). */
 function deleteExpiredTokenSessions(
   sql: SqlStorage,
@@ -323,6 +335,7 @@ export {
   revokeToken as revoke,
   revokeAllTokens as revokeAll,
   deleteTokenSession as deleteSession,
+  deleteSessionsOpenedBy,
   deleteExpiredTokenSessions as deleteExpiredSessions,
   pruneEndedTokens as pruneEnded,
   selectRetention,
