@@ -385,6 +385,26 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     }
     if (tail.length === 1 && tail[0] === "commits")
       return await get(() => CodeOps.listCommits(call, b, c));
+    if (tail.length >= 2 && tail[0] === "compare")
+      return await get(() =>
+        CodeOps.getCompare(call, b, c, tail.slice(1).join("/")),
+      );
+    if (tail.length >= 2 && tail[0] === "blame")
+      return await get(() =>
+        CodeOps.getBlame(call, b, c, tail.slice(1).join("/")),
+      );
+    // A ref holds slashes, and none is HEAD's branch; HEAD asks the archive's size alone.
+    if (tail.length >= 1 && (tail[0] === "tarball" || tail[0] === "zipball")) {
+      const m = routing.request.method;
+      if (m !== "GET" && m !== "HEAD") return notAllowed();
+      return await CodeOps.getArchive(
+        call,
+        b,
+        c,
+        tail.slice(1).join("/"),
+        tail[0] === "zipball" ? "zip" : "tar.gz",
+      );
+    }
     if (tail.length === 2 && tail[0] === "provenance" && tail[1] === "sessions")
       return routing.request.method === "POST"
         ? await ProvenanceOps.postSessions(call, b, c)
