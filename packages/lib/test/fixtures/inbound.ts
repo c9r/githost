@@ -61,6 +61,32 @@ const INBOUND_FIXTURES: readonly InboundFixture[] = [
     accepted: true,
   },
   {
+    name: "a wake naming its writers' repository and Tenant",
+    queue: Inbound.WAKE_QUEUE,
+    message: {
+      ...wake,
+      writers: [ACCOUNTS.stranger],
+      repo: { repoId: 7, tenantId: ACCOUNTS.person },
+    },
+    accepted: true,
+  },
+  {
+    name: "a wake naming its repository by name is refused: ids only",
+    queue: Inbound.WAKE_QUEUE,
+    message: {
+      ...wake,
+      writers: [ACCOUNTS.stranger],
+      repo: "mona/hello",
+    },
+    accepted: false,
+  },
+  {
+    name: "a wake's repository without its Tenant is refused",
+    queue: Inbound.WAKE_QUEUE,
+    message: { ...wake, writers: [ACCOUNTS.stranger], repo: { repoId: 7 } },
+    accepted: false,
+  },
+  {
     name: "a wake naming a writer by login is refused: ids only",
     queue: Inbound.WAKE_QUEUE,
     message: { ...wake, writers: ["hubot"] },

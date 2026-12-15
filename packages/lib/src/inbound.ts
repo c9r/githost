@@ -29,13 +29,26 @@ interface InboundWakeMessage {
   /** Why it's waiting ("message", "mention", …): each may carry its own rule for who may wake it. */
   readonly reasons: readonly string[];
   /**
-   * Authors of what waits who can write where the agent can too (teammates, program design.md "Who
-   * may reach whose agent"): any one wakes it, as its tree does. Absent from a producer that doesn't
-   * judge it yet (at most WAKE_AUTHORS).
+   * Authors of what waits who can write in `repo` (teammates, program design.md "Who may reach whose
+   * agent"), never the agent: the Inbox judged each one's role where they asked. Any one wakes it, as
+   * its tree does, once the consumer finds the agent writes in `repo` too. Absent when no writer
+   * asks (at most WAKE_AUTHORS).
    */
   readonly writers?: readonly number[] | undefined;
+  /**
+   * The repository of the newest waiting line a writer asked in, whose writers are `writers`, and
+   * its Tenant: only one is named, so the consumer's check is one Tenant call whatever waits. Absent
+   * with no writers.
+   */
+  readonly repo?: InboundWakeRepo | undefined;
   /** The Inbox's clock when it found nothing taking. */
   readonly at: number;
+}
+
+/** A wake's repository, by id, with the Tenant that holds its roles. */
+interface InboundWakeRepo {
+  readonly repoId: number;
+  readonly tenantId: number;
 }
 
 /** Something takes the agent's deliveries again, after a wake was asked for. */
@@ -125,7 +138,11 @@ function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
     (v["writers"] === undefined ||
       (Array.isArray(v["writers"]) &&
         v["writers"].length <= WAKE_AUTHORS &&
-        v["writers"].every(isId)))
+        v["writers"].every(isId))) &&
+    (v["repo"] === undefined ||
+      (isRecord(v["repo"]) &&
+        isId(v["repo"]["repoId"]) &&
+        isId(v["repo"]["tenantId"])))
   );
 }
 
@@ -151,6 +168,7 @@ function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
 
 export type {
   InboundWakeMessage as WakeMessage,
+  InboundWakeRepo as WakeRepo,
   InboundTookMessage as TookMessage,
   InboundWakeQueueMessage as WakeQueueMessage,
   InboundSessionState as SessionState,
