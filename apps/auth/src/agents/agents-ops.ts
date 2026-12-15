@@ -149,14 +149,55 @@ async function setGrant(
     },
     now,
   );
-  if ((await StreamOps.deliverNow(context, access.rid)) === "failed")
+  await deliverGrantChange(access, "The grant is saved");
+  return view;
+}
+
+/**
+ * Deliver a grant change to the agent's home before the request answers. When the home doesn't
+ * take it, the change stands and its delivery is queued; the agent is paused meanwhile (repo answers
+ * its seals grant-pending), and the caller is told so (503), `saved` saying what stands.
+ */
+async function deliverGrantChange(
+  access: Account.ContextAccess,
+  saved: string,
+): Promise<void> {
+  if ((await StreamOps.deliverNow(access.context, access.rid)) === "failed")
     throw new HttpError({
       status: 503,
       type: "grant-undelivered",
       message:
-        "The grant is saved. The agent is paused until this change reaches its home; we're retrying",
+        saved +
+        ". The agent is paused until this change reaches its home; we're retrying",
     });
-  return view;
+}
+
+/**
+ * An agent's token ended (revoked or rotated): the grant is unchanged but its version goes up, so a
+ * seal minted from the ended token is refused at repo (grant-stale). Recorded in the caller's
+ * synchronous stretch, with the change it follows; nothing for a person or an organization. True
+ * when a version went up, so the route delivers it (deliverGrantChange).
+ */
+function bumpGrantVersion(context: Account.Context, now: number): boolean {
+  const { sql, entity } = context;
+  if (entity.type !== "Bot") return false;
+  const current = AgentsSql.selectGrant(sql, entity.accountId);
+  if (current === undefined) return false;
+  const view = AgentsSql.upsertGrant(sql, entity.accountId, {
+    version: current.version + 1,
+    grant: current.grant,
+  });
+  StreamOps.record(
+    context,
+    {
+      type: "account/grant",
+      accountId: entity.accountId,
+      version: view.version,
+      grant: view.grant,
+    },
+    now,
+  );
+  return true;
 }
 
 /**
@@ -406,7 +447,9 @@ function resolveAgent(access: Account.ContextAccess, name: string): Agents.Key {
 }
 
 export {
+  bumpGrantVersion,
   constructGrant,
+  deliverGrantChange,
   createAgent,
   listAgents,
   parseAgentCreateBody,
