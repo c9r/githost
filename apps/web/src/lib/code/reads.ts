@@ -44,6 +44,9 @@ import {
  * repo answered `grant-stale`: the claim's principal changed since auth sealed it. The caller gets
  * a fresh seal from auth and calls once more; a second one is a refusal (architect's check 3).
  */
+
+/** How many of a pull request's commits its Commits tab lists, as GitHub does. */
+export const PULL_COMMITS_LISTED = 250;
 export class GrantStale extends Error {}
 
 /** What the code reads call besides /code: each one call, injected so tests fake them without casts. */
@@ -359,6 +362,7 @@ export function codeReads(d: CodeReadDeps) {
      * merged one still lists what it brought), 100 a page, each with the account its author's email
      * names (the directory, one batch). 2 subrequests.
      */
+    /** A pull request's commits past the first 250 aren't listed (GitHub's limit). */
     pullCommits: async (
       r: string,
       q: { base: string; head: string; page: number },
@@ -367,13 +371,22 @@ export function codeReads(d: CodeReadDeps) {
         d,
         r,
         "compare",
-        given({ base: q.base, head: q.head, page: q.page, perPage: 100 }),
+        given({
+          base: q.base,
+          head: q.head,
+          page: q.page,
+          perPage: 100,
+          // Commits only: no file is diffed for a list that shows none.
+          files: false,
+        }),
       );
       const person = await d.joins.people(
         out.commits.map((c) => c.author.email),
       );
       return {
+        // Every commit it brings, and how many of them are listed: the first 250, as GitHub's.
         total: out.totalCommits,
+        listed: Math.min(out.totalCommits, PULL_COMMITS_LISTED),
         page: out.page,
         commits: out.commits.map((c) => ({
           ...c,

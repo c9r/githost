@@ -16,8 +16,10 @@ export const GAPS = {
     closes: "plat-actors (Repo.View: a direct-grant flag beside permission)",
   },
   "repo-record": {
-    missing: "whether the default branch has .githost/config (the Record tab)",
-    meanwhile: "no Record tab",
+    missing:
+      "whether the default branch has .githost/config (the Record tab) and its projects",
+    meanwhile:
+      "no Record tab, and New issue opens plain issues, not issue files in a project's folder (no Project select, no Done when)",
     closes: "plat-actors (Repo.View: record)",
   },
   "plan-warnings": {
@@ -26,8 +28,9 @@ export const GAPS = {
     closes: "plat-actors (plans on Repo.View for admins)",
   },
   "commit-checks": {
-    missing: "each commit's checks, rolled up",
-    meanwhile: "no check marks beside commits",
+    missing: "each commit's checks, rolled up, and a pull request head's check runs and required checks",
+    meanwhile:
+      "no check marks beside commits, and no checks in a pull request's merge box or Files changed",
     closes: "plat-actors (CI's commit states)",
   },
   watches: {
@@ -119,6 +122,13 @@ export const GAPS = {
     meanwhile:
       "Apply suggestion is refused with a 422 that says it can't be done here yet",
     closes: "collab-port (a route that commits a suggestion onto the head)",
+  },
+  "pull-overlaps": {
+    missing:
+      "other open work changing a pull request's files (the gateway's overlap row)",
+    meanwhile: "the merge box shows no overlap row",
+    closes:
+      "plat-actors (an index of open pulls' changed paths, kept as heads move, answered with a cap and a count)",
   },
   "pending-comments": {
     missing: "one comment of a pending review, by id, to edit or delete",

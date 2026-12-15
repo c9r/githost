@@ -697,6 +697,48 @@ export class RepoDomain {
           : [],
       });
     }
+    // A merge: #3 is refused for its conflicts (their paths are the merge box's), others merge.
+    const merging = /^\/pulls\/(\d+)\/merge$/.exec(url.pathname)?.[1];
+    if (merging !== undefined && request.method === "PUT") {
+      if (Number(merging) === 3)
+        return json({ ok: false, status: 405, type: "conflict", message: "The merge has conflicts", conflicts: ["src/parse.ts"] }, 405);
+      return json({ ok: true, oid: "c".repeat(40), method: "merge", merged: true });
+    }
+    // A pull's merge box: #3 conflicts (a blocker for everyone), the others merge clean.
+    const boxed = /^\/pulls\/(\d+)\/merge$/.exec(url.pathname)?.[1];
+    if (boxed !== undefined && request.method === "GET") {
+      const p = pulls.find((x) => x.number === Number(boxed));
+      if (p === undefined)
+        return json({ type: "not-found", message: "Not Found" }, 404);
+      const conflict = p.mergeable === "conflicting";
+      const clean = { state: conflict ? "conflict" : "clean", reason: null, conflicts: conflict ? ["src/parse.ts"] : [] };
+      return json({
+        gate: {
+          number: p.number,
+          pattern: null,
+          approvals: [],
+          required: 0,
+          strict: false,
+          checked: true,
+          head: p.head.oid,
+          tip: p.base.oid,
+          bypassed: [],
+          blockers: conflict
+            ? [{ rule: "conflict", reason: "conflicts with main", hint: "Rebase onto main.", scope: "pull" }]
+            : [],
+          failing: [],
+          mergeableState: conflict ? "dirty" : "clean",
+          methods: { merge: clean, squash: clean, rebase: clean },
+        },
+        allowed: ["merge", "squash", "rebase"],
+        autoMerge: null,
+        canMerge: !conflict,
+        canAutoMerge: true,
+      });
+    }
+    // The viewer's open decisions on a subject: none.
+    if (url.pathname === "/decisions")
+      return json({ items: [], total: 0, version: "1" });
     // A line comment posted on a pull: comment 72.
     if (
       request.method === "POST" &&

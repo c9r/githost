@@ -3,8 +3,9 @@
 // suggestions) for whoever may comment, and the review form.
 //
 // The repository (2); the pull's page read, with its reviews, its first threads and the viewer's
-// pending review (1); then, in parallel, the people they name (1) and the changed files with
-// highlighting (1); a later page of threads (1, only when asked). At most 6.
+// pending review (1); then, in parallel, the changed files with highlighting (1) and a later page
+// of threads (1, only when asked); then the people they name (1) and the comments as HTML (at most
+// 3). At most 9.
 import Blankslate from "../../../../../components/Blankslate.astro";
 import FileDiff from "../../../../../components/collab/FileDiff.astro";
 import PullHeader from "../../../../../components/collab/PullHeader.astro";
@@ -19,7 +20,7 @@ import { cursorAt, cursorLinks, withCursor } from "../../../../../lib/cursor-tra
 import { plural, pullFilesPath, pullPath, repoParam } from "../../../../../lib/format";
 import { gap } from "../../../../../lib/gaps";
 import { flash, load } from "../../../../../lib/page";
-import { lineCommentOf, onRepo, pendingOf, people as named, pullFileOf, pullIds, pullOf, pullViewerOf, reviewIds, reviewOf } from "../../../../../lib/repo/collab";
+import { bodies, lineCommentOf, onRepo, pendingOf, people as named, pullFileOf, pullIds, pullOf, pullViewerOf, reviewIds, reviewOf } from "../../../../../lib/repo/collab";
 import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../../lib/repo/page";
 import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
@@ -35,6 +36,7 @@ const here = pullFilesPath(name, n);
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const repo = found.detail;
+const place = { repoId: found.repoId, full: name };
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
@@ -55,19 +57,28 @@ const data = await load(Astro, async () => {
   const later = at.cursor;
   const { oid: base } = page.pull.base;
   const { oid: head } = page.pull.head;
-  const [ts, who, files] = await Promise.all([
+  // The threads shown: the page read's, or the later page asked for (read first, so its people are named).
+  const [ts, files] = await Promise.all([
     later === undefined ? page.threads : onRepo(s, "repo pull threads", (a) => PullsClient.listThreads(a, found.repoId, num, { cursor: later, limit: 100 })),
-    named(s, [...pullIds(page.pull), ...reviewIds(page.reviews, page.threads.items, page.pending)]),
     base === null || head === null ? { files: [], total: 0, truncated: false } : code.pullFiles(name, { base, head }),
   ]);
-  return { page, ts, who, files };
+  const lines = ts.items.flatMap((t) => t.comments);
+  const drafts = page.pending?.comments ?? [];
+  const [who, html] = await Promise.all([
+    named(s, [...pullIds(page.pull), ...reviewIds(page.reviews, ts.items, page.pending)]),
+    bodies(s, place, [...lines.map((c) => c.body), ...drafts.map((c) => c.body)]),
+  ]);
+  return { page, ts, who, files, html: { lines: new Map(lines.map((c, i): [number, string | undefined] => [c.commentId, html[i]])), drafts: drafts.map((_, i) => html[lines.length + i]) } };
 });
 if (data instanceof Response) return data;
 const { page, who } = data;
 const pull = { ...pullOf(page.pull, who), viewer: pullViewerOf(page.viewer) };
 const reviews = page.reviews.flatMap((r) => reviewOf(r, who) ?? []);
-const pending = page.pending === null ? null : pendingOf(page.pending, who, Date.now());
-const comments = data.ts.items.flatMap((t) => t.comments.map((c) => lineCommentOf(c, who)));
+const drafted = page.pending === null ? null : pendingOf(page.pending, who, Date.now());
+// Each comment's Markdown as HTML, as the conversation draws it.
+const withHtml = <T extends { body_html?: string | undefined }>(x: T, h: string | undefined): T => (h === undefined ? x : { ...x, body_html: h });
+const pending = drafted === null ? null : { ...drafted, comments: drafted.comments.map((c, i) => withHtml(c, data.html.drafts[i])) };
+const comments = data.ts.items.flatMap((t) => t.comments.map((c) => withHtml(lineCommentOf(c, who), data.html.lines.get(c.commentId))));
 const pagedThreads = cursorLinks(at, data.ts.next, (cursor, trail) => withCursor(here, cursor, trail));
 const threadsPaged = at.cursor !== undefined || data.ts.next !== null;
 const files = data.files.files.map(pullFileOf);
@@ -94,7 +105,7 @@ const total = data.files.total;
       <div class="files-layout">
         <FileTree files={files.map((f) => ({ path: f.filename, status: f.status, additions: f.additions, deletions: f.deletions, threads: ts.filter((t) => t.path === f.filename).length }))} total={total} note={data.files.truncated ? ` · the first ${files.length} shown` : ""}>
           {ts.length > 0 && <> · {plural(ts.length, "thread")}</>}{notes && notes.total_count + notes.dropped > 0 && <> · {plural(notes.total_count + notes.dropped, "check annotation")}</>}
-          {threadsPaged && <p slot="more" class="ftree-sum">{plural(data.ts.items.length, "thread")} of this page on their lines{pagedThreads.newer !== undefined && <> · <a href={pagedThreads.newer}>Earlier</a></>}{pagedThreads.older !== undefined && <> · <a href={pagedThreads.older}>Later</a></>}</p>}
+          {threadsPaged && <p slot="more" class="ftree-sum">Line comments on their lines{pagedThreads.newer !== undefined && <> · <a href={pagedThreads.newer}>Earlier</a></>}{pagedThreads.older !== undefined && <> · <a href={pagedThreads.older}>Later</a></>}</p>}
           {notesMore > 0 && <p slot="more" class="ftree-sum">{plural(notesMore, "more annotation")} not shown here: <a href={`${pullPath(name, n)}#checks`}>see the checks</a></p>}
         </FileTree>
         <section class="files" aria-labelledby="files-h">

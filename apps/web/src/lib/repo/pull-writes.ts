@@ -13,6 +13,15 @@ import { gap } from "../gaps";
 import type { Services } from "../services/request";
 import { accountIds, onRepo } from "./collab";
 
+/** A merge refused for its conflicts, with their paths when the merge box names them. */
+export class MergeConflict extends HttpError {
+  readonly conflicts: readonly string[];
+  constructor(message: string, conflicts: readonly string[]) {
+    super({ status: 405, type: "conflict", message });
+    this.conflicts = conflicts;
+  }
+}
+
 const refused = (message: string): HttpError =>
   new HttpError({ status: 422, type: "contract", message });
 
@@ -26,6 +35,8 @@ function idOf(raw: string, what: string): number {
 const sha40 = (x: string | undefined): string | undefined =>
   x !== undefined && /^[0-9a-f]{40}$/.test(x) ? x : undefined;
 
+// The head the form saw isn't sent with a line comment: repo's ReviewCommentCreate has no commit,
+// and places it at the current head (as the gateway did in effect).
 const lineOf = (c: LineComment): Pulls.ReviewCommentCreate => ({
   body: c.body,
   path: c.path,
@@ -172,15 +183,27 @@ export function repoPullWrites(
         : Promise.resolve({ sha: "" }),
     merge: async (m) => {
       const sha = sha40(m.sha);
-      const out = await onRepo(s, "repo merge", (a) =>
-        MergeClient.mergePull(a, repoId, number, {
-          method: m.method,
-          ...(m.title !== undefined ? { commitTitle: m.title } : {}),
-          ...(m.message !== undefined ? { commitMessage: m.message } : {}),
-          ...(sha !== undefined ? { sha } : {}),
-        }),
-      );
-      return { sha: out.oid };
+      try {
+        const out = await onRepo(s, "repo merge", (a) =>
+          MergeClient.mergePull(a, repoId, number, {
+            method: m.method,
+            ...(m.title !== undefined ? { commitTitle: m.title } : {}),
+            ...(m.message !== undefined ? { commitMessage: m.message } : {}),
+            ...(sha !== undefined ? { sha } : {}),
+          }),
+        );
+        return { sha: out.oid };
+      } catch (e) {
+        // A conflict's paths ride on the refusal's body, which the client doesn't keep: the merge
+        // box names them (one more call, only then).
+        if (!(e instanceof HttpError) || e.type !== "conflict") throw e;
+        const box = await onRepo(s, "repo merge box", (a) =>
+          MergeClient.readMergeBox(a, repoId, number),
+        ).catch(() => null);
+        const methods = box?.gate.methods ?? null;
+        const paths = methods === null ? [] : methods[m.method].conflicts;
+        throw new MergeConflict(e.message, paths);
+      }
     },
     baseRef: async () => {
       const p = await onRepo(s, "repo pull", (a) =>
@@ -203,9 +226,14 @@ export function repoPullWrites(
         throw e;
       }
     },
+    // The repository's first allowed method (its merge box): a squash-only repository squashes.
     mergeWhenReady: async () => {
+      const box = await onRepo(s, "repo merge box", (a) =>
+        MergeClient.readMergeBox(a, repoId, number),
+      );
+      const method = box.allowed[0] ?? "merge";
       await onRepo(s, "repo auto-merge", (a) =>
-        MergeClient.enableAutoMerge(a, repoId, number, { method: "merge" }),
+        MergeClient.enableAutoMerge(a, repoId, number, { method }),
       );
       const p = await onRepo(s, "repo pull", (a) =>
         PullsClient.get(a, repoId, number),

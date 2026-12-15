@@ -1,12 +1,12 @@
 ---
-import type { CommitCheckState } from "../../../../../lib/api";
+import type { CheckRun, CommitCheckState, CommitStatus } from "../../../../../lib/api";
 // A pull request's conversation: the description, then comments, reviews (with their line
 // threads), and events in time order; the merge box and the review form; the sidebar (reviewers,
 // assignees, labels, milestone). Forms post back here, including the Overview's quick
 // actions (approve, reject, merge, comment with `return`).
 import { pullEntries } from "../../../../../lib/entries";
 import MoreRow from "../../../../../components/MoreRow.astro";
-import { windowRows, windowEntries, windowRuns, chunkAttrs, isCommented, isReviewed, TIMELINE_FROM, TIMELINE_CHUNK } from "../../../../../lib/timeline";
+import { windowRows, windowEntries, windowRuns, chunkAttrs, isCommented, isReviewed, TIMELINE_FROM, TIMELINE_CHUNK, type Reviewed } from "../../../../../lib/timeline";
 import Box from "../../../../../components/Box.astro";
 import Button from "../../../../../components/Button.astro";
 import IdentityMark from "../../../../../components/IdentityMark.astro";
@@ -27,17 +27,33 @@ import Locked from "../../../../../components/collab/Locked.astro";
 import SideParticipants from "../../../../../components/collab/SideParticipants.astro";
 import Icon from "../../../../../components/Icon.astro";
 import Layout from "../../../../../layouts/Layout.astro";
-import { abilities, checksFailing, kindOf, ms, ownersOf, type IssueEvent, type PullReview } from "../../../../../lib/collab";
+import { abilities, checksFailing, kindOf, ms, ownersOf, type IssueEvent, type PullOverlap, type PullReview, type RequiredCheck, type User } from "../../../../../lib/collab";
+import * as DecisionsClient from "@githost/repo/decisions-client";
+import * as IssuesClient from "@githost/repo/issues-client";
+import * as MergeClient from "@githost/repo/merge-client";
+import * as PullsClient from "@githost/repo/pulls-client";
+import { gap } from "../../../../../lib/gaps";
+import { bodies, decisionIds, decisionOf, labelOf, lineCommentOf, milestoneOf, onRepo, pendingOf, people as nameAll, provenanceOf, pullIds, pullOf, pullViewerOf, reactionsOf, reviewIds as reviewerIds, reviewOf, timelineIds, windowOf, withMergeBox } from "../../../../../lib/repo/collab";
+import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
+import { repoPage } from "../../../../../lib/repo/page";
+import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
 import Session from "../../../../../components/Session.astro";
-import { after, failure, gatewayIssueWrites, gatewayPullWrites, issueAction, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
+import { after, failure, issueAction, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
 import { commitPath, pullCommitsPath, pullFilesPath, pullPath, short, repoParam } from "../../../../../lib/format";
 import { flash, load } from "../../../../../lib/page";
 import { threads } from "../../../../../lib/threads";
 
 const name = repoParam(Astro.params);
 const n = Astro.params.n!;
-const { api, me } = Astro.locals;
+const num = /^\d{1,9}$/.test(n) ? Number(n) : 0;
+if (num === 0) return Astro.rewrite("/404");
+const { me } = Astro.locals;
+const s = Astro.locals.services;
 const here = pullPath(name, n);
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+const place = { repoId: found.repoId, full: name };
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
@@ -45,10 +61,10 @@ if (Astro.request.method === "POST") {
   const ret = String(form.get("return") ?? "");
   const back = ret.startsWith("/") && !ret.startsWith("//") ? ret : here;
   const label = `“${String(form.get("title") ?? `pull request #${n}`)}”`;
-  const named = (s: string) => (back === here ? s : s.startsWith("Merged ") ? s.replace(/^Merged /, `Merged ${label} `) : `${label}: ${s}`);
+  const named = (x: string) => (back === here ? x : x.startsWith("Merged ") ? x.replace(/^Merged /, `Merged ${label} `) : `${label}: ${x}`);
   const action = String(form.get("action") ?? "");
   try {
-    const r = (await pullAction(gatewayPullWrites(api, name, n), form)) ?? (await issueAction(gatewayIssueWrites(api, name, n), form, "pull request"));
+    const r = (await pullAction(repoPullWrites(s, found.repoId, num), form)) ?? (await issueAction(repoIssueWrites(s, place, num), form, "pull request"));
     if (!r) return Astro.redirect(after(back, { failed: named("Unknown action.") }), 303);
     return Astro.redirect(after(back, { ...r, done: named(r.done), anchor: back === here ? r.anchor : undefined }), 303);
   } catch (e) {
@@ -58,13 +74,92 @@ if (Astro.request.method === "POST") {
 
 const menuQ = menuQuery(Astro.url);
 const timelineFrom = intParam(Astro.url, TIMELINE_FROM);
-const data = await load(Astro, () =>
-  // The repository, the pull with its reviews (…/pulls/:n/page), the conversation (…/issues/:n/page)
-  // and the sidebar's menus (…/issues/:n/lists): four calls.
-  Promise.all([api.repo(name), api.pullPage(name, n), api.issuePage(name, n, { from: timelineFrom }), api.triageLists(name, n, menuQ)]),
-);
+// The repository (2); the pull's page read: its conversation, reviews, threads, pending review and
+// the first 100 labels and milestones (1); then, in parallel, its merge box (1), the decision the
+// viewer holds on it (1, signed in), each menu narrowed by what was typed (1 each, only then), and
+// GET pull for its sessions (1); then the people all of it names (1) and its bodies as HTML (at
+// most 3). At most 13.
+const data = await load(Astro, async () => {
+  const page = await onRepo(s, "repo pull page", (a) => PullsClient.page(a, found.repoId, num, timelineFrom === null ? {} : { timelineFrom }));
+  const narrowed = (q: string) => (q === "" ? null : onRepo(s, "repo triage lists", (a) => IssuesClient.readLists(a, found.repoId, num, q, 100)));
+  const [box, decisions, byLabel, byOther, whole] = await Promise.all([
+    onRepo(s, "repo merge box", (a) => MergeClient.readMergeBox(a, found.repoId, num)),
+    me === null ? null : onRepo(s, "repo decisions", (a) => DecisionsClient.listDecisions(a, found.repoId, { state: "open", holder: "me", subject: num, perPage: 50 })),
+    narrowed(menuQ.labels),
+    menuQ.milestones === menuQ.labels ? null : narrowed(menuQ.milestones),
+    onRepo(s, "repo pull", (a) => PullsClient.get(a, found.repoId, num)),
+  ]);
+  const held = decisions?.items.find((d) => d.kind === "review" || d.kind === "merge") ?? null;
+  const sessions = whole.sessions ?? [];
+  const lineComments = page.threads.items.flatMap((t) => t.comments);
+  const comments = [...page.timeline.head, ...(page.timeline.middle?.items ?? []), ...page.timeline.tail].flatMap((t) => (t.kind === "comment" ? [t.comment] : []));
+  const [who, html] = await Promise.all([
+    nameAll(s, [
+      ...pullIds(page.pull),
+      ...timelineIds(page.timeline),
+      ...reviewerIds(page.reviews, page.threads.items, page.pending),
+      ...(held === null ? [] : decisionIds(held)),
+      ...(box.autoMerge === null ? [] : [box.autoMerge.enabledBy.accountId]),
+      ...sessions.map((x) => x.agentId),
+    ]),
+    bodies(s, place, [page.pull.issue.body, ...comments.map((c) => c.body), ...page.reviews.map((r) => r.body), ...lineComments.map((c) => c.body)]),
+  ]);
+  return {
+    page,
+    box,
+    held,
+    sessions,
+    who,
+    labels: byLabel?.labels ?? page.labels,
+    milestones: (menuQ.milestones === menuQ.labels ? byLabel : byOther)?.milestones ?? page.milestones,
+    html: {
+      body: html[0],
+      comments: new Map(comments.map((c, i): [number, string | undefined] => [c.commentId, html[1 + i]])),
+      reviews: new Map(page.reviews.map((r, i): [number, string | undefined] => [r.reviewId, html[1 + comments.length + i]])),
+      lines: new Map(lineComments.map((c, i): [number, string | undefined] => [c.commentId, html[1 + comments.length + page.reviews.length + i]])),
+    },
+  };
+});
 if (data instanceof Response) return data;
-const [repo, { pull, reviews, reviewComments, overlaps, requiredChecks, pending }, { issue, timeline: win }, { labels, milestones, assignees: people }] = data;
+const { page, who } = data;
+const pull = withMergeBox(
+  { ...pullOf(page.pull, who), ...(data.html.body === undefined ? {} : { body_html: data.html.body }), viewer: pullViewerOf(page.viewer), provenance: provenanceOf(data.sessions, who) },
+  data.box,
+  who,
+);
+const issue = { reactions: reactionsOf(page.pull.issue.reactions) };
+const reviewList = page.reviews.flatMap((r) => {
+  const x = reviewOf(r, who);
+  if (x === null) return [];
+  const h = data.html.reviews.get(r.reviewId);
+  return [h === undefined ? x : { ...x, body_html: h }];
+});
+const reviews = { items: reviewList };
+const byId = new Map(reviewList.map((r) => [r.id, r]));
+// A review where the timeline names it ("reviewed").
+const asEntry = (r: PullReview): Reviewed => ({ ...r, event: "reviewed" });
+const reviewComments = {
+  items: page.threads.items.flatMap((t) =>
+    t.comments.map((c) => {
+      const x = lineCommentOf(c, who);
+      const h = data.html.lines.get(c.commentId);
+      return h === undefined ? x : { ...x, body_html: h };
+    }),
+  ),
+};
+const pending = page.pending === null ? null : pendingOf(page.pending, who, Date.now());
+const held = data.held === null ? null : decisionOf(data.held, who);
+const win = windowOf(page.timeline, who, { origin: Astro.url.origin, here: place }, data.html.comments, (id) => {
+  const r = byId.get(id);
+  return r === undefined ? undefined : asEntry(r);
+});
+// The menus as the Sidebar reads them: one page each, with repo's totals.
+const menuList = <T,>(items: T[], total: number) => ({ items, page: 1, next: total > items.length ? 2 : null, last: 1, total });
+const labels = menuList(data.labels.items.map(labelOf), data.labels.total);
+const milestones = menuList(data.milestones.items.map(milestoneOf), data.milestones.total);
+const people = gap("assignable", menuList<User>([], 0));
+// Other open work on this pull's files isn't served yet: no overlap row.
+const overlaps = gap<PullOverlap[]>("pull-overlaps", []);
 // The conversation's window (lib/timeline.ts): its ends, the slice Load more asked for, and what's
 // between as a count and a link. What the page derives comes from the entries it holds.
 const heldEntries = windowEntries(win);
@@ -81,23 +176,18 @@ const editReview = Astro.url.searchParams.get("edit-review");
 // Line comments' ⋯ menus (ReviewThread): the same people, the page's edit-line or delete-line.
 const lineChange = { may: mayChange, here, editing: Astro.url.searchParams.get("edit-line"), deleting: Astro.url.searchParams.get("delete-line") };
 const note = flash(Astro.url);
-const head = pull.head.sha;
-// Provenance (GET pull's, inside …/pulls/:n/page: 0 calls): whom each agent that pushed acts for,
-// and the sessions of the pushes to this branch, which say why.
+const head = pull.head.sha ?? "";
+// Provenance (GET pull's sessions): whom each agent that pushed acts for, and the sessions of the
+// pushes to this branch, which say why.
 const owners = ownersOf(pull.provenance, [pull.user, ...comments.map((c) => c.user), ...reviews.items.map((r) => r.user), ...reviewComments.items.map((c) => c.user)]);
 const sessions = pull.provenance?.sessions ?? [];
-// The review or merge decision the viewer holds on this pull, if any: its `viewer` fields drive the
-// decision (one call; none if it fails).
-const held = me ? (await api.decisionsOn(name, n).catch(() => [])).find((d) => d.kind === "review" || d.kind === "merge") ?? null : null;
-// The head's checks (two calls; none shown if they fail).
-// (A queued pull request's merge group checks come with its entry, in the pull: no call.)
-const [checks, status] = await Promise.all([api.ci.checkRuns(name, head).catch(() => null), api.ci.status(name, head).catch(() => null)]);
-// The checks come failing first; the passing fold into one line linked to the head commit's checks.
-// Past 100 check runs the line, the state and the folded count come from the host's roll-up of
-// them all (one more call, only then).
+// The head's checks are CI's, not served yet (commit-checks): the merge box shows none.
+const requiredChecks = gap<RequiredCheck[]>("commit-checks", []);
+const checks = gap<{ total_count: number; check_runs: CheckRun[] } | null>("commit-checks", null);
+const status = gap<{ statuses: CommitStatus[] } | null>("commit-checks", null);
 const checksHidden = checks !== null ? Math.max(0, checks.total_count - checks.check_runs.length) : 0;
 const checksMore = checksHidden > 0 ? { n: exactly(checksHidden), href: `${commitPath(name, head)}#checks`, load: false } : null;
-const checksRollup = checksHidden > 0 ? ((await api.ci.commitStates(name, [head]).catch((): Record<string, CommitCheckState> => ({})))[head] ?? null) : null;
+const checksRollup = gap<CommitCheckState | null>("commit-checks", null);
 const ts = threads(reviewComments.items, head);
 const byReview = new Map<number, typeof ts>();
 for (const t of ts) {
@@ -157,7 +247,7 @@ const requested = pull.requested_reviewers.filter((u) => !latest.has(u.login));
 // Reviewers who only commented (no verdict that still counts), listed once each, as GitHub does.
 const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTED" && r.user.login !== pull.user.login && !latest.has(r.user.login)).map((r) => [r.user.login, r.user])).values()].filter((u) => !requested.some((q) => q.login === u.login));
 ---
-<Layout title={`${pull.title} · Pull request #${pull.number} · ${name}`} repo={{ name, tab: "pulls", detail: repo }}>
+<Layout title={`${pull.title} · Pull request #${pull.number} · ${name}`} repo={{ name, tab: "pulls", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg">
     {editing ? (
       <Box title={`Edit pull request #${pull.number}`} level={1}>

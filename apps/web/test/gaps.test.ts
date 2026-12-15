@@ -30,6 +30,7 @@ const CEILING: readonly string[] = [
   "milestone-search",
   "pull-suggestions",
   "pending-comments",
+  "pull-overlaps",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");

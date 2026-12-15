@@ -35,26 +35,28 @@ const PER = 100;
 const at = pageParam(Astro.url, "commits_page");
 const data = await load(Astro, async () => {
   const { pull } = await readPull(s, found.repoId, num);
+  let brought = 0;
   const { sha: base } = pull.base;
   const { sha: head } = pull.head;
   // With its head or base gone there's nothing to compare: no commits listed.
-  const none = { commits: [], page: 1, total: 0 };
+  const none = { commits: [], page: 1, total: 0, listed: 0 };
   const w = await moreWindow(
     (page) =>
       (base === null || head === null ? Promise.resolve(none) : code.pullCommits(name, { base, head, page })).then((r) => {
-        const last = Math.max(1, Math.ceil(r.total / PER));
-        return fromList({ items: r.commits.map(pullCommitOf), page: r.page, next: r.page < last ? r.page + 1 : null, last, total: r.total }, PER);
+        // Paged within the listed 250; the true count says how many there are (the cut line).
+        brought = r.total;
+        const last = Math.max(1, Math.ceil(r.listed / PER));
+        return fromList({ items: r.commits.map(pullCommitOf), page: r.page, next: r.page < last ? r.page + 1 : null, last, total: r.listed }, PER);
       }),
     at,
   );
-  return { pull, w };
+  return { pull, w, brought };
 });
 if (data instanceof Response) return data;
-const { pull, w } = data;
+const { pull, w, brought } = data;
 const listed = w.total.n;
-// The API lists a pull request's first 250 commits (as GitHub does); the pull says how many it has.
-// Null when the API didn't count them: then what's listed is all we know.
-const total = Math.max(pull.commits ?? listed, listed);
+// The first 250 commits are listed (as GitHub does); compare counts them all.
+const total = Math.max(brought, listed);
 const cut = total > listed;
 type Row = { c: PullCommit; chunk?: true; first?: true } | { more: NonNullable<typeof w.more>; kind: "next" } | { more: NonNullable<typeof w.earlier>; kind: "earlier" };
 const rows: Row[] = [
