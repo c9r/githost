@@ -1308,6 +1308,22 @@ export class RepoDomain {
         },
         201,
       );
+    // The other work changing a pull's files: builder-1's docs branch shares src/parse.ts.
+    if (url.pathname === "/overlaps" && url.searchParams.has("pull"))
+      return json({
+        groups: [
+          {
+            ref: "refs/heads/agents/builder-1/quote-docs",
+            branch: "agents/builder-1/quote-docs",
+            pull: null,
+            agentId: BUILDER,
+            ownerId: ADA,
+            pushedAt: now - 3 * H,
+            paths: ["src/parse.ts"],
+          },
+        ],
+        more: false,
+      });
     // A line comment posted on a pull: comment 72, unless it was read at a head that has moved (409).
     if (
       request.method === "POST" &&
@@ -1415,6 +1431,7 @@ export class RepoDomain {
                 },
               ],
               more: false,
+              replies: 1,
             },
           ],
           next: null,
@@ -1467,6 +1484,8 @@ export class RepoDomain {
               comments: [line],
               // More than the page read's 10: /threads holds it whole.
               more: true,
+              // ada's reply, past the page read's.
+              replies: 1,
             },
           ],
           next: null,

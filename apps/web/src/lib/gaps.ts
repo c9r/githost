@@ -134,13 +134,6 @@ export const GAPS = {
       "Apply suggestion is refused with a 422 that says it can't be done here yet",
     closes: "collab-port (a route that commits a suggestion onto the head)",
   },
-  "pull-overlaps": {
-    missing:
-      "other open work changing a pull request's files (the gateway's overlap row)",
-    meanwhile: "the merge box shows no overlap row",
-    closes:
-      "plat-actors (an index of open pulls' changed paths, kept as heads move, answered with a cap and a count)",
-  },
   "queue-pulls": {
     missing:
       "each queued pull request's title and author on its merge-queue entry",

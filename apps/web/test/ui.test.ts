@@ -1169,7 +1169,7 @@ void describe("server rendering", () => {
         headers: { cookie: `githost_session=${SESSION}` },
       }).then((r) => r.text());
     const conversation = await get("");
-    assert.match(conversation, /Later replies aren(?:'|&#39;)t shown here/);
+    assert.match(conversation, /1 later reply isn(?:'|&#39;)t shown here/);
     assert.match(
       conversation,
       /href="\/acceptance\/atlas\/pull\/3\/files\?replies=1#discussion_r71"/,
@@ -1183,7 +1183,7 @@ void describe("server rendering", () => {
     );
     const files = await get("/files?replies=1");
     assert.match(files, /id="discussion_r73"/);
-    assert.doesNotMatch(files, /Later replies/);
+    assert.doesNotMatch(files, /later repl/);
   });
 
   void test("the sidebar's verdicts count reviews outside the timeline window, and sentences name the agent by its own name", async () => {
@@ -1197,6 +1197,9 @@ void describe("server rendering", () => {
     assert.match(side, /[Aa]pproved/);
     assert.doesNotMatch(side, /commented/);
     assert.match(page, /Ask builder-1 to rebase/);
+    // Other work on these files: overlap's group, its branch linked.
+    assert.match(page, /Other branches changing these files/);
+    assert.match(page, /agents\/builder-1\/quote-docs/);
     assert.doesNotMatch(page, /Ask ada\/builder-1 to rebase/);
   });
 

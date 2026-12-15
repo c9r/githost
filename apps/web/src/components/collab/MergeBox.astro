@@ -34,12 +34,14 @@ interface Props {
   statuses?: CommitStatus[];
   /** Other open work changing this pull request's files (V3 overlap): a row after the conflict row. */
   overlaps?: PullOverlap[];
+  /** More work shares these files than `overlaps` holds (repo reads a capped number of rows). */
+  overlapsMore?: boolean | undefined;
   /** The base's required checks with their sources (…/pulls/:n/page): who reported one githost must run. */
   required?: RequiredCheck[];
   /** The viewer may change it (its author, or triage): a draft offers "Ready for review". */
   canDraft?: boolean;
 }
-const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], required = [], canDraft = false } = Astro.props;
+const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false } = Astro.props;
 // On a merge queue base, "behind" doesn't apply: the queue builds each pull request on the base as it is.
 const blockers = (pull.merge_blockers ?? []).filter((b) => b.scope === "pull" && !(pull.merge_queue_required && b.rule === "strict"));
 const reviewBlock = blockers.filter((b) => b.rule === "required_pull_request_reviews");
@@ -246,7 +248,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
               {alsoShown.map((o) => (
                 <li>
                   <p class="meta-line">
-                    <Who name={o.agent.login} kind={o.agent.type === "Bot" ? "agent" : "user"} size={16} forWhom={o.on_behalf_of?.login} />
+                    {o.agent !== null ? <Who name={o.agent.login} kind={o.agent.type === "Bot" ? "agent" : "user"} size={16} forWhom={o.on_behalf_of?.login} /> : <span>Someone</span>}
                     {o.branch && <><span aria-hidden="true">·</span><a class="mono" href={treePath(repo, o.branch)}>{o.branch}</a></>}
                     {o.pull_request && <><span aria-hidden="true">·</span><a href={o.pull_request.html_url}>#{o.pull_request.number}</a></>}
                     <span aria-hidden="true">·</span><span>pushed <Time at={ms(o.pushed_at)} /></span>
@@ -258,7 +260,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
                 </li>
               ))}
             </ul>
-            {alsoRest > 0 && <span class="mb-row-d">and {alsoRest} more</span>}
+            {(alsoRest > 0 || overlapsMore) && <span class="mb-row-d">{alsoRest > 0 ? `and ${alsoRest} more${overlapsMore ? ", and others" : ""}` : "and others"}</span>}
           </div>
         </li>
       )}
