@@ -1,27 +1,79 @@
 // The form posts that issue and pull request pages share: comment, react, close / reopen, edit
 // the title and text, labels, assignees, milestone. Each page posts back to itself, then
 // redirects (303) with `done=` or `failed=` so a reload never repeats an action.
+import { HttpError } from "@githost/lib/http-error";
 import { ApiError, type Api } from "./api";
 import { formText } from "./form";
 import type { ReactionContent } from "./collab";
 import { REACTIONS } from "./collab";
+import { reachChoices, type Choice } from "./reach";
 
 export type Outcome = { done: string; anchor?: string | undefined };
 
-/** Run one shared action on issue (or pull request) `n`. Returns null if `action` isn't one of them. */
-export async function issueAction(
+/** What a reaction is on, as the forms name it. */
+export type ReactTarget =
+  | { issue: string }
+  | { comment: string }
+  | { reviewComment: string };
+
+/** An issue edit as the forms make it: people by login, labels by name. */
+export interface IssueUpdate {
+  title?: string | undefined;
+  body?: string | undefined;
+  state?: "open" | "closed" | undefined;
+  state_reason?: "completed" | "not_planned" | undefined;
+  labels?: string[] | undefined;
+  assignees?: string[] | undefined;
+  milestone?: number | null | undefined;
+}
+
+/**
+ * The writes the shared forms make on one issue or pull request's conversation: repo's issues
+ * client (lib/repo/collab-writes.ts), or the gateway's for a page not yet ported.
+ */
+export interface IssueWrites {
+  /** A comment, and how each agent it mentions hears it (`reach`, from the reach line: lib/reach.ts). */
+  comment(body: string, reach: Record<string, Choice>): Promise<{ id: number }>;
+  update(patch: IssueUpdate): Promise<void>;
+  /** A conversation comment's new text, or null to delete it. */
+  changeComment(entry: string, markdown: string | null): Promise<void>;
+  react(target: ReactTarget, content: ReactionContent): Promise<void>;
+}
+
+/** The gateway's conversation writes, for a page not yet ported (pending-pages.ts). */
+export function gatewayIssueWrites(
   api: Api,
   repo: string,
   n: string,
+): IssueWrites {
+  return {
+    comment: (body, reach) => api.issueComment(repo, n, body, reach),
+    update: async (patch) => {
+      await api.updateIssue(repo, n, patch);
+    },
+    changeComment: async (entry, markdown) => {
+      await api.changeComment(repo, `issue:${n}`, entry, markdown);
+    },
+    react: async (target, content) => {
+      await api.react(repo, target, content);
+    },
+  };
+}
+
+/** Run one shared action on issue (or pull request) `n`. Returns null if `action` isn't one of them. */
+export async function issueAction(
+  w: IssueWrites,
   form: FormData,
   noun: "issue" | "pull request",
 ): Promise<Outcome | null> {
   const action = formText(form, "action");
   const body = formText(form, "body").trim();
+  // How each mentioned agent hears the comment, when the reach line was there (lib/reach.ts).
+  const reach = reachChoices(form);
   switch (action) {
     case "comment": {
       if (body === "") throw new ApiError(422, "A comment needs some text.");
-      const c = await api.issueComment(repo, n, body);
+      const c = await w.comment(body, reach);
       return { done: "Comment posted.", anchor: `issuecomment-${c.id}` };
     }
     case "close":
@@ -31,8 +83,8 @@ export async function issueAction(
         formText(form, "reason") === "not_planned"
           ? "not_planned"
           : "completed";
-      if (body !== "") await api.issueComment(repo, n, body);
-      await api.updateIssue(repo, n, {
+      if (body !== "") await w.comment(body, reach);
+      await w.update({
         state: "closed",
         ...(noun === "issue" ? { state_reason: reason } : {}),
       });
@@ -46,8 +98,8 @@ export async function issueAction(
       };
     }
     case "reopen": {
-      if (body !== "") await api.issueComment(repo, n, body);
-      await api.updateIssue(repo, n, { state: "open" });
+      if (body !== "") await w.comment(body, reach);
+      await w.update({ state: "open" });
       return { done: "Reopened." };
     }
     // A comment's Edit and Delete (Comment's ⋯ menu): through the conversation, as on an issue file.
@@ -58,12 +110,7 @@ export async function issueAction(
       const text = formText(form, "markdown").trim();
       if (action === "edit-comment" && text === "")
         throw new ApiError(422, "A comment needs some text.");
-      await api.changeComment(
-        repo,
-        `issue:${n}`,
-        entry,
-        action === "edit-comment" ? text : null,
-      );
+      await w.changeComment(entry, action === "edit-comment" ? text : null);
       return action === "edit-comment"
         ? { done: "Comment updated.", anchor: `issuecomment-${entry}` }
         : { done: "Comment deleted." };
@@ -71,7 +118,7 @@ export async function issueAction(
     case "edit": {
       const title = formText(form, "title").trim();
       if (title === "") throw new ApiError(422, "The title can't be empty.");
-      await api.updateIssue(repo, n, {
+      await w.update({
         title,
         body: formText(form, "body"),
       });
@@ -84,8 +131,7 @@ export async function issueAction(
       const [kind, id] = formText(form, "target").split(":");
       if (id === undefined || id === "")
         throw new ApiError(422, "Nothing to react to.");
-      await api.react(
-        repo,
+      await w.react(
         kind === "comment"
           ? { comment: id }
           : kind === "review-comment"
@@ -103,7 +149,7 @@ export async function issueAction(
       const labels = form.getAll("label").map(String).filter(Boolean);
       const extra = formText(form, "new_label").trim();
       if (extra !== "" && !labels.includes(extra)) labels.push(extra);
-      await api.updateIssue(repo, n, { labels });
+      await w.update({ labels });
       return {
         done:
           labels.length > 0
@@ -113,7 +159,7 @@ export async function issueAction(
     }
     case "assignees": {
       const assignees = form.getAll("assignee").map(String).filter(Boolean);
-      await api.updateIssue(repo, n, { assignees });
+      await w.update({ assignees });
       return {
         done:
           assignees.length > 0
@@ -123,7 +169,7 @@ export async function issueAction(
     }
     case "milestone": {
       const m = formText(form, "milestone");
-      await api.updateIssue(repo, n, {
+      await w.update({
         milestone: m !== "" ? Number(m) : null,
       });
       return { done: m !== "" ? "Milestone set." : "Milestone removed." };
@@ -434,7 +480,8 @@ export function mergeFailure(e: unknown): string {
 
 /** A user-facing sentence for a refused action. */
 export function failure(e: unknown): string {
-  if (!(e instanceof ApiError)) throw e;
+  // ApiError is the gateway client's; HttpError is repo's clients' (lib's), read alike.
+  if (!(e instanceof ApiError) && !(e instanceof HttpError)) throw e;
   if (e.status >= 500) throw e;
   if (e.status === 403)
     return `You aren't allowed to do that here (${e.message}).`;

@@ -158,7 +158,7 @@ function commitOut(
 
 /** Engine commits (no tree field after withPushedBy) keep their tree: attribute separately. */
 async function commitsOut(c: V3Ctx, commits: EngineCommit[]) {
-  // GitHub's author/committer accounts from noreply emails (pulls/people.ts): Registry 1, in parallel.
+  // GitHub's author/committer accounts from noreply emails (pulls/people.ts): D1 1, in parallel.
   const [by, people] = await Promise.all([
     withPushedBy(c, commits),
     commitPeople(

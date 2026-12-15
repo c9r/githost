@@ -15,6 +15,7 @@ import * as RepoSql from "../src/repo/repo-sql.ts";
 import type * as Tenant from "../src/repo/tenant-port.ts";
 import type * as Usage from "../src/tenant/usage/usage.ts";
 import { handleRepoService } from "../src/service.ts";
+import { HttpError } from "@githost/lib/http-error";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -41,6 +42,8 @@ interface FakeTenant {
   readonly reserves: { tenantId: number; body: Usage.ReserveBody }[];
   readonly settles: Usage.SettleBody[];
   overLimit: boolean;
+  /** Tenants that let another account create under them (an org its members create in). */
+  readonly openTo: Set<number>;
 }
 
 function fakeTenant(): FakeTenant {
@@ -50,14 +53,23 @@ function fakeTenant(): FakeTenant {
     reserves,
     settles,
     overLimit: false,
+    openTo: new Set(),
     port: {
       role: () => Promise.reject(new Error("create asks no role")),
       reserve: async (tenantId, body) => {
         reserves.push({ tenantId, body });
+        // As the Tenant's reserve does: a creator other than the owner, only where it may.
+        if (body.creator !== undefined && !t.openTo.has(tenantId))
+          throw new HttpError({
+            status: 403,
+            type: "forbidden",
+            message: "You can't create repositories under this account",
+          });
         return t.overLimit
           ? { ok: false, reason: "over-limit", message: "acme is at its limit" }
           : { ok: true, reservationId: "res-" + String(body.repoId) };
       },
+      admitCi: () => Promise.resolve({ ok: true as const }),
       settle: async (_t, s) => {
         settles.push(s);
       },
@@ -198,7 +210,7 @@ describe("POST /repos", () => {
     ]);
   });
 
-  it("creates under the caller's own account, and refuses another's", async () => {
+  it("creates under the caller's own account, under an org that lets them, and refuses another's", async () => {
     await addAccount(env.directory, { id: PERSON, login: "maker" });
     await addAccount(env.directory, { id: OTHER, login: "someone" });
     const tenant = fakeTenant();
@@ -220,8 +232,22 @@ describe("POST /repos", () => {
       tenant,
     );
     expect(theirs.status).toBe(403);
+    // The claim on the name is released when the owner's Tenant refuses.
     expect(await row(OTHER, "theirs")).toBeNull();
-    expect(tenant.reserves).toHaveLength(1);
+    expect(tenant.reserves.map((r) => r.body.creator)).toEqual([
+      undefined,
+      PERSON,
+    ]);
+
+    // The same account, once its Tenant lets the caller create there (an org they're a member of).
+    tenant.openTo.add(OTHER);
+    const inOrg = await create(
+      claim,
+      { owner: { id: OTHER }, name: "shared" },
+      tenant,
+    );
+    expect(inOrg.status).toBe(201);
+    expect(await row(OTHER, "shared")).toMatchObject({ state: "ready" });
   });
 
   it("refuses a taken name with 422, and one a deleted repository holds with 409 and its window", async () => {
@@ -278,13 +304,23 @@ describe("POST /repos", () => {
     expect(await row(4204, "one-more")).toBeNull();
   });
 
-  it("refuses a bad name, a missing owner, and another Worker's claim", async () => {
+  it("refuses a bad name, a long description, a missing owner, and another Worker's claim", async () => {
     await applyDirectory(env.directory);
     const tenant = fakeTenant();
     const claim = await acceptanceClaim();
     expect(
       (await create(claim, { owner: { id: 1 }, name: "no/slash" }, tenant))
         .status,
+    ).toBe(422);
+    // GitHub's bound on a description: 350 characters, not bytes, then 422.
+    expect(
+      (
+        await create(
+          claim,
+          { owner: { id: 1 }, name: "x", description: "é".repeat(351) },
+          tenant,
+        )
+      ).status,
     ).toBe(422);
     expect(
       (await create(claim, { owner: { id: 999_999 }, name: "x" }, tenant))

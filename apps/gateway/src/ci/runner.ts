@@ -10,7 +10,8 @@
 // The runner never holds INTERNAL_SECRET (ci/dispatchtoken.ts): each dispatch carries a token for
 // that dispatch alone, and the runner's own door takes a derived secret.
 
-import type { Container } from "@cloudflare/workers-types";
+import type { Container, Fetcher } from "@cloudflare/workers-types";
+import { StartOnce, type StartPlan } from "../container-start";
 import { CEILINGS } from "../ceilings";
 import {
   budgetEntryPoints,
@@ -228,7 +229,7 @@ export class Runner extends CountedDurableObject<Env> {
     budgetEntryPoints(this, CEILINGS.Runner);
   }
 
-  private starting: Promise<void> | undefined;
+  private readonly starts = new StartOnce();
 
   private container(): Container {
     const c = this.ctx.container;
@@ -240,39 +241,32 @@ export class Runner extends CountedDurableObject<Env> {
   }
 
   /** `dispatchId`: the one dispatch this container serves (it's named by it; runnerFetch says which). */
-  private async start(dispatchId: string): Promise<void> {
+  private plan(dispatchId: string): StartPlan<Fetcher> {
     const c = this.container();
-    if (!c.running) {
-      const egress = loopbackFetcher(
-        this.ctx.exports,
-        "RunnerEgress",
-        "Runner",
-      );
-      await c.interceptOutboundHttp(RUNNER_EGRESS_HOST, egress);
-      const image = c.images.runner;
-      c.start({
-        ...(image !== undefined ? { image } : {}),
-        instance: INSTANCE,
-        enableInternet: false,
-        // Never INTERNAL_SECRET: the runner's door takes the derived secret, its calls carry tokens.
-        env: {
-          GITHOST_RUNNER_SECRET: await runnerSecret(this.env, dispatchId),
-          GITHOST_GATEWAY: `http://${RUNNER_EGRESS_HOST}`,
-        },
-      });
+    return {
+      name: "Runner",
+      host: RUNNER_EGRESS_HOST,
+      egress: () => loopbackFetcher(this.ctx.exports, "RunnerEgress", "Runner"),
+      options: async () => {
+        const image = c.images.runner;
+        return {
+          ...(image !== undefined ? { image } : {}),
+          instance: INSTANCE,
+          enableInternet: false,
+          // Never INTERNAL_SECRET: the runner's door takes the derived secret, its calls carry tokens.
+          env: {
+            GITHOST_RUNNER_SECRET: await runnerSecret(this.env, dispatchId),
+            GITHOST_GATEWAY: `http://${RUNNER_EGRESS_HOST}`,
+          },
+        };
+      },
       // A runner with nothing to do sleeps; a dispatch is one run, so this is its tail (RUNNER_IDLE_MS).
-      await c.setInactivityTimeout(runnerIdleMs(this.env));
-    }
-    for (let i = 0; i < 300; i++) {
-      try {
-        const r = await c.getTcpPort(PORT).fetch("http://runner/health");
-        if (r.ok) return;
-      } catch {
-        // not listening yet
-      }
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    throw new Error("Runner: container did not become healthy");
+      idleMs: runnerIdleMs(this.env),
+      healthy: async () =>
+        (await c.getTcpPort(PORT).fetch("http://runner/health")).ok,
+      tries: 300,
+      waitMs: 100,
+    };
   }
 
   /**
@@ -296,12 +290,8 @@ export class Runner extends CountedDurableObject<Env> {
   }
 
   override async fetch(req: Request): Promise<Response> {
-    if (!this.container().running) this.starting = undefined;
-    this.starting ??= this.start(this.dispatchOf(req)).catch((e) => {
-      this.starting = undefined;
-      throw e;
-    });
-    await this.starting;
+    // One start, however many calls arrive while the runner comes up (container-start.ts).
+    await this.starts.ready(this.container(), this.plan(this.dispatchOf(req)));
     return this.container().getTcpPort(PORT).fetch(req);
   }
 }
