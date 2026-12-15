@@ -55,7 +55,6 @@ const CEILING: readonly string[] = [
   "watch-purge",
   "deleted-by",
   "agent-repos",
-  "viewer-people",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");

@@ -1,16 +1,23 @@
 // /agents, "Users and agents": who works in the viewer's repositories, or an org's. The agents
 // are the owner's own (auth's listAgents, with each one's session and budget), then the agents of
-// other owners granted its repositories; the users are the people holding a direct grant on any
-// of its repositories (its Tenant's grantees). The owner's agents page by name; the grantees, people
-// and others' agents together, by the Tenant's cursor.
+// other owners granted its repositories; the users are everyone the owner's Tenant holds (its
+// Users list: an org's members, the person and its agents, everyone with a grant), each with the
+// role it has on every repository and the repositories a grant gives more on, and the site
+// administrators among them. The owner's agents page by name; the Users list, by login.
 //
-// Who main listed besides (people with a role by team, org membership or base role, site
-// administrators, and every org member's view of its people) waits on gap viewer-people.
-//
-// Bounds, in subrequests: auth agents 1, tenant grantees 1, directory names 1.
+// Bounds, in subrequests: auth agents 1, the Tenant's Users 1, the directory 1 (names, the site
+// administrators in the page's logins, and the repositories, in one batch).
 import * as AgentsClient from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
-import { isAgentId, namedByIds } from "@githost/directory/read";
+import {
+  accountsByIdsQuery,
+  agentsByIdsQuery,
+  batch,
+  isAgentId,
+  namedByIds,
+  reposByIdsQuery,
+  siteAdminsBetweenQuery,
+} from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as Tenant from "@githost/repo/tenant";
 import type { Principal } from "../api";
@@ -27,24 +34,24 @@ export type ShownCompact = Omit<Compact, "state"> & {
 /** How many of each list a page shows. */
 export const INDEX_PAGE = 50;
 
-/** A Tenant grantees cursor, as a paging key: `<accountId>.<login lowered>`, never a comma. */
-export const granteeKey = (k: string): boolean =>
+/** A Tenant Users cursor, as a paging key: `<accountId>.<login lowered>`, never a comma. */
+export const userKey = (k: string): boolean =>
   /^\d{1,16}\.[^,\s]{1,200}$/.test(k);
 
 /** One list's page: its rows, the next page's key (null: the last), and how many in all. */
 export interface IndexList {
   readonly rows: readonly Principal[];
   readonly next: string | null;
-  /** Exact where the source counts (auth's agents); null where it doesn't (the grantees). */
+  /** Exact where the source counts (auth's agents); null where it doesn't (the Users list). */
   readonly total: number | null;
 }
 
 export interface PeopleIndex {
   /** The owner's own agents; null when the viewer may not list them. */
   readonly agents: IndexList | null;
-  /** Other owners' agents granted the owner's repositories, from this page of grantees. */
+  /** Other owners' agents granted the owner's repositories, from this page of the Users list. */
   readonly others: readonly Principal[];
-  /** Null: the viewer may not list them (an org's member: only its owners may, for now). */
+  /** Null: the viewer may not list them (they aren't inside the owner's Tenant). */
   readonly users: IndexList | null;
   /** Each agent's session, as its row shows it: out of budget while it has one live reads so. */
   readonly sessions: ReadonlyMap<string, ShownCompact>;
@@ -106,15 +113,15 @@ function compactOf(a: Agents.Listed): ShownCompact {
   };
 }
 
-/** The grantees after `after`: a cursor the Tenant refuses (400) reads from the start. */
-async function granteesFrom(
+/** The Users list after `after`: a cursor the Tenant refuses (400) reads from the start. */
+async function usersFrom(
   t: Tenant.DomainAccess,
   owner: AgentsOwner,
   after: string | null,
-): Promise<Tenant.Reach.GranteesAnswer | null> {
+): Promise<Tenant.Reach.UsersAnswer | null> {
   const read = (from: string | null) =>
     unlessRefused(
-      Tenant.grantees(
+      Tenant.users(
         t,
         { tenantId: owner.id },
         { after: from, limit: INDEX_PAGE },
@@ -129,9 +136,20 @@ async function granteesFrom(
   }
 }
 
+/** A Users cursor's login, lowered: where its page starts or ends. */
+const loginOfKey = (k: string): string => k.slice(k.indexOf(".") + 1);
+
+/** A Tenant role as a row says it: what a grant lets one do. */
+const verbOf = (r: Tenant.Reach.Role): NonNullable<Principal["every"]> =>
+  r === "admin"
+    ? "admin"
+    : r === "write" || r === "maintain"
+      ? "writer"
+      : "reader";
+
 /**
- * The owner's agents after `agentsAfter` and those granted its repositories after `usersAfter`,
- * each a page of INDEX_PAGE.
+ * The owner's agents after `agentsAfter` and the Users list after `usersAfter`, each a page of
+ * INDEX_PAGE.
  */
 export async function peopleIndex(
   s: Services,
@@ -139,9 +157,9 @@ export async function peopleIndex(
   agentsAfter: string | null,
   usersAfter: string | null,
 ): Promise<PeopleIndex> {
-  const [agents, grantees] = await s.withSeal(async (on) => {
+  const [agents, users] = await s.withSeal(async (on) => {
     s.budget.spend("auth agents");
-    s.budget.spend("tenant grantees");
+    s.budget.spend("tenant users");
     const t = await tenantAccess(s, on);
     return Promise.all([
       unlessRefused(
@@ -151,23 +169,41 @@ export async function peopleIndex(
           { after: agentsAfter, limit: INDEX_PAGE, creator: null },
         ),
       ),
-      granteesFrom(t, owner, usersAfter),
+      usersFrom(t, owner, usersAfter),
     ]);
   });
-  const own = new Set((agents?.agents ?? []).map((a) => a.key.accountId));
-  // The owner's own agents are its Agents list already.
-  const granted = (grantees?.people ?? []).filter((p) => !own.has(p.accountId));
-  s.budget.spend("directory names by id");
-  const named = await namedByIds(
-    await s.directory(),
-    granted.map((p) => p.accountId),
+  // Its person, and its own agents where auth lists them, are rows elsewhere: not Users here.
+  const rows = (users?.users ?? []).filter(
+    (u) =>
+      u.standing !== "person" && !(u.standing === "agent" && agents !== null),
   );
+  const ids = rows.map((u) => u.accountId);
+  // The site administrators whose logins fall in this page's range, beside its rows.
+  const from = usersAfter === null ? "" : loginOfKey(usersAfter);
+  const through =
+    users?.next === null || users === null ? null : loginOfKey(users.next);
+  s.budget.spend("directory names, administrators and repositories");
+  const [accountRows, agentRows, adminRows, repoRows] = await batch(
+    await s.directory(),
+    [
+      accountsByIdsQuery(ids.filter((id) => !isAgentId(id))),
+      agentsByIdsQuery(ids.filter(isAgentId)),
+      siteAdminsBetweenQuery(from, through, INDEX_PAGE),
+      reposByIdsQuery([
+        ...new Set(rows.flatMap((u) => u.repos.map((r) => r.repoId))),
+      ]),
+    ] as const,
+  );
+  const people = new Map(accountRows.map((a) => [a.id, a]));
+  const others = new Map(agentRows.map((a) => [a.id, a]));
+  const repoName = new Map(repoRows.map((r) => [r.id, `${r.owner}/${r.name}`]));
+  const admins = new Set(adminRows.map((a) => a.id));
   const sessions = new Map<string, ShownCompact>();
   // Revoked last, as main sorted them: within the page, since auth pages by name.
   const listed = [...(agents?.agents ?? [])].sort(
     (a, b) => Number(a.key.revoked) - Number(b.key.revoked),
   );
-  const agentRows = listed.map((a): Principal => {
+  const ownRows = listed.map((a): Principal => {
     sessions.set(a.key.login, compactOf(a));
     return {
       name: a.key.login,
@@ -179,41 +215,62 @@ export async function peopleIndex(
     };
   });
   const ownerOf = new Map<string, string>();
-  const others: Principal[] = [];
+  const otherRows: Principal[] = [];
   const userRows: Principal[] = [];
-  for (const p of granted) {
-    if (isAgentId(p.accountId)) {
-      const a = named.agents.get(p.accountId);
+  for (const u of rows) {
+    const repos = u.repos.flatMap((r) => {
+      const name = repoName.get(r.repoId);
+      return name === undefined ? [] : [{ name, role: verbOf(r.role) }];
+    });
+    const shared = {
+      repos,
+      reposMore: u.more,
+      ...(u.all === null ? {} : { every: verbOf(u.all) }),
+    };
+    if (isAgentId(u.accountId)) {
+      const a = others.get(u.accountId);
       if (a === undefined) continue;
-      ownerOf.set(a.login, a.owner);
-      others.push({
-        name: a.login,
+      const login = `${a.owner}/${a.name}`;
+      ownerOf.set(login, a.owner);
+      otherRows.push({
+        name: login,
         kind: "agent",
         createdAt: null,
-        reposCount: p.repos,
+        ...shared,
       });
       continue;
     }
-    const a = named.accounts.get(p.accountId);
+    const a = people.get(u.accountId);
     if (a !== undefined)
       userRows.push({
         name: a.login,
         kind: "user",
-        createdAt: a.createdAt,
-        reposCount: p.repos,
+        createdAt: a.created_at,
+        ...shared,
+        ...(admins.has(a.id) ? { admin: true } : {}),
       });
   }
+  // A site administrator the list doesn't hold still reads and changes every repository here.
+  const held = new Set((users?.users ?? []).map((u) => u.accountId));
+  for (const a of adminRows)
+    if (!held.has(a.id))
+      userRows.push({
+        name: a.login,
+        kind: "user",
+        createdAt: a.created_at,
+        admin: true,
+      });
+  userRows.sort((x, y) =>
+    x.name.toLowerCase() < y.name.toLowerCase() ? -1 : 1,
+  );
   return {
     agents:
       agents === null
         ? null
-        : { rows: agentRows, next: agents.next, total: agents.total },
-    others,
-    // An org's members don't list its people here yet (main showed them every source's).
+        : { rows: ownRows, next: agents.next, total: agents.total },
+    others: otherRows,
     users:
-      grantees === null
-        ? gap("viewer-people", null)
-        : { rows: userRows, next: grantees.next, total: null },
+      users === null ? null : { rows: userRows, next: users.next, total: null },
     sessions,
     ownerOf,
   };

@@ -2974,9 +2974,27 @@ const TENANTS: Record<
         cursor: null,
         retainedSince: Date.UTC(2026, 8, 10),
       });
-    // Those granted the org's repositories directly: its agent scout alone (left off Users).
-    if (method === "GET" && url.pathname === "/reach/grantees")
-      return json({ people: [{ accountId: SCOUT, repos: 1 }], next: null });
+    // The org's Users list: ada, its owner, and its agent scout (on its Agents list already).
+    if (method === "GET" && url.pathname === "/reach/users")
+      return json({
+        users: [
+          {
+            accountId: 101,
+            standing: "owner",
+            all: "admin",
+            repos: [],
+            more: false,
+          },
+          {
+            accountId: SCOUT,
+            standing: "agent",
+            all: "admin",
+            repos: [],
+            more: false,
+          },
+        ],
+        next: null,
+      });
     if (method === "GET" && url.pathname === "/reach/people")
       return url.searchParams.get("repoId") !== "7"
         ? json(
@@ -3145,20 +3163,46 @@ const TENANTS: Record<
         cursor: null,
         retainedSince: Date.UTC(2026, 8, 10),
       });
-    // The people in ada's repositories: grace on two, her own agent (on her Agents list already),
-    // and acceptance's agent scout on one. After `102.grace`, a short page with more to follow, as
-    // a window of logins may answer; a cursor of that shape it didn't give is refused (400).
-    if (method === "GET" && url.pathname === "/reach/grantees") {
+    // ada's Users list: ada herself and her agent builder-1 (rows elsewhere), grace with a grant
+    // on her notes and more beyond, and acceptance's agent scout reading them. After `103.hopper`,
+    // a short page with more to follow, as a window of logins may answer; a cursor of that shape
+    // it didn't give is refused (400).
+    if (method === "GET" && url.pathname === "/reach/users") {
       const after = url.searchParams.get("after");
-      if (after === "102.grace") return json({ people: [], next: "999.zz" });
-      if (after === "999.zz") return json({ people: [], next: null });
+      if (after === "103.hopper") return json({ users: [], next: "999.zz" });
+      if (after === "999.zz") return json({ users: [], next: null });
       if (after !== null)
         return json({ type: "invalid", message: "after: not a cursor" }, 400);
       return json({
-        people: [
-          { accountId: BUILDER, repos: 1 },
-          { accountId: 102, repos: 2 },
-          { accountId: SCOUT, repos: 1 },
+        users: [
+          {
+            accountId: 101,
+            standing: "person",
+            all: "admin",
+            repos: [],
+            more: false,
+          },
+          {
+            accountId: BUILDER,
+            standing: "agent",
+            all: "admin",
+            repos: [],
+            more: false,
+          },
+          {
+            accountId: 102,
+            standing: null,
+            all: null,
+            repos: [{ repoId: 10, role: "write" }],
+            more: true,
+          },
+          {
+            accountId: SCOUT,
+            standing: null,
+            all: null,
+            repos: [{ repoId: 10, role: "read" }],
+            more: false,
+          },
         ],
         next: null,
       });
