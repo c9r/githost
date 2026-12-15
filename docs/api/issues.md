@@ -12,7 +12,7 @@ them too ([Pulls, issues and reviews](pulls.md)). Projects are on [Projects API]
 
 ## Issue files (ours; GitHub's issue routes serve them too)
 
-### Issue schemas: `GET /api/repos/:repo/issues/schema[?project=<path>]`
+### Issue schemas: `GET /api/repos/:owner/:repo/issues/schema[?project=<path>]`
 
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most). An issue folder's schema says what its issues' front matter holds: which key is the state
@@ -206,7 +206,7 @@ value belongs reads as its first item.
 
 **Adding and renaming a column.** A board's columns are its schema's state values, so changing
 them is a commit to the schema file, as the caller, on the project's branch. It needs a push's
-permission there, and a protected branch is 422. `POST /api/repos/:repo/board/columns[?project=<path>]`
+permission there, and a protected branch is 422. `POST /api/repos/:owner/:repo/board/columns[?project=<path>]`
 with `{value, before?}` adds a column before `before`, or before the closed one by default (the
 last value closes an issue, and stays last): 201. `PATCH …/board/columns/<value>[?project=<path>]`
 with `{value}` renames a column. In the same commit, every issue file in it moves to the new name:
@@ -253,7 +253,7 @@ commit may be on either side, and the walk starts from both.
 
 A decision's `updated` is still the time of the pass that last read it.
 
-### Value counts: `GET /api/repos/:repo/issues/counts[?project=<path>]`
+### Value counts: `GET /api/repos/:owner/:repo/issues/counts[?project=<path>]`
 
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most). What a project's own issues' front matter holds, counted: every key they use, how many use

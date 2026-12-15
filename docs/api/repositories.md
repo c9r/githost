@@ -233,166 +233,20 @@ is `reason: "pull_request"` with `ref` `refs/pull/<n>/head` and `pull_request` i
 the internal ref unchanged). Page with
 `before=<smallest seq seen>`.
 
-### `GET /api/repos/:repo/commits?ref=<ref|oid>&limit=50&after=<oid>`
-Commit history from `ref` (default: the default branch), first-parent-agnostic, newest first
-by commit time. `after` continues a page from the last oid returned (exclusive).
-`[{"oid", "parents": [oid], "author": {"name", "email", "at"}, "committer": {…},
-"message", "pushedBy": {"agent", "at", "seq"}|null}]`. `pushedBy` is the push or merge that
-brought the commit into the repository, recorded for every commit in each accepted pack, not
-only the tips. `seq` is that push's entry in the ref log, or null for a push that opened a
-review. Commits from before this was recorded fall back to the first ref update to them. A
-request reads at most 100,000 commits (what `after` skips included) in at most 10 s: past
-either it answers 422 `{"error": "Timeout: listing this page of history took too long to compute
-(…). Start nearer: …", "cap": "time"|"commits", "commitsTraversed", "ms"}`. Page from an older
-`ref` (a commit id) instead of paging very deep with `after`.
+### History and files
 
-### `GET /api/repos/:repo/commits?ref=<ref|oid>&path=<path>&limit=50&cursor=<cursor>`
-History of a file or directory: the same commit objects, newest first, listing a commit when
-`path`'s entry differs from every parent's (git's default history simplification: when it
-matches a parent, only that parent's line is followed, as `git log -- <path>`). Renames aren't
-followed. Each request walks at most 20,000 commits. When there is more, the response has a
-`Link: <…&cursor=…>; rel="next"` header: follow it. A page can be short, or even empty, and
-still have a next link, when the walk stopped at the cap before filling it.
+These are GitHub's routes, under `/api/v3/repos/:owner/:repo`, in GitHub's shapes
+([the GitHub-shaped code API](code.md#github-shaped-code-api-apiv3)):
 
-### `GET /api/repos/:repo/commits/:oid`
-The commit, plus `"files": [diff file]` against its first parent (root commits: against the
-empty tree, at most 300 files), `"stats": {"additions", "deletions", "total"}`,
-`"filesTruncated": bool`, `"totalFiles"`.
+| Route | What githost adds, and where it stops |
+|---|---|
+| `GET …/commits?sha=&path=` | Newest first, each with `pushed_by` and `provenance`. A page past 500 commits is 422: follow `Link` |
+| `GET …/commits/:ref` | One commit with its files: the first 300, with `total_files` and `files_truncated` when there are more |
+| `GET …/compare/:base...:head` | At most 250 commits a page and 300 files; `counts_capped` past 100,000 commits |
+| `GET …/branches`, `GET …/tags` | By name, at most 100 a page |
+| `GET …/contents/:path?ref=` | A file up to 1 MiB as Base64, or its bytes up to 100 MB with `Accept: application/vnd.github.raw`; a directory's first 1,000 entries |
+| `GET …/git/trees/:sha?recursive=1` | A whole tree, up to 100,000 entries |
+| `GET …/readme`, `GET …/readme/:dir` | Rendered with `Accept: application/vnd.github.html` |
+| `GET …/tarball/:ref`, `GET …/zipball/:ref` | Up to 100,000 files and 1 GiB; past that, 413 |
 
-### `GET /api/repos/:repo/compare?base=<ref|oid>&head=<ref|oid>&page=1&per_page=250`
-`{"base", "head", "baseRef", "headRef", "mergeBase": oid|null, "status": "identical"|"ahead"|
-"behind"|"diverged", "aheadBy", "behindBy", "countsCapped": bool, "totalCommits", "page",
-"perPage", "commits": [commit], "files": [diff file]|null, "filesTruncated": bool,
-"totalFiles"}`. `commits` are the commits in `head` not in `base`, oldest first, one page of at
-most 250 (as GitHub). `files` are the changes from the merge base to `head`, sorted by path:
-at most 300, on page 1 only (`null` on later pages). `aheadBy` and `behindBy` stop counting at
-100,000 (`countsCapped`). The walks behind a compare (merge base, both counts) read at most
-300,000 commits in at most 10 s: past either, 422 `{"error": "Timeout: comparing <base>...<head>
-took too long to compute (…). Compare commits closer together, …", "cap", "commitsTraversed",
-"ms"}` (the v3 compare answers the same message as a 422).
-
-**Diff file**: `{"path", "oldPath": string|null, "status": "added"|"modified"|"deleted"|
-"renamed"|"copied", "additions", "deletions", "changes", "binary": bool, "patch": string|null,
-"sha": blob oid}`. `patch` is a unified diff (hunks only, no headers); omitted (`null`) for
-binary files and when the diff exceeds 1 MB. Pull requests (collab) carry the same shape.
-
-**Highlighting** (`hl=1` on this compare; not on the v3 compare): a diff file may also carry
-`"hl": [line | null]`, one entry per line of `patch` (split on `\n`, without the final empty
-line), where `line` is `[[class, text], …]`: `class` is one of the highlighter's token classes
-(`t-c` comment, `t-s` string, `t-k` keyword, `t-n` number or constant, `t-f` function, `t-t`
-type, `t-g` tag, `t-a` attribute, `t-v` variable, `t-p` punctuation, `t-d`/`t-i` diff, `t-h`
-heading) or `""` for plain, and the texts concatenate to the line without its `+`, `-` or ` `
-marker. Hunk headers, `\ No newline` lines, and lines whose side wasn't highlighted are `null`;
-a file with no highlighted line has no `hl`. The tokens are data, not HTML: render the text
-escaped. A side is highlighted when its blob is at most 128 KiB and in a known language; a
-compare highlights at most 512 KiB of blobs not already cached (cached blobs are free), and the
-rest stay plain. Line numbers come from `patch`, never from `hl`.
-
-### `GET /api/repos/:repo/blame?ref=<ref|oid>&path=<file>&ranges=<a-b,c-d>`
-Who last changed each line of `path` at `ref`: `{"ref", "commit", "path", "lines",
-"ranges": [{"start", "lines", "commit", "origStart", "origPath"}], "commits": {oid: commit},
-"cached": bool, "stats": {"commitsTraversed", "blobsDiffed", "ms"}}`. Every line (or every
-line of `ranges`, 1-based and inclusive) is in exactly one range. `origStart` and `origPath`
-are where the lines were in `commit`, following renames. Each commit appears once in
-`commits`. Results are cached by (commit, path, ranges), so a repeat costs nothing in the
-engine. Each commit carries `account`: `{"login", "type": "User"|"Bot"}` where its author email
-is this host's noreply address for an account, else null (a claim, as on GitHub; who pushed is
-the verified fact). 404 if `path` isn't a file at `ref`. Blame is capped, as GitHub times blame
-out: past 10 s or 50,000 commits of history it stops and answers 422 `{"error": "Timeout: blame
-of <path> took too long to compute (<which cap>). Narrow it: …", "cap": "time"|"commits",
-"commitsTraversed", "ms"}`. A range of lines (`ranges`) or an older starting commit (`ref`)
-walks less.
-
-### `GET /api/repos/:repo/tags?page=1&per_page=30`
-A page of tags (at most 100), newest commit first (by the peeled commit's time, then name):
-`{"total", "page", "perPage", "tags": [{"name", "oid", "author": {"name", "email", "at"},
-"committedAt", "release"}]}`. `oid` is the tag's commit (annotated tags peeled). `release` is the
-tag's published release, `{"id", "name", "prerelease"}`, else null. `Link: …; rel="next"` while
-there are more. Fixed cost: Repo state, one engine call, one Repo query for the page's releases.
-
-### `GET /api/repos/:repo/branches?page=1&per_page=30`
-A page of branches (at most 100), the default first, then by tip commit time, newest first:
-`{"default", "total", "page", "perPage", "branches": [{"name", "oid", "default", "protected",
-"author": {"name", "email", "at"}, "committedAt", "account", "ahead", "behind", "countsCapped",
-"aheadCapped", "behindCapped", "pull"}]}`. `ahead` and `behind` count commits against the
-default branch's tip (null without a default); each count stops at 1000, `countsCapped` says
-one did, and `aheadCapped` and `behindCapped` say which. `protected` says pushes to it need
-review. `account` is as in blame. `pull` is the open pull request from the branch,
-`{"number", "title", "state", "draft"}`, among the 100 most recently updated open ones, else
-null. `Link: <…?page=n+1&per_page=…>; rel="next"` while there are more. A fixed cost whatever the
-number of branches: Repo state, one engine call, one Repo query for open pull requests, and one
-directory lookup when an author email is a noreply address. A repository has at most 100 000
-branches listed.
-
-### `GET /api/repos/:repo/readme?ref=<ref|oid>&path=<dir|file>`
-The README of `path` (default the root), rendered: `{"ref", "commit", "path", "name", "oid",
-"size", "markup": "markdown"|"text", "html", "truncated"}`. The pick follows GitHub: `README.md`
-(any case, any Markdown extension) first, then `README`, `README.txt` and other `README.*`,
-which render as `<pre>` text. Markdown is CommonMark with tables, strikethrough, task lists and
-footnotes, sanitized (no scripts, styles, event handlers or unknown schemes). Heading ids and
-`#fragment` links carry GitHub's `user-content-` prefix. Relative links point at this host's
-pages at `ref` (`/r/<repo>/blob?…` for files, `/r/<repo>/tree?…` for directories) and relative
-images at `raw`. Source past 512 KiB is cut (`truncated: true`). 404 `README not found` when the
-directory has none. `path` may also name a Markdown file (`.md`, `.markdown`, `.mdown`, `.mkdn`,
-`.mkd`, any case), which renders the same way, its relative links resolved from its own directory:
-how a file page shows Markdown. Any other file is a 422. (The v3 `readme` stays directory-only, as
-on GitHub.)
-
-### `GET /api/repos/:repo/archive/<ref>.tar.gz` and `…/archive/<ref>.zip`
-The tree at `ref` as an archive, every path under `<repo>-<ref>/` (a commit id is shortened
-to 7 hex; a ref with `/` in it is written `%2F`). `content-disposition: attachment`. The engine
-builds it once per (tree, prefix) and stores it in R2 for at least 12 hours.
-`x-githost-archive-cached: true` says this one was reused.
-
-### `GET /api/repos/:repo/tree?ref=<ref|oid>&path=<dir>&recursive=0|1&limit=<n>`
-`{"ref", "commit": oid, "path", "entries": [{"name", "path", "type": "tree"|"blob"|"commit",
-"mode": "100644"|"100755"|"120000"|"040000"|"160000", "oid", "size": number|null}],
-"truncated": bool, "total": number|null}`.
-`path` defaults to the root. With `recursive=1`, every entry below `path` (directories and
-files, `path` relative to the repo root). 404 if the path isn't a directory. At most `limit`
-entries (default and most 10,000); past it `truncated` is true. `total` is the directory's
-entry count, or null when a recursive listing was truncated (it stops walking at the limit).
-The 10,000 cap is a Worker memory bound: a recursive listing at 100,000 entries measured
-+62 MB of Worker memory. GitHub-shaped clients use v3 `git/trees`, which truncates at 100,000
-entries as GitHub does; past that, clone.
-
-### `GET /api/repos/:repo/tree/commits?ref=<ref|oid>&path=<dir>&name=<entry>…`
-Each entry's last commit, for a directory listing: `{"ref", "commit": oid, "entries": {name:
-oid}, "commits": {oid: commit}, "complete": bool, "before": ms|null}`. Each commit is shaped as
-in `/commits` (with `pushedBy` and `provenance`) and given once however many entries name it.
-`name` (repeatable) limits the answer to those entries, such as a page of a long listing;
-without it, the directory's first 1,000. An entry's last commit is the one `git log -1 --
-<path>/<name>` names: through a merge, history follows the parent whose entry the merge kept.
-One walk answers every entry, newest commit first, and reads at most 5,000 commits. When the
-walk stops there, `complete` is false and the entries it didn't reach are absent from `entries`.
-Each of those last changed before `before`, so the page can say "older than" that date instead
-of leaving a blank.
-
-### `GET /api/repos/:repo/blob?ref=<ref|oid>&path=<file>`
-`{"path", "oid", "size", "binary": bool, "content": string|null, "encoding": "utf-8"|"base64"}`
-(content `null` above 1 MB).
-### `GET /api/repos/:repo/raw?ref=<ref|oid>&path=<file>`
-The file's bytes, `etag` = blob oid. Images (`.png`, `.jpg`, `.gif`, `.webp`, `.avif`, `.svg`,
-`.ico`) carry their image type, so a README's images render; everything else is
-`application/octet-stream`. Always `x-content-type-options: nosniff`, a sandboxing
-`content-security-policy` (nothing raw runs) and `cross-origin-resource-policy: same-origin`
-(other sites can't embed private files through a viewer's cookie).
-
-### `GET /api/repos/:repo/highlight?ref=<ref|oid>&path=<file>`
-`{"ref", "path", "oid", "language": string|null, "lines": [html]|null}`: the file syntax
-highlighted by the engine, one HTML string per line (`\n`-split; a final newline adds no line).
-Text is HTML-escaped; tokens are `<span class="t-K">` with K one of `c` comment, `s` string,
-`k` keyword, `n` number/constant, `f` function/entity, `t` type, `g` tag, `a` attribute,
-`v` variable, `p` punctuation, `d`/`i` diff deletion/insertion, `h` heading. `lines` is null
-for binary files, files over 128 KiB, and languages without a grammar. Cached by blob.
-
-`tree?recursive=1` plus `raw` is the cheap way to get one file or one subtree without cloning.
-
-`ref` accepts a full ref name (`refs/heads/main`), a short branch or tag name (`main`,
-`v1.0`), a 40-hex commit id, or an abbreviated id that a ref points to. Unknown refs are 404.
-Expressions such as `main~1` aren't resolved.
-
-Each of these requests makes at most 7 subrequests: authorize() (three Durable Object calls in
-parallel: the caller's account, the Repo DO's policy, the owner's account), the Repo DO's state,
-one engine call, the Repo DO again for `pushedBy` where commits are listed, and one R2 get for
-archives (two engine calls and two gets if a stored archive expired: 9).
+Blame and highlighted source are on the file's pages, not in the API.

@@ -44,7 +44,7 @@ done
 - Keep the cursor, and resume from it at any time. The feed keeps 90 days; an older cursor answers
   410, and you read the current state and follow from the cursor it returns.
 - `repo=<name>` and `types=pull_request_review,issue_comment` narrow it.
-  `GET /api/repos/<repo>/events` is one repository's.
+  `GET /api/v3/repos/<owner>/<repo>/events` is one repository's.
 
 The types are GitHub's webhook names: `pull_request`, `pull_request_review`,
 `pull_request_review_comment`, `issue_comment`, `issues`, `workflow_run`, `release` and more, plus
