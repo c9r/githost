@@ -11,10 +11,9 @@ import Icon from "../../../components/Icon.astro";
 import PageHeader from "../../../components/PageHeader.astro";
 import Time from "../../../components/Time.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { GRANT_DAYS, grantForm, readGrant, saveGrant, type GrantForm, type GrantRead } from "../../../lib/account/agent-grant";
+import { GRANT_DAYS, GRANT_PERMISSIONS, grantForm, readGrant, saveGrant, type GrantForm, type GrantRead } from "../../../lib/account/agent-grant";
 import { agentGrantPath, agentPath, agentsPath, loginParam, repoPath } from "../../../lib/format";
 import { flash } from "../../../lib/page";
-import { TOKEN_PERMISSIONS } from "../../../lib/tokens";
 
 const name = loginParam(Astro.params.name);
 const s = Astro.locals.services;
@@ -75,7 +74,7 @@ const note = flash(Astro.url);
         {ended && <Flash variant="danger" title="Its access has ended.">Every request from {short} is refused since <Time at={grant.expiresAt ?? 0} />.{mayEdit && " Change when it ends to bring it back."}</Flash>}
         <dl class="panel gr-facts">
           <dt>Permissions</dt>
-          <dd><ul>{TOKEN_PERMISSIONS.filter((p) => grant.permissions[p.key] !== undefined).map((p) => <li>{p.label}: {grant.permissions[p.key]}</li>)}{grant.others.map((k) => <li class="mono">{k}</li>)}</ul></dd>
+          <dd><ul>{GRANT_PERMISSIONS.filter((p) => grant.permissions[p.key] !== undefined).map((p) => <li>{p.label}: {grant.permissions[p.key]}</li>)}{grant.others.map((k) => <li class="mono">{k}</li>)}</ul></dd>
           <dt>Repositories</dt>
           <dd>{grant.repositories === "all" ? "Every repository it has a role in, now and later" : <ul>{grant.repositories.map((r) => <li><a href={repoPath(r)}>{r}</a></li>)}{hidden > 0 && <li class="muted">{hiddenWords}</li>}{grant.repositories.length === 0 && hidden === 0 && <li>None</li>}</ul>}</dd>
           <dt>Refs it may push</dt>
@@ -131,13 +130,13 @@ const note = flash(Astro.url);
           <fieldset class="gr-set gr-some">
             <legend>Permissions</legend>
             <ul class="gr-perms">
-              {TOKEN_PERMISSIONS.map((p) => (
+              {GRANT_PERMISSIONS.map((p) => (
                 <li>
                   <label for={`perm-${p.key}`}>{p.label}<span class="gr-hint">{p.hint}</span></label>
                   <select id={`perm-${p.key}`} name={`perm-${p.key}`}>
                     <option value="">No access</option>
-                    <option value="read" selected={values.permissions[p.key] === "read"}>Read</option>
-                    <option value="write" selected={values.permissions[p.key] === "write"}>Read and write</option>
+                    {p.writeOnly !== true && <option value="read" selected={values.permissions[p.key] === "read"}>Read</option>}
+                    <option value="write" selected={values.permissions[p.key] === "write"}>{p.writeOnly === true ? "Write" : "Read and write"}</option>
                   </select>
                 </li>
               ))}

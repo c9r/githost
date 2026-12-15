@@ -67,6 +67,8 @@ export class AccountDomain {
     if (tokens !== undefined) return tokens;
     const agents = await agentRoutes(this, request.method, path, request);
     if (agents !== undefined) return agents;
+    const grant = await grantRoutes(this, request, path);
+    if (grant !== undefined) return grant;
     const sessions = sessionRoutes(this, request.method, path);
     if (sessions !== undefined) return sessions;
     const plan = planRoutes(this, request.method, path);
@@ -599,6 +601,45 @@ export default {
     return new Response("not in the mock", { status: 404 });
   },
 };
+
+/** builder-1's grant, at version 4: atlas, and a repository ada can't see (999). */
+const HELD_GRANT = {
+  scopes: { contents: "write", issues: "read" },
+  repos: [7, 999],
+  refs: ["refs/heads/agent/*"],
+  paths: null,
+  expiresAt: null,
+};
+
+/**
+ * What builder-1 may do at most. A set answers as auth's does: 422 when it's wider than its maker's
+ * (here, any administration), 503 when it's kept but not yet at its home (here, any webhooks), and
+ * 400, so a page that sends it wrong fails its test, unless 999 is kept and the version is sent.
+ */
+async function grantRoutes(
+  at: AccountDomain,
+  request: Request,
+  path: string,
+): Promise<Response | undefined> {
+  if (path !== "/grant" || at.name !== `a${String(2 ** 40 + 1)}`)
+    return undefined;
+  if (request.method === "GET")
+    return json(JSON.stringify({ grant: HELD_GRANT, version: 4 }));
+  const body = record(await request.json());
+  const given = record(body.grant);
+  const scopes = record(given.scopes);
+  if (body.grant !== null && scopes.administration !== undefined)
+    return refused(422, "invalid", "grant: exceeds its creator's (repos: 7)");
+  if (body.grant !== null && scopes.repository_hooks !== undefined)
+    return refused(503, "grant-undelivered", "its home hasn't it yet");
+  if (
+    body.version !== 4 ||
+    (body.grant !== null &&
+      JSON.stringify(given.repos) !== JSON.stringify([7, 999]))
+  )
+    return refused(400, "contract", JSON.stringify(body));
+  return json(JSON.stringify({ grant: body.grant, version: 5 }));
+}
 
 /** An agent's sessions, transcripts and budget (SESSIONS, by its Account): builder-1's and scout's. */
 function sessionRoutes(

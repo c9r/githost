@@ -25,9 +25,29 @@ import {
 import { myOrgs } from "./orgs";
 import { agentNamed } from "./sessions";
 
+/**
+ * What a grant can carry, in the order the form shows it: a token's permissions, and making and
+ * starting agents, which is had or not (auth takes only `write`).
+ */
+export const GRANT_PERMISSIONS: readonly {
+  readonly key: GrantPermission;
+  readonly label: string;
+  readonly hint: string;
+  readonly writeOnly?: true;
+}[] = [
+  ...TOKEN_PERMISSIONS,
+  {
+    key: "agents",
+    label: "Agents",
+    hint: "make agents, and start the ones it has",
+    writeOnly: true,
+  },
+];
+export type GrantPermission = TokenPermission | "agents";
+
 /** A grant as the page shows it. */
 export interface ShownGrant {
-  readonly permissions: Partial<Record<TokenPermission, Access>>;
+  readonly permissions: Partial<Record<GrantPermission, Access>>;
   /** Permissions it holds that the form has no row for, as auth names them. */
   readonly others: readonly string[];
   /** "all", or the `owner/name`s the viewer reads. */
@@ -53,7 +73,7 @@ export interface GrantForm {
   readonly version: number;
   /** False: no limit beyond its roles. */
   readonly limited: boolean;
-  readonly permissions: Partial<Record<TokenPermission, Access>>;
+  readonly permissions: Partial<Record<GrantPermission, Access>>;
   readonly scope: "all" | "selected";
   readonly repositories: string;
   /** Keep the repositories it names that the viewer can't see. */
@@ -67,7 +87,7 @@ export interface GrantForm {
 /** When a grant may end, in days from now. */
 export const GRANT_DAYS = [7, 30, 90, 365] as const;
 
-const KNOWN = new Set<string>(TOKEN_PERMISSIONS.map((p) => p.key));
+const KNOWN = new Set<string>(GRANT_PERMISSIONS.map((p) => p.key));
 
 const access = async (s: Services, on: string | null) => ({
   AccountDomain: (await s.env()).AccountDomain,
@@ -118,8 +138,8 @@ export async function readGrant(
       ? orgs.some((o) => o.id === agent.ownerId && o.role === "owner")
       : s.viewerId === agent.ownerId);
   if (g === null) return { agent, version: view.version, grant: null, mayEdit };
-  const permissions: Partial<Record<TokenPermission, Access>> = {};
-  for (const p of TOKEN_PERMISSIONS) {
+  const permissions: Partial<Record<GrantPermission, Access>> = {};
+  for (const p of GRANT_PERMISSIONS) {
     const v = g.scopes[p.key];
     if (v !== undefined) permissions[p.key] = v;
   }
@@ -145,10 +165,11 @@ export function grantForm(form: FormData): GrantForm {
     const v = form.get(k);
     return typeof v === "string" ? v : "";
   };
-  const permissions: Partial<Record<TokenPermission, Access>> = {};
-  for (const p of TOKEN_PERMISSIONS) {
+  const permissions: Partial<Record<GrantPermission, Access>> = {};
+  for (const p of GRANT_PERMISSIONS) {
     const v = text(`perm-${p.key}`);
-    if (v === "read" || v === "write") permissions[p.key] = v;
+    if (v === "write" || (v === "read" && p.writeOnly !== true))
+      permissions[p.key] = v;
   }
   return {
     version: Number(text("version")),

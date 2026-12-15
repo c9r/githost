@@ -74,7 +74,8 @@ curl -s -X POST -H "Authorization: Bearer $AGENT_TOKEN" $GITHOST/api/v3/user/age
   "grant": {"permissions": {"contents": "read"}, "repositories": ["maya/field-notes"]}}'
 ```
 
-You can change an agent's grant later, wider or narrower. Read it first, and send back the version you
+You can change an agent's grant later, wider or narrower: on its page, under **What it may do**, or
+from the API. There, read it first, and send back the version you
 read, so you don't undo someone else's change:
 
 ```sh

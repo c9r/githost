@@ -3652,6 +3652,86 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("an agent's grant is shown whole and set by its owner, on the version read", async () => {
+    const page = "/agents/ada/builder-1/grant";
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (fields: Record<string, string>) =>
+      fetch(`${base}${page}`, {
+        method: "POST",
+        headers: { cookie, origin: base },
+        body: new URLSearchParams(fields),
+        redirect: "manual",
+      });
+    const shown = await get(page);
+    const facts = (
+      shown.split('<dl class="panel gr-facts"')[1]?.split("</dl>")[0] ?? ""
+    ).replace(/<[^>]+>/g, " ");
+    assert.match(facts, /Contents: write[\s\S]*Issues: read/);
+    // atlas by name; the one ada can't see is counted, its id nowhere on the page.
+    assert.match(
+      facts,
+      /acceptance\/atlas[\s\S]*1 repository you can(?:'|&#39;)t see/,
+    );
+    assert.match(facts, /refs\/heads\/agent\/\*/);
+    assert.doesNotMatch(shown, /\b999\b/);
+    assert.match(shown, /href="\/agents\/ada\/builder-1\/grant\?edit=1"/);
+    const form = await get(`${page}?edit=1`);
+    assert.match(form, /name="version" value="4"/);
+    assert.match(form, /name="keep-hidden" value="1" checked/);
+    assert.match(form, /id="perm-agents"[\s\S]*?>Write<\/option>/);
+    // Saved: the repository ada can't see is kept.
+    const fields = {
+      version: "4",
+      limit: "some",
+      repositories: "selected",
+      repos: "acceptance/atlas",
+      "keep-hidden": "1",
+      "perm-contents": "write",
+      "perm-agents": "write",
+      patterns: "refs/heads/agent/*",
+      paths: "",
+      expires: "never",
+    };
+    const saved = await post(fields);
+    assert.equal(saved.status, 303, await saved.text());
+    assert.match(
+      new URL(saved.headers.get("location") ?? "", base).searchParams.get(
+        "done",
+      ) ?? "",
+      /from its next request/,
+    );
+    const none = await post({ version: "4", limit: "none" });
+    assert.equal(none.status, 303, await none.text());
+    // Kept by auth, and the agent paused until its home has it: said as saved.
+    const paused = await post({ ...fields, "perm-repository_hooks": "read" });
+    assert.match(
+      new URL(paused.headers.get("location") ?? "", base).searchParams.get(
+        "done",
+      ) ?? "",
+      /^It's saved\. builder-1 is paused/,
+    );
+    // Changed meanwhile: said, and the form is as the grant stands now.
+    const stale = await (await post({ ...fields, version: "3" })).text();
+    assert.match(stale, /Someone changed this while you were on it/);
+    assert.match(stale, /name="version" value="4"/);
+    assert.match(stale, /<option value="read" selected>Read<\/option>/);
+    // Wider than its maker's: the repository by name, and the form as it was sent.
+    const wide = await (
+      await post({ ...fields, "perm-administration": "write" })
+    ).text();
+    assert.match(wide, /exceeds its creator[\s\S]*acceptance\/atlas/);
+    assert.match(
+      await (await post({ ...fields, repos: "", "keep-hidden": "" })).text(),
+      /List the repositories it may reach/,
+    );
+    assert.match(
+      await (await post({ ...fields, repos: "acceptance/nowhere" })).text(),
+      /No repository named acceptance\/nowhere/,
+    );
+  });
+
   void test("a comment box reads what an agent it mentions is doing, through web's own route", async () => {
     const read = (agent: string, repo = "acceptance/atlas") =>
       fetch(`${base}/-/read/reach?${new URLSearchParams({ agent, repo })}`, {

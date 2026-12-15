@@ -89,6 +89,8 @@ export const CEILINGS: Record<string, number> = {
   "activity.astro": 3,
   "agents/[...name].astro": 8, // the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's, and on the Sessions tab its budget ledger
   // A session: the agent's sessions, the transcript's first page, the agent's activity (its acts), its account, the owner's runners.
+  // What it may do: the agent, its grant, the names the viewer reads, the viewer's organizations (2, for an organization's agent), plus the shell's.
+  "agents/[...name]/grant.astro": 8,
   "agents/[...name]/sessions/[id].astro": 7,
   "agents/index.astro": 6, // +1 your organizations, for the Yours · <org> switcher (4b); +1 the agents you started, with their session state
   "orgs/[org]/settings/runners/index.astro": 5, // the org, its runners, plus the shell's (registering adds one write)
