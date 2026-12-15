@@ -2,6 +2,7 @@
 // standing here changes (a member's role, a direct grant, neither), tell its home in order, through
 // this Tenant's outbox. As a home: apply a sender's items once each, in order, and keep each
 // account's sources with what they signed last.
+import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -34,9 +35,12 @@ const contract = (message: string): never => {
  * agent this Tenant holds; any other account is taken as a person (an agent's grant outside its
  * owner's org is rare, and a home that isn't there is retried, then dropped).
  */
-function homeOf(context: Tenant.Context, accountId: number): number {
+function homeOf(context: Tenant.Context, accountId: number): number | null {
   const a = DirectorySql.selectAccount(context.sql, accountId);
-  return a?.kind === "Bot" && a.ownerId !== null ? a.ownerId : accountId;
+  if (a?.kind === "Bot" && a.ownerId !== null) return a.ownerId;
+  // An agent this Tenant holds no row for: its home is its owner's, which isn't known here, and
+  // an agent has no Tenant of its own. It reads what it was granted directly.
+  return isAgentId(accountId) ? null : accountId;
 }
 
 /**
@@ -52,7 +56,7 @@ function standingChanged(
   const tenantId = context.entity.tenantId;
   if (accountId === tenantId) return null;
   const home = homeOf(context, accountId);
-  if (home === tenantId) return null;
+  if (home === null || home === tenantId) return null;
   const member = ReachSql.selectMember(context.sql, accountId);
   const item: Views.Item =
     member !== undefined
