@@ -1,6 +1,7 @@
 // The signin aspect's typed service routes (backend-service), under /service/signin: what the
 // sign-in page shows, the administrators' settings, invitations, and a person's linked identities.
-// The fronts call them with a service claim naming the person (`for`); an administrator's route
+// The fronts call them with a service claim for the person (`for` them, or `on` their seal:
+// route-guard's personActedFor); an administrator's route
 // asks that person's own Account whether they're one (the seal never says), then reads or writes D1.
 import * as BillingStripe from "../billing/billing-stripe.ts";
 import * as PlanConfig from "../plan/plan-config.ts";
@@ -11,7 +12,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as AccountClient from "../account/account-client.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import type { Env } from "../cloudflare.ts";
-import type { Caller } from "../route-guard.ts";
+import { personActedFor, type Caller } from "../route-guard.ts";
 import type * as Service from "../service/service.ts";
 import { signService } from "../sign.ts";
 import { randomToken, sha256b64url } from "./seal.ts";
@@ -45,12 +46,10 @@ function enabledIssuers(
 
 /** The person a service claim acts for: 403 when it names none. */
 function forOf(caller: Caller): number {
-  if (caller.kind !== "claims")
+  const id = personActedFor(caller);
+  if (id === undefined)
     throw new HttpError({ status: 403, message: "Forbidden" });
-  const { claims } = caller.opened;
-  if (claims.kind !== "service" || claims.acting.kind !== "for")
-    throw new HttpError({ status: 403, message: "Forbidden" });
-  return claims.acting.id;
+  return id;
 }
 
 /** The person the claim acts for, when they're a site administrator; 403 otherwise (1 subrequest). */

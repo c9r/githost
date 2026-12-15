@@ -63,6 +63,34 @@ describe("unlinking an identity", () => {
     expect(off.status).toBe(204);
   });
 
+  it("lists them on the person's own seal (web's claim), never on an agent's or a fine-grained token's", async () => {
+    // `identities` is web's: a claim `on` the signed-in person's seal.
+    const listed = await send(identities);
+    expect(listed.status).toBe(200);
+    const onAgent: AnyFixture = {
+      ...identities,
+      caller: { ...identities.caller, on: "agent" },
+      status: 403,
+    };
+    await makeWorld(onAgent);
+    const refused = await send(onAgent);
+    expect([refused.status, messageOf(refused.body)]).toEqual([
+      403,
+      "Forbidden",
+    ]);
+    // api's claim `for` the person, having checked a full credential, still reads them.
+    const forPerson: AnyFixture = {
+      ...identities,
+      caller: {
+        kind: "service",
+        iss: "api",
+        purpose: "identities",
+        for: "person",
+      },
+    };
+    expect((await send(forPerson)).status).toBe(200);
+  });
+
   it("answers 404 for an identity that isn't the person's", async () => {
     const missing = await send({
       ...unlinkLast,
@@ -154,7 +182,7 @@ describe("inviting", () => {
   it("refuses someone not an administrator", async () => {
     const asPerson: AnyFixture = {
       ...invite,
-      caller: { ...invite.caller, for: "person" },
+      caller: { ...invite.caller, on: "person" },
     };
     await makeWorld(asPerson);
     const refused = await send(asPerson);
