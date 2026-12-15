@@ -661,7 +661,7 @@ async function recordTenantEngine(
   await callTenant(access, ref, "POST", "/usage/engine", body);
 }
 
-/** `GET /usage` (auth `usage`, or a principal). */
+/** `GET /usage` (auth or repo `usage`, or a principal). */
 async function getTenantUsage(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,

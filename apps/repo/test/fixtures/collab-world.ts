@@ -82,6 +82,12 @@ const ports: Repo.Ports = {
     reserve: () => Promise.reject(new Error("collab ops never reserve")),
     admitCi: () => Promise.resolve({ ok: true as const }),
     settle: () => Promise.reject(new Error("collab ops never settle")),
+    usage: () =>
+      Promise.resolve({
+        limits: { unlimited: true as const, plan: "none" },
+        usage: { storageBytes: 0, reservedBytes: 0, repoCount: 0, ciSeconds: 0, period: "", engineSeconds: 0 },
+        warnings: [],
+      }),
     teamIds: () => Promise.resolve([]),
     expandTeams: () => Promise.resolve([]),
     deliver: () => Promise.reject(new Error("collab ops never deliver")),

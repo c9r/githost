@@ -48,6 +48,11 @@ interface TenantPort {
     tenantId: Repo.AccountId,
     body: Usage.CiAdmitBody,
   ): Promise<TenantAdmitted>;
+  /**
+   * `GET /usage`: the payer's limits, counters and warnings. Repo's view reads it for an
+   * administrator only, so the header can say the owner is near or past a plan's limit.
+   */
+  usage(tenantId: Repo.AccountId): Promise<Usage.UsageAnswer>;
   /** Idempotent by `s.id`. */
   settle(tenantId: Repo.AccountId, s: Usage.SettleBody): Promise<void>;
   /**

@@ -424,10 +424,10 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "usage",
     method: "GET",
     path: "/usage",
-    accepts: [service(["auth"], "usage"), principal],
+    accepts: [service(["auth", "repo"], "usage"), principal],
     subrequests: 0,
     summary:
-      "Limits, counters and warnings: for Account's billing, or for the owner (an org's owners).",
+      "Limits, counters and warnings: for Account's billing, Repo's view (its administrators' plan warnings), or the owner (an org's owners).",
   },
   // feed
   {
