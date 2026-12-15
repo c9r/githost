@@ -148,6 +148,42 @@ const ADMIN_ROUTES: readonly Route[] = [
     summary:
       "The caller, then auth's DELETE /service/signin/links/:login with S(api, admin) for the caller (1). 204, or 404 when the person has no link.",
   },
+  {
+    aspect: "admin",
+    method: "GET",
+    path: "/api/admin/signin",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The caller, then auth's GET /service/signin/settings with S(api, admin) for the caller (1), which checks they're a site administrator, and one directory batch naming each invite's people by login (1). {name, join, domains, verifiedEmail, invites, providers}.",
+  },
+  {
+    aspect: "admin",
+    method: "PUT",
+    path: "/api/admin/signin",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{join, domains, verifiedEmail}: the caller, then auth's PUT /service/signin/settings (1). 400 a malformed policy, before auth.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/signin/invites",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{email, invitedBy?, createdAt?, usedBy?, usedAt?}: given createdAt, an invite restored as it was, its logins resolved in one directory batch (1); then auth's POST /service/signin/invites (1). 201 the invite.",
+  },
+  {
+    aspect: "admin",
+    method: "PUT",
+    path: "/api/admin/instance",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{name}: the caller, then auth's PUT /service/signin/instance (1). {name}.",
+  },
 ];
 
 /**
@@ -382,6 +418,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/teams",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A page of the teams granted an org's repository, each with its grant's permission, Link rel=next: the directory (1), the org Tenant's GET /reach/repos/:id/teams on S(repo, reach) (1; maintainers and admins, else 403). A repository no org owns answers [] to a reader: Repo's GET / (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/collaborators/:username/permission",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
@@ -543,6 +588,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/events",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "A page of the repository's events as GitHub's (PushEvent, CreateEvent, PullRequestEvent, IssuesEvent…), newest first, none older than 90 days, Link's next: directory repoByName (1), Repo's GET /, which decides who may read it (1), repo's merged reads of the owner's feed (1), the actors' names (1) (rest listRepoEvents).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/activity",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
@@ -620,6 +674,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "{days}: set the CI log retention, 1 to 90 (422 otherwise), applied to the logs already kept; the expired ones' bytes are deleted by the Repo's ci/prune in the background, never in this request. 204: directory repoByName (1), the Repo's PUT /ci/retention, an admin's (members:admin) (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/commits/:ref/check-runs",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "The newest check run of each name at a sha or a branch's tip, {total_count, check_runs}: rest listCheckRuns (≤4). Link rel=next; 422 for an unknown ref or a filter not kept (check_name, status, app_id, filter=all).",
   },
   {
     aspect: "rest",
@@ -792,6 +855,24 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/files",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "?page=&per_page= (≤100): a page of the pull request's files, the engine building only that page (POST /code/diff with `pull`, ≤1); at most 3000, past which pages are empty. Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/commits",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "?page=&per_page= (≤100): a page of the pull request's commits, oldest first (POST /code/compare with `pull`, 1), their authors' accounts (2), the provenance chains' names (1); at most 250. Link rel=next.",
+  },
+  {
+    aspect: "rest",
     method: "PATCH",
     path: "/api/v3/repos/:owner/:repo/pulls/:number",
     accepts: [raw],
@@ -801,12 +882,83 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/comments",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A page of the repository's line comments, every pull's, oldest first: rest listRepoReviewComments (≤3). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/comments/:comment_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary: "One line comment: rest getReviewComment (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/merge",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "204 when the pull request is merged, else 404, as GitHub: rest isMerged (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/requested_reviewers",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{users, teams}: who the pull request asks to review, from rest getPull (≤4).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews/:review_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A submitted review, or the caller's own pending one: rest getReview (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews/:review_id/comments",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A page of a review's line comments, oldest first: rest listReviewCommentsOf (≤3). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/threads/:thread_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Ours, as main's: one review thread with its comments (at most 100): rest getThread (≤3).",
+  },
+  {
+    aspect: "rest",
     method: "PUT",
     path: "/api/v3/repos/:owner/:repo/pulls/:number/merge",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
       "{merge_method?, sha?, commit_title?, commit_message?}: a merge on the caller's seal: rest mergePull (≤2). {sha, merged, message}; 405 not mergeable, 409 the head moved.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A page of submitted reviews, oldest first: rest listReviews (≤3). Link rel=next.",
   },
   {
     aspect: "rest",
@@ -946,6 +1098,42 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/compare/*basehead",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "?page=&per_page=: base...head (or base..head; an owner: prefix dropped) as GitHub's compare: the commits from the merge base, a page of at most 250, and the files changed; counts_capped past the engine's 100,000 commits, files_truncated and total_files past its 300 files; Link rel=next while commits remain (rest compareCommits: the code read 1, the authors' accounts 2, the chains' names 1). 404 for a basehead that doesn't parse, an unknown ref or no common ancestor; 422 a page or per_page that isn't a positive integer.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/blame/*path",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "?ref=&ranges=1-10,20-30: ours (GitHub has blame only in GraphQL): each range of lines and the commit that last changed it, provenance joined for the first 2,000 commits; files of at most 1 MB (rest getBlame: the code read 1). 422 without a path or for a range that isn't 1-based with start <= end.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/tarball/*ref",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "The repository at a ref (none: HEAD's branch) as a tar.gz under <owner>-<name>-<ref>/: built by the engine into R2 and streamed back with its Content-Length, bounded by the engine's archive cap (100,000 files, 1 GiB, checked before it builds; past it 413); HEAD answers its size alone (rest getArchive: the code read 1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/zipball/*ref",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "As tarball/*ref, as a zip: bounded by the engine's archive cap (100,000 files, 1 GiB; past it 413) (rest getArchive: the code read 1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/git/trees/:sha",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 1,
@@ -969,6 +1157,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "The provenance of the commit at a branch, tag or sha: who pushed it, for whom, its chain named, its sessions: the Repo's code read (1), the chain's names (1) (rest getProvenance). 422 for an unknown ref.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/search/code",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "GitHub's code search over the repositories `q` names with repo: (at most 5): each one's code index read on the caller's claim, one call a repository (rest searchCode), merged by score; text_matches with the text-match media type. A repository the caller can't read is GitHub's 422, or 404 to a stranger; `unindexed` names those whose code isn't indexed yet.",
   },
   {
     aspect: "rest",
@@ -1395,6 +1592,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "{title?, body?, state?, state_reason?, assignees?, labels?, milestone?}: an issue edited on the caller's seal: rest editIssue (≤3). 401 for anonymous; 422 invalid.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/comments",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A page of an issue's or pull request's comments, oldest first: rest listComments (≤3). Link rel=next.",
   },
   {
     aspect: "rest",

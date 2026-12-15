@@ -169,9 +169,19 @@ interface ServiceInvite {
   readonly usedAt: number | null;
 }
 
-/** POST /signin/invites. */
+/**
+ * POST /signin/invites. `restored`: an invitation a backup carries (scripts/backup.ts), kept as it
+ * was: who invited (an account id here; 0 for someone this instance doesn't have), when, and who
+ * used it. Absent: the caller invites now.
+ */
 interface ServiceInviteBody {
   readonly email: string;
+  readonly restored?: {
+    readonly invitedBy: number;
+    readonly createdAt: number;
+    readonly usedBy: number | null;
+    readonly usedAt: number | null;
+  };
 }
 
 /** POST /signin/links: a one-time sign-in link for an existing person, lasting `hours` (1 to 168; a day by default). */

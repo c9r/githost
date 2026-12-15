@@ -9,6 +9,7 @@ import {
   pullShape,
   reviewCommentShape,
   reviewShape,
+  threadShape,
   type ForkNaming,
 } from "@githost/github-shapes/pulls";
 import type { Account } from "@githost/github-shapes/users";
@@ -20,8 +21,14 @@ import {
   commentOnLine,
   edit as editStored,
   get as getStored,
+  getLineComment,
+  getReview as getStoredReview,
+  getThread as getStoredThread,
   list as listStored,
   listLineComments,
+  listRepoLineComments,
+  listReviewLineComments,
+  listReviews as listStoredReviews,
   open as openPull,
   submitReview,
   type WireLineComment,
@@ -43,9 +50,16 @@ export const BOUNDS = {
   editPull: 4,
   mergePull: 2,
   createReview: 3,
+  listReviews: 3,
   listReviewComments: 3,
   createReviewComment: 3,
   createReply: 3,
+  getReview: 3,
+  listReviewCommentsOf: 3,
+  listRepoReviewComments: 3,
+  getReviewComment: 3,
+  getThread: 3,
+  isMerged: 2,
   enqueuePull: 3,
   mergeQueue: 3,
 } as const;
@@ -206,7 +220,10 @@ async function seenOf(
   const forks = pulls.flatMap((p) => forkIdsOf(d, p));
   const [names, found] = await Promise.all([
     namesOf(deps, forks, pulls.flatMap(accountIdsOf)),
-    readReadable(deps.reads, { names: [], ids: [...new Set([d.id, ...forks])] }),
+    readReadable(deps.reads, {
+      names: [],
+      ids: [...new Set([d.id, ...forks])],
+    }),
   ]);
   const open = new Set(
     found.found.flatMap((f) =>
@@ -480,6 +497,33 @@ export async function createReview(
   return reviewShape(shapingOf(deps, d, names), v);
 }
 
+/** `GET /repos/:owner/:repo/pulls/:number/reviews`: a page of submitted reviews, oldest first. 3 calls. */
+export async function listReviews(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof reviewShape>>> {
+  const limit = limitOf(q);
+  const cursor = keyOf(q, "pulls");
+  const d = await repoNamed(deps, owner, name);
+  const page = await listStoredReviews(deps.collab, d.id, number, {
+    cursor,
+    limit,
+  });
+  const names = await namesOf(
+    deps,
+    [],
+    page.items.flatMap((v) => actorIds(v.author)),
+  );
+  const s = shapingOf(deps, d, names);
+  return {
+    items: page.items.map((v) => reviewShape(s, v)),
+    next: page.next === null ? null : cursorOf("pulls", page.next),
+  };
+}
+
 /** `GET /repos/:owner/:repo/pulls/:number/comments`: a page of line comments, oldest first. 3 calls. */
 export async function listReviewComments(
   deps: Deps,
@@ -557,6 +601,123 @@ async function commentAs(
   const m = await commentOnLine(deps.collab, d.id, number, comment);
   const names = await namesOf(deps, [], actorIds(m.author));
   return reviewCommentShape(shapingOf(deps, d, names), m);
+}
+
+/** `GET /repos/:owner/:repo/pulls/:number/reviews/:id`: a submitted review, or the caller's own pending one. 3 calls. */
+export async function getReview(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  reviewId: number,
+) {
+  const d = await repoNamed(deps, owner, name);
+  const v = await getStoredReview(deps.collab, d.id, number, reviewId);
+  const names = await namesOf(deps, [], actorIds(v.author));
+  return reviewShape(shapingOf(deps, d, names), v);
+}
+
+/** A page of line comments, shaped on the repository's names: 1 call for the names. */
+async function commentPage(
+  deps: Deps,
+  d: DirectoryRepo,
+  page: {
+    readonly items: readonly Pulls.ReviewCommentVal[];
+    readonly next: string | null;
+  },
+): Promise<Page<ReturnType<typeof reviewCommentShape>>> {
+  const names = await namesOf(
+    deps,
+    [],
+    page.items.flatMap((m) => actorIds(m.author)),
+  );
+  const s = shapingOf(deps, d, names);
+  return {
+    items: page.items.map((m) => reviewCommentShape(s, m)),
+    next: page.next === null ? null : cursorOf("pulls", page.next),
+  };
+}
+
+/** `GET /repos/:owner/:repo/pulls/:number/reviews/:id/comments`: a review's line comments, oldest first. 3 calls. */
+export async function listReviewCommentsOf(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  reviewId: number,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof reviewCommentShape>>> {
+  const limit = limitOf(q);
+  const cursor = keyOf(q, "pulls");
+  const d = await repoNamed(deps, owner, name);
+  const page = await listReviewLineComments(
+    deps.collab,
+    d.id,
+    number,
+    reviewId,
+    {
+      cursor,
+      limit,
+    },
+  );
+  return await commentPage(deps, d, page);
+}
+
+/** `GET /repos/:owner/:repo/pulls/comments`: every pull's line comments, oldest first. 3 calls. */
+export async function listRepoReviewComments(
+  deps: Deps,
+  owner: string,
+  name: string,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof reviewCommentShape>>> {
+  const limit = limitOf(q);
+  const cursor = keyOf(q, "pulls");
+  const d = await repoNamed(deps, owner, name);
+  const page = await listRepoLineComments(deps.collab, d.id, { cursor, limit });
+  return await commentPage(deps, d, page);
+}
+
+/** `GET /repos/:owner/:repo/pulls/comments/:id`. 3 calls. */
+export async function getReviewComment(
+  deps: Deps,
+  owner: string,
+  name: string,
+  commentId: number,
+) {
+  const d = await repoNamed(deps, owner, name);
+  const m = await getLineComment(deps.collab, d.id, commentId);
+  const names = await namesOf(deps, [], actorIds(m.author));
+  return reviewCommentShape(shapingOf(deps, d, names), m);
+}
+
+/** `GET /repos/:owner/:repo/pulls/:number/threads/:id` (ours, as main's): one review thread. 3 calls. */
+export async function getThread(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  threadId: number,
+) {
+  const d = await repoNamed(deps, owner, name);
+  const t = await getStoredThread(deps.collab, d.id, number, threadId);
+  const ids = [
+    ...t.comments.flatMap((m) => actorIds(m.author)),
+    ...(t.resolved === null ? [] : actorIds(t.resolved.by)),
+  ];
+  const names = await namesOf(deps, [], ids);
+  return threadShape(shapingOf(deps, d, names), t);
+}
+
+/** `GET /repos/:owner/:repo/pulls/:number/merge`: whether it's merged (GitHub's 204 or 404). 2 calls. */
+export async function isMerged(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+): Promise<boolean> {
+  const d = await repoNamed(deps, owner, name);
+  const p = await getStored(deps.collab, d.id, number);
+  return p.merged !== null;
 }
 
 /** A queue entry as our merge queue answers it (GitHub's MergeQueueEntry, in REST). */

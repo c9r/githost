@@ -18,6 +18,7 @@ import migration0005 from "../../migrations/pulls/0005-reach.sql";
 import migration0006 from "../../migrations/pulls/0006-verdicts.sql";
 import migration0007 from "../../migrations/pulls/0007-thread-count.sql";
 import migration0008 from "../../migrations/pulls/0008-proposals.sql";
+import migration0009 from "../../migrations/pulls/0009-review-comments-review.sql";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -34,6 +35,12 @@ const pullsMigrations: readonly Migration[] = [
   { aspect: "pulls", version: 6, name: "verdicts", sql: migration0006 },
   { aspect: "pulls", version: 7, name: "thread-count", sql: migration0007 },
   { aspect: "pulls", version: 8, name: "proposals", sql: migration0008 },
+  {
+    aspect: "pulls",
+    version: 9,
+    name: "review-comments-review",
+    sql: migration0009,
+  },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -1437,6 +1444,69 @@ function selectReviewComments(
   };
 }
 
+/**
+ * One page of live review comments by `where` (a pull's review, or the whole repository), oldest
+ * first, after comment `after`.
+ */
+function selectCommentPage(
+  sql: SqlStorage,
+  repoId: number,
+  where: string,
+  bindings: readonly number[],
+  after: number,
+  limit: number,
+): Repo.Page<Pulls.ReviewCommentVal> {
+  const rows = sql
+    .exec<ReviewCommentRow>(
+      "SELECT " +
+        COMMENT_COLUMNS +
+        " FROM review_comments WHERE " +
+        where +
+        " AND deleted_at IS NULL AND comment_id > ? ORDER BY comment_id LIMIT ?",
+      ...bindings,
+      after,
+      limit + 1,
+    )
+    .toArray();
+  const page = rows.slice(0, limit);
+  return {
+    items: page.map((row) => fromCommentRow(sql, repoId, row)),
+    next:
+      rows.length > limit
+        ? String(page[page.length - 1]?.commentId ?? 0)
+        : null,
+  };
+}
+
+/** One page of a submitted review's live line comments, oldest first. */
+function selectReviewCommentsOf(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+  reviewId: number,
+  after: number,
+  limit: number,
+): Repo.Page<Pulls.ReviewCommentVal> {
+  return selectCommentPage(
+    sql,
+    repoId,
+    "review_id = ? AND number = ?",
+    [reviewId, number],
+    after,
+    limit,
+  );
+}
+
+/** One page of the repository's live review comments, every pull's, oldest first. */
+function selectRepoReviewComments(
+  sql: SqlStorage,
+  repoId: number,
+  after: number,
+  limit: number,
+): Repo.Page<Pulls.ReviewCommentVal> {
+  return selectCommentPage(sql, repoId, "1 = 1", [], after, limit);
+}
+
 function updateReviewCommentBody(
   sql: SqlStorage,
   commentId: number,
@@ -2069,6 +2139,8 @@ export {
   insertReviewComment,
   selectReviewCommentRow,
   selectReviewComment,
+  selectReviewCommentsOf,
+  selectRepoReviewComments,
   selectReviewComments,
   updateReviewCommentBody,
   markReviewCommentDeleted,

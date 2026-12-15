@@ -97,3 +97,22 @@ describe("GET /api/v3/repos/:owner/:repo/commits", () => {
     }
   });
 });
+
+describe("GET /api/v3/repos/:owner/:repo/tarball/*ref", () => {
+  it("streams the engine's archive with its length, named for the repository and the ref", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", R + "/tarball/feature/x", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toBe("tgz");
+    expect(r.headers.get("content-length")).toBe("3");
+    expect(r.headers.get("content-disposition")).toBe(
+      "attachment; filename=pin-feature-x.tar.gz",
+    );
+    const [read] = w.sent.filter((s) => s.path === "/code/archive");
+    expect(read?.body).toMatchObject({
+      params: { ref: "feature/x", format: "tar.gz" },
+    });
+  });
+});

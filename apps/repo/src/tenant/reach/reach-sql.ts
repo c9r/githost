@@ -657,14 +657,18 @@ function removeTeamGrant(
 function repoTeams(
   sql: SqlStorage,
   repoId: number,
+  after: number,
+  limit: number,
 ): (TeamRow & { readonly role: Reach.Role })[] {
   return sql
     .exec<TeamRow & { readonly role: Reach.Role }>(
       "SELECT t.team_id AS teamId, t.slug AS slug, t.name AS name, t.members AS members, " +
         "g.role AS role " +
         "FROM team_grants g JOIN teams t ON t.team_id = g.team_id " +
-        "WHERE g.repo_id = ? ORDER BY t.team_id LIMIT 100",
+        "WHERE g.repo_id = ? AND g.team_id > ? ORDER BY g.team_id LIMIT ?",
       repoId,
+      after,
+      limit,
     )
     .toArray();
 }

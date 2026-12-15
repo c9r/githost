@@ -308,7 +308,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "The teams granted a repository, with their roles (a repository admin).",
+      "A page of the teams granted a repository, by team id (?after, ?limit ≤100), with their roles and next (a repository maintainer).",
   },
   {
     aspect: "reach",

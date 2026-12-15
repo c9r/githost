@@ -151,12 +151,7 @@ async function postInvite(
   const admin = await requireSiteAdmin(access);
   const body = SignInOps.parseInviteBody(await AccountOps.readJson(request));
   return AccountOps.json(
-    await SignInOps.invite(
-      reads(access.env.signin),
-      body.email,
-      admin,
-      Date.now(),
-    ),
+    await SignInOps.invite(reads(access.env.signin), body, admin, Date.now()),
     201,
   );
 }
