@@ -1679,7 +1679,10 @@ void describe("server rendering", () => {
     const gone = text(
       await (await send({ path: "issues/csv/nope.md", to: "top" })).text(),
     );
-    assert.match(gone, /That card isn(?:'|’|&#39;)t on this board now/);
+    assert.match(
+      gone,
+      /That card isn(?:'|’|&#39;)t on this board any more, so it wasn(?:'|’|&#39;)t moved\. Here(?:'|’|&#39;)s the board as it stands\./,
+    );
     const added = await send({ op: "add", value: "review" });
     assert.equal(moved(added).get("added"), "review");
     const renamed = moved(
