@@ -9,6 +9,7 @@ import * as FeedSql from "../feed/feed-sql.ts";
 import { grantOf } from "../reach/reach-grant.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as ReviewsSql from "../reviews/reviews-sql.ts";
+import * as RetentionOps from "../retention/retention-ops.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as UsageOps from "../usage/usage-ops.ts";
@@ -160,6 +161,7 @@ function parseEvent(v: unknown): StreamEvent | null {
             name: v.name,
             ownerId: v.ownerId,
             visibility: v.visibility,
+            createdAt: isInt(v.createdAt) ? v.createdAt : undefined,
           }
         : null;
     case "repo/renamed":
@@ -175,6 +177,7 @@ function parseEvent(v: unknown): StreamEvent | null {
             visibility: v.visibility,
           }
         : null;
+    case "repo/deleted":
     case "repo/removed":
       return isInt(v.repoId)
         ? { ...base, type: v.type, repoId: v.repoId }
@@ -214,6 +217,8 @@ interface ParsedBatch {
   readonly events: readonly {
     readonly seq: number;
     readonly event: StreamEvent | null;
+    /** As it arrived, kept when it's rejected. */
+    readonly raw: unknown;
   }[];
 }
 
@@ -234,7 +239,7 @@ function parseDeliver(body: unknown): ParsedBatch {
   const events = body.events.map((e: unknown) => {
     const seq =
       isObject(e) && isInt(e.seq) ? e.seq : contract("Every event needs a seq");
-    return { seq, event: parseEvent(e) };
+    return { seq, event: parseEvent(e), raw: e };
   });
   for (let i = 1; i < events.length; i++)
     if (events[i]?.seq !== (events[i - 1]?.seq ?? 0) + 1)
@@ -265,6 +270,7 @@ function applyEvent(
     case "repo/created":
     case "repo/renamed":
     case "repo/visibility":
+    case "repo/deleted":
     case "repo/removed":
     case "feed/event":
     case "review/removed":
@@ -318,7 +324,7 @@ function applyEvent(
         name: e.name,
         ownerId: e.ownerId,
         visibility: e.visibility,
-        createdAt: e.at,
+        createdAt: e.createdAt ?? e.at,
       });
       return true;
     case "repo/renamed":
@@ -326,6 +332,11 @@ function applyEvent(
       return true;
     case "repo/visibility":
       DirectorySql.setVisibility(sql, e.repoId, e.visibility);
+      TenantSql.bumpEpoch(sql);
+      return true;
+    case "repo/deleted":
+      // Only the listing row: what a restore needs stays (ingest.ts RepoDeletedEvent).
+      DirectorySql.unlistRepo(sql, e.repoId);
       TenantSql.bumpEpoch(sql);
       return true;
     case "repo/removed":
@@ -336,9 +347,11 @@ function applyEvent(
       return true;
     case "feed/event":
       FeedSql.insertEvent(sql, e);
+      RetentionOps.written(context, Date.now());
       return true;
     case "review/upsert":
       ReviewsSql.upsertReview(sql, e.entry);
+      RetentionOps.written(context, Date.now());
       return true;
     case "review/removed":
       ReviewsSql.removeReview(sql, e.repoId, e.number);
@@ -374,9 +387,12 @@ function deliver(context: Tenant.Context, body: unknown): DeliverAnswer {
     if (first.seq > acked + 1) return { resendFrom: acked + 1 };
     const refused: number[] = [];
     let last = acked;
-    for (const { seq, event } of batch.events) {
+    const now = Date.now();
+    for (const { seq, event, raw } of batch.events) {
       if (seq <= acked) continue;
       if (event === null || !applyEvent(context, batch.stream, event)) {
+        IngestSql.insertRejected(context.sql, batch.stream, seq, now, raw);
+        RetentionOps.written(context, now);
         console.error(
           "tenant t" +
             String(context.entity.tenantId) +

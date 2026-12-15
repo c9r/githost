@@ -12,13 +12,14 @@
 // RunnerDomain is still a placeholder, so no runner stands in yet.
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import type { Miniflare } from "miniflare";
 import { makeKeys } from "../config/keys.ts";
+// By path, as config/keys.ts imports lib: the root package doesn't depend on @githost/lib.
 import { readPrivateRing } from "../packages/lib/src/claims-sign.ts";
 import {
   engineInbound,
@@ -126,7 +127,8 @@ async function freePort(at = 0): Promise<number> {
     const s = createServer();
     s.once("error", reject);
     s.listen(at, "127.0.0.1", () => {
-      const p = (s.address() as AddressInfo).port;
+      const a = s.address();
+      const p = typeof a === "object" && a !== null ? a.port : 0;
       s.close(() => {
         resolve(p);
       });
@@ -217,7 +219,9 @@ log(`Workers up (${since()})`);
 
 const engineRing = keys.service.engine;
 if (engineRing === undefined) throw new Error("no engine service ring");
-// The secrets the Container's credentials derive from, as EngineDomain derives them (engineSecrets).
+// The secrets the Container's credentials derive from, as EngineDomain derives them. Derived here,
+// not imported: engineSecrets lives in engine-domain.ts, which imports cloudflare:workers, so Node
+// can't load it.
 const secrets = readPrivateRing("SERVICE_KEYS", engineRing).map(
   (e) => `${e.kid}:${e.d}`,
 );

@@ -4,6 +4,7 @@ import * as Acts from "../src/acts/acts.ts";
 import { actOf } from "./fixtures/acts.ts";
 import { describe, expect, it } from "vitest";
 import type { CodeOwners } from "@githost/engine/contract";
+import * as CiOps from "../src/ci/ci-ops.ts";
 import * as MergeActor from "../src/merge/merge-actor.ts";
 import { evaluate } from "../src/merge/merge-gate.ts";
 import * as MergeOps from "../src/merge/merge-ops.ts";
@@ -13,6 +14,7 @@ import type * as Merge from "../src/merge/merge.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
+import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import * as Protection from "../src/protection/protection.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import {
@@ -642,5 +644,72 @@ describe("merge: auto-merge", () => {
       "merge.auto_merge_enabled",
       "merge.auto_merge_refused",
     ]);
+  });
+
+  it("reads required checks from ci: absent is pending, the worse of check and status counts", async () => {
+    const out = await withCollab((access) => {
+      const n = openPull(access);
+      ProtectionSql.put(
+        access.context.sql,
+        "main",
+        {
+          ...Protection.MIGRATED,
+          reviews: null,
+          checks: { strict: false, contexts: ["ci/test"], runner: [] },
+        },
+        OWNER,
+        T0,
+      );
+      const owner = acting(OWNER, "admin");
+      const agent = acting(AGENT, "write", OWNER);
+      const read = () =>
+        MergeOps.mergeBox(
+          access,
+          { acting: owner, bypass: false },
+          n,
+        ).gate.blockers.map((b) => [b.rule, b.reason]);
+      const absent = read();
+      CiOps.createStatus(
+        access,
+        agent,
+        B,
+        { state: "success", context: "ci/test" },
+        T0,
+      );
+      CiOps.createCheck(
+        access,
+        agent,
+        { name: "ci/test", headOid: B, conclusion: "failure" },
+        T0,
+      );
+      const worse = read();
+      CiOps.createCheck(
+        access,
+        agent,
+        { name: "ci/test", headOid: B, conclusion: "success" },
+        T0 + 1,
+      );
+      CiOps.createCheck(
+        access,
+        agent,
+        { name: "lint", headOid: B, conclusion: "failure" },
+        T0 + 1,
+      );
+      return {
+        absent,
+        worse,
+        passed: read(),
+        failing: MergeOps.mergeBox(access, { acting: owner, bypass: false }, n)
+          .gate.failing,
+      };
+    });
+    expect(out.absent.map(([rule]) => rule)).toContain(
+      "required_status_checks",
+    );
+    expect(out.worse.map(([rule]) => rule)).toContain("required_status_checks");
+    expect(out.passed.map(([rule]) => rule)).not.toContain(
+      "required_status_checks",
+    );
+    expect(out.failing).toEqual(["lint"]);
   });
 });
