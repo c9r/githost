@@ -540,6 +540,7 @@ async function tenantAgentActivity(
       "/views/activity" +
         query({
           accountId: q.accountId,
+          kinds: q.kinds.length === 0 ? null : q.kinds.join(","),
           cursor: q.cursor,
           limit: q.limit,
         }),
