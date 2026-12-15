@@ -21,6 +21,8 @@ const CEILING: readonly string[] = [
   "recent-pushes",
   "issue-files",
   "assignable",
+  // web-account's, approved by platform-lead (2026-12-15).
+  "agent-activity",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
