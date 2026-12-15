@@ -120,7 +120,11 @@ function stubOf(account: FixtureAccount) {
 async function serviceSeal(
   iss: "auth" | "api" | "web" | "mcp" | "git" | "repo",
   purpose: string,
-  acting: { readonly for: number } | { readonly anonymous: true },
+  acting:
+    | { readonly for: number }
+    | { readonly anonymous: true }
+    // A front acting on a principal: that principal's own seal.
+    | { readonly on: string },
 ): Promise<string> {
   const key = await importSigningKey(inject("rings")[iss], {
     iss,
