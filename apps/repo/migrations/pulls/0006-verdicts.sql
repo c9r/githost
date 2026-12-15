@@ -9,3 +9,9 @@ CREATE TABLE review_verdicts (
   PRIMARY KEY (number, author_id)
 ) WITHOUT ROWID;
 CREATE INDEX review_verdicts_latest ON review_verdicts (number, review_id);
+-- Reviews given before this: each reviewer's latest verdict (a dismissed one was a verdict), else
+-- their latest comment, as the write keeps it from here.
+INSERT INTO review_verdicts (number, author_id, review_id)
+SELECT number, author_id,
+  COALESCE(MAX(CASE WHEN state <> 'COMMENTED' THEN review_id END), MAX(review_id))
+FROM reviews GROUP BY number, author_id;

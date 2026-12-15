@@ -1,6 +1,7 @@
 // The pulls aspect's ops and storage over real DO SQL: opening (shared numbers), reviews and the
 // decision, stale approvals on a push, pending reviews, threads, waiting-on, merging, and undo.
 import { describe, expect, it } from "vitest";
+import migration0006 from "../migrations/pulls/0006-verdicts.sql";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
@@ -771,6 +772,55 @@ describe("pulls: each reviewer's standing review", () => {
     ]);
     expect(out.capped).toEqual([[out.changes, "CHANGES_REQUESTED"]]);
     expect(out.cappedTotal).toBe(2);
+  });
+});
+
+describe("pulls: verdicts given before migration 6", () => {
+  it("backfills each reviewer's standing review from the reviews already there", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const other = acting(OTHER, "write");
+      const approval = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "APPROVE" },
+        T0 + 1,
+      );
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "COMMENT", body: "Also." },
+        T0 + 2,
+      );
+      const remark = PullsOps.submitReview(
+        access,
+        other,
+        n,
+        { event: "COMMENT", body: "Hm." },
+        T0 + 3,
+      );
+      const { sql } = access.context;
+      // As a pull stood before the migration: reviews, and no verdict rows.
+      sql.exec("DELETE FROM review_verdicts");
+      const backfill = migration0006.slice(
+        migration0006.indexOf("INSERT INTO review_verdicts"),
+      );
+      sql.exec(backfill);
+      const v = PullsSql.selectReviewerVerdicts(sql, 1001, n, 10);
+      return {
+        approval: approval.reviewId,
+        remark: remark.reviewId,
+        got: v.items.map((r) => [r.reviewId, r.state]),
+        total: v.total,
+      };
+    });
+    expect(out.got).toEqual([
+      [out.remark, "COMMENTED"],
+      [out.approval, "APPROVED"],
+    ]);
+    expect(out.total).toBe(2);
   });
 });
 
