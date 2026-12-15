@@ -506,7 +506,8 @@ describe("RepoService POST /git/receive", () => {
           "SELECT pushed_at AS pushedAt FROM repo",
         )
         .one().pushedAt,
-      // What the payer's Tenant is sent for the push: the feed row, then the facts with pushedAt.
+      // What the payer's Tenant is sent for the push: the facts with pushedAt (from the ref write),
+      // then the feed row.
       replicated: s
         .exec<{ event: string }>(
           "SELECT event FROM replication_out WHERE dest LIKE 'tenant:%' ORDER BY seq DESC LIMIT 2",
@@ -534,8 +535,16 @@ describe("RepoService POST /git/receive", () => {
     expect(after.events).toContain("refs.pushed");
     expect(after.pushedAt).toBeGreaterThan(0);
     expect(after.replicated).toMatchObject([
+      {
+        type: "repo/facts",
+        repoId: r.repoId,
+        pushedAt: after.pushedAt,
+        // The row's push and counts, from the rows the triggers keep.
+        lastPush: { accountId: OWNER_ID, ref: "refs/heads/main" },
+        refs: 1,
+        openPulls: 0,
+      },
       { type: "feed/event", kind: "refs.pushed", actorId: OWNER_ID },
-      { type: "repo/facts", repoId: r.repoId, pushedAt: after.pushedAt },
     ]);
     await drain(r.repoId);
     expect(r.tenant.settles.map((x) => [x.reservationId, x.bytes])).toEqual([

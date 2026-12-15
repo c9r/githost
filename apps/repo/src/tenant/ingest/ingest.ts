@@ -157,6 +157,12 @@ interface RepoFactsEvent extends StreamEventBase {
   readonly updatedAt: number;
   /** The last push to any ref; null before the first. */
   readonly pushedAt: number | null;
+  /** The latest push to a ref that isn't a review ref; null before the first. */
+  readonly lastPush: Directory.LastPush | null;
+  /** How many refs, leaving out review refs (refs/reviews/*). */
+  readonly refs: number;
+  /** How many pull requests are open. */
+  readonly openPulls: number;
 }
 
 /** The repository left this Tenant (deleted, or transferred to another owner, whose Tenant gets `repo/created`). */
