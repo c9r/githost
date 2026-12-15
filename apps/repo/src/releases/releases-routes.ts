@@ -6,6 +6,7 @@
 // Bounds: each object route makes at most can()'s one Tenant call. The upload is 3 calls (the
 // object's reserve, R2's put, the object's complete); the download 2 (the object, R2's get).
 import {
+  anonymous,
   FRONTS,
   principal,
   service,
@@ -20,12 +21,19 @@ const ASSETS = service(["repo"], "assets");
 
 const callers = [principal, COLLAB];
 
+/**
+ * Who may ask a read: anyone, signed out too (as issues' reads), since web calls on the viewer's own
+ * seal and a stranger has none. can() still decides: a private repository's reads 404 to them, and
+ * drafts show only to writers.
+ */
+const readers = [anonymous, principal, COLLAB];
+
 const RELEASES_ROUTES: readonly Route[] = [
   {
     aspect: "releases",
     method: "GET",
     path: "/releases",
-    accepts: callers,
+    accepts: readers,
     subrequests: 1,
     summary:
       "`?before=<releaseId>&limit=<1..100>` (30 when absent): releases newest first by id, {items: Release.Val[], next}, `next` the last id when the page is full. Drafts only to a caller with contents:write (contents:read).",
@@ -43,7 +51,7 @@ const RELEASES_ROUTES: readonly Route[] = [
     aspect: "releases",
     method: "GET",
     path: "/releases/latest",
-    accepts: callers,
+    accepts: readers,
     subrequests: 1,
     summary:
       "The newest published release that isn't a draft or a prerelease (contents:read). 404 when there's none.",
@@ -52,7 +60,7 @@ const RELEASES_ROUTES: readonly Route[] = [
     aspect: "releases",
     method: "GET",
     path: "/releases/tags",
-    accepts: callers,
+    accepts: readers,
     subrequests: 1,
     summary:
       "The published releases of up to 100 tags, ?tag= repeated (contents:read): {items: OfTag[]}, drafts never. 422 past 100.",
@@ -61,7 +69,7 @@ const RELEASES_ROUTES: readonly Route[] = [
     aspect: "releases",
     method: "GET",
     path: "/releases/tags/:tag",
-    accepts: callers,
+    accepts: readers,
     subrequests: 1,
     summary:
       "The release of a tag, the tag one encoded segment (contents:read). 404 when there's none, or it's a draft and the caller may not write.",
@@ -70,7 +78,7 @@ const RELEASES_ROUTES: readonly Route[] = [
     aspect: "releases",
     method: "GET",
     path: "/releases/:releaseId(\\d+)",
-    accepts: callers,
+    accepts: readers,
     subrequests: 1,
     summary:
       "A release (contents:read). 404 when there's none, or it's a draft and the caller may not write.",
@@ -97,7 +105,7 @@ const RELEASES_ROUTES: readonly Route[] = [
     aspect: "releases",
     method: "GET",
     path: "/releases/:releaseId(\\d+)/assets",
-    accepts: callers,
+    accepts: readers,
     subrequests: 1,
     summary:
       "The release's uploaded assets, by id, at most 100: AssetVal[] (contents:read; a draft's, contents:write).",
@@ -115,7 +123,7 @@ const RELEASES_ROUTES: readonly Route[] = [
     aspect: "releases",
     method: "GET",
     path: "/releases/assets/:assetId(\\d+)",
-    accepts: callers,
+    accepts: readers,
     subrequests: 1,
     summary:
       "An asset (contents:read; an uploading one or a draft's, contents:write).",
