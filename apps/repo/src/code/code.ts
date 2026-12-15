@@ -22,6 +22,7 @@ const CODE_READ = { iss: ["api", "mcp", "web"], purpose: "code" } as const;
 const READ_ACTIONS = [
   "contents",
   "gitTree",
+  "gitTag",
   "tree",
   "treeCommits",
   "log",

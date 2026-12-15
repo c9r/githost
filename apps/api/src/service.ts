@@ -506,6 +506,37 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
           : CodeOps.getProvenance(call, b, c, ref),
       );
     }
+    // Tags: the list, the git refs under refs/tags/ three ways, and a tag object (tags.ts).
+    if (tail.length === 1 && tail[0] === "tags")
+      return await get(() => CodeOps.listTags(call, b, c));
+    if (
+      tail.length >= 3 &&
+      tail[0] === "git" &&
+      (tail[1] === "refs" ||
+        tail[1] === "matching-refs" ||
+        (tail[1] === "ref" && tail.length >= 4)) &&
+      tail[2] === "tags" &&
+      routing.request.method === "GET"
+    ) {
+      const mode =
+        tail[1] === "refs" ? "refs" : tail[1] === "ref" ? "ref" : "matching";
+      return await CodeOps.getGitTagRefs(
+        call,
+        b,
+        c,
+        mode,
+        tail.slice(3).join("/"),
+      );
+    }
+    if (
+      tail.length === 3 &&
+      tail[0] === "git" &&
+      tail[1] === "tags" &&
+      tail[2] !== undefined
+    ) {
+      const sha = tail[2];
+      return await get(() => CodeOps.getGitTag(call, b, c, sha));
+    }
     // GitHub's git refs: a delete (gh pr merge --delete-branch); the ref is the rest of the path.
     if (tail.length >= 3 && tail[0] === "git" && tail[1] === "refs") {
       if (routing.request.method !== "DELETE") return notAllowed();
