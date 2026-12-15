@@ -6,6 +6,8 @@
 const RUNNER_KINDS = ["local"] as const;
 type RunnerKind = (typeof RUNNER_KINDS)[number];
 
+/** A runner's name, at most, in characters. */
+const MAX_RUNNER_NAME = 100;
 /** Most runners one account registers. */
 const MAX_RUNNERS = 100;
 /** Most sessions a runner runs at once. */
@@ -25,6 +27,85 @@ interface RunnerView {
   readonly createdBy: number;
   readonly lastUsedAt: number | null;
   readonly revokedAt: number | null;
+}
+
+/** A runner's address: its owner's account and its id (its RunnerQueue is `r<id>`). */
+interface RunnerRef {
+  readonly accountId: number;
+  readonly id: string;
+}
+
+/** What defines a runner. Its credential is kept only as its hash (credential.ts `hash`). */
+interface RunnerDef extends RunnerRef {
+  readonly name: string;
+  readonly kind: RunnerKind;
+  readonly capacity: number;
+  /** SHA-256 of its credential, hex. */
+  readonly hash: string;
+  /** The person who registered it. */
+  readonly createdBy: number;
+}
+
+interface RunnerVal extends RunnerDef {
+  readonly createdAt: number;
+  readonly lastUsedAt: number | null;
+  readonly revokedAt: number | null;
+}
+
+/** The SQL row: its kind as text, checked on the way out. */
+type RunnerRow = {
+  readonly accountId: number;
+  readonly id: string;
+  readonly name: string;
+  readonly kind: string;
+  readonly capacity: number;
+  readonly hash: string;
+  readonly createdBy: number;
+  readonly createdAt: number;
+  readonly lastUsedAt: number | null;
+  readonly revokedAt: number | null;
+};
+
+function isRunnerKind(value: unknown): value is RunnerKind {
+  return RUNNER_KINDS.some((kind) => kind === value);
+}
+
+/** A row as a runner; a row that doesn't decode throws rather than pass for one. */
+function fromRunnerRow(row: RunnerRow): RunnerVal {
+  if (!isRunnerKind(row.kind)) throw new Error("runner row: malformed kind");
+  return { ...row, kind: row.kind };
+}
+
+/** A runner as its owner sees it: never its hash. */
+function viewOfRunner(runner: RunnerVal): RunnerView {
+  return {
+    id: runner.id,
+    name: runner.name,
+    kind: runner.kind,
+    capacity: runner.capacity,
+    createdAt: runner.createdAt,
+    createdBy: runner.createdBy,
+    lastUsedAt: runner.lastUsedAt,
+    revokedAt: runner.revokedAt,
+  };
+}
+
+/**
+ * Where an owned agent's live session runs, at its owner: what pick counts a runner's load by. The
+ * session aspect writes it as a session starts and ends (RunnerSql `place`).
+ */
+interface RunnerPlacement {
+  readonly accountId: number;
+  readonly agentId: number;
+  readonly runnerId: string;
+  readonly since: number;
+}
+
+/** A runner with its load, as pick weighs it. */
+interface RunnerLoad {
+  readonly runner: RunnerVal;
+  /** The owner's agents with a live session on it. */
+  readonly live: number;
 }
 
 /** GET /runners. */
@@ -82,6 +163,12 @@ type RunnerPick =
   | { readonly picked: false; readonly why: "none" | "full" | "offline" };
 
 export type {
+  RunnerRef as Ref,
+  RunnerDef as Def,
+  RunnerVal as Val,
+  RunnerRow as Row,
+  RunnerPlacement as Placement,
+  RunnerLoad as Load,
   RunnerKind as Kind,
   RunnerView as View,
   RunnerList as List,
@@ -92,4 +179,14 @@ export type {
   RunnerPickBody as PickBody,
   RunnerPick as Pick,
 };
-export { DEFAULT_CAPACITY, MAX_CAPACITY, MAX_RUNNERS, ONLINE_MS, RUNNER_KINDS };
+export {
+  DEFAULT_CAPACITY,
+  MAX_CAPACITY,
+  MAX_RUNNER_NAME,
+  MAX_RUNNERS,
+  ONLINE_MS,
+  RUNNER_KINDS,
+  fromRunnerRow as fromRow,
+  isRunnerKind as isKind,
+  viewOfRunner as viewOf,
+};
