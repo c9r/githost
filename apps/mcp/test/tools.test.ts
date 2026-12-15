@@ -4,8 +4,14 @@
 // what it sends, with which claims, and what it answers.
 import { describe, expect, it } from "vitest";
 import { MAX_TOOL_BOUND } from "../src/routes.ts";
-import { AGENT_TOOLS, ALL_TOOLS, CONNECTOR_TOOLS } from "../src/tools/tools.ts";
+import {
+  AGENT_TOOLS,
+  ALL_TOOLS,
+  CONNECTOR_TOOLS,
+  SUPERVISOR_TOOLS,
+} from "../src/tools/tools.ts";
 import type * as Account from "@githost/auth/account";
+import type * as Session from "@githost/auth/session";
 import type * as Issues from "@githost/repo/issues";
 import type * as Pulls from "@githost/repo/pulls";
 import {
@@ -52,6 +58,19 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     },
     merge_pull_request: { repo: "mona/kiosk", number: 7, sha: "a".repeat(40) },
     cancel_merge: { repo: "mona/kiosk", number: 7 },
+    start_agent: {
+      agent: "scout",
+      goal: { repo: "mona/kiosk", number: 7 },
+      message: "go",
+    },
+    agents: {},
+    agent: { agent: "mona/scout" },
+    set_goal: { agent: "scout", goal: null },
+    stop_agent: { agent: "scout" },
+    renew_agent: { agent: "scout" },
+    transcript: { agent: "scout" },
+    budget: { agent: "scout" },
+    fund: { agent: "scout", amount_usd: 2 },
   };
 
 const SCOUT = DIRECTORY.agents[0].id;
@@ -187,8 +206,145 @@ const WHO: Account.WhoAmI = {
 };
 
 /** auth's Account: whoami, and usage recorded against a spent budget. */
+/** scout's live session, as its Account answers it: started by mona. */
+const SCOUT_SESSION: Session.View = {
+  id: "0123456789abcdef0123",
+  runner: "r-1",
+  runnerOwnerId: 101,
+  harness: "claude-code",
+  state: "running",
+  since: Date.UTC(2026, 11, 3),
+  startedAt: Date.UTC(2026, 11, 3),
+  startedBy: 101,
+  goal: { repo: "mona/kiosk", number: 7 },
+  message: "go",
+  renews: null,
+  resumes: null,
+  resumed: null,
+  freshWhy: null,
+  nativeId: null,
+  workdir: null,
+  endedAt: null,
+  endedWhy: null,
+  unheardAt: null,
+  goalSetAt: Date.UTC(2026, 11, 3),
+  goalSetBy: 101,
+  goalVersion: 1,
+  endedBy: null,
+  kept: null,
+  guide: null,
+};
+
+/** A budget of $5, $1 spent. */
+const FIVE_DOLLARS = {
+  budget: 5_000_000,
+  spent: 1_000_000,
+  allotted: 0,
+  unpriced: [],
+  exhaustedAt: null,
+};
+
 function accountAnswer(s: Sent): Answer {
   if (s.path === "/whoami") return { status: 200, body: WHO };
+  if (s.path.startsWith("/agents?"))
+    return {
+      status: 200,
+      body: {
+        agents: [
+          {
+            key: {
+              accountId: SCOUT,
+              ownerId: 101,
+              name: "scout",
+              login: "mona/scout",
+            },
+            displayName: "Scout",
+            createdAt: 0,
+            creatorId: 101,
+            creatorLeft: false,
+            session: {
+              state: "running",
+              since: Date.UTC(2026, 11, 3),
+              session: SCOUT_SESSION.id,
+            },
+            usage: null,
+            budget: FIVE_DOLLARS,
+          },
+        ],
+        next: null,
+        total: 1,
+      },
+    };
+  if (s.path.startsWith("/session/list"))
+    return { status: 200, body: { sessions: [SCOUT_SESSION], next: null } };
+  if (s.path === "/session" && s.method === "DELETE")
+    return { status: 204, body: null };
+  if (s.path === "/session" || s.path === "/session/goal")
+    return {
+      status: s.method === "POST" ? 201 : 200,
+      body: {
+        ...SCOUT_SESSION,
+        goal:
+          s.path === "/session/goal" ? at(s.body, "goal") : SCOUT_SESSION.goal,
+      },
+    };
+  if (s.path.startsWith("/transcripts/"))
+    return {
+      status: 200,
+      body: { from: 0, text: '{"type":"user"}\n', next: null, final: false },
+    };
+  if (s.path.startsWith("/budget?"))
+    return {
+      status: 200,
+      body: {
+        state: FIVE_DOLLARS,
+        ledger: [
+          {
+            id: "fund:3",
+            at: Date.UTC(2026, 11, 3),
+            kind: "fund",
+            amount: 5_000_000,
+            by: 101,
+            other: null,
+            session: null,
+            uncached: 0,
+            cached: 0,
+            output: 0,
+            budget: 5_000_000,
+            spent: 0,
+            allotted: 0,
+            before: null,
+          },
+          {
+            id: "spend:2",
+            at: Date.UTC(2026, 11, 2),
+            kind: "spend",
+            amount: 1_000_000,
+            by: null,
+            other: 102,
+            session: "0123456789abcdef0123",
+            uncached: 10,
+            cached: 20,
+            output: 30,
+            budget: 5_000_000,
+            spent: 1_000_000,
+            allotted: 0,
+          },
+        ],
+        next: null,
+      },
+    };
+  if (s.path === "/budget/fund")
+    return {
+      status: 200,
+      body: {
+        state: {
+          ...FIVE_DOLLARS,
+          budget: 5_000_000 + Number(at(s.body, "amount")),
+        },
+        resumed: true,
+      },
+    };
   if (s.path === "/session/usage")
     return {
       status: 200,
@@ -205,7 +361,6 @@ function accountAnswer(s: Sent): Answer {
   return { status: 404, body: { type: "not-found", message: "Not Found" } };
 }
 
-/** The Repo's answers to the issue and pull tools' calls. */
 /** A head the fake Repo's gate refuses to merge. */
 const BLOCKED = "b".repeat(40);
 /** The base's tip after the fake Repo merges. */
@@ -219,6 +374,7 @@ const REVIEWS_BLOCKER = {
   scope: "pull",
 };
 
+/** The Repo's answers to the issue, pull and merge tools' calls. */
 function repoAnswer(s: Sent): Answer {
   if (s.path === "/pulls/7/merge" && s.method === "PUT")
     return at(s.body, "sha") === BLOCKED
@@ -424,12 +580,10 @@ describe("the tool table", () => {
       const tools = at(r.body, "result", "tools");
       return Array.isArray(tools) ? tools.map((t) => at(t, "name")) : [];
     };
-    expect(await names(w.accounts.agent.token)).toEqual(
-      AGENT_TOOLS.map((t) => t.name),
-    );
-    expect(await names(w.accounts.person.token)).toEqual(
-      AGENT_TOOLS.map((t) => t.name),
-    );
+    // An agent's token, or a person's own: the agents' tools, then a supervisor's.
+    const both = [...AGENT_TOOLS, ...SUPERVISOR_TOOLS].map((t) => t.name);
+    expect(await names(w.accounts.agent.token)).toEqual(both);
+    expect(await names(w.accounts.person.token)).toEqual(both);
     expect(await names(w.accounts.connector.token)).toEqual(["repos"]);
     // The connector's tool set has no Inbox tools: calling one is an unknown tool.
     const r = await callTool(
@@ -854,6 +1008,148 @@ describe("the merge tools", () => {
       from: "everything",
     });
     expect(at(neither.body, "result", "isError")).toBe(true);
+  });
+});
+
+describe("the supervisor tools", () => {
+  it("agent finds the report by name, reads its newest sessions and names who started them", async () => {
+    const w = fakeWorld({ account: accountAnswer });
+    const r = await callTool(w, w.accounts.person.token, "agent", {
+      agent: "scout",
+    });
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      agent: "mona/scout",
+      state: "running",
+      session: SCOUT_SESSION.id,
+      sessions: [
+        { id: SCOUT_SESSION.id, started_by: "mona", goal_set_by: "mona" },
+      ],
+    });
+    const list = w.repoCalls().find((c) => c.to === "account");
+    expect(list?.name).toBe("a" + String(SCOUT));
+    expect(list?.path).toBe("/session/list?limit=5");
+
+    const none = fakeWorld({ account: accountAnswer });
+    const missing = await callTool(none, none.accounts.person.token, "agent", {
+      agent: "mona/nobody",
+    });
+    expect(at(missing.body, "result", "isError")).toBe(true);
+    expect(none.repoCalls().filter((c) => c.to === "account")).toEqual([]);
+  });
+
+  it("start_agent resumes unless fresh; renew_agent renews; set_goal needs a goal", async () => {
+    const w = fakeWorld({ account: accountAnswer });
+    const token = w.accounts.person.token;
+    await callTool(w, token, "start_agent", {
+      agent: "scout",
+      goal: { repo: "mona/kiosk", number: 7 },
+      role: "worker",
+    });
+    await callTool(w, token, "start_agent", { agent: "scout", fresh: true });
+    await callTool(w, token, "renew_agent", {
+      agent: "scout",
+      message: "again",
+    });
+    const starts = w
+      .repoCalls()
+      .filter((c) => c.path === "/session" && c.method === "POST")
+      .map((c) => c.body);
+    expect(starts).toEqual([
+      {
+        runner: null,
+        goal: { repo: "mona/kiosk", number: 7 },
+        message: null,
+        role: { program: "mona/kiosk", role: "worker" },
+        fresh: false,
+        resume: true,
+      },
+      {
+        runner: null,
+        goal: null,
+        message: null,
+        role: null,
+        fresh: false,
+        resume: false,
+      },
+      {
+        runner: null,
+        goal: null,
+        message: "again",
+        role: null,
+        fresh: true,
+        resume: false,
+      },
+    ]);
+    const noGoal = await callTool(w, token, "set_goal", { agent: "scout" });
+    expect(at(noGoal.body, "result", "isError")).toBe(true);
+    const badGoal = await callTool(w, token, "set_goal", {
+      agent: "scout",
+      goal: { repo: "kiosk", number: 7 },
+    });
+    expect(at(badGoal.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls().filter((c) => c.path === "/session/goal")).toEqual([]);
+  });
+
+  it("transcript reads the newest session's page from the offset", async () => {
+    const w = fakeWorld({ account: accountAnswer });
+    const r = await callTool(w, w.accounts.person.token, "transcript", {
+      agent: "scout",
+      offset: 0,
+    });
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      session: SCOUT_SESSION.id,
+      offset: 0,
+      next: null,
+      text: '{"type":"user"}\n',
+    });
+    expect(
+      w
+        .repoCalls()
+        .filter((c) => c.to === "account")
+        .map((c) => c.path),
+    ).toEqual([
+      "/session/list?limit=1",
+      "/transcripts/" + SCOUT_SESSION.id + "?from=0",
+    ]);
+  });
+
+  it("budget names the ledger's people; fund adds dollars as micro-dollars", async () => {
+    const w = fakeWorld({ account: accountAnswer });
+    const token = w.accounts.person.token;
+    const b = await callTool(w, token, "budget", { agent: "scout" });
+    expect(at(b.body, "result", "structuredContent")).toMatchObject({
+      budget_usd: 5,
+      spent_usd: 1,
+      headroom_usd: 4,
+      spends_from: "mona",
+      ledger: [
+        { kind: "fund", amount_usd: 5, by: "mona" },
+        {
+          kind: "spend",
+          amount_usd: 1,
+          session: "0123456789abcdef0123",
+          uncached_input_tokens: 10,
+          cached_input_tokens: 20,
+          output_tokens: 30,
+        },
+      ],
+    });
+    const f = await callTool(w, token, "fund", {
+      agent: "scout",
+      amount_usd: 2.5,
+    });
+    expect(at(f.body, "result", "structuredContent")).toMatchObject({
+      budget_usd: 7.5,
+      resumed: true,
+    });
+    expect(w.repoCalls().find((c) => c.path === "/budget/fund")?.body).toEqual({
+      amount: 2_500_000,
+    });
+    const zero = await callTool(w, token, "fund", {
+      agent: "scout",
+      amount_usd: 0,
+    });
+    expect(at(zero.body, "result", "isError")).toBe(true);
   });
 });
 
