@@ -790,7 +790,7 @@ class TenantDomain extends DurableObject<Env> {
         const body = await readObject(request);
         if (!isMemberRole(body.role))
           return contract("role must be owner or member");
-        const put = ReachOps.putMember(
+        const put = await ReachOps.putMember(
           access,
           param(params, "accountId"),
           body.role,
@@ -804,7 +804,7 @@ class TenantDomain extends DurableObject<Env> {
         const body = await readObject(request);
         if (!isMemberRole(body.role))
           return contract("role must be owner or member");
-        const put = ReachOps.restoreMember(
+        const put = await ReachOps.restoreMember(
           context,
           param(params, "accountId"),
           body.role,

@@ -238,7 +238,10 @@ export function setBase(
   );
 }
 
-/** Makes `login` a member or an owner: a role change for a member, an invitation for anyone else. */
+/**
+ * Makes `login` a member or an owner: a role change for a member, an invitation for anyone else. An
+ * agent the org or the viewer owns is a member at once, never an owner; the Tenant says why not.
+ */
 export async function setMember(
   s: Services,
   org: OrgRef,
@@ -246,12 +249,6 @@ export async function setMember(
   role: Tenant.Reach.MemberRole,
 ): Promise<"invited" | "set"> {
   const id = await accountIdOf(s, login);
-  // Only a person can be a member. The Tenant refuses its own org's agents but would invite
-  // another account's, whose invitation could then never be accepted; this check stops that.
-  if (isAgentId(id))
-    throw refused(
-      `${login.slice(login.indexOf("/") + 1)} is an agent, and only a person can be a member of an organization`,
-    );
   const m = await onTenant(s, "tenant put member", (t) =>
     Tenant.putMember(t, { tenantId: org.id }, id, { role }),
   );

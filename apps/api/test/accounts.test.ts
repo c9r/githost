@@ -6,6 +6,19 @@ import { claimAt, fakeWorld } from "./fakes.ts";
 import { call } from "./http.ts";
 
 describe("REST v3 repository and account writes", () => {
+  it("refuses people named on a create, which it can't add, rather than dropping them", async () => {
+    for (const key of ["writers", "readers", "admins", "collaborators"]) {
+      const w = fakeWorld();
+      const r = await call(w, "POST", "/api/v3/user/repos", {
+        auth: "Bearer " + w.accounts.person.token,
+        body: { name: "x", [key]: ["mona"] },
+      });
+      expect(r.status, key).toBe(422);
+      expect(JSON.stringify(r.body)).toContain("/collaborators/");
+      expect(w.sent.some((c) => c.path === "/repos")).toBe(false);
+    }
+  });
+
   it("makes a repository with S(api, create) on the caller's seal, 201 with Location", async () => {
     const w = fakeWorld();
     const r = await call(w, "POST", "/api/v3/user/repos", {

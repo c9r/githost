@@ -3889,7 +3889,7 @@ export const area: Area = {
       anchor:
         "* one directory read), so `invited` reaches the agent's home and its person sees it there.",
       status: "different",
-      how: "Stronger: the system refuses org invitations to agents altogether (422 not-a-user) and only a person's own seal accepts an org invitation (reach-ops.ts:1430).",
+      how: "Agents the org or the inviter owns are members at once (putAgentMember), and people are invited, as on main. Narrower: an agent is only ever a member, never an owner (422), so an organization always comes back to a person; another person's agent is refused (422) where main invited it; and a person's agents leave the org when they do.",
       owner: "plat-git",
     },
     {
@@ -4584,7 +4584,7 @@ export const area: Area = {
       system: "apps/repo/src/tenant/reach/reach-ops.ts:417",
       anchor: "* route delivers to before it answers.",
       status: "different",
-      how: "putMember refuses agents and any non-User kind the Tenant knows (422). An unknown id, an organization included, gets only a pending invitation, and only a person's own seal can accept one (requireOwnCredential, tenant-auth.ts:161). An organization therefore never becomes a member.",
+      how: "putMember takes an agent the org or the caller owns (404 for one no one has) and refuses any other non-User kind the Tenant knows (422). An unknown id, an organization included, gets only a pending invitation, and only a person's own seal can accept one (requireOwnCredential, tenant-auth.ts:161). An organization therefore never becomes a member.",
       owner: "plat-git",
     },
     {

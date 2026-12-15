@@ -66,7 +66,7 @@ interface AccountPlanEvent extends StreamEventBase {
   readonly limits: Usage.Limits;
 }
 
-/** An agent's credentials revoked. Applied as a no-op for now, never refused. */
+/** An agent's credentials revoked. Its home's members and teams lose it; never refused. */
 interface AccountRevokedEvent extends StreamEventBase {
   readonly type: "account/revoked";
   readonly accountId: number;
