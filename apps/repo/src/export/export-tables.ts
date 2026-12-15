@@ -112,7 +112,8 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   decisions_versions: { actor: "account" },
 
   // What agents said they were on about the issues here: read as comments on them are, so carried as
-  // they are. One that was removed has no words left to carry.
+  // they are, and renumbered by the restore (restore-remap.ts). One that was removed has no words left
+  // to carry.
   said: { home_id: "account", agent_id: "account", removed_by: "account" },
 
   // CI: workflows, runs, suites, check runs and jobs, statuses (history; logs travel as R2 objects).
