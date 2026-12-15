@@ -1255,10 +1255,55 @@ describe("an account as a backup carries it (B-17..B-20)", () => {
       rate_limit: {
         core: 10,
         graphql: null,
-        writesPerMinute: null,
-        writesPerHour: null,
+        writes_per_minute: null,
+        writes_per_hour: null,
       },
     });
+    // Main's names (docs/api/rate-limits.md) reach auth; the backup's camelCase does too.
+    const lifted = await call(
+      w,
+      "PATCH",
+      "/api/v3/admin/users/mona/rate_limit",
+      {
+        auth,
+        body: {
+          rate_limit: { writes_per_minute: 1000, writes_per_hour: 5000 },
+        },
+      },
+    );
+    expect(lifted.status).toBe(200);
+    expect(w.sent.at(-1)?.body).toEqual({
+      caps: {
+        core: null,
+        graphql: null,
+        writesPerMinute: 1000,
+        writesPerHour: 5000,
+      },
+    });
+    const restored = await call(
+      w,
+      "PATCH",
+      "/api/v3/admin/users/mona/rate_limit",
+      {
+        auth,
+        body: { rate_limit: { writesPerHour: 700 } },
+      },
+    );
+    expect(restored.status).toBe(200);
+    expect(w.sent.at(-1)?.body).toEqual({
+      caps: {
+        core: null,
+        graphql: null,
+        writesPerMinute: null,
+        writesPerHour: 700,
+      },
+    });
+    // A misspelled cap is refused, never the default without a word.
+    const typo = await call(w, "PATCH", "/api/v3/admin/users/mona/rate_limit", {
+      auth,
+      body: { rate_limit: { writes_per_min: 1000 } },
+    });
+    expect(typo.status).toBe(422);
     const bad = await call(w, "PATCH", "/api/v3/admin/users/mona/rate_limit", {
       auth,
       body: { rate_limit: { core: -1 } },
