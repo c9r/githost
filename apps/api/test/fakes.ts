@@ -385,6 +385,16 @@ async function fakeSignInLinks(s: Sent): Promise<Answer> {
   return { status: 204, body: null };
 }
 
+/** auth's `/service/site-admin`: S(api, admin) acting `for` the caller; 204 for a site administrator. */
+async function fakeSiteAdmin(s: Sent): Promise<Answer> {
+  const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "admin" });
+  if (isAnswer(opened)) return opened;
+  const acting = opened.claims.kind === "service" ? opened.claims.acting : null;
+  if (acting?.kind !== "for" || !SITE_ADMINS.has(acting.id))
+    return { status: 403, body: { message: "Must be a site administrator" } };
+  return { status: 204, body: null };
+}
+
 /** auth's service routes api calls. */
 async function fakeAuth(
   s: Sent,
@@ -396,6 +406,8 @@ async function fakeAuth(
     return await fakeAcceptanceAgent(s);
   if (s.path.startsWith("/service/signin/links"))
     return await fakeSignInLinks(s);
+  if (s.method === "GET" && s.path === "/service/site-admin")
+    return await fakeSiteAdmin(s);
   if (s.method === "POST" && s.path === "/service/accounts") {
     const opened = await claimsOr(s, "auth", {
       iss: ["api"],
@@ -1229,6 +1241,34 @@ function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
   if (sql.includes("FROM agents g JOIN accounts a ON a.id = g.owner_id")) {
     const ids = jsonParam(params);
     return DIRECTORY.agents.filter((g) => ids.includes(g.id)).map(agentRow);
+  }
+  // The instance's repositories (instanceRepos), by id after the first param, up to the second.
+  if (
+    sql.includes(
+      "FROM repos r JOIN accounts a ON a.id = r.owner_id WHERE r.id > ?",
+    )
+  ) {
+    const [after, n] = params;
+    return DIRECTORY.repos
+      .filter((r) => r.id > Number(after))
+      .slice(0, Number(n))
+      .map((r) => ({
+        id: r.id,
+        owner: DIRECTORY.accounts.find((a) => a.id === r.owner_id)?.login ?? "",
+        name: r.name,
+        created_at: 1,
+      }));
+  }
+  // The accounts export (exportAccounts), by login after the first param, up to the second.
+  if (
+    sql.includes("FROM accounts WHERE login_lc > ? ORDER BY login_lc LIMIT ?")
+  ) {
+    const [after, n] = params;
+    return [...DIRECTORY.accounts]
+      .sort((a, b) => (a.login < b.login ? -1 : 1))
+      .filter((a) => a.login > String(after))
+      .slice(0, Number(n))
+      .map((a) => ({ ...accountRow(a), login_lc: a.login }));
   }
   throw new Error("the fake directory doesn't answer: " + sql);
 }

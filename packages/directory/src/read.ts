@@ -3,7 +3,7 @@
 // the writes are accounts-d1 (auth) and repos-d1 (repo), and a test keeps the fronts to this
 // module. Lookups are case-insensitive by login and name; ids are permanent.
 
-import { batch, query, type Query, type Reads } from "./d1.ts";
+import { batch, primary, query, type Query, type Reads } from "./d1.ts";
 
 // What a front needs to call the reads, so it imports this module only (d1 is the writers').
 export {
@@ -843,5 +843,48 @@ export async function repoAndLogins(
     repo: row === undefined ? undefined : repo(row),
     accounts: new Map(people.map((x) => [x.asked, account(x)])),
     agents: new Map(owned.map((x) => [x.asked, agent(x)])),
+  };
+}
+
+/** The most repositories one page of the instance's list holds (an administrator's, for backups). */
+export const INSTANCE_REPOS_PAGE = 500;
+
+/** A ready repository in the instance's list: its `owner/name` and id. */
+export interface InstanceRepo {
+  readonly fullName: string;
+  readonly id: number;
+  readonly createdAt: number;
+}
+
+/**
+ * Every ready repository on the instance, by id after `afterId` (exclusive), at most
+ * INSTANCE_REPOS_PAGE: an administrator's list (scripts/backup.ts pages it). By id, the primary
+ * key, so a page is an index range whatever the instance's size; on the primary, so a backup misses
+ * nothing just made. One subrequest. `next` is the id the next page starts after, if there is one.
+ */
+export async function instanceRepos(
+  r: Reads,
+  afterId: number,
+  limit: number,
+): Promise<{ items: InstanceRepo[]; next: number | undefined }> {
+  const n = Math.max(1, Math.min(limit, INSTANCE_REPOS_PAGE));
+  const page_: Query<
+    { id: number; owner: string; name: string; created_at: number }[]
+  > = {
+    sql:
+      "SELECT r.id AS id, a.login AS owner, r.name AS name, r.created_at AS created_at " +
+      "FROM repos r JOIN accounts a ON a.id = r.owner_id " +
+      "WHERE r.id > ? AND r.state = 'ready' ORDER BY r.id LIMIT ?",
+    params: [afterId, n + 1],
+  };
+  const [rows] = await primary(r, [page_]);
+  const page = rows.slice(0, n);
+  return {
+    items: page.map((x) => ({
+      fullName: x.owner + "/" + x.name,
+      id: x.id,
+      createdAt: x.created_at,
+    })),
+    next: rows.length > n ? page.at(-1)?.id : undefined,
   };
 }

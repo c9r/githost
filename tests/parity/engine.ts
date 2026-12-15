@@ -15,7 +15,8 @@
 import type { Area, Row } from "./parity.ts";
 
 /** A route the system doesn't serve: each of its checks is missing until it's ported or declined. */
-const UNPORTED = "the system has no such route (apps/api/src/service.ts routeApi answers 404)";
+const UNPORTED =
+  "the system has no such route (apps/api/src/service.ts routeApi answers 404)";
 
 const ADMIN: readonly Row[] = [
   // ---- who is an administrator, on every /api/admin route ----
@@ -25,7 +26,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/auth/authorize.ts:369",
     check:
       "An administrator is an account with siteAdmin; main doesn't narrow it by token, so a site administrator's fine-grained token is an administrator on admin GETs.",
-    system: "apps/api/src/admin/admin-ops.ts:101",
+    system: "apps/api/src/admin/admin-ops.ts:102",
     status: "different",
     how: "Stronger: only a person on a full credential is an administrator (agents, connectors and every fine-grained token get 403); auth's isSiteAdmin (apps/auth/src/account/account-ops.ts:182) says the same.",
     owner: "plat-fetch",
@@ -47,7 +48,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1169",
     check:
       "A fine-grained token is refused on every /api write that isn't repository creation, the admin POSTs and PUTs included.",
-    system: "apps/api/src/admin/admin-ops.ts:101",
+    system: "apps/api/src/admin/admin-ops.ts:102",
     status: "different",
     how: "Stronger: every admin route the system serves refuses every fine-grained token, reads included.",
     owner: "plat-fetch",
@@ -58,7 +59,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/index.ts:424",
     check:
       "Every /api request is metered, 1 per request, writes toward the secondary limit; 429 past it.",
-    system: "apps/api/src/admin/admin-ops.ts:83",
+    system: "apps/api/src/admin/admin-ops.ts:84",
     status: "same",
     how: "",
     owner: "plat-fetch",
@@ -67,9 +68,8 @@ const ADMIN: readonly Row[] = [
     id: "E-5",
     kind: "validation",
     main: "apps/gateway/src/api.ts:1163",
-    check:
-      "A cookie-authenticated write must be JSON and same-origin (CSRF).",
-    system: "apps/api/src/admin/admin-ops.ts:68",
+    check: "A cookie-authenticated write must be JSON and same-origin (CSRF).",
+    system: "apps/api/src/admin/admin-ops.ts:69",
     status: "different",
     how: "As strong: the api Worker reads only a bearer credential, never a cookie, so there is no ambient credential to forge a request with. A port that lets web call admin routes on a session must bring the rule back.",
     owner: "plat-fetch",
@@ -79,30 +79,33 @@ const ADMIN: readonly Row[] = [
     id: "E-6",
     kind: "authorization",
     main: "apps/gateway/src/api.ts:1531",
-    check: "Listing every repository on the instance is for administrators only (403).",
-    system: null,
-    status: "missing",
-    how: UNPORTED + "; scripts/backup.ts still pages it, so a backup of a system instance lists no repositories.",
+    check:
+      "Listing every repository on the instance is for administrators only (403).",
+    system: "apps/api/src/admin/admin-lists.ts:55",
+    status: "different",
+    how: "Stronger: a person on their own full credential (agents, connectors and tokens 403 first), whom auth's GET /service/site-admin says is one (403). apps/api/test/admin.test.ts",
     owner: "plat-d1",
   },
   {
     id: "E-7",
     kind: "size",
     main: "apps/gateway/src/api.ts:1532",
-    check: "The repository list's page is at most 500 (PAGE), resumed by `after`.",
-    system: null,
-    status: "missing",
-    how: UNPORTED + ".",
+    check:
+      "The repository list's page is at most 500 (PAGE), resumed by `after`.",
+    system: "packages/directory/src/read.ts:865",
+    status: "different",
+    how: "At most 500 a page, a full page linking the next, as main. The cursor is the last id, not the name: by id, a page is an index range on D1 whatever the instance's size. scripts/backup.ts follows the link, so it reads the same. apps/api/test/admin.test.ts",
     owner: "plat-d1",
   },
   {
     id: "E-8",
     kind: "authorization",
     main: "apps/gateway/src/api.ts:1539",
-    check: "The repository list is narrowed to a token's repositories (reader.repos).",
-    system: null,
-    status: "missing",
-    how: UNPORTED + "; a port that keeps E-1's rule (no token is an administrator) makes this moot.",
+    check:
+      "The repository list is narrowed to a token's repositories (reader.repos).",
+    system: "apps/api/src/admin/admin-ops.ts:64",
+    status: "different",
+    how: "Moot, as the row says: no token is an administrator here (403 before the list), so there's nothing to narrow.",
     owner: "plat-d1",
   },
   // ---- PUT /api/admin/repos/:r/grants/:login: a backup's collaborators restored ----
@@ -113,7 +116,9 @@ const ADMIN: readonly Row[] = [
     check: "Restoring a collaborator's grant is for administrators only (403).",
     system: null,
     status: "missing",
-    how: UNPORTED + "; scripts/backup.ts restore still PUTs it, so a restored repository comes back without its collaborators.",
+    how:
+      UNPORTED +
+      "; scripts/backup.ts restore still PUTs it, so a restored repository comes back without its collaborators.",
     owner: "plat-d1",
   },
   {
@@ -124,14 +129,17 @@ const ADMIN: readonly Row[] = [
       "An admin repository route's name must parse (404), the caller is authorized for metadata:read with a write asked fresh (401 on bad credentials, 404 when it can't read).",
     system: null,
     status: "missing",
-    how: UNPORTED + " (repoCtx, used by every /api/admin/repos/:r route: grants, tree-mirror, reclaim, check, kept/expire).",
+    how:
+      UNPORTED +
+      " (repoCtx, used by every /api/admin/repos/:r route: grants, tree-mirror, reclaim, check, kept/expire).",
     owner: "plat-d1",
   },
   {
     id: "E-11",
     kind: "validation",
     main: "apps/gateway/src/api.ts:1698",
-    check: "A restored grant's role, ref patterns and paths are parsed and refused when malformed (400).",
+    check:
+      "A restored grant's role, ref patterns and paths are parsed and refused when malformed (400).",
     system: null,
     status: "missing",
     how: UNPORTED + ".",
@@ -141,7 +149,8 @@ const ADMIN: readonly Row[] = [
     id: "E-12",
     kind: "validation",
     main: "apps/gateway/src/api.ts:1703",
-    check: "A restored grant's grantee must exist and not be an organization (404).",
+    check:
+      "A restored grant's grantee must exist and not be an organization (404).",
     system: null,
     status: "missing",
     how: UNPORTED + ".",
@@ -152,10 +161,12 @@ const ADMIN: readonly Row[] = [
     id: "E-13",
     kind: "authorization",
     main: "apps/gateway/src/api.ts:1736",
-    check: "The tree mirror's state is for administrators only (403), behind E-10.",
+    check:
+      "The tree mirror's state is for administrators only (403), behind E-10.",
     system: null,
     status: "missing",
-    how: UNPORTED + "; the system has no tree mirror, so declining it is likely.",
+    how:
+      UNPORTED + "; the system has no tree mirror, so declining it is likely.",
     owner: "plat-pack",
   },
   // ---- GET /api/admin/repos/:r/reclaim ----
@@ -166,7 +177,9 @@ const ADMIN: readonly Row[] = [
     check: "Reclaim's state is for administrators only (403), behind E-10.",
     system: null,
     status: "missing",
-    how: UNPORTED + "; reclaim runs (apps/repo/src/packs/reclaim-ops.ts) but its state has no reader.",
+    how:
+      UNPORTED +
+      "; reclaim runs (apps/repo/src/packs/reclaim-ops.ts) but its state has no reader.",
     owner: "plat-pack",
   },
   {
@@ -184,17 +197,21 @@ const ADMIN: readonly Row[] = [
     id: "E-16",
     kind: "authorization",
     main: "apps/gateway/src/api.ts:1770",
-    check: "The connectivity check is for administrators only (403), behind E-10.",
+    check:
+      "The connectivity check is for administrators only (403), behind E-10.",
     system: null,
     status: "missing",
-    how: UNPORTED + "; EngineDomain's jobs are repack, scan and rewrite only, so the system can't name objects a storage bug lost (E1's follow-up).",
+    how:
+      UNPORTED +
+      "; EngineDomain's jobs are repack, scan and rewrite only, so the system can't name objects a storage bug lost (E1's follow-up).",
     owner: "plat-pack",
   },
   {
     id: "E-17",
     kind: "validation",
     main: "apps/gateway/src/api.ts:1772",
-    check: "A check's id must match ^[A-Za-z0-9-]{1,64}$ (400) before it reaches the engine's checks/<id>.",
+    check:
+      "A check's id must match ^[A-Za-z0-9-]{1,64}$ (400) before it reaches the engine's checks/<id>.",
     system: null,
     status: "missing",
     how: UNPORTED + ".",
@@ -204,7 +221,8 @@ const ADMIN: readonly Row[] = [
     id: "E-18",
     kind: "reserve",
     main: "apps/gateway/src/repo.ts:8511",
-    check: "A check sends the repository's object and byte counts, so it runs on an engine class that holds the repository.",
+    check:
+      "A check sends the repository's object and byte counts, so it runs on an engine class that holds the repository.",
     system: null,
     status: "missing",
     how: UNPORTED + ".",
@@ -215,17 +233,21 @@ const ADMIN: readonly Row[] = [
     id: "E-19",
     kind: "authorization",
     main: "apps/gateway/src/api.ts:1792",
-    check: "Expiring a repository's kept tips early (ending the restore window) is for administrators only (403), on a full credential, behind E-10.",
+    check:
+      "Expiring a repository's kept tips early (ending the restore window) is for administrators only (403), on a full credential, behind E-10.",
     system: null,
     status: "missing",
-    how: UNPORTED + "; kept tips expire only by their natural window (apps/repo/src/refs/refs-actor.ts), so content pushed by mistake (a secret) can't be purged before it ends.",
+    how:
+      UNPORTED +
+      "; kept tips expire only by their natural window (apps/repo/src/refs/refs-actor.ts), so content pushed by mistake (a secret) can't be purged before it ends.",
     owner: "plat-pack",
   },
   {
     id: "E-20",
     kind: "validation",
     main: "apps/gateway/src/api.ts:1801",
-    check: "The purge's `before` must be an ISO 8601 time (400) and is clamped to now, so no tip expires ahead of its time.",
+    check:
+      "The purge's `before` must be an ISO 8601 time (400) and is clamped to now, so no tip expires ahead of its time.",
     system: null,
     status: "missing",
     how: UNPORTED + ".",
@@ -236,17 +258,21 @@ const ADMIN: readonly Row[] = [
     id: "E-21",
     kind: "authorization",
     main: "apps/gateway/src/api.ts:1820",
-    check: "Point-in-time recovery of a repository's or account's object is for administrators only (403), on a full credential.",
+    check:
+      "Point-in-time recovery of a repository's or account's object is for administrators only (403), on a full credential.",
     system: null,
     status: "missing",
-    how: UNPORTED + "; scripts/backup.ts still calls it, and the system has no other way to recover a corrupted Domain.",
+    how:
+      UNPORTED +
+      "; scripts/backup.ts still calls it, and the system has no other way to recover a corrupted Domain.",
     owner: "plat-d1",
   },
   {
     id: "E-22",
     kind: "validation",
     main: "apps/gateway/src/api.ts:1822",
-    check: "Recovery's object is repo or account (400); the old registry is refused with a pointer to D1 time travel.",
+    check:
+      "Recovery's object is repo or account (400); the old registry is refused with a pointer to D1 time travel.",
     system: null,
     status: "missing",
     how: UNPORTED + ".",
@@ -256,7 +282,8 @@ const ADMIN: readonly Row[] = [
     id: "E-23",
     kind: "validation",
     main: "apps/gateway/src/api.ts:1831",
-    check: "Recovery names a non-empty bookmark or a parseable ISO 8601 time (400).",
+    check:
+      "Recovery names a non-empty bookmark or a parseable ISO 8601 time (400).",
     system: null,
     status: "missing",
     how: UNPORTED + ".",
@@ -266,7 +293,8 @@ const ADMIN: readonly Row[] = [
     id: "E-24",
     kind: "validation",
     main: "apps/gateway/src/api.ts:1847",
-    check: "Recovery's repository is owner/name within 200 characters, its account within 100 (400).",
+    check:
+      "Recovery's repository is owner/name within 200 characters, its account within 100 (400).",
     system: null,
     status: "missing",
     how: UNPORTED + ".",
@@ -276,7 +304,8 @@ const ADMIN: readonly Row[] = [
     id: "E-25",
     kind: "validation",
     main: "apps/gateway/src/api.ts:1857",
-    check: "A recovery the storage refuses (no history, past 30 days) answers 422 with the reason, not 500.",
+    check:
+      "A recovery the storage refuses (no history, past 30 days) answers 422 with the reason, not 500.",
     system: null,
     status: "missing",
     how: UNPORTED + ".",
@@ -287,10 +316,13 @@ const ADMIN: readonly Row[] = [
     id: "E-26",
     kind: "authorization",
     main: "apps/gateway/src/api.ts:1261",
-    check: "Syncing D1's read copies is for administrators only, and never a fine-grained token's (403).",
+    check:
+      "Syncing D1's read copies is for administrators only, and never a fine-grained token's (403).",
     system: null,
     status: "missing",
-    how: UNPORTED + "; scripts/system.ts applies D1's migrations at deploy instead, so declining it is likely, with docs/selfhost/deploy.md's step changed.",
+    how:
+      UNPORTED +
+      "; scripts/system.ts applies D1's migrations at deploy instead, so declining it is likely, with docs/selfhost/deploy.md's step changed.",
     owner: "plat-d1",
   },
   // ---- GET /api/admin/export/accounts ----
@@ -298,10 +330,11 @@ const ADMIN: readonly Row[] = [
     id: "E-27",
     kind: "authorization",
     main: "apps/gateway/src/api.ts:1516",
-    check: "Exporting every account is for administrators only (403), a page of at most 500.",
-    system: null,
-    status: "missing",
-    how: UNPORTED + "; scripts/backup.ts still pages it, so a backup of a system instance has no accounts.",
+    check:
+      "Exporting every account is for administrators only (403), a page of at most 500.",
+    system: "apps/api/src/admin/admin-lists.ts:85",
+    status: "different",
+    how: "Administrators as E-6; a page of at most 500 by login, linking the next. People and organizations from the directory's primary; agents aren't in it (their owners' Account objects hold them), and backup.ts's per-account reads (GET /api/admin/accounts/:name and the rest) aren't served yet. apps/api/test/admin.test.ts",
     owner: "plat-d1",
   },
   // ---- PUT /api/admin/instance ----
@@ -330,7 +363,8 @@ const ADMIN: readonly Row[] = [
     id: "E-30",
     kind: "authorization",
     main: "apps/gateway/src/index.ts:127",
-    check: "The dev storage door (/api/dev/r2) answers only with DEV_CLOCK set and the acceptance token, and puts only keys shaped packs/<repo>/<id>.pack.",
+    check:
+      "The dev storage door (/api/dev/r2) answers only with DEV_CLOCK set and the acceptance token, and puts only keys shaped packs/<repo>/<id>.pack.",
     system: null,
     status: "missing",
     how: "The system has no dev storage door at all; nothing to guard, so declining it is likely.",

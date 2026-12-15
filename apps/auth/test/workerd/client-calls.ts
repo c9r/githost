@@ -598,6 +598,10 @@ const CALLS = {
     const access = service(f, sent);
     return ServiceClient.deleteSignInLink(access, arg(f, 0));
   },
+  "GET /service/site-admin": (f: AnyFixture, sent: Sent[]) => {
+    const access = service(f, sent);
+    return ServiceClient.checkSiteAdmin(access);
+  },
   "GET /service/signin/identities": (f: AnyFixture, sent: Sent[]) => {
     const access = service(f, sent);
     return ServiceClient.listIdentities(access);
