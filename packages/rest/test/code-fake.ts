@@ -30,7 +30,12 @@ export const COMMIT: CodeActions["commit"]["answer"] = {
   author: SIGNATURE,
   committer: SIGNATURE,
   message: "Wrap the header\n",
-  pushedBy: { agent: "mona/scout", at: Date.UTC(2026, 11, 14, 13), seq: 4 },
+  pushedBy: {
+    agent: "mona/scout",
+    at: Date.UTC(2026, 11, 14, 13),
+    seq: 4,
+    ref: "refs/heads/main",
+  },
   provenance: PROVENANCE,
   stats: { additions: 300, deletions: 1, total: 301 },
   files: Array.from({ length: 300 }, (_, i) => ({
