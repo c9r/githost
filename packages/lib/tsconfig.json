@@ -1,0 +1,16 @@
+{
+  // The library as the Workers that import it compile it: the Workers runtime's globals
+  // (src/runtime.d.ts) and nothing else ambient, so a module that reaches for a Node or DOM global
+  // fails here before it fails in a Worker. Its relative imports carry .ts, so Node runs the tests
+  // (test/tsconfig.json) and every bundler resolves them alike.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "es2024",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "lib": ["es2024"],
+    "types": [],
+    "noEmit": true
+  },
+  "include": ["src"]
+}

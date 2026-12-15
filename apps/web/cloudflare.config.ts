@@ -22,6 +22,14 @@ export default defineConfig(({ mode }) => {
           worker: instance?.gateway ?? "githost-gateway",
           exportName: "UiApi",
         }),
+        // apps/web/resources.ts declares these for config/worker-config.ts, which this file moves
+        // onto when web's calls move from the gateway to repo's and auth's clients.
+        assets: bindings.kv(
+          instance !== undefined ? {} : { id: "local-assets" },
+        ),
+        ...(instance !== undefined
+          ? { IMAGE_PROXY_KEYS: bindings.secret() }
+          : { IMAGE_PROXY_KEYS: bindings.text("") }),
       },
       // Reached only through the gateway's binding: no public URL of its own.
       ...(instance !== undefined

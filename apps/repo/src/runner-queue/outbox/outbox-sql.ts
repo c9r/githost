@@ -1,0 +1,160 @@
+// The outbox aspect's tables: session moves on their way to each agent's Account, and the send's
+// mark. Only this module writes them.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import migration0001 from "../../../migrations/runner-queue/outbox/0001-outbox.sql";
+import type { Migration } from "../../lib/migrate.ts";
+import type * as RunnerQueue from "../runner-queue.ts";
+import { readKept } from "../stored.ts";
+
+const outboxMigrations: readonly Migration[] = [
+  { aspect: "outbox", version: 1, name: "outbox", sql: migration0001 },
+];
+
+/** A move as the outbox holds it, before the runner's id is added on the way out. */
+interface OutboxMove {
+  readonly seq: number;
+  readonly session: string;
+  readonly agentId: number;
+  readonly state: RunnerQueue.SessionState;
+  readonly why: string | null;
+  readonly nativeId: string | null;
+  readonly workdir: string | null;
+  readonly kept: readonly RunnerQueue.KeptWork[] | null;
+}
+
+type OutboxRow = {
+  readonly seq: number;
+  readonly session: string;
+  readonly agentId: number;
+  readonly state: RunnerQueue.SessionState;
+  readonly why: string | null;
+  readonly nativeId: string | null;
+  readonly workdir: string | null;
+  readonly kept: string | null;
+};
+
+const COLUMNS =
+  "seq, session, agent_id AS agentId, state, why, native_id AS nativeId, workdir, kept";
+
+function insertMove(sql: SqlStorage, move: Omit<OutboxMove, "seq">): number {
+  return sql
+    .exec<{ readonly seq: number }>(
+      "INSERT INTO outbox (session, agent_id, state, why, native_id, workdir, kept) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+      move.session,
+      move.agentId,
+      move.state,
+      move.why,
+      move.nativeId,
+      move.workdir,
+      move.kept !== null && move.kept.length > 0
+        ? JSON.stringify(move.kept)
+        : null,
+    )
+    .one().seq;
+}
+
+/** The oldest moves not yet sent, at most `limit`. */
+function selectUnsent(sql: SqlStorage, limit: number): OutboxMove[] {
+  return sql
+    .exec<OutboxRow>(
+      "SELECT " + COLUMNS + " FROM outbox ORDER BY seq LIMIT ?",
+      limit,
+    )
+    .toArray()
+    .map((r) => ({
+      ...r,
+      kept: r.kept === null ? null : readKept(r.kept),
+    }));
+}
+
+/** The sent moves go, through `seq`. */
+function deleteThrough(sql: SqlStorage, seq: number): number {
+  return sql
+    .exec<{ readonly seq: number }>(
+      "DELETE FROM outbox WHERE seq <= ? RETURNING seq",
+      seq,
+    )
+    .toArray().length;
+}
+
+type StateRow = {
+  readonly sendQueued: number;
+  readonly failures: number;
+  readonly lastError: string | null;
+};
+
+const STATE_COLUMNS =
+  "send_queued AS sendQueued, failures, last_error AS lastError";
+
+function selectState(sql: SqlStorage): StateRow {
+  return (
+    sql
+      .exec<StateRow>(
+        "SELECT " + STATE_COLUMNS + " FROM outbox_state WHERE k = 1",
+      )
+      .toArray()[0] ?? {
+      sendQueued: 0,
+      failures: 0,
+      lastError: null,
+    }
+  );
+}
+
+/** Set the send's mark; whether it was unset (so the caller queues the one message). */
+function markSend(sql: SqlStorage): boolean {
+  const before = selectState(sql).sendQueued;
+  sql
+    .exec<StateRow>(
+      "INSERT INTO outbox_state (k, send_queued) VALUES (1, 1) " +
+        "ON CONFLICT (k) DO UPDATE SET send_queued = 1 RETURNING " +
+        STATE_COLUMNS,
+    )
+    .toArray();
+  return before === 0;
+}
+
+function clearSend(sql: SqlStorage): void {
+  sql
+    .exec<StateRow>(
+      "INSERT INTO outbox_state (k, send_queued) VALUES (1, 0) " +
+        "ON CONFLICT (k) DO UPDATE SET send_queued = 0 RETURNING " +
+        STATE_COLUMNS,
+    )
+    .toArray();
+}
+
+/** A send failed: counted, with why. The count is the backoff's. */
+function recordFailure(sql: SqlStorage, error: string): number {
+  return sql
+    .exec<StateRow>(
+      "INSERT INTO outbox_state (k, send_queued, failures, last_error) VALUES (1, 0, 1, ?) " +
+        "ON CONFLICT (k) DO UPDATE SET failures = failures + 1, last_error = excluded.last_error " +
+        "RETURNING " +
+        STATE_COLUMNS,
+      error,
+    )
+    .one().failures;
+}
+
+function recordSuccess(sql: SqlStorage): void {
+  sql
+    .exec<StateRow>(
+      "UPDATE outbox_state SET failures = 0, last_error = NULL WHERE k = 1 RETURNING " +
+        STATE_COLUMNS,
+    )
+    .toArray();
+}
+
+export type { OutboxMove as Move };
+export {
+  outboxMigrations as migrations,
+  clearSend,
+  deleteThrough,
+  insertMove,
+  markSend,
+  recordFailure,
+  recordSuccess,
+  selectState,
+  selectUnsent,
+};

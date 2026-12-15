@@ -2,8 +2,14 @@
   "name": "@githost/engine",
   "private": true,
   "type": "module",
+  "exports": {
+    "./contract": "./src/engine.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@githost/lib": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "catalog:",

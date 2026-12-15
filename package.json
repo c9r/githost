@@ -29,7 +29,8 @@
     "lint": "node scripts/astro-types.ts && oxlint",
     "fmt": "oxfmt '**/*.ts' '**/*.tsx'",
     "fmt:check": "oxfmt --check '**/*.ts' '**/*.tsx'",
-    "check:workers": "node --test config/check.ts"
+    "check:workers": "node --test config/check.ts",
+    "test:system": "node --test tests/system/*.test.ts"
   },
   "devDependencies": {
     "@cloudflare/build-output-utils": "catalog:",

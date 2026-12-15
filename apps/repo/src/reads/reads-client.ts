@@ -1,0 +1,114 @@
+// The merged reads' typed client, for the fronts (api, mcp, web) over repo's service binding, and
+// for the root's `sources` child over ctx.exports. One function per route in reads-routes.ts.
+
+import { queryString as query } from "../client-url.ts";
+import {
+  fetchDomain,
+  formatAuthorization,
+  type DomainResponse,
+} from "../lib/domain-fetch.ts";
+import { fromHttpErrorResponse } from "../lib/http-error.ts";
+import type * as Reads from "./reads.ts";
+
+async function callReads(
+  access: Reads.Access,
+  method: "GET" | "POST",
+  path: string,
+  body?: unknown,
+): Promise<DomainResponse> {
+  const response = await fetchDomain(
+    access.RepoService,
+    "https://repo.local" + path,
+    {
+      method,
+      headers: {
+        ...formatAuthorization(access.token),
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    },
+  );
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return response;
+}
+
+/** `GET /reads/repos` (a front's `reads`). */
+async function readRepos(
+  access: Reads.Access,
+  q: Reads.ReposQuery,
+): Promise<Reads.ReposAnswer> {
+  return (
+    await callReads(
+      access,
+      "GET",
+      "/reads/repos" + query({ cursor: q.cursor, limit: q.limit }),
+    )
+  ).json<Reads.ReposAnswer>();
+}
+
+/** `GET /reads/reviews` (a front's `reads`). */
+async function readReviews(
+  access: Reads.Access,
+  q: Reads.ReviewsQuery,
+): Promise<Reads.ReviewsAnswer> {
+  return (
+    await callReads(
+      access,
+      "GET",
+      "/reads/reviews" +
+        query({
+          filter: q.filter,
+          state: q.state,
+          cursor: q.cursor,
+          limit: q.limit,
+        }),
+    )
+  ).json<Reads.ReviewsAnswer>();
+}
+
+/** `GET /reads/events` (a front's `reads`). 410 `cursor-gone` outside the window. */
+async function readEvents(
+  access: Reads.Access,
+  q: Reads.EventsQuery,
+): Promise<Reads.EventsAnswer> {
+  return (
+    await callReads(
+      access,
+      "GET",
+      "/reads/events" +
+        query({ cursor: q.cursor, limit: q.limit, wait: q.wait }),
+    )
+  ).json<Reads.EventsAnswer>();
+}
+
+/** `GET /reads/search` (a front's `reads`). */
+async function readSearch(
+  access: Reads.Access,
+  q: Reads.SearchQuery,
+): Promise<Reads.SearchAnswer> {
+  return (
+    await callReads(
+      access,
+      "GET",
+      "/reads/search" + query({ q: q.q, cursor: q.cursor, limit: q.limit }),
+    )
+  ).json<Reads.SearchAnswer>();
+}
+
+/** `POST /reads/sources` (repo `sources`): the merge's child. */
+async function readSources(
+  access: Reads.Access,
+  body: Reads.SourcesBody,
+): Promise<Reads.SourcesAnswer> {
+  return (
+    await callReads(access, "POST", "/reads/sources", body)
+  ).json<Reads.SourcesAnswer>();
+}
+
+export {
+  readEvents as events,
+  readRepos as repos,
+  readReviews as reviews,
+  readSearch as search,
+  readSources as sources,
+};

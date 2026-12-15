@@ -1,0 +1,31 @@
+// What the Repo Domain needs of its payer's Tenant, as one interface, so the shell's tests fake it
+// with no namespace. Each call is one DO subrequest to `t<tenantId>` inside the repo Worker, made
+// through plat-git's tenant-client with service claims repo mints (ports.ts). The shapes are the
+// Tenant's own (tenant/reach, tenant/usage), so nothing is translated.
+import type * as Reach from "../tenant/reach/reach.ts";
+import type * as Usage from "../tenant/usage/usage.ts";
+import type * as Repo from "./repo.ts";
+
+/** `POST /usage/reserve`'s answer, with its 403 `over-limit` as a value: a refusal the caller shows. */
+type TenantReserved =
+  | { readonly ok: true; readonly reservationId: string }
+  | {
+      readonly ok: false;
+      readonly reason: "over-limit";
+      readonly message: string;
+    };
+
+interface TenantPort {
+  /** `GET /reach/role`: the principal's role here, capped by every link of its chain. */
+  role(tenantId: Repo.AccountId, q: Reach.RoleQuery): Promise<Reach.RoleAnswer>;
+  reserve(
+    tenantId: Repo.AccountId,
+    r: Usage.ReserveBody,
+  ): Promise<TenantReserved>;
+  /** Idempotent by `s.id`. */
+  settle(tenantId: Repo.AccountId, s: Usage.SettleBody): Promise<void>;
+  /** `DELETE /directory/repos/:repoId`. 204 also when already gone. */
+  unlist(tenantId: Repo.AccountId, repoId: number): Promise<void>;
+}
+
+export type { TenantReserved as Reserved, TenantPort as Port };

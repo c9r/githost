@@ -108,11 +108,16 @@ export function workerConfig(
   }
   for (const q of own.queues.producers)
     env[q.binding] = bindings.queue({ name: q.queue });
-  for (const l of own.ratelimits)
+  for (const l of own.ratelimits) {
+    if (production && l.namespaceId === "")
+      throw new Error(
+        `${role}: ${l.binding} has no namespace id; an instance's config sets it (selfhost), since ids are per account`,
+      );
     env[l.binding] = bindings.rateLimit({
       namespace: l.namespaceId,
       simple: { limit: l.limit, period: l.period },
     });
+  }
   // Push hooks run in the hooks Worker's Loader, on unless the instance turns them off
   // (githost.config.jsonc "hooks"). Off, the hooks Worker still answers, with the reason.
   if (role === "hooks" && instance?.hooks !== false)
@@ -168,22 +173,33 @@ export function workerConfig(
         }),
       ),
       env,
-      triggers: own.queues.consumers.map((q) =>
-        triggers.queue({
-          name: q.queue,
-          maxBatchSize: q.maxBatchSize,
-          maxBatchTimeout: q.maxBatchTimeout,
-          maxRetries: q.maxRetries,
-          ...(q.deadLetterQueue !== undefined
-            ? { deadLetterQueue: q.deadLetterQueue }
-            : {}),
-        }),
-      ),
-      // Each Worker's subrequest and CPU limits come from its routes' declared bounds (plat-record).
-      limits: {},
+      triggers: [
+        // Its apex paths, on the instance's own host, ahead of the router's custom domain.
+        ...(production && instance !== undefined
+          ? (spec.apex ?? []).map((p) =>
+              triggers.fetch({ pattern: `${instance.host}${p}` }),
+            )
+          : []),
+        ...own.queues.consumers.map((q) =>
+          triggers.queue({
+            name: q.queue,
+            maxBatchSize: q.maxBatchSize,
+            maxBatchTimeout: q.maxBatchTimeout,
+            maxRetries: q.maxRetries,
+            ...(q.deadLetterQueue !== undefined
+              ? { deadLetterQueue: q.deadLetterQueue }
+              : {}),
+          }),
+        ),
+      ],
+      // The most subrequests its routes and consumers declare (resources.ts `subrequests`).
+      limits:
+        own.subrequests !== undefined ? { subrequests: own.subrequests } : {},
       ...(production
         ? {
-            ...(host !== undefined ? { domains: [host] } : {}),
+            ...(host !== undefined
+              ? { domains: spec.www === true ? [host, `www.${host}`] : [host] }
+              : {}),
             workersDev: false,
             previewUrls: false,
             observability: { enabled: true },

@@ -1,0 +1,261 @@
+// The ci aspect's types: workflows, runs, jobs, check runs and suites, commit statuses, artifacts
+// and caches. Its tables are listed in design/repo.md. Repo's own shapes: GitHub's `*_url`,
+// `node_id` and REST fields are built from these by @githost/github-shapes.
+import type * as Repo from "../repo/repo.ts";
+
+type CiStatus =
+  | "queued"
+  | "in_progress"
+  | "completed"
+  | "waiting"
+  | "requested"
+  | "pending";
+
+type CiConclusion =
+  | "success"
+  | "failure"
+  | "neutral"
+  | "cancelled"
+  | "skipped"
+  | "timed_out"
+  | "action_required"
+  | "stale"
+  | "startup_failure";
+
+interface WorkflowRef extends Repo.Ref {
+  readonly workflowId: number;
+}
+
+interface WorkflowVal extends WorkflowRef {
+  /** `.githost/workflows/ci.yml` (or `.github/workflows/…`). */
+  readonly path: string;
+  readonly name: string;
+  readonly state: "active" | "disabled_manually";
+  readonly createdAt: Repo.Millis;
+  readonly updatedAt: Repo.Millis;
+}
+
+/** Where a run's dispatch to a runner stands, while it isn't running yet. */
+interface CiDispatchState {
+  readonly state: "pending" | "sent" | "refused" | "failed";
+  readonly tries: number;
+  readonly nextAt: Repo.Millis | null;
+  readonly error: string | null;
+}
+
+/** Who approved a run that needed approval (a first-time contributor's pull), and when. */
+interface CiApproval {
+  readonly by: Repo.Actor;
+  readonly at: Repo.Millis;
+}
+
+interface RunRef extends Repo.Ref {
+  readonly runId: number;
+}
+
+interface RunVal extends RunRef, Repo.Versioned {
+  readonly workflowId: number;
+  readonly workflowPath: string;
+  readonly workflowName: string;
+  readonly runNumber: number;
+  readonly attempt: number;
+  /** A pull's title or the head commit's subject, when known. */
+  readonly title: string | null;
+  /** What triggered it: push, pull_request, workflow_dispatch, merge_group, schedule… (open). */
+  readonly event: string;
+  readonly headOid: Repo.Oid;
+  readonly headBranch: string | null;
+  readonly actor: Repo.Actor;
+  readonly triggeringActor: Repo.Actor;
+  readonly status: CiStatus;
+  readonly conclusion: CiConclusion | null;
+  readonly suiteId: number;
+  readonly cancelRequested: boolean;
+  readonly approved: CiApproval | null;
+  readonly dispatch: CiDispatchState | null;
+  /** The pulls whose head this run is for (numbers). */
+  readonly pulls: readonly number[];
+  readonly createdAt: Repo.Millis;
+  readonly updatedAt: Repo.Millis;
+  readonly startedAt: Repo.Millis;
+}
+
+interface CiStep {
+  readonly number: number;
+  readonly name: string;
+  readonly status: CiStatus;
+  readonly conclusion: CiConclusion | null;
+  readonly startedAt: Repo.Millis | null;
+  readonly completedAt: Repo.Millis | null;
+}
+
+/** A check run's output: what it reports beside its conclusion. */
+interface CheckOutput {
+  readonly title: string | null;
+  readonly summary: string | null;
+  readonly text: string | null;
+  readonly annotations: number;
+  /** Annotations counted past the stored cap. */
+  readonly annotationsDropped: number;
+}
+
+/**
+ * A check run. A workflow's job is a check run of kind `job`, with its run, attempt and steps; an
+ * app's or agent's check run is of kind `check`.
+ */
+interface CheckRef extends Repo.Ref {
+  readonly checkId: number;
+}
+
+interface CheckVal extends CheckRef, Repo.Versioned {
+  readonly kind: "job" | "check";
+  readonly runId: number | null;
+  readonly attempt: number | null;
+  readonly suiteId: number;
+  /** A job's key in its workflow (`jobs.<key>`), null for a check. */
+  readonly key: string | null;
+  /** The keys of the jobs this job waits on; [] for a check. */
+  readonly needs: readonly string[];
+  readonly headOid: Repo.Oid;
+  readonly headBranch: string | null;
+  readonly name: string;
+  readonly status: CiStatus;
+  readonly conclusion: CiConclusion | null;
+  readonly steps: readonly CiStep[];
+  readonly startedAt: Repo.Millis | null;
+  readonly completedAt: Repo.Millis | null;
+  readonly creator: Repo.Actor;
+  readonly detailsUrl: string | null;
+  readonly externalId: string | null;
+  readonly output: CheckOutput;
+  /** The job's log: whether it's stored, still live, or expired. */
+  readonly log: "live" | "stored" | "expired" | "none";
+  /** When a stored log expires (the retention rule), else null. Its bytes are read under a grant. */
+  readonly logExpiresAt: Repo.Millis | null;
+  readonly workflowName: string | null;
+  readonly runEvent: string | null;
+  readonly summaryBytes: number | null;
+  readonly createdAt: Repo.Millis;
+  readonly updatedAt: Repo.Millis;
+}
+
+interface SuiteVal extends Repo.Ref {
+  readonly suiteId: number;
+  readonly headOid: Repo.Oid;
+  readonly headBranch: string | null;
+  readonly creator: Repo.Actor;
+  readonly runId: number | null;
+  readonly status: CiStatus;
+  readonly conclusion: CiConclusion | null;
+  readonly checks: number;
+  readonly createdAt: Repo.Millis;
+  readonly updatedAt: Repo.Millis;
+}
+
+type StatusState = "error" | "failure" | "pending" | "success";
+
+interface StatusVal extends Repo.Ref {
+  readonly statusId: number;
+  readonly oid: Repo.Oid;
+  readonly context: string;
+  readonly state: StatusState;
+  readonly description: string | null;
+  readonly targetUrl: string | null;
+  readonly creator: Repo.Actor;
+  readonly createdAt: Repo.Millis;
+  readonly updatedAt: Repo.Millis;
+}
+
+/** The combined status of a commit: the latest per context, and their sum. */
+interface CombinedStatus extends Repo.Versioned {
+  readonly oid: Repo.Oid;
+  readonly state: StatusState;
+  readonly statuses: readonly StatusVal[];
+}
+
+interface ArtifactVal extends Repo.Ref {
+  readonly artifactId: number;
+  readonly runId: number;
+  readonly attempt: number;
+  readonly jobId: number;
+  readonly name: string;
+  readonly bytes: number;
+  readonly digest: string | null;
+  readonly state: "uploading" | "ready" | "expired";
+  readonly createdAt: Repo.Millis;
+  readonly updatedAt: Repo.Millis;
+  readonly expiresAt: Repo.Millis;
+}
+
+interface CacheVal extends Repo.Ref {
+  readonly cacheId: number;
+  readonly key: string;
+  readonly version: string;
+  readonly ref: string;
+  readonly bytes: number;
+  readonly createdAt: Repo.Millis;
+  readonly lastAccessedAt: Repo.Millis;
+}
+
+/** POST /ci/checks and PATCH /ci/checks/:id. */
+interface CheckWrite {
+  readonly name?: string | undefined;
+  readonly headOid?: Repo.Oid | undefined;
+  readonly status?: CiStatus | undefined;
+  readonly conclusion?: CiConclusion | undefined;
+  readonly detailsUrl?: string | undefined;
+  readonly externalId?: string | undefined;
+  readonly startedAt?: Repo.Millis | undefined;
+  readonly completedAt?: Repo.Millis | undefined;
+  readonly output?: CheckOutputWrite | undefined;
+}
+
+interface CheckOutputWrite {
+  readonly title?: string | undefined;
+  readonly summary?: string | undefined;
+  readonly text?: string | undefined;
+}
+
+/** POST /ci/statuses/:oid. */
+interface StatusCreate {
+  readonly state: StatusState;
+  readonly context?: string | undefined;
+  readonly description?: string | undefined;
+  readonly targetUrl?: string | undefined;
+}
+
+/** GET /ci/runs filters. */
+interface RunQuery extends Repo.PageParams {
+  readonly workflowId?: number | undefined;
+  readonly branch?: string | undefined;
+  readonly event?: string | undefined;
+  readonly actor?: Repo.AccountId | undefined;
+  readonly status?: CiStatus | CiConclusion | undefined;
+  readonly headOid?: Repo.Oid | undefined;
+  readonly createdAfter?: Repo.Millis | undefined;
+}
+
+export type {
+  CiStatus as Status,
+  CiConclusion as Conclusion,
+  WorkflowRef,
+  WorkflowVal,
+  CiDispatchState as DispatchState,
+  CiApproval as Approval,
+  CheckOutputWrite,
+  RunRef,
+  RunVal,
+  CiStep as Step,
+  CheckOutput,
+  CheckRef,
+  CheckVal,
+  SuiteVal,
+  StatusState,
+  StatusVal,
+  CombinedStatus,
+  ArtifactVal,
+  CacheVal,
+  CheckWrite,
+  StatusCreate,
+  RunQuery,
+};

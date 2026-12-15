@@ -1,0 +1,21 @@
+{
+  "now": 1800000000000,
+  "description": "A principal signed with the principal ring's previous key (k1), still listed during a rotation",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMSIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.Hm0wytO00FVGuEtUyZi9a6zGfwH7G47PGW2iRtYriJIRizIryOWf9eGlYDfMYTqRh0Nmsto-fo7ko64P8UKhDQ"
+  },
+  "expect": {
+    "outcome": "opened",
+    "iss": "auth",
+    "claims": {
+      "kind": "user",
+      "id": 1,
+      "login": "root",
+      "owner": null,
+      "chain": [],
+      "token": null,
+      "session": null
+    }
+  }
+}

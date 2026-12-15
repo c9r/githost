@@ -15,9 +15,18 @@ import { after, describe, it } from "node:test";
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import type { Instance } from "../scripts/selfhost/instance.ts";
 import { RESOURCES } from "./all-resources.ts";
-import type { WorkerInstance, WorkerResources } from "./resources.ts";
+import { ISSUERS, makeKeys } from "./keys.ts";
 import {
+  secretProblems,
+  type WorkerInstance,
+  type WorkerResources,
+} from "./resources.ts";
+import {
+  PENDING,
   QUEUES,
+  UNBOUNDED,
+  WEB_ONLY,
+  patternMatches,
   WORKERS,
   edgesIn,
   serviceBinding,
@@ -30,14 +39,6 @@ const ROOT = resolve(import.meta.dirname, "..");
 const scratch = mkdtempSync(join(tmpdir(), "githost-workers-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
-/**
- * Workers whose package doesn't build through config/worker-config.ts yet, each with what moves it
- * there. The list may only shrink.
- */
-const PENDING: ReadonlyMap<Role, string> = new Map([
-  ["web", "the web port moves apps/web's Astro config onto workerConfig"],
-]);
-
 interface Binding {
   readonly type: string;
   readonly worker?: string;
@@ -49,9 +50,11 @@ interface Built {
   readonly name: string;
   readonly env: Readonly<Record<string, Binding>>;
   readonly exports: Readonly<Record<string, { readonly type: string }>>;
+  readonly limits: { readonly subrequests?: number };
   readonly triggers: readonly {
     readonly type: string;
     readonly name?: string;
+    readonly pattern?: string;
   }[];
 }
 
@@ -60,6 +63,7 @@ interface RawBuilt {
   readonly name: string;
   readonly env: Readonly<Record<string, Binding>>;
   readonly exports?: Built["exports"] | undefined;
+  readonly limits?: Built["limits"] | undefined;
   readonly triggers?: Built["triggers"] | undefined;
 }
 
@@ -96,6 +100,7 @@ function build(spec: WorkerSpec, mode: Mode, instance?: string): Built {
     name: parsed.name,
     env: parsed.env,
     exports: parsed.exports ?? {},
+    limits: parsed.limits ?? {},
     triggers: parsed.triggers ?? [],
   };
 }
@@ -109,6 +114,11 @@ function instanceFile(hooks: boolean): string {
       name: `t1-${w.role}`,
       resources: {
         ...r,
+        // Chosen per instance by selfhost; any ids do here.
+        ratelimits: r.ratelimits.map((l) => ({
+          ...l,
+          namespaceId: l.binding === "AnonLimiter" ? "9001" : "9002",
+        })),
         containers: r.containers.map((c) => ({
           ...c,
           name: `t1-${c.name}`,
@@ -253,6 +263,19 @@ for (const c of CASES) {
           Object.keys(b.exports).sort(),
           [...spec.defines].sort(),
         );
+        deepStrictEqual(
+          b.triggers.filter((t) => t.type === "fetch").map((t) => t.pattern),
+          c.mode === "production"
+            ? (spec.apex ?? []).map((p) => `git.example.com${p}`)
+            : [],
+          "its apex routes, on the instance's host, in production only",
+        );
+        const declared = RESOURCES[spec.role](c.mode).subrequests;
+        ok(
+          declared !== undefined || UNBOUNDED.has(spec.role),
+          `${spec.role} declares no subrequest bound and isn't listed UNBOUNDED`,
+        );
+        strictEqual(b.limits.subrequests, declared, "limits.subrequests");
         strictEqual(
           b.env.HookLoader?.type === "worker-loader",
           spec.role === "hooks" && c.hooks,
@@ -324,6 +347,98 @@ for (const c of CASES) {
     });
   });
 }
+
+void it("apex routes can't take web's own pages, and required secrets are declared", () => {
+  for (const w of WORKERS) {
+    for (const p of w.apex ?? []) {
+      ok(/^\/[^/]+/.test(p), `${w.role}: ${p} names no first segment`);
+      for (const page of WEB_ONLY)
+        for (const path of [page, `${page}/`, `${page}?x`])
+          ok(
+            !patternMatches(p, path),
+            `${w.role}'s route ${p} would take ${path}`,
+          );
+    }
+    for (const mode of ["local", "production"] as const) {
+      const r = RESOURCES[w.role](mode);
+      for (const s of r.required)
+        ok(
+          r.secrets.includes(s),
+          `${w.role}: ${s} is required but not a secret`,
+        );
+      for (const c of r.choices) {
+        ok(c.sets.length > 0, `${w.role}: ${c.purpose} offers no set`);
+        for (const set of c.sets) {
+          ok(set.secrets.length > 0, `${w.role}: ${set.name} is empty`);
+          for (const s of set.secrets) {
+            ok(
+              r.secrets.includes(s),
+              `${w.role}: ${s} is in ${set.name} but not a secret`,
+            );
+            ok(
+              !r.required.includes(s),
+              `${w.role}: ${s} is both required and a choice`,
+            );
+          }
+        }
+      }
+    }
+  }
+});
+
+void it("the Workers lib verifies as issuers hold a service ring, and no other does", () => {
+  for (const w of WORKERS) {
+    const r = RESOURCES[w.role]("production");
+    const issuer = ISSUERS.some((i) => i === w.role);
+    strictEqual(
+      r.secrets.includes("SERVICE_KEYS"),
+      issuer,
+      issuer
+        ? `${w.role} signs service claims but declares no SERVICE_KEYS`
+        : `${w.role} declares SERVICE_KEYS but lib won't accept it as an issuer`,
+    );
+    strictEqual(
+      r.secrets.includes("PRINCIPAL_KEYS"),
+      w.role === "auth",
+      `${w.role}: only auth holds PRINCIPAL_KEYS`,
+    );
+  }
+});
+
+void it("fresh rings start at k1, but the data ring at c1, as CI secrets' envelopes count", () => {
+  const keys = makeKeys();
+  const firstKid = (ring: string | undefined): unknown =>
+    (JSON.parse(ring ?? "[]") as readonly { readonly kid?: unknown }[])[0]?.kid;
+  strictEqual(firstKid(keys.shared.DATA_KEYS), "c1");
+  strictEqual(firstKid(keys.shared.AUTH_SEAL_KEYS), "k1");
+  strictEqual(firstKid(keys.principal), "k1");
+  strictEqual(firstKid(keys.service.repo), "k1");
+});
+
+void it("an instance's secrets are refused for a half set or no set at all", () => {
+  const auth = RESOURCES.auth("production");
+  const has = (...s: string[]): string[] => secretProblems(auth, new Set(s));
+  // githost.ai: GitHub and Google, no OIDC. A self-hoster: OIDC alone.
+  deepStrictEqual(
+    has(
+      "GITHUB_CLIENT_ID",
+      "GITHUB_CLIENT_SECRET",
+      "GOOGLE_CLIENT_ID",
+      "GOOGLE_CLIENT_SECRET",
+    ),
+    [],
+  );
+  deepStrictEqual(has("OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET"), []);
+  deepStrictEqual(
+    has("OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "GITHUB_CLIENT_ID"),
+    [
+      "sign-in: github is half set (GITHUB_CLIENT_ID without GITHUB_CLIENT_SECRET)",
+    ],
+  );
+  const none = has();
+  strictEqual(none.length, 1);
+  ok((none[0] ?? "").startsWith("sign-in needs one of: github"), none[0]);
+});
 
 void it("a cycle is found, naming the Workers along it", () => {
   const g = new Map<Role, Set<Role>>([

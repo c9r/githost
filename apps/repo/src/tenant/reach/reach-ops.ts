@@ -1,0 +1,579 @@
+// The reach aspect's ops (design/tenant.md, "Reach"): the one rule's answers, and the org's
+// membership, teams, base role, grants and invitations, of which this Tenant is the single writer.
+// Each write checks its invariant in the same transaction that writes it (last owner, a member must
+// be a person, a team member must be an org member, only the invitee accepts), and bumps the epoch
+// when it changes a rule input, so every older cached signature misses.
+import { HttpError } from "../../lib/http-error.ts";
+import * as DirectorySql from "../directory/directory-sql.ts";
+import * as TenantAuth from "../tenant-auth.ts";
+import * as TenantSql from "../tenant-sql.ts";
+import type * as Tenant from "../tenant.ts";
+import * as ReachSql from "./reach-sql.ts";
+import {
+  MAX_CHAIN,
+  MAX_WHICH,
+  type GrantScope,
+  type Invitation,
+  type InvitationCreate,
+  type Member,
+  type MemberRole,
+  type PeopleAnswer,
+  type Person,
+  type Role,
+  type RoleAnswer,
+  type RoleQuery,
+  type Via,
+  type WhichAnswer,
+} from "./reach.ts";
+
+/** How long an invitation stays open: 7 days, as GitHub's. */
+const INVITATION_MS = 7 * 86_400_000;
+
+const refuse = (status: number, type: string, message: string): never => {
+  throw new HttpError({ status, type, message });
+};
+
+// ---- the rule's answers ----
+
+/** The display login for an account this Tenant holds, for a refusal's words. */
+function loginOf(context: Tenant.Context, accountId: number): string {
+  return (
+    DirectorySql.selectAccount(context.sql, accountId)?.login ??
+    "account " + String(accountId)
+  );
+}
+
+/**
+ * `GET /reach/role`: the lowest role over the principal and each link of its chain, each link's
+ * direct-grant narrowing where its other sources give less than write, the principal's teams, and
+ * an agent's grant version (read at its home when that isn't this Tenant: one call).
+ */
+async function role(
+  context: Tenant.Context,
+  q: RoleQuery,
+): Promise<RoleAnswer> {
+  if (q.chain.length > MAX_CHAIN)
+    refuse(
+      400,
+      "chain-too-long",
+      "A chain is at most " + String(MAX_CHAIN) + " links",
+    );
+  const sql = context.sql;
+  const accounts = [q.accountId, ...q.chain];
+  let lowest = 5;
+  const refs: GrantScope[] = [];
+  const paths: GrantScope[] = [];
+  for (const id of accounts) {
+    const rank = ReachSql.rankOn(sql, q.repoId, id, {
+      public: true,
+      direct: true,
+    });
+    lowest = Math.min(lowest, rank);
+    const grant = ReachSql.selectAccess(sql, q.repoId, id);
+    if (grant === undefined) continue;
+    const others = ReachSql.rankOn(sql, q.repoId, id, {
+      public: true,
+      direct: false,
+    });
+    if (others >= 3) continue;
+    const r = ReachSql.patterns(grant.refs);
+    const p = ReachSql.patterns(grant.paths);
+    if (r !== null)
+      refs.push({ accountId: id, login: loginOf(context, id), patterns: r });
+    if (p !== null)
+      paths.push({ accountId: id, login: loginOf(context, id), patterns: p });
+  }
+  const grantVersion =
+    q.homeId === null
+      ? null
+      : await TenantAuth.grantVersion(context, q.accountId, q.homeId);
+  return {
+    role: ReachSql.roleAt(lowest),
+    epoch: context.entity.epoch,
+    refs,
+    paths,
+    grantVersion,
+    teams:
+      context.entity.kind === "Organization"
+        ? ReachSql.teamsOf(sql, q.accountId)
+        : [],
+  };
+}
+
+/** `GET /reach/grants/:accountId`: an agent homed here, its latest version; 404 for any other account. */
+function grantVersionOf(
+  context: Tenant.Context,
+  accountId: number,
+): { readonly accountId: number; readonly version: number } {
+  const a = DirectorySql.selectAccount(context.sql, accountId);
+  if (a === undefined || a.kind !== "Bot")
+    return refuse(404, "not-found", "No such agent here");
+  return {
+    accountId,
+    version: ReachSql.selectGrantVersion(context.sql, accountId),
+  };
+}
+
+/** `POST /reach/members/which`: of ≤ MAX_WHICH ids, the members and the owners. 422 past it. */
+function which(context: Tenant.Context, ids: readonly number[]): WhichAnswer {
+  if (ids.length > MAX_WHICH)
+    refuse(422, "too-many-ids", "At most " + String(MAX_WHICH) + " ids");
+  const rows = ReachSql.whichMembers(context.sql, ids);
+  return {
+    members: rows.map((r) => r.accountId),
+    owners: rows.filter((r) => r.role === "owner").map((r) => r.accountId),
+  };
+}
+
+// ---- members ----
+
+function requireOrg(context: Tenant.Context): void {
+  if (context.entity.kind !== "Organization")
+    refuse(404, "not-found", "Only an organization has members");
+}
+
+/**
+ * `PUT /reach/members/:accountId`: a member's role, or an invitation for an account that isn't
+ * one (pending until it accepts). Refuses the last owner's demotion, and an account known here
+ * that isn't a person.
+ */
+function putMember(
+  access: Tenant.ContextAccess,
+  accountId: number,
+  memberRole: MemberRole,
+  now: number,
+): Member {
+  const context = access.context;
+  requireOrg(context);
+  const p = TenantAuth.requireOwner(access);
+  // An account this Tenant holds is known by kind (the org's own agents live here). Any other is
+  // invited, and only a person's seal can accept, so every member is a person either way.
+  const known = DirectorySql.selectAccount(context.sql, accountId);
+  if (known !== undefined && known.kind !== "User")
+    refuse(422, "not-a-user", "Only a person can be an organization's member");
+  return context.storage.transactionSync((): Member => {
+    const current = ReachSql.selectMember(context.sql, accountId);
+    if (current === undefined) {
+      ReachSql.putInvitation(
+        context.sql,
+        { kind: "org", repoId: null, inviteeId: accountId, role: memberRole },
+        p.id,
+        now,
+        now + INVITATION_MS,
+      );
+      return { accountId, role: memberRole, state: "pending" };
+    }
+    if (
+      current.role === "owner" &&
+      memberRole !== "owner" &&
+      ReachSql.countOwners(context.sql) <= 1
+    )
+      refuse(409, "last-owner", "An organization needs an owner");
+    const row = ReachSql.putMember(context.sql, accountId, memberRole);
+    if (current.role !== memberRole)
+      context.entity = {
+        ...context.entity,
+        epoch: TenantSql.bumpEpoch(context.sql),
+      };
+    return { accountId: row.accountId, role: row.role, state: "active" };
+  });
+}
+
+/** `DELETE /reach/members/:accountId`: an owner removes a member, or a member leaves. */
+function removeMember(access: Tenant.ContextAccess, accountId: number): void {
+  const context = access.context;
+  requireOrg(context);
+  const p = TenantAuth.principalOf(access);
+  if (p.id !== accountId) TenantAuth.requireOwner(access);
+  context.storage.transactionSync(() => {
+    const current = ReachSql.selectMember(context.sql, accountId);
+    if (current === undefined) return;
+    if (current.role === "owner" && ReachSql.countOwners(context.sql) <= 1)
+      refuse(409, "last-owner", "An organization needs an owner");
+    ReachSql.removeMember(context.sql, accountId);
+    context.entity = {
+      ...context.entity,
+      epoch: TenantSql.bumpEpoch(context.sql),
+    };
+  });
+}
+
+function putBase(access: Tenant.ContextAccess, base: Role | null): void {
+  const context = access.context;
+  requireOrg(context);
+  TenantAuth.requireOwner(access);
+  context.storage.transactionSync(() => {
+    ReachSql.putBase(context.sql, base);
+    context.entity = {
+      ...context.entity,
+      epoch: TenantSql.bumpEpoch(context.sql),
+    };
+  });
+}
+
+// ---- teams ----
+
+function slugTaken(
+  context: Tenant.Context,
+  slug: string,
+  teamId: number | null,
+): void {
+  const other = ReachSql.selectTeamBySlug(context.sql, slug);
+  if (other !== undefined && other.teamId !== teamId)
+    refuse(409, "slug-taken", "Another team has that slug");
+}
+
+function createTeam(
+  access: Tenant.ContextAccess,
+  slug: string,
+  name: string,
+): ReachSql.TeamRow {
+  const context = access.context;
+  requireOrg(context);
+  TenantAuth.requireOwner(access);
+  return context.storage.transactionSync(() => {
+    slugTaken(context, slug, null);
+    return ReachSql.insertTeam(context.sql, slug, name);
+  });
+}
+
+function putTeam(
+  access: Tenant.ContextAccess,
+  teamId: number,
+  slug: string,
+  name: string,
+): ReachSql.TeamRow {
+  const context = access.context;
+  requireOrg(context);
+  TenantAuth.requireOwner(access);
+  return context.storage.transactionSync(() => {
+    slugTaken(context, slug, teamId);
+    return ReachSql.putTeam(context.sql, teamId, slug, name);
+  });
+}
+
+function removeTeam(access: Tenant.ContextAccess, teamId: number): void {
+  const context = access.context;
+  requireOrg(context);
+  TenantAuth.requireOwner(access);
+  context.storage.transactionSync(() => {
+    if (ReachSql.removeTeam(context.sql, teamId) !== undefined)
+      context.entity = {
+        ...context.entity,
+        epoch: TenantSql.bumpEpoch(context.sql),
+      };
+  });
+}
+
+function putTeamMember(
+  access: Tenant.ContextAccess,
+  teamId: number,
+  accountId: number,
+): void {
+  const context = access.context;
+  requireOrg(context);
+  TenantAuth.requireOwner(access);
+  context.storage.transactionSync(() => {
+    if (ReachSql.selectTeam(context.sql, teamId) === undefined)
+      refuse(404, "not-found", "No such team");
+    if (!ReachSql.putTeamMember(context.sql, teamId, accountId))
+      refuse(
+        422,
+        "not-a-member",
+        "A team member must be the organization's member",
+      );
+    context.entity = {
+      ...context.entity,
+      epoch: TenantSql.bumpEpoch(context.sql),
+    };
+  });
+}
+
+function removeTeamMember(
+  access: Tenant.ContextAccess,
+  teamId: number,
+  accountId: number,
+): void {
+  const context = access.context;
+  requireOrg(context);
+  const p = TenantAuth.principalOf(access);
+  if (p.id !== accountId) TenantAuth.requireOwner(access);
+  context.storage.transactionSync(() => {
+    if (ReachSql.removeTeamMember(context.sql, teamId, accountId))
+      context.entity = {
+        ...context.entity,
+        epoch: TenantSql.bumpEpoch(context.sql),
+      };
+  });
+}
+
+function requireRepo(context: Tenant.Context, repoId: number): void {
+  if (DirectorySql.selectRepo(context.sql, repoId) === undefined)
+    refuse(404, "not-found", "No such repository here");
+}
+
+function putTeamGrant(
+  access: Tenant.ContextAccess,
+  teamId: number,
+  repoId: number,
+  grantRole: Role,
+): void {
+  const context = access.context;
+  requireOrg(context);
+  requireRepo(context, repoId);
+  TenantAuth.requireRepoAdmin(access, repoId);
+  context.storage.transactionSync(() => {
+    if (ReachSql.selectTeam(context.sql, teamId) === undefined)
+      refuse(404, "not-found", "No such team");
+    ReachSql.putTeamGrant(context.sql, repoId, teamId, grantRole);
+    context.entity = {
+      ...context.entity,
+      epoch: TenantSql.bumpEpoch(context.sql),
+    };
+  });
+}
+
+function removeTeamGrant(
+  access: Tenant.ContextAccess,
+  teamId: number,
+  repoId: number,
+): void {
+  const context = access.context;
+  requireOrg(context);
+  TenantAuth.requireRepoAdmin(access, repoId);
+  context.storage.transactionSync(() => {
+    if (ReachSql.removeTeamGrant(context.sql, repoId, teamId))
+      context.entity = {
+        ...context.entity,
+        epoch: TenantSql.bumpEpoch(context.sql),
+      };
+  });
+}
+
+// ---- direct grants ----
+
+function putAccess(
+  access: Tenant.ContextAccess,
+  repoId: number,
+  accountId: number,
+  grant: {
+    readonly role: Role;
+    readonly refs: readonly string[] | null;
+    readonly paths: readonly string[] | null;
+  },
+): void {
+  const context = access.context;
+  requireRepo(context, repoId);
+  TenantAuth.requireRepoAdmin(access, repoId);
+  context.storage.transactionSync(() => {
+    ReachSql.putAccess(context.sql, repoId, accountId, grant);
+    context.entity = {
+      ...context.entity,
+      epoch: TenantSql.bumpEpoch(context.sql),
+    };
+  });
+}
+
+function removeAccess(
+  access: Tenant.ContextAccess,
+  repoId: number,
+  accountId: number,
+): void {
+  const context = access.context;
+  TenantAuth.requireRepoAdmin(access, repoId);
+  context.storage.transactionSync(() => {
+    if (ReachSql.removeAccess(context.sql, repoId, accountId) !== undefined)
+      context.entity = {
+        ...context.entity,
+        epoch: TenantSql.bumpEpoch(context.sql),
+      };
+  });
+}
+
+/** `GET /reach/people`: who reaches a repository and how, a page by account id. */
+function people(
+  access: Tenant.ContextAccess,
+  repoId: number,
+  via: Via | null,
+  after: number,
+  limit: number,
+): PeopleAnswer {
+  const context = access.context;
+  requireRepo(context, repoId);
+  TenantAuth.requireRepoAdmin(access, repoId);
+  const out: Person[] = [];
+  let cursor = after;
+  // Scan candidates a page at a time until the page fills or they run out (≤ 4 scans of 100).
+  for (let scans = 0; scans < 4 && out.length < limit; scans++) {
+    const ids = ReachSql.candidates(context.sql, repoId, cursor, 100);
+    for (const id of ids) {
+      cursor = id;
+      const ways = ReachSql.vias(context.sql, repoId, id);
+      if (via !== null && !ways.includes(via)) continue;
+      const rank = ReachSql.rankOn(context.sql, repoId, id, {
+        public: false,
+        direct: true,
+      });
+      const personRole = ReachSql.roleAt(rank);
+      if (personRole === null) continue;
+      const grant = ReachSql.selectAccess(context.sql, repoId, id);
+      out.push({
+        accountId: id,
+        role: personRole,
+        via: ways,
+        refs: grant === undefined ? null : ReachSql.patterns(grant.refs),
+        paths: grant === undefined ? null : ReachSql.patterns(grant.paths),
+      });
+      if (out.length === limit) break;
+    }
+    if (ids.length < 100) {
+      return { people: out, next: out.length === limit ? cursor : null };
+    }
+  }
+  return { people: out, next: cursor };
+}
+
+// ---- invitations ----
+
+function toInvitation(r: ReachSql.InvitationRow): Invitation {
+  return {
+    inviteId: r.inviteId,
+    kind: r.kind,
+    repoId: r.repoId,
+    inviteeId: r.inviteeId,
+    role: r.role,
+    invitedBy: r.invitedBy,
+    createdAt: r.createdAt,
+    expiresAt: r.expiresAt,
+  };
+}
+
+/** `POST /reach/invitations`: an org owner invites to the org, a repository admin to a repository. */
+function invite(
+  access: Tenant.ContextAccess,
+  i: InvitationCreate,
+  now: number,
+): Invitation {
+  const context = access.context;
+  const p =
+    i.kind === "org"
+      ? (requireOrg(context), TenantAuth.requireOwner(access))
+      : (requireRepo(context, i.repoId ?? 0),
+        TenantAuth.requireRepoAdmin(access, i.repoId ?? 0));
+  return context.storage.transactionSync(() =>
+    toInvitation(
+      ReachSql.putInvitation(context.sql, i, p.id, now, now + INVITATION_MS),
+    ),
+  );
+}
+
+/** `GET /reach/invitations`: an owner sees all; a repository admin, theirs. */
+function invitations(
+  access: Tenant.ContextAccess,
+  now: number,
+): readonly Invitation[] {
+  const p = TenantAuth.principalOf(access);
+  if (TenantAuth.isOwner(access, p))
+    return ReachSql.listInvitations(access.context.sql, null, now).map(
+      toInvitation,
+    );
+  return ReachSql.listInvitations(access.context.sql, null, now)
+    .filter(
+      (r) =>
+        r.repoId !== null &&
+        ReachSql.rankOn(access.context.sql, r.repoId, p.id, {
+          public: false,
+          direct: true,
+        }) >= 5,
+    )
+    .map(toInvitation);
+}
+
+/** `DELETE /reach/invitations/:inviteId`: revoke (who could invite), or decline (the invitee). */
+function removeInvitation(
+  access: Tenant.ContextAccess,
+  inviteId: number,
+): void {
+  const context = access.context;
+  const row = ReachSql.selectInvitation(context.sql, inviteId);
+  if (row === undefined) return;
+  const p = TenantAuth.principalOf(access);
+  if (p.id !== row.inviteeId) {
+    if (row.kind === "org") TenantAuth.requireOwner(access);
+    else TenantAuth.requireRepoAdmin(access, row.repoId ?? 0);
+  }
+  context.storage.transactionSync(() => {
+    ReachSql.removeInvitation(context.sql, inviteId);
+  });
+}
+
+/**
+ * `POST /reach/invitations/:inviteId/accept`: only the invitee; the invitation goes and the
+ * membership or grant is written in one transaction. 410 once expired.
+ */
+function accept(
+  access: Tenant.ContextAccess,
+  inviteId: number,
+  now: number,
+): Member | null {
+  const context = access.context;
+  const p = TenantAuth.principalOf(access);
+  return context.storage.transactionSync((): Member | null => {
+    const row = ReachSql.selectInvitation(context.sql, inviteId);
+    if (row === undefined)
+      return refuse(404, "not-found", "No such invitation");
+    if (row.inviteeId !== p.id)
+      return refuse(403, "not-the-invitee", "Only the invitee may accept");
+    if (row.kind === "org" && p.kind !== "user")
+      return refuse(
+        422,
+        "not-a-user",
+        "Only a person can be an organization's member",
+      );
+    if (row.expiresAt <= now) {
+      ReachSql.removeInvitation(context.sql, inviteId);
+      return refuse(410, "invitation-expired", "This invitation has expired");
+    }
+    ReachSql.removeInvitation(context.sql, inviteId);
+    context.entity = {
+      ...context.entity,
+      epoch: TenantSql.bumpEpoch(context.sql),
+    };
+    if (row.kind === "org") {
+      const memberRole: MemberRole = row.role === "owner" ? "owner" : "member";
+      const m = ReachSql.putMember(context.sql, p.id, memberRole);
+      return { accountId: m.accountId, role: m.role, state: "active" };
+    }
+    if (row.repoId !== null && row.role !== "owner" && row.role !== "member")
+      ReachSql.putAccess(context.sql, row.repoId, p.id, {
+        role: row.role,
+        refs: null,
+        paths: null,
+      });
+    return null;
+  });
+}
+
+export {
+  INVITATION_MS,
+  accept,
+  createTeam,
+  grantVersionOf,
+  invitations,
+  invite,
+  people,
+  putAccess,
+  putBase,
+  putMember,
+  putTeam,
+  putTeamGrant,
+  putTeamMember,
+  removeAccess,
+  removeInvitation,
+  removeMember,
+  removeTeam,
+  removeTeamGrant,
+  removeTeamMember,
+  role,
+  which,
+};

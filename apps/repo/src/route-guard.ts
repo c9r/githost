@@ -1,0 +1,129 @@
+// A Domain's edge, driven by its route table: the request's method and path find the one row that
+// serves it, with its `:name` parameters, and the claims are checked against that row's `accepts`.
+// So the table that states who may call a route, and what it costs, is also what enforces the first
+// half of it; ops check the rest (owner, member, admin) against the Domain's own rows.
+import type { OpenedClaims } from "./lib/claims.ts";
+import { HttpError } from "./lib/http-error.ts";
+import type { Accepts, Route } from "./route-types.ts";
+
+/** The route a request matched, and its path parameters by name (percent-decoded). */
+interface Matched {
+  readonly route: Route;
+  readonly params: Readonly<Record<string, string>>;
+}
+
+function segments(path: string): string[] {
+  const trimmed = path.replace(/^\/+|\/+$/g, "");
+  return trimmed === "" ? [] : trimmed.split("/");
+}
+
+function decode(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new HttpError({
+      status: 400,
+      type: "bad-path",
+      message: "Malformed percent-escape in the path",
+    });
+  }
+}
+
+/** The path's parameters if `pattern` matches it, else undefined. A literal beats a parameter. */
+function matchPath(
+  pattern: string,
+  path: string,
+): Record<string, string> | undefined {
+  const want = segments(pattern);
+  const got = segments(path);
+  if (want.length !== got.length) return undefined;
+  const params: Record<string, string> = {};
+  for (let i = 0; i < want.length; i++) {
+    const w = want[i] ?? "";
+    const g = decode(got[i] ?? "");
+    if (w.startsWith(":")) params[w.slice(1)] = g;
+    else if (w !== g) return undefined;
+  }
+  return params;
+}
+
+function literals(pattern: string): number {
+  return segments(pattern).filter((s) => !s.startsWith(":")).length;
+}
+
+/**
+ * The row serving `method` on `path`: 404 when no row has the path, 405 when rows have it but not
+ * the method. Where a literal and a parameter both match (`/reach/teams` and a hypothetical
+ * `/reach/:x`), the row with more literal segments wins.
+ */
+function matchRoute(
+  routes: readonly Route[],
+  method: string,
+  path: string,
+): Matched {
+  let best: Matched | undefined;
+  let pathKnown = false;
+  for (const route of routes) {
+    const params = matchPath(route.path, path);
+    if (params === undefined) continue;
+    pathKnown = true;
+    if (route.method !== method) continue;
+    if (best === undefined || literals(route.path) > literals(best.route.path))
+      best = { route, params };
+  }
+  if (best !== undefined) return best;
+  throw pathKnown
+    ? new HttpError({
+        status: 405,
+        type: "method",
+        message: "Method not allowed",
+      })
+    : new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+}
+
+function accepted(a: Accepts, opened: OpenedClaims | undefined): boolean {
+  switch (a.kind) {
+    case "anonymous":
+      return true;
+    case "principal":
+      return (
+        opened !== undefined &&
+        (opened.claims.kind === "user" ||
+          opened.claims.kind === "agent" ||
+          opened.claims.kind === "connector")
+      );
+    case "runner":
+      return opened !== undefined && opened.claims.kind === "runner";
+    case "job":
+      return (
+        opened !== undefined &&
+        opened.iss === "repo" &&
+        opened.claims.kind === "job"
+      );
+    case "service":
+      return (
+        opened !== undefined &&
+        opened.claims.kind === "service" &&
+        a.iss.includes(opened.iss) &&
+        opened.claims.purpose === a.purpose
+      );
+  }
+}
+
+/** 401 unless the claims are one the route accepts. */
+function requireAccepted(route: Route, opened: OpenedClaims | undefined): void {
+  if (route.accepts.some((a) => accepted(a, opened))) return;
+  throw new HttpError({
+    status: 401,
+    type: "unauthenticated",
+    message: "This route takes other claims",
+  });
+}
+
+/** Whether the claims are a service's (so a route open to both answers the service's way). */
+function isService(opened: OpenedClaims | undefined): boolean {
+  return opened !== undefined && opened.claims.kind === "service";
+}
+
+export type { Matched };
+export { isService, matchPath, matchRoute, requireAccepted };

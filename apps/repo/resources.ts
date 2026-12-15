@@ -9,6 +9,7 @@ import {
   consumer,
   type QueueProducer,
   type ResourcesOf,
+  LOCAL_ORIGIN,
 } from "../../config/resources.ts";
 
 /** Each queue repo consumes: [queue, batch size locally, in production, retries, dead letters]. */
@@ -83,6 +84,12 @@ export const resources: ResourcesOf = (mode) => {
       ),
     },
     secrets: ["SERVICE_KEYS", "DATA_KEYS", "VAPID_KEYS"],
-    vars: { ...VERIFY_VARS, PUBLIC_ORIGIN: "http://127.0.0.1:8787" },
+    // VAPID_SUBJECT: the operator's contact (`mailto:` or `https:`) that Web Push names; "" is
+    // unset, and nothing is pushed.
+    vars: {
+      ...VERIFY_VARS,
+      PUBLIC_ORIGIN: LOCAL_ORIGIN,
+      VAPID_SUBJECT: "",
+    },
   };
 };

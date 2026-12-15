@@ -3,4 +3,8 @@
 // config/worker-config.ts, by the instance's `hooks`.
 import { NONE, type ResourcesOf } from "../../config/resources.ts";
 
-export const resources: ResourcesOf = () => NONE;
+export const resources: ResourcesOf = () => ({
+  ...NONE,
+  // One call into the loaded isolate per request (apps/hooks/src/index.ts).
+  subrequests: 1,
+});

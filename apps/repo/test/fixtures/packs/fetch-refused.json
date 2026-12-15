@@ -1,0 +1,31 @@
+{
+  "call": "RepoService POST /git/fetch",
+  "request": {
+    "head": {
+      "repo": {
+        "owner": "acme",
+        "name": "widgets"
+      },
+      "protocol": 2,
+      "wants": [
+        "9999999999999999999999999999999999999999"
+      ],
+      "haves": [],
+      "shallow": [],
+      "deepen": null,
+      "deepenSince": null,
+      "deepenNot": [
+        "nope"
+      ],
+      "filter": null,
+      "done": true,
+      "caps": []
+    },
+    "body": "the client's upload-pack request"
+  },
+  "response": [
+    {
+      "error": "deepen-not: nope is not a ref"
+    }
+  ]
+}

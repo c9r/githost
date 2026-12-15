@@ -1,0 +1,325 @@
+// The Repo Domain's Durable Object (backend-domain): the edge every route passes, the dispatch tree,
+// and the alarm that drains the actor queue. Program design: design/repo.md.
+//
+// The edge, in order: read the claims once (addressed to `r<repoId>`); route; on a constructed Repo,
+// the gate answers not-found to a deleting or missing repository on every route but `POST /`;
+// errors become responses; an unread body is drained; the `finally` arms the alarm from the queue.
+//
+// Aspects plug in by their first path segment (ASPECT_ROUTES): each exports a router taking the
+// ContextAccess and the rest of the path. Their messages join the union in repo-messages.ts.
+//
+// Interleaving
+// - await getAuthClaims (crypto.subtle.verify): not storage, so the input gate opens: other requests
+//   and the alarm may run. After: initContext re-reads the row.
+// - await the route: each route's own account (see its ops).
+// - await the alarm's drain: one message at a time; requests interleave at each of its awaits.
+import { DurableObject } from "cloudflare:workers";
+import type { DurableObjectState } from "@cloudflare/workers-types";
+import type { Env } from "../cloudflare.ts";
+import * as EventsSql from "../events/events-sql.ts";
+import * as RefsDomain from "../refs/refs-domain.ts";
+import * as ProtectionSql from "../protection/protection-sql.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
+import {
+  getAuthClaims,
+  importIssuerKeys,
+  requireService,
+  type OpenedClaims,
+} from "../lib/claims.ts";
+import { HttpError } from "../lib/http-error.ts";
+import { toHttpErrorResponse } from "../lib/http-error-response.ts";
+import { applyAspectMigrations, type Migration } from "../lib/migrate.ts";
+import * as QueueOps from "../lib/queue-ops.ts";
+import * as QueueSql from "../lib/queue-sql.ts";
+import { isPathEnd, nextPathSegment, type Routing } from "../lib/routing.ts";
+import { portsFromEnv } from "./ports.ts";
+import * as RepoActor from "./repo-actor.ts";
+import * as Messages from "./repo-messages.ts";
+import * as RepoOps from "./repo-ops.ts";
+import type * as Repo from "./repo.ts";
+import * as RepoSql from "./repo-sql.ts";
+
+/** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
+const MIGRATIONS: readonly Migration[] = [
+  ...QueueSql.migrations,
+  ...RepoSql.migrations,
+  ...ActsSql.migrations,
+  ...EventsSql.migrations,
+  ...RefsSql.migrations,
+  ...ProtectionSql.migrations,
+];
+
+/** A contributing aspect's routes: the rest of the path after its segment. */
+type AspectRouter = (
+  access: Repo.ContextAccess,
+  routing: Routing<Env>,
+) => Promise<Response>;
+
+/**
+ * Aspects by their first path segment (design/repo.md, "Routes"). collab's aspects (issues,
+ * comments, labels, milestones, pulls, reviews, threads, merge-queue, decisions, record, projects,
+ * watches, overlaps) and the shell's (ci, push-hooks, webhooks, deliveries, provenance, tree,
+ * search, exports, releases, assets, forks, network, git, packs) add their entries as they land.
+ */
+const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {};
+
+/** The service claims construction takes: repo's own create (RepoService). */
+const CONSTRUCT = { iss: ["repo"], purpose: "construct" } as const;
+/** Account's retire hand-back and its deletion saga (auth → repo). */
+const FROM_AUTH_RETIRE = { iss: ["auth"], purpose: "retire" } as const;
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+const methodNotAllowed = (): never => {
+  throw new HttpError({
+    status: 405,
+    type: "method",
+    message: "Method not allowed",
+  });
+};
+
+const notFound = (): never => {
+  throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+};
+
+/** Read a JSON body, or a contract error (400) when it isn't one. */
+async function readJson(request: Request): Promise<unknown> {
+  try {
+    return await request.json();
+  } catch {
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "Body is not JSON",
+    });
+  }
+}
+
+class RepoDomain extends DurableObject<Env> {
+  context: Repo.Context | undefined;
+  /** The ports the context carries: built once from env, or given by a test. */
+  ports: Repo.Ports | undefined;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.context = undefined;
+    this.ports = undefined;
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const routing: Routing<Env> = {
+      env: this.env,
+      url,
+      path: url.pathname,
+      request,
+    };
+    try {
+      let response: Response;
+      try {
+        response = await this.route(routing);
+      } catch (error) {
+        if (!(error instanceof HttpError) || error.status === 500)
+          console.error(error);
+        response = toHttpErrorResponse(error);
+      } finally {
+        if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
+      }
+      return response;
+    } finally {
+      if (this.context !== undefined)
+        await QueueOps.scheduleNextAlarm(this.context, Date.now());
+    }
+  }
+
+  override async alarm(): Promise<void> {
+    const context = this.initContext();
+    if (context === undefined) return;
+    try {
+      await QueueOps.drain<Repo.Context, Messages.Message>(context, {
+        entity: "repo:r" + String(context.entity.repoId),
+        receive: Messages.receive,
+        policies: Messages.policies,
+        budgetLeft: () => Number.POSITIVE_INFINITY,
+        retryAfter: (attempts, retry) =>
+          Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
+      });
+    } finally {
+      if (RepoActor.deletionDone(context)) {
+        // The delete saga's part 6: every external resource is gone, so the object's own storage
+        // goes last (backend-domain), the alarm and the queue with it.
+        await this.ctx.storage.deleteAll();
+        this.context = undefined;
+      } else await QueueOps.scheduleNextAlarm(context, Date.now());
+    }
+  }
+
+  /** The Domain's context if constructed (whatever its state), else undefined. */
+  initContext(): Repo.Context | undefined {
+    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    const entity = RepoSql.select(this.ctx.storage.sql);
+    if (entity === undefined) return undefined;
+    if (this.context !== undefined) {
+      this.context.entity = entity;
+      return this.context;
+    }
+    this.context = {
+      env: this.env,
+      state: this.ctx,
+      storage: this.ctx.storage,
+      sql: this.ctx.storage.sql,
+      entity,
+      activeStream: undefined,
+      ports: this.portsOf(),
+    };
+    return this.context;
+  }
+
+  /** The ports: the Worker's own, unless a test set fakes before the first call. */
+  portsOf(): Repo.Ports {
+    this.ports ??= portsFromEnv(this.env);
+    return this.ports;
+  }
+
+  /** This object's audience name. */
+  self(): string {
+    return this.ctx.id.name ?? this.ctx.id.toString();
+  }
+
+  async route(routing: Routing<Env>): Promise<Response> {
+    const keys = await importIssuerKeys(
+      this.env.PRINCIPAL_PUBLIC_KEYS,
+      this.env.SERVICE_PUBLIC_KEYS,
+    );
+    const opened = await getAuthClaims(routing.request, {
+      keys,
+      self: this.self(),
+    });
+    const [segment, rest] = nextPathSegment(routing.path);
+    if (segment === undefined) return this.routeRoot(routing, opened);
+    const context = this.initContext();
+    if (context === undefined || context.entity.state !== "live")
+      return notFound();
+    const access: Repo.ContextAccess = {
+      context,
+      claims: opened?.claims,
+      iss: opened?.iss,
+    };
+    const next: Routing<Env> = { ...routing, path: rest };
+    switch (segment) {
+      case "transfer":
+        return this.routeTransfer(access, next, opened);
+      case "events":
+        return this.routeEvents(access, next);
+      case "log":
+        return RefsDomain.routeLog(access, next, opened);
+      case "refs":
+        return RefsDomain.routeRefs(access, next);
+    }
+    const aspect = Object.hasOwn(ASPECT_ROUTES, segment)
+      ? ASPECT_ROUTES[segment]
+      : undefined;
+    if (aspect === undefined) return notFound();
+    return aspect(access, next);
+  }
+
+  /** `/`: construct, view, edit, delete. */
+  async routeRoot(
+    routing: Routing<Env>,
+    opened: OpenedClaims | undefined,
+  ): Promise<Response> {
+    const now = Date.now();
+    if (routing.request.method === "POST") {
+      requireService(opened, CONSTRUCT);
+      applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+      const body = await readJson(routing.request);
+      const def = Messages.parseConstruct(body);
+      const made = RepoOps.constructRepo(
+        { storage: this.ctx.storage, sql: this.ctx.storage.sql },
+        def,
+        now,
+      );
+      this.initContext();
+      return json(made, 201);
+    }
+    const context = this.initContext();
+    if (context === undefined || context.entity.state !== "live")
+      return notFound();
+    const access: Repo.ContextAccess = {
+      context,
+      claims: opened?.claims,
+      iss: opened?.iss,
+    };
+    switch (routing.request.method) {
+      case "GET":
+        return json(await RepoOps.viewRepo(access));
+      case "PATCH": {
+        const edit = Messages.parseEdit(await readJson(routing.request));
+        return json(await RepoOps.editRepo(access, edit, now));
+      }
+      case "DELETE":
+        await RepoOps.removeRepo(access, now);
+        return new Response(null, { status: 204 });
+      default:
+        return methodNotAllowed();
+    }
+  }
+
+  /** `/transfer`: from a front (an admin's transfer) or from auth (retire's hand-back). */
+  async routeTransfer(
+    access: Repo.ContextAccess,
+    routing: Routing<Env>,
+    opened: OpenedClaims | undefined,
+  ): Promise<Response> {
+    if (!isPathEnd(routing.path)) return notFound();
+    if (routing.request.method !== "POST") return methodNotAllowed();
+    const t = Messages.parseTransfer(await readJson(routing.request));
+    if (t.reason === "retire") requireService(opened, FROM_AUTH_RETIRE);
+    else
+      requireService(opened, {
+        iss: ["api", "mcp", "web"],
+        purpose: "transfer",
+      });
+    const bytes = 0;
+    return json(await RepoOps.transferRepo(access, t, bytes, Date.now()));
+  }
+
+  /** `/events?after=&limit=`: the repository's recent events. */
+  async routeEvents(
+    access: Repo.ContextAccess,
+    routing: Routing<Env>,
+  ): Promise<Response> {
+    if (!isPathEnd(routing.path)) return notFound();
+    if (routing.request.method !== "GET") return methodNotAllowed();
+    await RepoOps.viewRepo(access);
+    const after = Number(routing.url.searchParams.get("after") ?? "0");
+    const limit = Math.min(
+      100,
+      Number(routing.url.searchParams.get("limit") ?? "100"),
+    );
+    if (
+      !Number.isSafeInteger(after) ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1
+    )
+      throw new HttpError({
+        status: 400,
+        type: "contract",
+        message: "Bad after or limit",
+      });
+    const items = EventsSql.selectAfter(access.context.sql, after, limit);
+    const last = items.at(-1);
+    return json({
+      items,
+      next:
+        items.length === limit && last !== undefined ? String(last.seq) : null,
+    });
+  }
+}
+
+export type { AspectRouter };
+export { RepoDomain, ASPECT_ROUTES, MIGRATIONS };

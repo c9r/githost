@@ -1,0 +1,36 @@
+{
+  "call": "RepoService POST /code/tree",
+  "claim": "web's service claim for a reader",
+  "request": {
+    "repo": {
+      "owner": "acme",
+      "name": "widgets"
+    },
+    "action": "tree",
+    "params": {
+      "ref": "main",
+      "path": "",
+      "limit": 10000
+    }
+  },
+  "response": {
+    "ok": true,
+    "value": {
+      "ref": "refs/heads/main",
+      "commit": "2222222222222222222222222222222222222222",
+      "path": "",
+      "entries": [
+        {
+          "name": "README.md",
+          "path": "README.md",
+          "type": "blob",
+          "mode": "100644",
+          "oid": "4444444444444444444444444444444444444444",
+          "size": 12
+        }
+      ],
+      "truncated": false,
+      "total": 1
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "now": 1800000000000,
+  "description": "auth's background work calling repo for principal 5",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMSIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJmb3IiOjUsImtpbmQiOiJzZXJ2aWNlIiwicHVycG9zZSI6ImFjY291bnQifSwidiI6Mn0.aKU8f8C7wUK8R8R5Kz3pSUgIrPfJ2L4lHVnXW4VOdYql0smQYWiIKBfYyWYuIFIQxXrUBJr38WKZpLwSDSsRCw"
+  },
+  "expect": {
+    "outcome": "opened",
+    "iss": "auth",
+    "claims": {
+      "kind": "service",
+      "purpose": "account",
+      "acting": {
+        "kind": "for",
+        "id": 5
+      }
+    }
+  }
+}

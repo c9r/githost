@@ -1,0 +1,206 @@
+// The sessions aspect's tables: the queue's view of the sessions on its runner, and the agents'
+// folders the runner last reported. Only this module writes them.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import migration0001 from "../../../migrations/runner-queue/sessions/0001-sessions.sql";
+import type { Migration } from "../../lib/migrate.ts";
+import type * as RunnerQueue from "../runner-queue.ts";
+
+const sessionsMigrations: readonly Migration[] = [
+  { aspect: "sessions", version: 1, name: "sessions", sql: migration0001 },
+];
+
+/** Most sessions not ended on one runner (live ones, and those starting or stopping). */
+const MAX_LIVE_SESSIONS = 200;
+/** How long an ended session stays in the queue's view (the agent's Account keeps the record). */
+const ENDED_KEEP_MS = 30 * 86_400_000;
+
+/** A session as stored: the contract's fields, and the login its folder is named by. */
+type SessionRow = {
+  readonly id: string;
+  readonly agentId: number;
+  readonly agentLogin: string;
+  readonly state: RunnerQueue.SessionState;
+  readonly nativeId: string | null;
+  readonly since: number;
+  readonly why: string | null;
+};
+
+const COLUMNS =
+  "session_id AS id, agent_id AS agentId, agent_login AS agentLogin, state, " +
+  "native_id AS nativeId, since, why";
+
+const view = (r: SessionRow): RunnerQueue.QueueSession => ({
+  id: r.id,
+  agentId: r.agentId,
+  state: r.state,
+  nativeId: r.nativeId,
+  since: r.since,
+  why: r.why,
+});
+
+function selectSession(sql: SqlStorage, id: string): SessionRow | undefined {
+  return sql
+    .exec<SessionRow>(
+      "SELECT " + COLUMNS + " FROM sessions WHERE session_id = ?",
+      id,
+    )
+    .toArray()[0];
+}
+
+/** The sessions not ended, oldest first (at most MAX_LIVE_SESSIONS). */
+function selectLive(sql: SqlStorage): SessionRow[] {
+  return sql
+    .exec<SessionRow>(
+      "SELECT " +
+        COLUMNS +
+        " FROM sessions WHERE state != 'ended' ORDER BY since LIMIT ?",
+      MAX_LIVE_SESSIONS,
+    )
+    .toArray();
+}
+
+function insertSession(
+  sql: SqlStorage,
+  s: {
+    readonly id: string;
+    readonly agentId: number;
+    readonly agentLogin: string;
+    readonly state: RunnerQueue.SessionState;
+    readonly since: number;
+    readonly why: string | null;
+  },
+): SessionRow {
+  return sql
+    .exec<SessionRow>(
+      "INSERT INTO sessions (session_id, agent_id, agent_login, state, since, why) " +
+        "VALUES (?, ?, ?, ?, ?, ?) RETURNING " +
+        COLUMNS,
+      s.id,
+      s.agentId,
+      s.agentLogin,
+      s.state,
+      s.since,
+      s.why,
+    )
+    .one();
+}
+
+/** Note a native id on a session without moving it (a start answered after its stop was queued). */
+function setNativeId(
+  sql: SqlStorage,
+  id: string,
+  nativeId: string,
+): SessionRow | undefined {
+  return sql
+    .exec<SessionRow>(
+      "UPDATE sessions SET native_id = ? WHERE session_id = ? RETURNING " +
+        COLUMNS,
+      nativeId,
+      id,
+    )
+    .toArray()[0];
+}
+
+/**
+ * Move a session: its state, since (kept when the state is unchanged), its native id (kept when
+ * none is given), and why (kept only for ended and running).
+ */
+function updateState(
+  sql: SqlStorage,
+  id: string,
+  state: RunnerQueue.SessionState,
+  now: number,
+  nativeId: string | null,
+  why: string | null,
+): SessionRow | undefined {
+  return sql
+    .exec<SessionRow>(
+      "UPDATE sessions SET state = ?, since = CASE WHEN state = ? THEN since ELSE ? END, " +
+        "native_id = coalesce(?, native_id), why = ? WHERE session_id = ? RETURNING " +
+        COLUMNS,
+      state,
+      state,
+      now,
+      nativeId,
+      state === "ended" || state === "running" ? why : null,
+      id,
+    )
+    .toArray()[0];
+}
+
+/** Ended sessions past ENDED_KEEP_MS go, a few at a time. */
+function pruneEnded(sql: SqlStorage, now: number): number {
+  return sql
+    .exec<{ readonly id: string }>(
+      "DELETE FROM sessions WHERE session_id IN (SELECT session_id FROM sessions " +
+        "WHERE state = 'ended' AND since < ? LIMIT 20) RETURNING session_id AS id",
+      now - ENDED_KEEP_MS,
+    )
+    .toArray().length;
+}
+
+// ---- folders ----
+
+type FolderRow = {
+  readonly agent: string;
+  readonly bytes: number;
+  readonly at: number;
+};
+
+/** The runner's folders, replaced whole by a report (at most REPORT_MAX_FOLDERS). */
+function replaceFolders(
+  sql: SqlStorage,
+  folders: readonly { readonly agent: string; readonly bytes: number }[],
+  now: number,
+): void {
+  sql
+    .exec<FolderRow>(
+      "DELETE FROM folders RETURNING agent_login AS agent, bytes, at",
+    )
+    .toArray();
+  for (const f of folders)
+    sql
+      .exec<FolderRow>(
+        "INSERT INTO folders (agent_login, bytes, at) VALUES (?, ?, ?) " +
+          "ON CONFLICT (agent_login) DO UPDATE SET bytes = excluded.bytes " +
+          "RETURNING agent_login AS agent, bytes, at",
+        f.agent.toLowerCase(),
+        f.bytes,
+        now,
+      )
+      .toArray();
+}
+
+function removeFolder(sql: SqlStorage, agentLogin: string): void {
+  sql
+    .exec<FolderRow>(
+      "DELETE FROM folders WHERE agent_login = ? RETURNING agent_login AS agent, bytes, at",
+      agentLogin.toLowerCase(),
+    )
+    .toArray();
+}
+
+function selectFolders(sql: SqlStorage): FolderRow[] {
+  return sql
+    .exec<FolderRow>(
+      "SELECT agent_login AS agent, bytes, at FROM folders ORDER BY agent_login LIMIT 500",
+    )
+    .toArray();
+}
+
+export type { SessionRow };
+export {
+  ENDED_KEEP_MS,
+  MAX_LIVE_SESSIONS,
+  sessionsMigrations as migrations,
+  insertSession,
+  pruneEnded,
+  removeFolder,
+  replaceFolders,
+  selectFolders,
+  selectLive,
+  selectSession,
+  setNativeId,
+  updateState,
+  view,
+};

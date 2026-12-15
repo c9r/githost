@@ -1,0 +1,23 @@
+{
+  "now": 1800000000000,
+  "description": "A job's claims, repo's service ring's to state, living for the job (an hour here)",
+  "self": "api",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsiYXBpIl0sImV4cCI6MTgwMDAwMzYwMDAwMCwiaXNzIjoicmVwbyIsImtpZCI6ImsxIiwicmlkIjoiZml4dHVyZS0xIiwic3ViIjp7ImF0dGVtcHQiOjEsImpvYiI6NCwia2luZCI6ImpvYiIsInBlcm1zIjp7ImNvbnRlbnRzIjoicmVhZCIsImlzc3VlcyI6IndyaXRlIn0sInJlcG9JZCI6NywicnVuIjozfSwidiI6Mn0.JsiEO2t4FlE18hCQKmxrvD8ADwcewUTlqoxF1dr6F26MuiFngKUcFbNvyx4en8ksVR_OQQ-SM_DfDAzihScCCg"
+  },
+  "expect": {
+    "outcome": "opened",
+    "iss": "repo",
+    "claims": {
+      "kind": "job",
+      "repoId": 7,
+      "run": 3,
+      "job": 4,
+      "attempt": 1,
+      "perms": {
+        "contents": "read",
+        "issues": "write"
+      }
+    }
+  }
+}

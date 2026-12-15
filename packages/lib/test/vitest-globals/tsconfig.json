@@ -1,0 +1,16 @@
+{
+  // Holds src/vitest-globals.d.ts to @cloudflare/vitest-plugin's own declarations: with
+  // skipLibCheck off, every name the plugin's cloudflare:test file uses must resolve, which only
+  // this file (and runtime.d.ts) makes so in a project without ambient Workers types.
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "es2024",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "lib": ["es2024", "esnext.disposable"],
+    "types": ["@cloudflare/vitest-plugin/types"],
+    "noEmit": true,
+    "skipLibCheck": false
+  },
+  "include": [".", "../../src/runtime.d.ts", "../../src/vitest-globals.d.ts"]
+}

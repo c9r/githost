@@ -1,0 +1,66 @@
+{
+  "route": "POST /receive-pack",
+  "request": {
+    "head": {
+      "grant": "v2.fixture.push",
+      "scope": {
+        "read": [
+          "acme/9f2c"
+        ],
+        "keys": [
+          "acme/9f2c/1700000000000-a1.pack",
+          "acme/9f2c/1700000100000-b2.pack"
+        ],
+        "forget": []
+      },
+      "objects": 120,
+      "bytes": 48211,
+      "key": "acme/9f2c/1700000200000-c3.pack",
+      "commands": [
+        {
+          "ref": "refs/heads/main",
+          "old": "1111111111111111111111111111111111111111",
+          "new": "2222222222222222222222222222222222222222"
+        }
+      ],
+      "maxObjects": null,
+      "head": {
+        "ref": "refs/heads/main",
+        "oid": "1111111111111111111111111111111111111111"
+      },
+      "hooks": null,
+      "pathGrant": null
+    },
+    "body": "the pack after the command list"
+  },
+  "response": {
+    "kind": "received",
+    "forgotten": [],
+    "error": null,
+    "stored": true,
+    "objects": 3,
+    "bytes": 512,
+    "duplicates": 0,
+    "tips": [
+      {
+        "oid": "2222222222222222222222222222222222222222",
+        "kind": "commit",
+        "peeled": null
+      }
+    ],
+    "used": [
+      "acme/9f2c/1700000100000-b2.pack"
+    ],
+    "commits": [
+      "2222222222222222222222222222222222222222"
+    ],
+    "cut": {
+      "bottom": [
+        "1111111111111111111111111111111111111111"
+      ],
+      "heads": [
+        "2222222222222222222222222222222222222222"
+      ]
+    }
+  }
+}

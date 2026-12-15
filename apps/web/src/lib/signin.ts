@@ -1,5 +1,6 @@
-// What the sign-in pages say when a sign-in didn't work (the gateway's src/signin/flow.ts
-// redirects with `?error=<code>`). Plain statements of what happened and what to do next.
+// What the sign-in pages say when a sign-in didn't work: auth's sign-in endpoints redirect with
+// `?error=<code>`, from the lists in @githost/auth/service (test/signin.test.ts holds every code to
+// a sentence here). Plain statements of what happened and what to do next.
 
 export const SIGNIN_ERRORS: Record<string, string> = {
   state:
@@ -32,7 +33,30 @@ export const errorText = (code: string | null): string | null =>
     ? (SIGNIN_ERRORS[code] ?? "Signing in didn't work. Start again.")
     : null;
 
-export { safeNext } from "./next";
+/** What /signin/username says when choosing a username didn't work (auth's JOIN_ERRORS). */
+export const JOIN_ERRORS: Record<string, string> = {
+  taken: "That username is taken. Choose another.",
+  busy: "Too many sign-ups from here. Wait a minute, then send this form again.",
+  invalid:
+    "Usernames are 1 to 39 letters, digits, dots, hyphens or underscores, starting with a letter or digit, and some words are reserved.",
+  state:
+    "Your sign-in expired before you chose a username. Sign in again to choose one.",
+};
+
+/**
+ * What /signin/claim says when claiming didn't work (auth's CLAIM_ERRORS). `claimed` isn't an
+ * error there: the page shows that the instance has its administrator, with a 410.
+ */
+export const CLAIM_ERRORS: Record<string, string> = {
+  code: "That claim link isn't valid. Use the exact link the setup command printed.",
+  claimed:
+    "This instance already has its administrator, so this link no longer does anything.",
+  session:
+    "Your sign-in ended before the claim went through. Sign in again below to finish it.",
+  busy: "Too many attempts from here. Wait a minute, then try again.",
+};
+
+export { safeNext } from "./next.ts";
 
 /**
  * Who the provider said this was, from the page's `as` parameter: shown only when it's shaped like

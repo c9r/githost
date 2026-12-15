@@ -64,7 +64,7 @@ function exported(name: string, e: Export) {
 }
 
 /** One Worker's Build Output as Miniflare's options, with `text` set as text bindings over its env. */
-function workerOptions(
+export function workerOptions(
   w: BuildOutputWorker,
   text: Record<string, string>,
 ): WorkerOptions {

@@ -1,0 +1,771 @@
+// The reach aspect's tables (backend-sql), and the one rule (the gateway's auth/reach.ts) as SQL
+// over them, keyed by account id. Copied from Tenant piece 1 (tenant/reach/reach-sql.ts), rekeyed:
+// one object is one Tenant, so no tenant column; site administrators ride in auth's seal, so no
+// siteAdmin term.
+//
+// A row exists only while its fact holds, and the writes here keep it so: removing a member
+// removes their team memberships; a team membership is written only for a member; removing a team
+// removes its memberships and grants; removing a repository removes its grants (directory-sql.ts).
+// So the rule's SQL reads the rows as they are: no tombstones, no `present` flags.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import migration0001 from "../../../migrations/reach/0001-reach.sql";
+import type { Migration } from "../../lib/migrate.ts";
+import type * as Reach from "./reach.ts";
+
+const reachMigrations: readonly Migration[] = [
+  { aspect: "reach", version: 1, name: "reach", sql: migration0001 },
+];
+
+const RANKED: readonly Reach.Role[] = [
+  "read",
+  "triage",
+  "write",
+  "maintain",
+  "admin",
+];
+
+/** A role's rank: 0 none, 1 read … 5 admin. */
+function rankOf(role: Reach.Role | null): number {
+  return role === null ? 0 : RANKED.indexOf(role) + 1;
+}
+
+/** The role a rank stands for, or null for 0. */
+function roleAt(rank: number): Reach.Role | null {
+  return rank <= 0 ? null : (RANKED[Math.min(rank, 5) - 1] ?? null);
+}
+
+// ---- the rule as SQL ----
+
+/** A role column's rank, as rankOf counts it. `column` is always a constant in this file. */
+function roleRank(column: string): string {
+  return (
+    "CASE " +
+    column +
+    " WHEN 'read' THEN 1 WHEN 'triage' THEN 2 WHEN 'write' THEN 3" +
+    " WHEN 'maintain' THEN 4 WHEN 'admin' THEN 5 ELSE 0 END"
+  );
+}
+
+/** One fact's term: its SQL rank where `r` is a `repos` row, and how many times it binds the account. */
+interface ReachTerm {
+  readonly sql: string;
+  readonly binds: number;
+}
+
+type Fact = "owner" | "member" | "direct" | "public";
+
+const TERMS: Readonly<Record<Fact, ReachTerm>> = {
+  owner: {
+    // The owner itself; the person whose agent owns the repository; or an agent of the owner (as
+    // the gateway's can() gives the owner's agents admin), so a chain the owner's agents make
+    // stays admin on the owner's repositories.
+    sql:
+      "(CASE WHEN r.owner_id = ? THEN 5" +
+      " WHEN EXISTS (SELECT 1 FROM accounts bo" +
+      " JOIN accounts bu ON bu.account_id = bo.owner_id AND bu.kind = 'User'" +
+      " WHERE bo.account_id = r.owner_id AND bo.kind = 'Bot' AND bo.owner_id = ?)" +
+      " THEN 5" +
+      " WHEN EXISTS (SELECT 1 FROM accounts ag" +
+      " WHERE ag.account_id = ? AND ag.kind = 'Bot' AND ag.owner_id = r.owner_id)" +
+      " THEN 5 ELSE 0 END)",
+    binds: 3,
+  },
+  member: {
+    // For a repository the organization owns: an owner is admin, a member holds the base role,
+    // and each of the member's teams its grant.
+    sql:
+      "MAX(" +
+      "COALESCE((SELECT CASE m.role WHEN 'owner' THEN 5 ELSE COALESCE((SELECT " +
+      roleRank("b.role") +
+      " FROM base b WHERE b.id = 1), 0) END" +
+      " FROM members m" +
+      " JOIN accounts o ON o.account_id = r.owner_id AND o.kind = 'Organization'" +
+      " WHERE m.account_id = ?), 0), " +
+      "COALESCE((SELECT MAX(" +
+      roleRank("g.role") +
+      ") FROM team_grants g" +
+      " JOIN team_members tm ON tm.team_id = g.team_id" +
+      " JOIN accounts o ON o.account_id = r.owner_id AND o.kind = 'Organization'" +
+      " WHERE g.repo_id = r.repo_id AND tm.account_id = ?), 0))",
+    binds: 2,
+  },
+  direct: {
+    sql:
+      "COALESCE((SELECT " +
+      roleRank("a.role") +
+      " FROM access a WHERE a.repo_id = r.repo_id AND a.account_id = ?), 0)",
+    binds: 1,
+  },
+  public: {
+    sql: "(CASE WHEN r.visibility = 'public' THEN 1 ELSE 0 END)",
+    binds: 0,
+  },
+};
+
+/** Which facts a rank counts. */
+interface RankOptions {
+  /**
+   * Count a public repository as read. False for what an account reaches by its own standing, as
+   * feeds and repository lists count it (a public repository isn't everyone's).
+   */
+  readonly public: boolean;
+  /** Count a direct grant. False for "the other sources", which decide whether a grant narrows. */
+  readonly direct: boolean;
+}
+
+/** The rule's rank as SQL, and the arguments it binds for one account. */
+interface Rank {
+  readonly sql: string;
+  readonly args: (accountId: number) => number[];
+}
+
+function reachRank(options: RankOptions): Rank {
+  const facts = (["owner", "member", "direct", "public"] as const).filter(
+    (k) =>
+      (options.public || k !== "public") && (options.direct || k !== "direct"),
+  );
+  const binds = facts.reduce((n, k) => n + TERMS[k].binds, 0);
+  return {
+    sql: "MAX(" + facts.map((k) => TERMS[k].sql).join(", ") + ")",
+    args: (accountId) => Array.from({ length: binds }, () => accountId),
+  };
+}
+
+/** An account's rank on one repository (0 when the repository isn't here). */
+function rankOn(
+  sql: SqlStorage,
+  repoId: number,
+  accountId: number,
+  options: RankOptions,
+): number {
+  const rank = reachRank(options);
+  const row = sql
+    .exec<{ readonly rank: number }>(
+      "SELECT " + rank.sql + " AS rank FROM repos r WHERE r.repo_id = ?",
+      ...rank.args(accountId),
+      repoId,
+    )
+    .toArray()[0];
+  return row?.rank ?? 0;
+}
+
+// ---- members and base ----
+
+type MemberRow = {
+  readonly accountId: number;
+  readonly role: Reach.MemberRole;
+};
+
+function putMember(
+  sql: SqlStorage,
+  accountId: number,
+  role: Reach.MemberRole,
+): MemberRow {
+  return sql
+    .exec<MemberRow>(
+      "INSERT INTO members (account_id, role) VALUES (?, ?) " +
+        "ON CONFLICT (account_id) DO UPDATE SET role = excluded.role " +
+        "RETURNING account_id AS accountId, role",
+      accountId,
+      role,
+    )
+    .one();
+}
+
+/** Remove a member, and with it every team membership they held. */
+function removeMember(
+  sql: SqlStorage,
+  accountId: number,
+): MemberRow | undefined {
+  sql
+    .exec(
+      "DELETE FROM team_members WHERE account_id = ? RETURNING team_id",
+      accountId,
+    )
+    .toArray();
+  return sql
+    .exec<MemberRow>(
+      "DELETE FROM members WHERE account_id = ? RETURNING account_id AS accountId, role",
+      accountId,
+    )
+    .toArray()[0];
+}
+
+function selectMember(
+  sql: SqlStorage,
+  accountId: number,
+): MemberRow | undefined {
+  return sql
+    .exec<MemberRow>(
+      "SELECT account_id AS accountId, role FROM members WHERE account_id = ?",
+      accountId,
+    )
+    .toArray()[0];
+}
+
+function countOwners(sql: SqlStorage): number {
+  return sql
+    .exec<{ readonly n: number }>(
+      "SELECT COUNT(*) AS n FROM members WHERE role = 'owner'",
+    )
+    .one().n;
+}
+
+function listMembers(
+  sql: SqlStorage,
+  after: number,
+  limit: number,
+): MemberRow[] {
+  return sql
+    .exec<MemberRow>(
+      "SELECT account_id AS accountId, role FROM members WHERE account_id > ? " +
+        "ORDER BY account_id LIMIT ?",
+      after,
+      limit,
+    )
+    .toArray();
+}
+
+/** Of `ids` (≤ 100; the caller bounds them), the members and their roles. */
+function whichMembers(sql: SqlStorage, ids: readonly number[]): MemberRow[] {
+  if (ids.length === 0) return [];
+  return sql
+    .exec<MemberRow>(
+      "SELECT account_id AS accountId, role FROM members WHERE account_id IN (" +
+        ids.map(() => "?").join(", ") +
+        ") ORDER BY account_id",
+      ...ids,
+    )
+    .toArray();
+}
+
+function putBase(sql: SqlStorage, role: Reach.Role | null): Reach.Role | null {
+  return sql
+    .exec<{ readonly role: Reach.Role | null }>(
+      "INSERT INTO base (id, role) VALUES (1, ?) " +
+        "ON CONFLICT (id) DO UPDATE SET role = excluded.role RETURNING role",
+      role,
+    )
+    .one().role;
+}
+
+// ---- teams ----
+
+type TeamRow = {
+  readonly teamId: number;
+  readonly slug: string;
+  readonly name: string;
+};
+
+const TEAM_COLUMNS = "team_id AS teamId, slug, name";
+
+/** A new team; its id is the next after the highest ever used (ids aren't reused while rows hold them). */
+function insertTeam(sql: SqlStorage, slug: string, name: string): TeamRow {
+  return sql
+    .exec<TeamRow>(
+      "INSERT INTO teams (team_id, slug, name) " +
+        "VALUES ((SELECT COALESCE(MAX(team_id), 0) + 1 FROM teams), ?, ?) RETURNING " +
+        TEAM_COLUMNS,
+      slug,
+      name,
+    )
+    .one();
+}
+
+function putTeam(
+  sql: SqlStorage,
+  teamId: number,
+  slug: string,
+  name: string,
+): TeamRow {
+  return sql
+    .exec<TeamRow>(
+      "INSERT INTO teams (team_id, slug, name) VALUES (?, ?, ?) " +
+        "ON CONFLICT (team_id) DO UPDATE SET slug = excluded.slug, name = excluded.name " +
+        "RETURNING " +
+        TEAM_COLUMNS,
+      teamId,
+      slug,
+      name,
+    )
+    .one();
+}
+
+function selectTeam(sql: SqlStorage, teamId: number): TeamRow | undefined {
+  return sql
+    .exec<TeamRow>(
+      "SELECT " + TEAM_COLUMNS + " FROM teams WHERE team_id = ?",
+      teamId,
+    )
+    .toArray()[0];
+}
+
+function selectTeamBySlug(sql: SqlStorage, slug: string): TeamRow | undefined {
+  return sql
+    .exec<TeamRow>(
+      "SELECT " + TEAM_COLUMNS + " FROM teams WHERE slug = ?",
+      slug,
+    )
+    .toArray()[0];
+}
+
+/** Remove a team, and with it its memberships and its grants. */
+function removeTeam(sql: SqlStorage, teamId: number): TeamRow | undefined {
+  sql
+    .exec(
+      "DELETE FROM team_members WHERE team_id = ? RETURNING account_id",
+      teamId,
+    )
+    .toArray();
+  sql
+    .exec("DELETE FROM team_grants WHERE team_id = ? RETURNING repo_id", teamId)
+    .toArray();
+  return sql
+    .exec<TeamRow>(
+      "DELETE FROM teams WHERE team_id = ? RETURNING " + TEAM_COLUMNS,
+      teamId,
+    )
+    .toArray()[0];
+}
+
+function listTeams(sql: SqlStorage, after: number, limit: number): TeamRow[] {
+  return sql
+    .exec<TeamRow>(
+      "SELECT " +
+        TEAM_COLUMNS +
+        " FROM teams WHERE team_id > ? ORDER BY team_id LIMIT ?",
+      after,
+      limit,
+    )
+    .toArray();
+}
+
+/**
+ * Add an account to a team, only while it's a member: the row, also when it was there already (a
+ * repeat; the no-op update makes RETURNING answer for it). Undefined only when refused.
+ */
+function putTeamMember(
+  sql: SqlStorage,
+  teamId: number,
+  accountId: number,
+): boolean {
+  return (
+    sql
+      .exec<{ readonly teamId: number }>(
+        "INSERT INTO team_members (team_id, account_id) " +
+          "SELECT ?, ? WHERE EXISTS (SELECT 1 FROM members WHERE account_id = ?) " +
+          "ON CONFLICT (team_id, account_id) DO UPDATE SET account_id = excluded.account_id " +
+          "RETURNING team_id AS teamId",
+        teamId,
+        accountId,
+        accountId,
+      )
+      .toArray().length > 0
+  );
+}
+
+function removeTeamMember(
+  sql: SqlStorage,
+  teamId: number,
+  accountId: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "DELETE FROM team_members WHERE team_id = ? AND account_id = ? RETURNING team_id",
+        teamId,
+        accountId,
+      )
+      .toArray().length > 0
+  );
+}
+
+function listTeamMembers(
+  sql: SqlStorage,
+  teamId: number,
+  after: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ readonly accountId: number }>(
+      "SELECT account_id AS accountId FROM team_members WHERE team_id = ? AND account_id > ? " +
+        "ORDER BY account_id LIMIT ?",
+      teamId,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
+function putTeamGrant(
+  sql: SqlStorage,
+  repoId: number,
+  teamId: number,
+  role: Reach.Role,
+): void {
+  sql
+    .exec(
+      "INSERT INTO team_grants (repo_id, team_id, role) VALUES (?, ?, ?) " +
+        "ON CONFLICT (repo_id, team_id) DO UPDATE SET role = excluded.role RETURNING role",
+      repoId,
+      teamId,
+      role,
+    )
+    .one();
+}
+
+function removeTeamGrant(
+  sql: SqlStorage,
+  repoId: number,
+  teamId: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "DELETE FROM team_grants WHERE repo_id = ? AND team_id = ? RETURNING role",
+        repoId,
+        teamId,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** The teams granted a repository (a repository has few; bounded by the org's teams). */
+function repoTeams(
+  sql: SqlStorage,
+  repoId: number,
+): (TeamRow & { readonly role: Reach.Role })[] {
+  return sql
+    .exec<TeamRow & { readonly role: Reach.Role }>(
+      "SELECT t.team_id AS teamId, t.slug AS slug, t.name AS name, g.role AS role " +
+        "FROM team_grants g JOIN teams t ON t.team_id = g.team_id " +
+        "WHERE g.repo_id = ? ORDER BY t.team_id LIMIT 100",
+      repoId,
+    )
+    .toArray();
+}
+
+/** The account's teams in this org (for protection's team bypass); empty for a non-member. */
+function teamsOf(sql: SqlStorage, accountId: number): number[] {
+  return sql
+    .exec<{ readonly teamId: number }>(
+      "SELECT team_id AS teamId FROM team_members WHERE account_id = ? ORDER BY team_id LIMIT 100",
+      accountId,
+    )
+    .toArray()
+    .map((r) => r.teamId);
+}
+
+// ---- direct grants ----
+
+type AccessRow = {
+  readonly repoId: number;
+  readonly accountId: number;
+  readonly role: Reach.Role;
+  readonly refs: string | null;
+  readonly paths: string | null;
+};
+
+const ACCESS_COLUMNS =
+  "repo_id AS repoId, account_id AS accountId, role, refs, paths";
+
+function putAccess(
+  sql: SqlStorage,
+  repoId: number,
+  accountId: number,
+  grant: Reach.GrantPut,
+): AccessRow {
+  return sql
+    .exec<AccessRow>(
+      "INSERT INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, ?, ?, ?) " +
+        "ON CONFLICT (repo_id, account_id) DO UPDATE SET role = excluded.role, " +
+        "refs = excluded.refs, paths = excluded.paths RETURNING " +
+        ACCESS_COLUMNS,
+      repoId,
+      accountId,
+      grant.role,
+      grant.refs === null ? null : JSON.stringify(grant.refs),
+      grant.paths === null ? null : JSON.stringify(grant.paths),
+    )
+    .one();
+}
+
+function removeAccess(
+  sql: SqlStorage,
+  repoId: number,
+  accountId: number,
+): AccessRow | undefined {
+  return sql
+    .exec<AccessRow>(
+      "DELETE FROM access WHERE repo_id = ? AND account_id = ? RETURNING " +
+        ACCESS_COLUMNS,
+      repoId,
+      accountId,
+    )
+    .toArray()[0];
+}
+
+function selectAccess(
+  sql: SqlStorage,
+  repoId: number,
+  accountId: number,
+): AccessRow | undefined {
+  return sql
+    .exec<AccessRow>(
+      "SELECT " +
+        ACCESS_COLUMNS +
+        " FROM access WHERE repo_id = ? AND account_id = ?",
+      repoId,
+      accountId,
+    )
+    .toArray()[0];
+}
+
+/** A stored JSON list of patterns, or null for every one. */
+function patterns(stored: string | null): readonly string[] | null {
+  if (stored === null) return null;
+  const parsed: unknown = JSON.parse(stored);
+  return Array.isArray(parsed)
+    ? parsed.filter((p): p is string => typeof p === "string")
+    : null;
+}
+
+/**
+ * The accounts with a fact on a repository, after `after`, by id: the owner and the owner's
+ * person (for an agent's repository), the org's members, and direct grantees. Ranked by the caller.
+ */
+function candidates(
+  sql: SqlStorage,
+  repoId: number,
+  after: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ readonly accountId: number }>(
+      "SELECT DISTINCT id AS accountId FROM (" +
+        "SELECT r.owner_id AS id FROM repos r WHERE r.repo_id = ? " +
+        "UNION SELECT bo.owner_id FROM repos r JOIN accounts bo ON bo.account_id = r.owner_id " +
+        "AND bo.kind = 'Bot' WHERE r.repo_id = ? AND bo.owner_id IS NOT NULL " +
+        "UNION SELECT m.account_id FROM members m JOIN repos r ON r.repo_id = ? " +
+        "JOIN accounts o ON o.account_id = r.owner_id AND o.kind = 'Organization' " +
+        "UNION SELECT a.account_id FROM access a WHERE a.repo_id = ?" +
+        ") WHERE id > ? ORDER BY id LIMIT ?",
+      repoId,
+      repoId,
+      repoId,
+      repoId,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
+/** How one account reaches a repository: each fact that gives it a role. */
+function vias(sql: SqlStorage, repoId: number, accountId: number): Reach.Via[] {
+  const row = sql
+    .exec<{
+      readonly owner: number;
+      readonly agentOwner: number;
+      readonly orgOwner: number;
+      readonly base: number;
+      readonly team: number;
+      readonly direct: number;
+    }>(
+      "SELECT (r.owner_id = ?) AS owner, " +
+        "EXISTS (SELECT 1 FROM accounts bo WHERE bo.account_id = r.owner_id AND bo.kind = 'Bot' " +
+        "AND bo.owner_id = ?) AS agentOwner, " +
+        "EXISTS (SELECT 1 FROM members m JOIN accounts o ON o.account_id = r.owner_id " +
+        "AND o.kind = 'Organization' WHERE m.account_id = ? AND m.role = 'owner') AS orgOwner, " +
+        "EXISTS (SELECT 1 FROM members m JOIN accounts o ON o.account_id = r.owner_id " +
+        "AND o.kind = 'Organization' JOIN base b ON b.id = 1 AND b.role IS NOT NULL " +
+        "WHERE m.account_id = ?) AS base, " +
+        "EXISTS (SELECT 1 FROM team_grants g JOIN team_members tm ON tm.team_id = g.team_id " +
+        "WHERE g.repo_id = r.repo_id AND tm.account_id = ?) AS team, " +
+        "EXISTS (SELECT 1 FROM access a WHERE a.repo_id = r.repo_id AND a.account_id = ?) AS direct " +
+        "FROM repos r WHERE r.repo_id = ?",
+      accountId,
+      accountId,
+      accountId,
+      accountId,
+      accountId,
+      accountId,
+      repoId,
+    )
+    .toArray()[0];
+  if (row === undefined) return [];
+  const out: Reach.Via[] = [];
+  if (row.owner === 1) out.push("owner");
+  if (row.agentOwner === 1) out.push("agent-owner");
+  if (row.orgOwner === 1) out.push("org-owner");
+  if (row.base === 1) out.push("base");
+  if (row.team === 1) out.push("team");
+  if (row.direct === 1) out.push("direct");
+  return out;
+}
+
+// ---- invitations ----
+
+type InvitationRow = {
+  readonly inviteId: number;
+  readonly kind: Reach.InvitationKind;
+  readonly repoId: number | null;
+  readonly inviteeId: number;
+  readonly role: Reach.Role | Reach.MemberRole;
+  readonly invitedBy: number;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+};
+
+const INVITATION_COLUMNS =
+  "invite_id AS inviteId, kind, repo_id AS repoId, invitee_id AS inviteeId, role, " +
+  "invited_by AS invitedBy, created_at AS createdAt, expires_at AS expiresAt";
+
+/** An invitation, replacing an earlier one for the same invitee and target. */
+function putInvitation(
+  sql: SqlStorage,
+  i: Reach.InvitationCreate,
+  invitedBy: number,
+  now: number,
+  expiresAt: number,
+): InvitationRow {
+  sql
+    .exec(
+      "DELETE FROM invitations WHERE invitee_id = ? AND kind = ? AND COALESCE(repo_id, 0) = ? " +
+        "RETURNING invite_id",
+      i.inviteeId,
+      i.kind,
+      i.repoId ?? 0,
+    )
+    .toArray();
+  return sql
+    .exec<InvitationRow>(
+      "INSERT INTO invitations (invite_id, kind, repo_id, invitee_id, role, invited_by, created_at, expires_at) " +
+        "VALUES ((SELECT COALESCE(MAX(invite_id), 0) + 1 FROM invitations), ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+        INVITATION_COLUMNS,
+      i.kind,
+      i.repoId,
+      i.inviteeId,
+      i.role,
+      invitedBy,
+      now,
+      expiresAt,
+    )
+    .one();
+}
+
+function selectInvitation(
+  sql: SqlStorage,
+  inviteId: number,
+): InvitationRow | undefined {
+  return sql
+    .exec<InvitationRow>(
+      "SELECT " + INVITATION_COLUMNS + " FROM invitations WHERE invite_id = ?",
+      inviteId,
+    )
+    .toArray()[0];
+}
+
+function removeInvitation(
+  sql: SqlStorage,
+  inviteId: number,
+): InvitationRow | undefined {
+  return sql
+    .exec<InvitationRow>(
+      "DELETE FROM invitations WHERE invite_id = ? RETURNING " +
+        INVITATION_COLUMNS,
+      inviteId,
+    )
+    .toArray()[0];
+}
+
+/** Open invitations, oldest first (≤ 100), optionally one repository's. */
+function listInvitations(
+  sql: SqlStorage,
+  repoId: number | null,
+  now: number,
+): InvitationRow[] {
+  return sql
+    .exec<InvitationRow>(
+      "SELECT " +
+        INVITATION_COLUMNS +
+        " FROM invitations WHERE expires_at > ? AND (? IS NULL OR repo_id = ?) " +
+        "ORDER BY invite_id LIMIT 100",
+      now,
+      repoId,
+      repoId,
+    )
+    .toArray();
+}
+
+// ---- grant versions ----
+
+/** Keep the highest version delivered for an agent (deliveries may repeat). */
+function putGrantVersion(
+  sql: SqlStorage,
+  accountId: number,
+  version: number,
+): number {
+  return sql
+    .exec<{ readonly version: number }>(
+      "INSERT INTO grant_versions (account_id, version) VALUES (?, ?) " +
+        "ON CONFLICT (account_id) DO UPDATE SET version = MAX(version, excluded.version) " +
+        "RETURNING version",
+      accountId,
+      version,
+    )
+    .one().version;
+}
+
+function selectGrantVersion(sql: SqlStorage, accountId: number): number {
+  return (
+    sql
+      .exec<{ readonly version: number }>(
+        "SELECT version FROM grant_versions WHERE account_id = ?",
+        accountId,
+      )
+      .toArray()[0]?.version ?? 0
+  );
+}
+
+export type { AccessRow, InvitationRow, MemberRow, Rank, RankOptions, TeamRow };
+export {
+  reachMigrations as migrations,
+  rankOf,
+  roleAt,
+  reachRank as rank,
+  rankOn,
+  putMember,
+  removeMember,
+  selectMember,
+  countOwners,
+  listMembers,
+  whichMembers,
+  putBase,
+  insertTeam,
+  putTeam,
+  selectTeam,
+  selectTeamBySlug,
+  removeTeam,
+  listTeams,
+  putTeamMember,
+  removeTeamMember,
+  listTeamMembers,
+  teamsOf,
+  putTeamGrant,
+  removeTeamGrant,
+  repoTeams,
+  putAccess,
+  removeAccess,
+  selectAccess,
+  patterns,
+  candidates,
+  vias,
+  putInvitation,
+  selectInvitation,
+  removeInvitation,
+  listInvitations,
+  putGrantVersion,
+  selectGrantVersion,
+};

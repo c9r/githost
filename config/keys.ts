@@ -1,0 +1,113 @@
+// The key material each Worker's secrets hold, made fresh (program design/secrets.md, "Formats"):
+// what acceptance:serve makes at each start, and what `pnpm selfhost` can make once per instance.
+// Node's own crypto, synchronous, so a caller needs no await to fill a map.
+import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { ISSUER_NAMES, type IssuerName } from "../packages/lib/src/claims.ts";
+import { vapidKeysSync } from "../scripts/vapid-keys.ts";
+import type { Role } from "./workers.ts";
+
+/**
+ * The Workers that sign service claims, each holding its own SERVICE_KEYS: lib's list, which the
+ * verifier checks `iss` against, so the keys made and the keys verified are one list.
+ */
+export const ISSUERS: readonly IssuerName[] = ISSUER_NAMES;
+
+export interface PublicJwk {
+  readonly kty: "OKP";
+  readonly crv: "Ed25519";
+  readonly x: string;
+}
+
+export interface PrivateJwk extends PublicJwk {
+  readonly d: string;
+}
+
+/** An Ed25519 ring of one key, `k1`: the private ring and its public half. */
+export interface Ed25519Ring {
+  readonly ring: readonly {
+    readonly kid: string;
+    readonly privateJwk: PrivateJwk;
+  }[];
+  readonly public: Readonly<Record<string, PublicJwk>>;
+}
+
+export function ed25519Ring(kid = "k1"): Ed25519Ring {
+  const { privateKey } = generateKeyPairSync("ed25519");
+  const jwk = privateKey.export({ format: "jwk" });
+  if (jwk.d === undefined || jwk.x === undefined)
+    throw new Error("Ed25519: no key exported");
+  const pub: PublicJwk = { kty: "OKP", crv: "Ed25519", x: jwk.x };
+  return {
+    ring: [{ kid, privateJwk: { ...pub, d: jwk.d } }],
+    public: { [kid]: pub },
+  };
+}
+
+/** A symmetric ring of one key, `k1`: 32 random bytes, standard base64 (HMAC and AEAD rings alike). */
+export function symmetricRing(kid = "k1"): string {
+  return JSON.stringify([{ kid, key: randomBytes(32).toString("base64") }]);
+}
+
+/** Every Worker's key material for one run or instance, by secret name and public var. */
+export interface KeySet {
+  /** Per issuer, its SERVICE_KEYS ring as the secret's JSON. */
+  readonly service: Readonly<Partial<Record<Role, string>>>;
+  /** SERVICE_PUBLIC_KEYS: `{issuer: {kid: publicJwk}}`, every Worker's var. */
+  readonly servicePublic: string;
+  /** auth's PRINCIPAL_KEYS. */
+  readonly principal: string;
+  /** PRINCIPAL_PUBLIC_KEYS: `{kid: publicJwk}`. */
+  readonly principalPublic: string;
+  /** The other secrets, by name: one value each, shared by every Worker that declares it. */
+  readonly shared: Readonly<Record<string, string>>;
+}
+
+export function makeKeys(): KeySet {
+  const service: Partial<Record<Role, string>> = {};
+  const servicePublic: Partial<Record<Role, Record<string, PublicJwk>>> = {};
+  for (const r of ISSUERS) {
+    const k = ed25519Ring();
+    service[r] = JSON.stringify(k.ring);
+    servicePublic[r] = k.public;
+  }
+  const principal = ed25519Ring();
+  const vapid = vapidKeysSync();
+  return {
+    service,
+    servicePublic: JSON.stringify(servicePublic),
+    principal: JSON.stringify(principal.ring),
+    principalPublic: JSON.stringify(principal.public),
+    shared: {
+      AUTH_SEAL_KEYS: symmetricRing(),
+      IMAGE_PROXY_KEYS: symmetricRing(),
+      // c1, c2…: the kids CI_SECRETS_KEYS stored envelopes name, which a migrating instance copies
+      // in verbatim, so every instance's data ring counts one way (design/secrets.md, "Formats").
+      DATA_KEYS: symmetricRing("c1"),
+      VAPID_KEYS: JSON.stringify(vapid),
+      VAPID_PUBLIC_KEY: vapid.publicKey,
+    },
+  };
+}
+
+/**
+ * The value `role` gets for secret or var `name`, or undefined when this set has none (a provider's
+ * client secret, Stripe's, ADMIN_CLAIM, ACCEPTANCE_TOKEN: the caller's to give).
+ */
+export function keyFor(
+  keys: KeySet,
+  role: Role,
+  name: string,
+): string | undefined {
+  switch (name) {
+    case "SERVICE_KEYS":
+      return keys.service[role];
+    case "SERVICE_PUBLIC_KEYS":
+      return keys.servicePublic;
+    case "PRINCIPAL_KEYS":
+      return keys.principal;
+    case "PRINCIPAL_PUBLIC_KEYS":
+      return keys.principalPublic;
+    default:
+      return keys.shared[name];
+  }
+}

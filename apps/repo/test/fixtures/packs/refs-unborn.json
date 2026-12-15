@@ -1,0 +1,22 @@
+{
+  "call": "RepoService POST /git/refs",
+  "request": {
+    "repo": {
+      "owner": "acme",
+      "name": "widgets"
+    },
+    "service": "upload-pack",
+    "protocol": 2,
+    "symrefs": true,
+    "peel": true,
+    "unborn": true
+  },
+  "response": {
+    "head": {
+      "target": "refs/heads/main",
+      "oid": null
+    },
+    "refs": [],
+    "capabilities": []
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "route": "POST /upload-pack",
+  "request": {
+    "head": {
+      "grant": "v2.fixture.fetch",
+      "scope": {
+        "read": [
+          "acme/9f2c"
+        ],
+        "keys": [
+          "acme/9f2c/1700000000000-a1.pack",
+          "acme/9f2c/1700000100000-b2.pack"
+        ],
+        "forget": []
+      },
+      "tags": [],
+      "deepenNot": [],
+      "protocol": 2
+    },
+    "body": "the client's upload-pack request"
+  },
+  "response": {
+    "kind": "tmp",
+    "forgotten": [],
+    "lines": "base64:MDAwZHBhY2tmaWxlCg==",
+    "key": "acme/9f2c/tmp/1700000300000-d4.pack",
+    "bytes": 20480,
+    "sideband": 2
+  }
+}

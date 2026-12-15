@@ -1,0 +1,55 @@
+// The merged reads' routes, in repo's service scope (no Domain entered). The fronts call them with
+// their service claims `on` the reader's seal (or anonymous); the merge carries that seal to every
+// Tenant it reads, and each Tenant ranks for the principal it verified. Bounds are
+// org-views-design.md's, with Cache API calls counted.
+
+import { FRONTS, service, type Route } from "../route-types.ts";
+
+const READS_ROUTES: readonly Route[] = [
+  {
+    aspect: "reads",
+    method: "GET",
+    path: "/reads/repos",
+    accepts: [service(FRONTS, "reads")],
+    subrequests: 4,
+    summary:
+      "The reader's repositories, merged (?cursor=&limit=): tenant lookup, home, one sources child, and a refreshed signature written home after a miss.",
+  },
+  {
+    aspect: "reads",
+    method: "GET",
+    path: "/reads/reviews",
+    accepts: [service(FRONTS, "reads")],
+    subrequests: 4,
+    summary: "The reader's reviews, merged (?filter=&state=&cursor=&limit=).",
+  },
+  {
+    aspect: "reads",
+    method: "GET",
+    path: "/reads/events",
+    accepts: [service(FRONTS, "reads")],
+    subrequests: 8,
+    summary:
+      "The reader's events, merged (?cursor=&limit=&wait=): 4 for the first read and 2 per later probe (3 probes). 410 cursor-gone outside the window.",
+  },
+  {
+    aspect: "reads",
+    method: "GET",
+    path: "/reads/search",
+    accepts: [service(FRONTS, "reads")],
+    subrequests: 4,
+    summary:
+      "Repository search over the reader's home and sources (?q=&cursor=&limit=).",
+  },
+  {
+    aspect: "reads",
+    method: "POST",
+    path: "/reads/sources",
+    accepts: [service(["repo"], "sources")],
+    subrequests: 8,
+    summary:
+      "The merge's child: per source, a cache read and at most one call (≤ 4 sources), or ≤ 4 grandchildren past that.",
+  },
+];
+
+export { READS_ROUTES };

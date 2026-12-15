@@ -1,0 +1,39 @@
+{
+  "name": "@githost/lib",
+  "private": true,
+  "type": "module",
+  "description": "What every githost Worker shares: errors, routing and route tables, Domain calls, DO SQL migrations, the actor queue, the claims credential with its caches, and the contracts several Workers speak (rate limits, the inbound queues). No Env and no wrangler config: every function takes narrow parameters.",
+  "exports": {
+    "./bytes": "./src/bytes.ts",
+    "./http-error": "./src/http-error.ts",
+    "./routing": "./src/routing.ts",
+    "./route-table": "./src/route-table.ts",
+    "./domain-fetch": "./src/domain-fetch.ts",
+    "./migrate": "./src/migrate.ts",
+    "./queue": "./src/queue.ts",
+    "./queue-sql": "./src/queue-sql.ts",
+    "./queue-ops": "./src/queue-ops.ts",
+    "./claims": "./src/claims.ts",
+    "./claims-sign": "./src/claims-sign.ts",
+    "./claims-cache": "./src/claims-cache.ts",
+    "./ratelimit": "./src/ratelimit.ts",
+    "./inbound": "./src/inbound.ts",
+    "./runtime": {
+      "types": "./src/runtime.d.ts"
+    },
+    "./vitest-globals": {
+      "types": "./src/vitest-globals.d.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test && tsc --noEmit -p test/vitest-globals",
+    "test": "node --test --test-reporter=spec 'test/*.test.ts' && vitest run"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "catalog:",
+    "@cloudflare/workers-types": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

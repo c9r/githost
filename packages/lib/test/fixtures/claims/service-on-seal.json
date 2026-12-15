@@ -1,0 +1,29 @@
+{
+  "now": 1800000000000,
+  "description": "git calling repo to fetch, on the principal's seal (nested verbatim, addressed to repo)",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImdpdCIsImtpZCI6ImsxIiwicmlkIjoiZml4dHVyZS0xIiwic3ViIjp7ImtpbmQiOiJzZXJ2aWNlIiwib24iOiJ2Mi5leUpoZFdRaU9sc2ljbVZ3YnlKZExDSmxlSEFpT2pFNE1EQXdNREF3TmpBd01EQXNJbWx6Y3lJNkltRjFkR2dpTENKcmFXUWlPaUpyTWlJc0luSnBaQ0k2SW1acGVIUjFjbVV0TVNJc0luTjFZaUk2ZXlKamFHRnBiaUk2VzEwc0ltbGtJam94TENKcmFXNWtJam9pZFhObGNpSXNJbXh2WjJsdUlqb2ljbTl2ZENJc0ltOTNibVZ5SWpwdWRXeHNMQ0p6WlhOemFXOXVJanB1ZFd4c0xDSjBiMnRsYmlJNmJuVnNiSDBzSW5ZaU9qSjkuaFNXUk9zc0VzQkw4SWZYREFpZjBmc0Fvd2tFOUZQamhJV3dFekh1WVUzbmN4NGRvM1dSRDNELWVuc3dDakpFVjU4eTVTR1c2Z3ByQmxOUmM4ZmVYQnciLCJwdXJwb3NlIjoiZmV0Y2gifSwidiI6Mn0.Ay3l0GnqkTiGgWWsqYg70swk3rjd9iKSf4o9cYxqVBuExdQIxVQMOXjlslWaS3kbGYZdrb9NSWtX6BHf7NBqDw"
+  },
+  "expect": {
+    "outcome": "opened",
+    "iss": "git",
+    "claims": {
+      "kind": "service",
+      "purpose": "fetch",
+      "acting": {
+        "kind": "on",
+        "claims": {
+          "kind": "user",
+          "id": 1,
+          "login": "root",
+          "owner": null,
+          "chain": [],
+          "token": null,
+          "session": null
+        },
+        "seal": "v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.hSWROssEsBL8IfXDAif0fsAowkE9FPjhIWwEzHuYU3ncx4do3WRD3D-enswCjJEV58y5SGW6gprBlNRc8feXBw"
+      }
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "route": "githost-pack-jobs (queue message)",
+  "request": {
+    "repo": "acme/9f2c",
+    "job_id": "j-03",
+    "kind": "scan",
+    "result": {
+      "ok": true,
+      "kind": "scan",
+      "value": {
+        "packs": [
+          {
+            "key": "acme/9f2c/1700000000000-a1.pack",
+            "bytes": 40000,
+            "live": 30000,
+            "unreachable": 9000,
+            "duplicates": 0
+          }
+        ],
+        "reachable": 118,
+        "missing": 0
+      }
+    }
+  },
+  "response": null
+}
