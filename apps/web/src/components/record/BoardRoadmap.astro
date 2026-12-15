@@ -118,8 +118,22 @@ const clip = (s: number, e: number) => {
 };
 // Where a bar's title goes: inside when it fits, else after it (or before it near the window's end).
 // What a bar says after its title when it's late: in words, so it reads at a skim (the cap is the accent).
-const lateWord = (it: Item): string | null => (it.card.past_due ? "past due" : it.late !== null ? "late" : null);
-const fits = (it: Item, n: number) => (it.card.title.length + (lateWord(it)?.length ?? -3) + 3) * 6.6 + 28 + Math.min(it.card.assignees.length, 2) * 18 <= n * w.px;
+// What's wrong, in words: overdue is "past due"; ending after its goal's due date is said as that, not as "late".
+// A goal's count of issues ending after its due date.
+const pastIt = (n: number) => `${n} ${n === 1 ? "ends" : "end"} after it`;
+const lateWord = (it: Item): string | null => (it.card.past_due ? "past due" : it.late !== null ? "ends after its goal" : null);
+// The title goes inside whatever the state; then its words, then whose marks, as room allows.
+const CH = 6.1;
+const textW = (it: Item, words: boolean) => (it.card.title.length + (words && lateWord(it) !== null ? lateWord(it)!.length + 3 : 0)) * CH + 22;
+const layoutOf = (it: Item, n: number) => {
+  const px = n * w.px;
+  // A bar of 140px or more holds its title, cut with an ellipsis if need be (the titles column and the
+  // bar's name say it whole); only a shorter one puts it beside.
+  const inside = textW(it, false) <= px || px >= 140;
+  const wordsIn = inside && textW(it, true) <= px;
+  const whoIn = inside && textW(it, wordsIn) + Math.min(it.card.assignees.length, 2) * 18 <= px;
+  return { inside, wordsIn, whoIn };
+};
 const room = (s: number, n: number, text: number) => (w.days - (s + n)) * w.px > text * 7.4 + 40;
 
 const who = (k: Card) => k.assignees.map((a) => a.replace(/^@/, ""));
@@ -189,7 +203,7 @@ const unscheduled = allItems.filter((x) => x.span === null);
           {ruler.bands.map((b) => <span class="rm-band" style={`--s:${b.at};--n:${b.n}`}>{b.n * w.px >= b.label.length * 7.2 + 20 && <span>{b.label}</span>}</span>)}
           {ruler.ticks.map((t) => <span class:list={["rm-tick", { "rm-tick-major": t.major }]} style={`--s:${t.at}`}>{t.label}</span>)}
           {milestones.filter((m) => m.d >= w.start && m.d < w.end).map((m) => (
-            <span class:list={["rm-mile", { "rm-mile-late": m.late > 0 }]} style={`--s:${m.d - w.start}`}><span class="rm-diamond"></span><span class="rm-mile-t">{m.title}<span class="rm-mile-d"> · {dayLabel(m.d, thisYear)}{m.late > 0 && <> · {m.late} late</>}</span></span></span>
+            <span class:list={["rm-mile", { "rm-mile-late": m.late > 0 }]} style={`--s:${m.d - w.start}`}><span class="rm-diamond"></span><span class="rm-mile-t">{m.title}<span class="rm-mile-d"> · {dayLabel(m.d, thisYear)}{m.late > 0 && <> · {pastIt(m.late)}</>}</span></span></span>
           ))}
           {todayIn && <span class="rm-today-tab" style={`--s:${today - w.start}`}>Today</span>}
         </div>
@@ -235,7 +249,7 @@ const unscheduled = allItems.filter((x) => x.span === null);
                       {ms !== undefined && ms.d >= w.start && ms.d < w.end && <span class:list={["rm-gmile", { "rm-mile-late": ms.late > 0 }]} style={`--s:${ms.d - w.start}`} aria-hidden="true"><span class="rm-diamond"></span></span>}
                     </span>
                   </span>
-                  <span class="sr-only">{g.items.length === 1 ? "1 issue" : `${g.items.length} issues`}{sp !== null && `, ${rangeLabel(sp.s, sp.e, thisYear)}`}{ms !== undefined && `. Due ${dayLabel(ms.d, thisYear)}${ms.late > 0 ? `, ${ms.late} late` : ""}`}</span>
+                  <span class="sr-only">{g.items.length === 1 ? "1 issue" : `${g.items.length} issues`}{sp !== null && `, ${rangeLabel(sp.s, sp.e, thisYear)}`}{ms !== undefined && `. Due ${dayLabel(ms.d, thisYear)}${ms.late > 0 ? `, ${pastIt(ms.late)}` : ""}`}</span>
                 </div>
               )}
               <div class="rm-gbody" id={`rmg-${gi}`}>
@@ -244,8 +258,11 @@ const unscheduled = allItems.filter((x) => x.span === null);
                   const sp = it.span!;
                   const c = clip(sp.s, sp.e);
                   const k = it.card;
-                  const inside = c.off === null && fits(it, c.n);
-                  const after = c.off === null && !inside && room(c.s, c.n, k.title.length);
+                  const lay = layoutOf(it, c.n);
+                  const inside = c.off === null && lay.inside;
+                  // Words that don't fit inside follow the bar on their own.
+                  const wordsOut = inside && !lay.wordsIn && lateWord(it) !== null;
+                  const after = c.off === null && room(c.s, c.n, inside ? (lateWord(it)?.length ?? 0) + 3 : k.title.length);
                   return (
                     <li class="rm-row" data-path={k.path}>
                       <span class="rm-t">
@@ -261,11 +278,16 @@ const unscheduled = allItems.filter((x) => x.span === null);
                           <button type="button" popovertarget={pop(it)} style={`--s:${c.s};--n:${c.n};anchor-name:--rmb-${it.i}`}
                             class:list={["rm-bar", `rm-${sp.kind}`, { "rm-done": !it.open, "rm-late": it.late !== null || k.past_due, "rm-fade-in": sp.fadeIn && !c.cutStart, "rm-fade-out": sp.fadeOut && !c.cutEnd, "rm-cut-s": c.cutStart, "rm-cut-e": c.cutEnd, "rm-outside": !inside, "rm-landed": steer?.focus === k.path }]}
                             aria-label={words(it)} data-bar data-path={k.path} data-start={k.start ?? ""} data-due={k.due ?? ""} data-s={sp.s - w.start} data-e={sp.e - w.start} data-title={k.title} data-edit={steer !== undefined && k.movable ? "" : undefined}>
-                            {inside && <span class="rm-bar-t">{k.title}{lateWord(it) !== null && <span class="rm-late-w"> · {lateWord(it)}</span>}</span>}
-                            {inside && who(k).length > 0 && <span class="rm-who">{who(k).slice(0, 2).map((a) => <IdentityMark name={a} size={16} />)}</span>}
+                            {inside && <span class="rm-bar-t">{k.title}{lay.wordsIn && lateWord(it) !== null && <span class="rm-late-w"> · {lateWord(it)}</span>}</span>}
+                            {lay.whoIn && c.off === null && who(k).length > 0 && <span class="rm-who">{who(k).slice(0, 2).map((a) => <IdentityMark name={a} size={16} />)}</span>}
                             {(it.late !== null || k.past_due) && <span class="rm-cap" aria-hidden="true"></span>}
                             <span class="rm-handle rm-handle-s" aria-hidden="true"></span><span class="rm-handle rm-handle-e" aria-hidden="true"></span>
                           </button>
+                        )}
+                        {wordsOut && (
+                          <span class:list={["rm-outlabel", { "rm-outlabel-before": !after }]} style={after ? `--s:${c.s + c.n}` : `--e:${c.s}`} aria-hidden="true">
+                            <span class="rm-late-w">{after ? "· " : ""}{lateWord(it)}{after ? "" : " ·"}</span>
+                          </span>
                         )}
                         {c.off === null && !inside && (
                           <span class:list={["rm-outlabel", { "rm-outlabel-before": !after }]} style={after ? `--s:${c.s + c.n}` : `--e:${c.s}`} aria-hidden="true">
@@ -316,7 +338,7 @@ const unscheduled = allItems.filter((x) => x.span === null);
         <ol class="rm-a-list">
           {m.entries.map((e) => {
             if (e.kind === "today") return <li class="rm-a-today" aria-label={`Today, ${dayLabel(today)}`}><span>Today, {dayLabel(today)}</span></li>;
-            if (e.kind === "milestone") return <li class:list={["rm-a-mile", { "rm-mile-late": e.m.late > 0 }]}><span class="rm-diamond" aria-hidden="true"></span><a href={issueFilePath(repo, e.m.path)} class="rm-title">{e.m.title}</a><span class="rm-a-d small">{dayLabel(e.m.d, thisYear)} · {e.m.done}/{e.m.total}{e.m.late > 0 && <span class="rm-a-late"> · {e.m.late} late</span>}</span></li>;
+            if (e.kind === "milestone") return <li class:list={["rm-a-mile", { "rm-mile-late": e.m.late > 0 }]}><span class="rm-diamond" aria-hidden="true"></span><a href={issueFilePath(repo, e.m.path)} class="rm-title">{e.m.title}</a><span class="rm-a-d small">{dayLabel(e.m.d, thisYear)} · {e.m.done}/{e.m.total}{e.m.late > 0 && <span class="rm-a-late"> · {pastIt(e.m.late)}</span>}</span></li>;
             const it = e.it, sp = it.span!, k = it.card;
             const a = Math.max(sp.s, m.first), b = Math.min(sp.e, m.last), len = m.last - m.first + 1;
             return (
@@ -324,7 +346,7 @@ const unscheduled = allItems.filter((x) => x.span === null);
                 <a href={issueFilePath(repo, k.path)} class="rm-title">{k.title}</a>
                 <span class="rm-a-d small muted">
                   {sp.kind === "both" ? rangeLabel(sp.s, sp.e, thisYear) : sp.kind === "due" ? `Due ${dayLabel(sp.e, thisYear)}` : `Since ${dayLabel(sp.s, thisYear)}`}
-                  {(it.late !== null || k.past_due) && <span class="rm-a-late"> · {k.past_due ? "past due" : "late"}</span>}{!it.open && " · done"}
+                  {(it.late !== null || k.past_due) && <span class="rm-a-late"> · {lateWord(it)}</span>}{!it.open && " · done"}
                   {who(k).length > 0 && <> · {who(k).join(", ")}</>}
                 </span>
                 <span class="rm-a-track" aria-hidden="true"><span class:list={["rm-a-bar", { "rm-fade-in": sp.fadeIn, "rm-fade-out": sp.fadeOut, "rm-a-more": sp.e > m.last }]} style={`--a:${(a - m.first) / len};--b:${(b - m.first + 1) / len}`}></span></span>
@@ -467,9 +489,22 @@ const unscheduled = allItems.filter((x) => x.span === null);
   .rm-done { background: var(--bg-subtle); box-shadow: none; color: var(--fg-muted); border-color: var(--border-default); }
   .rm-late { border-color: color-mix(in srgb, var(--fg-attention) 55%, var(--border-default)); }
   .rm-cap { position: absolute; inset-block: 0; inset-inline-end: 0; width: 4px; background: var(--bg-attention-emphasis); }
-  .rm-fade-in { border-inline-start-color: transparent; border-start-start-radius: 0; border-end-start-radius: 0; mask-image: linear-gradient(to right, transparent, #000 60%); }
-  .rm-fade-out { border-inline-end-color: transparent; border-start-end-radius: 0; border-end-end-radius: 0; mask-image: linear-gradient(to right, #000 55%, transparent); }
-  .rm-due.rm-fade-in { padding-inline-start: 0; }
+  /* A one-date bar fades at its open end; only its fill and border do, on a layer beneath, so a title inside stays whole. */
+  .rm-bar { --bar-bg: var(--bg-canvas); --bar-bd: var(--border-control, var(--border-default)); }
+  .rm-done { --bar-bg: var(--bg-subtle); --bar-bd: var(--border-default); }
+  .rm-late { --bar-bd: color-mix(in srgb, var(--fg-attention) 55%, var(--border-default)); }
+  /* Painted first, so the positioned title, marks and cap sit over it. */
+  .rm-bar.rm-fade-in, .rm-bar.rm-fade-out, .rm-bar.rm-fade-in:hover, .rm-bar.rm-fade-out:hover { background: transparent; border-color: transparent; box-shadow: none; }
+  .rm-bar.rm-fade-in::before, .rm-bar.rm-fade-out::before { content: ""; position: absolute; inset: 0; border: 1px solid var(--bar-bd); border-radius: inherit; background: var(--bar-bg); box-shadow: var(--shadow-card); pointer-events: none; }
+  .rm-bar.rm-fade-in:hover::before, .rm-bar.rm-fade-out:hover::before { border-color: var(--fg-muted); }
+  .rm-bar.rm-fade-in { border-start-start-radius: 0; border-end-start-radius: 0; }
+  .rm-bar.rm-fade-in::before { border-inline-start-color: transparent; mask-image: linear-gradient(to right, transparent, #000 60%); }
+  .rm-bar.rm-fade-out { border-start-end-radius: 0; border-end-end-radius: 0; }
+  .rm-bar.rm-fade-out::before { border-inline-end-color: transparent; mask-image: linear-gradient(to right, #000 55%, transparent); }
+  .rm-bar .rm-who { position: relative; }
+  /* The phone's small bars fade whole. */
+  .rm-a-bar.rm-fade-in { mask-image: linear-gradient(to right, transparent, #000 60%); }
+  .rm-a-bar.rm-fade-out { mask-image: linear-gradient(to right, #000 55%, transparent); }
   /* Running past the window: an open, fading end says it continues. */
   .rm-cut-s { border-inline-start-color: transparent; border-start-start-radius: 0; border-end-start-radius: 0; mask-image: linear-gradient(to right, transparent, #000 48px); }
   .rm-cut-e { border-inline-end-color: transparent; border-start-end-radius: 0; border-end-end-radius: 0; mask-image: linear-gradient(to left, transparent, #000 48px); }
