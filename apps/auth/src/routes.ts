@@ -680,18 +680,18 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/notice",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "The account's notice: a plan limit near or reached, a failed payment.",
+      "The account's notice: a plan limit near or reached, a failed payment. The person's own, or an organization's owners' (whichMembers, 1).",
   },
   {
     aspect: "notice",
     method: "GET",
     path: "/notices",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "The account's notices, newest first, a page at a time (?before=&limit=).",
+      "The account's notices, newest first, a page at a time (?before=&limit=). The person's own, or an organization's owners' (whichMembers, 1).",
   },
 ];
 

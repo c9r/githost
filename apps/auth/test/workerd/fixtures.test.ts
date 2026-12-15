@@ -67,6 +67,8 @@ const PORTED = new Set([
   "POST /billing/checkout",
   "POST /billing/portal",
   "POST /billing/stripe",
+  "GET /notice",
+  "GET /notices",
   "GET /service/signin/info",
   "GET /service/signin/settings",
   "PUT /service/signin/settings",

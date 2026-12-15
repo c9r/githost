@@ -226,6 +226,22 @@ describe("billing", () => {
       subscription: { status: "canceled" },
     });
     expect(await planFacts()).toEqual(["free", "team", "free"]);
+    // The person heard both: the failed payment, then the lapse, newest first.
+    const notices = await call("person", "person", "GET", "/notices");
+    const titles = field(notices.body, "notices");
+    expect(
+      Array.isArray(titles)
+        ? titles.map((n) => String(field(n, "title")).slice(0, 26))
+        : [],
+    ).toEqual(["The subscription to Team h", "A payment for Team failed."]);
+    expect(
+      field(
+        (await call("person", "person", "GET", "/notice")).body,
+        "notice",
+        "url",
+      ),
+    ).toBe("/settings/billing");
+    expect((await call("person", "agent", "GET", "/notice")).status).toBe(403);
   });
 
   it("refuses an event that isn't the account's, a bad signature, and others' reads", async () => {

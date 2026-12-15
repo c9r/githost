@@ -13,6 +13,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as TenantClient from "@githost/repo/tenant";
 import * as AccountOps from "../account/account-ops.ts";
 import type * as Account from "../account/account.ts";
+import * as NoticeOps from "../notice/notice-ops.ts";
 import * as PlanConfig from "../plan/plan-config.ts";
 import * as PlanOps from "../plan/plan-ops.ts";
 import * as PlanSql from "../plan/plan-sql.ts";
@@ -334,11 +335,48 @@ async function applyEvent(
     updatedAt: now,
   });
   BillingSql.updateEvent(sql, entity.accountId, ev.id, "applied");
-  // The plan follows in the same stretch, its limits delivered (queued when the Tenant is away).
+  const before = PlanOps.currentPlan(
+    cfg.plans,
+    PlanSql.selectAssignment(sql, entity.accountId),
+  ).name;
+  const plan = entitledPlan(context, cfg);
+  // The people who pay hear it where they look: a failed payment while Stripe retries, and a
+  // lapse that took the plan away.
+  const label = (name: string): string =>
+    cfg.plans.plans.get(name)?.label ?? name;
+  const key = "billing:" + ev.id;
+  if (
+    ev.type === "invoice.payment_failed" &&
+    Billing.ENTITLED_STATUSES.includes(sub.status)
+  )
+    NoticeOps.record(
+      context,
+      key,
+      "A payment for " +
+        label(plan) +
+        " failed. Stripe tries the card again over the next few days; update it under Billing to keep the plan.",
+      null,
+      now,
+    );
+  else if (plan !== before && plan === cfg.plans.default)
+    NoticeOps.record(
+      context,
+      key,
+      "The subscription to " +
+        label(before) +
+        " has ended (" +
+        sub.status.replace(/_/g, " ") +
+        "), so the account is on " +
+        label(plan) +
+        ". Nothing was deleted.",
+      null,
+      now,
+    );
+  // The plan follows, its limits delivered (queued when the Tenant is away).
   await PlanOps.assignPlan(
     context,
     {
-      plan: entitledPlan(context, cfg),
+      plan,
       source: "stripe",
       reason:
         ev.type + " " + ev.id + ": subscription " + sub.id + " " + sub.status,
