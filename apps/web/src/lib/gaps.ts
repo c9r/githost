@@ -25,11 +25,10 @@ export const GAPS = {
   },
   "issue-files": {
     missing:
-      "the record's issue files in a filtered Issues list (by label, assignee or opener), and filing one from New issue",
+      "the record's issue files in a filtered Issues list (by label, assignee or opener)",
     meanwhile:
-      "a filtered Issues list shows only the database's issues (unfiltered, the first page lists issue files too), and New issue opens a database issue",
-    closes:
-      "collab-port (the filtered list through repo's view query; New issue through RecordClient.openIssueFile)",
+      "a filtered Issues list shows only the database's issues (unfiltered, the first page lists issue files too)",
+    closes: "collab-port (the filtered list through repo's view query)",
   },
   "code-search": {
     missing: "commit search in one repository (code search is served)",

@@ -16,7 +16,7 @@ import { viewerCan } from "../../../../lib/can";
 import { abilities, kindOf } from "../../../../lib/collab";
 import { failure } from "../../../../lib/collab-forms";
 import { issuePath, repoIssuesPath, repoParam, repoPath } from "../../../../lib/format";
-import { gap } from "../../../../lib/gaps";
+import { issueFilePath } from "../../../../lib/record";
 import { ASSIGNABLE_LISTED, assignable } from "../../../../lib/repo/assignable";
 import { load } from "../../../../lib/page";
 import { labelOf, milestoneOf, onRepo } from "../../../../lib/repo/collab";
@@ -36,9 +36,7 @@ const repo = found.detail;
 // An issue file's text sets out where it's done: whoever takes it judges by that.
 const DONE_WHEN = "\n\n## Done when\n\n- ";
 // The form for an issue file says so in its action (?kind=file), so filing needs no read first.
-// Until repo's record reads are served, no form here files one: a post asking for it opens a
-// database issue.
-const asFile = gap("issue-files", false) && Astro.url.searchParams.get("kind") === "file";
+const asFile = Astro.url.searchParams.get("kind") === "file";
 let error: string | null = null;
 let values = { title: "", body: "", project: Astro.url.searchParams.get("project") ?? "", labels: "", assignees: [] as string[] };
 
@@ -54,7 +52,15 @@ if (Astro.request.method === "POST") {
   values = { title: text("title").trim(), body: text("body"), project: text("project"), labels: text("labels"), assignees: [...all("assignee"), ...listed("assignees_text")] };
   if (values.title === "") error = "Give the issue a title.";
   else if (asFile) {
-    error = "Issue files can't be filed here yet.";
+    // One commit by the writer (repo's POST /record/issues): its state the schema's first.
+    const labels = values.labels.split(",").map((l) => l.trim()).filter((l) => l !== "");
+    const assignees = [...new Map(values.assignees.map((l) => [l.toLowerCase(), l])).values()];
+    try {
+      const written = await onRepo(s, "repo record issue", (a) => RecordClient.openIssueFile(a, found.repoId, { project: values.project, title: values.title, body: values.body, assignees, labels }));
+      return Astro.redirect(`${issueFilePath(name, written.path)}?${new URLSearchParams({ done: `Opened ${written.path}.` })}`, 303);
+    } catch (e) {
+      error = failure(e);
+    }
   } else {
     const labels = [...all("label"), ...values.labels.split(",").map((l) => l.trim()).filter((l) => l !== "")];
     const milestone = Number(text("milestone")) || undefined;
@@ -68,9 +74,9 @@ if (Astro.request.method === "POST") {
 }
 
 // Where the repository keeps a record (repo's view says so), it files an issue file in a project:
-// its first 100 projects (1). Until filing one is served (the issue-files gap), a database issue.
+// its first 100 projects (1).
 const record =
-  gap("issue-files", false) && repo.record === true
+  repo.record === true
     ? await onRepo(s, "repo record projects", (a) => RecordClient.listProjects(a, found.repoId, "", null))
         .then((l) => ({ projects: l.projects.filter((p) => p.path !== "") }))
     : null;
