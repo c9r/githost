@@ -87,7 +87,8 @@ function Text({ l }: { l: LogLine }) {
   );
 }
 
-function Lines({ lines }: { lines: LogLine[] }) {
+/** Numbered log lines: a step's, or a later range's the job page draws below its steps. */
+export function Lines({ lines }: { lines: LogLine[] }) {
   return (
     <table className="code log">
       <tbody>
