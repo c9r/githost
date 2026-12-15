@@ -1,0 +1,14 @@
+{
+  "now": 1800000000000,
+  "description": "An undelivered narrowing: auth's seal at version 2, the home Tenant still at 1 with the wider grant",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6WzVdLCJncmFudFZlcnNpb24iOjIsImlkIjoxMywia2luZCI6ImFnZW50IiwibG9naW4iOiJhbmEvcnVubmVyLWJvdCIsIm93bmVyIjo1LCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.-YvPmlHSc2EznubZ26Nca_fBO7U8-MM8U2ctRRxtMV2wELTyfXz3q7-FvXvxON7mp0nCu8Byd_C_X1rxUFbQBg"
+  },
+  "grantCurrent": 1,
+  "expect": {
+    "outcome": "refused",
+    "status": 503,
+    "type": "grant-pending"
+  }
+}

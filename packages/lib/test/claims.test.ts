@@ -9,6 +9,7 @@ import { b64url, unb64url, utf8Length } from "../src/bytes.ts";
 import {
   canonicalJson,
   checkGrantVersion,
+  GRANT_PENDING_RETRY_S,
   type Claims,
   CLAIMS_MS,
   CLAIMS_SKEW_MS,
@@ -1098,6 +1099,7 @@ void describe("a principal seal carries no authority", () => {
 
 void describe("an agent's grant version", () => {
   const stale: Refusal = { status: 401, type: "grant-stale" };
+  const pending: Refusal = { status: 503, type: "grant-pending" };
 
   /** What checkGrantVersion did: undefined when it passed, else its refusal. */
   function verdict(claims: Claims, current: number): Refusal | undefined {
@@ -1145,10 +1147,19 @@ void describe("an agent's grant version", () => {
       assert.deepEqual(await refusalOf(sign(auth, sub)), badClaims);
   });
 
-  void it("refuses a seal older than the Tenant's version with grant-stale, and passes a current or newer one", () => {
+  void it("passes only an equal version: grant-stale for an older seal, grant-pending for a newer one", () => {
     assert.deepEqual(verdict({ ...agent, grantVersion: 3 }, 3), undefined);
-    assert.deepEqual(verdict({ ...agent, grantVersion: 4 }, 3), undefined);
     assert.deepEqual(verdict({ ...agent, grantVersion: 2 }, 3), stale);
+    // An undelivered narrowing: auth's row (and so a fresh seal) is at 4, the home Tenant still at 3
+    // with the wider grant. The agent is paused, never left with the wider reach.
+    assert.deepEqual(verdict({ ...agent, grantVersion: 4 }, 3), pending);
+    try {
+      checkGrantVersion({ ...agent, grantVersion: 4 }, 3);
+      assert.fail("a newer seal passed");
+    } catch (error) {
+      assert.ok(error instanceof HttpError);
+      assert.equal(error.retryAfter, GRANT_PENDING_RETRY_S);
+    }
     // An unrestricted agent whose token was revoked: auth bumped 0 to 1. The fresh seal passes,
     // the one cached before the revocation doesn't.
     assert.deepEqual(verdict({ ...agent, grantVersion: 1 }, 1), undefined);
