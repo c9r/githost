@@ -485,6 +485,7 @@ class TenantDomain extends DurableObject<Env> {
               repoId: optionalId(url, "repoId"),
               kind: optionalKind(url, "kind"),
               q: optionalQuery(url),
+              sort: oneOf(url, "sort", ["updated", "waiting"]),
               cursor: cursorParam(url),
               limit: limitParam(url, PAGE_LIMIT),
             },
@@ -1009,9 +1010,10 @@ class TenantDomain extends DurableObject<Env> {
           "repos",
           "recent",
           "reviews",
+          "waiting",
           "search",
         ]);
-        const reviews = kind === "reviews";
+        const reviews = kind === "reviews" || kind === "waiting";
         const filter = oneOf(url, "filter", ["all", "involved", "authored"]);
         const state = oneOf(url, "state", ["open", "closed", "all"]);
         return json(

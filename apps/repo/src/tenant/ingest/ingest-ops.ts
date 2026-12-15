@@ -408,7 +408,7 @@ function applyEvent(
       RetentionOps.written(context, Date.now());
       return true;
     case "review/upsert":
-      ReviewsSql.upsertReview(sql, e.entry, e.text ?? "");
+      ReviewsSql.upsertReview(sql, e.entry, e.text ?? "", e.at);
       RetentionOps.written(context, Date.now());
       return true;
     case "review/removed":
