@@ -273,15 +273,20 @@ async function routeIssues(
         access,
         issueAction("issues:write", "pulls:write"),
       );
-      return json(
-        IssuesOps.commentOn(
-          access,
-          acting,
-          { number: number(), body, mentions },
-          now,
-        ),
-        201,
+      const n = number();
+      // A pull's comment is a turn: stamped strictly after its latest (PullsOps.turnAt). No await
+      // between the stamp, the write and the refresh, so nothing interleaves.
+      const isPull = IssuesSql.selectRow(access.context.sql, n)?.isPull === 1;
+      const at = isPull ? PullsOps.turnAt(access, n, now) : now;
+      const posted = IssuesOps.commentOn(
+        access,
+        acting,
+        { number: n, body, mentions },
+        at,
       );
+      // A reply can hand the turn back: the pull's stored waiting-on follows it.
+      if (isPull) PullsOps.refreshWaiting(access, n);
+      return json(posted, 201);
     }
     case "GET /issues/:number(\\d+)/timeline": {
       await can(access, issueAction("issues:read", "pulls:read"));

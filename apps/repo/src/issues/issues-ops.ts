@@ -885,7 +885,13 @@ function editComment(
         "edit",
         now,
       );
-      IssuesSql.updateCommentBody(context.sql, row.commentId, body, now);
+      // A comment stamped ahead of the clock (a pull's turn) still reads as edited after it.
+      IssuesSql.updateCommentBody(
+        context.sql,
+        row.commentId,
+        body,
+        Math.max(now, row.createdAt + 1),
+      );
       IssuesSql.insertMentions(context.sql, row.number, edit.mentions);
       IssuesSql.update(context.sql, { number: row.number, updatedAt: now });
       emit(

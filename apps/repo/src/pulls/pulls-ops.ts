@@ -197,6 +197,53 @@ function waitingOn(
   return { kind: "reviewers", accounts: [...accounts].sort((a, b) => a - b) };
 }
 
+/**
+ * When a turn (a comment, a review, a line comment, a push) happens: the clock, or one past the
+ * pull's latest turn. waitingOn orders turns by `at`, and the clock doesn't move during a request's
+ * synchronous work, so an agent's reply in the same millisecond as the review it answers would tie
+ * with it and leave the pull waiting on its author. Strictly increasing per pull, without a column.
+ */
+function turnAt(
+  access: Repo.ContextAccess,
+  number: number,
+  clock: number,
+): number {
+  const { sql } = access.context;
+  const author = mustIssueRow(access, number).authorId;
+  const latest = Math.max(
+    PullsSql.selectLastSpoke(
+      sql,
+      number,
+      author,
+      true,
+      Number.MAX_SAFE_INTEGER,
+    ),
+    PullsSql.selectLastSpoke(
+      sql,
+      number,
+      author,
+      false,
+      Number.MAX_SAFE_INTEGER,
+    ),
+    IssuesSql.selectLastCommentAt(
+      sql,
+      number,
+      author,
+      true,
+      Number.MAX_SAFE_INTEGER,
+    ),
+    IssuesSql.selectLastCommentAt(
+      sql,
+      number,
+      author,
+      false,
+      Number.MAX_SAFE_INTEGER,
+    ),
+    PullsSql.selectLastPushAt(sql, number, Number.MAX_SAFE_INTEGER),
+  );
+  return Math.max(clock, latest + 1);
+}
+
 /** Store the pull's waiting-on, if it changed. Called by every op that can change it. */
 function refreshWaiting(
   access: Repo.ContextAccess,
@@ -457,10 +504,11 @@ function moveHead(
   access: Repo.ContextAccess,
   by: Issues.Acting | null,
   move: HeadMove,
-  now: number,
+  clock: number,
 ): void {
   const { context } = access;
   context.storage.transactionSync(() => {
+    const now = turnAt(access, move.number, clock);
     const { sql } = context;
     const row = mustPullRow(access, move.number);
     if (row.headOid === move.head && row.baseOid === move.base) return;
@@ -833,7 +881,7 @@ function submitReview(
   acting: Issues.Acting,
   number: number,
   create: Pulls.ReviewCreate,
-  now: number,
+  clock: number,
 ): Pulls.ReviewVal {
   const comments = create.comments ?? [];
   if (comments.length > Pulls.MAX_REVIEW_COMMENTS)
@@ -843,6 +891,7 @@ function submitReview(
   const body = IssuesOps.checkBody(create.body ?? "");
   const { context } = access;
   return context.storage.transactionSync(() => {
+    const now = turnAt(access, number, clock);
     const { sql } = context;
     const row = mustPullRow(access, number);
     const issue = mustIssueRow(access, number);
@@ -1005,10 +1054,11 @@ function submitPending(
   number: number,
   event: Pulls.ReviewVerdict,
   body: string | undefined,
-  now: number,
+  clock: number,
 ): Pulls.ReviewVal {
   const { context } = access;
   return context.storage.transactionSync(() => {
+    const now = turnAt(access, number, clock);
     const { sql } = context;
     const p =
       PullsSql.selectPendingReview(sql, number, acting.actor.accountId) ??
@@ -1176,10 +1226,11 @@ function commentOnLine(
   acting: Issues.Acting,
   number: number,
   comment: Pulls.ReviewCommentCreate,
-  now: number,
+  clock: number,
 ): Pulls.ReviewCommentVal {
   const { context } = access;
   return context.storage.transactionSync(() => {
+    const now = turnAt(access, number, clock);
     const row = mustPullRow(access, number);
     const issue = mustIssueRow(access, number);
     if (issue.locked !== 0 && !IssuesOps.atLeast(acting, "write"))
@@ -1285,7 +1336,13 @@ function editLineComment(
         "edit",
         now,
       );
-      PullsSql.updateReviewCommentBody(context.sql, commentId, text, now);
+      // A line comment stamped ahead of the clock (turnAt) still reads as edited after it.
+      PullsSql.updateReviewCommentBody(
+        context.sql,
+        commentId,
+        text,
+        Math.max(now, row.createdAt + 1),
+      );
       IssuesOps.emit(
         access,
         acting,
@@ -1991,6 +2048,7 @@ export {
   editPull,
   moveHead,
   recordFacts,
+  turnAt,
   markHeadGone,
   recordMerged,
   requestReviewers,
