@@ -322,7 +322,9 @@ export function gitStartLimiter(mode: Mode): RateLimitResource {
 /**
  * Each presented credential, shed in front of the Durable Objects (program
  * rate-limit-binding.md): far above any rate GitHub's limits allow, so only a runaway loop meets
- * it. Shed once per request, by the public Worker it arrives at (the router for githost.ai's host,
+ * it. GitHub lets a token burst to its secondary limits, 900 REST points and 2,000 GraphQL points a
+ * minute (about 480 in 10 s together), and gh driven back to back does burst: 500 in 10 s stays
+ * above that, where 50 shed the real gh suite (tests/gh --system) mid-run. Shed once per request, by the public Worker it arrives at (the router for githost.ai's host,
  * api and mcp on theirs), never again behind it, or a request would count twice.
  *
  * It keys the credential as presented, before anyone verifies it, so a client sending a fresh
@@ -335,7 +337,7 @@ export function credentialLimiter(mode: Mode): RateLimitResource {
   return {
     binding: "CredentialLimiter",
     namespaceId: localNamespace(mode, "1002"),
-    limit: 50,
+    limit: 500,
     period: 10,
   };
 }
