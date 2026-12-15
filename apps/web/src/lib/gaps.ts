@@ -260,6 +260,13 @@ export const GAPS = {
     closes:
       "plat-actors (markDeleted takes the deleter; deletedRepos returns it)",
   },
+  "admin-principals": {
+    missing:
+      "a site administrator's /agents as main had it: every account in the directory by login, with how many repositories each reaches (its home's count)",
+    meanwhile:
+      "a site administrator's /agents lists their own Tenant's users and agents, as anyone's does, with every site administrator beside them",
+    closes: "plat-git (each account's repository count in the directory)",
+  },
   "agent-repos": {
     missing:
       "an agent's repositories with its role in each, across the Tenants it's granted on",
