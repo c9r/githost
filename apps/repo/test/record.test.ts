@@ -1003,6 +1003,122 @@ describe("record: the board, similar issues, and decision files", () => {
     expect(json).not.toContain("doing");
   });
 
+  it("lists a roadmap: dated cards by start, due and path, then open undated ones, with parents, children and pages", async () => {
+    const out = await withCollab(async (plain) => {
+      const cards = [
+        schemaFile,
+        card("issues/epic.md", "Launch", {
+          state: "doing",
+          start: "2026-12-01",
+          due: "2027-01-31",
+        }),
+        card("issues/a.md", "Wrap the header", {
+          state: "todo",
+          parent: "epic.md",
+          due: "2026-12-10",
+        }),
+        card("issues/b.md", "Shrink the logo", {
+          state: "done",
+          parent: "/issues/epic.md",
+          start: "2026-12-01",
+        }),
+        card("issues/c.md", "Write the docs", {
+          state: "todo",
+          parent: "epic.md",
+        }),
+        card("issues/d.md", "Old idea", { state: "done" }),
+        card("issues/e.md", "Spring cleaning", {
+          state: "todo",
+          start: "2027-04-01",
+        }),
+        // A page past LIST_CARDS: dated cards that sort after every other.
+        ...Array.from({ length: Record_.LIST_CARDS }, (_, i) =>
+          card("issues/z" + String(i).padStart(3, "0") + ".md", "Later", {
+            state: "todo",
+            due: "2028-01-01",
+          }),
+        ),
+      ];
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, cards))], []),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      const now = Date.UTC(2026, 11, 15);
+      const ask = {
+        q: "",
+        me: undefined,
+        undated: false,
+        after: null,
+        canWrite: true,
+      };
+      const first = RecordOps.list(access, "", now, ask);
+      return {
+        first,
+        second: RecordOps.list(access, "", now, { ...ask, after: first.next }),
+        undated: RecordOps.list(access, "", now, {
+          ...ask,
+          q: "during:2026-12-01..2026-12-31",
+          undated: true,
+        }),
+        reader: RecordOps.list(access, "", now, {
+          ...ask,
+          q: "label:none",
+          canWrite: false,
+        }),
+      };
+    });
+    const paths = (l: Record_.BoardList) => l.cards.map((c) => c.path);
+    // Where a card begins (its start, else its due), then its due (none last), then its path.
+    expect(paths(out.first).slice(0, 4)).toEqual([
+      "issues/epic.md",
+      "issues/b.md",
+      "issues/a.md",
+      "issues/e.md",
+    ]);
+    expect(out.first.cards).toHaveLength(Record_.LIST_CARDS);
+    expect(out.first.next).not.toBeNull();
+    expect(paths(out.second)).toEqual([
+      "issues/z196.md",
+      "issues/z197.md",
+      "issues/z198.md",
+      "issues/z199.md",
+    ]);
+    expect(out.second.next).toBeNull();
+    const epic = out.first.cards[0];
+    expect(epic).toMatchObject({
+      column: "doing",
+      start: "2026-12-01",
+      due: "2027-01-31",
+      pastDue: false,
+      parent: null,
+      children: { total: 3, closed: 1, late: 1 },
+      movable: true,
+    });
+    expect(out.first.cards[2]).toMatchObject({
+      pastDue: true,
+      parent: { path: "issues/epic.md", title: "Launch" },
+    });
+    expect(out.first.cards[1]?.parent).toEqual({
+      path: "issues/epic.md",
+      title: "Launch",
+    });
+    // during: picks dated cards; undated open ones follow, matched by the rest of the query.
+    expect(paths(out.undated)).toEqual([
+      "issues/epic.md",
+      "issues/b.md",
+      "issues/a.md",
+      "issues/c.md",
+    ]);
+    expect(out.undated.query).toMatchObject({
+      matched: 4,
+      read: Record_.LIST_CARDS + 6,
+    });
+    expect(out.reader.cards).toEqual([]);
+    expect(out.reader.schema).toMatchObject({ start: "start", due: "due" });
+  });
+
   it("a decision file tells whom `for:` newly names, then its asker when it's decided", async () => {
     const decision = (
       front: Record<string, string | string[]>,

@@ -45,9 +45,9 @@ const RECORD_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/record/board",
     accepts: read,
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "A project's board (contents:read), ?project=<path> (the root: all), ?due=YYYY-MM-DD (only cards due by then), ?q=<a view's query> (@githost/lib/view-query; `@me` the viewer's login, one directory read when the credential doesn't carry it): its schema's state values as columns, each with its count, sums and first 50 cards by rank, among the first 2,000 issue files. 404 for no such project. Record.Board.",
+      "A project's board (contents:read), ?project=<path> (the root: all), ?due=YYYY-MM-DD (only cards due by then), ?q=<a view's query> (@githost/lib/view-query; `@me` the viewer's login, one directory read when the credential doesn't carry it): its schema's state values as columns, each with its count, sums and first 50 cards by rank, among the first 2,000 issue files. 404 for no such project. Record.Board. With ?layout=list, a roadmap's list instead: the dated cards by start, then due, then path, 200 a page (?after=<next>), and with ?include=undated the open cards with neither date after them; each card's parent, children and whether the viewer can move it (contents:write, one more permission check). Record.BoardList.",
   },
   {
     aspect: "record",

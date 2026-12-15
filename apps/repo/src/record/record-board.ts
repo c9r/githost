@@ -450,6 +450,57 @@ function gatherSql(
 /** A front-matter value's first string, as the board reads a key. */
 const first = (v: unknown): string | null => strings(v)[0] ?? null;
 
+/** The keys an issue file is read by: its schema's, each passed through keyOr. */
+interface ItemKeys {
+  readonly column: string;
+  readonly order: string;
+  readonly dueKey: string;
+  readonly startKey: string;
+  readonly parentKey: string;
+  readonly closed: string | null;
+}
+
+/** An issue file as a view's query sees it (view-query's Item): its parent as written, untitled. */
+function itemOf(
+  r: {
+    readonly path: string;
+    readonly project: string;
+    readonly title: string;
+    readonly changed_at: number | null;
+  },
+  front: Record<string, unknown>,
+  o: ItemKeys,
+): ViewQuery.Item {
+  const own = new Set([o.column, o.order, o.dueKey, o.startKey, o.parentKey]);
+  const fields: Record<string, string | string[]> = {};
+  for (const [k, v] of Object.entries(front)) {
+    if (own.has(k) || k === "assignees" || k === "labels") continue;
+    if (typeof v === "string") fields[k] = v;
+    else if (Array.isArray(v)) fields[k] = strings(v);
+  }
+  const raw = first(front[o.column]);
+  const due = first(front[o.dueKey]);
+  const start = first(front[o.startKey]);
+  const parent = first(front[o.parentKey]);
+  return {
+    title: r.title,
+    path: r.path,
+    project: r.project,
+    state: raw,
+    closed: o.closed !== null && raw === o.closed,
+    assignees: strings(front["assignees"]),
+    labels: strings(front["labels"]),
+    parent: parent === null ? null : { path: parent, title: null },
+    due: due !== null && DATE.test(due) ? due : null,
+    start: start !== null && DATE.test(start) ? start : null,
+    updated:
+      r.changed_at === null
+        ? null
+        : new Date(r.changed_at).toISOString().slice(0, 10),
+    fields,
+  };
+}
+
 /**
  * With a view's query: the board's range read once (at most BOARD_SCAN rows), filtered by the
  * query's matcher, then grouped, ordered, paged and summed here as the SQL path does it.
@@ -488,38 +539,13 @@ function gatherQueried(
     me: o.me,
     today: o.today,
   });
-  const own = new Set([o.column, o.order, o.dueKey, o.startKey, o.parentKey]);
   const keys = new Set<string>();
   const kept = all.flatMap((r) => {
     const front = JSON.parse(r.front) as Record<string, unknown>;
-    const fields: Record<string, string | string[]> = {};
-    for (const [k, v] of Object.entries(front)) {
-      keys.add(k);
-      if (own.has(k) || k === "assignees" || k === "labels") continue;
-      if (typeof v === "string") fields[k] = v;
-      else if (Array.isArray(v)) fields[k] = strings(v);
-    }
-    const raw = first(front[o.column]);
+    for (const k of Object.keys(front)) keys.add(k);
+    const item = itemOf(r, front, o);
+    const raw = item.state;
     const due = first(front[o.dueKey]);
-    const start = first(front[o.startKey]);
-    const parent = first(front[o.parentKey]);
-    const item: ViewQuery.Item = {
-      title: r.title,
-      path: r.path,
-      project: r.project,
-      state: raw,
-      closed: o.closed !== null && raw === o.closed,
-      assignees: strings(front["assignees"]),
-      labels: strings(front["labels"]),
-      parent: parent === null ? null : { path: parent, title: null },
-      due: due !== null && DATE.test(due) ? due : null,
-      start: start !== null && DATE.test(start) ? start : null,
-      updated:
-        r.changed_at === null
-          ? null
-          : new Date(r.changed_at).toISOString().slice(0, 10),
-      fields,
-    };
     if (!test(item)) return [];
     if (o.due !== null && (item.due === null || item.due > o.due)) return [];
     const rnk = first(front[o.order]);
@@ -721,8 +747,16 @@ function columnIssues(
   return { issues, truncated };
 }
 
+export type { ItemKeys };
 export {
+  DATE,
+  PATH_END,
+  BOARD_ALL,
   boardSums,
+  itemOf,
+  keyOr,
+  strings,
+  today,
   readBoard,
   similar,
   columnIssues,
