@@ -1,7 +1,8 @@
 // Every route the repo Worker serves, by Domain: each Domain's table lives in its own
 // `<domain>-routes.ts`, owned by its owner, and this file only gathers them. The most subrequests
-// any one invocation makes is what worker-config.md's `limits.subrequests` is set from, and the
-// contract test holds it under the production limit.
+// any one invocation makes, a route's, a consumer's batch or a Domain's alarm (ALARM_BUDGETS), is
+// what worker-config.md's `limits.subrequests` is set from, and the contract test holds it under
+// the production limit.
 
 import type { Consumer, Route } from "@githost/lib/route-table";
 import { CI_ROUTES } from "./ci/ci-routes.ts";
@@ -10,6 +11,7 @@ import { COMMITS_ROUTES } from "./commits/commits-routes.ts";
 import { GIT_OBJECT_ROUTES, GIT_SERVICE_ROUTES } from "./git/git-table.ts";
 import { ISSUES_ROUTES } from "./issues/issues-routes.ts";
 import { DECISIONS_ROUTES } from "./decisions/decisions-routes.ts";
+import { PROVENANCE_ROUTES } from "./provenance/provenance-routes.ts";
 import { RECORD_ROUTES } from "./record/record-routes.ts";
 import { MERGE_ROUTES } from "./merge/merge-routes.ts";
 import { PACKS_CONSUMERS, PACKS_OBJECT_ROUTES } from "./packs/jobs-table.ts";
@@ -34,6 +36,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...MERGE_QUEUE_ROUTES,
     ...DECISIONS_ROUTES,
     ...RECORD_ROUTES,
+    ...PROVENANCE_ROUTES,
     ...CI_ROUTES,
     ...PACKS_OBJECT_ROUTES,
     ...PROTECTION_ROUTES,
@@ -52,6 +55,24 @@ const SERVICE_ROUTES: readonly Route[] = [
   ...CODE_SERVICE_ROUTES,
 ];
 
+/**
+ * Each Domain's alarm: its own invocation of the repo Worker, so it counts against the same limit as
+ * a route. Its drain charges each message its type's declared cost and stops before one that no
+ * longer fits (@githost/lib/queue-ops drainBudget), so an alarm makes at most its budget whatever
+ * its queue holds; the rest waits for the next alarm. Each budget covers its Domain's costliest
+ * message type (test/alarms.test.ts), or that message would never run.
+ */
+const ALARM_BUDGETS = {
+  /** Its costliest message is merge's land (9); the rest wait for the next alarm. */
+  RepoDomain: 12,
+  /** Its views' deliveries (1 each). */
+  TenantDomain: 4,
+  /** Its outbox's sends (1 each). */
+  RunnerQueueDomain: 4,
+  /** Settle 1, judge 1, and the push drain's 8 (src/inbox/inbox-domain.ts). */
+  InboxDomain: 10,
+} as const satisfies Readonly<Record<string, number>>;
+
 /** The queues the Worker consumes. */
 const CONSUMERS: readonly Consumer[] = [...PACKS_CONSUMERS];
 
@@ -64,10 +85,12 @@ function maxSubrequests(): number {
     ...Object.values(OBJECT_ROUTES).flatMap((t) => t.map((r) => r.subrequests)),
     ...SERVICE_ROUTES.map((r) => r.subrequests),
     ...CONSUMERS.map((c) => c.maxBatchSize * c.subrequestsPerMessage),
+    ...Object.values(ALARM_BUDGETS),
   );
 }
 
 export {
+  ALARM_BUDGETS,
   CONSUMERS,
   OBJECT_ROUTES,
   SERVICE_ROUTES,

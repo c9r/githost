@@ -32,6 +32,7 @@ import { isInt, isObject, isStr } from "../src/tenant/tenant-parse.ts";
 import { acting, OWNER, PERSON, T0 } from "./fixtures/collab-world.ts";
 import { repo } from "./fixtures/repo-values.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
+import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 
 /** One delivery either port was sent: whose (a Tenant or an Inbox), and the batch. */
 interface Sent {
@@ -85,9 +86,11 @@ async function withRepo<T>(
         entity: repo,
         activeStream: undefined,
         ports: {
+          runner: NO_RUNNER,
           tenant: {
             role: () => Promise.reject(new Error("unused")),
             reserve: () => Promise.reject(new Error("unused")),
+            admitCi: () => Promise.resolve({ ok: true as const }),
             settle: () => Promise.reject(new Error("unused")),
             unlist: () => Promise.reject(new Error("unused")),
             teamIds: () => Promise.reject(new Error("unused")),
@@ -108,6 +111,7 @@ async function withRepo<T>(
             markDeleted: () => Promise.reject(new Error("unused")),
             release: () => Promise.reject(new Error("unused")),
             move: () => Promise.reject(new Error("unused")),
+            takenNames: () => Promise.reject(new Error("unused")),
             rename: () => Promise.resolve("renamed" as const),
             codeOwners: () => Promise.reject(new Error("unused")),
             logins: async () => new Map(),
@@ -148,8 +152,17 @@ describe("replication: recording", () => {
       IssuesOps.openIssue(
         access,
         acting(OWNER, "admin"),
-        { create: { title: "Broken", labels: [] }, mentions: [] },
+        {
+          create: { title: "Broken", body: "It crashes on start", labels: [] },
+          mentions: [],
+        },
         T0 + 1,
+      );
+      IssuesOps.commentOn(
+        access,
+        acting(OWNER, "admin"),
+        { number: 1, body: "Only on Safari", mentions: [] },
+        T0 + 2,
       );
       const events = ReplicationSql.selectPending(
         access.context.sql,
@@ -157,19 +170,36 @@ describe("replication: recording", () => {
         0,
         parseEvent,
       );
-      return { types: pending(access), facts: events[1], review: events[3] };
+      return {
+        types: pending(access),
+        facts: events[1],
+        feed: events[2],
+        review: events[3],
+        commented: events.findLast(
+          (e) => isObject(e) && e.type === "review/upsert",
+        ),
+      };
     });
     expect(out.types).toEqual([
       "repo/created#1",
       "repo/facts#2",
       "feed/event#3",
       "review/upsert#4",
+      "feed/event#5",
+      "review/upsert#6",
     ]);
     expect(out.facts).toMatchObject({
       type: "repo/facts",
       repoId: repo.repoId,
       parentId: null,
       pushedAt: null,
+    });
+    // The feed row names what it's about, with the title as it stands at the event.
+    expect(out.feed).toMatchObject({
+      type: "feed/event",
+      kind: "issues.opened",
+      subject: { kind: "issue", id: "1" },
+      title: "Broken",
     });
     expect(out.review).toMatchObject({
       type: "review/upsert",
@@ -181,6 +211,13 @@ describe("replication: recording", () => {
         title: "Broken",
         authorId: OWNER,
       },
+      // What search finds words in: the body as it was opened (the comment's own update follows).
+      text: "It crashes on start",
+    });
+    // The comment's update carries the body, then the comment.
+    expect(out.commented).toMatchObject({
+      type: "review/upsert",
+      text: "It crashes on start\nOnly on Safari",
     });
   });
 

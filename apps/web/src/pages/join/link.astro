@@ -13,11 +13,12 @@ import { errorText, noSignInInfo, shownAs } from "../../lib/signin";
 const q = Astro.url.searchParams;
 const err = q.get("error");
 const login = shownAs(q.get("for"));
-// No sign-in info: no providers to offer.
-const info = await Astro.locals.services.signInInfo().catch(() => noSignInInfo);
-const dead = err === "link";
 // Signed in already, as anyone: a link signs in, and nobody signs in twice. Sign out first.
+// (Then the providers aren't needed: no call signed in, one signed out.)
 const me = Astro.locals.me;
+// No sign-in info: no providers to offer.
+const info = me === null ? await Astro.locals.services.signInInfo().catch(() => noSignInInfo) : noSignInInfo;
+const dead = err === "link";
 const error = dead ? null : errorText(err);
 if (dead) Astro.response.status = 410;
 ---

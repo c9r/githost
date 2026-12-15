@@ -16,6 +16,15 @@ type TenantReserved =
       readonly message: string;
     };
 
+/** `POST /usage/ci/admit`'s answer, with its 403 `over-limit` as a value. */
+type TenantAdmitted =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly reason: "over-limit";
+      readonly message: string;
+    };
+
 interface TenantPort {
   /** `GET /reach/role`: the principal's role here, capped by every link of its chain. */
   role(tenantId: Repo.AccountId, q: Reach.RoleQuery): Promise<Reach.RoleAnswer>;
@@ -23,6 +32,14 @@ interface TenantPort {
     tenantId: Repo.AccountId,
     r: Usage.ReserveBody,
   ): Promise<TenantReserved>;
+  /**
+   * `POST /usage/ci/admit`: may this repository start CI now? A payer over its CI minutes is a
+   * refusal the run shows (`over-limit`), never an error.
+   */
+  admitCi(
+    tenantId: Repo.AccountId,
+    body: Usage.CiAdmitBody,
+  ): Promise<TenantAdmitted>;
   /** Idempotent by `s.id`. */
   settle(tenantId: Repo.AccountId, s: Usage.SettleBody): Promise<void>;
   /**
@@ -54,4 +71,8 @@ interface TenantPort {
   ): Promise<Reach.TeamsExpandAnswer["teams"]>;
 }
 
-export type { TenantReserved as Reserved, TenantPort as Port };
+export type {
+  TenantReserved as Reserved,
+  TenantAdmitted as Admitted,
+  TenantPort as Port,
+};

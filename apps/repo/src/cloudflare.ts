@@ -53,8 +53,6 @@ interface RepoEnv {
   readonly VAPID_SUBJECT: string;
   /** The documented operator setting: push service origins beyond the browser vendors' (comma-separated). */
   readonly PUSH_ORIGINS?: string | undefined;
-  /** The documented operator setting (docs/selfhost/deploy.md): private webhook targets allowed. */
-  readonly WEBHOOK_PRIVATE_TARGETS?: string | undefined;
 }
 
 export type { RepoEnv as Env };

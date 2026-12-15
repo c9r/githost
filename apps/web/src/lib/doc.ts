@@ -75,21 +75,51 @@ export const factLabel = (k: string) => {
 };
 
 export interface Heading {
-  level: 2 | 3;
+  level: 2 | 3 | 4;
   id: string;
+  /** The heading's words, plain. */
   text: string;
+  /** The same words in runs, `code` where the heading set them as inline code (an endpoint). */
+  parts: { text: string; code: boolean }[];
 }
 
-/** The document's h2s and h3s, from the engine's ids (`user-content-<slug>`). */
+/** A heading in an outline, with the headings under it. */
+export interface Branch {
+  head: Heading;
+  kids: Branch[];
+}
+
+/** The document's h2s, h3s and h4s, from their ids (the engine's `user-content-<slug>`, or the
+ * docs' own): its outline. */
 export function outline(html: string): Heading[] {
   const out: Heading[] = [];
   for (const m of html.matchAll(
-    /<h([23])\s+id="([^"]+)"[^>]*>([\s\S]*?)<\/h\1>/g,
+    /<h([234])\s+id="([^"]+)"[^>]*>([\s\S]*?)<\/h\1>/g,
   )) {
     const [, level, id, inner] = m;
     if (id === undefined || inner === undefined) continue;
-    const text = decode(inner.replace(/<[^>]+>/g, "")).trim();
-    if (text !== "") out.push({ level: level === "2" ? 2 : 3, id, text });
+    const parts = inner
+      .split(/(<code\b[^>]*>[\s\S]*?<\/code>)/)
+      .map((p) => ({
+        text: decode(p.replace(/<[^>]+>/g, "")),
+        code: p.startsWith("<code"),
+      }))
+      .filter((p) => p.text !== "");
+    const first = parts[0];
+    const last = parts.at(-1);
+    if (first !== undefined) first.text = first.text.trimStart();
+    if (last !== undefined) last.text = last.text.trimEnd();
+    const text = parts
+      .map((p) => p.text)
+      .join("")
+      .trim();
+    if (text !== "")
+      out.push({
+        level: level === "2" ? 2 : level === "3" ? 3 : 4,
+        id,
+        text,
+        parts,
+      });
   }
   return out;
 }
