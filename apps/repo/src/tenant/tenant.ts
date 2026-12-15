@@ -30,6 +30,12 @@ interface TenantDef extends TenantRef {
  */
 interface TenantConstruct extends TenantDef {
   readonly firstOwner: number | null;
+  /**
+   * An organization created with no owner, said so explicitly: the instance's own org (account 1),
+   * which no person founded. Its owner routes answer 403 until an owner is added by an admin path.
+   * Only with `firstOwner: null` and kind Organization.
+   */
+  readonly ownerless?: boolean | undefined;
 }
 
 /** A Tenant as stored. */
