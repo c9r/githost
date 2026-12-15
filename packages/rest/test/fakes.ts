@@ -616,8 +616,80 @@ export interface CollabCall {
 function collabHandler(calls: CollabCall[]): Handler {
   return (object, method, url, body) => {
     calls.push({ object, method, path: url.pathname, body });
-    if (method === "POST" && url.pathname === "/pulls")
-      return COLLAB_FIXTURES.anAgentOpensAPull.answer;
+    const pull = COLLAB_FIXTURES.anAgentOpensAPull.answer;
+    if (method === "POST" && url.pathname === "/pulls") return pull;
+    if (method === "GET" && url.pathname === "/pulls")
+      return {
+        items: [pull],
+        next: url.searchParams.get("limit") === "1" ? "5" : null,
+        counts: { open: 1, closed: 0 },
+      };
+    if (/^\/pulls\/\d+$/.test(url.pathname)) {
+      if (method === "GET")
+        return { ...pull, autoMerge: null, queue: null, queueRequired: false };
+      const patch = (body ?? {}) as Record<string, unknown>;
+      return { ...pull, issue: { ...pull.issue, body: patch["body"] ?? "" } };
+    }
+    if (method === "PUT" && /^\/pulls\/\d+\/merge$/.test(url.pathname))
+      return { ok: true, oid: "f".repeat(40), method: "rebase", merged: true };
+    if (method === "POST" && /^\/pulls\/\d+\/reviews$/.test(url.pathname))
+      return {
+        ...COLLAB_FIXTURES.theOwnerApproves.answer,
+        author: { accountId: MONA, ownerId: null },
+      };
+    if (/^\/pulls\/\d+\/comments$/.test(url.pathname)) {
+      const line = {
+        repoId: KIOSK,
+        commentId: 7,
+        pull: 5,
+        reviewId: null,
+        author: { accountId: MONA, ownerId: null },
+        authorRelation: "owner",
+        body: "Why?",
+        path: "a.ts",
+        line: 1,
+        side: "RIGHT",
+        startLine: null,
+        startSide: null,
+        commitOid: "e".repeat(40),
+        originalCommitOid: "e".repeat(40),
+        originalLine: 1,
+        originalStartLine: null,
+        diffHunk: "",
+        inReplyTo: null,
+        reactions: COLLAB_FIXTURES.anAgentComments.answer.reactions,
+        createdAt: 0,
+        updatedAt: null,
+        version: "1",
+      };
+      if (method === "GET") return { items: [line], next: null };
+      const asked = (body ?? {}) as Record<string, unknown>;
+      return {
+        ...line,
+        commentId: 8,
+        body: asked["body"],
+        inReplyTo: asked["inReplyTo"] ?? null,
+      };
+    }
+    const entry = {
+      number: 5,
+      base: "refs/heads/main",
+      position: 1,
+      state: "AWAITING_CHECKS",
+      enqueuer: { accountId: MONA, ownerId: null },
+      jump: false,
+      enqueuedAt: 0,
+      head: "e".repeat(40),
+      group: {
+        base: "a".repeat(40),
+        head: "b".repeat(40),
+        ref: "gh-readonly-queue/main/pr-5",
+      },
+    };
+    if (method === "PUT" && /^\/pulls\/\d+\/queue$/.test(url.pathname))
+      return entry;
+    if (method === "GET" && url.pathname === "/merge-queue")
+      return { base: "refs/heads/main", configuration: null, entries: [entry] };
     const issue = COLLAB_FIXTURES.aPersonOpensAnIssue.answer;
     if (method === "POST" && url.pathname === "/issues") return issue;
     if (/^\/issues\/\d+$/.test(url.pathname)) {
