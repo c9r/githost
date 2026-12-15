@@ -103,6 +103,8 @@ function tokens(): {
             accountId: 101,
             tokenId: "t2",
             name: "ci",
+            // atlas, and a repository since deleted (the directory no longer names it).
+            repositories: [7, 999],
             createdAt: at,
             // In its last two weeks: its row warns.
             expiresAt: Date.now() + 6 * 86_400_000,
@@ -114,6 +116,20 @@ function tokens(): {
             name: "old-laptop",
             createdAt: at - 86_400_000,
             revokedAt: at,
+            expiresAt: Date.UTC(2027, 1, 1),
+          },
+        ],
+        more: false,
+      },
+      // The acceptance org's agent: ada reads its tokens as an owner of the org.
+      [`a${String(AGENT + 2)}`]: {
+        tokens: [
+          {
+            ...made.view,
+            accountId: AGENT + 2,
+            tokenId: "t6",
+            name: "scout-ci",
+            createdAt: at,
             expiresAt: Date.UTC(2027, 1, 1),
           },
         ],
