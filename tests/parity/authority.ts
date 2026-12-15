@@ -1503,7 +1503,7 @@ export const area: Area = {
         "An invite needs a valid email, and is refused once the invite list holds MAX_INVITES (1000).",
       system: "apps/auth/src/signin/signin-d1.ts:477",
       anchor:
-        '") SELECT ?, ?, ?, NULL, NULL WHERE (SELECT count(*) FROM invites) < ? " +',
+        '") SELECT ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM invites) < ? " +',
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -1514,7 +1514,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/api.ts:221",
       check:
         "A sign-in link lasts 1 to 168 hours, and only for an existing person (404 otherwise).",
-      system: "apps/auth/src/signin/signin-ops.ts:434",
+      system: "apps/auth/src/signin/signin-ops.ts:468",
       anchor: 'typeof hours !== "number" ||',
       status: "same",
       how: "",
@@ -1526,7 +1526,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/api.ts:86",
       check:
         "Linked identities (GET/DELETE /api/me/identities) are only a person's; unlinking the last identity is refused (409).",
-      system: "apps/auth/src/signin/signin-ops.ts:567",
+      system: "apps/auth/src/signin/signin-ops.ts:601",
       anchor: 'type: "last",',
       status: "same",
       how: "",
@@ -1622,7 +1622,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/signin-ops.ts:99",
       check:
         "Joining is admitted by the policy: refused for an email another person uses, no verified email when required, a domain not admitted, or no invite.",
-      system: "apps/auth/src/signin/signin-ops.ts:322",
+      system: "apps/auth/src/signin/signin-ops.ts:356",
       anchor:
         'if (external.emails.length > 0 && inUse.length > 0) return no("email_in_use");',
       status: "same",
@@ -7487,7 +7487,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:832",
+      system: "apps/api/src/service.ts:887",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7536,7 +7536,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:765",
+      system: "apps/api/src/service.ts:814",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",

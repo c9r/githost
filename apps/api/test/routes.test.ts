@@ -16,6 +16,7 @@ import * as Webhooks from "@githost/rest/webhooks";
 import * as Pulls from "@githost/rest/pulls";
 import * as Releases from "@githost/rest/releases";
 import * as CommitsRest from "@githost/rest/commits";
+import * as Code from "@githost/rest/code";
 import * as Contents from "@githost/rest/contents";
 import * as ProvenanceRest from "@githost/rest/provenance";
 import * as RecordRest from "@githost/rest/record";
@@ -68,7 +69,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha)|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
     key,
   );
 
@@ -222,6 +223,17 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   ],
   ["GET", R_ + "/commits/:ref", PIN_ + "/commits/main?per_page=10", undefined],
   ["GET", R_ + "/provenance/:ref", PIN_ + "/provenance/feature/x", undefined],
+  ["GET", R_ + "/commits", PIN_ + "/commits?per_page=2", undefined],
+  ["GET", R_ + "/contents/*path", PIN_ + "/contents/docs/a.md", undefined],
+  ["GET", R_ + "/readme", PIN_ + "/readme", undefined],
+  ["GET", R_ + "/readme/*dir", PIN_ + "/readme/docs", undefined],
+  [
+    "GET",
+    R_ + "/git/trees/:sha",
+    PIN_ + "/git/trees/main?recursive=1",
+    undefined,
+  ],
+  ["GET", R_ + "/git/blobs/:sha", PIN_ + "/git/blobs/" + SHA_, undefined],
   [
     "POST",
     R_ + "/files",
@@ -822,6 +834,67 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/admin/signin",
+    name: "a caller not yet verified",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/admin/signin", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/admin/signin",
+    name: "a caller not yet verified",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "PUT", "/api/admin/signin", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { join: "open", domains: [], verifiedEmail: true },
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/admin/signin/invites",
+    name: "a caller not yet verified",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/admin/signin/invites", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: {
+          email: "used@example.com",
+          invitedBy: "mona",
+          createdAt: 1,
+          usedBy: "mona",
+          usedAt: 2,
+        },
+      });
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/admin/instance",
+    name: "a caller not yet verified",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "PUT", "/api/admin/instance", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { name: "Acme" },
+      });
+      return w;
+    },
+  },
   // REST v3: each read with a person's credential on a cold seal cache (the caller's worst). The
   // fakes answer what api's own steps reach; rest's own calls are bounded by its BOUNDS (below).
   {
@@ -1179,6 +1252,16 @@ describe("each route's subrequest bound", () => {
         3 + CommitsRest.BOUNDS.getProvenance,
       "POST /api/repos/:owner/:repo/projects":
         3 + RecordRest.BOUNDS.createProject,
+      "GET /api/v3/repos/:owner/:repo/commits":
+        3 + CommitsRest.BOUNDS.listCommits,
+      "GET /api/v3/repos/:owner/:repo/contents/*path":
+        3 + Code.BOUNDS.getContents,
+      "GET /api/v3/repos/:owner/:repo/readme": 3 + Code.BOUNDS.getReadme,
+      "GET /api/v3/repos/:owner/:repo/readme/*dir": 3 + Code.BOUNDS.getReadme,
+      "GET /api/v3/repos/:owner/:repo/git/trees/:sha":
+        3 + Code.BOUNDS.getGitTree,
+      "GET /api/v3/repos/:owner/:repo/git/blobs/:sha":
+        3 + Code.BOUNDS.getGitBlob,
       "POST /api/v3/repos/:owner/:repo/files": 3 + Contents.BOUNDS.postFiles,
       "PUT /api/v3/repos/:owner/:repo/contents/*path":
         3 + Contents.BOUNDS.putContents,
@@ -1232,6 +1315,10 @@ describe("each route's subrequest bound", () => {
       "POST /api/admin/pitr": 7,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
+      "GET /api/admin/signin": 5,
+      "PUT /api/admin/signin": 4,
+      "POST /api/admin/signin/invites": 5,
+      "PUT /api/admin/instance": 4,
       "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
       "GET /api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
       "POST /api/repos/:owner/:repo/projects":
