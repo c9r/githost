@@ -174,6 +174,17 @@ export type ReceiveLine =
         /** "ok", or why unpacking failed. */
         unpack: string;
         refs: ({ ref: string; ok: true } | { ref: string; error: string })[];
+        /**
+         * What the push should tell the pusher (other work on the paths it changed): ≤ 4 lines of
+         * ≤ 200 characters, then the link's line, written on band 2 (`remote:`) before
+         * report-status, quiet or not. git replaces control characters with "?".
+         */
+        messages?: string[];
+        /**
+         * Where to read the rest, a page under the repository's own (git writes the line as
+         * `<text>: <origin>/<owner>/<name><path>`, the name as the client pushed to it).
+         */
+        link?: { text: string; path: string };
       };
     };
 
