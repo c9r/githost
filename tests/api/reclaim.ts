@@ -534,6 +534,65 @@ async function main() {
     );
 
     await check(
+      "an administrator expires a repository's kept tips now: they go, and so do packs only they reached",
+      async () => {
+        const { name, work } = await repo();
+        const v3 = `/api/v3/repos/${full(name)}`;
+        const kept = () =>
+          ok<unknown[]>("GET", `${v3}/archived-refs`, {
+            auth: `Bearer ${alice.token}`,
+          });
+        await commitFile(work, "readme", 100);
+        await git(work, "push", "-q", remote(name, alice), "main");
+        const before = (await net(name)).packs;
+        // Two branches, each with a file only it holds, deleted well within the restore window.
+        await git(work, "checkout", "-qb", "a");
+        const a = await commitFile(work, "a.bin", 200_000);
+        await git(work, "checkout", "-q", "main");
+        await git(work, "checkout", "-qb", "b");
+        await commitFile(work, "b.bin", 200_000);
+        await git(work, "push", "-q", remote(name, alice), "a", "b");
+        const pack = await pushedPack(name, before);
+        await git(work, "push", "-q", remote(name, alice), ":a", ":b");
+        eq((await kept()).length, 2, "two kept tips");
+        const packsBefore = (await net(name)).packs.length;
+        // Not an administrator: refused, nothing expires.
+        const refused = await fetch(
+          `${BASE}/api/admin/repos/${name}/kept/expire`,
+          {
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${alice.token}`,
+              "content-type": "application/json",
+            },
+            body: "{}",
+          },
+        );
+        eq(refused.status, 403, "a writer can't expire kept tips");
+        const r = await ok<{ kept: number }>(
+          "POST",
+          `/api/admin/repos/${name}/kept/expire`,
+          { body: {} },
+        );
+        eq(r.kept, 2, "the answer counts the kept tips");
+        await until("both kept tips expired", async () =>
+          (await kept()).length === 0 ? true : null,
+        );
+        await behind();
+        await reclaimed(name, pack);
+        const packsAfter = (await net(name)).packs.length;
+        expect(
+          packsAfter < packsBefore + 1,
+          `the pack only they reached is released: ${packsBefore} live before, ${packsAfter} after`,
+        );
+        expect(
+          !(await cloneHolds(name, rita, a)),
+          "a clone no longer holds what only a kept tip reached",
+        );
+      },
+    );
+
+    await check(
       "a frozen pack pushed with duplicates is rewritten, and full clones stream again",
       async () => {
         const { name, work } = await repo();
