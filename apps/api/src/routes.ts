@@ -2763,6 +2763,69 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
   {
     aspect: "principals",
+    method: "GET",
+    path: "/api/v3/user/tokens",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The caller's fine-grained tokens, never the secrets: auth's GET /tokens at its own Account on its seal (1), which refuses a fine-grained or session credential, and the repositories' names from the directory (1). x-githost-truncated when ended ones were cut.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/user/tokens",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, permissions, repositories, refs?, paths?, expires_at?}: mint one, its text answered once: the repositories as the caller reads them (repo's readable, 1), then auth's POST /tokens (1), which checks the rest. 201.",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/user/tokens/:token_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "Revoke one: auth's DELETE /tokens/:id (1); the next request's verify sees it. 204.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:login/tokens",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Another account's tokens (an agent's by its owner, chain or org owner; auth decides): the account by login (1), auth's GET /tokens (1), the repositories' names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/users/:login/tokens",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Mint one for another account (an agent's by its owner, chain or org owner; auth decides): the account by login (1), the repositories as the caller reads them (1), auth's POST /tokens (1). 201.",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/users/:login/tokens/:token_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Revoke another account's token: the account by login (1), auth's DELETE /tokens/:id (1). 204.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/users/:agent/retire",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{reason?}: end an agent for good: its owner by login (1), the agent at its owner (1), auth's POST /retire at its Account (1), which decides who may and hands what it held up in its own saga. 202.",
+  },
+  {
+    aspect: "principals",
     method: "POST",
     path: "/api/v3/admin/users",
     accepts: [raw],

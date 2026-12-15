@@ -49,6 +49,7 @@ import {
 } from "./fakes.ts";
 import { ADMIN_AUTH, call } from "./http.ts";
 import { SESSION, sessionAccount } from "./session-fakes.ts";
+import { TOKEN_ID, tokenAccount } from "./token-fakes.ts";
 
 function boundOf(method: string, path: string): number {
   const route = API_ROUTES.find((r) => r.method === method && r.path === path);
@@ -939,6 +940,7 @@ const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
     "/api/v3/agents/acceptance/w/restore",
     undefined,
   ],
+  ["/api/v3/users/:agent/retire", "/api/v3/users/acceptance/w/retire", {}],
 ];
 
 /** Each REST route, and a path that reaches it. */
@@ -2092,6 +2094,41 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  // Fine-grained tokens (tokens-ops.ts): the caller's own, and an agent's by its login.
+  ...(
+    [
+      ["GET", "", "", undefined],
+      [
+        "POST",
+        "",
+        "",
+        { name: "t", permissions: {}, repositories: ["acceptance/pin"] },
+      ],
+      ["DELETE", "/:token_id", "/" + TOKEN_ID, undefined],
+    ] as const
+  ).flatMap(([method, suffix, rest, body]) =>
+    (
+      [
+        ["/api/v3/user/tokens", "/api/v3/user/tokens"],
+        ["/api/v3/users/:login/tokens", "/api/v3/users/mona/scout/tokens"],
+      ] as const
+    ).map(([base, path]): Case => ({
+      method,
+      route: base + suffix,
+      name: "a token's call",
+      // One under: the caller's worst (a cached seal that no longer opens) isn't this cold one.
+      exact: false,
+      async run() {
+        const w = fakeWorld({ account: tokenAccount });
+        const r = await call(w, method, path + rest, {
+          auth: "Bearer " + w.accounts.person.token,
+          ...(body === undefined ? {} : { body }),
+        });
+        expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+        return w;
+      },
+    })),
+  ),
   // An agent's sessions (sessions-ops.ts): each reaches its bound on the live session.
   ...(
     [
