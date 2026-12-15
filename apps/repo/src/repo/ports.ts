@@ -218,6 +218,13 @@ function enginePort(env: Env): Engine.Port {
       );
       return deleted;
     },
+    async putPack(granted, key, pack) {
+      await engineService.put(
+        { EngineService: env.EngineService },
+        { ...granted, key },
+        pack,
+      );
+    },
     async code<T>(
       granted: Granted,
       action: CodeAction,
