@@ -113,6 +113,19 @@ export const GAPS = {
       "the Issues list's milestone menu, searched, finds every open milestone but only the first 100 closed ones",
     closes: "collab-port (a state filter on repo's /milestones?q=)",
   },
+  "agent-activity": {
+    missing:
+      "each agent's repositories count, last push and last activity, in its owner's list",
+    meanwhile: "an agent's row says when it was created",
+    closes: "plat-git (the owner's Tenant, for a page of agent ids)",
+  },
+  "members-by-login": {
+    missing:
+      "an org's members paged in login order (the Tenant pages them by account id)",
+    meanwhile: "each page of 50 is sorted by login on its own",
+    closes:
+      "plat-git (the directory's members of an org, by login, with a login cursor)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }

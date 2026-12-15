@@ -18,6 +18,7 @@ import {
 } from "@githost/directory/read";
 import * as Tenant from "@githost/repo/tenant";
 import type { Org, OrgMember, OrgTeam } from "../orgs";
+import { gap } from "../gaps";
 import type { Services } from "../services/request";
 
 /** An org as the directory names it. */
@@ -125,7 +126,11 @@ export async function readOrg(
   };
 }
 
-/** A page of the org's active members, by account id, each with their role. Members only. */
+/**
+ * A page of the org's active members, each with their role. Members only. The Tenant pages by
+ * account id; each page is listed by login on its own until the whole list can be (gap
+ * members-by-login).
+ */
 export async function orgMembers(
   s: Services,
   org: OrgRef,
@@ -159,7 +164,16 @@ export async function orgMembers(
       role: m.role === "owner" ? "owner" : "member",
     });
   }
-  return { items, next: answer.next, total: answer.total };
+  // The gateway's order: by lowercased login (login_lc), compared as text; a page at a time.
+  const lc = (m: OrgMember) => m.login.toLowerCase();
+  return {
+    items: gap(
+      "members-by-login",
+      items.sort((x, y) => (lc(x) < lc(y) ? -1 : lc(x) > lc(y) ? 1 : 0)),
+    ),
+    next: answer.next,
+    total: answer.total,
+  };
 }
 
 /** A page of the org's teams, by id, each with how many members it has. Members only. */

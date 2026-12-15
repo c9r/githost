@@ -226,13 +226,22 @@ async function sql<T>(
   );
 }
 
-/** Run the Domain's queue now, its scheduled messages too. */
+/**
+ * Run the Domain's queue now, its scheduled messages too, an alarm at a time until it's empty: each
+ * alarm stops at its subrequest budget (routes.ts ALARM_BUDGETS) and leaves the rest to the next.
+ */
 async function drain(repoId: number): Promise<void> {
   await runInDurableObject(
     domain(repoId),
     async (instance: RepoDomain, state: DurableObjectState) => {
-      state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
-      await instance.alarm();
+      const queued = (): number =>
+        state.storage.sql
+          .exec<{ n: number }>("SELECT count(*) AS n FROM actor_queue")
+          .one().n;
+      for (let i = 0; i < 20 && queued() > 0; i++) {
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        await instance.alarm();
+      }
     },
   );
 }
@@ -258,7 +267,9 @@ async function pushClaim(who: Principal | null): Promise<string> {
 }
 
 /** The engine's receive-pack, answering `answer` (or what it makes of the call), and its calls. */
-function fakeEngine(answer: (head: EngineReceiveHead) => ReceiveAnswer): {
+function fakeEngine(
+  answer: (head: EngineReceiveHead) => ReceiveAnswer | Promise<ReceiveAnswer>,
+): {
   engine: EnginePort;
   calls: { head: EngineReceiveHead; pack: string }[];
 } {
@@ -276,7 +287,7 @@ function fakeEngine(answer: (head: EngineReceiveHead) => ReceiveAnswer): {
             head,
             pack: pack === null ? "" : await new Response(pack).text(),
           });
-          return answer(head);
+          return await answer(head);
         },
       },
       service: { concat: unused, tmp: unused },
@@ -690,6 +701,62 @@ describe("RepoService POST /git/receive", () => {
         ],
       },
     });
+  });
+
+  it("commits a push whose packs a repack merged while the engine held it", async () => {
+    const r = await repository("private");
+    const old = `r${String(r.repoId)}/1-old.pack`;
+    const repacked = `r${String(r.repoId)}/2-repacked.pack`;
+    await sql(r.repoId, (s) => {
+      PacksSql.insert(
+        s,
+        {
+          key: old,
+          objects: 9,
+          bytes: 900,
+          duplicates: 0,
+          agent: "x",
+          cut: null,
+          merged: null,
+        },
+        null,
+        1,
+      );
+    });
+    // The swap lands while the engine checks the push against `old` (jobs-ops.ts swapRepack).
+    const { engine } = fakeEngine(async (h) => {
+      await sql(r.repoId, (s) => {
+        PacksSql.deletePack(s, old);
+        PacksSql.insert(
+          s,
+          {
+            key: repacked,
+            objects: 9,
+            bytes: 800,
+            duplicates: 0,
+            agent: "githost",
+            cut: null,
+            merged: [old],
+          },
+          null,
+          2,
+        );
+      });
+      return stored(h, { used: [old] });
+    });
+    expect(
+      await push(
+        await pushClaim(OWNER),
+        r.name,
+        [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+        engine,
+      ),
+    ).toEqual({
+      report: { unpack: "ok", refs: [{ ref: "refs/heads/main", ok: true }] },
+    });
+    expect(
+      await sql(r.repoId, (s) => PacksSql.select(s).map((p) => p.key)),
+    ).toEqual([repacked, expect.stringMatching(/\.pack$/)]);
   });
 
   it("refuses a branch at anything but a commit, and refs/for reviews, ref by ref", async () => {

@@ -16,7 +16,9 @@ import {
   basicCredential,
   gitRoute,
   type GitDeps,
+  MAX_PUSH_BODY,
   MAX_REPLAY,
+  PUSH_TOO_LARGE,
   serveGit,
   type Verified,
 } from "../src/serve.ts";
@@ -486,5 +488,99 @@ describe("grant-stale: one retry with a fresh seal, never more", () => {
     const res = await serveGit(pushRequest(pack), deps, "r");
     expect(res.status).toBe(401);
     expect(asked.receive).toHaveLength(1);
+  });
+});
+
+describe("a push over the request cap", () => {
+  const old = "1".repeat(40);
+  const neu = "2".repeat(40);
+  const head = new Uint8Array([
+    ...pkt(`${old} ${neu} refs/heads/main\0report-status side-band-64k\n`),
+    ...enc.encode("0000"),
+  ]);
+
+  /** The command list, then `n` pack bytes in 1 MB chunks made as they're read. */
+  function chunkedPush(n: number): ReadableStream<Uint8Array> {
+    let left = n;
+    let sentHead = false;
+    return new ReadableStream<Uint8Array>(
+      {
+        pull(c) {
+          if (!sentHead) {
+            sentHead = true;
+            return c.enqueue(head);
+          }
+          if (left <= 0) return c.close();
+          const k = Math.min(left, 1 << 20);
+          left -= k;
+          c.enqueue(new Uint8Array(k));
+        },
+      },
+      { highWaterMark: 0 },
+    );
+  }
+
+  /** A request whose body streams (Node needs `duplex: "half"` for one; workerd doesn't type it). */
+  function streamed(url: string, init: RequestInit): Request {
+    return new Request(url, Object.assign({ duplex: "half" }, init));
+  }
+
+  /** repo reads the whole pack, as the engine does, then reports. */
+  async function readsAll(
+    _c: string,
+    _h: ReceiveHead,
+    pack: ReadableStream<Uint8Array> | null,
+  ) {
+    await pack?.pipeTo(new WritableStream());
+    return ndjson([{ report: { unpack: "ok", refs: [] } }]);
+  }
+
+  it("declaring its length: 413 at once, nothing sent to repo", async () => {
+    const { deps, asked } = world({ receive: readsAll });
+    const res = await serveGit(
+      streamed("https://githost.ai/acme/widgets.git/git-receive-pack", {
+        method: "POST",
+        headers: {
+          authorization: basic("u", "gha_agent"),
+          "content-length": String(MAX_PUSH_BODY + 1),
+        },
+        body: chunkedPush(1),
+      }),
+      deps,
+      "r",
+    );
+    expect(res.status).toBe(413);
+    expect(await res.text()).toBe(PUSH_TOO_LARGE);
+    expect(asked.receive).toEqual([]);
+  });
+
+  it("chunked: 413 with the reason once the count passes the cap", async () => {
+    const { deps } = world({ receive: readsAll });
+    const res = await serveGit(
+      streamed("https://githost.ai/acme/widgets.git/git-receive-pack", {
+        method: "POST",
+        headers: { authorization: basic("u", "gha_agent") },
+        body: chunkedPush(MAX_PUSH_BODY + (1 << 20)),
+      }),
+      deps,
+      "r",
+    );
+    expect(res.status).toBe(413);
+    expect(await res.text()).toBe(PUSH_TOO_LARGE);
+  });
+
+  it("chunked, at the cap: not refused for its size", async () => {
+    const { deps } = world({ receive: readsAll });
+    const res = await serveGit(
+      streamed("https://githost.ai/acme/widgets.git/git-receive-pack", {
+        method: "POST",
+        headers: { authorization: basic("u", "gha_agent") },
+        body: chunkedPush(MAX_PUSH_BODY - head.byteLength),
+      }),
+      deps,
+      "r",
+    );
+    expect(res.status).toBe(200);
+    await res.arrayBuffer();
   });
 });
