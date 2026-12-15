@@ -394,6 +394,13 @@ const ADMIN: readonly Row[] = [
 /** A row of the engine part: main's location is under apps/gateway/src/ unless it names crates/. */
 /** Each helper-built row's anchor (parity.ts Row.anchor), by id: text at or near its system line. */
 const ANCHORS: Readonly<Record<string, string>> = {
+  "E-72": "bytesOf(packs) > MAX_STREAM_BYTES",
+  "E-71": "await this.pollJob(job, now);",
+  "E-60": "pub(crate) const MAX_TREE_BYTES: usize = 7_000_000;",
+  "E-58": "fn answer<R: Read>(mut req: tiny_http::Request, res: tiny_http::Response<R>) {",
+  "E-57": "sweep_tmp(&data);",
+  "E-56": "const SEND_STALL: std::time::Duration = std::time::Duration::from_secs(120);",
+  "E-55": "const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(120);",
   "E-63": "receive.listed ?? o.used,",
   "E-79": "const COLLECT_GRACE_MS = 15 * 60_000;",
   "E-39": "await c.uploads.own(scope.w, key, up.uploadId, scope.exp);",
@@ -713,40 +720,36 @@ const ENGINE: readonly Row[] = [
     "rate",
     "crates/engine/src/main.rs:128",
     "Every engine call to the gateway's egress fails after 120 s without progress, 30 s to connect.",
-    null,
-    "missing",
-    UNCARRIED +
-      " (gateway_http): the system's calls use ureq's plain agent with no timeout (crates/engine/src/main.rs:164 and the Upload calls), so an egress that stalls holds a receive's thread and its Using lock forever, and the push behind it hangs.",
+    "crates/engine/src/main.rs:170",
+    "same",
+    "",
   ),
   e(
     56,
     "rate",
     "crates/engine/src/main.rs:199",
     "An upload-pack answer whose reader stops reading fails after 120 s (SEND_STALL).",
-    null,
-    "missing",
-    UNCARRIED +
-      ": a client that stops reading holds its thread and every pack retired since, so they never leave the disk; enough of them exhaust threads and disk.",
+    "crates/engine/src/main.rs:242",
+    "same",
+    "",
   ),
   e(
     57,
     "size",
     "crates/engine/src/main.rs:181",
     "At start and first use, the engine deletes tmp and pack-cache leftovers an hour old from a process that died.",
-    null,
-    "missing",
-    UNCARRIED +
-      " (sweep_tmp, sweep_leftovers): a Container killed mid-push keeps its scratch on a disk that survives, and repeated kills fill the class's reserve.",
+    "crates/engine/src/main.rs:224",
+    "same",
+    "",
   ),
   e(
     58,
     "validation",
     "crates/engine/src/main.rs:286",
     "Every engine answer reads its request's body to the end first, so a chunked body's tail never stays in a kept-alive connection.",
-    null,
-    "missing",
-    UNCARRIED +
-      " (5660134e5, answer and writer): EngineDomain sends receive bodies as streams, chunked, and the system's respond paths don't drain; githost.ai saw random bare 400s on pushes, searches and logs from exactly this.",
+    "crates/engine/src/main.rs:329",
+    "same",
+    "",
   ),
   // ---- the engine's reads, by the size of what they read ----
   e(
@@ -764,10 +767,9 @@ const ENGINE: readonly Row[] = [
     "size",
     "crates/engine/src/code.rs:863",
     "git/trees stops at 7 MB of entries, answering truncated.",
-    null,
-    "missing",
-    UNCARRIED +
-      " (MAX_TREE_BYTES): the system stops only at 100,000 entries, about 23 MB, past engine-client's 16 MiB JSON cap, so a large recursive tree is an error, not GitHub's truncated answer.",
+    "crates/engine/src/code.rs:895",
+    "same",
+    "",
   ),
   // ---- what a push's answer is taken to mean ----
   e(
@@ -874,9 +876,9 @@ const ENGINE: readonly Row[] = [
     "validation",
     "repo.ts:3585",
     "A rewrite outlives the call that started it: the engine runs it, and the alarm collects it by key.",
-    null,
-    "missing",
-    "EngineDomain holds a job only through waitUntil (engine-domain.ts runJob), which the platform cuts at 15 minutes, against repo's 30-minute deadline: a long repack or scan of a large repository never lands. E2 (1) holds restarts for it; E2 (2) moves it to an alarm that polls by job id.",
+    "apps/engine/src/engine-domain.ts:419",
+    "different",
+    "As strong, for every job kind, not only the rewrite: EngineDomain records each job in its storage and polls the engine by job id from its alarm (job-poll.ts), short calls an eviction can't lose; the engine keeps each answer until pruned, so a repeated collect gets the same; a job the engine lost (404, no Container) is reported failed at once.",
     "plat-pack",
     "E2",
   ),
@@ -885,9 +887,9 @@ const ENGINE: readonly Row[] = [
     "size",
     "git.ts:232",
     "A clone streams stored packs only up to 32 GiB in all (MAX_STREAM_BYTES); past it the engine serves it.",
-    null,
-    "missing",
-    "apps/repo/src/packs/plan.ts:38 planClone has no byte bound: a single frozen pack over the Worker's reach (an imported 40 GB one) makes every clone a concat the runtime cuts, and git reports early EOF.",
+    "apps/repo/src/packs/plan.ts:52",
+    "same",
+    "",
   ),
   e(
     73,
