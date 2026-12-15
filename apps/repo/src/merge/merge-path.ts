@@ -243,9 +243,7 @@ async function mergePull(
   let pre = prepare(access, as, number, req);
   if ("ok" in pre) return pre;
   // A fork's head lends its packs once for every call this merge makes (forks/lend, 1).
-  const borrowed = pre.fork
-    ? await ForksOps.borrowedFor(context, number)
-    : [];
+  const borrowed = pre.fork ? await ForksOps.borrowedFor(context, number) : [];
   // The gate reads mergeability for this head and tip; when it's stale, compute it now.
   const first = MergeOps.gate(
     access,
