@@ -18,6 +18,7 @@ import {
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Refs from "@githost/repo/refs";
+import { COLLAB_FIXTURES } from "../../repo/test/fixtures/collab.ts";
 import type * as Repo from "@githost/repo/repo";
 import {
   TEST_PRINCIPAL_KEYS,
@@ -456,6 +457,8 @@ async function fakeRepo(
 ): Promise<Answer> {
   if (s.method === "GET" && s.path === "/")
     return { status: 200, body: REPO_VIEW };
+  if (s.method === "POST" && s.path === "/pulls")
+    return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
   return await fakeLog(s, log);
 }
 

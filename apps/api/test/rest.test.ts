@@ -77,6 +77,42 @@ describe("GET /api/v3/repos/:owner/:repo", () => {
   });
 });
 
+describe("POST /api/v3/repos/:owner/:repo/pulls", () => {
+  it("opens the pull on the caller's seal: 201 with GitHub's pull request and its Location", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/v3/repos/acceptance/pin/pulls", {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { title: "Trim the footer", head: "trim-footer", base: "main" },
+    });
+    expect(r.status).toBe(201);
+    expect(r.body).toMatchObject({ number: 5, state: "open" });
+    expect(r.headers.get("location")).toBe(
+      ORIGIN + "/api/v3/repos/acceptance/pin/pulls/5",
+    );
+    const [open] = w.sent.filter((s) => s.to === "repo");
+    expect([open?.name, open?.method, open?.path]).toEqual([
+      "r501",
+      "POST",
+      "/pulls",
+    ]);
+    expect(open?.authorization).toMatch(/^Bearer \S+$/);
+  });
+
+  it("refuses a stranger 401 and a body that isn't JSON 400, before any Domain", async () => {
+    const w = fakeWorld();
+    const anon = await call(w, "POST", "/api/v3/repos/acceptance/pin/pulls", {
+      body: { title: "t", head: "a", base: "main" },
+    });
+    expect(anon.status).toBe(401);
+    const bad = await call(w, "POST", "/api/v3/repos/acceptance/pin/pulls", {
+      auth: "Bearer " + w.accounts.person.token,
+      raw: "not json",
+    });
+    expect(bad.status).toBe(400);
+    expect(w.sent.filter((s) => s.to === "repo")).toEqual([]);
+  });
+});
+
 describe("REST's HTTP", () => {
   const url = (q: string) => new URL(ORIGIN + "/api/v3/user/repos" + q);
 
