@@ -106,7 +106,9 @@ export async function startEgress(port: number, log: string): Promise<Egress> {
   const child: ChildProcess = spawn(
     process.execPath,
     [fileURLToPath(import.meta.url), String(port), log],
-    { stdio: ["ignore", "pipe", "inherit"] },
+    // Its stdin is a pipe from this process: when this process is gone, however it went, the pipe
+    // closes and the proxy exits, so it never outlives the suite.
+    { stdio: ["pipe", "pipe", "inherit"] },
   );
   const own = await new Promise<number>((resolve, reject) => {
     child.once("exit", (code) =>
@@ -139,4 +141,6 @@ if (import.meta.main) {
       "usage: node tests/gh/egress.ts <serve port> <refused log>",
     );
   console.log(await serveEgress(Number(port), log));
+  process.stdin.on("end", () => process.exit(0));
+  process.stdin.resume();
 }
