@@ -209,6 +209,16 @@ async function tenantMembersWhich(
   ).json<Reach.WhichAnswer>();
 }
 
+/** `POST /reach/access/:repoId` (api `acceptance`): direct grants in bulk, at once. Idempotent. */
+async function bulkTenantAccess(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repoId: number,
+  body: Reach.BulkAccessBody,
+): Promise<void> {
+  await callTenant(access, ref, "POST", "/reach/access/" + seg(repoId), body);
+}
+
 /** `POST /reach/roles` (repo `authorize`): each pair's role on this Tenant's repositories. */
 async function tenantRoles(
   access: Tenant.DomainAccess,
@@ -770,6 +780,7 @@ export {
   tenantReviews as reviews,
   tenantRole as role,
   tenantRoles as roles,
+  bulkTenantAccess as bulkAccess,
   tenantViewSources as viewSources,
   unlistTenantRepo as unlist,
 };
