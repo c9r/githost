@@ -4,9 +4,9 @@
  * Its top line marks the column's Next card and names the goal it's part of; then its title, the
  * whole card's link; then one footer of facts (the date it's due by, in words once past, its
  * children done of all, its labels) with its assignees' marks at the end, agents square and people
- * round. Nobody assigned shows nothing. Its project shows only when it's below the board's, its
- * branch only when it isn't the default, and a file both sides changed (`diverged`) says so,
- * linking the default branch's version.
+ * round. Nobody assigned shows nothing. Its project shows only when it's below the board's. Where it's
+ * read from a project's branch nothing marks it (a reader acts on the issue, not on where it's kept),
+ * unless both sides changed it (`diverged`): then it says so, linking the default branch's version.
  *
  * Steering: the Move menu (⋯) for someone who may reorder, the way every move can be made with one
  * press, a keyboard or a screen reader, and without JavaScript. With JavaScript the card also drags
@@ -14,7 +14,6 @@
  *
  * @example <BoardCard repo="acme/plans" card={card} base="main" page="" me="ada" />
  */
-import Icon from "../Icon.astro";
 import IdentityMark from "../IdentityMark.astro";
 import Menu from "../Menu.astro";
 import Due from "./Due.astro";
@@ -22,11 +21,12 @@ import Label from "../Label.astro";
 import { titleOf } from "../../lib/board-order";
 import { blobPath } from "../../lib/format";
 import { issueFilePath, shortRef, type Card } from "../../lib/record";
+import type { CardField } from "../../lib/board-page";
 
 interface Props {
   repo: string;
   card: Card;
-  /** The default branch (a card on another names its branch). */
+  /** The default branch: a card both it and the card's branch changed links its version. */
   base: string;
   /** The board's project ("" for the root): a card from below it names its project. */
   page: string;
@@ -38,6 +38,8 @@ interface Props {
   nextWord?: string;
   /** Its state, said in its footer where the place it's drawn doesn't (an assignee's lane). */
   stateWord?: string | undefined;
+  /** Card fields left off: the view hides them (Display › Card fields), or its lanes already say them. */
+  hide?: ReadonlySet<CardField>;
   /** Just moved here: marked with the landing edge, its menu button focused. */
   landed?: boolean;
   /**
@@ -56,29 +58,29 @@ interface Props {
     lane?: { from: string | null; to: string[] } | undefined;
   } | undefined;
 }
-const { repo, card, base, page, me, next = false, nextWord = "Next", stateWord, landed = false, steer } = Astro.props;
+const { repo, card, base, page, me, next = false, nextWord = "Next", stateWord, landed = false, steer, hide = new Set<CardField>() } = Astro.props;
+const shows = (f: CardField) => !hide.has(f);
+const parent = shows("parent") ? card.parent : null;
+const progress = shows("progress") && card.children !== null && card.children.total > 0 ? card.children : null;
+const labels = shows("labels") ? card.labels : [];
+const due = shows("due") ? card.due : null;
 const branch = card.branch !== null ? shortRef(card.branch) : null;
 const mine = me !== undefined && card.assignees.some((a) => a.replace(/^@/, "").toLowerCase() === me.toLowerCase());
 // The project as the page names it: relative to the board's, and nothing when it's the board's own.
-const from = card.project !== page ? (page !== "" && card.project.startsWith(`${page}/`) ? card.project.slice(page.length + 1) : card.project) : "";
-const people = card.assignees.map((a) => a.replace(/^@/, ""));
-const facts = card.due !== null || (card.children !== null && card.children.total > 0) || card.labels.length > 0 || people.length > 0 || stateWord !== undefined;
+const from = shows("project") && card.project !== page ? (page !== "" && card.project.startsWith(`${page}/`) ? card.project.slice(page.length + 1) : card.project) : "";
+const people = shows("assignees") ? card.assignees.map((a) => a.replace(/^@/, "")) : [];
+const facts = due !== null || progress !== null || labels.length > 0 || people.length > 0 || stateWord !== undefined;
 ---
 <li class:list={["board-card", { steer: steer !== undefined, next, landed }]} data-path={card.path} data-title={card.title} data-movable={steer !== undefined ? "" : undefined}>
-  {(next || card.parent !== null) && (
+  {(next || parent !== null) && (
     <p class="board-card-top small">
       {next && <span class="board-next-t">{nextWord}</span>}
-      {card.parent !== null && <span class="board-parent muted">Part of {card.parent.title ?? <><code>{card.parent.path}</code> (not found)</>}</span>}
+      {parent !== null && <span class="board-parent muted">Part of {parent.title ?? <><code>{parent.path}</code> (not found)</>}</span>}
     </p>
   )}
   <a class="board-card-t" href={issueFilePath(repo, card.path)} aria-describedby={steer !== undefined ? "board-drag-hint" : undefined}>{card.title}</a>
   {mine && <span class="sr-only">(assigned to you)</span>}
-  {(from !== "" || branch !== null) && (
-    <p class="board-card-m small muted">
-      {from !== "" && <span>{from.split("/").at(-1)}</span>}
-      {branch !== null && <span class="board-branch" title={`Read from its branch, ${branch}`}><Icon name="git-branch" /><span class="sr-only">read from {branch}</span></span>}
-    </p>
-  )}
+  {from !== "" && <p class="board-card-m small muted"><span>{from.split("/").at(-1)}</span></p>}
   {card.diverged && (
     <p class="board-card-m board-diverged small">
       {branch !== null ? (
@@ -92,14 +94,14 @@ const facts = card.due !== null || (card.children !== null && card.children.tota
     <div class="board-card-f">
       <p class="board-card-facts small">
         {stateWord !== undefined && <span class="board-state">{stateWord}</span>}
-        {card.due !== null && <span class="muted"><Due date={card.due} past={card.past_due} /></span>}
-        {card.children !== null && card.children.total > 0 && (
+        {due !== null && <span class="muted"><Due date={due} past={card.past_due} /></span>}
+        {progress !== null && (
           <span class="board-progress muted">
-            <span class="board-progress-bar" aria-hidden="true"><span style={`width: ${Math.round((100 * card.children.closed) / card.children.total)}%`}></span></span>
-            <span>{card.children.closed} of {card.children.total}<span class="sr-only"> done</span></span>
+            <span class="board-progress-bar" aria-hidden="true"><span style={`width: ${Math.round((100 * progress.closed) / progress.total)}%`}></span></span>
+            <span>{progress.closed} of {progress.total}<span class="sr-only"> done</span></span>
           </span>
         )}
-        {card.labels.map((l) => <Label size="sm">{l}</Label>)}
+        {labels.map((l) => <Label size="sm">{l}</Label>)}
       </p>
       {people.length > 0 && (
         <p class="board-people" title={people.join(", ")}>
@@ -148,7 +150,6 @@ const facts = card.due !== null || (card.children !== null && card.children.tota
   .board-card-t:focus-visible { outline: none; box-shadow: none; }
   .board-card-m { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-1); row-gap: 2px; margin: 0; }
   .board-card-m code { font-size: inherit; }
-  .board-branch { display: inline-flex; align-self: center; color: var(--fg-muted); }
   .board-diverged { color: var(--fg-attention); }
   .board-card-a { position: relative; z-index: 1; }
   /* The footer: facts on the left, wrapping; the assignees' marks pinned to the right. */
