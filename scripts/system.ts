@@ -13,6 +13,8 @@ import { RESOURCES } from "../config/all-resources.ts";
 import { cfBuild } from "../config/cf-build.ts";
 import { keyFor, makeKeys, type KeySet } from "../config/keys.ts";
 import { localRoutes, PENDING, WORKERS, type Role } from "../config/workers.ts";
+import type { Miniflare } from "miniflare";
+import { applyD1Migrations } from "./d1-migrations.ts";
 import type { Project } from "./workers.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -26,12 +28,37 @@ export function systemRoles(): Role[] {
   ];
 }
 
-/** Build every system Worker's local Build Output, one after another. */
+/**
+ * Build every system Worker's local Build Output, one after another. Hold the checkout's build
+ * lock (scripts/build.ts `lock`) around it: web's Astro build writes one dist per checkout.
+ */
 export function buildSystem(roles: readonly Role[] = systemRoles()): void {
   for (const r of roles) {
     const w = WORKERS.find((x) => x.role === r);
     if (w === undefined) throw new Error(`no Worker ${r}`);
     cfBuild(r, join(ROOT, w.dir), "local");
+  }
+}
+
+/**
+ * Migrate each D1 a system Worker owns, as a deploy migrates it: a local D1 starts empty. Calls
+ * `onApplied` with what each database applied, if anything.
+ */
+export async function migrateSystem(
+  mf: Miniflare,
+  onApplied: (what: string) => void = () => {},
+): Promise<void> {
+  for (const role of systemRoles()) {
+    const dir = WORKERS.find((w) => w.role === role)?.dir ?? "";
+    for (const d of RESOURCES[role]("local").d1) {
+      const db = await mf.getD1Database(d.binding, `githost-${role}`);
+      const applied = await applyD1Migrations(
+        db,
+        join(ROOT, dir, d.migrationsDir),
+      );
+      if (applied.length > 0)
+        onApplied(`${role}'s ${d.binding}: applied ${applied.join(", ")}`);
+    }
   }
 }
 

@@ -49,7 +49,10 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
     </div>
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     <AgentsPanel
-      agents={agents}
+      agents={agents.items}
+      total={agents.total}
+      numbered={{ page: agents.page, last: agents.last, next: agents.next }}
+      at={agents.page > 1 ? { page: String(agents.page) } : {}}
       here={here}
       tokensFor={tokensFor}
       manage={owner}

@@ -12,6 +12,7 @@ const mutesMigrations: readonly Migration[] = [
 type MuteRow = {
   readonly kind: Inbox.MuteKind;
   readonly key: string;
+  readonly target: string;
   readonly repoId: number | null;
   readonly label: string;
   readonly until: number | null;
@@ -19,12 +20,13 @@ type MuteRow = {
 };
 
 const COLUMNS =
-  "kind, key, repo_id AS repoId, label, until, created_at AS createdAt";
+  "kind, key, target, repo_id AS repoId, label, until, created_at AS createdAt";
 
 const muteOf = (r: MuteRow): Inbox.Mute => ({
   kind: r.kind,
   label: r.label,
   key: r.key,
+  target: r.target,
   repoId: r.repoId,
   until: r.until,
   createdAt: r.createdAt,
@@ -48,6 +50,23 @@ function isMuted(
       )
       .toArray().length > 0
   );
+}
+
+/** Mutes in force at `now` besides (kind, key): what a new one counts against. */
+function countOthers(
+  sql: SqlStorage,
+  now: number,
+  kind: Inbox.MuteKind,
+  key: string,
+): number {
+  return sql
+    .exec<{ readonly n: number }>(
+      "SELECT COUNT(*) AS n FROM mutes WHERE (until IS NULL OR until > ?) AND NOT (kind = ? AND key = ?)",
+      now,
+      kind,
+      key,
+    )
+    .one().n;
 }
 
 /** Mute (again: the label and end change, the first time stays). */
@@ -117,6 +136,7 @@ function listMutes(
 }
 
 export {
+  countOthers,
   deleteMute as delete,
   isMuted,
   listMutes as list,

@@ -7,6 +7,10 @@
 // - `POST /api/v3/user/agents` and `POST /api/v3/orgs/:org/agents {name, display_name?}`: an owned
 //   agent, made by its owner's Account object on the caller's seal, its token answered once.
 //   GitHub has no agents; these are ours.
+// - `POST /api/v3/admin/users/:username/authorizations {scopes?, note?}`: GitHub Enterprise's
+//   impersonation token, a person's token made at their Account object on the administrator's seal
+//   (auth admits the person, an owner or a site administrator). A full token: classic scopes have
+//   no equivalent, and it reaches what the person does. Persons only; its text is answered once.
 // - `POST /api/v3/agents/:owner/:name/revoke` and `/restore`: at the agent's Account object, on the
 //   caller's seal; a restore answers a new token, once.
 //
@@ -17,6 +21,7 @@ import {
   restoreAgent,
   revokeAccount,
 } from "@githost/auth/agents-client";
+import { createToken } from "@githost/auth/credential-client";
 import { registerAccount } from "@githost/auth/service-client";
 import { accountByLogin, reads } from "@githost/directory/read";
 import { simpleUser } from "@githost/github-shapes/users";
@@ -106,6 +111,62 @@ async function postAdminUser(call: RestCall): Promise<Response> {
       login: made.login,
       type: "User",
     }),
+    201,
+  );
+}
+
+/** @route POST /api/v3/admin/users/:username/authorizations */
+async function postImpersonationToken(
+  call: RestCall,
+  username: string,
+): Promise<Response> {
+  const body = await bodyOf(call.request);
+  const note = optionalText(body, "note") ?? "impersonation";
+  const scopes = body["scopes"];
+  if (
+    scopes !== undefined &&
+    !(Array.isArray(scopes) && scopes.every((s) => typeof s === "string"))
+  )
+    throw invalid("scopes must be a list of strings");
+  const caller = await signedIn(call);
+  const person = await accountByLogin(reads(call.env.directory), username);
+  if (person === undefined) throw notFound();
+  if (person.type !== "User")
+    throw invalid("only a person can be impersonated");
+  const made = await createToken(
+    { AccountDomain: call.env.AccountDomain, token: caller.seal },
+    { accountId: person.id },
+    {
+      name: note,
+      full: true,
+      permissions: {},
+      repositories: "all",
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    },
+  );
+  const at = new Date(made.view.createdAt).toISOString();
+  return json(
+    {
+      // GitHub numbers an authorization; auth names its tokens, so the id is the token's name.
+      id: made.view.tokenId,
+      token: made.token,
+      token_last_eight: made.token.slice(-8),
+      hashed_token: null,
+      note,
+      note_url: null,
+      scopes: scopes ?? [],
+      fingerprint: null,
+      created_at: at,
+      updated_at: at,
+      expires_at: null,
+      user: simpleUser(originOf(call.env, call.url), {
+        id: person.id,
+        login: person.login,
+        type: "User",
+      }),
+    },
     201,
   );
 }
@@ -209,4 +270,10 @@ async function postAgentState(
   );
 }
 
-export { postAdminOrganization, postAdminUser, postAgent, postAgentState };
+export {
+  postAdminOrganization,
+  postAdminUser,
+  postAgent,
+  postAgentState,
+  postImpersonationToken,
+};

@@ -1,10 +1,12 @@
 // The Inbox's retention (../inbox-domain.md, "retention/prune"): a thread goes 5 months (152 days)
-// after its last update, read or not, as on GitHub, and so does a slot with nothing due. A deliver
+// after its last update, read or not, as on GitHub, and so does a slot with nothing due and an
+// involvement snapshot. A deliver
 // arms the mark at the earliest anything it touched could expire; the prune deletes one page of
 // threads and one of slots, then re-arms at once when a page was full, else when the oldest left
 // expires. Pure SQL, no subrequest, no await.
 import type * as Queue from "@githost/lib/queue";
 import type * as Ctx from "../inbox-context.ts";
+import * as InvolvedSql from "../involved/involved-sql.ts";
 import { SUCCESSOR, armMark, takeMark } from "../inbox-marks.ts";
 import * as SlotsSql from "../slots/slots-sql.ts";
 import * as ThreadsSql from "../threads/threads-sql.ts";
@@ -47,7 +49,10 @@ function arm(context: Ctx.Context, t: number): void {
   );
 }
 
-/** retention/prune: one page of threads and one of idle slots past KEEP_MS, then the next mark. */
+/**
+ * retention/prune: one page each of threads, idle slots and involvement snapshots past KEEP_MS,
+ * then the next mark.
+ */
 function prune(
   access: Queue.ReceiveAccess<Ctx.Context>,
   message: PruneMessage,
@@ -67,10 +72,13 @@ function prune(
     const before = now - KEEP_MS;
     const threads = ThreadsSql.prune(sql, before, PRUNE_PAGE);
     const slots = SlotsSql.prune(sql, before, PRUNE_PAGE);
-    const full = threads === PRUNE_PAGE || slots === PRUNE_PAGE;
+    const involved = InvolvedSql.prune(sql, before, PRUNE_PAGE);
+    const full =
+      threads === PRUNE_PAGE || slots === PRUNE_PAGE || involved === PRUNE_PAGE;
     const oldest = Math.min(
       ThreadsSql.oldest(sql) ?? Infinity,
       SlotsSql.oldestIdle(sql) ?? Infinity,
+      InvolvedSql.oldest(sql) ?? Infinity,
     );
     const next = full ? now : oldest === Infinity ? null : oldest + KEEP_MS;
     if (next !== null)

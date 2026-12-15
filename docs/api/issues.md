@@ -504,7 +504,8 @@ that pushed, or `githost` when several did between two passes:
 
 Mentions are a database issue's: a bare `@name` in a repository whose owner has an agent of that
 name is that agent, `@owner/name` names the agent, a person already told for another reason keeps
-it, and at most 10 teams are told per issue a pass.
+it, and at most 10 teams are told per issue a pass. A mention in a new comment file written through
+githost carries its commenter's judged `reach` choice, as a database comment's does.
 A confirmer is whoever assigned that assignee (`assigned_by`), else whoever filed the issue (the
 pusher of the commit that added it), else the parent's first assignee, else no one; never the
 assignee themselves, and each confirmer is told once. Reopening before the notice settles tells no
@@ -552,8 +553,12 @@ subrequests at most).
   `GET …/conversations?similar=<title>` answers `{similar}` for a title being typed, before
   anything is filed (the New issue form's hint): the same rows, `{path, title, state, project}`, in
   the same one read, for anyone who can read the repository.
-- `POST …/conversations/<subject>/entries` with `{markdown}` comments: the file
+- `POST …/conversations/<subject>/entries` with `{markdown, reach?}` comments: the file
   `issues/<slug>/<yyyy-mm-dd>-<login>.md`, plain Markdown, with the message `Comment on <title>`.
+  `reach` is how each agent it mentions hears it, judged as for a database comment (pulls.md,
+  "Reaching an agent from a comment"). Each `now` that stands adds a `Reach-Now: <login>` trailer to
+  the commit, and githost keeps the choices with the comment's id, so the record pass tells notify
+  of them. Entries carry `reach: [{agent, act: "now"}]` when it asked an agent to look now.
   A second comment the same day, or two at once, takes the next name (`-2`): both land. 201
   `{entry, commit}`: the comment's path (a database comment's id).
 - `PATCH …/conversations/<subject>/entries/<entry>` with `{markdown}` edits a comment, and
