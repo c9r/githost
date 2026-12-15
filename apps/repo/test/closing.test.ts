@@ -37,6 +37,10 @@ const B = "b".repeat(40);
 const C = "c".repeat(40);
 const D = "d".repeat(40);
 
+const fail = (): never => {
+  throw new Error("missing");
+};
+
 const sig = { name: "Octo", email: "octo@example.com", at: T0 };
 const commitOf = (oid: string, message: string): CodeEngineCommit => ({
   oid,
@@ -60,9 +64,25 @@ const chain = (commits: CodeEngineCommit[]): CodeEngineCommit[] =>
     return { ...c, parents: parent === undefined ? [] : [parent] };
   });
 
+/** Every commit `from` reaches in `commits`, itself included. */
+function reach(
+  commits: ReadonlyMap<string, CodeEngineCommit>,
+  from: readonly string[],
+): Set<string> {
+  const seen = new Set<string>();
+  const todo = [...from];
+  for (let oid = todo.pop(); oid !== undefined; oid = todo.pop()) {
+    if (seen.has(oid)) continue;
+    seen.add(oid);
+    todo.push(...(commits.get(oid)?.parents ?? []));
+  }
+  return seen;
+}
+
 /**
- * An engine whose `log` walks `commits` (one line, newest first) from the newest of `start`, at most
- * `limit`, recording each call's params; `during` runs inside the read, before it answers.
+ * An engine whose `log` walks `commits` as git does: what `start` reaches and `hide` doesn't, in
+ * the list's order (newest first; their times are equal), at most `limit`, recording each call's
+ * params. `during` runs inside the read and may answer instead.
  */
 function withLog(
   access: Repo.ContextAccess,
@@ -80,13 +100,14 @@ function withLog(
       const instead = during?.(calls.length);
       if (instead !== undefined)
         return Promise.resolve(instead as Engine.Answer<T>);
-      const at = p.start
-        .map((oid) => commits.findIndex((c) => c.oid === oid))
-        .filter((i) => i >= 0);
-      const from = at.length === 0 ? commits.length : Math.min(...at);
+      const byOid = new Map(commits.map((c) => [c.oid, c]));
+      const hidden = reach(byOid, p.hide);
+      const shown = reach(byOid, p.start);
       return Promise.resolve({
         ok: true,
-        value: commits.slice(from, from + p.limit),
+        value: commits
+          .filter((c) => shown.has(c.oid) && !hidden.has(c.oid))
+          .slice(0, p.limit),
       } as Engine.Answer<T>);
     },
   };
@@ -469,5 +490,92 @@ describe("closes #n", () => {
     expect(out.steps).toEqual([100, 150]);
     expect(out.last.every((s) => s === "open")).toBe(true);
     expect(calls).toHaveLength(2);
+  });
+
+  it("walks every branch a merge brings, past the starts one page takes, and the old tip's side never", async () => {
+    const calls: LogParams[] = [];
+    const out = await withCollab(async (plain) => {
+      const branches = 400;
+      const numbers = Array.from({ length: branches }, (_, i) =>
+        issue(plain, "Branch " + String(i)),
+      );
+      const tips = numbers.map((n, i) =>
+        commitOf((i + 1).toString(16).padStart(40, "0"), "fixes #" + String(n)),
+      );
+      // The merge's first parent is the old tip, as a merge into main has it.
+      const merge = {
+        ...commitOf(D, "Merge the branches"),
+        parents: [A, ...tips.map((t) => t.oid)],
+      };
+      const access = withLog(
+        plain,
+        [merge, commitOf(A, "fixes #1"), ...tips],
+        calls,
+      );
+      move(access, PERSON, "refs/heads/main", ZERO, A);
+      move(access, PERSON, "refs/heads/main", A, D);
+      await drain(access);
+      return {
+        open: numbers.filter(
+          (n) => IssuesSql.selectRow(access.context.sql, n)?.state !== "closed",
+        ).length,
+        starts: calls.map((c) => c.start.length),
+        hidden: calls.every((c) => c.hide.length === 1 && c.hide[0] === A),
+      };
+    });
+    expect(out.open).toBe(0);
+    expect(Math.max(...out.starts)).toBeLessThanOrEqual(256);
+    expect(out.hidden).toBe(true);
+  });
+
+  it("doesn't close again an issue reopened since, when a later page reads its commit again", async () => {
+    const out = await withCollab(async (plain) => {
+      const n = issue(plain, "Flaky");
+      const commits = chain(
+        Array.from({ length: IssuesClosing.CLOSING_PAGE + 1 }, (_, i) =>
+          commitOf(
+            (i + 1).toString(16).padStart(40, "0"),
+            i === IssuesClosing.CLOSING_PAGE - 1
+              ? "fixes #" + String(n)
+              : "work",
+          ),
+        ),
+      );
+      const last = commits[IssuesClosing.CLOSING_PAGE - 1];
+      let access: Repo.ContextAccess = plain;
+      access = withLog(plain, commits, [], (call) => {
+        if (call !== 2 || last === undefined) return undefined;
+        // Reopened between the pages; commits with equal times bring its closer back.
+        IssuesOps.setState(
+          access,
+          acting(OWNER, "admin"),
+          IssuesSql.selectRow(access.context.sql, n) ?? fail(),
+          { state: "open" },
+          T0 + 5,
+        );
+        return { ok: true, value: [last] };
+      });
+      move(access, PERSON, "refs/heads/main", ZERO, A);
+      move(access, PERSON, "refs/heads/main", A, commits[0]?.oid ?? B);
+      await drain(access);
+      return IssuesSql.selectRow(access.context.sql, n)?.state;
+    });
+    expect(out).toBe("open");
+  });
+
+  it("drops a range the engine says it can't read, at once", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withLog(plain, [], [], () => ({
+        ok: false,
+        status: 404,
+        message: "not found",
+      }));
+      move(access, PERSON, "refs/heads/main", ZERO, A);
+      move(access, PERSON, "refs/heads/main", A, B);
+      await drain(access);
+      return access.context.sql.exec("SELECT id FROM issue_closing").toArray()
+        .length;
+    });
+    expect(out).toBe(0);
   });
 });
