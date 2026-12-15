@@ -4,6 +4,7 @@
 // - the call graph has no cycle, so a deploy from the leaves never names a missing Worker;
 // - every Durable Object class has exactly one defining Worker;
 // - every queue has exactly one consumer, and only the Workers QUEUES names send to it;
+// - every Worker's fetch goes out as the internet's does (global_fetch_strictly_public);
 // - the hooks Worker binds the Worker Loader exactly when the instance has hooks on.
 //
 // Node, not the Workers pool: it runs `cf build`.
@@ -66,6 +67,7 @@ interface Built {
   readonly name: string;
   readonly env: Readonly<Record<string, Binding>>;
   readonly exports: Readonly<Record<string, { readonly type: string }>>;
+  readonly compatibilityFlags: readonly string[];
   readonly limits: { readonly subrequests?: number; readonly cpuMs?: number };
   readonly triggers: readonly {
     readonly type: string;
@@ -80,6 +82,7 @@ interface RawBuilt {
   readonly name: string;
   readonly env: Readonly<Record<string, Binding>>;
   readonly exports?: Built["exports"] | undefined;
+  readonly compatibilityFlags?: Built["compatibilityFlags"] | undefined;
   readonly limits?: Built["limits"] | undefined;
   readonly triggers?: Built["triggers"] | undefined;
 }
@@ -113,6 +116,7 @@ function build(spec: WorkerSpec, mode: Mode, instance?: string): Built {
     name: parsed.name,
     env: parsed.env,
     exports: parsed.exports ?? {},
+    compatibilityFlags: parsed.compatibilityFlags ?? [],
     limits: parsed.limits ?? {},
     triggers: parsed.triggers ?? [],
   };
@@ -292,6 +296,10 @@ for (const c of CASES) {
             { type: "worker", cache: { enabled: true } },
             `${spec.role}'s ${e} is a cache-enabled entrypoint`,
           );
+        ok(
+          b.compatibilityFlags.includes("global_fetch_strictly_public"),
+          `${spec.role}: its fetch could reach the zone's other sites past Cloudflare's security settings`,
+        );
         deepStrictEqual(
           b.triggers.filter((t) => t.type === "fetch").map((t) => t.pattern),
           c.mode === "production"
