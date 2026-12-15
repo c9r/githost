@@ -2,12 +2,16 @@
 // objects staged into an empty repository, then committed in one transaction. Every route is the
 // repository's admins' (members:admin) on api's S(api, export), as the export's are.
 //
-// - start: the manifest checked (B-6), and the staging made. 0 subrequests.
+// - start: the manifest checked (B-6), and the staging made; an earlier restore's staging it
+//   replaces has its open uploads aborted. At most MAX_OPEN_UPLOADS subrequests.
 // - rows: a page staged with its ids rewritten (B-7); a `people` page resolves its logins here in
 //   one directory batch.
 // - objects: an upload started (one R2 call) or completed (one), or a whole object recorded; RepoService
-//   carries the bytes (B-8..B-10).
-// - commit: the bytes reserved at the payer (one Tenant call), then one transaction.
+//   carries the bytes (B-8..B-10). A restore holds at most MAX_OPEN_UPLOADS open.
+// - commit: the bytes reserved at the payer (one Tenant call), then one transaction, then the
+//   uploads never completed aborted (at most MAX_OPEN_UPLOADS).
+// - drop, and export/restore-expire: the staging goes, its open uploads aborted (at most
+//   MAX_OPEN_UPLOADS).
 import { JOB_ID } from "@githost/directory/read";
 import * as Acts from "../acts/acts.ts";
 import { HttpError } from "@githost/lib/http-error";
@@ -69,14 +73,17 @@ async function start(
   if (refused !== undefined) return invalid(409, refused);
   const id = crypto.randomUUID();
   const until = Date.now() + KEEP_MS;
-  context.storage.transactionSync(() => {
+  const replaced = context.storage.transactionSync(() => {
+    const open = RestoreSql.selectOpenUploads(context.sql, MAX_OPEN_UPLOADS);
     RestoreSql.insert(context.sql, id, m, until);
     QueueSql.enqueue<ExportActor.Message>(
       context.sql,
       { type: "export/restore-expire", id },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: until },
     );
+    return open;
   });
+  await abortOpen(context, replaced);
   return { id };
 }
 
@@ -167,17 +174,53 @@ async function stored(
   RestoreSql.insertObject(access.context.sql, k, bytes);
 }
 
-/** A multipart upload begun for `path` (B-9), owned by this restore. */
+/**
+ * The most multipart uploads one restore holds open at once. Whatever ends the restore aborts
+ * each one still open (abortOpen), one R2 call apiece, so the cap is what keeps that fixed.
+ */
+const MAX_OPEN_UPLOADS = 8;
+
+/** A multipart upload begun for `path` (B-9), owned by this restore until it completes or ends. */
 async function upload(
   access: Repo.ContextAccess,
   id: string,
   path: string,
 ): Promise<{ upload: string; partSize: number }> {
   const { key: k } = await key(access, id, path);
-  const r2 = await access.context.env.packs.createMultipartUpload(k);
+  const { context } = access;
+  if (
+    RestoreSql.selectOpenUploads(context.sql, MAX_OPEN_UPLOADS).length >=
+    MAX_OPEN_UPLOADS
+  )
+    return invalid(
+      409,
+      `a restore holds at most ${String(MAX_OPEN_UPLOADS)} uploads open: complete one first`,
+    );
+  const r2 = await context.env.packs.createMultipartUpload(k);
   const handle = crypto.randomUUID();
-  RestoreSql.insertUpload(access.context.sql, handle, r2.uploadId, k);
+  RestoreSql.insertUpload(context.sql, handle, r2.uploadId, k);
   return { upload: handle, partSize: PART };
+}
+
+/**
+ * Abort the uploads a restore's staging held open as it ends: dropped, expired, committed, or
+ * replaced by another restore's start. At most MAX_OPEN_UPLOADS R2 calls. One R2 refuses is
+ * already gone, or left to the bucket's abort rule (docs/selfhost/deploy.md), the backstop.
+ */
+async function abortOpen(
+  context: Repo.Context,
+  uploads: readonly { readonly r2Upload: string; readonly key: string }[],
+): Promise<void> {
+  for (const u of uploads)
+    await context.env.packs
+      .resumeMultipartUpload(u.key, u.r2Upload)
+      .abort()
+      .catch((error: unknown) => {
+        console.error(
+          "restore: abort failed:",
+          error instanceof Error ? error.message : String(error),
+        );
+      });
 }
 
 /** Where a part of this restore's upload `handle` goes; 404 for one it doesn't own (B-9). */
@@ -251,10 +294,12 @@ async function commit(
       message: held.message,
     });
   const now = Date.now();
-  return context.storage.transactionSync(() => {
+  const committed = context.storage.transactionSync(() => {
     // Another commit of the same restore got here first: it's done.
     if (RestoreSql.select(context.sql, id) === undefined)
       return noSuchRestore();
+    // Uploads never completed aren't the repository's: aborted once the staging is gone.
+    const open = RestoreSql.selectOpenUploads(context.sql, MAX_OPEN_UPLOADS);
     const n = RestoreSql.commit(
       context.storage,
       m,
@@ -287,30 +332,45 @@ async function commit(
     );
     // The packs it brought may supersede none, but collection's mark wasn't exported: arm it.
     CollectOps.rearm(context.sql, now);
-    return { rows: n };
+    return { rows: n, open };
   });
+  await abortOpen(context, committed.open);
+  return { rows: committed.rows };
 }
 
-/** Abandon restore `id`: its staging goes. Objects it stored stay until the repository's own go. */
+/**
+ * Abandon restore `id`: its staging goes, and its uploads still open are aborted. Objects it stored
+ * stay until the repository's own go.
+ */
 async function drop(access: Repo.ContextAccess, id: string): Promise<void> {
   await admin(access);
   const { context } = access;
-  context.storage.transactionSync(() => {
-    if (RestoreSql.select(context.sql, id) !== undefined)
-      RestoreSql.drop(context.sql);
+  const open = context.storage.transactionSync(() => {
+    if (RestoreSql.select(context.sql, id) === undefined) return [];
+    const uploads = RestoreSql.selectOpenUploads(context.sql, MAX_OPEN_UPLOADS);
+    RestoreSql.drop(context.sql);
+    return uploads;
   });
+  await abortOpen(context, open);
 }
 
-/** export/restore-expire: restore `id`'s staging goes if it's still open and its time is up. */
-function expire(context: Repo.Context, id: string): void {
-  context.storage.transactionSync(() => {
+/**
+ * export/restore-expire: restore `id`'s staging goes if it's still open and its time is up, and its
+ * uploads still open are aborted. Never throws.
+ */
+async function expire(context: Repo.Context, id: string): Promise<void> {
+  const open = context.storage.transactionSync(() => {
     const staged = RestoreSql.select(context.sql, id);
-    if (staged !== undefined && staged.until <= Date.now())
-      RestoreSql.drop(context.sql);
+    if (staged === undefined || staged.until > Date.now()) return [];
+    const uploads = RestoreSql.selectOpenUploads(context.sql, MAX_OPEN_UPLOADS);
+    RestoreSql.drop(context.sql);
+    return uploads;
   });
+  await abortOpen(context, open);
 }
 
 export {
+  MAX_OPEN_UPLOADS,
   PART,
   commit,
   complete,

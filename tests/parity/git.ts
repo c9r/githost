@@ -2545,7 +2545,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/artifacts.ts:227",
     check:
       "Artifact upload: only a job of the run's current attempt; name 1..255 without `\" : < > \\| * ? \\ /` or newlines (246-250); size 1..~4 GiB (251-252); retention 1..repo max (265-266); ≤500 per run (275-276); owner's storage plan reserve (452-461); part number 1..10000, part ≤64 MiB, upload id must match (774-781); summary ≤1 MiB (670); expired → 410 (518)",
-    system: "apps/repo/src/ci/ci-artifacts-ops.ts:82",
+    system: "apps/repo/src/ci/ci-artifacts-ops.ts:128",
     anchor: "function parseArtifactStart(body: unknown): Ci.ArtifactStart {",
     status: "same",
     how: "The runner's upload through api /api/runner/ci/dispatches/:id/jobs/:jobId/artifacts to RepoService (ci-artifacts-service.ts), with main's checks at the Repo (ci-artifacts-ops.ts): only a job of the dispatch's run's current attempt (writableLogJob, 409); the name 1..255 without the forbidden characters, the size 1..MAX_ARTIFACT and the retention 1 or more, capped at the repository's (400); at most 500 a run (409); the owner's storage plan reserved first (403); a part numbered 1..10000 (400), at most ARTIFACT_PART (413 before any call, at api and at RepoService), its upload id the artifact's own (403); a step summary at most 1 MiB (413, PUT …/jobs/:jobId/summary); an expired artifact's ZIP 410.",
@@ -2557,7 +2557,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/cache.ts:847",
     check:
       "Caches: reads actions:read, delete actions:write, usage-policy settings:write; job of a running run only (124); reads only own ref, PR base and default branch (133-137, 210-211: cache-poisoning guard); keys 1..10 of ≤512 chars, version 64-hex (157-159, 242-247); storage plan reserve (476-482); repo limit ≤10 GiB (54, 528); part ≤64 MiB, upload id and reserved parts (767-773)",
-    system: "apps/repo/src/ci/ci-caches-ops.ts:50",
+    system: "apps/repo/src/ci/ci-caches-ops.ts:93",
     anchor: "function scopes(",
     status: "same",
     how: "The Repo decides every cache call: reads (GET /ci/caches, usage, policy) ask allows(actions:read), deletes can(actions:write), the policy's PUT can(settings:write) (apps/repo/src/ci/ci-http.ts). The runner's door takes only its dispatch's live claims, for a job of that dispatch whose run is its current attempt and not completed (scopes, 409 otherwise); a job writes only its dispatch's ref and reads that ref, then the pull's base, then the default branch, so one branch can't poison another's cache. keys 1..10 of ≤512 characters with no commas, version 64 hex digits; the plan's cache-entry reserve (G-522); the repository's cap ≤10 GiB (G-523); a part ≤64 MiB (RepoService, before any call), only under the upload id recorded and within the parts reserved (413). apps/repo/test/ci-dispatch.test.ts (the dependency cache), apps/api/test/routes.test.ts",
@@ -3275,7 +3275,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/artifacts.ts:455",
     check:
       "An artifact upload is refused before anything is reserved when the owner's storage plan has no room for its declared size (PlansCi.uploadRefusal).",
-    system: "apps/repo/src/ci/ci-artifacts-ops.ts:144",
+    system: "apps/repo/src/ci/ci-artifacts-ops.ts:190",
     anchor: "const held = await context.ports.tenant.reserve(repo.tenantId, {",
     status: "same",
     how: "startArtifact asks the payer's Tenant to reserve the declared size (use: artifact) after the body's own checks and before any row is written; no room is 403 over-limit, and nothing is reserved here. The reservation settles at the artifact's size when its upload completes.",
@@ -3287,7 +3287,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/artifacts.ts:251",
     check:
       "An artifact is 1 byte to MAX_ARTIFACT (4 GiB less a part); any other declared size is refused with 400.",
-    system: "apps/repo/src/ci/ci-artifacts-ops.ts:100",
+    system: "apps/repo/src/ci/ci-artifacts-ops.ts:146",
     anchor: "size > MAX_ARTIFACT",
     status: "same",
     how: "parseArtifactStart: a declared size that isn't a whole number from 1 to MAX_ARTIFACT (4 GiB less ARTIFACT_PART) is 400, before the reserve. The completion checks R2's stored size against it (400, the artifact failed).",
@@ -3299,7 +3299,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/artifacts.ts:275",
     check:
       "A run attempt holds at most MAX_RUN_ARTIFACTS (500) artifacts; the next is refused with 409.",
-    system: "apps/repo/src/ci/ci-artifacts-ops.ts:160",
+    system: "apps/repo/src/ci/ci-artifacts-ops.ts:206",
     anchor:
       "if (ArtifactsSql.countRunArtifacts(context.sql, runId) >= MAX_RUN_ARTIFACTS)",
     status: "same",
@@ -3324,7 +3324,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/cache.ts:476",
     check:
       "A cache reservation is refused when the owner's storage plan has no room for its declared size (PlansCi.uploadRefusal).",
-    system: "apps/repo/src/ci/ci-caches-ops.ts:173",
+    system: "apps/repo/src/ci/ci-caches-ops.ts:218",
     anchor: "const held = await context.ports.tenant.reserve(repo.tenantId, {",
     status: "same",
     how: "reserve asks the owner's Tenant for a cache-entry reservation of the declared size before any byte is sent; a refusal is 403 over-limit with the plan's message, and the hold is settled to the size that lands, or released when the upload fails, is aborted, or is refused by the cap. apps/repo/test/ci-dispatch.test.ts",
@@ -3336,7 +3336,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/cache.ts:452",
     check:
       "A repository's caches total at most its usage policy's cap, else MAX_CACHE_BYTES (10 GiB); the oldest entries are evicted to stay within it.",
-    system: "apps/repo/src/ci/ci-caches-ops.ts:197",
+    system: "apps/repo/src/ci/ci-caches-ops.ts:242",
     anchor: "for (const c of CiCachesSql.selectLru(sql, EVICT_BATCH)) {",
     status: "same",
     how: "The repository's cap is its usage policy (PUT /ci/caches/policy, GitHub's PATCH actions/cache/usage-policy; 1 byte to 10 GiB), else MAX_CACHE_BYTES (10 GiB). A reservation counts ready entries and live uploads; past the cap the least recently used ready entries are evicted (their bytes settled back, their R2 deletes queued), at most EVICT_BATCH a call, else 413. apps/repo/test/ci-dispatch.test.ts",
@@ -6173,7 +6173,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:1791",
     check:
       "A repository's purge sweeps its imports' objects under tmp/imports/<key>/, so a half-uploaded import goes with the repository.",
-    system: "apps/repo/src/imports/imports-ops.ts:458",
+    system: "apps/repo/src/imports/imports-ops.ts:466",
     anchor: "async function purgeAll(context: Repo.Context): Promise<void> {",
     status: "same",
     how: "",

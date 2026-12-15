@@ -18,6 +18,8 @@
 // refused. The parts an upload may send are the reservation's size in CACHE_PART parts; complete
 // checks the size that arrived.
 import { HttpError } from "@githost/lib/http-error";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import * as ReleasesActor from "../releases/releases-actor.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
@@ -35,6 +37,49 @@ const MAX_CACHE_BYTES = 10 * 2 ** 30;
 const EVICT_BATCH = 1000;
 /** An upload not completed in this long no longer holds its space. */
 const STALE_UPLOAD_MS = 6 * 3600_000;
+
+/** A cache entry's upload, checked once it no longer holds its space (receiveAbandon). */
+interface AbandonCacheMessage {
+  readonly type: "ci/abandon-cache";
+  readonly cacheId: number;
+}
+
+/**
+ * ci/abandon-cache's receiver: an entry still uploading STALE_UPLOAD_MS after its reservation is
+ * failed and its hold released, as the runner's own abort does, and its R2 upload aborted. One R2
+ * call; never throws (an abort R2 refuses is already gone, or the bucket's abort rule's).
+ */
+async function receiveAbandon(
+  context: Repo.Context,
+  message: AbandonCacheMessage,
+  now: number,
+): Promise<void> {
+  const open = context.storage.transactionSync(() => {
+    const c = CiCachesSql.select(context.sql, message.cacheId);
+    if (c === undefined || c.status !== "uploading") return undefined;
+    CiCachesSql.setStatus(context.sql, c.id, "failed");
+    ReleasesActor.enqueueSettle(
+      context,
+      "cache:" + String(c.id),
+      0,
+      c.reservationId ?? undefined,
+      now,
+    );
+    return c.uploadId === null
+      ? undefined
+      : { key: cacheKey(context.entity.repoId, c.id), uploadId: c.uploadId };
+  });
+  if (open === undefined) return;
+  await context.env.packs
+    .resumeMultipartUpload(open.key, open.uploadId)
+    .abort()
+    .catch((error: unknown) => {
+      console.error(
+        "ci/abandon-cache: abort failed:",
+        error instanceof Error ? error.message : String(error),
+      );
+    });
+}
 
 const fail = (status: number, message: string, type = "validation"): never => {
   throw new HttpError({ status, type, message });
@@ -218,6 +263,14 @@ async function reserve(
         jobId,
         reservationId: held.reservationId,
         now,
+      });
+      const abandon: AbandonCacheMessage = {
+        type: "ci/abandon-cache",
+        cacheId: id,
+      };
+      QueueSql.enqueue(sql, abandon, {
+        priority: Queue.PRIORITY_BACKGROUND,
+        scheduled: now + STALE_UPLOAD_MS,
       });
       return {
         cacheId: id,
@@ -503,9 +556,12 @@ function policy(context: Repo.Context, set: unknown): Ci.CachePolicy {
   return { maxBytes: capOf(context) };
 }
 
+export type { AbandonCacheMessage };
 export {
   CACHE_PART,
   MAX_CACHE_BYTES,
+  STALE_UPLOAD_MS,
+  receiveAbandon,
   abort,
   cacheKey,
   complete,

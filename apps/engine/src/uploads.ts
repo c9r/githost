@@ -3,7 +3,7 @@
 // start and the end; the Domain's alarm aborts what's still open past its deadline, so an upload
 // whose Container died mid-way (killed, out of memory, its machine gone) is aborted all the same.
 // The gateway's repo/uploads.ts, for the engine's own uploads. The bucket's abort rule
-// (scripts/selfhost.ts LIFECYCLE) stays the backstop for a Domain that never wakes again.
+// (scripts/selfhost-system.ts) stays the backstop for a Domain that never wakes again.
 //
 // The table is the Domain's only SQL. Its storage otherwise is a few kv values with no schema, so
 // it's made where it's used rather than by a migration framework this Domain doesn't have.

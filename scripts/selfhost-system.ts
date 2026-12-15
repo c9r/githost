@@ -242,8 +242,8 @@ if (packsName !== undefined) {
   const bucket = rn(packsName);
   const day = 86400;
   const want: LifecycleRule[] = [
-    // Temporary fetch packs, archives and import uploads (apps/engine/src/packstore.ts, egress.ts)
-    // a failed response or an abandoned import left behind.
+    // Archives the engine builds (apps/engine/src/packstore.ts), a cache it rebuilds, and an import's
+    // object whose delete failed. A fetch's pack is streamed and never stored here.
     expire("expire-fetch-tmp", "tmp/", 1 * day),
     // CI's logs, logs ZIPs, artifacts and caches (`ci/<repo>/…`) past the longest retention a
     // repository may set (MAX_RETENTION_DAYS, 90) that a missed sweep left behind. A cache entry
@@ -264,8 +264,9 @@ if (packsName !== undefined) {
             bucket,
           ])
         ).rules ?? []);
-  // Imports, restores, release assets, artifacts and caches upload in parts, and an upload a
-  // killed client never finished is cleaned up only by that abort rule. Put one back if it's gone.
+  // Imports, restores, artifacts, caches and the engine upload in parts. Each upload's owner aborts
+  // it once it fails or is abandoned (docs/selfhost/deploy.md); this rule is the backstop for an
+  // abort R2 refused. Put one back if it's gone.
   if (!rules.some((r) => r.abortMultipartUploadsTransition !== undefined))
     want.push(abortMultipart("abort-multipart", 7 * day));
   const same = (x: LifecycleRule, y: LifecycleRule) =>

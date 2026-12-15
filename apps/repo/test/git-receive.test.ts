@@ -2925,6 +2925,17 @@ describe("RepoService /imports", () => {
     expect(
       await sql(r.repoId, (s) => s.exec("SELECT * FROM imports").toArray()),
     ).toEqual([]);
+    // Its owner past RepoService's delete: a queued delete that retries, should that one fail.
+    expect(
+      await sql(r.repoId, (s): unknown[] =>
+        s
+          .exec<{ keys: string }>(
+            "SELECT json_extract(payload, '$.keys') AS keys FROM actor_queue WHERE type = 'releases/delete-objects'",
+          )
+          .toArray()
+          .map((m): unknown => JSON.parse(m.keys)),
+      ),
+    ).toContainEqual([`tmp/imports/r${String(r.repoId)}/${id}`]);
   });
 
   it("asks the engine for a push's checks and holds a protected branch's rules", async () => {

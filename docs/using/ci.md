@@ -309,11 +309,11 @@ sets less). Saving reserves its size first: the least recently used entries are 
 room, or the save is refused if it can't fit. Entries are listed and deleted through the API
 ([Caches](../api/ci.md#caches)).
 
-**Unfinished uploads.** An entry is written as an R2 multipart upload. One the runner never
-completes or aborts (a runner killed mid-save) stops holding cache space after 6 hours. Its
-uploaded parts are removed by R2 itself: every bucket starts with a lifecycle rule that aborts
-incomplete multipart uploads 7 days after they start. githost relies on that rule and has no
-sweep of its own, so keep it on the production bucket ([Deploying](../selfhost/deploy.md)).
+**Unfinished uploads.** An entry, like an artifact, is written as an R2 multipart upload. One the
+runner never completes or aborts (a runner killed mid-save) is failed 6 hours after it started,
+once the job's claims that could finish it are dead: it stops holding cache space, and its upload
+is aborted, so its parts go too. The bucket's lifecycle rule for incomplete multipart uploads stays
+as the backstop for an abort R2 refused ([Deploying](../selfhost/deploy.md)).
 
 ### Expressions
 
