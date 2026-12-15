@@ -474,8 +474,8 @@ function sessionRoutes(
       return json(
         JSON.stringify({
           from: 0,
-          text: '{"type":"note"}\n{"type":',
-          next: 24,
+          text: '{"type":"summary","summary":"Read the issue."}\n{"type":',
+          next: 55,
           final: false,
         }),
       );

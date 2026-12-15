@@ -2301,6 +2301,9 @@ void describe("server rendering", () => {
     ] as const) {
       const waiting = await (await get(path)).text();
       assert.match(waiting, new RegExp(word));
+      // s3's page was cut mid-line: its whole first line shows, and the cut one waits for the tail.
+      if (path.endsWith("/s3"))
+        assert.match(waiting, /Summary: Read the issue\./);
     }
     // The tail: a chunk of the transcript, and the session's state with the agent's acts.
     const chunk = (await (
@@ -2318,7 +2321,13 @@ void describe("server rendering", () => {
       await (
         await get("/-/read/transcript?agent=ada/builder-1&session=s3&from=0")
       ).json(),
-      { from: 0, text: '{"type":"note"}\n', next: 16, final: false, end: 16 },
+      {
+        from: 0,
+        text: '{"type":"summary","summary":"Read the issue."}\n',
+        next: 47,
+        final: false,
+        end: 47,
+      },
     );
     const tick = (await (
       await get("/-/read/session?agent=ada/builder-1&session=s2")
