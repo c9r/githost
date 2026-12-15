@@ -12,6 +12,7 @@
  */
 import type { IssueEvent } from "../../lib/collab";
 import { kindOf, ms } from "../../lib/collab";
+import { titleOf } from "../../lib/board-order";
 import { commitPath, issuePath, pullPath } from "../../lib/format";
 import Icon from "../Icon.astro";
 import type { IconName } from "../icons";
@@ -33,6 +34,8 @@ const KINDS: Record<string, IconName | null> = {
   labeled: "tag", unlabeled: "tag", assigned: "person", unassigned: "person", closed: "issue-closed", reopened: "issue-reopened",
   renamed: "pencil", milestoned: "milestone", demilestoned: "milestone", review_requested: "eye", review_request_removed: "eye",
   merged: "git-merge", referenced: "git-commit", "cross-referenced": "comment", head_ref_force_pushed: "git-commit", locked: "lock", unlocked: "unlock", ready_for_review: "eye", convert_to_draft: "git-pull-request-draft",
+  // An issue file's board: moved between columns, reordered within one (a run of them is one row).
+  moved: "table", reordered: "table",
   added_to_merge_queue: "git-merge", removed_from_merge_queue: "git-merge", auto_merge_disabled: "git-merge", auto_merge_refused: "git-merge",
   // The opening, a review and a comment are entries of their own (lib/entries.ts leaves these out).
   opened: null, submitted: null, created: null,
@@ -69,6 +72,15 @@ const srcRef = !src ? "" : here ? `#${src.number}` : `${src.repository.full_name
 // Retiring an agent hands its open work back to its creator (docs/api/accounts.md): those events
 // carry `handed_from`, and say so rather than read as the retirer assigning themselves.
 const from = e.handed_from;
+// A board move, a reorder, or a run of them (lib/entries.ts fileEntries), in words: columns by
+// their titles. Moved several times and back where it started says so.
+const col = (c: string | null | undefined) => (c ? titleOf(c) : "no column");
+const run = e.run ?? (ev === "moved" ? { from: e.from ?? null, to: e.to ?? null, moves: 1, reordered: false } : { from: null, to: null, moves: 0, reordered: true });
+const boardLine =
+  run.moves === 0 ? (run.reordered ? "reordered this on the board" : "")
+  : run.moves === 1 ? `moved this from ${col(run.from)} to ${col(run.to)}${run.reordered ? ", and reordered it" : ""}`
+  : run.from === run.to ? `moved this ${run.moves} times, back to ${col(run.to)}`
+  : `moved this ${run.moves} times, from ${col(run.from)} to ${col(run.to)}`;
 const self = (u: { login: string } | undefined) => u !== undefined && e.actor !== null && u.login === e.actor.login;
 const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_request ? (src.pull_request.merged_at ? "git-merge" : src.state === "closed" ? "git-pull-request-closed" : "git-pull-request") : "issue-opened") : ev === "closed" && e.state_reason === "not_planned" ? "skip" : (listed ? (KINDS[ev] ?? undefined) : "dot-fill");
 ---
@@ -85,6 +97,7 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
       {ev === "cross-referenced" && src && <>mentioned this in {src.pull_request ? "pull request" : "issue"} <a href={srcHref}><span class="ev-ref-title">{src.title}</span> <span class="muted">{srcRef}</span></a></>}
       {ev === "referenced" && <>referenced this{e.commit_id && <> in commit <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</>}
       {ev === "reopened" && <>reopened this</>}
+      {(ev === "moved" || ev === "reordered") && <>{boardLine}</>}
       {ev === "renamed" && <>changed the title from <del>{e.rename?.from}</del>{e.rename?.to && <> to <ins>{e.rename.to}</ins></>}</>}
       {ev === "milestoned" && <>added this to the <strong>{msTitle}</strong> milestone</>}
       {ev === "demilestoned" && <>removed this from the <strong>{msTitle}</strong> milestone</>}

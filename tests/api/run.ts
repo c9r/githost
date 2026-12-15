@@ -53,7 +53,6 @@ import {
 import { defaultOrder } from "./order.ts";
 import type { AddressInfo } from "node:net";
 import type { IncomingHttpHeaders } from "node:http";
-import { serveSlot } from "../../scripts/serve-slots.ts";
 
 // The API shapes this file reads (only the fields it reads), named where `ok<…>` / `call<…>` take them.
 interface Pull {
@@ -286,6 +285,7 @@ const PARTS = [
   "search",
   "delegation",
   "provenance",
+  "archive",
   "conversation",
   "retire",
   "record",
@@ -554,7 +554,6 @@ async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
   // The fake runner leaves most dispatches without a completed run, so one repository passes 20 in
   // flight; CI's limit on that is apps/gateway/test/ci-inflight.test.ts's to check, not this run's.
-  await serveSlot();
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
     env: {
@@ -2577,6 +2576,8 @@ async function main() {
   if (part("delegation")) await (await import("./delegation.ts")).run(helpers);
   // Provenance: who pushed, for whom, and why (tests/api/provenance.ts).
   if (part("provenance")) await (await import("./provenance.ts")).run(helpers);
+  // Kept tips: what a force push or a deletion replaced, restorable (tests/api/archive.ts).
+  if (part("archive")) await (await import("./archive.ts")).run(helpers);
   // The conversation: @org/team mentions and GitHub-shaped comment webhooks (tests/api/conversation.ts).
   if (part("conversation"))
     await (await import("./conversation.ts")).run(helpers);

@@ -1,11 +1,19 @@
 ---
 // Someone signed in with a provider but may not join this instance (its join policy, an
 // unverified email, or an email another account already signs in with). Nothing was created.
+// The page renders from its query, so it never shows to someone signed in: a Back button or a
+// return path that lands here after signing in goes home instead.
 import AuthSheet from "../../components/AuthSheet.astro";
 import Button from "../../components/Button.astro";
 import { shownAs } from "../../lib/signin";
 
+if (Astro.locals.session !== null) {
+  const signedIn = await Astro.locals.api.me().then(() => true, () => false);
+  if (signedIn) return Astro.redirect("/", 303);
+}
 const reason = Astro.url.searchParams.get("reason") ?? "";
+const PROVIDER_NAMES: Record<string, string> = { github: "GitHub", google: "Google" };
+const via = PROVIDER_NAMES[Astro.url.searchParams.get("provider") ?? ""] ?? "this provider";
 const as = shownAs(Astro.url.searchParams.get("as"));
 const REASONS: Record<string, { title: string; body: string }> = {
   invite: {
@@ -26,10 +34,17 @@ const REASONS: Record<string, { title: string; body: string }> = {
   },
 };
 const r = REASONS[reason] ?? { title: "You can't join this instance", body: "Its administrator decides who may join. Ask them for access." };
+// Joining is what was refused; someone who already has an account here only needs to connect it.
+const existing = reason !== "email_in_use";
 Astro.response.status = 403;
 ---
 <AuthSheet title={r.title}>
   <p>{r.body}</p>
+  {existing && (
+    <p>
+      <strong>Already have an account here?</strong> {via} isn't connected to it yet. Ask an administrator for a sign-in link: open it, continue with {via}, and it's connected. Or sign in the way you did before (with a token, if you were given one) and connect {via} under Settings → Sign-in methods.
+    </p>
+  )}
   <p class="auth-note">No account was created, and githost kept nothing from your provider.</p>
   <Button href="/signin" size="lg" block>Back to sign in</Button>
 </AuthSheet>

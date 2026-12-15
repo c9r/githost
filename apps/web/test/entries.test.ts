@@ -1,7 +1,7 @@
 // A conversation's timeline (lib/entries.ts): what each loader leaves out, and time order.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { issueEntries, pullEntries } from "../src/lib/entries.ts";
+import { fileEntries, issueEntries, pullEntries } from "../src/lib/entries.ts";
 // Plain fixtures with the fields the loaders read: the app's types come with its Workers-typed API.
 const at = (m: number) => new Date(Date.UTC(2026, 11, 14, 9, m)).toISOString();
 const ev = (
@@ -75,4 +75,73 @@ void test("before its merge, a pull request's closing is an entry", () => {
     merged: false,
   });
   assert.equal(got.length, 1);
+});
+
+void test("an issue file's board moves by one person run together into one row; a comment or another person breaks the run", () => {
+  const at = (min: number) =>
+    new Date(Date.UTC(2026, 11, 14, 10, min)).toISOString();
+  const ev = (
+    event: string,
+    who: string,
+    min: number,
+    from?: string,
+    to?: string,
+  ) => ({
+    event,
+    commit_id: null,
+    created_at: at(min),
+    actor: { login: who },
+    from,
+    to,
+  });
+  const out = fileEntries(
+    [{ at: at(20), id: "c1" }],
+    [
+      ev("moved", "ines", 0, "next", "doing"),
+      ev("reordered", "ines", 2, "3", "1"),
+      ev("moved", "ines", 4, "doing", "review"),
+      ev("moved", "rhea", 5, "review", "doing"),
+      ev("moved", "ines", 30, "doing", "done"),
+      ev("assigned", "ines", 31),
+    ],
+  );
+  assert.deepEqual(
+    out.map((x) =>
+      x.k === "event"
+        ? [x.e.event, x.e.actor.login, x.e.run ?? null]
+        : ["comment"],
+    ),
+    [
+      [
+        "moved",
+        "ines",
+        { from: "next", to: "review", moves: 2, reordered: true },
+      ],
+      ["moved", "rhea", null],
+      ["comment"],
+      ["moved", "ines", null],
+      ["assigned", "ines", null],
+    ],
+  );
+  // Far apart, the same person's moves stay rows of their own.
+  const apart = fileEntries(
+    [],
+    [
+      ev("moved", "ines", 0, "next", "doing"),
+      ev("moved", "ines", 15, "doing", "review"),
+    ],
+  );
+  assert.equal(apart.length, 2);
+  // A reorder alone stays a reorder.
+  const r = fileEntries(
+    [],
+    [
+      ev("reordered", "ines", 0, "3", "1"),
+      ev("reordered", "ines", 1, "1", "0"),
+    ],
+  );
+  assert.deepEqual(
+    r.map((x) => (x.k === "event" ? x.e.run : null)),
+    [{ from: null, to: null, moves: 0, reordered: true }],
+  );
 });

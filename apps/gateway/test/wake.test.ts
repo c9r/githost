@@ -14,7 +14,8 @@ import { describe, expect, it } from "vitest";
 import type { RepoRef } from "../src/events/emit";
 import type { Delivery, Inbox } from "../src/events/inbox";
 import { inboxStub } from "../src/events/notify";
-import { retainBy } from "../src/retention";
+import { RETRY_FIRST_MS, retainBy } from "../src/retention";
+import { patchEnv } from "./interleave";
 import { deliverSlot, fireSlot, SETTLE, slotKey } from "../src/events/slots";
 import {
   checkWake,
@@ -347,5 +348,36 @@ describe("the Inbox's wake, end to end in the DO", () => {
     expect(wakeAuthors({ actor: undefined, change: { by: [] } })).toEqual([
       undefined,
     ]);
+  });
+});
+
+describe("a wake whose send fails on a request path", () => {
+  it("leaves the wake pass due and the alarm armed, so it is said again", async () => {
+    const { login, stub, run } = inbox();
+    await stub.deliver(mention(login, 1, "ana", 1, Date.now()));
+    // A take that never acknowledges: the session stops holding a line.
+    expect((await stub.take(login, 0)).delivery).not.toBeNull();
+    const t = Date.now();
+    await runInDurableObject(stub, async (inst: Inbox, state) => {
+      state.storage.sql.exec("DELETE FROM _retention WHERE pass = 'wake'");
+      await state.storage.deleteAlarm();
+      patchEnv(inst, {
+        WakeQueue: {
+          send: () => Promise.reject(new Error("queue unavailable")),
+        },
+      });
+      await expect(inst.asleep()).rejects.toThrow("queue unavailable");
+    });
+    await run(async (sql, storage) => {
+      expect(sent(sql)).toBeUndefined();
+      const due = sql
+        .exec<{ due: number }>("SELECT due FROM _retention WHERE pass = 'wake'")
+        .toArray()[0]?.due;
+      expect(due).toBeDefined();
+      expect(due).toBeLessThanOrEqual(t + RETRY_FIRST_MS + 5_000);
+      const alarm = await storage.getAlarm();
+      expect(alarm).not.toBeNull();
+      expect(alarm).toBeLessThanOrEqual(due ?? 0);
+    });
   });
 });

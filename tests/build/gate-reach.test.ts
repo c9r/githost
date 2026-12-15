@@ -50,6 +50,17 @@ void test("a suite's own tests reach only it", () => {
   );
 });
 
+void test("the brand kit reaches its own test; the icons it serves reach the web UI's suites too", () => {
+  assert.deepEqual(sorted(reached(["brand/mark/g-critter.ts"])), ["brand"]);
+  assert.deepEqual(sorted(reached(["apps/web/public/favicon.svg"])), [
+    "brand",
+    "signin",
+    "ui",
+    "unit",
+    "web",
+  ]);
+});
+
 void test("files add up", () => {
   assert.deepEqual(
     sorted(reached(["plugins/githost/src/x.ts", "tests/gh/run.ts"])),

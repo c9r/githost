@@ -23,6 +23,8 @@ import {
 import { createAccount, createRepo } from "./accounts/create";
 import { SYSTEM } from "./repo";
 import { credential } from "./auth/credentials";
+import { refuseOutsideSeal } from "./auth/claims-auth";
+import { HttpError } from "./util/http-error";
 import { api } from "./api";
 import {
   advertiseAlso,
@@ -571,6 +573,14 @@ export { BINDINGS };
 const handler = {
   // Every request gets its own subrequest budget; every binding it uses counts against it.
   async fetch(req, rawEnv, ctx): Promise<Response> {
+    // A claims seal is minted inside, for a Domain; one presented from outside is refused before
+    // anything reads the request (auth/claims-auth.ts). UiApi's page loads come through here too.
+    try {
+      refuseOutsideSeal(req);
+    } catch (e) {
+      if (e instanceof HttpError) return ghError(e.status, e.message);
+      throw e;
+    }
     const path = new URL(req.url).pathname;
     // The JSON API and the UI are bounded by construction (cross-repository views are one
     // Registry call), so they enforce in every mode; git and /internal follow SUBREQUEST_BUDGET.
@@ -601,15 +611,17 @@ const handler = {
       if (isNamed(e, "BodyTooLarge"))
         return new Response(`${e.message}\n`, { status: 502 });
       // A store's refusal is returned as a value; one a method forgot to catch still answers its own status.
-      if (isNamed(e, "StoreError")) {
+      if (isNamed(e, "StoreError") || isNamed(e, "NotFound")) {
         const status = statusOf(e);
-        if (status !== undefined) return ghError(status, e.message);
+        if (status !== undefined) res = ghError(status, e.message);
+        else throw e;
+      } else {
+        if (!isNamed(e, "SubrequestBudgetExceeded")) throw e;
+        console.error(
+          `${req.method} ${new URL(req.url).pathname}: ${e.message}: ${budget.log.join(", ")}`,
+        );
+        res = new Response(`${e.message}\n`, { status: 500 });
       }
-      if (!isNamed(e, "SubrequestBudgetExceeded")) throw e;
-      console.error(
-        `${req.method} ${new URL(req.url).pathname}: ${e.message}: ${budget.log.join(", ")}`,
-      );
-      res = new Response(`${e.message}\n`, { status: 500 });
     }
     // Subrequests made while a streamed body is read are counted (and enforced) but come
     // after this header.
