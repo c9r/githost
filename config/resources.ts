@@ -30,6 +30,11 @@ export interface KvResource {
 export interface QueueConsumer {
   readonly queue: string;
   readonly maxBatchSize: number;
+  /**
+   * The most subrequests one message makes, from the consumer's route table: a batch is one
+   * invocation, so check:workers holds maxBatchSize × this within the Worker's `subrequests`.
+   */
+  readonly subrequestsPerMessage: number;
   readonly maxBatchTimeout: number;
   readonly maxRetries: number;
   readonly deadLetterQueue?: string | undefined;
@@ -224,11 +229,13 @@ export function consumer(
   production: number,
   maxRetries: number,
   deadLetterQueue: string | undefined,
+  subrequestsPerMessage: number,
 ): QueueConsumer {
   const p = mode === "production";
   return {
     queue,
     maxBatchSize: p ? production : local,
+    subrequestsPerMessage,
     maxBatchTimeout: p ? 1 : 0,
     maxRetries,
     deadLetterQueue,

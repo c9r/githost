@@ -346,6 +346,17 @@ for (const c of CASES) {
       strictEqual(cycleIn(graph)?.join(" → "), undefined);
     });
 
+    void it("each consumer's batch is within its Worker's bound", () => {
+      for (const spec of specs) {
+        const r = RESOURCES[spec.role](c.mode);
+        for (const q of r.queues.consumers)
+          ok(
+            q.maxBatchSize * q.subrequestsPerMessage <= r.subrequests,
+            `${spec.role}: a batch of ${q.queue} makes ${String(q.maxBatchSize)} × ${String(q.subrequestsPerMessage)} subrequests, over its bound of ${String(r.subrequests)}`,
+          );
+      }
+    });
+
     void it("each queue has one consumer, and only the Workers QUEUES names send to it", () => {
       const consumers = new Map<string, Role[]>();
       const producers = new Map<string, Role[]>();
@@ -374,7 +385,7 @@ for (const c of CASES) {
         ok(want !== undefined, `${q} isn't in config/workers.ts QUEUES`);
         deepStrictEqual(
           consumers.get(q) ?? [],
-          [want.consumer],
+          want.unconsumed === undefined ? [want.consumer] : [],
           `${q}'s consumer`,
         );
         deepStrictEqual(
@@ -386,6 +397,18 @@ for (const c of CASES) {
     });
   });
 }
+
+void it("lists the queues nothing consumes yet", (t) => {
+  const open = Object.entries(QUEUES).filter(
+    ([, q]) => q.unconsumed !== undefined,
+  );
+  for (const [name, q] of open)
+    t.diagnostic(`${name}: unconsumed (${q.consumer}: ${String(q.unconsumed)})`);
+  ok(
+    open.every(([, q]) => q.unconsumed !== ""),
+    "an unconsumed queue says why",
+  );
+});
 
 void it("apex routes can't take web's own pages, and required secrets are declared", () => {
   for (const w of WORKERS) {

@@ -12,7 +12,16 @@ import { dirname, join, relative, resolve } from "node:path";
 export const CONFIG_SAFE: readonly string[] = [
   // Sign-in's provider pairs, from which auth's resources.ts builds its secret choice.
   "apps/auth/src/signin/providers.ts",
+  // web's page Budget, which its route table bounds every page by.
+  "apps/web/src/lib/budget.ts",
 ];
+
+/**
+ * A Domain's own route table, which an app's src/routes.ts gathers (repo's `<aspect>/<aspect>-routes.ts`
+ * and `-table.ts`): data, and held to it like the rest, since nothing reached may import a
+ * cloudflare: module.
+ */
+const DOMAIN_TABLE = /^src\/[^/]+\/[^/]+-(?:routes|table)\.ts$/;
 
 const VALUE_IMPORT =
   /^\s*(?:import|export)\s+(?!type\b)(?:[^;]*?\bfrom\s*)?["']([^"']+)["']/gm;
@@ -105,10 +114,11 @@ export function configReachProblems(reach: {
       app !== undefined &&
       app !== "resources.ts" &&
       app !== "src/routes.ts" &&
+      !DOMAIN_TABLE.test(app) &&
       !CONFIG_SAFE.includes(m)
     )
       out.push(
-        `config reaches ${m}: from an app, config value-imports only resources.ts, src/routes.ts and CONFIG_SAFE (import types, or move the data into the route table)`,
+        `config reaches ${m}: from an app, config value-imports only resources.ts, src/routes.ts, the Domain tables it gathers and CONFIG_SAFE (import types, or move the data into the route table)`,
       );
   }
   for (const s of reach.outside)
