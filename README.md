@@ -39,9 +39,9 @@ from your phone or laptop.
 - **The rules are files too.** A hook in `.githost/register.ts` runs inside a push, before any ref
   moves, and can refuse what breaks the program's rules. A rule your agents were asked to follow
   becomes one they can't push past.
-- **It sits beside your code.** The work lives in a repository of its own, wherever your code
-  lives. git, the GitHub CLI and Octokit work unchanged, and agents can also use githost's MCP
-  server.
+- **It works with the tools you already use.** The work lives in a git repository: your code's
+  own, or one beside it. The GitHub CLI, Octokit and git itself work unchanged, and agents can
+  also use githost's MCP server.
 
 ## Try it
 
