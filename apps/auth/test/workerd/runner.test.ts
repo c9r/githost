@@ -202,18 +202,63 @@ describe("a runner's credential", () => {
     expect(strangers).toEqual([]);
   });
 
-  it("is refused once its owner is revoked", async () => {
+  it("is registered, sized and removed by the person, never a connector acting for them", async () => {
     await world();
-    const { token } = await register("person", "person");
+    const connector = await principalSeal("person", "session", true);
+    const made = await call("person", connector, "POST", "/runners", {
+      name: "laptop",
+      kind: "local",
+      capacity: null,
+    });
+    expect(made.status).toBe(403);
+    const { id } = await register("person", "person");
+    for (const [method, path, body] of [
+      ["PUT", "/runners/" + id + "/capacity", { capacity: 2 }],
+      ["DELETE", "/runners/" + id, null],
+    ] as const)
+      expect((await call("person", connector, method, path, body)).status).toBe(
+        403,
+      );
+  });
+
+  it("changes no runner and picks none once its owner retired", async () => {
+    await world();
+    const { id } = await register("person", "person");
     await inAccount("person", (context) => {
       AccountSql.update(context.sql, {
         accountId: ACCOUNTS.person,
-        revokedAt: Date.now(),
+        retiredAt: Date.now(),
       });
     });
-    const answer = await call("person", token, "POST", "/runner/verify", null);
-    expect(answer.status).toBe(401);
+    const sized = await call(
+      "person",
+      await seal("person"),
+      "PUT",
+      "/runners/" + id + "/capacity",
+      { capacity: 2 },
+    );
+    expect(sized.status).toBe(403);
   });
+
+  for (const field of ["revokedAt", "retiredAt"] as const)
+    it(`is refused once its owner is ${field === "revokedAt" ? "revoked" : "retired"}`, async () => {
+      await world();
+      const { token } = await register("person", "person");
+      await inAccount("person", (context) => {
+        AccountSql.update(context.sql, {
+          accountId: ACCOUNTS.person,
+          [field]: Date.now(),
+        });
+      });
+      const answer = await call(
+        "person",
+        token,
+        "POST",
+        "/runner/verify",
+        null,
+      );
+      expect(answer.status).toBe(401);
+    });
 
   it("is touched once a minute at most", async () => {
     await world();
