@@ -2230,6 +2230,23 @@ async function fakeRepo(
         next: "6",
       },
     };
+  if (s.method === "GET" && path === "/refs/kept/removed")
+    return {
+      status: 200,
+      body: {
+        items: [
+          {
+            id: 3,
+            ref: "refs/heads/topic",
+            replacedAt: 0,
+            removed: 1,
+            by: { accountId: 101, ownerId: null },
+            at: 60_000,
+          },
+        ],
+        next: null,
+      },
+    };
   if (s.method === "DELETE" && /^\/refs\/kept(\/\d+)?$/.test(path))
     return { status: 202, body: { removed: 1 } };
   if (s.method === "GET" && path === "/refs/kept")

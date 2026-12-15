@@ -21,6 +21,7 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   refs: {},
   ref_log: { agent_id: "account", agent_owner_id: "account" },
   kept_tips: {},
+  kept_removals: { account_id: "account", owner_id: "account" },
   commit_pushes: { agent_id: "account", owner_id: "account" },
 
   // Events: the repository's own log, read by GET /events. Nothing prunes it, so it's history, not an

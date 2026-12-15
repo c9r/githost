@@ -14,6 +14,7 @@ import migration0006 from "../../migrations/refs/0006-pull-session-counts.sql";
 import migration0007 from "../../migrations/refs/0007-ref-facts.sql";
 import migration0008 from "../../migrations/refs/0008-commit-push-ref.sql";
 import migration0009 from "../../migrations/refs/0009-kept-expiry-asked.sql";
+import migration0010 from "../../migrations/refs/0010-kept-removals.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -51,6 +52,12 @@ const refsMigrations: readonly Migration[] = [
     version: 9,
     name: "kept-expiry-asked",
     sql: migration0009,
+  },
+  {
+    aspect: "refs",
+    version: 10,
+    name: "kept-removals",
+    sql: migration0010,
   },
 ];
 
@@ -538,9 +545,23 @@ function expireKept(
 /**
  * An administrator's expiry: every kept tip kept at or before `before` goes on the next pass, now,
  * not when the window ends. Arms the pass at once (one refs/expire-kept now; a later one queued
- * meanwhile finds its due moved and does nothing). → how many kept tips there are now.
+ * meanwhile finds its due moved and does nothing). Recorded as `by`'s removal (null: a site
+ * administrator's) when there's any to take. → how many kept tips there are now.
  */
-function askExpireKept(sql: SqlStorage, before: number, now: number): number {
+function askExpireKept(
+  sql: SqlStorage,
+  before: number,
+  by: Repo.Actor | null,
+  now: number,
+): number {
+  const { n: tips } = sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM kept_tips WHERE at <= ?",
+      before,
+    )
+    .one();
+  if (tips > 0)
+    insertKeptRemoval(sql, { ref: null, replacedAt: null, tips, by, at: now });
   sql.exec(
     "INSERT INTO kept_expiry (id, due, asked) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET due = excluded.due, asked = excluded.asked",
     now,
@@ -557,6 +578,65 @@ function askExpireKept(sql: SqlStorage, before: number, now: number): number {
 /** Forget one kept tip now. The expiry pass, if armed for it, finds it gone. */
 function deleteKept(sql: SqlStorage, seq: number): void {
   sql.exec("DELETE FROM kept_tips WHERE seq = ? RETURNING seq", seq).toArray();
+}
+
+/** Record a removal of kept tips before they expired: who, when and which ref, never the ids. */
+function insertKeptRemoval(
+  sql: SqlStorage,
+  r: {
+    readonly ref: string | null;
+    readonly replacedAt: number | null;
+    readonly tips: number;
+    readonly by: Repo.Actor | null;
+    readonly at: number;
+  },
+): void {
+  sql.exec(
+    "INSERT INTO kept_removals (ref, replaced_at, tips, account_id, owner_id, at) VALUES (?, ?, ?, ?, ?, ?)",
+    r.ref,
+    r.replacedAt,
+    r.tips,
+    r.by?.accountId ?? null,
+    r.by?.ownerId ?? null,
+    r.at,
+  );
+}
+
+type KeptRemovalRow = {
+  readonly id: number;
+  readonly ref: string | null;
+  readonly replacedAt: number | null;
+  readonly tips: number;
+  readonly accountId: number | null;
+  readonly ownerId: number | null;
+  readonly at: number;
+};
+
+/** A page of removals, newest first, below id `before`. */
+function selectKeptRemovals(
+  sql: SqlStorage,
+  before: number | null,
+  limit: number,
+): Refs.KeptRemoval[] {
+  return sql
+    .exec<KeptRemovalRow>(
+      "SELECT id, ref, replaced_at AS replacedAt, tips, account_id AS accountId, owner_id AS ownerId, at " +
+        "FROM kept_removals WHERE id < ? ORDER BY id DESC LIMIT ?",
+      before ?? Number.MAX_SAFE_INTEGER,
+      limit,
+    )
+    .toArray()
+    .map((r) => ({
+      id: r.id,
+      ref: r.ref,
+      replacedAt: r.replacedAt,
+      removed: r.tips,
+      by:
+        r.accountId === null
+          ? null
+          : { accountId: r.accountId, ownerId: r.ownerId },
+      at: r.at,
+    }));
 }
 
 /** When the expiry pass is next due, or undefined when it's disarmed. */
@@ -619,6 +699,8 @@ export {
   selectFacts,
   applyRefCommands as apply,
   deleteKept,
+  insertKeptRemoval,
+  selectKeptRemovals,
   selectRefLog as selectLog,
   selectAcceptanceLog,
   lastLogSeq,

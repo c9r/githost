@@ -124,6 +124,27 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" \
 - **A secret that was public is known.** Change it as well. Removing the commits doesn't reach
   anyone's clone or fork.
 
+### Who removed what
+
+`GET …/archived-refs/removed` lists the removals, newest first, for anyone who can write there:
+
+```json
+[
+  {
+    "id": 3,
+    "ref": "refs/heads/main",
+    "archived_at": "2026-12-14T12:00:00.000Z",
+    "removed": 1,
+    "removed_at": "2026-12-15T09:30:00.000Z",
+    "removed_by": { "login": "ada", "type": "User", "…": "…" }
+  }
+]
+```
+
+It never says what the SHA was. `ref` and `archived_at` are null when `?all=1` removed them, and
+`removed` says how many went. `removed_by` is null when a site administrator did it. This record is
+kept for as long as the repository is.
+
 ## After 90 days
 
 A kept tip expires 90 days after it was replaced. githost then deletes the ref and records the

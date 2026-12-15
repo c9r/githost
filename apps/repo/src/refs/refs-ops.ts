@@ -20,6 +20,7 @@ import { pusherOf } from "../repo/acting.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import { can, decidingClaims } from "../repo/can.ts";
+import type { Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
 import { isRefName, keptName, ZERO_OID } from "./refs.ts";
@@ -154,10 +155,16 @@ const notKept = (): never => {
   });
 };
 
+/** Who can() let through, for the record: an administrator is always someone. */
+function actorOf(answer: CanAnswer): Repo.Actor | null {
+  const { accountId, ownerId } = answer.subject;
+  return accountId === null ? null : { accountId, ownerId };
+}
+
 /**
  * Remove kept tip `seq` for good, by an administrator of the repository: gone from the list now, and
  * reclaim is due now. Its commits are served by SHA until reclaim has rewritten the packs holding
- * them, and after that only if something else reaches them. `name` guards against another tip's seq.
+ * them, and after that only if something else reaches them. Who removed it is recorded. `name` guards against another tip's seq.
  */
 async function removeKept(
   access: Repo.ContextAccess,
@@ -165,13 +172,20 @@ async function removeKept(
   name: string | undefined,
   now: number,
 ): Promise<void> {
-  await can(access, "members:admin");
+  const by = actorOf(await can(access, "members:admin"));
   const { sql, storage } = access.context;
   storage.transactionSync(() => {
     const kept = RefsSql.selectKept(sql, seq);
     if (kept === undefined || (name !== undefined && keptName(kept) !== name))
       return notKept();
     RefsSql.deleteKept(sql, seq);
+    RefsSql.insertKeptRemoval(sql, {
+      ref: kept.ref,
+      replacedAt: kept.at,
+      tips: 1,
+      by,
+      at: now,
+    });
     ReclaimOps.markReclaim(sql, now);
   });
 }
@@ -181,9 +195,11 @@ async function removeAllKept(
   access: Repo.ContextAccess,
   now: number,
 ): Promise<number> {
-  await can(access, "members:admin");
+  const by = actorOf(await can(access, "members:admin"));
   const { sql, storage } = access.context;
-  return storage.transactionSync(() => RefsSql.askExpireKept(sql, now, now));
+  return storage.transactionSync(() =>
+    RefsSql.askExpireKept(sql, now, by, now),
+  );
 }
 
 /**

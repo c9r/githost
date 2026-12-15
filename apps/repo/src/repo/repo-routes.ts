@@ -203,6 +203,15 @@ const REPO_ROUTES: readonly Route[] = [
   },
   {
     aspect: "refs",
+    method: "GET",
+    path: "/refs/kept/removed",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "Removals of kept tips before they expired, newest first: who, when, and which ref's (null: every one's), never the ids. Paged by `before` (contents:write).",
+  },
+  {
+    aspect: "refs",
     method: "DELETE",
     path: "/refs/kept",
     accepts: [principal, COLLAB],

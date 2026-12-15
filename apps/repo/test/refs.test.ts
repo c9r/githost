@@ -652,6 +652,27 @@ describe("refs", () => {
     expect([all.status, await all.json()]).toEqual([202, { removed: 2 }]);
     await runInDurableObject(stub, (instance: RepoDomain) => instance.alarm());
     expect((await reclaim()).kept).toEqual([]);
+    expect((await remove("")).status, "nothing left to take").toBe(202);
+
+    // Who did it, when and to which ref stays, for who can write; what the tips were doesn't.
+    const removed = "https://repo/refs/kept/removed";
+    expect((await stub.fetch(removed)).status).toBe(401);
+    const trail = await (await stub.fetch(removed, { headers })).text();
+    const { items }: Repo.Page<Refs.KeptRemoval> = JSON.parse(trail);
+    const by = { accountId: 11, ownerId: null };
+    expect(items).toEqual([
+      { id: 2, ref: null, replacedAt: null, removed: 2, by, at: items[0]?.at },
+      {
+        id: 1,
+        ref: "refs/heads/main",
+        replacedAt: ofB.at,
+        removed: 1,
+        by,
+        at: items[1]?.at,
+      },
+    ]);
+    expect(items[1]?.at).toBeGreaterThanOrEqual(asked);
+    for (const oid of [A, B, C]) expect(trail).not.toContain(oid);
   });
 
   it("takes every kept tip when asked for all, more than a pass's page", async () => {
@@ -669,7 +690,9 @@ describe("refs", () => {
       );
       const left = (): number =>
         sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
-      expect(RefsSql.askExpireKept(sql, Date.now(), Date.now())).toBe(1201);
+      expect(RefsSql.askExpireKept(sql, Date.now(), null, Date.now())).toBe(
+        1201,
+      );
       const passes: number[] = [];
       for (let i = 0; i < 4 && left() > 0; i++) {
         passes.push(RefsSql.expireKept(sql, Date.now()).expired);
