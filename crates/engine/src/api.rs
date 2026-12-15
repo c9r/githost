@@ -46,7 +46,7 @@ pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {
             "diff" => diff(cfg, &g, o)?,
             "rawdiff" => super::rawdiff::rawdiff(&g, o)?,
             "merge" => merge(cfg, repo, g, o, None)?,
-            "mergeability" => mergeability(g, o)?,
+            "mergeability" => mergeability(cfg, repo, g, o, None)?,
             "hunks" => hunks(&g, o)?,
             "suggest" => suggest(cfg, repo, g, o)?,
             "tags" => Out::Json(200, super::tags::tags(&g, o)?),
@@ -659,10 +659,18 @@ fn too_far(e: Box<dyn std::error::Error + Send + Sync>) -> Res<Out> {
     }
 }
 
-pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
+pub(crate) fn mergeability(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value, max_objects: Option<u64>) -> Res<Out> {
     use super::merge::{Method, Opts, Outcome, Who, run};
     let ours = oid(o, "ours")?;
     let theirs = oid(o, "theirs")?;
+    // `carry: true` (a fork's pull): the merge would carry the head's objects, so past the
+    // class's object limit it would refuse; this answers that refusal, so the pull page never
+    // offers a merge that refuses.
+    if o.get("carry").and_then(Value::as_bool) == Some(true)
+        && let Some(refusal) = carry_capped(cfg, repo, &g, ours, theirs, max_objects)?
+    {
+        return Ok(Out::Json(422, refusal));
+    }
     let methods: Vec<Method> = match o.get("methods").and_then(Value::as_array) {
         None => vec![Method::Merge, Method::Squash, Method::Rebase],
         Some(a) => a.iter().map(|m| Method::parse(m.as_str())).collect::<Res<_>>()?,
@@ -918,7 +926,7 @@ mod tests {
         // The base moves on too, so nothing fast-forwards and a rebase would replay every commit.
         let ours = r.commit("c.txt", "main\n", "main moves");
         let Out::Json(status, v) =
-            mergeability(r.open(), &json!({"ours": ours.to_string(), "theirs": head.to_string()})).unwrap()
+            mergeability(&crate::upload_tests::cfg("http://127.0.0.1:9"), "r", r.open(), &json!({"ours": ours.to_string(), "theirs": head.to_string()}), None).unwrap()
         else {
             panic!("mergeability answers JSON");
         };
@@ -1049,5 +1057,17 @@ mod carry_tests {
         assert_eq!(ask("squash", true, true, Some(count)).0, 200);
         // Within it, the merge goes ahead.
         assert_eq!(ask("squash", true, false, Some(count)).0, 200);
+        // Mergeability, which the pull page asks before it offers Merge, answers the same.
+        let able = |carry: bool, max: u64| -> (u16, Value) {
+            let o = json!({"ours": ours.to_string(), "theirs": theirs.to_string(), "methods": ["squash"], "carry": carry});
+            match mergeability(&cfg, repo, open(&cfg, repo).unwrap(), &o, Some(max)).unwrap() {
+                Out::Json(s, v) => (s, v),
+                _ => panic!("not JSON"),
+            }
+        };
+        let (status, v) = able(true, count - 1);
+        assert_eq!((status, v["cap"].as_str(), v["objects"].as_u64()), (422, Some("objects"), Some(count)), "{v}");
+        assert_eq!(able(true, count).0, 200);
+        assert_eq!(able(false, 1).0, 200, "only a carrying pull is capped");
     }
 }
