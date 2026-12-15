@@ -162,6 +162,11 @@ export interface WorkerResources {
    */
   readonly subrequests: number;
   /**
+   * CPU one invocation may use (`limits.cpuMs`): STREAM_CPU_MS on a Worker a streamed fetch passes
+   * through in JS, whose CPU grows with the bytes it carries. Absent: the platform's default, 30 s.
+   */
+  readonly cpuMs?: number | undefined;
+  /**
    * The schedules its scheduled() handler runs on (Cloudflare cron triggers). Absent: none. Locally
    * nothing fires them; tests call the handler, and serve can through Miniflare's scheduled route.
    */
@@ -186,6 +191,15 @@ export type ResourcesOf = (mode: Mode) => WorkerResources;
 export function subrequestLimit(bound: number): number {
   return bound + Math.max(2, Math.ceil(bound / 4));
 }
+
+/**
+ * CPU one invocation of a Worker on a streamed fetch's path may use: the Workers Paid maximum,
+ * where the default is 30 s. A stream is one invocation of each Worker it passes, and its CPU grows
+ * with its bytes; the most bytes one carries (apps/engine/src/engine.ts MAX_STREAM_BYTES) is held
+ * within this (apps/engine/test/stream-cost.test.ts). Raising it only allows more: an invocation is
+ * billed for the CPU it uses, not for this.
+ */
+export const STREAM_CPU_MS = 300_000;
 
 /** No resources, to spread under a Worker's own: every Worker still declares its `subrequests`. */
 export const NONE: Omit<WorkerResources, "subrequests"> = {
