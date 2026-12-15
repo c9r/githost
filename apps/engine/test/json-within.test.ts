@@ -2,7 +2,7 @@
 // length is declared or only seen as it streams, and one within it parses.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { jsonWithin } from "../src/engine-client.ts";
+import { jsonWithin } from "../src/json-within.ts";
 
 const streamed = (chunks: string[]): Response =>
   new Response(
