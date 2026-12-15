@@ -31,7 +31,10 @@ const SIGN_IN: SecretChoice = {
 /** A consumer as auth's route table bounds it: its batch, and each message's subrequests. */
 const table = (
   queue: string,
-): { readonly maxBatchSize: number; readonly subrequestsPerMessage: number } => {
+): {
+  readonly maxBatchSize: number;
+  readonly subrequestsPerMessage: number;
+} => {
   const c = CONSUMERS.find((q) => q.queue === queue);
   if (c === undefined) throw new Error("auth consumes no queue " + queue);
   return c;

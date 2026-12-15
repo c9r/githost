@@ -47,7 +47,8 @@ const ENTRY_ROUTES: readonly Route[] = [
     path: "/healthz",
     accepts: [anonymous],
     subrequests: 0,
-    summary: "ok, with no call. www.<host> is answered the same way: a 301, no call.",
+    summary:
+      "ok, with no call. www.<host> is answered the same way: a 301, no call.",
   },
 ];
 
