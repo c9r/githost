@@ -1,0 +1,179 @@
+// The stored aspect: aspects add bytes inside their own transactions, and the payer's Tenant hears
+// them coalesced, as one idempotent settle per drain, resent unchanged after a failure.
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import type {
+  DurableObjectState,
+  DurableObjectStub,
+} from "@cloudflare/workers-types";
+import { describe, expect, it } from "vitest";
+import type * as Usage from "../src/tenant/usage/usage.ts";
+import type { RepoDomain } from "../src/repo/repo-domain.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import * as StoredSql from "../src/stored/stored-sql.ts";
+import { TEST_KEYS } from "./keys.ts";
+import { testSeal } from "./seal.ts";
+
+const OWNER = 11;
+let next = 7000;
+
+/** A constructed repository whose Tenant port records settles, failing the first `failures`. */
+async function repo(failures = 0): Promise<{
+  stub: DurableObjectStub<RepoDomain>;
+  settles: Usage.SettleBody[];
+}> {
+  const repoId = next++;
+  const settles: Usage.SettleBody[] = [];
+  let left = failures;
+  const ports: Repo.Ports = {
+    tenant: {
+      role: async () => ({
+        role: null,
+        epoch: 1,
+        refs: [],
+        paths: [],
+        grantVersion: null,
+        grant: null,
+        teams: [],
+      }),
+      reserve: async () => ({ ok: true, reservationId: "res-1" }),
+      settle: async (_t, s) => {
+        if (left-- > 0) throw new Error("tenant unavailable");
+        settles.push(s);
+      },
+      unlist: async () => {},
+    },
+    directory: {
+      markDeleting: async () => {},
+      release: async () => {},
+      move: async () => {},
+    },
+  };
+  const stub = env.RepoDomain.getByName(
+    "r" + String(repoId),
+  ) as DurableObjectStub<RepoDomain>;
+  await runInDurableObject(stub, (instance: RepoDomain) => {
+    instance.ports = ports;
+  });
+  const seal = await testSeal({
+    iss: "repo",
+    key: TEST_KEYS.repoPrivate,
+    sub: { kind: "service", purpose: "construct", anonymous: true },
+  });
+  const made = await stub.fetch("https://repo/", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + seal,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      repoId,
+      ownerId: OWNER,
+      tenantId: OWNER,
+      name: "web",
+      visibility: "private",
+    }),
+  });
+  expect(made.status).toBe(201);
+  return { stub, settles };
+}
+
+/** Run `f` in the object, then everything due on its queue. */
+async function thenDrain(
+  stub: DurableObjectStub<RepoDomain>,
+  f: (state: DurableObjectState) => void,
+): Promise<void> {
+  await runInDurableObject(
+    stub,
+    async (instance: RepoDomain, state: DurableObjectState) => {
+      f(state);
+      state.storage.sql.exec(
+        "UPDATE actor_queue SET scheduled = 0, heldUntil = NULL",
+      );
+      await instance.alarm();
+    },
+  );
+}
+
+const queued = (state: DurableObjectState): number =>
+  state.storage.sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM actor_queue WHERE type = 'stored/settle'",
+    )
+    .one().n;
+
+describe("stored bytes", () => {
+  it("coalesces writes into one settle, and queues one message for them", async () => {
+    const { stub, settles } = await repo();
+    await thenDrain(stub, (state) => {
+      state.storage.transactionSync(() => {
+        StoredSql.addStoredBytes(state.storage.sql, 300);
+      });
+      state.storage.transactionSync(() => {
+        StoredSql.addStoredBytes(state.storage.sql, -100);
+        StoredSql.addStoredBytes(state.storage.sql, 50);
+      });
+      expect(queued(state)).toBe(1);
+    });
+    expect(settles.map((s) => [s.id, s.bytes])).toEqual([["stored-1", 250]]);
+    await runInDurableObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        expect(StoredSql.select(state.storage.sql)).toEqual({
+          bytes: 250,
+          unsettled: 0,
+        });
+        expect(queued(state)).toBe(0);
+      },
+    );
+    // The next change is a new settle.
+    await thenDrain(stub, (state) => {
+      state.storage.transactionSync(() => {
+        StoredSql.addStoredBytes(state.storage.sql, 7);
+      });
+    });
+    expect(settles.map((s) => [s.id, s.bytes])).toEqual([
+      ["stored-1", 250],
+      ["stored-2", 7],
+    ]);
+  });
+
+  it("resends the same id and amount after a failure, with later writes in the next settle", async () => {
+    const { stub, settles } = await repo(1);
+    await thenDrain(stub, (state) => {
+      state.storage.transactionSync(() => {
+        StoredSql.addStoredBytes(state.storage.sql, 40);
+      });
+    });
+    expect(settles).toEqual([]);
+    await thenDrain(stub, (state) => {
+      state.storage.transactionSync(() => {
+        StoredSql.addStoredBytes(state.storage.sql, 2);
+      });
+    });
+    expect(settles.map((s) => [s.id, s.bytes])).toEqual([
+      ["stored-1", 40],
+      ["stored-2", 2],
+    ]);
+  });
+
+  it("rolls the count back with its transaction", async () => {
+    const { stub } = await repo();
+    await runInDurableObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        expect(() =>
+          state.storage.transactionSync(() => {
+            StoredSql.addStoredBytes(state.storage.sql, 99);
+            throw new Error("the write failed");
+          }),
+        ).toThrow("the write failed");
+        expect(StoredSql.select(state.storage.sql)).toEqual({
+          bytes: 0,
+          unsettled: 0,
+        });
+        expect(queued(state)).toBe(0);
+      },
+    );
+  });
+});
