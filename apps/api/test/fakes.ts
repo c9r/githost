@@ -1785,6 +1785,42 @@ function fakePulls(s: Sent): Answer | undefined {
     return s.method === "GET"
       ? { status: 200, body: { items: [line], next: null } }
       : { status: 201, body: { ...line, commentId: 8 } };
+  // A review by id (3 is the owner's), its comments, the repository's comments, one comment (7),
+  // and a thread (7, line 7 its only comment); any other id is the Repo's 404.
+  const review = { ...COLLAB_FIXTURES.theOwnerApproves.answer, author: person };
+  const missing = {
+    status: 404,
+    body: { type: "not-found", message: "not found" },
+  };
+  if (s.method === "GET" && /^\/pulls\/\d+\/reviews\/\d+$/.test(path))
+    return path.endsWith("/reviews/3")
+      ? { status: 200, body: { ...review, reviewId: 3 } }
+      : missing;
+  if (s.method === "GET" && /^\/pulls\/\d+\/reviews\/\d+\/comments$/.test(path))
+    return {
+      status: 200,
+      body: { items: [{ ...line, reviewId: 3 }], next: "7" },
+    };
+  if (s.method === "GET" && path === "/pulls/comments")
+    return { status: 200, body: { items: [line], next: null } };
+  if (s.method === "GET" && /^\/pulls\/comments\/\d+$/.test(path))
+    return path === "/pulls/comments/7" ? { status: 200, body: line } : missing;
+  if (s.method === "GET" && /^\/pulls\/\d+\/threads\/\d+$/.test(path))
+    return path.endsWith("/threads/7")
+      ? {
+          status: 200,
+          body: {
+            threadId: 7,
+            pull: 5,
+            path: "a",
+            resolved: null,
+            outdated: false,
+            comments: [line],
+            more: false,
+            replies: 0,
+          },
+        }
+      : missing;
   const entry = {
     number: 5,
     base: "refs/heads/main",
