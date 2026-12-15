@@ -113,12 +113,8 @@ const CONSUMERS: readonly Consumer[] = [
   ...WEBHOOKS_CONSUMERS,
 ];
 
-/**
- * What every invocation stays within, far below Cloudflare's own limit (charter): fixed, and small enough
- * that a route which grew a call per item would pass it. The most today is 17: an issue file's assignees
- * (people, the engine and its commit).
- */
-const SUBREQUEST_CEILING = 20;
+/** The production subrequest limit every invocation stays comfortably within (charter). */
+const SUBREQUEST_CEILING = 16;
 
 function maxSubrequests(): number {
   return Math.max(
