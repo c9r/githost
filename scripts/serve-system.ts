@@ -1,10 +1,12 @@
 // `pnpm serve:system`: the split system as acceptance:serve will start it at the switch (program
 // design/worker-config.md). Every Worker in config/workers.ts (less the pending ones) in one
-// Miniflare (scripts/system.ts, scripts/workers.ts) on 127.0.0.1:$PORT, the router first, with the
+// Miniflare (scripts/system.ts, scripts/workers.ts) on 127.0.0.1:$PORT, web first, with the
 // native engine standing in for the engine's Container: EngineDomain forwards to it at ENGINE_URL,
 // and it reaches R2 back through the engine Worker's EngineEgress entrypoint on a direct socket
-// (as apps/engine/test/engine-domain.test.ts wires it). Prints a line containing "ready" once the
-// router answers.
+// (as apps/engine/test/engine-domain.test.ts wires it). web takes the port's requests, as it takes
+// the instance's host, and hands git's paths to git; api, mcp and auth take their paths by
+// Miniflare's routes (config/workers.ts localRoutes), which nothing deploys. Prints a line
+// containing "ready" once web answers.
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token), GITHOST_STATE_DIR
 // (default: a fresh temporary directory per run, removed when serve stops).
@@ -185,7 +187,7 @@ if (stale !== null) {
 }
 log(`built (${since()})`);
 
-// ---- the Workers, router first, and the engine Worker's egress socket ----
+// ---- the Workers, web first, and the engine Worker's egress socket ----
 
 const keys = makeKeys();
 // Every var config fills with the local origin (PUBLIC_ORIGIN, mcp's MCP_ORIGIN) names the origin
@@ -314,7 +316,7 @@ await until(
 );
 log(`engine on 127.0.0.1:${String(enginePort)} (${since()})`);
 await until(
-  "the router",
+  "web",
   async () => (await fetch(`http://127.0.0.1:${String(port)}/healthz`)).ok,
 );
 console.log(`githost ready on http://127.0.0.1:${String(port)}`);

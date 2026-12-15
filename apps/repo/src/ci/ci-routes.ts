@@ -1,5 +1,6 @@
-// The ci aspect's routes within the repository's object `r<repoId>`: checks and statuses, the first
-// slice of design/repo.md's ci table (runs, workflows, artifacts and caches join with their tables).
+// The ci aspect's routes within the repository's object `r<repoId>`: checks, statuses, and the reads
+// of workflows, runs and jobs (design/repo.md's ci table; run control, the runner's side, logs,
+// artifacts and caches join with their tables).
 // Each: can() once (1), then the aspect's own rows in one transaction.
 import {
   anonymous,
@@ -50,7 +51,7 @@ const CI_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "The newest check run per name at a commit, by name, paged by `after` (checks:read).",
+      "The newest check run per name at a commit (checks:read): by name, or with `order=state` failing first, then pending, then passing, each by name. Paged by `cursor` and `limit` (at most 100).",
   },
   {
     aspect: "ci",
@@ -68,7 +69,16 @@ const CI_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "The newest status per context at a commit, by context, paged by `after` (checks:read).",
+      "The newest status per context at a commit, by context, paged by `cursor` (checks:read).",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/states",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "Each commit's rolled-up state over its check runs and statuses (checks:read): `oids`, 1 to 100 comma-separated commit ids. Ci.CommitState[] in their order; state null where nothing reported.",
   },
   {
     aspect: "ci",
@@ -78,6 +88,77 @@ const CI_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "The combined status at a commit (checks:read): its state over every context, and the first 100, failing first.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/workflows",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "The repository's workflows, by id, paged by `cursor` (actions:read): Ci.WorkflowVal, each registered by its first run.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/workflows/:id(\\d+)",
+    accepts: read,
+    subrequests: 1,
+    summary: "One workflow (actions:read).",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/workflows/:id(\\d+)/runs",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "One workflow's runs, newest first (actions:read): GET /ci/runs with `workflow` fixed.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/runs",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "Workflow runs, newest first (actions:read), filtered by `workflow`, `branch`, `event`, `head` and `status` (a status or a conclusion). " +
+      "Paged by `cursor`: a page walks at most 1000 runs, so with two filters or more it may come back short with a `next`.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/runs/:id(\\d+)",
+    accepts: read,
+    subrequests: 1,
+    summary: "One workflow run, at its latest attempt (actions:read).",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/runs/:id(\\d+)/jobs",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A run's jobs at its latest attempt, in the order they were made (actions:read): Ci.CheckVal of kind job, paged by `cursor` (at most 100).",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/runs/:id(\\d+)/attempts/:attempt(\\d+)/jobs",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A run's jobs at one attempt, as GET /ci/runs/:id/jobs (actions:read).",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/jobs/:id(\\d+)",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "One workflow job (actions:read): a Ci.CheckVal of kind job; an app's check run is 404 here.",
   },
 ];
 

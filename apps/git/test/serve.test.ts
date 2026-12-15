@@ -65,10 +65,16 @@ function world(o: {
     n: number,
   ) => Promise<ReadableStream<Uint8Array>>;
   admit?: boolean;
+  /** What the address's verify key answers a credential that isn't seal-cached. */
+  admitVerify?: boolean;
+  /** What the CredentialLimiter answers a seal-cached credential. */
+  admitCredential?: boolean;
 }) {
   const asked = {
     verify: [] as string[],
     ip: 0,
+    verifyIp: 0,
+    credential: [] as string[],
     claims: [] as string[],
     refs: [] as RefsRequest[],
     fetch: [] as FetchHead[],
@@ -118,6 +124,14 @@ function world(o: {
     async admitAnonymous() {
       asked.ip++;
       return o.admit ?? true;
+    },
+    async admitVerify() {
+      asked.verifyIp++;
+      return o.admitVerify ?? true;
+    },
+    async admitCredential(c) {
+      asked.credential.push(c);
+      return o.admitCredential ?? true;
     },
     async cachedSeal(c) {
       return seals.get(c);
@@ -233,7 +247,7 @@ describe("who's asked for credentials", () => {
 });
 
 describe("shedding (platform-lead: only a credential that verifies earns its own bucket)", () => {
-  it("a fresh random password per request is charged to the IP every time, and shed there", async () => {
+  it("a fresh random password per request is charged to the IP's verify key every time, and shed there", async () => {
     const { deps, asked } = world({
       verify: () => ({ refused: "credential" }),
     });
@@ -247,8 +261,9 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
       );
       expect(res.status).toBe(401);
     }
-    expect(asked.ip).toBe(3);
-    const shed = world({ admit: false });
+    expect(asked.verifyIp).toBe(3);
+    expect(asked.ip).toBe(0);
+    const shed = world({ admitVerify: false });
     const res = await serveGit(
       new Request(URL_REFS, {
         headers: { authorization: basic("u", "random") },
@@ -258,6 +273,18 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
     );
     expect(res.status).toBe(429);
     expect(shed.asked.verify).toEqual([]);
+  });
+
+  it("an address whose anonymous probes are shed still verifies a credential (git probes first)", async () => {
+    const { deps, asked } = world({ admit: false });
+    const res = await serveGit(
+      new Request(URL_REFS, { headers: { authorization: basic("u", "t") } }),
+      deps,
+      "r",
+    );
+    expect(res.status).toBe(200);
+    expect(asked.verify).toEqual(["t"]);
+    expect(asked.ip).toBe(0);
   });
 
   it("a shed anonymous request is challenged, so git sends the credentials it holds", async () => {
@@ -279,7 +306,27 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
         "r",
       );
     expect(asked.verify).toEqual(["ghp_x"]);
-    expect(asked.ip).toBe(1);
+    expect(asked.ip).toBe(0);
+    expect(asked.verifyIp).toBe(1);
+    // Once verified, it's charged to its own bucket instead, each time.
+    expect(asked.credential).toEqual(["ghp_x", "ghp_x"]);
+  });
+
+  it("a verified credential over its own bucket is shed, and repo isn't asked", async () => {
+    const { deps, asked } = world({ admitCredential: false });
+    const call = () =>
+      serveGit(
+        new Request(URL_REFS, {
+          headers: { authorization: basic("u", "ghp_x") },
+        }),
+        deps,
+        "r",
+      );
+    expect((await call()).status).toBe(200);
+    const shed = await call();
+    expect(shed.status).toBe(429);
+    expect(shed.headers.get("retry-after")).toBe("10");
+    expect(asked.refs).toHaveLength(1);
   });
 });
 
@@ -335,7 +382,7 @@ describe("grant-stale: one retry with a fresh seal, never more", () => {
     });
     await serveGit(req(), deps, "r");
     const made =
-      asked.ip +
+      asked.verifyIp +
       asked.verify.length +
       asked.refs.length +
       asked.fetch.length +

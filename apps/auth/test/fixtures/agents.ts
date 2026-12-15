@@ -131,6 +131,40 @@ const child = {
   match: [],
 } satisfies Fixture<Agents.ChildBody, null>;
 
+const rechain = {
+  name: "only an agent's own creator moves it up its tree",
+  method: "POST",
+  route: "/tree/rechain",
+  path: "/tree/rechain",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "tree", for: "stranger" },
+  body: { to: ACCOUNTS.org, chain: [ACCOUNTS.org] },
+  status: 403,
+  answer: {
+    type: "forbidden",
+    message: "Only the agent's creator moves it up",
+  },
+  match: [],
+} satisfies Fixture<Agents.RechainBody, unknown>;
+
+const markListed = {
+  name: "an agent marks its row in its owner's list, which must have made it",
+  method: "PUT",
+  route: "/agents/listed",
+  path: "/agents/listed",
+  account: "person",
+  caller: { kind: "service", iss: "auth", purpose: "tree", for: "agent" },
+  body: {
+    revoked: true,
+    retired: false,
+    creatorId: ACCOUNTS.person,
+    at: 1_700_000_000_000,
+  },
+  status: 404,
+  answer: { type: "not-found", message: "Not Found" },
+  match: [],
+} satisfies Fixture<Agents.ListedMark, unknown>;
+
 const code = {
   name: "auth's consent makes a code at the person",
   method: "POST",
@@ -251,6 +285,8 @@ const AGENTS_FIXTURES = {
   list,
   retire,
   child,
+  rechain,
+  markListed,
   code,
 };
 

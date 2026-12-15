@@ -1,7 +1,12 @@
 // Each route's subrequest bound (routes.ts): its worst case, driven through the service against the
 // fakes, makes no more calls than the table says (resources.ts declares the table's most).
 import { describe, expect, it } from "vitest";
-import { API_ROUTES, apiMaxSubrequests } from "../src/routes.ts";
+import * as Orgs from "@githost/rest/orgs";
+import * as Issues from "@githost/rest/issues";
+import * as Pulls from "@githost/rest/pulls";
+import * as Repos from "@githost/rest/repos";
+import * as Users from "@githost/rest/users";
+import { API_ROUTES, REST_ROUTES, apiMaxSubrequests } from "../src/routes.ts";
 import { fakeWorld, update, type FakeWorld } from "./fakes.ts";
 import { ADMIN_AUTH, call } from "./http.ts";
 
@@ -19,6 +24,102 @@ interface Case {
   readonly exact: boolean;
   run(): Promise<FakeWorld>;
 }
+
+/** Each principal route, a path that reaches it, and its body: each reaches its bound. */
+/** A route of the issues area: issues, their comments and reactions, labels, milestones. */
+const issuesRoute = (path: string): boolean =>
+  /\/repos\/:owner\/:repo\/(issues|labels|milestones)/.test(path);
+
+/** The issues area's routes, each called by a person on acceptance/pin. */
+const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
+  [
+    "POST",
+    "/api/v3/repos/:owner/:repo/issues",
+    "/api/v3/repos/acceptance/pin/issues",
+    { title: "t", assignees: ["mona", "mona/scout"] },
+  ],
+  [
+    "GET",
+    "/api/v3/repos/:owner/:repo/issues/:number",
+    "/api/v3/repos/acceptance/pin/issues/1",
+    undefined,
+  ],
+  [
+    "PATCH",
+    "/api/v3/repos/:owner/:repo/issues/:number",
+    "/api/v3/repos/acceptance/pin/issues/1",
+    { state: "closed" },
+  ],
+  [
+    "POST",
+    "/api/v3/repos/:owner/:repo/issues/:number/comments",
+    "/api/v3/repos/acceptance/pin/issues/1/comments",
+    { body: "b" },
+  ],
+  [
+    "POST",
+    "/api/v3/repos/:owner/:repo/issues/:number/reactions",
+    "/api/v3/repos/acceptance/pin/issues/1/reactions",
+    { content: "rocket" },
+  ],
+  [
+    "POST",
+    "/api/v3/repos/:owner/:repo/issues/comments/:comment_id/reactions",
+    "/api/v3/repos/acceptance/pin/issues/comments/1/reactions",
+    { content: "heart" },
+  ],
+  [
+    "POST",
+    "/api/v3/repos/:owner/:repo/labels",
+    "/api/v3/repos/acceptance/pin/labels",
+    { name: "bug" },
+  ],
+  [
+    "POST",
+    "/api/v3/repos/:owner/:repo/milestones",
+    "/api/v3/repos/acceptance/pin/milestones",
+    { title: "v1" },
+  ],
+];
+
+const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
+  ["/api/v3/admin/users", "/api/v3/admin/users", { login: "octo" }],
+  [
+    "/api/v3/admin/organizations",
+    "/api/v3/admin/organizations",
+    { login: "acme" },
+  ],
+  ["/api/v3/user/agents", "/api/v3/user/agents", { name: "scout" }],
+  [
+    "/api/v3/orgs/:org/agents",
+    "/api/v3/orgs/acceptance/agents",
+    { name: "builder" },
+  ],
+  [
+    "/api/v3/agents/:owner/:name/revoke",
+    "/api/v3/agents/acceptance/w/revoke",
+    undefined,
+  ],
+  [
+    "/api/v3/agents/:owner/:name/restore",
+    "/api/v3/agents/acceptance/w/restore",
+    undefined,
+  ],
+];
+
+/** Each REST route, and a path that reaches it. */
+const REST_PATHS: readonly (readonly [string, string])[] = [
+  ["/api/v3/users/:username", "/api/v3/users/mona"],
+  ["/api/v3/users/:username/repos", "/api/v3/users/mona/repos"],
+  ["/api/v3/user/repos", "/api/v3/user/repos"],
+  ["/api/v3/user/orgs", "/api/v3/user/orgs"],
+  ["/api/v3/orgs/:org", "/api/v3/orgs/acceptance"],
+  ["/api/v3/orgs/:org/repos", "/api/v3/orgs/acceptance/repos"],
+  ["/api/v3/orgs/:org/members", "/api/v3/orgs/acceptance/members"],
+  ["/api/v3/orgs/:org/teams", "/api/v3/orgs/acceptance/teams"],
+  ["/api/v3/repos/:owner/:repo", "/api/v3/repos/acceptance/pin"],
+  ["/api/v3/repositories/:id", "/api/v3/repositories/501"],
+];
 
 const CASES: readonly Case[] = [
   {
@@ -91,6 +192,64 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  // REST v3: each read with a person's credential on a cold seal cache (the caller's worst). The
+  // fakes answer what api's own steps reach; rest's own calls are bounded by its BOUNDS (below).
+  {
+    method: "POST",
+    route: "/api/v3/repos/:owner/:repo/pulls",
+    name: "a person opens a pull request",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/v3/repos/acceptance/pin/pulls", {
+        auth: "Bearer " + w.accounts.person.token,
+        body: { title: "t", head: "feature", base: "main" },
+      });
+      return w;
+    },
+  },
+  ...ISSUE_CALLS.map(([method, route, path, body]): Case => ({
+    method,
+    route,
+    name: "a person's issue call",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, path, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === undefined ? {} : { body }),
+      });
+      return w;
+    },
+  })),
+  ...PRINCIPAL_CALLS.map(([route, path, body]): Case => ({
+    method: "POST",
+    route,
+    name: "a person's call",
+    // The caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", path, {
+        auth: "Bearer " + w.accounts.person.token,
+        body,
+      });
+      return w;
+    },
+  })),
+  ...REST_PATHS.map(([route, path]): Case => ({
+    method: "GET",
+    route,
+    name: "a person's read",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", path, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  })),
 ];
 
 describe("each route's subrequest bound", () => {
@@ -108,10 +267,59 @@ describe("each route's subrequest bound", () => {
       expect(covered.has(r.method + " " + r.path), r.path).toBe(true);
   });
 
+  it("REST's bounds are the caller's 3 and rest's own BOUNDS", () => {
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => !issuesRoute(r.path)).map((r) => [
+          r.path,
+          r.subrequests,
+        ]),
+      ),
+    ).toEqual({
+      "/api/v3/users/:username": 3 + Users.BOUNDS.getUser,
+      "/api/v3/users/:username/repos": 3 + Users.BOUNDS.userRepos,
+      "/api/v3/user/repos": 3 + Users.BOUNDS.accountRepos,
+      "/api/v3/user/orgs": 3 + Orgs.BOUNDS.userOrgs,
+      "/api/v3/orgs/:org": 3 + Orgs.BOUNDS.getOrg,
+      "/api/v3/orgs/:org/repos": 3 + Orgs.BOUNDS.orgRepos,
+      "/api/v3/orgs/:org/members": 3 + Orgs.BOUNDS.orgMembers,
+      "/api/v3/orgs/:org/teams": 3 + Orgs.BOUNDS.orgTeams,
+      "/api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.getRepo,
+      "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
+      "/api/v3/repos/:owner/:repo/pulls": 3 + Pulls.BOUNDS.createPull,
+    });
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => issuesRoute(r.path)).map((r) => [
+          r.method + " " + r.path,
+          r.subrequests,
+        ]),
+      ),
+    ).toEqual({
+      "POST /api/v3/repos/:owner/:repo/issues": 3 + Issues.BOUNDS.createIssue,
+      "GET /api/v3/repos/:owner/:repo/issues/:number":
+        3 + Issues.BOUNDS.getIssue,
+      "PATCH /api/v3/repos/:owner/:repo/issues/:number":
+        3 + Issues.BOUNDS.editIssue,
+      "POST /api/v3/repos/:owner/:repo/issues/:number/comments":
+        3 + Issues.BOUNDS.createComment,
+      "POST /api/v3/repos/:owner/:repo/issues/:number/reactions":
+        3 + Issues.BOUNDS.createReaction,
+      "POST /api/v3/repos/:owner/:repo/issues/comments/:comment_id/reactions":
+        3 + Issues.BOUNDS.createReaction,
+      "POST /api/v3/repos/:owner/:repo/labels": 3 + Issues.BOUNDS.createLabel,
+      "POST /api/v3/repos/:owner/:repo/milestones":
+        3 + Issues.BOUNDS.createMilestone,
+    });
+  });
+
   it("the bounds: agents 1, repos 4, log 2, sign-in links 4; api's limit is the most", () => {
     expect(
       Object.fromEntries(
-        API_ROUTES.map((r) => [r.method + " " + r.path, r.subrequests]),
+        API_ROUTES.filter((r) => !r.path.startsWith("/api/v3/")).map((r) => [
+          r.method + " " + r.path,
+          r.subrequests,
+        ]),
       ),
     ).toEqual({
       "POST /acceptance/agents": 1,
@@ -120,6 +328,6 @@ describe("each route's subrequest bound", () => {
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
     });
-    expect(apiMaxSubrequests()).toBe(4);
+    expect(apiMaxSubrequests()).toBe(3 + Users.BOUNDS.getUser);
   });
 });

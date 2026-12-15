@@ -1,22 +1,25 @@
 // The reviews aspect's table: the Tenant's repositories' issues and pull requests.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/reviews/0001-reviews.sql";
+import migration0002 from "../../../migrations/reviews/0002-details.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Reviews from "./reviews.ts";
 
 const reviewsMigrations: readonly Migration[] = [
   { aspect: "reviews", version: 1, name: "reviews", sql: migration0001 },
+  { aspect: "reviews", version: 2, name: "details", sql: migration0002 },
 ];
 
 /** Write an entry unless a newer one is already here (deliveries may arrive late). */
 function upsertReview(sql: SqlStorage, e: Reviews.Entry): void {
   sql
     .exec(
-      "INSERT INTO reviews (repo_id, number, kind, state, title, author_id, involved, updated_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repo_id, number) DO UPDATE SET " +
+      "INSERT INTO reviews (repo_id, number, kind, state, title, author_id, involved, updated_at, comments, pull) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repo_id, number) DO UPDATE SET " +
         "kind = excluded.kind, state = excluded.state, title = excluded.title, " +
-        "author_id = excluded.author_id, involved = excluded.involved, updated_at = excluded.updated_at " +
+        "author_id = excluded.author_id, involved = excluded.involved, updated_at = excluded.updated_at, " +
+        "comments = excluded.comments, pull = excluded.pull " +
         "WHERE excluded.updated_at >= reviews.updated_at RETURNING number",
       e.repoId,
       e.number,
@@ -26,6 +29,8 @@ function upsertReview(sql: SqlStorage, e: Reviews.Entry): void {
       e.authorId,
       JSON.stringify(e.involved),
       e.updatedAt,
+      e.comments,
+      e.pull === null ? null : JSON.stringify(e.pull),
     )
     .toArray();
 }
@@ -56,6 +61,8 @@ type ReviewRow = {
   readonly authorId: number;
   readonly involved: string;
   readonly updatedAt: number;
+  readonly comments: number;
+  readonly pull: string | null;
   readonly rank: number;
 };
 
@@ -72,6 +79,7 @@ function reviewsPage(
   q: {
     readonly state: Reviews.Query["state"];
     readonly repoId: number | null;
+    readonly kind: Reviews.Entry["kind"] | null;
     readonly authorId: number | null;
     readonly involvedId: number | null;
     readonly after: ReviewKeyset | null;
@@ -87,6 +95,8 @@ function reviewsPage(
     where.push("v.repo_id = ?");
     args.push(q.repoId);
   }
+  if (q.kind === "issue") where.push("v.kind = 'issue'");
+  if (q.kind === "pull") where.push("v.kind = 'pull'");
   if (q.authorId !== null) {
     where.push("v.author_id = ?");
     args.push(q.authorId);
@@ -102,7 +112,7 @@ function reviewsPage(
   return sql
     .exec<ReviewRow>(
       "SELECT v.repo_id AS repoId, v.number, v.kind, v.state, v.title, v.author_id AS authorId, " +
-        "v.involved, v.updated_at AS updatedAt, COALESCE((SELECT " +
+        "v.involved, v.updated_at AS updatedAt, v.comments, v.pull, COALESCE((SELECT " +
         q.rank.sql +
         " FROM repos AS r WHERE r.repo_id = v.repo_id), 0) AS rank FROM reviews AS v" +
         (where.length === 0 ? "" : " WHERE " + where.join(" AND ")) +

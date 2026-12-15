@@ -1,0 +1,108 @@
+// The record aspect's routes, within the repository's object `r<repoId>`: reads of the index the
+// record pass keeps (record-ops.ts). can() once (one subrequest), then fixed local reads.
+import {
+  anonymous,
+  job,
+  principal,
+  type Route,
+} from "@githost/lib/route-table";
+
+const read = [anonymous, principal, job];
+const write = [principal];
+/** can() 1, the caller's login ≤ 1, the engine's blobs ≤ 1, commitFiles ≤ 9 (record-writes.ts). */
+const WRITE_SUBREQUESTS = 12;
+
+const RECORD_ROUTES: readonly Route[] = [
+  {
+    aspect: "record",
+    method: "GET",
+    path: "/record",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "The repository's record (contents:read): the root's page, or ?project=<path>'s: its status document, plan, sub-projects (most recently active first, ≤100), notes, for-you lines, and (the root) branches and activity. `pending` until the first pass. Record.Summary.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
+    path: "/record/files",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "Issue or decision files (contents:read): ?kind=issue|decision (issue), project=<path> (the root: all), state, after=<path>, per_page (≤100); by path, `next` the cursor. Record.FilesPage.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
+    path: "/record/file",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "One record file (contents:read), ?path=: its body, and an issue's comments (oldest first, ≤100) and history (the last 50 changes), or a decision's facts. 404 when the index has no such file. Record.Conversation.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
+    path: "/record/board",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A project's board (contents:read), ?project=<path> (the root: all), ?due=YYYY-MM-DD (only cards due by then): its schema's state values as columns, each with its count and first 50 cards by rank. 404 for no such project. Record.Board.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
+    path: "/record/similar",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "Open issue files with titles like ?title= (contents:read): at least two shared words, or all of the shorter title's; at most 5, from the newest 500. Record.Similar.",
+  },
+  {
+    aspect: "record",
+    method: "POST",
+    path: "/record/projects",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      'Start a project (contents:write on the default branch), {parent: <path>|"", name}: one commit writing <parent>/<slug>/STATUS.md. 409 when a project is there. 201 with Record.Written.',
+  },
+  {
+    aspect: "record",
+    method: "POST",
+    path: "/record/issues",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Open an issue file (contents:write), {project, title, body?, state?, assignees?, labels?}: one commit writing <project>/<issues>/<slug>.md, a free name (-2, -3 …). In the index at once. 201 with Record.Written (its number).",
+  },
+  {
+    aspect: "record",
+    method: "POST",
+    path: "/record/comments",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Comment on an issue file (contents:write), {issue: <path>, body}: one commit writing <issue dir>/<slug>/<date>-<login>.md. 201 with Record.Written.",
+  },
+  {
+    aspect: "record",
+    method: "PATCH",
+    path: "/record/file",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Edit an issue file (contents:write), {path, base: <blob read>, state?, assignees?, labels? (null removes), body?}: its front matter in place, every other line as it was. 409 when it changed since `base`. Record.Written.",
+  },
+  {
+    aspect: "record",
+    method: "DELETE",
+    path: "/record/file",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Remove a comment file (contents:write), ?path=&base=<blob read>. 409 when it changed since. Record.Written.",
+  },
+];
+
+export { RECORD_ROUTES };
