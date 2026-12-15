@@ -811,13 +811,17 @@ describe("merge: auto-merge", () => {
     expect(out.passedStates).toEqual([
       { context: "ci/test", runner: false, state: "success" },
     ]);
-    // A list row: rolled up, and its failing checks named, required first.
+    // A list row: rolled up, and its failing checks named, required first,
+    // each with the check run to link.
+    const anyId: unknown = expect.any(Number);
     expect(out.failedRow).toEqual([
-      { state: "failure", failing: [
+      {
+        state: "failure",
+        failing: [
           {
             context: "ci/test",
             required: true,
-            checkId: expect.any(Number),
+            checkId: anyId,
             runId: null,
             url: null,
           },
@@ -825,11 +829,13 @@ describe("merge: auto-merge", () => {
       },
     ]);
     expect(out.passedRow).toEqual([
-      { state: "failure", failing: [
+      {
+        state: "failure",
+        failing: [
           {
             context: "lint",
             required: false,
-            checkId: expect.any(Number),
+            checkId: anyId,
             runId: null,
             url: null,
           },
