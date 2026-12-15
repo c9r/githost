@@ -128,6 +128,7 @@ function fakes(
         codeOwners: async () => ({ owner: null, ids: new Map() }),
         logins: async () => new Map(),
         move: async () => "moved" as const,
+        ended: async () => new Set<number>(),
         takenNames: async () => new Set<string>(),
         rename: () => Promise.resolve("renamed" as const),
       },
