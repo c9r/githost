@@ -102,6 +102,64 @@ export const SEARCHED: Readonly<
   },
 };
 
+type CommitItem = CodeActions["searchCommits"]["answer"]["items"][number];
+
+/** Commit `n` (its id made of n) on December n, 2026, by Mona, at `score`. */
+function found(n: number, score: number, message: string): CommitItem {
+  const sig = { ...SIGNATURE, at: Date.UTC(2026, 11, n, 12) };
+  return {
+    oid: String(n).repeat(40).slice(0, 40),
+    tree: TREE,
+    parents: [PARENT],
+    author: sig,
+    committer: sig,
+    message,
+    score,
+  };
+}
+
+/** Each repository's commit index: kiosk's whole, notes' still being walked. */
+export const COMMITS_FOUND: Readonly<
+  Record<string, CodeActions["searchCommits"]["answer"]>
+> = {
+  "mona/kiosk": {
+    total_count: 2,
+    incomplete_results: false,
+    items: [found(3, 4, "Wrap the header\n"), found(1, 2, "Wrap it again\n")],
+    indexed: HEAD,
+  },
+  "mona/notes": {
+    total_count: 1,
+    incomplete_results: true,
+    items: [found(2, 3, "Wrap notes\n")],
+    indexed: null,
+  },
+};
+
+/** The repository a code read names, as `owner/name` ("" for none). */
+function fullOf(body: unknown): string {
+  const repo =
+    typeof body === "object" && body !== null && "repo" in body
+      ? body.repo
+      : undefined;
+  return typeof repo === "object" &&
+    repo !== null &&
+    "owner" in repo &&
+    "name" in repo &&
+    typeof repo.owner === "string" &&
+    typeof repo.name === "string"
+    ? repo.owner + "/" + repo.name
+    : "";
+}
+
+/** The named repository's commit index, whole (its pages are repo's to cut); else refused unseen. */
+function commitsAnswer(body: unknown): unknown {
+  const index = COMMITS_FOUND[fullOf(body)];
+  return index === undefined
+    ? { refused: "not-found" }
+    : { ok: true, value: index };
+}
+
 /** The page `params` asks of the named repository's index; any other repository refused unseen. */
 function searchAnswer(body: unknown, params: unknown): unknown {
   const repo =
@@ -253,6 +311,7 @@ export function codeHandler(
       ? body.params
       : undefined;
   if (action === "search") return searchAnswer(body, params);
+  if (action === "searchCommits") return commitsAnswer(body);
   const named: Readonly<Record<string, unknown>> =
     typeof params === "object" && params !== null ? { ...params } : {};
   if (action === "gitTree" || (action === "blob" && "oid" in named))
