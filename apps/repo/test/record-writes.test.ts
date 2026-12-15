@@ -15,6 +15,9 @@ import type {
 } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
+import * as PullsOps from "../src/pulls/pulls-ops.ts";
+import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as PullsSuggest from "../src/pulls/pulls-suggest.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
@@ -30,7 +33,13 @@ import type * as Engine from "../src/repo/engine-port.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
-import { OWNER, T0, eventTypes, withCollab } from "./fixtures/collab-world.ts";
+import {
+  OWNER,
+  T0,
+  acting,
+  eventTypes,
+  withCollab,
+} from "./fixtures/collab-world.ts";
 
 const ZERO = "0".repeat(40);
 const A = "a".repeat(40);
@@ -1167,5 +1176,213 @@ describe("record: writes", () => {
       [{ accountId: 9, reason: "mention", reach: "now" }],
     ]);
     expect(out.left).toBe(0);
+  });
+});
+
+// Suggestions commit through the same commit path these fakes serve (commits-ops.ts commitFiles).
+describe("pulls: applying suggestions", () => {
+  it("splices a suggestion's lines, last first, keeping the final newline, and refuses overlaps", () => {
+    const text = "one\ntwo\nthree\nfour\n";
+    expect(
+      PullsSuggest.spliced("a.ts", text, [
+        { id: 1, start: 2, end: 2, lines: ["TWO"] },
+        { id: 2, start: 3, end: 4, lines: ["3", "4", "five"] },
+      ]),
+    ).toBe("one\nTWO\n3\n4\nfive\n");
+    // A blank line suggested is a blank line; an empty block deletes the lines.
+    expect(
+      PullsSuggest.spliced("a.ts", "a\nb", [
+        { id: 1, start: 1, end: 1, lines: [""] },
+      ]),
+    ).toBe("\nb");
+    expect(
+      PullsSuggest.spliced("a.ts", text, [
+        { id: 1, start: 2, end: 3, lines: [] },
+      ]),
+    ).toBe("one\nfour\n");
+    // A CRLF file stays CRLF, its new lines too.
+    expect(
+      PullsSuggest.spliced("a.ts", "one\r\ntwo\r\nthree\r\n", [
+        { id: 1, start: 2, end: 2, lines: ["2", "two"] },
+      ]),
+    ).toBe("one\r\n2\r\ntwo\r\nthree\r\n");
+    expect(() =>
+      PullsSuggest.spliced("a.ts", text, [
+        { id: 1, start: 2, end: 3, lines: ["x"] },
+        { id: 2, start: 3, end: 3, lines: ["y"] },
+      ]),
+    ).toThrow(/overlap/);
+    expect(() =>
+      PullsSuggest.spliced("a.ts", text, [
+        { id: 1, start: 9, end: 9, lines: ["x"] },
+      ]),
+    ).toThrow(/no longer has/);
+    expect(
+      PullsSuggest.suggestionOf("Try:\n```suggestion\nconst a = 1;\n```\n"),
+    ).toEqual(["const a = 1;"]);
+    expect(PullsSuggest.suggestionOf("Drop:\n```suggestion\n```")).toEqual([]);
+    expect(PullsSuggest.suggestionOf("Blank:\n```suggestion\n\n```")).toEqual([
+      "",
+    ]);
+    expect(PullsSuggest.suggestionOf("No block here.")).toBeNull();
+  });
+
+  it("commits the suggestions on the head branch, which the pull follows, and refuses what it can't apply", async () => {
+    const a = "one\ntwo\nthree\n";
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+        ["a.ts", { text: a, oid: await blobOid(a) }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    const B = "b".repeat(40);
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const admin = acting(OWNER, "admin");
+      access.context.storage.transactionSync(() =>
+        RefsOps.apply(
+          access,
+          [{ name: "refs/heads/wrap", old: "0".repeat(40), new: B }],
+          {
+            act: actOf(OWNER),
+            reason: "push",
+            session: null,
+            chain: [],
+          },
+          T0 + 10,
+          true,
+        ),
+      );
+      const n = PullsOps.openPull(
+        access,
+        admin,
+        {
+          create: {
+            title: "Wrap the header",
+            head: { ref: "wrap", oid: B, repoId: access.context.entity.repoId },
+            base: { ref: "main", oid: A, repoId: access.context.entity.repoId },
+          },
+          mentions: [],
+        },
+        T0 + 20,
+      ).issue.number;
+      const say = (line: number, body: string) =>
+        PullsOps.commentOnLine(
+          access,
+          admin,
+          n,
+          { path: "a.ts", line, body },
+          T0 + 30,
+        ).commentId;
+      const good = say(2, "Better:\n```suggestion\nTWO\n```");
+      const plainNote = say(3, "No block.");
+      const fromLeft = PullsOps.commentOnLine(
+        access,
+        admin,
+        n,
+        {
+          path: "a.ts",
+          line: 3,
+          startLine: 1,
+          startSide: "LEFT",
+          body: "```suggestion\nx\n```",
+        },
+        T0 + 30,
+      ).commentId;
+      const leftStart = await refused(
+        PullsSuggest.applySuggestions(access, owner(), n, { ids: [fromLeft] }),
+      );
+      const longMessage = await refused(
+        PullsSuggest.applySuggestions(access, owner(), n, {
+          ids: [good],
+          message: "x".repeat(PullsSuggest.SUGGEST_MESSAGE_MAX + 1),
+        }),
+      );
+      // A push lands on the head while the apply reads its files: the apply is refused, not
+      // committed onto a head its applier never saw.
+      const pushed = "c".repeat(40);
+      fake.onBlobs = () => {
+        fake.onBlobs = undefined;
+        access.context.storage.transactionSync(() =>
+          RefsOps.apply(
+            access,
+            [{ name: "refs/heads/wrap", old: B, new: pushed }],
+            {
+              act: actOf(OWNER),
+              reason: "push",
+              session: null,
+              chain: [],
+            },
+            T0 + 40,
+            true,
+          ),
+        );
+      };
+      const raced = await refused(
+        PullsSuggest.applySuggestions(access, owner(), n, { ids: [good] }),
+      );
+      const racedHead = access.context.storage.transactionSync(
+        () => RefsSql.select(access.context.sql, "refs/heads/wrap")?.oid,
+      );
+      // Back to the head the comments are on, for the apply that lands.
+      access.context.storage.transactionSync(() =>
+        RefsOps.apply(
+          access,
+          [{ name: "refs/heads/wrap", old: pushed, new: B }],
+          {
+            act: actOf(OWNER),
+            reason: "push",
+            session: null,
+            chain: [],
+          },
+          T0 + 50,
+          true,
+        ),
+      );
+      const before = PullsSql.selectRow(access.context.sql, n)?.revision ?? 0;
+      const none = await refused(
+        PullsSuggest.applySuggestions(access, owner(), n, { ids: [plainNote] }),
+      );
+      const missing = await refused(
+        PullsSuggest.applySuggestions(access, owner(), n, { ids: [999_999] }),
+      );
+      fake.calls.length = 0;
+      const applied = await PullsSuggest.applySuggestions(access, owner(), n, {
+        ids: [good],
+      });
+      const sql = access.context.sql;
+      return {
+        none,
+        missing,
+        leftStart,
+        longMessage,
+        raced,
+        racedHead,
+        pushed,
+        before,
+        revision: PullsSql.selectRow(sql, n)?.revision,
+        applied,
+        good,
+        calls: [...fake.calls],
+        head: RefsSql.select(sql, "refs/heads/wrap")?.oid,
+        pullHead: PullsSql.selectRow(sql, n)?.headOid,
+      };
+    });
+    expect(out.none).toBe(422);
+    expect(out.missing).toBe(404);
+    expect(out.leftStart).toBe(422);
+    expect(out.longMessage).toBe(422);
+    expect(out.raced).toBe(409);
+    expect(out.racedHead).toBe(out.pushed);
+    // One apply, one new revision: the pull follows the commit once, as a push.
+    expect(out.revision).toBe(out.before + 1);
+    expect(out.applied.revision).toBe(out.before + 1);
+    expect(out.applied.applied).toEqual([out.good]);
+    expect(out.head).toBe(out.applied.sha);
+    expect(out.pullHead).toBe(out.applied.sha);
+    expect(out.calls).toEqual(["blobs", "dirs", "put"]);
   });
 });
