@@ -4048,11 +4048,16 @@ const TENANTS: Record<
         next: null,
       });
     // A repository admin's direct grants and invitations; nothing is kept.
-    if (
-      (method === "PUT" || method === "DELETE") &&
-      /^\/reach\/access\/7\/\d+$/.test(url.pathname)
-    )
-      return new Response(null, { status: 204 });
+    if (/^\/reach\/access\/7\/\d+$/.test(url.pathname)) {
+      if (method === "DELETE") return new Response(null, { status: 204 });
+      // A PUT answers the grant as it now stands, with the limits it didn't name as they were.
+      if (method === "PUT")
+        return json({
+          refs: null,
+          paths: null,
+          ...(typeof body === "object" ? body : {}),
+        });
+    }
     if (method === "POST" && url.pathname === "/reach/invitations")
       return json({
         inviteId: 20,
