@@ -403,7 +403,9 @@ void it("lists the queues nothing consumes yet", (t) => {
     ([, q]) => q.unconsumed !== undefined,
   );
   for (const [name, q] of open)
-    t.diagnostic(`${name}: unconsumed (${q.consumer}: ${String(q.unconsumed)})`);
+    t.diagnostic(
+      `${name}: unconsumed (${q.consumer}: ${String(q.unconsumed)})`,
+    );
   ok(
     open.every(([, q]) => q.unconsumed !== ""),
     "an unconsumed queue says why",

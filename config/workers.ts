@@ -207,11 +207,23 @@ export const QUEUES: Readonly<
   "githost-collab": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
   "githost-pushed": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
   "githost-notify": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
-  "githost-notify-deliver": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-notify-deliver": {
+    consumer: "repo",
+    producers: ["repo"],
+    unconsumed: PORT,
+  },
   "githost-hooks": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
-  "githost-hook-deliveries": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-hook-deliveries": {
+    consumer: "repo",
+    producers: ["repo"],
+    unconsumed: PORT,
+  },
   "githost-search": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
-  "githost-pack-jobs": { consumer: "repo", producers: ["engine"], unconsumed: PORT },
+  "githost-pack-jobs": {
+    consumer: "repo",
+    producers: ["engine"],
+    unconsumed: PORT,
+  },
   // A dead-letter queue: Cloudflare sends to it, no Worker does.
   "githost-dead": { consumer: "repo", producers: [], unconsumed: PORT },
   // What repo tells Account (system-design.md: repo never calls auth).

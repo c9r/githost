@@ -39,7 +39,8 @@ const SERVICE_ROUTES: readonly Route[] = [
     path: "/packs/concat",
     accepts: [packs],
     subrequests: MAX_CONCAT,
-    summary: "The grant's packs back to back: one ranged R2 get each, at most MAX_CONCAT.",
+    summary:
+      "The grant's packs back to back: one ranged R2 get each, at most MAX_CONCAT.",
   },
   {
     aspect: "packs",
@@ -93,7 +94,8 @@ const DOMAIN_ROUTES: readonly Route[] = [
     path: "/code/:action",
     accepts: [packs],
     subrequests: FORWARD,
-    summary: "A code read, forwarded to the Container (FORWARD); archive's is below.",
+    summary:
+      "A code read, forwarded to the Container (FORWARD); archive's is below.",
   },
   {
     aspect: "code",
@@ -110,7 +112,8 @@ const DOMAIN_ROUTES: readonly Route[] = [
     path: "/jobs",
     accepts: [packs],
     subrequests: FORWARD + 1,
-    summary: "202, then in waitUntil: the job forwarded (FORWARD) and its report sent to githost-pack-jobs (1).",
+    summary:
+      "202, then in waitUntil: the job forwarded (FORWARD) and its report sent to githost-pack-jobs (1).",
   },
 ];
 
