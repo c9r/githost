@@ -553,6 +553,39 @@ export default {
         cursor: null,
       });
     }
+    // A create: atlas is taken in acceptance, and a deleted repository holds "old"; anything else
+    // is made, and nothing is kept.
+    if (request.method === "POST" && url.pathname === "/repos") {
+      const b: unknown = await request.json();
+      const name =
+        typeof b === "object" && b !== null && "name" in b
+          ? String(b.name)
+          : "";
+      const owner =
+        typeof b === "object" && b !== null && "owner" in b ? b.owner : null;
+      const ownerId =
+        typeof owner === "object" && owner !== null && "id" in owner
+          ? Number(owner.id)
+          : 0;
+      if (ownerId === 1 && name === "atlas")
+        return json(
+          {
+            type: "validation",
+            message: "name already exists on this account",
+          },
+          422,
+        );
+      if (name === "old")
+        return json(
+          {
+            type: "restorable",
+            message: "a deleted repository holds this name",
+            restorable_until: now + 24 * H,
+          },
+          409,
+        );
+      return json({ repoId: 50, name, owner: { id: ownerId } }, 201);
+    }
     if (request.method === "GET" && url.pathname === "/reads/reviews") {
       const state = url.searchParams.get("state");
       const kind = url.searchParams.get("kind");
@@ -1005,12 +1038,17 @@ function ciAnswer(url: URL): Response | undefined {
 
 /** The repository's object: its view and its refs, to a caller with a seal. */
 export class RepoDomain {
-  /** Which repository this object is: `r7` is atlas, `r8` empty-repo (no refs, no collab). */
+  /** Which repository this object is: `r7` is atlas, `r8` empty-repo (no refs, no collab), `r9`
+   * hopper's private diary, which refuses the viewer as a stranger's private repository does. */
   readonly empty: boolean;
+  readonly hidden: boolean;
   constructor(ctx: { id: { name?: string | undefined } }) {
     this.empty = ctx.id.name === "r8";
+    this.hidden = ctx.id.name === "r9";
   }
   fetch(request: Request): Response {
+    if (this.hidden)
+      return json({ type: "not-found", message: "Not Found" }, 404);
     if (this.empty) return emptyRepo(request);
     if (request.headers.get("authorization") === null)
       return json({ type: "not-found", message: "Not Found" }, 404);
@@ -1602,9 +1640,96 @@ const TENANTS: Record<
     }
     if (method === "GET" && url.pathname === "/reach/members") {
       const after = Number(url.searchParams.get("after") ?? "0");
-      const page = members.filter((m) => m.accountId > after);
-      return json({ members: page, next: null, total: 3 });
+      const role = url.searchParams.get("role");
+      const page = members.filter(
+        (m) => m.accountId > after && (role === null || m.role === role),
+      );
+      return json({
+        members: page,
+        next: null,
+        total: role === "owner" ? 1 : 3,
+      });
     }
+    // hopper's invitation to join, from ada.
+    if (method === "GET" && url.pathname === "/reach/invitations")
+      return json({
+        invitations: [
+          {
+            inviteId: 7,
+            kind: "org",
+            repoId: null,
+            inviteeId: 103,
+            role: "member",
+            invitedBy: 101,
+            createdAt: now - 2 * H,
+            expiresAt: now + 7 * 24 * H,
+          },
+          // ada's agent builder-1's, which only a person could accept; and scout's, an agent
+          // ada doesn't own.
+          {
+            inviteId: 8,
+            kind: "org",
+            repoId: null,
+            inviteeId: BUILDER,
+            role: "member",
+            invitedBy: 102,
+            createdAt: now - H,
+            expiresAt: now + 7 * 24 * H,
+          },
+          {
+            inviteId: 9,
+            kind: "org",
+            repoId: null,
+            inviteeId: SCOUT,
+            role: "member",
+            invitedBy: 101,
+            createdAt: now - H,
+            expiresAt: now + 7 * 24 * H,
+          },
+        ],
+      });
+    // Only a person can join an organization.
+    if (method === "POST" && url.pathname === "/reach/invitations/8/accept")
+      return json(
+        { type: "not-a-user", message: "Only a person can be a member" },
+        422,
+      );
+    if (method === "POST" && url.pathname === "/reach/teams/which") {
+      const slugs: unknown[] =
+        typeof body === "object" &&
+        body !== null &&
+        "slugs" in body &&
+        Array.isArray(body.slugs)
+          ? body.slugs
+          : [];
+      const known = [
+        { slug: "core", teamId: 1 },
+        { slug: "reviewers", teamId: 2 },
+      ];
+      return json({ teams: known.filter((t) => slugs.includes(t.slug)) });
+    }
+    if (method === "GET" && url.pathname === "/reach/teams/1/members")
+      return json({ accountIds: [101, 102], next: null });
+    // An owner's changes, as the Tenant answers them; nothing is kept. A PUT on someone who
+    // isn't a member (anyone but ada, grace and scout) invites them.
+    const put = /^\/reach\/members\/(\d+)$/.exec(url.pathname)?.[1];
+    if (method === "PUT" && put !== undefined) {
+      const known = members.find((m) => m.accountId === Number(put));
+      return json({
+        accountId: Number(put),
+        role: "member",
+        state: known?.state === "active" ? "active" : "pending",
+      });
+    }
+    if (method === "POST" && url.pathname === "/reach/teams")
+      return json({ teamId: 3, slug: "triage", name: "Triage", members: 0 });
+    if (
+      (method === "PUT" || method === "DELETE") &&
+      /^\/reach\/(base|members\/\d+|invitations\/\d+|teams\/\d+(\/(members|grants)\/\d+)?)$/.test(
+        url.pathname,
+      )
+    )
+      return new Response(null, { status: 204 });
     if (method === "GET" && url.pathname === "/reach/teams")
       return json({
         teams: [
@@ -1681,7 +1806,9 @@ export class TenantDomain {
       return json({ type: "not-found", message: "Not Found" }, 404);
     }
     const body: unknown =
-      request.method === "POST" ? await request.json() : null;
+      request.method === "POST" || request.method === "PUT"
+        ? await request.json().catch(() => null)
+        : null;
     const answer = TENANTS[this.name]?.(request.method, url, body);
     return answer ?? json({ type: "not-found", message: "Not Found" }, 404);
   }
@@ -1810,6 +1937,101 @@ export class InboxDomain {
         until: null,
       });
     if (path.startsWith("/marks/")) return json({ previous: null });
+    // The viewer's watches, by watch id: atlas's src/ on main, its whole on no branch, and one in a
+    // repository the directory no longer has (left out of the page).
+    if (request.method === "GET" && path === "/watches")
+      return json({
+        watches: [
+          {
+            watchId: "w1",
+            repoId: 7,
+            ref: "refs/heads/main",
+            paths: ["src/**"],
+            createdAt: now - 3 * H,
+            updatedAt: now - 3 * H,
+            lastRangAt: now - H,
+          },
+          {
+            watchId: "w2",
+            repoId: 7,
+            ref: null,
+            paths: ["**"],
+            createdAt: now - 2 * H,
+            updatedAt: now - 2 * H,
+            lastRangAt: null,
+          },
+          {
+            watchId: "w3",
+            repoId: 999,
+            ref: null,
+            paths: ["**"],
+            createdAt: now - H,
+            updatedAt: now - H,
+            lastRangAt: null,
+          },
+        ],
+        next: null,
+      });
+    if (request.method === "DELETE" && /^\/watches\/[\w.~-]+$/.test(path))
+      return new Response(null, { status: 204 });
+    // ada's one push device, with quiet hours; a change, test or removal answers as the Inbox
+    // does and keeps nothing.
+    const device = {
+      deviceId: "d1",
+      name: "Pixel 8",
+      channel: "webpush",
+      pushService: "Google",
+      quiet: { start: 22 * 60, end: 7 * 60, zone: "Europe/Berlin" },
+      createdAt: now - 48 * H,
+      lastUsedAt: now - H,
+    };
+    if (request.method === "GET" && path === "/devices")
+      return json({ devices: [device] });
+    if (request.method === "PATCH" && path === "/devices/d1")
+      return json({ ...device, name: "Work phone" });
+    if (request.method === "DELETE" && path === "/devices/d1")
+      return new Response(null, { status: 204 });
+    if (request.method === "POST" && path === "/devices/d1/test")
+      return json({ result: "sent" });
+    // What ada muted: a thread and a subject in atlas, and the whole of atlas.
+    if (request.method === "GET" && path === "/mutes")
+      return json({
+        mutes: [
+          {
+            kind: "thread",
+            key: "41",
+            target: "7|Issue|12",
+            label: "Flaky checkout test",
+            repoId: 7,
+            until: null,
+            createdAt: now - H,
+          },
+          {
+            kind: "subject",
+            key: "7|PullRequest|3",
+            target: "7|PullRequest|3",
+            label: "Add a cache",
+            repoId: 7,
+            until: null,
+            createdAt: now - 2 * H,
+          },
+          {
+            kind: "repo",
+            key: "7",
+            target: "7",
+            label: "acceptance/atlas",
+            repoId: 7,
+            until: null,
+            createdAt: now - 3 * H,
+          },
+        ],
+        next: null,
+      });
+    if (
+      request.method === "DELETE" &&
+      /^\/mutes\/(repo|thread|subject)\/[^/]+$/.test(path)
+    )
+      return new Response(null, { status: 204 });
     // The decisions asked of ada: a decision file, and a merge the Decisions aspect holds for her.
     if (request.method === "GET" && path === "/decisions")
       return json({

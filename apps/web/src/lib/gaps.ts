@@ -220,6 +220,13 @@ export const GAPS = {
     closes:
       "collab-port (the deciding commit's first pusher on DecisionFacts, from plat-record's commit pushes)",
   },
+  "invitation-agent-owner": {
+    missing:
+      "an owner of the org that owns an agent answering the agent's invitations (only the org's Tenant knows its owners)",
+    meanwhile:
+      "an org's agents' invitations aren't listed to its owners; the agent's person owner answers for it",
+    closes: "plat-git (the inviting Tenant, from auth's chain on the seal)",
+  },
   "comment-reach": {
     missing:
       "a comment's reach: how each agent it mentions hears it (main's reach line, interrupt or wake)",
@@ -256,6 +263,13 @@ export const GAPS = {
     meanwhile: "an organization's page has no description under its name",
     closes:
       "plat-retire (a description on auth's Account profile, set by org owners)",
+  },
+  "token-repo-check": {
+    missing:
+      "which of a list of repositories the viewer can read, in one bounded read (to check a token's typed names)",
+    meanwhile:
+      "a token lists at most 8 repositories by name, each read as the viewer may see it",
+    closes: "plat-git (a batched visibility read on repo's reads)",
   },
 } as const satisfies Record<
   string,

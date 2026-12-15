@@ -52,6 +52,8 @@ const CEILING: readonly string[] = [
   // web-account's, approved by platform-lead (2026-12-15).
   "agent-activity",
   "members-by-login",
+  "invitation-agent-owner",
+  "token-repo-check",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
