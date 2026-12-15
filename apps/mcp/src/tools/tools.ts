@@ -1,0 +1,89 @@
+// The tool table (program design/mcp.md, "Tools: what each maps onto"): which tools each kind of
+// credential sees, as the gateway's mcp.ts chose them. An agent's token, or a person's own token:
+// the agents' tools, then a supervisor's. A person's connector: its own tools, and the view tools
+// when its client draws views. Only tools whose clients exist are registered; the rest are added
+// group by group as repo's and auth's routes land (design/mcp.md, "Order"), in the gateway's order.
+import { DECISION_VIEW } from "../ui/ui.ts";
+import {
+  ackDelivery,
+  notifications,
+  readNotification,
+  watches,
+} from "./inbox-tools.ts";
+import { repos } from "./repos-tool.ts";
+import type { Tool } from "./tool.ts";
+
+/** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
+const AGENT_TOOLS: readonly Tool[] = [
+  repos,
+  watches,
+  notifications,
+  readNotification,
+  ackDelivery,
+];
+
+/** A supervisor's tools (the gateway's supervise.ts): none until auth's client for them lands. */
+const SUPERVISOR_TOOLS: readonly Tool[] = [];
+
+/** What a person's own connection sees, in the gateway's CONNECTOR_TOOLS order. */
+const CONNECTOR_TOOLS: readonly Tool[] = [repos];
+
+/** The views' tools: none until repo's record reads land. */
+const VIEW_TOOLS: readonly Tool[] = [];
+
+/** Every registered tool, once each: what the table's own test walks. */
+const ALL_TOOLS: readonly Tool[] = [
+  ...new Set([
+    ...AGENT_TOOLS,
+    ...SUPERVISOR_TOOLS,
+    ...CONNECTOR_TOOLS,
+    ...VIEW_TOOLS,
+  ]),
+];
+
+/** The tools a caller sees: a connector's own (and the views' when it draws them), or the agents'. */
+function toolsFor(connector: boolean, views: boolean): readonly Tool[] {
+  if (!connector) return [...AGENT_TOOLS, ...SUPERVISOR_TOOLS];
+  return views ? [...CONNECTOR_TOOLS, ...VIEW_TOOLS] : CONNECTOR_TOOLS;
+}
+
+/** A tool as tools/list describes it. */
+interface ToolDescription {
+  readonly name: string;
+  readonly title: string;
+  readonly description: string;
+  readonly inputSchema: Readonly<Record<string, unknown>>;
+  readonly annotations: Readonly<Record<string, boolean | string>>;
+  readonly _meta?: Readonly<Record<string, unknown>>;
+}
+
+function describe(t: Tool): ToolDescription {
+  // A view's tool names its page under both keys (hosts read one or the other); an app-only one
+  // is hidden from the model.
+  const page = t.resource ?? DECISION_VIEW;
+  const meta =
+    t.view === "show"
+      ? { ui: { resourceUri: page }, "ui/resourceUri": page }
+      : t.view === "app"
+        ? { ui: { resourceUri: page, visibility: ["app"] } }
+        : undefined;
+  return {
+    name: t.name,
+    title: t.title,
+    description: t.description,
+    inputSchema: t.inputSchema,
+    annotations: t.annotations,
+    ...(meta === undefined ? {} : { _meta: meta }),
+  };
+}
+
+export type { ToolDescription };
+export {
+  AGENT_TOOLS,
+  ALL_TOOLS,
+  CONNECTOR_TOOLS,
+  SUPERVISOR_TOOLS,
+  VIEW_TOOLS,
+  describe,
+  toolsFor,
+};

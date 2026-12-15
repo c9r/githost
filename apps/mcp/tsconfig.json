@@ -5,8 +5,11 @@
     "module": "es2022",
     "moduleResolution": "bundler",
     "lib": ["es2024"],
+    // The runtime's globals and modules, one copy each in lib; Cloudflare's types are imported.
     "types": ["@githost/lib/runtime", "@githost/lib/runtime-modules"],
     "noEmit": true
   },
-  "include": ["src"]
+  // The .sql modules as lib declares them. The views are the browser's (src/views/tsconfig.json).
+  "include": ["src", "../../packages/lib/src/sql.d.ts"],
+  "exclude": ["src/views"]
 }

@@ -53,6 +53,29 @@
           }
         ]
       }
+    },
+    {
+      // mcp signs in its sender module only (design/lib.md, "Minting lives in each Worker's sender
+      // code"): no other module of its source imports the signing code.
+      "files": ["apps/mcp/src/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@githost/lib/claims-sign",
+                "message": "mcp signs in src/claims/service-claims.ts only: call serviceClaim."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      // The sender itself.
+      "files": ["apps/mcp/src/claims/service-claims.ts"],
+      "rules": { "no-restricted-imports": "off" }
     }
   ],
   "ignorePatterns": ["**/dist/**", "**/.astro/**", "apps/gateway/build/**", "target/**", "**/.wrangler/**"]

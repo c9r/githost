@@ -3,15 +3,24 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit"
-  },
-  "devDependencies": {
-    "@cloudflare/workers-types": "catalog:",
-    "cf": "catalog:",
-    "typescript": "catalog:",
-    "wrangler": "catalog:"
+    "build:views": "node src/views/build.ts",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p test && tsc --noEmit -p src/views",
+    "test": "vitest run"
   },
   "dependencies": {
-    "@githost/lib": "workspace:*"
+    "@githost/auth": "workspace:*",
+    "@githost/lib": "workspace:*",
+    "@githost/repo": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "catalog:",
+    "@cloudflare/workers-types": "catalog:",
+    "@modelcontextprotocol/ext-apps": "catalog:",
+    "@types/node": "catalog:",
+    "cf": "catalog:",
+    "esbuild": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "wrangler": "catalog:"
   }
 }
