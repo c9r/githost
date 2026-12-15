@@ -8,6 +8,9 @@
 //                 [--deployed <tag>]   (what an instance runs, when it predates the version record)
 //                 [--prune [--yes]]    (delete the D1 databases and queues this release no longer uses)
 //                 [--accept-reserved]  (deploy although accounts hold logins this release reserves)
+//                 [--secrets-dir DIR]  (the secrets folder; default ~/.config/githost/secrets: the sign-in
+//                                       providers' credentials in githost-auth.prod.env, the gateway's keys
+//                                       in githost-gateway.prod.env; scripts/selfhost/secrets.ts)
 //
 // Every step finds what exists before creating anything, so rerunning is safe, and rerunning after
 // `git pull` is the upgrade. In order:
@@ -49,7 +52,6 @@ import { parseArgs } from "node:util";
 import {
   DEFAULTS,
   ask,
-  askHidden,
   interactive,
   loadConfig,
   saveConfig,
@@ -57,8 +59,17 @@ import {
   validPrefix,
   validPushSubject,
   type Config,
-  type SigninConfig,
 } from "./selfhost/config.ts";
+import {
+  PROVIDER_KEYS,
+  defaultSecretsDir,
+  envFileName,
+  inside,
+  providerCredentials,
+  readEnvFile,
+  refreshReadme,
+  writeEnvFile,
+} from "./selfhost/secrets.ts";
 import { vapidKeysSync } from "./vapid-keys.ts";
 import { startRegistry } from "./selfhost/dry-registry.ts";
 import {
@@ -149,30 +160,18 @@ const ROTATABLE = [
   "ACCEPTANCE_TOKEN",
 ];
 
-/** Sign-in providers: the config block, its client secret's name, its callback path. */
-const PROVIDERS: {
-  id: string;
-  /** Whether its block names it (the config file may leave a setting out or empty: both read as unset). */
-  configured: (s: SigninConfig | undefined) => boolean;
-  secret: string;
-}[] = [
-  {
-    id: "github",
-    configured: (s) => (s?.github?.clientId ?? "") !== "",
-    secret: "AUTH_GITHUB_CLIENT_SECRET",
-  },
-  {
-    id: "google",
-    configured: (s) => (s?.google?.clientId ?? "") !== "",
-    secret: "AUTH_GOOGLE_CLIENT_SECRET",
-  },
-  {
-    id: "oidc",
-    configured: (s) =>
-      (s?.oidc?.issuer ?? "") !== "" && (s?.oidc?.clientId ?? "") !== "",
-    secret: "AUTH_OIDC_CLIENT_SECRET",
-  },
-];
+/**
+ * Sign-in providers: their credentials' names in the secrets folder's auth file, and the names the
+ * gateway reads them by (AUTH_GITHUB_CLIENT_ID…), both secrets.
+ */
+const PROVIDERS = PROVIDER_KEYS.map((p) => ({
+  ...p,
+  gatewayId: `AUTH_${p.id.toUpperCase()}_CLIENT_ID`,
+  gatewaySecret: `AUTH_${p.id.toUpperCase()}_CLIENT_SECRET`,
+}));
+
+/** The secrets a run makes for one run only, never kept. */
+const NOT_KEPT = new Set(["SETUP_TOKEN"]);
 
 const { values: flags } = parseArgs({
   options: {
@@ -198,6 +197,8 @@ const { values: flags } = parseArgs({
     deployed: { type: "string" },
     prune: { type: "boolean", default: false },
     "accept-reserved": { type: "boolean", default: false },
+    // The secrets folder (scripts/selfhost/secrets.ts); a dry run only reads one it's given.
+    "secrets-dir": { type: "string" },
     yes: { type: "boolean", short: "y", default: false },
     help: { type: "boolean", short: "h", default: false },
   },
@@ -287,6 +288,37 @@ if (pushSubject !== "" && !validPushSubject(pushSubject))
     `push.subject "${pushSubject}" must be a mailto: address or an https: URL (push services refuse anything else).`,
   );
 const rotate = new Set(flags.rotate);
+// A provider's client id is a secret now: none is committed, or kept in this config.
+for (const id of ["github", "google", "oidc"] as const) {
+  const block: object | undefined = cfg.signin?.[id];
+  if (block !== undefined && "clientId" in block)
+    fail(
+      `signin.${id}.clientId: a client id is a secret, kept in the secrets folder with its client secret. Move it to ${envFileName("auth", "prod")} as ${id.toUpperCase()}_CLIENT_ID (docs/selfhost/signin.md), and remove it from ${flags.config}.`,
+    );
+}
+// The secrets folder: outside the checkout. A dry run writes only to its own (beside its pretend
+// account), and reads one it's given without writing to it.
+const secretsDirFlag = given(flags["secrets-dir"]);
+const secretsDir =
+  secretsDirFlag ?? (dryRun ? `${flags.state}.secrets` : defaultSecretsDir());
+const secretsWritable = !dryRun || secretsDirFlag === undefined;
+if (!dryRun && inside(secretsDir, root))
+  fail(
+    `--secrets-dir ${secretsDir} is inside the checkout: secrets are kept outside it, so no commit or copy of the checkout carries them.`,
+  );
+const authFile = join(secretsDir, envFileName("auth", "prod"));
+const gatewayFile = join(secretsDir, envFileName("gateway", "prod"));
+const creds = providerCredentials(authFile);
+if ("error" in creds) fail(creds.error);
+const providersOn = new Set(creds.on.map((c) => c.keys.id));
+if (providersOn.has("oidc") && (cfg.signin?.oidc?.issuer ?? "") === "")
+  fail(
+    `${authFile} has OIDC_CLIENT_ID and OIDC_CLIENT_SECRET, but signin.oidc.issuer isn't set in ${flags.config}: OIDC sign-in needs its issuer.`,
+  );
+if (!providersOn.has("oidc") && (cfg.signin?.oidc?.issuer ?? "") !== "")
+  say(
+    `  ⚠ signin.oidc.issuer is set, but ${authFile} has no OIDC_CLIENT_ID and OIDC_CLIENT_SECRET: OIDC sign-in is off.`,
+  );
 if (rotate.has("VAPID_KEYS"))
   say(
     "  --rotate VAPID_KEYS: every device subscribed to push stops getting notifications until its owner turns them on again (Settings › Notifications).",
@@ -773,12 +805,18 @@ try {
     );
     return name;
   };
-  const gw = renderGateway(template, { cfg, d1Ids, images });
+  const gw = renderGateway(template, {
+    cfg,
+    d1Ids,
+    images,
+    providers: providersOn,
+  });
   writeCfg(gatewayDir, gatewayCfgName, relative(root, flags.template), gw);
   const gwBoot = renderGateway(template, {
     cfg,
     d1Ids,
     images,
+    providers: providersOn,
     withWeb: false,
   });
   writeCfg(
@@ -822,9 +860,14 @@ try {
   };
   const gwSecrets = await secretNames(gatewayDir, gatewayCfgName);
   const webSecrets = await secretNames(webDir, webCfgName);
+  // Every value made here is kept in the secrets folder (scripts/selfhost/secrets.ts) before the
+  // deploy that uploads it: Cloudflare never hands one back.
+  const kept = readEnvFile(gatewayFile);
   const put: Record<string, string> = {};
   for (const [k, gen] of Object.entries(GENERATED))
-    if (!gwSecrets.names.has(k) || rotate.has(k)) put[k] = gen();
+    if (rotate.has(k)) put[k] = gen();
+    // A value kept by a run that stopped before its deploy: the same one, not a new one.
+    else if (!gwSecrets.names.has(k)) put[k] = kept[k] ?? gen();
   // A fresh one every run, so nothing long-lived can call the setup route; it answers only to it.
   // Good for 30 minutes (the route checks the prefix), enough for the deploy and the wait for a new
   // domain's certificate; a run that takes longer is rerun, which makes a new one.
@@ -842,20 +885,15 @@ try {
     (!gwSecrets.names.has("ACCEPTANCE_TOKEN") || rotate.has("ACCEPTANCE_TOKEN"))
   )
     acceptanceToken = put.ACCEPTANCE_TOKEN = randomBytes(32).toString("hex");
-  for (const p of PROVIDERS) {
-    if (!p.configured(cfg.signin) || gwSecrets.names.has(p.secret)) continue;
-    const secret = given(process.env[`GITHOST_${p.secret}`]);
-    if (secret !== undefined) put[p.secret] = secret;
-    else if (dryRun) put[p.secret] = "dry-run-client-secret";
-    else if (interactive())
-      put[p.secret] = await askHidden(
-        `${p.secret} (the client secret from ${p.id}'s app registration):`,
-      );
-    else
-      fail(
-        `${p.id} sign-in is configured but ${p.secret} isn't set: pass it as the environment variable GITHOST_${p.secret}.`,
-      );
+  // The providers' credentials, every run, so a value changed in the folder reaches the gateway.
+  for (const c of creds.on) {
+    const p = PROVIDERS.find((x) => x.id === c.keys.id)!;
+    put[p.gatewayId] = c.id;
+    put[p.gatewaySecret] = c.secret;
   }
+  say(
+    `  sign-in: ${creds.on.length > 0 ? creds.on.map((c) => c.keys.id).join(", ") : "no provider"} (from ${authFile})`,
+  );
   for (const k of res.secrets)
     if (!gwSecrets.names.has(k) && !(k in put))
       say(`  ⚠ ${k} is required by the template and isn't set`);
@@ -863,17 +901,38 @@ try {
     say(
       `  ⚠ ACCEPTANCE_TOKEN is set but acceptance is off: remove it with \`pnpm exec wrangler secret delete ACCEPTANCE_TOKEN -c ${gatewayCfgName}\` in apps/gateway.`,
     );
-  const kept = [...gwSecrets.names].filter((k) => !(k in put));
+  const keeping = [...gwSecrets.names].filter((k) => !(k in put));
   for (const k of rotate) if (gwSecrets.names.has(k)) say(`  rotating ${k}`);
   say(
-    `  setting ${Object.keys(put).join(", ")}${kept.length > 0 ? `; keeping ${kept.join(", ")}` : ""}`,
+    `  setting ${Object.keys(put).join(", ")}${keeping.length > 0 ? `; keeping ${keeping.join(", ")}` : ""}`,
   );
+  // What the Worker has that the folder can't give back: an instance from before the folder.
+  const lost = keeping.filter((k) => k in GENERATED && !(k in kept));
+  if (lost.length > 0)
+    say(
+      `  ⚠ not in ${gatewayFile} (set before the folder kept them): ${lost.join(", ")}. Cloudflare can't hand them back; \`--rotate\` replaces one where that's safe.`,
+    );
+  const keep = Object.fromEntries(
+    Object.entries(put).filter(
+      ([k]) =>
+        !NOT_KEPT.has(k) &&
+        !PROVIDERS.some((p) => k === p.gatewayId || k === p.gatewaySecret),
+    ),
+  );
+  if (secretsWritable) {
+    writeEnvFile(gatewayFile, keep);
+    refreshReadme(secretsDir);
+    say(`  kept in ${gatewayFile}`);
+  } else
+    say(
+      `  ${secretsDir}: read only (a dry run writes nothing to a folder it's given); would keep ${Object.keys(keep).join(", ")} in ${envFileName("gateway", "prod")}`,
+    );
   // Secrets reach wrangler in a file only this user can read, removed as soon as the deploy ends.
-  const secretsDir = mkdtempSync(join(tmpdir(), "githost-selfhost-"));
-  const rmSecrets = () => rmSync(secretsDir, { recursive: true, force: true });
+  const uploadDir = mkdtempSync(join(tmpdir(), "githost-selfhost-"));
+  const rmSecrets = () => rmSync(uploadDir, { recursive: true, force: true });
   rmSecrets.sync = true;
   cleanup.push(rmSecrets);
-  const secretsFile = join(secretsDir, "secrets.json");
+  const secretsFile = join(uploadDir, "secrets.json");
   writeFileSync(secretsFile, JSON.stringify(put), { mode: 0o600 });
   chmodSync(secretsFile, 0o600);
 
@@ -973,7 +1032,7 @@ try {
       );
     if (acceptanceToken !== undefined)
       say(
-        `\n  ACCEPTANCE_TOKEN (shown once; /acceptance/* answers to it): ${acceptanceToken}`,
+        `\n  ACCEPTANCE_TOKEN: a new one, in ${gatewayFile} (/acceptance/* answers to it).`,
       );
   };
   step("Migrations");
@@ -1050,9 +1109,9 @@ try {
     say("\n  The first administrator has claimed this instance.");
   if (acceptanceToken !== undefined)
     say(
-      `\n  ACCEPTANCE_TOKEN (shown once; /acceptance/* answers to it): ${acceptanceToken}`,
+      `\n  ACCEPTANCE_TOKEN: a new one, in ${gatewayFile} (/acceptance/* answers to it).`,
     );
-  const configured = PROVIDERS.filter((p) => p.configured(cfg.signin));
+  const configured = PROVIDERS.filter((p) => providersOn.has(p.id));
   say(`\n  Sign-in providers register these callback URLs:`);
   for (const p of PROVIDERS)
     say(

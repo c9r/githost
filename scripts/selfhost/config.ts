@@ -6,11 +6,15 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { parseJsonc } from "./jsonc.ts";
 
-/** The sign-in providers' settings, as the config file carries them. */
+/**
+ * The sign-in providers' settings that aren't credentials. A provider's client id and secret are
+ * secrets, in the secrets folder (scripts/selfhost/secrets.ts); it's on when both are there.
+ */
 export interface SigninConfig {
-  github?: { clientId?: string; url?: string };
-  google?: { clientId?: string };
-  oidc?: { issuer?: string; clientId?: string; name?: string };
+  /** GitHub Enterprise Server's base URL; github.com when absent. */
+  github?: { url?: string };
+  google?: Record<string, never>;
+  oidc?: { issuer?: string; name?: string };
 }
 
 /** One instance's settings. Keys it doesn't know are kept as they are. */
