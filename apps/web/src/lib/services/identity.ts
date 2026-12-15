@@ -54,7 +54,7 @@ export interface AccountNamespace {
 
 export interface IdentityDeps {
   AccountDomain: AccountNamespace;
-  AnonLimiter: AnonLimiter | undefined;
+  AnonLimiter: AnonLimiter;
   /** Counts one subrequest (the page's Budget). */
   spend(what: string): void;
   now: number;
@@ -91,14 +91,14 @@ function isOver(over: Map<string, number>, key: string, now: number): boolean {
 }
 
 /**
- * Charge `key` one request on the AnonLimiter: whether it's still under. A limiter that's missing or
- * fails lets the request through, as the router's shed does: it only protects the objects.
+ * Charge `key` one request on the AnonLimiter: whether it's still under. Every web binds it
+ * (resources.ts); a limiter that fails lets the request through, as @githost/lib/shed does: it only
+ * protects the objects.
  */
 export async function chargeAddress(
   key: string,
   deps: Pick<IdentityDeps, "AnonLimiter" | "spend" | "now" | "over">,
 ): Promise<boolean> {
-  if (deps.AnonLimiter === undefined) return true;
   deps.spend("AnonLimiter");
   let ok = true;
   try {
