@@ -833,6 +833,24 @@ void describe("server rendering", () => {
       posted.headers.get("location")!,
       /^\/acceptance\/atlas\/issues\/6\?done=Opened\+issue\+%236\./,
     );
+    const open = (fields: Record<string, string>) =>
+      fetch(`${base}/acceptance/atlas/issues/new`, {
+        method: "POST",
+        body: new URLSearchParams({ title: "Assigned", body: "", ...fields }),
+        headers: {
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+          cookie: `githost_session=${SESSION}`,
+        },
+        redirect: "manual",
+      });
+    // The same person ticked and typed counts once against the cap.
+    const twice = await open({ assignee: "ada", assignees_text: "ada, ADA" });
+    assert.equal(twice.status, 303);
+    // An agent named alone is refused with how to name it.
+    const bare = await open({ assignees_text: "builder-1" });
+    const said = await bare.text();
+    assert.match(said, /Name an agent as owner\/name/);
   });
 
   void test("a ref picker past its first 100 branches says so, and links them all", async () => {
