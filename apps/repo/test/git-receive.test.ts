@@ -26,6 +26,7 @@ import {
   openClaims,
   packsDigest,
   type Principal,
+  sealExpiry,
 } from "@githost/lib/claims";
 import { updateRefusal } from "../src/git/git-push-checks.ts";
 import {
@@ -34,7 +35,7 @@ import {
   pushReservation,
   pushWindowMs,
   TOO_MANY_UPDATES,
-  TOOK_TOO_LONG,
+  tookTooLong,
   UNDECLARED_PUSH_BYTES,
 } from "../src/git/git-receive.ts";
 import type { EnginePort } from "../src/packs/engine-port.ts";
@@ -489,11 +490,13 @@ describe("RepoService POST /git/receive", () => {
     const { engine } = fakeEngine((h) => stored(h));
     const claim = await pushClaim(OWNER);
     const exps: number[] = [];
+    const grantsLeft: number[] = [];
     const watched: EnginePort = {
       ...engine,
       domain: {
         ...engine.domain,
         receivePack: async (access, head, pack) => {
+          grantsLeft.push((sealExpiry(head.grant) ?? Infinity) - Date.now());
           const [row] = await sql(r.repoId, (q) =>
             q
               .exec<{
@@ -520,6 +523,8 @@ describe("RepoService POST /git/receive", () => {
     ]);
     // 10 minutes for a small push; a chunked or capped one as long as the cap takes at 256 kbit/s.
     expect(exps).toEqual([600_000, 3_200_000, 3_200_000]);
+    // The grant stays a call's: the engine refuses one lasting past 10 minutes (grants.ts).
+    expect(grantsLeft.every((ms) => ms > 0 && ms <= 600_000)).toBe(true);
     expect(pushWindowMs(null)).toBe(3_200_000);
     expect(pushReservation(0)).toBe(UNDECLARED_PUSH_BYTES);
   });
@@ -1392,7 +1397,7 @@ describe("RepoService POST /git/receive", () => {
     expect(JSON.stringify(got)).not.toContain('"ok":true');
   });
 
-  it("releases a receive no commit took when it expires, and a late commit is told to push again", async () => {
+  it("releases a receive no commit took when it expires, and a late commit is told its window passed", async () => {
     const r = await repository("private");
     const { engine } = fakeEngine((h) => stored(h));
     // The engine answers only after the receive expired: the expiry runs first.
@@ -1415,8 +1420,8 @@ describe("RepoService POST /git/receive", () => {
       ),
     ).toEqual({
       report: {
-        unpack: TOOK_TOO_LONG,
-        refs: [{ ref: "refs/heads/main", error: "push again" }],
+        unpack: tookTooLong(),
+        refs: [{ ref: "refs/heads/main", error: "upload window passed" }],
       },
     });
     expect(
