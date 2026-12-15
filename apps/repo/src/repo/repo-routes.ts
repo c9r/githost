@@ -49,7 +49,7 @@ const REPO_ROUTES: readonly Route[] = [
     aspect: "repo",
     method: "GET",
     path: "/",
-    accepts: [anonymous, principal, job],
+    accepts: [anonymous, principal, job, COLLAB],
     subrequests: 1,
     summary:
       "The repository and the caller's permission. Not-found for a caller who can't read it.",
@@ -58,16 +58,16 @@ const REPO_ROUTES: readonly Route[] = [
     aspect: "repo",
     method: "PATCH",
     path: "/",
-    accepts: [principal],
-    subrequests: 1,
+    accepts: [principal, COLLAB],
+    subrequests: 2,
     summary:
-      "Edit the name, description, homepage, default branch, visibility or settings (admin).",
+      "Edit the name, description, homepage, default branch, visibility or settings (admin). A rename claims the name in D1's directory first: 422 when the owner already has a repository by it.",
   },
   {
     aspect: "repo",
     method: "DELETE",
     path: "/",
-    accepts: [principal],
+    accepts: [principal, COLLAB],
     subrequests: 1,
     summary:
       "Delete (admin): 204 at once. Restorable for 90 days (POST /restore), then purged; the name stays held meanwhile.",
@@ -76,7 +76,7 @@ const REPO_ROUTES: readonly Route[] = [
     aspect: "repo",
     method: "POST",
     path: "/restore",
-    accepts: [principal],
+    accepts: [principal, COLLAB],
     subrequests: 2,
     summary:
       "Restore a deleted repository within its window (admin: its owner, or an organization's admin): the payer reserves its slot, then it's live again. 409 while the delete is still settling; 404 once purged.",

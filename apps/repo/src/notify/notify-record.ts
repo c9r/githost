@@ -87,6 +87,8 @@ function recordFile(
     authorId: 0,
     assignees: [],
     mentions: [],
+    // A file's team mentions are folded into its tells by the record pass (plat-md's shape).
+    teamMentions: [],
     named: null,
     told: toldOf(event),
   });
@@ -162,6 +164,7 @@ function record(
     authorId: row.authorId,
     assignees: IssuesSql.selectAssignees(sql, number),
     mentions: event.mentions ?? [],
+    teamMentions: event.teamMentions ?? [],
     named: namedOf(event),
     told: toldOf(event),
   });

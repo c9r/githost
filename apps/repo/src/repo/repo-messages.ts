@@ -10,6 +10,7 @@ import * as IssuesActor from "../issues/issues-actor.ts";
 import * as MergeActor from "../merge/merge-actor.ts";
 import * as MergeQueueActor from "../merge-queue/merge-queue-actor.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
+import * as ProtectionActor from "../protection/protection-actor.ts";
 import * as PullsActor from "../pulls/pulls-actor.ts";
 import * as RefsActor from "../refs/refs-actor.ts";
 import * as ReplicationActor from "../replication/replication-actor.ts";
@@ -30,7 +31,8 @@ type RepoDomainMessage =
   | MergeActor.Message
   | MergeQueueActor.Message
   | DecisionsActor.Message
-  | RecordActor.Message;
+  | RecordActor.Message
+  | ProtectionActor.Message;
 
 async function receiveRepoDomainMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -67,6 +69,11 @@ async function receiveRepoDomainMessage(
       return DecisionsActor.receive(access, message as DecisionsActor.Message);
     case "record":
       return RecordActor.receive(access, message as RecordActor.Message);
+    case "protection":
+      return ProtectionActor.receive(
+        access,
+        message as ProtectionActor.Message,
+      );
     default:
       throw new Error("Unknown actor-queue prefix: " + message.type);
   }
@@ -84,6 +91,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...DecisionsActor.policies,
   ...RecordActor.policies,
   ...PacksActor.policies,
+  ...ProtectionActor.policies,
 };
 
 const contract = (message: string): never => {

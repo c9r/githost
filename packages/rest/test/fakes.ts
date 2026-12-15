@@ -23,6 +23,7 @@ import type {
 import type { ReposAnswer } from "@githost/repo/reads";
 import type * as Inbox from "@githost/repo/inbox";
 import { INBOX_FIXTURES } from "../../../apps/repo/test/fixtures/inbox.ts";
+import { COLLAB_FIXTURES } from "../../../apps/repo/test/fixtures/collab.ts";
 import { REPOS as INBOX_REPOS } from "../../../apps/repo/test/fixtures/fixture.ts";
 import { repo as repoFixture } from "../../../apps/repo/test/fixtures/repo-values.ts";
 import { SqliteD1 } from "../../directory/test/sqlite-d1.ts";
@@ -603,11 +604,80 @@ const throwNotFound = (): never => {
   throw notFound();
 };
 
+/** One call to a Repo object's issues or pulls. */
+export interface CollabCall {
+  readonly object: string;
+  readonly method: string;
+  readonly path: string;
+  readonly body: unknown;
+}
+
+/** A Repo object's pulls: `POST /pulls` opens the collab fixture's pull, whatever it's asked. */
+function collabHandler(calls: CollabCall[]): Handler {
+  return (object, method, url, body) => {
+    calls.push({ object, method, path: url.pathname, body });
+    if (method === "POST" && url.pathname === "/pulls")
+      return COLLAB_FIXTURES.anAgentOpensAPull.answer;
+    const issue = COLLAB_FIXTURES.aPersonOpensAnIssue.answer;
+    if (method === "POST" && url.pathname === "/issues") return issue;
+    if (/^\/issues\/\d+$/.test(url.pathname)) {
+      if (method === "GET") return issue;
+      // A patch's state, assignees and milestone, as Repo would apply them.
+      const patch = (body ?? {}) as Record<string, unknown>;
+      return {
+        ...issue,
+        state: patch["state"] ?? issue.state,
+        stateReason: patch["stateReason"] ?? issue.stateReason,
+        assignees: patch["assignees"] ?? issue.assignees,
+      };
+    }
+    if (method === "POST" && /^\/issues\/\d+\/comments$/.test(url.pathname))
+      return COLLAB_FIXTURES.anAgentComments.answer;
+    if (method === "POST" && url.pathname.endsWith("/reactions"))
+      return {
+        subject: url.pathname.includes("/comments/")
+          ? "issue-comment"
+          : "issue",
+        subjectId: 1,
+        account: MONA,
+        content: (body as { content: string }).content,
+        at: 1_700_000_000_000,
+      };
+    if (method === "PUT" && url.pathname.startsWith("/labels/"))
+      return {
+        repoId: KIOSK,
+        labelId: 9,
+        name: decodeURIComponent(url.pathname.slice("/labels/".length)),
+        color: (body as { color?: string }).color ?? "ededed",
+        description: null,
+        isDefault: false,
+      };
+    if (method === "POST" && url.pathname === "/milestones")
+      return {
+        repoId: KIOSK,
+        number: 1,
+        title: (body as { title: string }).title,
+        description: null,
+        dueOn: null,
+        state: "open",
+        creator: { accountId: MONA, ownerId: null },
+        openIssues: 0,
+        closedIssues: 0,
+        createdAt: 0,
+        updatedAt: 0,
+        closedAt: null,
+      };
+    throw notFound();
+  };
+}
+
 export interface World {
   readonly deps: Deps;
   readonly counts: Counts;
   /** What the Inbox was asked, in order. */
   readonly inboxCalls: readonly InboxCall[];
+  /** What Repo objects were asked for issues and pulls, in order. */
+  readonly collabCalls: readonly CollabCall[];
 }
 
 /** What a test may change in its world. */
@@ -627,6 +697,7 @@ export function world(viewer?: Viewer, options?: WorldOptions): World {
     inbox: 0,
   };
   const inboxCalls: InboxCall[] = [];
+  const collabCalls: CollabCall[] = [];
   const d1 = new SqliteD1();
   d1.migrate(MIGRATIONS);
   seedDirectory(d1);
@@ -671,6 +742,15 @@ export function world(viewer?: Viewer, options?: WorldOptions): World {
           : Promise.resolve(v);
       },
     },
+    collab: {
+      RepoDomain: {
+        getByName: (name) =>
+          stub(name, collabHandler(collabCalls), () => {
+            counts.repo++;
+          }),
+      },
+      token: "seal-repo",
+    },
     inbox: {
       InboxDomain: {
         getByName: (name) =>
@@ -682,7 +762,7 @@ export function world(viewer?: Viewer, options?: WorldOptions): World {
     },
     viewer,
   };
-  return { deps, counts, inboxCalls };
+  return { deps, counts, inboxCalls, collabCalls };
 }
 
 export const mona: Viewer = { accountId: MONA };

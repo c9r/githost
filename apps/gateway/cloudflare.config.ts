@@ -106,9 +106,8 @@ export default defineConfig(({ mode }) => {
       simple: { limit: l.limit, period: l.period },
     });
   // Push hooks (src/pushhooks/): a repository's .githost/register.ts runs in a Dynamic Worker,
-  // billed per use. On unless an instance turns them off; then registered hooks are skipped and
-  // recorded, and a new register.ts is refused (src/pushhooks/push.ts HOOKS_OFF).
-  if (instance?.hooks !== false) env.HookLoader = bindings.workerLoader();
+  // billed per use. Always bound: no instance turns hooks off.
+  env.HookLoader = bindings.workerLoader();
 
   if (production) {
     env.ENGINE_URL = bindings.text("http://engine");

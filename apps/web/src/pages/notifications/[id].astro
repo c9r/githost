@@ -2,34 +2,39 @@
 /**
  * One message in the Inbox, read whole and answered here (events/messages.ts). Opening it reads
  * it, as opening an issue reads its thread; a push for a message opens this page. The reply goes
- * back to the sender as a message of its own (POST /api/v3/users/:login/messages), and the page
- * comes back with what happened. Any other thread opens its subject's page instead.
+ * back to the sender as a message to their Inbox, and the page comes back with what happened. Any
+ * other thread opens its subject's page instead.
  *
- * Calls: the thread (1), marking it read when unread (1); a reply adds the send (1).
+ * Calls: the thread (2), marking it read when unread (1); a reply adds the send (2), done (1).
  */
 import Button from "../../components/Button.astro";
 import Comment from "../../components/collab/Comment.astro";
 import Flash from "../../components/Flash.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Layout from "../../layouts/Layout.astro";
-import { type AccountNotice, ApiError } from "../../lib/api";
+import { HttpError } from "@githost/lib/http-error";
+import * as Inbox from "../../lib/inbox/read";
 import type { User } from "../../lib/collab";
 import { notificationsPath } from "../../lib/format";
 import { unwrap } from "../../lib/markdown";
 import { flash, load } from "../../lib/page";
 
-const { api } = Astro.locals;
+const s = Astro.locals.services;
 const id = Astro.params.id ?? "";
 const here = Astro.url.pathname;
 
-const got = await load(Astro, () => api.notifications.thread(id));
+const got = await load(Astro, () => Inbox.thread(s, id));
 if (got instanceof Response) return got;
-if (got.subject.type !== "Message" || got.repository !== null) {
+if (got.repository !== null) {
   // Not a message: its subject's own page is where it's read.
-  const url = got.subject.url ?? notificationsPath();
-  return Astro.redirect(url.startsWith("http") ? new URL(url).pathname : url, 303);
+  return Astro.redirect(Inbox.pageOf({ ...got, repository: got.repository }), 303);
 }
-const t: AccountNotice = got;
+if (got.subject.type !== "Message") {
+  // An account notice: where it points, on this host.
+  const url = got.subject.url;
+  return Astro.redirect(url.startsWith("http") ? new URL(url).pathname + new URL(url).hash : url, 303);
+}
+const t = got;
 const from = t.actor ?? null;
 const text = t.message?.text ?? "";
 
@@ -39,7 +44,7 @@ if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   const action = String(form.get("action") ?? "");
   if (action === "done") {
-    await api.notifications.done(id);
+    await Inbox.markDone(s, id);
     const done = from !== null ? `Done with ${from.login}'s message.` : "Done with the message.";
     return Astro.redirect(`${notificationsPath()}?${new URLSearchParams({ done })}`, 303);
   }
@@ -48,19 +53,19 @@ if (Astro.request.method === "POST") {
   else if (draft.trim() === "") failed = "Write a reply first.";
   else {
     try {
-      await api.notifications.message(from.login, draft);
+      await Inbox.message(s, from, draft);
       // What was sent, its start, so the page shows the words went (the whole is in their channel).
       const said = draft.trim().replace(/\s+/g, " ");
       const quote = said.length > 120 ? `${said.slice(0, 119).trimEnd()}…` : said;
       return Astro.redirect(`${here}?${new URLSearchParams({ done: `${from.login} has your reply: “${quote}”` })}`, 303);
     } catch (e) {
-      if (!(e instanceof ApiError) || e.status >= 500) throw e;
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
       failed = e.status === 404 ? `${from.login} can't be reached any more: the account is gone or no longer yours.` : e.message;
     }
   }
 }
 // Opening it reads it.
-if (t.unread) await api.notifications.read(id);
+if (t.unread) await Inbox.markRead(s, id);
 
 const note = failed !== null ? { kind: "bad" as const, text: failed } : flash(Astro.url);
 const user: User | null =

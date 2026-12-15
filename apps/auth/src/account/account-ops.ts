@@ -14,8 +14,13 @@ import * as Agents from "../agents/agents.ts";
 import * as AccountClient from "./account-client.ts";
 import * as AccountSql from "./account-sql.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
+import * as CredentialSql from "../credential/credential-sql.ts";
 import { MAX_BIO, MAX_NAME } from "./account.ts";
-import { validAcceptanceLogin, validAccountLogin } from "./names.ts";
+import {
+  ACCEPTANCE_AGENTS,
+  validAcceptanceLogin,
+  validAccountLogin,
+} from "./names.ts";
 
 const FORBIDDEN_SELF = (): HttpError =>
   new HttpError({
@@ -227,9 +232,14 @@ function parseCreateBody(body: unknown): Account.CreateBody {
   const { creatorId, chain } = body;
   if (!isId(accountId)) throw invalid("accountId: a positive integer");
   // The directory claimed the login first (its rules); this is the shape check a forged body meets.
+  // The acceptance agents' holder takes its reserved login, which no one else may.
   if (
     typeof login !== "string" ||
-    !(validAccountLogin(login) || validAcceptanceLogin(login))
+    !(
+      validAccountLogin(login) ||
+      validAcceptanceLogin(login) ||
+      login.toLowerCase() === ACCEPTANCE_AGENTS
+    )
   )
     throw invalid("login");
   if (typeof name !== "string" || name.length > MAX_NAME)
@@ -353,22 +363,31 @@ function setProfile(
 }
 
 /**
- * End this account: revoked or retired, with every connection it gave an OAuth client and the tokens
- * those issued, in one transaction. verify and the token endpoint already refuse an ended account
- * at read time; this makes the end durable, so nothing that later reopens the account (a restore)
- * brings a client's connection back with it. The tree's POST /revoke and /retire come through here.
+ * End this account: revoked or retired, with its personal tokens and web sessions, every connection
+ * it gave an OAuth client and the tokens those issued, in one transaction. verify and the token
+ * endpoint already refuse an ended account at read time; this makes the end durable, so nothing that
+ * later reopens the account (a restore) brings a credential back with it. The tree's POST /revoke
+ * and /retire come through here.
  */
 function endAccount(
   context: Account.Context,
   end: { readonly revokedAt: number } | { readonly retiredAt: number },
   now: number,
 ): Account.Val {
-  context.entity = context.storage.transactionSync(() => {
-    ConnectorSql.revokeAll(context.sql, now);
-    return AccountSql.update(context.sql, {
-      accountId: context.entity.accountId,
-      ...end,
-    });
+  return context.storage.transactionSync(() => endAccountIn(context, end, now));
+}
+
+/** endAccount's writes, in the caller's transaction (one that also queues what the end owes). */
+function endAccountIn(
+  context: Account.Context,
+  end: { readonly revokedAt: number } | { readonly retiredAt: number },
+  now: number,
+): Account.Val {
+  CredentialSql.revokeAll(context.sql, context.entity.accountId, now);
+  ConnectorSql.revokeAll(context.sql, now);
+  context.entity = AccountSql.update(context.sql, {
+    accountId: context.entity.accountId,
+    ...end,
   });
   return context.entity;
 }
@@ -435,6 +454,7 @@ export {
   requireNotSession,
   constructExternal,
   endAccount,
+  endAccountIn,
   isPersonOwner,
   isRecord,
   isSelf,

@@ -142,10 +142,8 @@ export function workerConfig(
       simple: { limit: l.limit, period: l.period },
     });
   }
-  // Push hooks run in the hooks Worker's Loader, on unless the instance turns them off
-  // (githost.config.jsonc "hooks"). Off, the hooks Worker still answers, with the reason.
-  if (role === "hooks" && instance?.hooks !== false)
-    env.HookLoader = bindings.workerLoader();
+  // Push hooks run in the hooks Worker's Loader, on every instance (lead's call: no switch).
+  if (role === "hooks") env.HookLoader = bindings.workerLoader();
 
   for (const [k, v] of Object.entries(own.vars)) env[k] = bindings.text(v);
   if (production) {
