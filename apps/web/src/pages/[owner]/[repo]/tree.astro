@@ -38,7 +38,7 @@ const watches = canWatch ? api.watches(name).catch((): Watch[] => []) : Promise.
 // failed read leaves both out (the list shows sizes; History still finds the commits).
 const entryCommits: Promise<TreeCommits | null> = ref === "" ? Promise.resolve(null) : api.treeCommits(name, { ref, path: path || undefined }).catch(() => null);
 const latest: Promise<Commit | null> = entryCommits.then((t) =>
-  t === null ? null : Object.values(t.commits).reduce<Commit | null>((a, c) => (a === null || (c.pushedBy?.at ?? c.author.at) > (a.pushedBy?.at ?? a.author.at) ? c : a), null),
+  t === null ? null : Object.values(t.commits).reduce<Commit | null>((a, c) => (a === null || c.committer.at > a.committer.at ? c : a), null),
 );
 let tree: Tree | null = null;
 if (ref) {
