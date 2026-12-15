@@ -36,4 +36,13 @@ function selectAdvertised(
   return out;
 }
 
-export { selectAdvertised };
+/** Annotated tags (oid, peeled), for include-tag: the engine adds the ones a pack reaches. */
+function selectTags(sql: SqlStorage): { oid: string; peeled: string }[] {
+  return sql
+    .exec<{ oid: string; peeled: string }>(
+      "SELECT oid, peeled FROM refs WHERE peeled IS NOT NULL ORDER BY name",
+    )
+    .toArray();
+}
+
+export { selectAdvertised, selectTags };

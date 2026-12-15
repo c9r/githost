@@ -1,7 +1,7 @@
 // The git aspect's request bodies, read from what git sent: a body that isn't one is 400 `contract`.
 import * as Acts from "../acts/acts.ts";
 import { HttpError } from "@githost/lib/http-error";
-import type { RefsRequest, RepoName } from "../packs/packs.ts";
+import type { FetchHead, RefsRequest, RepoName } from "../packs/packs.ts";
 
 const contract = (message: string): never => {
   throw new HttpError({ status: 400, type: "contract", message });
@@ -56,4 +56,39 @@ function parseRefsRequest(body: unknown): RefsRequest {
   };
 }
 
-export { isRecord, parseRefsRequest, repoName };
+function count(v: unknown, name: string): number | null {
+  if (v === null) return null;
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0
+    ? v
+    : contract(name + " must be a count or null");
+}
+
+/** A git object id: 40 lowercase hex digits (SHA-1), or 64 (SHA-256). */
+function oids(v: unknown, name: string): string[] {
+  const list = strings(v, name);
+  return list.every((o) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(o))
+    ? list
+    : contract(name + " must be object ids");
+}
+
+function parseFetchHead(body: unknown): FetchHead {
+  if (!isRecord(body)) return contract("The head must be an object");
+  const filter = body.filter;
+  if (filter !== null && typeof filter !== "string")
+    return contract("filter must be a string or null");
+  return {
+    repo: repoName(body.repo),
+    protocol: protocol(body.protocol),
+    wants: oids(body.wants, "wants"),
+    haves: oids(body.haves, "haves"),
+    shallow: oids(body.shallow, "shallow"),
+    deepen: count(body.deepen, "deepen"),
+    deepenSince: count(body.deepenSince, "deepenSince"),
+    deepenNot: strings(body.deepenNot, "deepenNot"),
+    filter,
+    done: bool(body.done, "done"),
+    caps: strings(body.caps, "caps"),
+  };
+}
+
+export { isRecord, parseFetchHead, parseRefsRequest, repoName };

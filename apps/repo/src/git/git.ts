@@ -2,7 +2,8 @@
 // git renders. Every route here takes S(git, fetch) or S(git, push) and nothing else.
 import type { Accept } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
-import type { Refused } from "../packs/packs.ts";
+import type { ConcatRequest, UploadPackHead } from "@githost/engine/contract";
+import type { FetchLine, Refused } from "../packs/packs.ts";
 
 /** A fetch, a clone or an upload-pack advertisement. */
 const GIT_FETCH: Accept = { iss: ["git"], purpose: "fetch" };
@@ -11,6 +12,20 @@ const GIT_PUSH: Accept = { iss: ["git"], purpose: "push" };
 
 /** The capabilities repo decides for every repository: git adds its own. */
 const RECEIVE_CAPABILITIES: readonly string[] = ["atomic", "push-options"];
+
+/** The stream line of a fetch served from stored packs. */
+type StreamLine = Extract<FetchLine, { stream: unknown }>;
+
+/**
+ * RepoDomain's answer to `POST /git/fetch` (RepoService's to carry out; bytes never pass through
+ * the Domain): a refusal; git's own error (a deepen-not that names no ref); the stored packs to
+ * stream, whose `concat` is null when this round only negotiates; or the engine's call.
+ */
+type FetchPlan =
+  | Refused
+  | { error: string }
+  | (StreamLine & { concat: ConcatRequest | null })
+  | { engine: UploadPackHead };
 
 /**
  * The refusal an HttpError from can() means to git, or undefined for one that isn't a refusal (it
@@ -42,4 +57,5 @@ function refusalOf(error: unknown, anonymous: boolean): Refused | undefined {
   return undefined;
 }
 
+export type { FetchPlan, StreamLine };
 export { GIT_FETCH, GIT_PUSH, RECEIVE_CAPABILITIES, refusalOf };

@@ -1,0 +1,152 @@
+// A fetch's plan, in the repository's RepoDomain (system-design.md's clone table): authorize the
+// read, then choose how it's served, and grant the engine exactly that. RepoService carries it out;
+// no byte of the fetch passes through here. Ported from the gateway's git.ts upload-pack and
+// Repo.fetchState:
+// - a full clone of a few stored packs with no duplicates streams them back to back (planClone);
+// - an incremental fetch from a complete client streams the newest packs when its haves cover
+//   their bottoms (planStream);
+// - anything else (shallow, a filter, depth, too many packs) is the engine's upload-pack.
+import type { GrantScope, UploadPackHead } from "@githost/engine/contract";
+import type { FetchHead } from "../packs/packs.ts";
+import * as PacksSql from "../packs/packs-sql.ts";
+import { objectsOf, planClone, planStream } from "../packs/plan.ts";
+import type * as Repo from "../repo/repo.ts";
+import { mintPacksGrant } from "../repo/mint.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
+import { resolveDeepenNot } from "./deepen-not.ts";
+import * as GitSql from "./git-sql.ts";
+import type { FetchPlan } from "./git.ts";
+
+/** What the stream lines say when no shallow history is involved (streams never are). */
+const NO_SHALLOW = { shallow: [], unshallow: [] };
+
+/**
+ * The plan for an authorized read of this repository. `for`: the principal the fetch serves (null
+ * for a signed-out reader), named in the grant.
+ */
+async function planFetch(
+  context: Repo.Context,
+  head: FetchHead,
+  forId: number | null,
+): Promise<FetchPlan> {
+  const { sql } = context;
+  const packs = PacksSql.select(sql);
+  const complete =
+    head.shallow.length === 0 &&
+    head.deepen === null &&
+    head.deepenSince === null &&
+    head.deepenNot.length === 0 &&
+    head.filter === null;
+  const grant = () => grantFor(context, forId, packs);
+
+  // A full clone never needs delta search: the stored packs back to back. A clone wants every ref,
+  // so include-tag adds nothing the stream lacks.
+  if (complete && head.done && head.haves.length === 0) {
+    const clone = planClone(packs);
+    if (clone !== undefined) {
+      const keys = clone.packs.map((p) => p.key);
+      return {
+        stream: { acks: [], ready: true, shallowInfo: NO_SHALLOW },
+        concat: {
+          ...(await grant()),
+          packs: keys,
+          objects: objectsOf(clone.packs),
+        },
+      };
+    }
+  }
+
+  // An incremental fetch whose haves cover the newest packs' bottoms. A round before `done` can
+  // only say "ready" about a have it acknowledges, and v0 needs multi_ack_detailed to say it.
+  const v2 = head.protocol === 2;
+  if (
+    complete &&
+    head.wants.length > 0 &&
+    head.haves.length > 0 &&
+    (v2 || head.done || head.caps.includes("multi_ack_detailed"))
+  ) {
+    const stream = planStream(packs, head.wants, head.haves);
+    if (stream !== undefined && (head.done || stream.common.length > 0)) {
+      const keys = stream.packs.map((p) => p.key);
+      const pack = v2 || head.done;
+      return {
+        stream: {
+          acks: [...stream.common],
+          ready: true,
+          shallowInfo: NO_SHALLOW,
+        },
+        concat: pack
+          ? {
+              ...(await grant()),
+              packs: keys,
+              objects: objectsOf(stream.packs),
+            }
+          : null,
+      };
+    }
+  }
+
+  // git's own refusal, as its ERR line.
+  const deepenNot = resolveDeepenNot(
+    head.deepenNot,
+    (name) =>
+      RefsSql.select(
+        sql,
+        name === "HEAD" ? "refs/heads/" + context.entity.defaultBranch : name,
+      )?.oid,
+  );
+  if ("error" in deepenNot) return { error: deepenNot.error };
+  const engine: UploadPackHead = {
+    ...(await grant()),
+    tags: GitSql.selectTags(sql).map((t) => t.oid + ":" + t.peeled),
+    deepenNot: deepenNot.oids,
+    protocol: head.protocol,
+  };
+  return { engine };
+}
+
+/**
+ * A fetch grant: the prefixes to read, its live packs (the engine serves from all of them; a concat
+ * names its subset beside), and the forget list every grant carries.
+ */
+async function grantFor(
+  context: Repo.Context,
+  forId: number | null,
+  packs: readonly PacksSql.Val[],
+): Promise<{ grant: string; scope: GrantScope }> {
+  const repo = storageKey(context.entity.repoId);
+  const keys = packs.map((p) => p.key);
+  // Only the reclaim list's keys, and never a live one: the engine retires what `forget` names.
+  const live = new Set(keys);
+  const scope: GrantScope = {
+    read: readPrefixes(keys, repo),
+    keys,
+    forget: PacksSql.selectForget(context.sql).filter((k) => !live.has(k)),
+  };
+  const grant = await mintPacksGrant(context.env.SERVICE_KEYS, {
+    purpose: "fetch",
+    for: forId,
+    repo,
+    write: null,
+    scope,
+    rid: crypto.randomUUID(),
+  });
+  return { grant, scope };
+}
+
+/**
+ * The prefixes a grant reads (the engine's egress takes one path segment each): every prefix the
+ * live keys sit under (a fork's borrowed packs live under their ancestor's), then the repository's
+ * own, in that order and once each, so the digest is stable (the gateway's readsNamed).
+ */
+function readPrefixes(keys: readonly string[], repo: string): string[] {
+  const prefixes = keys.map((k) => k.slice(0, Math.max(0, k.indexOf("/"))));
+  return [...new Set([...prefixes.filter((p) => p !== ""), repo])];
+}
+
+/** A repository's storage key: its R2 prefix and its EngineDomain's name. */
+function storageKey(repoId: number): string {
+  return "r" + String(repoId);
+}
+
+export { planFetch, readPrefixes, storageKey };

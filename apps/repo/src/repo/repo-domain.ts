@@ -44,6 +44,7 @@ import * as RepoOps from "./repo-ops.ts";
 import type * as Repo from "./repo.ts";
 import * as RepoSql from "./repo-sql.ts";
 import * as GitRoutes from "../git/git-routes.ts";
+import * as PacksSql from "../packs/packs-sql.ts";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -56,6 +57,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...IssuesSql.migrations,
   ...PullsSql.migrations,
   ...StoredSql.migrations,
+  ...PacksSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */
