@@ -1449,18 +1449,20 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     const secrets = engineSecrets(this.env.SERVICE_KEYS);
     return {
       name: "EngineDomain",
-      host: EGRESS_HOST,
-      // The Container's only way out: EngineEgress, with this repository in its props.
-      egress: () => {
-        const egress: unknown = Reflect.get(this.ctx.exports, "EngineEgress");
-        const repo = this.ctx.id.name;
-        const fetcher: unknown =
-          typeof egress === "function"
-            ? Reflect.apply(egress, undefined, [{ props: { repo } }])
-            : egress;
-        if (!isFetcher(fetcher))
-          throw new Error("EngineDomain: no EngineEgress in ctx.exports");
-        return fetcher;
+      out: {
+        host: EGRESS_HOST,
+        // The Container's only way out: EngineEgress, with this repository in its props.
+        egress: () => {
+          const egress: unknown = Reflect.get(this.ctx.exports, "EngineEgress");
+          const repo = this.ctx.id.name;
+          const fetcher: unknown =
+            typeof egress === "function"
+              ? Reflect.apply(egress, undefined, [{ props: { repo } }])
+              : egress;
+          if (!isFetcher(fetcher))
+            throw new Error("EngineDomain: no EngineEgress in ctx.exports");
+          return fetcher;
+        },
       },
       options: async () => {
         const image = c.images.engine;

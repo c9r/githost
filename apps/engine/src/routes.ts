@@ -172,9 +172,8 @@ const DOMAIN_ROUTES: readonly Route[] = [
 ];
 
 /**
- * RunnerDomain (one per CI dispatch, named by its id): repo's dispatch and cancel. Each starts the
- * runner's Container if it isn't running and makes one call to it (SEND). Until the Runner is
- * ported, RunnerDomain answers 503 and makes none, which the bound holds too.
+ * RunnerDomain (one per CI dispatch, named by its id; runner-domain.ts): repo's dispatch and
+ * cancel. Each starts the runner's Container if it isn't running and makes one call to it (SEND).
  */
 const RUNNER_ROUTES: readonly Route[] = [
   {
