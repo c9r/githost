@@ -18,6 +18,7 @@ import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Issues from "./issues.ts";
+import * as MergeOps from "../merge/merge-ops.ts";
 import * as IssuesOps from "./issues-ops.ts";
 import * as Parse from "./issues-parse.ts";
 import { ISSUES_ROUTES } from "./issues-routes.ts";
@@ -174,14 +175,16 @@ async function routeIssues(
         access,
         issueAction("issues:write", "pulls:write"),
       );
-      return json(
-        IssuesOps.editIssue(
-          access,
-          acting,
-          { number: number(), patch, mentions },
-          now,
-        ),
+      const edited = IssuesOps.editIssue(
+        access,
+        acting,
+        { number: number(), patch, mentions },
+        now,
       );
+      // Closing a pull through its issue part turns its auto-merge off (a no-op when off).
+      if (patch.state === "closed" && edited.isPull)
+        MergeOps.disableAutoMerge(access, null, edited.number, "closed", now);
+      return json(edited);
     }
     case "PUT /issues/:number(\\d+)/lock": {
       const lock = Parse.parseLock(await readBody(request));

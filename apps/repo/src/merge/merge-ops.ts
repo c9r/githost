@@ -457,6 +457,18 @@ function attemptDue(
 
 // ---- the merge box ----
 
+/** GET /pulls/:n: the stored pull with the merge aspect's part, its auto-merge and queue. */
+function pullVal(access: Repo.ContextAccess, pull: Pulls.Stored): Pulls.Val {
+  const { sql } = access.context;
+  return {
+    ...pull,
+    autoMerge: MergeSql.selectAutoMerge(sql, pull.number),
+    // The queue is stage 4's: no entry yet, but whether the base requires one is the rule's.
+    queue: null,
+    queueRequired: ruleFor(sql, pull.base.ref)?.rule.mergeQueue != null,
+  };
+}
+
 function allowedMethods(entity: Repo.Context["entity"]): Pulls.MergeMethod[] {
   const s = entity.settings;
   return [
@@ -527,5 +539,6 @@ export {
   autoMergeRefused,
   attemptDue,
   mergeBox,
+  pullVal,
   sweep,
 };

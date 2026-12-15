@@ -20,6 +20,7 @@ import * as EventsSql from "../events/events-sql.ts";
 import { routeIssues } from "../issues/issues-http.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import { routePulls } from "../pulls/pulls-http.ts";
+import { ownsMergePath, routeMerge } from "../merge/merge-http.ts";
 import * as MergeSql from "../merge/merge-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsDomain from "../refs/refs-domain.ts";
@@ -75,7 +76,11 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   issues: routeIssues,
   labels: routeIssues,
   milestones: routeIssues,
-  pulls: routePulls,
+  // The merge aspect's routes live under /pulls/:n (merge-routes.ts); the rest are pulls'.
+  pulls: (access, routing) =>
+    ownsMergePath(routing.url.pathname)
+      ? routeMerge(access, routing)
+      : routePulls(access, routing),
   // GET /commits/:oid/pulls only, for now: POST /commits (RepoService's write path) takes this
   // segment over when it lands, and hands that one row to routePulls.
   commits: routePulls,
