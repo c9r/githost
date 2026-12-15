@@ -408,6 +408,33 @@ async function logUpload(
   ).json<Ci.LogUpload>();
 }
 
+/**
+ * `POST /ci/dispatches/:id/jobs/:jobId/log/parts/:seq`: the grant the runner uploads live part `seq`
+ * of the job's log under, the part counted.
+ */
+async function logPartUpload(
+  access: CollabAccess,
+  repoId: number,
+  dispatchId: string,
+  jobId: number,
+  seq: number,
+): Promise<Ci.LogUpload> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      "/ci/dispatches/" +
+        seg(dispatchId) +
+        "/jobs/" +
+        String(jobId) +
+        "/log/parts/" +
+        String(seq),
+      {},
+    )
+  ).json<Ci.LogUpload>();
+}
+
 /** `POST /ci/dispatches/:id/jobs/:jobId/log/stored`: the job's log recorded as stored. */
 async function logStored(
   access: CollabAccess,
@@ -465,6 +492,26 @@ async function jobLog(
         query({ from: from === 0 ? null : from }),
     )
   ).json<Ci.LogPage>();
+}
+
+/** `GET /ci/jobs/:id/log/live`: a running job's live log from part `after`; follow `next`. */
+async function liveLog(
+  access: CollabAccess,
+  repoId: number,
+  jobId: number,
+  after = 0,
+): Promise<Ci.LiveLog> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/jobs/" +
+        seg(jobId) +
+        "/log/live" +
+        query({ after: after === 0 ? null : after }),
+    )
+  ).json<Ci.LiveLog>();
 }
 
 /**
@@ -563,6 +610,8 @@ export {
   releaseRunLogs,
   runLogsBuilt,
   logDownloadPlan,
+  liveLog,
+  logPartUpload,
   logStored,
   logUpload,
   cancelRun,

@@ -95,6 +95,7 @@ const CHECK: Ci.CheckVal = {
   },
   log: "none",
   logExpiresAt: null,
+  logParts: 0,
   workflowName: "CI",
   runEvent: "pull_request",
   summaryBytes: null,

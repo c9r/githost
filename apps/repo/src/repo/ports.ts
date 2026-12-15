@@ -408,6 +408,13 @@ function enginePort(env: Env): Engine.Port {
         { ...granted, key, from, length },
       );
     },
+    async logParts(granted, keys) {
+      const { texts } = await engineService.logParts(
+        { EngineService: env.EngineService },
+        { ...granted, keys: [...keys] },
+      );
+      return texts;
+    },
     async deleteLogs(granted, keys) {
       const { deleted } = await engineService.logsDelete(
         { EngineService: env.EngineService },

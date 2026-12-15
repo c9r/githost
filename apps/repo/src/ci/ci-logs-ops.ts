@@ -35,6 +35,21 @@ const LOG_MAX_BYTES = 64 * 1024 * 1024;
 /** Most bytes one read takes from the engine: its range cap (apps/engine logs.ts MAX_LOG_RANGE). */
 const LOG_RANGE_BYTES = 1024 * 1024;
 
+/** Most bytes of one live part: the engine's cap (apps/engine logs.ts MAX_LOG_PART, main's). */
+const LOG_PART_MAX_BYTES = 1024 * 1024;
+/**
+ * Most live parts a job's log has: what one EngineService /logs/delete takes, so ci/drop-parts deletes
+ * them all in one call. A runner sends a part every few seconds at most, or when it has a MiB.
+ */
+const MAX_LOG_PARTS = 1000;
+/** Most parts one live read takes: one engine call of that many R2 gets (apps/engine LIVE_PAGE, main's). */
+const LIVE_PAGE = 6;
+/**
+ * How long a job's parts stay after its whole log is stored: a reader tailing them (the job page
+ * polls every few seconds) reads to the end before ci/drop-parts deletes them.
+ */
+const PARTS_KEPT_MS = 10 * 60_000;
+
 /**
  * How long a building mark holds before another download may take it over: past any build's time
  * (256 logs of at most 64 MiB, read and deflated in one pass), so only a build that died is retaken.
@@ -86,6 +101,31 @@ function logKey(repoId: number, jobId: number): string {
   return "ci/" + storageKey(repoId) + "/logs/" + String(jobId);
 }
 
+/** A job's live log part's key: `ci/<repo>/logs/<job id>/parts/<seq>`. */
+function partKey(repoId: number, jobId: number, seq: number): string {
+  return logKey(repoId, jobId) + "/parts/" + String(seq);
+}
+
+/** A `log` grant over `keys` of this repository: one that writes them, or one that only reads them. */
+async function keysGrant(
+  context: Repo.Context,
+  keys: readonly string[],
+  write: boolean,
+): Promise<Granted> {
+  const repo = storageKey(context.entity.repoId);
+  const scope = { read: [repo], keys: [...keys], forget: [] };
+  const grant = await mintPacksGrant(context.env.SERVICE_KEYS, {
+    purpose: "log",
+    for: null,
+    repo,
+    write: write ? repo : null,
+    scope,
+    rid: crypto.randomUUID(),
+    ttlMs: REQUEST_GRANT_MS,
+  });
+  return { grant, scope };
+}
+
 /** A `log` grant over one job's log: one that writes it, or one that only reads it. */
 async function logGrant(
   context: Repo.Context,
@@ -132,7 +172,8 @@ function dispatchJob(
 
 /**
  * The job `jobId`, if its log may be written now: the dispatch's own (dispatchJob), of its run's
- * current attempt (a re-run supersedes it), and, for a new upload, with no log stored yet. Else
+ * current attempt (a re-run supersedes it), and, for a new upload or a live part, with no whole log
+ * stored yet (live parts may come first). Else
  * 409, main's {cancel: true}: the runner stores nothing.
  */
 function writableLogJob(
@@ -147,7 +188,9 @@ function writableLogJob(
       ? undefined
       : CiRunsSql.selectRun(context.sql, context.entity.repoId, job.runId);
   const superseded = run === undefined || run.attempt !== job.attempt;
-  if (superseded || (upload && job.log !== "none"))
+  // Live parts don't count: the whole log follows them.
+  const stored = job.log === "stored" || job.log === "expired";
+  if (superseded || (upload && stored))
     throw new HttpError({
       status: 409,
       type: "conflict",
@@ -167,6 +210,38 @@ async function logUpload(
   writableLogJob(access.context, ref, jobId, true);
   const { grant, scope, key } = await logGrant(access.context, jobId, true);
   return { grant, scope, key, maxBytes: LOG_MAX_BYTES };
+}
+
+/**
+ * POST /ci/dispatches/:id/jobs/:jobId/log/parts/:seq: the grant the runner uploads live part `seq`
+ * under, while the job has no whole log (writableLogJob's 409 otherwise). The part is counted first
+ * (log_parts, one past the highest seq), so a reader names it at once; a put that then fails leaves
+ * a part that reads as "", as main's did. 422 for a seq at or past MAX_LOG_PARTS: the runner sends
+ * the rest with the whole log.
+ */
+async function logPartUpload(
+  access: Repo.ContextAccess,
+  ref: Dispatch.Ref,
+  jobId: number,
+  seq: number,
+): Promise<Ci.LogUpload> {
+  const { context } = access;
+  if (seq >= MAX_LOG_PARTS)
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message:
+        "a job's log has at most " +
+        String(MAX_LOG_PARTS) +
+        " live parts; send the rest with the whole log",
+    });
+  context.storage.transactionSync(() => {
+    writableLogJob(context, ref, jobId, true);
+    CiLogsSql.notePart(context.sql, jobId, seq);
+  });
+  const key = partKey(context.entity.repoId, jobId, seq);
+  const granted = await keysGrant(context, [key], true);
+  return { ...granted, key, maxBytes: LOG_PART_MAX_BYTES };
 }
 
 /** The runner's word that a job's log is stored: `bytes` long, at most the engine's cap. */
@@ -199,9 +274,19 @@ function logStored(
 ): Ci.CheckVal {
   const { context } = access;
   return context.storage.transactionSync(() => {
-    writableLogJob(context, ref, jobId, false);
+    const job = writableLogJob(context, ref, jobId, false);
     CiRunsSql.setJobLog(context.sql, jobId, stored.bytes, now);
     armPrune(context.sql, now + PRUNE_EVERY_MS);
+    // The whole log replaces its live parts: deleted once a reader tailing them has had time to finish.
+    if (job.logParts > 0)
+      QueueSql.enqueue<DropPartsMessage>(
+        context.sql,
+        { type: "ci/drop-parts", jobId, parts: job.logParts },
+        {
+          priority: Queue.PRIORITY_BACKGROUND,
+          scheduled: now + PARTS_KEPT_MS,
+        },
+      );
     return (
       CiRunsSql.selectJob(context.sql, context.entity.repoId, jobId) ??
       notFound(jobId)
@@ -310,6 +395,79 @@ async function readLog(
     next: at < got.size && whole > 0 ? at : null,
     size: got.size,
   };
+}
+
+/**
+ * GET /ci/jobs/:id/log/live?after=: a running job's live log from part `after`, at most LIVE_PAGE
+ * parts as one text, in one engine call (none when there's nothing to read). The caller's read was
+ * checked by the route. 410 once its log expired; a job with no parts reads as an empty page.
+ */
+async function liveLog(
+  access: Repo.ContextAccess,
+  jobId: number,
+  after: number,
+): Promise<Ci.LiveLog> {
+  const { context } = access;
+  const job =
+    CiRunsSql.selectJob(context.sql, context.entity.repoId, jobId) ??
+    notFound(jobId);
+  if (job.log === "expired")
+    throw new HttpError({
+      status: 410,
+      type: "expired",
+      message: "job " + String(jobId) + "'s log has expired",
+    });
+  const to = Math.min(job.logParts, after + LIVE_PAGE);
+  const keys: string[] = [];
+  for (let seq = after; seq < to; seq++)
+    keys.push(partKey(context.entity.repoId, jobId, seq));
+  let text = "";
+  if (keys.length > 0) {
+    const granted = await keysGrant(context, keys, false);
+    text = (await context.ports.engine.logParts(granted, keys)).join("");
+  }
+  const next = Math.max(after, to);
+  return {
+    jobId,
+    status: job.status,
+    complete: job.log === "stored" && next >= job.logParts,
+    parts: job.logParts,
+    next,
+    text,
+  };
+}
+
+/** ci/drop-parts: a job's live parts, deleted once its whole log replaced them (logStored). */
+interface DropPartsMessage {
+  readonly type: "ci/drop-parts";
+  readonly jobId: number;
+  readonly parts: number;
+}
+
+/**
+ * ci/drop-parts' receiver: the job's parts [0, parts) deleted in one EngineService /logs/delete
+ * (parts is at most MAX_LOG_PARTS, what one delete takes). A failure is logged and left: the parts
+ * are the whole log's copy, and a lifecycle rule on `ci/` takes what's left (as a deleted
+ * repository's logs).
+ */
+async function dropParts(
+  context: Repo.Context,
+  message: DropPartsMessage,
+): Promise<void> {
+  const n = Math.min(message.parts, MAX_LOG_PARTS);
+  if (n <= 0) return;
+  const keys = Array.from({ length: n }, (_, seq) =>
+    partKey(context.entity.repoId, message.jobId, seq),
+  );
+  try {
+    const granted = await keysGrant(context, keys, true);
+    await context.ports.engine.deleteLogs(granted, keys);
+  } catch (error) {
+    console.error(
+      "ci/drop-parts failed; the parts stay for the bucket's lifecycle rule:",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
 }
 
 /** A run attempt's ZIP key in the engine's bucket. */
@@ -521,7 +679,14 @@ function releaseRunLogs(
   CiLogsSql.releaseMark(access.context.sql, runId, attempt, settle.token);
 }
 
+export type { DropPartsMessage };
 export {
+  dropParts,
+  liveLog,
+  logPartUpload,
+  LIVE_PAGE,
+  LOG_PART_MAX_BYTES,
+  MAX_LOG_PARTS,
   armPrune,
   armPruneAt,
   PRUNE_EVERY_MS,

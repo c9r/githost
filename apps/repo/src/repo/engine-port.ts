@@ -106,7 +106,13 @@ interface EnginePort {
     length: number,
   ): Promise<LogRange>;
   /**
-   * Delete expired CI logs and logs ZIPs, `keys` (1 to 1000), under a `log` grant that writes this
+   * A running job's live log parts at `keys` (1 to 6), under a `log` grant naming exactly them
+   * (ci-logs-ops.ts liveLog): EngineService /logs/parts, one R2 get each inside the engine. Each
+   * part's text in order, "" for one not stored. One subrequest.
+   */
+  logParts(granted: Granted, keys: readonly string[]): Promise<string[]>;
+  /**
+   * Delete expired CI logs, live log parts and logs ZIPs, `keys` (1 to 1000), under a `log` grant that writes this
    * repository and names exactly them (ci-retention-ops.ts): EngineService /logs/delete, one batched
    * R2 delete. A key already gone is no error. One subrequest.
    */
