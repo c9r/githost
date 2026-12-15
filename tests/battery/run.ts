@@ -976,7 +976,7 @@ async function concurrencyPhase(S: State, tmp: string) {
         const missing = want.filter((e) => !got.includes(e));
         const extra = got.filter((e) => !want.includes(e));
         throw new Error(
-          `log length: expected ${1 + ROUNDS + n}, got ${log.length}; missing ${missing.join(" ") || "none"}; unexpected ${extra.join(" ") || "none"}`,
+          `log length: expected ${1 + ROUNDS + n}, got ${log.length}; missing ${missing.length > 0 ? missing.join(" ") : "none"}; unexpected ${extra.length > 0 ? extra.join(" ") : "none"}`,
         );
       }
       expectJson(
