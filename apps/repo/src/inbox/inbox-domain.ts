@@ -114,6 +114,8 @@ function threadsLimit(url: URL): number {
   return n >= 1 && n <= PAGE ? n : contract("limit must be 1–" + String(PAGE));
 }
 
+/** Watches an Inbox holds at most. */
+const MAX_WATCHES = 1_000;
 /** A watch's id, as the caller names it. */
 const WATCH_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** A device's id, as the caller names it (web: a hash of the endpoint). */
@@ -786,9 +788,18 @@ class InboxDomain extends DurableObject<Env> {
         const body = watchPutOf(await readObject(request));
         const now = context.ports.now();
         return json(
-          context.storage.transactionSync(() =>
-            WatchesSql.put(sql, watchId, body, now),
-          ),
+          context.storage.transactionSync(() => {
+            if (WatchesSql.countOthers(sql, watchId) >= MAX_WATCHES)
+              throw new HttpError({
+                status: 422,
+                type: "too-many-watches",
+                message:
+                  "At most " +
+                  String(MAX_WATCHES) +
+                  " watches at once; remove some first",
+              });
+            return WatchesSql.put(sql, watchId, body, now);
+          }),
         );
       }
       case "DELETE /watches/:watchId":

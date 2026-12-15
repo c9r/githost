@@ -269,7 +269,8 @@ async function mergedPage<T, R>(
       epoch: sigs.get(tenantId)?.epoch ?? 0,
       cursor: kind.sourceCursor(before.get(tenantId) ?? null),
     }));
-  if (sources.length === 0) return { items: [], cursor: null, tail: null };
+  if (sources.length === 0)
+    return { items: [], cursor: null, tail: null, omitted };
   const answer = await ReadsClient.sources(
     { RepoService: ports.self, token: await onSeal(env, reader, "sources") },
     {

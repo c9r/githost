@@ -2279,9 +2279,9 @@ describe("the feed and reviews, as a reader sees them", () => {
       ],
       more: false,
     });
-    const all = Object(await ok(t, "GET", "/reach/invitations", as("person")));
-    expect(Reflect.get(all, "more")).toBe(true);
-    expect(Reflect.get(all, "invitations")).toHaveLength(100);
+    const all: unknown = await ok(t, "GET", "/reach/invitations", as("person"));
+    expect(Reflect.get(Object(all), "more")).toBe(true);
+    expect(Reflect.get(Object(all), "invitations")).toHaveLength(100);
     // Up to the cap: 151 live now, 849 more fill it; the next is refused, a replacement isn't.
     await runInDurableObject(
       env.TenantDomain.getByName(t),

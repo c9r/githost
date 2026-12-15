@@ -76,6 +76,16 @@ function putWatch(
   );
 }
 
+/** Watches besides `watchId`: what a new one counts against. */
+function countOthers(sql: SqlStorage, watchId: string): number {
+  return sql
+    .exec<{ readonly n: number }>(
+      "SELECT COUNT(*) AS n FROM watches WHERE watch_id <> ?",
+      watchId,
+    )
+    .one().n;
+}
+
 /** Remove a watch; its thread stays, as a notification already sent. */
 function deleteWatch(sql: SqlStorage, watchId: string): void {
   sql
@@ -113,6 +123,7 @@ function rangWatch(sql: SqlStorage, watchId: string, at: number): void {
 }
 
 export {
+  countOthers,
   deleteWatch as delete,
   listWatches as list,
   putWatch as put,

@@ -348,6 +348,11 @@ interface Mute {
   readonly label: string;
   /** The repository's id, the thread's id, or the subject's key. */
   readonly key: string;
+  /**
+   * What it holds back: the repository's id, or for a thread or subject the subject's key
+   * (`<repoId>|<Type>|<id>`, as `Issue|12`), so a list can name it without another read.
+   */
+  readonly target: string;
   /** The repository it's in (a repository mute's own id); null for an account notice's subject. */
   readonly repoId: number | null;
   readonly until: number | null;

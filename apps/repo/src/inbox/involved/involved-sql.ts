@@ -47,10 +47,17 @@ const itemOf = (r: InvolvedRow): Item => ({
   truncated: r.cut !== 0,
 });
 
-/** `s`'s first `n` characters (code points, so no surrogate is split). */
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** `s`'s first `n` characters, as a reader counts them: no emoji or accent is cut in two. */
 function first(s: string, n: number): string {
-  const chars = [...s];
-  return chars.length <= n ? s : chars.slice(0, n).join("");
+  if (s.length <= n) return s;
+  let count = 0;
+  for (const g of graphemes.segment(s)) {
+    if (count === n) return s.slice(0, g.index);
+    count++;
+  }
+  return s;
 }
 
 /** Keep the item's snapshot unless the one held is newer. */

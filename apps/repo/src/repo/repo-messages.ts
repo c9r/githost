@@ -129,13 +129,26 @@ const optStr = (v: unknown, field: string): string | undefined =>
 const nullableStr = (v: unknown, field: string): string | null | undefined =>
   v === undefined ? undefined : v === null ? null : str(v, field);
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** `s`'s characters as a reader counts them (an emoji is one), counting no further than `upTo`. */
+function characters(s: string, upTo: number): number {
+  const each = graphemes.segment(s)[Symbol.iterator]();
+  let n = 0;
+  while (n < upTo && each.next().done !== true) n++;
+  return n;
+}
+
 /** A description's characters at most, as GitHub's. */
 const MAX_DESCRIPTION = 350;
 
 /** A repository's description: a 422 past MAX_DESCRIPTION characters, as GitHub answers it. */
 function description(v: unknown): string | null | undefined {
   const d = nullableStr(v, "description");
-  if (typeof d === "string" && [...d].length > MAX_DESCRIPTION)
+  if (
+    typeof d === "string" &&
+    characters(d, MAX_DESCRIPTION + 1) > MAX_DESCRIPTION
+  )
     throw new HttpError({
       status: 422,
       type: "validation",
