@@ -171,6 +171,17 @@ function selectTips(sql: SqlStorage, first: string, limit: number): Repo.Oid[] {
   return [...new Set(oids)];
 }
 
+/** The newest kept tips' commits (tags peeled), at most `limit`. */
+function selectKeptOids(sql: SqlStorage, limit: number): Repo.Oid[] {
+  return sql
+    .exec<{ oid: string }>(
+      "SELECT COALESCE(peeled, oid) AS oid FROM kept_tips ORDER BY seq DESC LIMIT ?",
+      limit,
+    )
+    .toArray()
+    .map((r) => r.oid);
+}
+
 type RefCountsRow = { readonly branches: number; readonly tags: number };
 
 /** How many branches and tags: two ranges of the primary key. */
@@ -629,6 +640,7 @@ export {
   targetsWithPrefix,
   branchesAt,
   selectTips,
+  selectKeptOids,
   countRefs as count,
   selectFacts,
   applyRefCommands as apply,

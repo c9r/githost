@@ -13,8 +13,9 @@ import type * as Repo from "../repo/repo.ts";
 import * as ObjectsSql from "./objects-sql.ts";
 
 /**
- * The tips a commit is looked for from: the default branch's, then by name. Past them it reads as
- * missing, though a push could still name it.
+ * The tips a commit is looked for from: the default branch's, the other refs' by name, then the
+ * newest of what was made here, of the kept tips and of the pull requests' heads. Past them it reads
+ * as missing, though a push could still name it.
  */
 const MAX_TIPS = 10_000;
 
@@ -33,7 +34,14 @@ function tipsOf(context: Repo.Context): Repo.Oid[] {
     "refs/heads/" + entity.defaultBranch,
     MAX_TIPS,
   );
-  return [...refs, ...ObjectsSql.selectCommits(sql, MAX_TIPS - refs.length)];
+  const tips = new Set(refs);
+  for (const more of [
+    (n: number) => ObjectsSql.selectCommits(sql, n),
+    (n: number) => RefsSql.selectKeptOids(sql, n),
+    (n: number) => PullsSql.selectHeads(sql, n),
+  ])
+    for (const oid of more(MAX_TIPS - tips.size)) tips.add(oid);
+  return [...tips];
 }
 
 /**

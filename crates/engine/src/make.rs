@@ -224,10 +224,13 @@ fn tree(g: &gix::Repository, base: Option<String>, entries: Vec<Entry>, unknown:
 }
 
 /// The first commit of `ids` that no tip reaches (anything else is judged by its kind), walking no
-/// further than compare does. `Err`: the caps' 422.
+/// further than compare does. `Err`: the caps' 422. A tip that isn't a commit here (a tag of a blob, a
+/// pull request's head that lives in its fork) is passed over.
 fn unreached(g: &gix::Repository, ids: &[ObjectId], tips: &[ObjectId]) -> Result<Option<ObjectId>, Value> {
+    let commit = |id: ObjectId| kind_of(g, id).ok().flatten() == Some(Kind::Commit);
+    let tips: Vec<ObjectId> = if ids.is_empty() { Vec::new() } else { tips.iter().copied().filter(|t| commit(*t)).collect() };
     for &id in ids {
-        if kind_of(g, id).ok().flatten() == Some(Kind::Commit) && !tips.contains(&id) && !super::code::reached(g, id, tips)? {
+        if commit(id) && !super::code::reached(g, id, &tips)? {
             return Ok(Some(id));
         }
     }
@@ -532,6 +535,8 @@ mod tests {
         assert_eq!(known(&side, &[&head, &side]), true);
         assert_eq!(known(&head, &[]), false);
         assert_eq!(known(&tree, &[&head]), false);
+        // Tips that aren't commits here don't get in the way.
+        assert_eq!(known(&first, &[&tree, &"1".repeat(40), &head]), true);
         assert_eq!(asked(json!({"oid": "1".repeat(40), "tips": [head]}))["kind"], Value::Null);
         // Forward only when the old tip is an ancestor.
         assert_eq!(asked(json!({"oid": head, "tips": [head], "old": first}))["forward"], true);

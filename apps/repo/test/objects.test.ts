@@ -300,13 +300,17 @@ describe("POST /objects", () => {
     const asked = await withCollab(async (base) => {
       const w = world(base);
       await make(w, commit(MAIN));
+      w.access.context.sql.exec(
+        "INSERT INTO kept_tips (seq, ref, oid, peeled, at) VALUES (9, 'refs/heads/old', ?, NULL, 0)",
+        BLOB,
+      );
       await make(w, commit(STRANGER));
       return w.calls.map(([, p]) => [p["strangers"], p["tips"]]);
     });
     expect(asked).toEqual([
       [[], []],
-      // The made commit is a tip of its history too.
-      [[STRANGER], [MAIN, COMMIT]],
+      // The made commit and the kept tip are its history's too.
+      [[STRANGER], [MAIN, COMMIT, BLOB]],
     ]);
   });
 

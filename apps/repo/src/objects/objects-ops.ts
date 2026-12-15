@@ -304,8 +304,7 @@ async function push(
     declared: EMPTY_PACK_BYTES,
     hooksOption: null,
   });
-  if ("refused" in opened)
-    return fail(403, "over-limit", opened.message ?? "push refused");
+  if ("refused" in opened) return fail(403, "over-limit", opened.message);
   if ("report" in opened) return refusalIn(opened.report);
   const s = opened.started;
   const answer = await context.ports.engine.receiveNothing(s.engine);
