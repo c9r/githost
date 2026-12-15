@@ -5,6 +5,7 @@
 // author is the account its email names on this host, or null (its name is still shown).
 import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
+import type * as ViewsFile from "./record-views-file.ts";
 
 /** Front matter as the index reads it: top-level strings and lists. */
 type Front = Readonly<Record<string, string | readonly string[]>>;
@@ -581,7 +582,27 @@ const COMPUTE_DELAY_MS = 1_500;
 /** Comment files' ids start above this (far above the database's). */
 const COMMENT_ID_BASE = 1_500_000_000;
 
+/** GET /record/views: the views a project's page shows, and the file they come from. */
+interface Views {
+  readonly project: string;
+  /** The views.yaml read; null when none up the tree has one (the page shows its built-in view). */
+  readonly source: string | null;
+  /** Where this project's own file is, or goes. */
+  readonly own: string;
+  readonly views: readonly ViewsFile.SavedView[];
+  readonly warnings: readonly string[];
+}
+
+/** POST /record/views's answer: the commit, the file written, and the view the page opens next. */
+interface ViewsWritten {
+  readonly path: string;
+  readonly commit: string;
+  readonly slug: string;
+}
+
 export type {
+  Views,
+  ViewsWritten,
   Front,
   RecordWho as Who,
   RecordCommit as Commit,

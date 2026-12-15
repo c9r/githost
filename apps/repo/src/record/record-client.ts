@@ -3,7 +3,6 @@
 import { queryString as query } from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Issues from "../issues/issues.ts";
-import type * as RecordViews from "./record-views.ts";
 import type * as ViewsFile from "./record-views-file.ts";
 import type * as Record_ from "./record.ts";
 
@@ -230,10 +229,10 @@ async function readViews(
   access: CollabAccess,
   repoId: number,
   project: string,
-): Promise<RecordViews.Views> {
+): Promise<Record_.Views> {
   return (
     await callRepo(access, repoId, "GET", "/record/views" + query({ project }))
-  ).json<RecordViews.Views>();
+  ).json<Record_.Views>();
 }
 
 /** `POST /record/views?project=`: one change to the project's views, one commit. */
@@ -242,7 +241,7 @@ async function changeViews(
   repoId: number,
   project: string,
   change: ViewsFile.ViewOp,
-): Promise<RecordViews.ViewsWritten> {
+): Promise<Record_.ViewsWritten> {
   return (
     await callRepo(
       access,
@@ -251,7 +250,7 @@ async function changeViews(
       "/record/views" + query({ project }),
       change,
     )
-  ).json<RecordViews.ViewsWritten>();
+  ).json<Record_.ViewsWritten>();
 }
 
 /** `POST /record/promote`: a checklist item made a child issue; `title` defaults to the item. */

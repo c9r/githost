@@ -13,24 +13,7 @@ import * as RecordSchema from "./record-schema.ts";
 import * as RecordSql from "./record-sql.ts";
 import * as ViewsFile from "./record-views-file.ts";
 import * as RecordWrites from "./record-writes.ts";
-
-/** GET /record/views: the views a project's page shows, and the file they come from. */
-interface Views {
-  readonly project: string;
-  /** The views.yaml read; null when none up the tree has one (the page shows its built-in view). */
-  readonly source: string | null;
-  /** Where this project's own file is, or goes. */
-  readonly own: string;
-  readonly views: readonly ViewsFile.SavedView[];
-  readonly warnings: readonly string[];
-}
-
-/** POST /record/views's answer: the commit, the file written, and the view the page opens next. */
-interface ViewsWritten {
-  readonly path: string;
-  readonly commit: string;
-  readonly slug: string;
-}
+import type * as Record_ from "./record.ts";
 
 /** The project's views.yaml candidates, nearest first, and its own. */
 function candidates(
@@ -81,7 +64,7 @@ async function readViews(
   access: Repo.ContextAccess,
   answer: CanAnswer,
   project: string,
-): Promise<Views> {
+): Promise<Record_.Views> {
   const { own, nearest } = await readChain(access, answer, project);
   if (nearest === undefined)
     return { project, source: null, own, views: [], warnings: [] };
@@ -109,7 +92,7 @@ async function changeViews(
   answer: CanAnswer,
   project: string,
   change: ViewsFile.ViewOp,
-): Promise<ViewsWritten> {
+): Promise<Record_.ViewsWritten> {
   const { context } = access;
   await RecordWrites.callerOf(context, answer);
   const { own, ownFile, nearest } = await readChain(access, answer, project);
@@ -163,5 +146,4 @@ async function changeViews(
   return { path: own, commit: committed.commit, slug: w.slug };
 }
 
-export type { Views, ViewsWritten };
 export { readViews, changeViews };

@@ -149,13 +149,13 @@ type WireReach = { readonly [accountId: string]: Issues.ReachChoice };
 
 /** A line comment as sent: its `reach` on the wire. */
 type WireLineComment = Omit<Pulls.ReviewCommentCreate, "reach"> & {
-  readonly reach?: WireReach;
+  readonly reach?: WireReach | undefined;
 };
 
 /** A review as sent: its and its comments' `reach` on the wire. */
 type WireReview = Omit<Pulls.ReviewCreate, "reach" | "comments"> & {
-  readonly reach?: WireReach;
-  readonly comments?: readonly WireLineComment[];
+  readonly reach?: WireReach | undefined;
+  readonly comments?: readonly WireLineComment[] | undefined;
 };
 
 /** `POST /pulls/:n/reviews`: submitted with an event, else the caller's pending review. */
