@@ -229,7 +229,11 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "tree",
     method: "POST",
     path: "/revoke",
-    accepts: [principal, service(["auth"], "cascade")],
+    accepts: [
+      principal,
+      service(FRONTS, "agents"),
+      service(["auth"], "cascade"),
+    ],
     subrequests: 3,
     summary:
       "Revoke this account and the agents it made: an agent's person owner, an owner of its organization (its Tenant says so, 1) or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. Its credentials end at once; an agent's grant version reaches its home Tenant (1) before this answers. The `tree/step` saga tells the listing (the owner's, or the directory's for a person) and revokes the children, 8 a run.",
@@ -238,7 +242,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "tree",
     method: "POST",
     path: "/restore",
-    accepts: [principal],
+    accepts: [principal, service(FRONTS, "agents")],
     subrequests: 3,
     summary:
       "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its chain, an owner of its organization (1) or a site administrator (1). Its grant version reaches its home Tenant (1) before this answers; the `tree/step` saga tells its owner's list.",
@@ -247,7 +251,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "tree",
     method: "POST",
     path: "/retire",
-    accepts: [principal],
+    accepts: [principal, service(FRONTS, "agents")],
     subrequests: 3,
     summary:
       "Retire an agent (202): its person owner, its chain (its creator first), an owner of its organization (1) or an administrator (1). Its credentials end and its grant version reaches its home Tenant (1) first; the `tree/step` saga frees its name, moves its children up to its creator and hands its repositories to its owner.",
@@ -350,7 +354,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "agents")],
     subrequests: 1,
     summary:
-      "A page of the owner's agents with their session, usage and budget; for an org, whichMembers marks creators who left.",
+      "A page of the owner's agents with their session, usage and budget; for an org, whichMembers marks creators who left. ?creator= narrows it to one creator's, and a creator may read its own (an agent its children, a member what they made).",
   },
   {
     aspect: "runner",
