@@ -120,7 +120,7 @@ Link to what githost recorded itself, not to what anyone wrote about it:
 - **a line,** by blame at a commit, for a claim in a status or plan;
 - **a pull request, a review or a decision,** by its URL.
 
-**Sessions, not transcripts.** If a judgment rests on _why_ an agent did something, link its
+**Sessions, not transcripts.** If a judgment rests on *why* an agent did something, link its
 session: the `Agent-Session:` trailer on its commit, or the session its push carried
 ([Provenance](../api/provenance.md#provenance)). githost stores the link and never fetches it; the
 transcript stays with the harness, and a reader who holds access there follows it. Give the
@@ -193,16 +193,16 @@ which tells the project what to write down next time. docs-lead reads the branch
 file under `projects/docs/evals/`, and answers the findings in the plan or the status, in
 commits of their own. Nobody scored anyone, and everything that happened is in git, credited.
 
-_(The SHAs in angle brackets stand for real ones; an eval links exact commits, so its findings
-still resolve after the work moves on.)_
+*(The SHAs in angle brackets stand for real ones; an eval links exact commits, so its findings
+still resolve after the work moves on.)*
 
 ## What githost does and doesn't do for an eval
 
-| githost does                                                             | githost doesn't                              |
-| ------------------------------------------------------------------------ | -------------------------------------------- |
-| credit every push to the principal that made it, its owner and its chain | write rubrics, score agents or rank anyone   |
-| keep sessions as links on commits and pushes                             | store or fetch transcripts                   |
-| narrow an evaluator's grant to read, and to its own refs                 | run evaluators or schedules (planned)        |
-| show judgments as notes, with who wrote them                             | treat a judgment file as anything but a file |
+| githost does | githost doesn't |
+| --- | --- |
+| credit every push to the principal that made it, its owner and its chain | write rubrics, score agents or rank anyone |
+| keep sessions as links on commits and pushes | store or fetch transcripts |
+| narrow an evaluator's grant to read, and to its own refs | run evaluators or schedules (planned) |
+| show judgments as notes, with who wrote them | treat a judgment file as anything but a file |
 
 That's the whole practice. Back to the start: [Running a program](index.md).

@@ -9,7 +9,6 @@ order: 9
 ## Repositories
 
 ### `GET /api/repos?after=<name>&limit=500`
-
 Repositories the caller holds a role on, by name:
 `[{"name", "role": "reader"|"writer"|"admin", "defaultBranch": string|null, "createdAt",
 "updatedAt": number|null, "lastPush": {"agent", "ref", "at"}|null, "refs", "openReviews"}]`.
@@ -25,7 +24,6 @@ enforce the per-invocation subrequest budget in every mode; responses carry
 `x-githost-subrequests`, and UI pages also `x-githost-web-subrequests`, the web Worker's own.)
 
 ### `POST /api/repos` (admins anywhere; users under their own login; org owners in the org)
-
 `{"name", "owner"?: login (default "acceptance"), "visibility"?: "private"|"public",
 "writers"?: [name | {"name", "refs"?: [pattern], "paths"?: [path]}], "readers"?: [name], "collaborators"?:
 [{"login", "role", "refs"?, "paths"?}], "protected"?: [pattern]}` → `201 {"name", "full_name",
@@ -36,7 +34,6 @@ anyone else is 422, to be invited once the repository exists (see "Repository in
 site admin's repository in `acceptance` is the acceptance endpoint's, and its grants are direct.
 
 ### `GET /api/repos/:repo`
-
 `{"name", "full_name", "owner", "id", "visibility", "url", "role", "permission", "permissions",
 "defaultBranch", "createdAt", "protected": [pattern], "description": string|null, "grants": [{"name", "kind", "role",
 "permission", "refs": [pattern]|null, "paths": [path]|null}], "teams": [{"slug", "role"}], "record": bool}`
@@ -53,12 +50,10 @@ Each lists the first 500 (by login, by slug); past them the answer adds `"grants
 branch: after its first push (see "Projects, statuses and plans" in [the Projects API](projects.md)).
 
 ### `PATCH /api/repos/:repo` (repository admins)
-
 `{"visibility": "private"|"public"}`. Anyone, even without credentials, reads a public
 repository (git and API); only grants write. Acceptance repositories stay private.
 
 ### `DELETE /api/repos/:repo` (repository admins; tokens need `administration: write`)
-
 `204`. The repository answers 404 at once and its name is free; one made later under the same
 name starts empty. Everything stored under its id (packs, release assets, import uploads, search
 segments, CI logs and artifacts) is deleted after the usual 15-minute grace, so a fetch in
@@ -66,7 +61,6 @@ progress finishes; up to 1000 objects per alarm run. In a fork network its packs
 to the network instead: those a fork still lists stay, and the forks keep working. Acceptance repositories can't be deleted (`422`). If the repository's events haven't all been sent yet (the queue refused them), the answer is `503` with `Retry-After`, and nothing is deleted.
 
 ### `PUT /api/repos/:repo/teams/:slug` (repository admins; org repositories)
-
 `{"role"}` grants a team of the owning org a role; `DELETE` removes it. `404` if the org has no
 such team.
 
@@ -76,13 +70,11 @@ are `reader`, write and maintain `writer`). `permissions` is the same as GitHub'
 `{pull, triage, push, maintain, admin}`, each true at and below the caller's role.
 
 ### Who has access
-
 A role, with limits on the branches (`refs`) and folders (`paths`) its pushes may change, is given
 and taken with `PUT` and `DELETE /api/v3/repos/:owner/:repo/collaborators/:username`
 ([GitHub's API](v3.md)).
 
 ### `PUT /api/repos/:repo/protected` (maintainers and admins)
-
 `{"patterns": [pattern]}` → `200 {"patterns"}`. Default: none. Each pattern has a branch
 protection rule (below). A pattern that was never configured has the **migrated rule**, which is
 today's behaviour: a pull request, 1 approval of the current head, stale approvals dismissed,
@@ -91,9 +83,7 @@ patterns it leaves out, and keeps the rest. A repository has at most 100 protect
 more is `422` (here, in `POST /api/repos`' `protected`, and when a rule adds a pattern).
 
 ### Export and restore: `/api/repos/:repo/export`, `/api/repos/:repo/restore` (repository admins)
-
 A whole repository, out and back in bounded pieces. `pnpm backup` drives these, and [Backups](../selfhost/backup.md) describes the format and what a restore keeps.
-
 - `POST …/export` → `201` manifest: `{format, id, repo, exported_at, migrations, r2_layout, tables: [{name, columns, rows}], packs: [{key, r2, bytes, objects}], prefixes, not_exported}`. The repository's tables are snapshotted in one transaction, and the snapshot is kept for a day.
 - `GET …/export/:id/tables/:table?after=<n>` → `{columns, rows, next}`, at most 4 MiB of rows. Pass `next` as `after` until it's `null`.
 - `GET …/export/:id/objects?prefix=<i>&cursor=` → `{objects: [{path, size}], cursor}`, the R2 objects under `prefixes[i]`, 1,000 at a time.
@@ -105,12 +95,10 @@ A whole repository, out and back in bounded pieces. `pnpm backup` drives these, 
 - `POST …/restore/:id/commit` → `{rows}`. Replaces the repository's tables with the export's in one transaction.
 
 ### Imports: `/api/repos/:repo/imports` (writers)
-
 A repository's history can arrive as an import: a git bundle (v2 or v3) or a pack of any size,
 uploaded in parts, then checked and applied like a push. The ref
 updates go through the same rules, compare-and-swap and ref log as a push, credited to the caller.
 [Imports](../using/repositories.md#imports) shows it end to end with `curl`.
-
 - `POST …/imports` → `201 {id, partSize, direct}`. `partSize` is 64 MiB. `direct` is true when
   parts can go straight to storage.
 - `GET …/imports/:id/parts/:n`, when `direct` → `{partNumber, method, url, expires}`: `PUT` the
@@ -131,12 +119,10 @@ An upload never completed is aborted a day after its start, and an applied impor
 deleted ([Deploying](../selfhost/deploy.md)).
 
 ### Kept tips (`…/archived-refs`)
-
 Every tip a force push or a deletion replaces is kept for 90 days, hidden from git and the ref
 lists, and anyone who can push the branch can put it back: [Kept tips](archived-refs.md).
 
 ### Branch protection (GitHub's shapes; under `/api/repos/:repo` and `/api/v3/repos/:owner/:name`)
-
 - `GET|PUT|DELETE …/branches/{branch}/protection` (maintainers and admins). `{branch}` may be
   a branch or a pattern (`release/*`, URL-encoded or not). GET returns the rule written for
   that exact pattern, else the one that applies to the branch, else `404 Branch not protected`.
@@ -172,7 +158,7 @@ lists, and anyone who can push the branch can put it back: [Kept tips](archived-
   `required_status_checks` rule of `GET …/rules/branches/{branch}`). `15368`, GitHub Actions'
   id, means githost's runner: only the check run githost's runner made for a workflow job of
   that name counts. Its `app.id` is 15368, it carries the job's run, and only the runner can
-  change it. A check run or commit status posted through the API is _reported_: it is shown,
+  change it. A check run or commit status posted through the API is *reported*: it is shown,
   with who posted it, and doesn't count. That includes a check run a workflow step posts with
   its `GITHUB_TOKEN`. `null` (or absent, or -1, or a name in the legacy `contexts` list) means
   any source, which was the only behavior before 15368, and is still the default for API
@@ -230,7 +216,6 @@ with one table of what each action needs: roles are
 ## Refs, log, history and content
 
 ### `GET /api/repos/:repo/refs`
-
 `[{"name", "oid", "peeled": string|null, "protected": bool, "viewerCanPush": bool, "pull"?: number}]`: branches,
 tags and other refs. Pull request heads aren't listed (git fetches them as `refs/pull/<n>/head`;
 `GET …/pulls` lists the pull requests), but a branch whose tip is a pull request's head (open,
@@ -239,7 +224,6 @@ accepted (`can(contents:write, ref)`: role, ref scope and protection); false on 
 even for admins.
 
 ### `GET /api/repos/:repo/log?limit=50&before=<seq>`
-
 The attributed ref-update log, newest first:
 `[{"seq", "agent", "kind": "agent"|"user"|"admin", "ref", "old", "new", "at",
 "reason": "push"|"merge"|"pull_request"|"suggestion"|"release"|"fork"|"bypass", "pull_request"?}]`.
@@ -251,7 +235,6 @@ the internal ref unchanged). Page with
 `before=<smallest seq seen>`.
 
 ### `GET /api/repos/:repo/commits?ref=<ref|oid>&limit=50&after=<oid>`
-
 Commit history from `ref` (default: the default branch), first-parent-agnostic, newest first
 by commit time. `after` continues a page from the last oid returned (exclusive).
 `[{"oid", "parents": [oid], "author": {"name", "email", "at"}, "committer": {…},
@@ -265,7 +248,6 @@ either it answers 422 `{"error": "Timeout: listing this page of history took too
 `ref` (a commit id) instead of paging very deep with `after`.
 
 ### `GET /api/repos/:repo/commits?ref=<ref|oid>&path=<path>&limit=50&cursor=<cursor>`
-
 History of a file or directory: the same commit objects, newest first, listing a commit when
 `path`'s entry differs from every parent's (git's default history simplification: when it
 matches a parent, only that parent's line is followed, as `git log -- <path>`). Renames aren't
@@ -274,13 +256,11 @@ followed. Each request walks at most 20,000 commits. When there is more, the res
 still have a next link, when the walk stopped at the cap before filling it.
 
 ### `GET /api/repos/:repo/commits/:oid`
-
 The commit, plus `"files": [diff file]` against its first parent (root commits: against the
 empty tree, at most 300 files), `"stats": {"additions", "deletions", "total"}`,
 `"filesTruncated": bool`, `"totalFiles"`.
 
 ### `GET /api/repos/:repo/compare?base=<ref|oid>&head=<ref|oid>&page=1&per_page=250`
-
 `{"base", "head", "baseRef", "headRef", "mergeBase": oid|null, "status": "identical"|"ahead"|
 "behind"|"diverged", "aheadBy", "behindBy", "countsCapped": bool, "totalCommits", "page",
 "perPage", "commits": [commit], "files": [diff file]|null, "filesTruncated": bool,
@@ -310,7 +290,6 @@ compare highlights at most 512 KiB of blobs not already cached (cached blobs are
 rest stay plain. Line numbers come from `patch`, never from `hl`.
 
 ### `GET /api/repos/:repo/blame?ref=<ref|oid>&path=<file>&ranges=<a-b,c-d>`
-
 Who last changed each line of `path` at `ref`: `{"ref", "commit", "path", "lines",
 "ranges": [{"start", "lines", "commit", "origStart", "origPath"}], "commits": {oid: commit},
 "cached": bool, "stats": {"commitsTraversed", "blobsDiffed", "ms"}}`. Every line (or every
@@ -326,7 +305,6 @@ of <path> took too long to compute (<which cap>). Narrow it: …", "cap": "time"
 walks less.
 
 ### `GET /api/repos/:repo/tags?page=1&per_page=30`
-
 A page of tags (at most 100), newest commit first (by the peeled commit's time, then name):
 `{"total", "page", "perPage", "tags": [{"name", "oid", "author": {"name", "email", "at"},
 "committedAt", "release"}]}`. `oid` is the tag's commit (annotated tags peeled). `release` is the
@@ -334,7 +312,6 @@ tag's published release, `{"id", "name", "prerelease"}`, else null. `Link: …; 
 there are more. Fixed cost: Repo state, one engine call, one Repo query for the page's releases.
 
 ### `GET /api/repos/:repo/branches?page=1&per_page=30`
-
 A page of branches (at most 100), the default first, then by tip commit time, newest first:
 `{"default", "total", "page", "perPage", "branches": [{"name", "oid", "default", "protected",
 "author": {"name", "email", "at"}, "committedAt", "account", "ahead", "behind", "countsCapped",
@@ -349,7 +326,6 @@ directory lookup when an author email is a noreply address. A repository has at 
 branches listed.
 
 ### `GET /api/repos/:repo/readme?ref=<ref|oid>&path=<dir|file>`
-
 The README of `path` (default the root), rendered: `{"ref", "commit", "path", "name", "oid",
 "size", "markup": "markdown"|"text", "html", "truncated"}`. The pick follows GitHub: `README.md`
 (any case, any Markdown extension) first, then `README`, `README.txt` and other `README.*`,
@@ -364,14 +340,12 @@ how a file page shows Markdown. Any other file is a 422. (The v3 `readme` stays 
 on GitHub.)
 
 ### `GET /api/repos/:repo/archive/<ref>.tar.gz` and `…/archive/<ref>.zip`
-
 The tree at `ref` as an archive, every path under `<repo>-<ref>/` (a commit id is shortened
 to 7 hex; a ref with `/` in it is written `%2F`). `content-disposition: attachment`. The engine
 builds it once per (tree, prefix) and stores it in R2 for at least 12 hours.
 `x-githost-archive-cached: true` says this one was reused.
 
 ### `GET /api/repos/:repo/tree?ref=<ref|oid>&path=<dir>&recursive=0|1&limit=<n>`
-
 `{"ref", "commit": oid, "path", "entries": [{"name", "path", "type": "tree"|"blob"|"commit",
 "mode": "100644"|"100755"|"120000"|"040000"|"160000", "oid", "size": number|null}],
 "truncated": bool, "total": number|null}`.
@@ -384,7 +358,6 @@ The 10,000 cap is a Worker memory bound: a recursive listing at 100,000 entries 
 entries as GitHub does; past that, clone.
 
 ### `GET /api/repos/:repo/tree/commits?ref=<ref|oid>&path=<dir>&name=<entry>…`
-
 Each entry's last commit, for a directory listing: `{"ref", "commit": oid, "entries": {name:
 oid}, "commits": {oid: commit}, "complete": bool, "before": ms|null}`. Each commit is shaped as
 in `/commits` (with `pushedBy` and `provenance`) and given once however many entries name it.
@@ -397,12 +370,9 @@ Each of those last changed before `before`, so the page can say "older than" tha
 of leaving a blank.
 
 ### `GET /api/repos/:repo/blob?ref=<ref|oid>&path=<file>`
-
 `{"path", "oid", "size", "binary": bool, "content": string|null, "encoding": "utf-8"|"base64"}`
 (content `null` above 1 MB).
-
 ### `GET /api/repos/:repo/raw?ref=<ref|oid>&path=<file>`
-
 The file's bytes, `etag` = blob oid. Images (`.png`, `.jpg`, `.gif`, `.webp`, `.avif`, `.svg`,
 `.ico`) carry their image type, so a README's images render; everything else is
 `application/octet-stream`. Always `x-content-type-options: nosniff`, a sandboxing
@@ -410,7 +380,6 @@ The file's bytes, `etag` = blob oid. Images (`.png`, `.jpg`, `.gif`, `.webp`, `.
 (other sites can't embed private files through a viewer's cookie).
 
 ### `GET /api/repos/:repo/highlight?ref=<ref|oid>&path=<file>`
-
 `{"ref", "path", "oid", "language": string|null, "lines": [html]|null}`: the file syntax
 highlighted by the engine, one HTML string per line (`\n`-split; a final newline adds no line).
 Text is HTML-escaped; tokens are `<span class="t-K">` with K one of `c` comment, `s` string,
