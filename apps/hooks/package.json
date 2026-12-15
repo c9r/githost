@@ -3,12 +3,20 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p test",
+    "test": "node --test 'test/*.test.ts'"
   },
   "devDependencies": {
+    "@cloudflare/build-output-utils": "catalog:",
     "@cloudflare/workers-types": "catalog:",
+    "@types/node": "catalog:",
     "cf": "catalog:",
+    "miniflare": "catalog:",
     "typescript": "catalog:",
     "wrangler": "catalog:"
+  },
+  "exports": {
+    "./contract": "./src/contract.ts",
+    "./client": "./src/client.ts"
   }
 }
