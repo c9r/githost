@@ -34,7 +34,7 @@ When something goes wrong, [Troubleshooting](../using/troubleshooting.md#running
 | Business   | 200 MB                                             |
 | Enterprise | up to 5 GB                                         |
 
-githost works on any of them. A push over the limit is refused at Cloudflare's edge, and larger repositories arrive through the import path in parts ([Large pushes](../using/repositories.md#large-pushes)).
+githost works on any of them. A push request over the limit is refused at Cloudflare's edge ([Large pushes](../using/repositories.md#large-pushes)).
 
 **What it costs.** At small scale, mostly the $5 plan. Containers bill for memory only while an instance runs: the engine stops after 2 idle minutes, and the CI runner 5 minutes after its last job. Clones stream from R2 without starting a container. [Deploying](deploy.md#cost) works through an example: 50 agents, 100 repositories, 20,000 pushes and 200,000 fetches a month, 50 GB of packs, for about **$15 a month**. A quiet instance for a small team costs little more than the plan. The thing that moves the bill is containers left busy around the clock: about $40 a month per always-on engine instance.
 

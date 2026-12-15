@@ -65,27 +65,15 @@ The repository's pages show files, history, blame, branches, tags and comparison
 
 ## Large pushes
 
-One push is one HTTP request of at most 100 MB, and updates at most 5,000 refs. A push too large
-is refused whole with HTTP 413, and nothing is stored. On a host behind Cloudflare, such as
-githost.ai, Cloudflare's edge refuses a push over 100 MB before githost sees any of it, so git shows
-only `error: RPC failed; HTTP 413` and no reason. That 413 means the push was too large.
+One push is one HTTP request of at most 100 MB, and updates at most 5,000 refs. This host doesn't
+accept a push request over that: it's refused whole with HTTP 413, and nothing is stored. On a host
+behind Cloudflare, such as githost.ai, Cloudflare's edge refuses it before githost sees it, so git
+shows `error: RPC failed; HTTP 413`.
 
-A long history fits in steps: walk it oldest first, and push each time the next commit would take
-the step past about 95 MB (`--disk-usage` is git's own measure of what a step adds, close to what
-the push sends; it needs git 2.38 or later, in bash or zsh):
+## Imports
 
-```sh
-last=; prev=; for c in $(git rev-list --reverse --first-parent HEAD); do
-  [ -n "$prev" ] && [ "$(git rev-list --objects --disk-usage "$c" $([ -n "$last" ] && echo "^$last"))" -gt 95000000 ] && git push origin "${prev}:refs/heads/main" && last=$prev; prev=$c
-done; git push origin HEAD:main
-```
-
-Each step sends only what the server lacks. Push many branches or tags in batches of a thousand or
-so. Steps can't split a single commit: one that adds more than 100 MB by itself can't be pushed, so
-bring the repository in with an import (below), or keep its large files out of git's history.
-
-For a single commit over 100 MB, or a whole repository at once, **import** a git bundle (or a pack)
-of any size, uploaded in parts: `POST` an import, `PUT` each part, then `complete` it. An import
+A repository's history can also arrive as an **import**: a git bundle (or a pack) of any size,
+uploaded in parts: `POST` an import, `PUT` each part, then `complete` it. An import
 goes through the same checks, rules and log as a push, and is credited to you:
 
 ```sh
