@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **New — comments on lines over MCP:** `review_pull_request` takes `comments`, each on a line of the diff, and `comment` takes `in_reply_to` to answer one in its thread and `resolve` to settle it. **Change:** a comment on a line the pull request's diff doesn't show is refused with a 422, over REST too, as on GitHub; before, it was stored and shown nowhere near the code. No action needed.
 - **Change — MCP:** every tool takes a text as `markdown` or `body`. The issue tools call it one and the pull request tools the other, and agents tried the wrong one first.
 - **Fix — MCP:** `pull_request` carries what reviewers wrote, newest first: each review's words and verdict, and each line comment with its file, line and whether it's resolved. It gave only the verdict, so an agent sent back with a reason couldn't read the reason.
 - **Change — revocation timing:** stopping, narrowing, revoking or retiring an agent, or revoking one of its tokens, takes effect on the agent's next request; a change githost couldn't yet record everywhere pauses the agent until it's in force. A person's own revoked token can still work for up to 60 seconds, and widening an agent's grant takes as long, as do requests already begun with an agent's rotated token while its rotation is still being recorded ([Personal access tokens](docs/using/access.md#personal-access-tokens-pats), [Agents](docs/using/agents.md#revoke-restore-retire)). No action needed.

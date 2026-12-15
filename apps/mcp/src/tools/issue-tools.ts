@@ -10,11 +10,13 @@
 //
 // The answers are compact, for a model: logins for ids, ISO times, the page's URL. They become
 // rest's shared shapes when rest's issues area lands (design/mcp.md, "Shared REST composition").
+import { HttpError } from "@githost/lib/http-error";
 import { namedByIds, type Named } from "@githost/directory/read";
 import * as InboxClient from "@githost/repo/inbox";
 import { NOBODY } from "@githost/repo/issues";
 import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
+import * as PullsClient from "@githost/repo/pulls-client";
 import { mentionsAmong, reachAsked } from "@githost/rest/names";
 import {
   COLLAB_PURPOSE,
@@ -46,6 +48,8 @@ import {
   str,
   toolResult,
   type Tool,
+  type ToolContext,
+  type ToolResult,
 } from "./tool.ts";
 
 /** The ids an issue names, for one directory batch. */
@@ -477,23 +481,91 @@ const updateIssue: Tool = {
   },
 };
 
+/**
+ * An answer in a line comment's thread, then the thread settled if asked. The answer stands when
+ * settling is refused, so that's said rather than failing a comment that was made.
+ */
+async function answerLine(
+  ctx: ToolContext,
+  repoId: number,
+  number: number,
+  answer: {
+    readonly inReplyTo: number;
+    readonly resolve: boolean;
+    readonly body: string;
+  } & ReturnType<typeof mentionsAmong>,
+): Promise<ToolResult> {
+  const { resolve: settle, ...said } = answer;
+  const made = await ctx.call("repo", (token) =>
+    // A reply sits where the comment it answers does, whatever these say.
+    PullsClient.commentOnLine(collab(ctx, token), repoId, number, {
+      ...said,
+      path: "",
+      line: 1,
+    }),
+  );
+  let refused: string | undefined;
+  if (settle)
+    try {
+      await ctx.call("repo", (token) =>
+        PullsClient.resolveThread(
+          collab(ctx, token),
+          repoId,
+          answer.inReplyTo,
+          true,
+        ),
+      );
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status >= 500) throw error;
+      refused = error.message;
+    }
+  return toolResult(
+    false,
+    {
+      id: made.commentId,
+      number,
+      path: made.path,
+      line: made.line,
+      created_at: iso(made.createdAt),
+      ...(settle ? { resolved: refused === undefined } : {}),
+      ...(refused === undefined ? {} : { not_resolved: refused }),
+    },
+    refused === undefined
+      ? settle
+        ? "answered, and settled"
+        : "answered"
+      : "answered, but not settled: " + refused,
+  );
+}
+
 const comment: Tool = {
   name: "comment",
   title: "Comment on an issue",
   description:
-    "Adds a comment as you to an issue or a pull request's conversation. @mentions notify who they name.",
+    "Adds a comment as you to an issue or a pull request's conversation. With `in_reply_to`, it answers a comment on a line of a pull request, in its thread; `resolve: true` also settles the thread, for the pull request's author or someone who can write there. @mentions notify who they name.",
   inputSchema: object(
     {
       repo: S.repo,
       number: S.number,
       markdown: S.markdown,
+      in_reply_to: {
+        type: "integer",
+        minimum: 1,
+        description:
+          "The line comment you're answering: a comment's `id` in pull_request's `line_comments`.",
+      },
+      resolve: {
+        type: "boolean",
+        description: "With in_reply_to: settle the thread too.",
+      },
       reach: S.reach,
     },
     ["repo", "number", "markdown"],
   ),
   annotations: { title: "Comment on an issue", ...WRITE_ONCE },
   purpose: COLLAB_PURPOSE,
-  bound: 2,
+  // The directory batch, the comment, the thread settled.
+  bound: 3,
   write: true,
   async handler(a, ctx) {
     const r = repoName(a);
@@ -502,6 +574,13 @@ const comment: Tool = {
     if (typeof number === "string") return badArguments(number);
     const body = str(a, "markdown");
     if (body === undefined) return badArguments("markdown is required");
+    const inReplyTo =
+      a["in_reply_to"] == null ? undefined : positive(a, "in_reply_to");
+    if (typeof inReplyTo === "string") return badArguments(inReplyTo);
+    if (a["resolve"] === true && inReplyTo === undefined)
+      return badArguments(
+        "resolve goes with in_reply_to: the thread it settles",
+      );
     const reach = reachAsked(a.reach);
     const full = r.owner + "/" + r.name;
     const names = await resolve(
@@ -512,6 +591,13 @@ const comment: Tool = {
     );
     if (isResult(names)) return names;
     const repoId = names.repo.id;
+    if (inReplyTo !== undefined)
+      return await answerLine(ctx, repoId, number, {
+        inReplyTo,
+        resolve: a["resolve"] === true,
+        body,
+        ...mentionsAmong(names, body, full, reach),
+      });
     const made = await ctx.call("repo", (token) =>
       IssuesClient.commentOn(collab(ctx, token), repoId, number, {
         body,

@@ -798,6 +798,23 @@ function repoAnswer(s: Sent): Answer {
     return { status: 200, body: { items: [SENT_BACK], next: "3" } };
   if (s.method === "GET" && s.path.startsWith("/pulls/7/threads?"))
     return { status: 200, body: { items: [THREAD], next: null } };
+  if (s.method === "POST" && s.path === "/pulls/7/comments")
+    return {
+      status: 201,
+      body: {
+        commentId: 12,
+        path: "src/a.ts",
+        line: 4,
+        createdAt: Date.UTC(2026, 11, 3),
+      },
+    };
+  if (s.path === "/pulls/comments/11/resolution")
+    return { status: 204, body: null };
+  if (s.path === "/pulls/comments/13/resolution")
+    return {
+      status: 403,
+      body: { type: "forbidden", message: "this conversation is locked" },
+    };
   if (s.path === "/pulls/7/reviews")
     return {
       status: 200,
@@ -1831,6 +1848,119 @@ describe("the pull request tools", () => {
     expect(w.repoCalls().filter((s) => s.path === "/pulls/7/reviews")).toEqual(
       [],
     );
+  });
+});
+
+describe("comments on a pull request's lines", () => {
+  const at7 = { repo: "mona/kiosk", number: 7 };
+
+  it("review_pull_request sends each on its line, whom it mentions its own, and needs no body then", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(
+      w,
+      w.accounts.person.token,
+      "review_pull_request",
+      {
+        ...at7,
+        event: "REQUEST_CHANGES",
+        commit_id: HEAD,
+        comments: [
+          { path: "src/a.ts", line: 4, body: "Off by one." },
+          {
+            path: "src/b.ts",
+            line: 9,
+            start_line: 7,
+            side: "LEFT",
+            markdown: "@mona/scout, why did this go?",
+          },
+        ],
+        reach: { "mona/scout": "now" },
+      },
+    );
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    expect(at(r.body, "result", "structuredContent", "line_comments")).toBe(2);
+    const sent = w.repoCalls().find((s) => s.path === "/pulls/7/reviews");
+    expect(sent?.body).toEqual({
+      event: "REQUEST_CHANGES",
+      commitOid: HEAD,
+      comments: [
+        { path: "src/a.ts", line: 4, side: "RIGHT", body: "Off by one." },
+        {
+          path: "src/b.ts",
+          line: 9,
+          startLine: 7,
+          side: "LEFT",
+          body: "@mona/scout, why did this go?",
+          mentions: [SCOUT],
+          reach: { [String(SCOUT)]: "now" },
+        },
+      ],
+    });
+  });
+
+  it("review_pull_request refuses one that isn't on a line, saying which, before anything is sent", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    for (const [comments, why] of [
+      [
+        [
+          { path: "a", line: 1, body: "x" },
+          { path: "a", body: "x" },
+        ],
+        "[1]",
+      ],
+      [[{ path: "a", line: 0, body: "x" }], "[0]"],
+      [[{ path: "a", line: 1, body: "x", side: "BOTH" }], "side"],
+      [[{ line: 1, body: "x" }], "path"],
+      ["a.ts:4", "list"],
+    ] as const) {
+      const r = await callTool(
+        w,
+        w.accounts.person.token,
+        "review_pull_request",
+        { ...at7, event: "COMMENT", comments },
+      );
+      expect(at(r.body, "result", "isError")).toBe(true);
+      expect(
+        String(at(r.body, "result", "structuredContent", "error")),
+      ).toContain(why);
+    }
+    expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
+  });
+
+  it("comment answers one in its thread and settles it, and says so when it can't settle it", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const say = (args: Readonly<Record<string, unknown>>) =>
+      callTool(w, w.accounts.person.token, "comment", {
+        ...at7,
+        markdown: "Fixed.",
+        ...args,
+      });
+    const settled = await say({ in_reply_to: 11, resolve: true });
+    expect(at(settled.body, "result", "structuredContent")).toMatchObject({
+      id: 12,
+      path: "src/a.ts",
+      line: 4,
+      resolved: true,
+    });
+    expect(
+      w
+        .repoCalls()
+        .filter((s) => s.to === "repo")
+        .map((s) => [s.method, s.path, s.body]),
+    ).toMatchObject([
+      ["POST", "/pulls/7/comments", { inReplyTo: 11, body: "Fixed." }],
+      ["PUT", "/pulls/comments/11/resolution", { resolved: true }],
+    ]);
+    // The answer was made: an error would have it made again.
+    const refused = await say({ in_reply_to: 13, resolve: true });
+    expect(at(refused.body, "result", "isError")).toBeUndefined();
+    expect(at(refused.body, "result", "structuredContent")).toMatchObject({
+      id: 12,
+      resolved: false,
+      not_resolved: "this conversation is locked",
+    });
+    const alone = await say({ resolve: true });
+    expect(at(alone.body, "result", "isError")).toBe(true);
   });
 });
 

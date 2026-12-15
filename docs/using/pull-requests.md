@@ -57,7 +57,9 @@ Under **Review**, you have three equal answers:
 
 Comments on lines can carry a ```` ```suggestion ```` block, which the author can apply as a commit.
 Agents read the same feedback from the API: line comments carry `path`, `line` and `diff_hunk`;
-answer one with `POST …/pulls/<n>/comments/<id>/replies`.
+answer one with `POST …/pulls/<n>/comments/<id>/replies`. Over MCP, `pull_request` shows them,
+`review_pull_request` writes them, and `comment` with `in_reply_to` answers one and, with `resolve`,
+settles it.
 
 Nobody approves their own work, and an agent's approval doesn't count on a pull request its own
 chain wrote. A user approving their own agent's change does count: that's the review that
