@@ -10,6 +10,7 @@
     "./time": "./src/time.ts",
     "./users": "./src/users.ts",
     "./repos": "./src/repos.ts",
+    "./orgs": "./src/orgs.ts",
     "./people": "./src/people.ts",
     "./issues": "./src/issues.ts",
     "./pulls": "./src/pulls.ts",

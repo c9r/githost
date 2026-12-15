@@ -107,3 +107,54 @@ export function repoShape(r: RepoFacts, s: RepoShaping) {
       : { protected_refs: s.protectedRefs }),
   };
 }
+
+/** A repository as a listing names it (a Tenant's directory entry): no Repo value behind it. */
+export interface RepoListed {
+  readonly repoId: number;
+  readonly name: string;
+  readonly visibility: "public" | "private" | "internal";
+}
+
+/**
+ * GitHub's minimal repository, for lists read from a listing rather than from each Repo: the
+ * fields the listing settles, and none it would have to guess (description, fork, default
+ * branch, times and permissions are left out until the listing carries them).
+ */
+export function repoListShape(
+  r: RepoListed,
+  s: {
+    readonly origin: string;
+    readonly owner: Account;
+    readonly cloneUrl: string;
+  },
+) {
+  const full = s.owner.login + "/" + r.name;
+  const api = s.origin + "/api/v3/repos/" + full;
+  return {
+    id: r.repoId,
+    node_id: nodeId("Repository", {
+      id: r.repoId,
+      owner: s.owner.login,
+      name: r.name,
+    }),
+    name: r.name,
+    full_name: full,
+    private: r.visibility !== "public",
+    owner: simpleUser(s.origin, s.owner),
+    html_url: repoHtmlUrl(s.origin, s.owner.login, r.name),
+    url: api,
+    archive_url: api + "/{archive_format}{/ref}",
+    branches_url: api + "/branches{/branch}",
+    collaborators_url: api + "/collaborators{/collaborator}",
+    commits_url: api + "/commits{/sha}",
+    contents_url: api + "/contents/{+path}",
+    events_url: api + "/events",
+    hooks_url: api + "/hooks",
+    issues_url: api + "/issues{/number}",
+    pulls_url: api + "/pulls{/number}",
+    teams_url: api + "/teams",
+    git_url: s.cloneUrl,
+    clone_url: s.cloneUrl,
+    visibility: r.visibility,
+  };
+}

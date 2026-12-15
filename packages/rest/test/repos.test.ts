@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { HttpError } from "@githost/lib/http-error";
+import { BOUNDS, getRepo } from "../src/repos.ts";
+import {
+  HUBBER,
+  ORIGIN,
+  SECRET_ERROR,
+  WEB,
+  mona,
+  stranger,
+  within,
+  world,
+} from "./fakes.ts";
+
+void describe("getRepo", () => {
+  void it("answers the repository with the caller's permission from Repo.View", async () => {
+    const { deps, counts } = world(mona);
+    const a = await getRepo(deps, "Hubber", "WEB");
+    assert.equal(a.redirected, false);
+    assert.equal(a.repository.id, WEB);
+    assert.equal(a.repository.full_name, "hubber/web");
+    assert.equal(a.repository.owner.id, HUBBER);
+    assert.equal(a.repository.role_name, "write");
+    assert.deepEqual(a.repository.permissions, {
+      admin: false,
+      maintain: false,
+      push: true,
+      triage: true,
+      pull: true,
+    });
+    assert.equal(a.repository.clone_url, ORIGIN + "/hubber/web.git");
+    assert.equal(a.version, "7");
+    within(counts, BOUNDS.getRepo, 2);
+  });
+  void it("answers an old name as moved, once the Repo has answered the caller", async () => {
+    const { deps, counts } = world(mona);
+    assert.deepEqual(await getRepo(deps, "hubber", "website"), {
+      redirected: true,
+      repoId: WEB,
+      fullName: "hubber/web",
+      url: ORIGIN + "/api/v3/repositories/" + String(WEB),
+    });
+    within(counts, BOUNDS.getRepo, 2);
+  });
+  void it("passes the Repo's not-found through for a private one the caller can't read", async () => {
+    const { deps, counts } = world(stranger);
+    await assert.rejects(getRepo(deps, "hubber", "secret"), (e) => {
+      assert.equal(e, SECRET_ERROR);
+      return true;
+    });
+    within(counts, BOUNDS.getRepo, 2);
+  });
+  void it("is 404 not-found for a name the directory doesn't have, after one query", async () => {
+    const { deps, counts } = world(mona);
+    await assert.rejects(
+      getRepo(deps, "hubber", "nope"),
+      (e) =>
+        e instanceof HttpError && e.status === 404 && e.type === "not-found",
+    );
+    within(counts, BOUNDS.getRepo, 1);
+  });
+});
