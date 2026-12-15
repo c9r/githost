@@ -360,9 +360,10 @@ export function codeReads(d: CodeReadDeps) {
         lines: h.lines,
       };
     },
+    /** `path`: that one file's diff alone, under the engine's one-file budget (a "Load diff"). */
     compare: (
       r: string,
-      q: { base: string; head: string; page?: number; hl?: 1 },
+      q: { base: string; head: string; page?: number; hl?: 1; path?: string },
     ) =>
       json(
         d,
@@ -374,6 +375,7 @@ export function codeReads(d: CodeReadDeps) {
           page: q.page,
           perPage: 250,
           hl: q.hl === 1 ? true : undefined,
+          path: q.path,
         }),
       ),
     /**
