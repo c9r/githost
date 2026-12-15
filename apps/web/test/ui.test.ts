@@ -943,6 +943,12 @@ void describe("server rendering", () => {
     const held = await (await get("/acceptance/atlas/actions/runs/13")).text();
     assert.match(held, /not yet approved/);
     assert.match(held, /Approve and run/);
+    // It waits on someone, so it reads as attention; it hasn't started, so no Took, and no jobs.
+    assert.match(held, /label-attention[^"]*"[^>]*>[\s\S]{0,400}not yet approved/);
+    assert.match(held, /someone who can write to it approves them/);
+    assert.match(held, /<dt[^>]*>Queued<\/dt>/);
+    assert.doesNotMatch(held, /<dt[^>]*>Took<\/dt>/);
+    assert.match(held, /No jobs until it's approved\./);
     assert.doesNotMatch(held, /Re-run all jobs/);
     const approve = await post(13, "approve");
     assert.match(approve.headers.get("location") ?? "", /done=Approved/);
@@ -956,10 +962,42 @@ void describe("server rendering", () => {
     assert.match(job, /Run tests/);
     assert.match(job, /parse::quoted_newline \.\.\. FAILED/);
     assert.match(job, /Process completed with exit code 101/);
-    // The whole log is a link: streamed through api, never read by the page.
+    // The whole log is a link, streamed by web with the viewer's seal; a stranger is refused it.
     assert.match(
       job,
-      /href="[^"]*\/actions\/jobs\/22\/logs"[^>]*>View the raw log</,
+      /href="\/acceptance\/atlas\/actions\/jobs\/22\/logs"[^>]*>View the raw log</,
+    );
+    const raw = await get("/acceptance/atlas/actions/jobs/22/logs");
+    assert.equal(raw.status, 200);
+    assert.equal(raw.headers.get("content-type"), "text/plain; charset=utf-8");
+    assert.equal(raw.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(raw.headers.get("cache-control"), "private, no-store");
+    const rawText = await raw.text();
+    // Its length passes through (a client that takes gzip gets it compressed, without one).
+    const whole = await fetch(`${base}/acceptance/atlas/actions/jobs/22/logs`, {
+      headers: {
+        cookie: `githost_session=${SESSION}`,
+        "accept-encoding": "identity",
+      },
+    });
+    assert.equal(
+      whole.headers.get("content-length"),
+      String(new TextEncoder().encode(rawText).length),
+    );
+    assert.match(rawText, /parse::quoted_newline \.\.\. FAILED/);
+    const stranger = await fetch(
+      `${base}/acceptance/atlas/actions/jobs/22/logs`,
+      { redirect: "manual" },
+    );
+    assert.equal(stranger.status, 404);
+    assert.equal(await stranger.text(), "404: Not Found\n");
+    assert.equal(
+      (await get("/acceptance/atlas/actions/jobs/21/logs")).status,
+      404,
+    );
+    assert.equal(
+      (await get("/acceptance/atlas/actions/jobs/x1/logs")).status,
+      404,
     );
     const long = await (await get("/acceptance/atlas/actions/jobs/21")).text();
     // One range per response, cut after its last whole line; Show more of the log opens the next.
