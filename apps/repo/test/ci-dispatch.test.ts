@@ -467,6 +467,20 @@ describe("ci/dispatch", () => {
     expect(await queued(w)).toEqual([]);
   });
 
+  it("ends a dispatch the runner finally refuses, with its reason, and never sends it again", async () => {
+    const w = await world();
+    w.runner = { kind: "refused", error: "the runner answered 422: bad event" };
+    await pushed(w, "refs/heads/main", ZERO, A);
+    const t0 = Date.now();
+    await step(w, t0);
+    expect(await rows(w)).toMatchObject([{ state: "refused" }]);
+    expect((await rows(w))[0]?.error).toBe(
+      "The runner refused this push run, so it will not start: the runner answered 422: bad event. Nothing retries it; re-run it once the runner is fixed.",
+    );
+    await step(w, t0 + 60 * 60_000);
+    expect(w.sent).toHaveLength(1);
+  });
+
   it("sends at most a batch a step, and arms the next step at once for the rest", async () => {
     const w = await world();
     for (let i = 0; i < CiDispatchOps.DISPATCH_BATCH + 2; i++)
