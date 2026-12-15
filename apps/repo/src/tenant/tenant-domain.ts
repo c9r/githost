@@ -1327,7 +1327,7 @@ class TenantDomain extends DurableObject<Env> {
             {
               creatorId: idParam("creatorId"),
               repoId: idParam("repoId"),
-              after: idParam("after"),
+              after: url.searchParams.get("after"),
               limit: limitParam(url, Status.MAX_PAGE),
             },
             Date.now(),

@@ -105,13 +105,15 @@ function say(
   TenantAuth.reposWithin(access, p);
   const { sql, entity } = access.context;
   if (p.owner !== entity.tenantId) throw notFound();
-  return StatusSql.insert(sql, {
+  const said = StatusSql.insert(sql, {
     ...def,
     at: now,
     agentId: p.id,
     creatorId: DirectorySql.selectChain(sql, p.id)?.[0] ?? null,
     session: p.session,
   });
+  DirectorySql.setSaid(sql, p.id, said.id);
+  return said;
 }
 
 /**
@@ -191,7 +193,22 @@ function list(access: Tenant.ContextAccess, q: Status.ListQuery): Status.List {
   };
 }
 
-/** `GET /statuses/latest`: a page of agents, each with the newest thing it said, or null. */
+/** Where a page of agents ended, as `next` writes it: `<status>.<agent>`. */
+function placeOf(after: string): DirectorySql.AgentPlace {
+  const m = /^(\d{1,15})\.(\d{1,15})$/.exec(after);
+  if (m === null)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "after is a page's next",
+    });
+  return { said: Number(m[1]), id: Number(m[2]) };
+}
+
+/**
+ * `GET /statuses/latest`: a page of agents, each with the newest thing it said, or null; whoever
+ * spoke last first.
+ */
 function latest(
   access: Tenant.ContextAccess,
   q: Status.LatestQuery,
@@ -200,14 +217,16 @@ function latest(
   if (q.creatorId === null) requireAll(access);
   else requireCreator(access, q.creatorId);
   const { sql, entity } = access.context;
-  const ids = DirectorySql.selectAgentIds(
+  const places = DirectorySql.selectAgentIds(
     sql,
     entity.tenantId,
     q.creatorId,
-    q.after ?? 0,
+    q.after === null ? null : placeOf(q.after),
     q.limit + 1,
   );
-  const page = ids.slice(0, q.limit);
+  const shown = places.slice(0, q.limit);
+  const page = shown.map((p) => p.id);
+  const last = shown.at(-1);
   const said = StatusSql.selectLatest(sql, page);
   const acted =
     q.repoId === null
@@ -219,7 +238,10 @@ function latest(
       status: said.get(agentId) ?? null,
       actedAt: acted.get(agentId) ?? null,
     })),
-    next: ids.length > q.limit ? (page.at(-1) ?? null) : null,
+    next:
+      places.length > q.limit && last !== undefined
+        ? String(last.said) + "." + String(last.id)
+        : null,
   };
 }
 
