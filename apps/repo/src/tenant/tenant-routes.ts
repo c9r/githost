@@ -135,7 +135,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2,
     summary:
-      "Add a member or change their role (an org owner). A demotion clears the member's source at their home in the request (1). Refuses last-owner and not-a-user.",
+      "Change a member's role, or invite an account that isn't one (pending until it accepts; an org owner). A demotion clears the member's source at their home in the request (1). Refuses last-owner and not-a-user.",
   },
   {
     aspect: "reach",
@@ -161,6 +161,14 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary: "The org's teams, paged.",
+  },
+  {
+    aspect: "reach",
+    method: "POST",
+    path: "/reach/teams",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Create a team (an org owner); the Tenant picks its id.",
   },
   {
     aspect: "reach",
@@ -198,6 +206,14 @@ const TENANT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "reach",
+    method: "GET",
+    path: "/reach/teams/:teamId/members",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "A team's members, paged (?after=&limit=).",
+  },
+  {
+    aspect: "reach",
     method: "PUT",
     path: "/reach/teams/:teamId/grants/:repoId",
     accepts: [principal],
@@ -211,6 +227,15 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary: "Withdraw a team's grant. Bumps the epoch.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/repos/:repoId/teams",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "The teams granted a repository, with their roles (a repository admin).",
   },
   {
     aspect: "reach",
@@ -236,7 +261,8 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/reach/people",
     accepts: [principal],
     subrequests: 1,
-    summary: "Who reaches a repository, and how (?repoId=&after=&limit=).",
+    summary:
+      "Who reaches a repository, and how (?repoId=&via=&after=&limit=); via=direct lists outside collaborators and direct grants.",
   },
   {
     aspect: "reach",
@@ -352,7 +378,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "The home's own and pushed events, paged; 410 cursor-gone outside the window.",
+      "The home's own and pushed events, paged (?cursor=&limit=&actorId=); 410 cursor-gone outside the window.",
   },
   {
     aspect: "feed",
@@ -370,7 +396,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "Pull requests and issues (?filter=&state=&cursor=&limit=), ranked for the reader.",
+      "Pull requests and issues (?filter=&state=&repoId=&cursor=&limit=), newest update first.",
   },
   // views
   {
@@ -389,6 +415,15 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary: "Hide an item, at the reader's own home only.",
+  },
+  {
+    aspect: "views",
+    method: "GET",
+    path: "/views/invitations",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "The invitations the home's principal has received, from its pushed view.",
   },
   {
     aspect: "views",

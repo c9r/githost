@@ -49,6 +49,8 @@ interface Head {
 interface EventsQuery {
   readonly cursor: string | null;
   readonly limit: number;
+  /** One actor's events (an agent's page); null: all. */
+  readonly actorId: number | null;
 }
 
 interface EventsAnswer {
