@@ -493,13 +493,29 @@ export function renderReceive(
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-/** A byte stream read a line, a count or a parse at a time, then handed on whole. */
+/** A body re-chunked for the hops that read it (GitDeps.slices), or as it arrives. */
+export type Slicer = (
+  body: ReadableStream<Uint8Array>,
+) => ReadableStream<Uint8Array>;
+
+/** A body read as it arrives. */
+export const AS_IT_ARRIVES: Slicer = (body) => body;
+
+/**
+ * A byte stream read a line, a count or a parse at a time, then handed on whole. Its lines are read
+ * as they arrive, so they pass at once; the rest (`read`) through `slices`, from the first byte
+ * after them (the Worker's 1 MiB slices, sliced.ts).
+ */
 export class Framed {
   private reader: ReadableStreamDefaultReader<Uint8Array>;
   private buf: Uint8Array = new Uint8Array(0);
   private ended = false;
+  private sliced = false;
 
-  constructor(stream: ReadableStream<Uint8Array>) {
+  constructor(
+    private readonly stream: ReadableStream<Uint8Array>,
+    private readonly slices: Slicer = AS_IT_ARRIVES,
+  ) {
     this.reader = stream.getReader();
   }
 
@@ -579,6 +595,11 @@ export class Framed {
   /** The next chunk of the rest, or null at the end. */
   async read(): Promise<Uint8Array | null> {
     if (this.buf.length > 0) return this.take(this.buf.length);
+    if (!this.sliced && !this.ended) {
+      this.sliced = true;
+      this.reader.releaseLock();
+      this.reader = this.slices(this.stream).getReader();
+    }
     return (await this.more()) ? this.take(this.buf.length) : null;
   }
 
