@@ -1,11 +1,11 @@
-// The upgrade test's seed (tests/upgrade/run.ts): write a little of everything githost stores into a
-// fresh host, through the API and git only, using endpoints that exist at the pinned old commit
-// (tests/upgrade/baseline.json). Returns a JSON-serializable manifest of what it made, for snapshot.ts.
+// The backup test's seed (tests/backup/run.ts): write a little of everything githost stores into a
+// fresh host, through the API and git only. Returns a JSON-serializable manifest of what it made,
+// for snapshot.ts.
 //
 //   seed({ base, admin, work }) → manifest
 //     base:  "http://127.0.0.1:PORT"; admin: the ACCEPTANCE_TOKEN; work: a scratch dir for clones.
 //
-// CLI (debugging): node tests/upgrade/seed.ts <base> <admin> <work>  → the manifest on stdout.
+// CLI (debugging): node tests/backup/seed.ts <base> <admin> <work>  → the manifest on stdout.
 //
 // Deterministic where it can be: fixed names, fixed commit/tag dates and authors (so the pushed
 // shas repeat run to run). Server-made things (squash commit, ids, times) are whatever the host gives.
@@ -24,7 +24,7 @@ const CI_WAIT_MS = 600_000;
 export interface SeedPrincipal {
   name: string;
   token: string;
-  kind: "human" | "agent";
+  kind: "user" | "agent";
   admin?: boolean;
   owner?: string;
   oldToken?: string;
@@ -233,11 +233,11 @@ export async function seed({
     token: (
       await api<Token>("POST", "/api/principals", {
         name,
-        kind: "human",
+        kind: "user",
         admin: isAdmin,
       })
     ).token,
-    kind: "human",
+    kind: "user",
     admin: isAdmin,
   });
   const ada = await human("ada", true); // a human administrator
@@ -789,7 +789,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const [base = "", admin = "", work = ""] = process.argv.slice(2);
   if (base === "" || admin === "" || work === "") {
     console.error(
-      "usage: node tests/upgrade/seed.ts <base> <admin token> <work dir>",
+      "usage: node tests/backup/seed.ts <base> <admin token> <work dir>",
     );
     process.exit(2);
   }

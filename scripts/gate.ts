@@ -177,10 +177,9 @@ const SUITES: Suite[] = [
       ACCEPTANCE_TOKEN: randomBytes(16).toString("hex"),
     }),
   },
-  // The upgrade test (tests/upgrade/run.ts): state an older pinned githost wrote, served by this code, and
-  // back. Its first run in a checkout builds and seeds the baseline (minutes; cached under <target>/upgrade,
-  // or GITHOST_UPGRADE_CACHE); after that it takes about 20 s.
-  { name: "upgrade", cmd: [node, "tests/upgrade/run.ts"], prebuilt: true },
+  // The backup test (tests/backup/run.ts): scripts/backup.ts's export and restore end to end, on a
+  // seeded instance and onto a second, empty one. Same version only: there is no data migration.
+  { name: "backup", cmd: [node, "tests/backup/run.ts"], prebuilt: true },
   // Sign-in with GitHub, Google and OIDC against a local mock IdP (tests/signin/): the flows, the
   // join policy, the claim and the refusals; real-browser flows only when the change touches pages.
   {
