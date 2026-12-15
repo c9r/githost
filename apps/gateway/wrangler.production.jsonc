@@ -7,6 +7,8 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
+  // CPU per request: the Workers Paid maximum (resources.ts WORKER_CPU_MS, which cloudflare.config.ts sets).
+  "limits": { "cpu_ms": 300000 },
   // Placeholder: the owner's domain. The web UI and git share it.
   "routes": [{ "pattern": "git.example.com", "custom_domain": true }],
   "durable_objects": {

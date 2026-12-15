@@ -12,7 +12,12 @@ import {
 import type { Refusal } from "./plans/plans";
 import { plansOn } from "./plans/plans-config";
 import { gitLine, warningLine } from "./plans/plans-refusal";
-import { deletePacks, MAX_STREAM_PACKS, readPack } from "./packstore";
+import {
+  deletePacks,
+  MAX_STREAM_BYTES,
+  MAX_STREAM_PACKS,
+  readPack,
+} from "./packstore";
 import {
   type AccessAlso,
   type PushStart,
@@ -22,7 +27,6 @@ import {
 import {
   advertiseV2,
   v2Request,
-  PackConcat,
   pkt,
   reportStatus,
   sideband,
@@ -219,10 +223,12 @@ export async function uploadPack(
     const packs = await stub.packList();
     const objects = packs.reduce((a, p) => a + p.objects, 0);
     // At most MAX_STREAM_PACKS R2 gets (bounded subrequests); past that a repack is due and
-    // the engine serves the clone in one subrequest.
+    // the engine serves the clone in one subrequest. Past MAX_STREAM_BYTES, the stream would
+    // outrun the request's CPU limit, so the engine serves it too.
     if (
       packs.length > 0 &&
       packs.length <= MAX_STREAM_PACKS &&
+      streamBytes(packs) <= MAX_STREAM_BYTES &&
       packs.every((p) => p.duplicates === 0) &&
       objects < 2 ** 32
     ) {
@@ -256,7 +262,7 @@ export async function uploadPack(
     const objects = packs.reduce((a, p) => a + p.objects, 0);
     const head = negotiation(v2, caps, parsed.done, common);
     if (!head.pack) return result(head.lines, "stream");
-    if (objects < 2 ** 32)
+    if (objects < 2 ** 32 && streamBytes(packs) <= MAX_STREAM_BYTES)
       return result(
         streamPacks(env, packs, objects, max, head.lines),
         "stream",
@@ -1105,28 +1111,39 @@ function enginePack(
   );
 }
 
-function streamPacks(
+/**
+ * Stored packs streamed as one pack: a header with their summed count, each pack's entries (its
+ * own header and trailer left out), then a trailer hashed as the bytes pass. Each slice is hashed
+ * natively (crypto.DigestStream) and framed once: 0.75 s of CPU per GiB, where hashing in wasm
+ * cost 2.1 s (packstore.ts STREAM_CPU_MS_PER_GIB). The caller keeps the packs' bytes under
+ * MAX_STREAM_BYTES, so the stream fits the request's CPU limit.
+ */
+export function streamPacks(
   env: Env,
   packs: PackRow[],
   objects: number,
   max: number,
   head: Uint8Array,
 ): ReadableStream<Uint8Array> {
-  const concat = new PackConcat(objects);
+  const hash = new crypto.DigestStream("SHA-1");
+  const hashing = hash.getWriter();
+  const header = packHeader(objects);
   let i = 0;
   let cur: ReadableStreamDefaultReader<Uint8Array> | null = null;
   return new ReadableStream<Uint8Array>(
     {
-      start(c) {
+      async start(c) {
         c.enqueue(head);
-        c.enqueue(sideband(concat.header, max));
+        c.enqueue(sideband(header, max));
+        await hashing.write(header);
       },
       async pull(c) {
         for (;;) {
           if (cur === null) {
             const p = packs[i++];
             if (p === undefined) {
-              c.enqueue(sideband(concat.finish(), max));
+              await hashing.close();
+              c.enqueue(sideband(new Uint8Array(await hash.digest), max));
               if (max > 0) c.enqueue(new TextEncoder().encode("0000"));
               return c.close();
             }
@@ -1137,15 +1154,30 @@ function streamPacks(
             cur = null;
             continue;
           }
-          concat.update(value);
-          c.enqueue(sideband(value, max));
+          // Framed (a copy) before it's hashed, so the hash never holds the bytes sent.
+          const framed = sideband(value, max);
+          await hashing.write(value);
+          c.enqueue(framed);
           return;
         }
       },
-      async cancel() {
-        await cur?.cancel();
+      async cancel(reason) {
+        await cur?.cancel(reason);
+        await hashing.abort(reason).catch(() => {});
       },
     },
     { highWaterMark: 1 },
   );
+}
+
+/** The bytes a stream of `packs` carries. */
+const streamBytes = (packs: PackRow[]) =>
+  packs.reduce((a, p) => a + p.bytes, 0);
+
+/** A version 2 pack's header for `objects` entries. */
+function packHeader(objects: number): Uint8Array {
+  const h = new Uint8Array(12);
+  h.set([0x50, 0x41, 0x43, 0x4b, 0, 0, 0, 2]);
+  new DataView(h.buffer).setUint32(8, objects);
+  return h;
 }

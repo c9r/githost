@@ -17,7 +17,12 @@ import {
   type Bindings,
 } from "cf/config";
 import { readInstance } from "../../scripts/selfhost/instance.ts";
-import { resources, type GatewayResources, type Mode } from "./resources.ts";
+import {
+  resources,
+  WORKER_CPU_MS,
+  type GatewayResources,
+  type Mode,
+} from "./resources.ts";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 /** The Durable Object classes with storage, each bound under its env.ts name. */
@@ -163,8 +168,9 @@ export default defineConfig(({ mode }) => {
         ),
       ],
       // The subrequest limit: plat-record supplies `subrequests`, with the test that ties it to
-      // src/budget.ts.
-      limits: {},
+      // src/budget.ts. CPU: what a streamed fetch may carry is sized against it (src/packstore.ts
+      // MAX_STREAM_BYTES).
+      limits: { cpuMs: WORKER_CPU_MS },
       ...(production
         ? {
             domains: [instance?.host ?? "git.example.com"],

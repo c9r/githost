@@ -18,9 +18,6 @@ interface WireExports {
   wire_v2_request: (ptr: number, len: number) => bigint;
   wire_ls_refs: (ptr: number, len: number) => bigint;
   wire_advertise_v2: (ptr: number, len: number) => bigint;
-  wire_concat_new: (objects: number, out: number) => number;
-  wire_concat_update: (h: number, ptr: number, len: number) => void;
-  wire_concat_finish: (h: number, out: number) => void;
 }
 
 const wasm = wasmExports<WireExports>(
@@ -39,9 +36,6 @@ const wasm = wasmExports<WireExports>(
     wire_v2_request: true,
     wire_ls_refs: true,
     wire_advertise_v2: true,
-    wire_concat_new: true,
-    wire_concat_update: true,
-    wire_concat_finish: true,
   },
   "wire.wasm",
 );
@@ -198,34 +192,6 @@ export function lsRefs(r: {
 
 export function advertiseV2(agent: string): Uint8Array {
   return call(wasm.wire_advertise_v2, enc.encode(agent));
-}
-
-/** Stored packs streamed as one (crates/wire PackConcat): header first, segment bodies, then trailer. */
-export class PackConcat {
-  private h: number;
-  readonly header: Uint8Array;
-
-  constructor(objects: number) {
-    const out = wasm.wire_alloc(12);
-    this.h = wasm.wire_concat_new(objects, out);
-    this.header = new Uint8Array(wasm.memory.buffer, out, 12).slice();
-    wasm.wire_free(out, 12);
-  }
-
-  update(data: Uint8Array): void {
-    const ptr = wasm.wire_alloc(data.length);
-    new Uint8Array(wasm.memory.buffer, ptr, data.length).set(data);
-    wasm.wire_concat_update(this.h, ptr, data.length);
-    wasm.wire_free(ptr, data.length);
-  }
-
-  finish(): Uint8Array {
-    const out = wasm.wire_alloc(20);
-    wasm.wire_concat_finish(this.h, out);
-    const t = new Uint8Array(wasm.memory.buffer, out, 20).slice();
-    wasm.wire_free(out, 20);
-    return t;
-  }
 }
 
 /** One pkt-line. */
