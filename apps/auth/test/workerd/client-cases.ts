@@ -585,6 +585,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
     f: SessionF.ask,
     call: (sent) => CALLS["POST /budget/ask"](SessionF.ask, sent),
   },
+  sessionById: {
+    f: SessionF.sessionById,
+    call: (sent) => CALLS["GET /session/:id"](SessionF.sessionById, sent),
+  },
   setPlan: {
     f: SessionF.setPlan,
     call: (sent) => CALLS["PUT /plan"](SessionF.setPlan, sent),
