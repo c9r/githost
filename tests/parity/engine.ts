@@ -101,7 +101,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1532",
     check:
       "The repository list's page is at most 500 (PAGE), resumed by `after`.",
-    system: "packages/directory/src/read.ts:884",
+    system: "packages/directory/src/read.ts:907",
     anchor: "export async function instanceRepos(",
     status: "different",
     how: "At most 500 a page, a full page linking the next, as main. The cursor is the last id, not the name: by id, a page is an index range on D1 whatever the instance's size. scripts/backup.ts follows the link, so it reads the same. apps/api/test/admin.test.ts",
@@ -394,6 +394,7 @@ const ADMIN: readonly Row[] = [
 /** A row of the engine part: main's location is under apps/gateway/src/ unless it names crates/. */
 /** Each helper-built row's anchor (parity.ts Row.anchor), by id: text at or near its system line. */
 const ANCHORS: Readonly<Record<string, string>> = {
+  "E-79": "const COLLECT_GRACE_MS = 15 * 60_000;",
   "E-39": "await c.uploads.own(scope.w, key, up.uploadId, scope.exp);",
   "E-31": 'if ((first !== "packs" && first !== "logs") || route === undefined)',
   "E-32": 'const token = req.headers.get("x-githost-egress");',
@@ -418,10 +419,10 @@ const ANCHORS: Readonly<Record<string, string>> = {
   "E-52": "private ingest(n: number, c: Container): void {",
   "E-53": "export const MAX_CODE_JSON_BYTES = 16 * 1024 * 1024;",
   "E-54": "const SEND = 1 + 3 + HEALTH_TRIES;",
-  "E-64":
-    "// A pack a rewrite replaced: the rewrite dropped what was unreachable at its roots, and the",
-  "E-65": "chain: subject.chain,",
-  "E-66": "actor.accountId,",
+  "E-64": "const rewritten = PacksSql.selectRewritten(sql);",
+  "E-65":
+    "const results = RefsOps.apply(access, going, write, now, req.atomic);",
+  "E-66": "if (applied.length > 0 && o.stored) {",
   "E-67":
     'if (context.entity.state !== "live" || PacksSql.selectJobRunning(sql))',
   "E-70": "const live = PacksSql.select(sql);",
@@ -430,19 +431,16 @@ const ANCHORS: Readonly<Record<string, string>> = {
   "E-75": "if (PacksSql.selectRootMoved(sql, ROOT_QUERIES)) {",
   "E-76":
     "/** A scan runs at most this often after a deletion or a forced update (the gateway's). */",
-  "E-77":
-    "/** What a live receive reserved before its size was known: null when sized otherwise or gone. */",
+  "E-77": "const REWRITTEN_KEPT = 32;",
   "E-78":
     "* The pack the rewrite takes next (reclaimPick), from those under the repository's own prefix: a",
-  "E-79": 'cut === null ? null : cut.heads.join(","),',
   "E-81": 'const own = page.filter((k) => k.startsWith(repo + "/"));',
   "E-83": "const PURGE_GRACE_MS = 15 * 60_000;",
   "E-84": "async function purgeStep(",
   "E-85": "async function list(",
   "E-86": "const claim = await claimAndReserve(env, ports.tenant, {",
   "E-87": "const swapped = SearchSql.swap(sql, expected, value, now);",
-  "E-88":
-    "* How long a garbage pack stays in R2: a fetch or clone planned from the list just before can still",
+  "E-88": "function insertGarbage(",
   "E-89": "segments.length > 2 * SEARCH_MAX_SEGMENTS ||",
   "E-90": "const SEARCH_MAX_RESULTS = 1000;",
   "E-91":
@@ -807,7 +805,7 @@ const ENGINE: readonly Row[] = [
     "validation",
     "repo.ts:5235",
     "A push whose used packs include one a rewrite replaced (reclaim_gone) is refused as stale.",
-    "apps/repo/src/git/git-receive.ts:415",
+    "apps/repo/src/git/git-receive.ts:418",
     "same",
     "",
     "plat-pack",
@@ -818,7 +816,7 @@ const ENGINE: readonly Row[] = [
     "validation",
     "repo.ts:5247",
     "Each ref moves only if it is still at the push's old value.",
-    "apps/repo/src/git/git-receive.ts:494",
+    "apps/repo/src/git/git-receive.ts:497",
     "same",
     "",
   ),
@@ -827,7 +825,7 @@ const ENGINE: readonly Row[] = [
     "validation",
     "repo.ts:5288",
     "A pushed pack is listed only if some ref applied; otherwise it's deleted.",
-    "apps/repo/src/git/git-receive.ts:568",
+    "apps/repo/src/git/git-receive.ts:571",
     "same",
     "",
   ),
@@ -933,7 +931,7 @@ const ENGINE: readonly Row[] = [
     "validation",
     "repo.ts:3667",
     "A replaced pack is kept among the last 32 rewritten and on the forget list.",
-    "apps/repo/src/packs/packs-sql.ts:330",
+    "apps/repo/src/packs/packs-sql.ts:342",
     "same",
     "",
     "plat-pack",
@@ -953,7 +951,7 @@ const ENGINE: readonly Row[] = [
     "validation",
     "repo.ts:579",
     "Garbage is deleted at least 15 minutes after it's recorded, at most 1000 a call.",
-    "apps/repo/src/packs/packs-sql.ts:161",
+    "apps/repo/src/packs/packs-sql.ts:171",
     "same",
     "",
   ),
@@ -1035,7 +1033,7 @@ const ENGINE: readonly Row[] = [
     "validation",
     "search/repo.ts:594",
     "Superseded segments are deleted after 15 minutes, at most 1000 a call.",
-    "apps/repo/src/packs/packs-sql.ts:167",
+    "apps/repo/src/packs/packs-sql.ts:177",
     "same",
     "",
   ),
