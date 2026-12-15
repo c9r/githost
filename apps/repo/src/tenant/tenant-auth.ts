@@ -81,12 +81,24 @@ function requireWithin(
   permission: string,
   level: "read" | "write",
 ): void {
+  const refused = refusalWithin(access, p, repoId, permission, level);
+  if (refused !== null) throw refused;
+}
+
+/** requireWithin's refusal, or null where the token and grant allow it. */
+function refusalWithin(
+  access: Tenant.ContextAccess,
+  p: ClaimsPrincipal,
+  repoId: number | null,
+  permission: string,
+  level: "read" | "write",
+): HttpError | null {
   const grant = access.grant;
   const lists: (readonly number[] | "all")[] = [];
   const scopes: Readonly<Record<string, "read" | "write">>[] = [];
   if (grant !== null) {
     if (grant.expiresAt !== null && grant.expiresAt <= Date.now())
-      throw new HttpError({
+      return new HttpError({
         status: 401,
         type: "grant-expired",
         message: "This agent's grant has expired",
@@ -101,15 +113,77 @@ function requireWithin(
   for (const repos of lists)
     if (repos !== "all" && (repoId === null || !repos.includes(repoId)))
       return repoId === null
-        ? forbidden(
-            "An org-wide change takes a token and grant for every repository",
-          )
-        : notFound();
+        ? new HttpError({
+            status: 403,
+            type: "forbidden",
+            message:
+              "An org-wide change takes a token and grant for every repository",
+          })
+        : new HttpError({
+            status: 404,
+            type: "not-found",
+            message: "Not Found",
+          });
   for (const scope of scopes) {
     const has = scope[permission];
     if (has === undefined || (level === "write" && has !== "write"))
-      return forbidden("This token or grant lacks " + permission + ":" + level);
+      return new HttpError({
+        status: 403,
+        type: "forbidden",
+        message: "This token or grant lacks " + permission + ":" + level,
+      });
   }
+  return null;
+}
+
+/**
+ * The repositories a principal's token and an acting agent's grant leave it: null for any, else
+ * the ids both name. 401 for an expired grant.
+ */
+function reposWithin(
+  access: Tenant.ContextAccess,
+  p: ClaimsPrincipal,
+): readonly number[] | null {
+  const refused = refusalWithin(access, p, null, "metadata", "read");
+  if (refused?.status === 401) throw refused;
+  let ids: readonly number[] | null = null;
+  for (const repos of [access.grant?.repos ?? "all", p.token?.repos ?? "all"])
+    if (repos !== "all")
+      ids = ids === null ? repos : ids.filter((id) => repos.includes(id));
+  return ids;
+}
+
+/**
+ * An invitation is answered on a person's own credential: never an agent (its owner answers for
+ * it) and never a fine-grained token, which is narrowed to repositories and can't take on a
+ * membership or a grant beyond them (main's ownCredential). 403 otherwise.
+ */
+function requireOwnCredential(p: ClaimsPrincipal): void {
+  if (p.kind === "agent" || p.token !== null)
+    forbidden(
+      "An invitation is answered by a person signed in, not by an agent or a token",
+    );
+}
+
+/**
+ * A principal's rank on a repository as a read of it judges: the least over it and its chain, and
+ * 0 where its token or grant doesn't reach the repository's metadata (as can() reads a
+ * repository's routes). `public` counts a public repository as read; `direct` counts direct grants.
+ */
+function rankWithin(
+  access: Tenant.ContextAccess,
+  p: ClaimsPrincipal,
+  repoId: number,
+  opts: { readonly public: boolean; readonly direct: boolean },
+): number {
+  if (refusalWithin(access, p, repoId, "metadata", "read") !== null) return 0;
+  let rank = Number.POSITIVE_INFINITY;
+  for (const id of [p.id, ...p.chain])
+    rank = Math.min(
+      rank,
+      ReachSql.rankOn(access.context.sql, repoId, id, opts),
+    );
+  return rank;
 }
 
 /** An owner, or 403 (404 when the principal isn't inside at all, so the Tenant's existence stays private). */
@@ -254,12 +328,16 @@ export {
   forbidden,
   homeGrant,
   isInside,
+  rankWithin,
+  reposWithin,
+  refusalWithin,
   isOwner,
   isPrincipal,
   notFound,
   principalOf,
   readerOf,
   requireInside,
+  requireOwnCredential,
   requireOwner,
   requireRepoAdmin,
   requireRepoMaintainer,

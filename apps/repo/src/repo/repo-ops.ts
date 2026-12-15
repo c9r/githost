@@ -149,6 +149,9 @@ async function usageOf(
   }
 }
 
+/** The built-in org that owns the acceptance battery's repositories (directory id 1). */
+const ACCEPTANCE_ORG_ID = 1;
+
 /**
  * PATCH /: an edit. A rename claims the new name in D1's directory first (repo is its one writer),
  * so a name the owner already uses is refused before anything here changes; if the row's own write
@@ -174,6 +177,13 @@ async function editRepo(
     context.entity.parentId !== null
   )
     return invalid("visibility", "a fork's visibility can't be changed");
+  // The acceptance battery's repositories stay private, as on main: the battery writes there.
+  if (
+    edit.visibility !== undefined &&
+    edit.visibility !== "private" &&
+    context.entity.ownerId === ACCEPTANCE_ORG_ID
+  )
+    return invalid("visibility", "acceptance repositories are always private");
   if (edit.name !== undefined && edit.name !== context.entity.name) {
     const renamed = await context.ports.directory.rename(
       context.entity.repoId,

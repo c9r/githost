@@ -33,7 +33,8 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/",
     accepts: [principal, service(["auth", "repo"], "tenant")],
     subrequests: 1,
-    summary: "The entity, and an org's base role (null for a person's).",
+    summary:
+      "The entity, and an org's base role: null for a person's, and for a principal outside the org.",
   },
   {
     aspect: "tenant",
