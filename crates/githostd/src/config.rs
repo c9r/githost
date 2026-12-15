@@ -70,6 +70,10 @@ pub struct Container {
     pub gateway: String,
     /// Seconds between saves of the memory while the agent works.
     pub save_secs: u64,
+    /// What Claude Code is told it runs on, so it sends what goes with it: an API key, or a Claude
+    /// sign-in token. It gets a stand-in for either, and the gateway adds the real one.
+    #[serde(default)]
+    pub claude_token: bool,
 }
 
 impl Default for Config {
@@ -151,6 +155,11 @@ impl Config {
             container: Some(Container {
                 gateway: need("GITHOST_GATEWAY")?.trim_end_matches('/').into(),
                 save_secs: secs("GITHOSTD_SAVE_SECS", 60)?,
+                claude_token: match env("GITHOST_CLAUDE").as_deref() {
+                    None | Some("" | "key") => false,
+                    Some("token") => true,
+                    Some(_) => return Err("GITHOST_CLAUDE is `key` or `token`".into()),
+                },
             }),
             ..Config::default()
         })

@@ -57,7 +57,9 @@ function githostOf(env: EngineEnv): AgentGithost.Githost {
     claudeKeys: env.CLAUDE_KEYS,
     claudeToken: {
       account: env.CLAUDE_TOKEN_ACCOUNT,
-      token: env.CLAUDE_TOKEN,
+      // A value piped into a secret often ends in a newline. A header drops it, and then the door
+      // would look in answers for a token nobody sent.
+      token: env.CLAUDE_TOKEN?.trim(),
     },
     send: (request) => fetch(request),
   };

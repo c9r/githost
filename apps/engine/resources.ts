@@ -38,6 +38,13 @@ export const resources: ResourcesOf = (mode) => ({
             dockerfile: "../../crates/runner/Dockerfile",
             buildContext: "../..",
           },
+          {
+            name: "githost-agent",
+            className: "ContainerDomain",
+            key: "agent",
+            dockerfile: "../../crates/githostd/Dockerfile",
+            buildContext: "../..",
+          },
         ]
       : [],
   // RUNNER_SECRET: the runner's door, and its Container's environment (runner-domain.ts).

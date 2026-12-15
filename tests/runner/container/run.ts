@@ -2,7 +2,7 @@
 // githostd, with gateway.ts in githost's and Claude's place. No key, no model, no githost.
 //
 //   docker build -f crates/githostd/Dockerfile -t githost-agent:dev .
-//   node tests/runner/container/run.ts [image]
+//   node tests/runner/container/run.ts [image] [key|token]
 //
 // Each container is thrown away, its disk with it, so whatever the agent still has came back from
 // where it was saved.
@@ -12,6 +12,8 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const IMAGE = process.argv[2] ?? "githost-agent:dev";
+/** What Claude Code is told it runs on (the engine's agent-start.ts): `key` or `token`. */
+const CLAUDE = process.argv[3] ?? "key";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const NAME = `githost-agent-test-${String(process.pid)}`;
 const GATEWAY = `${NAME}-gateway`;
@@ -61,7 +63,7 @@ function boot(): void {
     ...["run", "-d", "--name", NAME, "--network", NAME, "--memory", "4g", "--cpus", "0.5"],
     ...["-e", "GITHOST_URL=http://gateway.internal", "-e", "GITHOST_GATEWAY=http://gateway.internal"],
     ...["-e", "GITHOSTD_TOKEN=placeholder", "-e", "GITHOSTD_IDLE_SECS=5", "-e", "GITHOSTD_TICK_SECS=2"],
-    ...["-e", "GITHOSTD_SAVE_SECS=3", IMAGE],
+    ...["-e", `GITHOST_CLAUDE=${CLAUDE}`, "-e", "GITHOSTD_SAVE_SECS=3", IMAGE],
   ]);
 }
 /** The container ends by itself, with nothing to do; then it's gone. */
@@ -96,6 +98,10 @@ try {
   let s = await until("the session ran its command", (x) => said(x, /made-here/));
   assert.equal(s.acks.j1?.ok, true);
   assert.ok(said(s, /root\\nmade-here/), "sudo works, with no permission asked");
+  // The stand-in of the kind it was told, where the gateway looks for it.
+  const sent = s.sent.claude.join("\n");
+  if (CLAUDE === "token") assert.match(sent, /authorization=Bearer githost-adds-the-token x-api-key=none/);
+  else assert.match(sent, /githost-adds-the-key/);
   step("a start: the agent works in its container");
 
   s = await until("asleep", (x) => x.states.some((y) => y.state === "asleep"));

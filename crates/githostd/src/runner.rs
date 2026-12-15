@@ -572,9 +572,14 @@ impl Runner {
                 "Bash", "Read", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch",
                 "mcp__githost"
             ] });
-            // Claude Code asks the gateway, which puts the person's key in this placeholder's
-            // place. A key in the environment would wait for someone to approve it.
-            settings["apiKeyHelper"] = json!("echo githost-adds-the-key");
+            // Claude Code asks the gateway, which puts the real one in this placeholder's place. A
+            // key in the environment would wait for someone to approve it. A helper would win over
+            // a token, so there's one or the other.
+            if c.claude_token {
+                settings["env"]["CLAUDE_CODE_OAUTH_TOKEN"] = json!("githost-adds-the-token");
+            } else {
+                settings["apiKeyHelper"] = json!("echo githost-adds-the-key");
+            }
             settings["env"]["ANTHROPIC_BASE_URL"] = json!(format!("{}/claude", c.gateway));
             settings["env"]["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = json!("1");
             settings["env"]["DISABLE_AUTOUPDATER"] = json!("1");

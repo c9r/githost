@@ -115,7 +115,8 @@ before(async () => {
         PRINCIPAL_PUBLIC_KEYS: keys.principalPublic,
         CLAUDE_KEYS,
         CLAUDE_API: claudeApi,
-        CLAUDE_TOKEN: TOKEN,
+        // As a pipe into the secret leaves it.
+        CLAUDE_TOKEN: TOKEN + "\n",
         CLAUDE_TOKEN_ACCOUNT: String(MINE.ownerId),
         RUNNER_GATEWAY: githost,
         RUNNER_SECRET: "s".repeat(40),
