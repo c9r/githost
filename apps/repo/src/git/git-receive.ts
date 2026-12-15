@@ -67,9 +67,13 @@ const REVIEWS_NOT_YET =
   "refs/for/* reviews aren't served by this host yet; push a branch and open a pull request";
 
 const PUSH_AGAIN = "push again";
-/** A push past its window: pushing the same again on the same link would fail the same way. */
-const TOOK_TOO_LONG =
-  "githost: this push took longer than its upload window; on a slow connection, push less at a time (an older commit of the branch first, then the rest)";
+/** A push past its upload window: what happened and the limit, and nothing more. */
+const WINDOW_PASSED = "upload window passed";
+function tookTooLong(windowMs?: number): string {
+  return windowMs === undefined
+    ? "githost: this push took longer than its upload window"
+    : `githost: this push took longer than its upload window (${String(Math.round(windowMs / 60_000))} minutes)`;
+}
 
 /**
  * Most ref updates one push (or import) applies. CPU sets it: the DO applies every update in one
@@ -90,7 +94,7 @@ const MAX_PUSH_BYTES = 100 * 1024 * 1024;
  */
 const UNDECLARED_PUSH_BYTES = 16 * 1024 * 1024;
 /**
- * The slowest uplink a push's window is sized for (256 kbit/s): its receive and grant last as long
+ * The slowest uplink a push's window is sized for (256 kbit/s): its receive lasts as long
  * as its body takes at this rate, and never less than REQUEST_GRANT_MS. A chunked push is sized as
  * the cap, since it may be.
  */
@@ -103,7 +107,7 @@ function pushReservation(declared: number | null): number {
     : Math.min(declared, MAX_PUSH_BYTES);
 }
 
-/** How long a push's receive and grant last: its body at the slow uplink's rate, at least 10 min. */
+/** How long a push's receive lasts: its body at the slow uplink's rate, at least 10 min. */
 function pushWindowMs(declared: number | null): number {
   const bound =
     declared === null || declared === 0
@@ -258,8 +262,10 @@ async function startReceive(
     repo: prefix,
     write: prefix,
     scope,
+    // A call's grant: the engine checks it once, when the call opens (its own egress token, six
+    // hours, carries the upload after), and refuses one past 10 minutes. Only the receive's exp
+    // follows the push's window.
     rid: crypto.randomUUID(),
-    ttlMs: windowMs,
   });
   const headRef = "refs/heads/" + context.entity.defaultBranch;
   const headOid = RefsSql.select(context.sql, headRef)?.oid;
@@ -307,7 +313,12 @@ function applyReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
     const receive = PacksSql.takeReceive(sql, req.id);
     // Gone: the expiry ran first, and released it.
     if (receive === undefined)
-      return refusedAll(req.commands, req.refused, PUSH_AGAIN, TOOK_TOO_LONG);
+      return refusedAll(
+        req.commands,
+        req.refused,
+        WINDOW_PASSED,
+        tookTooLong(),
+      );
     const end = (
       reason: string,
       rest: string,
@@ -323,7 +334,11 @@ function applyReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
       );
     };
     if (now > receive.exp)
-      return end("receive expired", PUSH_AGAIN, TOOK_TOO_LONG);
+      return end(
+        "receive expired",
+        WINDOW_PASSED,
+        tookTooLong(receive.exp - receive.startedAt),
+      );
     const o = req.outcome;
     if (o.kind === "too-large")
       return end("engine class too small", PUSH_AGAIN, o.error);
@@ -521,6 +536,6 @@ export {
   roleOnce,
   startReceive,
   TOO_MANY_UPDATES,
-  TOOK_TOO_LONG,
+  tookTooLong,
   UNDECLARED_PUSH_BYTES,
 };
