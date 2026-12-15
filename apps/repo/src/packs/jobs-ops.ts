@@ -191,7 +191,8 @@ function recordReport(
     QueueSql.enqueue<SwapMessage>(
       sql,
       { type: "packs/swap", jobId },
-      { priority: Queue.PRIORITY_BACKGROUND },
+      // Any job's: reclaim waits for the one running, whatever it is.
+      { priority: ReclaimOps.stepPriority(sql) },
     );
     return "reported";
   });
