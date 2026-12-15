@@ -88,7 +88,7 @@ async function routeGit(
       );
     case "receive/commit":
       return json({
-        report: commitReceive(
+        report: await commitReceive(
           access,
           parseReceiveCommit(await readJson(routing.request)),
         ),

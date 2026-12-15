@@ -69,6 +69,9 @@ const REVIEWS_NOT_YET =
 const PUSH_AGAIN = "push again";
 /** A push past its upload window: what happened and the limit, and nothing more. */
 const WINDOW_PASSED = "upload window passed";
+/** A ref's status when its push's pack was bigger than the storage left. */
+const STORAGE_LIMIT = "storage limit";
+
 function tookTooLong(windowMs?: number): string {
   return windowMs === undefined
     ? "githost: this push took longer than its upload window"
@@ -226,6 +229,7 @@ async function startReceive(
     use: "push",
   });
   if (!held.ok) return { refused: "forbidden", message: held.message };
+  const reserved = pushReservation(req.declared);
 
   const now = Date.now();
   const id = crypto.randomUUID();
@@ -241,6 +245,7 @@ async function startReceive(
       exp,
       sealHash: access.sealHash ?? null,
       startedAt: now,
+      reserved,
     });
     QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
       context.sql,
@@ -292,16 +297,54 @@ async function startReceive(
   };
 }
 
-function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
+/**
+ * A push's commit. A pack stored bigger than what its start reserved (an undeclared length's
+ * guess) reserves the rest first, as main refuses a pack bigger than the storage left: refused
+ * there, nothing applies. One more Tenant call, only then; its hold is released once the settle
+ * charges the whole pack.
+ */
+async function commitReceive(
+  access: Repo.ContextAccess,
+  req: ReceiveCommit,
+): Promise<Report> {
   requireService(opened(access), GIT_PUSH);
-  return applyReceive(access, req);
+  const { context } = access;
+  const o = req.outcome;
+  const reserved = PacksSql.receiveReserved(context.sql, req.id);
+  if (
+    reserved === null ||
+    o.kind !== "received" ||
+    o.error !== null ||
+    !o.stored ||
+    o.bytes <= reserved
+  )
+    return applyReceive(access, req);
+  const repo = context.entity;
+  const more = await context.ports.tenant.reserve(repo.tenantId, {
+    repoId: repo.repoId,
+    bytes: o.bytes - reserved,
+    use: "push",
+  });
+  if (!more.ok) return applyReceive(access, req, more.message);
+  const report = applyReceive(access, req);
+  PacksActor.enqueueSettleOf(
+    context.sql,
+    "receive-more:" + req.id,
+    more.reservationId,
+    0,
+  );
+  return report;
 }
 
 /**
  * A receive's commit, its caller's claim already checked: git's push (commitReceive) or api's
  * import (imports-ops.ts), which checks and stores its pack as a push does.
  */
-function applyReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
+function applyReceive(
+  access: Repo.ContextAccess,
+  req: ReceiveCommit,
+  overLimit?: string,
+): Report {
   const { context } = access;
   const { sql } = context;
   const subject = subjectOf(access);
@@ -344,6 +387,9 @@ function applyReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
       return end("engine class too small", PUSH_AGAIN, o.error);
     if (o.error !== null)
       return end("unpack failed", "unpacker error", o.error);
+    // Bigger than the storage left (commitReceive): refused whole, its pack collected.
+    if (overLimit !== undefined)
+      return end("storage limit", STORAGE_LIMIT, overLimit);
     // A pack a rewrite replaced: the rewrite dropped what was unreachable at its roots, and the
     // engine may have found this push's tip or a reference only there. Refused as stale, as the
     // gateway does (reclaim_gone; rev-engine's E3): its copy lists it `merged`, which mustn't count.

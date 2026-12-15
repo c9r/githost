@@ -10,6 +10,7 @@ import migration0001 from "../../migrations/packs/0001-packs.sql";
 import migration0002 from "../../migrations/packs/0002-pack-jobs.sql";
 import migration0003 from "../../migrations/packs/0003-receive-seal.sql";
 import migration0004 from "../../migrations/packs/0004-reclaim.sql";
+import migration0005 from "../../migrations/packs/0005-receive-reserved.sql";
 import type { PackLive } from "./plan.ts";
 
 const packsMigrations: readonly Migration[] = [
@@ -17,6 +18,7 @@ const packsMigrations: readonly Migration[] = [
   { aspect: "packs", version: 2, name: "pack-jobs", sql: migration0002 },
   { aspect: "packs", version: 3, name: "receive-seal", sql: migration0003 },
   { aspect: "packs", version: 4, name: "reclaim", sql: migration0004 },
+  { aspect: "packs", version: 5, name: "receive-reserved", sql: migration0005 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -57,6 +59,8 @@ interface ReceiveVal {
   /** The SHA-256 (hex) of the claim token that started it, and when: its commit may present it late. */
   readonly sealHash: string | null;
   readonly startedAt: number;
+  /** The bytes a push reserved before its size was known; absent or null: sized otherwise. */
+  readonly reserved?: number | null;
 }
 
 type PackRow = {
@@ -76,6 +80,7 @@ type ReceiveRow = {
   readonly exp: number;
   readonly seal_hash: string | null;
   readonly started_at: number | null;
+  readonly reserved: number | null;
 };
 
 const split = (s: string): string[] => (s === "" ? [] : s.split(","));
@@ -258,14 +263,15 @@ function setCount(sql: SqlStorage, name: string, n: number): void {
 
 function insertReceive(sql: SqlStorage, r: ReceiveVal): void {
   sql.exec(
-    "INSERT INTO receives (id, pack_key, reservation, exp, seal_hash, started_at) " +
-      "VALUES (?, ?, ?, ?, ?, ?)",
+    "INSERT INTO receives (id, pack_key, reservation, exp, seal_hash, started_at, reserved) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?)",
     r.id,
     r.packKey,
     r.reservation,
     r.exp,
     r.sealHash,
     r.startedAt,
+    r.reserved ?? null,
   );
 }
 
@@ -292,7 +298,7 @@ function takeReceive(sql: SqlStorage, id: string): ReceiveVal | undefined {
   const [row] = sql
     .exec<ReceiveRow>(
       "DELETE FROM receives WHERE id = ? " +
-        "RETURNING id, pack_key, reservation, exp, seal_hash, started_at",
+        "RETURNING id, pack_key, reservation, exp, seal_hash, started_at, reserved",
       id,
     )
     .toArray();
@@ -305,7 +311,19 @@ function takeReceive(sql: SqlStorage, id: string): ReceiveVal | undefined {
         exp: row.exp,
         sealHash: row.seal_hash,
         startedAt: row.started_at ?? 0,
+        reserved: row.reserved,
       };
+}
+
+/** What a live receive reserved before its size was known: null when sized otherwise or gone. */
+function receiveReserved(sql: SqlStorage, id: string): number | null {
+  const [row] = sql
+    .exec<{ reserved: number | null }>(
+      "SELECT reserved FROM receives WHERE id = ?",
+      id,
+    )
+    .toArray();
+  return row?.reserved ?? null;
 }
 
 /** The packs rewrites replaced most recently, at most REWRITTEN_KEPT (pack_work 'rewritten'). */
@@ -871,6 +889,7 @@ export {
   insertPack as insert,
   insertGarbage,
   insertReceive,
+  receiveReserved,
   receiveSeal,
   takeReceive,
   selectForget,
