@@ -109,7 +109,7 @@ function issue(path: string, over: Partial<IssueFile> = {}): CodeRecordFile {
 function index(
   builtFrom: string,
   files: CodeRecordFile[],
-  mode: "diff" | { next: string | null } = { next: null },
+  mode: "diff" | { next: string | null; truncated?: boolean } = { next: null },
   history?: Extract<CodeRecordIssues, { mode: "diff" }>["history"],
 ): CodeRecordIssues {
   const base = {
@@ -121,7 +121,12 @@ function index(
   };
   return mode === "diff"
     ? { ...base, mode: "diff", ...(history === undefined ? {} : { history }) }
-    : { ...base, mode: "page", next: mode.next, truncated: false };
+    : {
+        ...base,
+        mode: "page",
+        next: mode.next,
+        truncated: mode.truncated ?? false,
+      };
 }
 
 /** A full answer at `builtFrom`: the root a project with a status file, and the index's part. */
@@ -676,5 +681,135 @@ describe("record: what a pass must not lose (plat-actors' review of /9)", () => 
       ],
       issues: { from: B, sig: SIG },
     });
+  });
+});
+
+describe("record: what a pass must not lose, second round (plat-actors)", () => {
+  const wrap = issue("issues/wrap.md", {
+    added_by: commit(A, SECOND),
+    changed_by: commit(A, SECOND),
+  });
+  const armed = (access: Repo.ContextAccess) =>
+    RecordSql.metaGet(access.context.sql, "armed") !== undefined;
+
+  it("keeps history through a rebuild the engine cut short", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [wrap])),
+            full(
+              B,
+              index(B, [wrap], "diff", {
+                entries: [
+                  {
+                    subject: "issues/wrap.md",
+                    sha: B,
+                    at: SECOND,
+                    author: {
+                      name: "Alice",
+                      email: "7+alice@noreply.127.0.0.1",
+                    },
+                    changed: {},
+                    body: true,
+                    comments: [],
+                    created: false,
+                  },
+                ],
+                cut: [],
+              }),
+            ),
+            full(C, null),
+            // The rebuild's one page hit the engine's budget: wrap.md wasn't listed, not gone.
+            full(D, index(D, [], { next: null, truncated: true })),
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      for (let i = 0; i < 4; i += 1) await RecordOps.compute(access, T0 + i);
+      return RecordSql.selectHistory(access.context.sql, "issues/wrap.md").map(
+        (e) => e.sha,
+      );
+    });
+    expect(out).toEqual([B]);
+  });
+
+  it("pins no tips where issues are off", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(plain, scripted([full(A, null)], []));
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      push(access, A, B, T0 + 10);
+      return RecordSql.metaGet(access.context.sql, "build_tips");
+    });
+    expect(out).toBeUndefined();
+  });
+
+  it("looks again when a pinned rebuild finds no default branch and the branches have moved", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [wrap])),
+            full(B, index(B, [wrap], { next: "issues/wrap.md" })),
+            { built_from: null, ref: null },
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      push(access, A, B, T0 + 10);
+      await RecordOps.compute(access, T0 + 20);
+      push(access, B, C, T0 + 30);
+      await RecordOps.compute(access, T0 + 40);
+      return armed(access);
+    });
+    expect(out).toBe(true);
+  });
+
+  it("unpins a rebuild the engine refuses, and asks once more at the branches as they are", async () => {
+    const calls: RecordParams[] = [];
+    const answers: Engine.Answer<CodeRecordAnswer>[] = [
+      { ok: true, value: full(A, index(A, [wrap])) },
+      {
+        ok: true,
+        value: full(B, index(B, [wrap], { next: "issues/wrap.md" })),
+      },
+      { ok: false, status: 422, message: "too many branches" },
+      { ok: true, value: full(C, index(C, [wrap])) },
+    ];
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(plain, {
+        ...noEngine,
+        code<T>(_g: Granted, action: CodeAction, params: Engine.Params) {
+          if (action !== "record")
+            return Promise.reject(new Error("unexpected " + action));
+          calls.push(params as RecordParams);
+          const next = answers.shift();
+          if (next === undefined)
+            return Promise.reject(new Error("no answer scripted"));
+          return Promise.resolve(next as Engine.Answer<T>);
+        },
+      });
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      push(access, A, B, T0 + 10);
+      await RecordOps.compute(access, T0 + 20);
+      push(access, B, C, T0 + 30);
+      await RecordOps.compute(access, T0 + 40);
+      const after = {
+        pin: RecordSql.metaGet(access.context.sql, "build_tips"),
+        armed: armed(access),
+      };
+      await RecordOps.compute(access, T0 + 50);
+      return after;
+    });
+    expect(calls[2]?.tips).toEqual([["refs/heads/main", B]]);
+    expect(out).toEqual({ pin: undefined, armed: true });
+    expect(calls[3]?.tips).toEqual([["refs/heads/main", C]]);
   });
 });
