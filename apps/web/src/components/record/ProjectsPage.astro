@@ -25,8 +25,8 @@ import StartProject from "./StartProject.astro";
 import Unset from "./Unset.astro";
 import { nested } from "../../lib/nest";
 import { titleOf } from "../../lib/board-order";
-import { filtering, type BoardPage, type Group, type Lanes, type Sort } from "../../lib/board-page";
-import { blobPath, repoPath, shortDate, treePath } from "../../lib/format";
+import { filtering, shortcutsOf, type BoardPage, type Group, type Lanes, type Sort } from "../../lib/board-page";
+import { blobPath, repoPath, treePath } from "../../lib/format";
 import { recordPath, shortRef } from "../../lib/record";
 
 interface Props {
@@ -34,7 +34,7 @@ interface Props {
 }
 const { page: p } = Astro.props;
 const { name, project, arrangement: a, board } = p;
-const f = a.filters;
+const f = { ...a.filters, ...shortcutsOf(a.filters.q) };
 const list = a.view === "list";
 const rootName = name.split("/").pop() ?? name;
 const total = board?.columns.reduce((n, c) => n + c.count, 0) ?? 0;
@@ -49,7 +49,7 @@ const people = [...new Set(p.all.flatMap((k) => k.assignees.map((x) => x.replace
 const labels = [...new Set(p.all.flatMap((k) => k.labels))].sort((x, y) => x.localeCompare(y));
 const projects = [...new Set(p.all.map((k) => k.project))].filter((x) => x !== project).sort();
 const projectLabel = (x: string) => (project !== "" && x.startsWith(`${project}/`) ? x.slice(project.length + 1) : x === "" ? rootName : x);
-const mine = p.me !== undefined && f.assignee !== null && f.assignee.toLowerCase() === p.me.toLowerCase();
+const mine = f.mine || (p.me !== undefined && f.assignee !== null && f.assignee.replace(/^@/, "").toLowerCase() === p.me.toLowerCase());
 const steer = p.canSteer ? { action: p.action, focus: p.error === undefined ? p.moved?.path : undefined } : undefined;
 const startId = p.canStart ? "start-project" : undefined;
 const folders = p.projects.map((x) => x.path).filter((x) => x !== "");
@@ -58,7 +58,7 @@ const GROUPS: [Group, string][] = [["state", "State"], ["assignee", "Assignee"],
 const SORTS: [Sort, string][] = [["priority", "Priority"], ["due", "Due date"], ["updated", "Last updated"], ["title", "Title"]];
 const title = `${project !== "" ? `${p.projectName} · ` : ""}Projects · ${p.repo.name}`;
 const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "file", ...(project !== "" ? { project } : {}) })}`;
-const keep = (skip: string) => Object.entries({ view: list ? "list" : "", lanes: !list && a.lanes !== "none" ? a.lanes : "", group: list && a.group !== "state" ? a.group : "", sort: list && a.sort !== "priority" ? a.sort : "", assignee: f.assignee ?? "", label: f.label ?? "", project: f.project ?? "", due: f.due ?? "" }).filter(([k, v]) => v !== "" && k !== skip);
+const keep = (skip: string) => Object.entries({ layout: list ? "table" : "", group: !list && a.lanes !== "none" ? a.lanes : list && a.group !== "state" ? a.group : "", sort: list && a.sort !== "priority" ? a.sort : "" }).filter(([k, v]) => v !== "" && k !== skip);
 ---
 <Layout title={title} repo={{ name, tab: "projects", detail: p.repo }}>
   <div class="projects stack">
@@ -72,17 +72,17 @@ const keep = (skip: string) => Object.entries({ view: list ? "list" : "", lanes:
         <div class="pj-tools">
           <form method="get" class="pj-q" role="search" aria-label="Filter issues">
             {keep("q").map(([k, v]) => <input type="hidden" name={k} value={v} />)}
-            <label for="pj-q" class="sr-only">Filter by title</label>
+            <label for="pj-q" class="sr-only">Filter</label>
             <Icon name="search" class="pj-q-icon" />
-            <input id="pj-q" name="q" type="search" value={f.q} placeholder="Filter by title" autocomplete="off" />
+            <input id="pj-q" name="q" type="search" value={f.q} placeholder="Filter, like is:open assignee:@me label:bug" autocomplete="off" />
           </form>
           <div class="pj-filters">
-          {p.me !== undefined && <a class:list={["btn btn-sm", { "pj-on": mine }]} href={p.href({ filters: { assignee: mine ? null : p.me } })} aria-pressed={mine ? "true" : "false"} role="button">Mine</a>}
-          <Menu label={f.assignee !== null && !mine ? `Assignee: ${f.assignee === "none" ? "No one" : f.assignee}` : "Assignee"} caret summaryClass="btn btn-sm">
+          {p.me !== undefined && <a class:list={["btn btn-sm", { "pj-on": mine }]} href={p.href({ filters: { assignee: mine ? null : "@me" } })} aria-pressed={mine ? "true" : "false"} role="button">Mine</a>}
+          <Menu label={f.assignee !== null && !mine ? `Assignee: ${f.assignee === "none" ? "No one" : f.assignee.replace(/^@/, "")}` : "Assignee"} caret summaryClass="btn btn-sm">
             <ul class="menu-list">
               <li><a href={p.href({ filters: { assignee: null } })} aria-current={f.assignee === null ? "true" : undefined}>Anyone</a></li>
               <li><a href={p.href({ filters: { assignee: "none" } })} aria-current={f.assignee === "none" ? "true" : undefined}>No one</a></li>
-              {people.map((x) => <li><a href={p.href({ filters: { assignee: x } })} aria-current={f.assignee?.toLowerCase() === x.toLowerCase() ? "true" : undefined}>{x}</a></li>)}
+              {people.map((x) => <li><a href={p.href({ filters: { assignee: x } })} aria-current={f.assignee?.replace(/^@/, "").toLowerCase() === x.toLowerCase() ? "true" : undefined}>{x}</a></li>)}
             </ul>
           </Menu>
           {labels.length > 0 && (
@@ -161,8 +161,8 @@ const keep = (skip: string) => Object.entries({ view: list ? "list" : "", lanes:
         {board.pending && <p class="flash flash-attention small" role="status">Catching up with the latest push. This is the last complete board.</p>}
         <div class="pj-sum">
           <p class="small muted">
-            {filtered ? <>{total} of {issues(totalAll)} match</> : <>{openAll === 1 ? "1 open issue" : `${openAll} open issues`}{doneAll > 0 && <> and {doneAll} done</>}</>}{f.due !== undefined && <> due by {shortDate(f.due)}</>}{project !== "" ? <> in {p.projectName}{p.projects.some((x) => x.path.startsWith(`${project}/`)) && " and the projects below it"}</> : <> in every project</>}{!list && a.lanes !== "none" && <>, in lanes by {a.lanes === "parent" ? "goal" : a.lanes}</>}{list && a.group !== "state" && <>, by {a.group === "parent" ? "goal" : a.group}</>}.
-            {filtered && <> <a href={p.href({ filters: { assignee: null, label: null, project: null, q: "", due: undefined } })}>Clear filters</a></>}
+            {filtered ? <>{total} of {issues(totalAll)} match</> : <>{openAll === 1 ? "1 open issue" : `${openAll} open issues`}{doneAll > 0 && <> and {doneAll} done</>}</>}{project !== "" ? <> in {p.projectName}{p.projects.some((x) => x.path.startsWith(`${project}/`)) && " and the projects below it"}</> : <> in every project</>}{!list && a.lanes !== "none" && <>, in lanes by {a.lanes === "parent" ? "goal" : a.lanes}</>}{list && a.group !== "state" && <>, by {a.group === "parent" ? "goal" : a.group}</>}.
+            {filtered && <> <a href={p.href({ filters: { q: "" } })}>Clear filters</a></>}
           </p>
           {p.canColumns && !list && a.lanes === "none" && <BoardAddColumn action={p.action} before={board.closed !== null ? titleOf(board.closed) : null} open={p.columnForm?.op === "add" ? p.columnForm : undefined} />}
         </div>
@@ -172,12 +172,12 @@ const keep = (skip: string) => Object.entries({ view: list ? "list" : "", lanes:
           </section>
         )}
         {totalAll === 0 ? (
-          <Blankslate icon="issue-opened" title={f.due !== undefined ? `Nothing due by ${shortDate(f.due)}` : "No issues yet"} level={2}>
+          <Blankslate icon="issue-opened" title="No issues yet" level={2}>
             An issue is a Markdown file in a project's issue folder, with <code>{board.column}:</code> in its front matter. <a href={treePath(name, p.base, project)}>Browse {project !== "" ? project : "the files"}</a>
           </Blankslate>
         ) : total === 0 ? (
           <Blankslate icon="search" title="Nothing matches" level={2}>
-            No issue here passes these filters. <a href={p.href({ filters: { assignee: null, label: null, project: null, q: "", due: undefined } })}>Clear filters</a>
+            No issue here passes these filters. <a href={p.href({ filters: { q: "" } })}>Clear filters</a>
           </Blankslate>
         ) : list ? (
           <BoardList repo={name} board={board} base={p.base} group={a.group} sort={a.sort} steer={steer} />
