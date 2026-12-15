@@ -1249,6 +1249,31 @@ function outdateComments(
     .toArray();
 }
 
+/**
+ * A push to a pull's head, its paths read afterwards (pulls/outdate): comments written up to the
+ * push (`at`) on `paths`, or on any path when `paths` is null (the change couldn't be read whole),
+ * lose their line. Comments written after it were written against the new head, so they stay.
+ */
+function outdateCommentsBefore(
+  sql: SqlStorage,
+  number: number,
+  paths: readonly string[] | null,
+  at: number,
+): void {
+  if (paths !== null && paths.length === 0) return;
+  sql
+    .exec(
+      "UPDATE review_comments SET line = NULL, start_line = NULL WHERE number = ? AND line IS NOT NULL " +
+        "AND created_at <= ?" +
+        (paths === null
+          ? ""
+          : " AND path IN (SELECT value FROM json_each(?))") +
+        " RETURNING comment_id",
+      ...(paths === null ? [number, at] : [number, at, JSON.stringify(paths)]),
+    )
+    .toArray();
+}
+
 /** The root of the thread `commentId` is in: one key read. */
 function selectThreadRoot(
   sql: SqlStorage,
@@ -1703,6 +1728,7 @@ export {
   updateReviewCommentBody,
   markReviewCommentDeleted,
   outdateComments,
+  outdateCommentsBefore,
   selectThreadRoot,
   selectThreadRow,
   updateThread,
