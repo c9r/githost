@@ -31,6 +31,7 @@ async function receiveAccountMessage(
     case "credential/retention":
       return await CredentialActor.receive(access, message);
     case "session/listed":
+    case "session/line":
       return await SessionActor.receive(access, message);
     case "stream/deliver":
       return await StreamActor.receive(access, message);

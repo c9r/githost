@@ -25,6 +25,7 @@
 // - Every write is one transactionSync, so nothing interleaves inside a write.
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState, WebSocket } from "@cloudflare/workers-types";
+import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import {
   checkGrantVersion,
@@ -93,8 +94,6 @@ const MIGRATIONS: readonly Migration[] = [
   ...ChainSql.migrations,
 ];
 
-/** The alarm's subrequests, by declared cost: settle 1, judge 1, drain 8. */
-const ALARM_BUDGET = 10;
 /** `PUT /chain`'s body: the agent's person, and the agents above it (≤ MAX_CHAIN), at a version. */
 function chainOf(body: Json): Inbox.Chain | string {
   const { owner, chain, version } = body;
@@ -316,17 +315,16 @@ class InboxDomain extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
-    let spent = 0;
     try {
       await QueueOps.drain<Ctx.Context, InboxActor.Message>(context, {
         entity: "inbox:" + this.self(),
-        receive: async (access, message) => {
-          spent += InboxActor.policies[message.type].cost;
-          await InboxActor.receive(access, message);
-        },
+        ...QueueOps.drainBudget<Ctx.Context, InboxActor.Message>(
+          ALARM_BUDGETS.InboxDomain,
+          InboxActor.policies,
+          InboxActor.receive,
+        ),
         policies: InboxActor.policies,
         now: context.ports.now,
-        budgetLeft: () => ALARM_BUDGET - spent,
         retryAfter: (attempts, retry) =>
           Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
       });

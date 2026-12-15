@@ -613,11 +613,223 @@ export interface CollabCall {
 }
 
 /** A Repo object's pulls: `POST /pulls` opens the collab fixture's pull, whatever it's asked. */
+/** The Repo object's ci and protection routes, answered as Repo would, its writer Mona. */
+function ci(
+  method: string,
+  path: string,
+  asked: Record<string, unknown>,
+): unknown {
+  const creator = { accountId: MONA, ownerId: null };
+  if (method === "POST" && path === "/ci/checks")
+    return {
+      repoId: KIOSK,
+      checkId: 3,
+      version: "1",
+      kind: "check",
+      runId: null,
+      attempt: null,
+      suiteId: 2,
+      key: null,
+      needs: [],
+      headOid: asked["headOid"],
+      headBranch: null,
+      name: asked["name"],
+      status: asked["status"] ?? "queued",
+      conclusion: asked["conclusion"] ?? null,
+      steps: [],
+      startedAt: asked["startedAt"] ?? null,
+      completedAt: asked["completedAt"] ?? null,
+      creator,
+      detailsUrl: asked["detailsUrl"] ?? null,
+      externalId: null,
+      output: {
+        title: null,
+        summary: null,
+        text: null,
+        annotations: 0,
+        annotationsDropped: 0,
+      },
+      log: "none",
+      logExpiresAt: null,
+      workflowName: null,
+      runEvent: null,
+      summaryBytes: null,
+      createdAt: 0,
+      updatedAt: 0,
+    };
+  if (method === "POST" && path.startsWith("/ci/statuses/"))
+    return {
+      repoId: KIOSK,
+      statusId: 4,
+      oid: path.slice("/ci/statuses/".length),
+      context: asked["context"] ?? "default",
+      state: asked["state"],
+      description: null,
+      targetUrl: asked["targetUrl"] ?? null,
+      creator,
+      createdAt: 0,
+      updatedAt: 0,
+    };
+  if (path.startsWith("/protection/")) {
+    const pattern = decodeURIComponent(path.slice("/protection/".length));
+    if (pattern === "unprotected") throw notFound();
+    if (method === "DELETE") return null;
+    const rule =
+      method === "PUT"
+        ? { ...asked, bypassTeams: [] }
+        : {
+            reviews: null,
+            checks: null,
+            enforceAdmins: false,
+            linearHistory: false,
+            forcePushes: false,
+            deletions: false,
+            lock: false,
+            conversationResolution: false,
+            bypass: [],
+            bypassTeams: [],
+            mergeQueue: null,
+          };
+    return {
+      pattern: "refs/heads/" + pattern,
+      rule,
+      migrated: false,
+      updatedBy: MONA,
+      updatedAt: 0,
+    };
+  }
+  return undefined;
+}
+
 function collabHandler(calls: CollabCall[]): Handler {
   return (object, method, url, body) => {
     calls.push({ object, method, path: url.pathname, body });
-    if (method === "POST" && url.pathname === "/pulls")
-      return COLLAB_FIXTURES.anAgentOpensAPull.answer;
+    const asked = (body ?? {}) as Record<string, unknown>;
+    const ciAnswer = ci(method, url.pathname, asked);
+    if (ciAnswer !== undefined) return ciAnswer;
+    const pull = COLLAB_FIXTURES.anAgentOpensAPull.answer;
+    if (method === "POST" && url.pathname === "/pulls") return pull;
+    if (method === "GET" && url.pathname === "/pulls")
+      return {
+        items: [pull],
+        next: url.searchParams.get("limit") === "1" ? "5" : null,
+        counts: { open: 1, closed: 0 },
+      };
+    if (/^\/pulls\/\d+$/.test(url.pathname)) {
+      if (method === "GET")
+        return { ...pull, autoMerge: null, queue: null, queueRequired: false };
+      const patch = (body ?? {}) as Record<string, unknown>;
+      return { ...pull, issue: { ...pull.issue, body: patch["body"] ?? "" } };
+    }
+    if (method === "PUT" && /^\/pulls\/\d+\/merge$/.test(url.pathname))
+      return { ok: true, oid: "f".repeat(40), method: "rebase", merged: true };
+    if (method === "POST" && /^\/pulls\/\d+\/reviews$/.test(url.pathname))
+      return {
+        ...COLLAB_FIXTURES.theOwnerApproves.answer,
+        author: { accountId: MONA, ownerId: null },
+      };
+    if (/^\/pulls\/\d+\/comments$/.test(url.pathname)) {
+      const line = {
+        repoId: KIOSK,
+        commentId: 7,
+        pull: 5,
+        reviewId: null,
+        author: { accountId: MONA, ownerId: null },
+        authorRelation: "owner",
+        body: "Why?",
+        path: "a.ts",
+        line: 1,
+        side: "RIGHT",
+        startLine: null,
+        startSide: null,
+        commitOid: "e".repeat(40),
+        originalCommitOid: "e".repeat(40),
+        originalLine: 1,
+        originalStartLine: null,
+        diffHunk: "",
+        inReplyTo: null,
+        reactions: COLLAB_FIXTURES.anAgentComments.answer.reactions,
+        createdAt: 0,
+        updatedAt: null,
+        version: "1",
+      };
+      if (method === "GET") return { items: [line], next: null };
+      const asked = (body ?? {}) as Record<string, unknown>;
+      return {
+        ...line,
+        commentId: 8,
+        body: asked["body"],
+        inReplyTo: asked["inReplyTo"] ?? null,
+      };
+    }
+    const entry = {
+      number: 5,
+      base: "refs/heads/main",
+      position: 1,
+      state: "AWAITING_CHECKS",
+      enqueuer: { accountId: MONA, ownerId: null },
+      jump: false,
+      enqueuedAt: 0,
+      head: "e".repeat(40),
+      group: {
+        base: "a".repeat(40),
+        head: "b".repeat(40),
+        ref: "gh-readonly-queue/main/pr-5",
+      },
+    };
+    if (method === "PUT" && /^\/pulls\/\d+\/queue$/.test(url.pathname))
+      return entry;
+    if (method === "GET" && url.pathname === "/merge-queue")
+      return { base: "refs/heads/main", configuration: null, entries: [entry] };
+    const issue = COLLAB_FIXTURES.aPersonOpensAnIssue.answer;
+    if (method === "POST" && url.pathname === "/issues") return issue;
+    if (/^\/issues\/\d+$/.test(url.pathname)) {
+      if (method === "GET") return issue;
+      // A patch's state, assignees and milestone, as Repo would apply them.
+      const patch = (body ?? {}) as Record<string, unknown>;
+      return {
+        ...issue,
+        state: patch["state"] ?? issue.state,
+        stateReason: patch["stateReason"] ?? issue.stateReason,
+        assignees: patch["assignees"] ?? issue.assignees,
+      };
+    }
+    if (method === "POST" && /^\/issues\/\d+\/comments$/.test(url.pathname))
+      return COLLAB_FIXTURES.anAgentComments.answer;
+    if (method === "POST" && url.pathname.endsWith("/reactions"))
+      return {
+        subject: url.pathname.includes("/comments/")
+          ? "issue-comment"
+          : "issue",
+        subjectId: 1,
+        account: MONA,
+        content: (body as { content: string }).content,
+        at: 1_700_000_000_000,
+      };
+    if (method === "PUT" && url.pathname.startsWith("/labels/"))
+      return {
+        repoId: KIOSK,
+        labelId: 9,
+        name: decodeURIComponent(url.pathname.slice("/labels/".length)),
+        color: (body as { color?: string }).color ?? "ededed",
+        description: null,
+        isDefault: false,
+      };
+    if (method === "POST" && url.pathname === "/milestones")
+      return {
+        repoId: KIOSK,
+        number: 1,
+        title: (body as { title: string }).title,
+        description: null,
+        dueOn: null,
+        state: "open",
+        creator: { accountId: MONA, ownerId: null },
+        openIssues: 0,
+        closedIssues: 0,
+        createdAt: 0,
+        updatedAt: 0,
+        closedAt: null,
+      };
     throw notFound();
   };
 }

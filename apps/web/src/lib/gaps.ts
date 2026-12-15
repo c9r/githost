@@ -72,6 +72,32 @@ export const GAPS = {
     closes:
       "plat-git (Tenant's collaborators of a repository; then the directory's assignable)",
   },
+  "issue-search": {
+    missing:
+      "issue and pull request search across the viewer's repositories, and in one repository",
+    meanwhile:
+      "Involving you, and a repository's Issues and Pull requests search, say it isn't available yet and show no results",
+    closes: "notify-lead (per-repository issue and pull search in RepoDomain)",
+  },
+  "code-search": {
+    missing: "code and commit search in one repository",
+    meanwhile:
+      "a repository's Code and Commits search show no results and say it isn't available yet",
+    closes: "plat-pack (a RepoDomain search route over the engine's index)",
+  },
+  "search-ranking": {
+    missing:
+      "repository search's relevance order, total count, and the in:name, pushed: and org: qualifiers",
+    meanwhile:
+      "results in the merged reads' order with Newest and Older, no count, and a hint and start text that name only names, without qualifiers",
+    closes: "plat-fetch (@githost/rest searchRepositories over /reads/search)",
+  },
+  "recent-repos": {
+    missing: "the viewer's repositories, most recently updated first",
+    meanwhile:
+      "Search's links to your recent repositories pick from the first 100 you read, by id",
+    closes: "plat-git (a sort on /reads/repos)",
+  },
   "cross-repo-titles": {
     missing:
       "an issue or pull request in another repository that mentions this one: its name and title, and whether the viewer may read it",

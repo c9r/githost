@@ -330,9 +330,35 @@ function archive(p: Record<string, unknown>): Response {
   });
 }
 
+/** atlas as the merged reads list it (Directory.RepoEntry). */
+const atlasEntry = {
+  repoId: 7,
+  name: "atlas",
+  ownerId: 1,
+  ownerLogin: "acceptance",
+  visibility: "private",
+  createdAt: now - 72 * H,
+  description: "A CSV toolkit written by agents.",
+  defaultBranch: "main",
+  parentId: null,
+  updatedAt: now - 2 * H,
+  pushedAt: now - 2 * H,
+  role: "admin",
+};
+
 export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    // The merged reads: atlas is the one repository the viewer reads; search matches its name.
+    if (request.method === "GET" && url.pathname === "/reads/repos")
+      return json({ repos: [atlasEntry], cursor: null });
+    if (request.method === "GET" && url.pathname === "/reads/search") {
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      return json({
+        repos: q !== "" && "atlas".includes(q) ? [atlasEntry] : [],
+        cursor: null,
+      });
+    }
     const action = /^\/code\/([a-z]+)$/.exec(url.pathname)?.[1];
     if (request.method !== "POST" || action === undefined)
       return json({ message: "Not Found" }, 404);
@@ -800,10 +826,87 @@ export class RepoDomain {
   }
 }
 
-/** The rest of repo's objects web binds: none is read by a page the stand-in serves. */
+/** An agent of the acceptance org (directory id, past AGENT_IDS): acceptance/scout. */
+const SCOUT = 2 ** 40 + 2;
+
+/** A Tenant's answers by its object's name: t1, the acceptance org; t101, ada's home. */
+const TENANTS: Record<
+  string,
+  (method: string, url: URL, body: unknown) => Response | undefined
+> = {
+  t1: (method, url, body) => {
+    // ada owns the org; grace and the agent scout are members; hopper's invitation is pending.
+    const members = [
+      { accountId: 101, role: "owner", state: "active" },
+      { accountId: 102, role: "member", state: "active" },
+      { accountId: 103, role: "member", state: "pending" },
+      { accountId: SCOUT, role: "member", state: "active" },
+    ];
+    if (method === "POST" && url.pathname === "/reach/members/which") {
+      const ids: unknown[] =
+        typeof body === "object" &&
+        body !== null &&
+        "ids" in body &&
+        Array.isArray(body.ids)
+          ? body.ids
+          : [];
+      const active = members.filter((m) => m.state === "active");
+      return json({
+        members: active
+          .filter((m) => ids.includes(m.accountId))
+          .map((m) => m.accountId),
+        owners: active
+          .filter((m) => m.role === "owner" && ids.includes(m.accountId))
+          .map((m) => m.accountId),
+      });
+    }
+    if (method === "GET" && url.pathname === "/reach/members") {
+      const after = Number(url.searchParams.get("after") ?? "0");
+      const page = members.filter((m) => m.accountId > after);
+      return json({ members: page, next: null, total: 3 });
+    }
+    if (method === "GET" && url.pathname === "/reach/teams")
+      return json({
+        teams: [
+          { teamId: 1, slug: "core", name: "Core", members: 2 },
+          { teamId: 2, slug: "reviewers", name: "Reviewers", members: 1 },
+        ],
+        next: null,
+        total: 2,
+      });
+    if (method === "GET" && url.pathname === "/")
+      return json({ tenantId: 1, kind: "Organization", base: "read" });
+    return undefined;
+  },
+  t101: (method, url) => {
+    if (method === "GET" && url.pathname === "/views/sources")
+      return json({
+        sources: [{ sourceId: 1, sig: null, epoch: 0, role: "owner" }],
+      });
+    return undefined;
+  },
+};
+
+/**
+ * A Tenant (TENANTS, by the name it's addressed by). A caller with no seal is refused, as a
+ * Tenant refuses a stranger its membership.
+ */
 export class TenantDomain {
-  fetch(): Response {
-    return json({ type: "not-found", message: "Not Found" }, 404);
+  readonly name: string;
+  constructor(state: { id: { name?: string } }) {
+    this.name = state.id.name ?? "";
+  }
+  async fetch(request: Request): Promise<Response> {
+    if (request.headers.get("authorization") === null)
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    const body: unknown =
+      request.method === "POST" ? await request.json() : null;
+    const answer = TENANTS[this.name]?.(
+      request.method,
+      new URL(request.url),
+      body,
+    );
+    return answer ?? json({ type: "not-found", message: "Not Found" }, 404);
   }
 }
 /**
@@ -939,4 +1042,78 @@ export class InboxDomain {
     return json({ type: "not-found", message: "Not Found" }, 404);
   }
 }
-export class RunnerQueueDomain extends TenantDomain {}
+/**
+ * A runner's queue: r1 is ada's laptop, r2 the acceptance org's rack. Its view: when it last
+ * reported, its free disk, scout's running session, its folder and two jobs, the older failed.
+ */
+export class RunnerQueueDomain {
+  readonly name: string;
+  constructor(state: { id: { name?: string } }) {
+    this.name = state.id.name ?? "";
+  }
+  fetch(request: Request): Response {
+    const url = new URL(request.url);
+    if (request.headers.get("authorization") === null)
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    const own =
+      this.name === "rr1"
+        ? { runnerId: "r1", ownerId: 101, ownerType: "User", name: "laptop" }
+        : this.name === "rr2"
+          ? {
+              runnerId: "r2",
+              ownerId: 1,
+              ownerType: "Organization",
+              name: "rack",
+            }
+          : null;
+    if (own === null || request.method !== "GET" || url.pathname !== "/")
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    return json({
+      runner: {
+        ...own,
+        kind: "local",
+        capacity: 4,
+        createdAt: now - 900 * H,
+        revokedAt: null,
+        seenAt: now - H,
+        diskFree: 120e9,
+      },
+      sessions: [
+        {
+          id: "s1",
+          agentId: SCOUT,
+          state: "running",
+          nativeId: null,
+          since: now - 2 * H,
+          why: null,
+        },
+      ],
+      folders: [{ agent: "acceptance/scout", bytes: 3 * 2 ** 20, at: now - H }],
+      jobs: [
+        {
+          id: "j2",
+          kind: "start",
+          agentId: SCOUT,
+          session: "s1",
+          state: "done",
+          tries: 1,
+          createdAt: now - 2 * H,
+          doneAt: now - 2 * H,
+          result: { ok: true },
+        },
+        {
+          id: "j1",
+          kind: "start",
+          agentId: SCOUT,
+          session: "s0",
+          state: "done",
+          tries: 2,
+          createdAt: now - 5 * H,
+          doneAt: now - 5 * H,
+          result: { ok: false, error: "claude: not logged in on this machine" },
+        },
+      ],
+      jobsPrunedBefore: null,
+    });
+  }
+}

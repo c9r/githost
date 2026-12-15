@@ -16,6 +16,7 @@
 // - Every write runs in one transactionSync, so nothing interleaves inside a write.
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
+import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import {
   checkGrantVersion,
@@ -161,6 +162,30 @@ function optionalSeq(url: URL, name: string): number | null {
     ? n
     : contract(name + " must be a seq, 0 or more");
 }
+
+/** `ids`: a comma-separated page of agent ids (≤ MAX_AGENTS); null when absent. */
+function agentIdsOf(url: URL): number[] | null {
+  const v = url.searchParams.get("ids");
+  if (v === null) return null;
+  const ids = v === "" ? [] : v.split(",").map(Number);
+  if (ids.length > FeedOps.MAX_AGENTS)
+    contract("At most " + String(FeedOps.MAX_AGENTS) + " ids");
+  if (!ids.every((n) => Number.isSafeInteger(n) && n > 0))
+    contract("ids must be account ids");
+  return ids;
+}
+
+/** A search's words (`q`, at most MAX_QUERY characters); null when absent. */
+function optionalQuery(url: URL): string | null {
+  const q = url.searchParams.get("q");
+  if (q === null) return null;
+  return q.length <= MAX_QUERY
+    ? q
+    : contract("q is at most " + String(MAX_QUERY) + " characters");
+}
+
+/** The longest search a list takes. */
+const MAX_QUERY = 256;
 
 /** An optional id in the query; null when absent. */
 function optionalId(url: URL, name: string): number | null {
@@ -351,9 +376,12 @@ class TenantDomain extends DurableObject<Env> {
     try {
       await QueueOps.drain<Tenant.Context, Messages.Message>(context, {
         entity: "tenant:t" + String(context.entity.tenantId),
-        receive: Messages.receive,
+        ...QueueOps.drainBudget<Tenant.Context, Messages.Message>(
+          ALARM_BUDGETS.TenantDomain,
+          Messages.policies,
+          Messages.receive,
+        ),
         policies: Messages.policies,
-        budgetLeft: () => Number.POSITIVE_INFINITY,
         retryAfter: (attempts, retry) =>
           Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
       });
@@ -443,6 +471,7 @@ class TenantDomain extends DurableObject<Env> {
               state: oneOf(url, "state", ["open", "closed", "all"]),
               repoId: optionalId(url, "repoId"),
               kind: optionalKind(url, "kind"),
+              q: optionalQuery(url),
               cursor: cursorParam(url),
               limit: limitParam(url, PAGE_LIMIT),
             },
@@ -618,10 +647,14 @@ class TenantDomain extends DurableObject<Env> {
             type: "chain-too-long",
             message: "At most " + String(MAX_CHAIN) + " links",
           });
+        const accountId = requiredIntParam(url, "accountId");
+        // auth's wake check asks only about its agent.
+        if (access.opened?.iss === "auth")
+          ReachOps.requireOwnRole(access, accountId);
         return json(
           await ReachOps.role(context, {
             repoId: requiredIntParam(url, "repoId"),
-            accountId: requiredIntParam(url, "accountId"),
+            accountId,
             chain,
             homeId:
               homeId === null || homeId === ""
@@ -703,7 +736,13 @@ class TenantDomain extends DurableObject<Env> {
         const body = await readObject(request);
         if (!isIds(body.repos) || !isIds(body.accounts))
           return contract("repos and accounts must be lists of ids");
-        return json(ReachOps.roles(context, body.repos, body.accounts));
+        const answer = ReachOps.roles(context, body.repos, body.accounts);
+        // A front's reach read sees only what its viewer may (repo's authorize sees all).
+        return json(
+          access.opened?.iss === "api"
+            ? ReachOps.rolesSeen(answer, TenantAuth.principalOf(access).id)
+            : answer,
+        );
       }
       case "POST /reach/teams/which": {
         const body = await readObject(request);
@@ -916,6 +955,7 @@ class TenantDomain extends DurableObject<Env> {
         const kind = oneOf(url, "kind", [
           "events",
           "repos",
+          "recent",
           "reviews",
           "search",
         ]);
@@ -933,8 +973,16 @@ class TenantDomain extends DurableObject<Env> {
               filter: reviews ? filter : null,
               state: reviews ? state : null,
               after: kind === "events" ? optionalSeq(url, "after") : null,
-              q: kind === "search" ? (url.searchParams.get("q") ?? "") : null,
+              q:
+                kind === "search"
+                  ? (optionalQuery(url) ?? "")
+                  : reviews
+                    ? optionalQuery(url)
+                    : null,
               reviewKind: reviews ? optionalKind(url, "reviewKind") : null,
+              repoId:
+                kind === "events" || reviews ? optionalId(url, "repoId") : null,
+              actorId: kind === "events" ? optionalId(url, "actorId") : null,
             },
             Date.now(),
           ),
@@ -949,6 +997,7 @@ class TenantDomain extends DurableObject<Env> {
               cursor: cursorParam(url),
               limit: limitParam(url, PAGE_LIMIT),
               actorId: optionalId(url, "actorId"),
+              repoId: optionalId(url, "repoId"),
             },
             Date.now(),
           ),
@@ -957,7 +1006,7 @@ class TenantDomain extends DurableObject<Env> {
         return json(FeedOps.head(context));
       case "GET /feed/agents":
         TenantAuth.requireOwner(access);
-        return json(FeedOps.agents(context));
+        return json(FeedOps.agents(context, agentIdsOf(url)));
       default:
         return notYet();
     }
