@@ -41,6 +41,8 @@ import { answerStranger } from "./rest/strangers.ts";
 import * as RunnerOps from "./runner/runner-ops.ts";
 import { postGraphql } from "./graphql/graphql-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
+import { Budget, budgeted } from "@githost/lib/subrequest-budget";
+import { apiMaxSubrequests } from "./routes.ts";
 
 /** An import's id (repo's imports.ts IMPORT_ID). */
 const IMPORT_ID =
@@ -833,6 +835,9 @@ async function handleApiRequest(
   env: Bindings,
 ): Promise<Response> {
   const url = new URL(request.url);
+  // Every call that leaves the Worker counts, and the one past the most any route declares throws
+  // instead of being made, in every mode (@githost/lib/subrequest-budget; main's enforced budget).
+  env = budgeted(env, new Budget(apiMaxSubrequests()));
   try {
     // A stranger's JSON leaves out what's about people (rest/strangers.ts), for every route.
     return withRateHeaders(

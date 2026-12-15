@@ -7070,9 +7070,10 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:613",
       check:
         "Every JSON API request, collab routes included, runs under an enforced subrequest budget in every mode (production too): past it the request throws instead of fanning out.",
-      system: null,
-      status: "missing",
-      how: "apps/api and apps/repo declare each route's subrequests in route tables (apps/repo/src/routes.ts:105 SUBREQUEST_CEILING 16) and tests check the declarations, but nothing counts or refuses at runtime in production (only apps/web/src/lib/budget.ts does); an undercounted path is caught only by Cloudflare's platform limit.",
+      system: "apps/api/src/service.ts:840",
+      anchor: "env = budgeted(env, new Budget(apiMaxSubrequests()));",
+      status: "same",
+      how: "Every api request, REST, GraphQL, collab and admin routes alike, runs on bindings that count each call leaving the Worker (@githost/lib/subrequest-budget): Durable Object and service calls, D1 statements and batches, and rate limiter calls. The call past the most any route declares (apiMaxSubrequests) throws instead of being made, in every mode, production included. mcp does the same (apps/mcp/src/service.ts:85, mcpMaxSubrequests), and web counts its own (apps/web/src/lib/budget.ts). Each route is also held to its own declared bound by routes.test.",
       owner: "plat-fetch",
     },
     {
@@ -7441,7 +7442,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:143",
       check:
         "The acceptance interface (POST /acceptance/agents, POST /acceptance/repos, GET /acceptance/repos/:name/log) answers 404 when ACCEPTANCE_TOKEN is unset and 401 unless the caller presents the admin credential.",
-      system: "apps/api/src/service.ts:92",
+      system: "apps/api/src/service.ts:97",
       anchor: "* @route /acceptance",
       status: "same",
       how: "",
@@ -7488,7 +7489,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:840",
+      system: "apps/api/src/service.ts:845",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
