@@ -15,7 +15,7 @@ import {
 } from "cf/config";
 import { readInstance, type Instance } from "../scripts/selfhost/instance.ts";
 import { RESOURCES } from "./all-resources.ts";
-import type { WorkerResources } from "./resources.ts";
+import { subrequestLimit, type WorkerResources } from "./resources.ts";
 import {
   edgesIn,
   serviceBinding,
@@ -219,9 +219,8 @@ export function workerConfig(
           triggers.scheduled({ schedule: c.schedule }),
         ),
       ],
-      // The most subrequests its routes and consumers declare (resources.ts `subrequests`).
-      limits:
-        own.subrequests !== undefined ? { subrequests: own.subrequests } : {},
+      // Its worst invocation's declared subrequests (resources.ts `subrequests`), plus the margin.
+      limits: { subrequests: subrequestLimit(own.subrequests) },
       ...(production
         ? {
             ...(host !== undefined

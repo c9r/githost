@@ -54,6 +54,7 @@ import {
 import { commandList, nativeHead } from "./framing.ts";
 import { packKey, readWhole, validPackKey } from "./packstore.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
+import { HEALTH_WAITS_MS } from "./routes.ts";
 
 /** Where the engine listens inside the container (Dockerfile: --listen 0.0.0.0:8080). */
 const PORT = 8080;
@@ -338,8 +339,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * POST /code/archive {commit, format, prefix, head?}: the Container builds the archive into R2
    * under `tmp/` (or names the one it built for this tree and prefix), and this streams it back,
    * with its length (the gateway's archive.ts). Its object gone (tmp/ expired), it is built once
-   * more (`force`). With `head`, only its size: no body. At most 2 Container calls and 3 R2 calls
-   * (a head each, and the get).
+   * more (`force`). With `head`, only its size: no body. At most 2 forwarded Container calls (each
+   * with its packs to forget, and a start: routes.ts FORWARD) and 3 R2 calls (a head each, and the
+   * get).
    */
   private async archive(
     v: Verified,
@@ -725,15 +727,16 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       });
       await c.setInactivityTimeout(engineIdleMs(this.env));
     }
-    // Ready when the engine answers /health.
-    for (let i = 0; i < 300; i++) {
+    // Ready when the engine answers /health: a fixed number of asks, further apart each time
+    // (routes.ts HEALTH_WAITS_MS), so the subrequests are bounded whatever the start takes.
+    for (const wait of HEALTH_WAITS_MS) {
       try {
         const r = await c.getTcpPort(PORT).fetch("http://engine/health");
         if (r.ok) return;
       } catch {
         // not listening yet
       }
-      await new Promise((r) => setTimeout(r, 100));
+      await new Promise((r) => setTimeout(r, wait));
     }
     throw new Error("EngineDomain: container did not become healthy");
   }
