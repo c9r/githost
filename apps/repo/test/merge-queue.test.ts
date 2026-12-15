@@ -18,6 +18,8 @@ import * as Protection from "../src/protection/protection.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import { parseEvent } from "../src/tenant/ingest/ingest-ops.ts";
+import type * as Reviews from "../src/tenant/reviews/reviews.ts";
 import {
   AGENT,
   OWNER,
@@ -195,6 +197,24 @@ function removalOf(
 }
 
 /** Run the queue's due build and land messages in order (what the drain would do), `rounds` times. */
+/**
+ * Pull `number`'s entry as the payer's Tenant last heard it (its latest review/upsert): what the
+ * Tenant's lists show of its queue entry and its merge.
+ */
+function lastSent(access: Repo.ContextAccess, number: number): Reviews.Entry {
+  let last: Reviews.Entry | undefined;
+  for (const row of access.context.sql
+    .exec<{ event: string }>("SELECT event FROM replication_out ORDER BY seq")
+    .toArray()) {
+    const e = parseEvent(JSON.parse(row.event));
+    if (e?.type === "review/upsert" && e.entry.number === number)
+      last = e.entry;
+  }
+  if (last === undefined)
+    throw new Error("no entry sent for #" + String(number));
+  return last;
+}
+
 async function drain(
   access: Repo.ContextAccess,
   path: Path.Path,
@@ -420,6 +440,63 @@ describe("merge queue: building and landing", () => {
     // Each group's ref was written, then dropped once it landed.
     expect(calls.refs.filter((r) => r.new !== null)).toHaveLength(2);
     expect(calls.refs.filter((r) => r.new === null)).toHaveLength(2);
+  });
+
+  it("sends the Tenant each pull's queue entry as each step changes how it shows, and none once it lands", async () => {
+    const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      const fake = fakePath(
+        [
+          { ok: true, oid: "3".repeat(40) },
+          { ok: true, oid: "4".repeat(40) },
+        ],
+        LANDS,
+        calls,
+      );
+      // A landing records the merge as MergePath's does, with its event.
+      const path: Path.Path = {
+        ...fake,
+        applyLand: (on, ask) => {
+          on.context.sql.exec(
+            "UPDATE refs SET oid = ? WHERE name = ?",
+            ask.groupHead,
+            "refs/heads/" + ask.base,
+          );
+          PullsOps.recordMerged(on, acting(OWNER, "admin"), ask.number, {
+            at: T0,
+            by: ask.enqueuer,
+            oid: ask.groupHead,
+            method: ask.method,
+          });
+          return "ok";
+        },
+      };
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
+      // The first group builds at once, with no event of its own.
+      const entered = [lastSent(access, a).queue, lastSent(access, b).queue];
+      await drain(access, path, 8);
+      return {
+        entered,
+        landed: [lastSent(access, a), lastSent(access, b)].map((e) => ({
+          queue: e.queue,
+          mergedAt: e.mergedAt,
+        })),
+      };
+    });
+    expect(out.entered.map((q) => [q?.base, q?.state, q?.enqueuedAt])).toEqual([
+      ["main", "building", T0],
+      ["main", "queued", T0],
+    ]);
+    expect(out.entered[0]?.seq).toBeLessThan(out.entered[1]?.seq ?? 0);
+    expect(out.landed).toEqual([
+      { queue: null, mergedAt: T0 },
+      { queue: null, mergedAt: T0 },
+    ]);
   });
 
   it("re-judges the enqueuer at landing: a refusal removes it with BRANCH_PROTECTIONS and turns auto-merge off", async () => {

@@ -1,8 +1,7 @@
 ---
 // Search across githost: repositories you can read, on repo's merged reads (lib/search/read.ts:
 // names matching the query's words, by cursor, until rest ranks them), and the issues and pull
-// requests that involve you, on repo's merged reviews (words in titles, bodies and comments; issue-search-body until
-// bodies and the rest of the qualifiers are searched). Code,
+// requests that involve you, on repo's merged reviews (words in titles, bodies and comments, and main's qualifiers). Code,
 // commits and issue text are searched per repository (/:owner/:repo/search): a query that looks like
 // code, or an old ?type=code link, says so and links to your repositories with the query carried
 // over. `?repo=` (the header's scope chip) goes straight to that repository's search.
@@ -17,7 +16,7 @@ import { SEARCH_LISTED, issueQuery, recentRepos, searchIssues, searchRepos } fro
 
 const KINDS: SearchKind[] = [
   { key: "repositories", label: "Repositories", icon: "repo", noun: ["repository", "repositories"], hint: gap("search-ranking", "Words match repository names."), placeholder: "atlas" },
-  { key: "issues", label: "Involving you", icon: "issue-opened", noun: ["issue or pull request", "issues and pull requests"], hint: `Issues and pull requests you or your agents opened, are assigned, were asked to review, or are mentioned in. ${gap("issue-search-body", "Words match titles, bodies and comments. Narrow with is:open, is:closed, is:pr, is:issue, author:@me.")}`, placeholder: gap("issue-search-body", "is:open is:pr") },
+  { key: "issues", label: "Involving you", icon: "issue-opened", noun: ["issue or pull request", "issues and pull requests"], hint: `Issues and pull requests you or your agents opened, are assigned, were asked to review, or are mentioned in. Words match titles, bodies and comments. Narrow with is:open, is:pr, author:, label:, review-requested:, created: and more.`, placeholder: "is:open is:pr" },
 ];
 const PER_PAGE = SEARCH_LISTED;
 const sp = Astro.url.searchParams;
@@ -70,7 +69,7 @@ if (moved === null && q.length > MAX_QUERY) {
 }
 const there = (kind: string) => recent.slice(0, 3).map((r) => ({ label: `in ${repoHandle(r.name)}`, href: repoSearchPath(r.name, q || undefined, kind) }));
 const scopeLinks = [...(type === "issues" ? [] : [{ label: "involving you", href: searchPath(q, "issues") }]), ...there("code")];
-const ignored = type === "issues" ? gap("issue-search-body", asIssues.ignored) : [];
+const ignored = type === "issues" ? asIssues.ignored : [];
 ---
 <Layout title={q ? `${q} · Search` : "Search"}>
   <PageHeader title="Search" description="Repositories you can read, and the issues and pull requests that involve you. Code and commits are searched on each repository's page." />

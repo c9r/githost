@@ -25,6 +25,9 @@ void test("words go to the titles; nothing typed searches nothing", () => {
     draft: undefined,
     comments: undefined,
     updated: undefined,
+    created: undefined,
+    closed: undefined,
+    mergedAt: undefined,
     ignored: [],
   });
   assert.equal(issueQuery("", involved).words, null);
@@ -154,4 +157,23 @@ void test("other qualifiers are searched without, as typed", () => {
   assert.deepEqual(q.ignored, ["milestone:v1"]);
   assert.equal(q.words, "quoted");
   assert.equal(q.filter, "involved");
+});
+
+void test("created:, closed: and merged: are date ranges, as updated: is", () => {
+  const q = issueQuery(
+    "created:>=2026-12-01 closed:2026-12-10 merged:<2026-12-02 is:merged",
+    involved,
+  );
+  const day = (d: string): number => Date.parse(d + "T00:00:00Z");
+  assert.deepEqual(q.created, { min: day("2026-12-01"), max: null });
+  assert.deepEqual(q.closed, {
+    min: day("2026-12-10"),
+    max: day("2026-12-11") - 1,
+  });
+  assert.deepEqual(q.mergedAt, { min: null, max: day("2026-12-02") - 1 });
+  // is:merged stays whether it merged; merged: when.
+  assert.equal(q.merged, true);
+  assert.deepEqual(issueQuery("created:soon", involved).ignored, [
+    "created:soon",
+  ]);
 });
