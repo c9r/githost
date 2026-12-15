@@ -190,9 +190,17 @@ function swap(context: Repo.Context, message: SwapMessage): void {
           PacksSql.insertGarbage(sql, x.key, "job refused", now);
       refuse(context, job.jobId, "the repository is being deleted", now);
     } else if (result.kind === "scan")
-      ReclaimOps.swapScan(sql, job, result.value, now);
+      ReclaimOps.swapScan(sql, context.entity.repoId, job, result.value, now);
     else if (result.kind === "rewrite") {
-      if (ReclaimOps.swapRewrite(sql, job, result.value, now))
+      if (
+        ReclaimOps.swapRewrite(
+          sql,
+          context.entity.repoId,
+          job,
+          result.value,
+          now,
+        )
+      )
         noteInsert(sql, now);
     } else swapRepack(context, job, result.value, now);
     // A reclaim that found this job running goes now.
