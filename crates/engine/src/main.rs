@@ -1688,6 +1688,21 @@ struct TipInfo {
     /// when not looked at (not a commit, or past WORKFLOW_TIPS), which dispatches as before.
     #[serde(skip_serializing_if = "Option::is_none")]
     workflows: Option<bool>,
+    /// A commit tip's subject (its message's first line, at most SUBJECT_CHARS characters): a push
+    /// to refs/for/* titles its pull request with it, so the title costs no other call. Absent when
+    /// the tip isn't a commit, its subject is empty, or past WORKFLOW_TIPS.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subject: Option<String>,
+}
+
+/// The longest subject a tip reports, in characters (main's commitSubjects cut).
+const SUBJECT_CHARS: usize = 200;
+
+/// The first line of a commit's message, cut to SUBJECT_CHARS; None when it's empty.
+fn subject_of(message: &[u8]) -> Option<String> {
+    let line = message.split(|b| *b == b'\n').next().unwrap_or_default();
+    let s: String = String::from_utf8_lossy(line).trim_end_matches('\r').chars().take(SUBJECT_CHARS).collect();
+    (!s.is_empty()).then_some(s)
 }
 
 /// Tips a push is checked for workflow files, at most (a few object reads each). A push emits
@@ -1910,6 +1925,10 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
                 Ok((o.kind, target))
             };
             let (kind, mut target) = find(&id, &mut buf)?;
+            // The commit's own bytes are in buf now: its subject is a decode away.
+            let subject = (kind == Kind::Commit && tips.len() < WORKFLOW_TIPS)
+                .then(|| gix::objs::CommitRef::from_bytes(&buf, id.kind()).ok().and_then(|c| subject_of(c.message)))
+                .flatten();
             let mut peeled = None;
             let mut commit = (kind == Kind::Commit).then_some(id);
             if kind == Kind::Tag {
@@ -1926,7 +1945,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             }
             // Unknown (absent) rather than wrong: an unreadable tree dispatches as before.
             let workflows = commit.filter(|_| tips.len() < WORKFLOW_TIPS).and_then(|c| has_workflows(db, &c).ok());
-            tips.push(TipInfo { oid: tip.clone(), kind: kind.to_string(), peeled, workflows });
+            tips.push(TipInfo { oid: tip.clone(), kind: kind.to_string(), peeled, workflows, subject });
         }
         // Which update carried each pack commit: a walk over the pack's own commits (carry.rs).
         if let Some(n) = new.as_ref().filter(|_| !r.updates.is_empty() && !commits.is_empty()) {
@@ -4153,5 +4172,21 @@ mod keepalive_tests {
             c.write_all(b"GET /health HTTP/1.1\r\nHost: e\r\n\r\n").unwrap();
             assert_eq!(response(&mut r), 200, "the request after a chunked body answered early");
         }
+    }
+}
+
+#[cfg(test)]
+mod subject_tests {
+    use super::{subject_of, SUBJECT_CHARS};
+
+    #[test]
+    fn a_subject_is_the_first_line_cut_to_its_length() {
+        assert_eq!(subject_of(b"Add the thing\n\nWhy it matters.\n").as_deref(), Some("Add the thing"));
+        assert_eq!(subject_of(b"Windows line\r\nmore").as_deref(), Some("Windows line"));
+        assert_eq!(subject_of(b"").as_deref(), None);
+        assert_eq!(subject_of(b"\nbody only").as_deref(), None);
+        let long = "\u{e9}".repeat(SUBJECT_CHARS + 5);
+        let cut = subject_of(long.as_bytes()).unwrap_or_default();
+        assert_eq!(cut.chars().count(), SUBJECT_CHARS);
     }
 }

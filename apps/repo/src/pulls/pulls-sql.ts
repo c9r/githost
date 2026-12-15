@@ -17,6 +17,7 @@ import migration0004 from "../../migrations/pulls/0004-thread-roots.sql";
 import migration0005 from "../../migrations/pulls/0005-reach.sql";
 import migration0006 from "../../migrations/pulls/0006-verdicts.sql";
 import migration0007 from "../../migrations/pulls/0007-thread-count.sql";
+import migration0008 from "../../migrations/pulls/0008-proposals.sql";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -32,6 +33,7 @@ const pullsMigrations: readonly Migration[] = [
   { aspect: "pulls", version: 5, name: "reach", sql: migration0005 },
   { aspect: "pulls", version: 6, name: "verdicts", sql: migration0006 },
   { aspect: "pulls", version: 7, name: "thread-count", sql: migration0007 },
+  { aspect: "pulls", version: 8, name: "proposals", sql: migration0008 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -65,6 +67,8 @@ type PullRow = {
   readonly changedFiles: number;
   readonly waitingOn: string;
   readonly version: number;
+  /** A proposal's topic (a refs/for push opened it; head_ref is ''); null for a branch's pull. */
+  readonly topic: string | null;
 };
 
 const PULL_COLUMNS =
@@ -73,7 +77,7 @@ const PULL_COLUMNS =
   "p.maintainer_can_modify AS maintainerCanModify, p.revision, p.decision, p.merged_at AS mergedAt, " +
   "p.merged_by_id AS mergedById, p.merged_by_owner_id AS mergedByOwnerId, p.merged_oid AS mergedOid, " +
   "p.merge_method AS mergeMethod, p.facts_head AS factsHead, p.mergeable, p.rebaseable, p.commits, " +
-  "p.additions, p.deletions, p.changed_files AS changedFiles, p.waiting_on AS waitingOn, p.version";
+  "p.additions, p.deletions, p.changed_files AS changedFiles, p.waiting_on AS waitingOn, p.version, p.topic";
 
 type ReviewRow = {
   readonly reviewId: number;
@@ -318,6 +322,8 @@ type PullInsert = {
   readonly waitingOn: Pulls.WaitingOn;
   /** The author's agent chain as it opened the pull ([] for a person). */
   readonly authorChain: readonly Repo.AccountId[];
+  /** A proposal's topic (its head ref is ''); null for a branch's pull. */
+  readonly topic: string | null;
 };
 
 function insertPull(sql: SqlStorage, pull: PullInsert): void {
@@ -335,8 +341,31 @@ function insertPull(sql: SqlStorage, pull: PullInsert): void {
       pull.maintainerCanModify ? 1 : 0,
       JSON.stringify(pull.waitingOn),
       JSON.stringify(pull.authorChain),
+      pull.topic,
     )
     .toArray();
+}
+
+/**
+ * The newest open proposal `authorId` made to `baseRef` with `topic`: the one a push to refs/for
+ * updates (main's propose). One indexed read.
+ */
+function selectOpenProposal(
+  sql: SqlStorage,
+  authorId: number,
+  baseRef: string,
+  topic: string,
+): number | undefined {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT p.number FROM pulls p JOIN issues i ON i.number = p.number " +
+        "WHERE p.base_ref = ? AND p.topic = ? AND i.author_id = ? AND i.state = 'open' " +
+        "AND p.merged_at IS NULL ORDER BY p.number DESC LIMIT 1",
+      baseRef,
+      topic,
+      authorId,
+    )
+    .toArray()[0]?.number;
 }
 
 /** The act that opened pull `number`; nobody's for no such pull. */
@@ -486,7 +515,8 @@ function fromPullRow(
     repoId,
     number: row.number,
     head: {
-      ref: row.headRef,
+      // A proposal has no branch: its head is named as fetch serves it (main's shape).
+      ref: row.topic === null ? row.headRef : Pulls.proposalRef(row.number),
       oid: row.headOid,
       repoId: row.headRepoId,
       goneAt: row.headGoneAt,
@@ -2002,6 +2032,7 @@ export {
   VERSIONS_TABLE,
   nextId,
   insertPull as insert,
+  selectOpenProposal,
   selectAct,
   updatePull as update,
   selectPullRow as selectRow,

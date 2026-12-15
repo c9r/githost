@@ -455,6 +455,9 @@ export function renderReceive(
         // line or drive the pusher's terminal.
         const messages = [
           ...(line.report.messages ?? []),
+          ...(line.report.links ?? []).map(
+            (l) => l.text + ": " + call.site + l.path,
+          ),
           ...(link === undefined
             ? []
             : [link.text + ": " + call.site + link.path]),
@@ -710,6 +713,15 @@ export function isReceiveLine(v: unknown): v is ReceiveLine {
         typeof r.link.text === "string" &&
         typeof r.link.path === "string" &&
         r.link.path.startsWith("/"))) &&
+    (r.links === undefined ||
+      (Array.isArray(r.links) &&
+        r.links.every(
+          (l) =>
+            isRecord(l) &&
+            typeof l.text === "string" &&
+            typeof l.path === "string" &&
+            l.path.startsWith("/"),
+        ))) &&
     (r.messages === undefined ||
       (Array.isArray(r.messages) &&
         r.messages.every((m) => typeof m === "string"))) &&

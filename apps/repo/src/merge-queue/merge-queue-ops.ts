@@ -21,7 +21,7 @@ import type * as Protection from "../protection/protection.ts";
 import * as PullsActor from "../pulls/pulls-actor.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
-import type * as Pulls from "../pulls/pulls.ts";
+import * as Pulls from "../pulls/pulls.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -614,7 +614,7 @@ function buildAsk(
     message:
       method === "squash"
         ? `${title} (#${String(e.number)})`
-        : `Merge pull request #${String(e.number)} from ${pull.headRef}\n\n${title}\n\nMerged by the merge queue into ${e.base}.`,
+        : `Merge pull request #${String(e.number)} from ${pull.topic === null ? pull.headRef : Pulls.proposalRef(e.number)}\n\n${title}\n\nMerged by the merge queue into ${e.base}.`,
     enqueuer: e.enqueuer,
   };
 }

@@ -121,6 +121,8 @@ export interface TipInfo {
   kind: string;
   peeled: string | null;
   workflows?: boolean | undefined;
+  /** A commit tip's subject (first line, ≤ 200 characters): a refs/for pull request's title. */
+  subject?: string | undefined;
 }
 
 /**
