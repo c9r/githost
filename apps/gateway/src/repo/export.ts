@@ -63,7 +63,7 @@ export const NOT_EXPORTED: Record<string, string> = {
     "a fork network's pack ledger: a restore is a repository of its own",
   forks: "a fork network's members: a restore is a repository of its own",
   ci_secrets:
-    "encrypted to this instance's key; re-enter secrets after a restore",
+    "stored under this instance's CI_SECRETS_KEYS and bound to this repository (ci/at-rest.ts): set secrets again after a restore",
   ci_caches: "CI caches: rebuilt by the next run",
   ci_dispatches: "CI work in flight: a restore must not start runs",
   ci_registrations: "CI work in flight",

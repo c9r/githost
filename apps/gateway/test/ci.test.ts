@@ -1616,3 +1616,136 @@ describe("check-run annotations", () => {
     ]);
   });
 });
+
+describe("CI secrets at rest", () => {
+  const raw = (stub: Awaited<ReturnType<typeof fresh>>) =>
+    runInDurableObject(stub, (_: Repo, state) => ({
+      rows: state.storage.sql
+        .exec<{ name: string; value: string }>(
+          "SELECT name, value FROM ci_secrets ORDER BY name",
+        )
+        .toArray(),
+      sk: state.storage.sql
+        .exec<{ v: string }>("SELECT v FROM ci_meta WHERE k = 'secrets_sk'")
+        .toArray()[0]?.v,
+    }));
+
+  it("keeps no secret, and no private key, readable in storage", async () => {
+    const { seal } = await import("../src/ci/sealed");
+    const stub = await fresh();
+    await stub.ci("putSecret", {
+      repo: "acceptance/x",
+      name: "PLAIN",
+      value: "hunter2",
+    });
+    // GitHub's way: sealed to the repository's public key.
+    const pk = (await stub.ci("publicKey", { repo: "acceptance/x" })) as {
+      key_id: string;
+      key: string;
+    };
+    const sealed = seal(
+      new TextEncoder().encode("swordfish"),
+      Uint8Array.from(atob(pk.key), (c) => c.charCodeAt(0)),
+    );
+    const put = await stub.ci("putSecret", {
+      repo: "acceptance/x",
+      name: "SEALED",
+      encrypted: btoa(String.fromCharCode(...sealed)),
+      keyId: pk.key_id,
+    });
+    expect(put).toEqual({ created: true });
+    const { rows, sk } = await raw(stub);
+    expect(rows.map((r) => r.name)).toEqual(["PLAIN", "SEALED"]);
+    for (const r of rows) {
+      expect(r.value).toMatch(/^v1\.t1\./);
+      expect(r.value).not.toContain("hunter2");
+      expect(r.value).not.toContain("swordfish");
+    }
+    expect(sk).toMatch(/^v1\.t1\./);
+  });
+
+  it("opens a value only for its repository and name; plain and older keys open stale", async () => {
+    const { atRest } = await import("../src/ci/at-rest");
+    const key = (kid: string, c: string) => ({ kid, key: btoa(c.repeat(32)) });
+    const k1 = { CI_SECRETS_KEYS: JSON.stringify([key("k1", "a")]) };
+    const at = (await atRest(k1, "r1"))!;
+    const stored = await at.seal("TOKEN", "s3cret");
+    expect(await at.open("TOKEN", stored)).toEqual({
+      text: "s3cret",
+      stale: false,
+    });
+    // Copied to another name, or another repository: it doesn't open.
+    expect(await at.open("OTHER", stored)).toBeUndefined();
+    expect(
+      await (await atRest(k1, "r2"))!.open("TOKEN", stored),
+    ).toBeUndefined();
+    // Stored before encryption: opens as is, to be sealed again.
+    expect(await at.open("TOKEN", "plain")).toEqual({
+      text: "plain",
+      stale: true,
+    });
+    // Rotated: a new key first, the old one kept, opens it, to be sealed again under the new.
+    const k2 = {
+      CI_SECRETS_KEYS: JSON.stringify([key("k2", "b"), key("k1", "a")]),
+    };
+    const rotated = (await atRest(k2, "r1"))!;
+    expect(await rotated.open("TOKEN", stored)).toEqual({
+      text: "s3cret",
+      stale: true,
+    });
+    expect(await rotated.seal("TOKEN", "s3cret")).toMatch(/^v1\.k2\./);
+    // The old key dropped: it no longer opens.
+    const only2 = { CI_SECRETS_KEYS: JSON.stringify([key("k2", "b")]) };
+    expect(
+      await (await atRest(only2, "r1"))!.open("TOKEN", stored),
+    ).toBeUndefined();
+    // No keys at all: nothing can be sealed.
+    expect(await atRest({ CI_SECRETS_KEYS: "" }, "r1")).toBeUndefined();
+  });
+
+  it("replaces a key pair whose private key doesn't open here (a restore's, from another repository)", async () => {
+    const { seal } = await import("../src/ci/sealed");
+    const stub = await fresh();
+    const pk = async () =>
+      (await stub.ci("publicKey", { repo: "acceptance/x" })) as {
+        key_id: string;
+        key: string;
+      };
+    const first = await pk();
+    expect((await pk()).key_id).toBe(first.key_id);
+    // What a restore brings: another repository's pair, its private key bound to that one.
+    await runInDurableObject(stub, (_: Repo, state) => {
+      state.storage.sql.exec(
+        "UPDATE ci_meta SET v = ? WHERE k = 'secrets_sk'",
+        "v1.t1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      );
+    });
+    const second = await pk();
+    expect(second.key_id).not.toBe(first.key_id);
+    const sealed = seal(
+      new TextEncoder().encode("swordfish"),
+      Uint8Array.from(atob(second.key), (c) => c.charCodeAt(0)),
+    );
+    expect(
+      await stub.ci("putSecret", {
+        repo: "acceptance/x",
+        name: "SEALED",
+        encrypted: btoa(String.fromCharCode(...sealed)),
+        keyId: second.key_id,
+      }),
+    ).toEqual({ created: true });
+  });
+
+  it("refuses to keep a secret without CI_SECRETS_KEYS", async () => {
+    const stub = await fresh();
+    const out = await runInDurableObject(stub, (_: Repo, state) =>
+      ciOp(state.storage, { ...env, CI_SECRETS_KEYS: "" }, "putSecret", {
+        repo: "acceptance/x",
+        name: "TOKEN",
+        value: "s3cret",
+      }),
+    );
+    expect(JSON.stringify(out)).toContain("CI_SECRETS_KEYS");
+    expect((await raw(stub)).rows).toEqual([]);
+  });
+});
