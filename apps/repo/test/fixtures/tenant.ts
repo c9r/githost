@@ -67,7 +67,10 @@ const TENANT_FIXTURES: readonly (
     caller: { kind: "service", iss: "auth", purpose: "construct", for: null },
     body: { tenantId: ACCOUNTS.person, kind: "User" },
     status: 409,
-    answer: { type: "constructed", message: "This tenant is already constructed." },
+    answer: {
+      type: "constructed",
+      message: "This tenant is already constructed.",
+    },
     match: ["type"],
   },
   {
@@ -163,7 +166,12 @@ const TENANT_FIXTURES: readonly (
       String(ACCOUNTS.member) +
       "&chain=",
     object: tenant("org"),
-    caller: { kind: "service", iss: "repo", purpose: "authorize", for: "member" },
+    caller: {
+      kind: "service",
+      iss: "repo",
+      purpose: "authorize",
+      for: "member",
+    },
     body: null,
     status: 200,
     answer: { role: "read", epoch: 1 },
@@ -180,7 +188,12 @@ const TENANT_FIXTURES: readonly (
       String(ACCOUNTS.stranger) +
       "&chain=",
     object: tenant("org"),
-    caller: { kind: "service", iss: "repo", purpose: "authorize", for: "stranger" },
+    caller: {
+      kind: "service",
+      iss: "repo",
+      purpose: "authorize",
+      for: "stranger",
+    },
     body: null,
     status: 200,
     answer: { role: null, epoch: 1 },
@@ -198,7 +211,12 @@ const TENANT_FIXTURES: readonly (
       "&chain=" +
       String(ACCOUNTS.member),
     object: tenant("org"),
-    caller: { kind: "service", iss: "repo", purpose: "authorize", for: "agent" },
+    caller: {
+      kind: "service",
+      iss: "repo",
+      purpose: "authorize",
+      for: "agent",
+    },
     body: null,
     status: 200,
     answer: { role: null, epoch: 1 },
@@ -252,7 +270,10 @@ const TENANT_FIXTURES: readonly (
     caller: { kind: "seal", as: "person" },
     body: null,
     status: 409,
-    answer: { type: "last-owner", message: "An organization keeps at least one owner." },
+    answer: {
+      type: "last-owner",
+      message: "An organization keeps at least one owner.",
+    },
     match: ["type"],
   },
   {
@@ -264,7 +285,10 @@ const TENANT_FIXTURES: readonly (
     caller: { kind: "seal", as: "person" },
     body: { role: "member" },
     status: 422,
-    answer: { type: "not-a-user", message: "Only people are members of an organization." },
+    answer: {
+      type: "not-a-user",
+      message: "Only people are members of an organization.",
+    },
     match: ["type"],
   },
   {
@@ -286,7 +310,12 @@ const TENANT_FIXTURES: readonly (
     path: "/reach/invitations",
     object: tenant("org"),
     caller: { kind: "seal", as: "person" },
-    body: { kind: "org", repoId: null, inviteeId: ACCOUNTS.stranger, role: "member" },
+    body: {
+      kind: "org",
+      repoId: null,
+      inviteeId: ACCOUNTS.stranger,
+      role: "member",
+    },
     status: 201,
     answer: {
       inviteId: 1,
@@ -309,7 +338,10 @@ const TENANT_FIXTURES: readonly (
     caller: { kind: "seal", as: "member" },
     body: null,
     status: 403,
-    answer: { type: "not-the-invitee", message: "This invitation is someone else's." },
+    answer: {
+      type: "not-the-invitee",
+      message: "This invitation is someone else's.",
+    },
     match: ["type"],
   },
   {
@@ -359,7 +391,12 @@ const TENANT_FIXTURES: readonly (
     path: "/usage/settle",
     object: tenant("person"),
     caller: { kind: "service", iss: "repo", purpose: "usage", for: null },
-    body: { repoId: REPOS.personRepo, id: "push-1", reservationId: "r1", bytes: 900_000 },
+    body: {
+      repoId: REPOS.personRepo,
+      id: "push-1",
+      reservationId: "r1",
+      bytes: 900_000,
+    },
     status: 204,
     answer: null,
     match: [],

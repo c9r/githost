@@ -28,7 +28,9 @@ function tenantObjectName(ref: TenantRef): string {
 const TENANT_KINDS: readonly TenantKind[] = ["User", "Organization"];
 
 function isTenantKind(v: unknown): v is TenantKind {
-  return typeof v === "string" && (TENANT_KINDS as readonly string[]).includes(v);
+  return (
+    typeof v === "string" && (TENANT_KINDS as readonly string[]).includes(v)
+  );
 }
 
 export type {
@@ -37,4 +39,8 @@ export type {
   TenantDef as Def,
   TenantVal as Val,
 };
-export { TENANT_KINDS as KINDS, isTenantKind as isKind, tenantObjectName as objectName };
+export {
+  TENANT_KINDS as KINDS,
+  isTenantKind as isKind,
+  tenantObjectName as objectName,
+};
