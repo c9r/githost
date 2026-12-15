@@ -120,6 +120,7 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/actions?workflow=1&status=failure", "CI"],
   ["/acceptance/atlas/actions/runs/11", "CI #4"],
   ["/acceptance/atlas/actions/runs/12", "CI #5"],
+  ["/acceptance/atlas/actions/runs/13", "CI #6"],
   ["/acceptance/atlas/actions/jobs/22", "test"],
   ["/settings/runners", "Runners"],
   ["/settings/runners/r1", "laptop"],
@@ -935,9 +936,18 @@ void describe("server rendering", () => {
       refused.headers.get("location") ?? "",
       /failed=the\+run\+has\+finished/,
     );
-    // Approving isn't served yet (ci-approve).
-    const approve = await post(11, "approve");
-    assert.match(approve.headers.get("location") ?? "", /failed=/);
+    // A fork's run waits for a writer: Approve and run, which starts it; only a held run approves.
+    const held = await (await get("/acceptance/atlas/actions/runs/13")).text();
+    assert.match(held, /not yet approved/);
+    assert.match(held, /Approve and run/);
+    assert.doesNotMatch(held, /Re-run all jobs/);
+    const approve = await post(13, "approve");
+    assert.match(approve.headers.get("location") ?? "", /done=Approved/);
+    const notHeld = await post(11, "approve");
+    assert.match(
+      notHeld.headers.get("location") ?? "",
+      /failed=the\+run\+isn%27t\+waiting/,
+    );
     // The job's stored log, step by step; a long one says where the page stops reading it.
     const job = await (await get("/acceptance/atlas/actions/jobs/22")).text();
     assert.match(job, /Run tests/);
