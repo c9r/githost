@@ -514,6 +514,90 @@ describe("merge queue: building and landing", () => {
     ]);
   });
 
+  it("starts CI on each group it builds, as its enqueuer and with no push event, and cancels it when the group goes", async () => {
+    const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+    const out = await withCollab(async (access) => {
+      const { sql } = access.context;
+      const dispatches = () =>
+        sql
+          .exec<{ state: string; actorId: number; body: string }>(
+            "SELECT state, actor_id AS actorId, body FROM ci_dispatches WHERE group_ref IS NOT NULL ORDER BY rowid",
+          )
+          .toArray()
+          .map((r) => {
+            const body: unknown = JSON.parse(r.body);
+            return { state: r.state, actorId: r.actorId, body };
+          });
+      world(access);
+      protect(access, config, ["ci/test"]);
+      passing(access, G1, G2);
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      const path = fakePath(
+        ["3", "4", "5"].map((c) => ({ ok: true, oid: c.repeat(40) })),
+        LANDS,
+        calls,
+      );
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
+      await drain(access, path);
+      const built = dispatches();
+      MergeQueueOps.remove(
+        access,
+        path,
+        a,
+        { code: "MANUAL", detail: null, by: acting(OWNER, "admin") },
+        T0,
+      );
+      const dropped = dispatches().map((d) => d.state);
+      await drain(access, path);
+      const rebuilt = dispatches();
+      // Its check passes: it lands, and what else its group started ends with it.
+      passing(access, "5".repeat(40));
+      MergeQueueOps.checksChanged(access, path, "5".repeat(40), T0);
+      await drain(access, path);
+      return {
+        a,
+        b,
+        built,
+        dropped,
+        rebuilt,
+        landed: dispatches().map((d) => d.state),
+        merged: PullsSql.selectRow(sql, b)?.mergedAt,
+        events: eventTypes(access),
+      };
+    });
+    const refA = MergeQueueOps.groupRefOf("main", out.a, G1);
+    const refB = MergeQueueOps.groupRefOf("main", out.b, G2);
+    const started = (ref: string, sha: string, baseSha: string) => [
+      {
+        state: "pending",
+        actorId: OWNER,
+        body: { event: "push", sha, ref },
+      },
+      {
+        state: "pending",
+        actorId: OWNER,
+        body: {
+          event: "merge_group",
+          sha,
+          ref,
+          mergeGroup: { baseRef: "refs/heads/main", baseSha },
+        },
+      },
+    ];
+    expect(out.built).toEqual([
+      ...started(refA, "3".repeat(40), A),
+      ...started(refB, "4".repeat(40), "3".repeat(40)),
+    ]);
+    // The one behind was built on the one that left, so both groups go and it's built again.
+    expect(out.dropped).toEqual(Array<string>(4).fill("cancelled"));
+    expect(out.rebuilt.slice(4)).toEqual(started(refB, "5".repeat(40), A));
+    expect(out.merged).toBe(T0);
+    expect(out.landed).toEqual(Array<string>(6).fill("cancelled"));
+    expect(out.events).not.toContain("refs.pushed");
+  });
+
   it("clears the Tenant's entry when a pull leaves the queue without merging, and leaves the one behind queued", async () => {
     const out = await withCollab((access) => {
       world(access);

@@ -1273,7 +1273,13 @@ function collabHandler(calls: CollabCall[]): Handler {
       };
     if (/^\/pulls\/\d+$/.test(url.pathname)) {
       if (method === "GET")
-        return { ...pull, autoMerge: null, queue: null, queueRequired: false };
+        return {
+          ...pull,
+          autoMerge: null,
+          queue: null,
+          queueEntry: null,
+          queueRequired: false,
+        };
       const patch = (body ?? {}) as Record<string, unknown>;
       return { ...pull, issue: { ...pull.issue, body: patch["body"] ?? "" } };
     }
@@ -1347,6 +1353,7 @@ function collabHandler(calls: CollabCall[]): Handler {
         head: "b".repeat(40),
         ref: "gh-readonly-queue/main/pr-5",
       },
+      checks: null,
     };
     if (method === "PUT" && /^\/pulls\/\d+\/queue$/.test(url.pathname))
       return entry;

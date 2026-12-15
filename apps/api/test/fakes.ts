@@ -2800,7 +2800,13 @@ function fakePulls(s: Sent): Answer | undefined {
   if (/^\/pulls\/\d+$/.test(path))
     return {
       status: 200,
-      body: { ...pull, autoMerge: null, queue: null, queueRequired: false },
+      body: {
+        ...pull,
+        autoMerge: null,
+        queue: null,
+        queueEntry: null,
+        queueRequired: false,
+      },
     };
   // The merge box: an unprotected base, nothing in the way.
   if (s.method === "GET" && /^\/pulls\/\d+\/merge$/.test(path))
@@ -2901,6 +2907,7 @@ function fakePulls(s: Sent): Answer | undefined {
     base: "refs/heads/main",
     position: 1,
     state: "QUEUED",
+    checks: null,
     enqueuer: person,
     jump: false,
     enqueuedAt: 0,
