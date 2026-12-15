@@ -137,6 +137,10 @@ async function decide(c: Case): Promise<Outcome> {
           role: async () => answer,
           reserve: async () => ({ ok: true, reservationId: "r" }),
           settle: async () => {},
+          deliver: async (_t, b) => ({
+            acked: b.events.at(-1)?.seq ?? 0,
+            refused: [],
+          }),
           unlist: async () => {},
         },
         directory: {
@@ -556,6 +560,10 @@ describe("can: path grants", () => {
             role: async () => answer,
             reserve: async () => ({ ok: true, reservationId: "r" }),
             settle: async () => {},
+            deliver: async (_t, b) => ({
+              acked: b.events.at(-1)?.seq ?? 0,
+              refused: [],
+            }),
             unlist: async () => {},
           },
           directory: {

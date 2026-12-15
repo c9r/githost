@@ -21,6 +21,8 @@ const MEMBER = 33;
 
 interface Fakes {
   readonly calls: string[];
+  /** Whether the Tenant takes deliveries; while false, each one fails as unreachable. */
+  readonly tenant: { up: boolean };
   readonly ports: Repo.Ports;
 }
 
@@ -28,8 +30,10 @@ function fakes(
   roles: ReadonlyMap<number, Reach.RoleAnswer["role"]> = new Map(),
 ): Fakes {
   const calls: string[] = [];
+  const tenant = { up: true };
   return {
     calls,
+    tenant,
     ports: {
       tenant: {
         role: async (_t, q) => {
@@ -47,6 +51,10 @@ function fakes(
         reserve: async () => ({ ok: true, reservationId: "res-1" }),
         settle: async (_t, s) => {
           calls.push(`settle ${s.id}`);
+        },
+        deliver: async (_t, b) => {
+          if (!tenant.up) throw new Error("tenant unreachable");
+          return { acked: b.events.at(-1)?.seq ?? 0, refused: [] };
         },
         unlist: async (_t, repoId) => {
           calls.push(`unlist ${String(repoId)}`);
@@ -220,6 +228,7 @@ describe("Repo shell", () => {
   it("deletes: 204 at once, not-found after, and the saga waits for the stream's ack", async () => {
     const f = fakes();
     const { stub, repoId } = await repo("private", f);
+    f.tenant.up = false;
     const del = await stub.fetch("https://repo/", {
       method: "DELETE",
       headers: await as(OWNER),
@@ -237,11 +246,17 @@ describe("Repo shell", () => {
     await runInDurableObject(
       stub,
       async (instance: RepoDomain, state: DurableObjectState) => {
-        state.storage.sql.exec(
-          "INSERT INTO repo_event_cursor (stream, acked) VALUES ('tenant', 1000000)",
-        );
-        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
-        await instance.alarm();
+        f.tenant.up = true;
+        // The delivery's retry and the saga's next look are both due; whichever runs first, the
+        // saga finishes within two drains.
+        for (let i = 0; i < 2; i += 1) {
+          state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+          await instance.alarm();
+          const left = state.storage.sql
+            .exec("SELECT name FROM sqlite_master WHERE name = 'repo'")
+            .toArray();
+          if (left.length === 0) break;
+        }
         expect(
           state.storage.sql
             .exec("SELECT name FROM sqlite_master WHERE name = 'repo'")
