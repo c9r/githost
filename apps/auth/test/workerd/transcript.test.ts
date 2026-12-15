@@ -3,17 +3,26 @@
 // holding `from` at a time; a pruned session's transcript and an expired one are let go, their R2
 // objects deleted a grace later; and each route's calls counted against its row in routes.ts.
 import type { R2Bucket } from "@cloudflare/workers-types";
-import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
-import { env, runInDurableObject } from "cloudflare:test";
+import {
+  getAuthClaims,
+  importIssuerKeys,
+  type OpenedClaims,
+} from "@githost/lib/claims";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import type { Env } from "../../src/cloudflare.ts";
 import type { Caller } from "../../src/route-guard.ts";
-import { ACCOUNT_ROUTES } from "../../src/routes.ts";
+import { ACCOUNT_ROUTES, maxSubrequests } from "../../src/routes.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
 import * as Session from "../../src/session/session.ts";
 import * as Transcript from "../../src/transcript/transcript.ts";
+import * as TranscriptActor from "../../src/transcript/transcript-actor.ts";
 import * as TranscriptDomain from "../../src/transcript/transcript-domain.ts";
 import * as TranscriptOps from "../../src/transcript/transcript-ops.ts";
 import * as TranscriptSql from "../../src/transcript/transcript-sql.ts";
@@ -410,6 +419,93 @@ describe("retention", () => {
   });
 });
 
+describe("retention of a large transcript", () => {
+  it("moves its parts' keys a page a pass, the next pass due at once, until it's gone", async () => {
+    await world();
+    await emptyBucket();
+    const PARTS = 2 * Transcript.MOVE_PER_PASS + 500;
+    const ended = Date.now() - Transcript.TRANSCRIPT_DAYS * Transcript.DAY_MS;
+    await inAgent((c) => {
+      c.sql
+        .exec(
+          "INSERT INTO Transcript (accountId, session, bytes, keptFrom, parts, finalAt, keepDays) " +
+            "VALUES (?, 's1', ?, 0, ?, NULL, NULL) RETURNING session",
+          AGENT,
+          PARTS * 10,
+          PARTS,
+        )
+        .toArray();
+      c.sql
+        .exec(
+          "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?) " +
+            "INSERT INTO TranscriptPart (accountId, session, start, length, objectKey) " +
+            "SELECT ?, 's1', i * 10, 10, 'transcripts/" +
+            String(AGENT) +
+            "/s1/' || i FROM n RETURNING start",
+          PARTS - 1,
+          AGENT,
+        )
+        .toArray();
+      c.storage.transactionSync(() => {
+        SessionSql.move(c.sql, { accountId: AGENT, id: "s1" }, "ended", ended, {
+          why: "stopped",
+        });
+        TranscriptOps.scheduleAfterChange(c);
+      });
+    });
+    const counts = (
+      c: Account.Context,
+    ): { parts: number; gone: number; row: Transcript.Val | undefined } => ({
+      parts: c.sql
+        .exec<{ n: number }>("SELECT count(*) AS n FROM TranscriptPart")
+        .one().n,
+      gone: c.sql
+        .exec<{ n: number }>("SELECT count(*) AS n FROM TranscriptGone")
+        .one().n,
+      row: TranscriptSql.select(c.sql, { accountId: AGENT, session: "s1" }),
+    });
+    const now = Date.now();
+    const seen: { parts: number; gone: number }[] = [];
+    for (let pass = 0; pass < 10; pass++) {
+      const done = await inAgent(async (c) => {
+        const mark = TranscriptSql.selectRetention(c.sql, AGENT);
+        if (mark === undefined || mark.dueAt > now) return true;
+        await TranscriptOps.retain(c, mark.generation, now);
+        const after = counts(c);
+        seen.push({ parts: after.parts, gone: after.gone });
+        if (after.row !== undefined) {
+          // What's left is still a transcript, kept from past what went.
+          expect(after.row.parts).toBe(after.parts);
+          expect(after.row.keptFrom).toBe((PARTS - after.parts) * 10);
+        }
+        return false;
+      });
+      if (done) break;
+    }
+    expect(seen).toEqual([
+      { parts: PARTS - 1000, gone: 1000 },
+      { parts: PARTS - 2000, gone: 2000 },
+      { parts: 0, gone: PARTS },
+    ]);
+    // The keys go from R2 a grace later, GONE_PER_PASS a pass.
+    const later = now + Transcript.GONE_GRACE_MS;
+    const gone: number[] = [];
+    for (let pass = 0; pass < 10; pass++) {
+      const done = await inAgent(async (c) => {
+        const mark = TranscriptSql.selectRetention(c.sql, AGENT);
+        if (mark === undefined) return true;
+        expect(mark.dueAt).toBeLessThanOrEqual(later);
+        await TranscriptOps.retain(c, mark.generation, later);
+        gone.push(counts(c).gone);
+        return false;
+      });
+      if (done) break;
+    }
+    expect(gone).toEqual([PARTS - 1000, PARTS - 2000, 0]);
+    expect(await inAgent((c) => counts(c).row)).toBeUndefined();
+  });
+});
+
 /** An ended session in the record. */
 function seedEnded(context: Account.Context, id: string, at: number): void {
   seedSession(context, id, at);
@@ -521,3 +617,319 @@ describe("each route's calls, within its row", () => {
     }
   });
 });
+
+// ---- Merging small parts.
+
+/** The whole transcript as a reader pages it, from its first kept byte. */
+async function readAll(): Promise<string> {
+  let text = "";
+  let from: number | null = 0;
+  while (from !== null) {
+    const page = await read(from);
+    expect(page.status).toBe(200);
+    const body = page.body;
+    const got: unknown =
+      typeof body === "object" && body !== null
+        ? Reflect.get(body, "text")
+        : undefined;
+    const next: unknown =
+      typeof body === "object" && body !== null
+        ? Reflect.get(body, "next")
+        : undefined;
+    if (typeof got !== "string") throw new Error(JSON.stringify(body));
+    text += got;
+    from = typeof next === "number" ? next : null;
+  }
+  return text;
+}
+
+/** s1's transcript row (its parts) and its queued merges. */
+async function mergeState(): Promise<{
+  parts: number;
+  rows: number;
+  queued: number;
+  marked: boolean;
+}> {
+  return await inAgent((c) => ({
+    parts:
+      TranscriptSql.select(c.sql, { accountId: AGENT, session: "s1" })?.parts ??
+      0,
+    rows: c.sql
+      .exec<{ n: number }>(
+        "SELECT count(*) AS n FROM TranscriptPart WHERE session = 's1'",
+      )
+      .one().n,
+    queued: c.sql
+      .exec<{ n: number }>(
+        "SELECT count(*) AS n FROM actor_queue WHERE type = 'transcript/merge'",
+      )
+      .one().n,
+    marked:
+      c.sql.exec("SELECT accountId FROM TranscriptMerge").toArray().length > 0,
+  }));
+}
+
+/** A line of its own, `n` in it, `pad` long or so. */
+const lineOf = (n: number, pad = 0): string =>
+  JSON.stringify({ type: "assistant", n, text: "x".repeat(pad) }) + "\n";
+
+/** Append lines from `at` through the route, one part each: the text appended. */
+async function appendLines(
+  at: number,
+  lines: readonly string[],
+): Promise<string> {
+  let start = at;
+  for (const line of lines) {
+    const answer = await append(start, line);
+    expect(answer).toEqual({ bytes: start + line.length, final: false });
+    start += line.length;
+  }
+  return lines.join("");
+}
+
+/** Run the agent's alarm until no merge is queued: how many alarms it took. */
+async function drainMerges(): Promise<number> {
+  let alarms = 0;
+  while ((await mergeState()).queued > 0) {
+    await runDurableObjectAlarm(
+      env.AccountDomain.getByName(Account.objectName({ accountId: AGENT })),
+    );
+    alarms++;
+    if (alarms > 100) throw new Error("merging never settles");
+  }
+  return alarms;
+}
+
+describe("merging small parts", () => {
+  it("folds a run of small parts in passes, a reader's bytes unchanged, MERGE_COST R2 calls each", async () => {
+    await world();
+    await emptyBucket();
+    expect(Transcript.MERGE_COST).toBeLessThanOrEqual(maxSubrequests());
+    expect(TranscriptActor.policies["transcript/merge"].cost).toBe(
+      Transcript.MERGE_COST,
+    );
+    const lines = Array.from({ length: 40 }, (_, i) => lineOf(i));
+    const text = await appendLines(0, lines);
+    expect(await readAll()).toBe(text);
+    // The run reached MERGE_AT at the 16th: one merge queued, under its mark.
+    expect(await mergeState()).toMatchObject({
+      parts: 40,
+      rows: 40,
+      queued: 1,
+      marked: true,
+    });
+    // One merge, its calls counted: MERGE_PARTS gets and a put.
+    const calls = await counted(await r1(), (a) =>
+      TranscriptOps.mergeParts(a.context),
+    );
+    expect(calls).toEqual([
+      ...Array.from({ length: Transcript.MERGE_PARTS }, () => "get"),
+      "put",
+    ]);
+    expect(calls.length).toBeLessThanOrEqual(Transcript.MERGE_COST);
+    expect((await mergeState()).parts).toBe(40 - (Transcript.MERGE_PARTS - 1));
+    expect(await readAll()).toBe(text);
+    // The rest by the alarm, each within its budget, until the run is under MERGE_AT.
+    await drainMerges();
+    const after = await mergeState();
+    expect(after).toMatchObject({ queued: 0, marked: false });
+    expect(after.parts).toBe(after.rows);
+    expect(after.parts).toBeLessThan(Transcript.MERGE_AT);
+    expect(await readAll()).toBe(text);
+    // Every byte at the same offset: read from inside what was merged.
+    const at = lines[0]?.length ?? 0;
+    const page = await read(at + 3);
+    const next: unknown =
+      typeof page.body === "object" && page.body !== null
+        ? Reflect.get(page.body, "next")
+        : undefined;
+    expect(page.body).toMatchObject({
+      from: at + 3,
+      text: text.slice(at + 3, typeof next === "number" ? next : undefined),
+    });
+    // The merged parts' objects outlive the grace, then go with retention.
+    const kept = await objects();
+    expect(kept.length).toBeGreaterThan(after.parts);
+    await inAgent(async (c) => {
+      for (let pass = 0; pass < 5; pass++) {
+        const mark = TranscriptSql.selectRetention(c.sql, AGENT);
+        if (mark === undefined) break;
+        await TranscriptOps.retain(
+          c,
+          mark.generation,
+          Date.now() + Transcript.GONE_GRACE_MS,
+        );
+      }
+    });
+    expect(await objects()).toHaveLength(after.parts);
+    expect(await readAll()).toBe(text);
+  });
+
+  it("keeps a session appending for long within a bounded count of parts, leaving large parts be", async () => {
+    await world();
+    await emptyBucket();
+    let text = "";
+    let most = 0;
+    for (let round = 0; round < 12; round++) {
+      // A large part now and then ends the run; it's never merged.
+      const lines =
+        round === 5
+          ? [lineOf(round * 100, Transcript.SMALL)]
+          : Array.from({ length: 10 }, (_, i) => lineOf(round * 100 + i));
+      text += await appendLines(text.length, lines);
+      await drainMerges();
+      most = Math.max(most, (await mergeState()).parts);
+    }
+    expect(text.length).toBeGreaterThan(Transcript.SMALL);
+    // 111 appends: never more than the large one, one small part it cut off, and a run under
+    // MERGE_AT.
+    expect(most).toBeLessThanOrEqual(Transcript.MERGE_AT + 1);
+    expect(await readAll()).toBe(text);
+    const large = await inAgent(
+      (c) =>
+        c.sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM TranscriptPart WHERE length >= ?",
+            Transcript.SMALL,
+          )
+          .one().n,
+    );
+    expect(large).toBe(1);
+  });
+
+  it("loses no append made during a merge, and a reader mid-merge reads the same bytes", async () => {
+    await world();
+    await emptyBucket();
+    const lines = Array.from({ length: Transcript.MERGE_AT }, (_, i) =>
+      lineOf(i),
+    );
+    const text = await appendLines(0, lines);
+    const late = lineOf(99);
+    const bearer = await r1();
+    const caller: Caller = {
+      kind: "claims",
+      opened: await openSeal(bearer),
+    };
+    const reader = await inAgent(async (context) => {
+      let during: Session.TranscriptPage | undefined;
+      let oldKey = "";
+      // While the merged object is being put: a reader finds the old first part, and an append lands.
+      const bucket = new Proxy(context.env.transcripts, {
+        get(target, prop): unknown {
+          const value: unknown = Reflect.get(target, prop);
+          if (typeof value !== "function") return value;
+          if (prop !== "put")
+            return (...args: unknown[]): unknown =>
+              Reflect.apply(value, target, args);
+          return async (...args: unknown[]): Promise<unknown> => {
+            const put: unknown = await Reflect.apply(value, target, args);
+            if (oldKey === "") {
+              oldKey =
+                TranscriptSql.selectPartAt(
+                  context.sql,
+                  { accountId: AGENT, session: "s1" },
+                  0,
+                )?.objectKey ?? "";
+              during = await TranscriptOps.readTranscript(
+                {
+                  context,
+                  caller: {
+                    kind: "claims",
+                    opened: await openSeal(
+                      await principalSeal("person", "session"),
+                    ),
+                  },
+                  rid: "test",
+                },
+                "s1",
+                new URLSearchParams("from=0"),
+              );
+              const appended = await TranscriptOps.appendTranscript(
+                { context, caller, rid: "test" },
+                "s1",
+                new URLSearchParams("start=" + String(text.length)),
+                new TextEncoder().encode(late).buffer,
+                Date.now(),
+              );
+              expect(appended).toEqual({
+                bytes: text.length + late.length,
+                final: false,
+              });
+            }
+            return put;
+          };
+        },
+      });
+      await TranscriptOps.mergeParts({
+        ...context,
+        env: { ...context.env, transcripts: bucket },
+      });
+      // The reader that found the old part still reads it after the swap.
+      const old = await env.transcripts.get(oldKey);
+      return { during, old: old === null ? null : await old.text() };
+    });
+    expect(reader.during).toMatchObject({ from: 0, text: lines[0] });
+    expect(reader.old).toBe(lines[0]);
+    // The append landed after the merged parts, and nothing was lost.
+    expect(await readAll()).toBe(text + late);
+    expect((await mergeState()).parts).toBe(
+      Transcript.MERGE_AT + 1 - (Transcript.MERGE_PARTS - 1),
+    );
+  });
+
+  it("refuses an append past MAX_PARTS until merging frees some, and queues the merge again", async () => {
+    await world();
+    await emptyBucket();
+    const text = await appendLines(
+      0,
+      Array.from({ length: Transcript.MERGE_AT }, (_, i) => lineOf(i)),
+    );
+    // Its merge message was dropped, and the transcript is at the cap.
+    await inAgent((c) => {
+      c.sql
+        .exec(
+          "DELETE FROM actor_queue WHERE type = 'transcript/merge' RETURNING messageId",
+        )
+        .toArray();
+      TranscriptSql.clearMerge(c.sql, AGENT);
+      c.sql
+        .exec(
+          "UPDATE Transcript SET parts = ? WHERE session = 's1' RETURNING session",
+          Transcript.MAX_PARTS,
+        )
+        .toArray();
+    });
+    const before = await objects();
+    const extra = lineOf(500);
+    expect(await append(text.length, extra)).toEqual({ refused: "too-big" });
+    // Refused before its bytes went anywhere, and the merge is queued again.
+    expect(await objects()).toEqual(before);
+    expect(await mergeState()).toMatchObject({
+      parts: Transcript.MAX_PARTS,
+      queued: 1,
+      marked: true,
+    });
+    await drainMerges();
+    expect(await append(text.length, extra)).toEqual({
+      bytes: text.length + extra.length,
+      final: false,
+    });
+    expect(await readAll()).toBe(text + extra);
+  });
+});
+
+/** A bearer's seal, opened as the edge opens it. */
+async function openSeal(bearer: string): Promise<OpenedClaims> {
+  const keys = await importIssuerKeys(
+    env.PRINCIPAL_PUBLIC_KEYS,
+    env.SERVICE_PUBLIC_KEYS,
+  );
+  const opened = await getAuthClaims(
+    new Request("https://x/", {
+      headers: { Authorization: "Bearer " + bearer },
+    }),
+    { keys, self: "auth" },
+  );
+  if (opened === undefined) throw new Error("the seal didn't open");
+  return opened;
+}

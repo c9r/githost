@@ -10,7 +10,6 @@
 import type { ExportedHandler, WorkerLoader } from "@cloudflare/workers-types";
 import {
   HOOK_LIMITS,
-  HOOKS_OFF,
   HOOKS_WALL_MS,
   ROUTES,
   type HooksAnswer,
@@ -119,15 +118,6 @@ export async function handle(req: Request, env: HooksEnv): Promise<Response> {
   const b = bundleOf(body);
   if (typeof b === "string") return json({ message: b }, 400);
   const loader = env.HookLoader;
-  if (loader === undefined) {
-    const off: HooksAnswer = {
-      ran: false,
-      why: "off",
-      message: HOOKS_OFF,
-      ms: 0,
-    };
-    return json(off);
-  }
   // The runtime checks its input's shape itself, and repo checks what comes back: passed as given.
   const input = isObject(body) ? body.input : undefined;
   return json(await call(loader, b, path, input));

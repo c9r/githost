@@ -106,6 +106,22 @@ function selectBase(sql: SqlStorage, base: string): MergeQueue.Entry[] {
   return entriesOf(sql, rows);
 }
 
+/** The bases with a queue after `after`, by name (merge_queue_order): a protection change's page. */
+function selectBasesAfter(
+  sql: SqlStorage,
+  after: string,
+  limit: number,
+): string[] {
+  return sql
+    .exec<{ base: string }>(
+      "SELECT DISTINCT base FROM merge_queue_entries WHERE base > ? ORDER BY base LIMIT ?",
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.base);
+}
+
 /** The entries whose built group is at `oid` and not yet landing: what a check there settles. */
 function selectGroupsAt(sql: SqlStorage, oid: Repo.Oid): MergeQueue.Entry[] {
   const rows = sql
@@ -341,6 +357,7 @@ export {
   MAX_ENTRIES,
   selectEntry,
   selectBase,
+  selectBasesAfter,
   selectGroupsAt,
   countBase,
   nextSeq,

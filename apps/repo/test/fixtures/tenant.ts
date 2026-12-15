@@ -246,6 +246,18 @@ const TENANT_FIXTURES = {
     answer: { events: [], cursor: null },
     match: ["events", "cursor"],
   } satisfies Fixture<null, Feed.EventsAnswer>,
+  aMemberAsksWhoCanBeAssigned: {
+    name: "a member asks who the org's repository can be assigned to: ids, for the directory to name",
+    method: "GET",
+    route: "/reach/assignable",
+    path: "/reach/assignable?repoId=" + String(REPOS.orgRepo),
+    object: tenant("org"),
+    caller: { kind: "seal", as: "member" },
+    body: null,
+    status: 200,
+    answer: { ids: [ACCOUNTS.person, ACCOUNTS.member], more: false },
+    match: ["ids", "more"],
+  } satisfies Fixture<null, Reach.AssignableAnswer>,
   aMemberPullsTheOrgsRepositories: {
     name: "the merge pulls a member's page of the org's repositories, with their signature",
     method: "GET",

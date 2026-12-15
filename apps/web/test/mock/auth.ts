@@ -2,7 +2,8 @@
 // page makes of auth, answered from auth's own fixtures. Its types are stripped before Miniflare
 // loads it, so it imports nothing but the runtime; the fixed answers come in as text bindings
 // (ui.test builds them from @githost/auth/fixtures/credential): VERIFIED for verify, SIGN_IN for the
-// sign-in info, and TOKEN, the one personal token POST /sessions takes, opening OPENED. The
+// sign-in info, TOKEN, the one personal token POST /sessions takes, opening OPENED, and ACCOUNT,
+// ada's Account as she reads it herself (GET /; PATCH / answers it changed, bounded as auth). The
 // Account is a plain class, as the runtime takes a Durable Object: (state, env), and a fetch.
 
 interface Env {
@@ -10,6 +11,7 @@ interface Env {
   readonly SIGN_IN: string;
   readonly TOKEN: string;
   readonly OPENED: string;
+  readonly ACCOUNT: string;
 }
 
 const json = (body: string): Response =>
@@ -22,10 +24,26 @@ export class AccountDomain {
   constructor(_state: unknown, env: Env) {
     this.env = env;
   }
-  fetch(request: Request): Response {
+  async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (request.method === "POST" && path === "/verify")
       return json(this.env.VERIFIED);
+    if (request.method === "GET" && path === "/") return json(this.env.ACCOUNT);
+    if (request.method === "PATCH" && path === "/") {
+      // auth's bounds on a profile change (account.ts MAX_BIO), refused as auth refuses them.
+      const change = (await request.json()) as { name?: string; bio?: string };
+      if (change.bio !== undefined && change.bio.length > 160)
+        return new Response(
+          JSON.stringify({
+            type: "invalid",
+            message: "bio: a string of at most 160",
+          }),
+          { status: 422, headers: { "content-type": "application/json" } },
+        );
+      return json(
+        JSON.stringify({ ...JSON.parse(this.env.ACCOUNT), ...change }),
+      );
+    }
     if (request.method === "POST" && path === "/sessions")
       return request.headers.get("authorization") === `Bearer ${this.env.TOKEN}`
         ? json(this.env.OPENED)

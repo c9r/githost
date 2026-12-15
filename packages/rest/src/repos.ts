@@ -3,7 +3,12 @@
 // object answers the repository and the caller's permission, and its not-found covers one the
 // caller may not read, so rest never decides visibility.
 
-import { repoByName } from "@githost/directory/read";
+import {
+  repoByName,
+  reposByIds,
+  type DirectoryRepo,
+} from "@githost/directory/read";
+import type { View as RepoView } from "@githost/repo/repo";
 import { repoShape } from "@githost/github-shapes/repos";
 import type { Deps } from "./deps.ts";
 import { cloneUrl, notFound } from "./names.ts";
@@ -11,6 +16,7 @@ import { cloneUrl, notFound } from "./names.ts";
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
   getRepo: 2,
+  getRepoById: 2,
 } as const;
 
 /** The repository, and the version api derives its ETag from. */
@@ -53,6 +59,11 @@ export async function getRepo(
       fullName: d.owner + "/" + d.name,
       url: deps.origin + "/api/v3/repositories/" + String(d.id),
     };
+  return found(deps, d, view);
+}
+
+/** The repository as GitHub shapes it, from its directory row and the Repo's answer. */
+function found(deps: Deps, d: DirectoryRepo, view: RepoView): RepoFound {
   return {
     redirected: false,
     repository: repoShape(
@@ -67,4 +78,14 @@ export async function getRepo(
     ),
     version: view.repo.version,
   };
+}
+
+/**
+ * `GET /repositories/:id`, where a moved repository's 301 points. Calls: directory reposByIds,
+ * then the Repo's GET / (2); its not-found covers one the caller can't read.
+ */
+export async function getRepoById(deps: Deps, id: number): Promise<RepoFound> {
+  const d = (await reposByIds(deps.directory, [id])).get(id);
+  if (d === undefined) throw notFound();
+  return found(deps, d, await deps.repo.get({ repoId: d.id }));
 }

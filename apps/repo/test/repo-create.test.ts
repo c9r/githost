@@ -67,6 +67,7 @@ function fakeTenant(): FakeTenant {
       }),
       unlist: async () => {},
       teamIds: async () => [],
+      expandTeams: async () => [],
     },
   };
   return t;
