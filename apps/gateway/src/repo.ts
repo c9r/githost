@@ -7548,6 +7548,43 @@ export class Repo extends CountedDurableObject<Env> {
     return { refs, total, truncated: seen > REF_SCAN };
   }
 
+  /**
+   * The tips a web branch or tag list hands the engine, in one read: up to REF_SORT refs, all of
+   * them, for it to sort by latest commit and page; past REF_SORT, the page's refs by name (tags
+   * newest name first). With the true total, and the state the engine call needs (HEAD, its
+   * ref, the packs: stateFor([null])), so the list is one Repo call.
+   */
+  listTips(o: {
+    prefix: "refs/heads/" | "refs/tags/";
+    page: number;
+    perPage: number;
+  }): {
+    refs: RefRow[];
+    total: number;
+    order: "committed" | "name";
+    state: ReturnType<Repo["stateFor"]>;
+  } {
+    const state = this.stateFor([null]);
+    const desc = o.prefix === "refs/tags/";
+    const all = this.refsUnder({
+      prefix: o.prefix,
+      limit: REF_SORT + 1,
+      offset: 0,
+      desc,
+      only: null,
+    });
+    if (all.total <= REF_SORT)
+      return { refs: all.refs, total: all.total, order: "committed", state };
+    const one = this.refsUnder({
+      prefix: o.prefix,
+      limit: o.perPage,
+      offset: (o.page - 1) * o.perPage,
+      desc,
+      only: null,
+    });
+    return { refs: one.refs, total: one.total, order: "name", state };
+  }
+
   /** Refs under `prefix`, by name (descending by default), one page (tags lists). */
   refsPage(
     prefix: string,
