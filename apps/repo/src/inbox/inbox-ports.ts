@@ -4,6 +4,7 @@
 import type { Env } from "../cloudflare.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { mintRepoSeal } from "../repo/mint.ts";
+import { noGrant } from "../tenant/reach/reach-grant.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as Tenant from "../tenant/tenant.ts";
 import { objectName } from "../tenant/tenant.ts";
@@ -40,14 +41,15 @@ function inboxPortsFromEnv(env: Env): Ctx.Ports {
         const home: Tenant.Ref = { tenantId: homeId };
         try {
           return (
-            await TenantClient.grantVersion(
+            await TenantClient.grant(
               await tenantAccess(env, home, accountId),
               home,
               accountId,
             )
           ).version;
         } catch (error) {
-          if (error instanceof HttpError && error.status === 404) return 0;
+          // No grant at the agent's home: refused, never read as unrestricted (fail closed).
+          if (error instanceof HttpError && error.status === 404) noGrant();
           throw error;
         }
       },

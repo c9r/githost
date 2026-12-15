@@ -40,6 +40,7 @@ function fakes(
             refs: [],
             paths: [],
             grantVersion: null,
+            grant: null,
             teams: [],
           };
         },

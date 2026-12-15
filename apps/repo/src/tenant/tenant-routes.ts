@@ -100,7 +100,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["repo"], "authorize")],
     subrequests: 1,
     summary:
-      "{role, epoch} for ?repoId=&accountId=&chain= (≤8 ids): the lowest role over the principal and each link, with an agent's grant version (one read at its home Tenant, &homeId=, when that isn't this one). 400 chain-too-long.",
+      "{role, epoch} for ?repoId=&accountId=&chain= (≤8 ids): the lowest role over the principal and each link, with an agent's grant and its version (one read at its home Tenant, &homeId=, when that isn't this one). 400 chain-too-long; 403 no-grant for an agent whose home holds none.",
   },
   {
     aspect: "reach",
@@ -109,7 +109,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["repo"], "authorize")],
     subrequests: 0,
     summary:
-      "An agent homed here: its latest grant version, so a Domain acting for it refuses an older seal (401 grant-stale). 404 for any other account.",
+      "An agent homed here: its grant and the grant's version, so a Domain acting for it refuses an older seal (401 grant-stale) and applies the grant. 404 for any other account, and for an agent whose grant hasn't arrived (the caller refuses it: fail closed).",
   },
   {
     aspect: "reach",

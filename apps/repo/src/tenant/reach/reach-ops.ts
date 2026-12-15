@@ -8,10 +8,12 @@ import * as DirectorySql from "../directory/directory-sql.ts";
 import * as TenantAuth from "../tenant-auth.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
+import { storedGrant } from "./reach-grant.ts";
 import * as ReachSql from "./reach-sql.ts";
 import {
   MAX_CHAIN,
   MAX_WHICH,
+  type GrantAnswer,
   type GrantScope,
   type Invitation,
   type InvitationCreate,
@@ -83,16 +85,20 @@ async function role(
     if (p !== null)
       paths.push({ accountId: id, login: loginOf(context, id), patterns: p });
   }
-  const grantVersion =
+  const home =
     q.homeId === null
       ? null
-      : await TenantAuth.grantVersion(context, q.accountId, q.homeId);
+      : await TenantAuth.homeGrant(context, q.accountId, q.homeId);
   return {
     role: ReachSql.roleAt(lowest),
     epoch: context.entity.epoch,
     refs,
     paths,
-    grantVersion,
+    grantVersion: home?.version ?? null,
+    grant:
+      home === null || home.grant === null
+        ? null
+        : { ...home.grant, version: home.version },
     teams:
       context.entity.kind === "Organization"
         ? ReachSql.teamsOf(sql, q.accountId)
@@ -100,18 +106,24 @@ async function role(
   };
 }
 
-/** `GET /reach/grants/:accountId`: an agent homed here, its latest version; 404 for any other account. */
-function grantVersionOf(
-  context: Tenant.Context,
-  accountId: number,
-): { readonly accountId: number; readonly version: number } {
+/**
+ * `GET /reach/grants/:accountId`: an agent homed here, its grant and version. 404 for any other
+ * account, and for an agent whose grant hasn't arrived: the caller refuses it (fail closed).
+ */
+function grantOf(context: Tenant.Context, accountId: number): GrantAnswer {
   const a = DirectorySql.selectAccount(context.sql, accountId);
-  if (a === undefined || a.kind !== "Bot")
-    return refuse(404, "not-found", "No such agent here");
-  return {
-    accountId,
-    version: ReachSql.selectGrantVersion(context.sql, accountId),
-  };
+  const row =
+    a === undefined || a.kind !== "Bot"
+      ? undefined
+      : ReachSql.selectGrant(context.sql, accountId);
+  const grant = row === undefined ? undefined : storedGrant(row.limits);
+  if (row === undefined || grant === undefined)
+    return refuse(
+      404,
+      "not-found",
+      "No such agent here, or no grant for it yet",
+    );
+  return { accountId, version: row.version, grant };
 }
 
 /** `POST /reach/members/which`: of ≤ MAX_WHICH ids, the members and the owners. 422 past it. */
@@ -558,7 +570,7 @@ export {
   INVITATION_MS,
   accept,
   createTeam,
-  grantVersionOf,
+  grantOf,
   invitations,
   invite,
   people,

@@ -118,6 +118,7 @@ async function decide(c: Case): Promise<Outcome> {
         refs: [],
         paths: [],
         grantVersion: null,
+        grant: null,
         teams: [],
         ...c.reach,
       };
@@ -538,6 +539,7 @@ describe("can: path grants", () => {
           refs: [],
           paths,
           grantVersion: null,
+          grant: null,
           teams: [],
         });
         const ports = (answer: Reach.RoleAnswer): Repo.Ports => ({

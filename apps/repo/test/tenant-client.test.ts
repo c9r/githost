@@ -90,9 +90,9 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         homeId: ACCOUNTS.person,
       }),
   },
-  repoReadsAnAgentsGrantVersion: {
-    f: F.repoReadsAnAgentsGrantVersion,
-    call: (a) => TenantClient.grantVersion(a, person, ACCOUNTS.agent),
+  repoReadsAnAgentsGrant: {
+    f: F.repoReadsAnAgentsGrant,
+    call: (a) => TenantClient.grant(a, person, ACCOUNTS.agent),
   },
   accountAsksWhichAccountsAreThe: {
     f: F.accountAsksWhichAccountsAreThe,
