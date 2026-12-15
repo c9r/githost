@@ -3,6 +3,7 @@
 // It reads only this repository's rows (the repository, an issue or pull request), never a call.
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Events from "../events/events.ts";
 import type * as Repo from "../repo/repo.ts";
 import { SEARCH_TEXT } from "../tenant/ingest/ingest.ts";
@@ -23,8 +24,12 @@ function created(repo: Repo.Val): Outgoing {
   };
 }
 
-/** The repository's facts beyond its name: what a listing shows, and its `updated` and `pushed` orders. */
-function facts(repo: Repo.Val): Outgoing {
+/**
+ * The repository's facts beyond its name: what a listing shows, and its `updated` and `pushed`
+ * orders. Its refs and open pulls come from rows their aspects' triggers keep: two reads, never a count.
+ */
+function facts(sql: SqlStorage, repo: Repo.Val): Outgoing {
+  const refs = RefsSql.selectFacts(sql);
   return {
     type: "repo/facts",
     repoId: repo.repoId,
@@ -33,8 +38,25 @@ function facts(repo: Repo.Val): Outgoing {
     parentId: repo.parentId,
     updatedAt: repo.updatedAt,
     pushedAt: repo.pushedAt,
+    lastPush:
+      refs.lastPushRef === null
+        ? null
+        : { accountId: refs.lastPushAgent, ref: refs.lastPushRef },
+    refs: refs.refs,
+    openPulls: IssuesSql.countOpenPulls(sql),
   };
 }
+
+/**
+ * The pull events that change how many pulls a repository's row counts open. A ref write sends the
+ * facts itself (ReplicationOps.recordFacts, from RefsOps.apply), whoever writes.
+ */
+const OPEN_PULL_EVENTS: ReadonlySet<Events.Def["type"]> = new Set([
+  "pulls.opened",
+  "pulls.closed",
+  "pulls.reopened",
+  "pulls.merged",
+]);
 
 /** A pull request's own state as a review list shows it, as it stands now. */
 function pullOf(
@@ -149,7 +171,7 @@ function translate(
   const repoId = repo.repoId;
   switch (event.type) {
     case "repo.created":
-      return [created(repo), facts(repo)];
+      return [created(repo), facts(sql, repo)];
     case "repo.edited": {
       const out: Outgoing[] = [];
       if (
@@ -166,7 +188,7 @@ function translate(
           repoId,
           visibility: repo.visibility,
         });
-      out.push(facts(repo));
+      out.push(facts(sql, repo));
       return out;
     }
     // Deleted: out of the listing for the window; restored: listed again as itself (its createdAt,
@@ -174,7 +196,7 @@ function translate(
     case "repo.deleted":
       return [{ type: "repo/deleted", repoId }];
     case "repo.restored":
-      return [created(repo), facts(repo)];
+      return [created(repo), facts(sql, repo)];
     case "repo.purged":
       return [{ type: "repo/removed", repoId }];
     case "repo.transferred":
@@ -208,9 +230,9 @@ function translate(
     // The title as it stands at the event, so every row names what it's about.
     title: about ? (IssuesSql.selectRow(sql, number)?.title ?? null) : null,
   };
-  if (about) return [feed, review(sql, repoId, number)];
-  // A push moves pushedAt, which the Tenant's `pushed` order reads.
-  return event.type === "refs.pushed" ? [feed, facts(repo)] : [feed];
+  const out: Outgoing[] = about ? [feed, review(sql, repoId, number)] : [feed];
+  if (OPEN_PULL_EVENTS.has(event.type)) out.push(facts(sql, repo));
+  return out;
 }
 
 export { created, facts, translate };

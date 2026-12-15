@@ -275,6 +275,9 @@ describe("the merged reads", () => {
           parentId: null,
           updatedAt,
           pushedAt: null,
+          lastPush: null,
+          refs: 0,
+          openPulls: 0,
         },
       ]);
     };
@@ -806,6 +809,9 @@ describe("the merge", () => {
     parentId: null,
     updatedAt: 0,
     pushedAt: null,
+    lastPush: null,
+    refs: 0,
+    openPulls: 0,
     role: "read" as const,
   });
 

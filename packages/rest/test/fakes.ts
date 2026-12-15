@@ -289,6 +289,9 @@ const entry = (
   parentId: null,
   updatedAt: Date.UTC(2026, 0, (repoId % 28) + 1),
   pushedAt: null,
+  lastPush: null,
+  refs: 0,
+  openPulls: 0,
   role,
 });
 
