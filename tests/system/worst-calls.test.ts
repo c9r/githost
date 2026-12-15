@@ -3,11 +3,14 @@
 // with everything named: each call the handler can make, it makes (its role, whom it names, the
 // teams its text mentions), on the whole system.
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, describe, it } from "node:test";
+import { promisify } from "node:util";
 import { servePort } from "../port.ts";
 import {
   claimFirstAdminSession,
@@ -24,6 +27,25 @@ const MEMBER = "cal";
 const AGENT = OWNER + "/scout";
 const ORG = "acme";
 const REPO = `/api/v3/repos/${ORG}/vault`;
+const tmp = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "system-worst-"));
+const run = promisify(execFile);
+
+async function git(...args: string[]): Promise<void> {
+  await run("git", args, {
+    cwd: tmp,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_NOSYSTEM: "1",
+      HOME: tmp,
+      GIT_AUTHOR_NAME: "system",
+      GIT_AUTHOR_EMAIL: "system@example.invalid",
+      GIT_COMMITTER_NAME: "system",
+      GIT_COMMITTER_EMAIL: "system@example.invalid",
+    },
+    timeout: 120_000,
+  });
+}
 
 function field(v: unknown, ...keys: readonly string[]): unknown {
   let at: unknown = v;
@@ -170,18 +192,18 @@ void describe("each route's worst request stays within its bound", () => {
       `${REPO}/collaborators/${encodeURIComponent(AGENT)}`,
       { permission: "push" },
     );
-    const write = (path: string, branch: string): Promise<unknown> =>
-      did(bob, "PUT", `${REPO}/contents/${path}`, {
-        message: "Add " + path,
-        content: Buffer.from(path + "\n").toString("base64"),
-        branch,
-      });
-    const first = await write("a.txt", "main");
-    await did(bob, "POST", `${REPO}/git/refs`, {
-      ref: "refs/heads/fix",
-      sha: field(first, "commit", "sha"),
-    });
-    await write("b.txt", "fix");
+    // Two branches, the second a commit ahead: what the pull request asks to merge.
+    const url = `${base.replace("://", `://x:${bob}@`)}/${ORG}/vault.git`;
+    await git("init", "-b", "main");
+    for (const [file, branch] of [
+      ["a.txt", "main"],
+      ["b.txt", "fix"],
+    ] as const) {
+      writeFileSync(join(tmp, file), file + "\n");
+      await git("add", file);
+      await git("commit", "-m", "Add " + file);
+      await git("push", url, "HEAD:refs/heads/" + branch);
+    }
     ready = Date.now();
   });
 
@@ -193,6 +215,7 @@ void describe("each route's worst request stays within its bound", () => {
       await exited;
     }
     await idp?.close();
+    rmSync(tmp, { recursive: true, force: true });
   });
 
   void it("an agent opens an issue with an assignee and a team mention: 3", async () => {
