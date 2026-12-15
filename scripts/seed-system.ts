@@ -23,7 +23,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { claimFirstAdmin } from "../tests/signin/claim.ts";
+import { claimFirstAdmin, signInByLink } from "../tests/signin/claim.ts";
 const BASE = process.env.BASE!,
   WORK = process.argv[2]!;
 /** The team's org, where atlas and orbit live, and their REST paths. */
@@ -52,6 +52,8 @@ interface Resp {
   /** A queue entry's group: null until it is built. */
   entries: { merge_group: object | null }[];
   pull_request_review_id: number;
+  /** An administrator's one-time sign-in link (POST /api/admin/signin/links). */
+  url: string;
 }
 rmSync(WORK, { recursive: true, force: true });
 mkdirSync(WORK, { recursive: true });
@@ -163,14 +165,16 @@ async function firstAdmin(): Promise<Who> {
   );
   return { name, token: await claimFirstAdmin(BASE, code, name) };
 }
-/** A person, made by the administrator, and a full token to act as them. */
+/**
+ * A person, made by the administrator, and a full token to act as them. Only the account itself
+ * makes a full-access token (auth), so they sign in as an operator hands them in: the
+ * administrator's one-time link, then the mock IdP as themselves (scripts/demo-system.ts lists
+ * them), then a token from their own session (tests/signin/claim.ts signInByLink).
+ */
 async function person(login: string, name: string): Promise<Who> {
   await api("POST", "/api/v3/admin/users", { login, name });
-  const { token } = await api(
-    "POST",
-    `/api/v3/admin/users/${login}/authorizations`,
-    { scopes: ["repo"], note: "demo seed" },
-  );
+  const { url } = await api("POST", "/api/admin/signin/links", { login });
+  const { token } = await signInByLink(BASE, url, login, login);
   return { name: login, token };
 }
 /** `owner`'s agent: its login is `owner/name`. */
