@@ -161,6 +161,7 @@ function readList(
     const written = item.parent?.path ?? null;
     return {
       r,
+      front,
       item,
       parent: written === null ? null : resolveParent(r.path, written),
     };
@@ -216,7 +217,7 @@ function readList(
       .toArray())
       titles.set(row.path, row.title);
   const listed = schema.state.values;
-  const cards = page.map(({ r, item, parent }): Record_.ListCard => ({
+  const cards = page.map(({ r, front, item, parent }): Record_.ListCard => ({
     path: r.path,
     project: r.project,
     number: r.number,
@@ -227,6 +228,7 @@ function readList(
     start: item.start,
     due: item.due,
     pastDue: pastDue(item),
+    rank: RecordBoard.strings(front[keys.order])[0] ?? null,
     parent:
       parent === null
         ? null

@@ -1008,6 +1008,7 @@ describe("record: the board, similar issues, and decision files", () => {
       const cards = [
         schemaFile,
         card("issues/epic.md", "Launch", {
+          rank: "2",
           state: "doing",
           start: "2026-12-01",
           due: "2027-01-31",
@@ -1094,9 +1095,11 @@ describe("record: the board, similar issues, and decision files", () => {
       pastDue: false,
       parent: null,
       children: { total: 3, closed: 1, late: 1 },
+      rank: "2",
       movable: true,
     });
     expect(out.first.cards[2]).toMatchObject({
+      rank: null,
       pastDue: true,
       parent: { path: "issues/epic.md", title: "Launch" },
     });
