@@ -105,8 +105,16 @@ function lineComment(v: unknown, field: string): Pulls.ReviewCommentCreate {
   const reply = inReplyTo !== undefined;
   return {
     path: reply
-      ? (Parse.optStr(c["path"], field + ".path") ?? "")
-      : Parse.str(c["path"], field + ".path"),
+      ? Parse.within(
+          Parse.optStr(c["path"], field + ".path") ?? "",
+          field + ".path",
+          Parse.MAX_PATH,
+        )
+      : Parse.within(
+          Parse.str(c["path"], field + ".path"),
+          field + ".path",
+          Parse.MAX_PATH,
+        ),
     body: Parse.str(c["body"], field + ".body"),
     line: reply
       ? (Parse.optId(c["line"], field + ".line") ?? 1)
@@ -114,7 +122,11 @@ function lineComment(v: unknown, field: string): Pulls.ReviewCommentCreate {
     side: Parse.optOneOf(SIDES, c["side"], field + ".side"),
     startLine: Parse.optId(c["startLine"], field + ".startLine"),
     startSide: Parse.optOneOf(SIDES, c["startSide"], field + ".startSide"),
-    diffHunk: Parse.optStr(c["diffHunk"], field + ".diffHunk"),
+    diffHunk: Parse.within(
+      Parse.optStr(c["diffHunk"], field + ".diffHunk"),
+      field + ".diffHunk",
+      Parse.MAX_TEXT,
+    ),
     commitOid:
       c["commitOid"] === undefined
         ? undefined
@@ -170,7 +182,11 @@ function parseSubmit(body: unknown): {
 }
 
 function parseDismissal(body: unknown): string {
-  return Parse.str(Parse.record(body)["message"], "message");
+  return Parse.within(
+    Parse.str(Parse.record(body)["message"], "message"),
+    "message",
+    Parse.MAX_TEXT,
+  );
 }
 
 function parseResolution(body: unknown): boolean {

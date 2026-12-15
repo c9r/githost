@@ -1135,6 +1135,8 @@ function submitReview(
       "a review has at most " + String(Pulls.MAX_REVIEW_COMMENTS) + " comments",
     );
   const body = IssuesOps.checkBody(create.body ?? "");
+  // Each comment's body as the review's, pending or not (main's str cap).
+  for (const c of comments) IssuesOps.checkBody(c.body);
   const { context } = access;
   return context.storage.transactionSync(() => {
     const now = turnAt(access, number, clock);
@@ -1314,6 +1316,7 @@ function addPendingComment(
     invalid(
       "a pending review's mentions and reach are given when it's submitted",
     );
+  IssuesOps.checkBody(comment.body);
   const { context } = access;
   context.storage.transactionSync(() => {
     const p =
@@ -1371,7 +1374,7 @@ function changePendingComment(
     invalid(
       "a pending review's mentions and reach are given when it's submitted",
     );
-  const body = text === null ? null : text.body;
+  const body = text === null ? null : IssuesOps.checkBody(text.body);
   const { context } = access;
   context.storage.transactionSync(() => {
     const p =

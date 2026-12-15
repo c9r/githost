@@ -1019,6 +1019,90 @@ describe("decisions over HTTP", () => {
     ]);
   });
 
+  it("caps every collab string and name list as main did, before anything is stored", async () => {
+    const { stub, repoId } = await repo("public", fakes());
+    const opened = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const n = String((opened.body as Pulls.Stored).issue.number);
+    const long = (k: number) => "x".repeat(k);
+    const tries: [string, string, string, unknown][] = [
+      ["PUT", "/labels/" + long(101), "name", { color: "ededed" }],
+      ["PUT", "/labels/bug", "description", { description: long(101) }],
+      ["POST", "/milestones", "title", { title: long(256) }],
+      [
+        "POST",
+        "/milestones",
+        "description",
+        { title: "v1", description: long(65_537) },
+      ],
+      [
+        "PUT",
+        `/pulls/${n}/merge`,
+        "commitTitle",
+        { method: "merge", commitTitle: long(1025) },
+      ],
+      [
+        "PUT",
+        `/pulls/${n}/auto-merge`,
+        "commitMessage",
+        { method: "merge", commitMessage: long(65_537) },
+      ],
+      [
+        "PUT",
+        `/pulls/${n}/reviews/1/dismissals`,
+        "message",
+        { message: long(65_537) },
+      ],
+      [
+        "POST",
+        `/pulls/${n}/comments`,
+        "path",
+        { path: long(4097), line: 1, body: "Here." },
+      ],
+      [
+        "POST",
+        `/pulls/${n}/reviews/pending/comments`,
+        "body",
+        { path: "a.ts", line: 1, body: long(65_537) },
+      ],
+      ["POST", "/record/issues", "title", { title: long(257) }],
+      [
+        "POST",
+        "/record/issues",
+        "assignees",
+        { title: "Wrap", assignees: Array.from({ length: 101 }, () => "a") },
+      ],
+      [
+        "POST",
+        "/record/issues",
+        "labels[0]",
+        { title: "Wrap", labels: [long(101)] },
+      ],
+      [
+        "POST",
+        "/record/comments",
+        "body",
+        { issue: "issues/wrap.md", body: long(65_537) },
+      ],
+    ];
+    const out: string[] = [];
+    for (const [method, path, field, body] of tries) {
+      const r = await call(stub, OWNER, method, path, body);
+      const message = JSON.stringify(r.body);
+      out.push(
+        `${method} ${path.slice(0, 40)} ${String(r.status)} ${String(message.includes(field))}`,
+      );
+    }
+    expect(out).toEqual(
+      tries.map(
+        ([method, path]) => `${method} ${path.slice(0, 40)} 422 true`,
+      ),
+    );
+  });
+
   it("never asks or hands on to a revoked or retired account, as main did", async () => {
     const f = fakes(
       new Map([[MEMBER, "write"]]),
