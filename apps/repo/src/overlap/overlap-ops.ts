@@ -696,9 +696,10 @@ function byPath(access: Repo.ContextAccess, path: string): Overlap.Page {
 function forPull(access: Repo.ContextAccess, number: number): Overlap.Groups {
   const { context } = access;
   const row = PullsSql.selectRow(context.sql, number);
-  if (row === undefined) return { groups: [] };
+  if (row === undefined) return { groups: [], more: false };
   const groups = new Map<string, Overlap.Group & { paths: string[] }>();
-  for (const h of byRef(access, ownRefOf(context, row), null).hits) {
+  const page = byRef(access, ownRefOf(context, row), null);
+  for (const h of page.hits) {
     if (h.pull === number) continue;
     const g = groups.get(h.ref) ?? {
       ref: h.ref,
@@ -717,6 +718,7 @@ function forPull(access: Repo.ContextAccess, number: number): Overlap.Groups {
       ...g,
       paths: g.paths.toSorted(),
     })),
+    more: page.more,
   };
 }
 

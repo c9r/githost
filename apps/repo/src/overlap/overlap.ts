@@ -47,6 +47,11 @@ interface OverlapGroup {
 
 interface OverlapGroups {
   readonly groups: readonly OverlapGroup[];
+  /**
+   * More shared rows than were read (≤ API_ROWS): there's other work past these groups. A total
+   * isn't kept, since the other refs on a path aren't bounded.
+   */
+  readonly more: boolean;
 }
 
 export type {

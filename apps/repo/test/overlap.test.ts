@@ -319,7 +319,7 @@ describe("overlap: pull requests", () => {
       await foldAll(access);
       expect(rowsOf(access, "feature")).toEqual(["kept.ts", "new.ts"]);
       const groups = OverlapOps.forPull(access, n);
-      expect(groups).toEqual({ groups: [] });
+      expect(groups).toEqual({ groups: [], more: false });
     });
   });
 
@@ -383,6 +383,7 @@ describe("overlap: reads", () => {
             paths: ["b.ts"],
           },
         ],
+        more: false,
       });
       const many = Array.from(
         { length: Overlap.API_ROWS + 5 },
@@ -394,6 +395,13 @@ describe("overlap: reads", () => {
       const wide = OverlapOps.byRef(access, "wide-a", null);
       expect(wide.hits).toHaveLength(Overlap.API_ROWS);
       expect(wide.more).toBe(true);
+      // The pull page's groups say so too: a cut at API_ROWS isn't silent.
+      const p = openPull(access, "wide-a", B);
+      const groups = OverlapOps.forPull(access, p);
+      expect(groups.more).toBe(true);
+      expect(
+        groups.groups.reduce((n, g) => n + g.paths.length, 0),
+      ).toBeLessThanOrEqual(Overlap.API_ROWS);
     });
   });
 
@@ -556,7 +564,10 @@ describe("overlap: review round 1", () => {
         changed("a.ts"),
       );
       await foldAll(access);
-      expect(OverlapOps.forPull(access, n)).toEqual({ groups: [] });
+      expect(OverlapOps.forPull(access, n)).toEqual({
+        groups: [],
+        more: false,
+      });
     });
   });
 
