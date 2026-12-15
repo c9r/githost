@@ -636,6 +636,22 @@ function selectOpenPullsWithHead(
     .map((r) => r.number);
 }
 
+/** Pulls headed in repository `headRepoId` not marked head-gone yet, by number, at most `limit`. */
+function selectPullsHeadedIn(
+  sql: SqlStorage,
+  headRepoId: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT number FROM pulls WHERE head_repo_id = ? AND head_gone_at IS NULL ORDER BY number LIMIT ?",
+      headRepoId,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
 /**
  * The open pulls whose head is one of `refs` in this repository, by head then number: the branches
  * page's pulls, one statement for the page's heads. At most `limit`.
@@ -1892,6 +1908,7 @@ export {
   selectPull as select,
   selectPulls as list,
   selectOpenPullsWithHead,
+  selectPullsHeadedIn,
   selectOpenPullsForHeads,
   selectCommitPulls,
   insertRevision,
