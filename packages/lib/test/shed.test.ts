@@ -3,7 +3,12 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
 import { addressKey } from "../src/client-ip.ts";
-import { chargeAddress, chargeCredential, type Limiter } from "../src/shed.ts";
+import {
+  chargeAddress,
+  chargeCredential,
+  chargeVerify,
+  type Limiter,
+} from "../src/shed.ts";
 
 function limiter(success: boolean | "throws"): Limiter & { keys: string[] } {
   const keys: string[] = [];
@@ -23,6 +28,12 @@ void describe("the shed", () => {
     strictEqual(await chargeAddress(l, "203.0.113.9"), true);
     strictEqual(await chargeCredential(l, "abc"), true);
     deepStrictEqual(l.keys, [addressKey("203.0.113.9"), "cred:abc"]);
+  });
+
+  void it("charges a credential check to the address's own verify key, apart from its probes", async () => {
+    const l = limiter(true);
+    strictEqual(await chargeVerify(l, "203.0.113.9"), true);
+    deepStrictEqual(l.keys, ["verify:" + addressKey("203.0.113.9")]);
   });
 
   void it("answers the limiter's refusal", async () => {
