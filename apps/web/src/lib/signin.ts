@@ -32,7 +32,7 @@ export const errorText = (code: string | null): string | null =>
     ? (SIGNIN_ERRORS[code] ?? "Signing in didn't work. Start again.")
     : null;
 
-export { safeNext } from "../../../gateway/src/signin/next";
+export { safeNext } from "./next";
 
 /**
  * Who the provider said this was, from the page's `as` parameter: shown only when it's shaped like

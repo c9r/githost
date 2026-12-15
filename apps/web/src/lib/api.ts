@@ -3,9 +3,9 @@
 // session as a bearer token; in the browser (islands) it uses same-origin fetch and the cookie.
 import { exactly, paged, type Paged } from "./paging";
 import { BOOKMARK_HEADER, type Bookmarks } from "./bookmark";
-import type { Budget } from "../../../gateway/src/budget-count";
+import type { Budget } from "./budget";
 import type { Env } from "../cloudflare";
-import type { SubjectPage } from "../../../gateway/src/conversations/model";
+import type { SubjectPage } from "./conversations-model";
 import {
   collabApi,
   type CommitProvenance,
