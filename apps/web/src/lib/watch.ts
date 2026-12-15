@@ -28,12 +28,14 @@ export function watchRef(
 /** The viewer's watch covering exactly this glob on this branch, made here or anywhere else (MCP,
  * the API). A watch with no ref follows the default branch (`base`, as the page knows it), so one
  * made on a folder page (no ref) and one from a file page that named `main` are the same watch. */
-export function findWatch(
-  watches: readonly Watch[],
+export function findWatch<
+  W extends Pick<Watch, "ref"> & { readonly paths: readonly string[] },
+>(
+  watches: readonly W[],
   glob: string,
   ref: string | undefined,
   base: string,
-): Watch | undefined {
+): W | undefined {
   const short = (r: string) => r.replace(/^refs\/heads\//, "");
   return watches.find((w) => {
     return (

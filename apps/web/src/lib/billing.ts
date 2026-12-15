@@ -1,8 +1,7 @@
-// Billing in the web UI (docs/api/billing.md "Billing"): the billing box's two forms, and what Stripe's
-// return to the page says. Shown only where the host has billing (Me.billing), and only to the
-// account's person or its org's owners: the API refuses everyone else.
-import type { Api } from "./api";
-import { formText } from "./form";
+// Billing in the web UI (docs/api/billing.md "Billing"): the billing box's two forms, the plan's
+// shape, and what Stripe's return to the page says; the calls are lib/account/billing.ts's. Shown
+// only where the host has billing, and only to the account's person or its org's owners: auth
+// refuses everyone else.
 
 /** The form actions BillingBox posts: `billing-checkout` (with `plan`) and `billing-portal`. */
 export const BILLING_ACTIONS = ["billing-checkout", "billing-portal"] as const;
@@ -11,17 +10,6 @@ export const isBillingAction = (
   a: string,
 ): a is (typeof BILLING_ACTIONS)[number] =>
   (BILLING_ACTIONS as readonly string[]).includes(a);
-
-/** A Stripe URL to send the person to (Checkout or the customer portal). Throws ApiError on refusal. */
-export async function billingRedirect(
-  api: Api,
-  login: string,
-  action: (typeof BILLING_ACTIONS)[number],
-  form: FormData,
-): Promise<string> {
-  if (action === "billing-portal") return (await api.billing.portal(login)).url;
-  return (await api.billing.checkout(login, formText(form, "plan"))).url;
-}
 
 /** What `?checkout=done|canceled` (Stripe's return) says, as the page's flash. */
 export function checkoutNote(
@@ -39,6 +27,38 @@ export function checkoutNote(
       text: "Checkout was canceled, and nothing was charged.",
     };
   return null;
+}
+
+/** A usage warning past 80% or 100% of what the plan includes. */
+export interface PlanWarning {
+  code: "storage_warning" | "ci_minutes_warning";
+  level: 80 | 100;
+  message: string;
+}
+
+/** An account's plan and this month's usage, as PlanUsage shows it. */
+export interface PlanJson {
+  account: string;
+  plan: {
+    name: string;
+    label: string;
+    description: string | null;
+    price: string | null;
+  };
+  period: { name: string; start: string; end: string };
+  ci_minutes: {
+    used: number;
+    included: number | null;
+    refused_at: number | null;
+  };
+  storage: {
+    used_bytes: number;
+    included_bytes: number | null;
+    refused_at_bytes: number | null;
+  };
+  repositories: { included: number | null };
+  agents: { count: number; included: number | null };
+  warnings: PlanWarning[];
 }
 
 /** Subscription statuses that keep the paid plan (the gateway's rule, src/billing/billing.ts). */

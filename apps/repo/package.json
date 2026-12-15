@@ -8,6 +8,8 @@
     "./ci-client": "./src/ci/ci-client.ts",
     "./commits": "./src/commits/commits.ts",
     "./commits-client": "./src/commits/commits-client.ts",
+    "./decisions": "./src/decisions/decisions.ts",
+    "./decisions-client": "./src/decisions/decisions-client.ts",
     "./inbox": "./src/inbox/index.ts",
     "./issues": "./src/issues/issues.ts",
     "./issues-client": "./src/issues/issues-client.ts",

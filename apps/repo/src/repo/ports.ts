@@ -49,6 +49,14 @@ function tenantPort(env: Env): Tenant.Port {
         q,
       );
     },
+    async grant(homeId, accountId) {
+      const ref = { tenantId: homeId };
+      return TenantClient.grant(
+        await tenantAccess(env, ref, "authorize"),
+        ref,
+        accountId,
+      );
+    },
     async reserve(tenantId, r) {
       const ref = { tenantId };
       try {
@@ -314,6 +322,12 @@ function enginePort(env: Env): Engine.Port {
     },
     async startJob(req) {
       return engineDomain.startJob({ EngineDomain: env.EngineDomain }, req);
+    },
+    async logRange(granted, key, from, length) {
+      return engineService.logRange(
+        { EngineService: env.EngineService },
+        { ...granted, key, from, length },
+      );
     },
     async code<T>(
       granted: Granted,

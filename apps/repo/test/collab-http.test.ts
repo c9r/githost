@@ -72,6 +72,7 @@ function fakes(
             teams: [],
           };
         },
+        grant: () => Promise.reject(new Error("no grant reads here")),
         reserve: async () => ({ ok: true, reservationId: "res-1" }),
         admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, s) => {

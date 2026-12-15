@@ -13,6 +13,13 @@ export interface Thread {
   /** Anchored to an earlier head: the line may have moved since. */
   outdated: boolean;
   suggestion: boolean;
+  /** It has more comments than the read that brought it holds (repo's per-thread cap). */
+  more?: boolean | undefined;
+}
+
+/** The threads whose roots `cut` names marked as having more comments than were read. */
+export function withMore(ts: Thread[], cut: ReadonlySet<number>): Thread[] {
+  return ts.map((t) => (cut.has(t.root.id) ? { ...t, more: true } : t));
 }
 
 export function threads(comments: ReviewComment[], head: string): Thread[] {

@@ -11,7 +11,7 @@
  */
 import type { CheckRun, CommitStatus } from "../../lib/api";
 import type { Blocker, Can, Pull, PullOverlap, PullReview, RequiredCheck } from "../../lib/collab";
-import { blockerChecks, checksFailing, headBranch, kindOf, ms, queueAbilities } from "../../lib/collab";
+import { blockerChecks, checksFailing, headBranch, kindOf, ms, queueAbilities, sentenceName } from "../../lib/collab";
 import { ordinal } from "../../lib/collab-forms";
 import { commitPath, jobPath, queuePath, short, treePath } from "../../lib/format";
 import type { IconName } from "../icons";
@@ -310,7 +310,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
         <form method="post" class="mb-form">
           <input type="hidden" name="action" value="comment" />
           <input type="hidden" name="body" value={rebaseNote} />
-          <button type="submit" class="btn" title={rebaseNote}>Ask {pull.user.login} to rebase</button>
+          <button type="submit" class="btn" title={rebaseNote}>Ask {sentenceName(pull.user)} to rebase</button>
         </form>
       )
     ) : !repeats && Astro.locals.me !== null && <p class="mb-why"><Icon name="info" /> {can.why}</p>}

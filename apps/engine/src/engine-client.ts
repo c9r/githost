@@ -22,6 +22,9 @@ import type {
   Granted,
   ListPage,
   ListRequest,
+  LogPutRequest,
+  LogRange,
+  LogRangeRequest,
   PutRequest,
   ReceiveAnswer,
   ReceiveHead,
@@ -308,7 +311,7 @@ export const engineDomain: Pick<
 /** EngineService's client: its pack routes (service.ts). */
 export const engineService: Pick<
   EngineServiceClient,
-  "concat" | "tmp" | "deleteKeys" | "list" | "put"
+  "concat" | "tmp" | "deleteKeys" | "list" | "put" | "logPut" | "logRange"
 > = {
   async concat(access, req: ConcatRequest) {
     return streamOf(
@@ -349,6 +352,35 @@ export const engineService: Pick<
       key: isRecord(v) && typeof v.key === "string" ? v.key : req.key,
       bytes: isRecord(v) ? count(v.bytes) : 0,
     };
+  },
+  async logPut(access: ServiceAccess, req: LogPutRequest, log) {
+    const res = await post(access.EngineService, "/logs/put", framed(req, log));
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const v: unknown = await res.json();
+    return {
+      key: isRecord(v) && typeof v.key === "string" ? v.key : req.key,
+      bytes: isRecord(v) ? count(v.bytes) : 0,
+    };
+  },
+  async logRange(
+    access: ServiceAccess,
+    req: LogRangeRequest,
+  ): Promise<LogRange> {
+    const res = await post(
+      access.EngineService,
+      "/logs/range",
+      JSON.stringify(req),
+    );
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const size = Number(res.headers.get("x-githost-log-size"));
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    // The engine answers at most what was asked; more is a broken answer, never held.
+    if (!Number.isSafeInteger(size) || bytes.byteLength > req.length)
+      throw new HttpError({
+        status: 502,
+        message: "The engine's log range isn't one",
+      });
+    return { bytes, size };
   },
 };
 
