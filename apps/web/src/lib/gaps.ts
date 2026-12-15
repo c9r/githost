@@ -41,6 +41,22 @@ export const GAPS = {
     meanwhile: "no release labels on Tags",
     closes: "plat-actors (releases by tag)",
   },
+  "pull-revision": {
+    missing: "how many times a pull request's head was pushed (the gateway's revision)",
+    meanwhile: 'no "revision N" on a pull request row',
+    closes: "collab-port (a head-push count on Pulls.Stored)",
+  },
+  "pull-queue": {
+    missing: "each listed pull request's merge-queue entry (Pulls.Stored in a list has none)",
+    meanwhile:
+      'no "View the <branch> queue" button on Pull requests, and no queue place in a row',
+    closes: "collab-port (the queue entry on GET /pulls items)",
+  },
+  "recent-pushes": {
+    missing: "the repository's newest ref updates (the log reads oldest-first after a seq)",
+    meanwhile: 'no "Compare & pull request" for the viewer\'s recent pushes',
+    closes: "plat-actors (GET /log newest first, or `before`)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }
