@@ -369,7 +369,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "{name, private?, visibility?, description?}: a repository in the organization, made by repo's service on S(api, create) on the caller's seal; the org's Tenant lets its owners, members and own agents create, as it reserves the slot: rest createOrgRepo (≤4). 201 with Location; 403 for one it doesn't let; 404 no such org; 422 for a name taken.",
+      "{name, private?, visibility?, description?}: a repository in the organization, made by repo's service on S(api, create) on the caller's seal; the org's Tenant lets only its owners create (main's rule), as it reserves the slot: rest createOrgRepo (≤4). 201 with Location; 403 for one it doesn't let; 404 no such org; 422 for a name taken.",
   },
   {
     aspect: "rest",
