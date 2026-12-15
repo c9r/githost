@@ -16,45 +16,6 @@ export const GAPS = {
     closes:
       "plat-md: the runner posts each part (≤1 MiB, every few seconds, at most 1000) before the whole log; then web's job page tails …/logs/live (JobLog already polls it) and jobOf reads logParts",
   },
-  "admin-principals": {
-    missing:
-      "on a site administrator's /agents, how many repositories each agent reaches (main's count): an agent's reach is its home's, which the directory doesn't hold, and one call per agent isn't bounded",
-    meanwhile:
-      "the administrators' agent rows say when each joined and whether it's revoked, and its page lists its repositories",
-    closes:
-      "plat-git (a count the directory keeps, or a bounded read of every home's)",
-  },
-  "agent-repos": {
-    missing:
-      "on an agent's page, the repositories it shares with a viewer who isn't the agent, its chain or its home's owners (main listed those in the viewer's own home); its home answers only them",
-    meanwhile:
-      "its page lists its repositories to the agent, its chain and its home's owners; anyone else sees its activity, not its repositories",
-    closes:
-      "plat-git (an agent's grants in the viewer's home, or the home answering a stranger what the stranger reads)",
-  },
-  // The parity record (tests/parity/): main's checks not yet all located in the system. Each is
-  // listed while its area is incomplete, and apps/web/test/gaps.test.ts holds it to the record.
-  "parity-authority": {
-    missing:
-      "main's checks in auth, the Tenant and reach, collab, and the api and mcp callers, not all located in the system (tests/parity/authority.ts)",
-    meanwhile:
-      "the switch waits: a check main makes that the system doesn't could open a hole main doesn't have",
-    closes:
-      "rev-authority (the inventory), each missing row's owner (its check)",
-  },
-  "parity-git": {
-    missing:
-      "main's checks in git fetch and push, imports, forks, releases, CI, limits and sheds, and rest's repository routes, not all located (tests/parity/git.ts)",
-    meanwhile: "the switch waits",
-    closes: "rev-git (the inventory), each missing row's owner (its check)",
-  },
-  "parity-backup": {
-    missing:
-      "the routes scripts/backup.ts calls that the system doesn't serve: a repository's export and restore, and the accounts half (tests/parity/backup.ts)",
-    meanwhile:
-      "a system instance can't be backed up or restored end to end; the switch waits",
-    closes: "each missing row's owner (its check), plat-record (the inventory)",
-  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }

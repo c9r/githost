@@ -553,6 +553,49 @@ describe("RepoService POST /git/receive", () => {
     expect(pushReservation(0)).toBe(UNDECLARED_PUSH_BYTES);
   });
 
+  it("reports a deletion of a ref already gone ok, with git's warning, moving and logging nothing", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    const { engine } = fakeEngine((h) => stored(h));
+    const got = (await push(
+      await pushClaim(OWNER),
+      r.name,
+      [
+        { ref: "refs/heads/gone", old: ZERO_OID, new: ZERO_OID },
+        { ref: "refs/heads/topic", old: ZERO_OID, new: B },
+      ],
+      engine,
+    )) as { report: { refs: unknown[]; messages?: string[] } };
+    expect(got.report.refs).toEqual(
+      expect.arrayContaining([
+        { ref: "refs/heads/gone", ok: true },
+        { ref: "refs/heads/topic", ok: true },
+      ]),
+    );
+    expect(got.report.messages).toContain("warning: deleting a non-existent ref");
+    // Alone, too: the push isn't refused for having nothing else to do.
+    const alone = (await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/gone", old: ZERO_OID, new: ZERO_OID }],
+      engine,
+    )) as { report: { refs: unknown[] } };
+    expect(alone.report.refs).toEqual([{ ref: "refs/heads/gone", ok: true }]);
+    const log = await sql(r.repoId, (q) =>
+      q.exec<{ ref: string }>("SELECT ref FROM ref_log").toArray().map((x) => x.ref),
+    );
+    expect(log).toEqual(["refs/heads/topic"]);
+    // A ref that is there is still checked: zero to zero against main is stale.
+    const stale = JSON.stringify(
+      await push(
+        await pushClaim(OWNER),
+        r.name,
+        [{ ref: "refs/heads/main", old: ZERO_OID, new: ZERO_OID }],
+        engine,
+      ),
+    );
+    expect(stale).toContain('"error"');
+  });
+
   it("reserves the rest when a pack is stored bigger than its start reserved, and refuses it whole past the storage left", async () => {
     const r = await repository("private");
     const big = UNDECLARED_PUSH_BYTES + 1000;

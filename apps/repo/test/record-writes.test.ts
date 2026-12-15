@@ -31,6 +31,7 @@ import * as PushHooksActor from "../src/pushhooks/pushhooks-actor.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import type { HooksService } from "@githost/hooks/client";
 import * as RefsOps from "../src/refs/refs-ops.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type { Answer as CanAnswer } from "../src/repo/can.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
@@ -443,6 +444,67 @@ describe("record: writes", () => {
         .sort()
         .map((path) => ({ path, was: null })),
     );
+  });
+
+  it("opens several issue files in one commit, names kept apart within it, and refuses past the batch", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      fake.calls.length = 0;
+      const issue = (title: string) => ({
+        project: "",
+        title,
+        body: "",
+        state: null,
+        parent: null,
+        assignees: [],
+        labels: [],
+      });
+      const made = await RecordWrites.openIssues(
+        access,
+        owner(),
+        [issue("Wrap the header"), issue("Wrap the header"), issue("Fix nav")],
+        T0 + 2_000,
+      );
+      const calls = [...fake.calls];
+      const over = await refused(
+        RecordWrites.openIssues(
+          access,
+          owner(),
+          Array.from({ length: 21 }, (_, i) => issue("Issue " + String(i))),
+          T0 + 2_100,
+        ),
+      );
+      return {
+        made,
+        calls,
+        over,
+        tip: RefsSql.select(access.context.sql, "refs/heads/main")?.oid,
+        numbers: made.issues.map((w) =>
+          IssuesSql.selectFileNumber(access.context.sql, w.path),
+        ),
+      };
+    });
+    expect(out.made.issues.map((w) => w.path)).toEqual([
+      "issues/wrap-the-header.md",
+      "issues/wrap-the-header-2.md",
+      "issues/fix-nav.md",
+    ]);
+    // One commit for all three, one pack put, and each in the index at once with its number.
+    expect(out.tip).toBe(out.made.commit);
+    expect(out.made.issues.every((w) => w.commit === out.made.commit)).toBe(
+      true,
+    );
+    expect(out.calls.filter((c) => c === "put")).toHaveLength(1);
+    expect(out.numbers.every((n) => typeof n === "number" && n > 0)).toBe(true);
+    expect(out.over).toBe(422);
   });
 
   it("edits a comment file's body only, and an issue's state under its schema's key", async () => {

@@ -249,6 +249,13 @@ interface ServiceAccountCreateBody {
   readonly login: string;
   readonly type: "User" | "Organization";
   readonly name: string;
+  /** The profile's bio (an organization's description) from the start; "" when absent. */
+  readonly bio?: string | undefined;
+  /**
+   * An organization made with no owner (a site administrator's only: a restore's, whose owners
+   * come back after it, scripts/backup.ts); otherwise the creator is its first owner.
+   */
+  readonly ownerless?: boolean | undefined;
 }
 
 /** POST /accounts' answer. */

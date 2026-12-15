@@ -2,7 +2,7 @@
 // orgShape and teamShape (apps/gateway/src/api/v3-accounts.ts), so the port answers as it did.
 import type { Role } from "./permissions.ts";
 import { iso, textOrNull } from "./time.ts";
-import { accountNodeId } from "./users.ts";
+import { accountNodeId, simpleUser, type Account } from "./users.ts";
 
 /** An organization as its shape needs it: the directory's names and the profile. */
 export interface Org {
@@ -140,5 +140,49 @@ export function teamShape(
     repositories_url: api + "/repos",
     parent: null,
     members_count: t.members,
+  };
+}
+
+/**
+ * GitHub's org membership (`GET /orgs/:org/memberships/:username`), as the gateway's
+ * membershipShape: always `active` (an invitation isn't a membership yet), an owner's role `admin`.
+ */
+export function orgMembershipShape(
+  origin: string,
+  org: { readonly id: number; readonly login: string },
+  user: Account,
+  role: "owner" | "member",
+) {
+  const api = orgApi(origin, org.login);
+  return {
+    url: api + "/memberships/" + encodeURIComponent(user.login),
+    state: "active",
+    role: role === "owner" ? "admin" : "member",
+    organization_url: api,
+    organization: simpleUser(origin, {
+      id: org.id,
+      login: org.login,
+      type: "Organization",
+    }),
+    user: simpleUser(origin, user),
+  };
+}
+
+/** GitHub's team membership (`GET /orgs/:org/teams/:slug/memberships/:username`), as the gateway's. */
+export function teamMembershipShape(
+  origin: string,
+  org: string,
+  slug: string,
+  login: string,
+) {
+  return {
+    url:
+      orgApi(origin, org) +
+      "/teams/" +
+      encodeURIComponent(slug) +
+      "/memberships/" +
+      encodeURIComponent(login),
+    role: "member",
+    state: "active",
   };
 }

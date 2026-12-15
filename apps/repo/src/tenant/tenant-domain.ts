@@ -56,6 +56,7 @@ import {
   type MemberRole,
   type MembersAnswer,
   type RepoTeamsAnswer,
+  type TeamNamedAnswer,
   type TeamsAnswer,
   type Role,
   type PeopleAnswer,
@@ -90,6 +91,7 @@ import * as Tenant from "./tenant.ts";
 import * as UsageOps from "./usage/usage-ops.ts";
 import * as UsageSql from "./usage/usage-sql.ts";
 import * as FactsOps from "./facts/facts-ops.ts";
+import * as AgentReachOps from "./views/agent-reach-ops.ts";
 import * as FactsSql from "./facts/facts-sql.ts";
 import * as ViewsOps from "./views/views-ops.ts";
 import * as ViewsSql from "./views/views-sql.ts";
@@ -401,9 +403,12 @@ class TenantDomain extends DurableObject<Env> {
       return toHttpErrorResponse(error);
     } finally {
       if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
-      // Arm the alarm from the queue (backend-actor): what a request queued runs after it.
-      if (this.context !== undefined)
+      // Arm the alarm from the queue (backend-actor): what a request queued runs after it, the
+      // directory's copy of its agents' counts too when its grants changed.
+      if (this.context !== undefined) {
+        AgentReachOps.queueIfMarked(this.context, Date.now());
         await QueueOps.scheduleNextAlarm(this.context, Date.now());
+      }
     }
   }
 
@@ -424,6 +429,8 @@ class TenantDomain extends DurableObject<Env> {
           Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
       });
     } finally {
+      // A delivery's received grants mark agents too.
+      AgentReachOps.queueIfMarked(context, Date.now());
       await QueueOps.scheduleNextAlarm(context, Date.now());
     }
   }
@@ -605,9 +612,18 @@ class TenantDomain extends DurableObject<Env> {
       return entity;
     });
     const context = this.initContext();
-    // The first owner's login, for the people list's order.
-    if (firstOwner !== null && context !== undefined)
-      ReachLoginsOps.joined(context, Date.now());
+    if (firstOwner !== null && context !== undefined) {
+      const now = Date.now();
+      // The first owner's login, for the people list's order.
+      ReachLoginsOps.joined(context, now);
+      // Their home learns the membership as any member's does (reach-ops putMember): until it
+      // does, their own lists and the repositories they read through it don't include this org.
+      // Delivered now (1); a failed delivery stays queued for the alarm.
+      const home = storage.transactionSync(() =>
+        ViewsOps.standingChanged(context, firstOwner, now),
+      );
+      if (home !== null) await ViewsOps.deliver(context, home);
+    }
     return json(TenantSql.val(made), 201);
   }
 
@@ -918,6 +934,23 @@ class TenantDomain extends DurableObject<Env> {
           next: ids.length === limit && last !== undefined ? last : null,
         });
       }
+      case "GET /reach/teams/by-slug/:slug": {
+        // Members only: anyone else gets the 404 an unknown slug gets.
+        TenantAuth.requireInside(access);
+        const team = ReachSql.selectTeamBySlug(context.sql, params.slug ?? "");
+        if (team === undefined) return notFound();
+        const account = url.searchParams.has("account")
+          ? requiredIntParam(url, "account")
+          : null;
+        const answer: TeamNamedAnswer = {
+          team,
+          onTeam:
+            account === null
+              ? null
+              : ReachSql.isTeamMember(context.sql, team.teamId, account),
+        };
+        return json(answer);
+      }
       case "PUT /reach/teams/:teamId/grants/:repoId": {
         const body = await readObject(request);
         ReachOps.putTeamGrant(
@@ -1002,6 +1035,13 @@ class TenantDomain extends DurableObject<Env> {
             paths: pathsOf(body.paths),
           },
         );
+        return noContent();
+      }
+      case "PUT /reach/restore/base": {
+        const body = await readObject(request);
+        if (body.base !== null && !isRole(body.base))
+          return contract("base must be a repository role or null");
+        ReachOps.restoreBase(context, body.base);
         return noContent();
       }
       case "PUT /reach/restore/:repoId/:accountId": {

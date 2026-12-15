@@ -762,7 +762,11 @@ const TENANT_FIXTURES = {
     caller: { kind: "seal", as: "person" },
     body: null,
     status: 200,
-    answer: { sources: [], total: 0 },
+    // The org the person founded: its Tenant told their home as it was constructed.
+    answer: {
+      sources: [{ sourceId: ACCOUNTS.org, role: "owner", sig: null, epoch: 0 }],
+      total: 1,
+    },
     match: ["sources", "total"],
   } satisfies Fixture<null, Views.SourcesAnswer>,
   aPersonListsTheirAgentsRepositories: {
@@ -796,7 +800,8 @@ const TENANT_FIXTURES = {
     name: "the merge can't sign a source the reader doesn't read",
     method: "PUT",
     route: "/views/sources/:sourceId",
-    path: "/views/sources/" + String(ACCOUNTS.org),
+    // newOrg isn't constructed: the person's home holds nothing from it.
+    path: "/views/sources/" + String(ACCOUNTS.newOrg),
     object: tenant("person"),
     caller: { kind: "seal", as: "person" },
     body: { sig: "s1", epoch: 1 },

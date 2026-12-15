@@ -32,6 +32,7 @@ async function receiveTenantMessage(
     case "usage/notice":
       return UsageActor.receive(access, message);
     case "views/deliver":
+    case "views/agent-reach":
       return ViewsActor.receive(access, message);
     default: {
       // The union is exhaustive at compile time; a stored payload isn't.

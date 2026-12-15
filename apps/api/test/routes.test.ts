@@ -25,6 +25,8 @@ import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
 import * as Search from "@githost/rest/search";
 import * as Users from "@githost/rest/users";
+import * as Watches from "@githost/rest/watches";
+import * as DecisionsRest from "@githost/rest/decisions";
 import * as Tags from "@githost/rest/tags";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
@@ -176,7 +178,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/push-hooks|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|compare\/\*basehead|blame\/\*path|tarball\/\*ref|zipball\/\*ref|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha|tags|git\/(refs|matching-refs)\/tags(\/\*rest)?|git\/ref\/tags\/\*rest|git\/tags\/:sha)|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/push-hooks|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|compare\/\*basehead|blame\/\*path|tarball\/\*ref|zipball\/\*ref|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha|tags|git\/(refs|matching-refs)\/tags(\/\*rest)?|git\/ref\/tags\/\*rest|git\/tags\/:sha)|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/(projects|conversations))$/.test(
     key,
   );
 
@@ -491,6 +493,87 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     "GET",
     R_ + "/actions/runs/:run_id/attempts/:attempt_number/logs",
     PIN_ + "/actions/runs/8/attempts/2/logs",
+    undefined,
+  ],
+  ["GET", R_ + "/actions/caches", PIN_ + "/actions/caches", undefined],
+  [
+    "DELETE",
+    R_ + "/actions/caches",
+    PIN_ + "/actions/caches?key=npm-",
+    undefined,
+  ],
+  [
+    "DELETE",
+    R_ + "/actions/caches/:cache_id",
+    PIN_ + "/actions/caches/3",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/actions/cache/usage",
+    PIN_ + "/actions/cache/usage",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/actions/cache/usage-policy",
+    PIN_ + "/actions/cache/usage-policy",
+    undefined,
+  ],
+  [
+    "PATCH",
+    R_ + "/actions/cache/usage-policy",
+    PIN_ + "/actions/cache/usage-policy",
+    { repo_cache_size_limit_in_gb: 5 },
+  ],
+  ["GET", R_ + "/actions/secrets", PIN_ + "/actions/secrets", undefined],
+  [
+    "GET",
+    R_ + "/actions/secrets/public-key",
+    PIN_ + "/actions/secrets/public-key",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/actions/secrets/:secret_name",
+    PIN_ + "/actions/secrets/TOKEN",
+    undefined,
+  ],
+  [
+    "PUT",
+    R_ + "/actions/secrets/:secret_name",
+    PIN_ + "/actions/secrets/TOKEN",
+    { value: "v" },
+  ],
+  [
+    "DELETE",
+    R_ + "/actions/secrets/:secret_name",
+    PIN_ + "/actions/secrets/TOKEN",
+    undefined,
+  ],
+  ["GET", R_ + "/actions/variables", PIN_ + "/actions/variables", undefined],
+  [
+    "POST",
+    R_ + "/actions/variables",
+    PIN_ + "/actions/variables",
+    { name: "REGION", value: "eu" },
+  ],
+  [
+    "GET",
+    R_ + "/actions/variables/:name",
+    PIN_ + "/actions/variables/REGION",
+    undefined,
+  ],
+  [
+    "PATCH",
+    R_ + "/actions/variables/:name",
+    PIN_ + "/actions/variables/REGION",
+    { value: "us" },
+  ],
+  [
+    "DELETE",
+    R_ + "/actions/variables/:name",
+    PIN_ + "/actions/variables/REGION",
     undefined,
   ],
   [
@@ -867,6 +950,23 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
   ["/api/v3/orgs/:org/repos", "/api/v3/orgs/acceptance/repos"],
   ["/api/v3/orgs/:org/members", "/api/v3/orgs/acceptance/members"],
   ["/api/v3/orgs/:org/teams", "/api/v3/orgs/acceptance/teams"],
+  [
+    "/api/v3/orgs/:org/members/:username",
+    "/api/v3/orgs/acceptance/members/mona",
+  ],
+  [
+    "/api/v3/orgs/:org/memberships/:username",
+    "/api/v3/orgs/acceptance/memberships/mona",
+  ],
+  ["/api/v3/orgs/:org/teams/:team_slug", "/api/v3/orgs/acceptance/teams/core"],
+  [
+    "/api/v3/orgs/:org/teams/:team_slug/members",
+    "/api/v3/orgs/acceptance/teams/core/members",
+  ],
+  [
+    "/api/v3/orgs/:org/teams/:team_slug/memberships/:username",
+    "/api/v3/orgs/acceptance/teams/core/memberships/mona",
+  ],
   ["/api/v3/repos/:owner/:repo", "/api/v3/repos/acceptance/pin"],
   ["/api/v3/repositories/:id", "/api/v3/repositories/501"],
   ["/api/v3/rate_limit", "/api/v3/rate_limit"],
@@ -1057,6 +1157,20 @@ const CASES: readonly Case[] = [
   ),
   {
     method: "POST",
+    route: "/api/repos/:owner/:repo/conversations",
+    name: "a signed-in caller opens issue files in one commit",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/repos/acceptance/pin/conversations", {
+        auth: "Bearer " + w.accounts.person.token,
+        body: { issues: [{ title: "One" }, { title: "Two" }] },
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
     route: "/api/repos/:owner/:repo/projects",
     name: "a signed-in caller makes a project",
     exact: false,
@@ -1107,6 +1221,19 @@ const CASES: readonly Case[] = [
     async run() {
       const w = fakeWorld();
       await call(w, "GET", path, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  })),
+  ...(["schema", "counts"] as const).map((what) => ({
+    method: "GET",
+    route: "/api/repos/:owner/:repo/issues/" + what,
+    name: "a signed-in caller's project issue " + what,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/repos/acceptance/pin/issues/" + what, {
         auth: "Bearer " + w.accounts.person.token,
       });
       return w;
@@ -1322,6 +1449,70 @@ const CASES: readonly Case[] = [
   },
   {
     method: "POST",
+    route: "/api/principals",
+    name: "a site administrator's person, an administrator with a token",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/principals", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { name: "octocat", kind: "user", admin: true },
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/orgs",
+    name: "a site administrator's ownerless organization, not yet verified",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/orgs", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { login: "octo", owners: ["mona"], baseRole: "admin" },
+      });
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/admin/accounts/:login/grant",
+    name: "a site administrator's grant naming a repository",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        "PUT",
+        "/api/admin/accounts/" +
+          encodeURIComponent("acceptance-agents/w") +
+          "/grant",
+        {
+          auth: "Bearer " + w.accounts.admin.token,
+          body: {
+            grant: { permissions: {}, repositories: ["acceptance/pin"] },
+          },
+        },
+      );
+      return w;
+    },
+  },
+  {
+    method: "DELETE",
+    route: "/api/principals/:name/token",
+    name: "a site administrator not yet verified",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "DELETE", "/api/principals/mona/token", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
     route: "/api/admin/accounts/:login/identities",
     name: "a caller not yet verified",
     exact: false,
@@ -1526,6 +1717,71 @@ const CASES: readonly Case[] = [
   },
   ...(
     [
+      ["GET", "/api/v3/repos/:owner/:repo/decisions", "?for=mona", null],
+      [
+        "POST",
+        "/api/v3/repos/:owner/:repo/decisions",
+        "",
+        { kind: "merge", subject: 3, asked_of: "mona" },
+      ],
+      ["GET", "/api/v3/repos/:owner/:repo/decisions/:id", "/7", null],
+      [
+        "POST",
+        "/api/v3/repos/:owner/:repo/decisions/:id",
+        "/7",
+        { action: "delegate", to: "mona" },
+      ],
+    ] as const
+  ).map(([method, route, tail, body]) => ({
+    method,
+    route,
+    name: "a decision as the caller, its logins read and its users named",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, PIN_ + "/decisions" + tail, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === null ? {} : { body }),
+      });
+      return w;
+    },
+  })),
+  {
+    method: "GET",
+    route: "/api/user/decisions",
+    name: "the decisions asked of the caller, in repositories they read now",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        inbox: (s) =>
+          s.path.startsWith("/decisions/repos")
+            ? { status: 200, body: { repoIds: [501], more: false } }
+            : s.path.startsWith("/decisions")
+              ? { status: 200, body: { decisions: [], total: 0 } }
+              : undefined,
+      });
+      await call(w, "GET", "/api/user/decisions", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  },
+  ...(["GET", "PUT", "DELETE"] as const).map((method) => ({
+    method,
+    route: "/api/v3/repos/:owner/:repo/subscription",
+    name: "the caller's mute of a repository, the repository read first",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, PIN_ + "/subscription", {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(method === "PUT" ? { body: { ignored: true } } : {}),
+      });
+      return w;
+    },
+  })),
+  ...(
+    [
       "/api/v3/repos/:owner/:repo/collaborators/:username",
       "/api/v3/repos/:owner/:repo/collaborators/:username/permission",
     ] as const
@@ -1605,6 +1861,130 @@ const CASES: readonly Case[] = [
           auth: "Bearer " + (await dispatchSeal(501, "d-1")),
           headers: { "content-length": "4" },
           raw: "log\n",
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(204);
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/lookup",
+    name: "a runner's cache call, POST /lookup, on its dispatch's claims",
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(
+        w,
+        "POST",
+        "/api/runner/ci/dispatches/d-1/jobs/7/caches/lookup",
+        {
+          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+          headers: { "content-length": "25" },
+          raw: '{"key":"k","version":"v"}',
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches",
+    name: "a runner's cache call, POST /, on its dispatch's claims",
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(
+        w,
+        "POST",
+        "/api/runner/ci/dispatches/d-1/jobs/7/caches",
+        {
+          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+          headers: { "content-length": "34" },
+          raw: '{"key":"k","version":"v","size":4}',
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return w;
+    },
+  },
+  {
+    method: "GET",
+    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId",
+    name: "a runner's cache call, GET /:cacheId, on its dispatch's claims",
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(
+        w,
+        "GET",
+        "/api/runner/ci/dispatches/d-1/jobs/7/caches/3",
+        {
+          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/parts/:n",
+    name: "a runner's cache call, PUT /:cacheId/parts/:n, on its dispatch's claims",
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(
+        w,
+        "PUT",
+        "/api/runner/ci/dispatches/d-1/jobs/7/caches/3/parts/1",
+        {
+          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+          headers: { "content-length": "4" },
+          raw: "data",
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/complete",
+    name: "a runner's cache call, POST /:cacheId/complete, on its dispatch's claims",
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(
+        w,
+        "POST",
+        "/api/runner/ci/dispatches/d-1/jobs/7/caches/3/complete",
+        {
+          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+          headers: { "content-length": "54" },
+          raw: '{"uploadId":"u","parts":[{"partNumber":1,"etag":"e"}]}',
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/abort",
+    name: "a runner's cache call, POST /:cacheId/abort, on its dispatch's claims",
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(
+        w,
+        "POST",
+        "/api/runner/ci/dispatches/d-1/jobs/7/caches/3/abort",
+        {
+          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+          headers: { "content-length": "16" },
+          raw: '{"uploadId":"u"}',
         },
       );
       expect(r.status, JSON.stringify(r.body)).toBe(204);
@@ -1796,6 +2176,12 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repos/:owner/:repo/collaborators/:username/permission":
         3 + Collaborator.BOUNDS.getCollaboratorPermission,
       "/api/v3/repos/:owner/:repo/teams": 3 + Collaborator.BOUNDS.getRepoTeams,
+      "/api/v3/repos/:owner/:repo/subscription":
+        3 + Watches.BOUNDS.getRepoSubscription,
+      "/api/v3/repos/:owner/:repo/decisions":
+        3 + DecisionsRest.BOUNDS.listDecisions,
+      "/api/v3/repos/:owner/:repo/decisions/:id":
+        3 + DecisionsRest.BOUNDS.getDecision,
       "/api/v3/orgs/:org/teams/:team_slug/repos/:owner/:repo":
         3 + Collaborator.BOUNDS.teamRepo,
       "/api/v3/users/:username/repos": 3 + Users.BOUNDS.userRepos,
@@ -1805,6 +2191,13 @@ describe("each route's subrequest bound", () => {
       "/api/v3/orgs/:org/repos": 3 + Orgs.BOUNDS.orgRepos,
       "/api/v3/orgs/:org/members": 3 + Orgs.BOUNDS.orgMembers,
       "/api/v3/orgs/:org/teams": 3 + Orgs.BOUNDS.orgTeams,
+      "/api/v3/orgs/:org/members/:username": 3 + Orgs.BOUNDS.orgMember,
+      "/api/v3/orgs/:org/memberships/:username": 3 + Orgs.BOUNDS.orgMembership,
+      "/api/v3/orgs/:org/teams/:team_slug": 3 + Orgs.BOUNDS.orgTeam,
+      "/api/v3/orgs/:org/teams/:team_slug/members":
+        3 + Orgs.BOUNDS.orgTeamMembers,
+      "/api/v3/orgs/:org/teams/:team_slug/memberships/:username":
+        3 + Orgs.BOUNDS.orgTeamMembership,
       "/api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.getRepo,
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
       "/api/v3/rate_limit": 3,
@@ -1868,6 +2261,22 @@ describe("each route's subrequest bound", () => {
       "GET /actions/runs/:run_id/logs": 3 + 2,
       "GET /actions/runs/:run_id/attempts/:attempt_number/logs": 3 + 2,
       "GET /actions/permissions/artifact-and-log-retention": 3 + 2,
+      "GET /actions/caches": 3 + 2,
+      "DELETE /actions/caches": 3 + 2,
+      "DELETE /actions/caches/:cache_id": 3 + 2,
+      "GET /actions/cache/usage": 3 + 2,
+      "GET /actions/cache/usage-policy": 3 + 2,
+      "PATCH /actions/cache/usage-policy": 3 + 2,
+      "GET /actions/secrets": 3 + 2,
+      "GET /actions/secrets/public-key": 3 + 2,
+      "GET /actions/secrets/:secret_name": 3 + 2,
+      "PUT /actions/secrets/:secret_name": 3 + 2,
+      "DELETE /actions/secrets/:secret_name": 3 + 2,
+      "GET /actions/variables": 3 + 2,
+      "POST /actions/variables": 3 + 2,
+      "GET /actions/variables/:name": 3 + 2,
+      "PATCH /actions/variables/:name": 3 + 2,
+      "DELETE /actions/variables/:name": 3 + 2,
       "GET /actions/artifacts": 3 + Ci.BOUNDS.listArtifacts,
       "GET /actions/runs/:run_id/artifacts": 3 + Ci.BOUNDS.listArtifacts,
       "GET /actions/artifacts/:artifact_id": 3 + Ci.BOUNDS.getArtifact,
@@ -1983,6 +2392,8 @@ describe("each route's subrequest bound", () => {
         3 + PushHooksRest.BOUNDS.listPushHooks,
       "POST /api/repos/:owner/:repo/projects":
         3 + RecordRest.BOUNDS.createProject,
+      "POST /api/repos/:owner/:repo/conversations":
+        3 + RecordRest.BOUNDS.openConversations,
       "GET /api/v3/repos/:owner/:repo/commits":
         3 + CommitsRest.BOUNDS.listCommits,
       "GET /api/v3/repos/:owner/:repo/compare/*basehead":
@@ -2040,6 +2451,10 @@ describe("each route's subrequest bound", () => {
       "POST /api/v3/repos/:owner/:repo/labels": 3 + Issues.BOUNDS.createLabel,
       "POST /api/v3/repos/:owner/:repo/milestones":
         3 + Issues.BOUNDS.createMilestone,
+      "GET /api/repos/:owner/:repo/issues/schema":
+        3 + RecordRest.BOUNDS.getIssueSchema,
+      "GET /api/repos/:owner/:repo/issues/counts":
+        3 + RecordRest.BOUNDS.getValueCounts,
       "GET /api/v3/repos/:owner/:repo/issues": 3 + Issues.BOUNDS.listIssues,
       "GET /api/v3/repos/:owner/:repo/issues/comments":
         3 + Issues.BOUNDS.listRepoComments,
@@ -2129,6 +2544,10 @@ describe("each route's subrequest bound", () => {
         3 + OrgPeople.ROUTE_CALLS.addTeamMember,
       "PUT /api/repos/:repo/teams/:slug": 3 + RepoTeamGrant.ROUTE_CALLS,
       "POST /api/admin/accounts/:login/identities": 4,
+      "DELETE /api/principals/:name/token": 6,
+      "PUT /api/admin/accounts/:login/grant": 7,
+      "POST /api/orgs": 7,
+      "POST /api/principals": 7,
       "POST /api/admin/pitr": 7,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
@@ -2136,8 +2555,13 @@ describe("each route's subrequest bound", () => {
       "PUT /api/admin/signin": 4,
       "POST /api/admin/signin/invites": 5,
       "PUT /api/admin/instance": 4,
+      "GET /api/user/decisions": 3 + DecisionsRest.BOUNDS.userDecisions,
       "GET /api/admin/accounts/:name": 10,
       "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
+      "GET /api/repos/:owner/:repo/issues/schema":
+        3 + RecordRest.BOUNDS.getIssueSchema,
+      "GET /api/repos/:owner/:repo/issues/counts":
+        3 + RecordRest.BOUNDS.getValueCounts,
       "GET /api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
       "POST /api/repos/:owner/:repo/projects":
         3 + RecordRest.BOUNDS.createProject,
@@ -2147,6 +2571,14 @@ describe("each route's subrequest bound", () => {
         3 + RecordRest.BOUNDS.changeColumns,
       "DELETE /api/repos/:owner/:repo/board/columns/:value":
         3 + RecordRest.BOUNDS.changeColumns,
+      "POST /api/repos/:owner/:repo/conversations":
+        3 + RecordRest.BOUNDS.openConversations,
+      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches/lookup": 1,
+      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches": 1,
+      "GET /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId": 1,
+      "PUT /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/parts/:n": 1,
+      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/complete": 1,
+      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/abort": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq": 1,
       "GET /api/runner": 3,

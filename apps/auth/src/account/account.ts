@@ -89,15 +89,20 @@ type AccountCreateBody =
       readonly login: string;
       readonly type: "User";
       readonly name: string;
+      /** The profile's bio from the start (a site administrator's, a restore's); "" when absent. */
+      readonly bio?: string | undefined;
     }
   | {
       readonly accountId: number;
       readonly login: string;
       readonly type: "Organization";
       readonly name: string;
+      /** Its description from the start; "" when absent. */
+      readonly bio?: string | undefined;
       /**
-       * The person creating it, who becomes its owner as its Tenant is constructed; null only for
-       * the built-in acceptance org, which has no owner.
+       * The person creating it, who becomes its owner as its Tenant is constructed; null for one
+       * with no owner yet: the built-in acceptance org, or one a site administrator makes (a
+       * restore's, whose owners come back after it). auth decides; only auth constructs.
        */
       readonly firstOwner: number | null;
     }

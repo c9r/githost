@@ -1,7 +1,7 @@
 // The engine Worker (config/workers.ts; program design/repo-packs.md): EngineDomain, which fronts
-// each repository's Container; EngineEgress, the Container's only way out; and the default entry,
+// each repository's Container; RunnerDomain, each CI dispatch's runner Container; EngineEgress, the Container's only way out; and the default entry,
 // EngineService, which repo calls for streams and storage. It binds nothing in the platform.
-import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { WorkerEntrypoint } from "cloudflare:workers";
 import { importIssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
@@ -17,15 +17,7 @@ import {
 import { logPutRoute, packsRoute, putRoute } from "./service.ts";
 
 export { EngineDomain } from "./engine-domain.ts";
-
-const NOT_PORTED = "githost-engine: this part isn't ported yet\n";
-
-/** The CI runner's Domain: its port comes with the runner's queue (design/runner-queue.md). */
-export class RunnerDomain extends DurableObject<EngineEnv> {
-  override fetch(): Response {
-    return new Response(NOT_PORTED, { status: 503 });
-  }
-}
+export { RunnerDomain } from "./runner-domain.ts";
 
 /** What EngineDomain gives each Container start: the repository it serves. */
 interface EgressProps {

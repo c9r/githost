@@ -612,6 +612,11 @@ async function fakeAuth(
       purpose: "create",
     });
     if (isAnswer(opened)) return opened;
+    if (field(s.body, "login") === "taken")
+      return {
+        status: 422,
+        body: { type: "already_exists", message: "Login is taken" },
+      };
     return {
       status: 201,
       body: { accountId: MADE_ACCOUNT_ID, login: field(s.body, "login") },
@@ -802,6 +807,40 @@ function fakeAccount(s: Sent): Answer {
         },
       },
     };
+  // A restored agent's grant, set once by a site administrator: agent 2^40+2 has one set already.
+  if (s.method === "PUT" && s.path === "/grant") {
+    if (s.name === "a" + String(2 ** 40 + 2))
+      return {
+        status: 409,
+        body: {
+          type: "grant-set",
+          message: "This agent's grant is set; its creator makes a new agent",
+        },
+      };
+    return { status: 200, body: { version: 1, grant: field(s.body, "grant") } };
+  }
+  // A site administrator's agent rebuilt from a backup, at its owner (S(api, admin) in tests'
+  // claims): `taken` is a name held; the report says what the body asked.
+  if (s.method === "POST" && s.path === "/agents/restore") {
+    const name = String(field(s.body, "name"));
+    if (name === "taken")
+      return {
+        status: 422,
+        body: { type: "already_exists", message: "taken already exists" },
+      };
+    const grant = field(s.body, "grant");
+    return {
+      status: 201,
+      body: {
+        agent: agentKey("mona", 101, name),
+        token: field(s.body, "token") === true ? token : null,
+        report: {
+          creator: field(s.body, "creator") === null ? "none" : "ok",
+          grant: grant === null ? "none" : grant,
+        },
+      },
+    };
+  }
   if (s.method === "POST" && s.path === "/revoke")
     return { status: 200, body: { started: true } };
   if (s.method === "POST" && s.path === "/restore")
@@ -1145,6 +1184,31 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       },
     };
   }
+  // A job's cache calls, on its dispatch's claims: RepoService's cache door, as it answers them.
+  const cache = /^\/ci\/\d+\/dispatches\/[^/]+\/jobs\/\d+\/caches(\/.*)?$/.exec(
+    s.path,
+  );
+  if (cache !== null) {
+    const rest = cache[1] ?? "";
+    if (rest === "" && s.method === "POST")
+      return {
+        status: 201,
+        body: {
+          cacheId: 3,
+          scope: "refs/heads/main",
+          uploadId: "u",
+          partSize: 67108864,
+        },
+      };
+    if (rest === "/lookup") return { status: 200, body: { hit: null } };
+    if (rest === "/3" && s.method === "GET")
+      return { status: 200, body: null, text: "data" };
+    if (rest === "/3/parts/1")
+      return { status: 200, body: { partNumber: 1, etag: "e" } };
+    if (rest === "/3/complete")
+      return { status: 200, body: { id: 3, size: 4 } };
+    if (rest === "/3/abort") return { status: 204, body: null };
+  }
   // An artifact's upload on its dispatch's claims (start, part, complete, abort), and its ZIP.
   const artifact =
     /^\/ci\/\d+\/dispatches\/[^/]+\/jobs\/\d+\/artifacts(?:\/(\d+)\/(parts\/\d+|complete|abort))?$/.exec(
@@ -1470,6 +1534,9 @@ async function fakeTenant(
   // A site administrator's restored grant (S(api, admin)).
   if (s.method === "PUT" && s.path.startsWith("/reach/restore/"))
     return { status: 204, body: null };
+  // An org owner's base role, on their seal.
+  if (s.method === "PUT" && s.path === "/reach/base")
+    return { status: 204, body: null };
   const people = fakeOrgPeople(s);
   if (people !== undefined) return people;
   if (s.method === "POST" && s.path === "/reach/invitations")
@@ -1708,6 +1775,26 @@ async function fakeRepo(
     (s.path === "/record/projects" || s.path.startsWith("/record/projects?"))
   )
     return { status: 200, body: RECORD_PROJECTS };
+  // A project's schema and counts, as the Repo answers them; an unknown project's 404.
+  if (s.method === "GET" && s.path.startsWith("/record/schema"))
+    return s.path.includes("project=nowhere")
+      ? NOT_FOUND
+      : {
+          status: 200,
+          body: { project: "", source: "issues/schema.yaml", text: "" },
+        };
+  if (s.method === "GET" && s.path.startsWith("/record/counts"))
+    return {
+      status: 200,
+      body: {
+        project: "web",
+        issues: 1,
+        keys: [],
+        keys_complete: true,
+        issues_complete: true,
+        pending: false,
+      },
+    };
   if (s.method === "POST" && s.path === "/pulls")
     return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
   // An administrator's read of reclaim's state: what repo's route answers.
@@ -2121,6 +2208,73 @@ function fakeCi(s: Sent): Answer | undefined {
         updatedAt: 0,
       },
     };
+  // Actions caches, as the Repo answers them: one entry, 3, keyed npm-linux.
+  if (s.path.startsWith("/ci/caches")) {
+    const entry = {
+      id: 3,
+      ref: "refs/heads/main",
+      key: "npm-linux",
+      version: "v1",
+      sizeInBytes: 4,
+      createdAt: 0,
+      lastAccessedAt: 1000,
+    };
+    if (s.path === "/ci/caches/usage")
+      return {
+        status: 200,
+        body: { activeCachesSizeInBytes: 4, activeCachesCount: 1 },
+      };
+    if (s.path === "/ci/caches/policy")
+      return {
+        status: 200,
+        body: { maxBytes: s.method === "PUT" ? 5 * 1024 ** 3 : 10 * 1024 ** 3 },
+      };
+    if (s.method === "DELETE")
+      return { status: 200, body: { deleted: [entry], remaining: 0 } };
+    return { status: 200, body: { totalCount: 1, caches: [entry] } };
+  }
+  // Actions secrets and variables, as the Repo answers them: TOKEN exists, a PUT of NEW makes one.
+  if (s.path.startsWith("/ci/secrets")) {
+    if (s.path === "/ci/secrets/public-key")
+      return { status: 200, body: { keyId: "1234", key: "a2V5" } };
+    if (s.path.startsWith("/ci/secrets?"))
+      return {
+        status: 200,
+        body: {
+          totalCount: 1,
+          secrets: [{ name: "TOKEN", createdAt: 0, updatedAt: 1000 }],
+        },
+      };
+    if (s.method === "PUT")
+      return s.path.endsWith("/NEW")
+        ? { status: 201, body: {} }
+        : { status: 204, body: null };
+    if (s.method === "DELETE") return { status: 204, body: null };
+    return {
+      status: 200,
+      body: { name: "TOKEN", createdAt: 0, updatedAt: 1000 },
+    };
+  }
+  if (s.path.startsWith("/ci/variables")) {
+    if (s.path.startsWith("/ci/variables?"))
+      return {
+        status: 200,
+        body: {
+          totalCount: 1,
+          variables: [
+            { name: "REGION", value: "eu", createdAt: 0, updatedAt: 0 },
+          ],
+        },
+      };
+    if (s.method === "GET")
+      return {
+        status: 200,
+        body: { name: "REGION", value: "eu", createdAt: 0, updatedAt: 0 },
+      };
+    return s.method === "POST"
+      ? { status: 201, body: {} }
+      : { status: 204, body: null };
+  }
   // A workflow_dispatch: taken, at the branch asked.
   if (s.path === "/ci/workflows/dispatches" && s.method === "POST")
     return {
@@ -2764,6 +2918,10 @@ interface FakeOptions {
   readonly repos?: readonly FakeRepoRow[] | undefined;
   /** A test's own Repo answers, asked before the shared ones (undefined: not this test's). */
   readonly repo?: ((s: Sent) => Answer | undefined) | undefined;
+  /** The acceptance org's one-member and one-team reads (fakeOrgReach) answer first (org-reads.test). */
+  readonly orgReads?: boolean | undefined;
+  /** A test's own Inbox answers (undefined: the Inbox answers 404, as one never made). */
+  readonly inbox?: ((s: Sent) => Answer | undefined) | undefined;
   /** A test's own Account answers, asked before the shared ones (undefined: not this test's). */
   readonly account?: ((s: Sent) => Answer | undefined) | undefined;
   /** A RunnerQueue's answers (undefined: 404). */
@@ -2813,6 +2971,53 @@ async function fakeAccountReach(s: Sent, reach: FakeReach): Promise<Answer> {
       manage: viewer === 101,
     },
   };
+}
+
+/**
+ * The acceptance org's people and teams, as its Tenant's reach reads answer a principal's seal:
+ * mona (101) is its only member, an owner, and on its one team, core (3); anyone else is outside
+ * and gets the 404 requireInside answers. undefined for any other call.
+ */
+const ORG_TEAM = { teamId: 3, slug: "core", name: "Core", members: 1 };
+
+async function fakeOrgReach(s: Sent): Promise<Answer | undefined> {
+  const [path, search] = s.path.split("?");
+  const bySlug = /^\/reach\/teams\/by-slug\/([^/]+)$/.exec(path ?? "");
+  const teamMembers = /^\/reach\/teams\/(\d+)\/members$/.exec(path ?? "");
+  const which = s.method === "POST" && path === "/reach/members/which";
+  if (
+    !which &&
+    !(s.method === "GET" && (bySlug !== null || teamMembers !== null))
+  )
+    return undefined;
+  const opened = await openAt(s.authorization, "repo");
+  const id =
+    opened !== undefined && "id" in opened.claims ? opened.claims.id : null;
+  if (id === null)
+    return { status: 401, body: { type: "unauthenticated", message: "No" } };
+  if (id !== 101) return NOT_FOUND;
+  if (which) {
+    const ids = field(s.body, "ids");
+    const asked = Array.isArray(ids) ? ids : [];
+    return {
+      status: 200,
+      body: { members: [], owners: asked.filter((x) => x === 101) },
+    };
+  }
+  if (bySlug !== null) {
+    if (bySlug[1] !== ORG_TEAM.slug) return NOT_FOUND;
+    const account = new URLSearchParams(search ?? "").get("account");
+    return {
+      status: 200,
+      body: {
+        team: ORG_TEAM,
+        onTeam: account === null ? null : account === "101",
+      },
+    };
+  }
+  return teamMembers?.[1] === String(ORG_TEAM.teamId)
+    ? { status: 200, body: { accountIds: [101], next: null } }
+    : NOT_FOUND;
 }
 
 /** A Tenant's `POST /reach/roles` for the reach read: S(api, reach). */
@@ -2875,14 +3080,22 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       },
       InboxDomain: {
         getByName: (name: string) =>
-          fakeStub("inbox", name, sent, () => NOT_FOUND),
+          fakeStub(
+            "inbox",
+            name,
+            sent,
+            (st) => options.inbox?.(st) ?? NOT_FOUND,
+          ),
       },
       TenantDomain: {
         getByName: (name: string) =>
-          fakeStub("tenant", name, sent, (s) =>
+          fakeStub("tenant", name, sent, async (s) =>
             s.path === "/reach/roles"
-              ? fakeTenantRoles(s, options.reach ?? REACH_DEFAULT)
-              : fakeTenant(s, grantFailures, options.granted),
+              ? await fakeTenantRoles(s, options.reach ?? REACH_DEFAULT)
+              : ((options.orgReads === true
+                  ? await fakeOrgReach(s)
+                  : undefined) ??
+                (await fakeTenant(s, grantFailures, options.granted))),
           ),
       },
       RepoDomain: {

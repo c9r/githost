@@ -324,7 +324,8 @@ function parseLineage(
 
 function parseCreateBody(body: unknown): Account.CreateBody {
   if (!isRecord(body)) throw invalid("Expected an object");
-  const { accountId, login, type, name, ownerId, firstOwner, grant } = body;
+  const { accountId, login, type, name, ownerId, firstOwner, grant, bio } =
+    body;
   const { creatorId, chain } = body;
   if (!isId(accountId)) throw invalid("accountId: a positive integer");
   // The directory claimed the login first (its rules); this is the shape check a forged body meets.
@@ -340,21 +341,24 @@ function parseCreateBody(body: unknown): Account.CreateBody {
     throw invalid("login");
   if (typeof name !== "string" || name.length > MAX_NAME)
     throw invalid("name: a string of at most " + MAX_NAME);
+  if (bio !== undefined && (typeof bio !== "string" || bio.length > MAX_BIO))
+    throw invalid("bio: a string of at most " + MAX_BIO);
+  if (bio !== undefined && type === "Bot") throw invalid("bio: not an agent's");
   switch (type) {
     case "User":
       if (ownerId !== undefined || firstOwner !== undefined)
         throw invalid("a person has no owner");
       if (grant !== undefined || creatorId !== undefined || chain !== undefined)
         throw invalid("grant, creatorId, chain: agents only");
-      return { accountId, login, type, name };
+      return { accountId, login, type, name, bio };
     case "Organization":
-      // The acceptance org (directory id 1) is the one organization with no owner.
-      if (!(isId(firstOwner) || (firstOwner === null && accountId === 1)))
+      // No owner: the acceptance org (directory id 1), or a site administrator's (auth checked).
+      if (!(isId(firstOwner) || firstOwner === null))
         throw invalid("firstOwner: the person creating the organization");
       if (ownerId !== undefined) throw invalid("ownerId: agents only");
       if (grant !== undefined || creatorId !== undefined || chain !== undefined)
         throw invalid("grant, creatorId, chain: agents only");
-      return { accountId, login, type, name, firstOwner };
+      return { accountId, login, type, name, bio, firstOwner };
     case "Bot":
       if (!isId(ownerId)) throw invalid("ownerId: an agent's owner, by id");
       if (firstOwner !== undefined)
@@ -409,7 +413,7 @@ async function constructExternal(
           tenantId: body.accountId,
           kind: body.type,
           firstOwner: body.type === "Organization" ? body.firstOwner : null,
-          // The built-in org (accountId 1, `acceptance`) is the only one nobody founded.
+          // Nobody founded it: the built-in org (`acceptance`), or a site administrator's.
           ...(body.type === "Organization" && body.firstOwner === null
             ? { ownerless: true }
             : {}),
@@ -435,7 +439,7 @@ function newAccount(body: Account.CreateBody, now: number): Account.Val {
     login: body.login,
     name: body.name,
     siteAdmin: false,
-    bio: "",
+    bio: body.type === "Bot" ? "" : (body.bio ?? ""),
     createdAt: now,
     revokedAt: null,
     retiredAt: null,

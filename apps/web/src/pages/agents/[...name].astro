@@ -178,7 +178,8 @@ for (const e of events) {
   if (t) counts.set(t[0], { words: t, n: (counts.get(t[0])?.n ?? 0) + 1 });
 }
 const everywhere = (a?.siteAdmin ?? person?.siteAdmin) === true;
-// An agent's repositories, where its home lists them to the viewer (gap agent-repos), or a person's.
+// An agent's repositories, where its home lists them to the viewer (its own, its chain and its
+// home's owners), or a person's.
 const repoTally: Tally | null = a !== null ? (a.repos !== null ? (a.repoCount.more ? atLeast(a.repoCount.n) : exactly(a.repoCount.n)) : null) : person !== null ? (person.first.next !== null ? atLeast(person.first.rows.length) : exactly(person.first.rows.length)) : null;
 const repoCount = repoTally === null ? null : `${repoTally.n}${repoTally.exact ? "" : "+"}`;
 // Only what the viewer reads is listed (a person's grants elsewhere: only to them, gap person-repos).

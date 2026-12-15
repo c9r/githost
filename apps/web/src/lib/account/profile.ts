@@ -32,7 +32,6 @@ import {
   SHOWN_KINDS,
   shownEvents,
 } from "../events/read";
-import { gap } from "../gaps";
 import { exactly, type Paged } from "../paging";
 import { people, type People } from "../repo/collab";
 import { namedOf, repoNames, type RepoNames } from "../reviews/read";
@@ -654,10 +653,9 @@ export async function agentProfile(
       n: shownRepos.length,
       more: repos === null ? false : repos.next !== null,
     },
-    repos:
-      repos === null
-        ? gap("agent-repos", null)
-        : { rows: shownRepos, next: repos.next },
+    // Its home lists its repositories to the agent, its chain and its home's owners only
+    // (authority.ts A-721): anyone else sees its activity, not its repositories.
+    repos: repos === null ? null : { rows: shownRepos, next: repos.next },
     feed:
       feedRead === null
         ? null

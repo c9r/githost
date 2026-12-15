@@ -1,4 +1,4 @@
--- The ci aspect, version 15: workflow run artifacts (ci-artifacts-ops.ts). A job of a run's current
+-- The ci aspect, version 17: workflow run artifacts (ci-artifacts-ops.ts). A job of a run's current
 -- attempt uploads an artifact as one R2 multipart upload at `ci/<repo>/artifacts/<id>`, which
 -- RepoService drives; the row is reserved first, with every check, and is ready once the upload
 -- completes at the size it declared. A run holds at most 500 uploading or ready artifacts.
