@@ -227,6 +227,23 @@ async function listComments(
   ).json<Repo.Page<Issues.CommentVal>>();
 }
 
+/** `GET /issues/:n/comments?last=N`: the last `last` comments (1..100), oldest first. */
+async function listLastComments(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  last: number,
+): Promise<Repo.Page<Issues.CommentVal>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      issuePath(number) + "/comments" + query({ last }),
+    )
+  ).json<Repo.Page<Issues.CommentVal>>();
+}
+
 /** `POST /issues/:n/comments`. */
 async function commentOn(
   access: CollabAccess,
@@ -564,6 +581,7 @@ export {
   unlabelIssue as unlabel,
   assignIssue as assign,
   listComments,
+  listLastComments,
   commentOn,
   listTimeline,
   getComment,

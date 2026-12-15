@@ -186,6 +186,15 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "GET",
+    path: "/ci/commits/:oid/rollup",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A commit's checks rolled up (checks:read, Ci.Rollup): counts by status and conclusion over its newest check run per name, and by state over its newest status per context, with a page of `limit` (at most 100) from `cursor`: check runs by name, then statuses by context. `next` is c:<name> or s:<context>; 400 for a cursor that isn't one.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
     path: "/ci/workflows",
     accepts: read,
     subrequests: 1,

@@ -602,6 +602,102 @@ function combinedStatus(
   return { oid, state, statuses, totalCount: total, version: String(newest) };
 }
 
+/** Where a rollup page resumes: after a check run's name, or after a status's context. */
+interface RollupCursor {
+  readonly kind: "check" | "status";
+  readonly after: string;
+}
+
+/** A rollup cursor's wire form ("c:<name>" or "s:<context>"). */
+function rollupCursorText(c: RollupCursor): string {
+  return (c.kind === "check" ? "c:" : "s:") + c.after;
+}
+
+/** A rollup cursor from its wire form; undefined for anything else. */
+function parseRollupCursor(v: string): RollupCursor | undefined {
+  if (v.startsWith("c:")) return { kind: "check", after: v.slice(2) };
+  if (v.startsWith("s:")) return { kind: "status", after: v.slice(2) };
+  return undefined;
+}
+
+/**
+ * The rollup of `oid` (Ci.Rollup): the counts over every newest check run and status, by two
+ * grouped index walks, and a page of `limit` from `cursor` (null: the first), check runs by name,
+ * then statuses by context.
+ */
+function selectRollup(
+  sql: SqlStorage,
+  repoId: number,
+  oid: Repo.Oid,
+  cursor: RollupCursor | null,
+  limit: number,
+): Ci.Rollup {
+  const checkCounts = sql
+    .exec<{ status: Ci.Status; conclusion: Ci.Conclusion | null; n: number }>(
+      "SELECT c.status AS status, c.conclusion AS conclusion, COUNT(*) AS n FROM ci_check_latest l " +
+        "JOIN ci_checks c ON c.check_id = l.check_id WHERE l.head_oid = ? " +
+        "GROUP BY c.status, c.conclusion ORDER BY c.status, c.conclusion",
+      oid,
+    )
+    .toArray()
+    .map(
+      (r): Ci.CheckCount => ({
+        status: r.status,
+        conclusion: r.conclusion,
+        count: r.n,
+      }),
+    );
+  const statusCounts = sql
+    .exec<{ state: Ci.StatusState; n: number }>(
+      "SELECT s.state AS state, COUNT(*) AS n FROM ci_status_latest l " +
+        "JOIN ci_statuses s ON s.status_id = l.status_id WHERE l.oid = ? " +
+        "GROUP BY s.state ORDER BY s.state",
+      oid,
+    )
+    .toArray()
+    .map((r): Ci.StatusCount => ({ state: r.state, count: r.n }));
+  const total = (xs: readonly { readonly count: number }[]): number =>
+    xs.reduce((n, x) => n + x.count, 0);
+  // One more than the page, to know whether another follows.
+  const checks =
+    cursor === null || cursor.kind === "check"
+      ? selectChecksAt(sql, repoId, oid, cursor?.after ?? "", limit + 1)
+      : [];
+  const room = limit + 1 - checks.length;
+  const statuses =
+    room > 0
+      ? selectStatusesAt(
+          sql,
+          repoId,
+          oid,
+          cursor !== null && cursor.kind === "status" ? cursor.after : "",
+          room,
+        )
+      : [];
+  const pageChecks = checks.slice(0, limit);
+  const pageStatuses = statuses.slice(0, limit - pageChecks.length);
+  const more = checks.length + statuses.length > limit;
+  const lastStatus = pageStatuses[pageStatuses.length - 1];
+  const lastCheck = pageChecks[pageChecks.length - 1];
+  const next: RollupCursor | null = !more
+    ? null
+    : lastStatus !== undefined
+      ? { kind: "status", after: lastStatus.context }
+      : lastCheck !== undefined
+        ? { kind: "check", after: lastCheck.name }
+        : null;
+  return {
+    oid,
+    checkRunsTotal: total(checkCounts),
+    statusesTotal: total(statusCounts),
+    checkCounts,
+    statusCounts,
+    checks: pageChecks,
+    statuses: pageStatuses,
+    next: next === null ? null : rollupCursorText(next),
+  };
+}
+
 /**
  * A context the rule wants githost's runner to produce: only a workflow job's check run of that
  * name counts, at its run's current attempt (the witnessed kind the runner made). A status or a
@@ -694,7 +790,14 @@ function checkStates(
   return out;
 }
 
-export type { CheckInsert, CheckUpdate, StatusInsert, CheckRow, JobPlace };
+export type {
+  CheckInsert,
+  CheckUpdate,
+  StatusInsert,
+  CheckRow,
+  JobPlace,
+  RollupCursor,
+};
 export {
   LOG_RETENTION_MS,
   logOf,
@@ -715,4 +818,6 @@ export {
   selectStatusesAt,
   combinedStatus,
   checkStates,
+  parseRollupCursor,
+  selectRollup,
 };
