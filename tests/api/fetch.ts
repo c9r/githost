@@ -10,6 +10,7 @@
 //   node tests/api/fetch.ts --serve     (its own host on a free port)
 //   PORT=<port> ACCEPTANCE_TOKEN=<t> node tests/api/fetch.ts    (a host already running)
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   createWriteStream,
   mkdirSync,
@@ -509,6 +510,101 @@ async function main() {
         },
       );
     }
+
+    // ---- merges of branches the client holds ----
+    await check(
+      "a client holding every branch fetches their merges without what the branches brought",
+      async () => {
+        // githost/program's shape: project branches merged into main, main merged back into
+        // them. Each branch carries a large file of its own, which a client holding the branch
+        // already has: the fetch after the merges must not send it again (the engine counted a
+        // merge's objects as the union over its parents, 750-900 MB to agents a few commits
+        // behind on every branch).
+        const mu = await mkRepo(`merges-${R}`);
+        const work = join(tmp, "merges-work");
+        await git(tmp, "init", "-q", "-b", "main", work);
+        const put = async (file: string, text: string) => {
+          mkdirSync(dirname(join(work, file)), { recursive: true });
+          writeFileSync(join(work, file), text);
+          await git(work, "add", "-A");
+          await git(work, "commit", "-qm", file);
+        };
+        await put("README", "readme\n");
+        const branches = ["project/a", "project/b", "project/c"];
+        for (const [i, b] of branches.entries()) {
+          await git(work, "checkout", "-qb", b, "main");
+          // 300 KB that doesn't compress: what a branch's screenshots weigh.
+          const big = Array.from({ length: 300_000 / 40 }, (_, n) =>
+            createHash("sha1").update(`${b} ${i} ${n}`).digest("hex"),
+          ).join("");
+          await put(`${b}/big.bin`, big);
+        }
+        // A branch never merged, with a small file main later copies: main's pack then isn't a
+        // cut, so the Worker can't stream the fetch and the engine counts it (as githost/program's
+        // fetches went).
+        await git(work, "checkout", "-qb", "project/d", "main");
+        await put("project/d/small.txt", "only on project/d\n");
+        await git(work, "checkout", "-q", "main");
+        await git(work, "push", "-q", mu, "--all");
+        const client = join(tmp, "merges-client");
+        await git(tmp, "clone", "-q", "--no-checkout", mu, client);
+        await git(client, "config", "transfer.fsckObjects", "true");
+        for (const b of branches) {
+          await git(work, "merge", "-q", "--no-ff", "-m", `merge ${b}`, b);
+          await git(work, "checkout", "-q", b);
+          await put(`${b}/notes.md`, `after the merge: ${b}\n`);
+          await git(work, "merge", "-q", "--no-ff", "-m", "merge main", "main");
+          await git(work, "checkout", "-q", "main");
+        }
+        await put("copied.txt", "only on project/d\n");
+        await git(work, "push", "-q", mu, "--all");
+        const loose = async () => {
+          const v = await git(client, "count-objects", "-v");
+          const n = (k: string) =>
+            Number(new RegExp(`^${k}: (\\d+)$`, "m").exec(v)?.[1] ?? "0");
+          return {
+            count: n("count") + n("in-pack"),
+            kib: n("size") + n("size-pack"),
+          };
+        };
+        const before = await loose();
+        const r = await sh(
+          "git",
+          ["fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*"],
+          client,
+          TRACE,
+        );
+        expect(r.code === 0, `fetch: ${r.stderr.slice(-600)}`);
+        const after = await loose();
+        const sent = {
+          count: after.count - before.count,
+          kib: after.kib - before.kib,
+        };
+        const via = paths(r.stderr).filter((x) => x !== "ls-refs");
+        console.log(
+          `INFO merges fetch: ${sent.count} objects, ${sent.kib} KiB, via ${JSON.stringify(via)}`,
+        );
+        // Six merges and three small commits: their commits and trees and three small files.
+        // Any branch's large file sent again would be 300 KB on its own.
+        expect(
+          via.includes("engine"),
+          `answers ${JSON.stringify(via)}: expected the engine`,
+        );
+        expect(
+          sent.kib < 100,
+          `the fetch sent ${sent.count} objects, ${sent.kib} KiB, via ${JSON.stringify(via)}`,
+        );
+        for (const b of ["main", ...branches])
+          expect(
+            (await git(client, "rev-parse", `origin/${b}`)) ===
+              (await git(work, "rev-parse", b)),
+            `origin/${b}`,
+          );
+        // Sending less is right only if nothing it holds is missing.
+        const f = await sh("git", ["fsck", "--connectivity-only"], client);
+        expect(f.code === 0, `fsck: ${f.stderr}`);
+      },
+    );
   } finally {
     if (server !== null) {
       try {
