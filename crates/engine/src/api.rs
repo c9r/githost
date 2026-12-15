@@ -495,7 +495,7 @@ pub(crate) fn diff_with(cfg: &Cfg, g: &gix::Repository, o: &Value, merge_base: &
 /// `carry: true` (a fork's pull, `theirs` in the head's packs): the pack also holds everything
 /// reachable from `theirs` and not from `ours`, a fast-forward's included, so the base holds the
 /// head's objects its new commits point at. Past `max_objects` (the class's limit) it is a 422
-/// with `cap: "objects"`, before anything is written.
+/// with `cap: "objects"`, before anything is written, and a dry run answers it too.
 /// `method` out: "up-to-date" (theirs already in ours), "fast-forward", the method asked for, or
 /// "conflict" (with the paths, and for rebase the head-side commit that conflicted).
 pub(crate) fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value, max_objects: Option<u64>) -> Res<Out> {
@@ -504,7 +504,7 @@ pub(crate) fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value, max_ob
     let theirs = oid(o, "theirs")?;
     let dry = o.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let carry = o.get("carry").and_then(Value::as_bool) == Some(true);
-    if carry && !dry
+    if carry
         && let Some(refusal) = carry_capped(cfg, repo, &g, ours, theirs, max_objects)?
     {
         return Ok(Out::Json(422, refusal));
@@ -616,7 +616,7 @@ fn carry_capped(cfg: &Cfg, repo: &str, g: &gix::Repository, ours: ObjectId, thei
         return Ok(None);
     }
     Ok(Some(json!({
-        "error": format!("The pull carries more than {max} objects, the most this repository's engine holds: merge it with git, by pushing the head's branch to the base."),
+        "error": format!("The pull carries more than {max} objects, this repository's limit for one merge: merge it with git, by pushing the head's branch to the base."),
         "cap": "objects", "objects": n, "limit": max,
     })))
 }
@@ -1044,8 +1044,10 @@ mod carry_tests {
         assert!(count > 1, "{refused}");
         assert_eq!(ask("squash", true, false, Some(count - 1)).0, 422);
         assert_eq!((uploads(), stored().len()), (before, 0), "nothing stored");
-        // Within it, and a dry run (which writes nothing) at any limit, go ahead.
+        // A dry run answers as the merge would, so the pull page never offers a merge that refuses.
+        assert_eq!(ask("squash", true, true, Some(count - 1)).0, 422);
+        assert_eq!(ask("squash", true, true, Some(count)).0, 200);
+        // Within it, the merge goes ahead.
         assert_eq!(ask("squash", true, false, Some(count)).0, 200);
-        assert_eq!(ask("squash", true, true, Some(1)).0, 200);
     }
 }
