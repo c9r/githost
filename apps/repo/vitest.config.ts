@@ -1,13 +1,18 @@
 // The repo Worker's unit suite, in the Workers runtime (@cloudflare/vitest-plugin): each Domain
 // runs as itself, with test keys for claims and no network.
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
+import { restageWasm } from "../../scripts/wasm.ts";
 import { TEST_KEYS } from "./test/keys.ts";
 
-// commit.wasm (crates/commit, staged by pnpm build): read once so a missing build fails with the fix.
-await readFile(new URL("./build/commit.wasm", import.meta.url)).catch(() => {
+// commit.wasm (crates/commit, staged by pnpm build): restaged from the bin cache when a cleanup
+// removed it (scripts/wasm.ts), and read once so a missing build fails with the fix.
+const commitWasm = new URL("./build/commit.wasm", import.meta.url);
+if (!existsSync(commitWasm)) restageWasm((s) => console.error(`[vitest] ${s}`));
+await readFile(commitWasm).catch(() => {
   throw new Error("apps/repo/build/commit.wasm is missing: run pnpm build");
 });
 
