@@ -81,7 +81,7 @@ async function logGrant(
   return { grant, scope, key };
 }
 
-/** The job `jobId`, if the dispatch's claims reach it: one of its own runs' jobs, else 403. */
+/** The job `jobId`, if the dispatch's claims reach it: one of its own run attempts' jobs, else 403. */
 function dispatchJob(
   context: Repo.Context,
   ref: Dispatch.Ref,
@@ -90,7 +90,12 @@ function dispatchJob(
   const { sql } = context;
   const job =
     CiRunsSql.selectJob(sql, context.entity.repoId, jobId) ?? notFound(jobId);
-  if (job.runId === null || !CiDispatchSql.registeredRun(sql, ref, job.runId))
+  // Its own run attempts' jobs only: a superseded attempt's runner can't upload the next one's logs.
+  if (
+    job.runId === null ||
+    job.attempt === null ||
+    !CiDispatchSql.registeredRun(sql, ref, job.runId, job.attempt)
+  )
     throw new HttpError({
       status: 403,
       type: "forbidden",
