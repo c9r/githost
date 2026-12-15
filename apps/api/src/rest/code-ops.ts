@@ -275,7 +275,78 @@ async function listCommits(
   return pageResponse(deps.origin, call.url, page);
 }
 
+/** @route GET /api/v3/repos/:owner/:repo/compare/*basehead */
+async function getCompare(
+  call: RestCall,
+  owner: string,
+  name: string,
+  basehead: string,
+): Promise<Response> {
+  const page = countOf(call.url, "page") ?? 1;
+  const perPage = Math.min(
+    countOf(call.url, "per_page") ?? Commits.COMPARE_PER_PAGE,
+    Commits.COMPARE_PER_PAGE,
+  );
+  const deps = await depsOf(call, READ_METER);
+  const out = await Commits.compareCommits(deps, owner, name, basehead, {
+    page,
+    perPage,
+  });
+  if (!out.next) return json(out.body);
+  const next = new URL(call.url.pathname + call.url.search, deps.origin);
+  next.searchParams.set("page", String(page + 1));
+  next.searchParams.set("per_page", String(perPage));
+  return json(out.body, 200, {
+    Link: "<" + next.toString() + '>; rel="next"',
+  });
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/blame/*path */
+async function getBlame(
+  call: RestCall,
+  owner: string,
+  name: string,
+  path: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(
+    await Code.getBlame(deps, owner, name, path, {
+      ref: call.url.searchParams.get("ref") ?? undefined,
+      ranges: call.url.searchParams.get("ranges"),
+    }),
+  );
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/tarball/*ref and zipball/*ref (HEAD: its size alone) */
+async function getArchive(
+  call: RestCall,
+  owner: string,
+  name: string,
+  ref: string,
+  format: "tar.gz" | "zip",
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const head = call.request.method === "HEAD";
+  const a = await Code.getArchive(deps, owner, name, ref, format, head);
+  const headers: Record<string, string> = {
+    "Content-Type": format === "zip" ? "application/zip" : "application/x-gzip",
+    "Content-Disposition": "attachment; filename=" + a.name + "." + format,
+    ETag: '"' + a.oid + "-" + format + '"',
+    ...(a.size === null ? {} : { "Content-Length": String(a.size) }),
+  };
+  if (a.bytes === null) return new Response(null, { headers });
+  const bytes = streamOf(a.bytes);
+  if (a.size === null) return new Response(bytes, { headers });
+  // The engine's size, kept as the response's Content-Length as the bytes stream through.
+  const { readable, writable } = new FixedLengthStream(a.size);
+  bytes.pipeTo(writable).catch(() => undefined);
+  return new Response(readable, { headers });
+}
+
 export {
+  getArchive,
+  getBlame,
+  getCompare,
   getCommit,
   getContents,
   getGitBlob,

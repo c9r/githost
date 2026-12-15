@@ -198,7 +198,9 @@ describe("ci checks and statuses", () => {
           await stub.fetch(
             "https://repo/ci/commits/" + HEAD + "/checks?" + q.toString(),
           )
-        ).json<Repo.Page<Ci.CheckVal>>();
+        ).json<Repo.Page<Ci.CheckVal> & { total: number }>();
+        // Every page carries the commit's count, not the page's.
+        expect(page.total).toBe(5);
         names.push(...page.items.map((c) => c.name));
         cursor = page.next;
         if (cursor === null) break;

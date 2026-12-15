@@ -24,6 +24,7 @@ import type * as Issues from "@githost/repo/issues";
 import type { Deps } from "./deps.ts";
 import { invalid, oneOf, text, texts, type Body } from "./body.ts";
 import { namesOf, notFound, writeNames } from "./names.ts";
+import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -31,6 +32,7 @@ export const BOUNDS = {
   getIssue: 3,
   editIssue: 3,
   createComment: 3,
+  listComments: 3,
   createReaction: 3,
   createLabel: 2,
   createMilestone: 3,
@@ -178,6 +180,33 @@ export async function createComment(
     await shaping(deps, repo, actorIds(comment.author)),
     comment,
   );
+}
+
+/** `GET /repos/:owner/:repo/issues/:number/comments`: a page of the comments, oldest first. 3 calls. */
+export async function listComments(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof commentShape>>> {
+  const limit = limitOf(q);
+  const cursor = keyOf(q, "pulls");
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const page = await IssuesClient.listComments(collab(deps), repo.id, number, {
+    cursor,
+    limit,
+  });
+  const s = await shaping(
+    deps,
+    repo,
+    page.items.flatMap((c) => actorIds(c.author)),
+  );
+  return {
+    items: page.items.map((c) => commentShape(s, c)),
+    next: page.next === null ? null : cursorOf("pulls", page.next),
+  };
 }
 
 /**

@@ -463,6 +463,8 @@ interface TeamMembersAnswer {
 /** `GET /reach/repos/:repoId/teams`: the teams granted a repository, and their roles. */
 interface RepoTeamsAnswer {
   readonly teams: readonly (Team & { readonly role: Role })[];
+  /** The last team's id when another page may follow (`after`), else null. */
+  readonly next: number | null;
 }
 
 export type {

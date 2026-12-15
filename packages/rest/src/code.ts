@@ -35,6 +35,8 @@ export const BOUNDS = {
   getReadme: 2,
   getGitTree: 1,
   getGitBlob: 1,
+  getBlame: 1,
+  getArchive: 1,
 } as const;
 
 /** Entries a directory's contents lists, at most (GitHub's limit; the Repo keeps it too). */
@@ -414,5 +416,115 @@ export async function getGitBlob(
     size: r.size,
     base64: !raw,
     url: linksOf(deps.origin, owner, name).api + "/git/blobs/" + r.oid,
+  };
+}
+
+/** Blame's `ranges` as GitHub-style text, `1-10,20-30` (a lone `n` is `n-n`): 1-based, start <= end. */
+export function rangesOf(v: string | null): [number, number][] | null {
+  if (v === null || v === "") return null;
+  return v.split(",").map((r): [number, number] => {
+    const m = /^(\d+)(?:-(\d+))?$/.exec(r.trim());
+    const a = Number(m?.[1]);
+    const b = m?.[2] !== undefined ? Number(m[2]) : a;
+    if (m === null || !(a >= 1 && b >= a))
+      throw new HttpError({
+        status: 422,
+        type: "validation",
+        message: "ranges must look like 1-10,20-30: 1-based, start <= end",
+      });
+    return [a, b];
+  });
+}
+
+/**
+ * `GET /repos/:o/:r/blame/*path?ref=&ranges=1-10` (ours: GitHub has blame only in GraphQL): each
+ * range of lines and the commit that last changed it, the commits with who pushed them. The engine
+ * reads files of at most 1 MB (GitHub's), and the Repo joins provenance for the first 2,000
+ * commits (`provenance_truncated` past them). 422 without a path or for a malformed range. 1 call.
+ */
+export async function getBlame(
+  deps: Deps,
+  owner: string,
+  name: string,
+  path: string,
+  q: { readonly ref: string | undefined; readonly ranges: string | null },
+): Promise<CodeActions["blame"]["answer"]> {
+  const p = trimmed(path);
+  if (p === "")
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "path is required",
+    });
+  const ranges = rangesOf(q.ranges);
+  return answered<CodeActions["blame"]["answer"]>(
+    await codeClient.read(await deps.code(), {
+      repo: { owner, name },
+      action: "blame",
+      params: {
+        ...(q.ref !== undefined ? { ref: q.ref } : {}),
+        path: p,
+        ranges,
+      },
+    }),
+  );
+}
+
+/** An archive as it streams: its bytes (none for `head`), size, and the name its entries sit under. */
+export interface ArchiveAnswer {
+  readonly bytes: CodeBytes | null;
+  readonly size: number | null;
+  readonly type: string;
+  /** `<owner>-<name>-<ref>`, the file's name less its extension. */
+  readonly name: string;
+  readonly oid: string;
+}
+
+/** A ref's short name in a file name, as the Repo names an archive's folder. */
+function shortRef(ref: string | null, oid: string): string {
+  const n = (ref ?? oid).replace(/^refs\/(heads|tags)\//, "");
+  return (n === oid ? oid.slice(0, 7) : n).replace(/[^A-Za-z0-9._-]+/g, "-");
+}
+
+/**
+ * `GET /repos/:o/:r/tarball/*ref` and `zipball/*ref`: the engine builds the archive into R2 and
+ * streams it back; it refuses one past 100,000 entries or 1 GiB (MAX_ARCHIVE_ENTRIES and
+ * MAX_ARCHIVE_BYTES, from the tree's headers before it builds), answered 413, so the bytes are
+ * bounded by that cap. `head`: its size and no bytes. 1 call.
+ */
+export async function getArchive(
+  deps: Deps,
+  owner: string,
+  name: string,
+  ref: string,
+  format: "tar.gz" | "zip",
+  head: boolean,
+): Promise<ArchiveAnswer> {
+  const params: CodeStreams["archive"] = {
+    ...(ref !== "" ? { ref } : {}),
+    format,
+    ...(head ? { head: true } : {}),
+  };
+  const r = await codeClient.stream(await deps.code(), {
+    repo: { owner, name },
+    action: "archive",
+    params,
+  });
+  if ("refused" in r) throw refusal(r);
+  if (!r.ok && r.status === 413)
+    throw new HttpError({
+      status: 413,
+      type: "too-large",
+      message:
+        "This repository is too large to archive (past 100,000 files or 1 GiB): clone it instead.",
+    });
+  if (!r.ok) return answered(r);
+  const handle = owner === "acceptance" ? name : owner + "-" + name;
+  return {
+    bytes: r.body,
+    size: r.size,
+    type: r.type,
+    name: handle + "-" + shortRef(r.ref, r.oid),
+    oid: r.oid,
   };
 }

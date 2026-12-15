@@ -78,12 +78,25 @@ function nextUrl(origin: string, url: URL, next: string): string {
 
 /** A page as GitHub answers a list: the items, and `Link: <…>; rel="next"` unless it's the last. */
 function pageResponse<T>(origin: string, url: URL, page: Page<T>): Response {
+  return linkedResponse(origin, url, page.items, page.next);
+}
+
+/**
+ * A page in an envelope, as GitHub answers some lists (`{total_count, check_runs}`): the body, and
+ * `Link: <…>; rel="next"` when `next` names a page after it.
+ */
+function linkedResponse(
+  origin: string,
+  url: URL,
+  body: unknown,
+  next: string | null,
+): Response {
   return json(
-    page.items,
+    body,
     200,
-    page.next === null
+    next === null
       ? {}
-      : { Link: "<" + nextUrl(origin, url, page.next) + '>; rel="next"' },
+      : { Link: "<" + nextUrl(origin, url, next) + '>; rel="next"' },
   );
 }
 
@@ -188,6 +201,7 @@ export {
   boundedText,
   etagOf,
   json,
+  linkedResponse,
   movedResponse,
   notModified,
   notModifiedResponse,

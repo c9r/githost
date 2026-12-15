@@ -21,6 +21,24 @@ describe("forks", () => {
     });
   });
 
+  it("reads no body as an empty one, as gh's fork sends it", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/v3/repos/acceptance/pin/forks", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
+    expect(w.sent.find((s) => s.to === "repo-service")?.path).toBe("/forks");
+  });
+
+  it("still refuses a body that isn't JSON", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/v3/repos/acceptance/pin/forks", {
+      auth: "Bearer " + w.accounts.person.token,
+      raw: "{",
+    });
+    expect(r.status).toBe(400);
+  });
+
   it("refuses a fork to an anonymous caller, asking repo nothing", async () => {
     const w = fakeWorld();
     const r = await call(w, "POST", "/api/v3/repos/acceptance/pin/forks", {

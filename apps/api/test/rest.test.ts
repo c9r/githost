@@ -519,3 +519,244 @@ describe("a collaborator's role", () => {
     expect((await call(w, "GET", PIN + "mona/scout")).status).toBe(401);
   });
 });
+
+describe("the lists gh reads", () => {
+  const AT = "/api/v3/repos/acceptance/pin/";
+
+  it("answers an issue's comments and a pull's reviews as GitHub's arrays", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const comments = await call(w, "GET", AT + "issues/1/comments", { auth });
+    expect(comments.status, JSON.stringify(comments.body)).toBe(200);
+    expect(comments.body).toHaveLength(1);
+    const comment: unknown = Array.isArray(comments.body)
+      ? comments.body[0]
+      : null;
+    expect(typeof field(comment, "body")).toBe("string");
+    const reviews = await call(w, "GET", AT + "pulls/5/reviews", { auth });
+    expect(reviews.status, JSON.stringify(reviews.body)).toBe(200);
+    expect(reviews.body).toEqual([
+      expect.objectContaining({ state: "APPROVED" }),
+    ]);
+  });
+
+  it("answers a commit's check runs in GitHub's envelope, the next page linked", async () => {
+    const w = fakeWorld();
+    const sha = "a".repeat(40);
+    const r = await call(w, "GET", AT + "commits/" + sha + "/check-runs", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({
+      total_count: 2,
+      check_runs: [{ head_sha: sha, name: "test" }],
+    });
+    expect(r.headers.get("link") ?? "").toContain('rel="next"');
+    const asked = w.sent.find((s) => s.path.startsWith("/ci/commits/"));
+    expect(asked?.path).toContain("/ci/commits/" + sha + "/checks");
+    // A filter not kept is refused rather than ignored.
+    const filtered = await call(
+      w,
+      "GET",
+      AT + "commits/" + sha + "/check-runs?check_name=test",
+      { auth: "Bearer " + w.accounts.person.token },
+    );
+    expect(filtered.status).toBe(422);
+  });
+});
+
+describe("a repository's teams", () => {
+  it("pages the org Tenant's grants as GitHub's teams, each with its permission", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const first = await call(w, "GET", "/api/v3/repos/acceptance/pin/teams", {
+      auth,
+    });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body).toEqual([
+      expect.objectContaining({
+        slug: "core",
+        permission: "push",
+        members_count: 2,
+      }),
+    ]);
+    const team: unknown = Array.isArray(first.body) ? first.body[0] : null;
+    expect(field(team, "permissions")).toMatchObject({
+      push: true,
+      maintain: false,
+    });
+    const link = first.headers.get("link") ?? "";
+    const next = /<([^>]+)>; rel="next"/.exec(link)?.[1];
+    expect(next).toBeDefined();
+    const second = await call(
+      w,
+      "GET",
+      new URL(next ?? "").pathname + new URL(next ?? "").search,
+      { auth },
+    );
+    expect(second.body).toEqual([
+      expect.objectContaining({ slug: "docs", permission: "pull" }),
+    ]);
+    expect(second.headers.get("link")).toBeNull();
+    const asked = w.sent.filter((s) => s.to === "tenant");
+    expect(asked.map((s) => s.path)).toEqual([
+      "/reach/repos/501/teams?after=0&limit=30",
+      "/reach/repos/501/teams?after=3&limit=30",
+    ]);
+  });
+
+  it("refuses a stranger and an unreadable cursor", async () => {
+    const w = fakeWorld();
+    const at = "/api/v3/repos/acceptance/pin/teams";
+    expect((await call(w, "GET", at)).status).toBe(401);
+    expect(
+      (
+        await call(w, "GET", at + "?cursor=bogus", {
+          auth: "Bearer " + w.accounts.person.token,
+        })
+      ).status,
+    ).toBe(422);
+  });
+});
+
+describe("a repository's events", () => {
+  it("answers the feed as GitHub's events, newest first, ending at 90 days", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", "/api/v3/repos/acceptance/pin/events", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject([
+      {
+        id: "1:5",
+        type: "PushEvent",
+        actor: { id: 101 },
+        repo: { id: 501, name: "acceptance/pin" },
+        payload: {
+          ref: "refs/heads/main",
+          before: "a".repeat(40),
+          head: "b".repeat(40),
+        },
+        public: true,
+      },
+      { type: "CreateEvent", payload: { ref: "topic", ref_type: "branch" } },
+      {
+        type: "PullRequestEvent",
+        payload: {
+          action: "opened",
+          number: 5,
+          pull_request: { number: 5, title: "Pins" },
+        },
+      },
+    ]);
+    // The resolved thread has no GitHub event, and the 100-day-old one is past the window, which
+    // also ends the list.
+    expect(r.body).toHaveLength(3);
+    expect(r.headers.get("link")).toBeNull();
+    const asked = w.sent.find((s) => s.path.startsWith("/reads/events?"));
+    expect(asked?.path).toContain("repoId=501");
+  });
+});
+
+describe("a pull request as text", () => {
+  it("answers GitHub's diff media type with the engine's text, and 406 past its caps", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "GET", "/api/v3/repos/acceptance/pin/pulls/5", {
+      auth,
+      headers: { accept: "application/vnd.github.v3.diff" },
+    });
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toMatch(/^text\/plain/);
+    expect(r.body).toMatch(/^diff --git a\/a b\/a\n/);
+    const asked = w.sent.find((s) => s.path === "/code/rawdiff");
+    expect(asked?.body).toMatchObject({
+      repo: { owner: "acceptance", name: "pin" },
+      params: { format: "diff" },
+      pull: 5,
+    });
+    const patch = await call(w, "GET", "/api/v3/repos/acceptance/pin/pulls/5", {
+      auth,
+      headers: { accept: "application/vnd.github.patch" },
+    });
+    expect(patch.status).toBe(200);
+    expect(
+      w.sent.filter((s) => s.path === "/code/rawdiff").at(-1)?.body,
+    ).toMatchObject({ params: { format: "patch" } });
+    const big = await call(w, "GET", "/api/v3/repos/acceptance/pin/pulls/6", {
+      auth,
+      headers: { accept: "application/vnd.github.diff" },
+    });
+    expect(big.status).toBe(406);
+    expect(String(field(big.body, "message"))).toContain(
+      "maximum number of files (300)",
+    );
+    // JSON stays JSON.
+    const json = await call(w, "GET", "/api/v3/repos/acceptance/pin/pulls/5", {
+      auth,
+    });
+    expect(json.headers.get("content-type")).toMatch(/json/);
+  });
+});
+
+describe("a pull request's files and commits", () => {
+  it("pages the files by GitHub's numbers, the engine building one page", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const first = await call(
+      w,
+      "GET",
+      "/api/v3/repos/acceptance/pin/pulls/5/files",
+      { auth },
+    );
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body).toHaveLength(30);
+    const one: unknown = Array.isArray(first.body) ? first.body[0] : null;
+    expect(one).toMatchObject({
+      filename: "f00",
+      status: "modified",
+      additions: 1,
+    });
+    expect(typeof field(one, "patch")).toBe("string");
+    expect(first.headers.get("link")).toContain("page=2");
+    expect(w.sent.find((s) => s.path === "/code/diff")?.body).toMatchObject({
+      pull: 5,
+      params: { page: 1, perPage: 30 },
+    });
+    const second = await call(
+      w,
+      "GET",
+      "/api/v3/repos/acceptance/pin/pulls/5/files?page=2",
+      { auth },
+    );
+    expect(second.body).toMatchObject([{ filename: "f30" }]);
+    expect(second.headers.get("link")).toBeNull();
+    const bad = await call(
+      w,
+      "GET",
+      "/api/v3/repos/acceptance/pin/pulls/5/files?page=0",
+      { auth },
+    );
+    expect(bad.status).toBe(422);
+  });
+
+  it("lists the commits oldest first as GitHub's commits", async () => {
+    const w = fakeWorld();
+    const r = await call(
+      w,
+      "GET",
+      "/api/v3/repos/acceptance/pin/pulls/5/commits",
+      { auth: "Bearer " + w.accounts.person.token },
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject([
+      { sha: "b".repeat(40), commit: { message: "Pins b" } },
+      { sha: "c".repeat(40), parents: [{ sha: "b".repeat(40) }] },
+    ]);
+    expect(r.headers.get("link")).toBeNull();
+    expect(w.sent.find((s) => s.path === "/code/compare")?.body).toMatchObject({
+      pull: 5,
+      params: { files: false },
+    });
+  });
+});

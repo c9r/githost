@@ -3,22 +3,41 @@
 // `.../permission`. The owner's Tenant says the roles (POST /reach/roles, S(repo, reach) on the
 // caller's seal), bounded by the viewer as GitHub's collaborator permission is: their own role on a
 // repository they read, anyone's on one they write. An agent's role is the lowest over it and its
-// chain, as the gateway's roleOfLogin judged it; its chain comes from its Account.
+// chain, as the gateway's roleOfLogin judged it; its chain comes from its Account. And the teams
+// granted a repository (`GET /repos/:o/:r/teams`, main's listRepoTeams), a page of the org
+// Tenant's grants.
 //
 // Subrequests, fixed (routes.ts): the caller (CALLER_CALLS), the repository and the login (one
 // directory batch), an agent's chain from its Account (1, for an agent only), the Tenant's roles (1).
+// The teams: the repository (1), then the Tenant's page (1), or for a repository no org owns, Repo's
+// GET / to say whether the caller reads it (1).
 import { getReach as accountReach } from "@githost/auth/session-client";
-import { isAgentId, repoAndLogins } from "@githost/directory/read";
+import { isAgentId, repoAndLogins, repoByName } from "@githost/directory/read";
+import { teamShape } from "@githost/github-shapes/orgs";
 import { simpleUser } from "@githost/github-shapes/users";
 import { permissionsOf } from "@githost/github-shapes/permissions";
 import { HttpError } from "@githost/lib/http-error";
 import * as TenantClient from "@githost/repo/tenant";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { depsOf, type RestCall } from "./rest-ops.ts";
-import { json } from "./rest-http.ts";
+import { cursorOf, keyOf, limitOf } from "@githost/rest/page";
+import { json, linkedResponse, pageQueryOf } from "./rest-http.ts";
 
 /** Each route's subrequests past the caller's. */
-const BOUNDS = { getCollaborator: 3, getCollaboratorPermission: 3 } as const;
+const BOUNDS = {
+  getCollaborator: 3,
+  getCollaboratorPermission: 3,
+  getRepoTeams: 2,
+} as const;
+
+/** GitHub's name for a role on a team's grant (`permission`). */
+const TEAM_PERMISSION: Readonly<Record<Role, string>> = {
+  read: "pull",
+  triage: "triage",
+  write: "push",
+  maintain: "maintain",
+  admin: "admin",
+};
 
 type Role = TenantClient.Reach.Role;
 
@@ -176,4 +195,74 @@ async function getCollaboratorPermission(
   });
 }
 
-export { BOUNDS, getCollaborator, getCollaboratorPermission };
+/**
+ * @route GET /api/v3/repos/:owner/:repo/teams
+ *
+ * The teams granted the repository, by team id, each with its grant's `permission`: a page of the
+ * owning org's Tenant (GET /reach/repos/:id/teams), which shows them to the repository's maintainers
+ * and admins (403 below, 404 to a non-reader). A repository no org owns has no teams: an empty list
+ * to whoever reads it, as main answered.
+ */
+async function getRepoTeams(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const q = pageQueryOf(call.url);
+  const limit = limitOf(q);
+  const key = keyOf(q, "id");
+  const after = key === undefined ? 0 : Number(key);
+  if (!Number.isSafeInteger(after) || after < 0)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "cursor isn't one this list gave",
+    });
+  const deps = await depsOf(call);
+  const seal = deps.auth.token;
+  if (deps.viewer === undefined || seal === undefined)
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "Requires authentication",
+    });
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined || isAgentId(repo.ownerId)) throw notFound();
+  if (repo.ownerType !== "Organization") {
+    await deps.repo.get({ repoId: repo.id });
+    return json([]);
+  }
+  const rid = call.request.headers.get("cf-ray") ?? crypto.randomUUID();
+  const page = await TenantClient.repoTeams(
+    {
+      TenantDomain: call.env.TenantDomain,
+      token: await serviceClaim(
+        call.env.SERVICE_KEYS,
+        { callee: "repo", purpose: "reach", acting: { kind: "on", seal }, rid },
+        Date.now(),
+      ),
+    },
+    { tenantId: repo.ownerId },
+    repo.id,
+    { after, limit },
+  );
+  const org = { id: repo.ownerId, login: repo.owner };
+  const teams = page.teams.map((t) => ({
+    ...teamShape(deps.origin, org, {
+      id: t.teamId,
+      slug: t.slug,
+      name: t.name,
+      members: t.members,
+    }),
+    permission: TEAM_PERMISSION[t.role],
+    permissions: permissionsOf(t.role),
+  }));
+  return linkedResponse(
+    deps.origin,
+    call.url,
+    teams,
+    page.next === null ? null : cursorOf("id", page.next),
+  );
+}
+
+export { BOUNDS, getCollaborator, getCollaboratorPermission, getRepoTeams };

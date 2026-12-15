@@ -475,6 +475,49 @@ async function fakeSignInLinks(s: Sent): Promise<Answer> {
   return { status: 204, body: null };
 }
 
+/** auth's `/service/signin/{settings,instance,invites}`: an administrator's, as auth answers them. */
+async function fakeSignInSettings(s: Sent): Promise<Answer> {
+  const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "admin" });
+  if (isAnswer(opened)) return opened;
+  const acting = opened.claims.kind === "service" ? opened.claims.acting : null;
+  if (acting?.kind !== "for" || !SITE_ADMINS.has(acting.id))
+    return { status: 403, body: { message: "Must be a site administrator" } };
+  if (s.method === "GET")
+    return {
+      status: 200,
+      body: {
+        name: "githost",
+        join: "invite",
+        domains: [],
+        verifiedEmail: true,
+        claimed: null,
+        invites: [
+          {
+            email: "used@example.com",
+            invitedBy: acting.id,
+            createdAt: 1,
+            usedBy: 999_999,
+            usedAt: 2,
+          },
+        ],
+        providers: [],
+      },
+    };
+  if (s.path === "/service/signin/invites") {
+    const restored = field(s.body, "restored");
+    return {
+      status: 201,
+      body: {
+        email: field(s.body, "email"),
+        ...(typeof restored === "object" && restored !== null
+          ? restored
+          : { invitedBy: acting.id, createdAt: 3, usedBy: null, usedAt: null }),
+      },
+    };
+  }
+  return { status: 200, body: s.body };
+}
+
 /** auth's `/service/site-admin`: S(api, admin) acting `for` the caller; 204 for a site administrator. */
 async function fakeSiteAdmin(s: Sent): Promise<Answer> {
   const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "admin" });
@@ -496,6 +539,12 @@ async function fakeAuth(
     return await fakeAcceptanceAgent(s);
   if (s.path.startsWith("/service/signin/links"))
     return await fakeSignInLinks(s);
+  if (
+    s.path === "/service/signin/settings" ||
+    s.path === "/service/signin/instance" ||
+    s.path === "/service/signin/invites"
+  )
+    return await fakeSignInSettings(s);
   if (s.method === "GET" && s.path === "/service/site-admin")
     return await fakeSiteAdmin(s);
   if (s.method === "POST" && s.path === "/service/accounts") {
@@ -676,6 +725,18 @@ function fakeCode(s: Sent): Answer | undefined {
         },
       },
     };
+  if (action === "archive")
+    return {
+      status: 200,
+      body: null,
+      text: "tgz",
+      headers: {
+        "Content-Type": "application/gzip",
+        "x-githost-oid": "c".repeat(40),
+        "x-githost-size": "3",
+        "x-githost-ref": "refs/heads/feature/x",
+      },
+    };
   if (action === "blob") {
     const base64 = field(params, "encoding") === "base64";
     return {
@@ -696,6 +757,148 @@ function fakeCode(s: Sent): Answer | undefined {
 }
 
 async function fakeRepoService(s: Sent): Promise<Answer> {
+  // The merged reads' events for acceptance/pin (501), newest first: a push, a branch made, a pull
+  // request opened, a thread resolved (no GitHub event), and one past GitHub's 90 days.
+  if (s.method === "GET" && s.path.startsWith("/reads/events?")) {
+    const day = 24 * 60 * 60 * 1000;
+    const at = Date.now();
+    const event = (
+      seq: number,
+      ago: number,
+      kind: string,
+      payload: Record<string, unknown>,
+      subject: { kind: string; id: string } | null = null,
+      title: string | null = null,
+    ) => ({
+      tenantId: 1,
+      seq,
+      at: at - ago * day,
+      repoId: 501,
+      actorId: 101,
+      kind,
+      payload,
+      subject,
+      title,
+    });
+    return {
+      status: 200,
+      body: {
+        events: [
+          event(5, 1, "refs.pushed", {
+            ref: "refs/heads/main",
+            old: "a".repeat(40),
+            new: "b".repeat(40),
+          }),
+          event(4, 2, "refs.pushed", {
+            ref: "refs/heads/topic",
+            old: "0".repeat(40),
+            new: "c".repeat(40),
+          }),
+          event(3, 3, "pulls.opened", {}, { kind: "pull", id: "5" }, "Pins"),
+          event(2, 4, "pulls.thread_resolved", { pull: 5 }),
+          event(1, 100, "issues.opened", {}, { kind: "issue", id: "1" }, "Old"),
+        ],
+        cursor: "older",
+        tail: null,
+      },
+    };
+  }
+  // A pull request's files and commits (POST /code/diff and /code/compare with `pull`): 31 files
+  // in all, and 2 commits, each page as asked.
+  if (
+    s.method === "POST" &&
+    s.path === "/code/diff" &&
+    field(s.body, "pull") !== undefined
+  ) {
+    const params = (field(s.body, "params") ?? {}) as Record<string, unknown>;
+    const page = Number(params["page"] ?? 1);
+    const perPage = Number(params["perPage"] ?? 100);
+    const all = Array.from({ length: 31 }, (_, i) => ({
+      path: "f" + String(i).padStart(2, "0"),
+      oldPath: null,
+      status: "modified",
+      additions: 1,
+      deletions: 1,
+      changes: 2,
+      binary: false,
+      patch: "@@ -1 +1 @@\n-x\n+y",
+      sha: "d".repeat(40),
+    }));
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        value: {
+          mergeBase: "a".repeat(40),
+          files: all.slice((page - 1) * perPage, page * perPage),
+          totalFiles: all.length,
+        },
+      },
+    };
+  }
+  if (
+    s.method === "POST" &&
+    s.path === "/code/compare" &&
+    field(s.body, "pull") !== undefined
+  ) {
+    const sig = { name: "Mona", email: "mona@example.com", at: 1_700_000_000 };
+    const commit = (oid: string, parents: string[]) => ({
+      oid,
+      parents,
+      author: sig,
+      committer: sig,
+      message: "Pins " + oid.slice(0, 1) + "\n",
+      pushedBy: null,
+      provenance: { pushed_by: null, chain: [], chain_ids: [], sessions: [] },
+    });
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        value: {
+          base: "a".repeat(40),
+          head: "c".repeat(40),
+          baseRef: "main",
+          headRef: "topic",
+          mergeBase: "a".repeat(40),
+          status: "ahead",
+          aheadBy: 2,
+          behindBy: 0,
+          countsCapped: false,
+          totalCommits: 2,
+          page: 1,
+          perPage: 30,
+          commits: [
+            commit("b".repeat(40), ["a".repeat(40)]),
+            commit("c".repeat(40), ["b".repeat(40)]),
+          ],
+          files: null,
+          filesTruncated: false,
+          totalFiles: null,
+        },
+      },
+    };
+  }
+  // A pull request as text (POST /code/rawdiff with `pull`): pull 5's diff, streamed with its head's
+  // oid; pull 6 past GitHub's 300 files, the engine's 406 with its counts.
+  if (s.method === "POST" && s.path === "/code/rawdiff") {
+    const pull = field(s.body, "pull");
+    if (pull === 6)
+      return {
+        status: 200,
+        body: {
+          ok: false,
+          status: 406,
+          value: { error: "too_large", files: 301, maxFiles: 300 },
+        },
+      };
+    return {
+      status: 200,
+      body: null,
+      text: "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-x\n+y\n",
+      headers: { "x-githost-oid": "e".repeat(40) },
+    };
+  }
   // A code search: each repository's index read, found empty at its indexed commit.
   if (s.method === "POST" && s.path === "/code/searchCommits")
     return {
@@ -890,6 +1093,42 @@ async function fakeTenant(
 ): Promise<Answer> {
   // A grant and an invitation on the caller's seal, as the owner's Tenant makes them: a person
   // who holds no grant yet is invited instead (422 invite-them), as the Tenant answers.
+  // A repository's teams, two to the page: core (write), then docs (read).
+  const teams = /^\/reach\/repos\/\d+\/teams(\?.*)?$/.exec(s.path);
+  if (s.method === "GET" && teams !== null) {
+    const after = new URLSearchParams(teams[1] ?? "").get("after");
+    return after === "3"
+      ? {
+          status: 200,
+          body: {
+            teams: [
+              {
+                teamId: 4,
+                slug: "docs",
+                name: "Docs",
+                members: 1,
+                role: "read",
+              },
+            ],
+            next: null,
+          },
+        }
+      : {
+          status: 200,
+          body: {
+            teams: [
+              {
+                teamId: 3,
+                slug: "core",
+                name: "Core",
+                members: 2,
+                role: "write",
+              },
+            ],
+            next: 3,
+          },
+        };
+  }
   const grant = /^\/reach\/access\/\d+\/(\d+)$/.exec(s.path);
   if (s.method === "PUT" && grant !== null) {
     const id = Number(grant[1]);
@@ -1359,6 +1598,16 @@ function fakeWebhooks(s: Sent): Answer | undefined {
 function fakeCi(s: Sent): Answer | undefined {
   const asked = (s.body ?? {}) as Record<string, unknown>;
   const creator = { accountId: 101, ownerId: null };
+  const listed = /^\/ci\/commits\/([0-9a-f]+)\/checks(\?|$)/.exec(s.path);
+  if (s.method === "GET" && listed !== null) {
+    const one = fakeCi({
+      ...s,
+      method: "POST",
+      path: "/ci/checks",
+      body: { headOid: listed[1], name: "test" },
+    });
+    return { status: 200, body: { items: [one?.body], next: "3", total: 2 } };
+  }
   if (s.method === "POST" && s.path === "/ci/checks")
     return {
       status: 201,
@@ -1508,6 +1757,14 @@ function fakePulls(s: Sent): Answer | undefined {
       status: 200,
       body: { ok: true, oid: "f".repeat(40), method: "squash", merged: true },
     };
+  if (s.method === "GET" && /^\/pulls\/\d+\/reviews(\?|$)/.test(path))
+    return {
+      status: 200,
+      body: {
+        items: [{ ...COLLAB_FIXTURES.theOwnerApproves.answer, author: person }],
+        next: null,
+      },
+    };
   if (s.method === "POST" && /^\/pulls\/\d+\/reviews$/.test(path))
     return {
       status: 201,
@@ -1575,6 +1832,11 @@ function fakeIssues(s: Sent): Answer | undefined {
         s.method === "GET"
           ? issue
           : { ...issue, state: body["state"] ?? issue.state },
+    };
+  if (s.method === "GET" && /^\/issues\/\d+\/comments(\?|$)/.test(s.path))
+    return {
+      status: 200,
+      body: { items: [COLLAB_FIXTURES.anAgentComments.answer], next: null },
     };
   if (s.method === "POST" && /^\/issues\/\d+\/comments$/.test(s.path))
     return { status: 201, body: COLLAB_FIXTURES.anAgentComments.answer };
