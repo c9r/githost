@@ -14,7 +14,8 @@ interface CommitFileEdit {
 
 /** POST /commits's request, as the client takes it. */
 interface CommitFiles {
-  readonly branch: string;
+  /** Absent: HEAD's branch. */
+  readonly branch?: string | undefined;
   readonly expect?: Repo.Oid | null | undefined;
   readonly from?: string | undefined;
   readonly message?: string | undefined;
@@ -37,7 +38,7 @@ async function commitFiles(
   req: CommitFiles,
 ): Promise<Commits.Committed> {
   const body = {
-    branch: req.branch,
+    ...(req.branch !== undefined ? { branch: req.branch } : {}),
     ...(req.expect !== undefined ? { expect: req.expect } : {}),
     ...(req.from !== undefined ? { from: req.from } : {}),
     ...(req.message !== undefined ? { message: req.message } : {}),

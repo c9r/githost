@@ -411,14 +411,17 @@ describe("POST /commits", () => {
   });
 
   it("reads the body: one of content, contentBase64 or delete, and a default message", () => {
-    const req = parseCommit({
-      branch: "main",
-      edits: [
-        { path: "a.txt", content: "hi" },
-        { path: "b.bin", contentBase64: btoa("\u0000\u0001") },
-        { path: "c.txt", delete: true, base: "a".repeat(40) },
-      ],
-    });
+    const req = parseCommit(
+      {
+        branch: "main",
+        edits: [
+          { path: "a.txt", content: "hi" },
+          { path: "b.bin", contentBase64: btoa("\u0000\u0001") },
+          { path: "c.txt", delete: true, base: "a".repeat(40) },
+        ],
+      },
+      () => "trunk",
+    );
     expect(req.message).toBe("Edit 3 files\n");
     expect(req.edits.map((e) => e.content?.length ?? null)).toEqual([
       2,
@@ -427,11 +430,21 @@ describe("POST /commits", () => {
     ]);
     expect(req.edits[2]?.base).toBe("a".repeat(40));
     expect(() =>
-      parseCommit({
-        branch: "main",
-        edits: [{ path: "a", content: "x", delete: true }],
-      }),
+      parseCommit(
+        {
+          branch: "main",
+          edits: [{ path: "a", content: "x", delete: true }],
+        },
+        () => "trunk",
+      ),
     ).toThrow(/exactly one/);
+    expect(
+      parseCommit({ edits: [{ path: "a", content: "x" }] }, () => "trunk")
+        .branch,
+    ).toBe("trunk");
+    expect(() => parseCommit({ branch: "", edits: [] }, () => "trunk")).toThrow(
+      /branch must be/,
+    );
   });
 });
 
