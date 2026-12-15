@@ -41,6 +41,7 @@ import {
   type PackLive,
   packKey,
   reclaimPick,
+  reclaimVerdict,
   repackMax,
   repackPlan,
   validPackKey,
@@ -654,6 +655,8 @@ function keepsTips(ref: string): boolean {
 }
 /** The reclaim scan runs at most this often, and only after a deletion or a forced update. */
 const RECLAIM_EVERY_MS = 24 * 3600_000;
+/** reclaimState lists at most this many packs (the totals cover them all). */
+const RECLAIM_STATE_LIST = 200;
 /** The pause before the swap's forget is tried a second time (reclaim). */
 const FORGET_RETRY_PAUSE_MS = 500;
 /** A scan or a rewrite that failed is tried again after this. */
@@ -3740,7 +3743,11 @@ export class Repo extends CountedDurableObject<Env> {
             );
           }
           this.setMeta("reclaim_at", String(now));
+          this.setMeta("reclaim_error", "");
         });
+        const v = reclaimVerdict(this.packLive(), repackMax(this.env));
+        if (v.key === undefined)
+          console.info(`reclaim ${repo}: settled: ${v.why}`);
       } else {
         await this.rewriteStep(target, roots, keys, call, repo, now);
       }
@@ -3759,6 +3766,7 @@ export class Repo extends CountedDurableObject<Env> {
         ),
       );
       console.error(`reclaim ${repo}: ${(e as Error).message}`);
+      this.setMeta("reclaim_error", (e as Error).message.slice(0, 500));
     }
     await this.scheduleReclaim();
     return true;
@@ -4365,6 +4373,9 @@ export class Repo extends CountedDurableObject<Env> {
     cut?: PackCut,
     merged?: string[],
   ): void {
+    // Objects an earlier pack holds, by the engine's exact count: overlap a merge drops only while
+    // both packs are under the cap, so the reclaim scan is due (on its daily cadence) to measure it.
+    if (duplicates > 0) this.setMeta("reclaim_due", "1");
     if (known !== undefined) {
       // A pack recorded since the engine's check may share objects with this one; not a repack's
       // output whose merged packs were all checked against (it holds only their objects).
@@ -8372,6 +8383,85 @@ export class Repo extends CountedDurableObject<Env> {
       parent: this.meta("parent") ?? null,
       parentId: id === undefined ? null : Number(id),
       network: this.meta("network") ?? null,
+    };
+  }
+
+  /**
+   * Reclaim's state, for an administrator (GET /api/admin/repos/:r/reclaim: the measurement of
+   * what a repository stores against what it holds). Bounded: at most RECLAIM_STATE_LIST packs,
+   * each with its last scan's row, and the totals over all of them. `why` says what reclaim does
+   * next, or why it does nothing: the rule that picks a rewrite, "under threshold" with the
+   * numbers, "nothing scanned", or the last step's error.
+   */
+  reclaimState(): {
+    packs: {
+      key: string;
+      bytes: number;
+      duplicates: number;
+      live: number | null;
+      unreachable: number | null;
+    }[];
+    packs_total: number;
+    bytes_total: number;
+    live_total: number | null;
+    scanned_at: string | null;
+    due: boolean;
+    retry_at: string | null;
+    job: boolean;
+    cap: number;
+    error: string | null;
+    why: string;
+  } {
+    const packs = this.sql
+      .exec<{
+        key: string;
+        bytes: number;
+        duplicates: number;
+        live: number | null;
+        unreachable: number | null;
+      }>(
+        "SELECT p.key, p.bytes, p.duplicates, l.live, l.unreachable FROM packs p LEFT JOIN pack_live l ON l.key = p.key ORDER BY p.seq LIMIT ?",
+        RECLAIM_STATE_LIST,
+      )
+      .toArray();
+    const totals = this.sql
+      .exec<{
+        n: number;
+        bytes: number | null;
+        live: number | null;
+        scanned: number;
+      }>(
+        "SELECT count(*) AS n, SUM(p.bytes) AS bytes, SUM(l.live) AS live, count(l.key) AS scanned FROM packs p LEFT JOIN pack_live l ON l.key = p.key",
+      )
+      .one();
+    const time = (k: string) => {
+      const v = Number(this.meta(k) ?? 0);
+      return v > 0 ? new Date(v).toISOString() : null;
+    };
+    const cap = repackMax(this.env);
+    const failed = this.meta("reclaim_error");
+    const error = failed === undefined || failed === "" ? null : failed;
+    const job = this.reclaimJob() !== undefined;
+    const v = reclaimVerdict(this.packLive(), cap);
+    const why = job
+      ? "a rewrite is under way"
+      : error !== null
+        ? `the last step failed: ${error}`
+        : v.key !== undefined
+          ? `next rewrites ${v.key}: ${v.why}`
+          : v.why;
+    return {
+      packs,
+      packs_total: totals.n,
+      bytes_total: totals.bytes ?? 0,
+      live_total: totals.scanned > 0 ? (totals.live ?? 0) : null,
+      scanned_at: time("reclaim_at"),
+      due: this.meta("reclaim_due") === "1",
+      retry_at: time("reclaim_retry"),
+      job,
+      cap,
+      error,
+      why,
     };
   }
 
