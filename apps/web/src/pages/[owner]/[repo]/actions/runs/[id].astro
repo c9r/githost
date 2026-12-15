@@ -122,7 +122,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
       </dl>
       {run.waiting_for_runner && (
         <Flash variant="attention" title="No runner has picked this up yet.">
-          No runner has taken this run yet (tried {run.waiting_for_runner.tries} {run.waiting_for_runner.tries === 1 ? "time" : "times"}{run.waiting_for_runner.last_error ? `; last answer: ${run.waiting_for_runner.last_error}` : ""}). githost keeps trying{run.waiting_for_runner.next_try_at ? `, next in ${duration(Math.max(0, Date.parse(run.waiting_for_runner.next_try_at) - Date.now())) || "a moment"}` : ""}; it runs as soon as one is up.
+          No runner has taken this run yet (tried {`${run.waiting_for_runner.tries} ${run.waiting_for_runner.tries === 1 ? "time" : "times"}`}{run.waiting_for_runner.last_error ? `; last answer: ${run.waiting_for_runner.last_error}` : ""}). githost keeps trying{run.waiting_for_runner.next_try_at ? `, next in ${duration(Math.max(0, Date.parse(run.waiting_for_runner.next_try_at) - Date.now())) || "a moment"}` : ""}; it runs as soon as one is up.
         </Flash>
       )}
     </div>
