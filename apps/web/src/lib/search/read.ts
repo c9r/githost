@@ -60,12 +60,10 @@ export async function searchRepos(
   };
 }
 
-/** How many repositories /reads/repos gives in one read. */
-const RECENT_READ = 100;
-
 /**
- * The viewer's `n` most recently updated repositories (the gateway's order), from the first page of the ones they read
- * (GET /reads/repos): the links that send a code query to a repository's own search. One call.
+ * The viewer's `n` most recently updated repositories, newest first (GET /reads/repos?sort=updated,
+ * merged across every source): the links that send a code query to a repository's own search.
+ * One call.
  */
 export async function recentRepos(
   s: Services,
@@ -74,17 +72,11 @@ export async function recentRepos(
   const page = await s.withSeal(async (on) => {
     const { reads } = await s.rest(on);
     s.budget.spend("repo reads repos");
-    // The first page by id, not the newest: /reads/repos has no sort yet.
     return ReadsClient.repos(reads, {
+      sort: "updated",
       cursor: null,
-      limit: gap("recent-repos", RECENT_READ),
+      limit: n,
     });
   });
-  return [...page.repos]
-    .sort((a, b) => {
-      const newer = b.updatedAt - a.updatedAt;
-      return newer !== 0 ? newer : a.repoId - b.repoId;
-    })
-    .slice(0, n)
-    .map((r) => ({ name: `${r.ownerLogin}/${r.name}` }));
+  return page.repos.map((r) => ({ name: `${r.ownerLogin}/${r.name}` }));
 }
