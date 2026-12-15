@@ -5,8 +5,9 @@
 // form takes. The rows are lib/tokens.ts's Token, so the page renders as it did on the gateway.
 //
 // Bounds, in subrequests: tokensOf 2 (the list, then the directory's names for its repositories)
-// plus 1 for an agent's (its id by login); createToken 1, plus 1 for named repositories (one
-// batched read) and 1 for an agent's; revokeToken 1, plus 1 for an agent's.
+// plus 1 for an agent's (its id by login); createToken 1, plus for named repositories 1 (one
+// batched read) and 1 a name up to TOKEN_NAMES_CHECKED (8), and 1 for an agent's; revokeToken 1,
+// plus 1 for an agent's.
 
 import * as CredentialClient from "@githost/auth/credential-client";
 import type * as Credential from "@githost/auth/credential";
@@ -18,6 +19,8 @@ import {
   reposByIdsQuery,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
+import * as RepoClient from "@githost/repo/repo-client";
+import { gap } from "../gaps";
 import type { Services } from "../services/request";
 import type { Access, Token, TokenPermission } from "../tokens";
 
@@ -64,6 +67,12 @@ export async function tokenOwner(
   if (found === undefined) throw notFound();
   return { accountId: found.id };
 }
+
+/**
+ * Most repository names one submission resolves: each is read as the viewer may see it (one Repo
+ * call), so a private one they can't read is refused as a missing one would be.
+ */
+const TOKEN_NAMES_CHECKED = 8;
 
 /** Most repository ids one read names: ten of the directory's queries in one batch. */
 const TOKEN_REPOS_NAMED = 10 * MAX_LOOKUP;
@@ -147,9 +156,12 @@ export async function createToken(
     for (const n of form.repositories)
       if (!byKey.has(n.toLowerCase())) byKey.set(n.toLowerCase(), n);
     const names = [...byKey.values()];
-    if (names.length > MAX_LOOKUP)
+    if (names.length > TOKEN_NAMES_CHECKED)
       return {
-        formError: `List at most ${String(MAX_LOOKUP)} repositories, or choose all of them.`,
+        formError: gap(
+          "token-repo-check",
+          `List at most ${String(TOKEN_NAMES_CHECKED)} repositories, or choose all of them.`,
+        ),
       };
     const parts = names.map((n) => n.split("/"));
     const bad = parts.find((p) => p.length !== 2 || p[0] === "" || p[1] === "");
@@ -162,12 +174,38 @@ export async function createToken(
       await s.directory(),
       parts.map(([o = "", n = ""]) => repoByNameQuery(o, n)),
     );
-    const missing = names.filter((_, i) => rows[i]?.[0] === undefined);
+    // A repository the viewer can't see reads exactly as one that isn't there: each found one is
+    // read as they may see it (Repo's view, which refuses a private one they can't read).
+    const e = await s.env();
+    const seen = await Promise.all(
+      rows.map(async (r) => {
+        const d = r[0];
+        if (d === undefined) return null;
+        try {
+          await s.withSeal((on) => {
+            s.budget.spend("repo view");
+            return RepoClient.get(
+              { RepoDomain: e.RepoDomain, token: on ?? undefined },
+              d.id,
+            );
+          });
+          return d.id;
+        } catch (err) {
+          if (
+            err instanceof HttpError &&
+            (err.status === 404 || err.status === 403)
+          )
+            return null;
+          throw err;
+        }
+      }),
+    );
+    const missing = names.filter((_, i) => seen[i] === null);
     if (missing.length > 0)
       return {
         formError: `No repository named ${missing.join(", ")}.`,
       };
-    repositories = rows.flatMap((r) => (r[0] === undefined ? [] : [r[0].id]));
+    repositories = seen.flatMap((id) => (id === null ? [] : [id]));
   }
   const made = await s.withSeal(async (on) => {
     s.budget.spend("auth create token");

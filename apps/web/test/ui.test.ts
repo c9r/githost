@@ -1266,6 +1266,16 @@ void describe("server rendering", () => {
       (await get("/settings/tokens?for=acceptance/nobody")).status,
       404,
     );
+    // A private repository she can't see is refused exactly as a missing one.
+    const hidden = await post("/settings/tokens", {
+      action: "create",
+      name: "peek",
+      repositories: "selected",
+      repos: "hopper/diary",
+      expires: "30",
+      "perm-contents": "read",
+    });
+    assert.match(await hidden.text(), /No repository named hopper\/diary\./);
     // A repository since deleted is said, not shown as a number.
     assert.match(mine, /acceptance\/atlas, a deleted repository/);
     const made = await post("/settings/tokens", {

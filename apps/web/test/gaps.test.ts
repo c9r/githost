@@ -38,6 +38,7 @@ const CEILING: readonly string[] = [
   "agent-activity",
   "members-by-login",
   "invitation-agent-owner",
+  "token-repo-check",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
