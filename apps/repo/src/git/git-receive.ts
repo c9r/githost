@@ -42,6 +42,7 @@ import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import type * as Refs from "../refs/refs.ts";
+import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
@@ -66,8 +67,6 @@ const REVIEWS_NOT_YET =
 
 const PUSH_AGAIN = "push again";
 const HEADS = "refs/heads/";
-/** Open pulls one pushed branch adds its sessions to, at most (a branch heads one per base). */
-const PULLS_PER_BRANCH = 20;
 
 /** The Tenant's role, asked once per request however many refs can() checks. */
 function roleOnce(access: Repo.ContextAccess): Repo.ContextAccess {
@@ -379,7 +378,9 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
               sql,
               context.entity.repoId,
               u.name.slice(HEADS.length),
-              PULLS_PER_BRANCH,
+              // Every one: opening or reopening a pull refuses a branch's MAX_TRACKING + 1st open
+              // pull (pulls-ops.ts), so a branch never heads more than this reads.
+              PullsOps.MAX_TRACKING,
             ),
             urls,
             actor.accountId,

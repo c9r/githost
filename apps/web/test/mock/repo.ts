@@ -585,6 +585,7 @@ const pull = (
   changedFiles: 1,
   reviewComments: 0,
   sessions: null,
+  sessionsTotal: null,
 });
 const pulls = [
   pull(3, "Quote-aware CSV parsing", BUILDER, {
