@@ -7,6 +7,7 @@ import { ACCOUNT_FIXTURES } from "../fixtures/account.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
 import * as Credential from "../../src/credential/credential.ts";
 import {
+  construct,
   makeWorld,
   principalSeal,
   rawToken,
@@ -126,6 +127,89 @@ describe("rotating a token", () => {
     expect((await verify(old, ["repo"])).status).toBe(401);
     expect((await verify(session, ["auth"])).status).toBe(401);
     expect((await verify(fresh, ["repo"])).status).toBe(200);
+  });
+});
+
+describe("ending a person's credentials", () => {
+  /** DELETE /credentials at `account`, on `as`'s session seal. */
+  async function endAll(
+    account: "person" | "agent",
+    as: "person" | "admin" | "stranger",
+  ): Promise<Response> {
+    return await stubOf(account).fetch("https://auth/credentials", {
+      method: "DELETE",
+      headers: {
+        Authorization: "Bearer " + (await principalSeal(as, "session")),
+      },
+    });
+  }
+
+  /** A personal token and a web session its sign-in opened, both verifying. */
+  async function signedIn(): Promise<readonly [string, string]> {
+    const token = await rawToken("person", "personal", "person");
+    const opened = await stubOf("person").fetch("https://auth/sessions", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token },
+    });
+    expect(opened.status).toBe(201);
+    const body: unknown = await opened.json<unknown>();
+    const session: unknown =
+      typeof body === "object" && body !== null
+        ? Reflect.get(body, "session")
+        : undefined;
+    if (typeof session !== "string") throw new Error("no session");
+    expect((await verify(token, ["repo"])).status).toBe(200);
+    expect((await verify(session, ["auth"])).status).toBe(200);
+    return [token, session];
+  }
+
+  /** The person and a site administrator (makeWorld's), a stranger and an agent. */
+  async function world(): Promise<void> {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    expect((await construct("stranger")).status).toBe(201);
+    expect((await construct("agent")).status).toBe(201);
+  }
+
+  it("a site administrator ends them all, and the account stays live", async () => {
+    await world();
+    const [token, session] = await signedIn();
+    const ended = await endAll("person", "admin");
+    expect(ended.status).toBe(200);
+    expect(await ended.json<unknown>()).toEqual({ ended: 2 });
+    expect((await verify(token, ["repo"])).status).toBe(401);
+    expect((await verify(session, ["auth"])).status).toBe(401);
+    const account = await stubOf("person").fetch("https://auth/", {
+      headers: {
+        Authorization: "Bearer " + (await principalSeal("person", "session")),
+      },
+    });
+    expect(account.status).toBe(200);
+    expect(await account.json<unknown>()).toMatchObject({ revokedAt: null });
+    // A repeat ends nothing more.
+    expect(await (await endAll("person", "admin")).json<unknown>()).toEqual({
+      ended: 0,
+    });
+  });
+
+  it("the person signs out everywhere", async () => {
+    await world();
+    const [token] = await signedIn();
+    expect((await endAll("person", "person")).status).toBe(200);
+    expect((await verify(token, ["repo"])).status).toBe(401);
+  });
+
+  it("a stranger can't, and ends nothing", async () => {
+    await world();
+    const [token] = await signedIn();
+    const refused = await endAll("person", "stranger");
+    expect(refused.status).toBe(403);
+    expect((await verify(token, ["repo"])).status).toBe(200);
+  });
+
+  it("an agent's end at its tokens, not here", async () => {
+    await world();
+    const refused = await endAll("agent", "admin");
+    expect(refused.status).toBe(422);
   });
 });
 

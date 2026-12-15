@@ -115,6 +115,11 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.createToken(access, ref, f.body);
   },
+  "DELETE /credentials": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.endCredentials(access, ref);
+  },
   "DELETE /tokens/:tokenId": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

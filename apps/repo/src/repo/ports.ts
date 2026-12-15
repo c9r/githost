@@ -508,7 +508,7 @@ function forksPort(env: Env): ForksPort.Port {
       if (!res.ok) throw await fromHttpErrorResponse(res);
       return await res.json<Forks.Lent>();
     },
-    async headGone(baseRepoId, headRepoId) {
+    async headGone(baseRepoId, headRepoId, packs) {
       const res = await env.RepoDomain.getByName(storageKey(baseRepoId)).fetch(
         "https://repo/forks/head-gone",
         {
@@ -517,7 +517,7 @@ function forksPort(env: Env): ForksPort.Port {
             Authorization: "Bearer " + (await seal("fork")),
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ head: headRepoId }),
+          body: JSON.stringify({ head: headRepoId, packs }),
         },
       );
       if (res.status === 404) {

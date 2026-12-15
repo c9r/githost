@@ -97,6 +97,32 @@ async function deleteSessionCurrent(
   return new Response(null, { status: 204 });
 }
 
+/**
+ * DELETE /credentials: a person's every token, session and connected app ends; the account stays.
+ * The person themselves (signing out everywhere) or a site administrator (whose own Account says so,
+ * 1). An agent's tokens end at /tokens, each one narrowing its grant.
+ */
+async function deleteCredentials(
+  access: Account.ContextAccess,
+): Promise<Response> {
+  AccountOps.requireNotSession(access);
+  if (!AccountOps.isSelf(access) && !(await AccountOps.isSiteAdmin(access)))
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Only the person or a site administrator ends their credentials",
+    });
+  if (access.context.entity.type !== "User")
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message:
+        "Only a person's credentials end together; an agent's end at its tokens",
+    });
+  const ended = CredentialOps.endCredentials(access.context, Date.now());
+  return AccountOps.json({ ended });
+}
+
 /** GET /tokens: the live tokens, to the account itself, its person owner or an administrator. */
 async function getTokens(access: Account.ContextAccess): Promise<Response> {
   await AccountOps.requireSelfOwnerOrAdmin(access);
@@ -176,6 +202,7 @@ async function postTokenRotate(
 }
 
 export {
+  deleteCredentials,
   deleteSessionCurrent,
   deleteToken,
   getTokens,

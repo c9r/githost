@@ -245,7 +245,7 @@ function swapRepack(
   const cut = mergedCut(live, new Set(job.inputs));
   for (const k of job.inputs) {
     PacksSql.deletePack(sql, k);
-    PacksSql.insertGarbage(sql, k, "repacked", now);
+    PacksSql.insertGarbage(sql, k, PacksSql.REPACKED, now);
   }
   // What only the dropped packs held (a rewrite's leftovers) is no longer served: nor cached.
   if (job.inputs.length > 0) PacksSql.bumpCacheEpoch(sql);

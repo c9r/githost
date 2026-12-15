@@ -160,6 +160,21 @@ function listedPull(
   };
 }
 
+/** A row's labels (json_group_array's), each a name and a color. */
+function labelsOf(stored: string): Reviews.ListedLabel[] {
+  const v: unknown = JSON.parse(stored);
+  if (!Array.isArray(v)) return [];
+  const out: Reviews.ListedLabel[] = [];
+  for (const l of v) {
+    if (typeof l !== "object" || l === null) continue;
+    const name: unknown = Reflect.get(l, "name");
+    const color: unknown = Reflect.get(l, "color");
+    if (typeof name === "string" && typeof color === "string")
+      out.push({ name, color });
+  }
+  return out;
+}
+
 function entryOf(
   reader: Directory.Reader,
   r: ReviewsSql.ReviewRow,
@@ -175,6 +190,7 @@ function entryOf(
     involved: Array.isArray(involved)
       ? involved.filter((x): x is number => typeof x === "number")
       : [],
+    labels: labelsOf(r.labels),
     updatedAt: r.updatedAt,
     comments: r.comments,
     pull: listedPull(pullOf(r.pull), r),
