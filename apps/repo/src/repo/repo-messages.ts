@@ -228,19 +228,7 @@ function parseForkInit(v: unknown): Forks.Init {
     )
   )
     return contract("fork.refs must be at most 1001 {name, oid, peeled}");
-  if (
-    !Array.isArray(packs) ||
-    packs.length > MAX_LENT_PACKS ||
-    !packs.every(
-      (p) =>
-        isRecord(p) &&
-        typeof p["key"] === "string" &&
-        ownerOf(p["key"]) !== undefined &&
-        Number.isSafeInteger(p["objects"]) &&
-        Number.isSafeInteger(p["bytes"]) &&
-        Number.isSafeInteger(p["duplicates"]),
-    )
-  )
+  if (!isLentPacks(packs))
     return contract(
       "fork.packs must be at most 1000 {key, objects, bytes, duplicates}",
     );
@@ -250,18 +238,32 @@ function parseForkInit(v: unknown): Forks.Init {
     networkId: int(v["networkId"], "fork.networkId"),
     refs: refs as Forks.Ref[],
     after,
-    packs: packs as Forks.Pack[],
+    packs,
   };
 }
 
-function parseActor(v: unknown): Repo.Actor {
-  if (!isRecord(v)) return contract("by must be {accountId, ownerId}");
-  return {
-    accountId: int(v["accountId"], "by.accountId"),
-    ownerId:
-      v["ownerId"] === null ? null : int(v["ownerId"], "by.ownerId"),
-  };
+/** At most MAX_LENT_PACKS {key, objects, bytes, duplicates}, each key under some repository's prefix. */
+function isLentPacks(v: unknown): v is Forks.Pack[] {
+  return (
+    Array.isArray(v) &&
+    v.length <= MAX_LENT_PACKS &&
+    v.every(
+      (p) =>
+        isRecord(p) &&
+        typeof p["key"] === "string" &&
+        ownerOf(p["key"]) !== undefined &&
+        Number.isSafeInteger(p["objects"]) &&
+        Number.isSafeInteger(p["bytes"]) &&
+        Number.isSafeInteger(p["duplicates"]),
+    )
+  );
 }
+
+/** Who makes it (acts.ts): a fork's refs are theirs. Absent: nobody githost names. */
+const parseAct = (v: unknown): Acts.Def =>
+  v === undefined
+    ? Acts.nobody
+    : (Acts.parse(v) ?? contract("act must be an act"));
 
 function parseConstruct(body: unknown): RepoConstruct {
   if (!isRecord(body)) return contract("Body must be an object");
@@ -380,6 +382,7 @@ function parseTransfer(body: unknown): Repo.Transfer {
 
 export type { RepoDomainMessage as Message };
 export {
+  isLentPacks,
   receiveRepoDomainMessage as receive,
   repoDomainPolicies as policies,
   parseConstruct,
