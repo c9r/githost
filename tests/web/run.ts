@@ -6410,7 +6410,7 @@ try {
       );
       const list = await b.get("/agents");
       expect(
-        /critic[\s\S]{0,400}revoked/.test(list.html),
+        /critic[\s\S]{0,400}revoked/i.test(list.html),
         "agents page doesn't show revoked",
       );
       const res = await fetch(BASE + "/agents/critic", {
@@ -6765,7 +6765,9 @@ try {
         "the revoked token still works",
       );
       expect(
-        (await b.get("/settings/tokens")).html.includes("revoked"),
+        (await b.get("/settings/tokens")).html
+          .toLowerCase()
+          .includes("revoked"),
         "not shown as revoked",
       );
     },
@@ -7642,8 +7644,17 @@ try {
         priv.status === 404 && none.status === 404,
         `private ${priv.status} ${priv.location ?? ""}, missing ${none.status} ${none.location ?? ""}`,
       );
+      // Its sign-in link carries the address the visitor typed back to them (next=), which tells
+      // them nothing new; past that, the page doesn't name the repository.
       expect(
-        !priv.html.includes("atlas"),
+        !priv.html
+          .replaceAll(
+            new URLSearchParams({
+              next: "/acceptance/atlas/issues",
+            }).toString(),
+            "",
+          )
+          .includes("atlas"),
         "the 404 names the private repository",
       );
       // The budget's growth check asks every URL again signed in after the worst case: ask these
@@ -7695,7 +7706,15 @@ try {
       );
       const privSearch = await out.get("/acceptance/atlas/search?q=x");
       expect(
-        privSearch.status === 404 && !privSearch.html.includes("atlas"),
+        privSearch.status === 404 &&
+          !privSearch.html
+            .replaceAll(
+              new URLSearchParams({
+                next: "/acceptance/atlas/search?q=x",
+              }).toString(),
+              "",
+            )
+            .includes("atlas"),
         `a private repository's search, signed out: ${privSearch.status} ${privSearch.location ?? ""}`,
       );
       // The budget's signed-in baseline, as above.
@@ -7723,6 +7742,8 @@ try {
         );
         await b.get(path); // the budget's signed-in baseline, as above
       }
+      // New organization's form, for the budget: a person, signed in (its post is the create's one more).
+      await b.get("/organizations/new");
       // A person's login, signed out, is their public profile: their public repositories, nothing of yours.
       const profile = await out.get("/ada");
       expect(

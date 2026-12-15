@@ -426,7 +426,11 @@ void describe("server rendering", () => {
     ] as const) {
       const res = await get(path);
       assert.equal(res.status, 404, path);
-      assert.match(await res.text(), new RegExp(`href="/signin\\?next=${next}"`), path);
+      assert.match(
+        await res.text(),
+        new RegExp(`href="/signin\\?next=${next}"`),
+        path,
+      );
     }
     assert.match(await (await get("/404")).text(), /href="\/signin"/);
     // An agent's sessions, and the pages of one's own, still ask to sign in, with a way back.

@@ -1504,10 +1504,17 @@ export function trailRule({ tolerance = 1.5 } = {}): Inset[] {
       cards.length > 0 &&
       cards.every((k) => {
         const ks = getComputedStyle(k);
-        return (parseFloat(ks.borderLeftWidth) > 0 && parseFloat(ks.borderRightWidth) > 0) || ks.boxShadow !== "none";
+        return (
+          (parseFloat(ks.borderLeftWidth) > 0 &&
+            parseFloat(ks.borderRightWidth) > 0) ||
+          ks.boxShadow !== "none"
+        );
       });
     const lead = boxed ? 0 : from - cb.left;
-    const trail = (boxed ? Math.max(...cards.map((k) => k.getBoundingClientRect().right)) : cb.right) - lr.right;
+    const trail =
+      (boxed
+        ? Math.max(...cards.map((k) => k.getBoundingClientRect().right))
+        : cb.right) - lr.right;
     const offset = Math.round((lead - trail) * 100) / 100;
     if (Math.abs(offset) > tolerance)
       out.push({
