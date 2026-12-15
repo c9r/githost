@@ -79,12 +79,14 @@ function push(
     throw new Error("the push was refused: " + JSON.stringify(result));
 }
 
-/** Run overlap/fold until nothing waits. */
+/** Run overlap/fold until nothing waits: a fold that never finishes fails, rather than hang. */
 async function foldAll(
   access: Repo.ContextAccess,
   now = T0 + 1,
 ): Promise<void> {
-  while (await OverlapOps.foldStep(access, now));
+  for (let step = 0; step < 1_000; step++)
+    if (!(await OverlapOps.foldStep(access, now))) return;
+  throw new Error("overlap/fold didn't finish in 1,000 steps");
 }
 
 /** The overlap notices the outbox holds for `accountId`, in order. */
@@ -421,7 +423,7 @@ describe("overlap: reads", () => {
 /** `access` answering mergeability's paths with `paths` (or failing), recording calls. */
 function measuring(
   access: Repo.ContextAccess,
-  paths: string[] | "fail",
+  paths: string[] | "fail" | "refused" | { truncated: string[] },
   calls: EngineCall[],
 ): Repo.ContextAccess {
   const engine =
@@ -433,10 +435,23 @@ function measuring(
             return Promise.reject(new Error("engine unreachable"));
           },
         }
-      : engineAnswering(
-          { ok: true, value: { paths: { paths, truncated: false } } },
-          calls,
-        );
+      : paths === "refused"
+        ? engineAnswering(
+            { ok: false, error: { status: 413, message: "too big" } },
+            calls,
+          )
+        : Array.isArray(paths)
+          ? engineAnswering(
+              { ok: true, value: { paths: { paths, truncated: false } } },
+              calls,
+            )
+          : engineAnswering(
+              {
+                ok: true,
+                value: { paths: { paths: paths.truncated, truncated: true } },
+              },
+              calls,
+            );
   return {
     ...access,
     context: { ...access.context, ports: { ...access.context.ports, engine } },
@@ -501,6 +516,23 @@ describe("overlap: review round 1", () => {
       expect(calls).toHaveLength(5);
       expect(rowsOf(access, "feature")).toEqual(["new.ts", "old.ts"]);
     });
+  });
+
+  it("a measure the engine refuses, or answers truncated, folds as the push", async () => {
+    for (const answer of ["refused", { truncated: ["new.ts"] }] as const) {
+      const calls: EngineCall[] = [];
+      await withCollab(async (plain) => {
+        seedMain(plain);
+        push(plain, agent, "feature", B, changed("old.ts"));
+        await foldAll(plain);
+        const access = measuring(plain, answer, calls);
+        push(access, agent, "feature", C, changed("new.ts"), true);
+        await foldAll(access);
+        expect(calls).toHaveLength(1);
+        // Folded as the push: its paths added, the old ones kept (not replaced by a partial list).
+        expect(rowsOf(access, "feature")).toEqual(["new.ts", "old.ts"]);
+      });
+    }
   });
 
   it("a push's set-back paths leave and aren't added, as real pushes list them (changed and set back)", async () => {
@@ -622,6 +654,29 @@ describe("overlap: review round 1", () => {
       push(access, agent2, "other", D, changed("y.ts"));
       await foldAll(access);
       expect(rowsOf(access, "other")).toEqual(["x.ts", "y.ts"]);
+    });
+  });
+});
+
+describe("overlap: review round 2", () => {
+  it("a forget of many pages holds the rows after it: a push to the recreated ref isn't wiped", async () => {
+    await withCollab(async (access) => {
+      const { sql } = access.context;
+      push(access, agent2, "b", C, changed("x.ts"));
+      await foldAll(access);
+      // More told overlaps than one forget page takes.
+      for (let i = 0; i < 450; i++)
+        sql.exec(
+          "INSERT INTO overlap_seen (a, b, paths, at) VALUES (?, ?, '[]', ?)",
+          HEADS + "b",
+          HEADS + "o" + String(i),
+          T0,
+        );
+      push(access, agent2, "b", ZERO_OID, null);
+      push(access, agent2, "b", D, changed("y.ts"));
+      await foldAll(access);
+      expect(rowsOf(access, "b")).toEqual(["y.ts"]);
+      expect(seenOf(access)).toBe(0);
     });
   });
 });

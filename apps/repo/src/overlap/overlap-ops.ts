@@ -461,21 +461,25 @@ async function measure(
   });
 }
 
-/** One pending row, in its own transaction: a forget's page, or a push folded with its notices. */
+/**
+ * One pending row, in its own transaction: a forget's page, or a push folded with its notices.
+ * Returns whether the row is done: a forget with pages left isn't, and nothing after it may fold
+ * yet (its next page deletes the ref's rows, a later push's with them).
+ */
 function foldRow(
   context: Context,
   row: OverlapSql.PendingRow,
   now: number,
-): void {
+): boolean {
   const { sql } = context;
-  context.storage.transactionSync(() => {
+  return context.storage.transactionSync(() => {
     if (row.kind === "forget") {
-      if (OverlapSql.forgetPage(sql, row.ref, FORGET_PAGE))
-        OverlapSql.deletePending(sql, row.seq);
-      return;
+      if (!OverlapSql.forgetPage(sql, row.ref, FORGET_PAGE)) return false;
+      OverlapSql.deletePending(sql, row.seq);
+      return true;
     }
     OverlapSql.deletePending(sql, row.seq);
-    if (!live(context, row.ref)) return;
+    if (!live(context, row.ref)) return true;
     let paths = row.paths === null ? null : OverlapSql.strings(row.paths);
     // Its pull request's pass already measured this commit against its base: keep to those paths.
     if (
@@ -488,12 +492,14 @@ function foldRow(
     }
     const held = fold(context, row, paths);
     if (held.length > 0) announce(context, row, held, now);
+    return true;
   });
 }
 
 /**
- * overlap/fold: ≤ STEP_ROWS pending rows, each in its own transaction, with at most one engine
- * read (a rewrite's measure, which waits after a failure). A row that throws is dropped, logged,
+ * overlap/fold: ≤ STEP_ROWS pending rows in seq order, each in its own transaction, with at most
+ * one engine read (a rewrite's measure, which waits after a failure). A forget with pages left
+ * ends the step: rows after it wait for it, so its pages never delete what a later push wrote. A row that throws is dropped, logged,
  * so it can't hold up the rest. Then the next step queued while any wait, else the mark clears;
  * the stale sweep is armed by the index's oldest push. Returns whether more is left.
  */
@@ -510,12 +516,14 @@ async function foldStep(
       if (measuredOne) break;
       measuredOne = true;
       if (await measure(context, row, now)) return true;
+      // Rows fold in order: if the measured row isn't next any more (another step took it
+      // meanwhile), this step stops rather than fold what comes after it.
       const again = OverlapSql.selectPending(sql, 1)[0];
-      if (again?.seq !== row.seq) continue;
+      if (again?.seq !== row.seq) break;
       current = again;
     }
     try {
-      foldRow(context, current, now);
+      if (!foldRow(context, current, now)) break;
     } catch (error) {
       console.error(
         "overlap/fold: dropping " + current.kind + " of " + current.ref + ":",
