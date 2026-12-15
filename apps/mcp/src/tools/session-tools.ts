@@ -1,8 +1,9 @@
 // whoami (program design/mcp.md, "Sessions, budget"): who you are and what you're for, from auth's
 // Account `GET /whoami`, the account, its current session and its budget in one read
 // (S(mcp, profile)), with the people it names in one directory batch and a goal issue's title from
-// its Repo. `session` and `report_usage` follow when the Account serves /session and its usage
-// (runner-server's port); the goal's project status line comes back with the record.
+// its Repo. report_usage: the plugin's per-turn usage, onto the Account's POST /session/usage
+// (S(mcp, session)). `session` follows when the Account serves GET /session (runner-server's
+// port); the goal's project status line comes back with the record.
 import * as AccountClient from "@githost/auth/account-client";
 import type * as Account from "@githost/auth/account";
 import type * as Budget from "@githost/auth/budget";
@@ -17,8 +18,10 @@ import {
   pageOf,
   resolve,
 } from "./collab-kit.ts";
+import * as SessionClient from "@githost/auth/session-client";
 import {
   READ,
+  badArguments,
   object,
   toolResult,
   type Tool,
@@ -170,4 +173,146 @@ const whoami: Tool = {
   },
 };
 
-export { whoami };
+/** A report's most turns, and one turn's most models, as the gateway took them. */
+const MAX_TURNS = 20;
+const MAX_MODELS = 8;
+
+/** A session id as the Account mints them: 20 hex digits. */
+const SESSION_ID = /^[0-9a-f]{20}$/;
+
+/** A token count: 0 or more, 0 when absent; the message when it's anything else. */
+function count(
+  o: Readonly<Record<string, unknown>>,
+  k: string,
+): number | string {
+  const v = o[k];
+  if (v === undefined || v === null) return 0;
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0
+    ? v
+    : k + " is a count, 0 or more";
+}
+
+function isRecord(v: unknown): v is Readonly<Record<string, unknown>> {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+/** One model's tokens, in the Messages API's names as the plugin reports them. */
+function modelOf(v: unknown): Session.ModelTokens | string {
+  if (!isRecord(v)) return "each usage is an object";
+  const model = v.model;
+  if (typeof model !== "string" || model === "" || model.length > 100)
+    return "model is the model's id";
+  const input = count(v, "input_tokens");
+  const output = count(v, "output_tokens");
+  const cacheCreation = count(v, "cache_creation_input_tokens");
+  const cacheRead = count(v, "cache_read_input_tokens");
+  if (typeof input === "string") return input;
+  if (typeof output === "string") return output;
+  if (typeof cacheCreation === "string") return cacheCreation;
+  if (typeof cacheRead === "string") return cacheRead;
+  return { model, requests, input, output, cacheCreation, cacheRead };
+}
+
+/** One turn of a report, checked as the gateway checked it. */
+function turnOf(v: unknown): Session.Turn | string {
+  if (!isRecord(v)) return "each turn is an object";
+  const turn = v.turn;
+  if (typeof turn !== "string" || turn === "" || turn.length > 200)
+    return "turn is the turn's id, at most 200 characters";
+  const state = v.state;
+  if (state !== "working" && state !== "idle")
+    return 'state is "working" or "idle"';
+  const at = typeof v.at === "string" ? Date.parse(v.at) : Number.NaN;
+  if (Number.isNaN(at)) return "at is when the turn ended, ISO 8601";
+  const raw = v.usage ?? [];
+  if (!Array.isArray(raw) || raw.length > MAX_MODELS)
+    return "usage is a list of at most " + String(MAX_MODELS) + " models";
+  const usage: Session.ModelTokens[] = [];
+  for (const u of raw) {
+    const m = modelOf(u);
+    if (typeof m === "string") return m;
+    usage.push(m);
+  }
+  return { turn, state, at, usage };
+}
+
+const reportUsage: Tool = {
+  name: "report_usage",
+  title: "Report usage",
+  description:
+    "For githost's plugin: report your session's turns, each with its token sums by model and whether you're working or idle. Counted at list prices; a turn already reported counts once. The answer has the budget you spend from: `exhausted` when it's used up.",
+  inputSchema: object(
+    {
+      session: {
+        type: "string",
+        description: "Your live session's id (from `whoami`).",
+      },
+      turns: {
+        type: "array",
+        maxItems: MAX_TURNS,
+        items: {
+          type: "object",
+          properties: {
+            turn: { type: "string" },
+            state: { type: "string", enum: ["working", "idle"] },
+            at: { type: "string" },
+            usage: {
+              type: "array",
+              maxItems: MAX_MODELS,
+              items: { type: "object" },
+            },
+          },
+          required: ["turn", "state", "at"],
+        },
+      },
+    },
+    ["session", "turns"],
+  ),
+  annotations: {
+    title: "Report usage",
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  purpose: "session",
+  // The report, and the name of whoever lowered the budget lately.
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const session = a.session;
+    if (typeof session !== "string" || !SESSION_ID.test(session))
+      return badArguments("session is your session's id (from `whoami`)");
+    if (!Array.isArray(a.turns) || a.turns.length > MAX_TURNS)
+      return badArguments(
+        "turns is a list of at most " + String(MAX_TURNS) + " turns",
+      );
+    const turns: Session.Turn[] = [];
+    for (const t of a.turns) {
+      const turn = turnOf(t);
+      if (typeof turn === "string") return badArguments(turn);
+      turns.push(turn);
+    }
+    const recorded = await ctx.call("auth", (token) =>
+      SessionClient.reportUsage(
+        { AccountDomain: ctx.bindings.AccountDomain, token },
+        { accountId: ctx.principal.id },
+        { session, turns },
+      ),
+    );
+    const budget =
+      recorded.budget === null ? null : budgetView(recorded.budget);
+    const exhausted =
+      recorded.budget !== null && recorded.budget.exhaustedAt !== null;
+    const data = { reports: recorded.reports, exhausted, budget };
+    return exhausted
+      ? toolResult(
+          false,
+          data,
+          "Your budget is spent, so you're stopped at your next step. Your supervisor has been told. When it funds you, you go on from here, with your memory.",
+        )
+      : toolResult(false, data);
+  },
+};
+
+export { reportUsage, whoami };
