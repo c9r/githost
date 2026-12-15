@@ -555,6 +555,10 @@ async function routePulls(
   }
   if (s.length === 3 && c === "merge")
     return await only("PUT", () => PullsOps.putMerge(call, owner, name, n));
+  if (s.length === 3 && c === "files")
+    return await only("GET", () => PullsOps.listFiles(call, owner, name, n));
+  if (s.length === 3 && c === "commits")
+    return await only("GET", () => PullsOps.listCommits(call, owner, name, n));
   if (s.length === 3 && c === "queue")
     return await only("PUT", () => PullsOps.putQueue(call, owner, name, n));
   if (s.length === 3 && c === "reviews") {

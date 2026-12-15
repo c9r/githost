@@ -21,6 +21,7 @@
     "./collaborators": "./src/collaborators.ts",
     "./activity": "./src/activity.ts",
     "./events": "./src/events.ts",
+    "./pull-code": "./src/pull-code.ts",
     "./archived": "./src/archived.ts",
     "./provenance": "./src/provenance.ts",
     "./invitations": "./src/invitations.ts",

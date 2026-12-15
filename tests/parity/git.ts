@@ -5339,7 +5339,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/v3.ts:582",
     check:
       "One commit: files paged to GitHub's 3,000 (COMMIT_FILES_MAX) via extra engine diff call, stats over all files.",
-    system: "packages/rest/src/commits.ts:29",
+    system: "packages/rest/src/commits.ts:39",
     anchor: "export const MAX_FILES = 300;",
     status: "different",
     how: "[G-rest-177] Stricter: a commit's files are cut at 300 (MAX_FILES) with files_truncated, so files 301-3,000 of a large commit are unreachable where main paged to GitHub's 3,000.",
