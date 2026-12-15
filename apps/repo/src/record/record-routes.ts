@@ -11,6 +11,9 @@ import {
 
 /** The fronts' reads (api's REST record, mcp's `record` tool, web's pages) on the caller's seal. */
 const read = [anonymous, principal, job, service(FRONTS, "collab")];
+const write = [principal];
+/** can() 1, the caller's login ≤ 1, the engine's blobs ≤ 1, commitFiles ≤ 9 (record-writes.ts). */
+const WRITE_SUBREQUESTS = 12;
 
 const RECORD_ROUTES: readonly Route[] = [
   {
@@ -58,6 +61,60 @@ const RECORD_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "One record file (contents:read), ?path=: its body, and an issue's comments (oldest first, ≤100) and history (the last 50 changes), or a decision's facts. 404 when the index has no such file. Record.Conversation.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
+    path: "/record/board",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A project's board (contents:read), ?project=<path> (the root: all), ?due=YYYY-MM-DD (only cards due by then): its schema's state values as columns, each with its count and first 50 cards by rank. 404 for no such project. Record.Board.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
+    path: "/record/similar",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "Open issue files with titles like ?title= (contents:read): at least two shared words, or all of the shorter title's; at most 5, from the newest 500. Record.Similar.",
+  },
+  {
+    aspect: "record",
+    method: "POST",
+    path: "/record/issues",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Open an issue file (contents:write), {project, title, body?, state?, assignees?, labels?}: one commit writing <project>/<issues>/<slug>.md, a free name (-2, -3 …). In the index at once. 201 with Record.Written (its number).",
+  },
+  {
+    aspect: "record",
+    method: "POST",
+    path: "/record/comments",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Comment on an issue file (contents:write), {issue: <path>, body}: one commit writing <issue dir>/<slug>/<date>-<login>.md. 201 with Record.Written.",
+  },
+  {
+    aspect: "record",
+    method: "PATCH",
+    path: "/record/file",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Edit an issue file (contents:write), {path, base: <blob read>, state?, assignees?, labels? (null removes), body?}: its front matter in place, every other line as it was. 409 when it changed since `base`. Record.Written.",
+  },
+  {
+    aspect: "record",
+    method: "DELETE",
+    path: "/record/file",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Remove a comment file (contents:write), ?path=&base=<blob read>. 409 when it changed since. Record.Written.",
   },
 ];
 

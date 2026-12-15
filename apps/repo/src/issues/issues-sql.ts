@@ -7,8 +7,10 @@ import migration0001 from "../../migrations/issues/0001-issues.sql";
 import migration0002 from "../../migrations/issues/0002-sweep.sql";
 import migration0003 from "../../migrations/issues/0003-reactions-order.sql";
 import migration0004 from "../../migrations/issues/0004-timeline-order.sql";
+import migration0005 from "../../migrations/issues/0005-reach.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
+import * as IssuesReach from "./issues-reach.ts";
 
 const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 1, name: "issues", sql: migration0001 },
@@ -25,6 +27,7 @@ const issuesMigrations: readonly Migration[] = [
     name: "timeline-order",
     sql: migration0004,
   },
+  { aspect: "issues", version: 5, name: "reach", sql: migration0005 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -110,12 +113,13 @@ type CommentRow = {
   readonly updatedAt: number | null;
   readonly deletedAt: number | null;
   readonly version: number;
+  readonly reach: string | null;
 };
 
 const COMMENT_COLUMNS =
   "comment_id AS commentId, number, author_id AS authorId, author_owner_id AS authorOwnerId, " +
   "author_relation AS authorRelation, body, created_at AS createdAt, updated_at AS updatedAt, " +
-  "deleted_at AS deletedAt, version";
+  "deleted_at AS deletedAt, version, reach";
 
 const EVENT_COLUMNS =
   "event_id AS eventId, number, actor_id AS actorId, actor_owner_id AS actorOwnerId, at, data";
@@ -236,7 +240,16 @@ function fromCommentRow(
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     version: String(row.version),
+    ...reachField(row.reach),
   };
+}
+
+/** A comment's `reach`: present only when it asked an agent to look now. */
+function reachField(stored: string | null): {
+  readonly reach?: readonly Issues.ReachMark[];
+} {
+  const reach = IssuesReach.marksOf(stored);
+  return reach.length > 0 ? { reach } : {};
 }
 
 /** A stored event, with a cross-reference's source read beside it. */
@@ -1169,6 +1182,8 @@ function selectCommentBodies(
 type CommentInsert = Issues.CommentDef & {
   readonly authorRelation: Issues.AuthorRelation;
   readonly createdAt: Repo.Millis;
+  /** The judged reach choices (issues-reach.ts); none when absent. */
+  readonly reach?: Issues.ReachChoices;
 };
 
 function insertComment(
@@ -1178,8 +1193,8 @@ function insertComment(
 ): Issues.CommentVal {
   const row = sql
     .exec<CommentRow>(
-      "INSERT INTO issue_comments (number, author_id, author_owner_id, author_relation, body, created_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?) RETURNING " +
+      "INSERT INTO issue_comments (number, author_id, author_owner_id, author_relation, body, created_at, reach) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING " +
         COMMENT_COLUMNS,
       comment.issue,
       comment.author.accountId,
@@ -1187,6 +1202,7 @@ function insertComment(
       comment.authorRelation,
       comment.body,
       comment.createdAt,
+      IssuesReach.storedReach(comment.reach ?? new Map()),
     )
     .one();
   return fromCommentRow(repoId, row, noReactions());

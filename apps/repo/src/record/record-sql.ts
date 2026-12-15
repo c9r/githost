@@ -4,10 +4,18 @@ import type * as Acts from "../acts/acts.ts";
 import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/record/0001-record.sql";
+import migration0002 from "../../migrations/record/0002-board.sql";
+import migration0003 from "../../migrations/record/0003-noted.sql";
+import migration0004 from "../../migrations/record/0004-reach.sql";
+import migration0005 from "../../migrations/record/0005-board-index.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
   { aspect: "record", version: 1, name: "record", sql: migration0001 },
+  { aspect: "record", version: 2, name: "board", sql: migration0002 },
+  { aspect: "record", version: 3, name: "noted", sql: migration0003 },
+  { aspect: "record", version: 4, name: "reach", sql: migration0004 },
+  { aspect: "record", version: 5, name: "board-index", sql: migration0005 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
@@ -359,16 +367,29 @@ function pruneHistory(sql: SqlStorage): void {
 type ListedRow = FileRow & {
   readonly number: number | null;
   readonly comment_id: number | null;
+  readonly comment_reach: string | null;
 };
 
-const LISTED =
+/** Listed rows from record_files `f`, an index named by `indexedBy` ("" to let SQLite choose). */
+const listedFrom = (indexedBy: string): string =>
   "SELECT " +
   FILE_COLUMNS.split(", ")
     .map((c) => "f." + c)
     .join(", ") +
-  ", n.number AS number, c.id AS comment_id FROM record_files f " +
+  ", n.number AS number, c.id AS comment_id, c.reach AS comment_reach FROM record_files f " +
+  indexedBy +
   "LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path " +
   "LEFT JOIN record_comment_ids c ON c.path = f.path";
+
+const LISTED = listedFrom("");
+
+/**
+ * The issue files changed last, walked down record_files_changed (forced, and ordered as the index
+ * is, so no sort of every issue before the limit).
+ */
+const RECENT_ISSUES =
+  listedFrom("INDEXED BY record_files_changed ") +
+  " WHERE f.kind = 'issue' ORDER BY f.changed_at DESC, f.path DESC LIMIT ?";
 
 function selectListed(sql: SqlStorage, path: string): ListedRow | undefined {
   return sql
@@ -396,6 +417,13 @@ function selectFiles(sql: SqlStorage, q: Record_.FilesQuery): ListedRow[] {
       q.state,
       q.limit,
     )
+    .toArray();
+}
+
+/** The `limit` issue files changed last (record_files_changed), newest first. */
+function selectRecentIssues(sql: SqlStorage, limit: number): ListedRow[] {
+  return sql
+    .exec<ListedRow & Record<string, SqlStorageValue>>(RECENT_ISSUES, limit)
     .toArray();
 }
 
@@ -504,6 +532,30 @@ function selectComments(
 }
 
 /** A comment file's id: given the first time its path is indexed, kept after. Two statements. */
+/** A comment file's judged reach choices (stored JSON), set when githost wrote it. */
+function setCommentReach(
+  sql: SqlStorage,
+  path: string,
+  reach: string | null,
+): void {
+  sql.exec(
+    "UPDATE record_comment_ids SET reach = ? WHERE path = ?",
+    reach,
+    path,
+  );
+}
+
+function selectCommentReach(sql: SqlStorage, path: string): string | null {
+  return (
+    sql
+      .exec<{ reach: string | null }>(
+        "SELECT reach FROM record_comment_ids WHERE path = ?",
+        path,
+      )
+      .toArray()[0]?.reach ?? null
+  );
+}
+
 function commentId(sql: SqlStorage, path: string): number {
   sql.exec(
     "INSERT OR IGNORE INTO record_comment_ids (id, path) " +
@@ -517,6 +569,42 @@ function commentId(sql: SqlStorage, path: string): number {
       path,
     )
     .one().id;
+}
+
+// ---- noted (read-your-writes) ----
+
+/** Keep what `path`'s live row was before githost's own commit replaces it, once per pending pass. */
+function noteWas(sql: SqlStorage, path: string): void {
+  const row = selectFileRow(sql, "record_files", path);
+  sql.exec(
+    "INSERT OR IGNORE INTO record_noted (path, was) VALUES (?, ?)",
+    path,
+    row === undefined ? null : JSON.stringify(row),
+  );
+}
+
+/** What a noted path's row was before githost wrote it: undefined when not noted, null when it had none. */
+function selectNotedWas(
+  sql: SqlStorage,
+  path: string,
+): FileRow | null | undefined {
+  const r = sql
+    .exec<{ was: string | null }>(
+      "SELECT was FROM record_noted WHERE path = ?",
+      path,
+    )
+    .toArray()[0];
+  if (r === undefined) return undefined;
+  return r.was === null ? null : (JSON.parse(r.was) as FileRow);
+}
+
+function clearNoted(sql: SqlStorage, paths: readonly string[] | "all"): void {
+  if (paths === "all") sql.exec("DELETE FROM record_noted");
+  else
+    sql.exec(
+      "DELETE FROM record_noted WHERE path IN (SELECT value FROM json_each(?))",
+      JSON.stringify(paths),
+    );
 }
 
 // ---- history ----
@@ -608,7 +696,14 @@ export {
   countOpenDecisions,
   selectAssigned,
   selectComments,
+  selectRecentIssues,
+  RECENT_ISSUES,
   commentId,
+  setCommentReach,
+  selectCommentReach,
+  noteWas,
+  selectNotedWas,
+  clearNoted,
   insertHistory,
   selectHistory,
 };
