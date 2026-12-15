@@ -9,6 +9,7 @@ import * as RecordEvent from "../events/record.ts";
 import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
+import * as ProvenanceActor from "./provenance-actor.ts";
 import * as ProvenanceSql from "./provenance-sql.ts";
 import { PROVENANCE_ROUTES } from "./provenance-routes.ts";
 import { sessionError, validateSession } from "./session.ts";
@@ -77,19 +78,16 @@ async function routeProvenance(
       req.commits,
       req.session,
     );
-    // Open pulls whose head is one of the commits keep the session (the gateway's attach).
+    // Open pulls whose head is one of the commits keep the session (the gateway's attach): the
+    // first page here, the rest queued, so every one gets it however many there are.
     if (r.ok && actor !== null)
-      ProvenanceSql.addPullSessions(
-        context.sql,
-        ProvenanceSql.selectOpenPullsAt(
-          context.sql,
-          context.entity.repoId,
-          r.commits,
-        ),
-        [r.session],
-        actor.accountId,
-        now,
-      );
+      ProvenanceActor.pullSessionsPage(context.sql, context.entity.repoId, {
+        oids: r.commits,
+        session: r.session,
+        agentId: actor.accountId,
+        at: now,
+        after: 0,
+      });
     // The gateway's `provenance` event: who attached which session to which commits.
     if (r.ok)
       RecordEvent.event(

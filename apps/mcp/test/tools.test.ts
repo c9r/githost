@@ -155,6 +155,7 @@ const PULL: Pulls.Stored = {
   changedFiles: 1,
   reviewComments: 0,
   sessions: null,
+  sessionsTotal: null,
 };
 
 /** What auth's Account answers scout's whoami: its row, a live session on issue 7, its budget. */

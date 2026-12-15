@@ -12,6 +12,7 @@ import * as MergeActor from "../merge/merge-actor.ts";
 import * as MergeQueueActor from "../merge-queue/merge-queue-actor.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as ProtectionActor from "../protection/protection-actor.ts";
+import * as ProvenanceActor from "../provenance/provenance-actor.ts";
 import * as PullsActor from "../pulls/pulls-actor.ts";
 import * as RefsActor from "../refs/refs-actor.ts";
 import * as ReplicationActor from "../replication/replication-actor.ts";
@@ -34,6 +35,7 @@ type RepoDomainMessage =
   | DecisionsActor.Message
   | RecordActor.Message
   | ProtectionActor.Message
+  | ProvenanceActor.Message
   | CiActor.Message;
 
 async function receiveRepoDomainMessage(
@@ -78,6 +80,11 @@ async function receiveRepoDomainMessage(
       );
     case "ci":
       return CiActor.receive(access, message as CiActor.Message);
+    case "provenance":
+      return ProvenanceActor.receive(
+        access,
+        message as ProvenanceActor.Message,
+      );
     default:
       throw new Error("Unknown actor-queue prefix: " + message.type);
   }
@@ -96,6 +103,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...RecordActor.policies,
   ...PacksActor.policies,
   ...ProtectionActor.policies,
+  ...ProvenanceActor.policies,
   ...CiActor.policies,
 };
 
