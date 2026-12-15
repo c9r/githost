@@ -18,6 +18,7 @@ import {
   downloadRunLogs,
   runLogsFilename,
 } from "@githost/repo/ci-service-client";
+import * as Actions from "@githost/rest/actions";
 import * as Ci from "@githost/rest/ci";
 import type { Deps } from "@githost/rest/deps";
 import * as Branches from "@githost/rest/branches";
@@ -608,7 +609,140 @@ async function getArtifactZip(
   return new Response(zip.body, { status: 200, headers });
 }
 
+/** @route GET /api/v3/repos/:owner/:repo/actions/workflows */
+async function listWorkflows(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const page = await Actions.listWorkflows(
+    deps,
+    owner,
+    name,
+    pageQueryOf(call.url),
+  );
+  return linkedResponse(deps.origin, call.url, page.body, page.next);
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/actions/workflows/:workflow_id */
+async function getWorkflow(
+  call: RestCall,
+  owner: string,
+  name: string,
+  workflowId: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(await Actions.getWorkflow(deps, owner, name, workflowId));
+}
+
+/**
+ * @route GET /api/v3/repos/:owner/:repo/actions/runs
+ * @route GET /api/v3/repos/:owner/:repo/actions/workflows/:workflow_id/runs
+ */
+async function listRuns(
+  call: RestCall,
+  owner: string,
+  name: string,
+  workflow: string | undefined,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const p = call.url.searchParams;
+  const one = (k: string): string | undefined => {
+    const v = p.get(k);
+    return v === null || v === "" ? undefined : v;
+  };
+  const page = await Actions.listRuns(
+    deps,
+    owner,
+    name,
+    workflow,
+    {
+      actor: one("actor"),
+      branch: one("branch"),
+      event: one("event"),
+      status: one("status"),
+      head_sha: one("head_sha"),
+    },
+    pageQueryOf(call.url),
+  );
+  return linkedResponse(deps.origin, call.url, page.body, page.next);
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/actions/runs/:run_id */
+async function getRun(
+  call: RestCall,
+  owner: string,
+  name: string,
+  runId: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(await Actions.getRun(deps, owner, name, runId));
+}
+
+/**
+ * @route GET /api/v3/repos/:owner/:repo/actions/runs/:run_id/jobs
+ * @route GET /api/v3/repos/:owner/:repo/actions/runs/:run_id/attempts/:attempt_number/jobs
+ */
+async function listRunJobs(
+  call: RestCall,
+  owner: string,
+  name: string,
+  runId: string,
+  attempt: string | undefined,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const page = await Actions.listRunJobs(
+    deps,
+    owner,
+    name,
+    runId,
+    attempt,
+    call.url.searchParams.get("filter") ?? undefined,
+    pageQueryOf(call.url),
+  );
+  return linkedResponse(deps.origin, call.url, page.body, page.next);
+}
+
+/**
+ * @route POST /api/v3/repos/:owner/:repo/actions/runs/:run_id/rerun
+ * @route POST /api/v3/repos/:owner/:repo/actions/runs/:run_id/rerun-failed-jobs
+ * @route POST /api/v3/repos/:owner/:repo/actions/runs/:run_id/cancel
+ * @route POST /api/v3/repos/:owner/:repo/actions/runs/:run_id/approve
+ *
+ * GitHub's answers: 201 {} for a re-run or an approval, 202 {} for a cancel.
+ */
+async function postRunAction(
+  call: RestCall,
+  owner: string,
+  name: string,
+  runId: string,
+  action: "rerun" | "rerun-failed-jobs" | "cancel" | "approve",
+): Promise<Response> {
+  const { deps } = await writing(call);
+  if (action === "cancel") {
+    await Actions.cancelRun(deps, owner, name, runId);
+    return json({}, 202);
+  }
+  if (action === "approve") await Actions.approveRun(deps, owner, name, runId);
+  else
+    await Actions.rerunRun(
+      deps,
+      owner,
+      name,
+      runId,
+      action === "rerun-failed-jobs",
+    );
+  return json({}, 201);
+}
+
 export {
+  getRun,
+  getWorkflow,
+  listRunJobs,
+  listRuns,
+  listWorkflows,
+  postRunAction,
   getBranch,
   getBranchRules,
   getRuleset,

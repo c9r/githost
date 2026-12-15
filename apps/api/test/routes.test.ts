@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import * as Orgs from "@githost/rest/orgs";
 import * as Archived from "@githost/rest/archived";
+import * as Actions from "@githost/rest/actions";
 import * as Ci from "@githost/rest/ci";
 import * as Activity from "@githost/rest/activity";
 import * as Events from "@githost/rest/events";
@@ -467,6 +468,62 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     undefined,
   ],
   ["GET", R_ + "/actions/jobs/:job_id", PIN_ + "/actions/jobs/7", undefined],
+  ["GET", R_ + "/actions/workflows", PIN_ + "/actions/workflows", undefined],
+  [
+    "GET",
+    R_ + "/actions/workflows/:workflow_id",
+    PIN_ + "/actions/workflows/ci.yml",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/actions/workflows/:workflow_id/runs",
+    PIN_ + "/actions/workflows/ci.yml/runs?actor=mona",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/actions/runs",
+    PIN_ + "/actions/runs?status=success",
+    undefined,
+  ],
+  ["GET", R_ + "/actions/runs/:run_id", PIN_ + "/actions/runs/8", undefined],
+  [
+    "GET",
+    R_ + "/actions/runs/:run_id/jobs",
+    PIN_ + "/actions/runs/8/jobs",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/actions/runs/:run_id/attempts/:attempt_number/jobs",
+    PIN_ + "/actions/runs/8/attempts/1/jobs",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/actions/runs/:run_id/rerun",
+    PIN_ + "/actions/runs/8/rerun",
+    {},
+  ],
+  [
+    "POST",
+    R_ + "/actions/runs/:run_id/rerun-failed-jobs",
+    PIN_ + "/actions/runs/8/rerun-failed-jobs",
+    {},
+  ],
+  [
+    "POST",
+    R_ + "/actions/runs/:run_id/cancel",
+    PIN_ + "/actions/runs/8/cancel",
+    {},
+  ],
+  [
+    "POST",
+    R_ + "/actions/runs/:run_id/approve",
+    PIN_ + "/actions/runs/8/approve",
+    {},
+  ],
   [
     "GET",
     R_ + "/check-suites/:check_suite_id",
@@ -2380,6 +2437,19 @@ describe("each route's subrequest bound", () => {
     ).toEqual({
       "GET /actions/jobs/:job_id/logs": 3 + 2,
       "GET /actions/jobs/:job_id": 3 + Ci.BOUNDS.getJob,
+      "GET /actions/workflows": 3 + Actions.BOUNDS.listWorkflows,
+      "GET /actions/workflows/:workflow_id": 3 + Actions.BOUNDS.getWorkflow,
+      "GET /actions/workflows/:workflow_id/runs": 3 + Actions.BOUNDS.listRuns,
+      "GET /actions/runs": 3 + Actions.BOUNDS.listRuns,
+      "GET /actions/runs/:run_id": 3 + Actions.BOUNDS.getRun,
+      "GET /actions/runs/:run_id/jobs": 3 + Actions.BOUNDS.listRunJobs,
+      "GET /actions/runs/:run_id/attempts/:attempt_number/jobs":
+        3 + Actions.BOUNDS.listRunJobs,
+      "POST /actions/runs/:run_id/rerun": 3 + Actions.BOUNDS.rerunRun,
+      "POST /actions/runs/:run_id/rerun-failed-jobs":
+        3 + Actions.BOUNDS.rerunRun,
+      "POST /actions/runs/:run_id/cancel": 3 + Actions.BOUNDS.cancelRun,
+      "POST /actions/runs/:run_id/approve": 3 + Actions.BOUNDS.approveRun,
       "GET /check-suites/:check_suite_id": 3 + Ci.BOUNDS.getCheckSuite,
       "GET /commits/:ref/check-suites": 3 + Ci.BOUNDS.listCommitCheckSuites,
       "GET /actions/jobs/:job_id/logs/live": 3 + Ci.BOUNDS.getJobLogsLive,

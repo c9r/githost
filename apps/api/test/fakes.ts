@@ -2119,6 +2119,66 @@ function fakeCi(s: Sent): Answer | undefined {
       status: 200,
       body: s.path.includes("a".repeat(40)) ? [suite] : [],
     };
+  // Workflow 3 (ci.yml) and its run 8, attempt 1.
+  const workflow = {
+    repoId: 501,
+    workflowId: 3,
+    path: ".github/workflows/ci.yml",
+    name: "CI",
+    state: "active",
+    createdAt: 1000,
+    updatedAt: 2000,
+  };
+  const run = {
+    repoId: 501,
+    runId: 8,
+    version: "1",
+    workflowId: 3,
+    workflowPath: ".github/workflows/ci.yml",
+    workflowName: "CI",
+    runNumber: 1,
+    attempt: 1,
+    title: "a change",
+    event: "push",
+    headOid: "a".repeat(40),
+    headBranch: "refs/heads/main",
+    actor: creator,
+    triggeringActor: creator,
+    status: "completed",
+    conclusion: "success",
+    suiteId: 2,
+    cancelRequested: false,
+    noSecrets: null,
+    approved: null,
+    dispatch: null,
+    createdAt: 1000,
+    updatedAt: 2000,
+    startedAt: 1000,
+  };
+  if (s.method === "GET" && s.path.startsWith("/ci/workflows")) {
+    if (/^\/ci\/workflows\/3\/runs/.test(s.path))
+      return { status: 200, body: { items: [run], next: null, total: 1 } };
+    if (s.path.startsWith("/ci/workflows/3"))
+      return { status: 200, body: workflow };
+    if (/^\/ci\/workflows(\?|$)/.test(s.path))
+      return { status: 200, body: { items: [workflow], next: null } };
+  }
+  if (s.method === "GET" && /^\/ci\/runs(\?|$)/.test(s.path))
+    return { status: 200, body: { items: [run], next: null, total: 1 } };
+  if (s.method === "GET" && s.path === "/ci/runs/8")
+    return { status: 200, body: run };
+  if (
+    s.method === "GET" &&
+    /^\/ci\/runs\/8(\/attempts\/\d+)?\/jobs/.test(s.path)
+  )
+    return { status: 200, body: { items: [], next: null, total: 0 } };
+  if (
+    s.method === "POST" &&
+    /^\/ci\/runs\/8\/(rerun|rerun-failed-jobs|approve)$/.test(s.path)
+  )
+    return { status: 200, body: { runId: 8, attempt: 2, dispatchId: "d-8" } };
+  if (s.method === "POST" && s.path === "/ci/runs/8/cancel")
+    return { status: 202, body: run };
   // Job 7, running, its log live in three parts; any other id is a check run, not a job.
   if (s.method === "GET" && /^\/ci\/jobs\/\d+$/.test(s.path))
     return {
