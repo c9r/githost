@@ -65,10 +65,11 @@ const knownKeys = board !== null ? [board.column, board.order, "due", "parent"] 
 // An empty result quotes the query as it applied, and offers the one fix a typo'd key needs.
 const applied = board !== null ? appliedText(board.query) : "";
 const fix = board !== null ? strangeKeys(board.query, knownKeys).find((h) => h.suggest !== undefined) : undefined;
-// The board is behind a commit: if it's the one this person just made (a view saved), their own
-// flash says the board catches up, and the yellow, which reads as something gone wrong, is for
-// lag that isn't theirs.
-const ownLag = board?.pending === true && p.views.said !== null;
+// The board is behind a commit: if it's the one this person just made (a view saved, a card moved,
+// a column changed), their own flash says the board catches up, and the yellow, which reads as
+// something gone wrong, is for lag that isn't theirs.
+const ownLag = board?.pending === true && (p.views.said !== null || p.moved !== undefined || p.added !== null || p.renamed !== null || p.edited !== null || p.deleted !== null);
+const catchUp = ownLag ? " The board catches up in a moment." : "";
 // Sorting: priority (the board's own order), or any field that sorts, either way.
 const SORTS: ["priority" | FieldKey, string][] = [["priority", "Priority"], ...FIELDS.filter((x) => x.sort !== undefined && x.key !== "state").map((x): [FieldKey, string] => [x.key, x.label])];
 // Display › Fields: the ones shown, in order, then the rest; title always.
@@ -154,7 +155,7 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
       )}
     </div>
 
-    {p.views.said !== null && <Flash variant="success">{p.views.said}, as a commit by you.{ownLag && " The board catches up in a moment."}</Flash>}
+    {p.views.said !== null && <Flash variant="success">{p.views.said}, as a commit by you.{catchUp}</Flash>}
     {p.views.error !== undefined && <Flash variant={p.views.error.kind} title={p.views.error.title} focus>{p.views.error.text}</Flash>}
     {p.views.missing !== null && <Flash variant="attention">There's no view <code>{p.views.missing}</code> here now, so this is {p.views.current.name}. It may have been renamed or deleted.</Flash>}
     {p.views.warnings.length > 0 && <Flash variant="attention" title={`${p.views.from ?? "views.yaml"}:`}>{p.views.warnings.join(" ")}</Flash>}
@@ -180,15 +181,15 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
               <Flash variant={p.error.kind} title="Not moved." focus>{p.error.text}</Flash>
             </div>
           )}
-          {p.moved !== undefined && <Flash variant="success" title={`${p.moved.said}:`}>{p.all.find((k) => k.path === p.moved!.path)?.title}, as a commit by you.</Flash>}
-          {p.added !== null && <Flash variant="success" title="Column added:" focus>{titleOf(p.added)}, as a commit by you.</Flash>}
+          {p.moved !== undefined && <Flash variant="success" title={`${p.moved.said}:`}>{p.all.find((k) => k.path === p.moved!.path)?.title}, as a commit by you.{catchUp}</Flash>}
+          {p.added !== null && <Flash variant="success" title="Column added:" focus>{titleOf(p.added)}, as a commit by you.{catchUp}</Flash>}
           {p.edited !== null && (
-            p.edited.limit === undefined ? <Flash variant="success" title="Column updated:" focus>{titleOf(p.edited.value)}, as a commit by you.</Flash>
-            : p.edited.limit === null ? <Flash variant="success" title="Limit removed:" focus>{titleOf(p.edited.value)} has none now, as a commit by you.</Flash>
-            : <Flash variant="success" title="Limit set:" focus>{titleOf(p.edited.value)} holds at most {p.edited.limit}, as a commit by you.</Flash>
+            p.edited.limit === undefined ? <Flash variant="success" title="Column updated:" focus>{titleOf(p.edited.value)}, as a commit by you.{catchUp}</Flash>
+            : p.edited.limit === null ? <Flash variant="success" title="Limit removed:" focus>{titleOf(p.edited.value)} has none now, as a commit by you.{catchUp}</Flash>
+            : <Flash variant="success" title="Limit set:" focus>{titleOf(p.edited.value)} holds at most {p.edited.limit}, as a commit by you.{catchUp}</Flash>
           )}
-          {p.deleted !== null && <Flash variant="success" title="Column deleted:" focus>{titleOf(p.deleted)}, as a commit by you.</Flash>}
-          {p.renamed !== null && <Flash variant="success" title="Column renamed:" focus>{titleOf(p.renamed.from)} is now {titleOf(p.renamed.to)}{Number.isInteger(p.renamed.n) && p.renamed.n > 0 ? `, and ${p.renamed.n === 1 ? "1 issue" : `${p.renamed.n} issues`} moved with it` : ""}, in one commit by you.</Flash>}
+          {p.deleted !== null && <Flash variant="success" title="Column deleted:" focus>{titleOf(p.deleted)}, as a commit by you.{catchUp}</Flash>}
+          {p.renamed !== null && <Flash variant="success" title="Column renamed:" focus>{titleOf(p.renamed.from)} is now {titleOf(p.renamed.to)}{Number.isInteger(p.renamed.n) && p.renamed.n > 0 ? `, and ${p.renamed.n === 1 ? "1 issue" : `${p.renamed.n} issues`} moved with it` : ""}, in one commit by you.{catchUp}</Flash>}
         </div>
         {board.pending && !ownLag && <p class="flash flash-attention small" role="status">Catching up with the latest push. This is the last complete board.</p>}
         <div class="pj-sum">

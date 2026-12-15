@@ -33,22 +33,48 @@ export type Arrangement = {
 export type Change = "layout" | "group" | "sort" | "fields" | "hide" | "query";
 
 /** `sort=` as the URL writes it (table-fields.ts's sortParam): "" for priority. */
-const sortText = (s: Arrangement["sort"]) => (s.key === "priority" ? "" : `${s.desc ? "-" : ""}${s.key}`);
+const sortText = (s: Arrangement["sort"]) =>
+  s.key === "priority" ? "" : `${s.desc ? "-" : ""}${s.key}`;
 
 /** The keys a view fixes, and the old keys that stand for them. */
-const OVERRIDES = ["layout", "group", "sort", "fields", "hide", "q", "lanes", "by", "assignee", "label", "project", "due"] as const;
+const OVERRIDES = [
+  "layout",
+  "group",
+  "sort",
+  "fields",
+  "hide",
+  "q",
+  "lanes",
+  "by",
+  "assignee",
+  "label",
+  "project",
+  "due",
+] as const;
 
 /** Where a project has no views.yaml anywhere: one view, the board, unnamed in any file. */
-export const BUILT_IN: SavedView = { name: "Board", slug: "board", layout: "board", query: "" };
+export const BUILT_IN: SavedView = {
+  name: "Board",
+  slug: "board",
+  layout: "board",
+  query: "",
+};
 
 /** The view the URL names (`view=<slug>`), else the first. `missing` when it named one that isn't there. */
-export function currentView(views: SavedView[], params: URLSearchParams): { view: SavedView; index: number; missing: string | null } {
+export function currentView(
+  views: SavedView[],
+  params: URLSearchParams,
+): { view: SavedView; index: number; missing: string | null } {
   const list = views.length > 0 ? views : [BUILT_IN];
   const want = params.get("view");
   // `view=list` and `view=board` were the layout before saved views; they name a view only if one has that slug.
   const i = want !== null ? list.findIndex((v) => v.slug === want) : -1;
   if (i >= 0) return { view: list[i]!, index: i, missing: null };
-  return { view: list[0]!, index: 0, missing: want !== null && want !== "list" && want !== "board" ? want : null };
+  return {
+    view: list[0]!,
+    index: 0,
+    missing: want !== null && want !== "list" && want !== "board" ? want : null,
+  };
 }
 
 /** A view's settings as URL keys, the ones a URL can override. */
@@ -58,8 +84,10 @@ export function savedParams(v: SavedView): URLSearchParams {
   p.set("layout", v.layout === "table" ? "table" : "board");
   if (v.group !== undefined) p.set("group", v.group);
   if (v.sort !== undefined) p.set("sort", v.sort);
-  if (v.fields !== undefined && v.fields.length > 0) p.set("fields", v.fields.join(","));
-  if (v.hide !== undefined && v.hide.length > 0) p.set("hide", v.hide.join(","));
+  if (v.fields !== undefined && v.fields.length > 0)
+    p.set("fields", v.fields.join(","));
+  if (v.hide !== undefined && v.hide.length > 0)
+    p.set("hide", v.hide.join(","));
   if (v.query !== "") p.set("q", v.query);
   return p;
 }
@@ -68,7 +96,10 @@ export function savedParams(v: SavedView): URLSearchParams {
  * The view's keys with the URL's on top. A URL with the old filter keys (`assignee`, `label`, …)
  * adds them to the view's query, as arrangementOf folds them; `lanes` and `by` stand for `group`.
  */
-export function mergedParams(v: SavedView, url: URLSearchParams): URLSearchParams {
+export function mergedParams(
+  v: SavedView,
+  url: URLSearchParams,
+): URLSearchParams {
   const p = savedParams(v);
   if (url.has("lanes") || url.has("by")) p.delete("group");
   if (url.get("view") === "list") p.set("layout", "table");
@@ -94,7 +125,12 @@ const KEYS = ["layout", "group", "sort", "fields", "hide", "q"] as const;
  * The URL for an arrangement, as overrides on top of a saved view: `view=<slug>` (left out for
  * the first view, the page's own address), then each setting that differs from the view's.
  */
-export function viewQuery(view: SavedView, first: boolean, saved: Arrangement, next: Arrangement): [string, string][] {
+export function viewQuery(
+  view: SavedView,
+  first: boolean,
+  saved: Arrangement,
+  next: Arrangement,
+): [string, string][] {
   const out: [string, string][] = first ? [] : [["view", view.slug]];
   const a = settings(saved);
   const b = settings(next);
@@ -107,7 +143,9 @@ export function viewQuery(view: SavedView, first: boolean, saved: Arrangement, n
 export function changes(saved: Arrangement, now: Arrangement): Change[] {
   const a = settings(saved);
   const b = settings(now);
-  return KEYS.filter((k) => a[k] !== b[k]).map((k) => (k === "q" ? "query" : k));
+  return KEYS.filter((k) => a[k] !== b[k]).map((k) =>
+    k === "q" ? "query" : k,
+  );
 }
 
 /**
@@ -115,17 +153,34 @@ export function changes(saved: Arrangement, now: Arrangement): Change[] {
  * doesn't change yet (`zoom`) kept as the view had it. A roadmap view stays a roadmap until the
  * page draws one.
  */
-export function settingsToSave(view: SavedView, a: Arrangement): Omit<SavedView, "slug" | "name"> {
+export function settingsToSave(
+  view: SavedView,
+  a: Arrangement,
+): Omit<SavedView, "slug" | "name"> {
   const out: Omit<SavedView, "slug" | "name"> = {
-    layout: view.layout === "roadmap" && a.view === "board" ? "roadmap" : a.view === "list" ? "table" : "board",
+    layout:
+      view.layout === "roadmap" && a.view === "board"
+        ? "roadmap"
+        : a.view === "list"
+          ? "table"
+          : "board",
     query: a.filters.q.trim(),
   };
-  const group = a.view === "list" ? (a.group !== "state" ? a.group : undefined) : a.lanes !== "none" ? a.lanes : undefined;
+  const group =
+    a.view === "list"
+      ? a.group !== "state"
+        ? a.group
+        : undefined
+      : a.lanes !== "none"
+        ? a.lanes
+        : undefined;
   if (group !== undefined) out.group = group;
-  else if (view.layout === "roadmap" && view.group !== undefined) out.group = view.group;
+  else if (view.layout === "roadmap" && view.group !== undefined)
+    out.group = view.group;
   const sort = sortText(a.sort);
   if (a.view === "list" && sort !== "") out.sort = sort;
-  else if (view.layout === "roadmap" && view.sort !== undefined) out.sort = view.sort;
+  else if (view.layout === "roadmap" && view.sort !== undefined)
+    out.sort = view.sort;
   if (a.fields !== null) out.fields = a.fields;
   if (a.hide.length > 0) out.hide = a.hide;
   if (view.zoom !== undefined) out.zoom = view.zoom;
@@ -143,16 +198,22 @@ export const settingsOf = (v: SavedView): Omit<SavedView, "slug" | "name"> => {
  * view: Launch" says "Saved Launch"); anything else in `vsaid` is dropped.
  */
 export function viewSaid(s: string | null): string | null {
-  if (s === null || !/^(Save|Add|Rename|Move|Delete) view[^<>]{0,160}$/.test(s)) return null;
+  if (s === null || !/^(Save|Add|Rename|Move|Delete) view[^<>]{0,160}$/.test(s))
+    return null;
   const m = /^(Save|Add|Rename|Move|Delete) view( left| right)?: (.+)$/.exec(s);
   if (m === null) return null;
   const [, verb, dir, rest] = m;
   switch (verb) {
-    case "Save": return `Saved ${rest}`;
-    case "Add": return `Added the view ${rest}`;
-    case "Rename": return `Renamed ${rest}`;
-    case "Move": return `Moved ${rest}${dir ?? ""}`;
-    default: return `Deleted the view ${rest}`;
+    case "Save":
+      return `Saved ${rest}`;
+    case "Add":
+      return `Added the view ${rest}`;
+    case "Rename":
+      return `Renamed ${rest}`;
+    case "Move":
+      return `Moved ${rest}${dir ?? ""}`;
+    default:
+      return `Deleted the view ${rest}`;
   }
 }
 
@@ -162,7 +223,8 @@ export function viewSaid(s: string | null): string | null {
  */
 export function appliedText(q: Query): string {
   let out = q.text;
-  for (const e of [...q.errors].sort((a, b) => b.start - a.start)) out = out.slice(0, e.start) + out.slice(e.end);
+  for (const e of [...q.errors].sort((a, b) => b.start - a.start))
+    out = out.slice(0, e.start) + out.slice(e.end);
   return out.replace(/\s+/g, " ").trim();
 }
 
@@ -170,8 +232,16 @@ export function appliedText(q: Query): string {
  * The query with one strange key replaced by the key it was likely meant to be (`lable:bug` →
  * `label:bug`, `has:lable` → `has:label`): the one click "Did you mean label?" applies.
  */
-export function withKeyFixed(text: string, token: Token, key: string, suggest: string): string {
+export function withKeyFixed(
+  text: string,
+  token: Token,
+  key: string,
+  suggest: string,
+): string {
   const esc = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const raw = token.raw.replace(new RegExp(`(^-?|[:,])${esc}(?=[:,]|$)`, "i"), `$1${suggest}`);
+  const raw = token.raw.replace(
+    new RegExp(`(^-?|[:,])${esc}(?=[:,]|$)`, "i"),
+    `$1${suggest}`,
+  );
   return text.slice(0, token.start) + raw + text.slice(token.end);
 }
