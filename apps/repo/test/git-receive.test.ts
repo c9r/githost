@@ -1542,7 +1542,7 @@ describe("updateRefusal", () => {
         [rule],
         [],
       ),
-    ).toContain("too many updates");
+    ).toContain("more updates than this host checks in one push");
   });
 });
 
