@@ -255,6 +255,7 @@ async function getTree(access: Account.ContextAccess): Promise<Agents.Tree> {
     accountId: entity.accountId,
     creatorId: tree.creatorId,
     chain: tree.chain,
+    ownerId: entity.ownerId,
     retiredAt: entity.retiredAt,
     // A revocation running through its children; retirement's and stops come with their sagas.
     cascade: cascadeOf(context.sql, entity.retiredAt),
@@ -581,23 +582,25 @@ function listAgents(
   const rows = AgentsSql.pageOwned(context.sql, params.get("after"), limit);
   const page = rows.slice(0, limit);
   return {
-    agents: page.map((agent) => ({
-      key: keyOf(context.entity, agent),
-      displayName: agent.displayName,
-      createdAt: agent.createdAt,
-      creatorId: agent.creatorId,
-      // An organization's creators who left come with whichMembers (the tree aspect).
-      creatorLeft: false,
-      // Usage and budget come with their owner-side listing.
-      session:
-        SessionSql.selectListed(
-          context.sql,
-          context.entity.accountId,
-          agent.accountId,
-        ) ?? Session.NO_SESSION,
-      usage: null,
-      budget: null,
-    })),
+    agents: page.map((agent) => {
+      // Its compact state, usage and budget, as the agent last told them (session/listed).
+      const listed = SessionSql.selectListed(
+        context.sql,
+        context.entity.accountId,
+        agent.accountId,
+      );
+      return {
+        key: keyOf(context.entity, agent),
+        displayName: agent.displayName,
+        createdAt: agent.createdAt,
+        creatorId: agent.creatorId,
+        // An organization's creators who left come with whichMembers (the tree aspect).
+        creatorLeft: false,
+        session: listed?.session ?? Session.NO_SESSION,
+        usage: listed?.usage ?? null,
+        budget: listed?.budget ?? null,
+      };
+    }),
     next: rows.length > limit ? (page.at(-1)?.name ?? null) : null,
     total: AgentsSql.selectLiveCount(context.sql),
   };

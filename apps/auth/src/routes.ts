@@ -305,7 +305,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     ],
     subrequests: 1,
     summary:
-      "The agent's place in its tree, by id: its creator, its chain, retirement, a cascade under way, a stop. Its grant and the roles its chain narrowed only to the near (itself, its chain, its person owner, a site administrator, which is 1).",
+      "The agent's place in its tree, by id: its creator, its chain, its owner, retirement, a cascade under way, a stop. Its grant and the roles its chain narrowed only to the near (itself, its chain, its person owner, a site administrator, which is 1).",
   },
   {
     aspect: "agents",
@@ -436,7 +436,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 2,
     summary:
-      "Set or clear its goal, with a message (mayRun, an administrator's check 1): an asleep session gets RunnerQueue's wake.",
+      "Set or clear its goal, with a message (mayRun, an administrator's check 1): an asleep session gets RunnerQueue's wake. The agent's Inbox hears it from the agent's queue afterwards (session/line), not here.",
   },
   {
     aspect: "session",
@@ -445,7 +445,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 2,
     summary:
-      "Set or clear its role (mayRun, an administrator's check 1): an asleep session gets RunnerQueue's wake.",
+      "Set or clear its role (mayRun, an administrator's check 1): an asleep session gets RunnerQueue's wake. The agent's Inbox hears it from the agent's queue afterwards (session/line), not here.",
   },
   {
     aspect: "session",
@@ -506,7 +506,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "inbox/wake")],
     subrequests: 6,
     summary:
-      "The wake consumer asks whether these authors may wake the agent, and where its session runs; or which author's chain it must ask for first (GET /tree there), and asks again with it.",
+      "The wake consumer asks whether these authors may wake the agent, and where its session runs; or which author's chain and owner it must ask for first (GET /tree there), and asks again with them. A message wakes it from an author under its root or an agent of its owner.",
   },
   {
     aspect: "session",
@@ -523,7 +523,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "session")],
     subrequests: 0,
     summary:
-      "At the owner: an agent's compact state, from the agent's own queue (session/listed), with the runner its live session is on (RunnerPlacement, which pick counts). An older generation changes nothing.",
+      "At the owner: an agent's compact state, its reported usage and its budget, from the agent's own queue (session/listed), with the runner its live session is on (RunnerPlacement, which pick counts). An older generation changes nothing.",
   },
   {
     aspect: "usage",
@@ -532,7 +532,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 1,
     summary:
-      "The agent itself reports its turns' usage on a session: each turn once (a retry counts once), priced, and spent from its budget. The turn that spends the budget tells its creator's Inbox (1), once.",
+      "The agent itself reports its turns' usage on a session: each turn once (a retry counts once), priced, and spent from its budget. The turn that spends the budget tells its creator's Inbox (1), once. A report that records turns marks the owner's list to hear it (session/listed, from the agent's queue afterwards).",
   },
   {
     aspect: "usage",
@@ -584,7 +584,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "The agent itself allots a child it made a budget out of its headroom (unlimited only when it has no budget): the child's /budget/fund (1), the allotment released when that's refused.",
+      "May a call to Claude go (auth's own for the agent's owner, POST /claude/spend)? `ended` once it was stopped or retired, `spent` when nothing is left of the budget it spends from, its own or one above it (POST /budget/below/ask there, 1, and 1 for each it's passed on to), else `go` and which budget that is. Nothing is held for the call: what it costs is written when it's known.",
   },
   {
     aspect: "budget",
@@ -597,7 +597,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     ],
     subrequests: 2,
     summary:
-      "Fund this agent: its person owner, a person in its chain, an administrator (the caller's Account says it is one, 1), or its creator's allotment (auth `budget`, for the creator). Never itself; an org owner comes with whichMembers. One exhausted until now is told on its own Inbox (1), so its session goes on.",
+      "Fund this agent: its person owner, a person in its chain, an administrator (the caller's Account says it is one, 1), or its creator's allotment (auth `budget`, for the creator). Never itself; an org owner comes with whichMembers. One exhausted until now is told on its own Inbox (1), so its session goes on. The owner's list hears the change from the agent's queue (session/listed).",
   },
   {
     aspect: "budget",
@@ -606,7 +606,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "budget")],
     subrequests: 0,
     summary:
-      "At the budget an agent below spends from (auth `budget`, for that agent): what its calls cost, each entry once however often it's sent.",
+      "At the budget an agent below spends from (auth `budget`, for that agent): what its calls cost, each entry once however often it's sent, or who to ask instead as POST /budget/below/ask answers. With `letGo`, this budget let the call go, and takes its cost though the agent has a share of its own by now. Who hears that it's spent or running low hears it from this account's queue.",
   },
   {
     aspect: "plan",
