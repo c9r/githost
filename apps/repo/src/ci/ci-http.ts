@@ -85,6 +85,26 @@ function parseStatusCreate(body: unknown): Ci.StatusCreate {
   };
 }
 
+const ORDERS: readonly ("name" | "state")[] = ["name", "state"];
+
+/** A state-ordered page's cursor, `rank:name` as pageOf wrote it. */
+function stateCursor(cursor: string): { rank: number; name: string } {
+  const m = /^([0-2]):(.*)$/s.exec(cursor);
+  if (m === null) return Parse.contract("cursor must be rank:name");
+  return { rank: Number(m[1]), name: m[2] ?? "" };
+}
+
+/** GET /ci/states' `oids`: comma-separated commit ids, 1 to MAX_COMBINED, duplicates dropped. */
+function parseOids(url: URL): Repo.Oid[] {
+  const raw = url.searchParams.get("oids") ?? "";
+  const oids = [...new Set(raw.split(",").filter((o) => o !== ""))];
+  if (oids.length === 0 || oids.length > CiSql.MAX_COMBINED)
+    return Parse.contract(
+      "oids must name 1 to " + String(CiSql.MAX_COMBINED) + " commits",
+    );
+  return oids.map((o) => CiOps.oidOf(o, "oids"));
+}
+
 /** A page by name or context: the next starts after the last, when the page was full. */
 function pageOf<T>(
   items: readonly T[],
@@ -136,14 +156,30 @@ async function routeCi(
       await can(access, "checks:read");
       const oid = CiOps.oidOf(Parse.param(params, "oid"), "sha");
       const limit = Parse.queryLimit(url, MAX_PAGE);
-      const items = CiSql.selectChecksAt(
-        sql,
-        repoId,
-        oid,
-        url.searchParams.get("after") ?? "",
-        limit,
-      );
+      const cursor = url.searchParams.get("cursor");
+      if (Parse.queryOneOf(url, "order", ORDERS) === "state") {
+        const items = CiSql.selectChecksByState(
+          sql,
+          repoId,
+          oid,
+          cursor === null ? null : stateCursor(cursor),
+          limit,
+        );
+        return json(
+          pageOf(
+            items,
+            limit,
+            (c) =>
+              String(CiSql.checkRank(c.status, c.conclusion)) + ":" + c.name,
+          ),
+        );
+      }
+      const items = CiSql.selectChecksAt(sql, repoId, oid, cursor ?? "", limit);
       return json(pageOf(items, limit, (c) => c.name));
+    }
+    case "GET /ci/states": {
+      await can(access, "checks:read");
+      return json(CiSql.commitStates(sql, parseOids(url)));
     }
     case "POST /ci/statuses/:oid": {
       const create = parseStatusCreate(await readBody(request));
@@ -167,7 +203,7 @@ async function routeCi(
         sql,
         repoId,
         oid,
-        url.searchParams.get("after") ?? "",
+        url.searchParams.get("cursor") ?? "",
         limit,
       );
       return json(pageOf(items, limit, (s) => s.context));
