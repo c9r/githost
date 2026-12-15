@@ -1,0 +1,50 @@
+// A fetch streamed from stored packs is one Worker request, whose CPU grows with its bytes: past
+// MAX_STREAM_BYTES the plan answers undefined and the engine builds the pack instead.
+import { describe, expect, it } from "vitest";
+import { MAX_STREAM_BYTES, planClone, planStream } from "../src/packs/plan.ts";
+import type * as PacksSql from "../src/packs/packs-sql.ts";
+
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+const C = "c".repeat(40);
+
+/** A pushed pack of `bytes` whose cut builds `head` on `bottom`. */
+function pack(
+  key: string,
+  bytes: number,
+  bottom: string,
+  head: string,
+): PacksSql.Val {
+  return {
+    key,
+    objects: 10,
+    bytes,
+    duplicates: 0,
+    cut: { bottom: [bottom], heads: [head] },
+    merged: null,
+  };
+}
+
+describe("stream plans", () => {
+  const half = MAX_STREAM_BYTES / 2;
+
+  it("a clone of packs up to MAX_STREAM_BYTES streams", () => {
+    const packs = [pack("r/1", half, A, B), pack("r/2", half, B, C)];
+    expect(planClone(packs)?.packs).toEqual(packs);
+  });
+
+  it("a clone of packs past MAX_STREAM_BYTES goes to the engine", () => {
+    const packs = [pack("r/1", half, A, B), pack("r/2", half + 1, B, C)];
+    expect(planClone(packs)).toBeUndefined();
+  });
+
+  it("an incremental fetch up to MAX_STREAM_BYTES streams", () => {
+    const packs = [pack("r/1", half, A, B), pack("r/2", half, B, C)];
+    expect(planStream(packs, [C], [A])?.packs).toEqual(packs);
+  });
+
+  it("an incremental fetch past MAX_STREAM_BYTES goes to the engine", () => {
+    const packs = [pack("r/1", half, A, B), pack("r/2", half + 1, B, C)];
+    expect(planStream(packs, [C], [A])).toBeUndefined();
+  });
+});

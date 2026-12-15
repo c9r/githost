@@ -24,6 +24,14 @@ const MAX_REDUNDANT_BYTES = 4 << 20;
 /** Packs a stream's object count must stay under: a pack header's count is 32 bits. */
 const MAX_PACK_OBJECTS = 2 ** 32;
 
+/**
+ * Most bytes one streamed fetch carries; a larger one goes to the engine. A stream is one Worker
+ * request, so its CPU grows with its bytes, and past the request's CPU limit the runtime cuts the
+ * pack off mid-stream: the client reads "early EOF". The gateway's bound (packstore.ts), which
+ * MAX_STREAM_PACKS full packs at the default merge cap fit with a 4× margin (its stream-cost test).
+ */
+const MAX_STREAM_BYTES = 32 * 2 ** 30;
+
 interface StreamPlan {
   /** The packs, oldest first. */
   readonly packs: readonly PacksSql.Val[];
@@ -40,7 +48,8 @@ function planClone(packs: readonly PacksSql.Val[]): StreamPlan | undefined {
     packs.length === 0 ||
     packs.length > MAX_STREAM_PACKS ||
     packs.some((p) => p.duplicates !== 0) ||
-    objectsOf(packs) >= MAX_PACK_OBJECTS
+    objectsOf(packs) >= MAX_PACK_OBJECTS ||
+    bytesOf(packs) > MAX_STREAM_BYTES
   )
     return undefined;
   return { packs, common: [] };
@@ -79,7 +88,11 @@ function planStream(
   const redundant = set
     .filter((p) => p.cut?.heads.some((h) => have.has(h)) === true)
     .reduce((n, p) => n + p.bytes, 0);
-  if (redundant > MAX_REDUNDANT_BYTES || objectsOf(set) >= MAX_PACK_OBJECTS)
+  if (
+    redundant > MAX_REDUNDANT_BYTES ||
+    objectsOf(set) >= MAX_PACK_OBJECTS ||
+    bytesOf(set) > MAX_STREAM_BYTES
+  )
     return undefined;
   const known = new Set([
     ...byHead.keys(),
@@ -90,6 +103,10 @@ function planStream(
 
 function objectsOf(packs: readonly PacksSql.Val[]): number {
   return packs.reduce((n, p) => n + p.objects, 0);
+}
+
+function bytesOf(packs: readonly PacksSql.Val[]): number {
+  return packs.reduce((n, p) => n + p.bytes, 0);
 }
 
 /**
@@ -257,6 +274,7 @@ function reclaimPick(
 
 export type { PackLive, StreamPlan };
 export {
+  MAX_STREAM_BYTES,
   MAX_STREAM_PACKS,
   RECLAIM_DUP_FLOOR,
   REPACK_MAX_BYTES,
