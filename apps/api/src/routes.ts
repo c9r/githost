@@ -1714,10 +1714,10 @@ const REST_ROUTES: readonly Route[] = [
     aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/actions/variables",
-    accepts: [raw, anonymous],
+    accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "GitHub's {total_count, variables} with their values, a page by page/per_page with Link (actions:read): directory repoByName (1), the Repo's GET /ci/variables (1).",
+      "GitHub's {total_count, variables} with their values, a page by page/per_page with Link (variables:read, and a role here): directory repoByName (1), the Repo's GET /ci/variables (1).",
   },
   {
     aspect: "rest",
@@ -1726,16 +1726,16 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "{name, value}: create a variable (actions:write). 201; 409 when it exists; 422 for GitHub's name rules, past 48 KB, 500 variables or 256 KB in all: directory repoByName (1), the Repo (1).",
+      "{name, value}: create a variable (variables:write). 201; 409 when it exists; 422 for GitHub's name rules, past 48 KB, 500 variables or 256 KB in all: directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/actions/variables/:name",
-    accepts: [raw, anonymous],
+    accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "One variable {name, value, created_at, updated_at} (actions:read): directory repoByName (1), the Repo (1).",
+      "One variable {name, value, created_at, updated_at} (variables:read, and a role here): directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",
@@ -1744,7 +1744,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "{name?, value?}: update or rename a variable (actions:write). 204; 404, 409 onto another, 422 as a create's: directory repoByName (1), the Repo (1).",
+      "{name?, value?}: update or rename a variable (variables:write). 204; 404, 409 onto another, 422 as a create's: directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",
@@ -1753,7 +1753,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Delete a variable (actions:write). 204; 404 when there's none: directory repoByName (1), the Repo (1).",
+      "Delete a variable (variables:write). 204; 404 when there's none: directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",
