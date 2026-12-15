@@ -694,7 +694,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1160",
       check:
         "Every non-repository /api/* route requires an authenticated principal (401).",
-      system: "apps/api/src/rest/principals-ops.ts:47",
+      system: "apps/api/src/rest/principals-ops.ts:51",
       anchor: "async function signedIn(",
       status: "different",
       how: "No shared gate: each api write op calls signedIn()/writer() and 401s a stranger; the Domains refuse anonymous callers by their route's `accepts` (apps/auth/src/route-guard.ts:184).",
@@ -2050,10 +2050,10 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:413",
       check:
         "A grant given at creation is parsed and capped (parseGrant: permissions, repository/ref/path counts, expires_at) and each named repository must exist (422 'grant.repositories: no repository X', agents.ts:422).",
-      system: "apps/api/src/rest/limits.ts:99",
+      system: "packages/rest/src/limits.ts:88",
       anchor: 'throw fail(422, `No repository named ${missing.join(", ")}`);',
       status: "same",
-      how: "api parses it (limits.ts parseGrant) and reads each named repository as the caller does, so one they can't see is refused too; auth checks the shape and caps (agents-ops.ts parseGrant).",
+      how: "api parses it (@githost/rest/limits parseGrant) and reads each named repository as the caller does, so one they can't see is refused too; auth checks the shape and caps (agents-ops.ts parseGrant).",
       owner: "plat-retire",
     },
     {
