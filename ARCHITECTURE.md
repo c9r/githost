@@ -350,6 +350,7 @@ A running engine container keeps its image until it stops, and a rollout or a ro
 - A new header or body field the gateway sends is optional to the engine: an engine that doesn't know it serves the call as it did before. A new field in an engine's answer is optional to the gateway in the same way.
 - Removing a field, or changing what it means, takes two deploys: first nothing sends or reads it, then it goes.
 - The engine refuses only what it can't serve safely, and its refusals carry a JSON body naming why, so a refusal is never mistaken for a broken connection.
+- No answer leaves its request's body in the connection. The engine reads every body to its end before it answers, early refusals included (`answer` in crates/engine): its server, tiny_http, drains a body of known length that a handler leaves unread but not a chunked one, and can't be told to close the connection instead. What was left became the next call's first bytes, and that call, of any kind, got a bare 400 (githost.ai, 2026-12-15). The gateway sends a body of known length with its Content-Length (`watchedEngineCall`'s `length`), so an engine from before that fix is safe too.
 
 ## Engine sizing and the awake set
 

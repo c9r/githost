@@ -105,4 +105,26 @@ describe("a push's engine call", () => {
       }),
     ).rejects.toThrow("engine unavailable");
   });
+  // githost.ai, 2026-12-15: the watch made a push's body chunked on its way to the engine, and
+  // the engine's server left an unread chunked body's end in the connection, which turned the next
+  // call on it into a bare 400 (crates/engine keepalive_tests). A declared length goes on with the
+  // body: the engine is sent exactly that many bytes, and a body that falls short fails the call
+  // rather than reaching the engine as a different request.
+  it("sends a declared body on with its length, and fails one that falls short", async () => {
+    const body = pushBody();
+    const got = await watchedEngineCall(
+      trickle([body.subarray(0, 10), body.subarray(10)], 0),
+      async (sent) => new Uint8Array(await new Response(sent).arrayBuffer()),
+      1_000,
+      body.length,
+    );
+    expect("ok" in got && got.ok).toEqual(body);
+    const short = watchedEngineCall(
+      trickle([body.subarray(0, 10)], 0),
+      async (sent) => new Response(sent).arrayBuffer(),
+      1_000,
+      body.length,
+    );
+    await expect(short).rejects.toThrow();
+  });
 });
