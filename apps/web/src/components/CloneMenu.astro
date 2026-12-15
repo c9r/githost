@@ -20,7 +20,9 @@ interface Props {
 }
 const { url, tarGz, zip, open = false, class: cls } = Astro.props;
 ---
-<Menu label="Clone" caret align="end" summaryClass="btn btn-sm" class:list={["clone-menu", cls]} open={open}>
+{/* The page's main action, as GitHub's Code button is: primary, with its icon, beside the picker. */}
+<Menu label="Clone" caret align="end" summaryClass="btn btn-sm btn-primary" class:list={["clone-menu", cls]} open={open}>
+  <Fragment slot="summary"><Icon name="code" />Clone</Fragment>
   <div class="clone-panel">
     <p class="menu-title">Clone</p>
     <CloneUrl id="clone-url" url={url} label="HTTPS" />
