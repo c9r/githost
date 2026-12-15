@@ -448,6 +448,36 @@ const RECORD = {
   projectsTotal: 1,
   projectActivity: [],
   activityMore: false,
+  decisions: {
+    open: [
+      {
+        path: "decisions/width.md",
+        project: "",
+        kind: "decision",
+        number: null,
+        id: null,
+        issue: null,
+        title: "Header width",
+        front: { for: "@mona", options: ["wrap", "clip"] },
+        state: null,
+        branch: null,
+        diverged: false,
+        added: {
+          sha: HEAD,
+          at: RECORD_COMMIT.at,
+          author: RECORD_COMMIT.author,
+        },
+        changed: null,
+        edited: false,
+        decision: { oid: null, decided: null, known: true, feedback: null },
+      },
+    ],
+    openTotal: 1,
+    forYou: [],
+    decided: [],
+    decidedMore: false,
+  },
+  issues: { forYou: [], forYouMore: false },
 };
 
 function repoAnswer(s: Sent): Answer {
@@ -1078,6 +1108,23 @@ describe("the merge tools", () => {
       ],
       activity: [{ sha: HEAD, author: { login: "mona" }, project: "web" }],
       activity_more: false,
+      decisions: {
+        open: [
+          {
+            path: "decisions/width.md",
+            options: ["wrap", "clip"],
+            for: ["@mona"],
+            decided: null,
+            decided_by: null,
+            known: true,
+            asked_by: { login: "mona", name: "Mona", pushed_by: null },
+            feedback: null,
+          },
+        ],
+        open_total: 1,
+        decided_more: false,
+      },
+      issues: { for_you: [], for_you_more: false },
     });
     expect(
       w
