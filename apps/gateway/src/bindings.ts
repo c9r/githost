@@ -28,8 +28,9 @@ export const BINDINGS: Record<string, BindingKind> = {
   SEARCH_INDEX: "service",
   // Rate limits: anonymous API callers (auth/authorize.ts), one call each.
   AnonLimiter: "service",
-  // Anonymous git, per IP (auth/authorize.ts chargeDeferred), one call.
+  // Anonymous git, per IP (auth/authorize.ts chargeDeferred): one of the two, one call.
   GitLimiter: "service",
+  GitStartLimiter: "service",
   // Push hooks (src/pushhooks/): each Loader get, with the one call to the Worker it returns, is one.
   HookLoader: "service",
 };

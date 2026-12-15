@@ -97,8 +97,10 @@ export class RateLimited extends Error {
 
 /** Anonymous git's own limit's period, seconds (GitLimiter's `period`): a refusal's longest wait. */
 export const GIT_PERIOD_S = 10;
-/** Anonymous git's requests a period from one address (GitLimiter's `limit`, wrangler.jsonc). */
-export const GIT_LIMIT = 200;
+/** Anonymous git's POSTs a period from one address (GitLimiter's `limit`, wrangler.jsonc). */
+export const GIT_LIMIT = 300;
+/** Anonymous git's conversations begun (GET info/refs) a period from one address (GitStartLimiter's). */
+export const GIT_STARTS = 100;
 
 /**
  * Anonymous git past its own per-address limit (auth/client.ts withinGitLimit): 429 with
@@ -106,11 +108,13 @@ export const GIT_LIMIT = 200;
  */
 export class GitLimited extends Error {
   readonly retryAfter: number;
-  constructor(now = Date.now()) {
+  constructor(start: boolean, now = Date.now()) {
     const s = Math.floor(now / 1000);
     const retryAfter = Math.max(1, GIT_PERIOD_S - (s % GIT_PERIOD_S));
     super(
-      `This host serves at most ${GIT_LIMIT} anonymous git requests in ${GIT_PERIOD_S} s from one address.`,
+      start
+        ? `This host begins at most ${GIT_STARTS} anonymous git clones, fetches or ls-remotes in ${GIT_PERIOD_S} s from one address. Try again in ${retryAfter} s, or sign in.`
+        : `This host serves at most ${GIT_LIMIT} anonymous git requests in ${GIT_PERIOD_S} s from one address.`,
     );
     this.retryAfter = retryAfter;
   }
