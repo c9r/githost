@@ -8,6 +8,8 @@
 //   meanwhile. After: the transaction re-reads the row and refuses a deleting repository.
 // - await tenant.reserve (transfer): the same; the transaction re-checks owner and generation.
 import * as EventsSql from "../events/events-sql.ts";
+import * as ProtectionSql from "../protection/protection-sql.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -80,7 +82,14 @@ function constructRepo(
 /** GET /: the repository and the caller's permission. */
 async function viewRepo(access: Repo.ContextAccess): Promise<Repo.View> {
   const answer = await can(access, "metadata:read");
-  return { repo: access.context.entity, permission: answer.role };
+  const { sql } = access.context;
+  return {
+    repo: access.context.entity,
+    permission: answer.role,
+    empty: !RefsSql.hasRefs(sql),
+    // Bounded: at most Protection.MAX_RULES rows.
+    protectedRefs: ProtectionSql.list(sql).map((r) => r.pattern),
+  };
 }
 
 /** PATCH /: an edit. A rename's directory row is the caller's (RepoService) once this answers. */

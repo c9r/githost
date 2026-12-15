@@ -114,8 +114,13 @@ const REPO_FIXTURES = {
     caller: { kind: "seal", as: "person" },
     body: null,
     status: 200,
-    answer: { repo: { repoId: REPOS.personRepo }, permission: "admin" },
-    match: ["permission", "repo.repoId"],
+    answer: {
+      repo: { repoId: REPOS.personRepo },
+      permission: "admin",
+      empty: true,
+      protectedRefs: [],
+    },
+    match: ["permission", "repo.repoId", "empty", "protectedRefs"],
   } satisfies Fixture<null, unknown>,
   aMemberReadsAPrivateOrgRepository: {
     name: "an org member reads a private org repository by the Tenant's answer",
