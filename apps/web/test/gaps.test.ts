@@ -48,6 +48,8 @@ const CEILING: readonly string[] = [
   "repo-people",
   "token-repo-check",
   "repo-row-facts",
+  "repo-access-limits",
+  "repo-restore",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
