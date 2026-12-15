@@ -266,6 +266,33 @@ function endedSession(context: Account.Context, id: string, at: number): void {
   SessionSql.move(context.sql, ref, "ended", at, { why: "stopped" });
 }
 
+describe("an agent's own seal at its Account", () => {
+  it("is refused once its grant version moved past it, as at its home", async () => {
+    await world();
+    const sealed = await seal("agent");
+    expect(
+      (await call(ACCOUNTS.agent, sealed, "GET", "/budget", null)).status,
+    ).toBe(200);
+    // Its grant narrowed, its token revoked or it stopped: the version moves on.
+    await runInDurableObject(stubOf("agent"), (_instance, state) => {
+      state.storage.sql
+        .exec(
+          "UPDATE AgentGrant SET version = version + 1 WHERE accountId = ? RETURNING version",
+          ACCOUNTS.agent,
+        )
+        .toArray();
+    });
+    const stale = await call(ACCOUNTS.agent, sealed, "GET", "/budget", null);
+    expect(stale.status).toBe(401);
+    expect(stale.body).toMatchObject({ type: "grant-stale" });
+    // Not at another account: a person's seal there has no grant to compare.
+    expect(
+      (await call(ACCOUNTS.agent, await seal("person"), "GET", "/budget", null))
+        .status,
+    ).toBe(200);
+  });
+});
+
 describe("a fine-grained token", () => {
   it("starts, steers and wakes no session: the runner would hold more than it does", async () => {
     await world();
