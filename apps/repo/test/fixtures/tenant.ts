@@ -161,7 +161,7 @@ const TENANT_FIXTURES = {
     },
     body: null,
     status: 200,
-    answer: { role: "read", epoch: 1 },
+    answer: { role: "read", epoch: 1, refs: [], paths: [] },
     match: ["role"],
   } satisfies Fixture<null, Reach.RoleAnswer>,
   aStrangerReachesNothingPrivate: {
@@ -183,7 +183,7 @@ const TENANT_FIXTURES = {
     },
     body: null,
     status: 200,
-    answer: { role: null, epoch: 1 },
+    answer: { role: null, epoch: 1, refs: [], paths: [] },
     match: ["role"],
   } satisfies Fixture<null, Reach.RoleAnswer>,
   anAgentsRoleIsCappedBy: {
@@ -206,7 +206,7 @@ const TENANT_FIXTURES = {
     },
     body: null,
     status: 200,
-    answer: { role: null, epoch: 1 },
+    answer: { role: null, epoch: 1, refs: [], paths: [] },
     match: ["role"],
   } satisfies Fixture<null, Reach.RoleAnswer>,
   accountAsksWhichAccountsAreThe: {
