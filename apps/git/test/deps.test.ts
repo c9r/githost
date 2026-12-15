@@ -187,6 +187,14 @@ describe("git's verify", () => {
     });
   });
 
+  it("reads a credential auth can't read (422) as a bad one, so git challenges", async () => {
+    const unreadable = { type: "validation", message: "credential too long" };
+    const deps422 = gitDeps(env(fakeAuth([], 422, unreadable)), NO_PACKS);
+    expect(await deps422.verify("x".repeat(300), "r4")).toEqual({
+      refused: "credential",
+    });
+  });
+
   it("reads a null seal as rate when the meter refused, else as a bad credential", async () => {
     const rate: Rate.State = {
       core: BUCKET,

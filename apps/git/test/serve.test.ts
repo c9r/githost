@@ -14,6 +14,7 @@ import type {
 import refsReceiveV0 from "@githost/repo/fixtures/packs/refs-receive-v0.json" with { type: "json" };
 import {
   basicCredential,
+  MALFORMED,
   gitRoute,
   type GitDeps,
   MAX_PUSH_BODY,
@@ -179,8 +180,11 @@ describe("routes and credentials", () => {
       "ghp_abc",
     );
     expect(basicCredential(r(`Basic ${btoa("ghp_abc")}`))).toBe("ghp_abc");
-    expect(basicCredential(r("Bearer ghp_abc"))).toBeNull();
+    expect(basicCredential(r("Bearer ghp_abc"))).toBe("ghp_abc");
+    expect(basicCredential(r("token ghp_abc"))).toBe("ghp_abc");
     expect(basicCredential(r(basic("", "")))).toBeNull();
+    for (const bad of ["Bearer ", "Digest x", "Basic !!!", "ghp_abc"])
+      expect(basicCredential(r(bad)), bad).toBe(MALFORMED);
   });
 });
 
