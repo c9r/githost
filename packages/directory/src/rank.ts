@@ -13,6 +13,7 @@
 //   the stores' tokenizer (tokens.ts). The exact name ranks first, as GitHub's does.
 
 import { batch, type Query, type Reads } from "./d1.ts";
+import type { PublicEntry } from "./facts.ts";
 import { tokenize } from "./tokens.ts";
 
 /** Matches one store looks at, newest first, as main's DIRECTORY_WALK; past them it's incomplete. */
@@ -66,6 +67,8 @@ export interface RankCandidate {
   readonly defaultBranch: string | null;
   readonly pushedAt: number | null;
   readonly createdAt: number;
+  /** What a result shows beyond its text; null for a row written before the store kept it. */
+  readonly entry: PublicEntry | null;
   /** Its order in its store: bm25 (lower first) for best match, push time (higher first) for updated. */
   readonly local: number;
 }
@@ -135,7 +138,7 @@ export function leafQueries(
   Query<{ docs: number; nameTokens: number; descriptionTokens: number }[]>,
   Query<{ term: string; doc: number }[]>,
   Query<{ n: number; walked: number }[]>,
-  Query<RankCandidate[]>,
+  Query<(Omit<RankCandidate, "entry"> & { entry: string | null })[]>,
 ] {
   const distinct = [...new Set(terms)];
   const column = query.narrow.in;
@@ -193,7 +196,7 @@ export function leafQueries(
       sql:
         cand +
         "SELECT f.id, f.tenant, f.full_name AS fullName, f.name, f.description, " +
-        "f.default_branch AS defaultBranch, f.pushed_at AS pushedAt, f.created_at AS createdAt, " +
+        "f.default_branch AS defaultBranch, f.pushed_at AS pushedAt, f.created_at AS createdAt, f.entry, " +
         order +
         " LIMIT ?",
       params: [
@@ -228,7 +231,7 @@ export async function leafSearch(
       descriptionTokens: s?.descriptionTokens ?? 0,
       df: df.map((d): readonly [string, number] => [d.term, d.doc]),
     },
-    candidates,
+    candidates: candidates.map((c) => ({ ...c, entry: entryOf(c.entry) })),
     count: n?.n ?? 0,
     incomplete: (n?.walked ?? 0) > WALK || (n?.n ?? 0) > MAX_RESULTS,
   };
@@ -374,4 +377,43 @@ function ordered(
     then(b.exact - a.exact, b.score - a.score, a.id - b.id),
   );
   return scored.map(({ exact: _exact, ...c }) => c);
+}
+
+const isInt = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v);
+
+/** A stored entry, read back; null for none, or for one that isn't what the writer writes. */
+function entryOf(text: string | null): PublicEntry | null {
+  if (text === null) return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    // One bad row is one result short, never a whole store's answer.
+    return null;
+  }
+  if (typeof v !== "object" || v === null) return null;
+  const ownerId: unknown = Reflect.get(v, "ownerId");
+  const parentId: unknown = Reflect.get(v, "parentId");
+  const updatedAt: unknown = Reflect.get(v, "updatedAt");
+  const lastPush: unknown = Reflect.get(v, "lastPush");
+  const refs: unknown = Reflect.get(v, "refs");
+  const openPulls: unknown = Reflect.get(v, "openPulls");
+  if (
+    !isInt(ownerId) ||
+    !(parentId === null || isInt(parentId)) ||
+    !isInt(updatedAt) ||
+    !isInt(refs) ||
+    !isInt(openPulls)
+  )
+    return null;
+  let push: PublicEntry["lastPush"] = null;
+  if (typeof lastPush === "object" && lastPush !== null) {
+    const accountId: unknown = Reflect.get(lastPush, "accountId");
+    const ref: unknown = Reflect.get(lastPush, "ref");
+    if (typeof ref !== "string" || !(accountId === null || isInt(accountId)))
+      return null;
+    push = { accountId, ref };
+  }
+  return { ownerId, parentId, updatedAt, lastPush: push, refs, openPulls };
 }

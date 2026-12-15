@@ -38,9 +38,9 @@ const READS_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/reads/search",
     accepts: [service(FRONTS, "reads")],
-    subrequests: 4,
+    subrequests: 5,
     summary:
-      "Repository search over the reader's home and sources (?q=&cursor=&limit=).",
+      "Repository search over the reader's home and sources (?q=&cursor=&limit=); with rank=bm25, also the fact stores' tree (one call), scored together by BM25.",
   },
   {
     aspect: "reads",

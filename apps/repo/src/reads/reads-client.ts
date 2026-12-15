@@ -119,6 +119,8 @@ async function readSearch(
             : DirectoryNarrow.searchParams(q.narrow)),
           cursor: q.cursor,
           limit: q.limit,
+          rank: q.rank ?? null,
+          sort: q.sort ?? null,
         }),
     )
   ).json<Reads.SearchAnswer>();

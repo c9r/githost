@@ -178,26 +178,33 @@ void test("created:, closed: and merged: are date ranges, as updated: is", () =>
   ]);
 });
 
-void test("a repository search takes in:, org:, user: and pushed:, and says what it ignored", () => {
+void test("a repository search takes in:, org:, user:, pushed: and sort:updated, and says what it ignored", () => {
   assert.deepEqual(repoQuery("csv  toolkit"), {
     words: "csv toolkit",
     in: undefined,
     owner: null,
     pushed: undefined,
+    sort: undefined,
     ignored: [],
   });
-  const q = repoQuery("csv in:NAME org:Acceptance pushed:>=2026-01-02 stars:>5");
+  const q = repoQuery(
+    "csv in:NAME org:Acceptance pushed:>=2026-01-02 stars:>5",
+  );
   assert.equal(q.words, "csv");
   assert.equal(q.in, "name");
   assert.equal(q.owner, "Acceptance");
-  assert.deepEqual(q.pushed, { min: Date.parse("2026-01-02T00:00:00Z"), max: null });
+  assert.deepEqual(q.pushed, {
+    min: Date.parse("2026-01-02T00:00:00Z"),
+    max: null,
+  });
   assert.deepEqual(q.ignored, ["stars:>5"]);
   assert.equal(repoQuery("in:description").in, "description");
   assert.equal(repoQuery("in:name,description").in, undefined);
   assert.equal(repoQuery("user:mona").owner, "mona");
-  assert.deepEqual(repoQuery("in:readme org:-bad pushed:soon").ignored, [
-    "in:readme",
-    "org:-bad",
-    "pushed:soon",
-  ]);
+  assert.equal(repoQuery("csv sort:updated").sort, "updated");
+  assert.equal(repoQuery("csv sort:updated-desc").words, "csv");
+  assert.deepEqual(
+    repoQuery("in:readme org:-bad pushed:soon sort:stars").ignored,
+    ["in:readme", "org:-bad", "pushed:soon", "sort:stars"],
+  );
 });

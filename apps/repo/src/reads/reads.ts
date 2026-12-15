@@ -122,11 +122,19 @@ interface SearchQuery {
   readonly narrow?: Directory.SearchNarrow | undefined;
   readonly cursor: string | null;
   readonly limit: number;
+  /**
+   * "bm25": every public repository and the reader's own, by relevance over the public corpus
+   * (notebooks/search-ranking.md), paged by offset. Absent: the tier order, by cursor.
+   */
+  readonly rank?: "bm25" | undefined;
+  /** With rank=bm25: "updated", the most recently pushed first, in place of relevance. */
+  readonly sort?: "updated" | undefined;
 }
 
 /**
- * Matches in the search's order (directory-narrow.ts): by how the name meets the words, then pushed
- * newest first. Not relevance across Tenants, whose scores wouldn't compare.
+ * Matches in the search's order: with rank=bm25, relevance over every public repository and the
+ * reader's own; else the tiers (directory-narrow.ts), by how the name meets the words, then pushed
+ * newest first.
  */
 interface SearchAnswer {
   readonly repos: readonly Directory.RepoEntry[];

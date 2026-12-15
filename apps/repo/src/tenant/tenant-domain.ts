@@ -88,6 +88,7 @@ import * as TenantSql from "./tenant-sql.ts";
 import * as Tenant from "./tenant.ts";
 import * as UsageOps from "./usage/usage-ops.ts";
 import * as UsageSql from "./usage/usage-sql.ts";
+import * as FactsOps from "./facts/facts-ops.ts";
 import * as FactsSql from "./facts/facts-sql.ts";
 import * as ViewsOps from "./views/views-ops.ts";
 import * as ViewsSql from "./views/views-sql.ts";
@@ -441,6 +442,8 @@ class TenantDomain extends DurableObject<Env> {
       entity,
       activeStream: undefined,
     };
+    // Once an instance wakes: what its migrations left pending (search's backfill) is queued.
+    FactsOps.resume(this.context, Date.now());
     return this.context;
   }
 

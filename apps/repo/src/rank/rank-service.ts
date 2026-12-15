@@ -3,7 +3,7 @@
 // splits the range among at most FANOUT children over this Worker's own entrypoint. Each node sums
 // its answers' statistics and trims their candidates to K by local rank, so every invocation's
 // subrequests, rows (FANOUT × K) and memory stay fixed whatever the number of stores; only depth,
-// ⌈log₈ STORES⌉, grows. The root's ranking (@githost/directory/rank `rank`) is its caller's.
+// ⌈log₈ stores⌉, grows. The root is /reads/search?rank=bm25's call, and the ranking is its own.
 
 import { reads } from "@githost/directory/d1";
 import {
@@ -14,7 +14,6 @@ import {
   termsOf,
   type RankAnswer,
   type RankNarrow,
-  type RankQuery,
 } from "@githost/directory/rank";
 import {
   getAuthClaims,
@@ -106,19 +105,6 @@ async function searchStores(
   return failed ? { ...answer, incomplete: true } : answer;
 }
 
-/** The whole tree's answer to `query`, from the root: every store. 400 contract for a query that isn't one. */
-async function searchFacts(
-  env: Env,
-  ports: RankPorts,
-  query: RankQuery,
-): Promise<RankAnswer> {
-  return searchStores(
-    env,
-    ports,
-    searchBodyOf({ query, from: 0, to: ports.stores.count }, ports.stores),
-  );
-}
-
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const isInt = (v: unknown): v is number =>
@@ -208,5 +194,5 @@ async function routeRankService(
   return json(await searchStores(env, ports, searchBodyOf(body, ports.stores)));
 }
 
-export { routeRankService, searchFacts };
+export { routeRankService };
 export type { RankPorts as Ports };

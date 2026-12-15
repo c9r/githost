@@ -3,10 +3,12 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../../migrations/tenant-facts/0001-outbox.sql";
+import migration0002 from "../../../migrations/tenant-facts/0002-entry.sql";
 
 /** The facts aspect's migrations, spread into the Domain's list. Append only. */
 const factsMigrations: readonly Migration[] = [
   { aspect: "tenant-facts", version: 1, name: "outbox", sql: migration0001 },
+  { aspect: "tenant-facts", version: 2, name: "entry", sql: migration0002 },
 ];
 
 /** A repository whose facts changed, at its stream version; rewrite 1 when its row is to be written afresh. */
@@ -58,6 +60,19 @@ function markOwned(
       ownerId,
     )
     .toArray().length;
+}
+
+/** The repository to be written afresh at `version` (the backfill: what a store holds may be older). */
+function markRewrite(sql: SqlStorage, repoId: number, version: number): void {
+  sql
+    .exec(
+      "INSERT INTO facts_out (repo_id, version, rewrite) VALUES (?, ?, 1) " +
+        "ON CONFLICT (repo_id) DO UPDATE SET version = max(version, excluded.version), rewrite = 1 " +
+        "RETURNING repo_id",
+      repoId,
+      version,
+    )
+    .toArray();
 }
 
 /** The first `limit` changes, by repository. */
@@ -146,6 +161,7 @@ export {
   clearChanged,
   markChanged,
   markOwned,
+  markRewrite,
   pageChanged,
   recordStore,
   repoIdsAfter,
