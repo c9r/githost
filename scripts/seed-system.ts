@@ -1,0 +1,1892 @@
+// `pnpm demo:seed:system <workdir>`: scripts/seed-demo.ts's story, on the split system (pnpm serve:system) and
+// its REST v3 alone (GitHub's paths and bodies; program repo projects/platform/notebooks/design/api.md "demo:seed
+// onto REST v3"). It replaces seed-demo.ts at the switch; until then seed-demo.ts seeds the gateway, whose v3
+// differs (its accounts routes, and the legacy /api/* this one doesn't use).
+//
+// Its center is a program's repository, orbit: a small team launching reverse geocoding with its agents, over a week
+// (program repo projects/product/notebooks/demo-seed-2026-12-13.md). Code lives in atlas, where the agents' pull requests
+// go; it also carries the breadth UI review needs (reviews in every state, a merge queue, long names, a busy
+// agent, a revoked one, an empty repository), earlier in the week, so the last days read as the program's work.
+// Writes <workdir>/seed.json.
+//
+// Who acts: the acceptance interface (ACCEPTANCE_TOKEN) makes the repositories and the ownerless agents; ines,
+// the instance's site administrator (firstAdmin, below), makes the other people and acts as them with GitHub
+// Enterprise's impersonation tokens; each person makes their own agents. An agent's login is `owner/name`.
+//
+// Times: the story runs over the past week or so, in order, to a few minutes ago. Commit dates say so; what the
+// host records (events, reviews, comments) reads its own clock, so those times all read "just now". There is no
+// dev clock (decided: test switches don't ship).
+//
+// Not seeded yet, until the system has them: releases, provenance sessions, check-run annotations, a
+// person accepting an invitation (reviewer-sam's stays pending), and waiting on orbit's record summary.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+const BASE = process.env.BASE!,
+  ACCEPTANCE = process.env.ACCEPTANCE_TOKEN,
+  WORK = process.argv[2]!;
+/** atlas's and orbit's REST paths: the acceptance interface's repositories are the acceptance org's. */
+const AT = "/api/v3/repos/acceptance/atlas",
+  OT = "/api/v3/repos/acceptance/orbit";
+/** A principal as the seed holds it: its name and its token. */
+interface Who {
+  name: string;
+  token: string;
+}
+/** `v`, or a loud failure naming what the host didn't give us. */
+function must<T>(v: T | undefined, what: string): T {
+  if (v === undefined) throw new Error(`${what}: missing`);
+  return v;
+}
+/** The fields of API answers that the seed reads (the host's JSON; cast once, in api()). */
+interface Resp {
+  number: number;
+  id: number;
+  token: string;
+  sha: string;
+  state: string;
+  clone_url: string;
+  head: { sha: string; ref: string };
+  /** A queue entry's group: null until it is built. */
+  entries: { merge_group: object | null }[];
+  pull_request_review_id: number;
+}
+rmSync(WORK, { recursive: true, force: true });
+mkdirSync(WORK, { recursive: true });
+/** The seed's site administrator, set once firstAdmin answers: api's caller unless one is named. */
+let admin: Who = { name: "", token: "" };
+async function api<T = Resp>(
+  method: string,
+  path: string,
+  body?: unknown,
+  token: string = admin.token,
+): Promise<T> {
+  const r = await fetch(BASE + path, {
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: "application/vnd.github+json",
+      "content-type": "application/json",
+    },
+    body: body !== undefined ? JSON.stringify(body) : null,
+  });
+  const t = await r.text();
+  if (!r.ok) throw new Error(`${method} ${path} -> ${r.status} ${t}`);
+  return (t !== "" ? JSON.parse(t) : null) as T;
+}
+/** A POST to the acceptance interface (the battery's administrator, ACCEPTANCE_TOKEN). */
+async function acceptance<T>(path: string, body: unknown): Promise<T> {
+  return await api<T>(
+    "POST",
+    "/acceptance/" + path,
+    body,
+    must(ACCEPTANCE, "ACCEPTANCE_TOKEN"),
+  );
+}
+const env = {
+  ...process.env,
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_CONFIG_NOSYSTEM: "1",
+  HOME: WORK,
+};
+// git itself, found once. On macOS /usr/bin/git is xcrun's shim, which looks git up on every call and
+// caches the answer under the temp dir; with HOME moved (above) and where that cache can't be written
+// (a sandbox), each lookup costs about 0.2 s, and the seed makes some 300 git calls.
+const GIT = ((): string => {
+  const real = join(
+    execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(),
+    "git",
+  );
+  return existsSync(real) ? real : "git";
+})();
+const git = (cwd: string, ...a: string[]) =>
+  execFileSync(GIT, a, {
+    cwd,
+    env,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+/** Each repository's git URL, as the host answered it when the seed made it. */
+const gitUrls = new Map<string, string>();
+/** `repo`'s git URL with `who`'s credential in it (git reads the password: the token). */
+const url = (repo: string, who: Who) =>
+  must(gitUrls.get(repo), `${repo}'s git URL`).replace(
+    "://",
+    `://${encodeURIComponent(who.name)}:${who.token}@`,
+  );
+function write(dir: string, files: Record<string, string | Buffer>) {
+  for (const [p, c] of Object.entries(files)) {
+    mkdirSync(join(dir, p, ".."), { recursive: true });
+    writeFileSync(join(dir, p), c);
+  }
+}
+function commit(
+  dir: string,
+  who: Who,
+  msg: string,
+  files: Record<string, string | Buffer>,
+  date: string,
+) {
+  write(dir, files);
+  git(dir, "add", "-A");
+  execFileSync(GIT, ["commit", "-qm", msg], {
+    cwd: dir,
+    env: {
+      ...env,
+      // A noreply identity by login (an agent's `owner/name` with its slash as "+").
+      GIT_AUTHOR_NAME: who.name,
+      GIT_AUTHOR_EMAIL: `${who.name.replace("/", "+")}@noreply.${new URL(BASE).hostname}`,
+      GIT_COMMITTER_NAME: who.name,
+      GIT_COMMITTER_EMAIL: `${who.name.replace("/", "+")}@noreply.${new URL(BASE).hostname}`,
+      GIT_AUTHOR_DATE: date,
+      GIT_COMMITTER_DATE: date,
+    },
+  });
+}
+// SEED_NOW (ISO) fixes "now" for the whole story, so commit ids and every recorded time repeat run to run
+// (tests/ui/run.ts sets it); unset, the story ends at the real now.
+const seedNow = process.env.SEED_NOW ?? ""; // "" reads as unset
+const T0 = seedNow !== "" ? Date.parse(seedNow) : Date.now(),
+  H = 60,
+  D = 24 * H;
+// atlas's breadth happens before orbit's week: everything before orbit is SHIFT minutes earlier still, so
+// the newest days (the Overview, the feeds) read as the program's work. orbit's week sets it to 0.
+let SHIFT = 3 * D;
+/** `m` minutes (plus SHIFT) before the seed started, as ISO. */
+const ago = (m: number) => new Date(T0 - (m + SHIFT) * 60_000).toISOString();
+/**
+ * The instance's first site administrator, who leads the story. For now an administrator's token
+ * given as SEED_ADMIN_TOKEN (login SEED_ADMIN, "ines" by default), as claimed on a fresh instance.
+ */
+async function firstAdmin(): Promise<Who> {
+  const name = process.env.SEED_ADMIN ?? "ines";
+  const token = must(process.env.SEED_ADMIN_TOKEN, "SEED_ADMIN_TOKEN");
+  return { name, token };
+}
+/** A person, made by the administrator, and a full token to act as them. */
+async function person(login: string, name: string): Promise<Who> {
+  await api("POST", "/api/v3/admin/users", { login, name });
+  const { token } = await api(
+    "POST",
+    `/api/v3/admin/users/${login}/authorizations`,
+    { scopes: ["repo"], note: "demo seed" },
+  );
+  return { name: login, token };
+}
+/** `owner`'s agent: its login is `owner/name`. */
+async function agent(owner: Who, name: string): Promise<Who> {
+  const { token } = await api(
+    "POST",
+    "/api/v3/user/agents",
+    { name },
+    owner.token,
+  );
+  return { name: `${owner.name}/${name}`, token };
+}
+/** An agent of nobody's, from the acceptance interface: its login is its name. */
+async function ownerless(name: string): Promise<Who> {
+  return await acceptance<Who>("agents", { name });
+}
+/** A repository in the acceptance org, with its writers and readers by login. */
+async function repo(name: string, writers: Who[], readers: Who[]) {
+  const { url: u } = await acceptance<{ url: string }>("repos", {
+    name,
+    writers: writers.map((w) => w.name),
+    readers: readers.map((r) => r.name),
+  });
+  gitUrls.set(name, u.endsWith(".git") ? u : u + ".git");
+}
+// Provenance (docs/api/record.md "Provenance"): ines leads the launch and runs planner, builder-7,
+// scout and old-indexer (revoked mid-week), so their pushes read "builder-7 for ines". She's the
+// person the shots sign in as, a site administrator, and the one the decisions ask. rhea, a
+// teammate, approves ines's agents' work (the author rule stops ines approving her own agents) and
+// runs docs-writer; pat runs billing, with ledger-bot. So the Overview shows a team's agents.
+const human = await firstAdmin();
+admin = human;
+const ines = human;
+const rhea = await person("rhea", "Rhea Okafor");
+const pat = await person("pat", "Pat Lindqvist");
+const planner = await agent(ines, "planner"),
+  builder = await agent(ines, "builder-7"),
+  scout = await agent(ines, "scout"),
+  oldIndexer = await agent(ines, "old-indexer"),
+  docs = await agent(rhea, "docs-writer"),
+  ledgerBot = await agent(pat, "ledger-bot");
+const auditor = await ownerless("auditor");
+// ines and rhea write where their agents do: an agent does at most what its person can (V2).
+await repo(
+  "atlas",
+  [planner, builder, docs, oldIndexer, ines, rhea],
+  [auditor],
+);
+// The API doc: a table and a sequence diagram, so the Markdown preview (and mermaid in it) has something to show.
+const API_TAIL =
+  "\n## Parameters\n\n| Name | Required | Meaning |\n| --- | --- | --- |\n| `q` | yes | The place to look up, as written. |\n\n## A lookup\n\n```mermaid\nsequenceDiagram\n  participant A as Routing agent\n  participant S as atlas\n  A->>S: GET /?q=Zürich\n  S-->>A: 200 {name, lat, lon}\n```\n";
+const A = join(WORK, "atlas");
+git(WORK, "clone", "-q", url("atlas", planner), A);
+git(A, "checkout", "-q", "-b", "main");
+commit(
+  A,
+  planner,
+  "Scaffold the atlas service\n\nAgent-Session: https://claude.ai/code/session_01Pn4Rt8Lw",
+  {
+    "README.md":
+      "# atlas\n\nGeocoding service used by the routing agents.\n\n## Running\n\n```sh\npnpm dev\n```\n",
+    "package.json":
+      JSON.stringify(
+        {
+          name: "atlas",
+          version: "0.1.0",
+          type: "module",
+          scripts: { dev: "wrangler dev", test: "vitest" },
+        },
+        null,
+        2,
+      ) + "\n",
+    "src/index.ts":
+      'export default {\n  async fetch(req: Request): Promise<Response> {\n    return new Response("atlas");\n  },\n};\n',
+  },
+  ago(7 * D),
+);
+commit(
+  A,
+  builder,
+  "Add forward geocoding endpoint",
+  {
+    "src/geocode.ts":
+      "export interface Place { name: string; lat: number; lon: number }\n\nexport async function forward(q: string, index: Map<string, Place>): Promise<Place | null> {\n  return index.get(q.trim().toLowerCase()) ?? null;\n}\n",
+    "src/index.ts":
+      'import { forward } from "./geocode";\n\nexport default {\n  async fetch(req: Request): Promise<Response> {\n    const q = new URL(req.url).searchParams.get("q") ?? "";\n    const place = await forward(q, new Map());\n    return Response.json(place ?? { error: "not found" }, { status: place ? 200 : 404 });\n  },\n};\n',
+  },
+  ago(6 * D + 20 * H),
+);
+commit(
+  A,
+  builder,
+  "Cache lookups for 10 minutes",
+  { "src/cache.ts": "export const TTL_SECONDS = 600;\n" },
+  ago(6 * D),
+);
+commit(
+  A,
+  docs,
+  "Document the query API",
+  {
+    "docs/api.md":
+      "# Query API\n\n`GET /?q=<place>` returns `{name, lat, lon}` or 404.\n" +
+      API_TAIL,
+  },
+  ago(5 * D),
+);
+const msgs = [
+  "Tune index load",
+  "Normalize diacritics in queries",
+  "Add reverse geocoding stub",
+  "Fix off-by-one in tile math",
+  "Log cache hit ratio",
+  "Bump wrangler",
+  "Split handlers by route",
+  "Add health check",
+];
+for (const [i, msg] of msgs.entries())
+  commit(
+    A,
+    i % 2 === 1 ? builder : planner,
+    msg,
+    { [`src/part${i}.ts`]: `export const part${i} = ${i};\n` },
+    ago(4 * D + 9 * H - i * 40),
+  );
+git(A, "push", "-q", "origin", "main");
+git(A, "push", "-q", "origin", "main:refs/heads/agents/builder-7/reverse");
+// A file many hands wrote, each pushing their own change (so blame shows who pushed which lines, for
+// whom, and the session behind it): builder-7 and planner for ines, rhea herself, docs-writer.
+{
+  const R1 = `import { forward } from "./geocode";
+
+export type Handler = (req: Request, url: URL) => Promise<Response>;
+
+const routes: Record<string, Handler> = {
+  "/": async (_req, url) => {
+    const q = url.searchParams.get("q") ?? "";
+    const place = await forward(q, new Map());
+    return Response.json(place ?? { error: "not found" }, { status: place ? 200 : 404 });
+  },
+};
+
+export async function route(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  const handler = routes[url.pathname];
+  if (!handler) return new Response("not found", { status: 404 });
+  return handler(req, url);
+}
+`;
+  const R2 = R1.replace(
+    `  },\n};`,
+    `  },\n  "/health": async () => Response.json({ ok: true }),\n};`,
+  );
+  const R3 = R2.replace(
+    `  const url = new URL(req.url);\n`,
+    `  if (req.method !== "GET") return new Response("method not allowed", { status: 405, headers: { allow: "GET" } });\n  const url = new URL(req.url);\n`,
+  );
+  const R4 = R3.replace(
+    `  return handler(req, url);\n`,
+    `  const started = Date.now();\n  const res = await handler(req, url);\n  res.headers.set("server-timing", \`total;dur=\${Date.now() - started}\`);\n  return res;\n`,
+  );
+  const R5 =
+    `// The route table: one handler per path. Unknown paths answer 404;\n// anything but GET answers 405 with an Allow header.\n` +
+    R4;
+  const steps: [Who, string, string, number][] = [
+    [
+      builder,
+      "Route requests by path\n\nAgent-Session: https://claude.ai/code/session_01Rt5Gm2Kd",
+      R1,
+      4 * D + 2 * H,
+    ],
+    [
+      planner,
+      "Add a health route\n\nAgent-Session: https://claude.ai/code/session_01Hc4Np7Yb",
+      R2,
+      4 * D,
+    ],
+    [rhea, "Answer 405 for anything but GET", R3, 3 * D + 20 * H],
+    [
+      builder,
+      "Time each request\n\nAgent-Session: https://agents.ines.dev/runs/route-timing-0409",
+      R4,
+      3 * D + 16 * H,
+    ],
+    [docs, "Explain the route table", R5, 3 * D + 12 * H],
+  ];
+  for (const [who, msg, body, m] of steps) {
+    commit(A, who, msg, { "src/routes.ts": body }, ago(m + 5));
+    git(A, "remote", "set-url", "origin", url("atlas", who));
+    git(A, "push", "-q", "origin", "main");
+  }
+  git(A, "remote", "set-url", "origin", url("atlas", planner));
+}
+// main takes changes by pull request, with an approval (GitHub's classic rule).
+await api("PUT", AT + "/branches/main/protection", {
+  required_status_checks: null,
+  required_pull_request_reviews: { required_approving_review_count: 1 },
+  enforce_admins: false,
+  restrictions: null,
+});
+/** `who` pushes a commit on `base` to the branch `head` and opens a pull request from it into main. */
+async function review(
+  who: Who,
+  base: string,
+  files: Record<string, string>,
+  msg: string,
+  title: string,
+  description: string,
+  head: string,
+  m: number,
+) {
+  git(A, "checkout", "-q", "-B", head, base);
+  commit(A, who, msg, files, ago(m + 25));
+  git(A, "remote", "set-url", "origin", url("atlas", who));
+  git(A, "push", "-q", "origin", `HEAD:refs/heads/${head}`);
+  await api(
+    "POST",
+    AT + "/pulls",
+    { title, head, base: "main", body: description },
+    who.token,
+  );
+}
+await review(
+  builder,
+  "main",
+  {
+    "src/reverse.ts":
+      "export function reverse(lat: number, lon: number): string {\n  // nearest named place within 2 km\n  return `${lat.toFixed(3)},${lon.toFixed(3)}`;\n}\n",
+  },
+  "Implement reverse geocoding",
+  "Implement reverse geocoding",
+  "Adds /reverse?lat=&lon=. Nearest named place within 2 km; falls back to coordinates.",
+  "reverse",
+  2 * D + 5 * H,
+);
+await review(
+  docs,
+  "main",
+  {
+    "README.md":
+      '# atlas\n\nGeocoding for routing agents. See docs/api.md.\n\n```mermaid\nflowchart LR\n  agent([Routing agent]) -- "GET /?q=place" --> atlas[atlas]\n  atlas -- folds diacritics --> index[(Place index)]\n  index -- "name, lat, lon" --> atlas\n  atlas -- "200 or 404" --> agent\n```\n',
+  },
+  "Tighten README",
+  "Tighten README",
+  "Shorter intro; links the API doc; a diagram of a lookup.",
+  "readme",
+  2 * D + 3 * H,
+);
+await review(
+  planner,
+  "main~3",
+  {
+    "README.md": "# atlas (planner's rewrite)\n\nCompletely different intro.\n",
+  },
+  "Rewrite README intro",
+  "Rewrite README intro",
+  "Overlaps docs-writer's README change.",
+  "intro",
+  2 * D + H,
+);
+await review(
+  builder,
+  "main",
+  { "src/cache.ts": "export const TTL_SECONDS = 3600;\n" },
+  "Cache for an hour",
+  "Cache lookups for an hour",
+  "Raises TTL from 10 min to 1 h.",
+  "ttl",
+  D + 22 * H,
+);
+const t = Object.fromEntries(
+  (await api<Resp[]>("GET", AT + "/pulls?state=open&per_page=100")).map((p) => [
+    p.head.ref,
+    p,
+  ]),
+);
+await api(
+  "POST",
+  `${AT}/pulls/${must(t.reverse, "open review reverse").number}/comments`,
+  {
+    body: "Please add tests for points far from any named place before I approve.",
+    path: "src/reverse.ts",
+    line: 2,
+  },
+  human.token,
+);
+// The human is a site admin, so builder's reply lands in their notifications without a grant.
+await api(
+  "POST",
+  `${AT}/issues/${must(t.reverse, "open review reverse").number}/comments`,
+  {
+    body: `@${human.name} understood. Adding a fixture with ocean coordinates.`,
+  },
+  builder.token,
+);
+await api(
+  "POST",
+  `${AT}/pulls/${must(t.ttl, "open review ttl").number}/reviews`,
+  {
+    event: "REQUEST_CHANGES",
+    body: "An hour is too long: place data changes during incidents. Keep 10 min.",
+  },
+  rhea.token,
+);
+await api(
+  "POST",
+  `${AT}/pulls/${must(t.readme, "open review readme").number}/reviews`,
+  { event: "APPROVE", body: "Clear." },
+  human.token,
+);
+// Rebase: it fast-forwards when it can (the README change is on main's tip), as the old review merge did.
+const merged = await api(
+  "PUT",
+  `${AT}/pulls/${must(t.readme, "open review readme").number}/merge`,
+  { merge_method: "rebase" },
+  human.token,
+);
+// builder-7's own branch in atlas, where its busiest day goes (below).
+git(A, "checkout", "-q", "-B", "agents/builder-7/currency", "main");
+commit(
+  A,
+  builder,
+  "Start the currency rounding work",
+  {
+    "src/currency/README.md":
+      "# Currency rounding\n\nFor invoices that cross regions.\n",
+  },
+  ago(D + 4 * H),
+);
+git(A, "remote", "set-url", "origin", url("atlas", builder));
+git(A, "push", "-q", "origin", "HEAD");
+
+// ---- Breadth for UI review: volume, long names, an approved review waiting to merge, a
+// revoked agent, an empty repository, a binary file and a deep tree. ----
+const migrator = await ownerless("migration-planner-for-legacy-billing-v2");
+// An agent is a collaborator at once; a person is invited.
+await api("PUT", `${AT}/collaborators/${migrator.name}`, {
+  permission: "push",
+});
+await person("reviewer-sam", "Sam Reyes");
+await api("PUT", AT + "/collaborators/reviewer-sam", { permission: "pull" });
+// sam's invitation stays pending until the system serves PATCH /user/repository_invitations/:id,
+// so rhea speaks sam's lines in atlas until then.
+const samVoice = rhea;
+// builder-7 does a lot: 60 commits on its own branch in atlas, pushed in 12 steps.
+const areas = [
+  "schema",
+  "importer",
+  "reconcile",
+  "currency",
+  "audit",
+  "export",
+];
+const verbs = ["Add", "Fix", "Refactor", "Test", "Speed up", "Document"];
+for (let p = 0; p < 12; p++) {
+  for (let i = 0; i < 5; i++) {
+    const n = p * 5 + i,
+      area = areas[n % areas.length];
+    commit(
+      A,
+      builder,
+      `${verbs[(n * 7) % verbs.length]} ${area} step ${n + 1}${n % 9 === 0 ? `\n\nWhy: the ${area} path double-counted reversed entries when two imports overlapped.\nResult: totals match the bank statement for the November fixtures.` : ""}`,
+      {
+        [`src/currency/${area}/step${n}.ts`]: `// ${area} step ${n + 1}\nexport const step${n} = ${n};\n`,
+      },
+      ago(22 * H - p * 75 - (4 - i) * 12),
+    );
+  }
+  git(A, "push", "-q", "origin", "HEAD");
+}
+git(
+  A,
+  "push",
+  "-q",
+  "origin",
+  "HEAD:refs/heads/agents/builder-7/currency-rounding-for-multi-ledger-reconciliation",
+);
+// A deep tree, a long path and a binary file in atlas, by the long-named agent, with a body.
+git(A, "checkout", "-q", "main");
+git(A, "fetch", "-q", "origin");
+git(A, "reset", "-q", "--hard", "origin/main");
+git(A, "remote", "set-url", "origin", url("atlas", migrator));
+write(A, {
+  "assets/marker.png": Buffer.from(
+    // A 32px map pin, so the file's page shows it as an image.
+    "89504e470d0a1a0a0000000d4948445200000020000000200403000000815467c700000030504c54454c6971d1443ad1" +
+      "453ad14539d1453ad1443ad0453ad1443ad1443ad1453bfffffffdf5f4d75b53f0c2bff1c5c2efc0bd5d85ea10000000" +
+      "0974524e5300f5561fe2a991d36ee8d32738000000097048597300000b1300000b1301009a9c18000000bd4944415428" +
+      "cf63602012a8168a0721f3556602811382cf36130c12e00299108169303ed34c2850800ab0c0041ca0029a3367ceb9bd" +
+      "efe4cc9993a0029133679e5eb56acfcc9953a1029e3367de5ab56aedcc99d3a102923367ee5ab56af5cc9913710954ce" +
+      "9cf96ad5aaf5082d188682addd8f642d86c3d8600230df314b42f8130d70f996c11022200c17e08008342082ac12c49f" +
+      "8e14a686a83aa07a1a90833d12e16e08309939d31945805912e12aa80727a1c5254703b1b1ce00009282711f0cd8d450" +
+      "0000000049454e44ae426082",
+    "hex",
+  ),
+});
+commit(
+  A,
+  migrator,
+  "Move legacy billing region lookups into atlas\n\nThe billing service resolved regions with its own copy of the gazetteer. This moves the\nlookup behind atlas's forward geocoder so both stay in step.\n\nRefs: MIGRATE-212",
+  {
+    "src/integrations/legacy-billing/region-lookup/resolve-billing-region-from-postal-address.ts":
+      'import { forward } from "../../../geocode";\n\n// Resolve the billing region for a postal address.\nexport async function resolveBillingRegion(address: string): Promise<string | null> {\n  const place = await forward(address, new Map());\n  return place ? place.name.split(",").at(-1)!.trim() : null;\n}\n',
+    "src/integrations/legacy-billing/README.md":
+      "# Legacy billing\n\nAdapters kept until billing v2 ships.\n",
+  },
+  ago(7 * H + 20),
+);
+git(
+  A,
+  "push",
+  "-q",
+  "origin",
+  "HEAD:refs/heads/agents/migration/billing-regions",
+);
+await review(
+  migrator,
+  "main",
+  {
+    "src/integrations/legacy-billing/region-lookup/resolve-billing-region-from-postal-address.ts":
+      'export async function resolveBillingRegion(address: string): Promise<string | null> {\n  return address.trim() ? "EU-WEST" : null;\n}\n',
+  },
+  "Route every legacy billing region lookup through the atlas forward geocoder instead of the billing service's private gazetteer copy",
+  "Route every legacy billing region lookup through the atlas forward geocoder instead of the billing service's private gazetteer copy",
+  "One gazetteer instead of two.",
+  "billing-regions",
+  6 * H,
+);
+// Approved by ines, not merged: shows in "Ready for you to merge".
+const t2 = Object.fromEntries(
+  (await api<Resp[]>("GET", AT + "/pulls?state=open&per_page=100")).map((p) => [
+    p.head.ref,
+    p,
+  ]),
+);
+await api(
+  "PATCH",
+  `${AT}/pulls/${must(t2["billing-regions"], "open review billing-regions").number}`,
+  {
+    body: "Why: two gazetteers drifted; invoices for 31 addresses landed in the wrong region last month.\n\nWhat: billing calls atlas; the private copy is deleted in a follow-up.\n\nRisk: atlas latency now sits on the invoice path (p99 12 ms in staging).",
+  },
+);
+await api(
+  "POST",
+  `${AT}/pulls/${must(t2["billing-regions"], "open review billing-regions").number}/reviews`,
+  {
+    event: "APPROVE",
+    body: "Good: the drift explains the misrouted invoices.",
+  },
+  human.token,
+);
+await api(
+  "POST",
+  `${AT}/issues/${must(t.reverse, "open review reverse").number}/comments`,
+  {
+    body: "Also: return the distance to the matched place so callers can decide whether to trust it.",
+  },
+  samVoice.token,
+);
+// ---- Issues and a branch pull request (collab): labels, milestones, assignees, reactions, a
+// closed issue each way, line threads with a suggestion and a reply. ----
+for (const [name, color, description] of [
+  ["bug", "d73a4a", "Something isn't working"],
+  ["geocoding", "0e8a16", "Forward and reverse lookups"],
+  ["needs-human", "fbca04", "An agent is blocked on a person"],
+  ["docs", "0075ca", null],
+] as [string, string, string | null][])
+  await api(
+    "POST",
+    AT + "/labels",
+    { name, color, ...(description !== null ? { description } : {}) },
+    human.token,
+  );
+const m1 = await api(
+  "POST",
+  AT + "/milestones",
+  {
+    title: "v0.2 reverse geocoding",
+    description: "Reverse lookups behind /reverse.",
+  },
+  human.token,
+);
+await api(
+  "POST",
+  AT + "/milestones",
+  { title: "Billing migration" },
+  human.token,
+);
+const i1 = await api(
+  "POST",
+  AT + "/issues",
+  {
+    title: "Queries with diacritics return 404",
+    body: "`GET /?q=Zürich` returns 404 while `?q=Zurich` finds the place.\n\nSeen by the routing agents 41 times in the last day.",
+  },
+  builder.token,
+);
+await api(
+  "PATCH",
+  `${AT}/issues/${i1.number}`,
+  {
+    labels: ["bug", "geocoding"],
+    assignees: [builder.name],
+    milestone: m1.number,
+  },
+  human.token,
+);
+await api(
+  "POST",
+  `${AT}/issues/${i1.number}/comments`,
+  {
+    body: "Normalizing to NFKD and stripping marks before lookup fixes it locally. @ines is losing the accents in display names acceptable?",
+  },
+  builder.token,
+);
+await api(
+  "POST",
+  `${AT}/issues/${i1.number}/reactions`,
+  { content: "+1" },
+  planner.token,
+);
+const c1 = await api(
+  "POST",
+  `${AT}/issues/${i1.number}/comments`,
+  {
+    body: "Yes for matching, no for display: keep the original name in the response.",
+  },
+  human.token,
+);
+await api(
+  "POST",
+  `${AT}/issues/comments/${c1.id}/reactions`,
+  { content: "rocket" },
+  builder.token,
+);
+await api(
+  "POST",
+  `${AT}/issues/comments/${c1.id}/reactions`,
+  { content: "+1" },
+  planner.token,
+);
+const i2 = await api(
+  "POST",
+  AT + "/issues",
+  {
+    title: "Decide the cache TTL for incident periods",
+    body: "The TTL review was rejected; we still need a rule. Who decides?",
+  },
+  planner.token,
+);
+await api(
+  "PATCH",
+  `${AT}/issues/${i2.number}`,
+  { labels: ["needs-human"], assignees: ["ines"] },
+  human.token,
+);
+const i3 = await api(
+  "POST",
+  AT + "/issues",
+  { title: "Document the reverse endpoint", body: "" },
+  docs.token,
+);
+await api(
+  "PATCH",
+  `${AT}/issues/${i3.number}`,
+  { labels: ["docs"] },
+  human.token,
+);
+const i4 = await api(
+  "POST",
+  AT + "/issues",
+  {
+    title: "Health check returns 500 when the index is cold",
+    body: "Fixed by warming the index at start.",
+  },
+  builder.token,
+);
+await api(
+  "PATCH",
+  `${AT}/issues/${i4.number}`,
+  { state: "closed", state_reason: "completed" },
+  builder.token,
+);
+const i5 = await api(
+  "POST",
+  AT + "/issues",
+  { title: "Support what3words", body: "Would routing agents use it?" },
+  samVoice.token,
+);
+await api(
+  "PATCH",
+  `${AT}/issues/${i5.number}`,
+  { state: "closed", state_reason: "not_planned" },
+  human.token,
+);
+// A pull request from a branch, with line threads.
+git(A, "checkout", "-q", "-B", "fix/diacritics", "main");
+git(A, "fetch", "-q", "origin");
+git(A, "reset", "-q", "--hard", "origin/main");
+git(A, "remote", "set-url", "origin", url("atlas", builder));
+commit(
+  A,
+  builder,
+  "Normalize diacritics before lookup\n\nAgent-Session: https://claude.ai/code/session_01Hq7Vx3Mz",
+  {
+    "src/geocode.ts":
+      'export interface Place { name: string; lat: number; lon: number }\n\nconst fold = (s: string) => s.normalize("NFKD").replace(/\\p{M}/gu, "");\n\nexport async function forward(q: string, index: Map<string, Place>): Promise<Place | null> {\n  return index.get(fold(q.trim().toLowerCase())) ?? null;\n}\n',
+  },
+  ago(98),
+);
+git(A, "push", "-q", "origin", "HEAD:refs/heads/fix/diacritics");
+const pr = await api(
+  "POST",
+  AT + "/pulls",
+  {
+    title: "Match queries without diacritics",
+    head: "fix/diacritics",
+    base: "main",
+    body: `Fixes #${i1.number}. Folds queries to NFKD without combining marks before the index lookup; display names are untouched.`,
+  },
+  builder.token,
+);
+await api(
+  "PATCH",
+  `${AT}/issues/${pr.number}`,
+  { labels: ["geocoding"], milestone: m1.number },
+  human.token,
+);
+// (seed-demo.ts attaches the head's session here, POST provenance/sessions: not on the system yet.
+// The commit still names it in its trailer.)
+const rc = await api(
+  "POST",
+  `${AT}/pulls/${pr.number}/reviews`,
+  {
+    event: "COMMENT",
+    body: "One change before I approve.",
+    comments: [
+      {
+        path: "src/geocode.ts",
+        line: 3,
+        body: 'Name it for what it does:\n```suggestion\nconst stripMarks = (s: string) => s.normalize("NFKD").replace(/\\p{M}/gu, "");\n```',
+      },
+    ],
+  },
+  human.token,
+);
+const threadRoot = (
+  await api<Resp[]>("GET", `${AT}/pulls/${pr.number}/comments`)
+).find((c) => c.pull_request_review_id === rc.id);
+if (threadRoot !== undefined)
+  await api(
+    "POST",
+    `${AT}/pulls/${pr.number}/comments/${threadRoot.id}/replies`,
+    { body: "Agreed; I'll apply it." },
+    builder.token,
+  );
+await api(
+  "POST",
+  `${AT}/pulls/${pr.number}/comments`,
+  {
+    path: "src/geocode.ts",
+    line: 6,
+    body: "Should the index keys be folded the same way when it loads?",
+  },
+  planner.token,
+);
+// An agent's lint check run. (seed-demo.ts gives it an annotation on the diff; the system refuses
+// annotations until it stores them.)
+await api(
+  "POST",
+  AT + "/check-runs",
+  {
+    name: "lint",
+    head_sha: pr.head.sha,
+    status: "completed",
+    conclusion: "neutral",
+    output: {
+      title: "1 warning",
+      summary:
+        "1 warning in src/geocode.ts: `forward` is async but awaits nothing; return the value directly.",
+    },
+  },
+  builder.token,
+);
+// A pull request into a protected release branch whose required check fails: blocked twice over
+// (the check and a missing approval), and the author's move.
+git(A, "checkout", "-q", "-B", "release", "main");
+git(A, "push", "-q", "origin", "release");
+await api("PUT", AT + "/branches/release/protection", {
+  required_status_checks: { strict: false, contexts: ["gate"] },
+  required_pull_request_reviews: { required_approving_review_count: 1 },
+  enforce_admins: true,
+  restrictions: null,
+});
+git(A, "remote", "set-url", "origin", url("atlas", builder));
+git(A, "checkout", "-q", "-B", "perf/tile-cache", "release");
+commit(
+  A,
+  builder,
+  "Raise the tile cache to 8192 entries\n\nAgent-Session: https://agents.ines.dev/runs/tile-cache-0412",
+  { "src/tiles.ts": "export const TILE_CACHE = 8192;\n" },
+  ago(91),
+);
+git(A, "push", "-q", "origin", "HEAD:refs/heads/perf/tile-cache");
+git(A, "checkout", "-q", "fix/diacritics");
+const gated = await api(
+  "POST",
+  AT + "/pulls",
+  {
+    title: "Raise the tile cache for the release",
+    head: "perf/tile-cache",
+    base: "release",
+    body: "Cache misses double at zoom 14; 8192 entries covers a city.",
+  },
+  builder.token,
+);
+await api(
+  "POST",
+  AT + "/check-runs",
+  {
+    name: "gate",
+    head_sha: gated.head.sha,
+    status: "completed",
+    conclusion: "failure",
+    details_url: "https://ci.example/atlas/gate/1",
+    output: { title: "Gate failed", summary: "tile memory budget exceeded" },
+  },
+  builder.token,
+);
+// A branch whose rule says githost runs its gate (app_id 15368), and a pull request into it whose
+// green "gate" only its author's agent reported: blocked by required_check_source.
+git(A, "checkout", "-q", "-B", "stable", "main");
+git(A, "push", "-q", "origin", "stable");
+await api("PUT", AT + "/branches/stable/protection", {
+  required_status_checks: {
+    strict: false,
+    checks: [
+      { context: "gate", app_id: 15368 },
+      { context: "license-scan", app_id: null },
+    ],
+  },
+  required_pull_request_reviews: { required_approving_review_count: 1 },
+  enforce_admins: true,
+  restrictions: null,
+});
+git(A, "remote", "set-url", "origin", url("atlas", builder));
+git(A, "checkout", "-q", "-B", "perf/prefetch", "stable");
+commit(
+  A,
+  builder,
+  "Prefetch the next zoom level's tiles",
+  { "src/prefetch.ts": "export const PREFETCH = 1;\n" },
+  ago(89),
+);
+git(A, "push", "-q", "origin", "HEAD:refs/heads/perf/prefetch");
+git(A, "checkout", "-q", "fix/diacritics");
+const reported = await api(
+  "POST",
+  AT + "/pulls",
+  {
+    title: "Prefetch tiles one zoom level ahead",
+    head: "perf/prefetch",
+    base: "stable",
+    body: "Panning stalls at the edge of the cache; prefetching one level hides it.",
+  },
+  builder.token,
+);
+await api(
+  "POST",
+  AT + "/check-runs",
+  {
+    name: "gate",
+    head_sha: reported.head.sha,
+    status: "completed",
+    conclusion: "success",
+    output: { title: "All green", summary: "builder-7 ran the gate locally" },
+  },
+  builder.token,
+);
+await api(
+  "POST",
+  AT + "/check-runs",
+  {
+    name: "license-scan",
+    head_sha: reported.head.sha,
+    status: "completed",
+    conclusion: "success",
+    output: { title: "Every package declares a license", summary: "" },
+  },
+  builder.token,
+);
+// And one into stable that is ready: its gate run by githost (scripts/seed-ci.ts runs the job on
+// its head), its license scan reported (any source counts), approved.
+git(A, "checkout", "-q", "-B", "perf/labels", "stable");
+commit(
+  A,
+  docs,
+  "Draw street labels above the tile layer",
+  { "src/labels.ts": "export const LABEL_LAYER = 2;\n" },
+  ago(88),
+);
+git(A, "push", "-q", "origin", "HEAD:refs/heads/perf/labels");
+git(A, "checkout", "-q", "fix/diacritics");
+const satisfied = await api(
+  "POST",
+  AT + "/pulls",
+  {
+    title: "Draw street labels above the tiles",
+    head: "perf/labels",
+    base: "stable",
+    body: "Labels drawn under the tiles vanish at zoom 15; drawing them last keeps them readable.",
+  },
+  docs.token,
+);
+await api(
+  "POST",
+  AT + "/check-runs",
+  {
+    name: "license-scan",
+    head_sha: satisfied.head.sha,
+    status: "completed",
+    conclusion: "success",
+    output: { title: "Every package declares a license", summary: "" },
+  },
+  builder.token,
+);
+await api(
+  "POST",
+  `${AT}/pulls/${satisfied.number}/reviews`,
+  { event: "APPROVE", body: "" },
+  rhea.token,
+);
+// old-indexer's work in atlas, which stays attributed after it's revoked in orbit's week.
+git(A, "remote", "set-url", "origin", url("atlas", oldIndexer));
+commit(
+  A,
+  oldIndexer,
+  "Try a faster tile cache",
+  { "src/tiles.ts": "export const TILE_CACHE = 4096;\n" },
+  ago(52),
+);
+git(A, "push", "-q", "origin", "HEAD:refs/heads/agents/old-indexer/tiles");
+// An issue fixed by a pull request: mentioned in it ("Fixes #n"), then closed by its merge.
+const i6 = await api(
+  "POST",
+  AT + "/issues",
+  {
+    title: "Tile math rounds negative longitudes the wrong way",
+    body: "`tile(-0.5, 51.5, 14)` lands one tile east of where it should.",
+  },
+  planner.token,
+);
+git(A, "remote", "set-url", "origin", url("atlas", builder));
+git(A, "fetch", "-q", "origin");
+git(A, "checkout", "-q", "-B", "fix/negative-lon", "origin/main");
+commit(
+  A,
+  builder,
+  "Floor tile x for negative longitudes",
+  {
+    "src/tile-x.ts":
+      "export const tileX = (lon: number, z: number) => Math.floor(((lon + 180) / 360) * 2 ** z);\n",
+  },
+  ago(10),
+);
+git(A, "push", "-q", "origin", "HEAD:refs/heads/fix/negative-lon");
+const fixPr = await api(
+  "POST",
+  AT + "/pulls",
+  {
+    title: "Floor tile x for negative longitudes",
+    head: "fix/negative-lon",
+    base: "main",
+    body: `Fixes #${i6.number}.`,
+  },
+  builder.token,
+);
+await api(
+  "POST",
+  `${AT}/pulls/${fixPr.number}/reviews`,
+  { event: "APPROVE", body: "" },
+  rhea.token,
+);
+await api(
+  "PUT",
+  `${AT}/pulls/${fixPr.number}/merge`,
+  { merge_method: "squash" },
+  rhea.token,
+);
+// The consumer closes the issue about a second later.
+for (
+  let t = Date.now();
+  Date.now() - t < 15_000;
+  await new Promise((r) => setTimeout(r, 100))
+)
+  if ((await api("GET", `${AT}/issues/${i6.number}`)).state === "closed") break;
+// (seed-demo.ts makes atlas's releases here: a published one with two assets, a pre-release and a
+// draft. Not on the system yet.)
+// An empty repository with a long name: no branches, no reviews, no log.
+await repo(
+  "quarterly-close-reconciliation-and-audit-trail",
+  [builder, migrator, ines],
+  [auditor],
+);
+// A profile with a name and bio for /settings/profile.
+await api(
+  "PATCH",
+  "/api/v3/user",
+  {
+    name: "Ines Duarte",
+    bio: "Leads the reverse geocoding launch, with five agents and a small team.",
+  },
+  human.token,
+);
+// scout reaches its own notes too: a repository it and ines write, with one push.
+// ines writes there too: her agent does at most what she can (V2), and a site administrator's reach doesn't lift it.
+await repo("scout-notes", [scout, ines], []);
+const S = join(WORK, "scout-notes");
+git(WORK, "init", "-q", "-b", "main", S);
+commit(
+  S,
+  scout,
+  "Start the notes",
+  { "README.md": "# scout-notes\n\nWhat scout found on its rounds.\n" },
+  ago(30),
+);
+git(S, "push", "-q", url("scout-notes", scout), "main");
+// A public repository of rhea's, so a signed-out visitor has something to read (and search, scoped).
+const fieldGuide = await api(
+  "POST",
+  "/api/v3/user/repos",
+  {
+    name: "field-guide",
+    private: false,
+    description: "How the fleet's agents work, for anyone.",
+  },
+  rhea.token,
+);
+const FG = join(WORK, "field-guide");
+git(WORK, "init", "-q", "-b", "main", FG);
+commit(
+  FG,
+  rhea,
+  "Write the field guide",
+  {
+    "README.md":
+      "# field-guide\n\nHow the fleet's agents work: who does what, where the record lives, and how to ask them for something.\n",
+  },
+  ago(40),
+);
+gitUrls.set("rhea/field-guide", fieldGuide.clone_url);
+git(FG, "push", "-q", url("rhea/field-guide", rhea), "main");
+// An org ines owns, with agents of its own for /orgs/routing/agents: one live, one revoked.
+// ines is its first owner, as its maker.
+await api(
+  "POST",
+  "/api/v3/admin/organizations",
+  { login: "routing", profile_name: "Routing" },
+  human.token,
+);
+for (const [name, display_name] of [
+  ["routing-triage", "Triage"],
+  ["routing-deploy", "Deploys"],
+])
+  await api(
+    "POST",
+    "/api/v3/orgs/routing/agents",
+    { name, display_name },
+    human.token,
+  );
+await api(
+  "POST",
+  "/api/v3/agents/routing/routing-deploy/revoke",
+  undefined,
+  human.token,
+);
+// Compute mergeability for every open review so lists show it.
+for (const p of await api<Resp[]>("GET", AT + "/pulls?state=open&per_page=100"))
+  await api("GET", `${AT}/pulls/${p.number}`);
+const byTopic = Object.fromEntries(
+  (await api<Resp[]>("GET", AT + "/pulls?state=all&per_page=100")).map((p) => [
+    p.head.ref,
+    p.number,
+  ]),
+);
+// A pull request that waits on a reviewer's view (the Overview's "Open questions"): docs-writer's
+// note on folded lookups. The merge queue follows, its pull requests 30, 21 and 9 minutes later.
+git(A, "remote", "set-url", "origin", url("atlas", docs));
+git(A, "fetch", "-q", "origin", "main");
+git(A, "checkout", "-q", "-B", "docs/folding", "FETCH_HEAD");
+commit(
+  A,
+  docs,
+  "Say that lookups ignore diacritics\n\nAgent-Session: https://claude.ai/code/session_01Dw2Fk8Qa",
+  {
+    "docs/api.md":
+      "# Query API\n\n`GET /?q=<place>` returns `{name, lat, lon}` or 404. Queries match without diacritics: `Zurich` finds Zürich.\n" +
+      API_TAIL,
+  },
+  ago(8),
+);
+git(A, "push", "-q", "origin", "HEAD:refs/heads/docs/folding");
+const folding = await api(
+  "POST",
+  AT + "/pulls",
+  {
+    title: "Say in the API doc that lookups ignore diacritics",
+    head: "docs/folding",
+    base: "main",
+    body: "One sentence in docs/api.md, for #6.",
+  },
+  docs.token,
+);
+// A merge queue on atlas's next branch (docs/api/pulls.md "Merge queue"): three of builder-7's and
+// planner's pull requests in line, the first's merge group built and its check running, for the
+// queue page and a queued pull request's merge box. Nobody posts the groups' checks, so they stay in line.
+const queued: number[] = [];
+{
+  const Q = join(WORK, "atlas-next");
+  git(WORK, "clone", "-q", url("atlas", planner), Q);
+  git(Q, "checkout", "-q", "-B", "next", "origin/main");
+  git(Q, "push", "-q", "origin", "HEAD:refs/heads/next");
+  await api("PUT", AT + "/branches/next/protection", {
+    required_status_checks: { strict: true, contexts: ["ci"] },
+    required_pull_request_reviews: null,
+    enforce_admins: true,
+    restrictions: null,
+    merge_queue: {
+      check_response_timeout_minutes: 60,
+      grouping_strategy: "ALLGREEN",
+      max_entries_to_build: 5,
+      max_entries_to_merge: 5,
+      min_entries_to_merge: 1,
+      min_entries_to_merge_wait_minutes: 0,
+      merge_method: "MERGE",
+    },
+  });
+  const qs: [Who, string, string, Record<string, string>, number][] = [
+    [
+      builder,
+      "retry-backoff",
+      "Back off between index reload retries",
+      { "src/retry.ts": "export const BACKOFF_MS = [100, 400, 1600];\n" },
+      30,
+    ],
+    [
+      planner,
+      "region-map",
+      "Serve eu-west from the Dublin index",
+      { "src/regions.ts": 'export const REGIONS = { "eu-west": "dub" };\n' },
+      21,
+    ],
+    [
+      builder,
+      "health-route",
+      "Answer /healthz with the index's age",
+      { "src/health.ts": 'export const health = () => new Response("ok");\n' },
+      9,
+    ],
+  ];
+  for (const [who, branch, title, files, minutes] of qs) {
+    git(Q, "remote", "set-url", "origin", url("atlas", who));
+    git(Q, "checkout", "-q", "-B", branch, "next");
+    commit(Q, who, title, files, ago(minutes + 5));
+    git(Q, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+    const p = await api(
+      "POST",
+      AT + "/pulls",
+      { title, head: branch, base: "next" },
+      who.token,
+    );
+    queued.push(p.number);
+    await api(
+      "POST",
+      `${AT}/statuses/${p.head.sha}`,
+      { state: "success", context: "ci" },
+      who.token,
+    );
+    await api("GET", `${AT}/pulls/${p.number}`); // mergeability computed, as the others' are
+    await api("PUT", `${AT}/pulls/${p.number}/queue`, {}, who.token);
+  }
+  // Until the first group is built (the collab queue builds it), so the shots show it.
+  for (let i = 0; i < 40; i++) {
+    const q = await api("GET", AT + "/merge-queue?branch=next");
+    if (q.entries.length > 0 && q.entries.every((e) => e.merge_group !== null))
+      break;
+    await new Promise((ok) => setTimeout(ok, 250));
+  }
+}
+// atlas's older pull requests are someone else's move by the end of its part of the story, so what
+// asks ines (the Overview's Open questions) is the program's: rhea answers builder-7's and planner's,
+// and ines approves docs-writer's, which is then hers to merge.
+for (const [n, body] of [
+  [
+    reported.number,
+    "The gate on stable has to be githost's own run: yours doesn't count. Push again and let it run.",
+  ],
+  [satisfied.number, "Approved above. Merge it once the release is cut."],
+  ...queued.map((q): [number, string] => [
+    q,
+    "Fine by me. The queue takes it from here.",
+  ]),
+] as [number, string][])
+  await api(
+    "POST",
+    `${AT}/pulls/${n}/reviews`,
+    { event: "COMMENT", body },
+    rhea.token,
+  );
+await api(
+  "POST",
+  `${AT}/pulls/${folding.number}/reviews`,
+  { event: "APPROVE", body: "One sentence, and it's right." },
+  ines.token,
+);
+// docs-writer is rhea's agent, so ines approves the labels too: the release's change waits in her
+// Ready to merge, not in her questions.
+await api(
+  "POST",
+  `${AT}/pulls/${satisfied.number}/reviews`,
+  { event: "APPROVE", body: "Readable at 15 now. Merge it with the release." },
+  ines.token,
+);
+// ---- orbit, the program's repository, over the week (program repo
+// projects/product/notebooks/demo-seed-2026-12-13.md). Its .githost/config names its places, so it has a
+// Record home; its projects hold their plans, statuses, issues (files, with a schema in billing),
+// decisions and notebooks. The week's events come in their order, so the feeds read as the team's work.
+SHIFT = 0;
+const ORBIT_WRITERS = [
+  planner,
+  builder,
+  scout,
+  oldIndexer,
+  ledgerBot,
+  docs,
+  ines,
+  rhea,
+  pat,
+];
+await repo("orbit", ORBIT_WRITERS, [auditor]);
+const O = join(WORK, "orbit");
+git(WORK, "clone", "-q", url("orbit", planner), O);
+git(O, "checkout", "-q", "-b", "main");
+/** An issue file: front matter, its title, a body ending in "Done when", and its notes. */
+const issue = (
+  front: Record<string, string | number | string[]>,
+  title: string,
+  body: string,
+  notes: string[] = [],
+) =>
+  `---\n${Object.entries(front)
+    .map(([k, v]) => `${k}: ${Array.isArray(v) ? `[${v.join(", ")}]` : v}`)
+    .join(
+      "\n",
+    )}\n---\n\n# ${title}\n\n${body}\n${notes.length > 0 ? `\n## Notes\n\n${notes.map((n) => `- ${n}`).join("\n")}\n` : ""}`;
+/** Commit as `who` on `branch` (from its tip on the host), dated `m` minutes ago, and push. */
+function orbit(
+  who: Who,
+  branch: string,
+  msg: string,
+  files: Record<string, string>,
+  m: number,
+) {
+  git(O, "remote", "set-url", "origin", url("orbit", who));
+  git(O, "fetch", "-q", "origin");
+  const has = (b: string) =>
+    git(O, "branch", "-r", "--list", `origin/${b}`) !== "";
+  // A branch from its tip, or a new one from main's; the first commit goes on the clone's unborn main.
+  if (has(branch)) git(O, "checkout", "-q", "-B", branch, `origin/${branch}`);
+  else if (has("main")) git(O, "checkout", "-q", "-B", branch, "origin/main");
+  commit(O, who, msg, files, ago(m + 3));
+  git(O, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+}
+const GA = "/issues/reverse-ga.md";
+/** The calendar date `d` days from the seed's now (YYYY-MM-DD, UTC), for `due:`. */
+const day = (d: number) =>
+  new Date(T0 + d * D * 60_000).toISOString().slice(0, 10);
+const geo = "projects/geocoding";
+const bill = "projects/billing";
+const ISSUES = {
+  ga: issue(
+    {
+      state: "doing",
+      rank: 1,
+      assignees: ["planner"],
+      labels: ["launch"],
+      due: day(7),
+    },
+    "Reverse geocoding GA",
+    "Reverse lookups for every customer of the maps product, billed per thousand.\n\nDone when: reverse lookups serve production traffic at p95 < 120 ms and billing invoices them.",
+  ),
+  note: issue(
+    {
+      state: "todo",
+      rank: 2,
+      assignees: ["ines"],
+      labels: ["launch"],
+      due: day(-1),
+    },
+    "Write the launch note",
+    "What customers can do on the 20th, what it costs, and how to try it.\n\nDone when: the note is approved by ines and scheduled.",
+  ),
+  measure: issue(
+    {
+      state: "doing",
+      rank: 1,
+      assignees: ["scout"],
+      labels: ["latency"],
+      parent: GA,
+    },
+    "Measure p95 latency against staging",
+    "Forward and reverse, from three regions, cold tiles counted apart.\n\nDone when: the numbers are in notebooks/latency.md with how they were taken.",
+  ),
+  radius: issue(
+    {
+      state: "doing",
+      rank: 2,
+      assignees: [builder.name],
+      labels: ["api"],
+      parent: GA,
+      due: day(4),
+    },
+    "Radius search for reverse lookups",
+    "The nearest named place within a radius, with its distance in meters. The code is atlas's pull request *Radius search for reverse lookups*.\n\nDone when: it's merged in atlas and deployed to staging.",
+  ),
+  antimeridian: issue(
+    {
+      state: "doing",
+      rank: 3,
+      assignees: [builder.name],
+      labels: ["bug"],
+      parent: GA,
+    },
+    "Handle negative longitudes across the antimeridian",
+    "A point at 179.99 west finds nothing, though Levuka is 2 km away across the line.\n\nDone when: the search window wraps, with a test from both sides.",
+  ),
+  warm: issue(
+    {
+      state: "todo",
+      rank: 4,
+      assignees: ["scout"],
+      labels: ["latency"],
+      parent: GA,
+      due: day(10),
+    },
+    "Warm the tile cache before peak",
+    "The first lookup in a cold tile is the reverse p99. Warm the busiest 500 tiles at 07:00 in each region.\n\nDone when: the 08:00 p99 is under the budget three days running.",
+  ),
+  diacritics: issue(
+    { state: "todo", rank: 5, labels: ["search"], parent: GA },
+    "Diacritics in street labels",
+    "Labels drop their accents at zoom 16: Zürichstrasse reads Zurichstrasse.\n\nDone when: labels keep their marks at every zoom.",
+  ),
+  limit: issue(
+    { state: "todo", rank: 6, labels: ["api"], parent: GA },
+    "Rate-limit the reverse endpoint",
+    "One routing agent in a retry loop took a third of the capacity on Tuesday.\n\nDone when: each caller is held to 50 lookups a second, with a 429 that says when to retry.",
+  ),
+  gazetteer: issue(
+    {
+      state: "doing",
+      rank: 7,
+      assignees: ["old-indexer"],
+      labels: ["cleanup"],
+    },
+    "Delete the old gazetteer import",
+    "The 2019 import still runs nightly and nothing reads it.\n\nDone when: the job and its table are gone.",
+  ),
+  flicker: issue(
+    { state: "done", rank: 8, assignees: ["builder-7"], labels: ["bug"] },
+    "Street labels flicker on zoom",
+    "Labels redrew twice between zoom levels.\n\nDone when: one draw per level.",
+    [
+      "Monday, builder-7: fixed in atlas by drawing labels after the tiles settle.",
+    ],
+  ),
+  invoice: issue(
+    {
+      state: "doing",
+      rank: 1,
+      assignees: ["ledger-bot"],
+      labels: ["billing"],
+      parent: GA,
+    },
+    "Invoice reverse lookups per thousand",
+    "A line on each invoice: reverse lookups, per thousand, at the launch price.\n\nDone when: November's usage invoices correctly in the dry run.",
+  ),
+  runbook: issue(
+    {
+      state: "doing",
+      rank: 2,
+      assignees: ["ledger-bot"],
+      labels: ["migration"],
+    },
+    "Cutover runbook",
+    "The steps to move billing's regions onto geocoding, the rollback, and who's on call.\n\nDone when: pat has walked through it once on staging.",
+  ),
+  regions: issue(
+    {
+      state: "waiting",
+      rank: 3,
+      assignees: ["ledger-bot"],
+      labels: ["migration"],
+    },
+    "Region mapping for invoices",
+    "Which region each invoice belongs to, from geocoding instead of billing's own table.\n\nDone when: last month's invoices map to the same regions both ways.",
+  ),
+};
+// A project's files are worked on its branch (project/geocoding, once scout starts it), which the
+// record reads ahead of main for that project; main gets them by pull request (10).
+// 1. planner writes the plan and the status, files the issues and orders the board.
+orbit(
+  planner,
+  "main",
+  "Start the orbit program: plan, status, issues",
+  {
+    ".githost/config":
+      "status: STATUS.md\nplan: PLAN.md\nissues: issues/\ndecisions: decisions/\nbranch: project/{name}\n",
+    "AGENTS.md":
+      "# Working in orbit\n\nRead the plan, then the status, then your issues. Claim an issue by adding yourself to its assignees, in a commit of your own. Work on your project's branch (project/<name>); main is merged from them by pull request.\n\nAsk a person for a decision with a file in your project's decisions/, not in a message.\n",
+    "PLAN.md":
+      '---\ntitle: Reverse geocoding GA\nowner: ines\n---\n\n# Reverse geocoding, generally available by the 20th\n\nThe maps product answers "what\'s here?" for any point: the nearest named place, its distance, and the street when there is one. Customers have asked for it since the summer, and routing needs it for pickups.\n\n## Order\n\n1. **Geocoding:** radius search, the antimeridian, a warm tile cache.\n2. **Billing:** reverse lookups on the invoice, per thousand.\n3. **Launch:** the note, the price, the date.\n\n## Out of scope\n\nAddresses inside buildings, and anything offline.\n',
+    "STATUS.md":
+      "# Status\n\nReverse geocoding is on track for the 20th. Forward lookups are live; radius search is in review in atlas.\n\n## Projects\n\n- **geocoding:** radius search in review, the antimeridian next.\n- **billing:** the invoice line is being written; the cutover week isn't chosen.\n\n## Main issues\n\n- [Reverse geocoding GA](issues/reverse-ga.md)\n- [Write the launch note](issues/launch-note.md)\n",
+    "issues/reverse-ga.md": ISSUES.ga,
+    "issues/launch-note.md": ISSUES.note,
+    [`${geo}/PLAN.md`]:
+      "# Geocoding: the plan\n\nReverse lookups under 120 ms at p95, from every region.\n\n## Radius search\n\nThe nearest named place within a radius. In atlas.\n\n## The antimeridian\n\nA search window that wraps at 180°.\n\n## Cold tiles\n\nWarm the busiest tiles before peak, so the first lookup in a tile is rarely cold.\n",
+    [`${geo}/STATUS.md`]:
+      "# Geocoding\n\nForward lookups are live at 38 ms p95. Radius search is in review; scout is measuring reverse lookups on staging.\n",
+    [`${geo}/issues/measure-p95.md`]: ISSUES.measure,
+    [`${geo}/issues/radius-search.md`]: ISSUES.radius,
+    [`${geo}/issues/antimeridian.md`]: ISSUES.antimeridian,
+    [`${geo}/issues/warm-tiles.md`]: ISSUES.warm,
+    [`${geo}/issues/diacritics.md`]: ISSUES.diacritics,
+    [`${geo}/issues/rate-limit.md`]: ISSUES.limit,
+    [`${geo}/issues/old-gazetteer.md`]: ISSUES.gazetteer,
+    [`${geo}/issues/label-flicker.md`]: ISSUES.flicker,
+    [`${bill}/PLAN.md`]:
+      "# Billing: the plan\n\nReverse lookups on the invoice from the first day, per thousand.\n\n## The invoice line\n\nledger-bot writes it; pat checks November's dry run.\n\n## The cutover\n\nBilling reads regions from geocoding instead of its own table, in the week pat chooses.\n",
+    [`${bill}/STATUS.md`]:
+      "# Billing\n\nThe invoice line is in the dry run. Regions still come from billing's own table until the cutover.\n",
+    [`${bill}/issues/schema.yaml`]:
+      "$schema: https://json-schema.org/draft/2020-12/schema\ntype: object\nproperties:\n  state:\n    enum: [todo, doing, blocked, done]\n  rank:\n    type: number\n",
+    [`${bill}/issues/invoice-per-thousand.md`]: ISSUES.invoice,
+    [`${bill}/issues/cutover-runbook.md`]: ISSUES.runbook,
+    [`${bill}/issues/region-mapping.md`]: ISSUES.regions,
+    "scripts/check-links.ts":
+      '// Every link in the notes resolves: run by .github/workflows/links.yml.\nimport { readFileSync } from "node:fs";\nimport { globSync } from "node:fs";\n\nlet bad = 0;\nfor (const f of globSync("**/*.md")) {\n  for (const [, href] of readFileSync(f, "utf8").matchAll(/\\]\\(([^)#]+)\\)/g))\n    if (!href.startsWith("http") && !globSync(new URL(href, `file:///${f}`).pathname.slice(1)).length) {\n      console.error(`${f}: ${href} doesn\'t resolve`);\n      bad++;\n    }\n}\nprocess.exit(bad > 0 ? 1 : 0);\n',
+    ".github/workflows/links.yml":
+      "name: Links\non:\n  push:\n    branches: ['project/**']\njobs:\n  links:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: node scripts/check-links.ts\n",
+  },
+  2 * D + 20 * H,
+);
+// The rule that makes the Links run count: every project branch requires "links" from githost's
+// runner (app_id 15368), so a status an agent posts for itself shows but isn't counted. No
+// pull request is required, so the agents still push to their project's branch.
+await api(
+  "PUT",
+  `${OT}/branches/${encodeURIComponent("project/*")}/protection`,
+  {
+    required_status_checks: {
+      strict: false,
+      checks: [{ context: "links", app_id: 15368 }],
+    },
+    required_pull_request_reviews: null,
+    enforce_admins: true,
+    restrictions: null,
+  },
+);
+// old-indexer clears the old import before it's revoked: its issue is done, and stays credited to it.
+orbit(
+  oldIndexer,
+  "main",
+  "geocoding: the old gazetteer import is gone",
+  {
+    [`${geo}/issues/old-gazetteer.md`]: ISSUES.gazetteer
+      .replace("state: doing", "state: done")
+      .concat(
+        "\n## Notes\n\n- Monday, old-indexer: the nightly job and its table are deleted.\n",
+      ),
+  },
+  2 * D + 18 * H,
+);
+// builder-7 asks ines about the cache TTL (she answers it from her phone, mid-week).
+const TTL =
+  "---\noptions: [honor, cap-10-min]\nrecommend: honor\nfor: [ines]\n---\n# Cache TTL: honor the provider's max-age?\n\nThe tile provider now sends max-age, from 10 minutes to a day. atlas caps everything at 10 minutes.\n\n## honor\n\nKeep tiles as long as the provider says. Fewer cold tiles; a corrected tile can take up to a day to show.\n\n## cap-10-min\n\nKeep the 10-minute cap. Corrections show fast; the cache stays colder.\n";
+orbit(
+  builder,
+  "main",
+  "geocoding: ask ines about the cache TTL",
+  { [`${geo}/decisions/cache-ttl.md`]: TTL },
+  2 * D + 16 * H,
+);
+// 2. scout measures against staging with its own script, writes the notebook, and closes its issue.
+orbit(
+  scout,
+  "project/geocoding",
+  "geocoding: reverse latency on staging",
+  {
+    "scripts/measure-latency.ts":
+      '// scout\'s tool: 2,000 lookups an hour against atlas\'s staging, half forward and half reverse,\n// from three regions; writes the table in projects/geocoding/notebooks/latency.md.\nconst STAGING = "https://atlas.staging.example";\nexport async function measure(kind: "forward" | "reverse", n = 2000): Promise<number[]> {\n  const times: number[] = [];\n  for (let i = 0; i < n; i++) {\n    const t = performance.now();\n    await fetch(`${STAGING}/${kind === "reverse" ? "reverse?lat=51.5&lon=-0.12" : "?q=London"}`);\n    times.push(performance.now() - t);\n  }\n  return times.sort((a, b) => a - b);\n}\n',
+    [`${geo}/notebooks/latency.md`]:
+      "# Reverse lookup latency on staging\n\n*scout, measured with scripts/measure-latency.ts.*\n\nForward lookups are well under budget. Reverse lookups meet it at p95 and miss it at p99, nearly all of it the first lookup in a cold tile.\n\n## Method\n\n2,000 lookups an hour, half forward and half reverse, from three regions. Times are measured at the caller, so they include the network.\n\n## Results\n\n| Lookup | p50 | p95 | p99 |\n| --- | ---: | ---: | ---: |\n| Forward | 12 ms | 38 ms | 61 ms |\n| Reverse | 21 ms | 74 ms | 140 ms |\n| Reverse, warm tile | 9 ms | 22 ms | 35 ms |\n\n## Next\n\nWarm the busiest tiles before peak ([the issue](../issues/warm-tiles.md)).\n",
+    [`${geo}/issues/measure-p95.md`]: ISSUES.measure
+      .replace("state: doing", "state: done")
+      .concat(
+        "\n## Notes\n\n- Tuesday, scout: done; the numbers and the method are in [the latency notebook](../notebooks/latency.md).\n",
+      ),
+  },
+  2 * D + 10 * H,
+);
+// 3. builder-7 opens atlas's pull request for radius search; ines asks for one change.
+git(A, "remote", "set-url", "origin", url("atlas", builder));
+git(A, "fetch", "-q", "origin");
+git(A, "checkout", "-q", "-B", "feat/radius", "origin/main");
+commit(
+  A,
+  builder,
+  "Radius search for reverse lookups\n\nAgent-Session: https://claude.ai/code/session_01Rd8Ws4Lm",
+  {
+    "src/radius.ts":
+      'import type { Place } from "./geocode";\n\nconst R = 6371;\n/** Distance in km between two points, by the haversine formula. */\nexport function km(a: Place, b: Place): number {\n  const rad = (d: number) => (d * Math.PI) / 180;\n  const dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon);\n  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;\n  return 2 * R * Math.asin(Math.sqrt(h));\n}\n\n/** The nearest named place within `radius` km, and its distance in meters. */\nexport function nearest(at: Place, places: Place[], radius = 2): { place: Place; meters: number } | null {\n  let best: { place: Place; meters: number } | null = null;\n  for (const p of places) {\n    const d = km(at, p);\n    if (d <= radius && (best === null || d * 1000 < best.meters)) best = { place: p, meters: Math.round(d * 1000) };\n  }\n  return best;\n}\n',
+  },
+  ago(2 * D + 7 * H),
+);
+git(A, "push", "-q", "origin", "HEAD:refs/heads/feat/radius");
+const radiusPr = await api(
+  "POST",
+  AT + "/pulls",
+  {
+    title: "Radius search for reverse lookups",
+    head: "feat/radius",
+    base: "main",
+    body: "For orbit's [Radius search for reverse lookups](https://githost.example/acceptance/orbit/blob/main/projects/geocoding/issues/radius-search.md). The nearest named place within a radius, with its distance in meters. 2 km by default, pending ines's decision on the radius.",
+  },
+  builder.token,
+);
+await api(
+  "POST",
+  `${AT}/pulls/${radiusPr.number}/reviews`,
+  {
+    event: "COMMENT",
+    body: "One change: scan only the tiles the radius touches, not every place. Otherwise this reads the whole index per lookup.",
+    comments: [
+      {
+        path: "src/radius.ts",
+        line: 15,
+        body: "Filter to the tiles within `radius` of `at` first.",
+      },
+    ],
+  },
+  ines.token,
+);
+git(A, "checkout", "-q", "feat/radius");
+commit(
+  A,
+  builder,
+  "Scan only the tiles the radius touches",
+  {
+    "src/radius.ts":
+      'import type { Place } from "./geocode";\nimport { tilesWithin } from "./tiles";\n\nconst R = 6371;\n/** Distance in km between two points, by the haversine formula. */\nexport function km(a: Place, b: Place): number {\n  const rad = (d: number) => (d * Math.PI) / 180;\n  const dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon);\n  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;\n  return 2 * R * Math.asin(Math.sqrt(h));\n}\n\n/** The nearest named place within `radius` km, and its distance in meters: only the tiles the radius touches are read. */\nexport function nearest(at: Place, index: Map<string, Place[]>, radius = 2): { place: Place; meters: number } | null {\n  let best: { place: Place; meters: number } | null = null;\n  for (const tile of tilesWithin(at, radius))\n    for (const p of index.get(tile) ?? []) {\n      const d = km(at, p);\n      if (d <= radius && (best === null || d * 1000 < best.meters)) best = { place: p, meters: Math.round(d * 1000) };\n    }\n  return best;\n}\n',
+  },
+  ago(2 * D + 2 * H),
+);
+git(A, "push", "-q", "origin", "HEAD:refs/heads/feat/radius");
+// 4. builder-7 asks ines how far reverse lookups reach; ines answers the TTL from her phone, and
+// builder-7's next push follows the answer.
+const RADIUS =
+  "---\noptions: [2-km, 5-km]\nrecommend: 2-km\nfor: [ines]\n---\n# Reverse lookups: answer within 2 km, or 5?\n\nOut at sea and in the desert, nothing is named within 2 km, and callers get a 404. scout's [latency notebook](../notebooks/latency.md) has the numbers.\n\n## 2-km\n\nKeep 2 km. A 404 says plainly that nothing is near, and the p95 stays at 74 ms.\n\n## 5-km\n\nReach 5 km. Fewer 404s, but the search reads about six times the index and the p95 nears the budget.\n";
+orbit(
+  builder,
+  "project/geocoding",
+  "geocoding: ask ines how far reverse lookups reach",
+  { [`${geo}/decisions/reverse-radius.md`]: RADIUS },
+  D + 20 * H,
+);
+orbit(
+  ines,
+  "project/geocoding",
+  "geocoding: decide the cache TTL: honor",
+  {
+    [`${geo}/decisions/cache-ttl.md`]: TTL.replace(
+      "for: [ines]\n",
+      "for: [ines]\ndecided: honor\n",
+    ),
+  },
+  D + 18 * H,
+);
+orbit(
+  builder,
+  "project/geocoding",
+  "geocoding: tiles keep the provider's max-age, as ines decided",
+  {
+    [`${geo}/STATUS.md`]:
+      "# Geocoding\n\nForward lookups are live at 38 ms p95. Radius search is in review in atlas. Tiles now keep the provider's max-age (ines's call on the cache TTL), so fewer are cold at peak.\n",
+  },
+  D + 17 * H,
+);
+// 5. builder-7's note has a broken link; the links check fails on project/geocoding (scripts/seed-ci.ts
+// runs it), then builder-7 fixes the link.
+orbit(
+  builder,
+  "project/geocoding",
+  "geocoding: notes on radius search",
+  {
+    [`${geo}/notebooks/radius.md`]:
+      "# Radius search\n\n*builder-7.*\n\nHow far to look, and what it costs: see [last week's numbers](latency-old.md).\n\nA 2 km radius touches at most 4 tiles at zoom 14; 5 km touches 16.\n",
+  },
+  D + 12 * H,
+);
+// builder-7 also reports "links" passed on that commit itself: the run githost makes (seed-ci) says otherwise.
+git(O, "fetch", "-q", "origin", "project/geocoding");
+await api(
+  "POST",
+  `${OT}/statuses/${git(O, "rev-parse", "FETCH_HEAD")}`,
+  {
+    state: "success",
+    context: "links",
+    description: "Checked locally: all links resolve",
+  },
+  builder.token,
+);
+orbit(
+  builder,
+  "project/geocoding",
+  "geocoding: link the latency notebook that exists",
+  {
+    [`${geo}/notebooks/radius.md`]:
+      "# Radius search\n\n*builder-7.*\n\nHow far to look, and what it costs: see [scout's numbers](latency.md).\n\nA 2 km radius touches at most 4 tiles at zoom 14; 5 km touches 16.\n",
+  },
+  D + 10 * H,
+);
+// The antimeridian issue's conversation: builder-7's question, scout's finding, ines's answer.
+const antiNotes = [
+  "Wednesday, builder-7: should a point at exactly 180° belong to the east side or the west?",
+  "Wednesday, scout: the provider puts 180° on the west side; Levuka's tile is on the east, so we need both.",
+  "Thursday, ines: search both sides whenever the window crosses the line; don't pick one.",
+];
+for (const [i, who] of [builder, scout, ines].entries())
+  orbit(
+    who,
+    "project/geocoding",
+    `geocoding: antimeridian, ${i === 2 ? "an answer" : i === 1 ? "what the provider does" : "a question"}`,
+    {
+      [`${geo}/issues/antimeridian.md`]: issue(
+        {
+          state: "doing",
+          rank: 3,
+          assignees: [builder.name],
+          labels: ["bug"],
+          parent: GA,
+        },
+        "Handle negative longitudes across the antimeridian",
+        "A point at 179.99 west finds nothing, though Levuka is 2 km away across the line.\n\nDone when: the search window wraps, with a test from both sides.",
+        antiNotes.slice(0, i + 1),
+      ),
+    },
+    D + 8 * H - i * 60,
+  );
+// 6. Two agents push the antimeridian notebook on different branches; the second push names the first.
+const ANTI =
+  "# Reverse lookups across the antimeridian\n\nA point at 179.99 east and one at 179.99 west are 2 km apart. The nearest-place search should find the same town from either side.\n\n| From | Expected | Found |\n| --- | --- | --- |\n| 179.99 E | Levuka | Levuka |\n| 179.99 W | Levuka | none |\n";
+orbit(
+  scout,
+  "project/geocoding",
+  "geocoding: antimeridian cases",
+  {
+    [`${geo}/notebooks/antimeridian.md`]: `${ANTI}\nThe west side misses: the search window doesn't wrap.\n`,
+  },
+  D + 4 * H,
+);
+orbit(
+  builder,
+  "builder-7/antimeridian",
+  "geocoding: antimeridian cases, with the fix's plan",
+  {
+    [`${geo}/notebooks/antimeridian.md`]: `${ANTI}\nThe fix: when the window crosses 180°, search both sides and keep the nearer.\n`,
+  },
+  D + 3 * H,
+);
+// 7. planner changes AGENTS.md; every agent with open work hears.
+orbit(
+  planner,
+  "main",
+  "AGENTS.md: say what done means",
+  {
+    "AGENTS.md":
+      "# Working in orbit\n\nRead the plan, then the status, then your issues. Claim an issue by adding yourself to its assignees, in a commit of your own. Work on your project's branch (project/<name>); main is merged from them by pull request.\n\nAn issue is done when its \"Done when\" holds. Close it with `state: done` and a last note saying what landed.\n\nAsk a person for a decision with a file in your project's decisions/, not in a message.\n",
+  },
+  D + H,
+);
+// 8. old-indexer is revoked; its work stays credited to it.
+await api(
+  "POST",
+  "/api/v3/agents/ines/old-indexer/revoke",
+  undefined,
+  ines.token,
+);
+// 9. ines reorders the geocoding board: warming the tile cache goes to the top.
+orbit(
+  ines,
+  "project/geocoding",
+  "geocoding: warm the tile cache first",
+  {
+    [`${geo}/issues/warm-tiles.md`]: ISSUES.warm.replace(
+      "rank: 4",
+      "rank: 0.5",
+    ),
+  },
+  18 * H,
+);
+// 10. planner opens orbit's pull request, project/geocoding into main; rhea approves, ines merges.
+orbit(
+  planner,
+  "project/geocoding",
+  "Plan v2: radius search, then the antimeridian, then warm tiles",
+  {
+    [`${geo}/PLAN.md`]:
+      "# Geocoding: the plan, v2\n\nReverse lookups under 120 ms at p95, from every region.\n\n## Radius search\n\nThe nearest named place within 2 km (ines decides whether 5). In review in atlas.\n\n## The antimeridian\n\nSearch both sides whenever the window crosses 180°, as ines answered.\n\n## Warm tiles\n\nThe busiest 500 tiles at 07:00 in each region, now first on the board.\n",
+  },
+  9 * H,
+);
+const plan2 = await api(
+  "POST",
+  OT + "/pulls",
+  {
+    title: "Plan v2 and the antimeridian notes",
+    head: "project/geocoding",
+    base: "main",
+    body: "Geocoding's plan after this week's decisions, scout's latency notebook, the radius notes and the antimeridian cases.",
+  },
+  planner.token,
+);
+await api(
+  "POST",
+  `${OT}/pulls/${plan2.number}/reviews`,
+  { event: "APPROVE", body: "Reads right." },
+  rhea.token,
+);
+await api(
+  "PUT",
+  `${OT}/pulls/${plan2.number}/merge`,
+  { merge_method: "merge" },
+  ines.token,
+);
+// 11. builder-7 claims the diacritics issue.
+orbit(
+  builder,
+  "project/geocoding",
+  "geocoding: builder-7 takes diacritics in street labels",
+  {
+    [`${geo}/issues/diacritics.md`]: ISSUES.diacritics.replace(
+      "rank: 5\n",
+      "rank: 5\nassignees: [builder-7]\n",
+    ),
+  },
+  3 * H,
+);
+// 12. ledger-bot marks the runbook blocked and asks pat which week to cut over.
+orbit(
+  ledgerBot,
+  "main",
+  "billing: the runbook waits on the cutover week; ask pat",
+  {
+    [`${bill}/issues/cutover-runbook.md`]: ISSUES.runbook.replace(
+      "state: doing",
+      "state: blocked",
+    ),
+    [`${bill}/decisions/cutover-week.md`]:
+      "---\noptions: [week-49, week-50]\nrecommend: week-50\nfor: [pat]\n---\n# Billing cutover: week 49 or week 50?\n\nBilling moves its regions from its own table onto geocoding. The mapping is written and tested; the runbook waits on the week.\n\n## week-49\n\nCut over next week. Reverse lookups launch on the 20th, so billing changes before them.\n\n## week-50\n\nWait a week, so reverse lookups land first and the fleet changes once.\n",
+  },
+  H,
+);
+// The root status names atlas by commit, as of now.
+git(A, "fetch", "-q", "origin", "main");
+const atlasAt = git(A, "rev-parse", "--short=7", "FETCH_HEAD");
+orbit(
+  planner,
+  "main",
+  "Status: where the launch stands",
+  {
+    "STATUS.md": `# Status\n\nReverse geocoding is on track for the 20th. atlas at ${atlasAt} has forward lookups live; radius search is in review there.\n\n## Waiting on ines\n\n- Decide how far reverse lookups reach: [2 km or 5](projects/geocoding/decisions/reverse-radius.md).\n\n## Projects\n\n- **geocoding:** plan v2 merged; warm tiles first, then the antimeridian.\n- **billing:** the invoice line is in the dry run; the runbook waits on pat's cutover week.\n\n## Main issues\n\n- [Reverse geocoding GA](issues/reverse-ga.md)\n- [Write the launch note](issues/launch-note.md)\n`,
+  },
+  30,
+);
+// (seed-demo.ts waits here for orbit's record summary and warms the Overview as ines, through the
+// gateway's /api/repos/orbit/record and /api/session; web's own reads take their place at the switch.)
+writeFileSync(
+  join(WORK, "seed.json"),
+  JSON.stringify(
+    {
+      human: human.name,
+      token: human.token,
+      reviews: byTopic,
+      issues: {
+        diacritics: i1.number,
+        ttl: i2.number,
+        docs: i3.number,
+        health: i4.number,
+        w3w: i5.number,
+        fixed: i6.number,
+      },
+      pulls: {
+        diacritics: pr.number,
+        gated: gated.number,
+        reported: reported.number,
+        satisfied: satisfied.number,
+        radius: radiusPr.number,
+        queued: must(queued[0], "a queued pull request"),
+        plan: plan2.number,
+      },
+      merged: { oid: merged.sha, method: "rebase" },
+    },
+    null,
+    2,
+  ),
+);
+console.log("SEEDED", human.name, human.token);
