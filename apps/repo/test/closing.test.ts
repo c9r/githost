@@ -550,7 +550,7 @@ describe("closes #n", () => {
           access,
           acting(OWNER, "admin"),
           IssuesSql.selectRow(access.context.sql, n) ?? fail(),
-          { state: "open" },
+          { state: "open", stateReason: null },
           T0 + 5,
         );
         return { ok: true, value: [last] };
