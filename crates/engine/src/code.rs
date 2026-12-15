@@ -875,55 +875,88 @@ fn workflows(g: &gix::Repository, o: &Value) -> Res<Value> {
     Ok(json!({"files": files, "truncated": truncated}))
 }
 
-/// One entry of a git/trees answer, before it's written.
-struct TreeEntry {
-    path: String,
-    mode: gix::objs::tree::EntryMode,
-    oid: ObjectId,
-    size: Option<u64>,
+/// Most bytes of entries a git/trees answer holds before it says `truncated` (GitHub's: 7 MB).
+pub(crate) const MAX_TREE_BYTES: usize = 7_000_000;
+
+/// One git/trees entry as GitHub writes it, `{path, mode, type, sha, size?, url?}`. Byte for byte
+/// what the gateway's `JSON.stringify` wrote before: the same key order, numbers and string escapes
+/// (serde_json's escapes match JSON.stringify's for valid UTF-8, which `to_str_lossy` guarantees).
+fn tree_entry_json(api: &str, path: &str, mode: gix::objs::tree::EntryMode, oid: &gix::oid, size: Option<u64>) -> Vec<u8> {
+    let mut b = Vec::with_capacity(160 + api.len() + path.len());
+    let s = |b: &mut Vec<u8>, v: &str| serde_json::to_writer(&mut *b, v).expect("string to a Vec");
+    b.extend_from_slice(br#"{"path":"#);
+    s(&mut b, path);
+    let kind = api::kind_str(mode);
+    write!(b, r#","mode":"{}","type":"{kind}","sha":"{oid}""#, api::mode_str(mode)).expect("write to a Vec");
+    match kind {
+        "blob" => {
+            write!(b, r#","size":{},"url":"#, size.unwrap_or(0)).expect("write to a Vec");
+            s(&mut b, &format!("{api}/git/blobs/{oid}"));
+        }
+        "tree" => {
+            b.extend_from_slice(br#","url":"#);
+            s(&mut b, &format!("{api}/git/trees/{oid}"));
+        }
+        _ => {}
+    }
+    b.push(b'}');
+    b
 }
 
-/// GitHub's git/trees body, written here so the gateway streams it through without parsing (a
-/// recursive tree at `MAX_TREE` is ~23 MB of JSON, which held in the Worker cost +34–99 MB).
-/// Byte for byte what the gateway's `JSON.stringify` wrote before: the same key order, numbers
-/// and string escapes (serde_json's escapes match JSON.stringify's for valid UTF-8, which
-/// `to_str_lossy` guarantees). `api` is the repository's v3 base URL, `…/api/v3/repos/{o}/{r}`.
-fn git_tree_json(api: &str, sha: &gix::oid, entries: &[TreeEntry], truncated: bool) -> Vec<u8> {
-    let mut b = Vec::with_capacity(64 + entries.len() * (160 + api.len()));
+/// GitHub's git/trees body for `tree`, written here so the gateway streams it through without
+/// parsing. At most `max_entries` entries and `max_bytes` of them (GitHub's 100,000 and 7 MB);
+/// past either it stops walking and says `truncated`, so neither the answer nor the work grows
+/// with the tree. `api` is the repository's v3 base URL, `…/api/v3/repos/{o}/{r}`.
+fn git_tree(g: &gix::Repository, tree: ObjectId, recursive: bool, api: &str, max_entries: usize, max_bytes: usize) -> Res<Vec<u8>> {
+    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut bytes = 0usize;
+    let mut truncated = false;
+    let mut stack = vec![(String::new(), tree)];
+    'walk: while let Some((dir, tid)) = stack.pop() {
+        let t = g.find_tree(tid)?;
+        for e in t.decode()?.entries.iter() {
+            if out.len() >= max_entries {
+                truncated = true;
+                break 'walk;
+            }
+            let n = e.filename.to_str_lossy();
+            let p = if dir.is_empty() { n.into_owned() } else { format!("{dir}/{n}") };
+            let size = if e.mode.is_blob() || e.mode.is_link() { g.find_header(e.oid).ok().map(|h| h.size()) } else { None };
+            let j = tree_entry_json(api, &p, e.mode, e.oid, size);
+            if bytes + j.len() + 1 > max_bytes {
+                truncated = true;
+                break 'walk;
+            }
+            bytes += j.len() + 1;
+            if recursive && e.mode.is_tree() {
+                stack.push((p.clone(), e.oid.to_owned()));
+            }
+            out.push((p, j));
+        }
+    }
+    if recursive {
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    let mut b = Vec::with_capacity(96 + api.len() + bytes);
     let s = |b: &mut Vec<u8>, v: &str| serde_json::to_writer(&mut *b, v).expect("string to a Vec");
     b.extend_from_slice(br#"{"sha":""#);
-    b.extend_from_slice(sha.to_string().as_bytes());
+    b.extend_from_slice(tree.to_string().as_bytes());
     b.extend_from_slice(br#"","url":"#);
-    s(&mut b, &format!("{api}/git/trees/{sha}"));
+    s(&mut b, &format!("{api}/git/trees/{tree}"));
     b.extend_from_slice(br#","tree":["#);
-    for (i, e) in entries.iter().enumerate() {
+    for (i, (_, j)) in out.iter().enumerate() {
         if i > 0 {
             b.push(b',');
         }
-        b.extend_from_slice(br#"{"path":"#);
-        s(&mut b, &e.path);
-        let kind = api::kind_str(e.mode);
-        write!(b, r#","mode":"{}","type":"{kind}","sha":"{}""#, api::mode_str(e.mode), e.oid).expect("write to a Vec");
-        match kind {
-            "blob" => {
-                write!(b, r#","size":{},"url":"#, e.size.unwrap_or(0)).expect("write to a Vec");
-                s(&mut b, &format!("{api}/git/blobs/{}", e.oid));
-            }
-            "tree" => {
-                b.extend_from_slice(br#","url":"#);
-                s(&mut b, &format!("{api}/git/trees/{}", e.oid));
-            }
-            _ => {}
-        }
-        b.push(b'}');
+        b.extend_from_slice(j);
     }
     write!(b, r#"],"truncated":{truncated}}}"#).expect("write to a Vec");
-    b
+    Ok(b)
 }
 
 /// Objects by id, for GitHub's git database API.
 /// `{oid, kind: "tree", recursive?, api}` → GitHub's git/trees body, `{sha, url, tree: [{path,
-/// mode, type, sha, size?, url?}], truncated}`, at most `MAX_TREE` entries, URLs under `api`
+/// mode, type, sha, size?, url?}], truncated}`, at most `MAX_TREE` entries and `MAX_TREE_BYTES`, URLs under `api`
 /// (a commit or tag id peels to its tree);
 /// `{oid, kind: "blob", encoding?: "base64"}` → the blob's bytes (base64 text with `encoding`), with
 /// `x-githost-oid` and `x-githost-size` (the decoded size), for the gateway to stream; 413 past
@@ -956,29 +989,7 @@ fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
             let Ok(tree) = obj.peel_to_tree() else { return Ok(api::not_found("tree")) };
             let recursive = o.get("recursive").and_then(Value::as_bool).unwrap_or(false);
             let api_base = o.get("api").and_then(Value::as_str).unwrap_or("");
-            let mut out: Vec<TreeEntry> = Vec::new();
-            let mut truncated = false;
-            let mut stack = vec![(String::new(), tree.id)];
-            'walk: while let Some((dir, tid)) = stack.pop() {
-                let t = g.find_tree(tid)?;
-                for e in t.decode()?.entries.iter() {
-                    let n = e.filename.to_str_lossy();
-                    let p = if dir.is_empty() { n.into_owned() } else { format!("{dir}/{n}") };
-                    if recursive && e.mode.is_tree() {
-                        stack.push((p.clone(), e.oid.to_owned()));
-                    }
-                    let size = if e.mode.is_blob() || e.mode.is_link() { g.find_header(e.oid).ok().map(|h| h.size()) } else { None };
-                    out.push(TreeEntry { path: p, mode: e.mode, oid: e.oid.to_owned(), size });
-                    if out.len() >= MAX_TREE {
-                        truncated = true;
-                        break 'walk;
-                    }
-                }
-            }
-            if recursive {
-                out.sort_by(|a, b| a.path.cmp(&b.path));
-            }
-            Ok(Out::JsonBytes(git_tree_json(api_base, &tree.id, &out, truncated)))
+            Ok(Out::JsonBytes(git_tree(g, tree.id, recursive, api_base, MAX_TREE, MAX_TREE_BYTES)?))
         }
         _ => Ok(Out::Json(400, json!({"error": "kind must be tree or blob"}))),
     }
@@ -1561,6 +1572,35 @@ mod tests {
         assert_eq!((v["entries"].as_array().unwrap().len(), &v["truncated"], &v["total"]), (4, &json!(true), &Value::Null));
         let Out::Json(200, v) = api::tree(&g, &json!({"commit": c.to_string(), "recursive": true})).unwrap() else { panic!() };
         assert_eq!((v["entries"].as_array().unwrap().len(), &v["truncated"], &v["total"]), (16, &json!(false), &json!(16)));
+    }
+
+    #[test]
+    fn git_trees_stop_at_their_entry_and_byte_caps() {
+        let r = crate::merge::tests::Repo::new("git-trees-caps");
+        for i in 0..12 {
+            r.write(&format!("big/f{i:02}.txt"), &format!("{i}\n"));
+        }
+        let c = r.commit("README.md", "# r\n", "twelve in a directory");
+        let g = r.open();
+        let tree = g.find_object(c).unwrap().peel_to_tree().unwrap().id;
+        let read = |entries: usize, bytes: usize| -> Value { serde_json::from_slice(&git_tree(&g, tree, true, "https://h/api/v3/repos/o/r", entries, bytes).unwrap()).unwrap() };
+        let count = |v: &Value| v["tree"].as_array().unwrap().len();
+        // Whole: the root's two entries and big's twelve, sorted, not truncated.
+        let whole = read(MAX_TREE, MAX_TREE_BYTES);
+        assert_eq!((count(&whole), &whole["truncated"]), (14, &json!(false)));
+        let paths: Vec<&str> = whole["tree"].as_array().unwrap().iter().map(|e| e["path"].as_str().unwrap()).collect();
+        assert!(paths.windows(2).all(|w| w[0] < w[1]), "recursive entries come sorted");
+        // Exactly at the entry cap is whole; one under it is truncated.
+        assert_eq!(read(14, MAX_TREE_BYTES)["truncated"], json!(false));
+        let v = read(13, MAX_TREE_BYTES);
+        assert_eq!((count(&v), &v["truncated"]), (13, &json!(true)));
+        // The byte cap: the entries written stay within it, and the answer says truncated.
+        let entries_bytes = |v: &Value| v["tree"].as_array().unwrap().iter().map(|e| serde_json::to_vec(e).unwrap().len() + 1).sum::<usize>();
+        let cap = entries_bytes(&whole) / 3;
+        let v = read(MAX_TREE, cap);
+        assert!(count(&v) > 0 && count(&v) < 14, "some entries, not all: {}", count(&v));
+        assert!(entries_bytes(&v) <= cap, "{} bytes of entries past a cap of {cap}", entries_bytes(&v));
+        assert_eq!(v["truncated"], json!(true));
     }
 
     #[test]
