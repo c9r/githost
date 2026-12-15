@@ -60,10 +60,10 @@ export const GAPS = {
   },
   "pull-queue": {
     missing:
-      "a pull's whole merge-queue entry on GET /pulls/:n (its state, who queued it, its group), and a queue place on /pulls' items",
+      "who queued a pull and its merge group, on GET /pulls/:n (its queue place and state are there)",
     meanwhile:
-      "a queued pull's merge box doesn't show its place, state or group, and /pulls rows don't say a pull is queued",
-    closes: "collab-port (the queue entry on PullVal)",
+      "a queued pull's own pages (its conversation's merge box and header) don't show it in the queue; the queue page and Pull requests do",
+    closes: "collab-port (the whole queue entry on PullVal)",
   },
   "recent-pushes": {
     missing:
@@ -140,7 +140,6 @@ export const GAPS = {
       "Apply suggestion is refused with a 422 that says it can't be done here yet",
     closes: "collab-port (a route that commits a suggestion onto the head)",
   },
-
   "pending-comments": {
     missing: "one comment of a pending review, by id, to edit or delete",
     meanwhile:
@@ -149,8 +148,7 @@ export const GAPS = {
       "collab-port (ids on PendingReviewVal's comments, and their edit and delete)",
   },
   "ci-log-download": {
-    missing:
-      'a run\'s logs as one ZIP (main\'s "Download all logs (ZIP)")',
+    missing: "a run's logs as one ZIP (main's \"Download all logs (ZIP)\")",
     meanwhile:
       "a run's page has no ZIP link; each job's page links its raw log",
     closes:

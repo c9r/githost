@@ -247,7 +247,9 @@ export function pullOf(p: Pulls.Stored, who: People): Pull {
     merge_method: p.merged?.method ?? null,
     conflicts: null,
     waiting_on: waitingOf(p.waitingOn, who),
-    merge_queue_entry: gap("pull-queue", null),
+    // A list row's place in its base's queue is the list item's own `queue` (the page reads it); a
+    // pull's own page sets its entry (readPull, pull/[n]).
+    merge_queue_entry: null,
   };
 }
 
@@ -644,7 +646,15 @@ export async function readPull(
     PullsClient.get(a, repoId, number),
   );
   const who = await people(s, pullIds(stored));
-  return { stored, pull: pullOf(stored, who), who };
+  // Who queued it and its group aren't on GET /pulls/:n (pull-queue).
+  return {
+    stored,
+    pull: {
+      ...pullOf(stored, who),
+      merge_queue_entry: gap("pull-queue", null),
+    },
+    who,
+  };
 }
 
 /** A commit as compare lists it, with the account its email names, as the pull pages draw it. */

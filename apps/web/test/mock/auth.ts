@@ -18,13 +18,15 @@ interface Env {
   readonly ACCOUNT: string;
   readonly RUNNER: string;
   readonly AGENTS: string;
+  readonly VERIFIED_AGENT: string;
   readonly TOKENS: string;
 }
 
 const json = (body: string): Response =>
   new Response(body, { headers: { "content-type": "application/json" } });
 
-/** An Account: POST /verify answers every session with the one fixture Verified; POST /sessions
+/** An Account: POST /verify answers every session with the one fixture Verified (builder-1's, as the
+ * agent); POST /sessions
  * opens a session for TOKEN and refuses any other. */
 export class AccountDomain {
   readonly env: Env;
@@ -36,8 +38,13 @@ export class AccountDomain {
   }
   async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
+    // builder-1's Account verifies as the agent; every other, as ada.
     if (request.method === "POST" && path === "/verify")
-      return json(this.env.VERIFIED);
+      return json(
+        this.name === `a${2 ** 40 + 1}`
+          ? this.env.VERIFIED_AGENT
+          : this.env.VERIFIED,
+      );
     const runners = await runnerRoutes(this, request.method, path, request);
     if (runners !== undefined) return runners;
     const tokens = await tokenRoutes(this, request.method, path, request);
