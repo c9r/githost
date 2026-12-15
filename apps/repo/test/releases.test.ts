@@ -594,10 +594,24 @@ describe("releases", () => {
     expect(r.key).toBe(
       "releases/" + String(repoId) + "/" + String(r.asset.assetId),
     );
-    // Uploading: not listed, and not readable by a stranger.
-    expect(release(await as(stub, OWNER, "GET", "/releases/1")).assets).toEqual(
-      [],
-    );
+    // Uploading: listed to a writer, as uploading (the release and the page), and neither listed
+    // to nor readable by a reader.
+    expect(
+      release(await as(stub, OWNER, "GET", "/releases/1")).assets.map(
+        (a) => a.state,
+      ),
+    ).toEqual(["uploading"]);
+    const page = (await as(stub, OWNER, "GET", "/releases")).body as {
+      readonly items: readonly Releases.Val[];
+    };
+    expect(page.items[0]?.assets.map((a) => a.name)).toEqual(["a.bin"]);
+    expect(
+      release(await as(stub, STRANGER, "GET", "/releases/1")).assets,
+    ).toEqual([]);
+    const strangers = (await as(stub, STRANGER, "GET", "/releases")).body as {
+      readonly items: readonly Releases.Val[];
+    };
+    expect(strangers.items[0]?.assets).toEqual([]);
     expect(
       (
         await as(

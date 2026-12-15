@@ -11,6 +11,8 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import type { Principal } from "@githost/lib/claims";
 import type * as Forks from "../src/forks/forks.ts";
 import * as ForksAdopt from "../src/forks/forks-adopt.ts";
@@ -1197,7 +1199,14 @@ describe("forks", () => {
             ? real
             : {
                 ...real,
-                forks: { ...real.forks, readers: async () => readers },
+                forks: {
+                  ...real.forks,
+                  // Who reads it, as given; the branch's tip, as the head answers it.
+                  readers: async (head, asked, branch) => {
+                    const a = await real.forks.readers(head, asked, branch);
+                    return a === "gone" ? a : { ...a, readers };
+                  },
+                },
               };
         instance.context = undefined;
         const context = instance.initContext();
@@ -1260,6 +1269,27 @@ describe("forks", () => {
       );
     });
     expect(await follow([])).toBe(pushed);
+
+    // A step for an older push, run after the branch moved past it (a retry, or out of order),
+    // moves nothing, though the author reads the head: main's syncForkPulls skipped it too.
+    await runInDurableObject(domain(parentId), async (instance: RepoDomain) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("no parent");
+      QueueSql.enqueue<ForksOps.FollowMessage>(
+        context.sql,
+        {
+          type: "forks/follow",
+          head: forkId,
+          ref: "feature",
+          before: pushed,
+          after: feature,
+          forced: true,
+          by: null,
+        },
+        { priority: Queue.PRIORITY_BACKGROUND },
+      );
+    });
+    expect(await follow(null)).toBe(pushed);
 
     // A head outside the network.
     const strangerId = await make("unrelated");

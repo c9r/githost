@@ -518,6 +518,41 @@ async function fakeSignInSettings(s: Sent): Promise<Answer> {
   return { status: 200, body: s.body };
 }
 
+/**
+ * auth's `POST /service/signin/accounts/:login/identities`: an administrator's; `nobody` is no
+ * person (404), subject `taken` another account's (409), subject `again` already theirs (200).
+ */
+async function fakeIdentityRestore(s: Sent): Promise<Answer> {
+  const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "admin" });
+  if (isAnswer(opened)) return opened;
+  const acting = opened.claims.kind === "service" ? opened.claims.acting : null;
+  if (acting?.kind !== "for" || !SITE_ADMINS.has(acting.id))
+    return { status: 403, body: { message: "Must be a site administrator" } };
+  if (s.path === "/service/signin/accounts/nobody/identities")
+    return {
+      status: 404,
+      body: { type: "not-found", message: "No person signs in here as nobody" },
+    };
+  const subject = field(s.body, "subject");
+  if (subject === "taken")
+    return {
+      status: 409,
+      body: {
+        type: "linked_other",
+        message: "That identity signs in as another account here",
+      },
+    };
+  const again = subject === "again";
+  return {
+    status: again ? 200 : 201,
+    body: {
+      provider: field(s.body, "provider"),
+      subject,
+      status: again ? "already" : "linked",
+    },
+  };
+}
+
 /** auth's `/service/site-admin`: S(api, admin) acting `for` the caller; 204 for a site administrator. */
 async function fakeSiteAdmin(s: Sent): Promise<Answer> {
   const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "admin" });
@@ -547,6 +582,11 @@ async function fakeAuth(
     return await fakeSignInSettings(s);
   if (s.method === "GET" && s.path === "/service/site-admin")
     return await fakeSiteAdmin(s);
+  if (
+    s.method === "POST" &&
+    /^\/service\/signin\/accounts\/[^/]+\/identities$/.test(s.path)
+  )
+    return await fakeIdentityRestore(s);
   if (s.method === "POST" && s.path === "/service/accounts") {
     const opened = await claimsOr(s, "auth", {
       iss: ["api"],
@@ -946,6 +986,12 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       },
     };
   }
+  // A running job's live part, on its dispatch's claims: counted and stored, 204.
+  if (
+    s.method === "POST" &&
+    /^\/ci\/\d+\/dispatches\/[^/]+\/jobs\/\d+\/log\/parts\/\d+$/.test(s.path)
+  )
+    return { status: 204, body: null };
   // A job's log, on its dispatch's claims as repo opens them: the job, its log stored.
   const log = /^\/ci\/(\d+)\/dispatches\/([^/]+)\/jobs\/(\d+)\/log$/.exec(
     s.path,
@@ -1358,6 +1404,15 @@ const RECORD_SUMMARY = {
 };
 
 /** The Repo's projects list: the root and one project below it, a page with more past it. */
+/** A check's answer as repo's GET /packs/check/:id gives it once the check has ended. */
+const CHECKED = {
+  objects: 7,
+  roots: 1,
+  missing_total: 1,
+  complete: true,
+  missing: [{ id: "9".repeat(40), root: "1".repeat(40), is_root: false }],
+};
+
 /** Reclaim's state as repo's GET /packs/reclaim answers it (Packs.ReclaimState). */
 const RECLAIM_STATE: ReclaimState = {
   packs: [
@@ -1448,6 +1503,13 @@ async function fakeRepo(
   // An administrator's read of reclaim's state: what repo's route answers.
   if (s.method === "GET" && s.path === "/packs/reclaim")
     return { status: 200, body: RECLAIM_STATE };
+  // An administrator's connectivity check: started, then read by id (`done` has ended).
+  if (s.method === "POST" && s.path === "/packs/check")
+    return { status: 202, body: { id: "c-1", running: true } };
+  if (s.method === "GET" && s.path === "/packs/check/c-1")
+    return { status: 202, body: { id: "c-1", running: true } };
+  if (s.method === "GET" && s.path === "/packs/check/done")
+    return { status: 200, body: { id: "done", ...CHECKED } };
   // An administrator's expiry: what repo's route answers, the cutoff echoed.
   if (s.method === "POST" && s.path === "/refs/kept/expire") {
     const before = field(s.body, "before");
@@ -1709,6 +1771,7 @@ function fakeCi(s: Sent): Answer | undefined {
         },
         log: "none",
         logExpiresAt: null,
+        logParts: 0,
         workflowName: null,
         runEvent: null,
         summaryBytes: null,
@@ -1716,6 +1779,88 @@ function fakeCi(s: Sent): Answer | undefined {
         updatedAt: 0,
       },
     };
+  // Suite 5 at commit a…a, by the person: one failing check of two.
+  const suite = {
+    repoId: 501,
+    suiteId: 5,
+    headOid: "a".repeat(40),
+    headBranch: "main",
+    creator,
+    runId: null,
+    status: "completed",
+    conclusion: "failure",
+    checks: 2,
+    createdAt: 1000,
+    updatedAt: 2000,
+  };
+  if (s.method === "GET" && s.path === "/ci/suites/5")
+    return { status: 200, body: suite };
+  if (
+    s.method === "GET" &&
+    /^\/ci\/commits\/[0-9a-f]{40}\/suites$/.test(s.path)
+  )
+    return {
+      status: 200,
+      body: s.path.includes("a".repeat(40)) ? [suite] : [],
+    };
+  // Job 7, running, its log live in three parts; any other id is a check run, not a job.
+  if (s.method === "GET" && /^\/ci\/jobs\/\d+$/.test(s.path))
+    return {
+      status: 200,
+      body: {
+        repoId: 501,
+        checkId: Number(s.path.slice("/ci/jobs/".length)),
+        version: "1",
+        kind: s.path === "/ci/jobs/7" ? "job" : "check",
+        runId: 8,
+        attempt: 1,
+        suiteId: 2,
+        key: "test",
+        needs: [],
+        headOid: "a".repeat(40),
+        headBranch: "main",
+        name: "test",
+        status: "in_progress",
+        conclusion: null,
+        steps: [],
+        startedAt: 1000,
+        completedAt: null,
+        creator,
+        detailsUrl: null,
+        externalId: null,
+        output: {
+          title: null,
+          summary: null,
+          text: null,
+          annotations: 0,
+          annotationsDropped: 0,
+        },
+        log: "live",
+        logExpiresAt: null,
+        logParts: 3,
+        workflowName: "CI",
+        runEvent: "push",
+        summaryBytes: null,
+        createdAt: 1000,
+        updatedAt: 1000,
+      },
+    };
+  if (s.method === "GET" && s.path.startsWith("/ci/jobs/7/log/live")) {
+    const after = Number(
+      new URL("https://repo" + s.path).searchParams.get("after") ?? "0",
+    );
+    return {
+      status: 200,
+      body: {
+        jobId: 7,
+        status: "in_progress",
+        complete: false,
+        parts: 3,
+        next: 3,
+        text: ["one\n", "two\n", "three\n"].slice(after).join(""),
+      },
+    };
+  }
   // A check run's annotations: check run 3 has one, past which it's the last page.
   if (s.method === "GET" && s.path.startsWith("/ci/checks/3/annotations"))
     return {
@@ -2440,6 +2585,7 @@ export {
   NEW_REPO_ID,
   REPO_VIEW,
   READER_ID,
+  CHECKED,
   RECLAIM_STATE,
   SCOUT_ID,
   TAKEN_AGENT,

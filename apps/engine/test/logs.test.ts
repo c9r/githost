@@ -15,7 +15,10 @@ import {
   LOG_SIZE_HEADER,
   logDeleteRoute,
   logGetRoute,
+  logPartsRoute,
   logRangeRoute,
+  LIVE_PAGE,
+  MAX_LOG_PART,
   MAX_LOG_DELETE,
   MAX_LOG_RANGE,
   type LogStore,
@@ -373,6 +376,72 @@ void describe("a run's logs ZIP", () => {
     );
     assert.equal(
       refusal(() => zipOf(verified([...LOGS, KEY]), { key: KEY, jobs })),
+      400,
+    );
+  });
+});
+
+void describe("a running job's live log parts", () => {
+  const part = (seq: number): string => `${KEY}/parts/${String(seq)}`;
+
+  void it("stores a part at its key, at most MAX_LOG_PART bytes, and reads a page of them in order", async () => {
+    const r2 = bucket();
+    const ctx = { packs: r2.packs, keys: issuer };
+    const put = async (key: string, text: string, bytes?: number) => {
+      const body = new TextEncoder().encode(text);
+      const scope = scopeOf(key);
+      return statusOf(
+        storeLog(
+          {
+            grant: await grant("log", scope, REPO),
+            scope,
+            key,
+            bytes: bytes ?? body.byteLength,
+          },
+          streamOf(body),
+          ctx,
+          sized,
+        ),
+      );
+    };
+    assert.equal(await put(part(0), "one\n"), 200);
+    assert.equal(await put(part(2), "three\n"), 200);
+    assert.equal(await put(part(1), "x", MAX_LOG_PART + 1), 400);
+    // Part 1 never landed: it reads as "", and the page goes on.
+    const keys = [part(0), part(1), part(2)];
+    const scope: GrantScope = { read: [REPO], keys, forget: [] };
+    const res = await logPartsRoute(
+      { grant: await grant("log", scope, null), scope, keys },
+      ctx,
+    );
+    assert.deepEqual(await res.json(), { texts: ["one\n", "", "three\n"] });
+  });
+
+  void it("refuses keys the grant doesn't name, in another order, past LIVE_PAGE, or not a part", async () => {
+    const ctx = { packs: bucket().packs, keys: issuer };
+    const read = async (scope: GrantScope, keys: unknown): Promise<number> =>
+      statusOf(
+        logPartsRoute(
+          { grant: await grant("log", scope, null), scope, keys },
+          ctx,
+        ),
+      );
+    const two = [part(0), part(1)];
+    const scope: GrantScope = { read: [REPO], keys: two, forget: [] };
+    assert.equal(await read(scope, [part(0), part(2)]), 403);
+    assert.equal(await read(scope, [part(1), part(0)]), 403);
+    const many = Array.from({ length: LIVE_PAGE + 1 }, (_, i) => part(i));
+    assert.equal(
+      await read({ read: [REPO], keys: many, forget: [] }, many),
+      400,
+    );
+    assert.equal(
+      await read({ read: [REPO], keys: [KEY], forget: [] }, [KEY]),
+      400,
+    );
+    const other = [`ci/r8/logs/42/parts/0`];
+    assert.equal(
+      await read({ read: [REPO], keys: other, forget: [] }, other),
       400,
     );
   });

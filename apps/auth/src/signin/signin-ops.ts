@@ -11,6 +11,7 @@ import {
 import { HttpError } from "@githost/lib/http-error";
 import { isUpgrading } from "../error-response.ts";
 import type * as Service from "../service/service.ts";
+import { PROVIDERS } from "./providers.ts";
 import * as SignInD1 from "./signin-d1.ts";
 
 /** A fresh instance lets nobody join until its administrator says otherwise (the claim aside). */
@@ -394,13 +395,24 @@ async function link(
   external: External,
   now: number,
 ): Promise<LinkRefusal | null> {
+  return await linkAs(reads, identityOf(external, accountId, now));
+}
+
+/**
+ * Link an identity as given, its times included: a signed-in person's (link), or a backup's
+ * restored by a site administrator. One subrequest.
+ */
+async function linkAs(
+  reads: Reads,
+  identity: SignInD1.IdentityVal,
+): Promise<LinkRefusal | null> {
   try {
     const [, inserted, [owner]] = await SignInD1.write(
       SignInD1.writer(reads),
-      SignInD1.linkIdentityQuery(identityOf(external, accountId, now)),
+      SignInD1.linkIdentityQuery(identity),
     );
     if (inserted.length > 0) return null;
-    return owner?.account_id === accountId ? "linked" : "linked_other";
+    return owner?.account_id === identity.accountId ? "linked" : "linked_other";
   } catch (error) {
     if (isUpgrading(error)) throw error;
     if (error instanceof Refused) return "linked_full";
@@ -472,6 +484,47 @@ function parseLinkBody(body: unknown): Service.SignInLinkBody {
   )
     throw invalid("hours: a whole number from 1 to " + String(MAX_LINK_HOURS));
   return { login, hours };
+}
+
+/** A backup's time: milliseconds since 1970, or undefined when absent. */
+function backupTime(v: unknown, what: string): number | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0)
+    throw invalid(what + ": milliseconds since 1970");
+  return v;
+}
+
+/** A string field within `max` characters, never empty. */
+function boundedText(v: unknown, what: string, max: number): string {
+  if (typeof v !== "string" || v === "" || v.length > max)
+    throw invalid(what + ": a string of at most " + String(max));
+  return v;
+}
+
+/** POST /service/signin/accounts/:login/identities' body (main's limits: api.ts, its identities route). */
+function parseIdentityRestoreBody(body: unknown): Service.IdentityRestoreBody {
+  if (typeof body !== "object" || body === null)
+    throw invalid("Expected an object");
+  const provider: unknown = Reflect.get(body, "provider");
+  const found = PROVIDERS.find((p) => p === provider);
+  if (found === undefined) throw invalid("provider: github, google or oidc");
+  const email: unknown = Reflect.get(body, "email");
+  let normalized: string | null = null;
+  if (email !== undefined && email !== null) {
+    normalized =
+      typeof email === "string" && email.length <= 254
+        ? (normalizeEmail(email) ?? null)
+        : null;
+    if (normalized === null) throw invalid("email: not an email address");
+  }
+  return {
+    provider: found,
+    issuer: boundedText(Reflect.get(body, "issuer"), "issuer", 500),
+    subject: boundedText(Reflect.get(body, "subject"), "subject", 255),
+    email: normalized,
+    createdAt: backupTime(Reflect.get(body, "createdAt"), "createdAt"),
+    lastUsedAt: backupTime(Reflect.get(body, "lastUsedAt"), "lastUsedAt"),
+  };
 }
 
 /** Issue a person's sign-in link, replacing any they had. One subrequest. */
@@ -611,6 +664,7 @@ export type { Admission, External, LinkRefusal, LinkUsed, Refusal, Settings };
 export {
   issueLink,
   liveLink,
+  parseIdentityRestoreBody,
   parseLinkBody,
   revokeLink,
   useLink,
@@ -622,6 +676,7 @@ export {
   invite,
   joinIdentity,
   link,
+  linkAs,
   lookup,
   normalizeEmail,
   parseInstanceName,

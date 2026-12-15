@@ -7,6 +7,13 @@
 // - `GET /api/admin/repos/{r}/reclaim` → 200 reclaim's state (Packs.ReclaimState): what the
 //   repository stores against what it holds, and what reclaim does next or why it does nothing.
 //   For measurements and operators, administrators only (repo takes api's `reclaim-state` seal).
+// - `GET /api/admin/repos/{r}/check[?id=]`: the read-only connectivity check, every object the
+//   repository's roots reach that no stored pack holds, named with the root it hangs from. Without
+//   `id` it starts one (202 `{id, running}`; 200 `{id: null, empty}` for a repository storing
+//   nothing; 409 while another pack job runs); with `id` it reads it (202 while it runs, then 200
+//   with the engine's answer or `{id, error}`). `id` is a check's (^[A-Za-z0-9-]{1,64}$, else 400).
+//   As the gateway's, a GET: what it starts writes nothing and runs one at a time. Repo takes api's
+//   `check` seal.
 // `{r}` is one segment, as the gateway's: `x` (the acceptance org's) or `owner/x` encoded.
 // Administrators only: a person on their own full credential whom auth says is one (siteAdmin);
 // repo takes api's `kept-expire` seal on that check's strength.
@@ -15,6 +22,7 @@
 import { reads, repoByName } from "@githost/directory/read";
 import { statusOf } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
+import { checkState, startCheck } from "@githost/repo/check-client";
 import { reclaimState } from "@githost/repo/reclaim-client";
 import { expireKept } from "@githost/repo/refs-client";
 import { ACCEPTANCE_OWNER } from "../acceptance/acceptance.ts";
@@ -70,7 +78,7 @@ async function repoNamed(
 async function adminAccess(
   call: AdminCall,
   who: Awaited<ReturnType<typeof siteAdmin>>,
-  purpose: "kept-expire" | "reclaim-state",
+  purpose: "kept-expire" | "reclaim-state" | "check",
 ): Promise<{ RepoDomain: AdminCall["env"]["RepoDomain"]; token: string }> {
   return {
     RepoDomain: call.env.RepoDomain,
@@ -136,4 +144,32 @@ async function getReclaimState(
   }
 }
 
-export { getReclaimState, postKeptExpire };
+/** A check's id, as the engine names its job (the gateway's ^[A-Za-z0-9-]{1,64}$). */
+const CHECK_ID = /^[A-Za-z0-9-]{1,64}$/;
+
+/**
+ * @route GET /api/admin/repos/:repo/check
+ */
+async function getCheck(call: AdminCall, repo: string): Promise<Response> {
+  const who = await siteAdmin(call);
+  const asked = new URL(call.request.url).searchParams.get("id");
+  if (asked !== null && !CHECK_ID.test(asked))
+    throw new HttpError({
+      status: 400,
+      type: "validation",
+      message: "id is a check's id",
+    });
+  const found = await repoNamed(call, repo);
+  try {
+    const access = await adminAccess(call, who, "check");
+    const out =
+      asked === null
+        ? await startCheck(access, found.id)
+        : await checkState(access, found.id, asked);
+    return Response.json(out, { status: "running" in out ? 202 : 200 });
+  } catch (error) {
+    return goneAsNotFound(error);
+  }
+}
+
+export { getCheck, getReclaimState, postKeptExpire };

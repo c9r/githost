@@ -8,6 +8,7 @@ import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import * as Acceptance from "./acceptance/acceptance.ts";
 import * as AcceptanceOps from "./acceptance/acceptance-ops.ts";
+import * as AdminAccounts from "./admin/admin-accounts.ts";
 import * as AdminGrants from "./admin/admin-grants.ts";
 import * as AdminPitr from "./admin/admin-pitr.ts";
 import * as AdminLists from "./admin/admin-lists.ts";
@@ -26,6 +27,7 @@ import { exportRoute, restoreRoute } from "./rest/export-ops.ts";
 import { importsRoute } from "./rest/imports-ops.ts";
 import * as WebhooksOps from "./rest/webhooks-ops.ts";
 import * as ReleasesOps from "./rest/releases-ops.ts";
+import * as PushHooksOps from "./rest/pushhooks-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as OrgPeopleOps from "./rest/org-people-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
@@ -201,6 +203,16 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
   )
     return get ? await AdminRepos.getReclaimState(call, repo) : notAllowed();
   if (
+    s.length === 3 &&
+    area === "repos" &&
+    repo !== undefined &&
+    kept === "check"
+  )
+    // A GET only: it may start a check, which a HEAD mustn't.
+    return routing.request.method === "GET"
+      ? await AdminRepos.getCheck(call, repo)
+      : notAllowed();
+  if (
     s.length === 4 &&
     area === "repos" &&
     repo !== undefined &&
@@ -220,6 +232,17 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
   )
     return routing.request.method === "PUT"
       ? await OrgPeopleOps.putRestoredMember(call, org, member)
+      : notAllowed();
+  // An account by login (backup.ts's restore of its pieces).
+  const [, account, piece] = s;
+  if (
+    s.length === 3 &&
+    area === "accounts" &&
+    account !== undefined &&
+    piece === "identities"
+  )
+    return routing.request.method === "POST"
+      ? await AdminAccounts.postAccountIdentity(call, account)
       : notAllowed();
   // The repository as one segment (`owner%2Fname`, as backup.ts sends it).
   const [, full, grants, login] = s;
@@ -394,6 +417,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await get(() => ReposOps.getActivity(call, b, c));
     if (tail.length === 1 && tail[0] === "events")
       return await get(() => ReposOps.getEvents(call, b, c));
+    if (tail.length === 1 && tail[0] === "push-hooks")
+      return await get(() => PushHooksOps.getPushHooks(call, b, c));
     if (tail.length === 1 && tail[0] === "files")
       return routing.request.method === "POST"
         ? await ContentsOps.postFiles(call, b, c)
@@ -462,6 +487,24 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       const ref = tail.slice(1, -1).join("/");
       return await get(() => CiOps.getCheckRuns(call, b, c, ref));
     }
+    // Check suites: one by id, or a commit's (…/commits/:sha/check-suites, before the commit read below).
+    if (
+      tail.length === 2 &&
+      tail[0] === "check-suites" &&
+      tail[1] !== undefined
+    ) {
+      const suiteId = tail[1];
+      return await get(() => CiOps.getCheckSuite(call, b, c, suiteId));
+    }
+    if (
+      tail.length === 3 &&
+      tail[0] === "commits" &&
+      tail[1] !== undefined &&
+      tail[2] === "check-suites"
+    ) {
+      const sha = tail[1];
+      return await get(() => CiOps.getCommitCheckSuites(call, b, c, sha));
+    }
     // A ref may hold slashes (a branch `feature/x`): the rest of the path is the ref.
     if (
       tail.length >= 2 &&
@@ -526,6 +569,21 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     ) {
       const jobId = tail[2];
       return await get(() => CiOps.getJobLogs(call, b, c, jobId));
+    }
+    // A job, and its live log as it's written: …/actions/jobs/:id[/logs/live].
+    if (
+      (tail.length === 3 || tail.length === 5) &&
+      tail[0] === "actions" &&
+      tail[1] === "jobs" &&
+      tail[2] !== undefined &&
+      (tail.length === 3 || (tail[3] === "logs" && tail[4] === "live"))
+    ) {
+      const jobId = tail[2];
+      return await get(() =>
+        tail.length === 3
+          ? CiOps.getJob(call, b, c, jobId)
+          : CiOps.getJobLogsLive(call, b, c, jobId),
+      );
     }
     // A run's logs, its latest attempt's or one attempt's: …/runs/:id[/attempts/:n]/logs.
     if (
@@ -840,6 +898,16 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
     return await restoreRoute(call, full[0] ?? "", full[1] ?? "", s.slice(2));
   if (owner !== undefined && name !== undefined && area === "restore")
     return await restoreRoute(call, owner, name, s.slice(3));
+  // A board's columns, as main served them: /board/columns, and its older /record/board/columns.
+  const at = area === "record" ? 4 : 3;
+  if (
+    owner !== undefined &&
+    name !== undefined &&
+    (area === "board" || (area === "record" && s[3] === "board")) &&
+    s[at] === "columns" &&
+    s.length <= at + 2
+  )
+    return await RecordOps.columns(call, owner, name, s[at + 1]);
   if (
     s.length === 3 &&
     owner !== undefined &&
@@ -899,7 +967,21 @@ async function routeOrgs(routing: ApiRouting): Promise<Response> {
 async function routeRunner(routing: ApiRouting): Promise<Response> {
   const s = segmentsOf(routing.path);
   if (s === undefined) return notFound();
-  const [ci, dispatches, id, jobs, jobId, log] = s;
+  const [ci, dispatches, id, jobs, jobId, log, parts, seq] = s;
+  if (
+    s.length === 8 &&
+    ci === "ci" &&
+    dispatches === "dispatches" &&
+    id !== undefined &&
+    jobs === "jobs" &&
+    jobId !== undefined &&
+    log === "log" &&
+    parts === "parts" &&
+    seq !== undefined
+  )
+    return routing.request.method === "POST"
+      ? await RunnerOps.postLogPart(routing, id, jobId, seq)
+      : notAllowed();
   if (
     s.length === 6 &&
     ci === "ci" &&

@@ -24,7 +24,6 @@ import type { DurableObjectState } from "@cloudflare/workers-types";
 import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import {
-  checkGrantVersion,
   getAuthClaims,
   importIssuerKeys,
   type OpenedClaims,
@@ -288,9 +287,9 @@ class RunnerQueueDomain extends DurableObject<Env> {
   }
 
   /**
-   * The owner, or 404: the person on the row; an owner of the org on the row (one read of its
-   * Tenant); or an agent the owner owns, whose seal's grant version is current at its home (one
-   * read, 401 grant-stale when older).
+   * The owner, or 404: the person on the row, or an owner of the org on the row (one read of its
+   * Tenant). Never an agent, even its owner's: a runner runs its owner's agents' sessions, so only
+   * the person registers, sizes or revokes it, as auth's runner routes hold (and main's did).
    */
   async requireOwner(
     opened: OpenedClaims | undefined,
@@ -307,9 +306,6 @@ class RunnerQueueDomain extends DurableObject<Env> {
           : (await ports.orgOwners(ownerId, [c.id])).includes(c.id)
       )
         return;
-    } else if (c?.kind === "agent" && c.owner === ownerId) {
-      checkGrantVersion(c, await ports.grantVersion(c.id, c.owner));
-      return;
     }
     notFound();
   }

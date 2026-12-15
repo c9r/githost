@@ -24,6 +24,7 @@
     "./pull-code": "./src/pull-code.ts",
     "./archived": "./src/archived.ts",
     "./provenance": "./src/provenance.ts",
+    "./pushhooks": "./src/pushhooks.ts",
     "./invitations": "./src/invitations.ts",
     "./commits": "./src/commits.ts",
     "./contents": "./src/contents.ts",

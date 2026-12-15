@@ -82,7 +82,7 @@ const SERVICE_ROUTES: readonly Route[] = [
     accepts: [packs],
     subrequests: 1,
     summary:
-      "One R2 put of a framed CI job log of at most MAX_LOG bytes, at the one key its log grant names.",
+      "One R2 put of a framed CI job log of at most MAX_LOG bytes (a live part, `…/parts/<seq>`, at most MAX_LOG_PART), at the one key its log grant names.",
   },
   {
     aspect: "logs",
@@ -105,11 +105,20 @@ const SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "logs",
     method: "POST",
+    path: "/logs/parts",
+    accepts: [packs],
+    subrequests: 6,
+    summary:
+      'A running job\'s live log parts, one R2 get each: 1 to LIVE_PAGE (6) part keys (`ci/<repo>/logs/<job>/parts/<seq>`), exactly those its log grant names. {texts}, "" for a part not stored.',
+  },
+  {
+    aspect: "logs",
+    method: "POST",
     path: "/logs/delete",
     accepts: [packs],
     subrequests: 1,
     summary:
-      "One batched R2 delete of at most MAX_LOG_DELETE (1000) expired CI logs and logs ZIPs, exactly the keys its log grant names (repo's ci/prune).",
+      "One batched R2 delete of at most MAX_LOG_DELETE (1000) CI logs, live log parts and logs ZIPs, exactly the keys its log grant names (repo's ci/prune).",
   },
 ];
 

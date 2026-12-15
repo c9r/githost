@@ -342,6 +342,26 @@ const acceptanceAgentBadName = {
   match: ["type"],
 } satisfies Fixture<Service.AcceptanceAgentBody, null>;
 
+const identityRestore = {
+  name: "an administrator restores a person's identity from a backup",
+  method: "POST",
+  route: "/service/signin/accounts/:login/identities",
+  path: "/service/signin/accounts/Mona/identities",
+  account: null,
+  caller: { kind: "service", iss: "api", purpose: "admin", for: "admin" },
+  body: {
+    provider: "github",
+    issuer: "https://github.com",
+    subject: "583231",
+    email: "mona@example.com",
+    createdAt: 1000,
+    lastUsedAt: 2000,
+  },
+  status: 201,
+  answer: { provider: "github", subject: "583231", status: "linked" },
+  match: ["provider", "subject", "status"],
+} satisfies Fixture<Service.IdentityRestoreBody, Service.IdentityRestored>;
+
 const SERVICE_FIXTURES = {
   acceptanceAgent,
   acceptanceAgentBadName,
@@ -357,6 +377,7 @@ const SERVICE_FIXTURES = {
   siteAdmin,
   siteAdminRefused,
   identities,
+  identityRestore,
   unlinkLast,
   createOrg,
   createTaken,

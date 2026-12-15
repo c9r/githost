@@ -7,6 +7,7 @@ import { registerAccount } from "@githost/auth/service-client";
 import { HttpError } from "@githost/lib/http-error";
 import * as Tenant from "@githost/repo/tenant";
 import type { BaseRole } from "../orgs";
+import { refusedName } from "./org-name";
 import type { Services } from "../services/request";
 
 /** What the form asks for: the login, an optional display name, and the base role. */
@@ -52,10 +53,7 @@ export async function createOrganization(
         badName: true,
       };
     if (error.status === 422)
-      return {
-        formError: `${b.login} can't be an organization's name: ${error.message}.`,
-        badName: true,
-      };
+      return { formError: refusedName(b.login, error.message), badName: true };
     return {
       formError: `That wasn't allowed: ${error.message}.`,
       badName: false,

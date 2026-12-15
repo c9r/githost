@@ -974,10 +974,14 @@ export function pullFileOf(f: DiffFile): PullFile {
   return {
     filename: f.path,
     status: f.status === "deleted" ? "removed" : f.status,
-    additions: f.additions,
-    deletions: f.deletions,
-    changes: f.additions + f.deletions,
+    // Unread under the diff budget (a side past 4 MiB): 0, as main's v3 answered it.
+    additions: f.additions ?? 0,
+    deletions: f.deletions ?? 0,
+    changes: (f.additions ?? 0) + (f.deletions ?? 0),
     ...(f.patch === null ? {} : { patch: f.patch }),
+    ...(f.omitted === undefined || f.omitted === null
+      ? {}
+      : { omitted: f.omitted }),
     ...(f.oldPath === null || f.oldPath === f.path
       ? {}
       : { previous_filename: f.oldPath }),

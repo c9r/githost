@@ -30,7 +30,6 @@ interface Fakes {
   readonly sent: RunnerQueue.SessionMovedMessage[];
   readonly reads: string[];
   failSends: boolean;
-  grantVersions: Map<number, number>;
   orgOwners: Map<number, readonly number[]>;
 }
 
@@ -39,7 +38,6 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     sent: [],
     reads: [],
     failSends: false,
-    grantVersions: new Map(),
     orgOwners: new Map(),
   };
   return {
@@ -54,10 +52,6 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
       async sendMoves(messages) {
         if (f.failSends) throw new Error("queue unavailable");
         f.sent.push(...messages);
-      },
-      async grantVersion(agentId, homeId) {
-        f.reads.push("grant " + String(agentId) + "@" + String(homeId));
-        return f.grantVersions.get(agentId) ?? 0;
       },
       async orgOwners(orgId, ids) {
         f.reads.push("owners " + String(orgId));
@@ -676,7 +670,7 @@ describe("who may call", () => {
     expect(view.status).toBe(200);
   });
 
-  it("lets the owner, an owner of the owning org, and the owner's agent with a current grant in", async () => {
+  it("lets the owner and an owner of the owning org in, and never an agent", async () => {
     const f = await fresh(RN1);
     const stranger = await call(
       RN1,
@@ -706,24 +700,18 @@ describe("who may call", () => {
       "owners " + String(A.org),
       "owners " + String(A.org),
     ]);
-    f.grantVersions.set(A.orgAgent, 2);
-    const stale = await call(
-      RN1,
-      "PUT",
-      "/capacity",
-      agentClaims(A.orgAgent, A.org, 1),
-      { capacity: 2 },
-    );
-    expect(stale.status).toBe(401);
-    expect(await stale.json()).toMatchObject({ type: "grant-stale" });
-    const current = await call(
-      RN1,
-      "PUT",
-      "/capacity",
-      agentClaims(A.orgAgent, A.org, 2),
-      { capacity: 2 },
-    );
-    expect(current.status).toBe(200);
+    // The org's own agent, and a person's agent: neither sizes, revokes or stops through it.
+    for (const path of ["/capacity", "/revoke", "/jobs"]) {
+      const agent = await call(
+        RN1,
+        path === "/capacity" ? "PUT" : "POST",
+        path,
+        agentClaims(A.orgAgent, A.org, 1),
+        path === "/capacity" ? { capacity: 2 } : start("a-9", 902, "org"),
+      );
+      expect(agent.status).toBe(404);
+    }
+    expect(f.reads).toHaveLength(2);
     const elsewhere = await call(
       RN1,
       "PUT",
