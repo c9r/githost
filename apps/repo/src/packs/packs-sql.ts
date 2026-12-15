@@ -341,6 +341,49 @@ function setPurgeCursor(sql: SqlStorage, cursor: string): void {
   );
 }
 
+/** A networked purge has deleted what its own prefix holds; what it borrowed comes next. */
+function markOwnPurged(sql: SqlStorage): void {
+  sql.exec(
+    "INSERT OR REPLACE INTO pack_work (name, due_at, cursor) VALUES ('purge-own', NULL, 'done')",
+  );
+}
+
+function selectOwnPurged(sql: SqlStorage): boolean {
+  return (
+    sql.exec("SELECT 1 FROM pack_work WHERE name = 'purge-own'").toArray()
+      .length > 0
+  );
+}
+
+/**
+ * The listed packs outside `prefix` (borrowed from others in the network), all under the first
+ * such prefix by key, at most `limit`: one owner's at a time, so one delete covers them.
+ */
+function selectBorrowed(
+  sql: SqlStorage,
+  prefix: string,
+  limit: number,
+): string[] {
+  const [first] = sql
+    .exec<{ key: string }>(
+      "SELECT key FROM packs WHERE substr(key, 1, ?) <> ? ORDER BY key LIMIT 1",
+      prefix.length,
+      prefix,
+    )
+    .toArray();
+  if (first === undefined) return [];
+  const owner = first.key.slice(0, first.key.indexOf("/") + 1);
+  return sql
+    .exec<{ key: string }>(
+      "SELECT key FROM packs WHERE substr(key, 1, ?) = ? ORDER BY key LIMIT ?",
+      owner.length,
+      owner,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.key);
+}
+
 /** A purge's objects are all deleted. */
 function markPurged(sql: SqlStorage): void {
   sql.exec(
@@ -720,7 +763,10 @@ export {
   selectForget,
   dropForgotten,
   selectPurged,
+  markOwnPurged,
   markPurged,
+  selectBorrowed,
+  selectOwnPurged,
   selectPurgeCursor,
   setPurgeCursor,
   deletePack,

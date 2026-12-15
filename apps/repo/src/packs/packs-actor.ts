@@ -189,14 +189,13 @@ async function purgeStep(
   if (now < after) return after - now;
   const repo = storageKey(context.entity.repoId);
   const networkId = ForksSql.selectNetwork(context.sql);
+  if (networkId !== undefined && PacksSql.selectOwnPurged(context.sql))
+    return releaseBorrowedStep(context, networkId, repo);
   const page = await context.ports.engine.listPacks(
     repo,
     networkId === undefined ? null : PacksSql.selectPurgeCursor(context.sql),
   );
-  if (page.objects.length === 0) {
-    PacksSql.markPurged(context.sql);
-    return "done";
-  }
+  if (page.objects.length === 0) return ownDone(context, networkId, repo);
   const keys = page.objects.map((o) => o.key);
   const deletable =
     networkId === undefined
@@ -209,11 +208,58 @@ async function purgeStep(
   if (deletable.length > 0)
     await context.ports.engine.deletePacks(repo, deletable);
   if (networkId === undefined) return 0;
-  if (page.cursor === null) {
+  if (page.cursor === null) return ownDone(context, networkId, repo);
+  PacksSql.setPurgeCursor(context.sql, page.cursor);
+  return 0;
+}
+
+/** The own prefix is done: a purge that borrowed goes on to release what it did; any other is done. */
+function ownDone(
+  context: Repo.Context,
+  networkId: number | undefined,
+  repo: string,
+): number | "done" {
+  if (
+    networkId === undefined ||
+    PacksSql.selectBorrowed(context.sql, repo + "/", 1).length === 0
+  ) {
     PacksSql.markPurged(context.sql);
     return "done";
   }
-  PacksSql.setPurgeCursor(context.sql, page.cursor);
+  PacksSql.markOwnPurged(context.sql);
+  return 0;
+}
+
+/**
+ * A networked purge's second part: the keys it borrowed, one owner's ≤ 1,000 a step, released to
+ * the ledger (1); what that leaves no one holding (orphans their owner released first) is deleted
+ * under its owner's prefix (≤1), and the keys leave the list. 2 subrequests.
+ */
+async function releaseBorrowedStep(
+  context: Repo.Context,
+  networkId: number,
+  repo: string,
+): Promise<number | "done"> {
+  const keys = PacksSql.selectBorrowed(context.sql, repo + "/", 1000);
+  if (keys.length === 0) {
+    PacksSql.markPurged(context.sql);
+    return "done";
+  }
+  const deletable = await context.ports.forks.release(
+    networkId,
+    context.entity.repoId,
+    keys,
+  );
+  if (deletable.length > 0) {
+    const first = deletable[0] ?? "";
+    await context.ports.engine.deletePacks(
+      first.slice(0, first.indexOf("/")),
+      deletable,
+    );
+  }
+  context.storage.transactionSync(() => {
+    for (const key of keys) PacksSql.deletePack(context.sql, key);
+  });
   return 0;
 }
 
