@@ -14,10 +14,6 @@
 // routes is missing until its route is ported, or declined with its owner's reason.
 import type { Area, Row } from "./parity.ts";
 
-/** A route the system doesn't serve: each of its checks is missing until it's ported or declined. */
-const UNPORTED =
-  "the system has no such route (apps/api/src/service.ts routeApi answers 404)";
-
 const ADMIN: readonly Row[] = [
   // ---- who is an administrator, on every /api/admin route ----
   {
@@ -499,10 +495,6 @@ function e(
     ...(finding !== undefined ? { finding } : {}),
   };
 }
-
-/** The engine crate on main carries fixes the system's copy, forked at ed2477a28, never took. */
-const UNCARRIED =
-  "main's engine crate has it and the system's copy doesn't (forked before it landed)";
 
 /**
  * The engine, packs and storage, from main's /internal routes and engine calls inward. Push and
