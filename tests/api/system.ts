@@ -138,7 +138,7 @@ export async function startSystem(o: {
         const link = await send(
           "POST",
           "/api/admin/signin/links",
-          admin.token,
+          admin.session,
           {
             login,
           },
