@@ -488,7 +488,8 @@ export async function accountsPage(
  * Every owned agent by `owner/name` (its owner's login, then its name, in any case), after `after`
  * (exclusive: a key `next` gave, `<owner login lowered>/<name lowered>`, or "" for the first): the
  * administrators' list of agents. One query: the owners in login order, each one's agents by its
- * (owner_id, name_lc) index. Retired agents are listed, with when.
+ * (owner_id, name_lc) index. Retired agents are left out, as Settings › Agents leaves them: their
+ * rows stay only so history still names them.
  */
 export function agentsPageQuery(
   after: string,
@@ -503,7 +504,7 @@ export function agentsPageQuery(
       "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at " +
       "FROM accounts a JOIN agents g ON g.owner_id = a.id " +
       // A range on login_lc (its index walks the owners in order), then past the key's name.
-      "WHERE a.login_lc >= ? AND (a.login_lc > ? OR g.name_lc > ?) " +
+      "WHERE a.login_lc >= ? AND (a.login_lc > ? OR g.name_lc > ?) AND g.retired_at IS NULL " +
       "ORDER BY a.login_lc, g.name_lc LIMIT ?",
     params: [owner, owner, name, Math.min(limit, MAX_LOOKUP) + 1],
   };

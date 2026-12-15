@@ -150,7 +150,7 @@ void describe("the directory's reads", () => {
     );
   });
 
-  void it("lists every agent by owner/name, a page at a time, retired ones too", async () => {
+  void it("lists every live agent by owner/name, a page at a time", async () => {
     const { d1, r } = fresh();
     seed(d1);
     d1.db.exec(
@@ -166,20 +166,17 @@ void describe("the directory's reads", () => {
       if (page.next === undefined) break;
       after = page.next;
     }
-    assert.deepEqual(seen, [
-      "acme/ci",
-      "bob/zed",
-      "Octo/builder",
-      "Octo/Scout",
-    ]);
+    // Octo's builder is retired: history names it, the list doesn't.
+    assert.deepEqual(seen, ["acme/ci", "bob/zed", "Octo/Scout"]);
     const all = await agentsPage(r, "", 10);
     assert.equal(all.next, undefined);
-    const builder = all.items.find((a) => a.name === "builder");
-    assert.equal(builder?.retiredAt, 50);
-    assert.equal(builder.ownerType, "User");
     assert.deepEqual(
-      all.items.map((a) => a.ownerType),
-      ["Organization", "User", "User", "User"],
+      all.items.map((a) => [a.login, a.ownerType, a.retiredAt]),
+      [
+        ["acme/ci", "Organization", undefined],
+        ["bob/zed", "User", undefined],
+        ["Octo/Scout", "User", undefined],
+      ],
     );
     // A key past an owner's last agent goes on to the next owner.
     assert.deepEqual(
