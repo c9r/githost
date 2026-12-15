@@ -24,6 +24,32 @@ interface Case {
   run(): Promise<FakeWorld>;
 }
 
+/** Each principal route, a path that reaches it, and its body: each reaches its bound. */
+const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
+  ["/api/v3/admin/users", "/api/v3/admin/users", { login: "octo" }],
+  [
+    "/api/v3/admin/organizations",
+    "/api/v3/admin/organizations",
+    { login: "acme" },
+  ],
+  ["/api/v3/user/agents", "/api/v3/user/agents", { name: "scout" }],
+  [
+    "/api/v3/orgs/:org/agents",
+    "/api/v3/orgs/acceptance/agents",
+    { name: "builder" },
+  ],
+  [
+    "/api/v3/agents/:owner/:name/revoke",
+    "/api/v3/agents/acceptance/w/revoke",
+    undefined,
+  ],
+  [
+    "/api/v3/agents/:owner/:name/restore",
+    "/api/v3/agents/acceptance/w/restore",
+    undefined,
+  ],
+];
+
 /** Each REST route, and a path that reaches it. */
 const REST_PATHS: readonly (readonly [string, string])[] = [
   ["/api/v3/users/:username", "/api/v3/users/mona"],
@@ -125,6 +151,21 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...PRINCIPAL_CALLS.map(([route, path, body]): Case => ({
+    method: "POST",
+    route,
+    name: "a person's call",
+    // The caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", path, {
+        auth: "Bearer " + w.accounts.person.token,
+        body,
+      });
+      return w;
+    },
+  })),
   ...REST_PATHS.map(([route, path]): Case => ({
     method: "GET",
     route,
