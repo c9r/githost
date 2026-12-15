@@ -930,6 +930,105 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/workflows",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's workflows list, {total_count, workflows}: the repository (1), the Repo's GET /ci/workflows (actions:read) (1) (rest listWorkflows). Cursor pages, at most 100.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/workflows/:workflow_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One workflow, by id or file name (ci.yml): the repository (1), the Repo's workflow or its workflows to find the file (actions:read) (1) (rest getWorkflow).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/workflows/:workflow_id/runs",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "A workflow's runs, as the runs list: the repository (1), an actor's login (1), the workflow by file name (1), the Repo's page (1), the people's names (1) (rest listRuns).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/runs",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "GitHub's workflow runs, newest first, {total_count, workflow_runs}, filtered by actor, branch, event, status (or conclusion) and head_sha: the repository (1), an actor's login (1), the Repo's GET /ci/runs (actions:read) (1), the people's names (1) (rest listRuns). Cursor pages, at most 100.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/runs/:run_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "One workflow run, its latest attempt: the repository (1), the Repo's GET /ci/runs/:id (actions:read) (1), the people's names (1) (rest getRun).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/runs/:run_id/jobs",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The latest attempt's jobs, {total_count, jobs} (filter=latest only, else 422): the repository (1), the Repo's page (actions:read) (1) (rest listRunJobs).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/runs/:run_id/attempts/:attempt_number/jobs",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One attempt's jobs, {total_count, jobs}: the repository (1), the Repo's page (actions:read) (1) (rest listRunJobs).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/actions/runs/:run_id/rerun",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Re-run every job as a new attempt (actions:write): the repository (1), the Repo's rerun, which dispatches it (1) (rest rerunRun). 201 {}.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/actions/runs/:run_id/rerun-failed-jobs",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Re-run the failed, cancelled and timed-out jobs and those that need them (actions:write; 422 when none failed): the repository (1), the Repo's (1) (rest rerunRun). 201 {}.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/actions/runs/:run_id/cancel",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Cancel a run (actions:write; 409 when finished): the runner stops at its next report. The repository (1), the Repo's (1) (rest cancelRun). 202 {}.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/actions/runs/:run_id/approve",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Approve a fork's run waiting for approval (actions:write; never the pull's author's side): the repository (1), the Repo's (1) (rest approveRun). 201 {}.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/actions/jobs/:job_id",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,

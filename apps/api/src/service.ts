@@ -770,6 +770,58 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       const jobId = tail[2];
       return await get(() => CiOps.getJobLogs(call, b, c, jobId));
     }
+    // Workflows and runs: …/actions/workflows[/:id[/runs]], …/actions/runs[/:id[/jobs |
+    // /attempts/:n/jobs | /rerun | /rerun-failed-jobs | /cancel | /approve]].
+    if (
+      tail[0] === "actions" &&
+      (tail[1] === "workflows" || tail[1] === "runs")
+    ) {
+      const method = routing.request.method;
+      const [, area, id, more, n, last] = tail;
+      if (area === "workflows" && tail.length === 2)
+        return await get(() => CiOps.listWorkflows(call, b, c));
+      if (area === "workflows" && tail.length === 3 && id !== undefined)
+        return await get(() => CiOps.getWorkflow(call, b, c, id));
+      if (
+        area === "workflows" &&
+        tail.length === 4 &&
+        id !== undefined &&
+        more === "runs"
+      )
+        return await get(() => CiOps.listRuns(call, b, c, id));
+      if (area === "runs" && tail.length === 2)
+        return await get(() => CiOps.listRuns(call, b, c, undefined));
+      if (area === "runs" && tail.length === 3 && id !== undefined)
+        return await get(() => CiOps.getRun(call, b, c, id));
+      if (
+        area === "runs" &&
+        tail.length === 4 &&
+        id !== undefined &&
+        more === "jobs"
+      )
+        return await get(() => CiOps.listRunJobs(call, b, c, id, undefined));
+      if (
+        area === "runs" &&
+        tail.length === 6 &&
+        id !== undefined &&
+        more === "attempts" &&
+        n !== undefined &&
+        last === "jobs"
+      )
+        return await get(() => CiOps.listRunJobs(call, b, c, id, n));
+      if (
+        area === "runs" &&
+        tail.length === 4 &&
+        id !== undefined &&
+        (more === "rerun" ||
+          more === "rerun-failed-jobs" ||
+          more === "cancel" ||
+          more === "approve")
+      )
+        return method === "POST"
+          ? await CiOps.postRunAction(call, b, c, id, more)
+          : notAllowed();
+    }
     // Artifacts: …/actions/artifacts[/:id[/:format]] and …/actions/runs/:id/artifacts.
     if (
       tail[0] === "actions" &&
