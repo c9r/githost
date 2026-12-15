@@ -7,6 +7,7 @@ import { MAX_JOIN } from "../provenance/store";
 import { parseRepo, repoHtmlUrl } from "../accounts/names";
 import { type Env, json, publicOrigin, type repoStub } from "../env";
 import { commitPeople } from "../pulls/people";
+import { REF_SORT, type RefRow } from "../repo";
 import { type ArchiveFormat, archiveResponse } from "./archive";
 import {
   codeEngine,
@@ -478,32 +479,36 @@ async function route(
   }
 
   if (a === "branches" && b === undefined) {
-    // A page of branches (the default first, then the most recently committed) with ahead/behind
-    // against the default, the tip's author, protection, and the open pull request from each:
-    // Repo state 1, engine 1, Repo pulls 1 (the 100 most recently updated open pull requests),
-    // D1 1 for the tip authors' accounts (none when no email is a noreply address).
-    const s = await c.state();
+    // A page of branches (the default first, then the most recently committed; by name past
+    // REF_SORT branches) with ahead/behind against the default, the tip's author, protection, and
+    // the open pull request from each: Repo state 1, Repo refs 1 or 2 (tips), engine 1, Repo
+    // pulls 1 (the 100 most recently updated open pull requests), D1 1 for the tip authors'
+    // accounts (none when no email is a noreply address).
+    const s = await c.state([null]);
     const perPage = intParam(q.get("per_page"), 30, 100);
     const page = intParam(q.get("page"), 1, 100_000);
-    const heads = s.refs.filter((r) => r.name.startsWith("refs/heads/"));
+    const t = await tips(c.stub, "refs/heads/", page, perPage);
     const base =
       s.head !== null
         ? (s.refs.find((r) => r.name === s.head)?.oid ?? null)
         : null;
-    const out = await codeJson<{
-      total: number;
-      branches: { name: string; author: { email: string } }[];
-    }>(env, key, "branches", s.packs, {
-      base,
-      default: s.head ?? null,
-      tips: heads.map((r) => [r.name, r.oid]),
-      page,
-      perPage,
-    });
+    const out = byName(
+      t,
+      await codeJson<{
+        total: number;
+        branches: { name: string; author: { email: string } }[];
+      }>(env, key, "branches", s.packs, {
+        base,
+        default: s.head ?? null,
+        tips: t.refs.map((r) => [r.name, r.oid]),
+        page: t.order === "name" ? 1 : page,
+        perPage,
+      }),
+    );
     // The open pull requests from this page's branches (≤ 100 of them), whatever their age: one
     // Repo DO read after the engine's, so an old pull request still shows on its branch.
     const pulls =
-      heads.length > 1 && out.branches.length > 0
+      out.total > 1 && out.branches.length > 0
         ? await c.stub.pulls({
             state: "open",
             head: undefined,
@@ -540,6 +545,7 @@ async function route(
     const res = json({
       default: s.head ?? null,
       total: out.total,
+      order: t.order,
       page,
       perPage,
       branches: out.branches.map((x) => ({
@@ -563,27 +569,31 @@ async function route(
 
   if (a === "tags" && b === undefined) {
     // A page of tags, newest commit first, each with its commit's author and time and its
-    // published release: Repo state 1, engine 1 (the branches action over the tags, no base),
-    // Repo 1 (releases of the page's tags). Fixed, whatever the number of tags.
-    const s = await c.state();
+    // published release (by name, newest first, past REF_SORT tags): Repo state 1, Repo refs 1
+    // or 2 (tips), engine 1 (the branches action over the tags, no base), Repo 1 (releases of the
+    // page's tags). Fixed, whatever the number of tags.
+    const s = await c.state([]);
     const perPage = intParam(q.get("per_page"), 30, 100);
     const page = intParam(q.get("page"), 1, 100_000);
-    const tags = s.refs.filter((r) => r.name.startsWith("refs/tags/"));
-    const out = await codeJson<{
-      total: number;
-      branches: {
-        name: string;
-        oid: string;
-        author: { name: string; email: string; at: number };
-        committedAt: number;
-      }[];
-    }>(env, key, "branches", s.packs, {
-      base: null,
-      default: null,
-      tips: tags.map((r) => [r.name, r.peeled ?? r.oid]),
-      page,
-      perPage,
-    });
+    const t = await tips(c.stub, "refs/tags/", page, perPage);
+    const out = byName(
+      t,
+      await codeJson<{
+        total: number;
+        branches: {
+          name: string;
+          oid: string;
+          author: { name: string; email: string; at: number };
+          committedAt: number;
+        }[];
+      }>(env, key, "branches", s.packs, {
+        base: null,
+        default: null,
+        tips: t.refs.map((r) => [r.name, r.peeled ?? r.oid]),
+        page: t.order === "name" ? 1 : page,
+        perPage,
+      }),
+    );
     const tagOf = (x: { name: string }) => x.name.slice("refs/tags/".length);
     const names = out.branches.map(tagOf);
     const rel = new Map(
@@ -592,6 +602,7 @@ async function route(
     const pages = Math.max(1, Math.ceil(out.total / perPage));
     const res = json({
       total: out.total,
+      order: t.order,
       page,
       perPage,
       tags: out.branches.map((x) => {
@@ -642,6 +653,52 @@ async function route(
  * Where a README's relative links go: the web UI's blob and tree pages at the ref, and raw bytes
  * for images. `{path}` is filled in by the engine.
  */
+/**
+ * The tips a branch or tag list hands the engine: up to REF_SORT refs, all of them, for it to sort
+ * by latest commit and page; past REF_SORT, the page's refs by name (tags newest name first), and
+ * the true total. One Repo read, two past REF_SORT.
+ */
+async function tips(
+  stub: ReturnType<typeof repoStub>,
+  prefix: "refs/heads/" | "refs/tags/",
+  page: number,
+  perPage: number,
+): Promise<{ refs: RefRow[]; total: number; order: "committed" | "name" }> {
+  const desc = prefix === "refs/tags/";
+  const all = await stub.refsUnder({
+    prefix,
+    limit: REF_SORT + 1,
+    offset: 0,
+    desc,
+    only: null,
+  });
+  if (all.total <= REF_SORT)
+    return { refs: all.refs, total: all.total, order: "committed" };
+  const one = await stub.refsUnder({
+    prefix,
+    limit: perPage,
+    offset: (page - 1) * perPage,
+    desc,
+    only: null,
+  });
+  return { refs: one.refs, total: one.total, order: "name" };
+}
+
+/** The engine's page, in the tips' own order (by name) and with their total when paged by name. */
+function byName<T extends { name: string }>(
+  t: { refs: RefRow[]; total: number; order: "committed" | "name" },
+  out: { total: number; branches: T[] },
+): { total: number; branches: T[] } {
+  if (t.order === "committed") return out;
+  const at = new Map(t.refs.map((r, i) => [r.name, i]));
+  return {
+    total: t.total,
+    branches: [...out.branches].sort(
+      (a, b) => (at.get(a.name) ?? 0) - (at.get(b.name) ?? 0),
+    ),
+  };
+}
+
 export function readmeLinks(
   repo: string,
   ref: string,
