@@ -1540,7 +1540,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/flow.ts:321",
       check:
         "A sign-in start or join from another site is refused (cross_site), and one started at another address of the instance is sent to the public one (host).",
-      system: "apps/auth/src/signin/signin-flow.ts:515",
+      system: "apps/auth/src/signin/signin-flow.ts:524",
       anchor: "if (!sameOrigin(request, origin)) {",
       status: "same",
       how: "",
@@ -1551,7 +1551,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/signin/flow.ts:335",
       check: "A provider that isn't configured is refused (disabled).",
-      system: "apps/auth/src/signin/signin-flow.ts:923",
+      system: "apps/auth/src/signin/signin-flow.ts:936",
       anchor:
         "function providerOf(env: Env, segment: string): Providers.Provider {",
       status: "same",
@@ -1576,7 +1576,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/flow.ts:100",
       check:
         "The first-administrator claim works only with an ADMIN_CLAIM of at least 32 characters, compared in constant time, and only while unclaimed.",
-      system: "apps/auth/src/signin/signin-flow.ts:410",
+      system: "apps/auth/src/signin/signin-flow.ts:419",
       anchor:
         "async function claimHash(env: Env, hash: string): Promise<boolean> {",
       status: "same",
@@ -1589,7 +1589,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/flow.ts:420",
       check:
         "A callback is accepted only with the sealed flow cookie whose state matches (constant time) for the same provider; PKCE verifier and OIDC nonce are bound to it (flow.ts:442-446).",
-      system: "apps/auth/src/signin/signin-flow.ts:610",
+      system: "apps/auth/src/signin/signin-flow.ts:620",
       anchor: 'const state = q.get("state") ?? "";',
       status: "same",
       how: "",
@@ -1612,7 +1612,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/flow.ts:456",
       check:
         "Linking an identity requires the browser still signed in as the account that started the link; any other flow reaching a signed-in browser changes nothing (flow.ts:472).",
-      system: "apps/auth/src/signin/signin-flow.ts:653",
+      system: "apps/auth/src/signin/signin-flow.ts:663",
       anchor: 'return redirect(errorPage("link", "session"), [done]);',
       status: "same",
       how: "",
@@ -1649,7 +1649,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/flow.ts:162",
       check:
         "A sign-in link's code must match a live, unused, unrevoked link for a person.",
-      system: "apps/auth/src/signin/signin-flow.ts:463",
+      system: "apps/auth/src/signin/signin-flow.ts:472",
       anchor: "async function followLink(",
       status: "same",
       how: "",
