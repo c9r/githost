@@ -20,6 +20,7 @@ import * as ForksOps from "../src/forks/forks-ops.ts";
 import * as ForksSql from "../src/forks/forks-sql.ts";
 import type { NetworkDomain } from "../src/network/network-domain.ts";
 import * as PacksActor from "../src/packs/packs-actor.ts";
+import * as EventsSql from "../src/events/events-sql.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
@@ -417,9 +418,16 @@ describe("forks", () => {
       (_: RepoDomain, state: DurableObjectState) => ({
         main: RefsSql.select(state.storage.sql, "refs/heads/main")?.oid,
         packs: PacksSql.select(state.storage.sql).map((p) => p.key),
+        pushed: EventsSql.selectAfter(state.storage.sql, 0, 100)
+          .filter((e) => e.type === "refs.pushed")
+          .map((e) => [e.payload["ref"], e.payload["new"]]),
       }),
     );
-    expect(after).toEqual({ main: ahead, packs: [first, second, third] });
+    expect(after).toEqual({
+      main: ahead,
+      packs: [first, second, third],
+      pushed: [["refs/heads/main", ahead]],
+    });
     expect(await borrows(parentId)).toContain(`${third}@${String(forkId)}`);
 
     // Both moved: the fork's main has a commit of its own, the parent's another. The engine's
