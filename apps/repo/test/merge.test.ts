@@ -401,9 +401,13 @@ describe("merge: mergeability", () => {
           {
             ok: true,
             value: {
-              merge: { state: "clean", conflicts: [] },
-              squash: { state: "clean", conflicts: [] },
-              rebase: { state: "conflict", conflicts: ["a.txt"] },
+              merge: { state: "clean", conflicts: [], conflictsTotal: 0 },
+              squash: { state: "clean", conflicts: [], conflictsTotal: 0 },
+              rebase: {
+                state: "conflict",
+                conflicts: ["a.txt"],
+                conflictsTotal: 1,
+              },
               size: { files: 2, additions: 5, deletions: 1 },
             },
           },

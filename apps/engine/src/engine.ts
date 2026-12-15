@@ -928,7 +928,9 @@ export interface CodeActions {
     answer: {
       method: "up-to-date" | "fast-forward" | "merge" | "squash" | "rebase";
       oid: string;
+      /** The first 100 conflicting paths, sorted; `conflictsTotal` counts them all. */
       conflicts: string[];
+      conflictsTotal: number;
       conflictCommit?: string;
       commits?: number;
       pack?: { key: string; objects: number; bytes: number };
@@ -945,7 +947,10 @@ export interface CodeActions {
 export interface CodeMergeMethodState {
   /** "unavailable": rebase only, past the engine's rebase limit. */
   state: "up-to-date" | "fast-forward" | "clean" | "conflict" | "unavailable";
+  /** The first 100 conflicting paths, sorted (merge.rs MAX_CONFLICT_PATHS). */
   conflicts: string[];
+  /** How many paths conflict: past 100, more than `conflicts` names. */
+  conflictsTotal: number;
   conflictCommit?: string;
   reason?: string;
 }
