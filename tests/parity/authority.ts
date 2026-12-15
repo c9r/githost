@@ -3678,9 +3678,10 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:123",
       check:
         "GET/PUT/DELETE /repos/:o/:r/subscription require metadata:read on the repository (repository route), so a repo mute names only a repository the caller reads (404 otherwise).",
-      system: null,
-      status: "missing",
-      how: "packages/rest setRepoSubscription has readableRepo (packages/rest/src/watches.ts:70) but is not wired into apps/api; the Inbox's PUT /mutes/repo/:id (mutes-ops.ts:45) accepts any repo id with no read check. Effect limited to the caller's own inbox (label is caller-supplied).",
+      system: "packages/rest/src/watches.ts:71",
+      anchor: "const d = await readableRepo(deps, owner, name);",
+      status: "same",
+      how: "GET, PUT and DELETE /repos/:o/:r/subscription (apps/api rest/watches-ops.ts) each read the repository as the caller first: readableRepo is the directory plus the Repo's GET / on their seal, 404 for one they can't read. Only then do they read or write the mute in their Inbox (getRepoSubscription :71, setRepoSubscription :89, deleteRepoSubscription :112). A narrowed token sees only its repositories' mutes (Inbox GET /mutes/:kind/:key, scope), and the writes take a full credential (the Inbox's FULL_CREDENTIAL), as main's fineGrainedWrite. Anonymous gets 401.",
       owner: "plat-fetch",
     },
     {
@@ -7485,7 +7486,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:806",
+      system: "apps/api/src/service.ts:817",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7534,7 +7535,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:739",
+      system: "apps/api/src/service.ts:750",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",
