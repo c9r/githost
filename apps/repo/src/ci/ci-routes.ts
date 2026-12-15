@@ -487,7 +487,7 @@ const CI_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "The newest status per context at a commit, by context, paged by `cursor` (checks:read).",
+      "Every status posted at a commit, newest first, paged by `cursor` (checks:read); GET /ci/commits/:oid/status answers the newest per context.",
   },
   {
     aspect: "ci",
@@ -523,7 +523,7 @@ const CI_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "The repository's workflows, by id, paged by `cursor` (actions:read): Ci.WorkflowVal, each registered by its first run.",
+      "The repository's workflows, by id, paged by `cursor`, with their count (actions:read): Ci.WorkflowVal, each registered by its first run.",
   },
   {
     aspect: "ci",

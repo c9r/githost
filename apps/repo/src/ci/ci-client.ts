@@ -290,15 +290,15 @@ async function reportJob(
   ).json<Ci.JobAnswer>();
 }
 
-/** `GET /ci/workflows`: the repository's workflows, by id. */
+/** `GET /ci/workflows`: the repository's workflows, by id, with their count. */
 async function listWorkflows(
   access: CollabAccess,
   repoId: number,
   q: Repo.PageParams,
-): Promise<Repo.Page<Ci.WorkflowVal>> {
+): Promise<Ci.WorkflowsPage> {
   return (
     await callRepo(access, repoId, "GET", "/ci/workflows" + pageQuery(q))
-  ).json<Repo.Page<Ci.WorkflowVal>>();
+  ).json<Ci.WorkflowsPage>();
 }
 
 /** `GET /ci/workflows/:id`. */

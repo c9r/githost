@@ -1840,7 +1840,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "A commit's statuses, GitHub's bare array, Link-paged by context: the repository (1), a branch's tip (<=1), the Repo's page (checks:read) (1), the creators' names (1) (rest listCommitStatuses).",
+      "Every status posted at a commit, newest first, GitHub's bare array, Link-paged by id: the repository (1), a branch's tip (<=1), the Repo's page (checks:read) (1), the creators' names (1) (rest listCommitStatuses).",
   },
   {
     aspect: "rest",

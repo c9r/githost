@@ -13,26 +13,27 @@ GitHub's GraphQL API, the subset `gh` sends (pinned gh 2.107.0: repo view/clone/
   - `NOT_FOUND` for anything the caller can't read. Repositories get GitHub's message, `Could not resolve to a Repository with the name 'owner/name'.`, and an outsider can't tell a private repository from a missing one.
   - `FORBIDDEN` when a role or token doesn't allow the operation.
   - `UNPROCESSABLE` when the REST route refuses the change (not mergeable, a validation failure).
-  Partial data comes with the errors, as on GitHub.
+    Partial data comes with the errors, as on GitHub.
 - **Access:** before anything runs, every repository the query names is authorized once. A repository is named by `repository(owner, name)`, by a node id in the arguments, or by `repo:`. Every field is then answered by the same `/api/v3` route a REST client would call, with that route's `can()` check. GraphQL adds no permissions of its own: an operation is allowed exactly when its REST route is.
 
 **Limits, checked from the query alone before any call.** An over-limit query gets only `errors` and makes no subrequest:
 
-| Limit | Value | Error `type` |
-|---|---|---|
-| `first` or `last` on a connection whose `nodes` or `edges` are selected | required, 1–100 | `MISSING_PAGINATION_BOUNDARIES`, `EXCESSIVE_PAGINATION` |
-| Nodes: each connection's `first`/`last` times its parents' | ≤ 100,000 | `MAX_NODE_LIMIT_EXCEEDED` |
-| Depth (introspection exempt) | ≤ 12 | `MAX_DEPTH_EXCEEDED` |
-| Repositories per request, counting every node id in the arguments however long the list | ≤ 3 | `RESOURCE_LIMITS_EXCEEDED` |
-| Worst-case subrequests: authorize (1 + 2 per repository) plus each route the query can reach, at that route's audited ceiling | ≤ 10 (the program holds every route to 10 of the 16-subrequest budget) | `RESOURCE_LIMITS_EXCEEDED` |
-| A field that needs its own route call (comments, reviews, a pull request's merge state, status checks) under a list of more than one object | refused | `RESOURCE_LIMITS_EXCEEDED` |
+| Limit                                                                                                                                       | Value                                                                  | Error `type`                                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------- |
+| `first` or `last` on a connection whose `nodes` or `edges` are selected                                                                     | required, 1–100                                                        | `MISSING_PAGINATION_BOUNDARIES`, `EXCESSIVE_PAGINATION` |
+| Nodes: each connection's `first`/`last` times its parents'                                                                                  | ≤ 100,000                                                              | `MAX_NODE_LIMIT_EXCEEDED`                               |
+| Depth (introspection exempt)                                                                                                                | ≤ 12                                                                   | `MAX_DEPTH_EXCEEDED`                                    |
+| Repositories per request, counting every node id in the arguments however long the list                                                     | ≤ 3                                                                    | `RESOURCE_LIMITS_EXCEEDED`                              |
+| Worst-case subrequests: authorize (1 + 2 per repository) plus each route the query can reach, at that route's audited ceiling               | ≤ 10 (the program holds every route to 10 of the 16-subrequest budget) | `RESOURCE_LIMITS_EXCEEDED`                              |
+| A field that needs its own route call (comments, reviews, a pull request's merge state, status checks) under a list of more than one object | refused                                                                | `RESOURCE_LIMITS_EXCEEDED`                              |
 
 So a request's subrequests can't grow with the data. A list is one REST page, whatever the page holds. Per-item detail is asked about one object at a time, as gh does (`pr view`, `issue view`). Every answer carries `x-githost-graphql-plan`, the plan's worst case, beside `x-githost-subrequests`, the measured count. githost's tests hold measured ≤ plan ≤ each operation's ceiling for every operation gh sends. gh's heaviest operations, `pr view` and `pr checks`, plan 10: authorize 3 and the pull request's view 7 (below), which carries its comments, its head commit's checks and its base's required contexts. They measure 8.
 
 A pull request asked for by number or id is read in one call to its repository's Repo object, the pull request's view, then one directory batch for the names it holds. The view isn't a REST route: GraphQL is its only reader, and `GET …/pulls/{n}` and the pull request's other REST routes answer GitHub's shapes. It carries:
+
 - the pull request as GET pull answers it, with the caller's `viewer`;
 - the first 100 submitted reviews and the first 100 conversation comments, oldest first, and at least the last 100 comments;
-- the head commit's rollup, as `GET …/commits/{sha}/rollup?offset=` answers it (docs/api/ci.md), null without `checks:read`: counts over every check run and status, and 100 contexts from the request's cursor. `statusCheckRollup`'s `state` and counts come from it, so a failing check past the first 100 makes it `FAILURE`. Its `contexts` page forward: a request's `contexts(after:)` cursor goes to the view, so `gh pr checks` reads every page within its 10. Every `contexts` in one request asks from the same cursor, and `before` isn't served;
+- the head commit's rollup, as `GET …/commits/{sha}/rollup` answers it (docs/api/ci.md), null without `checks:read`: counts over every check run and status, and 100 contexts from the request's cursor. `statusCheckRollup`'s `state` and counts come from it, so a failing check past the first 100 makes it `FAILURE`. Its `contexts` page forward: a request's `contexts(after:)` cursor goes to the view, so `gh pr checks` reads every page within its 10. Every `contexts` in one request asks from the same cursor, and `before` isn't served;
 - the base branch's required status check contexts, by name: `isRequired` on a check context answers from them.
 
 `createPullRequest` from a fork (`headRepositoryId` another repository's, or a `headRefName` of `"owner:branch"`) is `POST …/pulls`' fork path, which authorizes the fork itself: it plans 10 (authorize 3 for the parent, the fork path 7), as `gh pr create -H owner:branch` sends it.
@@ -42,6 +43,7 @@ So `comments(first: N)` and `comments(last: N)` (N ≤ 100) and the head commit'
 **Node ids** are `<GitHub's type prefix>_<base64url("<repository id>:<owner>/<name>[:<key>]")>`, e.g. `PR_…` for a pull request, keyed by number. They are stable and opaque, and need no lookup: the name routes to the repository, and the id makes the node id `NOT_FOUND` once the name belongs to another repository. A rename would also end old ids. Accounts' ids are the REST `node_id`. REST answers' `node_id` for issues and pull requests isn't a GraphQL id: take ids from GraphQL.
 
 **githost's additions** (GitHub's clients don't ask for them, and nothing else changes):
+
 - `Bot.agentOwner: Actor`: who the agent acts for (REST's `agent_owner`), wherever a Bot appears (`author`, `mergedBy`, `enabledBy`, `enqueuer`, `viewer`).
 - `PullRequestReview.delegatedBy: [Actor!]!`: who delegated the decision the review answered, in order (REST's `delegated_by`).
 
@@ -60,6 +62,7 @@ aren't served). `Labelable` and `Assignable` are unions here (GitHub's are inter
 fields with `... on Issue` or `... on PullRequest`.
 
 **Not served here:**
+
 - `search`, Projects (always empty `projectItems`), sub-issues, issue types and dependencies (empty or null);
 - reactions' users (counts only);
 - `commits` beyond the head commit (use `GET …/pulls/{n}/commits`);
@@ -67,6 +70,6 @@ fields with `... on Issue` or `... on PullRequest`.
 - `projectIds` on `createIssue` (and, on main's gateway, `assigneeIds`), review comments by diff position (use `threads`);
 - `isRequired` for a pull request other than the one the commit was reached from;
 - check runs and statuses past a head commit's first 100 each;
-GitHub's REST API covers `gh run …`.
+  GitHub's REST API covers `gh run …`.
 
 **Totals:** collab's list routes now also send `x-total-count` (githost's addition, the list's size), which GraphQL uses for `totalCount`.

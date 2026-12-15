@@ -128,7 +128,12 @@ describe("ci workflows, runs and jobs", () => {
       finish(sql, a.runId, "success");
     });
 
-    const wf = await get<Repo.Page<Ci.WorkflowVal>>(stub, "/ci/workflows");
+    // The count is the repository's, whatever the page holds.
+    const onePage = await get<Ci.WorkflowsPage>(stub, "/ci/workflows?limit=1");
+    expect(onePage.body).toMatchObject({ total: 2, next: "1" });
+    expect(onePage.body.items).toHaveLength(1);
+    const wf = await get<Ci.WorkflowsPage>(stub, "/ci/workflows");
+    expect(wf.body.total).toBe(2);
     expect(wf.body.items.map((w) => [w.workflowId, w.name])).toEqual([
       [1, "CI"],
       [2, "Nightly"],
