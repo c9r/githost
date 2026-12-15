@@ -278,11 +278,20 @@ interface PageQuery {
 /** `GET /reach/members`: a page after an account id; with `role`, only owners or only members. */
 interface MembersQuery extends PageQuery {
   readonly role: MemberRole | null;
+  /**
+   * `login`: by login, case-insensitive, resuming after `cursor` (GitHub's order for an org's
+   * people); absent or `id`: by account id after `after`.
+   */
+  readonly sort?: "id" | "login";
+  readonly cursor?: string | null;
 }
 
 interface MembersAnswer {
   readonly members: readonly Member[];
+  /** By id: the next page's `after`; null at the end, and when sorted by login. */
   readonly next: number | null;
+  /** By login: the next page's `cursor`; null at the end, and when sorted by id. */
+  readonly cursor: string | null;
   /** How many members the org has in all, of the role asked if one was. */
   readonly total: number;
 }

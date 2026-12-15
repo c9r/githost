@@ -401,6 +401,8 @@ function tenantHandler(
     return {
       members: p.items,
       next: p.next,
+      // By id, as rest asks: the login cursor is null.
+      cursor: null,
       total: asked.length,
     } satisfies Reach.MembersAnswer;
   }

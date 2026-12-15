@@ -28,6 +28,9 @@ const CEILING: readonly string[] = [
   "recent-repos",
   "cross-repo-titles",
   "milestone-search",
+  // web-account's, approved by platform-lead (2026-12-15).
+  "agent-activity",
+  "members-by-login",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
