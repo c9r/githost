@@ -124,36 +124,36 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/tokens",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "The account's live tokens: the account itself, its person owner or an administrator.",
+      "The account's live tokens: the account itself, its person owner or an administrator (the caller's Account says it is one, 1).",
   },
   {
     aspect: "credential",
     method: "POST",
     path: "/tokens",
     accepts: [principal, service(["auth"], "issue")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "Make a token: the account itself, its person owner, an administrator, or auth's own issue (an agent's first token).",
+      "Make a token, shown once: the account itself, its person owner, an administrator (the caller's Account says it is one, 1; GitHub Enterprise's impersonation token, for a person), or auth's own issue (an agent's first token). An organization holds none (422).",
   },
   {
     aspect: "credential",
     method: "DELETE",
     path: "/tokens/:tokenId",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Revoke a token. An agent's: its grant version goes up and reaches its home Tenant (1) before this answers.",
+      "Revoke a token: the account itself, its person owner or an administrator (1). An agent's: its grant version goes up and reaches its home Tenant (1) before this answers.",
   },
   {
     aspect: "credential",
     method: "POST",
     path: "/tokens/:tokenId/rotate",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Rotate a token: a new one in its place, shown once, and the old one and every session it opened end. An agent's: its grant version goes up and is delivered to its home Tenant (1); the new token is answered even if that delivery is queued, and the agent waits (grant-pending) until it lands.",
+      "Rotate a token (the account itself, its person owner or an administrator, 1): a new one in its place, shown once, and the old one and every session it opened end. An agent's: its grant version goes up and is delivered to its home Tenant (1); the new token is answered even if that delivery is queued, and the agent waits (grant-pending) until it lands.",
   },
   {
     aspect: "ratelimit",
