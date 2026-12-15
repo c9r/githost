@@ -184,6 +184,23 @@ function registeredRun(
   );
 }
 
+/** Whether the dispatch registered run `runId`, at any attempt (a runner reads its run's artifacts). */
+function registeredRunAnyAttempt(
+  sql: SqlStorage,
+  ref: Dispatch.Ref,
+  runId: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM ci_registrations WHERE dispatch_id = ? AND run_id = ? LIMIT 1",
+        ref.dispatchId,
+        runId,
+      )
+      .toArray().length > 0
+  );
+}
+
 /**
  * When the dispatch's work ended: the latest update of its registered runs once every one of them
  * has completed, else null (none registered yet, or one still going). One index range: a
@@ -292,6 +309,7 @@ export {
   disarm,
   selectRegistration,
   registeredRun,
+  registeredRunAnyAttempt,
   selectEndedAt,
   countInFlight,
   insertRegistration,

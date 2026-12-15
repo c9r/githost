@@ -1810,38 +1810,47 @@ const CASES: readonly Case[] = [
   })),
   ...(
     [
-      ["POST", "", "{}"],
-      ["PUT", "/:artifactId/parts/:n", "PK\u0003\u0004"],
-      ["POST", "/:artifactId/complete", "{}"],
-      ["POST", "/:artifactId/abort", "{}"],
-      ["PUT", "/../summary", "# done\n"],
+      ["POST", "/jobs/:jobId/artifacts", "/jobs/7/artifacts", "{}"],
+      [
+        "PUT",
+        "/jobs/:jobId/artifacts/:artifactId/parts/:n",
+        "/jobs/7/artifacts/12/parts/1",
+        "PK\u0003\u0004",
+      ],
+      [
+        "POST",
+        "/jobs/:jobId/artifacts/:artifactId/complete",
+        "/jobs/7/artifacts/12/complete",
+        "{}",
+      ],
+      [
+        "POST",
+        "/jobs/:jobId/artifacts/:artifactId/abort",
+        "/jobs/7/artifacts/12/abort",
+        "{}",
+      ],
+      ["GET", "/runs/:runId/artifacts", "/runs/8/artifacts", ""],
+      ["GET", "/artifacts/:artifactId/zip", "/artifacts/12/zip", ""],
+      ["PUT", "/jobs/:jobId/summary", "/jobs/7/summary", "# done\n"],
     ] as const
-  ).map(([method, rest, raw]): Case => ({
+  ).map(([method, route, path, raw]): Case => ({
     method,
-    route:
-      rest === "/../summary"
-        ? "/api/runner/ci/dispatches/:id/jobs/:jobId/summary"
-        : "/api/runner/ci/dispatches/:id/jobs/:jobId/artifacts" + rest,
-    name: "a runner's artifact upload call, on its dispatch's claims",
+    route: "/api/runner/ci/dispatches/:id" + route,
+    name: "a runner's artifact or summary call, on its dispatch's claims",
     exact: true,
     async run() {
       const w = fakeWorld();
-      const r = await call(
-        w,
-        method,
-        rest === "/../summary"
-          ? "/api/runner/ci/dispatches/d-1/jobs/7/summary"
-          : "/api/runner/ci/dispatches/d-1/jobs/7/artifacts" +
-              rest.replace(":artifactId", "12").replace(":n", "1"),
-        {
-          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
-          headers: {
-            "content-length": String(raw.length),
-            "x-githost-upload-id": "u-12",
-          },
-          raw,
-        },
-      );
+      const r = await call(w, method, "/api/runner/ci/dispatches/d-1" + path, {
+        auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+        headers:
+          method === "GET"
+            ? {}
+            : {
+                "content-length": String(raw.length),
+                "x-githost-upload-id": "u-12",
+              },
+        ...(method === "GET" ? {} : { raw }),
+      });
       expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
       return w;
     },
@@ -2590,6 +2599,8 @@ describe("each route's subrequest bound", () => {
       "PUT /api/runner/sessions/:id/transcript": 3,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/artifacts": 1,
       "PUT /api/runner/ci/dispatches/:id/jobs/:jobId/summary": 1,
+      "GET /api/runner/ci/dispatches/:id/runs/:runId/artifacts": 1,
+      "GET /api/runner/ci/dispatches/:id/artifacts/:artifactId/zip": 1,
       "PUT /api/runner/ci/dispatches/:id/jobs/:jobId/artifacts/:artifactId/parts/:n": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/artifacts/:artifactId/complete": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/artifacts/:artifactId/abort": 1,

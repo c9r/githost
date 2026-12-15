@@ -15,6 +15,7 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
 import * as ArtifactsSql from "./ci-artifacts-sql.ts";
+import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import { writableLogJob } from "./ci-logs-ops.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
@@ -340,6 +341,64 @@ function abortArtifact(
   });
 }
 
+/** The dispatch's own run `runId` (any attempt), else 403: a runner reads only its run's artifacts. */
+function dispatchRun(
+  context: Repo.Context,
+  ref: Dispatch.Ref,
+  runId: number,
+): void {
+  if (!CiDispatchSql.registeredRunAnyAttempt(context.sql, ref, runId))
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "run " + String(runId) + " isn't this dispatch's",
+    });
+}
+
+/**
+ * GET /ci/dispatches/:id/runs/:runId/artifacts: the runner's view for download-artifact, main's
+ * artifactsForRun. Per name, the newest ready artifact of any attempt of the dispatch's own run,
+ * newest first: {artifacts: [{id, name, size, digest}]}.
+ */
+function runnerArtifacts(
+  access: Repo.ContextAccess,
+  ref: Dispatch.Ref,
+  runId: number,
+): {
+  readonly artifacts: {
+    id: number;
+    name: string;
+    size: number;
+    digest: string;
+  }[];
+} {
+  dispatchRun(access.context, ref, runId);
+  return {
+    artifacts: ArtifactsSql.selectRunNewest(access.context.sql, runId).map(
+      (a) => ({
+        id: a.artifactId,
+        name: a.name,
+        size: a.bytes,
+        digest: a.digest ?? "",
+      }),
+    ),
+  };
+}
+
+/**
+ * GET /ci/dispatches/:id/artifacts/:artifactId/zip: where a ready artifact of the dispatch's own
+ * run is, for RepoService's one R2 get (403 for another run's; 404 for none; 410 once expired).
+ */
+function runnerZip(
+  access: Repo.ContextAccess,
+  ref: Dispatch.Ref,
+  artifactId: number,
+): { readonly key: string; readonly name: string; readonly size: number } {
+  const row = listed(access.context, artifactId);
+  dispatchRun(access.context, ref, row.runId);
+  return artifactZip(access, artifactId);
+}
+
 /** A job's step summary in R2: `ci/<repo>/summaries/<job id>`. */
 function summaryKey(repoId: number, jobId: number): string {
   return "ci/" + storageKey(repoId) + "/summaries/" + String(jobId);
@@ -523,6 +582,8 @@ function receiveExpiry(context: Repo.Context, now: number): Promise<void> {
 
 export type { ExpireArtifactsMessage };
 export {
+  runnerArtifacts,
+  runnerZip,
   receiveExpiry,
   MAX_SUMMARY,
   summaryKey,

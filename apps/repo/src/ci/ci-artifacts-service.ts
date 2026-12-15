@@ -10,6 +10,9 @@
 //   POST …/artifacts/:artifactId/complete {uploadId, parts}                         3: the Repo's check,
 //        R2's complete, the Repo's complete at the size R2 stored
 //   POST …/artifacts/:artifactId/abort {uploadId}                                   3: check, abort, failed
+//   GET  /ci/:repoId/dispatches/:id/runs/:runId/artifacts                         1: the Repo's list
+//   GET  /ci/:repoId/dispatches/:id/artifacts/:artifactId/zip                     2: as below, the
+//        runner's own run's only
 //   GET  /ci/:repoId/artifacts/:artifactId/zip                                      2: the Repo's plan,
 //        R2's get, streamed
 //   PUT  /ci/:repoId/dispatches/:id/jobs/:jobId/summary   (≤ MAX_SUMMARY)            2: the Repo's
@@ -62,6 +65,14 @@ type ArtifactAt =
       readonly kind: "zip";
       readonly repoId: number;
       readonly artifactId: number;
+      /** The runner's download, on its dispatch's claims; null: a reader's. */
+      readonly dispatchId: string | null;
+    }
+  | {
+      readonly kind: "runs";
+      readonly repoId: number;
+      readonly dispatchId: string;
+      readonly runId: number;
     }
   | {
       readonly kind: "summary";
@@ -76,7 +87,42 @@ const ID = "([1-9]\\d{0,15})";
 function artifactAt(path: string): ArtifactAt | undefined {
   const zip = new RegExp("^/" + ID + "/artifacts/" + ID + "/zip$").exec(path);
   if (zip !== null)
-    return { kind: "zip", repoId: Number(zip[1]), artifactId: Number(zip[2]) };
+    return {
+      kind: "zip",
+      repoId: Number(zip[1]),
+      artifactId: Number(zip[2]),
+      dispatchId: null,
+    };
+  const runner = new RegExp(
+    "^/" +
+      ID +
+      "/dispatches/([^/]+)/(?:runs/" +
+      ID +
+      "/artifacts|artifacts/" +
+      ID +
+      "/zip)$",
+  ).exec(path);
+  if (runner !== null) {
+    let dispatchId: string;
+    try {
+      dispatchId = decodeURIComponent(runner[2] ?? "");
+    } catch {
+      return notFound();
+    }
+    return runner[3] !== undefined
+      ? {
+          kind: "runs",
+          repoId: Number(runner[1]),
+          dispatchId,
+          runId: Number(runner[3]),
+        }
+      : {
+          kind: "zip",
+          repoId: Number(runner[1]),
+          artifactId: Number(runner[4]),
+          dispatchId,
+        };
+  }
   const summary = new RegExp(
     "^/" + ID + "/dispatches/([^/]+)/jobs/" + ID + "/summary$",
   ).exec(path);
@@ -194,7 +240,7 @@ async function routeArtifactsService(
   if (at === undefined) return undefined;
   const { env, request } = routing;
   const method =
-    at.kind === "zip"
+    at.kind === "zip" || at.kind === "runs"
       ? "GET"
       : at.kind === "part" || at.kind === "summary"
         ? "PUT"
@@ -207,8 +253,26 @@ async function routeArtifactsService(
     });
   const access = { RepoDomain: env.RepoDomain, token: tokenOf(request) };
 
+  if (at.kind === "runs")
+    return json(
+      await CiClient.runnerArtifacts(
+        access,
+        at.repoId,
+        at.dispatchId,
+        at.runId,
+      ),
+    );
+
   if (at.kind === "zip") {
-    const plan = await CiClient.artifactZip(access, at.repoId, at.artifactId);
+    const plan =
+      at.dispatchId === null
+        ? await CiClient.artifactZip(access, at.repoId, at.artifactId)
+        : await CiClient.runnerArtifactZip(
+            access,
+            at.repoId,
+            at.dispatchId,
+            at.artifactId,
+          );
     const obj = await env.packs.get(plan.key);
     if (obj === null)
       throw new HttpError({

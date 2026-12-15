@@ -12,6 +12,8 @@
 //   PUT  …/artifacts/:artifactId/parts/:n   (x-githost-upload-id; Content-Length; at most 64 MiB)
 //   POST …/artifacts/:artifactId/complete {uploadId, parts} and …/abort {uploadId}
 //     → RepoService's artifact upload (1), which checks at the Repo and drives R2's multipart upload.
+//   GET  /api/runner/ci/dispatches/:id/runs/:runId/artifacts   and   …/dispatches/:id/artifacts/:id/zip
+//     → RepoService (1): download-artifact's list of its run's artifacts, and one ZIP, streamed.
 //   PUT  /api/runner/ci/dispatches/:id/jobs/:jobId/summary   (markdown, at most 1 MiB)
 //     → RepoService's summary upload (1), which notes it at the Repo and puts it to R2. 201.
 import {
@@ -23,6 +25,7 @@ import { HttpError } from "@githost/lib/http-error";
 import {
   uploadSummary,
   artifactUploadCall,
+  runnerArtifactRead,
   forwardCache,
   uploadJobLog,
   uploadLogPart,
@@ -165,6 +168,30 @@ async function cacheCall(
   });
 }
 
+/**
+ * download-artifact's reads (`rest`: `/runs/:runId/artifacts` or `/artifacts/:id/zip`): the
+ * dispatch's claims opened here, then RepoService (1), its answer streamed back as it came.
+ */
+async function artifactRead(
+  call: RunnerCall,
+  dispatchId: string,
+  rest: string,
+): Promise<Response> {
+  const { seal, repoId } = await dispatchOf(call, dispatchId);
+  const answer = await runnerArtifactRead(
+    { RepoService: call.env.RepoService, token: seal },
+    repoId,
+    dispatchId,
+    rest,
+  );
+  const headers = new Headers();
+  for (const h of ["Content-Type", "Content-Length"]) {
+    const v = answer.headers.get(h);
+    if (v !== null) headers.set(h, v);
+  }
+  return new Response(answer.body, { status: answer.status, headers });
+}
+
 /** The most a step summary is (RepoService's MAX_SUMMARY), refused here before any call. */
 const MAX_SUMMARY = 1 << 20;
 
@@ -280,4 +307,11 @@ function streamOf(
 }
 
 export type { RunnerCall };
-export { cacheCall, postLogPart, postJobLog, artifactCall, putSummary };
+export {
+  cacheCall,
+  postLogPart,
+  postJobLog,
+  artifactCall,
+  artifactRead,
+  putSummary,
+};

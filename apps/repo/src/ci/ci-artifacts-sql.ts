@@ -251,8 +251,34 @@ function upsertSummary(
   );
 }
 
+/** Run `runId`'s newest ready artifact of each name, of any attempt, newest first (download-artifact's). */
+function selectRunNewest(
+  sql: SqlStorage,
+  runId: number,
+): {
+  artifactId: number;
+  name: string;
+  bytes: number;
+  digest: string | null;
+}[] {
+  return sql
+    .exec<{
+      artifactId: number;
+      name: string;
+      bytes: number;
+      digest: string | null;
+    }>(
+      "SELECT artifact_id AS artifactId, name, bytes, digest FROM ci_artifacts WHERE artifact_id IN " +
+        "(SELECT MAX(artifact_id) FROM ci_artifacts WHERE run_id = ? AND state = 'ready' GROUP BY name) " +
+        "ORDER BY artifact_id DESC",
+      runId,
+    )
+    .toArray();
+}
+
 export type { ArtifactRow };
 export {
+  selectRunNewest,
   upsertSummary,
   countRunArtifacts,
   insertArtifact,
