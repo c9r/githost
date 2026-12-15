@@ -2,7 +2,11 @@
 // row per push for 90 days. The ref advertisement and the refs reads must skip them by a range of
 // the refs key, never by scanning and filtering: rows read stay at the live refs' count however
 // many tips are kept.
-import type { SqlStorage, SqlStorageCursor } from "@cloudflare/workers-types";
+import type {
+  SqlStorage,
+  SqlStorageCursor,
+  SqlStorageValue,
+} from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
@@ -16,7 +20,7 @@ async function counting(
   sql: SqlStorage,
   f: () => Promise<void>,
 ): Promise<number> {
-  const cursors: SqlStorageCursor<Record<string, unknown>>[] = [];
+  const cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[] = [];
   const exec = sql.exec.bind(sql);
   sql.exec = ((query: string, ...bindings: unknown[]) => {
     const c = exec(query, ...bindings);
