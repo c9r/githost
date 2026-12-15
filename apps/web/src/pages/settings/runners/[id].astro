@@ -15,7 +15,7 @@ import { viewerRef } from "../../../lib/account/read";
 const { services, me } = Astro.locals;
 const id = Astro.params.id!;
 // Your own: your account's id; the login only labels the rows' owner.
-const owner = { id: viewerRef(services).accountId, login: me?.name ?? "" };
+const owner = { id: viewerRef(services).accountId, login: me?.name ?? "", type: "User" as const };
 const here = runnersPath(null, id);
 if (Astro.request.method === "POST") {
   const r = await runnersPost(services, owner, runnersPath(), await Astro.request.formData());
