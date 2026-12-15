@@ -30,6 +30,7 @@ import {
   type RepackMessage,
   type SwapMessage,
 } from "./jobs.ts";
+import * as RepoSql from "../repo/repo-sql.ts";
 import * as PacksSql from "./packs-sql.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
 import {
@@ -43,6 +44,22 @@ import {
 type JobResult = PackJobReport["result"];
 
 /**
+ * The listed packs a repack may merge: those under this repository's own prefix. A fork's borrowed
+ * packs stay its owner's (forks.md, "Creation as built"): merging them would copy the parent's
+ * objects into the fork's prefix. A pack's key starts `r<id>/`, so a repository without borrowed
+ * packs keeps them all.
+ */
+function ownPacks(
+  sql: SqlStorage,
+  packs: readonly PacksSql.Val[] = PacksSql.select(sql),
+): PacksSql.Val[] {
+  const repoId = RepoSql.select(sql)?.repoId;
+  if (repoId === undefined) return [...packs];
+  const prefix = storageKey(repoId) + "/";
+  return packs.filter((p) => p.key.startsWith(prefix));
+}
+
+/**
  * After a pack is listed, in the same transaction: mark a repack due when one is, and enqueue
  * packs/repack only when the mark goes from unset to set.
  */
@@ -51,10 +68,7 @@ function noteInsert(sql: SqlStorage, now: number): void {
   // scan's exact count settles it, now rather than on reclaim's cadence.
   if (PacksSql.selectUnsettled(sql, REPACK_MAX_BYTES / 2))
     ReclaimOps.markReclaim(sql, now);
-  if (
-    repackPlan(PacksSql.select(sql), MAX_STREAM_PACKS, REPACK_MAX_BYTES) ===
-    null
-  )
+  if (repackPlan(ownPacks(sql), MAX_STREAM_PACKS, REPACK_MAX_BYTES) === null)
     return;
   if (PacksSql.markWork(sql, "repack", now))
     QueueSql.enqueue<RepackMessage>(
@@ -77,10 +91,11 @@ async function repack(context: Repo.Context): Promise<void> {
     if (context.entity.state !== "live" || PacksSql.selectJobRunning(sql))
       return undefined;
     const packs = PacksSql.select(sql);
-    const plan = repackPlan(packs, MAX_STREAM_PACKS, REPACK_MAX_BYTES);
+    const own = ownPacks(sql, packs);
+    const plan = repackPlan(own, MAX_STREAM_PACKS, REPACK_MAX_BYTES);
     if (plan === null) return undefined;
     const merge = plan.flatMap((i) => {
-      const p = packs[i];
+      const p = own[i];
       return p === undefined ? [] : [p.key];
     });
     const key = `${storageKey(context.entity.repoId)}/${String(now)}-${crypto.randomUUID()}.pack`;

@@ -35,6 +35,15 @@ interface ForksPort {
    * Tell base `baseRepoId` that branch `body.ref` here moved (its `forks/synchronized`): how many
    * of its open pulls it heads, or "gone" once the base isn't live.
    */
+  /**
+   * Tell base `baseRepoId` that repository `headRepoId` (this one) was deleted (its
+   * `forks/head-gone`): its pulls from here are marked head-gone, ≤ 100 a call. "gone" once the
+   * base isn't live.
+   */
+  headGone(
+    baseRepoId: number,
+    headRepoId: number,
+  ): Promise<Forks.HeadGoneAnswer | "gone">;
   synchronized(
     baseRepoId: number,
     body: Forks.Synchronized,
