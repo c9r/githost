@@ -112,19 +112,20 @@ function answered(sql: SqlStorage, a: Answered, now: number): void {
   if (a.given === undefined) return;
   const tell = (
     accountId: Repo.AccountId,
-    work: { readonly number: number | null; readonly why: string | null },
+    work: Pick<Answers.ToldVal, "number" | "repo" | "why">,
     reached = true,
   ) =>
     AnswersSql.insertTold(sql, answer, {
       accountId,
       number: work.number,
+      repo: work.repo,
       why: work.why,
       byId: null,
       reached,
       at: now,
     });
   if (a.askerId !== null)
-    tell(a.askerId, { number: null, why: null }, !a.askerGone);
+    tell(a.askerId, { number: null, repo: null, why: null }, !a.askerGone);
   for (const t of was)
     if (t.accountId !== a.askerId && a.toldIds.has(t.accountId))
       tell(t.accountId, t);
@@ -233,7 +234,13 @@ function mayTakePart(
 
 /** Whose work `tell` is about: the pull request or issue's author, or the account it names. */
 function targetOf(sql: SqlStorage, tell: Answers.Tell): Repo.AccountId {
-  if (tell.number !== null) {
+  if (tell.repo !== null && (tell.number === null || tell.accountId === null))
+    refuse(
+      422,
+      "validation",
+      "work in another repository is named by its number and its author",
+    );
+  if (tell.number !== null && tell.repo === null) {
     const row = IssuesSql.selectRow(sql, tell.number);
     if (row === undefined)
       refuse(404, "not-found", "no pull request or issue #" + tell.number);
@@ -345,6 +352,7 @@ function tell(
     const told = AnswersSql.insertTold(sql, d.answer, {
       accountId,
       number: input.number,
+      repo: input.repo,
       why: input.why,
       byId: acting.actor.accountId,
       reached: !target.gone,
@@ -352,7 +360,7 @@ function tell(
     });
     const answer = { accountId, number: input.number };
     if (told === undefined) return { how: "already", ...answer };
-    if (input.number !== null)
+    if (input.number !== null && input.repo === null)
       IssuesOps.commentOn(
         access,
         acting,
@@ -388,6 +396,7 @@ function tell(
                   byId: d.answer.byId,
                   belief: d.answer.belief !== null,
                   number: input.number,
+                  repo: input.repo,
                   why: input.why,
                 }),
               ),

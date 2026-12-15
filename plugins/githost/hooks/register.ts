@@ -100,7 +100,15 @@ export interface Answer {
   by: string;
   /** It answers something an agent was assuming (the subject's title), not a question it asked. */
   toAssumption: boolean;
-  passedOn: { by: string; number: number | undefined; why: string } | undefined;
+  passedOn:
+    | {
+        by: string;
+        number: number | undefined;
+        /** The repository `number` is in, when it isn't the answer's. */
+        repo: string | undefined;
+        why: string;
+      }
+    | undefined;
 }
 
 export interface Message {
@@ -187,6 +195,7 @@ function parseAnswer(x: unknown): Answer | undefined {
         ? {
             by: str(p, "by") ?? "an agent",
             number: typeof p.number === "number" ? p.number : undefined,
+            repo: str(p, "repo"),
             why: reason,
           }
         : undefined,
@@ -374,7 +383,7 @@ function renderWhy(a: Answer): string[] {
   return p === undefined
     ? []
     : [
-        `  ${flat(p.by, 80)} thinks it may reach ${p.number === undefined ? "your work" : `#${p.number}`}:`,
+        `  ${flat(p.by, 80)} thinks it may reach ${p.number === undefined ? "your work" : `${p.repo ?? ""}#${p.number}`}:`,
         `  > ${flat(p.why, MAX_WORDS)}`,
       ];
 }

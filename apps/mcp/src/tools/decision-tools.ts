@@ -19,6 +19,7 @@ import {
   yamlValue,
 } from "@githost/lib/front-matter";
 import * as AnswersClient from "@githost/repo/answers-client";
+import * as IssuesClient from "@githost/repo/issues-client";
 import * as CommitsClient from "@githost/repo/commits-client";
 import type * as Record_ from "@githost/repo/record";
 import * as RecordClient from "@githost/repo/record-client";
@@ -246,6 +247,8 @@ const decision: Tool = {
         at: iso(t.at),
         /** The pull request or issue it may reach; null for whoever asked. */
         number: t.number,
+        /** The repository it's in, when it isn't this one. */
+        ...(t.repo === null ? {} : { repo: t.repo }),
         ...(t.work === null
           ? {}
           : { title: t.work.title, state: t.work.state }),
@@ -605,6 +608,65 @@ const TOLD: Readonly<Record<"told" | "already" | "gone", string>> = {
   gone: "retired, so there's nobody to tell; kept with the decision, so the person sees the work",
 };
 
+/** A pull request or issue in another repository than the decision's. */
+interface WorkElsewhere {
+  readonly repo: string;
+  readonly repoId: number;
+  readonly number: number;
+  readonly authorId: number;
+}
+
+/** The work `in` names, read as the caller; null when it names the decision's own repository or none. */
+async function workIn(
+  ctx: ToolContext,
+  a: ToolArgs,
+  number: number | undefined,
+  here: string,
+): Promise<WorkElsewhere | ToolResult | string | null> {
+  const given = str(a, "in");
+  if (given === undefined || given.toLowerCase() === here.toLowerCase())
+    return null;
+  if (number === undefined) return "in goes with a number";
+  const r = repoName({ repo: given });
+  if (typeof r === "string") return r;
+  const names = await resolve(ctx, r.owner, r.name, []);
+  if (isResult(names)) return names;
+  const repoId = names.repo.id;
+  const { author } = await ctx.call("repo", (token) =>
+    IssuesClient.get(collab(ctx, token), repoId, number),
+  );
+  return {
+    repo: r.owner + "/" + r.name,
+    repoId,
+    number,
+    authorId: author.accountId,
+  };
+}
+
+/**
+ * Say on the work itself that an answer may reach it. The answer's own words stay where they were
+ * given: that repository may be read by people who can't read this one. False when it couldn't be written.
+ */
+async function commentThere(
+  ctx: ToolContext,
+  work: WorkElsewhere,
+  page: string,
+  why: string,
+): Promise<boolean> {
+  try {
+    await ctx.call("repo", (token) =>
+      IssuesClient.commentOn(collab(ctx, token), work.repoId, work.number, {
+        body: "[An answer](" + page + ") may reach here: " + why,
+        mentions: [],
+      }),
+    );
+    return true;
+  } catch {
+    // Its author has been told by now, and asking again wouldn't comment: say so instead of failing.
+    return false;
+  }
+}
+
 const tellAboutDecision: Tool = {
   name: "tell_about_decision",
   title: "Pass an answer on",
@@ -618,6 +680,11 @@ const tellAboutDecision: Tool = {
         type: "integer",
         minimum: 1,
         description: "The pull request or issue the answer may reach.",
+      },
+      in: {
+        type: "string",
+        description:
+          "With a number: the repository it's in, owner/name, when that isn't the decision's. The comment left there links to the answer and gives your reason, without the answer's words, since others may read it.",
       },
       agent: {
         type: "string",
@@ -640,8 +707,9 @@ const tellAboutDecision: Tool = {
   ),
   annotations: { title: "Pass an answer on", ...WRITE_ONCE },
   purpose: COLLAB_PURPOSE,
-  // The directory batch, the write, the name of whoever was told.
-  bound: 3,
+  // The directory batch, the write, the name of whoever was told; for work in another repository, that
+  // repository, the work, and the comment there.
+  bound: 6,
   write: true,
   async handler(a, ctx) {
     const r = repoName(a);
@@ -663,11 +731,15 @@ const tellAboutDecision: Tool = {
     const ids = idsOf(names, logins);
     if (typeof ids === "string") return badArguments(ids);
     const repoId = names.repo.id;
+    const work = await workIn(ctx, a, number, r.owner + "/" + r.name);
+    if (typeof work === "string") return badArguments(work);
+    if (work !== null && "content" in work) return work;
     const done = await ctx.call("repo", (token) =>
       AnswersClient.tell(collab(ctx, token), repoId, {
         path,
         number: number ?? null,
-        accountId: ids[0] ?? null,
+        repo: work?.repo ?? null,
+        accountId: work?.authorId ?? ids[0] ?? null,
         elsewhere: a["elsewhere"] === true,
         why,
       }),
@@ -676,15 +748,31 @@ const tellAboutDecision: Tool = {
       await namedByIds(ctx.directory, [done.accountId]),
       done.accountId,
     );
+    const page = decisionPage(ctx, names, path);
+    const commented =
+      work === null || done.how === "already"
+        ? null
+        : await commentThere(ctx, work, page, why);
     return toolResult(
       false,
       {
         login,
         number: done.number,
         result: done.how,
-        page: decisionPage(ctx, names, path),
+        ...(work === null ? {} : { in: work.repo }),
+        ...(commented === null ? {} : { commented }),
+        page,
       },
-      String(login) + ": " + TOLD[done.how],
+      String(login) +
+        ": " +
+        TOLD[done.how] +
+        (commented === false
+          ? ", but nothing could be written on " +
+            String(work?.repo) +
+            "#" +
+            String(done.number) +
+            ", so whoever reads it won't see this"
+          : ""),
     );
   },
 };

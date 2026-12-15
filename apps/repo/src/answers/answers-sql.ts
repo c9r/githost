@@ -82,6 +82,7 @@ type ToldRow = {
   readonly toldId: number;
   readonly accountId: number;
   readonly number: number | null;
+  readonly repo: string | null;
   readonly why: string | null;
   readonly byId: number | null;
   readonly reached: number;
@@ -99,6 +100,7 @@ const toldOf = (r: ToldRow): Answers.ToldVal => ({
   toldId: r.toldId,
   accountId: r.accountId,
   number: r.number,
+  repo: r.repo,
   why: r.why,
   byId: r.byId,
   reached: r.reached !== 0,
@@ -124,9 +126,9 @@ function selectTold(
 ): Answers.After["told"] {
   return sql
     .exec<ToldWorkRow>(
-      "SELECT t.told_id AS toldId, t.account_id AS accountId, t.number, t.why, t.by_id AS byId, " +
+      "SELECT t.told_id AS toldId, t.account_id AS accountId, t.number, t.repo, t.why, t.by_id AS byId, " +
         "t.reached, t.at, i.title, i.is_pull AS isPull, i.state, i.merged_at AS mergedAt " +
-        "FROM answer_told t LEFT JOIN issues i ON i.number = t.number " +
+        "FROM answer_told t LEFT JOIN issues i ON i.number = t.number AND t.repo IS NULL " +
         "WHERE t.path = ? AND t.version = ? ORDER BY t.told_id LIMIT ?",
       answer.path,
       answer.version,
@@ -173,13 +175,14 @@ function insertTold(
 ): Answers.ToldVal | undefined {
   const row = sql
     .exec<ToldRow>(
-      "INSERT OR IGNORE INTO answer_told (path, version, account_id, number, why, by_id, reached, at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING told_id AS toldId, account_id AS accountId, " +
-        "number, why, by_id AS byId, reached, at",
+      "INSERT OR IGNORE INTO answer_told (path, version, account_id, number, repo, why, by_id, reached, at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING told_id AS toldId, account_id AS accountId, " +
+        "number, repo, why, by_id AS byId, reached, at",
       answer.path,
       answer.version,
       told.accountId,
       told.number,
+      told.repo,
       told.why,
       told.byId,
       told.reached ? 1 : 0,

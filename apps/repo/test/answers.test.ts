@@ -102,6 +102,7 @@ const pass = (
     {
       path: PATH,
       number: 1,
+      repo: null,
       accountId: null,
       elsewhere: false,
       why: "It opens the SQLite file directly.",
@@ -193,6 +194,36 @@ describe("answers: passing one on", () => {
       told: { how: "told", accountId: OTHER, number: null },
       heard: ["inbox:" + String(OTHER)],
     });
+  });
+
+  it("tells the author of work in another repository, which its own comment is for the caller to leave", async () => {
+    const out = await withCollab((access) => {
+      decide(access, postgres);
+      openWork(access);
+      const after = EventsSql.lastSeq(access.context.sql);
+      const there = { repo: "acme/code", number: 1, accountId: OTHER };
+      return {
+        told: pass(access, there),
+        // #1 here is other work than #1 there.
+        here: pass(access).how,
+        again: pass(access, there).how,
+        heard: heard(access, after).map((h) => JSON.stringify(h.delivery)),
+        comments: access.context.sql
+          .exec("SELECT body FROM issue_comments")
+          .toArray().length,
+        after: AnswersOps.after(access.context.sql, { path: PATH })?.told,
+        unnamed: thrown(() => pass(access, { repo: "acme/code" })).status,
+      };
+    });
+    expect(out.told).toEqual({ how: "told", accountId: OTHER, number: 1 });
+    expect([out.here, out.again, out.comments]).toEqual(["told", "already", 1]);
+    expect(out.heard[0]).toContain("acme/code");
+    expect(out.after?.[1]).toMatchObject({
+      repo: "acme/code",
+      number: 1,
+      work: null,
+    });
+    expect(out.unnamed).toBe(422);
   });
 
   it("asks for the pull request when whoever is named has one open, and takes their word when it's elsewhere", async () => {

@@ -48,6 +48,8 @@ interface ToldVal {
   readonly accountId: Repo.AccountId;
   /** The pull request or issue it may reach; null for whoever asked, and for work that isn't one. */
   readonly number: number | null;
+  /** The repository `number` is in (`owner/name`), when it isn't this one. */
+  readonly repo: string | null;
   /** Why it may reach them, in `byId`'s words; null when githost told them. */
   readonly why: string | null;
   readonly byId: Repo.AccountId | null;
@@ -77,9 +79,13 @@ interface AnswerAfter {
   readonly replies: readonly ReplyVal[];
 }
 
-/** `POST /answers/tell`: one piece of work, by its number or by whose it is. */
+/**
+ * `POST /answers/tell`: one piece of work, by its number or by whose it is; or by both and `repo`,
+ * for one in another repository, whose author this one can't look up.
+ */
 interface AnswerTell extends AnswerRef {
   readonly number: number | null;
+  readonly repo: string | null;
   readonly accountId: Repo.AccountId | null;
   /** With an account: the work is on none of the pull requests they have open here. */
   readonly elsewhere: boolean;

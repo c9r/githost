@@ -26,6 +26,19 @@ function words(v: unknown, field: string, max: number): string {
   return s;
 }
 
+/** Another repository's `owner/name`, or null for this one. */
+function elsewhereRepo(v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  const s = Parse.str(v, "repo");
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100}$/.test(s))
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "repo is owner/name",
+    });
+  return s;
+}
+
 function parseTell(body: unknown): Answers.Tell {
   const b = Parse.record(body);
   const { number, accountId } = b;
@@ -35,6 +48,7 @@ function parseTell(body: unknown): Answers.Tell {
       number === undefined || number === null
         ? null
         : Parse.id(number, "number"),
+    repo: elsewhereRepo(b.repo),
     accountId:
       accountId === undefined || accountId === null
         ? null

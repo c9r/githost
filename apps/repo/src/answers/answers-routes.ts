@@ -29,7 +29,7 @@ const ANSWERS_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 4,
     summary:
-      "Tell one account of a decision's answer, about one piece of work (issues:write, and write access or having been told): {path, number | accountId, elsewhere?, why}. `number` tells that pull request's or issue's author and comments there as you; an `accountId` with pull requests open here is refused (409, naming them) unless `elsewhere`; the account must read here (the Tenant 1) and not be retired (the directory 1), and the names the comment says are one read (1). 200 with Answers.Told: told, already, or gone.",
+      "Tell one account of a decision's answer, about one piece of work (issues:write, and write access or having been told): {path, number | accountId, elsewhere?, why}, or {path, repo, number, accountId, why} for a pull request or issue in another repository, where the caller leaves the comment. `number` tells that pull request's or issue's author and comments there as you; an `accountId` with pull requests open here is refused (409, naming them) unless `elsewhere`; the account must read here (the Tenant 1) and not be retired (the directory 1), and the names the comment says are one read (1). 200 with Answers.Told: told, already, or gone.",
   },
   {
     aspect: "answers",

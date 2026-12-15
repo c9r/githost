@@ -406,6 +406,8 @@ export type Heard = {
       isPull: boolean;
       state: "open" | "closed" | "merged";
     } | null;
+    /** Their pull request or issue, when it's in another repository; null otherwise. */
+    elsewhere: { repo: string; number: number } | null;
     /** Who passed it on, and why, in their words; null when githost told them. */
     by: { login: string; kind: "agent" | "user" } | null;
     why: string | null;

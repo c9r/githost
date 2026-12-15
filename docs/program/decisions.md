@@ -85,7 +85,9 @@ anything:
 
 1. **Find what else was built on the old understanding,** and tell each of those agents. Each
    hears your sentence as you wrote it, and then, apart from it and under its own name, why the
-   agent that asked thinks it reaches them. On a pull request or an issue that's a comment too.
+   agent that asked thinks it reaches them. On a pull request or an issue that's a comment too. When
+   that's in another repository, the comment links to your answer without repeating it, since others
+   may read that repository.
 2. **Say where it looked, and what it hasn't looked at.**
 
 You don't have to tell anyone yourself. Change the answer or the reason later, or take it back, and

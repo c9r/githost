@@ -44,6 +44,7 @@ export type ChangeFacts =
       readonly byId: number | null;
       readonly belief: boolean;
       readonly number: number | null;
+      readonly repo: string | null;
       readonly why: string;
     }
   | {
@@ -303,6 +304,7 @@ function answersOf(t: LineFacts, from: string | undefined, s: DeliveryShaping) {
               passed_on: {
                 ...(from === undefined ? {} : { by: from }),
                 ...(c.number === null ? {} : { number: c.number }),
+                ...(c.repo === null ? {} : { repo: c.repo }),
                 why: c.why,
               },
             }

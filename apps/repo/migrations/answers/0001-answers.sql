@@ -26,13 +26,15 @@ CREATE TABLE answer_told (
   account_id INTEGER NOT NULL,
   -- The pull request or issue it may reach; NULL for whoever asked, and for work that isn't one.
   number INTEGER,
+  -- The repository `number` is in, as "owner/name", when it isn't this one: as whoever told them wrote it.
+  repo TEXT,
   why TEXT,
   by_id INTEGER,
   -- 0: the account is revoked or retired, so the work is known and nobody was told.
   reached INTEGER NOT NULL DEFAULT 1,
   at INTEGER NOT NULL
 );
-CREATE UNIQUE INDEX answer_told_once ON answer_told (path, version, account_id, ifnull(number, 0));
+CREATE UNIQUE INDEX answer_told_once ON answer_told (path, version, account_id, ifnull(number, 0), ifnull(repo, ''));
 
 -- What each said back, in their own words.
 CREATE TABLE answer_replies (

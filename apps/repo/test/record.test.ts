@@ -2068,6 +2068,7 @@ describe("record: the board, similar issues, and decision files", () => {
             {
               path: "decisions/where.md",
               number: null,
+              repo: null,
               accountId: 21,
               elsewhere: false,
               why: "Your reader opens the SQLite file.",

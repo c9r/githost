@@ -66,6 +66,10 @@ export function heardOf(after: Record_.Conversation["after"], who: People) {
     entry(t.accountId).told.push({
       at: t.at,
       work: t.work,
+      elsewhere:
+        t.repo === null || t.number === null
+          ? null
+          : { repo: t.repo, number: t.number },
       by: t.byId === null ? null : person(t.byId),
       why: t.why,
       reached: t.reached,

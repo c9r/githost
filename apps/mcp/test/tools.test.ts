@@ -1511,7 +1511,13 @@ describe("each tool", () => {
         threads: [
           answered({ kind: "answered", was: "sqlite", ...said }, 4),
           answered(
-            { kind: "told", number: 9, why: "It opens the file.", ...said },
+            {
+              kind: "told",
+              number: 9,
+              repo: null,
+              why: "It opens the file.",
+              ...said,
+            },
             5,
           ),
         ],
@@ -1583,7 +1589,16 @@ describe("each tool", () => {
         leaseUntil: 0,
         threads: [
           line({ kind: "answered", was: null, ...said }, 4),
-          line({ kind: "told", number: 9, why: "It drops v1.", ...said }, 5),
+          line(
+            {
+              kind: "told",
+              number: 9,
+              repo: "mona/code",
+              why: "It drops v1.",
+              ...said,
+            },
+            5,
+          ),
         ],
       },
     };
@@ -1600,7 +1615,7 @@ describe("each tool", () => {
     expect(lines.slice(7, 11)).toEqual([
       "  Another agent was assuming this. mona says:",
       "  > Our phone app calls v1.",
-      "  mona thinks it may reach #9:",
+      "  mona thinks it may reach mona/code#9:",
       "  > It drops v1.",
     ]);
   });
@@ -3178,6 +3193,7 @@ describe("the decision tools", () => {
       {
         path: "decisions/ship.md",
         number: 9,
+        repo: null,
         accountId: null,
         elsewhere: false,
         why: "It ships on Friday.",
@@ -3185,11 +3201,43 @@ describe("the decision tools", () => {
       {
         path: "decisions/ship.md",
         number: null,
+        repo: null,
         accountId: SCOUT,
         elsewhere: false,
         why: "It ships on Friday.",
       },
     ]);
+    // Work in another repository: read there, told here, and a comment there without the answer's words.
+    const w2 = fakeWorld({ repo: repoAnswer });
+    const there = await callTool(
+      w2,
+      w2.accounts.agent.token,
+      "tell_about_decision",
+      {
+        repo: "mona/kiosk",
+        path: "decisions/ship.md",
+        why: "It ships on Friday.",
+        number: 7,
+        in: "hubot/kiosk",
+      },
+    );
+    expect(at(there.body, "result", "structuredContent")).toMatchObject({
+      in: "hubot/kiosk",
+      commented: true,
+    });
+    expect(sent(w2).map((c) => [c.name, c.method, c.path])).toEqual([
+      ["r502", "GET", "/issues/7"],
+      ["r501", "POST", "/answers/tell"],
+      ["r502", "POST", "/issues/7/comments"],
+    ]);
+    expect(sent(w2)[1]?.body).toMatchObject({
+      number: 7,
+      repo: "hubot/kiosk",
+      accountId: 101,
+    });
+    expect(String(at(sent(w2)[2]?.body, "body"))).toMatch(
+      /^\[An answer\]\(\S+\/mona\/kiosk\/decisions\/decisions\/ship\.md\) may reach here: It ships on Friday\.$/,
+    );
     for (const args of [{}, { number: 9, agent: "mona/scout" }])
       expect(at((await tell(args)).body, "result", "isError")).toBe(true);
   });

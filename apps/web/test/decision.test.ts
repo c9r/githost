@@ -92,6 +92,7 @@ test("heardOf keeps one entry for each account: what each was told about, and wh
     toldId: 1,
     accountId: AGENT,
     number: null,
+    repo: null,
     why: null,
     byId: null,
     reached: true,

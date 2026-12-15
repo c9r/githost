@@ -761,7 +761,9 @@ function say(c: Inbox.Change): string {
         (c.belief
           ? "something an agent was assuming may reach "
           : "an answer that may reach ") +
-        (c.number === null ? "your work" : "#" + String(c.number)) +
+        (c.number === null
+          ? "your work"
+          : (c.repo ?? "") + "#" + String(c.number)) +
         ", " +
         quoted(c.choice, c.words)
       );

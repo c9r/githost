@@ -187,12 +187,13 @@ function answerOf(
   const { choice, words, byId, number, why } = v;
   if (!isStrOrNull(words) || !isIntOrNull(byId)) return undefined;
   const belief = v.belief === true;
+  const repo = isStr(v.repo) ? v.repo : null;
   if (kind === "answered")
     return isStrOrNull(choice) && isStrOrNull(v.was)
       ? { kind, choice, was: v.was, words, byId, belief }
       : undefined;
   return isStr(choice) && isIntOrNull(number) && isStr(why)
-    ? { kind, choice, words, byId, belief, number, why }
+    ? { kind, choice, words, byId, belief, number, repo, why }
     : undefined;
 }
 

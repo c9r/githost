@@ -149,6 +149,8 @@ type Change =
       readonly byId: number | null;
       readonly belief: boolean;
       readonly number: number | null;
+      /** The repository `number` is in, when it isn't the answer's. */
+      readonly repo: string | null;
       readonly why: string;
     }
   | {
