@@ -56,4 +56,12 @@ function actingOf(
   };
 }
 
-export { actingOf, relationOf };
+/** The reader a page shows its allowances to: null for an anonymous caller (or a job). */
+function readerOf(
+  access: Repo.ContextAccess,
+  answer: CanAnswer,
+): Issues.Acting | null {
+  return answer.subject.accountId === null ? null : actingOf(access, answer);
+}
+
+export { actingOf, readerOf, relationOf };
