@@ -236,15 +236,13 @@ interface StatusCreate {
   readonly targetUrl?: string | undefined;
 }
 
-/** GET /ci/runs filters. */
+/** GET /ci/runs' filters and page. `status` is a status or a conclusion, as GitHub's. */
 interface RunQuery extends Repo.PageParams {
   readonly workflowId?: number | undefined;
   readonly branch?: string | undefined;
   readonly event?: string | undefined;
-  readonly actor?: Repo.AccountId | undefined;
   readonly status?: CiStatus | CiConclusion | undefined;
   readonly headOid?: Repo.Oid | undefined;
-  readonly createdAfter?: Repo.Millis | undefined;
 }
 
 export type {

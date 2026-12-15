@@ -15,7 +15,10 @@ import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
+import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
+import * as CiSql from "../src/ci/ci-sql.ts";
 import { CI_FIXTURES } from "./fixtures/ci.ts";
+import { CI_RUN_FIXTURES, CI_RUNS_WORLD } from "./fixtures/ci-runs.ts";
 import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
 import { COMMITS_FIXTURES } from "./fixtures/commits.ts";
 import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
@@ -657,13 +660,55 @@ describe("the collab fixtures, replayed against the Domain", () => {
     return stub;
   }
 
+  /** CI_RUNS_WORLD, made as the trigger will make it, once, after CI_FIXTURES (no route makes a run). */
+  let runsSeeded: Promise<void> | undefined;
+  const seedRuns = (stub: DurableObjectStub<RepoDomain>): Promise<void> =>
+    (runsSeeded ??= runInDurableObject(stub, (_i: RepoDomain, state) => {
+      const { workflow, run, jobs } = CI_RUNS_WORLD;
+      state.storage.transactionSync(() => {
+        const sql = state.storage.sql;
+        const wf = CiRunsSql.registerWorkflow(
+          sql,
+          run.repoId,
+          workflow,
+          run.createdAt,
+        );
+        const made = CiRunsSql.insertRun(
+          sql,
+          run.repoId,
+          { ...run, workflowId: wf.workflowId },
+          run.createdAt,
+        );
+        for (const j of jobs)
+          CiSql.insertCheck(
+            sql,
+            run.repoId,
+            {
+              ...j,
+              output: null,
+              job: {
+                runId: made.runId,
+                suiteId: made.suiteId,
+                attempt: made.attempt,
+                key: j.name,
+                needs: j.needs,
+              },
+            },
+            j.createdAt,
+          );
+      });
+    }));
+
   for (const f of [
     ...Object.values(COLLAB_FIXTURES),
     ...Object.values(CI_FIXTURES),
+    ...Object.values(CI_RUN_FIXTURES),
     ...Object.values(COMMITS_FIXTURES),
   ]) {
     it(f.name, async () => {
       const stub = await world();
+      if (Object.values(CI_RUN_FIXTURES).some((r) => r.name === f.name))
+        await seedRuns(stub);
       await expectFixtureAnswer(
         f,
         await send(stub, f.caller, f.method, f.path, f.body),
