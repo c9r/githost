@@ -71,6 +71,15 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "GET",
+    path: "/pulls/:number(\\d+)/view",
+    accepts: read,
+    subrequests: 4,
+    summary:
+      "A pull request as an API client's one look reads it (Pulls.View, pulls:read, 1): the pull as GET /pulls/:n answers it, its first 100 reviews, its first and last 100 comments, its head's checks rolled up with a page of contexts from `checks_cursor` (Ci.Rollup; null without checks:read, 1), and its base branch's required contexts. An agent's auto-merge or place in a merge queue, once it's stopped, is put down first (its home asked, ≤2).",
+  },
+  {
+    aspect: "pulls",
+    method: "GET",
     path: "/pulls/:number(\\d+)/page",
     accepts: read,
     subrequests: 3,

@@ -1,6 +1,6 @@
 // api's service scope (backend-service): every route is here, since api defines no Domain. The
 // acceptance interface's three (acceptance/), an administrator's sign-in links (admin/) and REST v3
-// (rest/), through @githost/rest's compositions; GraphQL comes later. routes.ts
+// (rest/), through @githost/rest's compositions, and GraphQL (graphql/) on the same. routes.ts
 // API_ROUTES lists them, with what each accepts and its bound.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { HttpError } from "@githost/lib/http-error";
@@ -32,6 +32,7 @@ import {
   withRateHeaders,
 } from "./rest/rate-http.ts";
 import * as RunnerOps from "./runner/runner-ops.ts";
+import { postGraphql } from "./graphql/graphql-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
 
 /** An import's id (repo's imports.ts IMPORT_ID). */
@@ -678,6 +679,12 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
   }
   if (v3 === "runner") return await routeRunner({ ...routing, path: rest });
   if (v3 === "repos") return await routeRepos({ ...routing, path: rest });
+  if (v3 === "graphql" && isPathEnd(rest))
+    return await postGraphql({
+      env: routing.env,
+      request: routing.request,
+      url: routing.url,
+    });
   const [admin, p1] = nextPathSegment(routing.path);
   const [signin, p2] = nextPathSegment(p1);
   const [links, path] = nextPathSegment(p2);

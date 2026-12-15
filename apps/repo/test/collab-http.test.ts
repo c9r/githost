@@ -21,6 +21,8 @@ import type * as Reach from "../src/tenant/reach/reach.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
+import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Protection from "../src/protection/protection.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import { MAX_REQUESTED } from "../src/pulls/pulls.ts";
 import { CI_FIXTURES } from "./fixtures/ci.ts";
@@ -663,6 +665,118 @@ describe("pulls over HTTP", () => {
       (await call(stub, null, "GET", "/issues/" + String(number) + "/page"))
         .status,
     ).toBe(200);
+  });
+});
+
+describe("an API client's reads over HTTP", () => {
+  it("reads an issue's last comments, oldest first, and refuses a last out of range", async () => {
+    const f = fakes(new Map());
+    const { stub } = await repo("public", f);
+    await call(stub, OWNER, "POST", "/issues", { title: "Comments" });
+    for (const body of ["one", "two", "three"])
+      await call(stub, OWNER, "POST", "/issues/1/comments", { body });
+    const res = await stub.fetch("https://repo/issues/1/comments?last=2");
+    expect(res.status).toBe(200);
+    const last = await res.json<Repo.Page<Issues.CommentVal>>();
+    expect(last.items.map((c) => c.body)).toEqual(["two", "three"]);
+    expect(last.next).toBeNull();
+    for (const bad of ["0", "101", "x"])
+      expect(
+        (await call(stub, null, "GET", "/issues/1/comments?last=" + bad))
+          .status,
+      ).toBe(400);
+  });
+
+  it("reads a pull's view in one call: reviews, first and last comments, head checks and required contexts", async () => {
+    const f = fakes(new Map([[MEMBER, "write"]]));
+    const { stub, repoId } = await repo("public", f);
+    await runInDurableObject(stub, (instance: RepoDomain) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("no context");
+      ProtectionSql.put(
+        context.sql,
+        "main",
+        {
+          ...Protection.MIGRATED,
+          reviews: null,
+          checks: { strict: false, contexts: ["build"], runner: [] },
+        },
+        OWNER,
+        Date.now(),
+      );
+    });
+    await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    for (const body of ["first", "second", "third"])
+      await call(stub, OWNER, "POST", "/issues/1/comments", { body });
+    await call(stub, MEMBER, "POST", "/pulls/1/reviews", { event: "APPROVE" });
+    await call(stub, OWNER, "POST", "/ci/checks", {
+      name: "build",
+      headOid: B,
+      conclusion: "success",
+    });
+    await call(stub, OWNER, "POST", "/ci/statuses/" + B, {
+      state: "pending",
+      context: "deploy",
+    });
+    const res = await stub.fetch("https://repo/pulls/1/view", {
+      headers: await as(OWNER),
+    });
+    expect(res.status).toBe(200);
+    const view = await res.json<Pulls.View>();
+    expect(view.pull.issue.title).toBe("Wrap the header");
+    expect(view.pull.queueRequired).toBe(false);
+    expect(view.reviews.items.map((r) => r.state)).toEqual(["APPROVED"]);
+    expect(view.comments.items.map((c) => c.body)).toEqual([
+      "first",
+      "second",
+      "third",
+    ]);
+    expect(view.commentsLast.map((c) => c.body)).toEqual([
+      "first",
+      "second",
+      "third",
+    ]);
+    expect(view.required).toEqual(["build"]);
+    expect(view.rollup).toMatchObject({
+      oid: B,
+      checkRunsTotal: 1,
+      statusesTotal: 1,
+      next: null,
+    });
+    // A page of contexts from a cursor: past the check run, the status.
+    const paged = await (
+      await stub.fetch("https://repo/pulls/1/view?checks_cursor=c:build")
+    ).json<Pulls.View>();
+    expect(paged.rollup?.checks).toEqual([]);
+    expect(paged.rollup?.statuses.map((s) => s.context)).toEqual(["deploy"]);
+    expect(
+      (await call(stub, null, "GET", "/pulls/1/view?checks_cursor=x")).status,
+    ).toBe(400);
+    // A token that reads pull requests but not checks: the view, without the rollup.
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...user(OWNER),
+        token: {
+          id: "t1",
+          scopes: { pull_requests: "read" },
+          repos: "all",
+          refs: null,
+          paths: null,
+        },
+      },
+    });
+    const scoped = await stub.fetch("https://repo/pulls/1/view", {
+      headers: { Authorization: "Bearer " + seal },
+    });
+    expect(scoped.status).toBe(200);
+    expect((await scoped.json<Pulls.View>()).rollup).toBeNull();
+    expect((await call(stub, null, "GET", "/pulls/9/view")).status).toBe(404);
   });
 });
 

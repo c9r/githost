@@ -1,6 +1,7 @@
 // The pulls aspect's endpoint handlers, on PULLS_ROUTES, in issues-http.ts's shape: the router
 // matches the table, can() runs once with the token action, and one op runs. A pull's title, body,
 // labels and conversation are its issue part's, served by the issues routes.
+import * as CiSql from "../ci/ci-sql.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
@@ -29,6 +30,7 @@ import * as MergeArranged from "../merge-queue/merge-arranged.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import * as Path from "../merge-queue/merge-queue-path.ts";
+import * as PullsChecks from "./pulls-checks.ts";
 import * as PullsOps from "./pulls-ops.ts";
 import * as PullsParse from "./pulls-parse.ts";
 import { PULLS_ROUTES } from "./pulls-routes.ts";
@@ -96,6 +98,73 @@ function forkHead(
       message: "head " + asked.ref + " moved: it's at " + tip + " now",
     });
   return { ...asked, oid: tip };
+}
+
+/** GET /pulls/:n/view's `checks_cursor` (a rollup's `next`): null when absent, 400 for another. */
+function viewChecksCursor(url: URL): CiSql.RollupCursor | null {
+  const v = url.searchParams.get("checks_cursor");
+  if (v === null || v === "") return null;
+  return (
+    CiSql.parseRollupCursor(v) ??
+    Parse.contract("checks_cursor must be c:<name> or s:<context>")
+  );
+}
+
+/**
+ * Whether the caller reads checks here: false for a refusal (403, or 404 for a token scoped away),
+ * any other error thrown on.
+ */
+async function readsChecks(access: Repo.ContextAccess): Promise<boolean> {
+  try {
+    await allows(access, "checks:read");
+    return true;
+  } catch (error) {
+    if (
+      error instanceof HttpError &&
+      (error.status === 403 || error.status === 404)
+    )
+      return false;
+    throw error;
+  }
+}
+
+/** GET /pulls/:n/view's answer for `stored`, read after pulls:read was allowed. */
+async function pullView(
+  access: Repo.ContextAccess,
+  stored: Pulls.Stored,
+  checksCursor: CiSql.RollupCursor | null,
+): Promise<Pulls.View> {
+  const checks = await readsChecks(access);
+  const { sql, entity } = access.context;
+  const repoId = entity.repoId;
+  const number = stored.number;
+  return {
+    pull: MergeQueueOps.pullVal(access, stored),
+    reviews: PullsSql.selectReviews(sql, repoId, number, 0, Pulls.VIEW_PAGE),
+    comments: IssuesSql.selectComments(
+      sql,
+      repoId,
+      number,
+      0,
+      Pulls.VIEW_PAGE,
+    ),
+    commentsLast: IssuesSql.selectLastComments(
+      sql,
+      repoId,
+      number,
+      Pulls.VIEW_PAGE,
+    ),
+    rollup: checks
+      ? CiSql.selectRollup(
+          sql,
+          repoId,
+          stored.head.oid,
+          checksCursor,
+          Pulls.VIEW_PAGE,
+        )
+      : null,
+    required: PullsChecks.requiredContexts(sql, stored.base.ref),
+  };
 }
 
 async function routePulls(
@@ -199,6 +268,18 @@ async function routePulls(
       );
       return json(
         MergeQueueOps.pullVal(access, PullsOps.mustPull(access, number())),
+      );
+    }
+    case "GET /pulls/:number(\\d+)/view": {
+      await allows(access, "pulls:read");
+      const checksCursor = viewChecksCursor(url);
+      await MergeArranged.settlePull(
+        access,
+        MergeQueuePath.domainPath,
+        number(),
+      );
+      return json(
+        await pullView(access, PullsOps.mustPull(access, number()), checksCursor),
       );
     }
     case "GET /pulls/:number(\\d+)/page": {

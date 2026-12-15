@@ -1,0 +1,226 @@
+// What each GraphQL field costs in subrequests, for the static plan (graphql-plan.ts) and the
+// resolvers (graphql-resolvers.ts), which must agree: a resolver loads only what its field names
+// here. main's table (apps/gateway/src/api/graphql/sources.ts), with the system's costs.
+//
+// A *source* is one read or write of graphql-data.ts: a Domain call on the caller's seal, and the
+// directory batch that names the people (and a pull's head fork) in its answer. Its cost is its
+// worst case in subrequests. test/graphql.test.ts drives each operation through the service against
+// the fakes and holds what it measures within its plan.
+//
+// An object carries *levels* of data from the field that made it (PROVIDES). A field that needs a
+// level its object lacks (NEEDS) loads it with that level's source, once per object. A field that
+// always makes its own call (CALLS) costs its source each time it is selected (per object and
+// arguments). A repository's own fields cost nothing: every repository a request names is opened
+// before execution (graphql-plan.ts openCost), its Repo's answer in hand.
+
+/** One read or write of graphql-data.ts. */
+interface GraphqlSource {
+  readonly name: string;
+  /** Worst-case subrequests. */
+  readonly cost: number;
+  /** What it calls, for the docs and the tests. */
+  readonly calls: string;
+}
+
+const S = (name: string, cost: number, calls: string): GraphqlSource => ({
+  name,
+  cost,
+  calls,
+});
+
+const SOURCE_LIST: readonly GraphqlSource[] = [
+  S("issue", 2, "Repo GET /issues/:n, names"),
+  S(
+    "pull",
+    2,
+    "Repo GET /pulls/:n/view (reviews, comments, head checks, required contexts), names",
+  ),
+  S(
+    "issueList",
+    3,
+    "the directory's accounts a filter names (assignee, author, mentioned), Repo GET /issues, names",
+  ),
+  S("pullList", 2, "Repo GET /pulls, names and head forks"),
+  S("comments", 2, "Repo GET /issues/:n/comments, names"),
+  S("commentsLast", 2, "Repo GET /issues/:n/comments?last=, names"),
+  S("reviewsPage", 2, "Repo GET /pulls/:n/reviews, names"),
+  S("checks", 1, "Repo GET /ci/commits/:oid/rollup"),
+  S("mergeQueue", 2, "Repo GET /merge-queue?branch=, names"),
+  // Mutations.
+  S(
+    "createRepository",
+    3,
+    "rest createUserRepo: repo's POST /repos, the directory's new row, the Repo's GET /",
+  ),
+  S("createIssue", 2, "Repo POST /issues, names"),
+  S("addComment", 2, "Repo POST /issues/:n/comments, names"),
+  S("closeIssue", 2, "Repo PATCH /issues/:n, names"),
+  S("reopenIssue", 2, "Repo PATCH /issues/:n, names"),
+  S("closePullRequest", 2, "Repo PATCH /pulls/:n, names"),
+  // A fork's head included: its row and tip (rest createPull's BOUNDS).
+  S(
+    "createPullRequest",
+    5,
+    "rest createPull: the directory, a fork's row and tip, Repo POST /pulls, names",
+  ),
+  S("addPullRequestReview", 2, "Repo POST /pulls/:n/reviews, names"),
+  S("mergePullRequest", 1, "Repo PUT /pulls/:n/merge"),
+  S("enablePullRequestAutoMerge", 1, "Repo PUT /pulls/:n/auto-merge"),
+  S("disablePullRequestAutoMerge", 1, "Repo DELETE /pulls/:n/auto-merge"),
+  S("enqueuePullRequest", 2, "Repo PUT /pulls/:n/queue, names"),
+  S("dequeuePullRequest", 1, "Repo DELETE /pulls/:n/queue"),
+];
+
+const SOURCE: ReadonlyMap<string, GraphqlSource> = new Map(
+  SOURCE_LIST.map((s) => [s.name, s]),
+);
+
+/**
+ * Levels: `issue` (an issue's or a pull's issue part), `pullBase` (a pull as a list or a write
+ * gives it), `pull` (its view), `mergeQueue`. Each loads with one source.
+ */
+const LEVEL_SOURCE: ReadonlyMap<string, string> = new Map([
+  ["issue", "issue"],
+  ["pullBase", "pull"],
+  ["pull", "pull"],
+  ["mergeQueue", "mergeQueue"],
+]);
+
+const fields = (
+  type: string,
+  names: string,
+  value: string,
+): [string, string][] =>
+  names
+    .split(/\s+/)
+    .filter((n) => n !== "")
+    .map((n) => [type + "." + n, value]);
+
+const SHARED =
+  "databaseId title body state closed closedAt createdAt updatedAt author authorAssociation locked milestone assignees labels reactionGroups viewerDidAuthor";
+
+/** The level a field needs from its object (absent: free with the object). */
+const NEEDS: ReadonlyMap<string, string> = new Map([
+  ...fields("Issue", SHARED + " stateReason comments", "issue"),
+  ...fields("PullRequest", SHARED + " comments", "issue"),
+  ...fields(
+    "PullRequest",
+    "merged mergedAt mergedBy isDraft maintainerCanModify baseRefName headRefName headRefOid baseRefOid isCrossRepository headRepository headRepositoryOwner mergeable mergeStateStatus additions deletions changedFiles reviewRequests",
+    "pullBase",
+  ),
+  ...fields(
+    "PullRequest",
+    "autoMergeRequest isInMergeQueue isMergeQueueEnabled mergeQueue mergeQueueEntry commits reviews latestReviews reviewDecision",
+    "pull",
+  ),
+  ...fields("MergeQueue", "configuration entries", "mergeQueue"),
+]);
+
+/** Levels a field's object(s) carry. */
+const PROVIDES: ReadonlyMap<string, readonly string[]> = new Map([
+  ["Repository.issue", ["issue"]],
+  ["Repository.issueOrPullRequest", ["issue"]],
+  ["Repository.pullRequest", ["issue", "pullBase", "pull", "prView"]],
+  ["Repository.issues", ["issue"]],
+  ["Repository.pullRequests", ["issue", "pullBase"]],
+  // Always empty or null here (githost has no sub-issues, dependencies or parents): nothing to load.
+  ["Issue.subIssues", ["issue"]],
+  ["Issue.blockedBy", ["issue"]],
+  ["Issue.blocking", ["issue"]],
+  ["Issue.parent", ["issue"]],
+  ["PullRequest.commits", ["prHead"]],
+  ["CreateIssuePayload.issue", ["issue"]],
+  ["CloseIssuePayload.issue", ["issue"]],
+  ["ReopenIssuePayload.issue", ["issue"]],
+  ["ClosePullRequestPayload.pullRequest", ["issue", "pullBase"]],
+  ["MergeQueueEntry.pullRequest", []],
+]);
+
+/** Fields that make their own call each time (per object and arguments). */
+const CALLS: ReadonlyMap<string, string> = new Map([
+  ["Repository.issue", "issue"],
+  ["Repository.issueOrPullRequest", "issue"],
+  ["Repository.pullRequest", "pull"],
+  ["Repository.issues", "issueList"],
+  ["Repository.pullRequests", "pullList"],
+  ["Issue.comments", "comments"],
+  ["PullRequest.comments", "comments"],
+  ["Commit.statusCheckRollup", "checks"],
+  ["Mutation.createRepository", "createRepository"],
+  ["Mutation.createIssue", "createIssue"],
+  ["Mutation.addComment", "addComment"],
+  ["Mutation.closeIssue", "closeIssue"],
+  ["Mutation.reopenIssue", "reopenIssue"],
+  ["Mutation.closePullRequest", "closePullRequest"],
+  ["Mutation.createPullRequest", "createPullRequest"],
+  ["Mutation.addPullRequestReview", "addPullRequestReview"],
+  ["Mutation.mergePullRequest", "mergePullRequest"],
+  ["Mutation.enablePullRequestAutoMerge", "enablePullRequestAutoMerge"],
+  ["Mutation.disablePullRequestAutoMerge", "disablePullRequestAutoMerge"],
+  ["Mutation.enqueuePullRequest", "enqueuePullRequest"],
+  ["Mutation.dequeuePullRequest", "dequeuePullRequest"],
+]);
+
+/**
+ * Fields whose call a level makes unneeded: a pull asked for by number or id has its first and last
+ * comments in its view (past them, with a cursor: CALLS_AFTER); a pull's head commit
+ * (`commits(last: 1)`, the only commit PullRequest.commits gives) has its checks in it.
+ */
+const FREE_WITH: ReadonlyMap<string, string> = new Map([
+  ["PullRequest.comments", "prView"],
+  ["Commit.statusCheckRollup", "prHead"],
+]);
+
+/** Fields that make a call of their own only when given a cursor (past what their level carries). */
+const CALLS_AFTER: ReadonlyMap<string, string> = new Map([
+  ["PullRequest.reviews", "reviewsPage"],
+  ["PullRequest.comments", "comments"],
+]);
+
+/**
+ * Fields that call another source when asked for the last items with no cursor: a conversation's
+ * last comments (`comments(last: n)`) are a read of their own.
+ */
+const CALLS_LAST: ReadonlyMap<string, string> = new Map([
+  ["Issue.comments", "commentsLast"],
+  ["PullRequest.comments", "commentsLast"],
+]);
+
+/** Levels every descendant keeps (a head commit's rollup, its contexts). */
+const STICKY: readonly string[] = ["prHead"];
+
+/** Levels a level brings along (loading `pull` gives `issue` and `pullBase` too). */
+const LEVEL_IMPLIES: ReadonlyMap<string, readonly string[]> = new Map([
+  ["pull", ["issue", "pullBase", "pull"]],
+  ["pullBase", ["issue", "pullBase", "pull"]],
+  ["issue", ["issue"]],
+  ["mergeQueue", ["mergeQueue"]],
+]);
+
+/** A source by name: the table defines every one CALLS and the levels name, so a missing one is a bug. */
+function sourceOf(name: string): GraphqlSource {
+  const s = SOURCE.get(name);
+  if (s === undefined) throw new Error("graphql-sources has no source " + name);
+  return s;
+}
+
+/** The source that loads `level` on an object of `type` (a pull request loads every level from its view). */
+function levelSource(type: string, level: string): GraphqlSource | undefined {
+  const name = type === "PullRequest" ? "pull" : LEVEL_SOURCE.get(level);
+  return name === undefined ? undefined : sourceOf(name);
+}
+
+export type { GraphqlSource };
+export {
+  CALLS,
+  CALLS_AFTER,
+  CALLS_LAST,
+  FREE_WITH,
+  LEVEL_IMPLIES,
+  NEEDS,
+  PROVIDES,
+  SOURCE_LIST,
+  STICKY,
+  levelSource,
+  sourceOf,
+};

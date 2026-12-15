@@ -127,6 +127,23 @@ async function combinedStatus(
   ).json<Ci.CombinedStatus>();
 }
 
+/** `GET /ci/commits/:oid/rollup`: the commit's checks rolled up, with a page of its contexts. */
+async function rollup(
+  access: CollabAccess,
+  repoId: number,
+  oid: Repo.Oid,
+  page: Repo.PageParams,
+): Promise<Ci.Rollup> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/commits/" + seg(oid) + "/rollup" + pageQuery(page),
+    )
+  ).json<Ci.Rollup>();
+}
+
 /**
  * `GET /ci/dispatches/:id/workflows`: the runner's read of its dispatch's workflow files, on the
  * dispatch claims it was sent with (api passes them on).
@@ -497,5 +514,6 @@ export {
   listRuns,
   listStatuses,
   listWorkflows,
+  rollup,
   updateCheck,
 };
