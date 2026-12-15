@@ -42,6 +42,7 @@ const clean: Merge.MethodState = {
   state: "clean",
   reason: null,
   conflicts: [],
+  conflictCount: 0,
 };
 const methods: Merge.Methods = { merge: clean, squash: clean, rebase: clean };
 
@@ -92,6 +93,7 @@ describe("merge: the gate", () => {
       state: "unavailable",
       reason: "the merge base is too far",
       conflicts: [],
+      conflictCount: 0,
     };
     const refused = evaluate({
       ...base,
@@ -282,6 +284,7 @@ describe("merge: the gate", () => {
       state: "conflict",
       reason: null,
       conflicts: ["a.txt"],
+      conflictCount: 1,
     };
     const g = evaluate({
       ...base,
@@ -464,6 +467,7 @@ describe("merge: mergeability", () => {
       state: "unavailable",
       reason: "the merge base is too far",
       conflicts: [],
+      conflictCount: 0,
     });
     expect(out.mergeable).toBe("unknown");
   });
