@@ -26,6 +26,7 @@ import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Refs from "../src/refs/refs.ts";
 import * as ReplicationOps from "../src/replication/replication-ops.ts";
 import { facts } from "../src/replication/replication-translate.ts";
+import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import * as ReplicationSql from "../src/replication/replication-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
@@ -85,6 +86,8 @@ async function withRepo<T>(
         ...StoredSql.migrations,
         ...RepoSql.migrations,
         ...ReplicationSql.migrations,
+        // The ref-write door reads the push-hooks registration (pushhooks-actor.ts refMoved).
+        ...PushHooksSql.migrations,
       ]);
       RepoSql.insert(state.storage.sql, repo, T0);
       const sent: Sent[] = [];

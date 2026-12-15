@@ -635,11 +635,13 @@ describe("merge: the one door for ref writes", () => {
     });
     // Every write that moves a ref sends the repository's facts to its Tenant (one delivery); the
     // record pass is armed by any branch's move; HEAD's branch moving marks code search's index
-    // build; the merge-queue ref arms nothing more.
+    // build and commit search's walk (search/commits-ops.ts noteTip); the merge-queue ref arms
+    // nothing more.
     expect(out).toEqual([
       "replication/deliver",
       "record/compute",
       "packs/index",
+      "packs/commits",
       "merge/base",
     ]);
   });
