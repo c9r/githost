@@ -5,7 +5,7 @@
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import { HttpError } from "@githost/lib/http-error";
 import { reads } from "@githost/directory/d1";
-import { takeIdBlock } from "@githost/directory/accounts";
+import { putAgent, takeIdBlock } from "@githost/directory/accounts";
 import * as AccountClient from "../account/account-client.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as Account from "../account/account.ts";
@@ -419,6 +419,15 @@ async function createAgent(
   } catch (error) {
     if (!(error instanceof HttpError && error.status === 409)) throw error;
   }
+  // The directory's display index names it for the fronts (design/directory.md, "Agents' names"):
+  // an upsert, so a retried creation writes it again harmlessly.
+  await putAgent(
+    {
+      reads: reads(context.env.directory),
+      expected: DIRECTORY_MIGRATIONS.length,
+    },
+    { id: held.accountId, ownerId: owner.accountId, name: body.name },
+  );
   const issue = await signService({
     keys: context.env.SERVICE_KEYS,
     purpose: "issue",
