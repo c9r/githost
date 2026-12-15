@@ -2,10 +2,13 @@
 // sends repo to serve the git protocol, and what repo answers. git owns the protocol (pkt-lines, v0
 // and v2 advertisement, negotiation, side-band, report-status); repo sees structured data and pack
 // bytes (settled with plat-d1, 2026-12-14). git calls RepoService only; RepoService resolves the
-// repository in D1 and forwards to its RepoDomain (system-design.md's paths table). Types only, until the bodies land; each call's request
-// and answer are in test/fixtures/packs/, which git's tests replay.
+// repository in D1 and forwards to its RepoDomain (system-design.md's paths table). The surfaces'
+// code reads (web, api, mcp) take the same path: RepoService authorizes in the Repo DO and calls
+// the engine, so no surface holds a pack grant. Types only, until the bodies land; each call's
+// request and answer are in test/fixtures/packs/, which callers' tests replay.
 
 import type { Fetcher, ReadableStream } from "@cloudflare/workers-types";
+import type { CodeAction, CodeResult } from "@githost/engine/contract";
 
 /**
  * What git holds to call repo: RepoService alone (config/workers.ts: git binds no Domain and no
@@ -30,11 +33,13 @@ export interface RepoName {
  * A refusal, which git turns into its status: `auth` → 401 with WWW-Authenticate (an anonymous
  * request for a private or missing repository: git clients send credentials only after one);
  * `not-found` → 404, the same for a missing repository and one the principal can't read;
- * `forbidden` → 403 (a reader pushing). Any call can answer it, since access can change between
- * the advertisement and the fetch or push.
+ * `forbidden` → 403 (a reader pushing). `grant-stale`: the claim's principal seal is older than
+ * the principal's current state (auth's), so the caller gets a fresh seal from auth and makes the
+ * call once more; a second one is the client's 401. Any call can answer it, since access can change
+ * between the advertisement and the fetch or push; in a stream, only as the first line.
  */
 export interface Refused {
-  refused: "auth" | "not-found" | "forbidden";
+  refused: "auth" | "not-found" | "forbidden" | "grant-stale";
   message: string;
 }
 
@@ -128,7 +133,9 @@ export interface Command {
 
 /**
  * The request's JSON head (framed: a 4-byte big-endian length, the head, then the raw pack bytes;
- * git refuses a head over 1 MB).
+ * git refuses a head over 1 MB). RepoService checks the claim, its seal's version included, and
+ * resolves the repository before it reads a byte past the head, so a refusal (`grant-stale` too)
+ * comes before the pack is consumed and git can replay what it buffered.
  */
 export interface ReceiveHead {
   repo: RepoName;
@@ -175,4 +182,33 @@ export interface PacksClient {
     head: ReceiveHead,
     pack: ReadableStream<Uint8Array> | null,
   ): Promise<ReadableStream<Uint8Array>>;
+}
+
+// --- RepoService POST /code/:action: the surfaces' code reads ---
+
+/** What web, api and mcp hold to read code: RepoService, and their service claim (as GitAccess). */
+export interface SurfaceAccess {
+  RepoService: Fetcher;
+  /** The surface's service claim (lib's claims v2, iss web, api or mcp) for whom it serves. */
+  claim: string;
+}
+
+/**
+ * A code read: RepoService resolves the repository, the Repo DO authorizes the claim's principal to
+ * read it and states the pack grant, and EngineDomain answers (3 calls in RepoService, 1 in the
+ * surface). `params` are the action's own, as today; each action's answer type lives in the engine's
+ * contract (apps/engine/src/engine.ts), added by whoever ports its first caller.
+ */
+export interface CodeReadRequest {
+  repo: RepoName;
+  action: CodeAction;
+  params: { [k: string]: unknown };
+}
+
+export interface CodeClient {
+  /** RepoService POST /code/:action: the engine's answer, or a refusal (not-found for missing and unreadable alike). */
+  read(
+    access: SurfaceAccess,
+    req: CodeReadRequest,
+  ): Promise<CodeResult | Refused>;
 }

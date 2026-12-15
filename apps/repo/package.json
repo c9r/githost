@@ -2,6 +2,9 @@
   "name": "@githost/repo",
   "private": true,
   "type": "module",
+  "exports": {
+    "./packs": "./src/packs/packs.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
@@ -13,5 +16,8 @@
     "typescript": "catalog:",
     "vitest": "catalog:",
     "wrangler": "catalog:"
+  },
+  "dependencies": {
+    "@githost/engine": "workspace:*"
   }
 }
