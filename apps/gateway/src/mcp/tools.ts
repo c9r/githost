@@ -122,16 +122,92 @@ export function stateful<S>(t: About & Stages<S> & { state: () => S }): Tool {
 
 /** The most a result's text may be: under claude.ai's ~150,000 characters and Claude Code's 25,000-token default, with room. */
 export const MAX_TEXT = 90_000;
+const CUT_NOTE =
+  "long text fields were cut to fit this result: ask for less (a smaller page, one item) to read them whole";
 /** A patch longer than this is cut, per file. */
 const MAX_PATCH = 8_000;
 
-/** A tool result: the data as JSON text for the model, and the same as structured content. */
+/** No text field is cut shorter than this to make a result fit. */
+const MIN_FIELD = 200;
+
+/**
+ * `data` with its longest strings cut, all to one length, so its JSON fits in `max` characters,
+ * and how many were cut; undefined when even that can't fit it (its structure alone is too big).
+ * A cut string ends "… (cut: N more characters)": nothing is cut without saying so.
+ */
+export function fitResult(
+  data: Record<string, unknown>,
+  max: number,
+): { data: Record<string, unknown>; cut: number } | undefined {
+  const size = (v: unknown) => JSON.stringify(v).length;
+  if (size(data) <= max) return { data, cut: 0 };
+  let longest = 0;
+  const walk = (v: unknown): void => {
+    if (typeof v === "string") longest = Math.max(longest, v.length);
+    else if (Array.isArray(v)) for (const x of v) walk(x);
+    else if (v !== null && typeof v === "object")
+      for (const x of Object.values(v)) walk(x);
+  };
+  walk(data);
+  const cutTo = (v: unknown, l: number): unknown =>
+    typeof v === "string"
+      ? v.length > l
+        ? `${v.slice(0, l)}${CUT_MARK}${v.length - l} more characters)`
+        : v
+      : Array.isArray(v)
+        ? v.map((x) => cutTo(x, l))
+        : v !== null && typeof v === "object"
+          ? Object.fromEntries(
+              Object.entries(v).map(([k, x]) => [k, cutTo(x, l)]),
+            )
+          : v;
+  if (size(cutTo(data, MIN_FIELD)) > max) return undefined;
+  // The longest length every string may keep with the whole still fitting: the size only grows
+  // with it, so a binary search over [MIN_FIELD, longest] finds it (about 20 stringifies).
+  let lo = MIN_FIELD;
+  let hi = longest;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (size(cutTo(data, mid)) <= max) lo = mid;
+    else hi = mid - 1;
+  }
+  const out = cutTo(data, lo) as Record<string, unknown>;
+  return { data: out, cut: cutCount(out) };
+}
+const CUT_MARK = "… (cut: ";
+const cutCount = (v: unknown): number =>
+  typeof v === "string"
+    ? v.includes(CUT_MARK) && v.endsWith(" more characters)")
+      ? 1
+      : 0
+    : Array.isArray(v)
+      ? v.reduce((n: number, x) => n + cutCount(x), 0)
+      : v !== null && typeof v === "object"
+        ? Object.values(v).reduce((n: number, x) => n + cutCount(x), 0)
+        : 0;
+
+/**
+ * A tool result: the data as JSON text for the model, and the same as structured content. Over
+ * MAX_TEXT, its longest text fields are cut to fit and `cut` says how many (fitResult); only a
+ * result whose structure alone is over is refused, with how to ask for less.
+ */
 export function toolResult(
   isError: boolean,
-  data: Record<string, unknown>,
+  given: Record<string, unknown>,
   lead?: string,
 ): Result {
+  let data = given;
   let text = JSON.stringify(data);
+  if (text.length > MAX_TEXT) {
+    const fit = fitResult(
+      { ...given, cut: { fields: 0, note: CUT_NOTE } },
+      MAX_TEXT,
+    );
+    if (fit !== undefined) {
+      data = { ...fit.data, cut: { fields: fit.cut, note: CUT_NOTE } };
+      text = JSON.stringify(data);
+    }
+  }
   if (text.length > MAX_TEXT) {
     const msg = `the result is over ${MAX_TEXT} characters: ask for less (a narrower path, a smaller limit, the next page)`;
     return {
@@ -322,6 +398,22 @@ const dropHl = ({ hl: _hl, ...f }: Record<string, unknown>) => f;
 const nextLink = (h: Headers): string | null =>
   /<([^>]+)>;\s*rel="next"/.exec(h.get("link") ?? "")?.[1] ?? null;
 
+/** The longest part of `text` from `offset` whose JSON string is at most `max` characters. */
+export function fitPart(text: string, offset: number, max: number): string {
+  const rest = text.slice(offset);
+  if (JSON.stringify(rest).length <= max) return rest;
+  let lo = 0;
+  let hi = Math.min(rest.length, max);
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (JSON.stringify(rest.slice(0, mid)).length <= max) lo = mid;
+    else hi = mid - 1;
+  }
+  // Never end on half of a surrogate pair.
+  const code = rest.charCodeAt(lo - 1);
+  return rest.slice(0, code >= 0xd800 && code <= 0xdbff ? lo - 1 : lo);
+}
+
 // ---- the tools ----
 
 const repos: Tool = {
@@ -402,11 +494,21 @@ const readFile: Tool = {
   name: "read_file",
   title: "Read a file",
   description:
-    "A file's text at a ref (UTF-8; binary files report their size only). Files over 1 MB have no content. For a directory, use list_tree.",
-  inputSchema: object({ repo: S.repo, path: S.path, ref: S.ref }, [
-    "repo",
-    "path",
-  ]),
+    "A file's text at a ref (UTF-8; binary files report their size only). Files over 1 MB have no content. A long file comes a part at a time: `next_offset` is where the next part starts. For a directory, use list_tree.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      path: S.path,
+      ref: S.ref,
+      offset: {
+        type: "integer",
+        minimum: 0,
+        description:
+          "The character to start from: the previous part's `next_offset`.",
+      },
+    },
+    ["repo", "path"],
+  ),
   annotations: { title: "Read a file", ...READ },
   write: false,
   plan(a) {
@@ -442,16 +544,18 @@ const readFile: Tool = {
             binary: false,
             content: d.content,
           };
-    let text = typeof out.content === "string" ? out.content : "";
-    let truncated = false;
-    if (text.length > MAX_TEXT - 2000) {
-      text = text.slice(0, MAX_TEXT - 2000);
-      truncated = true;
-    }
+    const whole = typeof out.content === "string" ? out.content : "";
+    const offset = typeof a.offset === "number" && a.offset > 0 ? a.offset : 0;
+    // A part whose JSON (escaping counted) fits the result, from `offset`.
+    const text = fitPart(whole, offset, MAX_TEXT - 2000);
+    const end = offset + text.length;
+    const truncated = end < whole.length;
     return toolResult(false, {
       ...out,
       ...(typeof out.content === "string" ? { content: text } : {}),
+      ...(offset > 0 ? { offset } : {}),
       truncated,
+      ...(truncated ? { next_offset: end } : {}),
       page,
     });
   },
@@ -555,7 +659,7 @@ const compare: Tool = {
   name: "compare",
   title: "Compare",
   description:
-    "What `head` has that `base` doesn't: its commits (oldest first) and the changed files with their patches (page 1 only; long patches are cut). Use it to read a branch's changes: base = the default branch, head = the branch.",
+    "What `head` has that `base` doesn't: its commits (oldest first) and the changed files with their patches (long patches are cut), `files_per_page` files at a time from `files_page`. Use it to read a branch's changes: base = the default branch, head = the branch.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -567,6 +671,13 @@ const compare: Tool = {
         minimum: 1,
         maximum: 100,
         description: "Commits per page (default 30).",
+      },
+      files_page: { type: "integer", minimum: 1, maximum: 100 },
+      files_per_page: {
+        type: "integer",
+        minimum: 1,
+        maximum: 100,
+        description: "Files per page (default 20).",
       },
     },
     ["repo", "base", "head"],
@@ -594,12 +705,19 @@ const compare: Tool = {
       return failed(status, data, "compare");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     const d = data as Record<string, unknown>;
-    const files = Array.isArray(d.files)
-      ? (d.files as Record<string, unknown>[]).map((f) => cutPatch(dropHl(f)))
-      : d.files;
+    const fp = typeof a.files_page === "number" ? a.files_page : 1;
+    const fper = typeof a.files_per_page === "number" ? a.files_per_page : 20;
+    const all = Array.isArray(d.files)
+      ? (d.files as Record<string, unknown>[])
+      : [];
+    const files = all
+      .slice((fp - 1) * fper, fp * fper)
+      .map((f) => cutPatch(dropHl(f)));
     return toolResult(false, {
       ...d,
       files,
+      files_page: fp,
+      ...(fp * fper < all.length ? { files_next_page: fp + 1 } : {}),
       page: `${ctx.links}${r.page}/compare${qs({ base: str(a, "base"), head: str(a, "head") })}`,
     });
   },
