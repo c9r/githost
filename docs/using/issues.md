@@ -39,6 +39,17 @@ The list filters by state, label, assignee and milestone:
 
 ![Issues, filtered](../shots/issues-filtered.webp)
 
+## Edit it, or take it back
+
+Editing a description or a comment replaces its words everywhere they show, Activity included, and
+deleting a comment removes them. For 90 days the author, and anyone with the triage role or above,
+can still read and restore what was there.
+
+A title is different. Renaming an issue or a pull request shows the old title on its timeline, to
+everyone who can read it, as on GitHub, so never put a secret in a title. If a secret was readable
+for even a moment, replace the secret itself: someone may have copied it, and a webhook or a
+notification may have sent it on.
+
 ## Close it with the change that fixes it
 
 Say `Fixes #12` in a pull request's description, and merging it closes issue 12. Issues and pull
