@@ -4,6 +4,8 @@
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Repo from "../repo/repo.ts";
+import type * as Watches from "./watches.ts";
+import * as WatchesOnceOps from "./watches-once-ops.ts";
 import * as WatchesOps from "./watches-ops.ts";
 
 /** Retry a failed sweep after an hour: nothing is lost meanwhile, versions only wait longer. */
@@ -19,7 +21,22 @@ interface WatchesSweepMessage {
   readonly type: "watches/sweep";
 }
 
-type WatchesMessage = WatchesRingMessage | WatchesSweepMessage;
+/** A thing that watches wait on moved: tell them, if it's done (watches-once-ops.ts). */
+interface WatchesDoneMessage {
+  readonly type: "watches/done";
+  readonly thing: Watches.Thing;
+}
+
+/** Watches that waited their whole time. */
+interface WatchesExpireMessage {
+  readonly type: "watches/expire";
+}
+
+type WatchesMessage =
+  | WatchesRingMessage
+  | WatchesSweepMessage
+  | WatchesDoneMessage
+  | WatchesExpireMessage;
 
 /** Each step keeps its throw in: the mark stays set, so the step re-queues itself. */
 async function receiveWatchesMessage(
@@ -34,10 +51,24 @@ async function receiveWatchesMessage(
     iss: undefined,
   };
   const retry =
-    message.type === "watches/ring" ? RING_RETRY_MS : SWEEP_RETRY_MS;
+    message.type === "watches/ring" || message.type === "watches/done"
+      ? RING_RETRY_MS
+      : SWEEP_RETRY_MS;
   try {
-    if (message.type === "watches/ring") await WatchesOps.ringStep(self, now);
-    else WatchesOps.sweep(self, now);
+    switch (message.type) {
+      case "watches/ring":
+        await WatchesOps.ringStep(self, now);
+        break;
+      case "watches/sweep":
+        WatchesOps.sweep(self, now);
+        break;
+      case "watches/done":
+        WatchesOnceOps.doneStep(self, message.thing, now);
+        break;
+      case "watches/expire":
+        WatchesOnceOps.expireStep(self, now);
+        break;
+    }
   } catch (error) {
     console.error(
       message.type + " failed; retrying:",
@@ -59,6 +90,16 @@ const watchesPolicies: Queue.Policies<WatchesMessage> = {
   "watches/sweep": {
     kind: "must-not-be-lost",
     why: "The sweep's mark stays set while a step is queued, so nothing else re-enqueues it: a lost step would keep every later version past the window, counted against the payer.",
+    cost: 0,
+  },
+  "watches/done": {
+    kind: "must-not-be-lost",
+    why: "A thing is done once: a lost step would leave whoever waits on it asleep until their watch expires. Paged (≤ TELL_PAGE watches a step), local SQL.",
+    cost: 0,
+  },
+  "watches/expire": {
+    kind: "must-not-be-lost",
+    why: "The expiry's mark stays set while a step is queued, so nothing else re-enqueues it: a lost step would leave watches waiting for good, with nothing told.",
     cost: 0,
   },
 };

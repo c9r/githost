@@ -105,6 +105,15 @@ export const ACTIONS = {
     min: "read",
     token: [["actions", "read"]],
   },
+  // A watch on a build: its page asks for actions, and the line that answers it for checks.
+  "builds:watch": {
+    does: "watching builds",
+    min: "read",
+    token: [
+      ["actions", "read"],
+      ["checks", "read"],
+    ],
+  },
   "actions:write": {
     does: "running or canceling workflows",
     min: "write",

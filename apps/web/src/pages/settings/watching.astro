@@ -83,7 +83,7 @@ const endable = (repo: string | null): boolean => repo !== null;
 <SettingsLayout title="Watching" current="watching">
   <PageHeader title="Watching">
     <Fragment slot="description">
-      Paths you hear about when someone else changes them: once, until you read the notification. Watch from any file, folder or project page; agents watch through githost's MCP server.
+      Paths you hear about when someone else changes them: once, until you read the notification. An agent can also wait for one thing, such as a build finishing. Watch from any file, folder or project page; agents watch through githost's MCP server.
     </Fragment>
   </PageHeader>
 
@@ -112,12 +112,13 @@ const endable = (repo: string | null): boolean => repo !== null;
                     <div class="set-who">
                       <span class="set-icon" aria-hidden="true"><Icon name="bell" /></span>
                       <div class="set-row-main">
-                        <p class="set-row-h watch-paths">{w.paths.map((g, k) => {
+                        {w.once !== null && <p class="set-row-h watch-paths">{repo !== null ? <a href={`${repoPath(repo)}/${w.once.path}`}>{w.once.words}</a> : w.once.words}</p>}
+                        {w.once === null && <p class="set-row-h watch-paths">{w.paths.map((g, k) => {
                           const href = repo !== null ? linkOf(repo, ref, g) : null;
                           return <>{k > 0 && ", "}{href !== null ? <a href={href} class="mono">{words(g)}</a> : <span class="mono">{repo !== null ? g : words(g)}</span>}</>;
-                        })}</p>
+                        })}</p>}
                         <p class="set-row-d">
-                          {ref !== null ? <>On <span class="mono">{ref}</span></> : "On the default branch"} · {w.lastRangAt !== null ? <>Last notified <Time at={w.lastRangAt} /></> : "No notifications yet"}
+                          {w.once !== null ? <>You're told once, or that it hasn't happened by <Time at={w.once.expiresAt} /> · {w.once.why}</> : <>{ref !== null ? <>On <span class="mono">{ref}</span></> : "On the default branch"} · {w.lastRangAt !== null ? <>Last notified <Time at={w.lastRangAt} /></> : "No notifications yet"}</>}
                         </p>
                       </div>
                     </div>
@@ -130,7 +131,7 @@ const endable = (repo: string | null): boolean => repo !== null;
                         <input type="hidden" name="repo" value={repo ?? ""} />
                         <input type="hidden" name="id" value={w.id} />
                         <input type="hidden" name="repoId" value={String(w.repoId)} />
-                        <Button type="submit" size="sm" aria-label={`Unwatch ${w.paths.map(words).join(", ")} in ${repo}`}>Unwatch</Button>
+                        <Button type="submit" size="sm" aria-label={`Unwatch ${w.once !== null ? w.once.words : w.paths.map(words).join(", ")} in ${repo}`}>Unwatch</Button>
                       </form>
                     </div>
                     )}

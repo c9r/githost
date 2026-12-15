@@ -45,6 +45,24 @@ async function putWatch(
   ).json<Watches.PutAnswer>();
 }
 
+/** `PUT /watches/:watchId/once`: told once when `thing` is done, or answered now if it is. */
+async function putOnce(
+  access: CollabAccess,
+  repoId: number,
+  watchId: string,
+  ask: { readonly thing: Watches.Thing; readonly why: string },
+): Promise<Watches.OnceAnswer> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "PUT",
+      "/watches/" + seg(watchId) + "/once",
+      ask,
+    )
+  ).json<Watches.OnceAnswer>();
+}
+
 /** `DELETE /watches/:watchId`. */
 async function deleteWatch(
   access: CollabAccess,
@@ -99,6 +117,7 @@ export {
   listWatches,
   readWatch,
   putWatch,
+  putOnce,
   deleteWatch,
   watchVersions,
   restoreWatch,

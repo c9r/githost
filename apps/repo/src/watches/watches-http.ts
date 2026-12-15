@@ -9,6 +9,7 @@ import { actingOf } from "../repo/acting.ts";
 import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
+import * as WatchesOnceOps from "./watches-once-ops.ts";
 import * as WatchesOps from "./watches-ops.ts";
 import { WATCHES_ROUTES } from "./watches-routes.ts";
 
@@ -46,8 +47,26 @@ async function routeWatches(
   );
   requireAccepted(route, openedOf(access));
   const now = Date.now();
-  const acting = actingOf(access, await can(access, "contents:read"));
   const watchId = (): string => Parse.param(params, "watchId");
+  // On one thing: the permission is the thing's own, so the body says which to ask for.
+  if (route.path === "/watches/:watchId/once") {
+    const b = Parse.record(await readBody(request));
+    const thing = WatchesOnceOps.parseThing(b["thing"]);
+    const why = WatchesOnceOps.parseWhy(b["why"]);
+    const by = actingOf(
+      access,
+      await can(access, WatchesOnceOps.readsOf(thing)),
+    );
+    const answer = WatchesOnceOps.put(
+      access,
+      by,
+      watchId(),
+      { thing, why },
+      now,
+    );
+    return json(answer, "watch" in answer ? 201 : 200);
+  }
+  const acting = actingOf(access, await can(access, "contents:read"));
   switch (route.method + " " + route.path) {
     case "GET /watches":
       return json(WatchesOps.list(access, acting));

@@ -41,6 +41,15 @@ const WATCHES_ROUTES: readonly Route[] = [
   },
   {
     aspect: "watches",
+    method: "PUT",
+    path: "/watches/:watchId/once",
+    accepts: mine,
+    subrequests: 1,
+    summary:
+      "Create or replace the caller's watch on one thing: {thing: run/41, commit/<sha>, issue/12 or pull/7; why: their reason, ≤500 characters}. They're told once when it's done, or after 30 days, and the watch is gone. Takes the thing's own read permission (builds: actions and checks). ≤50 an account (422). Watches.OnceAnswer: 201 with the watch, or 200 with what happened when it's done already.",
+  },
+  {
+    aspect: "watches",
     method: "DELETE",
     path: "/watches/:watchId",
     accepts: mine,

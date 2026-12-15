@@ -104,6 +104,8 @@ function keep(
   reason: string,
   now: number,
 ): void {
+  // One that answers once isn't kept: its question is over, and asking again is one call.
+  if (prior.once !== undefined) return;
   const { sql } = access.context;
   const kept = recordVersion(sql, WatchesSql.VERSIONS_TABLE, {
     thingId: thingOf(prior),
@@ -140,6 +142,7 @@ function tellInboxPut(
       watchId: w.watchId,
       ref: w.ref,
       paths: w.paths,
+      ...(w.once === undefined ? {} : { once: w.once }),
     },
   });
 }
@@ -191,16 +194,47 @@ function write(
         String(Watches.REPO_GLOBS) +
         " watched paths, the most it keeps; remove a watch first",
     );
+  const watch = replace(
+    access,
+    { ...ref, ref: def.ref, paths: def.paths },
+    now,
+    by,
+    reason,
+  );
+  return { watch, created: had === undefined };
+}
+
+/** Put the watch in place of what had its id, kept as a version; its Inbox copy follows. In a transaction. */
+function replace(
+  access: Repo.ContextAccess,
+  def: Omit<Watches.Val, "createdAt" | "updatedAt">,
+  now: number,
+  by: Repo.AccountId = def.accountId,
+  reason = "edit",
+): Watches.Val {
+  const { sql } = access.context;
+  const had = WatchesSql.select(sql, def);
   if (had !== undefined) keep(access, by, had, reason, now);
   const watch = WatchesSql.put(sql, {
-    ...ref,
-    ref: def.ref,
-    paths: def.paths,
+    ...def,
     createdAt: had?.createdAt ?? now,
     updatedAt: now,
   });
   tellInboxPut(access, watch, now);
-  return { watch, created: had === undefined };
+  return watch;
+}
+
+/** Remove a watch if it's there, kept as a version; its Inbox copy goes. In a transaction. */
+function drop(
+  access: Repo.ContextAccess,
+  ref: Watches.Ref,
+  now: number,
+): boolean {
+  const had = WatchesSql.delete(access.context.sql, ref);
+  if (had === undefined) return false;
+  keep(access, ref.accountId, had, "delete", now);
+  tellInboxDelete(access, ref, now);
+  return true;
 }
 
 /** `PUT /watches/:id`: the caller's watch, created or replaced. */
@@ -231,11 +265,7 @@ function removeWatch(
 ): void {
   const ref = { accountId: acting.actor.accountId, watchId };
   access.context.storage.transactionSync(() => {
-    const had =
-      WatchesSql.delete(access.context.sql, ref) ??
-      notFound("no watch " + watchId);
-    keep(access, ref.accountId, had, "delete", now);
-    tellInboxDelete(access, ref, now);
+    if (!drop(access, ref, now)) notFound("no watch " + watchId);
   });
 }
 
@@ -741,6 +771,10 @@ function ringPage(access: Repo.ContextAccess, now: number): boolean {
 }
 
 export {
+  checkId,
+  outbox,
+  replace,
+  drop,
   fullRef,
   putWatch as put,
   removeWatch as remove,

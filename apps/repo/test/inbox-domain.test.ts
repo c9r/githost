@@ -2095,6 +2095,37 @@ describe("taking without the channel, and a narrowed token", () => {
     expect(fake.wakes).toMatchObject([{ kind: "wake", agentId: A.agent }]);
   });
 
+  it("wakes an agent with the answer to a watch of its own, whole and by itself, muted or not", async () => {
+    const name = await fresh("agent");
+    await (await call(name, "POST", "/deliveries/take", as("agent"))).text();
+    await ok(
+      name,
+      "PUT",
+      "/mutes/repo/" + String(REPOS.personRepo),
+      as("agent"),
+      {},
+    );
+    const done = { what: "closed", how: "", askedAt: 0, why: "then merge #3" };
+    await deliver(name, delivery(1, { event: "o1" }));
+    await deliver(
+      name,
+      delivery(1, {
+        event: "o2",
+        reason: "watch_done",
+        state: { v: 5, now: { done: JSON.stringify(done) }, was: { done: "" } },
+      }),
+    );
+    await settle(name, 10_000);
+    await settle(name, 2 * 60_000);
+    expect(fake.wakes).toMatchObject([
+      { kind: "wake", agentId: A.agent, reasons: ["watch_done"] },
+    ]);
+    const { threads } = await threadsOf(name, "agent");
+    expect(threads).toMatchObject([
+      { reason: "watch_done", change: { items: [{ kind: "done", ...done }] } },
+    ]);
+  });
+
   it("shows a token narrowed to some repositories only their notifications", async () => {
     const name = await fresh("person");
     await deliver(name, delivery(1, { event: "s1" }));

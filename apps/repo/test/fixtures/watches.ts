@@ -14,6 +14,11 @@ interface WatchBody {
   readonly paths: readonly string[];
 }
 
+interface OnceBody {
+  readonly thing: Watches.Thing;
+  readonly why: string;
+}
+
 const WATCHES_FIXTURES = {
   aReaderWatchesAgentsFiles: {
     name: "a reader watches every AGENTS.md on the default branch",
@@ -85,6 +90,32 @@ const WATCHES_FIXTURES = {
     answer: { type: "not-found", message: "no watch none" },
     match: ["type", "message"],
   } satisfies Fixture<null, null>,
+  waitingOnNoSuchRunIsNotFound: {
+    name: "waiting on a run that isn't there is a 404",
+    method: "PUT",
+    route: "/watches/:watchId/once",
+    path: "/watches/build/once",
+    object: personRepo,
+    caller: { kind: "seal", as: "person" },
+    body: { thing: "run/999999", why: "then I'll merge" },
+    status: 404,
+    answer: { type: "not-found", message: "no run 999999" },
+    match: ["type", "message"],
+  } satisfies Fixture<OnceBody, Watches.OnceAnswer>,
+  waitingOnACommitNothingBuildsIsDone: {
+    name: "waiting on a commit no build runs for answers so, and keeps no watch",
+    method: "PUT",
+    route: "/watches/:watchId/once",
+    path: "/watches/quiet/once",
+    object: personRepo,
+    caller: { kind: "seal", as: "person" },
+    body: { thing: `commit/${"9".repeat(40)}`, why: "then I'll merge" },
+    status: 200,
+    answer: {
+      done: { what: "no builds run for this commit", how: "pushed", by: null },
+    },
+    match: ["done"],
+  } satisfies Fixture<OnceBody, Watches.OnceAnswer>,
 };
 
 export { WATCHES_FIXTURES };

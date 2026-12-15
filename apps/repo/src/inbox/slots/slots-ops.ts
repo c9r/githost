@@ -30,6 +30,7 @@ import * as WatchesSql from "../watches/watches-sql.ts";
 import type * as Ctx from "../inbox-context.ts";
 import {
   actorOf,
+  doneOf,
   isIdList,
   parseText,
   reachOf,
@@ -45,6 +46,7 @@ import * as MutesSql from "../mutes/mutes-sql.ts";
 import * as PushOps from "../push/push-ops.ts";
 import * as PushSql from "../push/push-sql.ts";
 import * as ThreadsSql from "../threads/threads-sql.ts";
+import { doneWords } from "@githost/github-shapes/notifications";
 import { isAgentId } from "@githost/directory/read";
 import type { Role } from "../../repo/actions.ts";
 import * as Reach from "../../tenant/reach/reach.ts";
@@ -110,7 +112,8 @@ function kindOf(reason: string): SettleKind {
     reason === "delegated" ||
     reason === "decision" ||
     reason === "goal" ||
-    reason === "message"
+    reason === "message" ||
+    reason === "watch_done"
   )
     return "ask";
   if (
@@ -151,6 +154,7 @@ function facetKind(k: string, reason: string): SettleKind {
 const PRIORITY: readonly string[] = [
   "goal",
   "message",
+  "watch_done",
   "delegated",
   "decision",
   "review_requested",
@@ -188,6 +192,22 @@ function subjectKey(
       : (subject.path ?? subject.id ?? subject.url);
   return repoPart + "|" + subject.type + "|" + id;
 }
+
+/**
+ * A delivery's slot: its subject's, but a watch's answer has one to itself (still under its subject's
+ * type, which says what permission its line asks for), so it's heard whole, once, whatever else is
+ * going on with the subject.
+ */
+function keyOf(d: Inbox.Delivery): string {
+  return d.reason === "watch_done" && d.repo !== null
+    ? String(d.repo.repoId) + "|" + d.subject.type + "|" + ANSWER + d.event
+    : subjectKey(d.repo, d.subject, d.watch);
+}
+
+/** What a watch's answer's key has where another's has its subject's id. */
+const ANSWER = "answer:";
+const isAnswer = (key: string): boolean =>
+  key.split("|", 3)[2]?.startsWith(ANSWER) === true;
 
 /** What a delivery says of the subject's state; one with none changes by its event alone. */
 function stateOf(d: Inbox.Delivery): Inbox.SlotState {
@@ -252,7 +272,7 @@ function deliverSlot(
   t: number,
 ): number | undefined {
   const sql = context.sql;
-  const key = subjectKey(d.repo, d.subject, d.watch);
+  const key = keyOf(d);
   const st = stateOf(d);
   const row = SlotsSql.select(sql, key);
   const seen: Held = row === undefined ? {} : SlotsSql.heldOf(row.seen);
@@ -671,6 +691,12 @@ function changeFor(
       return { kind: "goal", to };
     case "message":
       return { kind: "message", text: to };
+    case "done": {
+      const done = doneOf(parseText(to));
+      return done === undefined
+        ? { kind: "event", reason }
+        : { kind: "done", ...done };
+    }
     default:
       if (k.startsWith("said:"))
         return { kind: "said", hook: k.slice("said:".length), text: to };
@@ -732,6 +758,8 @@ function say(c: Inbox.Change): string {
       return "message";
     case "said":
       return "register.ts's hook " + c.hook + ": " + c.text;
+    case "done":
+      return doneWords(c, []);
     case "event":
       return c.reason.replace(/_/g, " ");
   }
@@ -901,7 +929,7 @@ async function settle(
       }
       // Muted while it waited (by any path): dropped, as unreadable is.
       const repoId = stored(r.repo, repoRefOf)?.repoId ?? null;
-      if (MutesSql.isMuted(sql, r.key, repoId, t)) {
+      if (!isAnswer(r.key) && MutesSql.isMuted(sql, r.key, repoId, t)) {
         SlotsSql.drop(sql, r.key);
         continue;
       }
@@ -1074,7 +1102,7 @@ function pending(
 
 /**
  * `POST /deliveries/:deliveryId/ack`: the agent took the delivery in. Each of its slots within the
- * token's scope, still at the token it carried, is delivered; a goal or message heard is read. An
+ * token's scope, still at the token it carried, is delivered; a goal, a message or a watch's answer heard is read. An
  * agent has seen what the delivery said, whether or not it opens the subject (it may read the file
  * with git): the next change rings, and says only what came since. One that folded in between the
  * take and this acknowledgment is due at once. A person's thread waits until they read it.
@@ -1108,7 +1136,7 @@ function ack(
         SlotsSql.heardSoFar(sql, r.key, seen, more ? t : null);
         again ||= more && r.due === null;
       }
-      if (r.repoId === null) {
+      if (r.repoId === null || isAnswer(r.key)) {
         SlotsSql.heard(sql, r.key);
         ThreadsSql.readKeys(sql, [r.key], t);
       }
@@ -1148,6 +1176,7 @@ export {
   settle,
   settlePolicy,
   socketScope,
-  subjectKey,
+  isAnswer,
+  keyOf,
   take,
 };
