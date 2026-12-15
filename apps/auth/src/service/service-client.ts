@@ -151,6 +151,24 @@ async function checkSiteAdmin(access: Client.ServiceAccess): Promise<void> {
   await Client.callService(access, "GET", "/service/site-admin", null);
 }
 
+/**
+ * `POST /service/signin/accounts/:login/identities`: a person's identity restored from a backup:
+ * administrators.
+ */
+async function restoreIdentity(
+  access: Client.ServiceAccess,
+  login: string,
+  body: Service.IdentityRestoreBody,
+): Promise<Service.IdentityRestored> {
+  const response = await Client.callService(
+    access,
+    "POST",
+    "/service/signin/accounts/" + segment(login) + "/identities",
+    { json: body },
+  );
+  return response.json<Service.IdentityRestored>();
+}
+
 /** `GET /service/signin/identities`: the signed-in person's linked identities. */
 async function listIdentities(
   access: Client.ServiceAccess,
@@ -260,6 +278,7 @@ export {
   checkSiteAdmin,
   listIdentities,
   unlinkIdentity,
+  restoreIdentity,
   registerAccount,
   getOAuthRequest,
   consentOAuth,
