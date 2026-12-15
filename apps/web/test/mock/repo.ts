@@ -311,9 +311,35 @@ function archive(p: Record<string, unknown>): Response {
   });
 }
 
+/** atlas as the merged reads list it (Directory.RepoEntry). */
+const atlasEntry = {
+  repoId: 7,
+  name: "atlas",
+  ownerId: 1,
+  ownerLogin: "acceptance",
+  visibility: "private",
+  createdAt: now - 72 * H,
+  description: "A CSV toolkit written by agents.",
+  defaultBranch: "main",
+  parentId: null,
+  updatedAt: now - 2 * H,
+  pushedAt: now - 2 * H,
+  role: "admin",
+};
+
 export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    // The merged reads: atlas is the one repository the viewer reads; search matches its name.
+    if (request.method === "GET" && url.pathname === "/reads/repos")
+      return json({ repos: [atlasEntry], cursor: null });
+    if (request.method === "GET" && url.pathname === "/reads/search") {
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      return json({
+        repos: q !== "" && "atlas".includes(q) ? [atlasEntry] : [],
+        cursor: null,
+      });
+    }
     const action = /^\/code\/([a-z]+)$/.exec(url.pathname)?.[1];
     if (request.method !== "POST" || action === undefined)
       return json({ message: "Not Found" }, 404);
