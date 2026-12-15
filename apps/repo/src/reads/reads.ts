@@ -121,6 +121,40 @@ interface SearchAnswer {
   readonly omitted?: number;
 }
 
+/** At most this many names in one readable read (the directory's lookup). */
+const MAX_READABLE = 100;
+
+/** `POST /reads/readable`: which of these `owner/name`s the reader reads. */
+interface ReadableBody {
+  /** At most MAX_READABLE. */
+  readonly names: readonly { readonly owner: string; readonly name: string }[];
+}
+
+/**
+ * The names the reader reads, each with the repository as its Tenant lists it (its id, its current
+ * owner and name). A missing name and one the reader can't see are both absent: alike.
+ */
+interface ReadableAnswer {
+  readonly found: readonly {
+    /** The name as asked, `owner/name`. */
+    readonly asked: string;
+    readonly repo: Directory.RepoEntry;
+  }[];
+}
+
+/** `POST /reads/readable/part` (the readable read's child): names by Tenant, ≤ MAX_READABLE in all. */
+interface ReadablePartBody {
+  readonly groups: readonly {
+    readonly tenantId: number;
+    /** Current names, as the Tenant lists them. */
+    readonly names: readonly string[];
+  }[];
+}
+
+interface ReadablePartAnswer {
+  readonly repos: readonly Directory.RepoEntry[];
+}
+
 /** `GET /reads/assignable`: a repository's assignee picker, by login prefix. */
 interface AssignableQuery {
   readonly owner: string;
@@ -192,8 +226,12 @@ export type {
   SearchAnswer,
   AssignableQuery,
   AssignableAnswer,
+  ReadableBody,
+  ReadableAnswer,
+  ReadablePartBody,
+  ReadablePartAnswer,
   SourceRef,
   SourcesBody,
   SourcesAnswer,
 };
-export { MAX_CHILD_SOURCES, MAX_WAIT_S, PROBE_EVERY_S };
+export { MAX_CHILD_SOURCES, MAX_READABLE, MAX_WAIT_S, PROBE_EVERY_S };
