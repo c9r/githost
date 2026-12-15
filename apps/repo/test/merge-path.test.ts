@@ -293,7 +293,7 @@ describe("MergePath", () => {
                 loans.push(
                   `${String(head)} to ${String(base.repoId)} (${base.visibility}) in ${String(network)}`,
                 );
-                return ["r2002/h.pack"];
+                return { keys: ["r2002/h.pack"] };
               },
             },
           },
@@ -335,7 +335,7 @@ describe("MergePath", () => {
           ...w.access.context,
           ports: {
             ...w.access.context.ports,
-            forks: { ...unusedForks, lend: async () => ["r2002/h.pack"] },
+            forks: { ...unusedForks, lend: async () => ({ keys: ["r2002/h.pack"] }) },
           },
         },
       };

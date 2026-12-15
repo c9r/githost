@@ -509,7 +509,7 @@ function forksPort(env: Env): ForksPort.Port {
             base: base.repoId,
             networkId,
             visibility: base.visibility,
-            ...(track === null ? {} : { track }),
+            ...(track === null ? {} : { track, ref: track }),
             reader,
           }),
         },
@@ -520,7 +520,7 @@ function forksPort(env: Env): ForksPort.Port {
         return "refused";
       }
       if (!res.ok) throw await fromHttpErrorResponse(res);
-      return (await res.json<Forks.Lent>()).keys;
+      return await res.json<Forks.Lent>();
     },
     async readers(headRepoId, readers) {
       const res = await env.RepoDomain.getByName(storageKey(headRepoId)).fetch(
