@@ -8,6 +8,8 @@
 // or not yet.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import * as RecordEvent from "../events/record.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
@@ -76,6 +78,38 @@ const answerFacet = (
 ): string =>
   given === undefined ? "" : JSON.stringify({ ...given, byId, belief });
 
+/**
+ * The agents' statuses say which of their guesses were answered (answers-actor.ts marks them): queue
+ * that for each belief an answer came to, or left. In the change's transaction.
+ */
+function markLater(
+  sql: SqlStorage,
+  ...beliefs: readonly (string | null)[]
+): void {
+  for (const belief of new Set(beliefs))
+    if (belief !== null)
+      QueueSql.enqueue(
+        sql,
+        {
+          type: "answers/mark",
+          belief,
+          tries: 0,
+        } satisfies Answers.MarkMessage,
+        { priority: Queue.PRIORITY_BACKGROUND },
+      );
+}
+
+/**
+ * A decision file is gone, deleted or moved: what it answered is taken back. One that moved answers
+ * from its new path, as a file that's new there. In the pass's transaction.
+ */
+function forgotten(sql: SqlStorage, ref: Answers.Ref, now: number): void {
+  const answer = AnswersSql.select(sql, ref);
+  if (answer === undefined || answer.choice === null) return;
+  AnswersSql.put(sql, { ...answer, choice: null, words: null, at: now });
+  markLater(sql, answer.belief);
+}
+
 /** A decision's answer changed, as the record pass found it. */
 interface Answered extends Answers.Ref {
   /** Undefined: it was taken back, and the question is open again. */
@@ -109,6 +143,7 @@ function answered(sql: SqlStorage, a: Answered, now: number): void {
     at: now,
     belief: a.belief,
   });
+  markLater(sql, before?.belief ?? null, a.belief);
   if (a.given === undefined) return;
   const tell = (
     accountId: Repo.AccountId,
@@ -444,6 +479,7 @@ export {
   after,
   answerFacet,
   answered,
+  forgotten,
   givenIn,
   mustBeDecided,
   reply,

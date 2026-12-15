@@ -106,6 +106,33 @@ interface AnswerReply extends AnswerRef {
   readonly text: string;
 }
 
+/** Which guess a belief names, as `assumed_by:` and `status:` put it: `owner/agent#<status>.<n>`. */
+interface AnswerBelief {
+  readonly owner: string;
+  readonly agent: string;
+  readonly statusId: number;
+  readonly n: number;
+}
+
+const BELIEF = /^([^/#\s]+)\/([^/#\s]+)#([1-9]\d{0,14})\.([1-9]\d?)$/;
+
+/** The guess a belief names; undefined for one that names none, which a commit can write. */
+function parseBelief(belief: string): AnswerBelief | undefined {
+  const m = BELIEF.exec(belief);
+  const [, owner, agent, status, n] = m ?? [];
+  return owner === undefined || agent === undefined
+    ? undefined
+    : { owner, agent, statusId: Number(status), n: Number(n) };
+}
+
+/** answers/mark: say where statuses are kept whether this belief has an answer here. */
+interface AnswerMarkMessage {
+  readonly type: "answers/mark";
+  readonly belief: string;
+  /** Failed attempts so far. */
+  readonly tries: number;
+}
+
 /** A sentence passed on, or said back: enough to say what and why, and short enough to be read. */
 const WHY_MAX = 500;
 /** Beliefs one read asks about. */
@@ -126,7 +153,9 @@ export type {
   AnswerToldHow as ToldHow,
   AnswerTold as Told,
   AnswerReply as Reply,
+  AnswerBelief as Belief,
+  AnswerMarkMessage as MarkMessage,
   ToldVal,
   ReplyVal,
 };
-export { BELIEFS_MAX, REPLIES_MAX, REPLY_MAX, TOLD_MAX, WHY_MAX };
+export { BELIEFS_MAX, REPLIES_MAX, REPLY_MAX, TOLD_MAX, WHY_MAX, parseBelief };

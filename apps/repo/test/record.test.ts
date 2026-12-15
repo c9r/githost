@@ -1990,7 +1990,7 @@ describe("record: the board, similar issues, and decision files", () => {
     const answered = (
       at: string,
       front: Record<string, string | string[]>,
-    ): CodeRecordFile => ({
+    ): Extract<CodeRecordFile, { kind: "decision"; title: string }> => ({
       path: "decisions/where.md",
       project: "",
       kind: "decision",

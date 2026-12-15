@@ -80,4 +80,23 @@ async function remove(
   SaidSql.remove(context.sql, ref, said.agentId, removed);
 }
 
-export { get, keep, remove };
+/**
+ * One of a status's guesses has an answer, or none any more: `answer` is this repository's own, or
+ * from its agent's home when `elsewhere` holds it. Nothing where the status isn't here, or is another
+ * agent's. Local.
+ */
+function answered(
+  context: Repo.Context,
+  ref: Said.Ref,
+  guess: { readonly agentId: number; readonly n: number },
+  answer: Pick<Said.Answered, "at" | "path" | "byId"> | null,
+  elsewhere: boolean,
+): void {
+  const said = SaidSql.select(context.sql, ref);
+  if (said === undefined || said.agentId !== guess.agentId) return;
+  context.storage.transactionSync(() => {
+    SaidSql.markAnswered(context.sql, said, guess.n, answer, elsewhere);
+  });
+}
+
+export { answered, get, keep, remove };

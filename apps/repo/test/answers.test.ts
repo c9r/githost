@@ -2,6 +2,7 @@
 // author hears, the comment left there, twice, retired, their own), who may, what's said back, and an
 // answer that replaces another.
 import { describe, expect, it } from "vitest";
+import * as AnswersActor from "../src/answers/answers-actor.ts";
 import * as AnswersOps from "../src/answers/answers-ops.ts";
 import * as AnswersSql from "../src/answers/answers-sql.ts";
 import type * as Answers from "../src/answers/answers.ts";
@@ -10,6 +11,7 @@ import type * as Inbox from "../src/inbox/inbox.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as NotifyRecord from "../src/notify/notify-record.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
+import * as SaidSql from "../src/said/said-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import {
   AGENT,
@@ -391,5 +393,74 @@ describe("answers: something an agent was assuming", () => {
       "On [something an agent was assuming](https://githost.test/acme/app/decisions/api/decisions/where.md), “Nobody outside calls v1”, dave says:\n\n" +
         "> Our phone app calls v1.\n\nThis may reach here: It opens the SQLite file directly.",
     );
+  });
+
+  it("tells the agent's home what it holds now, however often it's asked, and that it's gone", async () => {
+    const out = await withCollab(async (access) => {
+      const calls: unknown[] = [];
+      const { context } = access;
+      const to: Repo.Context = {
+        ...context,
+        ports: {
+          ...context.ports,
+          directory: {
+            ...context.ports.directory,
+            ids: async () =>
+              new Map([
+                ["acme", OWNER],
+                ["acme/asker", AGENT],
+              ]),
+          },
+          tenant: {
+            ...context.ports.tenant,
+            markAnswered: async (homeId, statusId, from) => {
+              calls.push([homeId, statusId, from.n, from.answer]);
+            },
+          },
+        },
+      };
+      const queued = (): string[] =>
+        context.sql
+          .exec<{ payload: string }>("SELECT payload FROM actor_queue")
+          .toArray()
+          .map((r) => r.payload)
+          .filter((p) => p.includes("answers/mark"));
+      const ref = { homeId: OWNER, statusId: 41 };
+      SaidSql.insert(context.sql, AGENT, {
+        ...ref,
+        at: T0 - 5,
+        text: "Moving to v2",
+        issue: { number: 1 },
+        assuming: ["One server", "Nobody outside calls v1"],
+      });
+      const here = () => SaidSql.select(context.sql, ref)?.answered;
+      decide(access, said);
+      const asked = queued().length;
+      const run = () =>
+        AnswersActor.receive(
+          { context: to },
+          { type: "answers/mark", belief: "acme/asker#41.2", tries: 0 },
+        );
+      await run();
+      await run();
+      const marked = here();
+      AnswersOps.forgotten(context.sql, { path: PATH }, T0 + 5);
+      AnswersOps.forgotten(context.sql, { path: PATH }, T0 + 6);
+      const after = queued().length;
+      await run();
+      return { calls, asked, after, marked, gone: here() };
+    });
+    const answer = { at: T0, path: PATH, byId: PERSON };
+    expect(out).toEqual({
+      calls: [
+        [OWNER, 41, 2, answer],
+        [OWNER, 41, 2, answer],
+        [OWNER, 41, 2, null],
+      ],
+      asked: 1,
+      after: 2,
+      marked: [{ n: 2, belief: { status: 41, n: 2 }, ...answer }],
+      gone: [],
+    });
   });
 });

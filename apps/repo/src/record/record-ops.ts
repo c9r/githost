@@ -1459,6 +1459,8 @@ function applyIssues(
         comments: e.comments,
         created: e.created,
       });
+    for (const f of i.files)
+      if ("deleted" in f) AnswersOps.forgotten(sql, f, now);
     for (const [path, t] of tells) {
       const number = IssuesSql.selectFileNumber(sql, path) ?? null;
       const title =

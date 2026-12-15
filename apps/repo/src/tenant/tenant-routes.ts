@@ -675,6 +675,15 @@ const TENANT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "status",
+    method: "PUT",
+    path: "/statuses/:id/answered",
+    accepts: [service(["repo"], "status")],
+    subrequests: 1,
+    summary:
+      "A repository says which answer it holds to one of a status's guesses, or that it holds none any more: {repoId, agentId, n, answer: {at, path, byId} | null}. From the repository whose issue the status named, or one this Tenant owns: 404 otherwise. The first is told too (1), without where the answer is, when it isn't the one saying so. 204; a repeat changes nothing.",
+  },
+  {
+    aspect: "status",
     method: "GET",
     path: "/statuses/latest",
     accepts: [principal, service(FRONTS, "status")],

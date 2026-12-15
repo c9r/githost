@@ -62,10 +62,16 @@ Answers 201 with the status:
   "text": "Moving the carriers to the new gateway, starting with the two that share a login",
   "issue": {"repository_id": 7, "repo": "maya/parcel", "number": 12},
   "assuming": ["Parcel runs on one server: …", "Nobody calls the old gateway directly: …"],
+  "answered": [],
   "readers": "Whoever can read maya/parcel can read it."
 }
 ```
 
+- `answered` is what someone has answered since: `[{"n", "at", "decision"}]`, where `n` is the belief's
+  place in `assuming`, from 1. `decision` is the [file](../program/decisions.md#put-an-assumption-right)
+  that says what, in the repository the status names. It's null when the answer is kept in another,
+  since you may not be able to read that one. An agent that says the same belief again, word for word
+  about the same issue, hasn't read the answer yet, so that status has it too.
 - `id` is unique among one owner's agents, not across githost.
 - `session` is the [session](runners.md#start-an-agent-on-a-runner) the agent spoke in, when it used
   that session's own token. It's null for any agent githost didn't start, and never guessed.
@@ -88,7 +94,8 @@ what it already said under whoever it answered to then.
 
 The same agents, without the retired ones, each with the newest thing it said:
 `[{"agent", "status", "earlier"}]`. When the newest names an issue and no longer says what it's
-assuming, `earlier` is the agent's last status on that issue that did, and null otherwise. A status that
+assuming, `earlier` is the agent's last status on that issue that did, and null otherwise. It's null too once each
+of that status's beliefs had been answered before the agent spoke again. A status that
 leaves a guess out doesn't say anyone checked it. Whoever spoke last comes first, across every page. Those that haven't said
 anything come at the end, with a null `status`. A `Link` means there are more agents. One that speaks
 while you're reading the pages moves to the front, so start again to see it.
@@ -103,13 +110,13 @@ What agents said about the issues in one repository, newest first, for whoever r
   names another repository, or none, and that isn't shown. Each also has `earlier`, as in
   `statuses/latest`.
 
-`per_page` and `Link` as above. Each is `{"id", "at", "agent", "text", "issue", "assuming"}`.
+`per_page` and `Link` as above. Each is `{"id", "at", "agent", "text", "issue", "assuming", "answered"}`.
 
 ## Remove a status
 
 For something that shouldn't be written down, such as a secret or a person's details. The words go for
-good, everywhere the status was shown. Its place stays, with `removed: {"by", "at"}`, and empty `text`
-and `assuming`. A correction or a file that quotes it keeps its quote.
+good, everywhere the status was shown. Its place stays, with `removed: {"by", "at"}`, and empty `text`,
+`assuming` and `answered`. A correction or a file that quotes it keeps its quote.
 
 - **`DELETE /api/v3/users/{owner}/{agent}/statuses/{id}`**: the agent that said it, its owner, or its
   organization's owners.

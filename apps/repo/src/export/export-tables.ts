@@ -354,8 +354,12 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
 
 /** Columns holding JSON that names ids (account/repo/network) inside it: restore must rewrite them. */
 const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  acts: {
-    chain: "array of account ids (an agent's chain, its maker first)",
+  said: {
+    answered:
+      "array of {n, belief: {status, n}, at, path, byId}: byId an account, or null",
+  },
+  ref_log: {
+    chain: "array of account ids (an agent's chain, creator first), or null",
   },
   commit_pushes: {
     chain: "array of account ids (an agent's chain, creator first), or null",

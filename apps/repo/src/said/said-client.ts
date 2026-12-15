@@ -144,7 +144,24 @@ async function removeSaidFromHome(
   );
 }
 
+/** `PUT …/answered` from the agent's home (S(repo, status)): another repository answered a guess. */
+async function answeredSaidFromHome(
+  access: CollabAccess,
+  repoId: number,
+  ref: Said.Ref,
+  from: Said.AnsweredFrom,
+): Promise<void> {
+  await callRepo(
+    access,
+    repoId,
+    "PUT",
+    "/statuses/" + seg(ref.homeId) + "/" + seg(ref.statusId) + "/answered",
+    from,
+  );
+}
+
 export {
+  answeredSaidFromHome as answeredFromHome,
   getSaid as get,
   keepSaid as keep,
   listSaid as list,

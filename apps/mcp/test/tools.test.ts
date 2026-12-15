@@ -871,6 +871,16 @@ const SAID = {
   text: "Moving the carriers",
   issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
   assuming: ["One server runs it; I haven't checked."],
+  answered: [
+    {
+      n: 1,
+      belief: { status: 4, n: 1 },
+      at: Date.UTC(2026, 11, 4),
+      repoId: 501,
+      path: "decisions/servers.md",
+      byId: 101,
+    },
+  ],
   removed: null,
 };
 
@@ -1406,6 +1416,13 @@ describe("each tool", () => {
           text: "Moving the carriers",
           issue: "mona/kiosk#7",
           assuming: ["One server runs it; I haven't checked."],
+          answered: [
+            {
+              assuming: "One server runs it; I haven't checked.",
+              at: "2026-12-04T00:00:00.000Z",
+              decision: "decisions/servers.md",
+            },
+          ],
           session: null,
         },
       ],
@@ -1446,6 +1463,7 @@ describe("each tool", () => {
                     text: "Moving the carriers",
                     issue: { number: 7 },
                     assuming: ["One server; not checked."],
+                    answered: [],
                     removed: null,
                   },
                 ],
@@ -1885,6 +1903,13 @@ describe("the issue tools", () => {
       text,
       issue: { number: 7 },
       assuming,
+      answered: assuming.map((_, i) => ({
+        n: i + 1,
+        belief: { status: statusId, n: i + 1 },
+        at: Date.UTC(2026, 11, 9),
+        path: null,
+        byId: null,
+      })),
       removed: null as { by: number; at: number } | null,
     });
     const read = async (
@@ -1921,6 +1946,12 @@ describe("the issue tools", () => {
         at: "2026-12-03T00:00:00.000Z",
         text: "Starting",
         assuming: ["One server; not checked."],
+        answered: [
+          {
+            assuming: "One server; not checked.",
+            at: "2026-12-09T00:00:00.000Z",
+          },
+        ],
       },
     ]);
     // It says they couldn't be read, so it doesn't look as if nobody said anything.

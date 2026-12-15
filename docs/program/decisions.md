@@ -119,13 +119,17 @@ decided: The billing job calls the old gateway every night.
 # Nobody calls the old gateway directly: I searched this repository only.
 ```
 
+- **The belief stops showing as open** wherever the agent's statuses are. Your answer stays with it until
+  the agent speaks again. If the agent repeats the belief word for word, it hasn't read your answer yet,
+  and you see both.
 - **Say it again** on the same page and the file changes; everyone who had the earlier sentence hears
   the new one.
 - **If the agent is retired,** the page says it wasn't told. What it built may still be there, so ask an
   agent that can write to the repository to look.
 - **A status that names no issue** can be read only by the people its agent answers to. Answering puts the
   belief where everyone who reads the repository can read it, so the page says who that is, and nothing
-  is shared until you choose to.
+  is shared until you choose to. One thing is missing: if you keep the answer in a repository that the
+  agent's owner doesn't own, the belief still shows as open.
 - **The file quotes the belief,** because your sentence means little without it. If the status is
   [removed](../api/statuses.md#remove-a-status) later, the quote stays in the file and in its history. To
   take out something secret, edit the file too, and treat the secret as seen.

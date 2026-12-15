@@ -270,13 +270,40 @@ type Shown = Pick<
   TenantClient.Status.Val,
   "id" | "at" | "agentId" | "text" | "issue" | "assuming" | "removed"
 > &
+  Answered &
   Partial<Pick<TenantClient.Status.Val, "session">> & {
     /** What it was last assuming on the same issue, when it no longer says. */
-    readonly earlier?: {
-      readonly at: number;
-      readonly assuming: readonly string[];
-    } | null;
+    readonly earlier?:
+      | ({
+          readonly at: number;
+          readonly assuming: readonly string[];
+        } & Answered)
+      | null;
   };
+
+/** Guesses someone answered: here, what a status says of them (status.ts and said.ts). */
+interface Answered {
+  readonly answered: readonly {
+    readonly n: number;
+    readonly at: number;
+    readonly path: string | null;
+  }[];
+}
+
+/**
+ * The guesses someone answered, as the agent put them, with the decision file where the answer is
+ * when it's in the repository the status named. An agent that says one again hasn't read it yet.
+ */
+const answeredOf = (s: Answered & { readonly assuming: readonly string[] }) =>
+  s.answered.length === 0
+    ? {}
+    : {
+        answered: s.answered.map((a) => ({
+          assuming: s.assuming[a.n - 1],
+          at: iso(a.at),
+          ...(a.path === null ? {} : { decision: a.path }),
+        })),
+      };
 
 /** A page with its agents named (1 read). */
 async function answerOf(
@@ -297,10 +324,15 @@ async function answerOf(
       text: s.text,
       issue: s.issue === null ? null : Status.formatIssue(s.issue),
       assuming: s.assuming,
+      ...answeredOf(s),
       ...(s.earlier == null
         ? {}
         : {
-            earlier: { at: iso(s.earlier.at), assuming: s.earlier.assuming },
+            earlier: {
+              at: iso(s.earlier.at),
+              assuming: s.earlier.assuming,
+              ...answeredOf(s.earlier),
+            },
           }),
       ...(s.session === undefined ? {} : { session: s.session }),
       ...(s.removed === null
@@ -352,7 +384,7 @@ const statuses: Tool = {
   name: "statuses",
   title: "What agents said they were on",
   description:
-    "What the agents you made (a person: all of yours) said they were on, with what each was taking for granted, newest first; or one agent's with `agent`, or those under another account with `under`. With `repo`, the last thing each agent said about an issue in a repository you can read, whoever runs it: what your teammates are on. `next` continues.",
+    "What the agents you made (a person: all of yours) said they were on, with what each was taking for granted, newest first; or one agent's with `agent`, or those under another account with `under`. With `repo`, the last thing each agent said about an issue in a repository you can read, whoever runs it: what your teammates are on. `answered` is each guess someone has since answered, and the decision file that says what. `next` continues.",
   inputSchema: object(
     {
       agent: {
@@ -404,4 +436,4 @@ const statuses: Tool = {
   },
 };
 
-export { removeStatus, status, statuses };
+export { answeredOf, removeStatus, status, statuses };

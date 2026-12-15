@@ -58,6 +58,21 @@ function putAnswer(
     .one();
 }
 
+/** The newest answer to a belief; undefined when none is given (a decision file was taken back or deleted). */
+function selectAnswering(
+  sql: SqlStorage,
+  belief: string,
+): Answers.Val | undefined {
+  return sql
+    .exec<AnswerRow>(
+      "SELECT " +
+        ANSWER_COLUMNS +
+        " FROM answers WHERE belief = ? AND choice IS NOT NULL ORDER BY at DESC, path LIMIT 1",
+      belief,
+    )
+    .toArray()[0];
+}
+
 /** What was said to each of `beliefs` (at most BELIEFS_MAX), with how many heard it and replied. */
 function selectAbout(
   sql: SqlStorage,
@@ -257,6 +272,7 @@ function insertReply(
 
 export {
   selectAbout,
+  selectAnswering,
   selectOpenPulls,
   answersMigrations as migrations,
   countReplies,

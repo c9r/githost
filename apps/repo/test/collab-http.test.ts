@@ -158,6 +158,11 @@ function fakes(
             `removeStatus ${String(homeId)}/${String(statusId)} r${String(from.repoId)} by ${String(from.by)}`,
           );
         },
+        markAnswered: async (homeId, statusId, from) => {
+          calls.push(
+            `markAnswered ${String(homeId)}/${String(statusId)}.${String(from.n)} r${String(from.repoId)} ${from.answer === null ? "none" : from.answer.path}`,
+          );
+        },
         unlist: async (_t, repoId) => {
           calls.push(`unlist ${String(repoId)}`);
         },
@@ -1798,6 +1803,58 @@ describe("what agents said, over HTTP", () => {
     await send(stub, mine, "POST", "/statuses", quiet(4, 7));
     await send(stub, mine, "DELETE", "/statuses/55/1");
     expect(await earlier()).toBeNull();
+  });
+
+  it("marks a guess answered elsewhere without saying where, from the agent's home only", async () => {
+    const { stub } = await repo("public", fakes(new Map([[AGENT, "write"]])));
+    const mine = await agent(AGENT);
+    await send(stub, mine, "POST", "/statuses", said(1, 7));
+    await send(stub, mine, "POST", "/statuses", said(2, 7));
+    const home = {
+      Authorization:
+        "Bearer " +
+        (await testSeal({
+          iss: "repo",
+          key: TEST_KEYS.repoPrivate,
+          sub: { kind: "service", purpose: "status", anonymous: true },
+        })),
+      "Content-Type": "application/json",
+    };
+    const put = async (
+      headers: Record<string, string>,
+      at: number | null,
+      agentId: number = AGENT,
+    ): Promise<number> =>
+      (
+        await send(stub, headers, "PUT", "/statuses/55/1/answered", {
+          agentId,
+          n: 1,
+          at,
+        })
+      ).status;
+    const answered = async (): Promise<unknown> =>
+      Reflect.get(
+        Object((await call(stub, null, "GET", "/statuses/55/2")).body),
+        "answered",
+      );
+    expect(await put(mine, 5)).toBeGreaterThanOrEqual(400);
+    expect(await put(home, 5, OTHER)).toBe(204);
+    expect(await answered()).toEqual([]);
+    expect(await put(home, 5)).toBe(204);
+    expect(await answered()).toEqual([
+      { n: 1, belief: { status: 1, n: 1 }, at: 5, path: null, byId: null },
+    ]);
+    await send(stub, mine, "POST", "/statuses", {
+      ...said(3, 7),
+      assuming: [],
+    });
+    // Answered before it spoke again: it has moved on.
+    const newest = await call(stub, null, "GET", "/statuses?newest=true");
+    expect(newest.body).toMatchObject({
+      statuses: [{ statusId: 3, earlier: null }],
+    });
+    expect(await put(home, null)).toBe(204);
+    expect(await answered()).toEqual([]);
   });
 
   it("is read only by those who read the repository, as they stand", async () => {
