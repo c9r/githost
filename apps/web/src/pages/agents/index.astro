@@ -77,13 +77,15 @@ const usersOne = usersAt.after === null && (index.users?.next ?? null) === null;
 const countOf = (n: number, exact: boolean): string => (exact ? String(n) : `${n}+`);
 const groups: { id: string; title: string; list: Principal[]; icon: IconName; none: string; why: string; count: string | null; links: { previous: string | undefined; next: string | undefined }; hidden: string | null }[] = [
   { id: "agents", title: "Agents", list: agents, icon: "cpu", none: "No agents yet", why: "An agent works in your repositories with its own name and token. Make one in Settings › Agents, then give it access to a repository.", count: index.agents === null ? null : countOf(index.agents.total + index.others.length, usersOne), links: agentLinks, hidden: index.agents === null ? `Only ${owner.login} sees ${owner.login}'s agents.` : null },
-  { id: "people", title: "Users", list: humans, icon: "people", none: "No one else yet", why: "Users you give access to a repository show here, with how many of its repositories they can reach.", count: index.users === null ? null : countOf(humans.length, usersOne), links: usersLinks, hidden: index.users === null ? `Only those in ${owner.login} see who works in its repositories.` : null },
+  { id: "people", title: "Users", list: humans, icon: "people", none: "No one else yet", why: "Users you give access to a repository show here, with what they can do in it.", count: index.users === null ? null : countOf(humans.length, usersOne), links: usersLinks, hidden: index.users === null ? `Only those in ${owner.login} see who works in its repositories.` : null },
 ];
 /** "Writes atlas, ledger · Reads notes": access grouped by what it allows, strongest first. */
 const VERB: [string, string][] = [["admin", "Administers"], ["writer", "Writes"], ["reader", "Reads"]];
-const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.repos ?? []).filter((r) => r.role === role) })).filter((g) => g.repos.length > 0);
-/** What a role on every repository reads as ("Writes every repository"). */
+const access = (p: Principal) => VERB.map(([role, verb]) => ({ role, verb, repos: (p.repos ?? []).filter((r) => r.role === role) })).filter((g) => g.repos.length > 0);
+/** What a role on every repository reads as ("Writes every repository in acme"; design-head). */
 const everyVerb = (p: Principal): string | null => VERB.find(([role]) => role === p.every)?.[1] ?? null;
+/** A higher role beside it, as design-head has it: "· admin on orbit". */
+const ROLE_WORD: Record<string, string> = { admin: "admin", writer: "write", reader: "read" };
 ---
 <Layout title="Agents" section="agents">
   <PageHeader title="Users and agents">
@@ -112,14 +114,12 @@ const everyVerb = (p: Principal): string | null => VERB.find(([role]) => role ==
                     {p.revoked && <Label size="sm" variant="danger">revoked</Label>}
                     {(() => { const c = sessionOfAgent.get(p.name); return c && c.state !== "none" ? <a class="ag-state" href={c.session ? sessionPath(p.name, c.session) : sessionsPath(p.name)}><StateLabel kind="session" state={c.state} size="sm" /></a> : null; })()}
                   </p>
-                  {/* A site administrator's list carries a count, not the repositories (one bounded query
-                      for the whole directory); absent until counted, and then the row says nothing. */}
-                  {(p.admin === true || p.revoked === true || p.repos !== undefined || p.reposCount !== undefined) && <p class="ag-access">
+                  {(p.admin === true || p.revoked === true || p.repos !== undefined) && <p class="ag-access">
                     {p.admin ? <span>Can read and change every repository</span>
                       : p.revoked ? <span>No token works until it's restored</span>
-                      : p.repos === undefined ? <span>{p.reposCount === 0 ? "In no repositories" : `In ${p.reposCount} ${p.reposCount === 1 ? "repository" : "repositories"}`}</span>
                       : access(p).length === 0 && everyVerb(p) === null ? <span>No repository you can see</span>
-                      : <>{everyVerb(p) !== null && <span>{everyVerb(p)} every repository</span>}{access(p).map((a, i) => <span class:list={{ "ag-dot": i > 0 || everyVerb(p) !== null }}>{a.verb} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</span>)}</>}
+                      : everyVerb(p) !== null ? <><span>{everyVerb(p)} every repository in {owner.login}</span>{access(p).map((a) => <span class="ag-dot">{ROLE_WORD[a.role] ?? a.verb} on {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</span>)}</>
+                      : access(p).map((a, i) => <span class:list={{ "ag-dot": i > 0 }}>{a.verb} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</span>)}
                     {p.repos !== undefined && p.reposMore === true && !p.admin && !p.revoked && <span class="ag-dot"><a href={`${accountPath(p.name, p.kind)}?tab=repositories`}>and more</a></span>}
                   </p>}
                 </div>
