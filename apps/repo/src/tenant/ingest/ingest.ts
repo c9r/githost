@@ -189,7 +189,15 @@ interface FeedSubject {
 interface ReviewUpsertEvent extends StreamEventBase {
   readonly type: "review/upsert";
   readonly entry: Reviews.Entry;
+  /**
+   * What search finds words in besides the title: the body, then the comments, oldest first, at
+   * most SEARCH_TEXT characters. Absent from an older sender: the title alone is indexed.
+   */
+  readonly text?: string;
 }
+
+/** The characters of an issue's or pull request's body and comments the Tenant's search indexes. */
+const SEARCH_TEXT = 16_000;
 
 interface ReviewRemovedEvent extends StreamEventBase {
   readonly type: "review/removed";
@@ -255,4 +263,4 @@ export type {
   DeliverBody,
   DeliverAnswer,
 };
-export { MAX_DELIVER_EVENTS };
+export { MAX_DELIVER_EVENTS, SEARCH_TEXT };
