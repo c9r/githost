@@ -9,8 +9,12 @@ const factsMigrations: readonly Migration[] = [
   { aspect: "tenant-facts", version: 1, name: "outbox", sql: migration0001 },
 ];
 
-/** A repository whose facts changed, at its stream version. */
-type FactsChange = { readonly repoId: number; readonly version: number };
+/** A repository whose facts changed, at its stream version; rewrite 1 when its row is to be written afresh. */
+type FactsChange = {
+  readonly repoId: number;
+  readonly version: number;
+  readonly rewrite: number;
+};
 
 /** Where the writer stands. */
 type FactsState = {
@@ -31,24 +35,49 @@ function markChanged(sql: SqlStorage, repoId: number, version: number): void {
     .toArray();
 }
 
+/**
+ * Every repository `ownerId` owns here, to be written afresh at its stream version: its owner's
+ * login changed, or the owner arrived after it. One statement over the Tenant's own tables; reads
+ * ingest's streams for each version, epoch × `epochShift` + seq, as markChanged's callers make it.
+ * How many.
+ */
+function markOwned(
+  sql: SqlStorage,
+  ownerId: number,
+  epochShift: number,
+): number {
+  return sql
+    .exec(
+      "INSERT INTO facts_out (repo_id, version, rewrite) " +
+        "SELECT r.repo_id, coalesce(s.epoch, 0) * ? + coalesce(s.acked_seq, 0), 1 " +
+        "FROM repos AS r LEFT JOIN streams AS s ON s.kind = 'repo' AND s.id = r.repo_id " +
+        "WHERE r.owner_id = ? " +
+        "ON CONFLICT (repo_id) DO UPDATE SET version = max(version, excluded.version), rewrite = 1 " +
+        "RETURNING repo_id",
+      epochShift,
+      ownerId,
+    )
+    .toArray().length;
+}
+
 /** The first `limit` changes, by repository. */
 function pageChanged(sql: SqlStorage, limit: number): FactsChange[] {
   return sql
     .exec<FactsChange>(
-      "SELECT repo_id AS repoId, version FROM facts_out ORDER BY repo_id LIMIT ?",
+      "SELECT repo_id AS repoId, version, rewrite FROM facts_out ORDER BY repo_id LIMIT ?",
       limit,
     )
     .toArray();
 }
 
-/** Written: each change goes unless a newer one came meanwhile. */
+/** Written: each change goes unless a newer one, or a rewrite, came meanwhile. */
 function clearChanged(sql: SqlStorage, written: readonly FactsChange[]): void {
   if (written.length === 0) return;
   sql
     .exec(
       "DELETE FROM facts_out WHERE repo_id IN (SELECT c.value->>0 FROM json_each(?) c " +
-        "WHERE c.value->>1 >= facts_out.version) RETURNING repo_id",
-      JSON.stringify(written.map((c) => [c.repoId, c.version])),
+        "WHERE c.value->>1 >= facts_out.version AND c.value->>2 >= facts_out.rewrite) RETURNING repo_id",
+      JSON.stringify(written.map((c) => [c.repoId, c.version, c.rewrite])),
     )
     .toArray();
 }
@@ -116,6 +145,7 @@ export {
   factsMigrations as migrations,
   clearChanged,
   markChanged,
+  markOwned,
   pageChanged,
   recordStore,
   repoIdsAfter,

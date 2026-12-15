@@ -606,6 +606,7 @@ function deliver(context: Tenant.Context, body: unknown): DeliverAnswer {
       } else if (batch.stream.kind === "repo")
         // Search's facts follow what this changed (facts-ops.ts), from this Tenant's queue.
         FactsOps.changed(context, event.type, batch.stream.id, epoch, seq, now);
+      else FactsOps.ownerChanged(context, event.type, batch.stream.id, now);
       last = seq;
     }
     if (last > acked) IngestSql.setAckedSeq(context.sql, batch.stream, last);

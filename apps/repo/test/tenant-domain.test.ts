@@ -5749,7 +5749,7 @@ describe("search facts", () => {
   const row = () =>
     env.facts
       .prepare(
-        "SELECT id, tenant, full_name AS fullName, public, description, state_v AS stateV FROM repo_facts WHERE id = ?",
+        "SELECT id, tenant, name, full_name AS fullName, public, description, state_v AS stateV FROM repo_facts WHERE id = ?",
       )
       .bind(REPOS.personRepo)
       .first();
@@ -5781,6 +5781,18 @@ describe("search facts", () => {
     await deliver(t(), stream, [facts(2, "A kiosk")]);
     await settle();
     expect(await row()).toMatchObject({ description: "A kiosk", stateV: 2 });
+    // The owner renamed: no repository version moves, and its rows are written afresh.
+    await deliver(t(), { kind: "account", id: A.person }, [
+      {
+        type: "account/renamed",
+        seq: 3,
+        at: 0,
+        accountId: A.person,
+        login: "octo",
+      },
+    ]);
+    await settle();
+    expect(await row()).toMatchObject({ fullName: "octo/kiosk", stateV: 2 });
     // Made private: the row stays as the mark, with nothing search shows.
     await deliver(t(), stream, [
       {
@@ -5792,10 +5804,27 @@ describe("search facts", () => {
       },
     ]);
     await settle();
-    expect(await row()).toMatchObject({ public: 0, description: null });
+    expect(await row()).toMatchObject({
+      public: 0,
+      description: null,
+      name: "",
+      fullName: "/",
+    });
+    // Renamed while private: the shared store never learns the name.
+    await deliver(t(), stream, [
+      {
+        type: "repo/renamed",
+        seq: 4,
+        at: 0,
+        repoId: REPOS.personRepo,
+        name: "secret-plans",
+      },
+    ]);
+    await settle();
+    expect(await row()).toMatchObject({ name: "", fullName: "/", stateV: 4 });
     // Removed from this Tenant: its row goes.
     await deliver(t(), stream, [
-      { type: "repo/removed", seq: 4, at: 0, repoId: REPOS.personRepo },
+      { type: "repo/removed", seq: 5, at: 0, repoId: REPOS.personRepo },
     ]);
     await settle();
     expect(await row()).toBeNull();

@@ -1,8 +1,9 @@
 // The facts aspect's ops (search-ranking.md, "Writes"): the Tenant's public repositories' search
 // facts, written to the fact store it records, from its own queue. Ingest marks a repository when
 // a repo event changes what search shows (its name, visibility, description, branch, push, or its
-// listing); facts/write sends a page of marks as one coalesced batch (FactsD1.indexFacts, 1) and
-// forgets what's gone (FactsD1.forgetFacts, 1). Each row carries its Repo stream's version (epoch
+// listing), and marks all an owner's repositories to rewrite when its account arrives, is renamed or
+// goes. facts/write forgets what's gone or rewritten (FactsD1.forgetFacts, 1), then sends a page of
+// marks as one coalesced batch (FactsD1.indexFacts, 1). Each row carries its Repo stream's version (epoch
 // and seq), so the store keeps the newest whatever order writes land in, across a transfer too.
 //
 // A Tenant records its store at its first write and keeps it: today the one store, `facts`
@@ -43,6 +44,13 @@ const SEARCHED: ReadonlySet<string> = new Set([
   "repo/removed",
 ]);
 
+/** The account events that change what search shows of the account's repositories. */
+const OWNER_EVENTS: ReadonlySet<string> = new Set([
+  "account/created",
+  "account/renamed",
+  "account/deleted",
+]);
+
 /** A repository's version: its stream's epoch and the seq applied, rising across a transfer. */
 function versionOf(epoch: number, seq: number): number {
   return epoch * EPOCH_SHIFT + seq;
@@ -76,6 +84,22 @@ function changed(
   queueWrite(context.sql, now + COALESCE_MS);
 }
 
+/**
+ * Ingest applied an owner's account/created, renamed or deleted: its repositories here are
+ * written afresh, since no repository version records an owner's login (a row sent before its
+ * owner arrived was forgotten; a renamed owner's rows hold the old login). In ingest's transaction.
+ */
+function ownerChanged(
+  context: Tenant.Context,
+  type: string,
+  accountId: number,
+  now: number,
+): void {
+  if (!OWNER_EVENTS.has(type)) return;
+  if (FactsSql.markOwned(context.sql, accountId, EPOCH_SHIFT) > 0)
+    queueWrite(context.sql, now + COALESCE_MS);
+}
+
 /** The fact store `store`'s writer: only the one store exists today. */
 function writerOf(env: Tenant.Context["env"], store: number): Writer {
   if (store !== NEW_STORE)
@@ -90,8 +114,11 @@ function writerOf(env: Tenant.Context["env"], store: number): Writer {
 
 /**
  * One facts/write: the store recorded (and the backfill started) at the first; a backfill page
- * marked if one runs; then a page of marks sent (≤ 2 subrequests) and cleared unless they changed
- * again meanwhile. Throws on a failed write, and the drain tries again; what's left queues the next.
+ * marked if one runs; then a page of marks sent (≤ 2 subrequests: the forgotten, then the indexed)
+ * and cleared unless they changed again meanwhile. A public row to rewrite is forgotten and then
+ * indexed afresh; a private one carries no names to refresh. A private repository's name and owner
+ * are never sent: its row stays only as the mark that stops an older publicize. Throws on a failed
+ * write, and the drain tries again; what's left queues the next.
  */
 async function write(context: Tenant.Context): Promise<void> {
   const { sql } = context;
@@ -125,11 +152,12 @@ async function write(context: Tenant.Context): Promise<void> {
       continue;
     }
     const isPublic = repo.visibility === "public";
+    if (isPublic && change.rewrite === 1) gone.push(change.repoId);
     facts.push({
       id: repo.repoId,
       tenant,
-      owner: owner.login,
-      name: repo.name,
+      owner: isPublic ? owner.login : "",
+      name: isPublic ? repo.name : "",
       createdAt: repo.createdAt,
       stateV: change.version,
       visSeq: change.version,
@@ -141,8 +169,8 @@ async function write(context: Tenant.Context): Promise<void> {
   }
   if (page.length > 0 && store !== null) {
     const w = writerOf(context.env, store);
-    await FactsD1.indexFacts(w, facts);
     await FactsD1.forgetFacts(w, tenant, gone);
+    await FactsD1.indexFacts(w, facts);
   }
   context.storage.transactionSync(() => {
     FactsSql.clearChanged(sql, page);
@@ -159,4 +187,4 @@ async function write(context: Tenant.Context): Promise<void> {
   });
 }
 
-export { FACTS_PAGE, changed, versionOf, write };
+export { FACTS_PAGE, changed, ownerChanged, versionOf, write };
