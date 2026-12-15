@@ -10,6 +10,9 @@ import type { EngineDomain } from "./engine-domain.ts";
 interface EngineEnv {
   readonly EngineDomain: DurableObjectNamespace<EngineDomain>;
   readonly RunnerDomain: DurableObjectNamespace;
+  readonly ContainerDomain: DurableObjectNamespace;
+  /** Agents' home folders, saved from their containers: `<runner id>/<name>` (agent-egress.ts). */
+  readonly folders: R2Bucket;
   /** Packs, archives, CI logs and artifacts: this Worker is their only writer of packs. */
   readonly packs: R2Bucket;
   /** Pack-job reports, to repo's consumer. */
@@ -35,6 +38,13 @@ interface EngineEnv {
   readonly RUNNER_SECRET: string;
   /** The instance's public origin: where RunnerEgress sends a runner's calls, and what jobs are told. */
   readonly RUNNER_GATEWAY: string;
+  /**
+   * What opens the Claude keys people give githost, `[{kid, privateJwk}]`: this Worker's alone, used for
+   * one call at a time (agent-githost.ts). auth keeps them, sealed, and can't open them.
+   */
+  readonly CLAUDE_KEYS: string;
+  /** Claude's API's origin: https://api.anthropic.com, or a test's stand-in. */
+  readonly CLAUDE_API: string;
 }
 
 export type { EngineEnv };

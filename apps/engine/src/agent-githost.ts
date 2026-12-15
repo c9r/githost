@@ -1,0 +1,127 @@
+// githost, as the runner of one agent's container: the engine Worker's calls to api's /api/runner, for
+// the container (agent-egress.ts) and about it (container-domain.ts). There's no credential for that
+// runner anywhere. Each call is signed here with the engine's own key, for a minute, and names the
+// agent: auth reads what it may do from the agent's container's row every time (auth's
+// runner-ops.ts verifyContainer). Sent to the instance's public origin, like a computer's, because this
+// Worker binds nothing of the platform's.
+import { CLAIMS_MS } from "@githost/lib/claims";
+import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
+import { openBox } from "@githost/lib/sealed-box";
+
+/** Whose container it is. From repo's seal and row at boot, never from anything the container says. */
+interface AgentOf {
+  /** The container's runner, which is this object's name and its folder's prefix. */
+  readonly runnerId: string;
+  readonly ownerId: number;
+  readonly agentId: number;
+}
+
+interface AgentGithost {
+  /** The instance's public origin (RUNNER_GATEWAY). */
+  readonly origin: string;
+  /** The engine's service ring (SERVICE_KEYS). */
+  readonly serviceKeys: string;
+  /** What opens a Claude key (CLAUDE_KEYS). */
+  readonly claudeKeys: string;
+  readonly send: (request: Request) => Promise<Response>;
+}
+
+/** May the agent call Claude: with this key, or not, and why, in words its person can act on. */
+type AgentSpend =
+  | { readonly may: true; readonly key: string }
+  | { readonly may: false; readonly message: string };
+
+/** The headers a call for this agent's container carries: the claim, and the account to ask. */
+async function claimOf(
+  githost: AgentGithost,
+  of: AgentOf,
+): Promise<Readonly<Record<string, string>>> {
+  const key = await importSigningKey(githost.serviceKeys, {
+    iss: "engine",
+    ring: "service",
+  });
+  const now = Date.now();
+  const claim = await signClaims(
+    key,
+    {
+      sub: { kind: "service", purpose: "container", for: of.agentId },
+      aud: ["auth"],
+      exp: now + CLAIMS_MS,
+      rid: crypto.randomUUID(),
+    },
+    now,
+  );
+  return {
+    authorization: "Bearer " + claim,
+    "x-githost-owner": String(of.ownerId),
+  };
+}
+
+/** One call as the container's runner. */
+async function callAs(
+  githost: AgentGithost,
+  of: AgentOf,
+  method: "GET" | "POST",
+  path: string,
+  body?: unknown,
+): Promise<Response> {
+  return await githost.send(
+    new Request(new URL(path, githost.origin), {
+      method,
+      headers: {
+        ...(await claimOf(githost, of)),
+        "content-type": "application/json",
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      redirect: "manual",
+    }),
+  );
+}
+
+/** What a key's box is bound to: as auth's claude.ts boxContext. */
+const boxContext = (ownerId: number): string =>
+  "claude-key a" + String(ownerId);
+
+/**
+ * May this agent call Claude now, and with what key: asked before every call (`call`: a message's id,
+ * which its budget is asked for) and every start, and
+ * kept by nobody, so a key removed or an agent revoked stops at the next. Throws when githost doesn't
+ * answer, which is no answer about the key.
+ */
+async function spendOf(
+  githost: AgentGithost,
+  of: AgentOf,
+): Promise<AgentSpend> {
+  const response = await callAs(githost, of, "POST", "/api/runner/claude");
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error("githost answered " + String(response.status));
+  }
+  const answer: unknown = await response.json();
+  const part = (name: string): unknown => Reflect.get(Object(answer), name);
+  if (part("may") !== true) {
+    const message = part("message");
+    return {
+      may: false,
+      message:
+        typeof message === "string"
+          ? message
+          : "This agent may not call Claude",
+    };
+  }
+  const box = part("box");
+  const key =
+    typeof box === "string"
+      ? await openBox(githost.claudeKeys, boxContext(of.ownerId), box)
+      : undefined;
+  return key === undefined
+    ? {
+        may: false,
+        message:
+          "githost can't open the Claude key it was given: give it again",
+      }
+    : { may: true, key };
+}
+
+export type { AgentGithost as Githost, AgentOf as Of, AgentSpend as Spend };
+export { boxContext, callAs, claimOf, spendOf };

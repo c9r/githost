@@ -156,7 +156,10 @@ export const WORKERS: readonly WorkerSpec[] = [
     defines: [...REPO_DOMAINS, "NetworkDomain"],
     // The visibility beacon (src/repo/beacon.ts).
     cached: ["Beacon"],
-    binds: [edge("hooks"), edge("engine", ["EngineDomain", "RunnerDomain"])],
+    binds: [
+      edge("hooks"),
+      edge("engine", ["EngineDomain", "RunnerDomain", "ContainerDomain"]),
+    ],
   },
   {
     // A repository's push hooks, in the Worker Loader's sandbox: a leaf holding nothing, so hook
@@ -169,9 +172,9 @@ export const WORKERS: readonly WorkerSpec[] = [
   {
     role: "engine",
     dir: "apps/engine",
-    defines: ["EngineDomain", "RunnerDomain"],
+    defines: ["EngineDomain", "RunnerDomain", "ContainerDomain"],
     binds: [],
-    // RunnerEgress passes a CI runner's calls to /api and git on the instance's host.
+    // ContainerEgress and ContainerDomain call /api/runner there too. RunnerEgress passes a CI runner's calls to /api and git on the instance's host.
     fetchesOwnHost: true,
   },
 ];

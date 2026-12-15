@@ -3,18 +3,14 @@
   "request": {
     "grant": "v2.fixture.job",
     "scope": {
-      "read": [
-        "acme/9f2c"
-      ],
+      "read": ["acme/9f2c"],
       "keys": [
         "acme/9f2c/1700000000000-a1.pack",
         "acme/9f2c/1700000100000-b2.pack"
       ],
       "forget": []
     },
-    "keys": [
-      "acme/9f2c/1699000000000-z9.pack"
-    ]
+    "keys": ["acme/9f2c/1699000000000-z9.pack"]
   },
   "response": {
     "deleted": 1
