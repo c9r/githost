@@ -179,7 +179,11 @@ type RepoErrorType =
   /** 400: a request this deploy can't read. */
   | "contract"
   /** 401: no claims, or claims this route doesn't accept. */
-  | "unauthenticated";
+  | "unauthenticated"
+  /** 401: an agent's seal names an older grant than its home Tenant holds: fetch a fresh seal, once. */
+  | "grant-stale"
+  /** 401: an agent's grant has expired. */
+  | "grant-expired";
 
 interface RepoError {
   readonly type: RepoErrorType;

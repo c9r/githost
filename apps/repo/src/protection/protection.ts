@@ -1,0 +1,140 @@
+// Branch protection's rules table (docs/api/repositories.md "Branch protection"): GitHub's classic
+// rule, held per ref pattern in the Repo DO. Ported from the gateway's pulls/protection.ts, whose
+// types these are, with people and teams by id: `bypass` names accounts, never logins. Reading a rule
+// at merge time (reviews, checks, the queue) is collab's merge aspect; can() reads the summary.
+import type * as Repo from "../repo/repo.ts";
+
+/** At most this many rules per repository. */
+const MAX_RULES = 100;
+
+interface ProtectionReviews {
+  /** Approvals of the current head needed to merge (0–6). */
+  readonly count: number;
+  /** A new head dismisses approvals of the old one. */
+  readonly dismissStale: boolean;
+  /** The last push must be approved by someone other than its pusher. */
+  readonly lastPush: boolean;
+  readonly codeOwners: boolean;
+}
+
+interface ProtectionRequiredChecks {
+  readonly strict: boolean;
+  /** Every required context, from `contexts` and `checks`. */
+  readonly contexts: readonly string[];
+  /** The contexts githost's runner must produce (app_id 15368); the rest accept any source. */
+  readonly runner: readonly string[];
+}
+
+/** GitHub's ruleset rule `merge_queue`, its seven parameters (docs/api/pulls.md "Merge queue"). */
+interface ProtectionQueueConfig {
+  /** check_response_timeout_minutes (1–360). */
+  readonly timeout: number;
+  readonly grouping: "ALLGREEN" | "HEADGREEN";
+  readonly maxBuild: number;
+  readonly maxMerge: number;
+  readonly minMerge: number;
+  /** min_entries_to_merge_wait_minutes (0–360). */
+  readonly minWait: number;
+  readonly method: "MERGE" | "SQUASH" | "REBASE";
+}
+
+/** A team of the owner org that may skip the pull request requirement: by id (never reused), slug as named. */
+interface ProtectionBypassTeam {
+  readonly id: number;
+  readonly slug: string;
+}
+
+interface ProtectionRule {
+  readonly reviews: ProtectionReviews | null;
+  readonly checks: ProtectionRequiredChecks | null;
+  readonly enforceAdmins: boolean;
+  readonly linearHistory: boolean;
+  readonly forcePushes: boolean;
+  readonly deletions: boolean;
+  readonly lock: boolean;
+  readonly conversationResolution: boolean;
+  /** Accounts that may skip the pull request requirement (bypass_pull_request_allowances.users). */
+  readonly bypass: readonly Repo.AccountId[];
+  readonly bypassTeams: readonly ProtectionBypassTeam[];
+  /** Merges into the branch go through its merge queue, or null. */
+  readonly mergeQueue: ProtectionQueueConfig | null;
+}
+
+interface ProtectionRef {
+  /** Normalized: `refs/heads/main`, `refs/tags/v*`. */
+  readonly pattern: string;
+}
+
+interface ProtectionVal extends ProtectionRef {
+  readonly rule: ProtectionRule;
+  /** True for a protected pattern no one has configured: the migrated rule. */
+  readonly migrated: boolean;
+  readonly updatedBy: Repo.AccountId | null;
+  readonly updatedAt: Repo.Millis | null;
+}
+
+/** What can() and the push path need of a rule. */
+interface ProtectionSummary extends ProtectionRef {
+  /** Changes go through a pull request (direct pushes refused, except for `bypass`). */
+  readonly pr: boolean;
+  readonly bypass: readonly Repo.AccountId[];
+  readonly bypassTeams: readonly number[];
+  /** Off: repository admins bypass too. */
+  readonly enforceAdmins: boolean;
+  /** Nothing changes the ref. */
+  readonly lock: boolean;
+  readonly deletions: boolean;
+  /** Read by the push path, not by can(). */
+  readonly forcePushes: boolean;
+  readonly linearHistory: boolean;
+  /** The branch has a merge queue: its refs/heads/gh-readonly-queue/<branch>/* are the queue's alone. */
+  readonly queue: boolean;
+}
+
+/** The migrated rule: a pull request, one approval of the current head, stale approvals dismissed. */
+const MIGRATED: ProtectionRule = {
+  reviews: {
+    count: 1,
+    dismissStale: true,
+    lastPush: false,
+    codeOwners: false,
+  },
+  checks: null,
+  enforceAdmins: true,
+  linearHistory: false,
+  forcePushes: false,
+  deletions: false,
+  lock: false,
+  conversationResolution: false,
+  bypass: [],
+  bypassTeams: [],
+  mergeQueue: null,
+};
+
+function protectionSummary(v: ProtectionVal): ProtectionSummary {
+  const r = v.rule;
+  return {
+    pattern: v.pattern,
+    pr: r.reviews !== null,
+    bypass: r.bypass,
+    bypassTeams: r.bypassTeams.map((t) => t.id),
+    enforceAdmins: r.enforceAdmins,
+    lock: r.lock,
+    deletions: r.deletions,
+    forcePushes: r.forcePushes,
+    linearHistory: r.linearHistory,
+    queue: r.mergeQueue !== null,
+  };
+}
+
+export type {
+  ProtectionRef as Ref,
+  ProtectionVal as Val,
+  ProtectionRule as Rule,
+  ProtectionReviews as Reviews,
+  ProtectionRequiredChecks as RequiredChecks,
+  ProtectionQueueConfig as QueueConfig,
+  ProtectionBypassTeam as BypassTeam,
+  ProtectionSummary as Summary,
+};
+export { MAX_RULES, MIGRATED, protectionSummary as summary };
