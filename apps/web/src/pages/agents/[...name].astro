@@ -1,145 +1,153 @@
 ---
-// An agent's page, and a user's profile (ProfileLayout): Overview (recent work, latest activity,
-// credentials), Repositories, Activity. Tabs are `?tab=`, as on GitHub. A user's profile is at
-// `/<login>`: pages/[org].astro rewrites to here and says so in locals.profileAt, and a user's
-// login asked for here answers 301 there, with its tab.
+// An agent's page, and a person's profile (ProfileLayout): Overview (recent work, latest activity,
+// credentials), Repositories, Activity, and an agent's Sessions. Tabs are `?tab=`, as on GitHub. A
+// person's profile is at `/<login>`: pages/[org].astro rewrites to here and says so in
+// locals.profileAt, and a person's login asked for here answers 301 there, with its tab.
+//
+// Calls (lib/account/profile.ts): an agent's page 13 at most (agentProfile); a person's 2 (their
+// Account), then the overview's or Activity's acts 3, or the Repositories tab's page 1, and on
+// one's own overview one's tokens 1. A POST 2 (agentAct). Signed out: pages/-/profile.
+import { HttpError } from "@githost/lib/http-error";
 import Blankslate from "../../components/Blankslate.astro";
 import Box from "../../components/Box.astro";
 import Button from "../../components/Button.astro";
 import Confirm from "../../components/Confirm.astro";
 import Flash from "../../components/Flash.astro";
 import Icon from "../../components/Icon.astro";
+import Label from "../../components/Label.astro";
 import Time from "../../components/Time.astro";
+import AccountRepos from "../../components/AccountRepos.astro";
 import ActivityFeed from "../../islands/ActivityFeed.tsx";
 import Pagination from "../../components/Pagination.astro";
 import ProfileLayout from "../../layouts/ProfileLayout.astro";
 import SessionCard from "../../components/sessions/SessionCard.astro";
 import SessionItem from "../../components/sessions/SessionItem.astro";
-import { ApiError } from "../../lib/api";
-import { latest, tally } from "../../lib/feed";
+import { tally } from "../../lib/feed";
 import { agentPath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
-import { fundAgent, goalInput, listRunners, loadBudget, loadSessions, usd, usdExact, goalWords, parseGoal, renewSession, setGoal, startSession, stopSession, wakeSession, type Goal, type Runner } from "../../lib/sessions";
+import { usd, usdExact, goalWords, goalInput, parseGoal, type Goal } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
-import { loadAccount } from "../../lib/users";
+import { withParam } from "../../lib/paging";
+import { expiresSoon } from "../../lib/tokens";
+import { actorActivity, agentAct, agentProfile, ownTokens, personRead, personRepos, type AgentProfile, type ProfileTab } from "../../lib/account/profile";
 
 const name = loginParam(Astro.params.name);
-const { api, me } = Astro.locals;
+const s = Astro.locals.services;
+const { me } = Astro.locals;
 const served = Astro.locals.profileAt;
 // Signed out: the profile as a stranger sees it (pages/-/profile), from the reads that answer anyone.
 if (me === null) return Astro.rewrite(`/-/profile/${name}${Astro.url.search}`);
-const early = served === undefined ? await loadAccount(api, name) : undefined;
-if (early?.type === "User") {
+const isAgent = name.includes("/");
+// A person's login asked for here: their profile is at /<login>.
+if (!isAgent && served === undefined) {
   const tab = Astro.url.searchParams.get("tab");
-  return Astro.redirect(`${profilePath(early.login)}${tab ? `?${new URLSearchParams({ tab })}` : ""}`, 301);
+  return Astro.redirect(`${profilePath(name)}${tab !== null && tab !== "" ? `?${new URLSearchParams({ tab })}` : ""}`, 301);
 }
 const here = served ?? agentPath(name);
 /** This page at a tab (`?tab=`, none for the overview). */
 const tabPath = (t?: ProfileTabKey) => (t !== undefined && t !== "overview" ? `${here}?tab=${t}` : here);
-const isAdmin = !!me && (me.admin || me.kind === "admin");
-const isSelf = me?.name === name;
 
-// Credentials: rotate (admin or oneself) and revoke (admin), each behind a confirmation step.
-// A new token is shown once, in this response; it never goes into a URL or a redirect.
-let newToken: string | null = null;
+// Sessions (docs/api/runners.md): start, change the goal, renew, stop and wake; fund it ("Budgets");
+// revoke it. auth decides who may (its person, its chain, an administrator; never the agent on
+// itself); its refusal comes back as a flash. A person's profile takes no POST.
 if (Astro.request.method === "POST") {
+  if (!isAgent) return Astro.redirect(here, 303);
   const form = await Astro.request.formData();
-  const action = String(form.get("action") ?? "");
-  // Sessions (docs/api/runners.md): start, change the goal, renew, stop and wake. The server decides
-  // who may; its refusal comes back as a flash on the Sessions tab.
-  // Fund it (docs/api/runners.md "Budgets"): its person or creator chain may; the agent itself never.
+  const field = (k: string) => String(form.get(k) ?? "").trim();
+  const action = field("action");
   if (action === "fund") {
-    const raw = String(form.get("amount") ?? "").trim().replace(/^\$/, "");
+    const raw = field("amount").replace(/^\$/, "");
     const amount = Number(raw);
     const backTo = (q: Record<string, string>) => Astro.redirect(`${sessionsPath(name, q)}#budget`, 303);
     if (raw === "" || !Number.isFinite(amount) || amount <= 0) return backTo({ fund: "1", failed: "An amount is a number of dollars above zero, as 5 or 12.50." });
     try {
-      const r = await fundAgent(api, name, Math.round(amount * 100) / 100);
+      const r = await agentAct(s, name, { kind: "fund", dollars: Math.round(amount * 100) / 100 });
       return backTo({ done: `Funded ${usd(amount)}.${r.resumed ? ` ${name} had run out: it goes on in the same session, with its memory.` : ""}` });
     } catch (e) {
-      if (!(e instanceof ApiError) || e.status >= 500) throw e;
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
       return backTo({ fund: "1", failed: `That didn't work: ${e.message}.` });
     }
   }
-  if (["start", "goal", "renew", "stop", "wake"].includes(action)) {
-    const field = (k: string) => String(form.get(k) ?? "").trim();
+  if (action === "start" || action === "goal" || action === "renew" || action === "stop" || action === "wake") {
     const back = (q: Record<string, string>) => Astro.redirect(sessionsPath(name, q), 303);
     const goal = parseGoal(field("goal"));
     const message = field("message") || null;
-    const id = field("session");
     if (goal === undefined) return back({ ...(action === "start" ? { start: "1" } : action === "goal" ? { goal: "1" } : { confirm: action }), failed: "A goal is an issue, as owner/repo#12, or an issue file, as owner/repo/path/to/issue.md." });
     try {
       if (action === "start") {
-        const s = await startSession(api, name, { runner: field("runner"), goal, message });
-        return Astro.redirect(`${sessionPath(name, s.id)}?${new URLSearchParams({ done: `Started. ${name} starts when ${field("runner-name") || "the runner"} next takes work.` })}`, 303);
+        const r = await agentAct(s, name, { kind: "start", runner: field("runner") || null, goal, message });
+        return Astro.redirect(`${sessionPath(name, r.session ?? "")}?${new URLSearchParams({ done: `Started. ${name} starts when ${field("runner-name") || "the runner"} next takes work.` })}`, 303);
       }
       if (action === "goal") {
-        await setGoal(api, name, id, goal, message);
+        await agentAct(s, name, { kind: "goal", goal, message });
         return back({ done: goal === null ? `${name}'s goal is cleared.` : `${name}'s goal is set. A running session reads it at its next turn; an asleep one is woken to it.` });
       }
       if (action === "renew") {
-        const s = await renewSession(api, name, id, { goal, message });
-        return Astro.redirect(`${sessionPath(name, s.id)}?${new URLSearchParams({ done: `Renewed. The old session is stopping, its work kept; this one starts from ${name}'s record.` })}`, 303);
+        const r = await agentAct(s, name, { kind: "renew", goal, message });
+        return Astro.redirect(`${sessionPath(name, r.session ?? "")}?${new URLSearchParams({ done: `Renewed. The old session is stopping, its work kept; this one starts from ${name}'s record.` })}`, 303);
       }
       if (action === "stop") {
-        await stopSession(api, name, id);
+        await agentAct(s, name, { kind: "stop" });
         return back({ done: `Stopping. ${name}'s session ends once its runner has kept its work.` });
       }
-      await wakeSession(api, name, id);
+      await agentAct(s, name, { kind: "wake" });
       return back({ done: `Waking ${name}.` });
     } catch (e) {
-      if (!(e instanceof ApiError) || e.status >= 500) throw e;
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
       return back({ failed: `That didn't work: ${e.message}.` });
     }
   }
   try {
-    if (action === "rotate" && (isAdmin || isSelf)) {
-      newToken = (await api.rotateToken(name)).token;
-    } else if (action === "revoke" && isAdmin && !isSelf) {
-      await api.revokeToken(name);
-      return Astro.redirect(`${here}?${new URLSearchParams({ done: `${name}'s token is revoked. Nothing it holds works any more; its history stays.` })}`, 303);
-    } else {
-      throw new ApiError(403, "not allowed");
-    }
+    if (action !== "revoke") throw new HttpError({ status: 400, type: "invalid", message: "not something this page does" });
+    await agentAct(s, name, { kind: "revoke" });
+    return Astro.redirect(`${here}?${new URLSearchParams({ done: `${name} is revoked. Nothing it holds works any more; its history stays.` })}`, 303);
   } catch (e) {
-    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
     return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
   }
 }
 const confirm = Astro.url.searchParams.get("confirm");
 const tabParam = Astro.url.searchParams.get("tab");
-const tab: ProfileTabKey | "sessions" = tabParam === "repositories" || tabParam === "activity" || tabParam === "sessions" ? tabParam : "overview";
+const tab: ProfileTab = tabParam === "repositories" || tabParam === "activity" || (tabParam === "sessions" && isAgent) ? tabParam : "overview";
 const note = flash(Astro.url);
-// The activity tab pages back: `?before=<id>` is the 50 before that event, not live (one call either way).
-const before = tab === "activity" ? Number(Astro.url.searchParams.get("before")) || 0 : 0;
-const data = await load(Astro, () => Promise.all([api.agent(name), before > 0 ? api.activity(name, { last: 50, limit: 50, before: String(before) }) : latest((q) => api.activity(name, q), 50), early !== undefined ? early : loadAccount(api, name), loadSessions(api, name)]));
-if (data instanceof Response) return data;
-const [p, feed, account, sess] = data;
-// Sessions: shown to whoever may see them (its person, its chain, an administrator, itself); the
-// agent itself reads its own but doesn't act on them.
+// The Activity tab pages back by cursor, and the Repositories tab by key: one read either way.
+const atParam = Astro.url.searchParams.get(tab === "repositories" ? "after" : "cursor");
+const at = tab === "overview" || tab === "sessions" || atParam === null || atParam === "" ? null : atParam;
+const read = await load(Astro, async () => {
+  if (isAgent) return { agent: await agentProfile(s, name, tab, at), person: null };
+  const person = await personRead(s, name);
+  if (person === null) throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+  const isMe = s.viewerId === person.id;
+  const [feed, repos, tokens] = await Promise.all([
+    tab === "overview" || tab === "activity" ? actorActivity(s, person.id, tab === "activity" ? at : null) : null,
+    tab === "repositories" ? personRepos(s, person, at) : null,
+    tab === "overview" && isMe ? ownTokens(s) : null,
+  ]);
+  return { agent: null, person: { ...person, feed, repos, tokens } };
+});
+if (read instanceof Response) return read;
+const a: AgentProfile | null = read.agent;
+const person = read.person;
+const login = a?.agent.login ?? person?.login ?? name;
+const isSelf = s.viewerId === (a?.agent.id ?? person?.id);
+const feed = a?.feed ?? person?.feed ?? null;
+const events = feed?.events ?? [];
+const tokens = a?.tokens ?? person?.tokens ?? null;
+// Sessions: shown to whoever auth shows them (its person, its chain, an administrator, itself);
+// the agent itself reads its own but doesn't act on them.
+const sess = a?.sessions ?? null;
 const sessions = sess?.sessions ?? [];
 const compact = sess?.compact ?? { state: "none" as const, since: null, session: null };
-const live = sessions.find((x) => x.id === compact.session) ?? sessions.find((x) => x.state !== "ended");
+const live = sess?.live;
 const canAct = sess !== null && !isSelf;
-// The owner's runners name each session's runner and fill the Start form: one call, on the
-// Sessions tab only. A person's are theirs to read; an organization's, its owners'.
-const owner = account?.owner ?? null;
-let runners: Runner[] = [];
-if (sess !== null && (tab === "sessions" || live !== undefined) && owner !== null) {
-  try {
-    runners = await listRunners(api, owner === me?.name ? null : owner);
-  } catch (e) {
-    if (!(e instanceof ApiError) || e.status >= 500) throw e;
-  }
-}
+const runners = a?.runners ?? [];
+const owner = a?.agent.owner ?? null;
 const runnerName = (id: string) => runners.find((r) => r.id === id)?.name ?? null;
-// Its budget, from the sessions list; with none, nothing shows. Its ledger only on the Sessions tab:
-// one call there, made whether or not it has a budget, so the page's count doesn't turn on its data.
+// Its budget; with none, nothing shows. Its ledger only on the Sessions tab.
 const budget = sess?.budget ?? null;
 const limited = budget !== null && budget.budget !== null;
 const canFund = sess !== null && !isSelf;
-const ledgerRead = tab === "sessions" && sess !== null ? await loadBudget(api, name, 10) : null;
-const ledger = limited ? (ledgerRead?.ledger ?? []) : [];
+const ledger = limited ? (sess?.ledger ?? []) : [];
 // What's over, at the ledger's precision rather than the card's cents.
 const over = budget !== null && budget.budget !== null ? Math.max(0, budget.spent + budget.allotted - budget.budget) : 0;
 // A spend's session by its goal, or by its short id when it had none or isn't in the list.
@@ -149,56 +157,57 @@ const sessionLabel = (id: string) => {
 };
 const fundForm = tab === "sessions" && canFund && limited && Astro.url.searchParams.get("fund") !== null;
 const LEDGER: Record<string, string> = { set: "Budget set", spend: "Spent", allot: "Given to", release: "Released by", fund: "Funded", return: "Returned to its creator", returned: "Returned by" };
-const sessionForm = tab === "sessions" && canAct ? (Astro.url.searchParams.get("start") ? "start" : Astro.url.searchParams.get("goal") && live ? "goal" : null) : null;
+const sessionForm = tab === "sessions" && canAct ? (Astro.url.searchParams.get("start") !== null ? "start" : Astro.url.searchParams.get("goal") !== null && live !== undefined ? "goal" : null) : null;
 const goalText = (g: Goal | null | undefined) => goalInput(g ?? null);
 const counts = new Map<string, { words: [string, string]; n: number }>();
-for (const e of feed.events) {
+for (const e of events) {
   const t = tally(e);
   if (t) counts.set(t[0], { words: t, n: (counts.get(t[0])?.n ?? 0) + 1 });
 }
-const everywhere = !!p.admin || p.kind === "admin";
+const everywhere = (a?.siteAdmin ?? person?.siteAdmin) === true;
+// An agent's repositories, where its home lists them to the viewer (gap agent-repos).
+const repoCount = a !== null && a.repos !== null ? `${a.repoCount.n}${a.repoCount.more ? "+" : ""}` : null;
 const tabs = [
-  ...PROFILE_TABS.map((t) => ({ label: t.label, href: tabPath(t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? (p.repos ?? []).length : null })),
+  ...PROFILE_TABS.map((t) => ({ label: t.label, href: tabPath(t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? repoCount : null })),
   ...(sess !== null ? [{ label: "Sessions", href: sessionsPath(name), icon: "history" as const, current: tab === "sessions", count: null }] : []),
 ];
-const labels = [...(p.admin ? [{ text: "administrator" }] : []), ...(p.revoked ? [{ text: "revoked", variant: "danger" as const }] : [])];
-const ROLE: Record<string, string> = { reader: "Reads", writer: "Writes", admin: "Administers" };
+const revoked = a?.revoked === true;
+const labels = [...(everywhere ? [{ text: "administrator" }] : []), ...(revoked ? [{ text: "revoked", variant: "danger" as const }] : [])];
+const ROLE: Record<string, string> = { read: "Reads", triage: "Triages", write: "Writes", maintain: "Maintains", admin: "Administers" };
 const ROLE_NAME: Record<string, string> = { read: "Read", triage: "Triage", write: "Write", maintain: "Maintain", admin: "Admin" };
 const creds = `${tabPath()}#credentials`;
+// An agent goes by its short name where its owner is said beside it ("Revoke builder-1…").
+const short = a !== null ? a.agent.name : login;
+const restoreAt = a === null ? null : a.agent.ownerType === "Organization" ? `/orgs/${encodeURIComponent(a.agent.owner)}/agents` : "/settings/agents";
+const manageTokens = isSelf ? "/settings/tokens" : `/settings/tokens?${new URLSearchParams({ for: login })}`;
+const now = Date.now();
+const feedTail = `/-/read/activity/${login}`;
+const activityOlder = feed !== null && feed.older !== null && events.length > 0 ? withParam(Astro.url, "cursor", feed.older) : undefined;
 ---
-<ProfileLayout login={p.name} kind={account?.type ?? p.kind} name={account?.name ?? null} owner={account?.owner && account.owner !== "acceptance" ? account.owner : null} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
+<ProfileLayout login={login} kind={a !== null ? "Bot" : "User"} name={a?.name ?? person?.name ?? null} owner={owner !== null && owner !== "acceptance" ? owner : null} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
   <Fragment slot="facts">
-    <dt>Since</dt><dd>{p.createdAt !== null ? <Time at={p.createdAt} /> : "—"}</dd>
-    <dt>Repositories</dt><dd>{everywhere ? "all" : (p.repos ?? []).length}</dd>
-    {account?.creator && <><dt>Made by</dt><dd><a href={profilePath(account.creator)}>{account.creator}</a></dd></>}
-    {account && account.chain.length > 0 && <><dt>Limited to</dt><dd>what {account.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
+    <dt>Since</dt><dd><Time at={a?.createdAt ?? person?.createdAt ?? 0} /></dd>
+    {(everywhere || repoCount !== null) && <><dt>Repositories</dt><dd>{everywhere ? "all" : repoCount}</dd></>}
+    {a?.creator && <><dt>Made by</dt><dd><a href={profilePath(a.creator)}>{a.creator}</a></dd></>}
+    {a && a.chain.length > 0 && <><dt>Limited to</dt><dd>what {a.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
   {sess !== null && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess.usage} budget={budget} canAct={canAct} canFund={canFund} />}
-  {account?.stopped && (
+  {a?.stopped && (
     <Flash variant="attention" title="Stopped." class="profile-flash">
-      Its creator left {account.stopped.org}, so {name} can do nothing there. An owner of {account.stopped.org} can adopt it to bring it back.
+      Its creator left {a.stopped.org}, so {name} can do nothing there. An owner of {a.stopped.org} can adopt it to bring it back.
     </Flash>
   )}
-  {account?.cascade && (
-    <Flash title={account.cascade.kind === "revoke" ? "Revoking." : "Retiring."} class="profile-flash">
-      {account.cascade.kind === "revoke" ? `The agents below ${name} are being revoked, a few at a time.` : `What ${name} held is moving up to its creator, a few at a time.`} This page shows it until it's done.
+  {a?.cascade && (
+    <Flash title={a.cascade.kind === "revoke" ? "Revoking." : "Retiring."} class="profile-flash">
+      {a.cascade.kind === "revoke" ? `The agents below ${name} are being revoked, a few at a time.` : `What ${name} held is moving up to its creator, a few at a time.`} This page shows it until it's done.
     </Flash>
   )}
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus class="profile-flash">{note.text}</Flash>}
-  {newToken && (
-    <div class="flash flash-attention stack-sm profile-flash" role="status" tabindex="-1" data-focus-on-load>
-      <p><strong>New token for {name}.</strong> It's shown only this once. The old token and every session of {name} have ended{isSelf ? ", including this one: sign in again with the new token" : ""}.</p>
-      <div class="field">
-        <label for="new-token">Token</label>
-        <input id="new-token" type="text" readonly value={newToken} class="mono" spellcheck="false" autocomplete="off" />
-      </div>
-    </div>
-  )}
 
   {tab === "overview" && (
     <div class="pf">
       <section aria-labelledby="work-h" class="pf-sec">
-        <div class="pf-head"><h2 id="work-h">Recent work</h2>{counts.size > 0 && <span class="pf-sub">in {name}'s latest {feed.events.length === 1 ? "event" : `${feed.events.length} events`}</span>}</div>
+        <div class="pf-head"><h2 id="work-h">Recent work</h2>{counts.size > 0 && <span class="pf-sub">in {name}'s latest {events.length === 1 ? "event" : `${events.length} events`}</span>}</div>
         {counts.size === 0 ? (
           <Blankslate icon="pulse" title="No activity yet">{name} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>
         ) : (
@@ -207,46 +216,54 @@ const creds = `${tabPath()}#credentials`;
           </>
         )}
       </section>
-      {account && account.narrowed.length > 0 && (
+      {a && a.narrowed.length > 0 && (
         <section aria-labelledby="narrow-h" class="pf-sec">
           <div class="pf-head"><h2 id="narrow-h">Limited permissions</h2></div>
           <p class="pf-stats-note">An agent can do no more than whoever created it, so {name}'s access is reduced here:</p>
           <Box flush>
             <ul class="box-rows">
-              {account.narrowed.map((n) => (
+              {a.narrowed.map((n) => (
                 <li class="box-row pf-repo"><Icon name="repo" /><span class="box-row-main"><a href={repoPath(n.repo)}>{n.repo}</a>: limited to what {n.by} can do</span><span class="box-row-side pf-role">{ROLE_NAME[n.was] ?? n.was} → {n.now ? (ROLE_NAME[n.now] ?? n.now) : "no access"}</span></li>
               ))}
             </ul>
           </Box>
         </section>
       )}
-      {feed.events.length > 0 && (
+      {events.length > 0 && (
         <section aria-labelledby="act-h" class="pf-sec">
           <div class="pf-head"><h2 id="act-h">Latest activity</h2><a class="pf-more" href={tabPath("activity")}>All activity</a></div>
-          <ActivityFeed client:visible live initial={feed.events.slice(-10)} cursor={feed.cursor} agent={name} label={`${name}'s latest events, newest first`} />
+          <ActivityFeed client:visible live initial={[...events.slice(-10)]} cursor="" src={feedTail} agent={login} label={`${name}'s latest events, newest first`} />
         </section>
       )}
-      {(isAdmin || isSelf) && (
+      {tokens !== null && (
         <section id="credentials" aria-labelledby="cred-h" class="pf-sec">
           <div class="pf-head"><h2 id="cred-h">Credentials</h2></div>
-          {confirm === "rotate" ? (
-            <Confirm id="rotate" title={p.revoked ? `Issue ${name} a new token?` : `Rotate ${name}'s token?`} action={here} value="rotate" confirm={p.revoked ? "Yes, issue a new token" : "Yes, rotate the token"} cancel={creds} neutral>
-              {p.revoked ? `${name} can push and call the API again with it.` : <>The current token stops working at once and {isSelf ? "your" : `${name}'s`} sessions end.</>} The new token is shown once; hand it to the agent.
-            </Confirm>
-          ) : confirm === "revoke" && isAdmin && !isSelf ? (
-            <Confirm id="revoke" title={`Revoke ${name}'s token?`} action={here} value="revoke" confirm="Yes, revoke access" cancel={creds}>
-              Every git and API request with it is refused from now on and its sessions end. Its name, grants and attributed history stay. Issuing a new token restores access.
+          {confirm === "revoke" && a !== null && !isSelf && !revoked ? (
+            <Confirm id="revoke" title={`Revoke ${short}?`} action={here} value="revoke" confirm="Yes, revoke it" cancel={creds}>
+              Its tokens and sessions end at once, and every git and API request from it is refused. Its name, grants and attributed history stay. Restoring it issues a new token.
             </Confirm>
           ) : (
             <ul class="pf-creds">
               <li>
-                <div><p class="pf-cred-h">Token</p><p class="pf-cred-d">{p.revoked ? `Revoked: nothing ${name} holds works. A new token restores access.` : isSelf ? "You authenticate to git and the API with a token. Rotating ends it and your sessions, including this one, and shows the new one once." : `${name} authenticates to git and the API with a token. Rotating ends it and its sessions, and shows the new one once.`}</p></div>
-                <Button href={`${here}?confirm=rotate#credentials`} icon="key">{p.revoked ? "Issue a new token…" : "Rotate token…"}</Button>
+                <div>
+                  <p class="pf-cred-h">Tokens</p>
+                  <p class="pf-cred-d">{revoked ? <>Revoked: nothing {name} holds works. {restoreAt !== null && <>It can be restored in <a href={restoreAt}>Settings › Agents</a>.</>}</> : isSelf ? "You authenticate to git and the API with tokens." : `${name} authenticates to git and the API with tokens.`}</p>
+                  {!revoked && (tokens.length === 0 ? (
+                    <p class="pf-cred-d">No live tokens.</p>
+                  ) : (
+                    <ul class="pf-tokens">
+                      {tokens.map((t) => (
+                        <li><span class="mono">{t.name}</span> · {t.expiresAt === null ? "never expires" : expiresSoon(t.expiresAt, now) ? <Label size="sm" variant="attention">Expires <Time at={t.expiresAt} format="words" /></Label> : <>expires <Time at={t.expiresAt} format="date" /></>}</li>
+                      ))}
+                    </ul>
+                  ))}
+                </div>
+                {!revoked && <Button href={manageTokens} icon="key">Manage tokens…</Button>}
               </li>
-              {isAdmin && !isSelf && !p.revoked && (
+              {a !== null && !isSelf && !revoked && (
                 <li>
-                  <div><p class="pf-cred-h">Revoke access</p><p class="pf-cred-d">Refuses every request from {name} until a new token is issued. Its name, grants and history stay.</p></div>
-                  <Button variant="outline-danger" href={`${here}?confirm=revoke#credentials`}>Revoke access…</Button>
+                  <div><p class="pf-cred-h">Revoke {short}</p><p class="pf-cred-d">Ends its tokens and sessions, and refuses every request from {name} until it's restored. Its name, grants and history stay.</p></div>
+                  <Button variant="outline-danger" href={`${here}?confirm=revoke#credentials`}>Revoke {short}…</Button>
                 </li>
               )}
             </ul>
@@ -260,29 +277,34 @@ const creds = `${tabPath()}#credentials`;
     <section aria-labelledby="repos-h" class="stack-sm">
       <h2 id="repos-h" class="sr-only">Repositories</h2>
       {everywhere && <Flash title="All repositories.">{name} is an administrator: they can read and change every repository. The ones listed are where they also hold a grant.</Flash>}
-      {(p.repos ?? []).length === 0 ? (
-        everywhere ? null : <Blankslate icon="repo" title="No repositories you can see">{name} has no access to a repository you can read.</Blankslate>
-      ) : (
+      {person !== null ? (
+        person.repos !== null && <AccountRepos login={login} page={person.repos.page} cursor={{ newest: at !== null ? withParam(Astro.url, "after", null) : undefined, older: person.repos.next !== null ? withParam(Astro.url, "after", person.repos.next) : undefined }} />
+      ) : a !== null && a.repos === null ? (
+        <Blankslate icon="repo" title="Not listed for you">{name}'s repositories are listed for it, the people and agents it works for, and its owner's administrators.</Blankslate>
+      ) : a !== null && a.repos !== null && a.repos.rows.length === 0 ? (
+        everywhere || a.repos.next !== null ? null : <Blankslate icon="repo" title="No repositories you can see">{name} has no access to a repository you can read.</Blankslate>
+      ) : a !== null && a.repos !== null && (
         <Box flush>
           <ul class="box-rows">
-            {(p.repos ?? []).map((r) => (
-              <li class="box-row pf-repo"><Icon name="repo" /><span class="box-row-main"><a href={repoPath(r.name)}>{r.name}</a></span><span class="box-row-side pf-role">{ROLE[r.role] ?? r.role}</span></li>
+            {a.repos.rows.map((r) => (
+              <li class="box-row pf-repo"><Icon name="repo" /><span class="box-row-main"><a href={repoPath(r.name)}>{r.name}</a></span><span class="box-row-side pf-role">{r.effective ? (ROLE[r.role] ?? r.role) : <>{ROLE[r.role] ?? r.role} · <a href={`${repoPath(r.name)}/people`}>granted</a></>}</span></li>
             ))}
           </ul>
         </Box>
       )}
+      {a !== null && a.repos !== null && <Pagination label="Repository pages" newest={at !== null ? withParam(Astro.url, "after", null) : undefined} older={a.repos.next !== null ? withParam(Astro.url, "after", a.repos.next) : undefined} />}
     </section>
   )}
 
   {tab === "activity" && (
     <section aria-labelledby="act-h" class="stack-sm">
       <h2 id="act-h" class="sr-only">Activity</h2>
-      {feed.events.length === 0 ? (
+      {events.length === 0 ? (
         <Blankslate icon="pulse" title="No activity yet">{name} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>
       ) : (
-        <ActivityFeed client:visible live={before === 0} initial={feed.events} cursor={feed.cursor} agent={name} label={`${name}'s events, newest first`} />
+        <ActivityFeed client:visible live={at === null} initial={[...events]} cursor="" src={feedTail} agent={login} label={`${name}'s events, newest first`} />
       )}
-      <Pagination label="Activity pages" newest={before > 0 ? tabPath("activity") : undefined} older={feed.events.length === 50 && feed.events[0] !== undefined ? `${tabPath("activity")}&before=${feed.events[0].cursor}` : undefined} />
+      <Pagination label="Activity pages" newest={at !== null ? tabPath("activity") : undefined} older={activityOlder} />
     </section>
   )}
   {tab === "sessions" && (
@@ -378,7 +400,7 @@ const creds = `${tabPath()}#credentials`;
         <Blankslate icon="history" title="No sessions yet" level={3}>A session is one conversation {name} has, on a runner. {canAct ? "Start one to have githost run it." : ""}</Blankslate>
       ) : (
         <ul class="sheet sheet-rows sess-list" aria-labelledby="sess-h">
-          {sessions.map((x) => <SessionItem s={x} runner={runnerName(x.runner)} renewedBy={sessions.find((y) => y.renews === x.id)?.startedBy ?? null} budget={budget} />)}
+          {sessions.map((x) => <SessionItem s={x} runner={runnerName(x.runner)} renewedBy={sess?.renewedBy.get(x.id) ?? null} budget={budget} />)}
         </ul>
       )}
     </section>
@@ -475,6 +497,7 @@ const creds = `${tabPath()}#credentials`;
   .pf-creds p { margin: 0; }
   .pf-cred-h { font-size: var(--text-sm); font-weight: var(--fw-medium); }
   .pf-cred-d { font-size: var(--text-meta); color: var(--fg-muted); max-width: 38rem; }
+  .pf-tokens { list-style: none; margin: var(--space-2) 0 0; padding: 0; font-size: var(--text-meta); color: var(--fg-muted); display: flex; flex-direction: column; gap: var(--space-1); }
   .pf-repo { display: flex; align-items: baseline; gap: var(--space-3); }
   .pf-repo > :global(svg) { color: var(--fg-muted); flex: none; }
   .pf-repo a { font-weight: var(--fw-medium); font-size: var(--text-body); }
