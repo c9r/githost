@@ -1,5 +1,5 @@
 // A harness for collab's aspects (issues, pulls) over real DO SQL: each case borrows a fresh
-// RepoDomain's storage (never constructed), applies only the queue, events, issues, pulls, stored, repo and replication migrations,
+// RepoDomain's storage (never constructed), applies only the queue, events, issues, pulls, stored, repo, replication and ci migrations,
 // and builds a Context around the repository fixture. Ops take the route's can() answer as
 // Issues.Acting, so no claims or ports are exercised here.
 import { runInDurableObject } from "cloudflare:test";
@@ -16,6 +16,7 @@ import * as IssuesSql from "../../src/issues/issues-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as StoredSql from "../../src/stored/stored-sql.ts";
 import * as PullsSql from "../../src/pulls/pulls-sql.ts";
+import * as CiSql from "../../src/ci/ci-sql.ts";
 import * as MergeSql from "../../src/merge/merge-sql.ts";
 import * as ProtectionSql from "../../src/protection/protection-sql.ts";
 import * as RefsSql from "../../src/refs/refs-sql.ts";
@@ -74,7 +75,8 @@ const ports: Repo.Ports = {
     deliver: () => Promise.reject(new Error("collab ops never deliver")),
   },
   directory: {
-    markDeleting: () => Promise.reject(new Error("unused")),
+    markDeleted: () => Promise.reject(new Error("unused")),
+    restore: () => Promise.reject(new Error("unused")),
     release: () => Promise.reject(new Error("unused")),
     codeOwners: () => Promise.resolve({ owner: null, ids: new Map() }),
     move: () => Promise.reject(new Error("unused")),
@@ -103,6 +105,7 @@ async function withCollab<T>(
         ...RefsSql.migrations,
         ...RepoSql.migrations,
         ...ReplicationSql.migrations,
+        ...CiSql.migrations,
         ...MergeSql.migrations,
         ...ProtectionSql.migrations,
       ]);

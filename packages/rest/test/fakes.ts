@@ -63,6 +63,8 @@ export const BLANK = 1005;
 export const KIOSK = INBOX_REPOS.personRepo;
 /** A repository the directory no longer has (a deletion in flight). */
 export const GONE = 1999;
+/** Repositories deleted within the window, by owner. */
+export const DELETED = { monaSite: 1006, orgOld: 1007, orgWiki: 1008 } as const;
 
 /** Subrequests each fake saw. */
 export interface Counts {
@@ -140,7 +142,11 @@ function seedDirectory(d1: SqliteD1): void {
       `(${String(SECRET)}, ${String(HUBBER)}, 'secret', 'secret', 1, 'ready', 1), ` +
       `(${String(DOCS)}, ${String(ORG)}, 'docs', 'docs', 1, 'ready', 1), ` +
       `(${String(KIOSK)}, ${String(MONA)}, 'kiosk', 'kiosk', 1, 'ready', 1), ` +
-      `(${String(BLANK)}, ${String(HUBBER)}, 'blank', 'blank', 1, 'ready', 1);` +
+      `(${String(BLANK)}, ${String(HUBBER)}, 'blank', 'blank', 1, 'ready', 1), ` +
+      // Deleted within the window: listed only to their owner (deleted.ts).
+      `(${String(DELETED.monaSite)}, ${String(MONA)}, 'site', 'site', 1, 'deleted', 1000), ` +
+      `(${String(DELETED.orgOld)}, ${String(ORG)}, 'old', 'old', 1, 'deleted', 1500), ` +
+      `(${String(DELETED.orgWiki)}, ${String(ORG)}, 'wiki', 'wiki', 1, 'deleted', 2000);` +
       // Mona's agents in the display index (auth's copy), so a page names them, and a retired one
       // of hers (display names only).
       "INSERT INTO agents (id, owner_id, name, name_lc, retired_at) VALUES " +

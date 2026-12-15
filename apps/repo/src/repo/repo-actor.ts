@@ -14,10 +14,19 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import type * as Repo from "./repo.ts";
+import * as RepoOps from "./repo-ops.ts";
 import * as RepoSql from "./repo-sql.ts";
 
 interface RepoDeleteMessage {
   readonly type: "repo/delete";
+}
+
+interface RepoPurgeMessage {
+  readonly type: "repo/purge";
+}
+
+interface RepoRestoreMessage {
+  readonly type: "repo/restore";
 }
 
 interface RepoTransferMessage {
@@ -25,7 +34,11 @@ interface RepoTransferMessage {
   readonly generation: number;
 }
 
-type RepoMessage = RepoDeleteMessage | RepoTransferMessage;
+type RepoMessage =
+  | RepoDeleteMessage
+  | RepoPurgeMessage
+  | RepoRestoreMessage
+  | RepoTransferMessage;
 
 /** The saga's own backoff: doubling from 2 s, up to an hour. */
 const SAGA_FIRST_MS = 2_000;
@@ -41,7 +54,10 @@ const describe = (e: unknown): string =>
   e instanceof Error ? e.message : String(e);
 
 /**
- * repo/delete: parts 1b to 6 after the request's tombstone. Forward-only: the client was told 204.
+ * repo/delete: the window's parts after the request's tombstone (the directory row deleted, the
+ * stream drained, the slot uncounted); then, once a purge began, the purge's (the stream drained of
+ * `purged`, the Tenant's rows, the directory row and its name, the packs). Forward-only: the client
+ * was told 204 (or 202).
  */
 async function receiveRepoDelete(context: Repo.Context): Promise<void> {
   const job = RepoSql.selectDeletion(context.sql);
@@ -53,9 +69,10 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: Date.now() + delayMs },
     );
   };
+  const repo = context.entity;
   try {
     if (!job.marked) {
-      await context.ports.directory.markDeleting(job.repoId);
+      await context.ports.directory.markDeleted(job.repoId);
       RepoSql.markDeletionPart(context.sql, "marked");
     }
     if (!job.drained) {
@@ -65,34 +82,46 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
       }
       RepoSql.markDeletionPart(context.sql, "drained");
     }
-    const repo = context.entity;
     if (!job.uncounted) {
       await context.ports.tenant.settle(repo.tenantId, {
         repoId: job.repoId,
-        id: `delete:${String(job.repoId)}`,
+        id: `delete:${String(job.repoId)}:${String(job.startedAt)}`,
         bytes: 0,
         repos: -1,
       });
       RepoSql.markDeletionPart(context.sql, "uncounted");
     }
+    // The window: restorable until the purge begins (repo/purge, or an admin's POST /purge).
+    if (job.purgedAt === null) return;
+    if (!job.purgeDrained) {
+      if (!ReplicationOps.drained(context)) {
+        again(DRAIN_POLL_MS);
+        return;
+      }
+      RepoSql.markDeletionPart(context.sql, "purge_drained");
+    }
     if (!job.unlisted) {
       await context.ports.tenant.unlist(repo.tenantId, job.repoId);
-      await context.ports.directory.release(job.repoId);
       RepoSql.markDeletionPart(context.sql, "unlisted");
     }
-    // Part 5, the packs (the packs aspect's): every object under the repository's prefix deleted
-    // once no fetch can still be reading it, a page per step.
+    // Part 5: the name, then the packs.
     if (!job.released) {
+      await context.ports.directory.release(job.repoId);
+      RepoSql.markDeletionPart(context.sql, "released");
+    }
+    // The packs (the packs aspect's): every object under the repository's prefix deleted once no
+    // fetch can still be reading it, a page per step. Only after the purge began: a restorable
+    // repository keeps its packs through its window.
+    if (!PacksActor.purged(context)) {
       const step = await PacksActor.purgeStep(
         context,
-        job.startedAt,
+        job.purgedAt,
         Date.now(),
       );
       if (step !== "done") {
         again(step);
         return;
       }
-      RepoSql.markDeletionPart(context.sql, "released");
     }
   } catch (error) {
     const failures = RepoSql.failDeletion(context.sql, describe(error));
@@ -106,16 +135,79 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
   // so it can't run inside a message the drain still has to ack (repo-domain.ts, alarm).
 }
 
+/**
+ * repo/purge, scheduled at the window's end: the purge begins, unless a restore ended the deletion
+ * or an admin's purge began it. A purge message from an earlier deletion (restored, then deleted
+ * again) finds the newer window not yet over and waits for it.
+ */
+function receiveRepoPurge(context: Repo.Context): Promise<void> {
+  const job = RepoSql.selectDeletion(context.sql);
+  if (job === undefined || job.purgedAt !== null) return Promise.resolve();
+  const now = Date.now();
+  if (now < job.restorableUntil) {
+    QueueSql.enqueue(
+      context.sql,
+      { type: "repo/purge" },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: job.restorableUntil },
+    );
+    return Promise.resolve();
+  }
+  context.storage.transactionSync(() => {
+    RepoOps.beginPurge(context, null, now);
+  });
+  return Promise.resolve();
+}
+
+/** repo/restore: the directory row back to ready, then the payer's reservation settled as the slot. */
+async function receiveRepoRestore(context: Repo.Context): Promise<void> {
+  const job = RepoSql.selectRestore(context.sql);
+  if (job === undefined) return;
+  const repo = context.entity;
+  try {
+    if (!job.relisted) {
+      await context.ports.directory.restore(repo.repoId);
+      RepoSql.markRestorePart(context.sql, "relisted");
+    }
+    if (!job.settled) {
+      await context.ports.tenant.settle(repo.tenantId, {
+        repoId: repo.repoId,
+        id: `restore:${job.reservationId}`,
+        reservationId: job.reservationId,
+        bytes: 0,
+        repos: 1,
+      });
+      RepoSql.markRestorePart(context.sql, "settled");
+    }
+    RepoSql.deleteRestore(context.sql);
+  } catch (error) {
+    const failures = RepoSql.failRestore(context.sql, describe(error));
+    console.warn(
+      `repo/restore r${String(repo.repoId)}: ${describe(error)} (failure ${String(failures)})`,
+    );
+    QueueSql.enqueue(
+      context.sql,
+      { type: "repo/restore" },
+      {
+        priority: Queue.PRIORITY_BACKGROUND,
+        scheduled: Date.now() + sagaBackoff(failures),
+      },
+    );
+  }
+}
+
 /** Whether every part before the wipe is done: the Domain wipes the object after this drain. */
 function deletionDone(context: Repo.Context): boolean {
   const job = RepoSql.selectDeletion(context.sql);
   return (
     job !== undefined &&
+    job.purgedAt !== null &&
     job.marked &&
     job.drained &&
     job.uncounted &&
+    job.purgeDrained &&
     job.unlisted &&
-    job.released
+    job.released &&
+    PacksActor.purged(context)
   );
 }
 
@@ -203,6 +295,10 @@ async function receiveRepoMessage(
   switch (message.type) {
     case "repo/delete":
       return receiveRepoDelete(access.context);
+    case "repo/purge":
+      return receiveRepoPurge(access.context);
+    case "repo/restore":
+      return receiveRepoRestore(access.context);
     case "repo/transfer":
       return receiveRepoTransfer(access.context, message);
   }
@@ -214,6 +310,16 @@ const repoPolicies: Queue.Policies<RepoMessage> = {
     why: "A tombstoned repository whose wipe is lost leaves rows and R2 objects nobody can reach. Scheduled: it waits on the stream's ack between parts.",
     cost: 3,
   },
+  "repo/purge": {
+    kind: "must-not-be-lost",
+    why: "The window's end: lost, a deleted repository is never purged, its name held and its storage kept forever.",
+    cost: 0,
+  },
+  "repo/restore": {
+    kind: "must-not-be-lost",
+    why: "A restored repository whose directory row stays deleted can't be found by name, and its payer's reservation never becomes its slot.",
+    cost: 2,
+  },
   "repo/transfer": {
     kind: "must-not-be-lost",
     why: "Usage counted at both payers until it settles: losing it over-counts the old payer forever. Ordered after the move's transaction.",
@@ -224,6 +330,8 @@ const repoPolicies: Queue.Policies<RepoMessage> = {
 export type {
   RepoMessage as Message,
   RepoDeleteMessage as DeleteMessage,
+  RepoPurgeMessage as PurgeMessage,
+  RepoRestoreMessage as RestoreMessage,
   RepoTransferMessage as TransferMessage,
 };
 export {

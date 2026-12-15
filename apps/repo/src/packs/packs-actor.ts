@@ -139,38 +139,46 @@ function isPacksMessage(message: Queue.Message): message is PacksMessage {
 }
 
 /**
- * After a deletion starts, how long its packs stay: a fetch planned just before can still be
- * reading them (the gateway's PACK_GRACE_MS).
+ * After a purge begins, how long its packs stay: a fetch planned just before can still be reading
+ * them (the gateway's PACK_GRACE_MS).
  */
 const PURGE_GRACE_MS = 15 * 60_000;
 
 /**
- * The deletion saga's part 5 (repo-actor.ts): every object stored under the repository's prefix
+ * The deletion saga's packs, after the name (repo-actor.ts): every object stored under the repository's prefix
  * deleted, live packs, garbage and orphans alike, by listing R2 rather than trusting the tables.
  * One page per step: EngineService list, then delete of what it listed, 2 subrequests, under a
- * job grant that writes this prefix only. Answers "done" once a list comes back empty (the saga
- * records it as its part), or the delay before the next step: the rest of the grace, or 0 for the
- * next page. A failed call throws, and the saga backs off.
+ * job grant that writes this prefix only. Answers "done" once a list comes back empty, recorded
+ * (`purged`), or the delay before the next step: the rest of the grace from `purgedAt`, or 0 for
+ * the next page. A failed call throws, and the saga backs off.
  *
  * Fork networks aren't in the target yet: when they land, a purged repository's packs that a fork
  * still borrows go to the network's ledger instead, and only the rest are deleted here.
  */
 async function purgeStep(
   context: Repo.Context,
-  startedAt: number,
+  purgedAt: number,
   now: number,
 ): Promise<number | "done"> {
-  const after = startedAt + PURGE_GRACE_MS;
+  if (PacksSql.selectPurged(context.sql)) return "done";
+  const after = purgedAt + PURGE_GRACE_MS;
   if (now < after) return after - now;
   const repo = storageKey(context.entity.repoId);
   const page = await context.ports.engine.listPacks(repo, null);
-  if (page.objects.length === 0) return "done";
+  if (page.objects.length === 0) {
+    PacksSql.markPurged(context.sql);
+    return "done";
+  }
   await context.ports.engine.deletePacks(
     repo,
     page.objects.map((o) => o.key),
   );
   return 0;
 }
+
+/** Whether the purge's packs are all deleted. */
+const purged = (context: Repo.Context): boolean =>
+  PacksSql.selectPurged(context.sql);
 
 const packsPolicies: Queue.Policies<PacksMessage> = {
   "packs/receive-expire": {
@@ -197,6 +205,7 @@ export {
   isPacksMessage,
   packsPolicies as policies,
   PURGE_GRACE_MS,
+  purged,
   purgeStep,
   receivePacksMessage as receive,
 };

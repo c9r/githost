@@ -307,7 +307,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "agents",
     method: "POST",
     path: "/agents",
-    accepts: [principal],
+    accepts: [principal, service(FRONTS, "agents")],
     subrequests: 5,
     summary:
       "Create an owned agent: its POST /, its name in the directory's display index (D1), its first token, the creator's child record; and D1's takeIdBlock once per 1,024 agents.",
@@ -777,7 +777,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     subrequests: 1,
     redirects: ["/connect"],
     summary:
-      "An OAuth client's authorization request: its metadata document, fetched once; then web's consent page, /connect?req=<signed request>, or the client's redirect with an error.",
+      "An OAuth client's authorization request: its metadata document, fetched once (public addresses only, 16 KiB, cached per isolate); then web's consent page, /connect?req=<sealed request>. A client or redirect it can't trust goes to /connect?error=invalid_client or invalid_request; any later error goes back on the client's redirect.",
   },
   {
     method: "POST",
