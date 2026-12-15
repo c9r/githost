@@ -1604,6 +1604,62 @@ describe("lists", () => {
     await bad.text();
   });
 
+  it("lists the people in a Tenant's repositories by login, with how many each, for its owners only", async () => {
+    const o = tenantName("org");
+    await grantByInvitation(o, REPOS.orgRepo, "stranger", { role: "read" });
+    await ok(
+      o,
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.member),
+      as("person"),
+      { role: "write" },
+    );
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await addAccount(env.directory, { id: A.member, login: "Lisa" });
+    await addAccount(env.directory, { id: A.stranger, login: "hubot" });
+    await runInDurableObject(
+      env.TenantDomain.getByName(o),
+      async (instance: TenantDomain, state: DurableObjectState) => {
+        // The stranger on a second repository too: counted from `holds`, not scanned.
+        ReachSql.putAccess(state.storage.sql, 503, A.stranger, {
+          role: "read",
+          refs: null,
+          paths: null,
+        });
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        await instance.alarm();
+      },
+    );
+    // hubot, lisa: by login; mona is a member with no direct grant, so not here.
+    expect(await ok(o, "GET", "/reach/grantees", as("person"))).toEqual({
+      people: [
+        { accountId: A.stranger, repos: 2 },
+        { accountId: A.member, repos: 1 },
+      ],
+      next: null,
+    });
+    const first = await ok(o, "GET", "/reach/grantees?limit=1", as("person"));
+    const next: unknown = Reflect.get(Object(first), "next");
+    expect(typeof next).toBe("string");
+    expect(
+      await ok(
+        o,
+        "GET",
+        "/reach/grantees?limit=1&after=" + encodeURIComponent(String(next)),
+        as("person"),
+      ),
+    ).toMatchObject({ people: [{ accountId: A.member }] });
+    // A member isn't an owner (403); to someone outside, the Tenant's people aren't there (404).
+    for (const [who, status] of [
+      ["member", 403],
+      ["stranger", 404],
+    ] as const) {
+      const refused = await call(o, "GET", "/reach/grantees", as(who));
+      expect(refused.status).toBe(status);
+      await refused.text();
+    }
+  });
+
   it("shows a person's repository's people to who reads it, and not to someone reading it only because it's public", async () => {
     const t = tenantName("person");
     const repo = String(REPOS.personRepo);

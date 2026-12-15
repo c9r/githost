@@ -333,6 +333,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "GET",
+    path: "/reach/grantees",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "The people in this Tenant's repositories (?after=&limit=): everyone with a direct grant on one, by login, with how many; for its person or an org's owners.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
     path: "/reach/invitations",
     accepts: [principal],
     subrequests: 1,
