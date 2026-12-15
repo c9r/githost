@@ -173,6 +173,96 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?state=&head=&base=&sort=&direction=&cursor=&per_page=: a page of pull requests as the caller sees them: rest listPulls (≤3). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A pull request with its auto-merge and place in the queue: rest getPull (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{title?, body?, state?, maintainer_can_modify?}: a pull request edited on the caller's seal: rest editPull (≤3). 422 for a new base (not yet).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/merge",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{merge_method?, sha?, commit_title?, commit_message?}: a merge on the caller's seal: rest mergePull (≤2). {sha, merged, message}; 405 not mergeable, 409 the head moved.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{event?, body?, commit_id?, comments?}: a review, submitted or pending: rest createReview (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/comments",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A page of line comments, oldest first: rest listReviewComments (≤3). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/comments",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{body, path, line, side?, start_line?, start_side?} or {body, in_reply_to}: a line comment or a reply: rest createReviewComment (≤3). 201 with Location.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/comments/:comment_id/replies",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{body}: a reply in the comment's thread, on its line: rest createReply (≤3). 201 with Location.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/queue",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{expected_head_oid?, jump?}: the pull into its base's merge queue (ours; GitHub's is GraphQL's): rest enqueuePull (≤3). 201 with the entry.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/merge-queue",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?branch=: a base's merge queue, its configuration and entries (ours): rest mergeQueue (≤3).",
+  },
+  {
+    aspect: "rest",
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/issues",
     accepts: [raw],
