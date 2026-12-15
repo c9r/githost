@@ -13,6 +13,7 @@ import { mintJobClaims } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
+import * as CiChargeOps from "./ci-charge-ops.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
@@ -275,6 +276,9 @@ function applyJobReport(
           },
           now,
         );
+        // The attempt finished: its minutes are charged to the payer (queued here, sent after).
+        if (state.status === "completed")
+          CiChargeOps.queueCharge(context, runId, run.attempt, now);
         if (state.status === "completed")
           RecordEvent.event(
             context,

@@ -60,6 +60,7 @@ const tenant: Tenant.Port = {
     ok: true,
     reservationId: "res-" + String(body.repoId),
   }),
+  chargeCi: () => Promise.resolve(),
   admitCi: () => Promise.resolve({ ok: true as const }),
   settle: async () => {},
   deliver: async (_t, b) => ({ acked: b.events.at(-1)?.seq ?? 0, refused: [] }),

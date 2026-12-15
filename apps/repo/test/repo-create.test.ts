@@ -71,6 +71,7 @@ function fakeTenant(): FakeTenant {
           ? { ok: false, reason: "over-limit", message: "acme is at its limit" }
           : { ok: true, reservationId: "res-" + String(body.repoId) };
       },
+      chargeCi: () => Promise.resolve(),
       admitCi: () => Promise.resolve({ ok: true as const }),
       settle: async (_t, s) => {
         settles.push(s);

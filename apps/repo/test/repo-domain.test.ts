@@ -92,6 +92,7 @@ function fakes(
               }
             : { ok: true, reservationId: "res-1" };
         },
+        chargeCi: () => Promise.resolve(),
         admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, s) => {
           calls.push(`settle ${s.id}`);
