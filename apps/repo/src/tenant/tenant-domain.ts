@@ -612,9 +612,18 @@ class TenantDomain extends DurableObject<Env> {
       return entity;
     });
     const context = this.initContext();
-    // The first owner's login, for the people list's order.
-    if (firstOwner !== null && context !== undefined)
-      ReachLoginsOps.joined(context, Date.now());
+    if (firstOwner !== null && context !== undefined) {
+      const now = Date.now();
+      // The first owner's login, for the people list's order.
+      ReachLoginsOps.joined(context, now);
+      // Their home learns the membership as any member's does (reach-ops putMember): until it
+      // does, their own lists and the repositories they read through it don't include this org.
+      // Delivered now (1); a failed delivery stays queued for the alarm.
+      const home = storage.transactionSync(() =>
+        ViewsOps.standingChanged(context, firstOwner, now),
+      );
+      if (home !== null) await ViewsOps.deliver(context, home);
+    }
     return json(TenantSql.val(made), 201);
   }
 

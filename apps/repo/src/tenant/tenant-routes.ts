@@ -23,9 +23,9 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/",
     accepts: [service(["auth"], "construct")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "Construct (Account's create, for a person or an org; never for an agent). 201, or 409 once constructed. The body must name this object.",
+      "Construct (Account's create, for a person or an org; never for an agent). 201, or 409 once constructed. The body must name this object. An org's first owner's home is told of the membership (1).",
   },
   {
     aspect: "tenant",
