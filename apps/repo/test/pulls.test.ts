@@ -954,12 +954,12 @@ describe("pulls: threads and merging", () => {
         deletions: 0,
         changedFiles: 1,
       } as const;
-      const stale = PullsOps.recordFacts(access, n, facts);
+      const stale = PullsOps.recordFacts(access, n, facts, T0);
       const fresh = PullsOps.recordFacts(access, n, {
         ...facts,
         head: B,
         mergeable: "conflicting",
-      });
+      }, T0);
       return {
         stale,
         fresh,
